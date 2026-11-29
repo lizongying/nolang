@@ -233,7 +233,7 @@ _noui-window-close = (id i64) (ok i32)
 _noui-window-event = () (id i64)
 #{c}
 
-# /noui/src/cmp-scene
+# noui/src/cmp-scene
 
 ; ---------- 应用状态（大写全局，单声明；可变状态一律用 vec 承载）----------
 APP-BGC []i64 = [0x1E1E28FF]    ; 窗口底色

@@ -1,8 +1,13 @@
 {
-  demo: './tmp/sumfmt-e2e/demo'
+  compiler: '/compiler'
+  fib: '/bench/fib'
   glossary: '/glossary'
+  mysql-driver: '/example/mysql-driver'
+  nosql: '/example/nosql'
   noui: '/noui'
+  sqlite-driver: '/example/sqlite-driver'
   test: '/test'
   test1: '/example/test1'
   test2: '/example/test2'
+  tests: '/tests'
 }

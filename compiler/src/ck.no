@@ -38,10 +38,10 @@
 ;   在当代 Go 工具鏈触发 MIR 聚合体布局错/`argument is %vec`（实测 s13，见 §5.3.4.as）。
 ;   ⇒ check 直接回【打包串 vec】，每条形如 'L|C|CODE|MSG'（MSG 可含 '|'，前 3 段无歧义）。
 
-# /compiler/src/ast
-# /compiler/src/asp
-# /compiler/src/ck-sig
-# /compiler/src/ix
+# compiler/src/ast
+# compiler/src/asp
+# compiler/src/ck-sig
+# compiler/src/ix
 
 ; 对 parse 产物执行 not-defined 族检查（drv.cmd-vet 在 ps 错误数==0 时调用）。
 ;   正主 runParseGate 语义（p90 实证）：有 parse 错 ⇒ 整族跳过，此处同。

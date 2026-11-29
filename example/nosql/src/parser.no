@@ -1,5 +1,5 @@
-# /example/nosql/src/ast
-# /example/nosql/src/token
+# nosql/src/ast
+# nosql/src/token
 
 ; SQL parser over the flat AST arena. Parsing methods mutate the parser and
 ; publish their result through last-node; this matches Nolang's receiver rules.

@@ -32,8 +32,8 @@
 ;
 ; 运行：# /noui/src/dv-app  然后  dva-run(S, 'title', 900)
 ; ============================================================================
-# /noui/src/app
-# /noui/src/dv
+# noui/src/app
+# noui/src/dv
 
 DVA-FRAMES []i64 = [0]
 DVA-OPS []i64 = [0]

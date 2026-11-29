@@ -25,7 +25,7 @@
 ;
 ; 运行：../bin/no run -cc ./ccwrap.sh tests/dva-virtual.no
 ; ============================================================================
-# /noui/src/dv-app
+# noui/src/dv-app
 
 dv-app-view = () (page i64) {
     t = dv-form(1, -1)

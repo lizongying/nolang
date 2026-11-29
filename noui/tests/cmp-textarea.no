@@ -16,7 +16,7 @@
 ; 运行：cd noui && ../bin/no build -cc ./ccwrap.sh -o dist/cmp-textarea tests/cmp-textarea.no
 ;       ./dist/cmp-textarea
 ; ============================================================================
-# /noui/src/cmp-scene
+# noui/src/cmp-scene
 
 cs-theme-init()
 

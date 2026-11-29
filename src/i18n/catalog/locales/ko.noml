@@ -1171,4 +1171,11 @@ AST 의존성 %s 동기화 오류: 모듈이 비어 있음
 
 `
   'zzcfoc04': 'dist 디렉터리 생성: %w'
+  '8patkcyi': `
+import %q: '/' 로 시작하는 로컬 경로는 더 이상 허용되지 않습니다. workspace.noml 에 등록된 패키지 이름(예: 'nosql/src/ast')을 사용하세요
+`
+  'g78j0ljm': `
+workspace.noml 값은 유효한 패키지(package.noml 이 있는 디렉터리)를 가리켜야 합니다. 잘못된 항목:
+  %s
+`
 }

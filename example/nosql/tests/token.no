@@ -1,5 +1,5 @@
-# /example/nosql/src/test-support test-support
-# /example/nosql/src/token
+# nosql/src/test-support test-support
+# nosql/src/token
 
 CTX = test-support.new()
 

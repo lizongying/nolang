@@ -98,8 +98,8 @@ behalten: der Import bleibt wirksam, der Hinweis verschwindet und das Modulpräf
 bleibt der übliche ShortName (`_` ist **kein** Modulalias).
 
 ```no
-# /glossary/src/nav _    ; Import für die Top-Level-Bindungen behalten
-# /glossary/src/drv      ; hier tatsächlich verwendet, ohne Alias
+# glossary/src/nav _    ; Import für die Top-Level-Bindungen behalten
+# glossary/src/drv      ; hier tatsächlich verwendet, ohne Alias
 code = drv.dispatch()
 ```
 

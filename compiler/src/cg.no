@@ -63,10 +63,10 @@
 ;
 ; ⚠️ 本模块刻意【惰性】：目前只被 compiler/tests/cg-test.no 引用，尚未接 drv。
 
-# /compiler/src/util/sb.sb
-# /compiler/src/mir
-# /compiler/src/cg-runtime
-# /compiler/src/ix
+# compiler/src/util/sb.sb
+# compiler/src/mir
+# compiler/src/cg-runtime
+# compiler/src/ix
 
 ; 块 id → LLVM 标签名（0 → entry，其余 → bb<id>）。
 ; id: 數值

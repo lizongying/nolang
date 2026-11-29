@@ -107,8 +107,8 @@ m = e.msg(); 'disk full'
 且模块前缀仍是原本的 ShortName（`_` **不是**模块别名）。
 
 ```no
-# /glossary/src/nav _    ; 保留导入以生成顶层绑定，不报 unimpuse hint
-# /glossary/src/drv      ; 本文件确有使用，保持裸导入
+# glossary/src/nav _    ; 保留导入以生成顶层绑定，不报 unimpuse hint
+# glossary/src/drv      ; 本文件确有使用，保持裸导入
 code = drv.dispatch()
 ```
 

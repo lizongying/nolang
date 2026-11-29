@@ -159,17 +159,17 @@ func TestFormatUseAliasKeywordNormalized(t *testing.T) {
 // (bug #85), and the checker emits the `unimpuse` hint when it is missing.
 func TestFormatPreservesUnderscoreImportAlias(t *testing.T) {
 	fmtCheck(t, "underscore alias on workspace path is kept",
-		"# /glossary/src/nav _\n\nprint('hi')",
-		"# /glossary/src/nav _\n\nprint('hi')")
+		"# glossary/src/nav _\n\nprint('hi')",
+		"# glossary/src/nav _\n\nprint('hi')")
 	fmtCheck(t, "underscore alias on package path is kept",
 		"# nogit _\n\nprint('hi')",
 		"# nogit _\n\nprint('hi')")
 	fmtCheck(t, "as-underscore normalizes to bare underscore",
-		"# /glossary/src/nav as _\n\nprint('hi')",
-		"# /glossary/src/nav _\n\nprint('hi')")
+		"# glossary/src/nav as _\n\nprint('hi')",
+		"# glossary/src/nav _\n\nprint('hi')")
 	fmtCheck(t, "underscore aliases participate in sorting",
-		"# /glossary/src/drv\n# /glossary/src/nav _\n# /glossary/src/db _\n\nprint('hi')",
-		"# /glossary/src/db _\n# /glossary/src/drv\n# /glossary/src/nav _\n\nprint('hi')")
+		"# glossary/src/drv\n# glossary/src/nav _\n# glossary/src/db _\n\nprint('hi')",
+		"# glossary/src/db _\n# glossary/src/nav _\n\nprint('hi')")
 }
 
 func TestFormatHoistsMidFileImports(t *testing.T) {

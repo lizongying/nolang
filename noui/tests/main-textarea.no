@@ -10,7 +10,7 @@
 ; 退出：ESC / q / 帧数上限（TA-MAX-FRAMES）。
 ; 运行：../bin/no run -cc ./ccwrap.sh tests/main-textarea.no
 ; ============================================================================
-# /noui/src/app
+# noui/src/app
 
 TA-AZ = 'abcdefghijklmnopqrstuvwxyz'
 TA-DIG = '0123456789'

@@ -15,7 +15,7 @@
 ; 退出：ESC / q / 帧数上限（GB-MAX-FRAMES）。
 ; 运行：../bin/no run -cc ./ccwrap.sh tests/main-group-box.no
 ; ============================================================================
-# /noui/src/app
+# noui/src/app
 
 GB-MAX-FRAMES = 900
 GB-N = 3

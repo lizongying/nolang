@@ -290,6 +290,7 @@ source file path is not a valid name: %s
   '8jsgdrcw': 'JS generation error: %w'
   '8ndov8z0': 'net-dial: needs (host, port)'
   '8o5wqxi2': 'expected left parenthesis, got %s instead'
+  '8patkcyi': 'import %q: local paths starting with \'/\' are no longer allowed; use a package name registered in workspace.noml (e.g. \'nosql/src/ast\') instead'
   '8r4nnper': '  no add nogit@lizongying/notools                   host defaults to github.com'
   '8r9be4h9': `
 Built: %s
@@ -518,6 +519,10 @@ clear failed: %v
   'g3dsu5vf': 'format spec \'%c\' requires float type, got \'%s\' (spec: %q)'
   'g6aool5a': 'net-recv: no result slot'
   'g6phjqek': '  no test tests/my-test.no'
+  'g78j0ljm': `
+workspace.noml values must map to valid packages (directories containing package.noml); invalid entries:
+  %s
+`
   'g9elmost': 'fetching %s (status %d)'
   'gaewcwmo': 'expected comma or right parenthesis, got %s instead'
   'gazt89uv': 'expected \']\' or \')\' in range expression, got %s instead'

@@ -1,7 +1,7 @@
 ; SQL value conversions and non-recursive operators shared by the parser,
 ; analyzer, and executor.
 
-# /example/nosql/src/value
+# nosql/src/value
 
 add-depth = (left i64, right i64) (out i64) {
 

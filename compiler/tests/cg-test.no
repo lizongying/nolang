@@ -8,9 +8,9 @@
 # test/runner.eq
 # test/runner.failed-count
 # test/runner.summary
-# /compiler/src/cg
-# /compiler/src/mir
-# /compiler/src/cg-rc
+# compiler/src/cg
+# compiler/src/mir
+# compiler/src/cg-rc
 
 ; func three() -> 3
 ...

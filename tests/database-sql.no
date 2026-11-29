@@ -11,7 +11,7 @@
 ;
 ; 需系統安裝 libsqlite3（macOS/Linux 通常已內建）。
 
-# /example/sqlite-driver/src/sqlite
+# sqlite-driver/src/sqlite
 # std/database/sql
 
 ; 測試 1: 介面型別變數取得驅動實作（d db = 驅動的 open）

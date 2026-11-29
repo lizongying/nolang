@@ -8,7 +8,7 @@
 ;     cd noui && ../bin/no build -cc ./ccwrap.sh -o dist/_t tests/cmp-window-border.no
 ;     DYLD_LIBRARY_PATH=... SDL_VIDEODRIVER=dummy ... ./dist/_t
 ; ============================================================================
-# /noui/src/app
+# noui/src/app
 
 root = cmp-root()
 wb = cmp-window-border()

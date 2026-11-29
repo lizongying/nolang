@@ -41,13 +41,13 @@
 # test/runner.str-eq
 # test/runner.failed-count
 # test/runner.summary
-# /compiler/src/asp
-# /compiler/src/ast
-# /compiler/src/lx
-# /compiler/src/tok
-# /compiler/src/ps
-# /compiler/src/h2m
-# /compiler/src/mir
+# compiler/src/asp
+# compiler/src/ast
+# compiler/src/lx
+# compiler/src/tok
+# compiler/src/ps
+# compiler/src/h2m
+# compiler/src/mir
 
 ; ⚠️ 導入清單必須含 ps 的【傳遞依賴】（asp / lx / tok）——實測（s55）：只導入
 ;    ast / ps / h2m 時，跨模組常量（asp.K-INTEGER-LITERAL 等）解析不到，行程

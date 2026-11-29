@@ -9,9 +9,9 @@
 ;    若把它放進 ty.no 就會形成 ast ⇄ ty 循環。故**dump 專用的兩個摘要印表機**
 ;    留在 ast.no；ty.no 負責型別的**文法解析**與語意查詢。
 
-# /compiler/src/asp
-# /compiler/src/util/sb.sb
-# /compiler/src/ix
+# compiler/src/asp
+# compiler/src/util/sb.sb
+# compiler/src/ix
 
 ;
 ; 目標（M2，見 docs/design/nolang-selfhost.md §5.3）：讓 `noc ast <file>` 的輸出

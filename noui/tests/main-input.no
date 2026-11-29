@@ -9,7 +9,7 @@
 ; 退出：ESC / q / 帧数上限（INP-MAX-FRAMES）。
 ; 运行：../bin/no run -cc ./ccwrap.sh tests/main-input.no
 ; ============================================================================
-# /noui/src/app
+# noui/src/app
 
 INP-AZ = 'abcdefghijklmnopqrstuvwxyz'
 INP-DIG = '0123456789'

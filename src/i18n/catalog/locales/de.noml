@@ -1164,4 +1164,11 @@ Fehler beim Synchronisieren der AST-Abhängigkeit %s: leeres Modul
 
 `
   'zzcfoc04': 'dist-Verzeichnis wird erstellt: %w'
+  '8patkcyi': `
+import %q: Pfade, die mit '/' beginnen, sind nicht mehr erlaubt; verwenden Sie stattdessen einen in workspace.noml registrierten Paketnamen (z. B. 'nosql/src/ast')
+`
+  'g78j0ljm': `
+workspace.noml-Werte müssen auf gültige Pakete verweisen (Verzeichnisse mit package.noml); ungültige Einträge:
+  %s
+`
 }

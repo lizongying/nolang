@@ -114,8 +114,8 @@ effects: the import still takes effect, the hint disappears, and the module's
 prefix stays its usual ShortName (`_` is **not** a module alias).
 
 ```no
-# /glossary/src/nav _    ; keep the import to generate top-level bindings
-# /glossary/src/drv      ; actually used here, keep the bare import
+# glossary/src/nav _    ; keep the import to generate top-level bindings
+# glossary/src/drv      ; actually used here, keep the bare import
 code = drv.dispatch()
 ```
 

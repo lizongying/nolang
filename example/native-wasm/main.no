@@ -16,7 +16,6 @@
 ; ============================================================================
 
 #{bind=wasm, wasm='./math-wasm.mjs'}
-# /math
 
 ; WebAssembly export `square` (imported through the ESM wrapper): squares its argument
 ; x: value to square

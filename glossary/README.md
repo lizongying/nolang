@@ -217,7 +217,7 @@ glossary/data/
 
 ```
 glossary/
-  main.no            入口：逐个 `# /glossary/src/xxx` 导入后调 drv.dispatch()
+  main.no            入口：逐个 `# glossary/src/xxx` 导入后调 drv.dispatch()
   package.noml       包元信息（output: ./dist）
   src/
     nav.no           noml 索引级访问薄封装（child/at/key-at/len-of/...）

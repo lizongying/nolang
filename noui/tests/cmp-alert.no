@@ -19,7 +19,7 @@
 ; 运行：cd noui && ../bin/no build -cc ./ccwrap.sh -o dist/cmp-alert tests/cmp-alert.no
 ;       ./dist/cmp-alert
 ; ============================================================================
-# /noui/src/cmp-scene
+# noui/src/cmp-scene
 
 cs-theme-init()
 

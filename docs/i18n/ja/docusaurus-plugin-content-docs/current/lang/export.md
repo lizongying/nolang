@@ -95,8 +95,8 @@ m = e.msg(); 'disk full'
 「副作用のために意図的に保持」と明示でき、ヒントは消え、モジュール接頭辞は ShortName のままです。
 
 ```no
-# /glossary/src/nav _    ; トップレベル束縛の生成のために保持
-# /glossary/src/drv      ; 実際に使用しているので裸のまま
+# glossary/src/nav _    ; トップレベル束縛の生成のために保持
+# glossary/src/drv      ; 実際に使用しているので裸のまま
 code = drv.dispatch()
 ```
 

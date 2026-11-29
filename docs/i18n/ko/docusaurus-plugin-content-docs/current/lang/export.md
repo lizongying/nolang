@@ -96,8 +96,8 @@ m = e.msg(); 'disk full'
 기본 ShortName으로 유지됩니다(`_`는 모듈 별칭이 **아님**).
 
 ```no
-# /glossary/src/nav _    ; 최상위 바인딩 생성을 위해 유지
-# /glossary/src/drv      ; 실제로 사용하므로 별칭 없이
+# glossary/src/nav _    ; 최상위 바인딩 생성을 위해 유지
+# glossary/src/drv      ; 실제로 사용하므로 별칭 없이
 code = drv.dispatch()
 ```
 

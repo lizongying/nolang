@@ -117,8 +117,8 @@ ok = assert.is-nil(0, 'msg')
 且模組的前綴仍是原本的 ShortName（`_` **不是**模組別名）。
 
 ```no
-# /glossary/src/nav _    ; 保留導入以生成頂層綁定，不報 unimpuse hint
-# /glossary/src/drv      ; 本檔確有使用，保持裸導入
+# glossary/src/nav _    ; 保留導入以生成頂層綁定，不報 unimpuse hint
+# glossary/src/drv      ; 本檔確有使用，保持裸導入
 code = drv.dispatch()
 ```
 

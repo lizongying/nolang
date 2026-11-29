@@ -26,32 +26,32 @@ func TestValidateUnusedImports(t *testing.T) {
 	}{
 		{
 			name:    "unused module import is hinted",
-			src:     "# /glossary/src/nav\nprint('hi')\n",
+			src:     "# glossary/src/nav\nprint('hi')\n",
 			wantHit: true,
 		},
 		{
 			name:    "underscore alias silences the hint",
-			src:     "# /glossary/src/nav _\nprint('hi')\n",
+			src:     "# glossary/src/nav _\nprint('hi')\n",
 			wantHit: false,
 		},
 		{
 			name:    "underscore prefixed alias silences the hint",
-			src:     "# /glossary/src/nav _nav\nprint('hi')\n",
+			src:     "# glossary/src/nav _nav\nprint('hi')\n",
 			wantHit: false,
 		},
 		{
 			name:    "used bare import is not hinted",
-			src:     "# /glossary/src/nav\nnav.version()\n",
+			src:     "# glossary/src/nav\nnav.version()\n",
 			wantHit: false,
 		},
 		{
 			name:    "used aliased import is not hinted",
-			src:     "# /glossary/src/nav n\nn.version()\n",
+			src:     "# glossary/src/nav n\nn.version()\n",
 			wantHit: false,
 		},
 		{
 			name:    "unused aliased import is hinted",
-			src:     "# /glossary/src/nav n\nprint('hi')\n",
+			src:     "# glossary/src/nav n\nprint('hi')\n",
 			wantHit: true,
 		},
 		{
@@ -66,7 +66,7 @@ func TestValidateUnusedImports(t *testing.T) {
 		},
 		{
 			name:    "doc comment keeps the import",
-			src:     "; keep for side effects\n# /glossary/src/nav\nprint('hi')\n",
+			src:     "; keep for side effects\n# glossary/src/nav\nprint('hi')\n",
 			wantHit: false,
 		},
 	}
@@ -101,7 +101,7 @@ func TestUnusedImportLintRegistered(t *testing.T) {
 
 	// The vet pipeline calls this standalone entry point because module
 	// merging strips UseStatements before RunAllLints sees the program.
-	prog := parseForUnusedImport(t, "# /glossary/src/nav\nprint('hi')\n")
+	prog := parseForUnusedImport(t, "# glossary/src/nav\nprint('hi')\n")
 	res := UnusedImportLints(prog)
 	if len(res) != 1 || res[0].TraceID != "unimpuse" {
 		t.Fatalf("UnusedImportLints() = %+v, want one unimpuse hint", res)

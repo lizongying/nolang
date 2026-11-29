@@ -18,7 +18,7 @@
 ; 运行：cd noui && ../bin/no build -cc ./ccwrap.sh -o dist/cmp-table tests/cmp-table.no
 ;       DYLD_LIBRARY_PATH=... SDL_VIDEODRIVER=dummy ./dist/cmp-table
 ; ============================================================================
-# /noui/src/components
+# noui/src/components
 
 FG = 0xE8E8F0FF
 ACC = 0x4A90E2FF

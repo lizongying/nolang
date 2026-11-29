@@ -15,7 +15,7 @@
 ; 运行：cd noui && ../bin/no build -cc ./ccwrap.sh -o dist/cmp-editor tests/cmp-editor.no
 ;       DYLD_LIBRARY_PATH=... SDL_VIDEODRIVER=dummy ./dist/cmp-editor
 ; ============================================================================
-# /noui/src/components
+# noui/src/components
 
 FG = 0xE8E8F0FF
 MUT = 0x888899FF

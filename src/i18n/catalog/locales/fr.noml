@@ -1172,4 +1172,11 @@ Erreur de synchronisation de la dépendance AST %s : module vide
 
 `
   'zzcfoc04': 'création du répertoire dist : %w'
+  '8patkcyi': `
+import %q: les chemins locaux commençant par '/' ne sont plus autorisés ; utilisez un nom de paquet enregistré dans workspace.noml (p. ex. 'nosql/src/ast')
+`
+  'g78j0ljm': `
+les valeurs de workspace.noml doivent pointer vers des paquets valides (répertoires contenant package.noml) ; entrées invalides :
+  %s
+`
 }

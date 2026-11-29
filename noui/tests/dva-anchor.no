@@ -13,7 +13,7 @@
 ;
 ; 运行：../bin/no run -cc ./ccwrap.sh tests/dva-anchor.no
 ; ============================================================================
-# /noui/src/dv-app
+# noui/src/dv-app
 
 ; ---- 回调契约 dummy（真现在 main-dv）----
 dv-app-view = () (page i64) {

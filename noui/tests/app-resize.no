@@ -5,7 +5,7 @@
 ; app-frame() 每帧开头都会调用它，好让拖边框之后布局重新排版。
 ; dummy 视频驱动下同样可跑：_noui-window-set-size 直接改 SDL 窗口大小。
 ; ============================================================================
-# /noui/src/app
+# noui/src/app
 
 print('=== app-resize tests ===')
 

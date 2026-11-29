@@ -105,8 +105,8 @@ efeitos colaterais: o import continua ativo, a dica desaparece e o prefixo do m�
 continua sendo o ShortName habitual (`_` **não** é um alias de módulo).
 
 ```no
-# /glossary/src/nav _    ; manter para gerar as ligações de nível superior
-# /glossary/src/drv      ; usado de facto aqui, sem alias
+# glossary/src/nav _    ; manter para gerar as ligações de nível superior
+# glossary/src/drv      ; usado de facto aqui, sem alias
 code = drv.dispatch()
 ```
 

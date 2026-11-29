@@ -14,22 +14,22 @@
 # test/runner.eq
 # test/runner.failed-count
 # test/runner.summary
-# /compiler/src/drv.build-ll
-# /compiler/src/asp
-# /compiler/src/ast
-# /compiler/src/lx
-# /compiler/src/ps
-# /compiler/src/tok
-# /compiler/src/mir
-# /compiler/src/cg
-# /compiler/src/cg-runtime
-# /compiler/src/cg-rc
-# /compiler/src/h2m
-# /compiler/src/link
-# /compiler/src/util/sb.sb
-# /compiler/src/diag
-# /compiler/src/ck
-# /compiler/src/ck-sig
+# compiler/src/drv.build-ll
+# compiler/src/asp
+# compiler/src/ast
+# compiler/src/lx
+# compiler/src/ps
+# compiler/src/tok
+# compiler/src/mir
+# compiler/src/cg
+# compiler/src/cg-runtime
+# compiler/src/cg-rc
+# compiler/src/h2m
+# compiler/src/link
+# compiler/src/util/sb.sb
+# compiler/src/diag
+# compiler/src/ck
+# compiler/src/ck-sig
 
 ; 有 exit(E)：E 應變成合成 main 的回值；無 exit：合成字面量 0；
 ; 不支援的構造 ⇒ 誠實回空字串，不靜默產碼。

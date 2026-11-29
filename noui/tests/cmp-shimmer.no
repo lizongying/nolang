@@ -5,7 +5,7 @@
 ;
 ;   只 import app：`src/app.no` 聚合 components / cmp-scene，可直跑（无窗口）。
 ; ============================================================================
-# /noui/src/app
+# noui/src/app
 
 root = cmp-root()
 shm = cmp-shimmer()

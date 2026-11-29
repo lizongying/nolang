@@ -6,7 +6,7 @@
 ;
 ; 运行：../bin/no run -cc ./ccwrap.sh tests/cmp-scene-prims.no
 ; ============================================================================
-# /noui/src/cmp-scene
+# noui/src/cmp-scene
 
 print('=== cmp-scene-prims tests ===')
 

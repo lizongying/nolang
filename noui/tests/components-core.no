@@ -1,7 +1,7 @@
 ; 核心 10 组件深度交互测试
 ; 覆盖 hover/click/focus/键盘/勾选/值域，验证状态机而非仅构造。
 ;   cd noui && ../bin/no run -cc ./ccwrap.sh tests/components-core.no
-# /noui/src/components
+# noui/src/components
 
 ; ---- 1. Button：hover / click 计数 / disabled ----
 btn = cmp-button('OK')

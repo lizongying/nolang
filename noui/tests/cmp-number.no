@@ -16,7 +16,7 @@
 ; 运行：cd noui && ../bin/no build -cc ./ccwrap.sh -o dist/cmp-number tests/cmp-number.no
 ;       ./dist/cmp-number
 ; ============================================================================
-# /noui/src/cmp-scene
+# noui/src/cmp-scene
 
 cs-theme-init()
 

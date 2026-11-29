@@ -1164,4 +1164,11 @@ Erro ao sincronizar a dependência AST %s: módulo vazio
 
 `
   'zzcfoc04': 'criando diretório dist: %w'
+  '8patkcyi': `
+import %q: caminhos locais que começam com '/' não são mais permitidos; use um nome de pacote registrado em workspace.noml (ex.: 'nosql/src/ast')
+`
+  'g78j0ljm': `
+os valores de workspace.noml devem apontar para pacotes válidos (diretórios com package.noml); entradas inválidas:
+  %s
+`
 }

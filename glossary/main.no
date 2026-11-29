@@ -6,15 +6,15 @@
 ;    未使用的导入一律加 `_` 别名（`# path _`）：既是刻意保留导入的标记，
 ;    也抑制 checker 的 unimpuse hint。`drv` 本文件确有使用，保持裸导入。
 
-# /glossary/src/nav _
-# /glossary/src/db _
-# /glossary/src/jsono _
-# /glossary/src/jsonp _
-# /glossary/src/render _
-# /glossary/src/schema _
-# /glossary/src/mcp _
-# /glossary/src/mcph _
-# /glossary/src/drv
+# glossary/src/nav _
+# glossary/src/db _
+# glossary/src/jsono _
+# glossary/src/jsonp _
+# glossary/src/render _
+# glossary/src/schema _
+# glossary/src/mcp _
+# glossary/src/mcph _
+# glossary/src/drv
 
 code = drv.dispatch()
 exit(code)

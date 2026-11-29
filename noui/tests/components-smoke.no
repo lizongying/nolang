@@ -1,7 +1,7 @@
 ; noui 全目录组件 smoke 测试 —— 逐一构造 gpui-kit 的 83 个组件并断言
 ; 验证全目录 API 都能编译、构造、读回。运行：
 ;   cd noui && ../bin/no run -cc ./ccwrap.sh tests/components-smoke.no
-# /noui/src/components
+# noui/src/components
 
 ; ---------- A 基础（12）----------
 a1 = cmp-label('label')

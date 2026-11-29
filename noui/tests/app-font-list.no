@@ -15,7 +15,7 @@
 ;
 ; 运行：../bin/no run -cc ./ccwrap.sh tests/app-font-list.no
 ; ============================================================================
-# /noui/src/app
+# noui/src/app
 
 ZERO = 0
 ONE = 1

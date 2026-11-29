@@ -9,7 +9,7 @@
 # test/runner.str-eq
 # test/runner.failed-count
 # test/runner.summary
-# /compiler/src/diag
+# compiler/src/diag
 
 ; diag-test.no — compiler/src/diag.no 的單元測試
 ;

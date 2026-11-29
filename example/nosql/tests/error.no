@@ -1,5 +1,5 @@
-# /example/nosql/src/error codes
-# /example/nosql/src/test-support test-support
+# nosql/src/error codes
+# nosql/src/test-support test-support
 
 ctx = test-support.new()
 

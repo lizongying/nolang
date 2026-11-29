@@ -6,11 +6,11 @@
 ; ⚠️ 整数运算默认回 option<int>：每条算术陈述都要 #{overflow=wrap}；
 ;    索引读取 arr[i] 返回 ?T，需以值 match / ?= / place-match 显式消费。
 
-# /compiler/src/asp
-# /compiler/src/ast
-# /compiler/src/mir
-# /compiler/src/cg
-# /compiler/src/util/sb.sb
+# compiler/src/asp
+# compiler/src/ast
+# compiler/src/mir
+# compiler/src/cg
+# compiler/src/util/sb.sb
 
 ;
 ; 目标（M4-e，s55 首件 / s56 第二件 / s57 第三件）：把 ps.no 产出的 AST arena 降级成 cg.no 消费的 MIR 指令流，

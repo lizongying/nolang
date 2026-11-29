@@ -11,8 +11,8 @@
 ; ⚠️ 本模块刻意【惰性】：目前只被 compiler/tests/cg-runtime-test.no 引用，
 ;    尚未接入 MIR（M4-c 起由 cg.no 消费 IR 文本，M4-c 起由 MIR 分析喂事件）。
 
-# /compiler/src/util/sb.sb
-# /compiler/src/ix
+# compiler/src/util/sb.sb
+# compiler/src/ix
 
 ; 16 字节头 ABI 常量
 HDR-SIZE = 16

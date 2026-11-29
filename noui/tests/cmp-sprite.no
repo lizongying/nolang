@@ -8,7 +8,7 @@
 ; 需要在 noui 目录下跑（fixture 用相对路径 tests/fixtures/dot.png）：
 ;   ../bin/no run -cc ./ccwrap.sh tests/cmp-sprite.no
 ; ============================================================================
-# /noui/src/app
+# noui/src/app
 
 print('=== cmp-sprite tests ===')
 

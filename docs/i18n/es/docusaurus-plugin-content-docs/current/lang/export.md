@@ -105,8 +105,8 @@ secundarios: la importación sigue activa, la pista desaparece y el prefijo del 
 sigue siendo su ShortName habitual (`_` **no** es un alias de módulo).
 
 ```no
-# /glossary/src/nav _    ; conservar para generar los enlaces de nivel superior
-# /glossary/src/drv      ; usado aquí realmente, sin alias
+# glossary/src/nav _    ; conservar para generar los enlaces de nivel superior
+# glossary/src/drv      ; usado aquí realmente, sin alias
 code = drv.dispatch()
 ```
 

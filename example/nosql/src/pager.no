@@ -1,8 +1,8 @@
 ; SQLite page pager over the generic positional raw VFS. Dirty pages stay in a
 ; bounded cache until commit; truncation and fsync are explicit commit steps.
 
-# /example/nosql/src/cache
-# /example/nosql/src/error codes
+# nosql/src/cache
+# nosql/src/error codes
 # std/fs
 # std/fs/raw
 

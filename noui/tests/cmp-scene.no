@@ -2,7 +2,7 @@
 ; noui 组件渲染层测试（阶段 8）—— cmp-scene.no 纯逻辑验证
 ; 布局 / Scene 发射 / 命中测试 / 尺寸测算，无窗口依赖，no run 直接跑。
 ; ============================================================================
-# /noui/src/cmp-scene
+# noui/src/cmp-scene
 
 print('=== cmp-scene tests ===')
 

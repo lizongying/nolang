@@ -11,7 +11,7 @@
 ; 退出：ESC / q / 帧数上限（OT-MAX-FRAMES）。
 ; 运行：../bin/no run -cc ./ccwrap.sh tests/main-otp.no
 ; ============================================================================
-# /noui/src/app
+# noui/src/app
 
 OT-DIG = '0123456789'
 OT-MAX-FRAMES = 900

@@ -11,8 +11,8 @@
 ;
 ; 运行：../bin/no run -cc ./ccwrap.sh tests/dv-style.no
 ; ============================================================================
-# /noui/src/cmp-scene
-# /noui/src/dv
+# noui/src/cmp-scene
+# noui/src/dv
 
 print('=== dv-style tests ===')
 

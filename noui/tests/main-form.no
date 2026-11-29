@@ -11,7 +11,7 @@
 ; 退出：ESC / 窗口关闭 / 按 q / 帧数上限（FORM-MAX-FRAMES，防挂死）。
 ; 运行：../bin/no run -cc ./ccwrap.sh tests/main-form.no
 ; ============================================================================
-# /noui/src/app
+# noui/src/app
 
 ; ---- 键盘字符表（顶层 str 全局）----
 FORM-AZ = 'abcdefghijklmnopqrstuvwxyz'

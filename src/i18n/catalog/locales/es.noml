@@ -1169,4 +1169,11 @@ Error al sincronizar la dependencia AST %s: módulo vacío
 
 `
   'zzcfoc04': 'creando el directorio dist: %w'
+  '8patkcyi': `
+import %q: ya no se permiten rutas locales que empiezan con '/'; use un nombre de paquete registrado en workspace.noml (p. ej. 'nosql/src/ast')
+`
+  'g78j0ljm': `
+los valores de workspace.noml deben apuntar a paquetes válidos (directorios con package.noml); entradas no válidas:
+  %s
+`
 }

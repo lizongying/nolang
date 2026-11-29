@@ -2,11 +2,11 @@
 ; DISTINCT, stable ordering, and LIMIT/OFFSET. Joins and CTEs remain explicit errors
 ; until their planner/executor semantics are implemented.
 
-# /example/nosql/src/db
-# /example/nosql/src/expr
-# /example/nosql/src/ops
-# /example/nosql/src/analyzer
-# /example/nosql/src/error codes
+# nosql/src/db
+# nosql/src/expr
+# nosql/src/ops
+# nosql/src/analyzer
+# nosql/src/error codes
 
 exec-group {
     keys []sql-value

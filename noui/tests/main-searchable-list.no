@@ -13,7 +13,7 @@
 ; 退出：ESC / q / 帧数上限（RT-MAX-FRAMES）。
 ; 运行：../bin/no run -cc ./ccwrap.sh tests/main-searchable-list.no
 ; ============================================================================
-# /noui/src/app
+# noui/src/app
 
 RT-MAX-FRAMES = 900
 

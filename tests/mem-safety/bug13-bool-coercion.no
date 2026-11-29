@@ -8,7 +8,7 @@
 ; checked bit widths (1 < 64) and tried to zext i1→i64, but the actual
 ; SSA value was i64 (from voidSingleOutput load), not i1 → LLVM type error.
 
-# /tests/mem-safety/bug13-helper
+# tests/mem-safety/bug13-helper
 
 ; Step 1: Get a str from a cross-module call
 ch = bug13-helper.compute-str('commit')

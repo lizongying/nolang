@@ -10,9 +10,9 @@
 # test/runner.is-true
 # test/runner.failed-count
 # test/runner.summary
-# /compiler/src/asp
-# /compiler/src/ast
-# /compiler/src/util/sb.sb
+# compiler/src/asp
+# compiler/src/ast
+# compiler/src/util/sb.sb
 
 ; ast-test.no — compiler/src/ast.no 的單元測試
 ;

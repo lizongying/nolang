@@ -15,7 +15,7 @@
 # test/runner.str-eq
 # test/runner.failed-count
 # test/runner.summary
-# /compiler/src/tok
+# compiler/src/tok
 
 ; 編號（iota 順序，錯一位就會讓 L1 全線 DIFF）
 ...

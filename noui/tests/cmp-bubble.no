@@ -16,7 +16,7 @@
 ; 运行：cd noui && ../bin/no build -cc ./ccwrap.sh -o dist/cmp-bubble tests/cmp-bubble.no
 ;       ./dist/cmp-bubble
 ; ============================================================================
-# /noui/src/cmp-scene
+# noui/src/cmp-scene
 
 cs-theme-init()
 

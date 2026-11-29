@@ -1,8 +1,8 @@
-# /example/nosql/src/test-support test-support
-# /example/nosql/src/ast
-# /example/nosql/src/parser
-# /example/nosql/src/schema
-# /example/nosql/src/analyzer
+# nosql/src/test-support test-support
+# nosql/src/ast
+# nosql/src/parser
+# nosql/src/schema
+# nosql/src/analyzer
 
 CTX = test-support.new()
 

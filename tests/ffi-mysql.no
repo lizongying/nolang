@@ -8,7 +8,7 @@
 ; 執行前需建立資料庫 testdb 並設定 root/secret 帳密，DSN 格式：
 ;   user:password@host[:port]/dbname   （port 預設 3306）
 
-# /example/mysql-driver/src/mysql
+# mysql-driver/src/mysql
 # std/database/sql
 
 ; 測試 1: 以 DSN 連線

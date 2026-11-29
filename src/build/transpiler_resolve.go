@@ -202,13 +202,23 @@ func (t *Transpiler) resolveUseWithExportFilter(use *parser.UseStatement, filter
 		return nil, i18n.Errorf("wlbc2ct9", "import %q: relative paths (./ ../) are not allowed in source code; use workspace alias or remote package identifier instead", path)
 	}
 
-	// 本地模塊：/path → 先嘗試依賴匹配，再回退到相對於 workspace 根目錄的路徑解析
+	// `/` 開頭的 workspace 相對本地地址在 CLI 嚴格模式下停用：源碼中的 `#`
+	// 導入必須以包名（workspace.noml 中註冊的短名）或 std/ / js/ / npm/ 等
+	// 命名空間開頭。build / run / test / vet 四個公開入口一致開啟嚴格模式。
+	//
+	// 寬鬆模式（enforcePackageImports == false）保留原解析，唯一理由是保護
+	// 編譯器自身的測試夾具：大量測試以 `# /tmp-mod` 形式驗證跨模組合併 /
+	// transitive import 等底層機制，其 workspace 根是沒有註冊包名的臨時目錄，
+	// 遷移成包名會失去測試意義。使用者沒有關閉此開關的選項。
 	if strings.HasPrefix(path, "/") {
-		// 先嘗試作為依賴鍵匹配（如 "/example/test2/utils.greet" 匹配依賴 "/example/test2"）
+		if enforcePackageImports {
+			return nil, i18n.Errorf("8patkcyi",
+				"import %q: local paths starting with '/' are no longer allowed; use a package name registered in workspace.noml (e.g. 'nosql/src/ast') instead", path)
+		}
+		// 寬鬆模式（僅編譯器自身測試夾具）：保留原有的本地路徑解析，先嘗試
+		// 依賴鍵匹配，再回退到相對於 workspace 根目錄的直接路徑。
 		if t.pkg != nil && len(t.pkg.Dependencies) > 0 {
 			if key, ver, matched := t.pkg.MatchDependency(path); matched {
-				// 預編 AST 依賴（nogit@host/owner/repo）不落原始碼，直接從
-				// <tool>-ast.zip 取回解碼後的 AST。
 				if prog, ok, err := t.resolveASTDependency(key, ver, path, use.Function); ok {
 					return prog, err
 				}
@@ -221,14 +231,11 @@ func (t *Transpiler) resolveUseWithExportFilter(use *parser.UseStatement, filter
 				}
 			}
 		}
-		// 回退：相對於 workspace 根目錄的直接路徑
 		relPath := strings.TrimPrefix(path, "/")
 		fullPath := pkg.ResolveToWorkspaceRoot(t.workspaceRoot(), relPath)
 		if !strings.HasSuffix(fullPath, ".no") {
 			fullPath = fullPath + ".no"
 		}
-		// .noml 直接引入：同名 .no 不存在時，把 noml 重建為 nolang 源碼
-		// （結構體名 = 文件名，見 noml_import.go）。
 		if nomlPath := nomlImportPath(fullPath); nomlPath != "" {
 			return t.resolveNomlFile(nomlPath)
 		}

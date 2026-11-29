@@ -1164,4 +1164,11 @@ Check successful: %s
 
 `
   'zzcfoc04': '建立 dist 目錄失敗: %w'
+  '8patkcyi': `
+import %q: 不再允許以 '/' 開頭的本機路徑；請改用 workspace.noml 中註冊的套件名稱（例如 'nosql/src/ast'）
+`
+  'g78j0ljm': `
+workspace.noml 的值必須指向合法的套件（含 package.noml 的目錄）；無效條目：
+  %s
+`
 }

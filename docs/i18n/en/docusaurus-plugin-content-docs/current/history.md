@@ -6,6 +6,16 @@ sidebar_position: 2
 
 This page collects Nolang release records for each version, kept consistent with the root `HISTORY.md`.
 
+## v0.4.41
+
+- feat(core): prioritize reusing standard library and nohub community packages before self-implementation
+- feat(build): resolve import paths from package.noml names with workspace.noml overrides
+- feat(build): enforce package-name imports from the CLI and validate workspace.noml values point to valid packages
+- refactor(source): migrate module and export paths from workspace-relative addresses to package names across the project
+- docs: update module import examples to the package-name form and refresh glossary syntax entries
+- chore(i18n): add locale strings for package-name import enforcement and workspace validation diagnostics
+- test: cover package-name alias resolution, workspace validation and strict import path enforcement
+
 ## v0.4.40
 
 - fix(wasm): keep scalar nil literal comparisons live so playground option-match arm fires

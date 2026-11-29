@@ -1,11 +1,11 @@
 ; SQLite table B-trees: leaf/interior pages, rowid cells, local payload rules,
 ; overflow chains, and record decoding. Index pages are added on the same codec.
 
-# /example/nosql/src/cache
-# /example/nosql/src/codec
-# /example/nosql/src/pager
-# /example/nosql/src/schema
-# /example/nosql/src/value
+# nosql/src/cache
+# nosql/src/codec
+# nosql/src/pager
+# nosql/src/schema
+# nosql/src/value
 
 btree-write-result {
     valid(root i64),

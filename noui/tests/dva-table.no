@@ -22,7 +22,7 @@
 ;
 ; 运行：../bin/no run -cc ./ccwrap.sh tests/dva-table.no
 ; ============================================================================
-# /noui/src/dv-app
+# noui/src/dv-app
 
 dv-app-view = () (page i64) {
     page = -1

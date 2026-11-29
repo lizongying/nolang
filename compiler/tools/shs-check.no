@@ -11,8 +11,8 @@
 ;    本檔曾因兩個自身缺陷而靜默誤報「0 違規」，詳見 `shs-mask` 與
 ;    `shs-sort-strs` 的註解 —— 驗證器必須先證明它**會壞**。
 
-# /compiler/src/util/sb.sb
-# /compiler/src/ix
+# compiler/src/util/sb.sb
+# compiler/src/ix
 
 ;
 ; 構建：  ./bin/no build -o /tmp/shs-check compiler/tools/shs-check.no

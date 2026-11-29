@@ -17,8 +17,8 @@
 # test/runner.str-eq
 # test/runner.failed-count
 # test/runner.summary
-# /compiler/src/tok
-# /compiler/src/lx
+# compiler/src/tok
+# compiler/src/lx
 
 ; lx-test.no — compiler/src/lx 的 scan-all 單元測試
 ;

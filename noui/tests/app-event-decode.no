@@ -9,7 +9,7 @@
 ;
 ; 运行：../bin/no run -cc ./ccwrap.sh tests/app-event-decode.no
 ; ============================================================================
-# /noui/src/app
+# noui/src/app
 
 B256 = 256
 B32 = 4294967296

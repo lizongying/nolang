@@ -12,7 +12,7 @@
 ;
 ; 运行：../bin/no run -cc ./ccwrap.sh tests/dva-drop.no
 ; ============================================================================
-# /noui/src/dv-app
+# noui/src/dv-app
 
 ; 观察回调出口：记录收到的 DV-A-DROP 次数与落点 key
 DVA-TST []i64 = [0, 0]

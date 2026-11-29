@@ -1,6 +1,6 @@
-# /example/nosql/src/codec
-# /example/nosql/src/value
-# /example/nosql/src/test-support test-support
+# nosql/src/codec
+# nosql/src/value
+# nosql/src/test-support test-support
 
 CTX = test-support.new()
 

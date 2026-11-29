@@ -15,7 +15,7 @@
 ;
 ; 运行：cd noui && ../bin/no run -cc ./ccwrap.sh tests/cmp-tree.no
 ; ============================================================================
-# /noui/src/components
+# noui/src/components
 
 ; ---- 1. 构造：空树 ----
 t1 = cmp-tree()

@@ -22,7 +22,7 @@
 ; 运行：cd noui && ../bin/no build -cc ./ccwrap.sh -o dist/cmp-rating tests/cmp-rating.no
 ;       ./dist/cmp-rating
 ; ============================================================================
-# /noui/src/cmp-scene
+# noui/src/cmp-scene
 
 cs-theme-init()
 

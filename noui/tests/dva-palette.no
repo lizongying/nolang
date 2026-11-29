@@ -27,7 +27,7 @@
 ;
 ; 运行：../bin/no run -cc ./ccwrap.sh tests/dva-palette.no
 ; ============================================================================
-# /noui/src/dv-app
+# noui/src/dv-app
 
 dv-app-view = () (page i64) {
     page = p-page()

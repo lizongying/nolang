@@ -180,8 +180,8 @@
 ; 退出：ESC / 窗口关闭 / 按 q / 帧数上限（防挂死）。
 ; 运行：../bin/no run -cc ./ccwrap.sh tests/main-dv.no
 ; ============================================================================
-# /noui/src/dv-app
-# /noui/src/dv
+# noui/src/dv-app
+# noui/src/dv
 
 ; ---- 状态槽位：一帧状态集中在一个数组池里（规避标量全局写回缺陷）----
 ; 帧数与累计调和操作数不再占状态槽 —— dva-run 自己维护（dva-frames() / dva-ops()）。

@@ -1,5 +1,5 @@
-# /example/nosql/src/value
-# /example/nosql/src/test-support test-support
+# nosql/src/value
+# nosql/src/test-support test-support
 
 ctx = test-support.new()
 

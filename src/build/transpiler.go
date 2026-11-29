@@ -15,6 +15,19 @@ import (
 	"github.com/lizongying/nolang/parser"
 )
 
+// enforcePackageImports 控制 `#` 導入是否強制以包名開頭（禁止 `/` 開頭的
+// workspace 相對本地地址）。由 CLI 命令層在進入前端前呼叫
+// SetEnforcePackageImports(true) 開啟；直接呼叫 Transpiler.Compile 的編譯器
+// 測試夾具不開啟，以保留對 `# /tmp-mod` 這類本地路徑的支援。
+// 寫入只發生在命令分派階段（單一執行緒），之後各 goroutine 唯讀，無資料競爭。
+var enforcePackageImports bool
+
+// SetEnforcePackageImports 設定 `#` 導入的嚴格模式。CLI build / run / test /
+// vet 入口傳入 true；編譯器自身單元測試不呼叫（預設 false）。
+func SetEnforcePackageImports(enforce bool) {
+	enforcePackageImports = enforce
+}
+
 type Transpiler struct {
 	pkg        *Package // 當前套件（用於路徑解析）
 	sourcePath string   // 當前編譯的源碼檔案路徑（用於 std 庫檢測）

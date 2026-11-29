@@ -24,7 +24,7 @@
 ;
 ; 运行：../bin/no run -cc ./ccwrap.sh tests/dva-dock.no
 ; ============================================================================
-# /noui/src/dv-app
+# noui/src/dv-app
 
 print('=== dva-dock tests ===')
 

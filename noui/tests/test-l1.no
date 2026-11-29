@@ -1,7 +1,7 @@
 ; noui L1 层集成测试（几何 + 实体注册表）
 
-# /noui/src/geom
-# /noui/src/entity
+# noui/src/geom
+# noui/src/entity
 
 print('=== geom tests ===')
 

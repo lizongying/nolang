@@ -23,7 +23,7 @@
 n = db.count()
 `
       example: `
-# /glossary/src/render
+# glossary/src/render
 print(render.get-md(idx))
 `
       related: ['syntax-import', 'two-pass-loading', 'symbol-overloading', 'cross-module-field-access']

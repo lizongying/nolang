@@ -18,21 +18,21 @@
 ;    `# /path/mod.Type` 是【型別】導入形式（配 `<Type>.<method>` 呼叫）；
 ;    lx.no 沒有宣告結構體，用型別形式會得到 `unknown callee lx.dump`。
 
-# /compiler/src/lx
-# /compiler/src/ast
-# /compiler/src/ps
-# /compiler/src/asp
-# /compiler/src/diag
-# /compiler/src/ck
-# /compiler/src/ck-sig
-# /compiler/src/mir
-# /compiler/src/cg
-# /compiler/src/cg-runtime
-# /compiler/src/cg-rc
-# /compiler/src/h2m
-# /compiler/src/link
-# /compiler/src/util/sb.sb
-# /compiler/src/ix
+# compiler/src/lx
+# compiler/src/ast
+# compiler/src/ps
+# compiler/src/asp
+# compiler/src/diag
+# compiler/src/ck
+# compiler/src/ck-sig
+# compiler/src/mir
+# compiler/src/cg
+# compiler/src/cg-runtime
+# compiler/src/cg-rc
+# compiler/src/h2m
+# compiler/src/link
+# compiler/src/util/sb.sb
+# compiler/src/ix
 
 ; ⚠️ 本檔的 drv.* 是**含點的自由函式**（沒有宣告 struct drv），因此受 SHS S6
 ;    約束：每個定義的 out-param 至多 1 個，否則執行期 SIGSEGV。見 docs 附錄 A.6。

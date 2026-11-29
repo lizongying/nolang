@@ -7,8 +7,8 @@
 ;
 ; 运行：../bin/no run -cc ./ccwrap.sh tests/dv-layout.no
 ; ============================================================================
-# /noui/src/cmp-scene
-# /noui/src/dv
+# noui/src/cmp-scene
+# noui/src/dv
 
 print('=== dv-layout tests ===')
 

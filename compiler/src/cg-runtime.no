@@ -8,10 +8,10 @@
 ; ⚠️ 本模块刻意【惰性】：目前只被 compiler/tests/cg-runtime-test.no 引用，
 ;    尚未接入任何真实发射路径（M4-b 起由 cg.no 消费）。
 
-# /compiler/src/util/sb.sb
-# /compiler/src/cg-rc
-# /compiler/src/mir
-# /compiler/src/ix
+# compiler/src/util/sb.sb
+# compiler/src/cg-rc
+# compiler/src/mir
+# compiler/src/ix
 
 ; ty-name：型别码 → LLVM 型名。**全库唯一**的一份映射（s32 从 cg.no 迁到这里：
 ;   struct 型别声明也要用它，而声明属于模块级装配点，不能反向依赖发射器）。

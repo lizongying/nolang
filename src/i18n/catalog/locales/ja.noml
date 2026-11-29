@@ -1171,4 +1171,11 @@ AST 依存 %s の同期エラー: モジュールが空です
 
 `
   'zzcfoc04': 'dist ディレクトリの作成: %w'
+  '8patkcyi': `
+import %q: '/' で始まるローカルパスは使用できません。workspace.noml に登録されたパッケージ名（例: 'nosql/src/ast'）を使用してください
+`
+  'g78j0ljm': `
+workspace.noml の値は有効なパッケージ（package.noml を含むディレクトリ）を指す必要があります。無効なエントリ:
+  %s
+`
 }

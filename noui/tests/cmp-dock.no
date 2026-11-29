@@ -31,8 +31,8 @@
 ; 运行：cd noui && ../bin/no build -cc ./ccwrap.sh -o dist/cmp-dock tests/cmp-dock.no
 ;       DYLD_LIBRARY_PATH=... SDL_VIDEODRIVER=dummy ./dist/cmp-dock
 ; ============================================================================
-# /noui/src/components
-# /noui/src/cmp-scene
+# noui/src/components
+# noui/src/cmp-scene
 
 print('=== cmp-dock tests ===')
 

@@ -1,12 +1,12 @@
 ; Catalog-backed in-memory statement execution. This is the semantic baseline:
 ; statements are analyzed and executed in order so DDL is visible to later DML.
 
-# /example/nosql/src/db
-# /example/nosql/src/expr
-# /example/nosql/src/analyzer
-# /example/nosql/src/parser
-# /example/nosql/src/select
-# /example/nosql/src/error codes
+# nosql/src/db
+# nosql/src/expr
+# nosql/src/analyzer
+# nosql/src/parser
+# nosql/src/select
+# nosql/src/error codes
 
 memory-db.fail = (message str, offset i64) {
     .result.is-ok() == false -> return

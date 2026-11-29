@@ -1,1 +1,1 @@
-@ /src/utils.greet a
+@ test1/src/utils.greet a

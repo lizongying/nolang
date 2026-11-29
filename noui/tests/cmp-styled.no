@@ -8,7 +8,7 @@
 ;     cd noui && ../bin/no build -cc ./ccwrap.sh -o dist/_t tests/cmp-styled.no
 ;     DYLD_LIBRARY_PATH=... SDL_VIDEODRIVER=dummy ... ./dist/_t
 ; ============================================================================
-# /noui/src/app
+# noui/src/app
 
 ; 注意挂载顺序：CHILD-IDX 要求同一父节点的直接子节点在扁平数组里**连续**，
 ; 所以先把子树的子节点建完、再挂到父节点上，最后挂其余兄弟叶子。

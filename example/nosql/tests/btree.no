@@ -1,8 +1,8 @@
-# /example/nosql/src/btree
-# /example/nosql/src/pager
-# /example/nosql/src/schema
-# /example/nosql/src/test-support test-support
-# /example/nosql/src/value
+# nosql/src/btree
+# nosql/src/pager
+# nosql/src/schema
+# nosql/src/test-support test-support
+# nosql/src/value
 # std/fs
 
 CTX = test-support.new()

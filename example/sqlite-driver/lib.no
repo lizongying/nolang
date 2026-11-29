@@ -1,5 +1,5 @@
 ; Export declarations
-@ /src/sqlite.db-sqlite
-@ /src/sqlite.rows-sqlite
-@ /src/sqlite.stmt-sqlite
-@ /src/sqlite.open
+@ sqlite-driver/src/sqlite.db-sqlite
+@ sqlite-driver/src/sqlite.rows-sqlite
+@ sqlite-driver/src/sqlite.stmt-sqlite
+@ sqlite-driver/src/sqlite.open

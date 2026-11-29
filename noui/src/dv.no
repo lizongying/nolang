@@ -37,8 +37,8 @@
 ;
 ; 命名约束：模块级数据一律大写；计数器走数组槽，规避标量全局写回缺陷。
 ; ============================================================================
-# /noui/src/components
-# /noui/src/cmp-scene
+# noui/src/components
+# noui/src/cmp-scene
 
 ; ---------- 视图节点 SoA 池 ----------
 DV-KIND []i64 = with-len(0)

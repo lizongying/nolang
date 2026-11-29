@@ -4,20 +4,20 @@
 ; ⚠️ 本檔只用於 `drv.pkg-ll` 的整包降級測試，不是真正的編譯入口（真入口是 compiler/main.no，
 ;   其 main 含 `drv.dispatch()` 跨模組呼叫，須切片 5 才能產 @main）。
 
-# /compiler/src/drv.dispatch
-# /compiler/src/ix
-# /compiler/src/asp
-# /compiler/src/ast
-# /compiler/src/lx
-# /compiler/src/ps
-# /compiler/src/tok
-# /compiler/src/mir
-# /compiler/src/cg
-# /compiler/src/cg-runtime
-# /compiler/src/cg-rc
-# /compiler/src/h2m
-# /compiler/src/link
-# /compiler/src/util/sb.sb
-# /compiler/src/diag
-# /compiler/src/ck
-# /compiler/src/ck-sig
+# compiler/src/drv.dispatch
+# compiler/src/ix
+# compiler/src/asp
+# compiler/src/ast
+# compiler/src/lx
+# compiler/src/ps
+# compiler/src/tok
+# compiler/src/mir
+# compiler/src/cg
+# compiler/src/cg-runtime
+# compiler/src/cg-rc
+# compiler/src/h2m
+# compiler/src/link
+# compiler/src/util/sb.sb
+# compiler/src/diag
+# compiler/src/ck
+# compiler/src/ck-sig

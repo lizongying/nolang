@@ -7,7 +7,7 @@
 ;
 ; 运行：../bin/no run -cc ./ccwrap.sh tests/dva-default-submit.no
 ; ============================================================================
-# /noui/src/dv-app
+# noui/src/dv-app
 
 CLICKS []i64 = with-len(1)
 S []i64 = with-len(8)

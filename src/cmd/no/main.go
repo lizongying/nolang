@@ -3148,7 +3148,33 @@ func leadingWhitespace(s string) string {
 	return s[:len(s)-len(strings.TrimLeft(s, " \t"))]
 }
 
+// prepareCLICompile 在真实编译命令（build / run / test / vet）進入前端前做
+// 兩件事：
+//  1. 開啟 `#` 導入的嚴格模式（必須以包名開頭，禁止 `/` 本地地址）；
+//  2. 校驗 workspace.noml 的每個映射值都指向含 package.noml 的合法 package。
+//
+// 從目前工作目錄向上找 workspace 根；找不到 workspace.noml 時不校驗。校驗
+// 失敗直接以非零碼結束。此函式只由 CLI 命令層呼叫——編譯器自身的單元測試
+// 直接呼叫 Transpiler.Compile，不開啟嚴格模式，以保留對 `# /tmp-mod` 這類
+// 本地路徑夾具的支援（這些夾具驗證的是編譯器底層跨模組機制，非使用者專案）。
+func prepareCLICompile() {
+	nbuild.SetEnforcePackageImports(true)
+	cwd, err := os.Getwd()
+	if err != nil {
+		return
+	}
+	wsRoot, ok := pkg.FindWorkspaceRoot(cwd)
+	if !ok {
+		return
+	}
+	if err := pkg.ValidateWorkspacePackages(wsRoot); err != nil {
+		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+		os.Exit(1)
+	}
+}
+
 func buildCommand(args []string) {
+	prepareCLICompile()
 	nbuild.ClearCaches()
 	// Extract -ld-KEY=VALUE pairs before flag parsing
 	ldFlags, args := parseLDFlags(args)
@@ -3326,6 +3352,7 @@ func buildCommand(args []string) {
 }
 
 func runCommand(args []string) {
+	prepareCLICompile()
 	nbuild.ClearCaches()
 	// Extract -ld-KEY=VALUE pairs before flag parsing
 	ldFlags, args := parseLDFlags(args)
@@ -3655,6 +3682,7 @@ func packageDirForInput(inputPath string, isDir bool) string {
 }
 
 func testCommand(args []string) {
+	prepareCLICompile()
 	nbuild.ClearCaches()
 	// Extract -ld-KEY=VALUE pairs before flag parsing
 	ldFlags, args := parseLDFlags(args)
@@ -3905,6 +3933,7 @@ func testCommand(args []string) {
 }
 
 func vetCommand(args []string) {
+	prepareCLICompile()
 	nbuild.ClearCaches()
 	fs := flag.NewFlagSet("vet", flag.ExitOnError)
 	reuseStdAST := fs.Bool("reuse-std-ast", false, i18n.P("m13ljyfp", "reuse already-parsed std Program AST for 'no vet src/std' (experimental, skips re-parsing each std module)"))

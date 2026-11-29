@@ -105,8 +105,8 @@ ses effets de bord : l'import reste actif, l'indice disparaît et le préfixe du
 reste son ShortName habituel (`_` n'est **pas** un alias de module).
 
 ```no
-# /glossary/src/nav _    ; conservé pour générer les liaisons de niveau supérieur
-# /glossary/src/drv      ; réellement utilisé ici, sans alias
+# glossary/src/nav _    ; conservé pour générer les liaisons de niveau supérieur
+# glossary/src/drv      ; réellement utilisé ici, sans alias
 code = drv.dispatch()
 ```
 

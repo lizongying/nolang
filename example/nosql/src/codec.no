@@ -1,6 +1,6 @@
 ; SQLite variable-length integers, serial types, and record encoding.
 
-# /example/nosql/src/value
+# nosql/src/value
 
 varint-result {
     valid(value i64, next i64),

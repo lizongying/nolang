@@ -1,10 +1,10 @@
-# /example/nosql/src/test-support test-support
-# /example/nosql/src/ast
-# /example/nosql/src/parser
-# /example/nosql/src/db
-# /example/nosql/src/exec
-# /example/nosql/src/value
-# /example/nosql/src/error codes
+# nosql/src/test-support test-support
+# nosql/src/ast
+# nosql/src/parser
+# nosql/src/db
+# nosql/src/exec
+# nosql/src/value
+# nosql/src/error codes
 
 CTX = test-support.new()
 DB = new-memory-db()

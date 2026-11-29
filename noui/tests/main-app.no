@@ -39,7 +39,7 @@ _noui-delay = (ms i32) ()
 #{c}
 _noui-version = () (v str)
 
-# /noui/src/cmp-scene
+# noui/src/cmp-scene
 
 ; 字体是否可用（1=TTF 渲染，0=SDL DebugText 回退）
 APP-FONT []i64 = with-len(1)

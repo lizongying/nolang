@@ -7,12 +7,12 @@
 # test/runner.str-eq
 # test/runner.failed-count
 # test/runner.summary
-# /compiler/src/asp
-# /compiler/src/ast
-# /compiler/src/lx
-# /compiler/src/tok
-# /compiler/src/ps
-# /compiler/src/ck
+# compiler/src/asp
+# compiler/src/ast
+# compiler/src/lx
+# compiler/src/tok
+# compiler/src/ps
+# compiler/src/ck
 
 ; ck-test.no — compiler/src/ck.no（M3-c s13 checker 骨架首族 `'X' is not defined`）單測
 ;

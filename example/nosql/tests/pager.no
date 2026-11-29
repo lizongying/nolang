@@ -1,5 +1,5 @@
-# /example/nosql/src/pager
-# /example/nosql/src/test-support test-support
+# nosql/src/pager
+# nosql/src/test-support test-support
 # std/fs
 # std/os
 

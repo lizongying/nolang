@@ -1,5 +1,5 @@
-# /example/nosql/src/test-support test-support
-# /example/nosql/src/ast
+# nosql/src/test-support test-support
+# nosql/src/ast
 
 CTX = test-support.new()
 program = new-sql-program()

@@ -11,8 +11,8 @@
 # test/runner.eq
 # test/runner.failed-count
 # test/runner.summary
-# /compiler/src/cg-runtime
-# /compiler/src/cg-rc
+# compiler/src/cg-runtime
+# compiler/src/cg-rc
 
 ; 类型/声明
 ...

@@ -1,5 +1,5 @@
 ; Export declarations
-@ /example/mysql-driver/src/mysql.db-mysql
-@ /example/mysql-driver/src/mysql.rows-mysql
-@ /example/mysql-driver/src/mysql.stmt-mysql
-@ /example/mysql-driver/src/mysql.open
+@ mysql-driver/src/mysql.db-mysql
+@ mysql-driver/src/mysql.rows-mysql
+@ mysql-driver/src/mysql.stmt-mysql
+@ mysql-driver/src/mysql.open

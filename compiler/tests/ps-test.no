@@ -21,11 +21,11 @@
 # test/runner.is-true
 # test/runner.failed-count
 # test/runner.summary
-# /compiler/src/asp
-# /compiler/src/ast
-# /compiler/src/lx
-# /compiler/src/tok
-# /compiler/src/ps
+# compiler/src/asp
+# compiler/src/ast
+# compiler/src/lx
+# compiler/src/tok
+# compiler/src/ps
 
 ; ps-test.no — compiler/src/ps 的 parser 迴歸測試
 ;

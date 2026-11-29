@@ -8,7 +8,7 @@
 ; 默认走 SDL_Render 软件后端，dummy 视频驱动下也可跑：
 ;   ../bin/no run -cc ./ccwrap.sh tests/app-draw-prims.no
 ; ============================================================================
-# /noui/src/app
+# noui/src/app
 
 print('=== app-draw-prims tests ===')
 

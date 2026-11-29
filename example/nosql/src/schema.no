@@ -1,8 +1,8 @@
 ; In-memory schema catalog. Tables and rows are value-owned; mutations replace
 ; complete vector elements so the catalog remains valid under Nolang move rules.
 
-# /example/nosql/src/ast
-# /example/nosql/src/value
+# nosql/src/ast
+# nosql/src/value
 
 db-column {
     name str

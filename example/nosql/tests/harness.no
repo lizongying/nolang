@@ -1,4 +1,4 @@
-# /example/nosql/src/test-support test-support
+# nosql/src/test-support test-support
 
 ctx = test-support.new()
 ctx.check(true, 'successful assertion is counted')

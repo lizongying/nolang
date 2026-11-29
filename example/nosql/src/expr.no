@@ -1,9 +1,9 @@
 ; Deterministic SQL expression evaluation over the flat arena. The context owns
 ; the current source rows and is reused for projections, predicates, and ordering.
-# /example/nosql/src/ast
-# /example/nosql/src/schema
-# /example/nosql/src/value
-# /example/nosql/src/ops
+# nosql/src/ast
+# nosql/src/schema
+# nosql/src/value
+# nosql/src/ops
 
 exec-source {
     table-name str

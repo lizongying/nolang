@@ -5,6 +5,7 @@ import (
 	"os"
 	pathpkg "path"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 
@@ -396,6 +397,56 @@ func loadWorkspaceMap(workspaceRoot string) (WorkspaceMap, error) {
 	}
 
 	return ws, nil
+}
+
+// ValidateWorkspacePackages 校驗 workspace.noml 的每個映射值都指向一個合法
+// package：目標目錄必須存在，且目錄內必須有 package.noml。
+//
+// 這是「workspace.noml 的值必須是合法 package」這條語言規則的執行點。与
+// loadWorkspaceMap 的分離是刻意的：後者被大量使用佔位路徑（如 `{ test: '.' }`）
+// 的單元測試與 AST 依賴本機覆寫呼叫，若在那裡強制校驗會破壞這些語義；真正的
+// 編譯命令（build / run / test / vet）在進入前端前呼叫本函式，得到一致且
+// 明確的錯誤訊息。
+//
+// 回傳的錯誤彙總所有非法條目，方便一次修正整個 workspace.noml；全部合法
+// 時回傳 nil。沒有 workspace.noml（wsRoot 為空或檔案不存在）時也回傳 nil。
+func ValidateWorkspacePackages(workspaceRoot string) error {
+	if workspaceRoot == "" {
+		return nil
+	}
+	wsFile := filepath.Join(workspaceRoot, WorkspaceFileName)
+	if _, err := os.Stat(wsFile); err != nil {
+		return nil // 沒有 workspace.noml：無需校驗
+	}
+	ws, err := loadWorkspaceMap(workspaceRoot)
+	if err != nil {
+		return err
+	}
+	var invalid []string
+	// 排序鍵，讓錯誤訊息穩定可再現。
+	keys := make([]string, 0, len(ws))
+	for k := range ws {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for _, key := range keys {
+		value := ws[key]
+		dir, ok := resolveWorkspaceMapValue(value, workspaceRoot)
+		if !ok {
+			invalid = append(invalid, fmt.Sprintf("%q -> %q: directory not found", key, value))
+			continue
+		}
+		if _, statErr := os.Stat(filepath.Join(dir, PackageManifestName)); statErr != nil {
+			invalid = append(invalid, fmt.Sprintf("%q -> %q: %s not found in mapped directory",
+				key, value, PackageManifestName))
+		}
+	}
+	if len(invalid) == 0 {
+		return nil
+	}
+	return i18n.Errorf("g78j0ljm",
+		"workspace.noml values must map to valid packages (directories containing package.noml); invalid entries:\n  %s",
+		strings.Join(invalid, "\n  "))
 }
 
 // LoadWorkspace 載入 workspace.noml（優先使用快取）
@@ -798,22 +849,101 @@ func resolveWorkspaceChain(key, workspaceRoot string, ws WorkspaceMap, visitStac
 	return localDir, true, nil
 }
 
-// ResolveWorkspaceAlias 把 workspace.noml 中註冊的短名（或完整鍵）解析成
-// 本地套件目錄。與 Package.MatchDependency 不同，此處不要求該名字也出現在
-// package.noml 的 dependencies 裡 —— workspace.noml 本身就是本地包的權威映射，
-// 這正是 `# test/assert` 中 `test` 能被解析到 `/test` 的依據。
+// ResolveWorkspaceAlias 把別名解析成工作區內的本地套件目錄，供
+// `# 包名/路徑` 形式的導入使用。解析順序：
 //
-// 解析沿用 resolveWorkspaceChain，因此支援多層 workspace.noml 映射鏈與循環
-// 偵測；找不到映射時回報 ("", false)。
+//  1. 先查各套件自己的 package.noml name —— 每個包宣告的 name 就是它的預設
+//     別名，大多數包僅靠 name 就能被 `# name/path` 引用，不必註冊 workspace.noml；
+//  2. workspace.noml 的顯式映射覆蓋上述結果 —— 用來為 name 與期望別名不同的包
+//     （如 fib / tests 的 my-project）掛起可引用的別名，也用來消歧同名包。
+//
+// 與 Package.MatchDependency 不同，此處不要求該名字出現在 dependencies 裡。
+// workspace.noml 解析沿用 resolveWorkspaceChain，因此支援多層映射鏈與循環
+// 偵測；兩條路徑都找不到時回報 ("", false)。
 func ResolveWorkspaceAlias(alias, workspaceRoot string) (string, bool) {
 	if alias == "" || workspaceRoot == "" {
 		return "", false
 	}
-	dir, found, err := resolveWorkspaceChain(alias, workspaceRoot, nil, nil)
-	if err != nil || !found {
+	// 主路徑：各套件的 package.noml name。
+	byName, foundByName := resolvePackageNameAlias(alias, workspaceRoot)
+	// 覆蓋層：workspace.noml 顯式映射。
+	if dir, found, err := resolveWorkspaceChain(alias, workspaceRoot, nil, nil); err == nil && found {
+		return dir, true
+	}
+	return byName, foundByName
+}
+
+// packageNameAliasCache 快取 workspaceRoot → {package name → 套件目錄清單}。
+// 工作區內的 package.noml 在單次編譯期間穩定；按 root 分鍵避免跨工作區污染。
+var packageNameAliasCache sync.Map
+
+// resolvePackageNameAlias 在工作區內掃描所有 package.noml，找出 name 欄位等於
+// alias 的套件目錄。這是 workspace.noml 未註冊別名時的回退：各包自己的
+// package.noml name 通常就足以讓其他包引用。
+//
+// 同名衝突（例如多個 my-project）時取排序後第一個，保證結果確定；需要精確
+// 指定時在 workspace.noml 加顯式映射即可（該路徑優先於本函式）。
+func resolvePackageNameAlias(alias, workspaceRoot string) (string, bool) {
+	table := loadPackageNameAliasTable(workspaceRoot)
+	dirs := table[alias]
+	if len(dirs) == 0 {
 		return "", false
 	}
-	return dir, true
+	return dirs[0], true
+}
+
+// loadPackageNameAliasTable 建立（或從快取取得）name → 目錄清單表。
+// 跳過隐藏目錄、構建產物與 tmp（含 worktree），避免把臨時/工具目錄當成包。
+func loadPackageNameAliasTable(workspaceRoot string) map[string][]string {
+	if v, ok := packageNameAliasCache.Load(workspaceRoot); ok {
+		return v.(map[string][]string)
+	}
+	table := make(map[string][]string)
+	_ = filepath.WalkDir(workspaceRoot, func(path string, d os.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return nil
+		}
+		if d.IsDir() {
+			if path != workspaceRoot && skipPackageAliasDir(d.Name()) {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if d.Name() != PackageManifestName {
+			return nil
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return nil
+		}
+		m, err := ParseNomlMap(data)
+		if err != nil {
+			return nil
+		}
+		name, _ := m["name"].(string)
+		if name == "" {
+			return nil
+		}
+		table[name] = append(table[name], filepath.Dir(path))
+		return nil
+	})
+	for name := range table {
+		sort.Strings(table[name])
+	}
+	packageNameAliasCache.Store(workspaceRoot, table)
+	return table
+}
+
+// skipPackageAliasDir 判斷掃描 package.noml name 時是否跳過該目錄。
+func skipPackageAliasDir(name string) bool {
+	if strings.HasPrefix(name, ".") {
+		return true
+	}
+	switch name {
+	case "tmp", "node_modules", "dist", "target":
+		return true
+	}
+	return false
 }
 
 // ResolveDependencyModule 解析依賴中的模組完整路徑

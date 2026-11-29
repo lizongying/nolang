@@ -15,12 +15,12 @@
 ; ⚠️ nolang 控制流守則：同塊的【裸尾臂 `-> {…}`】會被當成尾隨無條件陳述執行
 ;    （見 ps.no:1082 的 handled 守則）。故本檔所有 else 分支一律以旗標守衛。
 
-# /compiler/src/ix
-# /compiler/src/asp
-# /compiler/src/ast
-# /compiler/src/lx
-# /compiler/src/tok
-# /compiler/src/ps
+# compiler/src/ix
+# compiler/src/asp
+# compiler/src/ast
+# compiler/src/lx
+# compiler/src/tok
+# compiler/src/ps
 
 ; 回傳 target 具名 let 的 type 子節點索引（找不到回 0）
 ; t: 輸入
