@@ -2661,3 +2661,90 @@ dummy 驱动下 GPU init 失败仍优雅返回 -1（不算失败）。
   赋值才持久）；str 元素 `.len()` 触发 clang codegen `integer constant must have
   integer type`；字符串插值不能内嵌函数调用。
 
+
+### §5.79 阶段 86：代码审查修复（2026-11-27 实测）
+
+一次全量审查（3 个 Explore 子代理 + 主线程复核 + 独立重跑 `grep FAILED`）修掉
+一批「测试全绿也看不见」的问题。本节只记结论，逐条验收见 README 文末。
+
+- **判定机制**：Nolang 的 match 分支内 `exit(1)` 实测不终止进程（分支内 `exit(1)`
+  后仍打印 after、rc=0），所以测试判定不能只信退出码。`run-noui-tests.sh` 改为
+  同时扫日志 `FAILED`；这一改立刻让 `app-event-decode.no` 长期失败现形。
+- **事件语义**：键盘事件（type 4/12）键码占 bit56..79，y 位段只是键码高位；
+  `app-event-decode` 显式把 y 归零，避免「y==0」断言失败。
+- **f64 ABI 收窄**：Nolang f64 → LLVM double，C 侧 float 形参会读到 NaN box 低
+  32 位。四处绘制原语形参改 double（声明同步）。同族约定见 §5.74。
+- **关窗顺序**：先 purge 窗口纹理再销毁 renderer，消除 UAF。
+- **字体失败路径**：两个 shim 都改成「先 Open 新的、成功后置换旧的」，候选失败
+  保留现状；GPU 重开额外清 `g_texts[]` 条目且 `text_load` 命中校验纹理非空；
+  quit 释放候选清单与拖放缓冲。
+- **裁剪重复绘制**：`cs-paint` 通用容器臂与叶子兜底排除 `C-SCROLL`——滚动面板
+  的专用分支已画过，通用臂再走一遍是无裁剪二次绘制。
+- **多窗口稀疏槽位**：新增 `_noui-window-alive/first-alive/max-id`。镜像绘制按
+  最大存活 id 扫描并跳过空洞（count 在稀疏时撒谎）；close 用 first-alive 恢复
+  当前窗；回主窗补尺寸对齐，否则下一帧布局沿用最后画的窗口。
+- **事件面**：APP-WHEEL 只在 type==5 写；注入事件弹出补 `g_event_win/g_quit`；
+  `ev_pack` 用 unsigned 累加（有符号左移进符号位是 UB）；GPU swapchain 获取
+  失败也提交空 command buffer；拖放 POS 仅会话中更新落点、COMPLETE 无条件取载荷。
+- **Nolang 整数字面量坑（新）**：带符号 i64 无法表示 `200<<56`（超出 INT64_MAX），
+  测试里直接 `200*B56` 求值期溢出成乱码。按位型用「减 2^64」折回；解码端
+  `>>56 & 0xFF` 对负值仍然正确（算术右移 + 掩码）。
+
+### §5.80 阶段 87：接入 CI（2026-11-27）
+
+`no/.github/workflows/test.yml` 的 `noui-test` 正式启用。要点：
+
+- **平台选择**：macOS arm64（`macos-latest`）。`build-shims.sh` 与 `ccwrap.sh`
+  默认前缀 `/opt/homebrew/opt/{llvm,sdl3,sdl3_ttf}`，正是 arm64 runner 的布局；
+  测试跑在 `SDL_VIDEODRIVER=dummy` / `SDL_AUDIODRIVER=dummy` 下，不需要窗口服务器。
+- **超时实测**：本机按 CI 的并行度模拟（`JOBS=4`）全程约 10 分钟，故 job 显式
+  `timeout-minutes: 20`。开销来自 143 个测试各自的 clang 编译，不是测试挂死；
+  单测自身仍有 180s 墙钟闸。
+- **工具链自检步骤**：brew 安装后先打印 clang 版本并确认 SDL3 / SDL3_ttf 头文件
+  存在，把「包名或安装布局变化」挡在上游，而不是混进后续编译错误里。
+- **判定不变**：runner 仍是退出码 + 日志 `FAILED` 双通道（§5.79），CI 只是把
+  这套判定搬到 runner 上执行。
+- **边界记录**：Linux / Windows 尚未在 CI 覆盖（shim 是 macOS 优先实现）；GPU
+  后端只验证过 Metal（本机 `SDL_GPU_DRIVER=metal`）。这两项仍按需再补。
+
+### §5.81 平台边界记录（2026-11-27）
+
+把 NEXT 里「尚未做」的最后一条显式落成文档，避免它一直像未读的 TODO。
+
+**已实测**
+- macOS（arm64，本机）：软件渲染器 + SDL_GPU（`SDL_GPU_DRIVER=metal`）双后端，
+  全量 143/143；Retina `scale1000` 重开、多窗口镜像、文字/纹理缓存、拖放均过。
+- CI：GitHub Actions `macos-latest`（arm64），dummy 视频 / 音频驱动，
+  `noui-test` job 正式执行（见 §5.80）。
+
+**未验证（已知边界，非缺陷）**
+- **Linux**：shim 走 SDL3 / SDL_ttf 与系统 zlib，理论上可编译，但
+  `build-shims.sh` 与 `ccwrap.sh` 目前硬编码 `/opt/homebrew/opt/...` 前缀，
+  Linux 需要改成 `pkg-config` 或环境变量注入；GPU 的 Vulkan 路径同样没跑过。
+- **Windows**：未验证。MSVC/MinGW 工具链、SDL3 DLL 布局、路径分隔符与
+  宽字符/Unicode（`char *` 接口目前只按 UTF-8 字节串处理）都需要单独适配。
+- **GPU 后端**：只有 Metal shader 实测；SDL_GPU 抽象层之外，Vulkan / DX12 的
+  swapchain 获取失败、MSAA 采样数与纹理格式回退细节没有跑过。
+- **字体**：内置默认候选只列 macOS 系统路径（`/System/Library/Fonts/...`）；
+  非 macOS 宿主在候选清单为空时全部尝试失败，回退到 `cs-paint-leaf` 的调试
+  文本路径——这是设计好的降级，不是错误，但会在无头日志里表现为字体不可用。
+
+**复现方式**：换平台前先把 `build-shims.sh` / `ccwrap.sh` 的前缀参数化，再跑
+`cd noui && ./scripts/run-noui-tests.sh`（CI 同路）。任何平台差异先在 dummy
+驱动下对齐行为，再接真窗口。
+
+### §5.82 阶段 88：剩余审查项收尾（2026-11-27）
+
+补齐阶段86 报告里两条具体修法，并清一处死代码。
+
+- **重开字号基准**：`noui_font_reopen` / `noui_gpu_font_reopen` 改为以
+  `g_font_pts`（最近一次成功打开的字号）× scale；硬编码 16pt 会丢掉应用声明的
+  比例。回归见 `tests/app-font-list.no` 的 r5w（20pt × scale2 = 40pt）。
+- **事件源窗口对齐**：`dva-run` 每帧 poll 后按 `app-event-window()` attach +
+  sync，再命中测试。阶段87 的「回主窗补 sync」保证帧末 APP-WIN-* 属于主窗，
+  帧内事件则按来源窗临时对齐——两者职责不同，缺一不可。
+- **删除 `noui_gpu_should_quit`**：从未接线且会抽干 SDL 事件队列，属误接即
+  出问题的死代码；从 .c/.h 一并移除。
+- **已知取舍**：指针 / 悬停 / 焦点状态（DVA-PX/PY/MOUSE、APP-HOVER）仍是全局单份。
+  多窗口是「同一份 Scene 镜像到所有窗」模型，输入只按当前事件源窗解释几何；
+  若将来各窗呈现不同内容，需要把 per-window scene + 指针状态一起下沉或分区。

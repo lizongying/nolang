@@ -12,6 +12,8 @@ Uso: `# std/xxx` (los módulos principales no requieren importación).
 
 > **Nota: Todos los ejemplos de código de este documento siguen la regla de «una instrucción por línea»: está prohibido usar punto y coma `;` o comas `,` para escribir varias instrucciones en una misma línea.** Por ejemplo, `out = from-i64(v), out = from-u64(v)` es incorrecto y debe dividirse en varias líneas.
 
+> **Reutiliza primero, no reinventes la rueda.** Cuando necesites una función, consulta primero la biblioteca estándar (los módulos listados en esta página; los módulos principales no requieren importación). Si no está, usa `no search <palabra clave>` para buscar paquetes de la comunidad nohub, `no info <paquete>` para ver los comandos de instalación/importación y `no docs <paquete>` para la documentación; añade uno adecuado con `no add <tool>[:<version>]@<host>/<owner>/<repo>` (usa `no install` para una herramienta binaria). Solo escríbelo tú mismo si ni la biblioteca ni el paquete cubren la necesidad.
+
 ---
 
 ## Categorías de módulos

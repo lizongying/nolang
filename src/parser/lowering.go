@@ -4859,7 +4859,7 @@ func (p *Parser) resolveSubjectMatch(sm *SurfaceMatch) *subjectMatchPrep {
 	isEnumType := false
 	var enumVariants []string
 	if ident, ok := matched.(*Identifier); ok {
-		if t, ok := p.funcVarType(p.curFuncName, ident.Value); ok {
+		if t, ok := p.funcVarType(p.curFuncName, ident.Value); ok && t != "" {
 			matchedVarType = t
 			if vs, ok := p.enumVariantsOf(t); ok {
 				isEnumType = true
@@ -6061,15 +6061,19 @@ func bareModuleType(t string) bool {
 	return inner != "" && !strings.Contains(inner, ".") && !isBuiltinTypeName(inner)
 }
 
-// typeQualifiedOver reports whether option type a is the module-qualified form
-// of option type b (e.g. "?tls.server-conn" over "?server-conn"), i.e. the same
-// payload type with a module prefix that b lacks. Used to prefer the
-// post-merge AST annotation over the parse-time semantic side table.
+// typeQualifiedOver reports whether type a is the module-qualified form of
+// type b (e.g. "tls.server-conn" over "server-conn" or "?tls.server-conn"
+// over "?server-conn"), i.e. the same type with a module prefix that b lacks.
+// Used to prefer the post-merge AST annotation over the parse-time semantic
+// side table. Option and non-option forms are never interchangeable.
 func typeQualifiedOver(a, b string) bool {
-	if a == b || !ty.IsOptionRaw(a) || !ty.IsOptionRaw(b) {
+	if a == b || ty.IsOptionRaw(a) != ty.IsOptionRaw(b) {
 		return false
 	}
-	ai, bi := ty.StripOptionRaw(a), ty.StripOptionRaw(b)
+	ai, bi := a, b
+	if ty.IsOptionRaw(a) {
+		ai, bi = ty.StripOptionRaw(a), ty.StripOptionRaw(b)
+	}
 	if ai == bi || bi == "" {
 		return false
 	}

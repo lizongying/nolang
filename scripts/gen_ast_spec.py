@@ -585,6 +585,15 @@ def interpret(stmts, ftype, owner, locals_, sink, problems, prelude_texts):
                             r'^"%s([A-Za-z][A-Za-z0-9_]*)\\n"$', fp[0])
                     if fp and hdr and cg and cg.group(1) == gm.group(1) \
                        and hdr.group(1) not in EXTRA_FORMS:
+                        # Program.ModuleDoc is the one conditional comment group
+                        # the Nolang side models: it is a whole CommentGroup on
+                        # Program.Doc, rendered as `ModuleDoc` + one `//` line per
+                        # entry.  Emit a dedicated opcode (see ast.no module-doc);
+                        # every other name is still an unmodelled group and keeps
+                        # failing loudly instead of silently drifting.
+                        if hdr.group(1) == "ModuleDoc":
+                            sink.append({"op": "MODULEDOC", "field": gm.group(1)})
+                            continue
                         problems.append(
                             f"{owner}: skipped conditional comment-group header "
                             f"`{hdr.group(1)}` (guarded by n.{gm.group(1)} != nil)")
@@ -656,9 +665,9 @@ def extract_node_switch(code):
 
 GO_OPS = ["opHdr", "opScalar", "opComments", "opChild", "opKids", "opHelper",
           "opSig", "opSelfHelper", "opFree", "opBetween", "opTrailing",
-          "opClosing", "opImplements", "opAnnots"]
+          "opClosing", "opImplements", "opAnnots", "opModuledoc"]
 
-GO_OPMAP = {"COMMENTS": "opComments", "SIG": "opSig",
+GO_OPMAP = {"COMMENTS": "opComments", "SIG": "opSig", "MODULEDOC": "opModuledoc",
             "FREE-COMMENTS": "opFree", "BETWEEN-COMMENTS": "opBetween",
             "TRAILING-COMMENTS": "opTrailing",
             "CLOSING-BRACE-COMMENT": "opClosing",
@@ -758,6 +767,9 @@ def emit_go(spec, path):
                 continue
             if o == "SELFHELPER":
                 tape.append((gop("SELFHELPER"), sid(op["helper"]), 0, 0, 0))
+                continue
+            if o == "MODULEDOC":
+                tape.append((gop("MODULEDOC"), sid(op["field"]), 0, 0, 0))
                 continue
             tape.append((gop(o), 0, 0, 0, 0))
         kind_rows.append((k, first, len(tape) - first))
@@ -1187,6 +1199,11 @@ def emit_go(spec, path):
     A("\t\t\tif v := fieldOf(node, \"Implements\"); v.IsValid() && v.Len() > 0 {")
     A("\t\t\t\tfmt.Fprintf(&s.buf, \"%sImplements: %v\\n\", specIndent(depth+1), v.Interface())")
     A("\t\t\t}")
+    A("\t\tcase opModuledoc:")
+    A("\t\t\tif g := commentGroupOf(node, specStr(t.A)); g != nil {")
+    A("\t\t\t\tfmt.Fprintf(&s.buf, \"%sModuleDoc\\n\", specIndent(depth+1))")
+    A("\t\t\t\ts.commentGroup(g, depth+2)")
+    A("\t\t\t}")
     A("\t\tcase opAnnots:")
     A("\t\t\t// AnnotationStatement entries are dumped by the caller (which holds")
     A("\t\t\t// Options); the spec only records that the block exists.")
@@ -1470,11 +1487,11 @@ def emit_go(spec, path):
 
 NO_OPS = ["OP-HDR", "OP-SCALAR", "OP-COMMENTS", "OP-CHILD", "OP-KIDS", "OP-HELPER",
           "OP-SIG", "OP-SELF-HELPER", "OP-FREE", "OP-BETWEEN", "OP-TRAILING",
-          "OP-CLOSING", "OP-IMPLEMENTS", "OP-ANNOTS"]
+          "OP-CLOSING", "OP-IMPLEMENTS", "OP-ANNOTS", "OP-MODULEDOC"]
 NO_OPS_KEYS = ["HDR", "SCALAR", "COMMENTS", "CHILD", "KIDS", "HELPER", "SIG",
                "SELFHELPER", "FREE-COMMENTS", "BETWEEN-COMMENTS",
                "TRAILING-COMMENTS", "CLOSING-BRACE-COMMENT", "IMPLEMENTS",
-               "ANNOTS"]
+               "ANNOTS", "MODULEDOC"]
 NO_RENDER = ["R-STR", "R-INT", "R-FLOAT", "R-BOOL", "R-TYPE", "R-NODE-STRING",
              "R-LABEL-KIND"]
 NO_RENDER_KEYS = ["str", "int", "float",

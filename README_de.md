@@ -239,6 +239,10 @@ Das glossary-Paket können Sie auch auf nohub ansehen: [glossary on nohub](https
 
 ## Verwandte Projekte
 
+- [nobootstrap — Nolang-Scaffolding mit einem Befehl](https://github.com/lizongying/nobootstrap)
+
+  Ein einzelner `curl | sh`-Befehl erzeugt einen sofort entwickelbaren Nolang-Arbeitsbereich: `.agents` wird synchronisiert, `AGENTS.md` und `workspace.noml` werden erzeugt und ein Unterpaket mit dem Projektnamen wird angelegt.
+
 - [nohub — Suche im Paketindex der Nolang-Community](https://lizongying.github.io/nohub/)
 
   Community-Pakete nach Name, Stichwort oder Kategorie durchsuchen; Paketinformationen, Versions-Snapshots und Einstiegspunkte zum Quellcode ansehen. Der Index wird von `web/build.mjs` aus den `packages/`-Snapshots erzeugt.

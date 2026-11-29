@@ -835,6 +835,15 @@ dva-run = (S []i64, title str, max-frames i64) () {
 
         t, mx, my = app-poll()
 
+        ; ---- 事件源窗口对齐：多窗口镜像时，命中测试 / 布局尺寸必须跟随产生
+        ; 该事件的窗口。app-frame 末尾已把 APP-WIN-* 对齐回主窗，所以这里按
+        ; app-event-window() 再对齐一次；否则次窗的输入会拿主窗几何去命中。 ----
+        ew = app-event-window()
+        ((ew > 0) && (ew != APP-WIN-ID[0])) -> {
+            aok = app-window-attach(ew)
+            (aok != 0) -> { app-sync-window-size() }
+        }
+
         ; ---- 鼠标移动：hover 高亮 + 拖分栏（阶段29）----
         (t == 3) -> {
             px = fx(mx)
@@ -904,21 +913,25 @@ dva-run = (S []i64, title str, max-frames i64) () {
             DVA-PX[0] = px
             DVA-PY[0] = py
             app-hover(root, px, py)
-            hit = cs-hit(root, px, py)
-            z = cmp-is-drop(hit)
-            k = cmp-key(hit)
-            (z) -> {
-                DVA-DROP-TARGET[0] = k
-                (k >= 0) -> { DVA-DROP-HITS[0] = dv-inc(DVA-DROP-HITS[0]) }
+            ; 只在拖放会话里更新目标：否则一次普通移动就会改掉落点。
+            (DVA-DROP-ACTIVE[0] == 1) -> {
+                hit = cs-hit(root, px, py)
+                z = cmp-is-drop(hit)
+                k = cmp-key(hit)
+                (z) -> {
+                    DVA-DROP-TARGET[0] = k
+                    (k >= 0) -> { DVA-DROP-HITS[0] = dv-inc(DVA-DROP-HITS[0]) }
+                }
+                (!z) -> { DVA-DROP-TARGET[0] = -1 }
             }
-            (!z) -> { DVA-DROP-TARGET[0] = -1 }
         }
         (t == 22) -> {
+            ; 载荷无条件取走：拖到空白（无目标）也要排空，否则残留到下一次拖放。
+            s = app-drop()
             k = DVA-DROP-TARGET[0]
             DVA-DROP-ACTIVE[0] = 0
             DVA-DROP-TARGET[0] = -1
             (k >= 0) -> {
-                s = app-drop()
                 nw = dv-app-reduce(S, k)
                 DVA-DROPS[0] = dv-inc(DVA-DROPS[0])
                 dv-app-click(S, k, DV-A-DROP, 0, nw)
@@ -1058,6 +1071,14 @@ dva-run = (S []i64, title str, max-frames i64) () {
     DVA-FOCUS[0] = -1
     DVA-EDIT-FOCUS[0] = -1
     DVA-PAL-FOCUS[0] = -1
+    ; 拖放会话状态归零：ACTIVE / TARGET 是「会话进行中」语义，残留会让下一轮
+    ; 普通移动被误当成拖放（DVA-PX/PY 只是坐标，DVA-TOUCH 是「本轮最后接触
+    ; 状态」，视图会在轮间读它做按下渲染，故保留）。
+    DVA-DROP-ACTIVE[0] = 0
+    DVA-DROP-TARGET[0] = -1
+    DVA-PX[0] = 0
+    DVA-PY[0] = 0
+    app-drop()
     dva-drag-up()
     app-shutdown()
 }

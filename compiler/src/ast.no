@@ -98,8 +98,9 @@
 ;   varunion / varflag   SIG 的 VariadicUnion 字串 id / IsVariadic
 ;   doc / cmt            Doc / Comment 的**首條**註解文字 id（0 = 無群組，-1 = 空群組）
 ;   free / btw           FreeComments / BetweenComments 的註解條數（-1 = 無群組）
-;   ct0                  ast.aux 的起點：本節點的 [trailing][closing][implements] 區段
-;   ntrail / nclos / nimp  三段各自的條數（-1 = 無群組 / 0 = 無）
+;   ct0                  ast.aux 的起點：本節點的 [trailing][closing][implements][module-doc] 區段
+;   ntrail / nclos / nimp  前三段各自的條數（-1 = 無群組 / 0 = 無）
+;   nmod                 Program.Doc 的模組 doc 行數（-1 = 無群組；附件段在最后）
 ;   hcount / hbase       HELPER 的元素數 / aux 中 (name-id, tnode) 成對區段的起點
 nd {
     kind i64
@@ -130,6 +131,7 @@ nd {
     ntrail i64
     nclos i64
     nimp i64
+    nmod i64
     hcount i64
     hbase i64
 }
@@ -184,6 +186,7 @@ zero-nd = () (d nd) {
         ntrail: -1
         nclos: -1
         nimp: 0
+        nmod: -1
         hcount: 0
         hbase: 0
     }
@@ -338,7 +341,13 @@ set-sig-extras = (t ast, i i64, union i64, variadic i64) {
 ; i: 索引
 ; v: 值
 set-doc = (t ast, i i64, v i64) {
+    ; s157：Go 的 setDoc（src/parser/parser.go:1628-1699）是**白名單**——
+    ;   ChanSendStatement 不在其中（parser 從不把行前 Doc 掛到 `ch <- v`），
+    ;   故 SUT 也不得掛，否則 `tests/_known-deadlock/join-parked.no` 的單行
+    ;   Doc 會出現在 ChanSendStatement 上（ctl 不掛）。寫 0 而非跳過：
+    ;   清除任何既有的不當值，語意同「無 Doc」。
     d = ast.nd-at(t, i)
+    d.kind == asp.K-CHAN-SEND-STATEMENT -> v = 0
     d.doc = v
     ast.nd-put(t, i, d)
 }
@@ -394,6 +403,18 @@ set-aux-counts = (t ast, i i64, ntrail i64, nclos i64, nimp i64) {
     d.ntrail = ntrail
     d.nclos = nclos
     d.nimp = nimp
+    ast.nd-put(t, i, d)
+}
+
+; 模組 doc（Program.Doc）行數。附件段排在 [trailing][closing][implements] 之後，
+;   故 renderer 由 ct0 + 前三段長度算出起點；此處的 setter 只記條數。
+;   -1 = 無群組（dumper 跳過），0 不可用（有群組的行程至少一行）。
+; t: 輸入
+; i: 索引
+; v: 數值
+set-mod = (t ast, i i64, v i64) {
+    d = ast.nd-at(t, i)
+    d.nmod = v
     ast.nd-put(t, i, d)
 }
 
@@ -969,6 +990,9 @@ type-string = (t ast, i i64) (r str) {
 
         k == asp.K-VIEW-TYPE -> r = '&' - ast.type-string(t, ast.kid-at(t, d.kid0))
 
+        ; s149：ChanType.String()（ast.go:253）= "chan[" + Elem + "]"
+        k == asp.K-CHAN-TYPE -> r = 'chan[' - ast.type-string(t, ast.kid-at(t, d.kid0)) - ']'
+
         k == asp.K-FUNCTION-TYPE -> r = ast.fn-str(t, d)
 
         -> r = '*parser.' - asp.kind-name(k)
@@ -1370,6 +1394,8 @@ node = (t ast, o sb, i i64, depth i64) {
 
             op == asp.OP-TRAILING -> ast.trailing-comments(t, o, d, depth)
 
+            op == asp.OP-MODULEDOC -> ast.module-doc(t, o, d, depth)
+
             op == asp.OP-CLOSING -> ast.closing-comments(t, o, d, depth)
 
             op == asp.OP-IMPLEMENTS -> ast.implements(t, o, d, depth)
@@ -1567,6 +1593,65 @@ implements = (t ast, o sb, d nd, depth i64) {
     }
 }
 
+; Program.ModuleDoc：`ModuleDoc` + 每行 `// <text>`（dump.go:168-171）。
+;   群組裝在 aux 尾段（[trailing][closing][implements] 之後），與
+;   TrailingComments 同形但標頭文字不同。nmod < 0 ⇒ 無群組，零回歸。
+; t: 輸入
+; o: 輸入
+; d: 輸入
+; depth: 深度
+module-doc = (t ast, o sb, d nd, depth i64) {
+    d.nmod >= 0 -> {
+
+        #{overflow=wrap}
+        ast.indent(o, depth + 1)
+        o.push('ModuleDoc')
+        o.push-byte(10)
+
+        base = d.ct0
+        d.ntrail > 0 -> {
+
+            #{overflow=wrap}
+            base = base + d.ntrail: {
+                ok -> it
+
+                -> base
+            }
+        }
+        d.nclos > 0 -> {
+
+            #{overflow=wrap}
+            base = base + d.nclos: {
+                ok -> it
+
+                -> base
+            }
+        }
+        d.nimp > 0 -> {
+
+            #{overflow=wrap}
+            base = base + d.nimp: {
+                ok -> it
+
+                -> base
+            }
+        }
+        j = 0
+        (j < d.nmod) {
+
+            #{overflow=wrap}
+            ast.indent(o, depth + 2)
+            o.push('//')
+
+            #{overflow=wrap}
+            o.push(ast.str-at(t, ast.aux-at(t, base + j)))
+            o.push-byte(10)
+
+            j = ix.inc(j)
+        }
+    }
+}
+
 ; 共用子結構
 ...
 
@@ -1668,8 +1753,9 @@ helper = (t ast, o sb, d nd, hname str, base i64, depth i64) {
     ;      wildcard, dotVal, rawCond, blockBody, typeArm, typePattern, typeBinding,
     ;      skipIt, valueCtx 為可選（kvb/kvs，非預設值才印）；
     ;      binding, bindingVariant 為恆印（kv，空值也印成 `binding: `）。
-    ;   ⚠️ multiOption / multiValue / bindingNames / bindingFields 在 653 檔語料
-    ;      中**零命中**（見 nolang-selfhost.md §5.3.4 的欄位普查），本支未接線。
+    ;   s145：multiOption（槽 12，kvs）已接線——ps 命中 `nil || err` 型樣時存
+    ;      interned 逗號串（如 'nil,err'），未命中存 0；此处按需印 `multiOption: …`。
+    ;   multiValue / bindingNames / bindingFields 仍零命中，未接線（见 §5.3.4 普查）。
     ;   ⚠️ bool 以字串 'true' / ''（str id 0）表示——nolang 無位元運算，走字串最簡。
     {
         hname.eq-full('matchArm') -> {
@@ -1677,12 +1763,16 @@ helper = (t ast, o sb, d nd, hname str, base i64, depth i64) {
             (j < d.hcount) {
 
                 #{overflow=wrap}
-                hb = d.hbase + 12 * j
+                hb = d.hbase + 13 * j; s145：寬 13（槽 12=multiOption）
 
                 mbind = ast.str-at(t, ast.aux-at(t, hb))
 
                 #{overflow=wrap}
                 mbvar = ast.str-at(t, ast.aux-at(t, hb + 1))
+                ; s137：ps 以字串 'nil' 作「未設定」哨兵（h2m 三態 ok/nil/err 依賴），
+                ;   但 Go 的 BindingVariant 零值是空字串、dump 恆印 kv ⇒ 在 dump 層
+                ;   把哨兵映射回 ''，不改 AST 儲存值（見 nolang-selfhost.md §137）。
+                mbvar.eq-full('nil') -> mbvar = ''
 
                 #{overflow=wrap}
                 mtpat = ast.str-at(t, ast.aux-at(t, hb + 2))
@@ -1713,6 +1803,9 @@ helper = (t ast, o sb, d nd, hname str, base i64, depth i64) {
 
                 #{overflow=wrap}
                 mbody = ast.aux-at(t, hb + 11)
+
+                #{overflow=wrap}
+                mmulti = ast.str-at(t, ast.aux-at(t, hb + 12))
 
                 ast.indent(o, depth + 1)
                 o.push('MatchArm{')
@@ -1773,6 +1866,14 @@ helper = (t ast, o sb, d nd, hname str, base i64, depth i64) {
                 o.push(', ')
                 o.push('bindingVariant: ')
                 o.push(mbvar)
+
+                ; s145：multiOption 為 kvs——僅非空時印（dump.go:929 語義）
+                mmulti.len-bytes() > 0 -> {
+                    o.push(', ')
+                    o.push('multiOption: ')
+                    o.push(mmulti)
+                }
+
                 o.push('}')
                 o.push-byte(10)
 

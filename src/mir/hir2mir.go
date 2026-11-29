@@ -162,6 +162,10 @@ type lowerer struct {
 	// name table still answers the question asked BEFORE a value exists: folding
 	// an unsigned literal inside a declaration's own initializer (`b byte = -1`).
 	localTypes map[string]*ty.Type
+	// localEnumTypes retains the source-level plain-enum type of a lowered
+	// value. Plain enum values are represented as i64 in MIR, so value.Type no
+	// longer identifies which enum a bare variant belongs to.
+	localEnumTypes map[ValueID]string
 	// movedSlots records ownership-transferred source slots. When an owned
 	// value is moved (its heap ownership transferred into another slot / a
 	// result param), its slot must NOT be re-dropped if that same slot is
@@ -301,6 +305,18 @@ type lowerer struct {
 	// buffer (trace/BPT trap); see enumArmFieldValue. Reset per arm by lowerIf
 	// (nil is a safe zero value: every lookup misses).
 	armBoundNames map[string]bool
+
+	// armPayloadNames maps destructured names in the current variant pattern to
+	// payload positions. Imported matches are normalized before enum metadata is
+	// merged, so their arm body may contain only `let it = matched`; the renamed
+	// single-field payload (`valid(data) -> valid(payload) ->`) is otherwise
+	// indistinguishable from a module namespace during receiver resolution.
+	armPayloadNames map[string]int
+
+	// armPayloadValues caches implicit imported-pattern projections for the
+	// current arm. The names have no synthetic KLet binding, so repeated reads
+	// must reuse one extraction instead of creating multiple owners of a payload.
+	armPayloadValues map[string]ValueID
 
 	// typeHint is the declared type of the binding currently being lowered.
 	// Some builtins (with-len / with-cap / with-cap-len) declare an EMPTY
@@ -2467,6 +2483,14 @@ func (l *lowerer) isInlineableLetType(raw string) bool {
 // the merged metadata key is qualified. Bare names prefer the current module;
 // otherwise they must identify exactly one qualified enum.
 func (l *lowerer) enumTypeKey(raw string) (string, bool) {
+	return l.enumTypeKeyInModule(raw, l.curMod)
+}
+
+// enumTypeKeyInModule resolves a source-level enum spelling relative to the
+// module that produced it. Call-result provenance must use the CALLEE's module,
+// not the consumer's: two imported modules may define enums with the same bare
+// name and different variant orders.
+func (l *lowerer) enumTypeKeyInModule(raw, module string) (string, bool) {
 	if raw == "" || len(l.enumVariants) == 0 {
 		return "", false
 	}
@@ -2480,8 +2504,8 @@ func (l *lowerer) enumTypeKey(raw string) (string, bool) {
 		}
 		return "", false
 	}
-	if l.curMod != "" {
-		qualified := l.curMod + "." + raw
+	if module != "" {
+		qualified := module + "." + raw
 		if _, ok := l.enumVariants[qualified]; ok {
 			return qualified, true
 		}
@@ -2556,7 +2580,10 @@ func (l *lowerer) enumArmFieldValue(name string) (ValueID, bool) {
 	if l.armVariant == nil || l.armEnum == nil || name == "" || name == "it" {
 		return NoVal, false
 	}
-	fi := enumFieldIndex(l.armVariant, name)
+	fi, mapped := l.armPayloadNames[name]
+	if !mapped {
+		fi = enumFieldIndex(l.armVariant, name)
+	}
 	if fi < 0 || fi >= len(l.armVariant.Fields) {
 		return NoVal, false
 	}
@@ -2571,6 +2598,9 @@ func (l *lowerer) enumArmFieldValue(name string) (ValueID, bool) {
 		if v, ok := l.locals[name]; ok {
 			return v, true
 		}
+	}
+	if v, ok := l.armPayloadValues[name]; ok {
+		return v, true
 	}
 	subj := l.itSrc
 	if subj == NoVal {
@@ -2597,6 +2627,10 @@ func (l *lowerer) enumArmFieldValue(name string) (ValueID, bool) {
 	}
 	fv := l.b.Emit(OpEnumField, ft, []ValueID{subj}, "")
 	l.mod.Insts[len(l.mod.Insts)-1].Int = l.layoutCg().enumFieldOffset(l.armVariant, fi)
+	if l.armPayloadValues == nil {
+		l.armPayloadValues = make(map[string]ValueID)
+	}
+	l.armPayloadValues[name] = fv
 	return fv, true
 }
 
@@ -2709,6 +2743,19 @@ func (l *lowerer) plainEnumVariantValue(name string) (int64, bool) {
 	return val, found
 }
 
+// recordLocalEnumType remembers the plain-enum type before MIR flattens its
+// value to i64. Keying by ValueID keeps shadowed match-arm bindings independent.
+func (l *lowerer) recordLocalEnumType(v ValueID, raw string) {
+	raw = ty.StripOptionRaw(raw)
+	if v <= NoVal || !l.isEnumTypeName(raw) {
+		return
+	}
+	if l.localEnumTypes == nil {
+		l.localEnumTypes = map[ValueID]string{}
+	}
+	l.localEnumTypes[v] = raw
+}
+
 // lowerBareEnumVariant resolves a match-arm variant reference with NO receiver.
 // The parser desugars `m: { read -> ... }` (m: file-mode) into the condition
 // `m == read`, where `read` is a bare KIdent carrying no type — HIR cannot say
@@ -2740,9 +2787,20 @@ func (l *lowerer) lowerBareEnumVariant(nd, sibling *hir.Node) (ValueID, bool) {
 	switch sibling.Kind {
 	case hir.KIdent:
 		if sv, ok := l.locals[l.pkg.Str(sibling.S)]; ok {
-			if ty := l.mod.Type(l.valueTypeOf(sv)); ty != nil {
-				enumRaw = ty.Raw
+			enumRaw = l.localEnumTypes[sv]
+			if enumRaw == "" {
+				if ty := l.mod.Type(l.valueTypeOf(sv)); ty != nil {
+					enumRaw = ty.Raw
+				}
 			}
+		}
+	}
+	if enumRaw == "" {
+		if raw := l.pkg.Type(sibling.Type); raw != "" {
+			enumRaw = raw
+		}
+		if enumRaw == "" {
+			enumRaw = l.pkg.InferredType(sibling.Id)
 		}
 	}
 	if enumRaw == "" {
@@ -2755,7 +2813,8 @@ func (l *lowerer) lowerBareEnumVariant(nd, sibling *hir.Node) (ValueID, bool) {
 	if enumRaw == "" {
 		return NoVal, false
 	}
-	v, ok := l.enumVariantValueOf(ty.StripOptionRaw(enumRaw), name)
+	enumRaw = ty.StripOptionRaw(enumRaw)
+	v, ok := l.enumVariantValueOf(enumRaw, name)
 	if !ok {
 		// The sibling's MIR type is the enum's underlying i64, so it no longer
 		// names the enum; fall back to a globally unique variant name.
@@ -3030,6 +3089,7 @@ func (l *lowerer) lowerFunction(name string, hirID int32) {
 	// Reset the declared-type table
 	// signedness lookup for unsigned division must not leak across functions).
 	l.localTypes = make(map[string]*ty.Type)
+	l.localEnumTypes = make(map[ValueID]string)
 	// A function-level `#{overflow = ...}` annotation is the default overflow
 	// mode for every arithmetic instruction in this function; per-statement
 	// annotations OR on top of it in lowerStmt.
@@ -3121,6 +3181,7 @@ func (l *lowerer) lowerFunction(name string, hirID int32) {
 				if pIdx < len(paramNames) {
 					l.locals[paramNames[pIdx]] = params[pIdx+rIdx]
 					l.paramVals[params[pIdx+rIdx]] = true
+					l.recordLocalEnumType(params[pIdx+rIdx], l.pkg.Type(cn.Type))
 					// Record the DECLARED raw type for unsigned division.
 					if pt := l.mod.Type(paramTypes[pIdx]); pt != nil && pt.T.IsInteger() && pt.T.IsUnsigned() {
 						l.localTypes[paramNames[pIdx]] = pt.T
@@ -3130,6 +3191,7 @@ func (l *lowerer) lowerFunction(name string, hirID int32) {
 			case hir.KResult:
 				if rIdx < len(resultNames) {
 					l.locals[resultNames[rIdx]] = params[pIdx+rIdx]
+					l.recordLocalEnumType(params[pIdx+rIdx], l.pkg.Type(cn.Type))
 					rIdx++
 				}
 			}
@@ -3618,6 +3680,18 @@ func (l *lowerer) lowerStmtInner(id int32) {
 		if name == "_" {
 			name = fmt.Sprintf("__discard_%d", id)
 		}
+		// Preserve a plain enum's source type before its value is flattened to
+		// i64. Defer until the binding has selected its final slot; KLet has
+		// several ownership-sensitive early exits.
+		enumRaw := l.pkg.Type(n.Type)
+		if enumRaw == "" {
+			enumRaw = l.pkg.InferredType(n.Id)
+		}
+		defer func() {
+			if slot, ok := l.locals[name]; ok {
+				l.recordLocalEnumType(slot, enumRaw)
+			}
+		}()
 		// Record the binding's DECLARED raw type (needed later to pick
 		// `udiv`/`urem` for unsigned division — MIR flattens integers to i64
 		// and loses the u64-ness of the lowered value). Only set when the
@@ -4889,10 +4963,15 @@ func (l *lowerer) lowerIf(n *hir.Node) {
 	// A nested match runs while the enclosing arm's variant and subject are
 	// still active. Preserve that state across this if-chain: each arm may
 	// install its own variant, but it must not erase the enclosing pattern or
-	// leave the last arm's subject active in a later function.
+	// leave the last arm's subject active in a later function. Keep the payload
+	// maps active while lowering the condition: a safe-index match such as
+	// `payload[0]: { ... }` reads the enclosing imported payload there. A real
+	// enum constructor pattern replaces those maps in lowerEnumCtor.
 	savedArmVariant, savedArmEnum := l.armVariant, l.armEnum
 	savedArmOptionType := l.armOptionType
 	savedItSrc := l.itSrc
+	savedArmPayloadNames := l.armPayloadNames
+	savedArmPayloadValues := l.armPayloadValues
 	l.armSubjectID = hir.NoID
 	l.armOptionType = NoType
 
@@ -5018,6 +5097,8 @@ func (l *lowerer) lowerIf(n *hir.Node) {
 		// The variant pattern only applies to THIS arm's body. Restore the
 		// enclosing pattern (if any) before lowering the else-chain.
 		l.armVariant, l.armEnum = savedArmVariant, savedArmEnum
+		l.armPayloadNames = savedArmPayloadNames
+		l.armPayloadValues = savedArmPayloadValues
 		l.armOptionType = savedArmOptionType
 		l.itSrc = savedItSrc
 		if thenIsArm {
@@ -5069,6 +5150,8 @@ func (l *lowerer) lowerIf(n *hir.Node) {
 		l.restoreArmScoped(armScopedBase)
 		l.restoreArmPlaces(armPlaceBase)
 		l.armVariant, l.armEnum = savedArmVariant, savedArmEnum
+		l.armPayloadNames = savedArmPayloadNames
+		l.armPayloadValues = savedArmPayloadValues
 		l.armOptionType = savedArmOptionType
 		l.itSrc = savedItSrc
 		if elseIsArm {
@@ -5100,6 +5183,8 @@ func (l *lowerer) lowerIf(n *hir.Node) {
 	// Also cover an empty then/else shape: no arm body may leak its pattern or
 	// subject into code lowered after this if-chain.
 	l.armVariant, l.armEnum = savedArmVariant, savedArmEnum
+	l.armPayloadNames = savedArmPayloadNames
+	l.armPayloadValues = savedArmPayloadValues
 	l.armOptionType = savedArmOptionType
 	l.itSrc = savedItSrc
 
@@ -6504,10 +6589,7 @@ func (l *lowerer) lowerRangeFor(n *hir.Node, iterID int32, bodyID int32, pre Blo
 		// is not supported beyond this point anyway, so a write stays a local
 		// rebind rather than corrupting the table.
 		if _, _, _, isMap := l.mapIndexTypes(arrV); !isMap {
-			baseName := ""
-			if bn := l.pkg.Node(rangeExprID); bn != nil && bn.Kind == hir.KIdent {
-				baseName = l.pkg.Str(bn.S)
-			}
+			baseName := l.dotRootName(rangeExprID)
 			restore := l.bindElemPlace(varName, elemPlace{arr: arrV, idx: idxSlot, elemT: elemT, name: baseName})
 			defer restore()
 		}
@@ -8463,6 +8545,50 @@ func (l *lowerer) dropConstAgg(name string) {
 	}
 }
 
+// dotRootName walks a (possibly projected) expression down to its LEFTMOST
+// identifier: `a.b.c` -> "a", a bare `p` -> "p", anything else (call result,
+// literal, ...) -> "". constLocals is keyed by plain NAME, so a nested write can
+// only invalidate the aggregate recorded under the root name; projection steps
+// (field access and element indexing) are transparent because they address a
+// part of that same root value.
+func (l *lowerer) dotRootName(id int32) string {
+	for depth := 0; depth < 64; depth++ {
+		n := l.pkg.Node(id)
+		if n == nil {
+			return ""
+		}
+		switch n.Kind {
+		case hir.KIdent:
+			return l.pkg.Str(n.S)
+		case hir.KDot, hir.KIndex:
+			var childID int32
+			for _, c := range l.pkg.Children(id) {
+				childID = c
+				break
+			}
+			if childID == hir.NoID {
+				return ""
+			}
+			id = childID
+		default:
+			return ""
+		}
+	}
+	return ""
+}
+
+// dropConstAggRootOf is dropConstAgg applied to the leftmost name of an
+// assignment target's base expression. Nested targets (`o.p.y = v`,
+// `a.b[i] = v`) mutate through the ROOT variable, whose cvAgg — including any
+// nested aggregate it carries — becomes stale even though no plain name is
+// rebound. Without this the folder keeps folding reads of the whole structure
+// back to the initializer.
+func (l *lowerer) dropConstAggRootOf(id int32) {
+	if name := l.dotRootName(id); name != "" {
+		l.dropConstAgg(name)
+	}
+}
+
 // scanReassignedNames walks the function body (without descending into nested
 // function definitions) and records every local name that is written MORE THAN
 // ONCE. Such names are excluded from constLocals so a folded `let` initializer
@@ -8509,28 +8635,37 @@ func (l *lowerer) scanReassignedNames(id int32) {
 			// The assignment target is the FIRST child. A bare-identifier
 			// target is a local (or result-param) reassignment.
 			for _, c := range l.pkg.Children(cur) {
-				if cn := l.pkg.Node(c); cn != nil {
-					switch cn.Kind {
-					case hir.KIdent:
-						if nm := l.pkg.Str(cn.S); nm != "" {
-							writeCount[nm]++
-						}
-					case hir.KIndex:
-						// `a[i] = v` MUTATES the container's aggregate value:
-						// `a []i64 = [0, 0]` is a cvAgg constant, and the
-						// folder cannot see a later element store, so a read
-						// after the write folded back to the initializer
-						// (`a[0]: { ok -> it = 5 }` then `a[0] == 5` compared
-						// false). A container built by a call is never a cvAgg,
-						// which is why only literal-initialized containers
-						// showed the bug. Any element store disqualifies the
-						// name, even a single one — unlike a scalar, ONE write
-						// already makes the constant wrong.
-						if base := l.pkg.Node(indexBaseID(l.pkg, cn)); base != nil && base.Kind == hir.KIdent {
-							if nm := l.pkg.Str(base.S); nm != "" {
-								l.reassignedNames[nm] = true
-							}
-						}
+				cn := l.pkg.Node(c)
+				if cn == nil {
+					break
+				}
+				switch cn.Kind {
+				case hir.KIdent:
+					if nm := l.pkg.Str(cn.S); nm != "" {
+						writeCount[nm]++
+					}
+				case hir.KDot, hir.KIndex:
+					// `p.y = v` and `a[i] = v` both MUTATE an aggregate
+					// value: `p = Point{x:1,y:2}` / `a []i64 = [0, 0]` are
+					// cvAgg constants, and the folder cannot see a later store,
+					// so a read after the write folded back to the initializer
+					// (`p.y = 9` then `p.x + p.y` gave 3; `a[0]: { ok -> it =
+					// 5 }` then `a[0] == 5` compared false). A container built by
+					// a call (`mk()`, `with-len(2)`) is never a cvAgg, which is
+					// why only literal-initialized aggregates showed the bug.
+					//
+					// This runs UP FRONT because a loop body's READ precedes its
+					// WRITE in lowering order: `while` 內 `p.y + 1: { ok -> p.y =
+					// it }` folds `p.y + 1` before the arm's store is ever seen,
+					// so deleting constLocals only at the store (dropConstAgg)
+					// is too late and the stale initializer leaks into every
+					// iteration (residual ⑰, §111／§115). Any such store
+					// disqualifies the ROOT name — one write already makes the
+					// aggregate wrong, unlike a scalar where one write still
+					// leaves a single-assignment constant. Projection steps are
+					// transparent, so `a.b[i] = v` disqualifies `a`.
+					if nm := l.dotRootName(c); nm != "" {
+						l.reassignedNames[nm] = true
 					}
 				}
 				break
@@ -12511,6 +12646,7 @@ func (l *lowerer) resolveCallee(n *hir.Node) (callee string, recvV ValueID) {
 		// callee became "self.write-str" -> "unknown callee self.write-str"
 		// (tests/open-perm.no, open-write.no, fs-error-complete.no).
 		var implicitIt ValueID = NoVal
+		var armRecv ValueID = NoVal
 		if rn := l.pkg.Node(recvID); rn != nil && rn.Kind == hir.KIdent &&
 			l.pkg.Str(rn.S) == "self" {
 			if _, bound := l.locals["self"]; !bound {
@@ -12529,20 +12665,29 @@ func (l *lowerer) resolveCallee(n *hir.Node) (callee string, recvV ValueID) {
 			if rn := l.pkg.Node(recvID); rn != nil && rn.Kind == hir.KIdent {
 				if recvName := l.pkg.Str(rn.S); recvName != "" {
 					if _, bound := l.locals[recvName]; !bound {
-						if _, gbound := l.globals[recvName]; !gbound {
-							// A module namespace (`fs`, `os`, `net`, ...) is NOT a
-							// bound value: lower to a plain qualified call with NO
-							// receiver argument. Crucially, do NOT prepend the
-							// enclosing method's `self` type: inside `path.path.is-file`
-							// the call `fs.is_file(self.p)` has receiver child `fs`
-							// (a module), so its callee must stay `fs.is-file`. The
-							// old code rewrote it to `path.path.is-file` (using self's
-							// type) which resolved to the enclosing function itself ->
-							// infinite recursion -> stack-overflow SIGSEGV at runtime
-							// (test-path_char). The implicit-self case
-							// (`regexp.regexp.emit`) is a BARE KIdent with no receiver
-							// child and is handled by the KIdent branch above.
-							return l.resolveModuleCallName(recvName, method), NoVal
+						// A normalized imported pattern keeps its payload names only
+						// in the constructor condition. Resolve an explicitly mapped
+						// name before the module-namespace fallback; otherwise
+						// `payload.len()` becomes a receiverless `payload.len` call.
+						if _, mapped := l.armPayloadNames[recvName]; mapped {
+							armRecv, _ = l.enumArmFieldValue(recvName)
+						}
+						if armRecv == NoVal {
+							if _, gbound := l.globals[recvName]; !gbound {
+								// A module namespace (`fs`, `os`, `net`, ...) is NOT a
+								// bound value: lower to a plain qualified call with NO
+								// receiver argument. Crucially, do NOT prepend the
+								// enclosing method's `self` type: inside `path.path.is-file`
+								// the call `fs.is_file(self.p)` has receiver child `fs`
+								// (a module), so its callee must stay `fs.is-file`. The
+								// old code rewrote it to `path.path.is-file` (using self's
+								// type) which resolved to the enclosing function itself ->
+								// infinite recursion -> stack-overflow SIGSEGV at runtime
+								// (test-path_char). The implicit-self case
+								// (`regexp.regexp.emit`) is a BARE KIdent with no receiver
+								// child and is handled by the KIdent branch above.
+								return l.resolveModuleCallName(recvName, method), NoVal
+							}
 						}
 						// recvName is a bound GLOBAL (e.g. a top-level `data [4]i64`
 						// or `v []str`); fall through to the method-call path below
@@ -12585,6 +12730,9 @@ func (l *lowerer) resolveCallee(n *hir.Node) (callee string, recvV ValueID) {
 		// owned/struct receivers, matching the legacy ABI:
 		//   call @str.to-bytes(%str-long* %recv, ...)).
 		rv := implicitIt
+		if rv == NoVal {
+			rv = armRecv
+		}
 		if rv == NoVal {
 			// The receiver is a self-contained value expression whose type is
 			// intrinsic; it must NOT be lowered under the outer result-binding's
@@ -14210,7 +14358,54 @@ func (l *lowerer) lowerCall(n *hir.Node) ValueID {
 	// argument count is short, the result params are pure RETURN values bound by
 	// an LHS assign (`s = src.to-upper()`), not caller-supplied out-arguments.
 	l.bindOutParams(n, callee, dsts)
+	// Plain enums lower to i64, which erases the source type needed to resolve a
+	// later bare variant comparison. Preserve the callee's declared enum result
+	// on the returned MIR value before KLet binds it to an inferred local.
+	l.recordLocalEnumType(dsts[0], l.resultEnumTypeOfCallee(callee))
 	return dsts[0]
+}
+
+// resultEnumTypeOfCallee returns the canonical metadata key of a callee's first
+// declared plain-enum result. The callee's owner scopes bare enum spellings; the
+// consumer module is deliberately irrelevant.
+func (l *lowerer) resultEnumTypeOfCallee(callee string) string {
+	id, ok := l.funcNames[callee]
+	if !ok {
+		return ""
+	}
+	fn := l.pkg.Node(id)
+	if fn == nil {
+		return ""
+	}
+	owner := l.pkg.Owners[id]
+	if owner == "" {
+		owner = l.pkg.FuncOwners[callee]
+	}
+	if owner == "" {
+		if dot := strings.IndexByte(callee, '.'); dot > 0 {
+			owner = callee[:dot]
+		}
+	}
+	firstSkipped := false
+	for _, c := range l.pkg.Children(id) {
+		cn := l.pkg.Node(c)
+		if cn == nil || cn.Kind != hir.KResult {
+			continue
+		}
+		if fn.Has(hir.FlagMethod) && !firstSkipped {
+			firstSkipped = true
+			continue
+		}
+		raw := l.pkg.Type(cn.Type)
+		if raw == "" {
+			raw = l.pkg.InferredType(cn.Id)
+		}
+		if key, ok := l.enumTypeKeyInModule(ty.StripOptionRaw(raw), owner); ok {
+			return key
+		}
+		return ""
+	}
+	return ""
 }
 
 // countResultParams returns the number of named result (out-) parameters of the
@@ -14698,7 +14893,41 @@ func (l *lowerer) lowerEnumCtor(n *hir.Node, ei *TaggedEnumInfo, vi *VariantInfo
 	// expected type; without the variant field it defaults to []i64 even when the
 	// field is []byte, and codegen then stores the type-erased descriptor under
 	// the wrong element stride.
-	argv := l.lowerCallArgsWithHints(n, NoVal, "", nil, vi.Fields)
+	patternBindings := false
+	if l.inArmCond {
+		// This constructor belongs to the condition currently being lowered,
+		// not to an enclosing arm. Start a fresh payload scope so a nested
+		// variant cannot reuse the outer arm's cached projection. The enclosing
+		// maps remain available to the condition up to this point and are
+		// restored by lowerIf when the arm ends.
+		l.armPayloadNames = nil
+		l.armPayloadValues = nil
+		args := l.slotArgs(n.Id, "arg")
+		if len(args) == len(vi.Fields) {
+			names := make(map[string]int, len(args))
+			patternBindings = true
+			for i, arg := range args {
+				an := l.pkg.Node(arg)
+				if an == nil || an.Kind != hir.KIdent {
+					patternBindings = false
+					break
+				}
+				name := l.pkg.Str(an.S)
+				if name == "" || name == "it" {
+					patternBindings = false
+					break
+				}
+				names[name] = i
+			}
+			if patternBindings {
+				l.armPayloadNames = names
+			}
+		}
+	}
+	var argv []ValueID
+	if !patternBindings {
+		argv = l.lowerCallArgsWithHints(n, NoVal, "", nil, vi.Fields)
+	}
 	if len(argv) > len(vi.Fields) {
 		// A unit variant written in call position (`green()`) carries no
 		// payload; drop any stray (e.g. out-param) trailing arguments rather
@@ -16679,9 +16908,9 @@ func (l *lowerer) lowerAssignNode(assignID int32) ValueID {
 		// `a[0] == 5` folded the READ back to the initializer's 0 and compared
 		// false. A container built by a call (`mk()`, `with-len(2)`) is never a
 		// cvAgg, which is why only literal-initialized containers showed it.
-		if bn := l.pkg.Node(arrID); bn != nil && bn.Kind == hir.KIdent {
-			l.dropConstAgg(l.pkg.Str(bn.S))
-		}
+		// 走 dotRootName：`a.b[i] = v` 寫的是 a 的巢狀容器，a 的 cvAgg（含巢狀聚合）
+		// 同樣作廢。
+		l.dropConstAggRootOf(arrID)
 		// An index expression is ALWAYS integer-typed. Lower it with a cleared
 		// typeHint so the read's target type (e.g. the `str`/`?str` binding of a
 		// safe index `x = lines[pre + k]`) can never leak into the index
@@ -16724,6 +16953,13 @@ func (l *lowerer) lowerAssignNode(assignID int32) ValueID {
 		var recvV ValueID
 		if recvID != hir.NoID {
 			recvV = l.lowerExpr(recvID)
+			// Residual ⑱（§113／§115／§128）：欄位賦值後必須遺忘根部名字的 comptime
+			// AGGREGATE 常數。struct 字面量以 cvAgg 記錄、供 `p.x + p.y` 之類的摺疊使用，
+			// 而資料表沒有「mutation」概念：寫過 p.y 之後，讀取端仍拿去摺疊成初值
+			// （`p.y = 9` 後 `p.x + p.y` 得 3）。KLet／局部重綁由 constLocalWrites 處理、
+			// 元素寫入（KIndex）走同一條 dropConstAggRootOf。這裡走 dotRootName 走到
+			// 最左名字，故巢狀目標 `o.p.y = v` 一併覆蓋（§127 留下的已知限制）。
+			l.dropConstAggRootOf(recvID)
 		} else {
 			// Implicit self receiver: .field = ... inside a method body.
 			recvV = l.curRecv

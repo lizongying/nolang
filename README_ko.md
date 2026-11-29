@@ -243,6 +243,10 @@ nohub에서 glossary 패키지를 볼 수도 있습니다: [glossary on nohub](h
 
 ## 관련 프로젝트
 
+- [nobootstrap — 한 번의 명령으로 만드는 Nolang 스캐폴딩](https://github.com/lizongying/nobootstrap)
+
+  `curl | sh` 명령 하나로 바로 개발할 수 있는 Nolang 워크스페이스를 생성합니다. `.agents` 동기화, `AGENTS.md`·`workspace.noml` 생성, 프로젝트와 같은 이름의 하위 패키지를 만듭니다.
+
 - [nohub — Nolang 생태계의 커뮤니티 패키지 목록 검색](https://lizongying.github.io/nohub/)
 
   패키지 이름・키워드・카테고리로 수록된 커뮤니티 패키지를 검색하고, 패키지 정보・버전 스냅샷・소스 진입점을 확인할 수 있습니다. 색인은 `web/build.mjs` 가 `packages/` 스냅샷에서 생성합니다.

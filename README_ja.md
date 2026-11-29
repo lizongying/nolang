@@ -243,6 +243,10 @@ nohub で glossary パッケージを閲覧することもできます: [glossar
 
 ## 関連プロジェクト
 
+- [nobootstrap — ワンコマンドで作成する Nolang の足場](https://github.com/lizongying/nobootstrap)
+
+  `curl | sh` コマンド一つで開発可能な Nolang ワークスペースを生成します。`.agents` の同期、`AGENTS.md` と `workspace.noml` の生成、プロジェクトと同名のサブパッケージを作成します。
+
 - [nohub — Nolang エコシステムのコミュニティパッケージ一覧検索](https://lizongying.github.io/nohub/)
 
   パッケージ名・キーワード・カテゴリで収録済みのコミュニティパッケージを検索し、パッケージ情報、バージョンスナップショット、ソースへの入口を確認できます。インデックスは `web/build.mjs` が `packages/` のスナップショットから生成します。

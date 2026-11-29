@@ -12,6 +12,8 @@ Utilisation : `# std/xxx` (les modules centraux ne nécessitent aucun import).
 
 > **Attention : tous les exemples de code de ce document respectent la règle « une instruction par ligne » — il est interdit d'utiliser le point-virgule `;` ou la virgule `,` pour écrire plusieurs instructions sur une même ligne.** Par exemple, `out = from-i64(v), out = from-u64(v)` est une écriture incorrecte ; il faut la répartir sur plusieurs lignes.
 
+> **Réutilisez d'abord, ne réinventez pas la roue.** Si vous avez besoin d'une fonctionnalité, consultez d'abord la bibliothèque standard (les modules listés sur cette page ; les modules centraux ne nécessitent aucun import). Sinon, utilisez `no search <mot-clé>` pour chercher parmi les paquets communautaires nohub, `no info <paquet>` pour les commandes d'installation/d'import et `no docs <paquet>` pour la documentation ; ajoutez un paquet adapté avec `no add <tool>[:<version>]@<host>/<owner>/<repo>` (utilisez `no install` pour un outil binaire). N'écrivez votre propre code que si ni l'un ni l'autre ne répond au besoin.
+
 ---
 
 ## Catégories de modules

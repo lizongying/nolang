@@ -21,4 +21,6 @@ fixture-check:
 	@mkdir -p ../../tmp/nosql-fixtures
 	$(SQLITE) :memory: '.read tests/fixtures/stage1.sql' > ../../tmp/nosql-fixtures/stage1.actual
 	diff -u tests/fixtures/stage1.expected ../../tmp/nosql-fixtures/stage1.actual
-	@echo "CANONICAL STAGE 1 FIXTURE PASSED"
+	$(SQLITE) :memory: '.read tests/fixtures/stage3.sql' > ../../tmp/nosql-fixtures/stage3.actual
+	diff -u tests/fixtures/stage3.expected ../../tmp/nosql-fixtures/stage3.actual
+	@echo "CANONICAL STAGE 1 AND STAGE 3 FIXTURES PASSED"

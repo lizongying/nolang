@@ -8,17 +8,31 @@ void noui_quit(void);
 /* 阶段80：多窗口。id 一律 1 基槽位号（0=失败/无）。attach 决定既有
  * setter/getter/绘制函数作用在哪个窗；event 返回最近一次事件所属窗口。 */
 int  noui_window_attach(long long id);
-int  noui_window_count(void);
+long long noui_window_count(void);
+long long noui_window_alive(long long id);
+long long noui_window_first_alive(void);
+long long noui_window_max_id(void);
 int  noui_window_close(long long id);
-int  noui_window_event(void);
+long long noui_window_event(void);
 
 void noui_begin_frame(int r, int g, int b, int a);
-void noui_draw_rect(float x, float y, float w, float h, int r, int g, int b, int a);
-void noui_draw_text(float x, float y, const char *text);
+void noui_draw_rect(double x, double y, double w, double h, int r, int g, int b, int a);
+void noui_draw_text(double x, double y, const char *text);
 /* 阶段6：SDL_ttf (HarfBuzz shaping) 字体渲染 */
 int  noui_font_init(const char *path, double ptsize);
 void noui_font_close(void);
 void noui_font_draw(double x, double y, int r, int g, int b, int a, const char *text);
+/* 阶段85：字体候选清单。清单逐条 strdup、动态扩容（无条数 / 单条长度上限）；
+ * 成功打开才记录 path/size；reopen 用 16pt×scale1000/1000 重开。 */
+void noui_font_cands_clear(void);
+int  noui_font_cands_add(const char *path);
+long long noui_font_cands_count(void);
+const char *noui_font_cands_at(long long i);
+long long noui_font_defaults_count(void);
+const char *noui_font_defaults_at(long long i);
+const char *noui_font_path(void);
+double noui_font_size(void);
+int  noui_font_reopen(double scale1000);
 void noui_set_color(int r, int g, int b, int a);
 void noui_end_frame(void);
 /* 阶段23：滚动容器的裁剪（SDL_RenderSetClipRect；clear = 传 NULL） */
@@ -51,9 +65,9 @@ long long noui_window_display_scale1000(void);
 /* 阶段81：绘制原语。round_rect 用逐行收窄近似圆角（SDL_Renderer 无圆角 API）；
  * shadow 为多层半透明外扩圆角矩形（spread 固定 10px，dy 为竖直偏移）；
  * draw_image_rot 按目标盒中心旋转 angle 度并可选水平 / 垂直翻转。 */
-void noui_draw_round_rect(float x, float y, float w, float h, float rad,
+void noui_draw_round_rect(double x, double y, double w, double h, double rad,
                           int r, int g, int b, int a);
-void noui_draw_shadow(float x, float y, float w, float h, float rad, float dy,
+void noui_draw_shadow(double x, double y, double w, double h, double rad, double dy,
                       int r, int g, int b, int a);
 void noui_draw_image_rot(double x, double y, double w, double h, long long id,
                          double angle, int flip);

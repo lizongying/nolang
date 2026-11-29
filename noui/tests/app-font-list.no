@@ -72,6 +72,17 @@ n-long = app-font-cand-count()
 app-font-clear-cands()
 r5z = v == ONE && n-long == 33 && app-font-cand-count() == ZERO
 
+; ---- 5d) 重开保持相对字号（阶段88）：先以 20pt init，scale=2000 应得 40pt。
+;      旧实现硬编码 16pt × scale，会丢掉应用声明的字号比例。字体缺失的环境
+;      （如无该路径的 CI）不计失败：打开不成功就没有可断言的比例。 ----
+fx = _noui-font-init('/System/Library/Fonts/Menlo.ttc', 20.0)
+r5w = true
+((fx != 0) && (_noui-font-size() == 20.0)) -> {
+    rr = _noui-font-reopen(2000.0)
+    r5w = (rr != 0) && (_noui-font-size() == 40.0)
+}
+(_noui-font-cands-clear())
+
 ; ---- 6) 集成：app-init 用默认候选；路径 / 可用性一致；reopen 保持可用 ----
 app-init('font-list')
 rdy = app-font-ready()
@@ -85,7 +96,7 @@ r5d = app-font-ready() == rdy
 r5 = r5a && r5b && r5c && r5d
 app-shutdown()
 
-all-ok = r1 && r2 && r3 && r4 && r5x && r5y && r5z && r5
+all-ok = r1 && r2 && r3 && r4 && r5x && r5y && r5z && r5 && r5w
 print('defaults={r1} declare={r2} bogus={r3} noreopen={r4} bulk={r5x}{r5y} longpath={r5z} init={r5}')
 print('all-ok={all-ok}')
 (all-ok) -> { print('ALL APP-FONT-LIST TESTS PASSED') }

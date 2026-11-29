@@ -42,7 +42,7 @@
 ;         `@idx<node>`，元素 STORE 进循环变量同名 i64 槽；共 5 块（pre/hdr/body/upd/exit），
 ;         continue 目标 = update（自增后再判，与 s60m 计数循环同口径）
 ;         控制流（s58）：K-SURFACE-MATCH 的语句位花括号短路链 `{ c1 -> a1  c2 -> a2  -> b }`
-;         （臂群在 helper/aux 阵，12 aux/臂，展开成 if/elif/else 的 CONDBR 链——镜像 Go desugarSurfaceMatchToIfExpr）
+;         （臂群在 helper/aux 阵，13 aux/臂，展开成 if/elif/else 的 CONDBR 链——镜像 Go desugarSurfaceMatchToIfExpr）
 ;         值匹配（s63）：同一节点的显式主体形 `x: { 1 -> a1  2 -> a2  -> b }`——主体限「已在槽表登记且槽型 i64 的
 ;         裸标识符」、型样限「裸整型字面量」，逐臂在【本臂判定块内】重读主体发 OP-CMPEQ（复用 s35，零改 cg）；
 ;         臂体里的 `it` 隐式绑定（s65）：逐臂把主体值压进 c.itv 栈，嵌套 match 臂入栈臂退栈恢复外层
@@ -1300,7 +1300,13 @@ h2m-slot-decl = (c h2m-ctx, name str, ty i64) {
             c.tys.push(ty)
         }
     }
-    ty != TY-VEC && ty != TY-VECSTR && ty < TY-SVEC-BASE -> {
+    ; ⚠️ 修 62d7613fe（2026-11-25，SVEC struct-vector 支援）引入的回歸：該行原為
+    ;   `ty != TY-VEC && ty != TY-VECSTR`，該 commit 為排除 SVEC 加成 `&& ty < TY-SVEC-BASE`，
+    ;   但 TY-STRUCT-BASE(100) >= TY-SVEC-BASE(8) ⇒【結構體槽】整塊被跳過——不發 OP-STALLOC、
+    ;   名字也不入 c.names，於是 mem==1（體內有控制流）下 struct 局部量的讀與寫雙雙查表落空，
+    ;   每函式記 2 條 unsup（h2m-test s99c/s99d/s99k/s99m 等 FAIL 的根因）。改為只排除 SVEC 區間。
+    ;   （TY-VECSTRUCT=7 仍留在塊內走 ok-slot=0 誠實門禁，與 62d7613fe 之前一致。）
+    ty != TY-VEC && ty != TY-VECSTR && ! (ty >= TY-SVEC-BASE && ty < TY-STRUCT-BASE) -> {
         sid = h2m-alloc(c, ty)
         ok-slot = 1
         ty != TY-I64 && ty != TY-U64 && ty != TY-STR && ty != TY-F64 && ty != TY-OPT && ! (ty >= TY-STRUCT-BASE) -> ok-slot = 0
@@ -2378,7 +2384,7 @@ h2m-smv-ty = (t ast, sg h2m-sigs, l h2m-lst, agg h2m-ctx, n i64) (ty i64) {
             (j < arms && ok == 1) {
 
                 #{overflow=wrap}
-                hb = d.hbase + 12 * j
+                hb = d.hbase + 13 * j
                 bn = ast.aux-at(t, hb + 11)
 
                 ; s131：`_` 丟棄臂跳過——型別由其餘產值臂決定（② 让 `str` 主體的槽型別不再回退 I64）
@@ -3296,7 +3302,11 @@ h2m-ty-of = (t ast, sg h2m-sigs, l h2m-lst, agg h2m-ctx, n i64) (code i64) {
 
                         ; s162：[]结构体 接收者的 .len() ⇒ i64（描述符計數與元素型別無關，同 TY-VEC 口徑）。
                         ;   ⚠️ 只加這一條——其余元素級方法在 TY-VECSTRUCT 上仍回 -1（門禁不放寬）。
-                        mt >= TY-SVEC-BASE && mf == 'len' -> code = TY-I64
+                        ;   ⚠️ s162 修：TY-VECSTRUCT(7) 是 s175（TY-SVEC-BASE+sid）之前的舊碼，同樣指
+                        ;      「元素為結構體的 %vec 描述符」，只寫 >= TY-SVEC-BASE(8) 會漏掉它 ⇒
+                        ;      本函式對合成測例回 -1（test-s162-vecstruct-len-ty FAIL）。與降級側
+                        ;      :4617 的臂一起把 7 補回來，兩條路同口徑（紀律：ty-of 與降級必須成對改）。
+                        (mt == TY-VECSTRUCT || (mt >= TY-SVEC-BASE && mt < TY-STRUCT-BASE)) && mf == 'len' -> code = TY-I64
                         mt == TY-STR && mf == 'len-bytes' -> code = TY-I64
 
                         ; s135：與 lower-expr 的 str 臂新 `len` 分支同口徑（码點數 ⇒ TY-I64）。
@@ -3543,7 +3553,7 @@ h2m-scan-kids = (t ast, sg h2m-sigs, l h2m-lst, agg h2m-ctx, n i64) (flow i64) {
     }
 }
 
-; SurfaceMatch 臂群前扫（s58）：臂不占 kid 阵，只能按 12 aux/臂的布局逐个取 COND/BODY 再递进
+; SurfaceMatch 臂群前扫（s58）：臂不占 kid 阵，只能按 13 aux/臂的布局逐个取 COND/BODY 再递进
 ; t: AST arena
 ; sg: 模块级签名表
 ; l: 局部量表
@@ -3561,7 +3571,7 @@ h2m-scan-arms = (t ast, sg h2m-sigs, l h2m-lst, agg h2m-ctx, n i64) (flow i64) {
         (j < d.hcount) {
 
             #{overflow=wrap}
-            hb = d.hbase + 12 * j
+            hb = d.hbase + 13 * j
             cn = ast.aux-at(t, hb + 10)
             bn = ast.aux-at(t, hb + 11)
             cf = 0
@@ -4604,7 +4614,9 @@ h2m-lower-expr = (t ast, c h2m-ctx, sg h2m-sigs, n i64) (v i64) {
                         ;   ⚠️ 必須【獨立成塊】，不得併入下方 rty == TY-VEC 那塊：那塊的 push 臂
                         ;      不帶 rty 守衛，一旦放寬會讓 `p.toks.push(...)` 靜默發成 OP-VECPUSH
                         ;      （@vec_push_i64 是單型 i64 助手，误用之會寫壞結構體元素）⇒ 错码。
-                        rty >= TY-SVEC-BASE -> {
+                        ;   ⚠️ s162 修：同型別碼 7（TY-VECSTRUCT，s175 之前的舊碼）一併認領——與 ty-of
+                        ;      的 :3305 臂成對改，否則 ty-of 回 i64 而本臂落門禁（兩路分岔）。
+                        (rty == TY-VECSTRUCT || (rty >= TY-SVEC-BASE && rty < TY-STRUCT-BASE)) -> {
                             mname == 'len' -> {
                                 cid = h2m-alloc(c, TY-I64)
                                 h2m-emit(c, OP-VECLEN, cid, rv, 0, '', TY-I64)
@@ -6908,7 +6920,7 @@ h2m-subtree-uses-it = (t ast, n i64) (u i64) {
                 arms = d.hcount
                 j = 0
                 (j < arms && u == 0) {
-                    hb = d.hbase + 12 * j
+                    hb = d.hbase + 13 * j
                     cn = ast.aux-at(t, hb + 10)
                     bn = ast.aux-at(t, hb + 11)
                     u = h2m-subtree-uses-it(t, cn)
@@ -6925,11 +6937,12 @@ h2m-subtree-uses-it = (t ast, n i64) (u i64) {
 ;   与带主体的显式链 `x: { 1 -> a1  2 -> a2  -> b }`
 ; 实测形制（tmp/probe-s58-ast.no、tmp/probe-s63-ast.no，后者钉于 tmp/s63-ast-out.txt）：节点 nkid=1——
 ;   kid[0] 就是 Matched 主体：裸链为 0（ps.no 占住 Matched 位防 kid 槽别名）、显式 match 为主体节点；
-;   s0 = 臂数的字符串、臂群在 helper/aux 区——d.hcount 臂 × 12 aux/臂，
+;   s0 = 臂数的字符串、臂群在 helper/aux 区——d.hcount 臂 × 13 aux/臂（s145 增槽 12），
 ;   槽 0/1/2/3 = binding／bindingVariant／typePattern／typeBinding（解构与型别臂，都是 str 槽）、
 ;   槽 4 = wildcard（'true' / 0）、槽 5 = dot-val（'ok' 关键字臂）、槽 6 = rawCond（'ok(<expr>)' 臂）、
 ;   槽 7 = blockBody（'true' / 0）、槽 8 = typeArm、槽 9 = valueCtx、
-;   槽 10 = Condition 节点索引（wildcard 臂 = 0）、槽 11 = Body 节点索引
+;   槽 10 = Condition 节点索引（wildcard 臂 = 0）、槽 11 = Body 节点索引、
+;   槽 12 = multiOption（s145：'nil,err' 串 / 0）
 ; 块形制（镜像 Go desugarSurfaceMatchToIfExpr 的 if/elif/else 链）：逐臂「当前块求值条件 → CONDBR(臂体块, 下一臂判定块)」，
 ;   臂体结束一律 BR 回汇聚块；wildcard 臂不发 CONDBR，其体直接落当前块，其后的臂不可达（语言语义即短路）故不再降
 ; s63 值匹配（主体存在）：Go 权威 desugar 是 `raw-a[i] == 0 -> cond = ps-mk-eq(t, subj-node, pat-a[i])`
@@ -7199,7 +7212,7 @@ h2m-lower-surface = (t ast, c h2m-ctx, sg h2m-sigs, n i64, snm str) (r i64) {
                     (aj < arms) {
 
                         #{overflow=wrap}
-                        ahb = d.hbase + 12 * aj
+                        ahb = d.hbase + 13 * aj
                         abvx = ast.aux-at(t, ahb + 1)
                         adotv = ast.aux-at(t, ahb + 5)
                         acn = ast.aux-at(t, ahb + 10)
@@ -7276,7 +7289,7 @@ h2m-lower-surface = (t ast, c h2m-ctx, sg h2m-sigs, n i64, snm str) (r i64) {
         (j < arms && bad == 0) {
 
             #{overflow=wrap}
-            hb = d.hbase + 12 * j
+            hb = d.hbase + 13 * j
             cn = ast.aux-at(t, hb + 10)
             bn = ast.aux-at(t, hb + 11)
             wi = ast.aux-at(t, hb + 4)
@@ -7440,7 +7453,7 @@ h2m-lower-surface = (t ast, c h2m-ctx, sg h2m-sigs, n i64, snm str) (r i64) {
             (j < arms && stop == 0) {
 
                 #{overflow=wrap}
-                hb = d.hbase + 12 * j
+                hb = d.hbase + 13 * j
                 cn = ast.aux-at(t, hb + 10)
                 bn = ast.aux-at(t, hb + 11)
                 wi = ast.aux-at(t, hb + 4)
@@ -9037,7 +9050,7 @@ h2m-synth-main = (t ast, root i64) (prog i64) {
         kp = kp + q
         kid = ast.kid-at(t, kp)
         kd = ast.nd-at(t, kid)
-        q != nex && kd.kind != asp.K-FUNCTION-DEFINITION && kd.kind != asp.K-STRUCT-DEFINITION && kd.kind != asp.K-USE-STATEMENT -> {
+        q != nex && kd.kind != asp.K-FUNCTION-DEFINITION && kd.kind != asp.K-STRUCT-DEFINITION && kd.kind != asp.K-USE-STATEMENT && kd.kind != asp.K-EXPORT-STATEMENT -> {
             ast.kid-add(t, blk, kid)
         }
     }

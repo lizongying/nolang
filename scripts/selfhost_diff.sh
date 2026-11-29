@@ -44,8 +44,19 @@
 #   scripts/selfhost_diff.sh --glob 'arr*.no' --limit 20   # 快速迭代
 #   scripts/selfhost_diff.sh --sut /tmp/noc-l1 --levels L1 --l1-ctl /tmp/notok/notok
 #
+# ⏱ 逾時：`--timeout N`（或環境變數 TMO）適用於 L1–L4；**L0 單獨**預設 900s
+#    （環境變數 L0_TMO 可改），因為其重型 unit-test 在 60s 下會大量誤判
+#    （見文檔 §119／§129 的 Residual ⑭）。明確傳 --timeout 時，除非也設了
+#    L0_TMO，否則該值一併套用到 L0。
+#
 # ⚠️ L4 的 oracle 只涵蓋 tests/：`--corpus src/std` 之類的組合會量到 0 檔，
 #    此時 L4 記 UNAVAILABLE（[G4]），不是 FAIL 也不是 PASS。
+#
+# ⚠️ L4 另有「已知非確定」名單 L4_UNSTABLE（預設 tests/number.no
+#    tests/number-3.no）：命中且與 golden 不符者記 UNSTABLE 而非 DIFF。
+#    目的是避免 ctl↔golden 自檢被「印出指標位址」這類結構性漂移灌成假陰性
+#    （Residual ⑮，見文檔 §120）。「確定但 golden 過期」的檔**不可**放進來
+#    冒充——那要重擷該列（見 §131）。可用 --l4-unstable 或環境變數覆寫。
 #
 # ⚠️ 兩種「證明 harness 不是橡皮圖章」的跑法（兩邊都要做）：
 #      scripts/selfhost_diff.sh --self-test                 ⇒ 不得有任何 FAIL
@@ -71,16 +82,29 @@ LEVELS=${LEVELS:-L0,L1,L2,L3,L4}
 CORPUS=${CORPUS:-"tests src/std"}
 GLOB=${GLOB:-'*.no'}
 LIMIT=${LIMIT:-0}              # 0 = 不限
-TMO=${TMO:-60}                 # 單檔逾時（秒）
+TMO=${TMO:-60}                 # 單檔逾時（秒）；適用於 L1–L4 與未特別指定的 level
+# L0 的 unit-test 比 L1–L4 重得多（最慢的 pkg-ll-test 約 468s，見文檔 §119）：
+# 沿用 60s 會讓 ctl_ok 由 18 掉到 13，形成「ctl_ok 假性下降」（Residual ⑭）。
+# 故 L0 **單獨**給預設 900s；可用環境變數 L0_TMO 覆蓋。
+# 若明確傳了 --timeout，則該值同時套用到 L0（命令列意圖優先於 L0 預設值）。
+L0_TMO_ENV=${L0_TMO:-}
+L0_TMO=${L0_TMO_ENV:-900}
 WORKDIR=${WORKDIR:-/tmp/selfhost_diff}
 L4_GOLDEN=${L4_GOLDEN:-tests/golden/mir-baseline.tsv}
 L4_SELFCHECK=${L4_SELFCHECK:-3}   # 控制組 vs golden 的抽樣自檢檔數（0=跳過）
+# L4_UNSTABLE：已知「stdout 天生非確定」的語料（docs §120／Residual ⑮）。
+# 名單＝tests/number.no、tests/number-3.no（把字串字面位的位址當整數列印，
+# 屬結構性不可凍結）。命中且與 golden 不符者記為 UNSTABLE、不算 DIFF，
+# 否則 ctl↔golden 自檢每次都註定不符、L4 永遠 FAIL。可用環境變數或
+# --l4-unstable 覆寫（空字串＝停用）；勿把「確定但 golden 過期」的檔塞進來。
+L4_UNSTABLE=${L4_UNSTABLE-"tests/number.no tests/number-3.no"}
 # L1 的 oracle **不是** `bin/no`：`no` 沒有 `tokens` 子命令（§8 P0-②）。
 # 目前用一個 repo 之外的只讀 dumper（直接 import src/lexer，見文檔 §7.1.1）。
 # 預設＝$CTL ⇒ 若它不支援 `tokens`，L1 會誠實地報 UNAVAILABLE。
 L1_CTL=${L1_CTL:-}
 SELF_TEST=0
 VERBOSE=0
+TIMEOUT_SET=0
 
 usage() {
   sed -n '2,60p' "$0" | sed 's/^# \{0,1\}//'
@@ -95,10 +119,11 @@ while [ $# -gt 0 ]; do
     --corpus)    CORPUS="$2"; shift 2 ;;
     --glob)      GLOB="$2"; shift 2 ;;
     --limit)     LIMIT="$2"; shift 2 ;;
-    --timeout)   TMO="$2"; shift 2 ;;
+    --timeout)   TMO="$2"; TIMEOUT_SET=1; shift 2 ;;
     --workdir)   WORKDIR="$2"; shift 2 ;;
     --l4-golden) L4_GOLDEN="$2"; shift 2 ;;
     --l4-selfcheck) L4_SELFCHECK="$2"; shift 2 ;;
+    --l4-unstable) L4_UNSTABLE="$2"; shift 2 ;;
     --l1-ctl)    L1_CTL="$2"; shift 2 ;;
     --self-test) SELF_TEST=1; shift ;;
     -v)          VERBOSE=1; shift ;;
@@ -106,6 +131,34 @@ while [ $# -gt 0 ]; do
     *) echo "unknown option: $1" >&2; usage ;;
   esac
 done
+
+# 命令列的 --timeout 同時套用到 L0（命令列意圖優先），除非明確給了 L0_TMO 環境變數。
+if [ "$TIMEOUT_SET" = "1" ] && [ -z "$L0_TMO_ENV" ]; then
+  L0_TMO="$TMO"
+fi
+
+# ── 已實作 level 名冊（唯一真相）──────────────────────────────────────────
+# ⚠️ 差分矩陣**只有 L0–L4 五個方塊**；L5 從未實作（見文檔 §121）。
+# 過去 `--levels L5` 會靜默略過所有方塊、最後照印 RESULT: PASS（假通過）。
+# 這裡改為**啟動即報錯**，使未實作的 level 無法再被誤讀為 PASS。
+IMPLEMENTED_LEVELS="L0,L1,L2,L3,L4"
+LEVELS_NOSPACE=$(printf '%s' "$LEVELS" | tr -d ' ')
+if [ -z "$LEVELS_NOSPACE" ]; then
+  echo "ERROR: --levels is empty (implemented: $IMPLEMENTED_LEVELS)" >&2
+  exit 2
+fi
+IFS=',' read -r -a _lv_arr <<< "$LEVELS_NOSPACE"
+for _lv in "${_lv_arr[@]}"; do
+  [ -n "$_lv" ] || { echo "ERROR: empty level entry in --levels='$LEVELS'" >&2; exit 2; }
+  case ",$IMPLEMENTED_LEVELS," in
+    *",$_lv,"*) ;;
+    *)
+      echo "ERROR: unimplemented level: $_lv (implemented: $IMPLEMENTED_LEVELS)" >&2
+      exit 2
+      ;;
+  esac
+done
+unset IFS
 
 # --self-test：把 SUT 指到控制組，於是「每一格都應該相同」。
 # 這是唯一能抓出「harness 對所有東西都說 PASS」的測試。
@@ -159,6 +212,14 @@ sha_of() { shasum -a 256 "$1" 2>/dev/null | awk '{print $1}'; }
 
 cnt() { wc -l < "$1" 2>/dev/null | tr -d ' '; }
 
+# is_l4_unstable <path>：是否命中 L4_UNSTABLE（以空白分隔的名單）。
+is_l4_unstable() {
+  case " $L4_UNSTABLE " in
+    *" $1 "*) return 0 ;;
+  esac
+  return 1
+}
+
 # 收集語料：對每個 corpus 目錄做 find，套 GLOB，排序（確定性），再套 LIMIT。
 collect_corpus() {
   : > "$WORKDIR/files.all"
@@ -201,13 +262,13 @@ strip_noise() {
 # fp <binary> <subcommand|-> <file> <tag>  ⇒ 印 "<rc> <sha256(stdout)>"
 # 子命令為 "-" 時直接跑 `<binary> <file>`（L0 的 run、L4 的 run 都用得上）。
 fp() {
-  local bin="$1" sub="$2" f="$3" tag="$4"
+  local bin="$1" sub="$2" f="$3" tag="$4" tmo="${5:-$TMO}"
   local o="$WORKDIR/o.$tag" e="$WORKDIR/e.$tag"
   local rc
   if [ "$sub" = "-" ]; then
-    run_to "$TMO" "$bin" "$f" </dev/null >"$o" 2>"$e"
+    run_to "$tmo" "$bin" "$f" </dev/null >"$o" 2>"$e"
   else
-    run_to "$TMO" "$bin" "$sub" "$f" </dev/null >"$o" 2>"$e"
+    run_to "$tmo" "$bin" "$sub" "$f" </dev/null >"$o" 2>"$e"
   fi
   rc=$?
   [ "$rc" = "142" ] && rc=124
@@ -224,14 +285,17 @@ fp() {
 #   subcommand = "-" ⇒ 直接 `<bin> <file>`
 run_diff_level() {
   local lvl="$1" sub="$2"
+  # L0 有獨立的預設逾時（L0_TMO，見檔案開頭）；其餘 level 用 TMO。
+  local ltmo="$TMO"
+  [ "$lvl" = "L0" ] && ltmo="$L0_TMO"
   local tsv="$WORKDIR/$lvl.tsv"
   : > "$tsv"
   while IFS= read -r f; do
     local tag
     tag=$(echo "$lvl.$f" | tr '/ ' '__')
     local c s
-    c=$(fp "$CTL" "$sub" "$f" "c.$tag")
-    s=$(fp "$SUT" "$sub" "$f" "s.$tag")
+    c=$(fp "$CTL" "$sub" "$f" "c.$tag" "$ltmo")
+    s=$(fp "$SUT" "$sub" "$f" "s.$tag" "$ltmo")
     echo "$c $s $f" >> "$tsv"
   done < "$WORKDIR/files.txt"
 }
@@ -347,6 +411,7 @@ GOLDEN_FP=""
 echo "ctl: $(ls -l "$CTL" | awk '{print $5}') bytes  ${CTL_FP:0:16}  mtime=$(stat -f %Sm "$CTL" 2>/dev/null)"
 echo "sut: $(ls -l "$SUT" | awk '{print $5}') bytes  ${SUT_FP:0:16}  mtime=$(stat -f %Sm "$SUT" 2>/dev/null)"
 echo "corpus: $CORPUS   glob=$GLOB   limit=${LIMIT:-0}   workdir=$WORKDIR"
+echo "timeout: L0=$L0_TMO s   其他 level=$TMO s"
 
 NFILES=$(collect_corpus)
 echo "files: $NFILES"
@@ -545,9 +610,13 @@ if echo ",$LEVELS," | grep -q ',L4,'; then
     echo "  golden: $L4_GOLDEN ($gold_n 筆)"
     # golden 自檢
     if [ "$L4_SELFCHECK" != "0" ]; then
-      bad=0; checked=0
+      bad=0; checked=0; skipped=0
       for f in $(awk '{print $3}' "$L4_GOLDEN" | head -n "$L4_SELFCHECK"); do
         [ -f "$f" ] || continue
+        if is_l4_unstable "$f"; then
+          skipped=$((skipped + 1))
+          continue
+        fi
         tag=$(echo "L4sc.$f" | tr '/ ' '__')
         run_to "$TMO" "$CTL" run "$f" </dev/null >"$WORKDIR/o.$tag" 2>/dev/null
         rc=$?; [ "$rc" = "142" ] && rc=124
@@ -560,7 +629,7 @@ if echo ",$LEVELS," | grep -q ',L4,'; then
           [ "$bad" -le 3 ] && echo "    golden 對不上：$f   golden=($grc,${gh:0:12})  ctl=($rc,${h:0:12})"
         fi
       done
-      echo "  [golden 自檢] 控制組抽 $checked 檔，對不上 $bad 檔"
+      echo "  [golden 自檢] 控制組抽 $checked 檔，對不上 $bad 檔（另略過 UNSTABLE 名單 $skipped 檔）"
       if [ "$bad" != "0" ]; then
         echo "  ⇒ golden 已過期或工作樹已變 ⇒ L4 記 UNAVAILABLE（不是 SUT 的錯）"
         echo "UNAVAILABLE" > "$WORKDIR/L4.status"
@@ -583,7 +652,15 @@ if echo ",$LEVELS," | grep -q ',L4,'; then
       nf=$(cnt "$WORKDIR/files.txt")
       same=$(awk '$1==$3 && $2==$4' "$WORKDIR/L4.tsv" | wc -l | tr -d ' ')
       sutok=$(awk '$3==0' "$WORKDIR/L4.tsv" | wc -l | tr -d ' ')
-      echo "  量測 $n 檔（語料 $nf 檔；其中 $((nf - n)) 檔不在 golden 內 ⇒ 未量測）  SAME=$same  DIFF=$((n - same))  sut_ok=$sutok"
+      # 與 golden 不符、但命中的是「已知非確定」名單 ⇒ 記 UNSTABLE，不算 DIFF。
+      unstable=$(awk -v u="$L4_UNSTABLE" 'BEGIN{n=split(u,a," "); for(i=1;i<=n;i++) s[a[i]]=1}
+        (($1!=$3)||($2!=$4)) && ($5 in s) {c++} END{print c+0}' "$WORKDIR/L4.tsv")
+      diff=$((n - same - unstable))
+      echo "  量測 $n 檔（語料 $nf 檔；其中 $((nf - n)) 檔不在 golden 內 ⇒ 未量測）  SAME=$same  UNSTABLE=$unstable  DIFF=$diff  sut_ok=$sutok"
+      if [ "$unstable" -gt 0 ]; then
+        awk -v u="$L4_UNSTABLE" 'BEGIN{n=split(u,a," "); for(i=1;i<=n;i++) s[a[i]]=1}
+          (($1!=$3)||($2!=$4)) && ($5 in s) {print "    UNSTABLE " $5}' "$WORKDIR/L4.tsv" | head -5
+      fi
       # G4：語料與 golden 無交集 ⇒ 這一層什麼都沒量到。
       # 這**不是** FAIL（SUT 沒錯），也**不是** PASS（沒有證據）。
       # 早期版本在這裡寫 FAIL，於是 `--self-test` 會出現假陰性（SUT==CTL 卻判 FAIL），
@@ -596,11 +673,12 @@ if echo ",$LEVELS," | grep -q ',L4,'; then
         if [ "$sutok" = "0" ]; then
           echo "  [G2] SUT 沒有任何一檔 rc==0 ⇒ mass-noop（SUT 尚未實作 build/run）"
         fi
-        if [ "$same" = "$n" ]; then
+        if [ "$diff" = "0" ]; then
           echo "PASS" > "$WORKDIR/L4.status"
         else
           echo "FAIL" > "$WORKDIR/L4.status"
-          awk '$1!=$3 || $2!=$4 {print "    " $5 "  golden=(" $1 "," substr($2,1,12) ")  sut=(" $3 "," substr($4,1,12) ")"}' "$WORKDIR/L4.tsv" | head -10
+          awk -v u="$L4_UNSTABLE" 'BEGIN{n=split(u,a," "); for(i=1;i<=n;i++) s[a[i]]=1}
+            ($1!=$3 || $2!=$4) && !($5 in s) {print "    " $5 "  golden=(" $1 "," substr($2,1,12) ")  sut=(" $3 "," substr($4,1,12) ")"}' "$WORKDIR/L4.tsv" | head -10
         fi
       fi
     fi

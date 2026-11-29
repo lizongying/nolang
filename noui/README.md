@@ -7,13 +7,16 @@ Nolang 词条库 glossary 也可在 nohub 线上查看：[glossary on nohub](htt
 
 noui 包在 nohub 上的页面：[noui on nohub](https://lizongying.github.io/nohub/?package=noui:latest@github.com/lizongying/nolang)
 
-> 进度与下一步看 [NEXT.md](NEXT.md)；验收明细见文末「验收记录」，架构决策见
-> [ARCHITECTURE.md](ARCHITECTURE.md)（§5.73 阶段79/80、§5.74 阶段81、§5.75 阶段82、§5.76 阶段83、§5.77 阶段84、§5.78 阶段85）。
+> 进度与下一步看 [NEXT.md](NEXT.md)；验收明细见文末「验收记录」；架构决策见
+> [ARCHITECTURE.md](ARCHITECTURE.md) §5.1–§5.2 与
+> [ARCHITECTURE-NOTES.md](ARCHITECTURE-NOTES.md)（原 §5.3–§5.78，编号保留：
+> §5.73 阶段79/80、§5.74 阶段81、§5.75 阶段82、§5.76 阶段83、§5.77 阶段84、
+> §5.78 阶段85、§5.79 阶段86、§5.80 阶段87、§5.81 平台边界、§5.82 阶段88）。
 
 ## 目录索引（阶段 × 组件双向跳转）
 
 逐阶段实现叙事分两处：阶段 9–32 在 [HISTORY.md](HISTORY.md)（原 README
-「已交付」正文），阶段 28–85 在文末「验收记录」，且验收记录并非按阶段顺序
+「已交付」正文），阶段 28–88 在文末「验收记录」，且验收记录并非按阶段顺序
 追加；本节只做跳转。组件 API 的权威清单在
 [src/components-catalog.md](src/components-catalog.md)（86 个 gpui-kit 模块 →
 kind / 构造器 / 属性池），渲染分支在 `src/cmp-scene.no`。
@@ -99,6 +102,9 @@ kind / 构造器 / 属性池），渲染分支在 `src/cmp-scene.no`。
 | 83 | 触摸 / 压感笔 | 验收记录（阶段83） | §5.76 | `dva-touch.no` |
 | 84 | 拖放落点反馈 | 验收记录（阶段84） | §5.77 | `dva-drop.no` |
 | 85 | 字体回退产品化 | 验收记录（阶段85） | §5.78 | `app-font-list.no` |
+| 86 | 代码审查修复 | 验收记录（阶段86） | §5.79 | `app-event-decode.no` / `dva-touch.no` / `dva-drop.no` |
+| 87 | 接入 CI | 验收记录（阶段87） | §5.80 | `.github/workflows/test.yml` |
+| 88 | 剩余审查项收尾 | 验收记录（阶段88） | §5.82 | `app-font-list.no` / `dv-app.no` |
 
 ### 组件族索引
 
@@ -1458,7 +1464,7 @@ export DYLD_LIBRARY_PATH=/opt/homebrew/opt/sdl3/lib:/opt/homebrew/opt/sdl3_ttf/l
 > **阶段 9–32 的逐阶段实现叙事**（应用装配层 → 声明式命令面板，含每阶段的
 > 设计取舍与帧数实测）已整体移入 [HISTORY.md](HISTORY.md)，README 只保留
 > 现状、目录索引与验收记录。架构侧的阶段实测明细（原 `ARCHITECTURE.md`
-> §5.3–§5.78）同步外移到 [ARCHITECTURE-NOTES.md](ARCHITECTURE-NOTES.md)，
+> §5.3–§5.82）同步外移到 [ARCHITECTURE-NOTES.md](ARCHITECTURE-NOTES.md)，
 > 编号不变。下方是编译器迁移与运行说明。
 
 ## 编译器迁移（safe-index downgrade）
@@ -1594,7 +1600,7 @@ with-len 全局注册缺陷后，**分层内核已可落地**（`tests/main-laye
 | `run.sh` / `build-shims.sh` / `ccwrap.sh` | 一键运行 / 编译 shim 静态库 / `-cc` 链接包装器（注入 sdl3/sdl3_ttf 与 shim 路径） |
 | `ARCHITECTURE.md` | 架构设计与实测约束全文 |
 | `HISTORY.md` | 阶段 9–32 的逐阶段实现叙事存档（原「已交付」正文，工程化收尾移出） |
-| `ARCHITECTURE-NOTES.md` | 阶段 9–85 实测坑与决策全文（原 `ARCHITECTURE.md` §5.3–§5.78，编号不变） |
+| `ARCHITECTURE-NOTES.md` | 阶段 9–88 实测坑与决策全文 + §5.81 平台边界（原 `ARCHITECTURE.md` §5.3–§5.82，编号不变） |
 
 `src/` 源码：
 | 文件 | 作用 |
@@ -5031,3 +5037,83 @@ UTF-8 字符。
 4. **测试**：`tests/app-font-list.no` 全绿（本机未装那些字体，走不可用双分支
    断言）；两组专测清单存储：连加 32 条全部收下、可回读、空串被拒；1200+
    字符的单条路径照收（旧的定长表会静默截断）。全量套件 **143/143**。
+
+## 验收记录（阶段86：代码审查修复）
+
+本阶段不新增组件，按一次全量审查（3 个 Explore 子代理 + 主线程复核 + 独立重跑
+`grep FAILED`）修掉一批「测试全绿也看不见」的问题：判定机制、坐标 ABI、多窗口
+稀疏槽位、裁剪重复绘制、字体失败路径与事件打包溢出。全量套件 **143/143** 真绿
+（runner 同时扫 `FAILED` 标记；分支内 `exit(1)` 实测被吞，不能只信退出码）。
+
+1. **runner 判定修实**：`run-noui-tests.sh` 的单测工作器除超时 / 退出码外，还
+   扫日志里的 `FAILED` 标记——Nolang 的 match 分支内 `exit(1)` 实测不会结束进程
+   （探针：分支内 `exit(1)` 后仍打印 after、rc=0），旧判定会把这类失败当通过。
+   这一改立刻让一直存在的 `app-event-decode.no` 失败现形（不是回归）。
+2. **事件语义对齐**：`app-event-decode` 对键盘事件（type 4/12）把 y 显式归零——
+   键码占用 bit56..79（x = lo|hi<<24），y 位段只是键码高位，旧代码保留它会让
+   「y==0」断言失败；y 对键盘不携带信息。
+3. **坐标 ABI 收窄**：`noui_draw_rect/-draw-text/-draw-round-rect/-draw-shadow`
+   四处形参从 `float` 改 `double`（声明同步）。Nolang 的 f64 到 LLVM double 不会
+   自动收窄，C 侧 float 形参会读到 NaN box 的低 32 位（坐标被归零）。
+4. **关窗 UAF**：`noui_window_close` 把纹理 purge 移到 `SDL_DestroyRenderer` 之前
+   （先销毁 renderer 会留下悬垂纹理引用）。
+5. **字体失败路径**：两个 shim 的字体打开改为「先 Open 新的，成功后置换旧的」，
+   候选失败时保留现有字体；GPU 重开额外清空 `g_texts[]` 文字缓存条目（free key、
+   id=0），`text_load` 命中前校验 `g_tex[id-1]` 非空，避免返回悬垂 id；两个后端
+   quit 时连候选清单逐条 free（含指针数组）；`noui_init` 顺手清拖放载荷缓冲；
+   两个头文件补齐阶段85 的字体 API 原型（此前只有 .c 定义）。
+6. **滚动容器重复绘制**：`cs-paint` 通用容器臂与叶子兜底都排除 `C-SCROLL`
+   （layout 侧早已排除）——否则滚动面板被无裁剪画两遍，半透明像素叠出杂影。
+7. **多窗口稀疏槽位**：新增 `_noui-window-alive/first-alive/max-id`；镜像绘制
+   按最大存活 id 扫描并跳过空洞（count 会撒谎：存活 2 和 3 时 count=2）；close
+   后用 first-alive 恢复当前窗；逐窗循环回主窗时补一次尺寸对齐，避免布局 /
+   命中沿用最后画的窗口尺寸。
+8. **事件面加固**：APP-WHEEL 只在 type==5 写入（不再被所有事件的 aux 覆盖）；
+   注入事件弹出时补 `g_event_win` / `g_quit`；`ev_pack` 改用 unsigned 累加
+   （aux 最高位移进符号位时有符号左移是 UB）；GPU 取不到 swapchain 时也提交
+   command buffer；拖放 POS 仅在会话中更新落点、COMPLETE 无条件取走载荷、
+   `dva-run` 收尾清 ACTIVE/TARGET/PX/PY 与残留载荷。
+9. **测试修正**：`tests/app-event-decode.no` 里 `200*B56` 在 Nolang 带符号 i64
+   求值期溢出成乱码（该测试此前一直被 FAILED 掩盖）；改为按位型减 2^64 折叠，
+   压感笔用例取 127。键盘 y==0 断言随第 2 条真正生效。
+
+## 验收记录（阶段87：接入 CI）
+
+把 `no/.github/workflows/test.yml` 的 `noui-test` job 从 `if: false` 转为正式执行，
+这是「代码完成后唯一剩下的流程项」。
+
+1. **job 启用**：移除 `if: false`；`runs-on: macos-latest`（arm64，与
+   `build-shims.sh` / `ccwrap.sh` 默认的 `/opt/homebrew/opt/llvm`、
+   `/opt/homebrew/opt/sdl3*` 前缀一致）。用 Ruby 解析校验 YAML：job 键为
+   `runs-on` / `timeout-minutes` / `steps`，无残留 `if`。
+2. **超时按实测放宽**：本机 `JOBS=4 ./scripts/run-noui-tests.sh`（模拟 4 核 runner）
+   全程 9 分 59 秒，**143/143 通过、0 超时**——远超 GitHub 默认 360s，所以显式
+   设 `timeout-minutes: 20`。编译是主要开销（143 个测试各自调 clang），不是测试卡死。
+3. **加一步工具链自检**：brew 装完打印 clang 版本并 `ls` SDL3 / SDL3_ttf 头文件，
+   避免「brew 包名或安装布局变化」表现为下游编译错误。zlib 头文件由 macOS SDK 提供，
+   链接期 `-lz`，无需额外 brew 包。
+4. **判定说明同步**：runner 头部注释原来只写「退出码 0 即通过」，已改为说明
+   退出码 + `FAILED` 双通道的必要性（分支内 `exit(1)` 会被吞，见阶段86）。
+5. **仍未验证的部分**：GitHub runner 上的 brew 包版本与真实墙钟只能等首次运行结果；
+   本地等价复验（JOBS=4）已通过。若 CI 因 runner 环境差异失败，按日志目录逐条排查，
+   不要直接回退 job。
+
+## 验收记录（阶段88：剩余审查项收尾）
+
+阶段86 报告里「中低优先级」之外还留了两条具体修法没落地，本阶段补齐；另外清掉
+一处死代码。全量套件 **143/143**（`app-font-list.no` 新增断言后重跑）。
+
+1. **字体重开保持相对字号**：两个后端的 `*_font_reopen` 原来硬编码
+   `16.0 × scale`，与应用实际声明的字号无关——若以 20pt init、scale 翻倍会得到
+   32pt 而不是 40pt。改为以 `g_font_pts`（最近一次成功打开的字号）为基准，
+   失败回落 16pt，scale 下限 1。回归断言加在 `tests/app-font-list.no`：
+   20pt init + `_noui-font-reopen(2000)` 必须得到 40pt（无该字体路径的环境双分支
+   跳过，不绑死 macOS）。
+2. **输入焦点跟随事件源窗口**：`dva-run` 每帧 poll 后用 `app-event-window()` 对齐
+   「当前窗」并同步该窗尺寸，再做命中测试 / hover。此前 `app-event-window()`
+   定义了无人调用，多窗口镜像下次窗输入会拿主窗几何去命中（阶段87 末尾已把
+   APP-WIN-* 对齐回主窗，正好放大了这个错位）。
+3. **删除死代码 `noui_gpu_should_quit`**：它从未被调用，却会 `SDL_PollEvent`
+   抽干事件队列——一旦误接就会和软件 poll 抢事件。从 .c/.h 一并移除。
+4. **遗留边界（非缺陷）**：指针 / 悬停状态仍是全局单份（DVA-PX/PY/MOUSE），
+   多窗口是「同一份 Scene 镜像」模型下的已知取舍；已在 §5.82 记录。

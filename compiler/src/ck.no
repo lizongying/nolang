@@ -154,7 +154,7 @@ check = (t ast, path str) (out []str) {
         }
 
         ; match 臂綁定名放行（正主 buildItBinding／typed-arm 在臂作用域內定義
-        ;   綁定變數）——SurfaceMatch 的臂存於 HELPER 區、寬 12/臂（ast.no:1372），
+        ;   綁定變數）——SurfaceMatch 的臂存於 HELPER 區、寬 13/臂（s145；ast.no:1372），
         ;   offset0=binding（destructure 名）、offset3=typeBinding（`w T ->` 名）；
         ;   二者為 ast.put-str 的 intern id，與臂體 Identifier.s0 同表 ⇒ 直接入 defs。
         dk == ksm && hhc > 0 -> {
@@ -162,7 +162,7 @@ check = (t ast, path str) (out []str) {
             hba = hhb
             ac = 0
             (ac < narm) {
-                hb = hba + 12 * ac
+                hb = hba + 13 * ac
                 bnd = ast.aux-at(t, hb)
                 bnd > 0 && ck-def-has(defs, bnd) == 0 -> {
                     defs.push(bnd)

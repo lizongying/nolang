@@ -239,6 +239,10 @@ Você também pode ver o pacote glossary no nohub: [glossary on nohub](https://l
 
 ## Projetos relacionados
 
+- [nobootstrap — scaffolding do Nolang em um comando](https://github.com/lizongying/nobootstrap)
+
+  Um único comando `curl | sh` gera um espaço de trabalho Nolang pronto para desenvolvimento: sincroniza `.agents`, gera `AGENTS.md` e `workspace.noml`, e cria um subpacote com o nome do projeto.
+
 - [nohub — busca do índice de pacotes da comunidade do ecossistema Nolang](https://lizongying.github.io/nohub/)
 
   Pesquise pacotes da comunidade por nome, palavra-chave ou categoria; veja informações do pacote, snapshots de versão e pontos de entrada para o código-fonte. O índice é gerado por `web/build.mjs` a partir dos snapshots de `packages/`.

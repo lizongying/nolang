@@ -31,6 +31,19 @@ func RegisterModuleAST(key string, set *ASTZip) {
 	}
 }
 
+// UnregisterModuleAST 移除 RegisterModuleAST 寫入的條目（鍵與工具名別名）。
+// 主要供測試隔離：單測改用不同 workspace / 快取目錄時，進程內 registry 若殘留
+// 前一個用例注册的 AST，會讓「退化到 ast.zip」的用例假命中本機覆寫。
+func UnregisterModuleAST(key string) {
+	if key == "" {
+		return
+	}
+	moduleASTs.Delete(key)
+	if i := strings.LastIndex(key, "@"); i > 0 {
+		moduleASTs.Delete(key[:i])
+	}
+}
+
 // LookupModuleAST 依依賴鍵或工具名 + 模組路徑取回已註冊的 AST。
 func LookupModuleAST(name, module string) (*parser.Program, bool) {
 	if name == "" {

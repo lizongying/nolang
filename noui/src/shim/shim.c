@@ -78,8 +78,12 @@ static long long ev_pack(int type, long long x, long long y, int aux) {
     if (y < 0) y = 0;
     if (x > 0xFFFFFF) x = 0xFFFFFF;
     if (y > 0xFFFFFF) y = 0xFFFFFF;
-    return (long long)type | (x << 8) | (y << 32) |
-           (((long long)(aux & 0xFF)) << 56);
+    /* 用无符号累加：aux 最高位（负滚轮增量）移进符号位时，有符号左移是 UB。 */
+    unsigned long long u = (unsigned long long)(unsigned int)type;
+    u |= ((unsigned long long)x) << 8;
+    u |= ((unsigned long long)y) << 32;
+    u |= ((unsigned long long)(aux & 0xFF)) << 56;
+    return (long long)u;
 }
 
 /* 当前全局修饰键状态 -> aux 位掩码。 */
@@ -133,6 +137,7 @@ int noui_init(void) {
     g_quit = 0;
     g_frames = 0;
     g_text_buf[0] = '\0';
+    g_drop_buf[0] = '\0';   /* 上一轮拖放载荷不能漏到新会话 */
     const char *mf = getenv("NOUI_MAX_FRAMES");
     if (mf && *mf) g_max_frames = strtoll(mf, NULL, 10);
     if (!SDL_Init(SDL_INIT_VIDEO)) return 0;
@@ -168,10 +173,34 @@ int noui_window_attach(long long id) {
 }
 
 /* 已打开的窗口数量。 */
-int noui_window_count(void) {
+/* 返回宽度对齐 app.no 的 i64 声明（避免符号 / 高位不确定）。 */
+long long noui_window_count(void) {
     int i, n = 0;
     for (i = 0; i < NOUI_WIN_MAX; i++) if (g_windows[i]) n++;
-    return n;
+    return (long long)n;
+}
+
+/* 指定 id 是否还活着（1 基）。稀疏槽位下 count 会撒谎：count=2 时 id 可能
+ * 是 1 和 3，遍历 1..count 会漏掉 3、重复画 1。 */
+long long noui_window_alive(long long id) {
+    int slot = (int)id - 1;
+    if (slot < 0 || slot >= NOUI_WIN_MAX) return 0;
+    return g_windows[slot] ? 1 : 0;
+}
+
+/* 第一个存活窗口的 id；无窗口返回 0。close 之后用它恢复「当前窗」。 */
+long long noui_window_first_alive(void) {
+    int i;
+    for (i = 0; i < NOUI_WIN_MAX; i++) if (g_windows[i]) return (long long)i + 1;
+    return 0;
+}
+
+/* 存活窗口的最大 id；无窗口返回 0。镜像绘制按它决定扫描上界。 */
+long long noui_window_max_id(void) {
+    int i;
+    long long m = 0;
+    for (i = 0; i < NOUI_WIN_MAX; i++) if (g_windows[i]) m = (long long)i + 1;
+    return m;
 }
 
 /* 关闭指定窗口（1 基 id）。返回 1=成功，0=无效 id。
@@ -179,11 +208,13 @@ int noui_window_count(void) {
 int noui_window_close(long long id) {
     int slot = (int)id - 1;
     if (slot < 0 || slot >= NOUI_WIN_MAX || !g_windows[slot]) return 0;
+    /* 顺序要紧：SDL_DestroyRenderer 会连同它创建的纹理一起释放，必须先把
+     * 本窗口的缓存纹理显式销毁，否则随后 purge 就是 use-after-free。 */
+    win_tex_purge_slot(slot);
     if (g_renderers[slot]) { SDL_DestroyRenderer(g_renderers[slot]); g_renderers[slot] = NULL; }
     SDL_DestroyWindow(g_windows[slot]);
     g_windows[slot] = NULL;
     g_sdl_ids[slot] = 0;
-    win_tex_purge_slot(slot);
     if (g_attached == slot) {
         int i;
         for (i = 0; i < NOUI_WIN_MAX; i++) {
@@ -195,7 +226,16 @@ int noui_window_close(long long id) {
 }
 
 /* 最近一次 noui_poll 事件所属的窗口（1 基；0=未知 / 非窗口事件）。 */
-int noui_window_event(void) { return g_event_win; }
+long long noui_window_event(void) { return (long long)g_event_win; }
+
+/* 只用于「最近一次打开成功」的路径缓冲（能打开说明它没超文件系统上限）；
+ * 候选清单本身无长度限制。 */
+#define NOUI_FPATH_MAX 512
+static char **g_fcands = NULL;
+static int g_nfcands = 0;
+static int g_fcap = 0;
+static char g_font_path[NOUI_FPATH_MAX] = "";
+static double g_font_pts = 0.0;
 
 void noui_quit(void) {
     int i;
@@ -205,6 +245,9 @@ void noui_quit(void) {
         g_img_h[i] = 0;
     }
     win_tex_purge_all();
+    /* 阶段85：字体候选清单也是逐条 malloc，退出时连指针数组一起释放 */
+    for (i = 0; i < g_nfcands; i++) free(g_fcands[i]);
+    free(g_fcands); g_fcands = NULL; g_nfcands = g_fcap = 0;
     if (g_font) { TTF_CloseFont(g_font); g_font = NULL; }
     for (i = 0; i < NOUI_WIN_MAX; i++) {
         if (g_renderers[i]) { SDL_DestroyRenderer(g_renderers[i]); g_renderers[i] = NULL; }
@@ -222,17 +265,19 @@ void noui_begin_frame(int r, int g, int b, int a) {
     SDL_RenderClear(g_renderer);
 }
 
-void noui_draw_rect(float x, float y, float w, float h, int r, int g, int b, int a) {
+/* 坐标 / 尺寸一律 double：app.no 侧声明 f64，Nolang codegen 不会收窄，
+ * 历史上这 4 个函数用 float 形参导致坐标读成 0（见 ARCHITECTURE-NOTES）。 */
+void noui_draw_rect(double x, double y, double w, double h, int r, int g, int b, int a) {
     if (!g_renderer) return;
     SDL_FRect rect;
-    rect.x = x; rect.y = y; rect.w = w; rect.h = h;
+    rect.x = (float)x; rect.y = (float)y; rect.w = (float)w; rect.h = (float)h;
     SDL_SetRenderDrawColor(g_renderer, (Uint8)r, (Uint8)g, (Uint8)b, (Uint8)a);
     SDL_RenderFillRect(g_renderer, &rect);
 }
 
 /* 字体 shaping：SDL_ttf 3.x 内部用 HarfBuzz 做 shaping；渲染成 surface -> texture -> 绘制。
  * 保留旧 noui_draw_text 作为 DebugText 回退（无字体时可用）。 */
-void noui_draw_text(float x, float y, const char *text) {
+void noui_draw_text(double x, double y, const char *text) {
     if (!g_renderer) return;
     if (g_font) {
         noui_font_draw(x, y, 255, 255, 255, 255, text);
@@ -247,15 +292,6 @@ void noui_draw_text(float x, float y, const char *text) {
  * 为什么不设上限：主题声明的回退链长度不可预期，定长表只能静默截断；
  * 这里条目数组按需翻倍扩容（初始 8 条），每条路径单独 strdup——既不限制
  * 条数也不限制单条长度，add 失败只在 malloc 失败时返回 0。 */
-/* 只用于「最近一次打开成功」的路径缓冲（能打开说明它没超文件系统上限）；
- * 候选清单本身无长度限制。 */
-#define NOUI_FPATH_MAX 512
-static char **g_fcands = NULL;
-static int g_nfcands = 0;
-static int g_fcap = 0;
-static char g_font_path[NOUI_FPATH_MAX] = "";
-static double g_font_pts = 0.0;
-
 static const char *FONT_DEFAULTS[5] = {
     "/System/Library/Fonts/Supplemental/Arial.ttf",
     "/System/Library/Fonts/Helvetica.ttc",
@@ -264,11 +300,13 @@ static const char *FONT_DEFAULTS[5] = {
     "/System/Library/Fonts/Menlo.ttc"
 };
 
-/* 成功才记录路径；失败保持上一个可用字体不变（DPI 重开失败不该崩现状） */
+/* 成功才记录路径；失败保持上一个可用字体不变（DPI 重开失败不该崩现状）。
+ * 顺序必须是「先 Open 新的，成功后再 Close 旧的」：反过来的话，候选路径失败时
+ * 旧字体已被关掉，渲染会短暂丢掉字体，且下一次绘制走 NULL 分支。 */
 static int font_open_one(const char *path, double ptsize) {
-    if (g_font) { TTF_CloseFont(g_font); g_font = NULL; }
     TTF_Font *f = TTF_OpenFont(path, (float)ptsize);
     if (!f) return 0;
+    if (g_font) TTF_CloseFont(g_font);
     g_font = f;
     snprintf(g_font_path, sizeof(g_font_path), "%s", path ? path : "");
     g_font_pts = ptsize;
@@ -316,12 +354,15 @@ const char *noui_font_defaults_at(long long i) {
 }
 const char *noui_font_path(void) { return g_font_path; }
 
-/* DPI 变化重开：同一路径、字号 = 16pt × scale（调用方已保证 scale≥1） */
+/* DPI 变化重开：同一路径、字号 = 当前记录字号 × scale。基准取 g_font_pts
+ * 而不是硬编码 16：应用可能以任意字号 init，重开要维持它的相对比例；
+ * g_font_pts 为 0（理论上不应发生）时回落 16。scale 下限 1。 */
 int noui_font_reopen(double scale1000) {
     if (!g_font_path[0]) return 0;
     double sc = scale1000 / 1000.0;
     if (sc < 1.0) sc = 1.0;
-    return font_open_one(g_font_path, 16.0 * sc);
+    double base = g_font_pts > 0.0 ? g_font_pts : 16.0;
+    return font_open_one(g_font_path, base * sc);
 }
 
 void noui_font_close(void) {
@@ -494,6 +535,11 @@ long long noui_poll(void) {
     if (g_inj_head != g_inj_tail) {
         long long v = g_inj[g_inj_head];
         g_inj_head = (g_inj_head + 1) % NOUI_INJ_MAX;
+        /* 注入事件没有 SDL windowID：归属按「当前 attach 的窗口」算，
+         * 否则 app-event-window() 会留着上一个真实事件的值。
+         * 退出类型也要置 g_quit —— 否则注入的 quit 只是一个普通事件码。 */
+        if ((int)(v & 0xFF) == NOUI_EV_QUIT) g_quit = 1;
+        if (g_attached >= 0) g_event_win = g_attached + 1;
         return v;
     }
     if (!SDL_PollEvent(&e)) return 0;
@@ -791,29 +837,30 @@ static SDL_Texture *win_img_tex(long long id) {
 
 /* 圆角矩形近似：SDL_Renderer 没有圆角 API，用「中央矩形 + 上下逐行 sqrt 收窄」
  * 画出连续边界。半径夹到 min(w,h)/2 以内；负尺寸安全跳过。 */
-void noui_draw_round_rect(float x, float y, float w, float h, float rad,
+void noui_draw_round_rect(double x, double y, double w, double h, double rad,
                           int r, int g, int b, int a) {
     if (!g_renderer || w <= 0.0f || h <= 0.0f) return;
     if (rad <= 0.0f) {
-        SDL_FRect dst = { x, y, w, h };
+        SDL_FRect dst = { (float)x, (float)y, (float)w, (float)h };
         SDL_SetRenderDrawColor(g_renderer, (Uint8)r, (Uint8)g, (Uint8)b, (Uint8)a);
         SDL_RenderFillRect(g_renderer, &dst);
         return;
     }
-    float maxr = (w < h ? w : h) * 0.5f;
+    float maxr = (float)((w < h ? w : h) * 0.5);
     if (rad > maxr) rad = maxr;
     SDL_SetRenderDrawColor(g_renderer, (Uint8)r, (Uint8)g, (Uint8)b, (Uint8)a);
-    SDL_FRect mid = { x, y + rad, w, h - 2.0f * rad };
+    SDL_FRect mid = { (float)x, (float)(y + rad), (float)w,
+                      (float)(h - 2.0 * rad) };
     SDL_RenderFillRect(g_renderer, &mid);
     int row;
     for (row = 0; row < (int)rad; row++) {
         float dy = (float)row + 0.5f;              /* 行中心到圆边的距离 */
-        float half = sqrtf(rad * rad - dy * dy);   /* 该行半宽 */
+        float half = sqrtf((float)(rad * rad - (double)dy * dy)); /* 该行半宽 */
         if (half <= 0.0f) continue;
         SDL_FRect line;
-        line.x = x + rad - half;
-        line.y = y + (rad - dy) - 0.5f;
-        line.w = w - 2.0f * rad + 2.0f * half;
+        line.x = (float)(x + rad - half);
+        line.y = (float)(y + (rad - dy) - 0.5);
+        line.w = (float)(w - 2.0 * rad + 2.0 * half);
         line.h = 1.0f;
         SDL_RenderFillRect(g_renderer, &line);
         /* 镜像到底边 */
@@ -824,7 +871,7 @@ void noui_draw_round_rect(float x, float y, float w, float h, float rad,
 
 /* 投影：以目标矩形为形，向下偏移 dy，画多层外扩的半透明圆角矩形叠出柔和边缘。
  * alpha 逐级递减，层数固定 6 层（够柔和且开销恒定）。 */
-void noui_draw_shadow(float x, float y, float w, float h, float rad, float dy,
+void noui_draw_shadow(double x, double y, double w, double h, double rad, double dy,
                       int r, int g, int b, int a) {
     if (!g_renderer || w <= 0.0f || h <= 0.0f || a <= 0) return;
     int layer;

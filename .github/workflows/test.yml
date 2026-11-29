@@ -227,13 +227,13 @@ jobs:
         run: ./bin/no vet tests
 
   # ── noui（GPUI 风格 UI 框架）无头全量测试 ─────────────────────────────
-  # noui 是 macOS 优先的 C/SDL3 shim，build-shims.sh 默认走 /opt/homebrew，
-  # 所以用 macos runner；测试本身在无头 dummy 驱动下跑，不需要真实窗口。
-  # 运行器脚本：noui/scripts/run-noui-tests.sh（帧闸 + 退出码判定 + 并行）。
-  # 暂时停用：noui 尚未完成。保留 job 定义但跳过执行；完成后移除 `if: false`。
+  # noui 是 macOS 优先的 C/SDL3 shim，build-shims.sh / ccwrap.sh 走 /opt/homebrew，
+  # 所以用 macOS arm64 runner；测试在 dummy 视频 / 音频驱动下跑，不需要真实窗口。
+  # 运行器脚本：noui/scripts/run-noui-tests.sh（帧闸 + 并行 + 退出码与 FAILED
+  # 双判定）。编译占大头：本机 JOBS=4 实测约 10 分钟，故显式放宽到 20 分钟。
   noui-test:
-    if: false
     runs-on: macos-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
 
@@ -246,6 +246,12 @@ jobs:
           brew install llvm sdl3 sdl3_ttf || brew install llvm sdl3 sdl3_ttf
           # 单测墙钟上限用 gtimeout；没有就退化为不封顶（测试自身会退出）
           brew install coreutils || true
+
+      - name: Verify toolchain paths
+        run: |
+          /opt/homebrew/opt/llvm/bin/clang --version
+          ls /opt/homebrew/opt/sdl3/include/SDL3/SDL.h
+          ls /opt/homebrew/opt/sdl3_ttf/include/SDL3_ttf/SDL_ttf.h
 
       - name: Build no binary
         run: make no

@@ -240,6 +240,10 @@ no build glossary                        # результат: glossary/dist/glo
 
 ## Связанные проекты
 
+- [nobootstrap — создание проекта Nolang одной командой](https://github.com/lizongying/nobootstrap)
+
+  Одна команда `curl | sh` создаёт готовый к разработке проект Nolang: синхронизирует `.agents`, создаёт `AGENTS.md` и `workspace.noml`, а также подпакет с именем проекта.
+
 - [nohub — поиск реестра пакетов сообщества экосистемы Nolang](https://lizongying.github.io/nohub/)
 
   Поиск пакетов сообщества по имени, ключевому слову или категории; просмотр информации о пакете, снимков версий и ссылок на исходный код. Индекс создаётся `web/build.mjs` из снимков `packages/`.

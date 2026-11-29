@@ -128,6 +128,13 @@ func (p *Parser) resolveReceiverType(receiver Expression) string {
 		// 全域快照，body 解析期將找不到接收者型別（如 `path.split('.')` 的
 		// `path`），導致方法返回型別推斷靜默丟失。
 		if t, ok := p.funcVarType(p.curFuncName, ident.Value); ok && t != "" {
+			// Module merging qualifies method signatures and AST type references,
+			// but parse-time local facts can still carry the bare receiver type.
+			// Prefer the qualified AST form when it names the same type; otherwise
+			// a same-module method lookup misses and its return type is lost.
+			if at := p.astLocalVarType(p.curFuncName, ident.Value); typeQualifiedOver(at, t) {
+				return strings.TrimPrefix(at, "?")
+			}
 			return strings.TrimPrefix(t, "?")
 		}
 		// S1 翻轉後，std 模塊以 surface 形態從 blob 回放，H0 的 scratchParser 帶來
@@ -185,7 +192,19 @@ func (p *Parser) resolveReceiverType(receiver Expression) string {
 				}
 			}
 		}
-		// self.field.subfield → 遞迴解析 receiver 型別，再查其 struct 欄位
+		// identifier.field → resolve the local receiver before looking up the
+		// field. Without this, container methods such as current.cells.len()
+		// lose their return type and option-arithmetic matches are not normalised.
+		if ident, ok := dot.Receiver.(*Identifier); ok && ident.Value != "self" {
+			if innerType := p.resolveReceiverType(ident); innerType != "" {
+				if fields, ok := p.structFieldsOf(innerType); ok {
+					if fieldType, ok := fields[dot.Property]; ok {
+						return ty.StripOptionRaw(fieldType)
+					}
+				}
+			}
+		}
+		// self.field.subfield → 遞歸解析 receiver 型別，再查其 struct 欄位
 		if innerDot, ok := dot.Receiver.(*DotExpression); ok {
 			innerType := p.resolveReceiverType(innerDot)
 			if innerType != "" {

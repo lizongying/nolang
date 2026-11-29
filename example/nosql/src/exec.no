@@ -1,5 +1,6 @@
 ; Catalog-backed in-memory statement execution. This is the semantic baseline:
 ; statements are analyzed and executed in order so DDL is visible to later DML.
+
 # /example/nosql/src/db
 # /example/nosql/src/expr
 # /example/nosql/src/analyzer
@@ -268,7 +269,7 @@ memory-db.insert-row = (table-index i64, node sql-node, supplied []sql-value, de
         }
     }
 
-    defaults == false && supplied.len() != targets.len() -> {
+    ! defaults && supplied.len() != targets.len() -> {
         .fail('table ' - table.name - ' has ' - targets.len().to-str() - ' columns but ' - supplied.len().to-str() - ' values were supplied', node.offset)
         return
     }
@@ -283,7 +284,7 @@ memory-db.insert-row = (table-index i64, node sql-node, supplied []sql-value, de
     context = new-exec-context(.program, .catalog)
     context.parameters = .parameters
     context.add-source(table, base-name(table.name), row)
-    defaults == false -> {
+    ! defaults -> {
         i <- [0..targets.len()): {
             target = targets[i]: {
                 ok -> it
@@ -371,6 +372,19 @@ memory-db.insert-row = (table-index i64, node sql-node, supplied []sql-value, de
     .append-returning(table, returning-id, row)
 }
 
+memory-db.restore-output-state = (rows []db-row, names []str, changes i64, total-changes i64, last-insert-rowid i64) {
+    .rows = rows
+    .names = names
+    .changes = changes
+    .total-changes = total-changes
+    .last-insert-rowid = last-insert-rowid
+}
+
+memory-db.restore-insert-state = (table-index i64, table db-table, rows []db-row, names []str, changes i64, total-changes i64, last-insert-rowid i64) {
+    .catalog.replace-table(table-index, table)
+    .restore-output-state(rows, names, changes, total-changes, last-insert-rowid)
+}
+
 memory-db.execute-insert = (node sql-node) {
     table-index = .catalog.find-table(node.text)
     table-index < 0 -> {
@@ -383,6 +397,15 @@ memory-db.execute-insert = (node sql-node) {
 
         -> -1
     }
+
+    ; A multi-row INSERT is one statement. Keep a value-owned snapshot so a
+    ; later row cannot leave catalog, rowid, counter, or RETURNING mutations.
+    insert-table = clone-db-table(.catalog.table(table-index))
+    insert-rows = .rows
+    insert-names = .names
+    insert-changes = .changes
+    insert-total-changes = .total-changes
+    insert-last-insert-rowid = .last-insert-rowid
 
     {
         node.b >= 0 -> {
@@ -412,6 +435,7 @@ memory-db.execute-insert = (node sql-node) {
                     value = context.evaluate(expression-id)
                     context.error-message != '' -> {
                         .fail(context.error-message, .program.node(expression-id).offset)
+                        .restore-insert-state(table-index, insert-table, insert-rows, insert-names, insert-changes, insert-total-changes, insert-last-insert-rowid)
                         return
                     }
 
@@ -419,13 +443,20 @@ memory-db.execute-insert = (node sql-node) {
                 }
 
                 .insert-row(table-index, node, supplied, false, returning-id)
-                .result.is-error() -> return
+                .result.is-error() -> {
+                    .restore-insert-state(table-index, insert-table, insert-rows, insert-names, insert-changes, insert-total-changes, insert-last-insert-rowid)
+                    return
+                }
             }
         }
 
         node.c >= 0 -> {
             .execute-select(node.c)
-            .result.is-error() -> return
+            .result.is-error() -> {
+                .restore-insert-state(table-index, insert-table, insert-rows, insert-names, insert-changes, insert-total-changes, insert-last-insert-rowid)
+                return
+            }
+
             selected = .rows
             .rows = []
             .names = []
@@ -437,11 +468,17 @@ memory-db.execute-insert = (node sql-node) {
                 }
 
                 .insert-row(table-index, node, row.values, false, returning-id)
-                .result.is-error() -> return
+                .result.is-error() -> {
+                    .restore-insert-state(table-index, insert-table, insert-rows, insert-names, insert-changes, insert-total-changes, insert-last-insert-rowid)
+                    return
+                }
             }
         }
 
-        -> .insert-row(table-index, node, [], true, returning-id)
+        -> {
+            .insert-row(table-index, node, [], true, returning-id)
+            .result.is-error() -> .restore-insert-state(table-index, insert-table, insert-rows, insert-names, insert-changes, insert-total-changes, insert-last-insert-rowid)
+        }
     }
 }
 
@@ -452,7 +489,14 @@ memory-db.execute-update = (node sql-node) {
         return
     }
 
-    table = .catalog.table(table-index)
+    ; Validate and update a value-owned working table. The catalog is replaced
+    ; only after every row succeeds, so a late constraint failure is atomic.
+    update-rows = .rows
+    update-names = .names
+    update-changes = .changes
+    update-total-changes = .total-changes
+    update-last-insert-rowid = .last-insert-rowid
+    table = clone-db-table(.catalog.table(table-index))
     assignments = .program.node(node.a)
     where-id = node.b
     returning-id = node.kids[0]: {
@@ -471,6 +515,7 @@ memory-db.execute-update = (node sql-node) {
             value = context.evaluate(where-id)
             context.error-message != '' -> {
                 .fail(context.error-message, .program.node(where-id).offset)
+                .restore-output-state(update-rows, update-names, update-changes, update-total-changes, update-last-insert-rowid)
                 return
             }
 
@@ -491,6 +536,7 @@ memory-db.execute-update = (node sql-node) {
             value = context.evaluate(assignment.b)
             context.error-message != '' -> {
                 .fail(context.error-message, assignment.offset)
+                .restore-output-state(update-rows, update-names, update-changes, update-total-changes, update-last-insert-rowid)
                 return
             }
 
@@ -530,13 +576,24 @@ memory-db.execute-update = (node sql-node) {
             }
         }
 
-        .result.is-error() -> return
+        .result.is-error() -> {
+            .restore-output-state(update-rows, update-names, update-changes, update-total-changes, update-last-insert-rowid)
+            return
+        }
+
         .validate-row(table, updated, i)
-        .result.is-error() -> return
+        .result.is-error() -> {
+            .restore-output-state(update-rows, update-names, update-changes, update-total-changes, update-last-insert-rowid)
+            return
+        }
+
         table.replace-row(i, updated)
         changed = add-wrap(changed, 1)
         .append-returning(table, returning-id, updated)
-        .result.is-error() -> return
+        .result.is-error() -> {
+            .restore-output-state(update-rows, update-names, update-changes, update-total-changes, update-last-insert-rowid)
+            return
+        }
     }
 
     .catalog.replace-table(table-index, table)
@@ -564,6 +621,13 @@ memory-db.execute-delete = (node sql-node) {
         -> -1
     }
 
+    ; Rows are collected separately and published only after the scan succeeds.
+    ; RETURNING output still needs statement-level rollback on a late error.
+    delete-rows = .rows
+    delete-names = .names
+    delete-changes = .changes
+    delete-total-changes = .total-changes
+    delete-last-insert-rowid = .last-insert-rowid
     kept []db-row = []
     changed = 0
     i <- [0..table.rows.len()): {
@@ -576,6 +640,7 @@ memory-db.execute-delete = (node sql-node) {
             value = context.evaluate(where-id)
             context.error-message != '' -> {
                 .fail(context.error-message, .program.node(where-id).offset)
+                .restore-output-state(delete-rows, delete-names, delete-changes, delete-total-changes, delete-last-insert-rowid)
                 return
             }
 
@@ -586,10 +651,13 @@ memory-db.execute-delete = (node sql-node) {
         remove -> {
             changed = add-wrap(changed, 1)
             .append-returning(table, returning-id, row)
-            .result.is-error() -> return
+            .result.is-error() -> {
+                .restore-output-state(delete-rows, delete-names, delete-changes, delete-total-changes, delete-last-insert-rowid)
+                return
+            }
         }
 
-        remove == false -> kept.push(row)
+        ! remove -> kept.push(row)
     }
 
     table.rows = kept

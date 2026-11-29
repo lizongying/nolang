@@ -3674,7 +3674,9 @@ cs-paint = (h i64) {
             ; 阶段75：C-WINDOW-BORDER 同理 —— 空窗口也要有面 + 框。
             ; C-POPOVER 排除：它的面板 / 箭头 / PV 正文由 cs-paint-popover 画，
             ; 子节点也在那里递归（双语义）。
-            ((cont == 1) && (kind != C-POPOVER) && ((n > 0) || (kind == C-GROUP-BOX) || (kind == C-SIZING) || (kind == C-STYLED) || (kind == C-WINDOW-BORDER))) -> {
+            ; C-SCROLL 同理：面板 + 裁剪后的子节点在专用分支画过一次，
+            ; 这里再走一遍等于无裁剪二次绘制（layout 侧 1566 早已排除）。
+            ((cont == 1) && (kind != C-POPOVER) && (kind != C-SCROLL) && ((n > 0) || (kind == C-GROUP-BOX) || (kind == C-SIZING) || (kind == C-STYLED) || (kind == C-WINDOW-BORDER))) -> {
                 ; 阶段73：styled 的底色覆写（-1 = 继承组件自身颜色）
                 sbg = sty-bg(h)
                 (sbg >= 0) -> { color = sbg }
@@ -3701,7 +3703,8 @@ cs-paint = (h i64) {
             -> {
                 ; 阶段78：sprite 不走叶子兜底（否则会先在图片底下垫一个默认方块，
                 ; 半透明像素会透出杂色）；它的绘制在下面的 C-SPRITE 分支单独处理。
-                (kind != C-SPRITE) -> {
+                ; 空滚动容器同理：专用分支已画面板，叶臂再画一次就是叠底 + 杂影。
+                ((kind != C-SPRITE) && (kind != C-SCROLL)) -> {
                     t = cmp-text(h)
                     cs-paint-leaf(h, kind, x, y, w, ht, color, t)
                 }

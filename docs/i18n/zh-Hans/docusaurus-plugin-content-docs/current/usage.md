@@ -433,8 +433,46 @@ no sync
 ```
 
 一个 zip 就是一个包，包内可含多个模组，每个模组是一个 `<modulePath>.gob` 条目；没有入口模组：`# nogit` 只建立包别名，模组以 `nogit.<module>` 取用（如 `nogit.remote.greet(...)`）；`# nogit/remote` 直接取模组，`# nogit.fn` 按函式定位模组。`no fmt` 会清理正文未使用的 `# nogit` / `# nogit/remote`。版本必须是具体值
-（`no sync` / 编译时遇到 `""` 或 `"*"` 会报错）。zip 会快取到 `~/no/cache/ast/`，
-可用 `$NOLANG_AST_CACHE_DIR` 覆写。
+（`no sync` / 编译时遇到 `""` 或 `"*"` 会报错）。
+
+zip 条目与本機快取都**按模组路径排好目录**：`main.gob`、`remote.gob`、
+`deep/util.gob` 解压后仍是同名相对路径。zip 下载后不保存 zip 本身，而是解压成：
+
+```text
+~/no/cache/ast/<host>/<owner>/<repo>/<tool>/<version>/
+├── main.gob
+├── src/
+│   └── remote.gob
+├── package.noml        # 可选
+└── .mmast-cache-meta   # ASTVersion / ZipVer / 原始 zip SHA256
+```
+
+可用 `$NOLANG_AST_CACHE_DIR` 覆写根目录。`main.gob` 保留，但它只是「模组路径为
+`main` 的普通模组」，不是入口模组；包别名 `# nogit` 不会自动导入它。
+
+#### 工作区本地覆盖
+
+AST 依赖也可被 `workspace.noml` / `.workspace.noml` 指向本地源码，方便联调：
+
+```noml
+; workspace.noml
+{
+  nogit: '../notools/nogit'
+}
+```
+
+```noml
+; package.noml
+dependencies: ['nogit:v0.1.40@github.com/lizongying/notools']
+```
+
+查找顺序：先按 `@` 前的工具名 `nogit`，再按完整依赖键
+`nogit@github.com/lizongying/notools`；两者都不命中时退化到 `ast.zip`。
+刻意**不按 repo 短名 `notools` 查找**，避免与普通源码包的映射串味。
+映射目录存在时，编译器把目录内 `.no` 按相同模组路径规则解析并注册，
+`no sync` 也不会再预取该依赖的 `ast.zip`；映射目录不存在／不是目录时静默退化。
+映射链循环、或目录存在但源码解析失败／零模组则是硬错误，不退化，避免混合来源构建。
+即使被本地覆盖，版本仍需保留具体值：本地目录消失后要退化到 `<tool>-ast.zip` 下载。
 
 产出资产用 `no pack`（只需 lexer + parser，不需要 LLVM 工具链，适合 CI）：
 
@@ -498,7 +536,7 @@ dependencies: [
 
 #### 版本号警告
 
-编译时若检测到本地包使用了非 `"*"` 的版本号（如 `"v0.1.0"`），会输出警告提示使用 `"*"`。线上包则不受此限制。
+编译时若检测到本地包使用了非 `"*"` 的版本号（如 `"v0.1.0"`），会输出警告提示使用 `"*"`。线上包则不受此限制；预编 AST 依赖（`tool@host/owner/repo`）即使被 `workspace.noml` 映射到本地，也必须保留具体版本，因此不纳入这条警告。
 
 #### 递回工作区映射（跨包映射链）
 

@@ -1,8 +1,10 @@
 ; SQL value conversions and non-recursive operators shared by the parser,
 ; analyzer, and executor.
+
 # /example/nosql/src/value
 
 add-depth = (left i64, right i64) (out i64) {
+
     #{overflow=wrap}
     out = left + right: {
         ok -> it
@@ -62,10 +64,10 @@ sql-not = (v sql-value) (out sql-value) {
 
         integer(n) -> {
             inverted ?i64 = 1 - n
-            inverted: {
-                ok(value) -> out = integer(value)
+            out = inverted: {
+                ok(value) -> integer(value)
 
-                -> out = sql-null
+                -> sql-null
             }
         }
 
@@ -81,31 +83,37 @@ sql-compare-op = (left sql-value, right sql-value, operator-text str) (out sql-v
     {
         operator-text == '=' || operator-text == '==' -> {
             order == 0 -> out = integer(1)
+
             order != 0 -> out = integer(0)
         }
 
         operator-text == '!=' || operator-text == '<>' -> {
             order != 0 -> out = integer(1)
+
             order == 0 -> out = integer(0)
         }
 
         operator-text == '<' -> {
             order < 0 -> out = integer(1)
+
             order >= 0 -> out = integer(0)
         }
 
         operator-text == '<=' -> {
             order <= 0 -> out = integer(1)
+
             order > 0 -> out = integer(0)
         }
 
         operator-text == '>' -> {
             order > 0 -> out = integer(1)
+
             order <= 0 -> out = integer(0)
         }
 
         operator-text == '>=' -> {
             order >= 0 -> out = integer(1)
+
             order < 0 -> out = integer(0)
         }
 

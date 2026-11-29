@@ -242,6 +242,10 @@ You can also browse the glossary package on nohub: [glossary on nohub](https://l
 
 ## Related Projects
 
+- [nobootstrap — one-command scaffolding for Nolang](https://github.com/lizongying/nobootstrap)
+
+  A single `curl | sh` command generates a ready-to-develop Nolang workspace: syncs `.agents`, writes `AGENTS.md` and `workspace.noml`, and creates a subpackage named after the project.
+
 - [nohub — community package index for the Nolang ecosystem](https://lizongying.github.io/nohub/)
 
   Search indexed community packages by name, keyword, or category, and view package details, version snapshots, and source entry points. The index is generated from `packages/` snapshots by `web/build.mjs`.

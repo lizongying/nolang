@@ -1,5 +1,6 @@
 ; In-memory schema catalog. Tables and rows are value-owned; mutations replace
 ; complete vector elements so the catalog remains valid under Nolang move rules.
+
 # /example/nosql/src/ast
 # /example/nosql/src/value
 
@@ -65,15 +66,66 @@ empty-db-table = () (out db-table) {
     }
 }
 
+clone-db-column = (column db-column) (out db-column) {
+    out.name = column.name
+    out.declared = column.declared
+    out.affinity = column.affinity
+    out.flags = column.flags
+    out.default-node = column.default-node
+    out.default-value = column.default-value
+    out.has-default = column.has-default
+}
+
+clone-db-row = (row db-row) (out db-row) {
+    out.rowid = row.rowid
+    out.values = []
+    i <- [0..row.values.len()): {
+        value = row.values[i]: {
+            ok -> it
+
+            -> sql-null
+        }
+
+        out.values.push(value)
+    }
+}
+
+clone-db-table = (table db-table) (out db-table) {
+    out.name = table.name
+    out.columns = []
+    out.rows = []
+    out.next-rowid = table.next-rowid
+    out.flags = table.flags
+    i <- [0..table.columns.len()): {
+        column = table.columns[i]: {
+            ok -> it
+
+            -> empty-db-column()
+        }
+
+        out.columns.push(clone-db-column(column))
+    }
+
+    i <- [0..table.rows.len()): {
+        row = table.rows[i]: {
+            ok -> it
+
+            -> empty-db-row()
+        }
+
+        out.rows.push(clone-db-row(row))
+    }
+}
+
 base-name = (name str) (out str) {
     out = name
     parts = name.split('.')
     parts.len() == 0 -> return
     last ?i64 = parts.len() - 1
-    last: {
-        ok(number) -> index = number
+    index = last: {
+        ok(number) -> number
 
-        -> index = 0
+        -> 0
     }
     out = parts[index]: {
         ok -> it
@@ -129,7 +181,7 @@ db-table.row = (index i64) (out db-row) {
 db-catalog.find-table = (name str) (index i64) {
     index = -1
     wanted = base-name(name)
-    i <- [0.. .tables.len()): {
+    i <- [0..self.tables.len()): {
         table = .tables[i]: {
             ok -> it
 

@@ -241,6 +241,10 @@ no build glossary                        # 產物：glossary/dist/glossary
 
 ## 相關項目
 
+- [nobootstrap — Nolang 的一鍵腳手架](https://github.com/lizongying/nobootstrap)
+
+  一條 `curl | sh` 命令即可生成可直接開發的 Nolang 工作區：同步 `.agents`、生成 `AGENTS.md`、寫入 `workspace.noml`，並建立與專案同名的子包。
+
 - [nohub — Nolang 生態的社群包清單搜尋](https://lizongying.github.io/nohub/)
 
   按包名、關鍵詞、分類檢索收錄的社群包，查看包資訊、版本快照與原始碼入口；索引由 `web/build.mjs` 從 `packages/` 快照產生。

@@ -1,6 +1,7 @@
 ; Deterministic SELECT/VALUES execution: scans, predicates, grouping, aggregates,
 ; DISTINCT, stable ordering, and LIMIT/OFFSET. Joins and CTEs remain explicit errors
 ; until their planner/executor semantics are implemented.
+
 # /example/nosql/src/db
 # /example/nosql/src/expr
 # /example/nosql/src/ops
@@ -229,7 +230,7 @@ memory-db.make-sort-row = (row db-row, context exec-context, order-id i64) (out 
 
             -> {
                 alias-index = -1
-                j <- [0.. .names.len()): {
+                j <- [0..self.names.len()): {
                     name = .names[j]: {
                         ok -> it
 
@@ -301,6 +302,22 @@ memory-db.sort-rows = (items []exec-sort-row, order-id i64) (out []exec-sort-row
     }
 }
 
+memory-db.contains-row-values = (rows []db-row, values []sql-value) (found bool) {
+    found = false
+    i <- [0..rows.len()): {
+        row = rows[i]: {
+            ok -> it
+
+            -> _
+        }
+
+        sql-values-equal(values, row.values) -> {
+            found = true
+            return
+        }
+    }
+}
+
 memory-db.execute-values = (node sql-node) {
     list = .program.node(node.a)
     .names = []
@@ -338,7 +355,7 @@ memory-db.execute-values = (node sql-node) {
 
         node.flags & 1 == 1 -> {
             duplicate = false
-            k <- [0.. .rows.len()): {
+            k <- [0..self.rows.len()): {
                 existing = .rows[k]: {
                     ok -> it
 
@@ -348,7 +365,7 @@ memory-db.execute-values = (node sql-node) {
                 sql-values-equal(row.values, existing.values) -> duplicate = true
             }
 
-            duplicate == false -> .rows.push(row)
+            ! duplicate -> .rows.push(row)
         }
 
         node.flags & 1 != 1 -> .rows.push(row)
@@ -437,6 +454,7 @@ memory-db.execute-select = (id i64) {
     group-id = .program.child(id, 4)
     aggregate-query = analyzer.aggregate-found || group-id >= 0
     sort-items []exec-sort-row = []
+    distinct-rows []db-row = []
     {
         aggregate-query == false -> {
             i <- [0..filtered.len()): {
@@ -451,18 +469,8 @@ memory-db.execute-select = (id i64) {
                 projected = .project-row(context, .program.child(id, 1))
                 .result.is-error() -> return
                 node.flags & 1 == 1 -> {
-                    duplicate = false
-                    j <- [0.. .rows.len()): {
-                        existing = .rows[j]: {
-                            ok -> it
-
-                            -> _
-                        }
-
-                        sql-values-equal(projected.values, existing.values) -> duplicate = true
-                    }
-
-                    duplicate -> continue
+                    .contains-row-values(distinct-rows, projected.values) -> continue
+                    distinct-rows.push(projected)
                 }
 
                 sort-items.push(.make-sort-row(projected, context, .program.child(id, 6)))
@@ -578,18 +586,8 @@ memory-db.execute-select = (id i64) {
                 projected = .project-row(context, .program.child(id, 1))
                 .result.is-error() -> return
                 node.flags & 1 == 1 -> {
-                    duplicate = false
-                    j <- [0.. .rows.len()): {
-                        existing = .rows[j]: {
-                            ok -> it
-
-                            -> _
-                        }
-
-                        sql-values-equal(projected.values, existing.values) -> duplicate = true
-                    }
-
-                    duplicate -> continue
+                    .contains-row-values(distinct-rows, projected.values) -> continue
+                    distinct-rows.push(projected)
                 }
 
                 sort-items.push(.make-sort-row(projected, context, .program.child(id, 6)))

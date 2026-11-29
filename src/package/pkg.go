@@ -550,6 +550,12 @@ func (p *Package) warnWorkspaceDepVersion() {
 			fmt.Fprintf(os.Stderr, "Error: dependency %q: relative paths (./ ../) are not allowed in package.noml; use `/` prefix for workspace-relative paths\n", key)
 			continue
 		}
+		// 預編 AST 依賴（tool@host/owner/repo）即使被 workspace.noml 映射為本地
+		// 覆寫，也必須保留具體版本：本機目錄消失時要退化到 <tool>-ast.zip 下載，
+		// 那條路徑仍需要版本號。故不納入「本地包應改用 *」的告警。
+		if IsASTDependencyKey(key) {
+			continue
+		}
 		// 先判斷是否為本地包（路徑形式或 workspace.noml 中直接匹配）
 		isLocal := isLocalPathDep(key) || isWorkspaceLocalDepStatic(ws, key, p.workspaceRoot)
 		if isLocal {
@@ -620,6 +626,55 @@ func lookupWorkspaceMap(ws WorkspaceMap, key, workspaceRoot string) (string, boo
 		}
 	}
 	return "", false
+}
+
+// ResolveASTWorkspaceOverride 解析「預編 AST 依賴」的 workspace.noml 本機覆寫。
+//
+// 與 lookupWorkspaceMap 的差異（為何需要獨立函式）：
+//   - AST 依賴鍵形如 `nogit@github.com/lizongying/notools`，其 PackageShortName
+//     是最後一段 `notools`，但使用者在 workspace.noml 裡寫的是工具名 `nogit`。
+//     這裡按「@ 前的工具名 → 完整依賴鍵」查找，刻意**不查 repo 短名**，免得
+//     普通源碼包 `notools` 的映射串味到 AST 依賴。
+//   - 不改通用查找，避免 warnWorkspaceDepVersion 把帶版本的 AST 鍵誤判為
+//     「本機包應改 *」（AST 鍵即使有本機覆寫也須保留版本供退化下載用）。
+//
+// 路徑解析沿用 resolveWorkspaceChain，故自動支援 `../` / `/` / 絕對路徑、
+// 遞迴映射鏈與循環偵測。目錄不存在（resolveWorkspaceMapValue 回 false）視為
+// 「未找到」→ 呼叫方退化到 ast.zip；循環映射等硬錯誤原樣上拋，不靜默退化。
+//
+// 返回 (本機目錄絕對路徑, 是否找到, 錯誤)。
+func ResolveASTWorkspaceOverride(depKey, workspaceRoot string) (string, bool, error) {
+	if workspaceRoot == "" || !IsASTDependencyKey(depKey) {
+		return "", false, nil
+	}
+	at := strings.Index(depKey, "@")
+	if at <= 0 {
+		return "", false, nil
+	}
+	tool := depKey[:at]
+	ws, _ := loadWorkspaceMap(workspaceRoot)
+
+	// 1. 工具名映射：`nogit: '../notools/nogit'`
+	dir, found, err := resolveWorkspaceChain(tool, workspaceRoot, ws, nil)
+	if err != nil {
+		return "", false, err // 循環映射：硬錯誤，不得靜默退化
+	}
+	if found {
+		return dir, true, nil
+	}
+	// 2. 完整依賴鍵映射：`'nogit@github.com/lizongying/notools': '...'`
+	//    用只含該精確鍵的子表：resolveWorkspaceChain → lookupWorkspaceMap 會先試
+	//    PackageShortName(depKey)（此處是 repo 短名 notools），直接傳 ws 會讓普通
+	//    套件 notools 的映射串味到 AST 依賴，違反「只查工具名 + 完整鍵」的約定。
+	exact := WorkspaceMap{}
+	if v, ok := ws[depKey]; ok {
+		exact[depKey] = v
+	}
+	dir, found, err = resolveWorkspaceChain(depKey, workspaceRoot, exact, nil)
+	if err != nil {
+		return "", false, err
+	}
+	return dir, found, nil
 }
 
 // resolveWorkspaceMapValue 解析 workspace.noml 映射值為本地目錄。

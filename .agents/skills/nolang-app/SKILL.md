@@ -56,7 +56,9 @@ Ordinary application changes do not require rebuilding the compiler or vetting `
 
 - Inputs are read-only; named outputs are writable and updated in place.
 - Use `?T` and `?=` for fallible operations; use ordinary `=` when failure should be captured locally.
-- Prefer existing std APIs over manual byte manipulation. For FFI, follow the core annotation/FFI view and keep pointer casts explicit.
+- Reuse before writing: prefer existing std APIs; if std has no match, search nohub community packages
+  (`no search` / `no info` / `no docs`, then `no add` or `no install`) before implementing it yourself.
+  Avoid manual byte manipulation either way. For FFI, follow the core annotation/FFI view and keep pointer casts explicit.
 - Do not use empty `()` as an expression value.
 
 ### 5. Format, build, and test

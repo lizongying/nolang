@@ -1,6 +1,10 @@
 package parser
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/lizongying/nolang/lexer"
+)
 
 // TestFuncVarTypeToleratesDoubledModulePrefix 钉住 FuncVarTypeRef 的前缀回退。
 //
@@ -20,8 +24,8 @@ func TestFuncVarTypeToleratesDoubledModulePrefix(t *testing.T) {
 	cases := []struct {
 		fn, varName, want string
 	}{
-		{"uuid.eq", "b", "uuid"},        // 精确键
-		{"uuid.uuid.eq", "b", "uuid"},   // 多一层模块前缀（blob 回放）
+		{"uuid.eq", "b", "uuid"},           // 精确键
+		{"uuid.uuid.eq", "b", "uuid"},      // 多一层模块前缀（blob 回放）
 		{"uuid.uuid.uuid.eq", "b", "uuid"}, // 逐层剥
 		{"uuid.cmp", "i", "i64"},
 		{"uuid.uuid.cmp", "i", "i64"},
@@ -42,5 +46,66 @@ func TestFuncVarTypeToleratesDoubledModulePrefix(t *testing.T) {
 	s.SetFuncVarType("uuid.uuid.eq", "b", "str")
 	if got, _ := s.FuncVarType("uuid.uuid.eq", "b"); got != "str" {
 		t.Fatalf("exact key must win over the stripped fallback, got %q", got)
+	}
+}
+
+func TestFuncVarTypeDeclaredLocalShadowsGlobal(t *testing.T) {
+	s := NewSemanticContext()
+	s.SetVarType("updated", "execution")
+	// Parse-time declaration tracking also has a legacy global snapshot. It must
+	// not make an unrelated, untracked function look like a local shadow.
+	s.SetDeclared("updated")
+	s.SetFuncDeclared("module.run", "updated")
+
+	for _, fn := range []string{"module.run", "module.module.run"} {
+		if got, ok := s.FuncVarType(fn, "updated"); ok {
+			t.Fatalf("declared local in %q must block the same-named global while its type is unknown, got %q", fn, got)
+		}
+	}
+
+	// Global fallback remains available to genuine module-level readers and to
+	// functions that have no local declaration with this name.
+	for _, fn := range []string{"", "other-function"} {
+		if got, ok := s.FuncVarType(fn, "updated"); !ok || got != "execution" {
+			t.Fatalf("FuncVarType(%q, updated) = (%q, %v), want (execution, true)", fn, got, ok)
+		}
+	}
+}
+
+func TestLocalStructAliasShadowsGlobalFieldType(t *testing.T) {
+	src := `row {
+    values []i64
+}
+
+execution {
+    values []str
+}
+
+updated = execution{}
+
+run = (current-row row) {
+    updated = current-row
+    index = 0
+    updated.values[index]: {
+        ok -> _
+
+        -> _
+    }
+}
+`
+	p := New(lexer.New(src))
+	prog := p.ParseProgram()
+	if len(p.Errors()) != 0 {
+		t.Fatalf("parse errors: %v", p.Errors())
+	}
+	p.prog = prog
+
+	// The struct alias is intentionally absent from FuncVarTypes. AST recovery
+	// must derive row from current-row instead of accepting global execution.
+	if got := p.astFieldAccessType("run", &DotExpression{
+		Receiver: &Identifier{Value: "updated"},
+		Property: "values",
+	}); got != "[]i64" {
+		t.Fatalf("local updated.values type = %q, want []i64", got)
 	}
 }

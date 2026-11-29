@@ -8,8 +8,9 @@
 #      —— 要 SDL，且主循环是「等到退出事件」；dummy 视频驱动不投递
 #      SDL_EVENT_QUIT，所以必须靠 shim 的帧闸（NOUI_MAX_FRAMES）收尾。
 #
-# 判定：进程退出码为 0 即通过。失败测试已统一 exit(1)（见各文件尾部），
-# 编译错误 / 信号死亡（SIGSEGV / SIGTRAP）也都是非 0，不会被静默吞掉。
+# 判定：退出码 + 日志双通道。退出码覆盖编译错误 / 信号死亡（SIGSEGV / SIGTRAP）；
+# 但 Nolang 的 match 分支内 `exit(1)` 实测不终止进程（rc 仍为 0），所以只要日志
+# 出现 FAILED 标记也判失败——否则「断言全过但 rc=0」的假通过会被吞掉。
 #
 # 用法：
 #   ./scripts/run-noui-tests.sh                       # 跑 tests/*.no
@@ -83,8 +84,14 @@ else
 fi
 rc=$?
 secs=$(( $(date +%s) - start ))
+# nolang 里 (!ok) -> { ...; exit(1) } 分支中的 exit(1) 不会终止进程（实测：
+# 分支内 exit(1) 后仍继续执行、退出码 0），所以只看退出码会吞掉失败；
+# 日志中出现 "FAILED" 一律按 FAIL 处理。
 if [ "$rc" -eq 124 ] || [ "$rc" -eq 137 ]; then
   verdict=TIMEOUT
+elif [ "$rc" -eq 0 ] && grep -q "FAILED" "$log"; then
+  rc=1
+  verdict=FAIL
 elif [ "$rc" -eq 0 ]; then
   verdict=PASS
 else

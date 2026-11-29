@@ -21,9 +21,10 @@
 //	# <pkg>               包別名：模組以 <pkg>/<module> 或 <pkg>.<module> 取用，
 //	                      不導入 main，也不是一次性全部裸名導入
 //
-// 版本資訊不入流：唯一陳舊風險是本機殘留快取——由 ASTZipCachePath 把
-// ASTVersion+ZipVer 編進檔名做路徑鍵控（與磁盤 AST 快取同法）：版本 bump 即
-// 路徑變，舊檔自然不被讀。
+// 版本資訊不入流：唯一陳舊風險是本機殘留快取。下載的 ast.zip **解壓落盤**到
+// <cacheRoot>/<host>/<owner>/<repo>/<tool>/<version>/（<modulePath>.gob +
+// package.noml + .mmast-cache-meta），不緩存 zip 本身；快取有效性由 meta 內的
+// ASTVersion+ZipVer 判定，版本 bump 即 miss 並整體重建。
 //
 // 自 ZipVer 2026-10-16.5 起載體從 MetaMessage 節點表換成 encoding/gob 直存原始
 // AST：介面欄位靠 gob 型別註冊表（parser/gob_register.go）原生落地，不需要中間
@@ -36,7 +37,10 @@ package mmast
 import (
 	"archive/zip"
 	"bytes"
+	"crypto/sha256"
 	"encoding/gob"
+	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"io"
 	"os"
@@ -61,7 +65,10 @@ import (
 //
 // 2026-11-24.3：移除 ast.gob 與 mods.gob；每個模組一個 <modulePath>.gob 條目。
 // 不再有入口模組 / "" key。
-const ZipVer = "2026-11-24.3"
+// 2026-11-27.1：本機快取從單一 .zip 檔改為解壓目錄（<modulePath>.gob +
+// package.noml + .mmast-cache-meta）；meta 同時承載 ASTVersion/ZipVer 失效與
+// 原始 zip SHA256（sum.noml 用）。
+const ZipVer = "2026-11-27.1"
 
 // zip 內的固定條目名；其餘條目都是 <modulePath> + moduleSuffix。
 const (
@@ -281,40 +288,207 @@ func readZipEntries(data []byte) (map[string][]byte, error) {
 	return out, nil
 }
 
+// astCacheMeta 是解壓快取目錄的元数据，承擔兩件事：
+//   - ASTVersion/ZipVer：替代舊「檔名含版本」的失效键，bump 即視為 miss 並重建。
+//   - ZipSHA256：原始 release zip 位元組的 SHA256，sum.noml 校驗要用；空值代表
+//     快取不完整/舊版寫入，fresh() 一律當 miss，避免 sum.noml 拿到空 hash。
+type astCacheMeta struct {
+	ASTVersion string `json:"ast_version"`
+	ZipVer     string `json:"zip_ver"`
+	ZipSHA256  string `json:"zip_sha256"`
+}
+
+const astCacheMetaName = ".mmast-cache-meta"
+
+func (m astCacheMeta) fresh() bool {
+	return m.ASTVersion == parser.ASTVersion && m.ZipVer == ZipVer && m.ZipSHA256 != ""
+}
+
 // FetchModuleSet 抓 <tool>-ast.zip 並解出**全部模組**（含快取）。
 //
 //	https://<host>/<owner>/<repo>/releases/download/<version>/<tool>-ast.zip
 //
-// 下載後落在 ~/no/cache/ast/... 作為快取；快取命中就不再打網路。
-// 快取檔名已含 ASTVersion+ZipVer：舊版产物天然 miss，自動重取/重建。
+// 下載後**解壓落盤**到 ASTCacheDir（見該函式），命中快取目錄就不再打網路。
+// 快取有效性由 .mmast-cache-meta 內的 ASTVersion+ZipVer 判定：版本 bump 即
+// miss，舊目錄整體刪除重建。解壓前後都走同一個 decodeModuleASTs，確保
+// BuildSemViews 的語義重建與直接讀 zip 逐位元組等價。
 func FetchModuleSet(spec pkgspec.ToolSpec, version string) (*ASTZip, error) {
 	if version == "" {
 		return nil, fmt.Errorf("mmast: version required to fetch %s", spec.DepKey())
 	}
-	cache := ASTZipCachePath(spec, version)
-	if b, err := os.ReadFile(cache); err == nil && len(b) > 0 {
-		return ReadModuleASTZip(b)
+	dir := ASTCacheDir(spec, version)
+	if set, _, ok := readASTCacheDir(dir, parser.SemRebuildConfig{}); ok {
+		return set, nil
 	}
+	// 陳舊/殘缺目錄：先清掉再重建，避免殘留 gob 混進新快取。
+	_ = os.RemoveAll(dir)
+
 	url := pkgspec.ReleaseASTZipURL(spec, version)
 	data, err := pkgspec.DownloadReleaseAsset(url)
 	if err != nil {
 		return nil, err
 	}
-	if err := os.MkdirAll(filepath.Dir(cache), 0755); err != nil {
+	// 先在內存解碼，確保 zip 本身有效才落盤；與直接 ReadModuleASTZip 等價。
+	set, err := ReadModuleASTZip(data)
+	if err != nil {
 		return nil, err
 	}
-	// 快取寫失敗不致命：下次重新下載即可
-	_ = os.WriteFile(cache, data, 0644)
-	return ReadModuleASTZip(data)
+	// 快取寫失敗不致命：下次重新下載即可。
+	_ = PutASTCache(spec, version, data)
+	return set, nil
 }
 
-// ASTZipCachePath 返回 -ast.zip 的快取路徑。檔名攜帶 ASTVersion+ZipVer：版本 bump
-// 即路徑變、舊檔自動失效（std 走 miss→BuildModuleAST 重建）——取代流内版本欄位
-// 做閘，與磁盤 AST 快取（astdiskcache 以 ASTVersion 鍵控目錄）同一套做法。
-func ASTZipCachePath(spec pkgspec.ToolSpec, version string) string {
+// ASTCacheDir 返回 -ast.zip 解壓快取目錄：
+//
+//	<cacheRoot>/<host>/<owner>/<repo>/<tool>/<version>/
+//
+// 例如 ~/no/cache/ast/github.com/lizongying/notools/nogit/v0.1.38/。
+// 各段都過 cachePathPart 清洗成安全單層目錄名。
+func ASTCacheDir(spec pkgspec.ToolSpec, version string) string {
 	return filepath.Join(astCacheRoot(),
 		cachePathPart(spec.Host), cachePathPart(spec.Owner), cachePathPart(spec.Repo),
-		fmt.Sprintf("%s@%s-ast-%s-%s.zip", spec.Name, cachePathPart(version), parser.ASTVersion, ZipVer))
+		cachePathPart(spec.Name), cachePathPart(version))
+}
+
+// ASTCacheZipSHA256 返回已快取 AST 包的原始 zip SHA256（meta 命中才返回）。
+// 供 cmd/no 的 sum.noml 校驗用——那裡要的仍是「release zip 位元組」的 hash，
+// 即使本機已改成解壓目錄緩存也不變。
+func ASTCacheZipSHA256(spec pkgspec.ToolSpec, version string) (string, error) {
+	dir := ASTCacheDir(spec, version)
+	meta, err := readASTCacheMeta(dir)
+	if err != nil || !meta.fresh() {
+		return "", fmt.Errorf("mmast: no fresh AST cache at %s", dir)
+	}
+	return meta.ZipSHA256, nil
+}
+
+// PutASTCache 把 <tool>-ast.zip 位元組解壓寫入快取目錄（原子替換）。
+// 先完整讀出所有條目再落盤，避免寫一半才失敗；逐條做 zip-slip 防護。
+func PutASTCache(spec pkgspec.ToolSpec, version string, data []byte) error {
+	byName, err := readZipEntries(data)
+	if err != nil {
+		return err
+	}
+	dir := ASTCacheDir(spec, version)
+	parent := filepath.Dir(dir)
+	if err := os.MkdirAll(parent, 0755); err != nil {
+		return err
+	}
+
+	// 校驗全部條目：合法者要嘛是 package.noml、要嘛是 <validModulePath>.gob。
+	names := make([]string, 0, len(byName))
+	for name := range byName {
+		names = append(names, name)
+		content := byName[name]
+		if name != packageName {
+			if !strings.HasSuffix(name, moduleSuffix) || !validModulePath(strings.TrimSuffix(name, moduleSuffix)) {
+				return fmt.Errorf("mmast: unsafe ast cache entry %q", name)
+			}
+		}
+		if len(content) > 64<<20 {
+			return fmt.Errorf("mmast: ast cache entry %q too large (%d bytes)", name, len(content))
+		}
+	}
+	sort.Strings(names)
+
+	tmpDir, err := os.MkdirTemp(parent, ".mmast-tmp-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(tmpDir)
+
+	for _, name := range names {
+		target := filepath.Join(tmpDir, filepath.FromSlash(name))
+		// 縱深防禦：正規化後仍須在 tmpDir 內（擋 ../ 與絕對路徑逃逸）。
+		rel, err := filepath.Rel(tmpDir, target)
+		if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			return fmt.Errorf("mmast: ast cache entry %q escapes cache dir", name)
+		}
+		if err := os.MkdirAll(filepath.Dir(target), 0755); err != nil {
+			return err
+		}
+		if err := os.WriteFile(target, byName[name], 0644); err != nil {
+			return err
+		}
+	}
+	h := sha256.Sum256(data)
+	meta := astCacheMeta{ASTVersion: parser.ASTVersion, ZipVer: ZipVer, ZipSHA256: hex.EncodeToString(h[:])}
+	metaBytes, err := json.Marshal(meta)
+	if err != nil {
+		return err
+	}
+	// meta 最後寫：只有完整目錄才會被 readASTCacheDir 判定為命中。
+	if err := os.WriteFile(filepath.Join(tmpDir, astCacheMetaName), metaBytes, 0644); err != nil {
+		return err
+	}
+	// 提交前重查：併發下若目標已由另一進程寫成有效快取，直接捨棄本次 tmp。
+	if _, _, ok := readASTCacheDir(tmpDir, parser.SemRebuildConfig{}); ok {
+		if _, err := os.Stat(dir); err == nil {
+			if _, _, fresh := readASTCacheDir(dir, parser.SemRebuildConfig{}); fresh {
+				return nil
+			}
+		}
+	}
+	if err := os.RemoveAll(dir); err != nil {
+		return err
+	}
+	return os.Rename(tmpDir, dir)
+}
+
+// readASTCacheDir 從解壓快取目錄重建 *ASTZip。返回 (set, zipSHA256, 是否命中)。
+// 命中條件：目錄存在 + meta 版本匹配 + 至少一個 .gob 條目且全部可解碼。
+func readASTCacheDir(dir string, cfg parser.SemRebuildConfig) (*ASTZip, string, bool) {
+	meta, err := readASTCacheMeta(dir)
+	if err != nil || !meta.fresh() {
+		return nil, "", false
+	}
+	byName := map[string][]byte{}
+	hasModule := false
+	err = filepath.WalkDir(dir, func(path string, d os.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if d.IsDir() || d.Name() == astCacheMetaName {
+			return nil
+		}
+		rel, err := filepath.Rel(dir, path)
+		if err != nil {
+			return err
+		}
+		name := filepath.ToSlash(rel)
+		if name != packageName && !strings.HasSuffix(name, moduleSuffix) {
+			return nil
+		}
+		b, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		byName[name] = b
+		if name != packageName && strings.HasSuffix(name, moduleSuffix) {
+			hasModule = true
+		}
+		return nil
+	})
+	if err != nil || !hasModule {
+		return nil, "", false
+	}
+	set, err := decodeModuleASTs(byName, cfg)
+	if err != nil {
+		return nil, "", false
+	}
+	return set, meta.ZipSHA256, true
+}
+
+func readASTCacheMeta(dir string) (astCacheMeta, error) {
+	var meta astCacheMeta
+	b, err := os.ReadFile(filepath.Join(dir, astCacheMetaName))
+	if err != nil {
+		return meta, err
+	}
+	if err := json.Unmarshal(b, &meta); err != nil {
+		return meta, err
+	}
+	return meta, nil
 }
 
 // astCacheRoot 返回快取根目錄：預設 ~/no/cache/ast，$NOLANG_AST_CACHE_DIR 可覆寫
@@ -326,10 +500,16 @@ func astCacheRoot() string {
 	return filepath.Join(pkgspec.NoHomeDir(), "cache", "ast")
 }
 
-// cachePathPart 把 host / owner / version 清成安全的單層目錄名。
-// host 可能是 "127.0.0.1:8080"（本機 registry），":" 在 Windows 上是非法檔名字元。
+// cachePathPart 把 host / owner / repo / tool / version 清成安全的單層目錄名。
+// 替換 Windows 非法字元與路徑分隔符；保留 "+"（版本 v1+meta 在三個平台皆合法，
+// 轉義反而降低可讀性）。
+var cachePathPartReplacer = strings.NewReplacer(
+	":", "_", "/", "_", "\\", "_", "*", "_", "?", "_", "\"", "_",
+	"<", "_", ">", "_", "|", "_",
+)
+
 func cachePathPart(s string) string {
-	return strings.ReplaceAll(strings.ReplaceAll(s, ":", "_"), "/", "_")
+	return cachePathPartReplacer.Replace(s)
 }
 
 // ReadASTZip 解析 <tool>-ast.zip（空配置重建語義視圖）。保留舊簽名給測試用。
@@ -349,14 +529,20 @@ func ReadModuleASTZip(data []byte) (*ASTZip, error) {
 	return ReadModuleASTZipWith(data, parser.SemRebuildConfig{})
 }
 
-// ReadModuleASTZipWith 遍歷 zip 內所有 <modulePath>.gob 條目，還原模組索引。
-// 條目名是模組路徑的權威來源；載荷的 ModulePath 註解須與之相符（空則補上）。
-// 沒有任何 .gob 條目 → 報錯；不再支援舊的 ast.gob / mods.gob 容器。
+// ReadModuleASTZipWith 讀出 zip 的所有條目後交給 decodeModuleASTs。
 func ReadModuleASTZipWith(data []byte, cfg parser.SemRebuildConfig) (*ASTZip, error) {
 	byName, err := readZipEntries(data)
 	if err != nil {
 		return nil, fmt.Errorf("mmast: open zip: %w", err)
 	}
+	return decodeModuleASTs(byName, cfg)
+}
+
+// decodeModuleASTs 從「條目名 → gob 位元組」還原模組索引，是 zip 讀取與
+// 解壓目錄快取讀取共用的唯一解碼路徑。條目名是模組路徑的權威來源；載荷的
+// ModulePath 註解須與之相符（空則補上）。沒有任何 .gob 條目 → 報錯；不再
+// 支援舊的 ast.gob / mods.gob 容器。
+func decodeModuleASTs(byName map[string][]byte, cfg parser.SemRebuildConfig) (*ASTZip, error) {
 	out := &ASTZip{PackageNoml: byName[packageName], Modules: map[string]*parser.Program{}}
 
 	names := make([]string, 0, len(byName))

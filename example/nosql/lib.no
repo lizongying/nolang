@@ -4,6 +4,9 @@
 # /example/nosql/src/expr
 # /example/nosql/src/select
 # /example/nosql/src/exec
+# /example/nosql/src/cache
+# /example/nosql/src/pager
+# /example/nosql/src/btree
 @ /example/nosql/src/value.sql-value
 @ /example/nosql/src/value.affinity
 @ /example/nosql/src/value.truth
@@ -55,3 +58,22 @@
 @ /example/nosql/src/db.new-memory-db
 @ /example/nosql/src/exec.memory-db.execute
 @ /example/nosql/src/test-support.new make-test-context
+@ /example/nosql/src/cache.db-page
+@ /example/nosql/src/cache.db-page-cache
+@ /example/nosql/src/cache.new-page-cache
+@ /example/nosql/src/pager.pager-page-result
+@ /example/nosql/src/pager.db-pager
+@ /example/nosql/src/pager.open-pager
+@ /example/nosql/src/pager.db-pager.read-page
+@ /example/nosql/src/pager.db-pager.write-page
+@ /example/nosql/src/pager.db-pager.allocate-page
+@ /example/nosql/src/pager.db-pager.truncate
+@ /example/nosql/src/pager.db-pager.commit
+@ /example/nosql/src/pager.db-pager.close
+@ /example/nosql/src/btree.btree-write-result
+@ /example/nosql/src/btree.btree-read-result
+@ /example/nosql/src/btree.btree-payload-result
+@ /example/nosql/src/btree.btree-cell
+@ /example/nosql/src/btree.btree-node
+@ /example/nosql/src/btree.db-pager.write-table
+@ /example/nosql/src/btree.db-pager.read-table

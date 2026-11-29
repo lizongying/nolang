@@ -867,7 +867,8 @@ func (s *SemanticContext) SetFuncVarTypeRef(funcName, varName string, t *ty.Type
 }
 
 // FuncVarType queries a function-local variable type. Returns ("", false) if
-// not found in the per-function map, falling back to the global VarTypes.
+// not found in the per-function map, falling back to the global VarTypes only
+// when the function has no local declaration that shadows the name.
 func (s *SemanticContext) FuncVarType(funcName, varName string) (string, bool) {
 	t, ok := s.FuncVarTypeRef(funcName, varName)
 	return t.Raw(), ok
@@ -902,6 +903,28 @@ func (s *SemanticContext) FuncVarTypeRef(funcName, varName string) (*ty.Type, bo
 					return t, true
 				}
 			}
+		}
+	}
+	// A declared local can legitimately have no inferred type yet (for example,
+	// a struct alias). In that case the global table may contain an unrelated
+	// same-named module variable. Suppress that hit so AST-based recovery can
+	// derive the local type from its own declaration. Mirror the prefix-stripping
+	// lookup above, but do not use the legacy global DeclaredVars snapshot: it
+	// also contains function locals and would hide genuine globals in unrelated
+	// functions.
+	if funcName != "" && s.FuncDeclaredVars != nil {
+		for name := funcName; ; {
+			if vars, ok := s.FuncDeclaredVars[name]; ok {
+				if vars[varName] {
+					return nil, false
+				}
+				break
+			}
+			i := strings.IndexByte(name, '.')
+			if i <= 0 {
+				break
+			}
+			name = name[i+1:]
 		}
 	}
 	// Fallback to global VarTypes (module-level vars, params, etc.)

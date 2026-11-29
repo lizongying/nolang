@@ -49,7 +49,8 @@
 0 54abd25e29da9258a2fa33acea7b75bda83fe52096a2a3480e05e2dcccbed5d5 tests/dowhile.no
 0 9efb60311f3986933c0526887bb9a94f73f2ec30367b758a1683419cae303345 tests/dump.no
 0 11bbae2a340c8772f3d3671a3255f6f224132cecde48b540766aee6ea361cb49 tests/embed.no
-1 786792cb855d6d2d6930b02a18887793e825172f0d17fa1fd03b4e93d88d9ee1 tests/enum-annotation.no
+0 f1b647844aed26f5eb0a977d48072cdce3673b65ed557ec8ce477478d3206c41 tests/enum-annotation.no
+0 c685eb0b1f2b9a6041705e2525029eeb76052b2842c3a99fe6a5e37d653f7d0d tests/enum-index-nested-arm.no
 0 ea49e11cf927dddca329896907bf2205174c6e06cabfef8980fd0f4cb6d84079 tests/enum-owning-str.no
 0 c17330c5b2050488869cd75c1cc25272eab6712caec2857416bd573f03abfa00 tests/enum-tight-union.no
 0 343d1d7b2b8c804bbbeede779be5167f528ef3668c43e3dca69991e1f19afdbd tests/err-2.no
@@ -117,8 +118,8 @@
 0 d438dc61b8ad46ce9ddfd12d8fe3896914d6b2707f855bc126095d62762a8295 tests/mem-safety/ffi-str-return.no
 0 f45d79f5bdfa67b005cdb0a08ca49bdcd4845119c92eead9640f1d29e3ce936d tests/mem-safety/global-heap-free.no
 0 746eb80e45003098231dfae062076bf65050ff3389dd3b3c32d3150a34c000ca tests/mem-safety/if-branch-move-leak.no
-0 455bb8db2729f662576e63a36d701cac5d27078c685878e002340a45919783be tests/mem-safety/json-nested-match.no
-0 fe99005eaaec1c0b9abb30de30127e567a5ec8fd7fc821fbf257ed2d02fb7977 tests/mem-safety/json-parse-option.no
+0 8bfac0c320923446bd4b59b539a22b49e180cd02b448765e761e27d4081433e2 tests/mem-safety/json-nested-match.no
+0 12f6ccffa054a5672cee8f923f899e1ddb4149790ad4074226323bdf2d992193 tests/mem-safety/json-parse-option.no
 0 8b88a21bec0a05da1e7f8799079617e254667eda11fea1ab8fb65f41382c058d tests/mem-safety/loop-temp-leak.no
 0 2fc4d63c24d00f1ebc00a177ca52d9170552fc251d4526016ad5705c4dcade5d tests/mem-safety/map-key-leak.no
 0 9886b47a06dae9ce0419af8144204ac286b666415970f3fb056ddab21adc44db tests/mem-safety/map-tombstone.no
@@ -147,7 +148,7 @@
 0 cad32e0c78ada68728fea346b79eb1cd960314e9cf7216384710eca902bb51f9 tests/mem-safety/struct-field-shallow-copy-bug.no
 0 2718e43e18cc1ad8a3df3d30cac6efb1bba0bf05bfb2f9706094c18d1ddf4837 tests/mem-safety/struct-field-uaf-bug.no
 0 b9aba70c39cb2f37b26433222c53d00a68e850386e3e0590e4caa5c4a3cdd522 tests/mem-safety/struct-move-is-moved.no
-0 efd328e7ee208cc056d8c119abde1d0a12dc17974212597194f18500f25c41ee tests/mem-safety/vec-insert-capacity.no
+0 9ed368d919a03020a0bd4724187eccd7cafd7a986cd47b25b8a5a41503c99742 tests/mem-safety/vec-insert-capacity.no
 0 2985048b39b8ae5076bada6acf591e370d4fa5dc922381b59bc007df1e4beef8 tests/mem-safety/vec-push-leak.no
 0 e807a767c7c4d1380aa86780d91ebd10f9c80f3c3da5b8a6b145e2c6082a68d6 tests/mem-safety/vec-push-struct-leaf.no
 0 61b4d97048d80e7582910326d84f54a954f5fbdecdaf49e13649e6fe469af8cf tests/memory.no

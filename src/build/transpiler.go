@@ -103,6 +103,10 @@ type Transpiler struct {
 	astAuditByRoot map[string]astaudit.Delta
 	astAuditRoots  []astAuditRoot
 	astAuditSeen   map[*parser.Program]bool
+	// astOverrideDone 記錄本次編譯中已嘗試注入 workspace 本機覆寫的 AST 依賴鍵。
+	// 覆寫解析（查 workspace.noml + 遞歸映射鏈）只需做一次；registry 注入本身
+	// 是冪等的 sync.Map 寫，但避免重複查盤與重複解析本地 .no 原始碼。
+	astOverrideDone map[string]bool
 }
 
 // astAuditRoot pairs a compiled Program with the pristine value snapshot taken

@@ -19,6 +19,16 @@ void noui_gpu_draw_rect(double x, double y, double w, double h, int r, int g, in
 int  noui_gpu_font_init(const char *path, double ptsize);
 int  noui_gpu_font_active(void);
 void noui_gpu_font_close(void);
+/* 阶段85：与软件后端对称的字体候选 API；重开会清空文字纹理缓存条目。 */
+void noui_gpu_font_cands_clear(void);
+int  noui_gpu_font_cands_add(const char *path);
+long long noui_gpu_font_cands_count(void);
+const char *noui_gpu_font_cands_at(long long i);
+long long noui_gpu_font_defaults_count(void);
+const char *noui_gpu_font_defaults_at(long long i);
+const char *noui_gpu_font_path(void);
+double noui_gpu_font_size(void);
+int  noui_gpu_font_reopen(double scale1000);
 long long noui_gpu_img_load(const char *path);
 long long noui_gpu_text_load(const char *text);
 long long noui_gpu_tex_size(long long id);
@@ -33,7 +43,6 @@ void noui_gpu_draw_shadow(double x, double y, double w, double h, double rad,
 long long noui_gpu_display_scale1000(void);
 
 void noui_gpu_frame(void);
-int  noui_gpu_should_quit(void);
 void noui_gpu_delay(int ms);
 void noui_gpu_quit(void);
 

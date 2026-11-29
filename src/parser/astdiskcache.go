@@ -442,7 +442,10 @@ import (
 // 2026-11-27.3：assignment RHS 上的 value match 也恢復 subject 依賴；欄位／
 // 索引目標此前沒有 LetStatement 觸發推斷，舊 blob 會把 `temp == ok` 重建成
 // 非 option match，故必 bump。
-const ASTVersion = "2026-11-27.3"
+// 2026-11-28.2：resolveReceiverType 現在解析 identifier.field，讓結構欄位上的
+// 容器方法取得回傳型別；舊 blob 可能缺少這批推斷事實，重用會讓 option 算術
+// value match 失去合成主語與型別固定的 it，故必 bump。
+const ASTVersion = "2026-11-28.2"
 
 // UserASTCache is Tier 1 of the incremental-build AST cache: an on-disk,
 // content-addressed store of parsed user-module Programs. It is independent

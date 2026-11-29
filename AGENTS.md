@@ -606,8 +606,11 @@ c = a + b #{overflow=wrap}
 | `fs` / `io` / `os` | `file` 结构体、`fs.list-dir`（**含 `.`/`..`，递归删除须用 `fs.dir-entries` 或显式跳过**）、`os.strerror(errno)` |
 | `net/*` | http / http2 / http3 / ws / quic / tls / sse / server / dns / url 等 |
 
-> 不确定时读对应模块文件，勿臆造 API。优先复用标准库（如 `str.to-bytes()`、`[n]t.to-vec()`、
-> `[]byte.to-hex()`、`str.to-i64()`、`int.to-str()`），不要手写等价实现。
+> 不确定时读对应模块文件，勿臆造 API。**库选择优先级：先标准库 → 再 nohub 社区库 → 都没有才自己写。**
+> 优先复用标准库（如 `str.to-bytes()`、`[n]t.to-vec()`、`[]byte.to-hex()`、`str.to-i64()`、`int.to-str()`），
+> 不要手写等价实现。标准库没有的功能，先用 `no search <关键词>` 检索 nohub 社区包、`no info <pkg>`
+> 看安装/导入方式、`no docs <pkg>` 看文档，合适就用 `no add` 引入（binary 工具用 `no install`）；
+> 两者都没有才自己实现，不要重复造轮子。
 
 ### 4.3 代码组织方式
 
@@ -995,5 +998,6 @@ pick = (a []i64, i i64) (out ?i64) {
    显式 plain 型别标注（`v i64 = a[i]`）**不是**逃生口，同样要显式消费。
 8. 跨模块调用用 `ShortName.` 前缀；标准库自动加载，不要重新加裸 `# std/fmt`。
 9. 4 空格缩进、换行分隔语句、`{` 同行；提交前对改动文件跑 `no fmt`。
-10. 引用标准库 API 以 `src/std/*.no` 实际签名为准，不臆造；优先复用既有标准库实现。
+10. 引用标准库 API 以 `src/std/*.no` 实际签名为准，不臆造；库选择优先级：先复用标准库，
+    标准库没有再查 nohub 社区库（`no search` / `no info` / `no docs`，`no add` 引入），都没有才自己写。
 11. 改完 `src/std` 或编译器后，`make no` 重编（必要时 `make gen`），再 `make test` 验证。

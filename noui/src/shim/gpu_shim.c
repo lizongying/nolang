@@ -59,7 +59,6 @@ static TextEnt g_texts[NOUI_GPU_TEXT_MAX];
 static int g_tick = 0;
 
 static TTF_Font *g_font = NULL;
-static int g_quit = 0;
 /* 清屏色（由 noui_gpu_set_clear 设置，默认深灰蓝） */
 static float g_clear_r = 0.12f, g_clear_g = 0.12f, g_clear_b = 0.16f, g_clear_a = 1.0f;
 
@@ -152,7 +151,6 @@ static SDL_GPUColorTargetBlendState make_blend(void) {
  * 设备 / 窗口
  * ============================================================================ */
 int noui_gpu_init(void) {
-    g_quit = 0;
     if (!SDL_Init(SDL_INIT_VIDEO)) return 0;
     if (!TTF_Init()) return 0;
     g_dev = SDL_CreateGPUDevice(SDL_GPU_SHADERFORMAT_MSL, true, NULL);
@@ -266,14 +264,28 @@ static Uint8 g_tex_src[NOUI_GPU_TEX_MAX];
 
 static void drop_texture_at(int i);   /* 前向声明：定义在纹理区之后 */
 
+/* 顺序必须是「先 Open 新的，成功后再 Close 旧的」：反过来的话，候选路径失败时
+ * 旧字体已被关掉，重开会把可用状态弄丢。 */
 int noui_gpu_font_init(const char *path, double ptsize) {
     if (g_font) {
-        /* 重开（DPI 变化）：字号变了，文字纹理缓存全部作废；图片不受影响。 */
+        TTF_Font *f = TTF_OpenFont(path, (float)ptsize);
+        if (!f) return 0;
+        /* 重开（DPI 变化）：字号变了，文字纹理与文字缓存条目全部作废。
+         * 只 drop 纹理不够——g_texts[] 里仍留着旧 id，命中会返回悬垂引用；
+         * 所以连条目（key/id）一起清空。图片纹理不受影响。 */
         for (int i = 0; i < NOUI_GPU_TEX_MAX; i++) {
             if (g_tex_src[i]) drop_texture_at(i);
         }
+        for (int i = 0; i < NOUI_GPU_TEXT_MAX; i++) {
+            free(g_texts[i].key);
+            g_texts[i].key = NULL;
+            g_texts[i].id = 0;
+        }
         TTF_CloseFont(g_font);
-        g_font = NULL;
+        g_font = f;
+        snprintf(g_font_path, sizeof(g_font_path), "%s", path);
+        g_font_pts = ptsize;
+        return 1;
     }
     TTF_Font *f = TTF_OpenFont(path, (float)ptsize);
     if (!f) return 0;
@@ -344,11 +356,13 @@ const char *noui_gpu_font_defaults_at(long long i) {
     return GPU_FONT_DEFAULTS[i];
 }
 
+/* 与软件后端一致：基准用当前记录的字号，scale 下限 1。 */
 int noui_gpu_font_reopen(double scale1000) {
     if (!g_font_path[0]) return 0;
     double sc = scale1000 / 1000.0;
     if (sc < 1.0) sc = 1.0;
-    return noui_gpu_font_init(g_font_path, 16.0 * sc);
+    double base = g_font_pts > 0.0 ? g_font_pts : 16.0;
+    return noui_gpu_font_init(g_font_path, base * sc);
 }
 
 static SDL_GPUTexture *create_texture(const unsigned char *rgba, int w, int h) {
@@ -486,8 +500,17 @@ long long noui_gpu_text_load(const char *text) {
     int i;
     for (i = 0; i < NOUI_GPU_TEXT_MAX; i++) {
         if (g_texts[i].key && strcmp(g_texts[i].key, text) == 0) {
+            /* 命中必须确认纹理还在：正常路径下 font_init 会清空条目，
+             * 但淘汰与异常路径可能留下 id 指向已释放的槽位。 */
+            long long id = g_texts[i].id;
+            if (id <= 0 || id > NOUI_GPU_TEX_MAX || !g_tex[id - 1]) {
+                free(g_texts[i].key);
+                g_texts[i].key = NULL;
+                g_texts[i].id = 0;
+                break;
+            }
             g_texts[i].tick = ++g_tick;
-            return g_texts[i].id;
+            return id;
         }
     }
     SDL_Color fg = { 255, 255, 255, 255 };
@@ -683,7 +706,12 @@ void noui_gpu_frame(void) {
     if (!cb) return;
     SDL_GPUTexture *swap = NULL;
     Uint32 sw = 0, sh = 0;
-    if (!SDL_AcquireGPUSwapchainTexture(cb, g_win, &swap, &sw, &sh)) return;
+    /* 拿不到交换链（窗口被最小化 / 尺寸 0）也要把 command buffer 交掉，
+     * 否则 SDL 侧命令缓冲积压，且本帧指令仍然挂着。 */
+    if (!SDL_AcquireGPUSwapchainTexture(cb, g_win, &swap, &sw, &sh)) {
+        SDL_SubmitGPUCommandBuffer(cb);
+        return;
+    }
     if (!swap) { SDL_SubmitGPUCommandBuffer(cb); return; }
 
     /* 顶点数据一次性上传（四边形 + 纹理两个 buffer，同一个 copy pass） */
@@ -738,14 +766,6 @@ void noui_gpu_frame(void) {
     g_qn = 0; g_tn = 0; g_on = 0;
 }
 
-int noui_gpu_should_quit(void) {
-    SDL_Event e;
-    while (SDL_PollEvent(&e)) {
-        if (e.type == SDL_EVENT_QUIT || (e.type == SDL_EVENT_KEY_DOWN && e.key.key == SDLK_ESCAPE)) g_quit = 1;
-    }
-    return g_quit;
-}
-
 void noui_gpu_delay(int ms) { SDL_Delay((Uint32)ms); }
 
 void noui_gpu_quit(void) {
@@ -760,6 +780,8 @@ void noui_gpu_quit(void) {
         g_tex_w[i] = 0;
         g_tex_h[i] = 0;
     }
+    for (i = 0; i < g_ngfcands; i++) free(g_gfcands[i]);
+    free(g_gfcands); g_gfcands = NULL; g_ngfcands = g_gfcap = 0;
     free(g_qv); g_qv = NULL; g_qn = g_qcap = 0;
     free(g_tv); g_tv = NULL; g_tn = g_tcap = 0;
     free(g_ops); g_ops = NULL; g_on = g_ocap = 0;

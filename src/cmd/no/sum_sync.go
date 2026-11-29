@@ -1,10 +1,7 @@
 package main
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"fmt"
-	"os"
 
 	"github.com/lizongying/nolang/mmast"
 	pkg "github.com/lizongying/nolang/package"
@@ -14,7 +11,7 @@ import (
 //
 // 條目 key 是 "<key>@<version>"，與 pkg.CheckSumFile 的查法一致。舊 sum.noml
 // 中同 key 的 SHA256 會保留（源碼依賴的 hash 由 EnsureDependencies 寫入，這裡
-// 不重算）；AST 依賴的 SHA256 取 <tool>-ast.zip 快取檔的內容，快取不存在才下載。
+// 不重算）；AST 依賴的 SHA256 取解壓快取目錄 meta 內保存的原始 release zip 雜湊，快取不存在才下載。
 //
 // 全量重建（而非增量追加）是必須的：remove 掉的依賴、update 前的舊版本鍵都要
 // 從 sum.noml 消失，否則 sum 與 manifest 會漂移。
@@ -51,8 +48,9 @@ func refreshSumAfterChange(deps map[string]string) {
 	}
 }
 
-// astZipSHA256 回傳 AST 依賴 <key>@<version> 的 -ast.zip SHA256。
-// 版本尚未解析（""/"*"）時回傳空字串；快取命中直接讀檔，不重複解碼 gob。
+// astZipSHA256 回傳 AST 依賴 <key>@<version> 的 **原始 release zip** SHA256。
+// 版本尚未解析（""/"*"）時回傳空字串；快取命中直接從解壓目錄的 meta 讀，
+// 不重複解碼 gob。sum.noml 記錄的仍是 zip 位元組的 hash，與快取格式無關。
 func astZipSHA256(key, version string) (string, error) {
 	if version == "" || version == "*" {
 		return "", nil
@@ -61,21 +59,16 @@ func astZipSHA256(key, version string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	cache := mmast.ASTZipCachePath(spec, version)
-	data, err := os.ReadFile(cache)
-	if err != nil {
-		// FetchModuleSet 內部處理快取目錄、下載與寫入；這裡只deal 快取 miss。
+	hash, cacheErr := mmast.ASTCacheZipSHA256(spec, version)
+	if cacheErr != nil {
+		// FetchModuleSet 內部處理快取目錄、下載、解壓與寫入；這裡只處理 miss。
 		if _, err := mmast.FetchModuleSet(spec, version); err != nil {
 			return "", err
 		}
-		data, err = os.ReadFile(cache)
-		if err != nil {
-			return "", err
+		hash, cacheErr = mmast.ASTCacheZipSHA256(spec, version)
+		if cacheErr != nil {
+			return "", cacheErr
 		}
 	}
-	if len(data) == 0 {
-		return "", fmt.Errorf("empty ast zip cache: %s", cache)
-	}
-	h := sha256.Sum256(data)
-	return hex.EncodeToString(h[:]), nil
+	return hash, nil
 }

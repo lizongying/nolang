@@ -3,7 +3,10 @@ package mmast
 import (
 	"archive/zip"
 	"bytes"
+	"crypto/sha256"
 	"encoding/gob"
+	"encoding/hex"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -217,19 +220,187 @@ func TestASTZipTiny(t *testing.T) {
 	t.Logf("tiny: zip=%d bytes nodes=%d", buf.Len(), st.Nodes)
 }
 
-// TestASTZipCachePathVersioned：版本鍵控从流内改成路徑後，ASTZipCachePath 必须
-// 同时含 ASTVersion 与 ZipVer——版本 bump 即路徑變，本機陈旧快取自动失效。
-func TestASTZipCachePathVersioned(t *testing.T) {
-	spec := pkgspec.ToolSpec{Host: "nolang-lang.org", Owner: "nolang-lang", Repo: "std", Name: "nolang-std"}
-	p := ASTZipCachePath(spec, "0.1.0")
-	base := filepath.Base(p)
-	if !strings.Contains(base, parser.ASTVersion) || !strings.Contains(base, ZipVer) {
-		t.Fatalf("cache name %q must embed ASTVersion+ZipVer", base)
+// TestASTCacheDirLayout：解壓快取目錄必須是
+// <root>/<host>/<owner>/<repo>/<tool>/<version>/，各段清洗成安全目錄名。
+func TestASTCacheDirLayout(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("NOLANG_AST_CACHE_DIR", root)
+	spec := pkgspec.ToolSpec{Host: "github.com", Owner: "lizongying", Repo: "notools", Name: "nogit"}
+	want := filepath.Join(root, "github.com", "lizongying", "notools", "nogit", "v0.1.38")
+	if got := ASTCacheDir(spec, "v0.1.38"); got != want {
+		t.Fatalf("ASTCacheDir = %q, want %q", got, want)
 	}
-	// host:port 形式的本機 registry 路径在 Windows 上不能带 ":"
+	// host:port 的 ":" 須清洗；版本的 "+" 保留（三平台皆合法）。
 	spec2 := pkgspec.ToolSpec{Host: "127.0.0.1:8080", Owner: "me", Repo: "tool", Name: "tool"}
-	if p2 := ASTZipCachePath(spec2, "v1"); strings.Contains(filepath.Dir(p2), ":") {
-		t.Fatalf("sanitized dir must not contain ':': %s", p2)
+	got := ASTCacheDir(spec2, "v1+meta")
+	for _, bad := range []string{":", "\\", "*", "?"} {
+		if strings.Contains(got, bad) {
+			t.Fatalf("sanitized dir must not contain %q: %s", bad, got)
+		}
+	}
+	if !strings.HasSuffix(got, filepath.Join("tool", "v1+meta")) {
+		t.Fatalf("version '+' should be preserved: %s", got)
+	}
+}
+
+// TestASTCacheWriteReadFormat：PutASTCache 後磁碟上是逐模組 .gob + package.noml
+// + meta，沒有 .zip；readASTCacheDir 解出的 AST 與直接讀 zip 逐位元組相等。
+func TestASTCacheWriteReadFormat(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("NOLANG_AST_CACHE_DIR", root)
+	spec := pkgspec.ToolSpec{Host: "github.com", Owner: "o", Repo: "r", Name: "tool"}
+
+	mods := map[string]*parser.Program{
+		"main":      parseStd(t, "vec.no"),
+		"remote":    parseStd(t, "str.no"),
+		"deep/util": parseStd(t, "json.no"),
+	}
+	var buf bytes.Buffer
+	pkgNoml := []byte("name: 'tool'\n")
+	if _, err := WriteModuleASTZip(&buf, mods, pkgNoml); err != nil {
+		t.Fatalf("write zip: %v", err)
+	}
+	zipBytes := buf.Bytes()
+	if err := PutASTCache(spec, "v1", zipBytes); err != nil {
+		t.Fatalf("PutASTCache: %v", err)
+	}
+	dir := ASTCacheDir(spec, "v1")
+	// 磁碟格式：逐模組 .gob + package.noml + meta，無 .zip。
+	for _, rel := range []string{"main.gob", "remote.gob", filepath.Join("deep", "util.gob"), packageName, astCacheMetaName} {
+		if _, err := os.Stat(filepath.Join(dir, rel)); err != nil {
+			t.Fatalf("expected cache file %s missing: %v", rel, err)
+		}
+	}
+	if entries, _ := filepath.Glob(filepath.Join(dir, "*.zip")); len(entries) != 0 {
+		t.Fatalf("cache must not store .zip files: %v", entries)
+	}
+	// 解碼等價：readASTCacheDir 與 ReadModuleASTZip 的 dump 逐位元組相同。
+	fromDir, sha, ok := readASTCacheDir(dir, parser.SemRebuildConfig{})
+	if !ok {
+		t.Fatal("readASTCacheDir miss after PutASTCache")
+	}
+	fromZip, err := ReadModuleASTZip(zipBytes)
+	if err != nil {
+		t.Fatalf("ReadModuleASTZip: %v", err)
+	}
+	opts := dump.Options{Annotations: true}
+	for _, path := range fromZip.ModulePaths() {
+		if want, got := dump.DumpWithOptions(fromZip.Modules[path], opts), dump.DumpWithOptions(fromDir.Modules[path], opts); want != got {
+			t.Fatalf("module %q dump mismatch between zip and cache dir", path)
+		}
+	}
+	// meta 的 SHA 必須等於原始 zip 位元組的 SHA（sum.noml 用）。
+	h := sha256.Sum256(zipBytes)
+	if want, got := hex.EncodeToString(h[:]), sha; want != got {
+		t.Fatalf("zip sha256 = %q, meta = %q", want, got)
+	}
+	if got, err := ASTCacheZipSHA256(spec, "v1"); err != nil || got != sha {
+		t.Fatalf("ASTCacheZipSHA256 = %q, %v; want %q", got, err, sha)
+	}
+}
+
+// TestASTCacheHitAvoidsFetch：目錄命中時 FetchModuleSet 不再打網路。
+func TestASTCacheHitAvoidsFetch(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("NOLANG_AST_CACHE_DIR", root)
+	spec := pkgspec.ToolSpec{Host: "127.0.0.1:1", Owner: "o", Repo: "r", Name: "tool"}
+	var buf bytes.Buffer
+	if _, err := WriteASTZip(&buf, parseStd(t, "vec.no"), nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := PutASTCache(spec, "v1", buf.Bytes()); err != nil {
+		t.Fatal(err)
+	}
+	// Host 127.0.0.1:1 沒有 server；若 FetchModuleSet 打網路必然失敗。
+	if _, err := FetchModuleSet(spec, "v1"); err != nil {
+		t.Fatalf("cache hit must not fetch network: %v", err)
+	}
+}
+
+// TestASTCacheInvalidationByMeta：篡改 meta 的 ast_version → miss → 重建。
+func TestASTCacheInvalidationByMeta(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("NOLANG_AST_CACHE_DIR", root)
+	spec := pkgspec.ToolSpec{Host: "github.com", Owner: "o", Repo: "r", Name: "tool"}
+	var buf bytes.Buffer
+	if _, err := WriteASTZip(&buf, parseStd(t, "vec.no"), nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := PutASTCache(spec, "v1", buf.Bytes()); err != nil {
+		t.Fatal(err)
+	}
+	dir := ASTCacheDir(spec, "v1")
+	metaPath := filepath.Join(dir, astCacheMetaName)
+	raw, _ := os.ReadFile(metaPath)
+	var meta astCacheMeta
+	if err := json.Unmarshal(raw, &meta); err != nil {
+		t.Fatal(err)
+	}
+	meta.ASTVersion = "stale"
+	stale, _ := json.Marshal(meta)
+	if err := os.WriteFile(metaPath, stale, 0644); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, ok := readASTCacheDir(dir, parser.SemRebuildConfig{}); ok {
+		t.Fatal("stale ast_version must be cache miss")
+	}
+}
+
+// TestASTCacheZipSlipRejected：../ 逃逸條目必須被拒，且不得在目標目錄外寫檔。
+func TestASTCacheZipSlipRejected(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("NOLANG_AST_CACHE_DIR", root)
+	spec := pkgspec.ToolSpec{Host: "github.com", Owner: "o", Repo: "r", Name: "tool"}
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	for _, name := range []string{"../escape.gob", "/abs.gob", "deep/../../evil.gob"} {
+		w, err := zw.Create(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _ = w.Write([]byte("junk"))
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := PutASTCache(spec, "v1", buf.Bytes()); err == nil {
+		t.Fatal("expected zip-slip rejection")
+	}
+	if got, _ := filepath.Glob(filepath.Join(root, "**", "*.zip")); len(got) != 0 {
+		t.Fatalf("no cache file should be written: %v", got)
+	}
+}
+
+// TestASTCacheMissingGob：只有 meta + package.noml（零 .gob）→ miss。
+func TestASTCacheMissingGob(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("NOLANG_AST_CACHE_DIR", root)
+	spec := pkgspec.ToolSpec{Host: "github.com", Owner: "o", Repo: "r", Name: "tool"}
+	var buf bytes.Buffer
+	if _, err := WriteASTZip(&buf, parseStd(t, "vec.no"), nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := PutASTCache(spec, "v1", buf.Bytes()); err != nil {
+		t.Fatal(err)
+	}
+	dir := ASTCacheDir(spec, "v1")
+	if err := os.Remove(filepath.Join(dir, "main.gob")); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, ok := readASTCacheDir(dir, parser.SemRebuildConfig{}); ok {
+		t.Fatal("cache dir with no .gob must be miss")
+	}
+}
+
+// TestASTCacheEnvIsolation：NOLANG_AST_CACHE_DIR 改變時快取根目錄隨之變化。
+func TestASTCacheEnvIsolation(t *testing.T) {
+	spec := pkgspec.ToolSpec{Host: "github.com", Owner: "o", Repo: "r", Name: "tool"}
+	t.Setenv("NOLANG_AST_CACHE_DIR", t.TempDir())
+	first := ASTCacheDir(spec, "v1")
+	t.Setenv("NOLANG_AST_CACHE_DIR", t.TempDir())
+	second := ASTCacheDir(spec, "v1")
+	if first == second {
+		t.Fatalf("cache root must follow env: %q == %q", first, second)
 	}
 }
 

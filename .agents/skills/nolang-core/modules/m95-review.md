@@ -22,7 +22,7 @@
 | 语法正确性（类型 / 函数 / 控制流 / match / struct / 模块 / 注解 / FFI） | [`m10-syntax.md`](m10-syntax.md) 路由到对应 `syntax/` 视图 |
 | 代码风格（4 空格缩进、单语句行、`;` 注释、末尾单换行、`no fmt` fixed point） | [`syntax/10-data-types.md`](syntax/10-data-types.md) 格式与命名段 |
 | 语言禁令（索引写 / 空串 / 越界读 / free / 协程 / match 同名 / overflow / 全局命名 / guard vs while） | [`m00-redlines.md`](m00-redlines.md) + `nolang-app` 应用红线 |
-| std API 用法（是否用现成 API、签名是否正确） | [`m20-std.md`](m20-std.md) 路由到对应 `std/` 视图 |
+| std API 用法（是否用现成 API、签名是否正确）；std 没有则看 nohub 社区库 | [`m20-std.md`](m20-std.md) §「库选择优先级」+ 路由到对应 `std/` 视图 |
 | 包 / workspace / 构建配置 | [`m93-cli.md`](m93-cli.md) |
 | 验收门禁与判据 | [`m40-verify.md`](m40-verify.md) |
 
@@ -44,7 +44,8 @@
 
 **代码风格**
 - 4 空格缩进、每语句一行、`;` 注释标记、文件恰好一个末尾换行；命名四档（全局大写 / 模块私有 `_` 大写 / 局部小写 / `_buf` 非法）。
-- 优先复用 std API，避免手工字节操作与重复造轮子；函数 / 变量命名是否表达意图。
+- 复用优先级：先查 std API，std 没有再看 nohub 社区库（`no search/info/docs`，合适则 `no add` 引入），
+  两者都没有才自己实现；避免手工字节操作与重复造轮子；函数 / 变量命名是否表达意图。
 - 判定是否 `no fmt` fixed point：`no fmt -d <file>` 应无差异（对 `src/std` 绝不 `-w`）。
 
 **安全与陷阱**

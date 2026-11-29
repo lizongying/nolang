@@ -782,6 +782,8 @@ exec-context.eval-aggregate = (node sql-node) (out sql-value) {
                 name == 'SUM' -> out = real(real-sum)
 
                 name == 'AVG' -> out = real(real-sum / count.to-f64())
+
+                -> _
             }
         }
 

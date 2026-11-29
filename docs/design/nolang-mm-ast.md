@@ -129,6 +129,8 @@ package 目录 → 逐 .no 解析 → AST → 节点表 → 分片 → mm → <t
 
 **容器：一个模块一个条目**（2026-11-24.3）：zip 内是 `<modulePath>.gob`（如 `main.gob`、
 `remote.gob`、`deep/util.gob`）+ 可选 `package.noml`；**不再有 `ast.gob` / `mods.gob`**。
+条目路径就是模块路径的目录结构，打包时已经排好；`main.gob` 保留，但只是模块路径为 `main`
+的普通模块，**不是入口模块**，包别名 `# <tool>` 不会自动导入它。
 每个条目是 `gob(parser.CachedProgram)`，模块身份同时挂在 `Program` 上的两个隐式注解：
 `SourcePath`（实际文件/embed 路径，如 `remote.no` / `std/math.no`）与 `ModulePath`
 （模块导入路径，如 `main` / `remote` / `std/math.no`）。
@@ -137,9 +139,33 @@ package 目录 → 逐 .no 解析 → AST → 节点表 → 分片 → mm → <t
 两条分发通道共用「载荷自带路径」的约定，容器只装字节。旧容器由 `ZipVer` 路径键控天然失效，
 读端明确拒绝。
 
+**解压式快取**（`ZipVer` 2026-11-27.1）：`no sync` / 编译期下载后不保留 zip 字节，直接解压到
+
+```text
+<cacheRoot>/<host>/<owner>/<repo>/<tool>/<version>/
+├── <modulePath>.gob
+├── deep/util.gob
+├── package.noml
+└── .mmast-cache-meta
+```
+
+例如 `~/no/cache/ast/github.com/lizongying/notools/nogit/v0.1.38/`。
+目录结构逐字沿用 zip 内的模块路径；`.mmast-cache-meta` 记录
+`ast_version` / `zip_ver` / `zip_sha256`，版本或布局不匹配即整目录失效重建。
+`sum.noml` 记录的仍是**原始 release zip 字节**的 SHA256，因此从 meta 读取而不是对解压目录重算。
 `no sync` 额外预取：AST 依赖不进依赖图（`Package.resolveFromScratch` 跳过 `IsASTDependencyKey`），
-由 `syncDependencies` 单独抓并快取到 `~/no/cache/ast/`，让后续编译离线可用。
-快取根目录可用 `$NOLANG_AST_CACHE_DIR` 覆写（CI 想把快取放工作区内时用）。
+由 `syncDependencies` 单独抓取并落盘，让后续编译离线可用。快取根目录可用
+`$NOLANG_AST_CACHE_DIR` 覆写（CI 想把快取放工作区内时用）。
+
+**workspace 本机覆写**：`resolveASTDependency` 先走 `ensureASTOverride`，
+用 `pkg.ResolveASTWorkspaceOverride` 只按 `@` 前工具名或完整依赖键查
+`workspace.noml` / `.workspace.noml`（刻意不按 repo 短名，避免普通源码包映射串味）。
+命中目录后，`buildASTSetFromDir` 用与 `no pack` 相同的模块路径规则解析本机 `.no`，
+构造 `*mmast.ASTZip` 并 `mmast.RegisterModuleAST` 注册到进程内 registry；
+后续签名收集、模块导入、包别名展开都经 `Ensure*` 命中本机来源，不访问 zip 快取。
+目录不存在则静默退化到 `FetchModuleSet`；映射链循环、或目录存在但解析失败／零模块是硬错误。
+即使本机覆写生效，版本仍须保留具体值，因为这些依赖键会经 `warnWorkspaceDepVersion` 的 AST 豁免，
+不会收到「本地包应使用 `*`」的警告，退化时仍需要版本号下载。
 
 端到端实测（本地 httptest / `python3 -m http.server` 冒充 GitHub Releases）：
 

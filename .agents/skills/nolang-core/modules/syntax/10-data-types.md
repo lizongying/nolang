@@ -417,6 +417,13 @@ The Nolang standard library provides a rich set of common functionality, includi
 
 **Rule: If the standard library already provides corresponding functionality, reimplementing it yourself is not recommended.** Developers should carefully review the [standard library reference](../m20-std.md) to avoid reinventing the wheel.
 
+**Reuse order — std → nohub → write it yourself.** When the standard library has no matching API, search the
+nohub community registry before writing your own: `no search <keyword>` (find packages), `no info <pkg>`
+(metadata + install/import commands), `no docs <pkg>` (docs URL). Pull in a suitable package with
+`no add <tool>[:<version>]@<host>/<owner>/<repo>` (precompiled AST dependency), or use `no install` with the
+same spec for a binary tool. Only implement it yourself when neither std nor nohub covers the need. See
+[`m20-std.md`](../m20-std.md) §「库选择优先级」.
+
 ```no
 #{fmt-skip}
 ; ❌ Wrong: reimplementing str → []byte conversion

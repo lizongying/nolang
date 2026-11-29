@@ -118,6 +118,12 @@ func (t *Transpiler) resolveASTDependency(key, version, importPath, fn string) (
 	if !pkg.IsASTDependencyKey(key) {
 		return nil, false, nil
 	}
+	// workspace.noml 本機覆寫：命中則把本機原始碼 AST 註冊進 mmast registry，
+	// 下游 Ensure* 全部改走本機來源；未命中為 no-op，退化到 ast.zip。
+	// 循環映射 / 本機原始碼損壞是硬錯誤，不靜默退化。
+	if err := t.ensureASTOverride(key, version); err != nil {
+		return nil, true, err
+	}
 	at := strings.Index(key, "@")
 	tool, repo := key[:at], key[at+1:]
 

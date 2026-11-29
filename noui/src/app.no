@@ -220,6 +220,14 @@ _noui-window-attach = (id i64) (ok i32)
 #{c}
 _noui-window-count = () (n i64)
 #{c}
+; 稀疏槽位辅助：count 会撒谎（存活的是 1 和 3 时 count=2），镜像绘制与
+; close 恢复当前窗都必须按「真正存活的 id」来。
+_noui-window-alive = (id i64) (yes i32)
+#{c}
+_noui-window-first-alive = () (id i64)
+#{c}
+_noui-window-max-id = () (id i64)
+#{c}
 _noui-window-close = (id i64) (ok i32)
 #{c}
 _noui-window-event = () (id i64)
@@ -461,9 +469,9 @@ app-window-close = (id i64) (ok i64) {
             -> 1
         }
         (cur == id) -> {
-            n = _noui-window-count()
-            (n > 0) -> { APP-WIN-ID[0] = 1 }
-            (n == 0) -> { APP-WIN-ID[0] = 0 }
+            ; 不能想当然置 1：稀疏槽位下 id 1 可能早被关掉（如存活的是 2 和 3）。
+            fa = _noui-window-first-alive()
+            APP-WIN-ID[0] = fa
         }
     }
 }
@@ -666,10 +674,11 @@ app-poll = () (t i64, x f64, y f64) {
     ; 阶段80：记录事件来自哪个窗口（0=未知 / 非窗口事件）
     APP-EVENT-WIN[0] = _noui-window-event()
     t, x, y, aux = app-event-decode(e)
-    ; 阶段23：滚轮增量在 bit56..63（int8 补码），单独解一个槽给事件侧用
+    ; 阶段23：滚轮增量在 bit56..63（int8 补码），单独解一个槽给事件侧用。
+    ; 只有滚轮事件才写：别的消息 aux 是修饰键 / 压力，覆盖会把增量抹掉。
     dw i64 = aux
     (dw >= 128) -> { dw = cs-sub(dw, 256) }
-    APP-WHEEL[0] = dw
+    (t == 5) -> { APP-WHEEL[0] = dw }
     ; 阶段83：aux 的含义按事件类型区分——修饰键只对鼠标 / 键盘有效，
     ; 压力只对触摸 / 笔有效。混用会让滚轮增量被当成 Shift、笔压被当成修饰键。
     APP-MODS[0] = 0
@@ -696,6 +705,9 @@ app-event-decode = (e i64) (t i64, x f64, y f64, aux i64) {
     (t == 4 || t == 12) -> {
         hx i64 = ry & 0xFF
         x = rx.to-f64() + hx.to-f64() * 16777216.0
+        ; y 不携带信息（完整键码在 x）。审查发现这里曾保留 ry，让
+        ; tests/app-event-decode 的 y==0 断言失败（且被失效的 exit 判定吞掉）。
+        y = 0.0
     }
 }
 
@@ -1174,19 +1186,29 @@ app-frame = () {
     }
     ; 阶段80：SDL_Render 后端 —— 所有已开窗口镜像同一份 Scene。
     ; 每窗先对齐自己的真实尺寸（布局常量跟随该窗），再逐窗绘制。
-    n = _noui-window-count()
-    i <- [0..n): {
-        _noui-window-attach(i + 1)
-        app-sync-window-size()
-        _noui-begin-frame(col-r(c), col-g(c), col-b(c), 255)
-        app-draw-scene()
-        _noui-end-frame()
+    ; 稀疏槽位：id 可能不连续（关掉 1、留下 2 和 3），所以扫描到最大存活
+    ; id，并用 alive 跳过空洞；按 count 遍历会漏画、甚至在死槽位上重画上一窗。
+    mx = _noui-window-max-id()
+    i <- [0..mx): {
+        wid = i + 1
+        a = _noui-window-alive(wid)
+        (a == 1) -> {
+            _noui-window-attach(wid)
+            app-sync-window-size()
+            _noui-begin-frame(col-r(c), col-g(c), col-b(c), 255)
+            app-draw-scene()
+            _noui-end-frame()
+        }
     }
-    ; 回主窗，保持「当前窗 = 主窗」的既有语义
+    ; 回主窗，保持「当前窗 = 主窗」的既有语义；补一次尺寸对齐，
+    ; 否则 APP-WIN-* 停留在最后画的那扇窗上，下一帧布局 / 命中会用错尺寸。
     main = APP-WIN-ID[0]: {
         ok -> it
 
         -> 1
     }
-    (main > 0) -> { _noui-window-attach(main) }
+    ((main > 0) && (_noui-window-alive(main) == 1)) -> {
+        _noui-window-attach(main)
+        app-sync-window-size()
+    }
 }

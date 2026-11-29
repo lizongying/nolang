@@ -348,3 +348,36 @@ func TestValueMatchExprSubjectOptionCall(t *testing.T) {
 		t.Fatalf("ok arm `it` binding has no i64 type.\n--- HIR ---\n%s", dump)
 	}
 }
+
+// Container methods on struct fields must retain the field's type through an
+// ordinary identifier.field receiver. Without that fact the arithmetic subject
+// stays unnormalised and its ok arm can reuse an earlier struct-valued `it`.
+const valueMatchExprSubjectChainedFieldCallSrc = `cell {
+    data []byte
+}
+
+group {
+    cells []cell
+}
+
+f = (current group, item cell) (out i64) {
+    required = 8 + (current.cells.len() + 1) * 2 + item.data.len(): {
+        ok -> it
+
+        -> 0
+    }
+    out = required
+}
+`
+
+func TestValueMatchExprSubjectChainedFieldCallOperand(t *testing.T) {
+	dump := dumpHIR(t, valueMatchExprSubjectChainedFieldCallSrc)
+	if !strings.Contains(dump, "let s=__match_subj_") {
+		t.Fatalf("container calls on identifier.field receivers must be normalised "+
+			"into a `__match_subj_*` temp.\n--- HIR ---\n%s", dump)
+	}
+	if !strings.Contains(dump, "let s=it t=i64") {
+		t.Fatalf("ok arm `it` binding has no i64 type; a preceding struct-valued "+
+			"match could otherwise supply the wrong capture type.\n--- HIR ---\n%s", dump)
+	}
+}

@@ -137,8 +137,20 @@ GLOB=${MIR_GOLDEN_GLOB:-'*.no'}
 #
 # Each entry needs a REASON, or the list becomes a place to hide breakage.
 #
-# Currently EMPTY, and that is a deliberate state, not an oversight. The list was
-# introduced (round 42) with exactly one entry:
+# CURRENT ENTRIES (both added 2026-11-28; see docs §119／§131／§133):
+#
+#   tests/number.no
+#     Prints `'abc'.to-i64()` — the integer value of a string literal's
+#     ADDRESS (tests/number.no:171), so one stdout line varies run to run
+#     (~4.3e9). Inherent to the program, not a defect. Tracker: docs
+#     Residual ⑪ (§119 measured it: 17/17 runs differ, exactly one line).
+#     No upstream bug id exists yet; do NOT invent one.
+#   tests/number-3.no
+#     Same family: prints `some(<address>)` on three lines (17/17 runs differ).
+#     Tracker: same Residual ⑪.
+#
+# The list used to be EMPTY, deliberately. It was introduced (round 42) with
+# exactly one entry:
 #
 #   tests/mem-safety/str-concat-leak.no
 #     #85: printed 0..775 MB of garbage with rc=0, because `print('item' +
@@ -151,10 +163,20 @@ GLOB=${MIR_GOLDEN_GLOB:-'*.no'}
 # rubbish. Its fingerprint is therefore freezable again and the entry has been
 # removed. Keep it that way: should the guard ever be reverted, the hash
 # mismatch that reappears is a CORRECT DIVERGE signal for a real bug — not
-# noise to be suppressed. Only re-add an entry together with (a) a concrete
-# reason and (b) a bug number, and only when the nondeterminism is *inherent*
-# to the program rather than a symptom of a defect.
-UNSTABLE=${MIR_GOLDEN_UNSTABLE:-""}
+# noise to be suppressed.
+#
+# What changed on 2026-11-28: Residual ⑪ was closed on the L4 side (§131 added
+# `L4_UNSTABLE`), and leaving THIS list empty meant every mir-golden compare
+# printed a permanent DIVERGE=2 (`number*.no`) — the exact failure mode this
+# mechanism exists to prevent. Hence the same two files are now listed here.
+#
+# Only keep an entry while ALL of these hold: (a) a concrete reason is written
+# above; (b) it has a tracker reference — a bug number OR a docs residual that
+# names it; (c) the nondeterminism is *inherent* to the program, not a symptom
+# of a defect; (d) the file's rc=0 hash genuinely cannot match the golden.
+# If a fix makes the output deterministic, remove the entry — the returning
+# DIVERGE would then be a correct signal.
+UNSTABLE=${MIR_GOLDEN_UNSTABLE-"tests/number.no tests/number-3.no"}
 MODE="compare"
 [ "$1" = "-update" ] && MODE="update"
 

@@ -12,6 +12,8 @@ Verwendung: `# std/xxx` (Kernmodule benötigen keinen Import).
 
 > **Hinweis: Alle Codebeispiele in diesem Dokument folgen der Regel „eine Anweisung pro Zeile" — es ist verboten, mit Semikolon `;` oder Komma `,` mehrere Anweisungen in eine Zeile zu schreiben.** Zum Beispiel ist `out = from-i64(v), out = from-u64(v)` falsch und muss auf mehrere Zeilen aufgeteilt werden.
 
+> **Zuerst wiederverwenden, das Rad nicht neu erfinden.** Wenn Sie eine Funktion benötigen, prüfen Sie zuerst die Standardbibliothek (die auf dieser Seite aufgeführten Module; Kernmodule benötigen keinen Import). Falls sie fehlt, suchen Sie mit `no search <Stichwort>` in den nohub-Community-Paketen, nutzen Sie `no info <Paket>` für Installations-/Importbefehle und `no docs <Paket>` für die Dokumentation; binden Sie ein passendes Paket mit `no add <tool>[:<version>]@<host>/<owner>/<repo>` ein (für Binärwerkzeuge `no install`). Schreiben Sie es nur selbst, wenn weder Bibliothek noch Paket den Bedarf deckt.
+
 ---
 
 ## Modulkategorien

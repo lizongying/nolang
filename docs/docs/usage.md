@@ -457,8 +457,46 @@ no sync
 `# nogit/deep/util` 這類深層路徑同樣可用；呼叫一律用路徑最後一段的模組短名
 （`# nogit` + `nogit.util.greet(...)`，或 `# nogit/deep/util` + `util.greet(...)`），
 因為 HIR 的點號解析只識別 `<module>.<symbol>` 兩段。版本必須是具體值
-（`no sync` / 編譯時遇到 `""` 或 `"*"` 會報錯）。zip 會快取到 `~/no/cache/ast/`，
-可用 `$NOLANG_AST_CACHE_DIR` 覆寫。
+（`no sync` / 編譯時遇到 `""` 或 `"*"` 會報錯）。
+
+zip 條目與本機快取都**按模組路徑排好目錄**：`main.gob`、`remote.gob`、
+`deep/util.gob` 在解壓後仍是同名相對路徑。zip 下載後不保存 zip 本身，而是解壓成：
+
+```text
+~/no/cache/ast/<host>/<owner>/<repo>/<tool>/<version>/
+├── main.gob
+├── src/
+│   └── remote.gob
+├── package.noml        # 可選
+└── .mmast-cache-meta   # ASTVersion / ZipVer / 原始 zip SHA256
+```
+
+可用 `$NOLANG_AST_CACHE_DIR` 覆寫根目錄。`main.gob` 保留，但它只是「模組路徑為
+`main` 的普通模組」，不是入口模組；包別名 `# nogit` 不會自動導入它。
+
+#### 工作區本機覆寫
+
+AST 依賴也可被 `workspace.noml` / `.workspace.noml` 指向本機原始碼，方便聯調：
+
+```noml
+; workspace.noml
+{
+  nogit: '../notools/nogit'
+}
+```
+
+```noml
+; package.noml
+dependencies: ['nogit:v0.1.40@github.com/lizongying/notools']
+```
+
+查找順序：先按 `@` 前的工具名 `nogit`，再按完整依賴鍵
+`nogit@github.com/lizongying/notools`；兩者都不命中時退化到 `ast.zip`。
+刻意**不按 repo 短名 `notools` 查找**，避免與普通原始碼包的映射串味。
+映射目錄存在時，編譯器把目錄內 `.no` 按相同模組路徑規則解析並註冊，
+`no sync` 也不會再預取該依賴的 `ast.zip`；映射目錄不存在／不是目錄時靜默退化。
+映射鏈循環、或目錄存在但原始碼解析失敗／零模組則是硬錯誤，不退化，避免混合來源構建。
+即使被本機覆寫，版本仍需保留具體值：本機目錄消失後要退化到 `<tool>-ast.zip` 下載。
 
 產出資產用 `no pack`（只需 lexer + parser，不需要 LLVM 工具鏈，適合 CI）：
 
@@ -522,7 +560,7 @@ dependencies: [
 
 #### 版本號警告
 
-編譯時若檢測到本地包使用了非 `"*"` 的版本號（如 `"v0.1.0"`），會輸出警告提示使用 `"*"`。線上包則不受此限制。
+編譯時若檢測到本地包使用了非 `"*"` 的版本號（如 `"v0.1.0"`），會輸出警告提示使用 `"*"`。線上包則不受此限制；預編 AST 依賴（`tool@host/owner/repo`）即使被 `workspace.noml` 映射到本機，也必須保留具體版本，因此不納入這條警告。
 
 #### 遞迴工作區映射（跨包映射鏈）
 

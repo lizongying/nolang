@@ -18,7 +18,7 @@ import (
 // sumSyncModuleSrc 是最小可打包模組，用來產生真實的 -ast.zip 快取檔。
 const sumSyncModuleSrc = "greet = (name str) (out str) {\n  out = 'hi ' + name\n}\n"
 
-// seedASTZip 把一個真實 ast.zip 寫進指定依賴版本的快取路徑，回傳其 SHA256。
+// seedASTZip 把一個真實 ast.zip 解壓進指定依賴版本的快取目錄，回傳原始 zip 的 SHA256。
 func seedASTZip(t *testing.T, key, version string) string {
 	t.Helper()
 	pp := parser.New(lexer.NewCached("mod.no", sumSyncModuleSrc))
@@ -36,12 +36,8 @@ func seedASTZip(t *testing.T, key, version string) string {
 	if err != nil {
 		t.Fatalf("ParseToolSpec(%q): %v", key, err)
 	}
-	cache := mmast.ASTZipCachePath(spec, version)
-	if err := os.MkdirAll(filepath.Dir(cache), 0755); err != nil {
-		t.Fatalf("MkdirAll: %v", err)
-	}
-	if err := os.WriteFile(cache, data, 0644); err != nil {
-		t.Fatalf("WriteFile: %v", err)
+	if err := mmast.PutASTCache(spec, version, data); err != nil {
+		t.Fatalf("PutASTCache: %v", err)
 	}
 	h := sha256.Sum256(data)
 	return hex.EncodeToString(h[:])

@@ -6,6 +6,19 @@
 ⚠️ `# std/fmt` 不需要显式导入，`no fmt` 会自动移除它——`print` / `eprint` / `format` / `sprintf`
 是编译器内建。只有刻意写别名或函数导入（`# std/fmt.sprintf fm`）才保留。
 
+## 库选择优先级（先查再写）
+
+写 `.no` 代码需要某能力时，按 **标准库 → nohub 社区库 → 自己实现** 的顺序选，不要一上来就手写：
+
+1. **标准库**：先在本索引与对应视图里找现成 API；核心模块免导入，其余 `# std/<module>`。
+   以 `src/std/*.no` 实际签名为准，不臆造。
+2. **nohub 社区库**：标准库没有时，用 `no search <关键词>` 检索、`no info <pkg>` 看元数据与安装/导入命令、
+   `no docs <pkg>` 看文档（三者为只读检索）；合适就 `no add <tool>[:<version>]@<host>/<owner>/<repo>`
+   引入预编 AST 依赖，binary 工具用 `no install` 同名 spec。发布到 nohub 走 [`m94-nohub.md`](m94-nohub.md)。
+3. **自己实现**：两者都没有才写，避免重复造轮子（尤其是字节操作、编解码、哈希等 std 已覆盖的能力）。
+
+> 审查 / review 时同样按此顺序判断「是否该复用现成库」，见 [`m95-review.md`](m95-review.md)。
+
 ## 视图索引（按模块选档）
 
 | 视图 | 含模块 |

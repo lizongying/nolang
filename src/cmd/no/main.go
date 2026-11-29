@@ -1270,11 +1270,18 @@ func syncDependencies() {
 	count := len(graph.Resolved())
 
 	// 預編 AST 依賴不進依賴圖（沒有原始碼套件可下載），在這裡單獨預取
-	// <tool>-ast.zip 並快取到 ~/no/cache/ast/，讓後續編譯離線可用。
+	// <tool>-ast.zip 並解壓快取到 ~/no/cache/ast/...，讓後續編譯離線可用。
 	// 一個包可含多模組：一次抓整包並註冊全部模組，不逐模組重複下載。
+	// workspace.noml 有可用本機覆寫時略過下載（編譯期改用本機原始碼）。
 	astCount := 0
 	for key, ver := range p.Dependencies {
 		if !pkg.IsASTDependencyKey(key) {
+			continue
+		}
+		if _, found, err := pkg.ResolveASTWorkspaceOverride(key, p.WorkspaceRoot()); err == nil && found {
+			// 本機覆寫可用：編譯期會用本機原始碼，不必預取 ast.zip。
+			// 沿用既有 xev7d0na 文案（含換行），避免 i18n key 映射到兩種文本。
+			fmt.Printf(i18n.P("xev7d0na", "  ast  %s %s\n"), key, ver+" (workspace override)")
 			continue
 		}
 		spec, err := pkg.ParseToolSpec(key)

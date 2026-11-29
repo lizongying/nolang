@@ -1,0 +1,104 @@
+# /example/nosql/src/ast
+# /example/nosql/src/db
+# /example/nosql/src/error codes
+# /example/nosql/src/exec
+# /example/nosql/src/parser
+# /example/nosql/src/test-support test-support
+# /example/nosql/src/value
+
+CTX = test-support.new()
+DB = new-memory-db()
+
+run = (source str) (out db-execution) {
+    program = parser.parse-sql(source)
+    out = DB.execute(program, [])
+}
+
+check-value = (actual sql-value, expected sql-value, message str) {
+    CTX.check(compare(actual, expected) == 0 && actual.kind-name() == expected.kind-name(), message)
+}
+
+created = run('CREATE TABLE items (id INTEGER PRIMARY KEY, name TEXT NOT NULL, tag TEXT UNIQUE)')
+CTX.check(created.result.is-ok(), 'CREATE TABLE succeeds: ' - created.result.message)
+seeded = run(`
+INSERT INTO items(name, tag) VALUES ('alpha', 'a'), ('beta', 'b')
+`)
+CTX.check(seeded.result.is-ok(), 'seed INSERT succeeds: ' - seeded.result.message)
+
+before-total = DB.total-changes
+before-last = DB.last-insert-rowid
+failed = run(`
+INSERT INTO items(name, tag) VALUES ('duplicate-a', 'd'), ('duplicate-b', 'd') RETURNING id, name
+`)
+CTX.check(failed.result.is-error(), 'UNIQUE violation fails the statement')
+CTX.check(failed.rows.len() == 0, 'failed INSERT exposes no RETURNING rows')
+CTX.check(failed.names.len() == 0, 'failed INSERT exposes no RETURNING names')
+CTX.check(DB.changes == 0, 'failed INSERT resets statement changes')
+CTX.check(DB.total-changes == before-total, 'failed INSERT restores total changes')
+CTX.check(DB.last-insert-rowid == before-last, 'failed INSERT restores last insert rowid')
+
+after-failure = run('SELECT COUNT(*) AS n FROM items')
+after-failure.rows[0]: {
+    ok -> check-value(it.values[0], integer(2), 'failed multi-row INSERT rolls back earlier rows')
+
+    -> CTX.check(false, 'count row after failure must be present')
+}
+missing = run(`
+SELECT COUNT(*) AS n FROM items WHERE name = 'duplicate-a'
+`)
+missing.rows[0]: {
+    ok -> check-value(it.values[0], integer(0), 'rolled-back row is not visible')
+
+    -> CTX.check(false, 'missing-row count must be present')
+}
+
+recovered = run(`
+INSERT INTO items(name, tag) VALUES ('recovered', 'r') RETURNING id
+`)
+CTX.check(recovered.result.is-ok(), 'INSERT after rollback succeeds: ' - recovered.result.message)
+recovered.rows[0]: {
+    ok -> check-value(it.values[0], integer(3), 'failed INSERT restores next rowid')
+
+    -> CTX.check(false, 'recovered RETURNING row must be present')
+}
+CTX.check(DB.changes == 1, 'successful INSERT reports one statement change')
+CTX.check(DB.total-changes == before-total + 1, 'successful INSERT advances total changes once')
+CTX.check(DB.last-insert-rowid == 3, 'successful INSERT records its rowid')
+
+source-created = run('CREATE TABLE source (name TEXT, tag TEXT)')
+CTX.check(source-created.result.is-ok(), 'source table is created')
+source-seeded = run(`
+INSERT INTO source VALUES ('select-a', 's'), ('select-b', 's')
+`)
+CTX.check(source-seeded.result.is-ok(), 'source rows are inserted')
+before-select-total = DB.total-changes
+before-select-last = DB.last-insert-rowid
+failed-select = run(`
+INSERT INTO items(name, tag) SELECT name, tag FROM source RETURNING id, name
+`)
+CTX.check(failed-select.result.is-error(), 'INSERT SELECT UNIQUE violation fails the statement')
+CTX.check(failed-select.rows.len() == 0, 'failed INSERT SELECT exposes no RETURNING rows')
+CTX.check(failed-select.names.len() == 0, 'failed INSERT SELECT exposes no RETURNING names')
+CTX.check(DB.changes == 0, 'failed INSERT SELECT resets statement changes')
+CTX.check(DB.total-changes == before-select-total, 'failed INSERT SELECT restores total changes')
+CTX.check(DB.last-insert-rowid == before-select-last, 'failed INSERT SELECT restores last insert rowid')
+after-select = run('SELECT COUNT(*) AS n FROM items')
+after-select.rows[0]: {
+    ok -> check-value(it.values[0], integer(3), 'failed INSERT SELECT rolls back earlier rows')
+
+    -> CTX.check(false, 'count row after failed INSERT SELECT must be present')
+}
+recovered-select = run(`
+INSERT INTO items(name, tag) VALUES ('after-select', 'as') RETURNING id
+`)
+CTX.check(recovered-select.result.is-ok(), 'INSERT after failed INSERT SELECT succeeds: ' - recovered-select.result.message)
+recovered-select.rows[0]: {
+    ok -> check-value(it.values[0], integer(4), 'failed INSERT SELECT restores next rowid')
+
+    -> CTX.check(false, 'recovered INSERT SELECT RETURNING row must be present')
+}
+CTX.check(DB.changes == 1, 'successful INSERT after failed INSERT SELECT reports one change')
+CTX.check(DB.total-changes == before-select-total + 1, 'successful INSERT after failed INSERT SELECT advances total once')
+CTX.check(DB.last-insert-rowid == 4, 'successful INSERT after failed INSERT SELECT records its rowid')
+
+CTX.done()

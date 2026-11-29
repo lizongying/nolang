@@ -184,6 +184,23 @@ drv.cmd-ast = () (code i64) {
     t = ast.make()
     p = ps.new(src)
     root = ps.parse(t, p)
+    ; s161：對齊 oracle `no ast` 的失敗語意——ctl 有語法錯時 **stdout 空的**、
+    ;   rc=1，逐條 `Parse error: <file>:line L, column C: msg [code]` 走 stderr。
+    ;   此前 SUT 不論收集了幾條 ps 錯誤都照印 AST、rc 恆 0 ⇒ c0grp1aa 等檢查
+    ;   即使觸發也無法在 L2（比 rc＋stdout）留下訊號；此閘門讓 ps-error 收集器
+    ;   成為有效判據（vet 走另一條渲染，見 cmd-vet）。
+    ps-errs = ps.ps-err-count(p)
+    ps-errs > 0 -> {
+        bn = drv.ast-basename(path)
+        i = 0
+        (i < ps-errs) {
+            eprint('Parse error: ' - bn - ':line ' - p.e-ln[i].to-str() - ', column ' - p.e-cl[i].to-str() - ': ' - p.e-msg[i] - ' [' - p.e-code[i] - ']')
+
+            i = ix.inc(i)
+        }
+        code = EXIT-FAIL
+        return
+    }
     out = ast.dump(t, root)
     print(out)
 }
@@ -662,6 +679,33 @@ drv.mod-name = (f str) (r str) {
         }
         suf == '.no' -> r = part
         suf == '.sb' -> r = part
+    }
+}
+
+; s161：路徑 → basename。oracle `no ast` 以 filepath.Base(inputPath) 設
+;   p.Filename（main.go:4608），故 Parse error 行只帶檔名、不帶目錄。
+drv.ast-basename = (f str) (r str) {
+    n = f.len-bytes()
+    last = -1
+    k = 0
+    (k < n) {
+        v_c = f.slice-bytes(k, k + 1).to-str()
+        c = ''
+        v_c: {
+            ok -> c = it
+            err -> c = ''
+            nil -> c = ''
+        }
+        c == '/' -> last = k
+
+        k = ix.inc(k)
+    }
+    v_r = f.slice-bytes(last + 1, n).to-str()
+    r = ''
+    v_r: {
+        ok -> r = it
+        err -> r = ''
+        nil -> r = ''
     }
 }
 
