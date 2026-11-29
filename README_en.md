@@ -258,6 +258,10 @@ You can also browse the glossary package on nohub: [glossary on nohub](https://l
 
   A Nolang application case study: a collection of common Unix command-line tools implemented in the Nolang language, covering classics such as cat, ls, grep, wc, head, and tail, demonstrating Nolang's practical capabilities in the field of systems programming.
 
+- [noedit](https://github.com/lizongying/noedit)
+- [nossh](https://github.com/lizongying/nossh)
+- [noui](https://github.com/lizongying/noui)
+
 ---
 
 ## TODO

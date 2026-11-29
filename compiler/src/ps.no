@@ -13,11 +13,11 @@
 ;     · `ps-bump` 只前進 pos，**不得**用 `_ = ps-peek-token(p)` 來表達
 ;       「吃 token」的意圖。
 
-# /compiler/src/asp
-# /compiler/src/ast
-# /compiler/src/lx
-# /compiler/src/tok
-# /compiler/src/ix
+# compiler/src/asp
+# compiler/src/ast
+# compiler/src/lx
+# compiler/src/tok
+# compiler/src/ix
 
 ;
 ; 目標（M2，見 docs/design/nolang-selfhost.md §5.3）：把 token 串
@@ -116,6 +116,13 @@ psst {
     rw-doc i64
     doc-ln i64
     ao-doc i64
+    ; s173（d6）：區塊內「連續裸 if 陳述」游程長度（Go bareIfRunStart 口徑）——
+    ;   供換行 `-> else` 續接判定該點名幾條被忽略的上游臂（m7vq3xrt vs k3r7mbqd）。
+    ;   由 ps-parse-block 進入時清零、離開時還原（巢狀區塊不互相污染）。
+    bare-run i64
+    ; s173（d6）：最近一次【陳述層】ps-mk-standalone-if 建出的 IfExpression 節點。
+    ;   ps-parse-block 用它辨識剛回填的陳述是否裸 if（ExpressionStatement 首子）。
+    sif-node i64
     ifd-fn str
     var-flag i64
     res-param i64
@@ -654,8 +661,9 @@ ps-lit-at = (p psst, k i64) (s str) {
 ; t: 輸入
 ; p: 輸入
 ; prev-idx: 數值
+; stmt-start: 剛解析完那條陳述（prev-idx）的**首 token 下標**；-1 = 不做單 token 特判
 ; doc-id: 結果數值
-ps-skip-trivia-doc = (t ast, p psst, prev-idx i64) (doc-id i64) {
+ps-skip-trivia-doc = (t ast, p psst, prev-idx i64, stmt-start i64) (doc-id i64) {
     doc-id = 0
     p.doc-ln = 0; s8c：每次收集重設，呼叫端據行號判斷是否為「開括號同行的註解」
     doc-taken = 0
@@ -674,7 +682,21 @@ ps-skip-trivia-doc = (t ast, p psst, prev-idx i64) (doc-id i64) {
                 is-trailing = saw-n-l == 0 && prev-idx > 0
                 is-trailing -> {
                     cmt-taken == 0 -> {
-                        ast.set-cmt(t, prev-idx, ast.put-doc-str(t, ps-cur-lit(p)))
+                        ; s173：對齊 Go nextToken/advanceCollect 的「提前收集」時序。
+                        ;   單 token 陳述（return/break/continue/裸 `x`/`1`/…）的行尾註解，
+                        ;   在【上一個迭代】推進 peek 時就已收入緩衝，因此由本陳述的
+                        ;   collectDocComments 取為 **Doc**（rv12/rv13）；多 token 陳述
+                        ;   的註解在自身解析期間才收集 ⇒ 走 attachInlineComment 的
+                        ;   **Comment**。`...`（K-EMPTY-STATEMENT）另依 Go setDoc 特例：
+                        ;   同行 Doc 仍以 Comment 呈現（empty2）。
+                        is-doc = 0
+                        nx = ix.inc(stmt-start)
+                        p.pos == nx -> {
+                            nd = ast.nd-at(t, prev-idx)
+                            nd.kind != asp.K-EMPTY-STATEMENT -> is-doc = 1
+                        }
+                        is-doc == 1 -> ast.set-doc(t, prev-idx, ast.put-doc-str(t, ps-cur-lit(p)))
+                        is-doc == 0 -> ast.set-cmt(t, prev-idx, ast.put-doc-str(t, ps-cur-lit(p)))
                         cmt-taken = 1
                     }
                 }
@@ -1032,6 +1054,26 @@ ps-error-at = (p psst, pos i64, msg str, code str) {
     p.e-code.push(code)
 }
 
+; s173（5l952ztl）：直接以行列記錯——Go p.errorf(tok) 沿用【已存 token】座標，
+;   而 p.d9-tok 是 `?=` 的 ln*16777216+cl 打包、沒有 token 下標可餵 ps-error-at。
+;   去重鍵同 ps-error-at（ln, cl, msg）。
+; p: 輸入
+; ln/cl: 行列
+; msg: 訊息
+; code: 狀態碼
+ps-error-lncl = (p psst, ln i64, cl i64, msg str, code str) {
+    k = 0
+    (k < p.e-ln.len()) {
+        ix.at-i(p.e-ln, k) == ln && ix.at-i(p.e-cl, k) == cl && ix.at-s(p.e-msg, k) == msg -> return
+
+        k = ix.inc(k)
+    }
+    p.e-ln.push(ln)
+    p.e-cl.push(cl)
+    p.e-msg.push(msg)
+    p.e-code.push(code)
+}
+
 ; 已收集的錯誤條數（= Go len(p.diags) 的 error 級子集；本階段只收錯誤）。
 ; p: 輸入
 ; n: 數量
@@ -1175,7 +1217,7 @@ parse = (t ast, p psst) (root i64) {
     mod-found = ps-take-module-doc(t, p, mod-lines)
     mod-found == 0 -> mod-lines = with-cap(8)
     ps-trail-region(p) == 1 -> ps-collect-tail(t, p, 0, trail)
-    ps-trail-region(p) == 0 -> doc-id = ps-skip-trivia-doc(t, p, 0)
+    ps-trail-region(p) == 0 -> doc-id = ps-skip-trivia-doc(t, p, 0, -1)
     (ps-peek(p) != tok.EOF) {
         pos0 = p.pos
         s = ps-parse-stmt(t, p)
@@ -1206,7 +1248,7 @@ parse = (t ast, p psst) (root i64) {
             ps-collect-tail(t, p, prev, trail)
             ; 尾註解區：其後僅剩 EOF，收集完即讓迴圈自然終止
         }
-        ps-trail-region(p) == 0 -> doc-id = ps-skip-trivia-doc(t, p, prev)
+        ps-trail-region(p) == 0 -> doc-id = ps-skip-trivia-doc(t, p, prev, pos0)
     }
     root = ast.add(t, asp.K-PROGRAM)
     ; s139：先定位 aux 區段起點，讓 trailing（可能沒有）與 module-doc（尾段）
@@ -1910,7 +1952,7 @@ ps-parse-stmt = (t ast, p psst) (idx i64) {
                 -> break
             }
         }
-        p.ao-doc = ps-skip-trivia-doc(t, p, 0)
+        p.ao-doc = ps-skip-trivia-doc(t, p, 0, -1)
     }
     tk = ps-peek-token(p)
     st-ln = ps-tok-ln(p, p.pos); s7n：捕獲緊後陳述首 token 位置（讀形 `IDENT = arr[i]` 即 LHS 識別元）
@@ -2186,6 +2228,9 @@ ps-parse-stmt = (t ast, p psst) (idx i64) {
             nxt-typ == tok.QUESTION-ASSIGN -> {
                 ps-bump(p); 消費 IDENT（name）
                 qa-pos = p.pos
+                ; s173：記下 `?=` token 座標（Go uas.Token），供 5l952ztl 定位
+                qa-tk = ps-peek-token(p)
+                p.d9-tok = qa-tk.ln * 16777216 + qa-tk.cl
                 ; s165：Go lowering.go:7076-7085——函式若無 option 型結果參數，`?=` 的
                 ;   失敗傳播無處可去 ⇒ 解析期即報 l86f91me（tok 為 `?=` token）。
                 ;   p.cur-res 由 ps-parse-func／方法解析以 ps-d9-find-result 設定，
@@ -2655,8 +2700,50 @@ ps-parse-stmt = (t ast, p psst) (idx i64) {
         dd = ast.nd-at(t, idx)
         ast.kind-at(t, idx) == asp.K-UNWRAP-ASSIGN-STATEMENT && ast.str-at(t, dd.s0) == '' && p.bm-body == 0 && p.d9-tok != 0 && p.cur-res != '' -> d9-new = ps-d9-lower(t, p, idx, ovf)
     }
+
+    ; s173（5l952ztl）：Go lowering.go:6797-6802——resultName 存在且 RHS 明確非 option
+    ;   （字面／已知非 option 區域變數／全字面 Infix）⇒ 於 `?=` token 報錯並 return nil。
+    ;   位置在安全索引寫入側分支之後（該分支提早 return，不會走此檢查）；map 基底目標
+    ;   在 Go 由 pvma2wsn 提早攔截，此仍豁免（避免以錯誤碼蓋掉未實作項）。
+    d9-hit = 0
+    d9-new == 0 && idx > 0 -> {
+        dd = ast.nd-at(t, idx)
+        ast.kind-at(t, idx) == asp.K-UNWRAP-ASSIGN-STATEMENT && p.bm-body == 0 && p.d9-tok != 0 && p.cur-res != '' -> {
+            skip9 = 0
+            ast.str-at(t, dd.s0) == '' -> {
+                tg9 = ast.kid-at(t, dd.kid0)
+                tgd9 = ast.nd-at(t, tg9)
+                tgd9.kind == asp.K-INDEX-EXPRESSION -> {
+                    lf9 = ast.kid-at(t, tgd9.kid0)
+                    bt9 = ps-d9-expr-ty(t, p, lf9)
+                    ps-d9-map-base(bt9) == 1 -> skip9 = 1
+                }
+            }
+            skip9 == 0 -> {
+                vv9 = ast.kid-at(t, dd.kid0 + 1)
+                ps-d9-rhs-non-option(t, p, vv9) == 1 -> {
+                    src9 = ''
+                    ast.str-at(t, dd.s0) == '' -> src9 = ps-d9-src(t, ast.kid-at(t, dd.kid0))
+                    ast.str-at(t, dd.s0) != '' -> src9 = ast.str-at(t, dd.s0)
+                    msg9 = '`?=` RHS `' - src9 - ' ?= ' - ps-d9-src(t, vv9) - '` is not an option — use `=` instead'
+                    ps-error-lncl(p, p.d9-tok / 16777216, p.d9-tok % 16777216, msg9, '5l952ztl')
+                    d9-hit = 1
+                    idx = 0
+                }
+            }
+        }
+    }
+
+    ; s172：D9 不接管（元素型別不可解／Dot 目標等）⇒ 走 Go lowerUnwrapAssign 的
+    ;   泛用路徑（__unwrap_<line>），見 ps-d9-generic。
+    d9-new == 0 && d9-hit == 0 -> {
+        idx > 0 -> {
+            dd = ast.nd-at(t, idx)
+            ast.kind-at(t, idx) == asp.K-UNWRAP-ASSIGN-STATEMENT && ast.str-at(t, dd.s0) == '' && p.bm-body == 0 && p.d9-tok != 0 && p.cur-res != '' -> d9-new = ps-d9-generic(t, p, idx, ovf)
+        }
+    }
     d9-new > 0 -> idx = d9-new
-    d9-new == 0 && ovf != '' -> ps-apply-overflow(t, idx, ovf)
+    d9-new == 0 && d9-hit == 0 && ovf != '' -> ps-apply-overflow(t, idx, ovf)
 
     ; s52：`#{buildin}` 標記僅對 FunctionDefinition/TaggedEnumDefinition 生效（其餘 kind 由 helper 忽略）
     bs == 1 -> ps-apply-builtin(t, idx, bs, bn)
@@ -2730,10 +2817,23 @@ ps-parse-expr-stmt = (t ast, p psst) (idx i64) {
         ast.kid-add(t, idx, e)
     }
 
+    ; s173（b2）：parseExpression 回 nil 但同位即 `->` 時，Go
+    ;   parseExpressionStatement 的 RARROW 分支用 stmt.Expression（仍為 nil）建
+    ;   IfExpression{nil cond, body}（stmt.go:2281-2305）——典型觸發是 Else 被
+    ;   parseExpression 靜默跳過後殘留的 `->`（v6）。不得拆成「nil 陳述＋行首
+    ;   wildcard if」，後者条件会是 synthetic IntegerLiteral 1 而非 nil。
+    nil-arrow = 0
+    e == 0 && ps-peek(p) == tok.RARROW && e-tk != tok.RBRACE -> {
+        nil-arrow = 1
+        ie = ps-mk-standalone-if(t, p, 0)
+        idx = ast.add(t, asp.K-EXPRESSION-STATEMENT)
+        ast.kid-add(t, idx, ie)
+    }
+
     ; s169：parseExpression 回 nil（孤立 `:`／`,`／`=` 等）⇒ 仍產生無運算式的
     ;   ExpressionStatement（dump 的 `ExpressionStatement{nil}`）。唯一例外是
     ;   起首即 RBRACE——Go parseStatement 的 RBRACE 臂回 nil，不可产生幽灵陳述。
-    e == 0 && e-tk != tok.RBRACE -> {
+    e == 0 && nil-arrow == 0 && e-tk != tok.RBRACE -> {
         idx = ast.add(t, asp.K-EXPRESSION-STATEMENT)
         ast.kid-add(t, idx, 0); guarded：空運算式（對齊 Go `ExpressionStatement{nil}`）
     }
@@ -8412,6 +8512,18 @@ ps-mk-standalone-if = (t ast, p psst, cond i64) (idx i64) {
             k = ix.inc(k)
         }
         ps-peek-at(p, k) == tok.RARROW -> {
+            ; s173（d6）：對齊 Go parseBlockStatement 迴圈開頭的裸 else 收緊規則
+            ;   （stmt.go:2584-2620）——換行 `->` 續接仍然摺疊，但必須記一條 ERROR：
+            ;   單臂用 k3r7mbqd；上游還有兄弟裸 if（臂只綁最近一條、其餘靜默被忽略）
+            ;   用 m7vq3xrt 並點名被忽略的臂數。位置取【該 `->` token】。
+            arms-before = p.bare-run
+            arrow-pos = p.pos + k
+            arms-before > 0 -> ps-error-at(p, arrow-pos,
+                'bare \'->\' else arm outside an if-group binds only the nearest \'cond ->\' arm; the ' + arms-before.to-str() + ' \'cond ->\' arm(s) above are ignored — wrap all of them in an if-group { ... } so the \'->\' is a real fallback arm',
+                'm7vq3xrt')
+            arms-before == 0 -> ps-error-at(p, arrow-pos,
+                'an else arm (\'->\' on its own line) must live inside an if-group; wrap the \'cond ->\' arm and this \'->\' in { ... } (a lone \'cond ->\' without else may stay ungrouped)',
+                'k3r7mbqd')
             m = 0
             (m < k) {
                 ps-bump(p); 跳過 NEWLINE/SEMI trivia
@@ -8427,6 +8539,7 @@ ps-mk-standalone-if = (t ast, p psst, cond i64) (idx i64) {
     ast.kid-add(t, idx, cond)
     ast.kid-add(t, idx, blk)
     ast.kid-add(t, idx, alt)
+    p.sif-node = idx; s173：供 ps-parse-block 辨識裸 if 陳述（RHS 脈絡亦設，但其上層非 ExpressionStatement ⇒ 不會誤計）
 }
 
 ; ================= 陳述位 `{ … }`：裸 match desugar + 普通區塊陳述（s48） =================
@@ -9061,6 +9174,17 @@ ps-parse-bare-match = (t ast, p psst) (res i64) {
                 ps-bump(p)
                 wild = 1
             }
+            ; s173（b2）：對齊 Go parseExpression 的 default 分支——臂條件位的
+            ;   ELSE／ELIF 等未識別關鍵字被【靜默跳過】（nextToken 後回 nil），
+            ;   不報錯、也【不】繼續解析其後運算式。故 `{ n == 1 -> 10 else -> 0 }`
+            ;   的第二臂是「Condition=nil、非 wildcard」臂（無旗標），而非解析失敗；
+            ;   `else 0`／`else x -> 0`（跳過後非 RARROW）則整組退讓為普通區塊
+            ;   （e5/e6 實測）。
+            else-sk = 0
+            a == tok.ELSE || a == tok.ELIF -> {
+                ps-bump(p)
+                else-sk = 1
+            }
             tk0 = ps-peek-token(p)
 
             ; s145：multi-option 型樣（`nil || err`）——命中則型樣=mo-s、Condition 留 0
@@ -9093,10 +9217,18 @@ ps-parse-bare-match = (t ast, p psst) (res i64) {
 
             ; 條件臂：完整布爾式後【同行】緊接 `->`（Go：currentToken 非 RARROW 即回 nil）
             ;   s145：mo-s 命中時型樣已由 ps-match-multi-opt 消費，不再走通用 expr 解析
-            fail == 0 && wild == 0 && mo-s == '' -> {
+            ;   s173：else-sk 已把 ELSE/ELIF 跳過並使條件為 nil，不得再走本支
+            fail == 0 && wild == 0 && mo-s == '' && else-sk == 0 -> {
                 cond = ps-parse-expr(t, p)
                 (cond == 0 || ps-peek(p) != tok.RARROW) -> fail = 1
                 fail == 0 -> ps-bump(p); 消費 ->
+            }
+
+            ; s173：else-sk 臂——條件為 nil（Go parseExpression 回 nil），僅差 `->` 分隔符
+            fail == 0 && else-sk == 1 -> {
+                tt-es = ps-peek(p)
+                tt-es == tok.RARROW -> ps-bump(p); 消費 ->
+                tt-es != tok.RARROW -> fail = 1
             }
 
             ; s145：multi-option 型樣分支（helper 停在 `->`，交由此處消費；非 RARROW ⇒ 失敗）
@@ -9154,7 +9286,7 @@ ps-parse-bare-match = (t ast, p psst) (res i64) {
                     (! bdone && fail == 0) {
 
                         ; s59：對齊 Go match.go:355-359（collectDoc→parseStatement→setDoc→attachInlineComment）
-                        sdoc = ps-skip-trivia-doc(t, p, 0)
+                        sdoc = ps-skip-trivia-doc(t, p, 0, -1)
                         hd3 = ps-peek(p)
                         hd3 == tok.RBRACE || hd3 == tok.EOF -> bdone = true
                         wild == 0 && ! bdone && ps-is-arm-start(p) == 1 -> bdone = true
@@ -9404,9 +9536,57 @@ ps-parse-bare-match = (t ast, p psst) (res i64) {
 ; t: 輸入
 ; p: 輸入
 ; idx: 索引
+; s173（residual ④ g3）：語句位 `{` 是否為【空區塊】（Go classifyBlockAtCurrent
+;   parser.go:883-889 的 tok1==RBRACE ⇒ blockStruct 分支）。只認「`{` 後到 `}`
+;   之間全是 NEWLINE/COMMENT」；不可用 ps-is-struct-lit——它對 IDENT+COLON 也回 1，
+;   而裸 match 主體 `{ subj: { ... } }` 正是此形（Go 在 tok3 不是
+;   IDENT/PTR/字面時歸 blockMatch），誤用會把 Option-SurfaceMatch _BLOCK_ 拆掉。
+; p: 輸入
+; r: 1=空區塊
+ps-empty-brace-block = (p psst) (r i64) {
+    r = 0
+
+    ps-tok-typ(p, p.pos) == tok.LBRACE -> {
+        #{overflow=wrap}
+        i = p.pos + 1
+        go = true
+        (go && i < p.toks.len()) {
+            tt = ps-tok-typ(p, i)
+            {
+                tt == tok.NEWLINE -> {
+                    i = ix.inc(i)
+                }
+
+                tt == tok.COMMENT -> {
+                    i = ix.inc(i)
+                }
+
+                -> go = false
+            }
+        }
+
+        ps-tok-typ(p, i) == tok.RBRACE -> r = 1
+    }
+}
+
 ps-parse-brace-stmt = (t ast, p psst) (idx i64) {
     save-pos = p.pos
     idx = 0
+
+    ; s173（residual ④ g3）：語句位裸 `{}` 的分类——Go classifyBlockAtCurrent
+    ;   （parser.go:883-889）在 tok1==RBRACE 且非 CTX_MATCH_COND 時回 blockStruct，
+    ;   stmt.go LBRACE 臂因此走 parseExpressionStatement，由 expr LBRACE 臂的
+    ;   blockStruct 分支建 ExpressionStatement{StructLiteral{type: ''}}。
+    ;   SUT 舊徑不分類、直接 parseBlock ⇒ 出 BlockStatement{}（g3 探針：
+    ;   `a = []i64{}` 尾段 ctl 為 ExpressionStatement{StructLiteral}、SUT 為
+    ;   BlockStatement{}）。此處於消費 `{` 前以 ps-peek 前視空區塊（會跳
+    ;   NEWLINE/COMMENT，同 Go 的 skip 語意），命中即直走 struct-literal 解析。
+    ps-empty-brace-block(p) == 1 -> {
+        sl = ps-parse-struct-lit(t, p, '')
+        es = ast.add(t, asp.K-EXPRESSION-STATEMENT)
+        ast.kid-add(t, es, sl)
+        idx = es
+    }
 
     ; s57：`{ body } * N` 後置計數循環優先於裸 match/普通區塊（鏡像 Go stmt.go:402-406 LBRACE 臂序：
     ;   isCountedLoopBlockFirst 先測）。閘門為純前視、不消費 token ⇒ 不過則零副作用落原路徑。
@@ -10059,6 +10239,284 @@ ps-d9-find-result = (t ast, outs []i64) (name str) {
     }
 }
 
+; ---- s173（5l952ztl）文案助手 ------------------------------------------------
+; Go lowering.go:6799 的訊息用 uas.String()（ast.go:772）＝ exprToString(Target)
+;   ＋ " ?= " ＋ exprToString(Value)。exprToString（ast.go:86）對整數字面算式做
+;   evalConstIntExpr 常數摺疊（204）再印，故 `o.p ?= 1 + 2` 呈現 `o.p ?= 3`。
+;   SUT 無 seq 樹外欄位，以下依 asp 各 kind 的 slot 布局重建可讀字串。
+
+; 逗號分隔子運算元清單（Call args / Array、Slice literal）。
+; base: 首個子節點绝对下標；n: 個數
+ps-d9-arg-list = (t ast, base i64, n i64) (r str) {
+    r = ''
+    j = 0
+    (j < n) {
+        a = ast.kid-at(t, base + j)
+        sa = ps-d9-src(t, a)
+        j > 0 -> r = r - ', '
+        r = r - sa
+
+        j = ix.inc(j)
+    }
+}
+
+; evalConstIntExpr 鏡像（僅 +-*/、右元非零、用 IntegerLiteral 值）。
+; op: 運算子字串
+; r: 折疊結果字串（不適用 ⇒ 空字串）
+ps-d9-const-fold = (t ast, l i64, op str, rr i64) (r str) {
+    r = ''
+    ld = ast.nd-at(t, l)
+    rd = ast.nd-at(t, rr)
+    ld.kind == asp.K-INTEGER-LITERAL && rd.kind == asp.K-INTEGER-LITERAL -> {
+        a = ps-d9-str-int(ast.str-at(t, ld.s0))
+        b = ps-d9-str-int(ast.str-at(t, rd.s0))
+        a >= 0 && b >= 0 -> {
+            {
+                op == '+' -> r = (a + b).to-str()
+
+                op == '-' -> r = (a - b).to-str()
+
+                op == '*' -> r = (a * b).to-str()
+
+                op == '/' && b != 0 -> r = (a / b).to-str()
+
+                -> r = ''
+            }
+        }
+    }
+}
+
+; exprToString 近似（診斷文案用）。
+; t: 輸入；val: 節點（0 ⇒ 空字串）
+ps-d9-src = (t ast, val i64) (r str) {
+    r = ''
+    k-int9 = asp.K-INTEGER-LITERAL
+    k-flt9 = asp.K-FLOAT-LITERAL
+    k-str9 = asp.K-STRING-LITERAL
+    k-bol9 = asp.K-BOOLEAN-LITERAL
+    k-nil9 = asp.K-NIL-LITERAL
+    k-chr9 = asp.K-CHAR-LITERAL
+    k-id9 = asp.K-IDENTIFIER
+    k-pre9 = asp.K-PREFIX-EXPRESSION
+    k-grp9 = asp.K-GROUPED-EXPRESSION
+    k-dot9 = asp.K-DOT-EXPRESSION
+    k-idx9 = asp.K-INDEX-EXPRESSION
+    k-cal9 = asp.K-CALL-EXPRESSION
+    k-inf9 = asp.K-INFIX-EXPRESSION
+    k-cnd9 = asp.K-CONDITIONAL-EXPRESSION
+    k-rgx9 = asp.K-REGEX-LITERAL
+    k-co9 = asp.K-CO-EXPRESSION
+    k-sli9 = asp.K-SLICE-LITERAL
+    k-arr9 = asp.K-ARRAY-LITERAL
+    k-slex9 = asp.K-SLICE-EXPRESSION
+    k-rge9 = asp.K-RANGE-EXPRESSION
+    val > 0 -> {
+        d = ast.nd-at(t, val)
+        k = d.kind
+        {
+            k == k-int9 -> {
+                v = ps-d9-str-int(ast.str-at(t, d.s0))
+                v >= 0 -> r = v.to-str()
+                v < 0 -> r = ast.str-at(t, d.s0)
+            }
+
+            k == k-flt9 -> {
+                raw = ast.str-at(t, d.s1)
+                raw != '' -> r = raw
+                raw == '' -> r = ast.str-at(t, d.s0)
+            }
+
+            ; SUT 未存 StringLiteral.Raw（ps-parse-primary 只寫 s0=tk.lit），
+            ;   Go 的 Raw 優先分支在此不可得 ⇒ 以引號包裹 value 近似。
+            k == k-str9 -> r = '\'' - ast.str-at(t, d.s0) - '\''
+
+            k == k-chr9 -> r = '"' - ast.str-at(t, d.s0) - '"'
+
+            k == k-bol9 -> r = ast.str-at(t, d.s0)
+
+            k == k-nil9 -> r = 'nil'
+
+            k == k-id9 -> r = ast.str-at(t, d.s0)
+
+            k == k-pre9 -> {
+                rt = ast.kid-at(t, d.kid0)
+                s-pre-op = ast.str-at(t, d.s0)
+                s-pre-rt = ps-d9-src(t, rt)
+                r = s-pre-op - s-pre-rt
+            }
+
+            k == k-grp9 -> {
+                inner = ast.kid-at(t, d.kid0)
+                s-grp-in = ps-d9-src(t, inner)
+                r = '(' - s-grp-in - ')'
+            }
+
+            k == k-dot9 -> {
+                rcv = ast.kid-at(t, d.kid0)
+                s-dot-rcv = ps-d9-src(t, rcv)
+                r = s-dot-rcv - '.' - ast.str-at(t, d.s0)
+            }
+
+            k == k-idx9 -> {
+                lv = ast.kid-at(t, d.kid0)
+                iv = ast.kid-at(t, d.kid0 + 1)
+                s-idx-l = ps-d9-src(t, lv)
+                s-idx-i = ps-d9-src(t, iv)
+                r = s-idx-l - '[' - s-idx-i - ']'
+            }
+
+            k == k-cal9 -> {
+                fn = ast.kid-at(t, d.kid0)
+                nk-call = ast.nkid-at(t, val)
+                b-call = ix.inc(d.kid0)
+                s-call-fn = ps-d9-src(t, fn)
+                s-call-args = ps-d9-arg-list(t, b-call, nk-call)
+                r = s-call-fn - '(' - s-call-args - ')'
+            }
+
+            k == k-inf9 -> {
+                op = ast.str-at(t, d.s0)
+                lv = ast.kid-at(t, d.kid0)
+                rv = ast.kid-at(t, d.kid0 + 1)
+                fold = ps-d9-const-fold(t, lv, op, rv)
+                fold != '' -> r = fold
+                fold == '' -> {
+                    s-inf-l = ps-d9-src(t, lv)
+                    s-inf-r = ps-d9-src(t, rv)
+                    r = s-inf-l - ' ' - op - ' ' - s-inf-r
+                }
+            }
+
+            k == k-cnd9 -> {
+                c1 = ast.kid-at(t, d.kid0)
+                c2 = ast.kid-at(t, d.kid0 + 1)
+                c3 = ast.kid-at(t, d.kid0 + 2)
+                s-cnd-1 = ps-d9-src(t, c1)
+                s-cnd-2 = ps-d9-src(t, c2)
+                s-cnd-3 = ps-d9-src(t, c3)
+                r = s-cnd-1 - ' ? ' - s-cnd-2 - ' : ' - s-cnd-3
+            }
+
+            k == k-rgx9 -> r = '/' - ast.str-at(t, d.s0) - '/' - ast.str-at(t, d.s1)
+
+            k == k-co9 -> {
+                cc = ast.kid-at(t, d.kid0)
+                s-co-cc = ps-d9-src(t, cc)
+                r = 'co ' - s-co-cc
+            }
+
+            ; SliceLiteral：kids 全為元素
+            k == k-sli9 -> {
+                nk-sl = ast.nkid-at(t, val)
+                s-sl-els = ps-d9-arg-list(t, d.kid0, nk-sl)
+                r = '[' - s-sl-els - ']'
+            }
+
+            ; ArrayLiteral：kid0=Size，其餘為元素
+            k == k-arr9 -> {
+                nk-ar = ast.nkid-at(t, val)
+                b-ar = ix.inc(d.kid0)
+                n-ar = ix.dec(nk-ar)
+                s-ar-els = ps-d9-arg-list(t, b-ar, n-ar)
+                r = '[' - s-ar-els - ']'
+            }
+
+            k == k-slex9 -> {
+                lv = ast.kid-at(t, d.kid0)
+                rg = ast.kid-at(t, d.kid0 + 1)
+                rd = ast.nd-at(t, rg)
+                ls-sl = '['
+                ast.str-at(t, rd.s0) == 'false' -> ls-sl = '('
+                rs-sl = ']'
+                ast.str-at(t, rd.s1) == 'false' -> rs-sl = ')'
+                st9 = ast.kid-at(t, rd.kid0)
+                en9 = ast.kid-at(t, rd.kid0 + 1)
+                s-sles-l = ps-d9-src(t, lv)
+                s-sles-st = ps-d9-src(t, st9)
+                s-sles-en = ps-d9-src(t, en9)
+                r = s-sles-l - ls-sl - s-sles-st - '..' - s-sles-en - rs-sl
+            }
+
+            k == k-rge9 -> {
+                ls-rg = '['
+                ast.str-at(t, d.s0) == 'false' -> ls-rg = '('
+                rs-rg = ']'
+                ast.str-at(t, d.s1) == 'false' -> rs-rg = ')'
+                st9 = ast.kid-at(t, d.kid0)
+                en9 = ast.kid-at(t, d.kid0 + 1)
+                s-rge-st = ps-d9-src(t, st9)
+                s-rge-en = ps-d9-src(t, en9)
+                r = ls-rg - s-rge-st - '..' - s-rge-en - rs-rg
+            }
+
+            -> r = ''
+        }
+    }
+}
+
+; infixAllLiterals 鏡像（lowering.go:7546）：遞迴全為字面（不含識別符／呼叫）。
+; val: 節點
+; r: 1=全字面
+ps-d9-infix-all-lit = (t ast, val i64) (r i64) {
+    r = 0
+    k-int9 = asp.K-INTEGER-LITERAL
+    k-flt9 = asp.K-FLOAT-LITERAL
+    k-str9 = asp.K-STRING-LITERAL
+    k-bol9 = asp.K-BOOLEAN-LITERAL
+    k-inf9 = asp.K-INFIX-EXPRESSION
+    val > 0 -> {
+        d = ast.nd-at(t, val)
+        {
+            d.kind == k-int9 || d.kind == k-flt9 || d.kind == k-str9 || d.kind == k-bol9 -> r = 1
+
+            d.kind == k-inf9 -> {
+                lv = ast.kid-at(t, d.kid0)
+                rv = ast.kid-at(t, d.kid0 + 1)
+                all-l = ps-d9-infix-all-lit(t, lv)
+                all-r = ps-d9-infix-all-lit(t, rv)
+                all-l == 1 && all-r == 1 -> r = 1
+            }
+
+            -> r = 0
+        }
+    }
+}
+
+; rhsDefinitelyNonOption 鏡像（lowering.go:7498）：字面、已知非 option 區域變數、
+;   或全字面 Infix。Identifier 走 FuncVarTypeRef 嚴格語意（型別未知 ⇒ 不報）。
+; t/p: 輸入；val: RHS 節點
+; r: 1=明確非 option
+ps-d9-rhs-non-option = (t ast, p psst, val i64) (r i64) {
+    r = 0
+    k-int9 = asp.K-INTEGER-LITERAL
+    k-flt9 = asp.K-FLOAT-LITERAL
+    k-str9 = asp.K-STRING-LITERAL
+    k-bol9 = asp.K-BOOLEAN-LITERAL
+    k-id9 = asp.K-IDENTIFIER
+    k-inf9 = asp.K-INFIX-EXPRESSION
+    val > 0 -> {
+        d = ast.nd-at(t, val)
+        {
+            d.kind == k-int9 || d.kind == k-flt9 || d.kind == k-str9 || d.kind == k-bol9 -> r = 1
+
+            d.kind == k-id9 -> {
+                ty = ps-var-type-strict(p, ast.str-at(t, d.s0))
+                ty != '' && ty.starts-with('?') == false -> r = 1
+            }
+
+            d.kind == k-inf9 -> {
+                lv = ast.kid-at(t, d.kid0)
+                rv = ast.kid-at(t, d.kid0 + 1)
+                all-l = ps-d9-infix-all-lit(t, lv)
+                all-r = ps-d9-infix-all-lit(t, rv)
+                all-l == 1 && all-r == 1 -> r = 1
+            }
+
+            -> r = 0
+        }
+    }
+}
+
 ; 前視：目前 LBRACE 區塊（忽略內部換行）闭合后是否【緊接】`: {`（parseBlockMatchTail 口徑）。
 ; p: 輸入
 ; yes: 結果數值
@@ -10183,6 +10641,45 @@ ps-d9-lower = (t ast, p psst, ua i64, ovf str) (res i64) {
     ax.push(ps-d9-expr-stmt(t, ac))
     ablk = ps-d9-block(t, ax)
     res = ps-d9-expr-stmt(t, ps-d9-if(t, one, ablk, 0))
+    res
+}
+
+; s172：泛用 ?= 降糖——Go lowerUnwrapAssign 的 non-index/generic 路徑
+;   （lowering.go:6640-7255）。Target 形（Name 缺席）且非安全索引／元素型別不可解時，
+;   Go 仍以 `__unwrap_<line>` 暫存右式，包成 nil/err 傳播鏈：
+;     { __unwrap_N = RHS;
+;       if __unwrap_N == nil { it nil = N; r = N(propagation); return }
+;       else { if N == err { it err = N; r = N(propagation); return }
+;              else { it = N(synthetic); target = it } } }
+;   p: 輸入；ovf: overflow 標注
+; ua: UnwrapAssignStatement 節點；res: BlockStatement 節點（0=不接管）
+ps-d9-generic = (t ast, p psst, ua i64, ovf str) (res i64) {
+    res = 0
+    d = ast.nd-at(t, ua)
+    target = ast.kid-at(t, d.kid0)
+    value = ast.kid-at(t, d.kid0 + 1)
+    ; __unwrap_<line>（行號取 `?=` token，Go fmt.Sprintf("__unwrap_%d", tok.Line)）
+    nm = '__unwrap_' - (p.d9-tok / 16777216).to-str()
+    ; s172：tmpType／elemType 推斷（lowering.go:6856-6955）。ps-d9-rhs-inner 已
+    ;   鏡像 Go 的 Infix→i64、Index→StripOptionRaw(elem)、Identifier→option 內層；
+    ;   CallExpression 回 ''（SUT 無函式回傳型別表），留 residual。
+    rhs-in = ps-d9-rhs-inner(t, p, value)
+    u-ty = 0
+    rhs-in != '' -> {
+        u-ty = ps-d9-nullable(t, rhs-in)
+        ps-set-var-type(p, nm, '?' - rhs-in); 對齊 setVarType(tmpName, "?"+elemType)
+    }
+
+    okb []i64 = with-cap(2)
+    okb.push(ps-mk-it-let-t(t, ps-mk-ident(t, nm), rhs-in, 'it')); it = N（有型別時 armBinding）
+    okb.push(ps-d9-expr-stmt(t, ps-d9-assign(t, target, ps-mk-ident(t, 'it')))); target = it
+    ok-body = ps-d9-block(t, okb)
+    chain = ps-d9-chain(t, p, nm, '', ok-body)
+
+    xs []i64 = with-cap(2)
+    xs.push(ps-d9-let(t, nm, u-ty, value, 0, 0, 0, ovf)); __unwrap_N : ?T = RHS
+    xs.push(ps-d9-expr-stmt(t, chain))
+    res = ps-d9-block(t, xs)
     res
 }
 
@@ -11729,8 +12226,12 @@ ps-parse-block = (t ast, p psst) (idx i64) {
     old-mat = p.in-match
     p.in-blk = 1
     p.in-match = 0
+    ; s173（d6）：巢狀區塊各算自己的裸 if 游程——保存／還原外層，避免內層汙染。
+    old-bare-run = p.bare-run
+    old-sif-node = p.sif-node
+    p.bare-run = 0
     ps-trail-region(p) == 1 -> ps-collect-tail(t, p, 0, trail)
-    ps-trail-region(p) == 0 -> doc-id = ps-skip-trivia-doc(t, p, 0)
+    ps-trail-region(p) == 0 -> doc-id = ps-skip-trivia-doc(t, p, 0, -1)
 
     ; s8c：與 `{` 同行的註解 ⇒ 丟棄（Go 收進 fmtTrivia，不進 AST）
     doc-id != 0 && p.doc-ln == brace-ln -> doc-id = 0
@@ -11753,13 +12254,26 @@ ps-parse-block = (t ast, p psst) (idx i64) {
             p.rw-doc = 0; ⚠️ 用後即清（同上）
             stmts.push(s)
             prev = s
+            ; s173（d6）：更新裸 if 游程（Go bareIfRunStart）——僅「ExpressionStatement
+            ;   首子 == 最近宣言層裸 if」計入；其餘（含 let/賦值 RHS 的 IfExpression）
+            ;   一律截斷游程。換行 `-> else` 續接時讀此值決定 k3r7mbqd／m7vq3xrt。
+            is-sif = 0
+            ast.kind-at(t, s) == asp.K-EXPRESSION-STATEMENT -> {
+                sd = ast.nd-at(t, s)
+                sk = ast.kid-at(t, sd.kid0)
+                sk > 0 && sk == p.sif-node -> is-sif = 1
+            }
+            is-sif == 1 -> p.bare-run = ix.inc(p.bare-run)
+            is-sif == 0 -> p.bare-run = 0
         }
         p.pos == pos0 -> ps-bump(p)
         ps-trail-region(p) == 1 -> ps-collect-tail(t, p, prev, trail)
-        ps-trail-region(p) == 0 -> doc-id = ps-skip-trivia-doc(t, p, prev)
+        ps-trail-region(p) == 0 -> doc-id = ps-skip-trivia-doc(t, p, prev, pos0)
     }
     p.in-blk = old-blk
     p.in-match = old-mat
+    p.bare-run = old-bare-run; s173：还原外層游程
+    p.sif-node = old-sif-node
     idx = ast.add(t, asp.K-BLOCK-STATEMENT)
     j = 0
     (j < stmts.len()) {
@@ -12217,7 +12731,7 @@ ps-parse-match = (t ast, p psst, subj str, subj-node i64) (idx i64) {
     has-trail = 0
     arm-go = true
     (arm-go) {
-        arm-doc = ps-skip-trivia-doc(t, p, 0)
+        arm-doc = ps-skip-trivia-doc(t, p, 0, -1)
         arm-go = ps-peek(p) != tok.RBRACE && ps-peek(p) != tok.EOF
         arm-go -> {
             pos0 = p.pos
@@ -12622,7 +13136,7 @@ tk0.lit != 'ok' && tk0.lit != 'err' && tk0.lit != 'nil' && ps-enum-row(p, st0, t
                     ps-bump(p)
 
                     ps-trail-region(p) == 1 -> ps-collect-tail(t, p, 0, btrail)
-                    ps-trail-region(p) == 0 -> bdoc = ps-skip-trivia-doc(t, p, 0)
+                    ps-trail-region(p) == 0 -> bdoc = ps-skip-trivia-doc(t, p, 0, -1)
                     (ps-peek(p) != tok.RBRACE && ps-peek(p) != tok.EOF) {
                         s0 = p.pos
                         s = ps-parse-stmt(t, p)
@@ -12634,7 +13148,7 @@ tk0.lit != 'ok' && tk0.lit != 'err' && tk0.lit != 'nil' && ps-enum-row(p, st0, t
                         }
                         p.pos == s0 -> ps-bump(p)
                         ps-trail-region(p) == 1 -> ps-collect-tail(t, p, bprev, btrail)
-                        ps-trail-region(p) == 0 -> bdoc = ps-skip-trivia-doc(t, p, bprev)
+                        ps-trail-region(p) == 0 -> bdoc = ps-skip-trivia-doc(t, p, bprev, -1)
                     }
                     ps-expect(p, tok.RBRACE)
                     p.in-blk = old-bk-m
@@ -12681,7 +13195,7 @@ tk0.lit != 'ok' && tk0.lit != 'err' && tk0.lit != 'nil' && ps-enum-row(p, st0, t
                     ! bdone && ps-is-opt-pat-start(p) == 1 -> bdone = true
                     ! bdone && wild == 0 && ps-is-arm-start(p) == 1 -> bdone = true
                     ! bdone -> {
-                        sdoc = ps-skip-trivia-doc(t, p, 0)
+                        sdoc = ps-skip-trivia-doc(t, p, 0, -1)
                         pos0 = p.pos
                         s = ps-parse-stmt(t, p)
                         s > 0 -> {

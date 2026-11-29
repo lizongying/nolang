@@ -255,6 +255,10 @@ Você também pode ver o pacote glossary no nohub: [glossary on nohub](https://l
 
   Caso de uso do Nolang: um conjunto de ferramentas de linha de comando Unix comuns implementado na linguagem Nolang, incluindo ferramentas clássicas como cat, ls, grep, wc, head e tail, demonstrando a capacidade prática do Nolang na área de programação de sistemas.
 
+- [noedit](https://github.com/lizongying/noedit)
+- [nossh](https://github.com/lizongying/nossh)
+- [noui](https://github.com/lizongying/noui)
+
 ---
 
 ## TODO

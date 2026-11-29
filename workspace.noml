@@ -4,7 +4,6 @@
   glossary: '/glossary'
   mysql-driver: '/example/mysql-driver'
   nosql: '/example/nosql'
-  noui: '/noui'
   sqlite-driver: '/example/sqlite-driver'
   test: '/test'
   test1: '/example/test1'

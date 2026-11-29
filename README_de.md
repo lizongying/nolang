@@ -255,6 +255,10 @@ Das glossary-Paket können Sie auch auf nohub ansehen: [glossary on nohub](https
 
   Ein Anwendungsbeispiel für Nolang: eine Sammlung gängiger Unix-Kommandozeilenwerkzeuge, implementiert in der Sprache Nolang, darunter klassische Werkzeuge wie cat, ls, grep, wc, head und tail. Sie zeigt das praktische Anwendungspotenzial von Nolang im Bereich der Systemprogrammierung.
 
+- [noedit](https://github.com/lizongying/noedit)
+- [nossh](https://github.com/lizongying/nossh)
+- [noui](https://github.com/lizongying/noui)
+
 ---
 
 ## TODO

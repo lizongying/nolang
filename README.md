@@ -257,6 +257,10 @@ no build glossary                        # 產物：glossary/dist/glossary
 
   Nolang 應用案例：使用 Nolang 語言實現的 Unix 常用命令行工具集，涵蓋 cat、ls、grep、wc、head、tail 等經典工具，展示了 Nolang 在系統編程領域的實際應用能力。
 
+- [noedit](https://github.com/lizongying/noedit)
+- [nossh](https://github.com/lizongying/nossh)
+- [noui](https://github.com/lizongying/noui)
+
 ---
 
 ## TODO

@@ -259,6 +259,10 @@ Vous pouvez aussi consulter le paquet glossary sur nohub : [glossary on nohub](h
 
   Étude de cas Nolang : un ensemble d'utilitaires en ligne de commande Unix courants implémentés en Nolang, couvrant des outils classiques tels que cat, ls, grep, wc, head, tail, etc., démontrant la capacité réelle de Nolang dans le domaine de la programmation système.
 
+- [noedit](https://github.com/lizongying/noedit)
+- [nossh](https://github.com/lizongying/nossh)
+- [noui](https://github.com/lizongying/noui)
+
 ---
 
 ## TODO

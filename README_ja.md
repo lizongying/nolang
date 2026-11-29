@@ -259,6 +259,10 @@ nohub で glossary パッケージを閲覧することもできます: [glossar
 
   Nolang の適用事例: Nolang 言語で実装した Unix の一般的なコマンドラインツール群で、cat、ls、grep、wc、head、tail などの古典的なツールを網羅し、システムプログラミング分野における Nolang の実践的な応用能力を示しています。
 
+- [noedit](https://github.com/lizongying/noedit)
+- [nossh](https://github.com/lizongying/nossh)
+- [noui](https://github.com/lizongying/noui)
+
 ---
 
 ## TODO

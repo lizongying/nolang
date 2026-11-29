@@ -259,6 +259,10 @@ nohub에서 glossary 패키지를 볼 수도 있습니다: [glossary on nohub](h
 
   Nolang 적용 사례: Nolang 언어로 구현한 Unix 표준 명령어 도구 모음으로, cat, ls, grep, wc, head, tail 등 고전적인 도구를 포함하여 시스템 프로그래밍 분야에서 Nolang의 실질적인 활용 능력을 보여줍니다.
 
+- [noedit](https://github.com/lizongying/noedit)
+- [nossh](https://github.com/lizongying/nossh)
+- [noui](https://github.com/lizongying/noui)
+
 ---
 
 ## TODO

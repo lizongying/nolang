@@ -1,3 +1,0 @@
-# 构建产物（dist 已被仓库根 .gitignore 忽略；gpu-demo 已移入 example/noui-gpu-demo）
-*.o
-*.a

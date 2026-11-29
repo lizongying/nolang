@@ -256,6 +256,10 @@ no build glossary                        # результат: glossary/dist/glo
 
   Пример применения Nolang: набор часто используемых утилит командной строки Unix, реализованных на языке Nolang, включая классические инструменты cat, ls, grep, wc, head, tail и другие. Он демонстрирует практические возможности Nolang в области системного программирования.
 
+- [noedit](https://github.com/lizongying/noedit)
+- [nossh](https://github.com/lizongying/nossh)
+- [noui](https://github.com/lizongying/noui)
+
 ---
 
 ## TODO
