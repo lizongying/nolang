@@ -42,6 +42,35 @@
 
 # test/runner
 
+; ── 並發端口隔離 ─────────────────────────────────────────────────────────
+; 本檔 14 個 loopback 測試原本寫死 39211..39224：當兩套測試同時執行（例如
+; 本機並發跑、CI 同時觸發 build.yml 與 test.yml）時，兩個行程會同時 LISTEN
+; 同一連接埠；SO_REUSEADDR 只解 TIME_WAIT，解不了「同時 LISTEN」，於是
+; `listen` 回 false、`accept` 走空臂，造成大量假紅（實測並發雙跑可重現）。
+; 改為以行程 pid 派生專屬端口段：50000 + (pid % 150) * 40 + offset。
+; 150 個槽 × 40 埠，端口落在 50000..55984（<65535 不会被截断），
+; 與其它測試檔的 39xxx 段完全錯開。port() 統一處理 ?i64 解包。
+base-port = () (base i64) {
+    pid = os.get-pid()
+    slot = pid % 150: {
+        ok -> it
+        -> 0
+    }
+    raw = 50000 + slot * 40
+    base = raw: {
+        ok -> it
+        -> 50000
+    }
+}
+
+port = (offset i64) (p i64) {
+    sum = base-port() + offset
+    p = sum: {
+        ok -> it
+        -> 50000
+    }
+}
+
 ; 收到對端關閉（recv 回 <= 0）為止的全部位元組。
 ; ⚠️ 必須用它而不是單次 `net-recv`：`write-status` / `write-header` / `write-body`
 ; 各自獨立 `net-send`，一次 `recv` 只拿得到第一段 —— 實測只收到狀態行，
@@ -275,15 +304,15 @@ t-https-conn-whitebox = () {
 
 t-server-listen = () {
     srv = server.server{}
-    ok = srv.listen('127.0.0.1', 39211)
+    ok = srv.listen('127.0.0.1', port(11))
     runner.is-true(ok, 'server.listen: 綁定 127.0.0.1:39211 成功')
     runner.eq(srv.fd-of() >= 0, 1, 'server.fd-of: 綁定後 fd >= 0')
     runner.str-eq(srv.host, '127.0.0.1', 'server.listen: 記錄 host')
-    runner.eq(srv.port, 39211, 'server.listen: 記錄 port')
+    runner.eq(srv.port, port(11), 'server.listen: 記錄 port')
 
     ; 同埠再綁一次必須失敗（還佔用著）
     srv2 = server.server{}
-    runner.is-false(srv2.listen('127.0.0.1', 39211), 'server.listen: 埠被佔用 ⇒ false')
+    runner.is-false(srv2.listen('127.0.0.1', port(11)), 'server.listen: 埠被佔用 ⇒ false')
     runner.eq(srv2.fd-of(), -1, 'server.listen: 失敗時 fd 保持 -1')
 
     srv.close()
@@ -291,7 +320,7 @@ t-server-listen = () {
 }
 
 t-listen-on = () {
-    opt = server.listen-on('127.0.0.1', 39212)
+    opt = server.listen-on('127.0.0.1', port(12))
     got = 0
     opt: {
         ok -> {
@@ -309,10 +338,10 @@ t-listen-on = () {
 ; 佔用埠後 listen-on 必須回 nil（失敗臂）
 t-listen-on-busy = () {
     first = server.server{}
-    bound = first.listen('127.0.0.1', 39213)
+    bound = first.listen('127.0.0.1', port(13))
     runner.is-true(bound, 'listen-on-busy: 先佔用 39213')
 
-    opt = server.listen-on('127.0.0.1', 39213)
+    opt = server.listen-on('127.0.0.1', port(13))
     got = 0
     got = opt: {
         ok -> 1
@@ -329,10 +358,10 @@ t-listen-on-busy = () {
 
 t-http-roundtrip = () {
     srv = server.server{}
-    ok = srv.listen('127.0.0.1', 39214)
+    ok = srv.listen('127.0.0.1', port(14))
     runner.is-true(ok, 'roundtrip: 綁定 39214')
 
-    cfd = net.net-dial('127.0.0.1', 39214)
+    cfd = net.net-dial('127.0.0.1', port(14))
     req = 'GET /hello?x=1 HTTP/1.1\r\nHost: example.com\r\nUser-Agent: t\r\n\r\n'
     net.net-send(cfd, req, req.len-bytes())
 
@@ -388,10 +417,10 @@ t-http-roundtrip = () {
 ; write-text 會自動補 Content-Type / Content-Length / Connection / Server
 t-http-write-text = () {
     srv = server.server{}
-    ok = srv.listen('127.0.0.1', 39215)
+    ok = srv.listen('127.0.0.1', port(15))
     runner.is-true(ok, 'write-text: 綁定 39215')
 
-    cfd = net.net-dial('127.0.0.1', 39215)
+    cfd = net.net-dial('127.0.0.1', port(15))
     req = 'GET /t HTTP/1.1\r\nHost: h\r\n\r\n'
     net.net-send(cfd, req, req.len-bytes())
 
@@ -425,10 +454,10 @@ t-http-write-text = () {
 ; write-json：Content-Type 為 application/json
 t-http-write-json = () {
     srv = server.server{}
-    ok = srv.listen('127.0.0.1', 39216)
+    ok = srv.listen('127.0.0.1', port(16))
     runner.is-true(ok, 'write-json: 綁定 39216')
 
-    cfd = net.net-dial('127.0.0.1', 39216)
+    cfd = net.net-dial('127.0.0.1', port(16))
     req = 'GET /j HTTP/1.1\r\nHost: h\r\n\r\n'
     net.net-send(cfd, req, req.len-bytes())
 
@@ -459,10 +488,10 @@ t-http-write-json = () {
 ; write-html：Content-Type 為 text/html
 t-http-write-html = () {
     srv = server.server{}
-    ok = srv.listen('127.0.0.1', 39217)
+    ok = srv.listen('127.0.0.1', port(17))
     runner.is-true(ok, 'write-html: 綁定 39217')
 
-    cfd = net.net-dial('127.0.0.1', 39217)
+    cfd = net.net-dial('127.0.0.1', port(17))
     req = 'GET /h HTTP/1.1\r\nHost: h\r\n\r\n'
     net.net-send(cfd, req, req.len-bytes())
 
@@ -492,10 +521,10 @@ t-http-write-html = () {
 ; write-redirect：Location + Content-Length: 0 + 強制 close
 t-http-write-redirect = () {
     srv = server.server{}
-    ok = srv.listen('127.0.0.1', 39218)
+    ok = srv.listen('127.0.0.1', port(18))
     runner.is-true(ok, 'write-redirect: 綁定 39218')
 
-    cfd = net.net-dial('127.0.0.1', 39218)
+    cfd = net.net-dial('127.0.0.1', port(18))
     req = 'GET /r HTTP/1.1\r\nHost: h\r\n\r\n'
     net.net-send(cfd, req, req.len-bytes())
 
@@ -527,10 +556,10 @@ t-http-write-redirect = () {
 ; write-error：404 + text/plain + 強制 close
 t-http-write-error = () {
     srv = server.server{}
-    ok = srv.listen('127.0.0.1', 39219)
+    ok = srv.listen('127.0.0.1', port(19))
     runner.is-true(ok, 'write-error: 綁定 39219')
 
-    cfd = net.net-dial('127.0.0.1', 39219)
+    cfd = net.net-dial('127.0.0.1', port(19))
     req = 'GET /e HTTP/1.1\r\nHost: h\r\n\r\n'
     net.net-send(cfd, req, req.len-bytes())
 
@@ -561,10 +590,10 @@ t-http-write-error = () {
 ; set-signed-cookie：需要有效 fd 才能真的寫出 Set-Cookie
 t-set-signed-cookie = () {
     srv = server.server{}
-    ok = srv.listen('127.0.0.1', 39220)
+    ok = srv.listen('127.0.0.1', port(20))
     runner.is-true(ok, 'set-signed-cookie: 綁定 39220')
 
-    cfd = net.net-dial('127.0.0.1', 39220)
+    cfd = net.net-dial('127.0.0.1', port(20))
     req = 'GET /c HTTP/1.1\r\nHost: h\r\n\r\n'
     net.net-send(cfd, req, req.len-bytes())
 
@@ -597,14 +626,14 @@ t-set-signed-cookie = () {
 ; accept-nb：連上後輪詢應拿到連線；空佇列時回 nil
 t-accept-nb = () {
     srv = server.server{}
-    ok = srv.listen('127.0.0.1', 39221)
+    ok = srv.listen('127.0.0.1', port(21))
     runner.is-true(ok, 'accept-nb: 綁定 39221')
 
     ; 佇列空 ⇒ nil
     empty = srv.accept-nb()
     runner.eq(flags-of-conn(empty), -1, 'server.accept-nb: 無連線 ⇒ nil')
 
-    cfd = net.net-dial('127.0.0.1', 39221)
+    cfd = net.net-dial('127.0.0.1', port(21))
     got = 0
 
     ; 連線剛建立時可能還沒進 accept 佇列，輪詢若干次（範圍迴圈避開 `tries+1`
@@ -633,17 +662,17 @@ t-accept-nb = () {
 
 t-https-server-listen = () {
     srv = server.https-server{}
-    ok = srv.listen('127.0.0.1', 39222)
+    ok = srv.listen('127.0.0.1', port(22))
     runner.is-true(ok, 'https-server.listen: 綁定 39222 成功')
     runner.eq(srv.fd >= 0, 1, 'https-server.listen: fd >= 0')
-    runner.eq(srv.port, 39222, 'https-server.listen: 記錄 port')
+    runner.eq(srv.port, port(22), 'https-server.listen: 記錄 port')
 
     srv.close()
     runner.eq(srv.fd, -1, 'https-server.close: 關閉後 fd = -1')
 }
 
 t-https-listen-on = () {
-    opt = server.https-listen-on('127.0.0.1', 39223)
+    opt = server.https-listen-on('127.0.0.1', port(23))
     got = 0
     opt: {
         ok -> {
@@ -660,11 +689,11 @@ t-https-listen-on = () {
 ; https-server.accept：沒有 TLS 客戶端握手時必須回 nil（不能崩、不能謊報）
 t-https-accept-nil = () {
     srv = server.https-server{}
-    ok = srv.listen('127.0.0.1', 39224)
+    ok = srv.listen('127.0.0.1', port(24))
     runner.is-true(ok, 'https-accept-nil: 綁定 39224')
 
     ; 一條純明文連線進來，TLS 握手拿不到 ClientHello 之後的資料
-    cfd = net.net-dial('127.0.0.1', 39224)
+    cfd = net.net-dial('127.0.0.1', port(24))
     net.net-send(cfd, 'GET / HTTP/1.1\r\n\r\n', 18)
 
     opt = srv.accept()

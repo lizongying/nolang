@@ -1,5 +1,10 @@
 # 更新日誌
 
+## v0.4.43
+
+- fix(test): derive loopback test ports from process pid so concurrent test-std runs no longer collide on fixed 39211-39224 sockets
+- test(server): cover signed-cookie and all server loopback cases under per-process 50000+ port slots
+
 ## v0.4.42
 
 - feat(build): resolve package-name export paths via package.noml with workspace.noml overrides

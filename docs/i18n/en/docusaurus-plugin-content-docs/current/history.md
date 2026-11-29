@@ -6,6 +6,11 @@ sidebar_position: 2
 
 This page collects Nolang release records for each version, kept consistent with the root `HISTORY.md`.
 
+## v0.4.43
+
+- fix(test): derive loopback test ports from process pid so concurrent test-std runs no longer collide on fixed 39211-39224 sockets
+- test(server): cover signed-cookie and all server loopback cases under per-process 50000+ port slots
+
 ## v0.4.42
 
 - feat(build): resolve package-name export paths via package.noml with workspace.noml overrides
