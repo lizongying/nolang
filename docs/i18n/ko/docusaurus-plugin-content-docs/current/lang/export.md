@@ -15,16 +15,17 @@ Nolang은 `@` 키워드를 사용하여 패키지 루트 디렉터리의 `lib.no
 [alias]
 ```
 
-- `path` — 모듈 경로(패키지 루트 또는 워크스페이스 루트 기준, `.no` 확장자 없음)
+- `path` — 모듈 경로(**패키지 이름으로 시작해야 함**, 예: `test/src/assert`; `.no` 확장자 없음)
 - `func` — 선택 사항. 내보낼 함수/상수/열거형 이름. 생략하면 모듈 전체를 내보냅니다
 - `alias` — 외부에서 가져올 때 쓰는 선택적 별칭. `/` 를 포함한 다단 이름 가능(예: `test/assert`)
 
 ## 규칙
 
+- **경로는 패키지 이름으로 시작해야 합니다**. `@ /local/path` 같은 워크스페이스 상대 로컬 경로는 더 이상 허용되지 않습니다 (`#` 가져오기와 동일한 규칙).
 - 내보내기 문장은 **오직** 패키지 루트 디렉터리의 `lib.no` 파일에만 작성할 수 있습니다(유일한 예외는 아래 절 "전역 호출 별칭" 참조).
 - 한 줄에 하나의 내보내기 항목.
 - **심볼 내보내기** `@ path.func [alias]`: 모듈의 함수, 상수, 열거형 등 최종 심볼을 내보냅니다.
-- **모듈 내보내기** `@ path [alias]`: 모듈 전체를 내보냅니다. 별칭은 선택 사항이며 기본값은 `path` 의 마지막 세그먼트입니다. 따라서 `@ /test/src/assert` 는 `@ /test/src/assert assert` 와 같습니다. `@ /test/src/assert test/assert` 처럼 다단 별칭을 쓰면 `# test/assert` 로 가져올 수 있습니다.
+- **모듈 내보내기** `@ path [alias]`: 모듈 전체를 내보냅니다. 별칭은 선택 사항이며 기본값은 `path` 의 마지막 세그먼트입니다. 따라서 `@ test/src/assert` 는 `@ test/src/assert assert` 와 같습니다. `@ test/src/assert test/assert` 처럼 다단 별칭을 쓰면 `# test/assert` 로 가져올 수 있습니다.
 - 모듈 내보내기는 모듈 이름만 등록하고 호출 가능한 별칭은 등록하지 않습니다. 타입을 모듈에 묶는 용도로는 쓸 수 없습니다(타입에는 전역 이름 계층이 없습니다).
 - 내보낸 함수가 참조하는 구조체, 열거형 등의 타입은 **자동으로 내보내지며** 수동으로 선언할 필요가 없습니다.
 - 내보낸 함수가 모듈에 존재하지 않으면 LSP 가 오류를 표시합니다.
@@ -33,9 +34,9 @@ Nolang은 `@` 키워드를 사용하여 패키지 루트 디렉터리의 `lib.no
 
 ```no
 ; lib.no - 包根目錄導出文件
-@ /src/utils.greet a
-@ /src/utils.hello b
-@ /src/math.pi
+@ package-name/src/utils.greet a
+@ package-name/src/utils.hello b
+@ package-name/src/math.pi
 ```
 
 ```no

@@ -90,6 +90,9 @@
   '2ls7kxqp': '不能重新賦值函式名稱 “%s”'
   '2lsu55tb': '原生 wasm 模組 %q 未在 package.noml 的 dependencies 中宣告；請加入 dependencies: [\'%s:^latest\']（或 dev-dependencies）並執行 npm install'
   '2lxm8j4k': '後端：'
+  '2m7bq9wk': `
+export %q: 不再允許以 '/' 開頭的本機路徑；請改用 workspace.noml 中註冊的套件名稱（例如 'nosql/src/image'）
+`
   '2nh7qycu': 'builtin %s: 未處理的 C 回傳型別'
   '2nvmt2tf': '寫入 LLVM IR 檔案失敗: %w'
   '2psk9dma': '產生面向瀏覽器的輸出（HTML + JS，需配合 --js）'

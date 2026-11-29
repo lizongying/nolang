@@ -820,7 +820,7 @@ CFG 數據流分析依賴 `cfgEdge`/`cfgTerm`/`cfgAddEffect` 正確記錄所有�
 
 ### 12.1 問題背景
 
-Nolang 模組（`# /path/to/module`）可以定義全局變量（如 `COUNTER = 0`）。其他模組的函數可以通過 `module.VAR` 語法讀取這些變量，同模組的函數可以直接用裸名 `VAR` 讀寫。
+Nolang 模組（`# foo/path/to/module`）可以定義全局變量（如 `COUNTER = 0`）。其他模組的函數可以通過 `module.VAR` 語法讀取這些變量，同模組的函數可以直接用裸名 `VAR` 讀寫。
 
 **歷史 bug**：跨模組全局變量不共享狀態——模組函數內的賦值（如 `COUNTER = COUNTER + 1`）被誤當作局部變量，創建了 `alloca` 而非寫入 `@COUNTER`，導致全局變量值永遠為初始值。
 
@@ -850,7 +850,7 @@ Nolang 模組（`# /path/to/module`）可以定義全局變量（如 `COUNTER = 
 
 Nolang 的 `#` 導入語句支援別名：
 ```
-# /path/to/module.VAR ALIAS   ; 導入 module 的全局變量 VAR，重命名為 ALIAS
+# foo/path/to/module.VAR ALIAS   ; 導入 module 的全局變量 VAR，重命名為 ALIAS
 ```
 
 這可用於解決跨模組變量名衝突。導入後可直接使用 `ALIAS` 訪問，無需模組前綴。

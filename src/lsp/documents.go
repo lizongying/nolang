@@ -469,7 +469,7 @@ func (m *DocumentManager) ParseDocument(uri string) (*parser.Program, []string, 
 		}
 
 		// Index ExportStatement symbols for go-to-definition
-		// e.g. "@ /src/utils.greet a" resolves the alias "a" and function "greet"
+		// e.g. "@ mypkg/src/utils.greet a" resolves the alias "a" and function "greet"
 		// to the definition in src/utils.no
 		for _, stmt := range ast.Statements {
 			if export, ok := stmt.(*parser.ExportStatement); ok && export.Path != "" && export.Function != "" {

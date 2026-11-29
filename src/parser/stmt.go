@@ -840,11 +840,11 @@ func (p *Parser) parseExportStatement() Statement {
 		}
 	}
 
-	// 沒有函數名的情況（如 `@ /cfg/server as cfg`、`@ std/err err`、
-	// `@ /test/src/assert`、`@ /test/src/assert test/assert`）。
+	// 沒有函數名的情況（如 `@ mypkg/cfg/server as cfg`、`@ std/err err`、
+	// `@ test/src/assert`、`@ test/src/assert test/assert`）。
 	//
 	// 裸別名：路徑同行緊跟的 path-ident 即別名（陳述以換行結尾，不會是下一條
-	// 陳述）。別名容許多段模組名——`@ /test/src/assert test/assert` 把模組以
+	// 陳述）。別名容許多段模組名——`@ test/src/assert test/assert` 把模組以
 	// `test/assert` 的名字導出，供 `# test/assert` 引入。
 	if p.currentToken.Type == lexer.AS {
 		stmt.AsKeyword = true
@@ -866,8 +866,8 @@ func (p *Parser) parseExportStatement() Statement {
 	stmt.Path = joinPathParts(parts)
 
 	// `@ path` 既無符號也無別名：這是「整包導出」，默認別名為路徑最後一段。
-	// 例如 `test/lib.no` 的 `@ /test/src/assert` 等價於
-	// `@ /test/src/assert assert`，讓 `# test/assert` 可以導入該模組。
+	// 例如 `test/lib.no` 的 `@ test/src/assert` 等價於
+	// `@ test/src/assert assert`，讓 `# test/assert` 可以導入該模組。
 	// 過去此寫法被解析期錯誤 lgxbfk9a 拒絕；全局放寬後由 checker / build 的
 	// lib.no 解析鏈負責賦予語義（模組級導出，不註冊 callable alias）。
 	return stmt

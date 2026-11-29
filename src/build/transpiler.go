@@ -24,8 +24,11 @@ var enforcePackageImports bool
 
 // SetEnforcePackageImports 設定 `#` 導入的嚴格模式。CLI build / run / test /
 // vet 入口傳入 true；編譯器自身單元測試不呼叫（預設 false）。
+// `@` 導出的同一條規則由 package 層共享開關持有，這裡一併開啟：CLI 只呼叫
+// 本函式就能同時覆蓋導入與導出兩條路徑。
 func SetEnforcePackageImports(enforce bool) {
 	enforcePackageImports = enforce
+	pkg.SetEnforcePackagePaths(enforce)
 }
 
 type Transpiler struct {

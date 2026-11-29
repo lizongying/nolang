@@ -15,16 +15,17 @@ Nolang verwendet das Schlüsselwort `@` in der `lib.no`-Datei im Paket-Stammverz
 [alias]
 ```
 
-- `path` — Modulpfad (relativ zum Paket- oder Workspace-Stammverzeichnis, ohne `.no`-Endung)
+- `path` — Modulpfad (**muss mit einem Paketnamen beginnen**, z. B. `test/src/assert`, ohne `.no`-Endung)
 - `func` — Optional. Zu exportierende Funktion/Konstante/Enumeration; ohne Angabe wird das ganze Modul exportiert
 - `alias` — Optionaler Aliasname beim externen Import; darf `/` enthalten (z. B. `test/assert`)
 
 ## Regeln
 
+- **Pfade müssen mit einem Paketnamen beginnen**; workspace-relative lokale Adressen wie `@ /local/path` sind nicht mehr erlaubt (gleiche Regel wie bei `#`-Importen).
 - Exportanweisungen dürfen **nur** in der `lib.no`-Datei im Paket-Stammverzeichnis stehen (die einzige Ausnahme siehe nächsten Abschnitt „Globale aufrufbare Aliase")
 - Ein Exporteintrag pro Zeile
 - **Symbol-Export** `@ path.func [alias]`: exportiert ein Finalsymbol wie Funktion, Konstante oder Enumeration
-- **Modul-Export** `@ path [alias]`: exportiert das ganze Modul. Der Alias ist optional und ist standardmäßig das letzte Segment von `path`; `@ /test/src/assert` entspricht also `@ /test/src/assert assert`. Ein mehrteiliger Alias wie `@ /test/src/assert test/assert` macht das Modul als `# test/assert` importierbar
+- **Modul-Export** `@ path [alias]`: exportiert das ganze Modul. Der Alias ist optional und ist standardmäßig das letzte Segment von `path`; `@ test/src/assert` entspricht also `@ test/src/assert assert`. Ein mehrteiliger Alias wie `@ test/src/assert test/assert` macht das Modul als `# test/assert` importierbar
 - Ein Modul-Export registriert nur einen Modulnamen, keinen aufrufbaren Alias; er kann keinen Typ an ein Modul binden (Typen haben keine Ebene globaler Namen)
 - Von exportierten Funktionen referenzierte Strukturen, Enumerationen und andere Typen werden **automatisch exportiert**, ohne manuelle Deklaration
 - Wenn eine exportierte Funktion im Modul nicht existiert, meldet der LSP einen Fehler
@@ -33,9 +34,9 @@ Nolang verwendet das Schlüsselwort `@` in der `lib.no`-Datei im Paket-Stammverz
 
 ```no
 ; lib.no - 包根目錄導出文件
-@ /src/utils.greet a
-@ /src/utils.hello b
-@ /src/math.pi
+@ package-name/src/utils.greet a
+@ package-name/src/utils.hello b
+@ package-name/src/math.pi
 ```
 
 ```no

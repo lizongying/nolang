@@ -3754,6 +3754,18 @@ func ValidateExportSymbols(program *parser.Program, docPath string) []ValidateRe
 		if !ok {
 			continue
 		}
+		// CLI 嚴格模式：`@ /local/path` 已改為 `@ <包名>/path`，保留舊寫法
+		// 只會讓符號檢查以為模組不存在，這裡直接給出可 Action 的診斷。
+		if pkg.EnforcePackagePaths() && strings.HasPrefix(es.Path, "/") {
+			results = append(results, ValidateResult{
+				TraceID: "2m7bq9wk",
+				File:    program.Sem.SourceFileOf(es),
+				Line:    es.Token.Line,
+				Column:  es.Token.Column,
+				Message: i18n.T("2m7bq9wk", "export %q: local paths starting with '/' are no longer allowed; use a package name registered in workspace.noml (e.g. 'nosql/src/image') instead", es.Path),
+			})
+			continue
+		}
 		if es.Function == "" {
 			continue
 		}
@@ -3761,10 +3773,25 @@ func ValidateExportSymbols(program *parser.Program, docPath string) []ValidateRe
 		// Resolve the module file path
 		modFile := ""
 		path := es.Path
-		if strings.HasPrefix(path, "/") {
-			modFile = filepath.Join(docDir, strings.TrimPrefix(path, "/")) + ".no"
-		} else if strings.HasPrefix(path, "std/") || path == "std" {
+		switch {
+		case strings.HasPrefix(path, "std/") || path == "std":
 			modFile = path + ".no"
+		case strings.HasPrefix(path, "/"):
+			// 寬鬆模式（編譯器測試夾具）保留原有 workspace 根相對解析。
+			modFile = filepath.Join(docDir, strings.TrimPrefix(path, "/")) + ".no"
+		default:
+			// 包名前綴：`@ noimg/src/image` → <ws>/noimg/src/image.no。
+			segs := strings.Split(path, "/")
+			if len(segs) >= 2 {
+				if wsRoot, found := pkg.FindWorkspaceRoot(docPath); found {
+					if aliasDir, ok := pkg.ResolveWorkspaceAlias(segs[0], wsRoot); ok {
+						modFile = filepath.Join(aliasDir, filepath.FromSlash(strings.Join(segs[1:], "/"))) + ".no"
+					}
+				}
+			}
+			if modFile == "" {
+				modFile = filepath.Join(docDir, filepath.FromSlash(path)) + ".no"
+			}
 		}
 
 		if modFile == "" {

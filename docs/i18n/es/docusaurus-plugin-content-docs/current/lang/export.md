@@ -15,16 +15,17 @@ Nolang usa la palabra clave `@` en el archivo `lib.no` de la raíz del paquete p
 [alias]
 ```
 
-- `path` — Ruta del módulo (relativa a la raíz del paquete o del workspace, sin la extensión `.no`)
+- `path` — Ruta del módulo (**debe empezar por un nombre de paquete**, p. ej. `test/src/assert`, sin la extensión `.no`)
 - `func` — Opcional. Función/constante/enumeración a exportar; si se omite, se exporta el módulo completo
 - `alias` — Alias opcional usado al importar desde fuera; puede contener `/` (p. ej. `test/assert`)
 
 ## Reglas
 
+- **Las rutas deben empezar por un nombre de paquete**; ya no se permiten direcciones locales relativas al workspace como `@ /local/path` (misma regla que las importaciones `#`).
 - Las sentencias de exportación **solo** se pueden escribir en el archivo `lib.no` de la raíz del paquete (la única excepción es la sección siguiente, «Alias invocables globales»)
 - Un elemento exportado por línea
 - **Exportación de símbolo** `@ path.func [alias]`: exporta una función, constante o enumeración del módulo
-- **Exportación de módulo** `@ path [alias]`: exporta el módulo completo. El alias es opcional y por defecto es el último segmento de `path`, así que `@ /test/src/assert` equivale a `@ /test/src/assert assert`. Un alias de varios segmentos como `@ /test/src/assert test/assert` permite importar el módulo como `# test/assert`
+- **Exportación de módulo** `@ path [alias]`: exporta el módulo completo. El alias es opcional y por defecto es el último segmento de `path`, así que `@ test/src/assert` equivale a `@ test/src/assert assert`. Un alias de varios segmentos como `@ test/src/assert test/assert` permite importar el módulo como `# test/assert`
 - Una exportación de módulo solo registra un nombre de módulo, no un alias invocable; no puede vincular un tipo a un módulo (los tipos no tienen una capa de nombre global)
 - Las estructuras, enumeraciones y otros tipos referenciados por funciones exportadas se exportan **automáticamente**, sin necesidad de declararlos manualmente
 - Si una función exportada no existe en el módulo, el LSP muestra un error
@@ -33,9 +34,9 @@ Nolang usa la palabra clave `@` en el archivo `lib.no` de la raíz del paquete p
 
 ```no
 ; lib.no - archivo de exportación de la raíz del paquete
-@ /src/utils.greet a
-@ /src/utils.hello b
-@ /src/math.pi
+@ package-name/src/utils.greet a
+@ package-name/src/utils.hello b
+@ package-name/src/math.pi
 ```
 
 ```no

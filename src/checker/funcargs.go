@@ -517,7 +517,7 @@ func resolveModuleFilePath(use *parser.UseStatement, p *pkg.Package, rootDir str
 //
 //	`test/src/assert` → workspace 的 test → <ws>/test/src/assert.no
 //	`test/assert`     → <ws>/test/lib.no 中別名為 assert 的模組級匯出
-//	                    （`@ /test/src/assert` 的默認別名就是 assert）
+//	                    （`@ test/src/assert` 的默認別名就是 assert）
 //	                    → <ws>/test/src/assert.no
 //
 // 只認模組級匯出（ExportStatement.Function == ""）。`@ path.fn alias` 是符號
@@ -548,7 +548,7 @@ func ResolvePackageExport(importPath, workspaceRoot string) string {
 		return filepath.Clean(direct)
 	}
 
-	// 2. lib.no 模組級匯出：`# test/assert` → `@ /test/src/assert`
+	// 2. lib.no 模組級匯出：`# test/assert` → `@ test/src/assert`
 	libPath := filepath.Join(pkgDir, "lib.no")
 	source, err := os.ReadFile(libPath)
 	if err != nil {
@@ -567,7 +567,7 @@ func ResolvePackageExport(importPath, workspaceRoot string) string {
 		}
 		exportAlias := es.Alias
 		if exportAlias == "" {
-			// 裸導出 `@ /test/src/assert` 等價於 `@ /test/src/assert assert`。
+			// 裸導出 `@ test/src/assert` 等價於 `@ test/src/assert assert`。
 			exportAlias = moduleShortName(es.Path)
 		}
 		if exportAlias != rest && exportAlias != importPath {
@@ -581,17 +581,28 @@ func ResolvePackageExport(importPath, workspaceRoot string) string {
 }
 
 // resolveExportModuleFile 把 lib.no 模組級匯出的 Path 轉成磁碟上的 .no 檔案。
-// `/` 前綴相對 workspace 根目錄；無前綴相對包目錄；`std/` 由 StdFS 處理，
-// 不經過本解析函式。
+// 包名前綴（`@ test/src/assert`）是正式寫法：首段經 ResolveWorkspaceAlias
+// 解析成套件目錄，其餘段相對於該目錄；無包名的裸路徑（`src/assert`）仍按
+// 包目錄相對解析，向舊寫法相容。`/` 前綴只在寬鬆模式（編譯器測試夾具）保留。
+// `std/` 由 StdFS 處理，不經過本解析函式。
 func resolveExportModuleFile(exportPath, pkgDir, workspaceRoot string) string {
 	var full string
 	switch {
 	case strings.HasPrefix(exportPath, "/"):
 		full = filepath.Join(workspaceRoot, strings.TrimPrefix(exportPath, "/"))
-	case strings.HasPrefix(exportPath, "std/"):
+	case strings.HasPrefix(exportPath, "std/") || exportPath == "std":
 		return ""
 	default:
-		full = filepath.Join(pkgDir, filepath.FromSlash(exportPath))
+		segs := strings.Split(exportPath, "/")
+		base := pkgDir
+		rest := exportPath
+		if len(segs) >= 2 {
+			if aliasDir, ok := pkg.ResolveWorkspaceAlias(segs[0], workspaceRoot); ok {
+				base = aliasDir
+				rest = strings.Join(segs[1:], "/")
+			}
+		}
+		full = filepath.Join(base, filepath.FromSlash(rest))
 	}
 	if !strings.HasSuffix(full, ".no") {
 		full += ".no"
@@ -600,6 +611,34 @@ func resolveExportModuleFile(exportPath, pkgDir, workspaceRoot string) string {
 		return filepath.Clean(full)
 	}
 	return ""
+}
+
+// ValidateExportPathsInLib 在 CLI 嚴格模式下檢查 lib.no 的 `@` 導出路徑必須
+// 以包名開頭（禁止 `@ /local/path`）。寬鬆模式（編譯器自身測試夾具）直接放行。
+// 解析失敗（lib.no 不存在 / 語法錯）時保持靜默，由既有診斷通道負責。
+func ValidateExportPathsInLib(libPath string) error {
+	if !pkg.EnforcePackagePaths() {
+		return nil
+	}
+	source, err := os.ReadFile(libPath)
+	if err != nil {
+		return nil
+	}
+	l := lexer.NewCached(libPath, string(source))
+	p := parser.New(l)
+	prog := p.ParseProgram()
+	if len(p.Errors()) > 0 {
+		return nil
+	}
+	for _, stmt := range prog.Statements {
+		es, ok := stmt.(*parser.ExportStatement)
+		if !ok || !strings.HasPrefix(es.Path, "/") {
+			continue
+		}
+		return i18n.Errorf("2m7bq9wk",
+			"export %q: local paths starting with '/' are no longer allowed; use a package name registered in workspace.noml (e.g. 'nosql/src/image') instead", es.Path)
+	}
+	return nil
 }
 
 // parseProgramFileCache: 包級 AST 解析快取，供 standalone 函數 parseProgramFile 使用。
@@ -2973,7 +3012,7 @@ func filterByExports(prog *parser.Program, libPath string, modFilePath string) *
 			modRelPath = strings.TrimSuffix(rel, ".no")
 		}
 	}
-	// 模組級匯出（`@ /test/src/assert`，無符號）代表「整包導出」：不註冊
+	// 模組級匯出（`@ test/src/assert`，無符號）代表「整包導出」：不註冊
 	// callable alias，也不做符號名檢查。命中目前模組時保留全部頂層定義，
 	// 否則 `# test/assert` 拿到的會是被過濾成空殼的模組。
 	exportAll := false
@@ -2982,8 +3021,8 @@ func filterByExports(prog *parser.Program, libPath string, modFilePath string) *
 			continue
 		}
 		rel := strings.TrimPrefix(e.path, "/")
-		// `/test/src/assert` 在 test/lib.no 中是以包目录名開頭的 workspace
-		// 路徑；去掉前綴才能和 modRelPath（`src/assert`）對上。
+		// `test/src/assert` 在 test/lib.no 中是以包名開頭的路徑；去掉包名
+		// 前綴才能和 modRelPath（`src/assert`）對上。
 		if base := filepath.Base(pkgRoot); base != "" && strings.HasPrefix(rel, base+"/") {
 			rel = strings.TrimPrefix(rel, base+"/")
 		}
@@ -3315,8 +3354,8 @@ func filterByExports(prog *parser.Program, libPath string, modFilePath string) *
 	}
 	// 導出型別時自動導出其方法（Type.method）。
 	// 驅動套件（如 example/sqlite-driver）在 lib.no 中只導出型別：
-	//   @ /src/sqlite.db-sqlite
-	//   @ /src/sqlite.open
+	//   @ sqlite-driver/src/sqlite.db-sqlite
+	//   @ sqlite-driver/src/sqlite.open
 	// 但介面方法的實作定義在同檔案的 `db-sqlite.exec = (...) {...}` 形式
 	// （AST 上是名為 "db-sqlite.exec" 的 FunctionDefinition）。這些方法既不在
 	// 導出清單中、也不被任何已導出函式呼叫，會被本函式過濾掉。呼叫端把

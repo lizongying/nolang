@@ -90,6 +90,9 @@ src 디렉터리 생성 오류: %v
   '2ls7kxqp': '함수 이름 “%s”을(를) 재할당할 수 없습니다'
   '2lsu55tb': '네이티브 wasm 모듈 %q이(가) package.noml의 dependencies에 선언되지 않았습니다. dependencies: [\'%s:^latest\'](또는 dev-dependencies)를 추가하고 npm install을 실행하세요'
   '2lxm8j4k': '백엔드:'
+  '2m7bq9wk': `
+export %q: '/' 로 시작하는 로컬 경로는 더 이상 허용되지 않습니다. workspace.noml 에 등록된 패키지 이름(예: 'nosql/src/image')을 사용하세요
+`
   '2nh7qycu': 'builtin %s: 처리되지 않은 C 반환 종류입니다'
   '2nvmt2tf': 'LLVM IR 파일 쓰기: %w'
   '2psk9dma': '브라우저 대상 출력 생성 (HTML + JS, --js 필요)'

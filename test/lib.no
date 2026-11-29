@@ -1,2 +1,2 @@
-@ /test/src/assert
-@ /test/src/runner
+@ test/src/assert
+@ test/src/runner

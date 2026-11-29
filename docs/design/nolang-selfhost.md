@@ -1,6 +1,6 @@
 # Nolang 自舉（Self-Hosting）技術方案：`compiler` 子項目
 
-> **文檔定位**：前向設計（§0–§4／§7–§11）＋ as-built 實施日誌的活文檔。**最新一輪為 §171**：`return <value>` 禁止語意——RETURN 臂補 Go `isReturnTerminator` 檢查（跳 COMMENT 後非 {NEWLINE, EOF, RBRACE, SEMICOLON} 即報 `tfwxqucs`）；FIXED 11／REGRESSED 0，self-parse 50,742 行逐位元相同、L2／L1 PASS、smoke 逐字相同。**§170**：前綴運算元起首陳述家族收官（`?`＝NilLiteral／`!` standalone／`!!`＝true，前綴 Right 缺席改 0 佔位，消除裸 `-`／`~`／`!` 的 SIGSEGV）。§157 以前的逐輪追記（⑰–㊻ 與 §①–§156）已歸檔至 [`nolang-selfhost-history.md`](nolang-selfhost-history.md)。
+> **文檔定位**：前向設計（§0–§4／§7–§11）＋ as-built 實施日誌的活文檔。**最新一輪為 §172**：泛用 `?=` 降糖收官——D9 失敗後走 Go `__unwrap_<line>` 泛用路徑（含型別推斷），標準 180 支矩陣首次全綠，L3／L4 首測記錄 MASS-NOOP／FAIL。**§171**：`return <value>` 禁止語意——RETURN 臂補 Go `isReturnTerminator` 檢查（跳 COMMENT 後非 {NEWLINE, EOF, RBRACE, SEMICOLON} 即報 `tfwxqucs`）；FIXED 11／REGRESSED 0，self-parse 50,742 行逐位元相同、L2／L1 PASS、smoke 逐字相同。**§170**：前綴運算元起首陳述家族收官（`?`＝NilLiteral／`!` standalone／`!!`＝true，前綴 Right 缺席改 0 佔位，消除裸 `-`／`~`／`!` 的 SIGSEGV）。§157 以前的逐輪追記（⑰–㊻ 與 §①–§156）已歸檔至 [`nolang-selfhost-history.md`](nolang-selfhost-history.md)。
 >
 > **一句話目標**：在 `compiler/` 子項目中用 **Nolang 自身**實現一個完整編譯器 `noc`，使它能夠**編譯自己**，並以S0 → S1 → S2 → S3 定點的方式證明自舉成立；同時用**五級差分門禁**保證它與現有 Go 實作 `no` 的行為一致
 >
@@ -93,7 +93,7 @@
 | **IR 檢視**           | `no build -v -o OUT F.no`（保留 `.ll`）；`NOLANG_MIR_DUMP_LL=1`（**驗證失敗時唯一窗口**）    | M4 調試                                                                                                                   |
 | **runtime prelude** | `src/mir/codegen.go` 的 `windowsShimsIR()` / `%task` prelude / `@nolang_rc_*` | M4：**IR 文本可以直接照抄**，不需要重新設計 runtime                                                                                      |
 | **標準庫**             | `src/std`（118 模組）                                                            | `noc` 自身的工具層（`fs` / `os` / `process` / `path` / `json` / `sort` / `str`）                                                |
-| **測試框架**            | `test/src/runner.no`（2026-11-26 起由 `test/lib.no` 的 `@ /test/src/runner` 轉出，測試檔寫 `# test/runner.*`；`runner.eq` / `runner.test` / `runner.summary`）             | L0 門禁；⚠️ **斷言失敗不會自動改變 rc**，測試檔必須自己 `f-count > 0 -> exit(1)`                                                          |
+| **測試框架**            | `test/src/runner.no`（2026-11-26 起由 `test/lib.no` 的 `@ test/src/runner` 轉出，測試檔寫 `# test/runner.*`；`runner.eq` / `runner.test` / `runner.summary`）             | L0 門禁；⚠️ **斷言失敗不會自動改變 rc**，測試檔必須自己 `f-count > 0 -> exit(1)`                                                          |
 | **平台常量表**           | `src/mir/platform.go``src/package/platform.go`                              | M5：`targetGOOS()/targetGOARCH()` 是唯一真值來源；**絕不可用 `runtime.GOOS`，也絕不可寫在 package 級 `var`**                                 |
 
 
@@ -2160,7 +2160,7 @@ run(){ cat > /tmp/p.no; ./bin/no run /tmp/p.no 2>&1 | head -3; }
 
 ## 12. 逐輪追記
 
-> 本章早期里程碑——⑰–㊻、§①–§156（訖於 2026-11-28 的 §156）——已於 **2026-11-29** 逐字歸檔至 [`nolang-selfhost-history.md`](nolang-selfhost-history.md) 的「§12 逐輪追記」章，其中的 §编号 與交叉引用一併保留在原處。此處只保留最近 15 輪（§157–§171），新輪次自此向後追加。**註**：§157–§171 內的「行數自述」為本次遷移前的數字，原樣保留。
+> 本章早期里程碑——⑰–㊻、§①–§156（訖於 2026-11-28 的 §156）——已於 **2026-11-29** 逐字歸檔至 [`nolang-selfhost-history.md`](nolang-selfhost-history.md) 的「§12 逐輪追記」章，其中的 §编号 與交叉引用一併保留在原處。此處只保留最近 15 輪（§157–§171），新輪次自此向後追加。**註**：§157–§171 內的「行數自述」為本次遷移前的數字，已於 2026-11-29 逐行加註「遷移前」並校正「導覽／鏈條行」的行號描述（詳見各節行數自述）。
 
 ---
 ### 157. L2 殘留第二十一刀：`setDoc` 白名單——`ChanSendStatement` 不掛行前 Doc（join-parked 1→0）（2026-11-29 第五十八輪）
@@ -2173,7 +2173,7 @@ run(){ cat > /tmp/p.no; ./bin/no run /tmp/p.no 2>&1 | head -3; }
 - **收斂量測**：L2 `files=364 ctl_ok=364 ctl_empty=0 sut_ok=363 sut_empty=0`（失敗集合 ctl=0／sut=1＝coro-basic SIGSEGV 基線既有）→ **SAME 362→363／DIFF 2→1**；**FIXED 1**（`tests/_known-deadlock/join-parked.no`，以 l2d↔s157-l2 `L2.tsv` 雜湊逐檔比對）、**REGRESSED 0**。per-file census：coro-basic **645**，join-parked 1→**0**，sum **646→645**；oracle 覆蓋 404,119 行、0 unknown（71/71）。L1（`--levels L1 --l1-ctl tmp/notok/notok`）**PASS**（files=364、SAME=364／DIFF=0）。
 - **Residuals**：**coro-basic 645**——`tests/coro-basic.no` sut rc=139 SIGSEGV（失敗集合 ctl=0／sut=1），自此為 L2 的**唯一** DIFF 檔。L2 侧再無其他 residual。
 - **⚠️下一輪建議**：只剩 **`coro-basic` SIGSEGV**（645 行 residual，另案）。先把整檔最小化：抽出引發 rc=139 的部件（該檔語料含 `co`／`awy`／`join` 等協程組合），做二分刪減得到最小重現，再判是 self-hosted parser 的記憶體別名／釋放問題（參見 `ps.no` 檔頭 shallow-alias 守則與 RC=134 前例）還是 codegen／執行期問題。
-- **行數自述**：本節末尾 `wc -l` 為 **9655** 行（§156 輪末為 9,643，**+12**＝本節新添的行數，含開頭分頁線；直接接在 §156 末行之後）。導覽（第 3 行）與鏈條行（第 2019 行）為**行內**置換，皆不增行。
+- **行數自述**（遷移前數字）：本節末尾 `wc -l` 為 **9655** 行（§156 輪末為 9,643，**+12**＝本節新添的行數，含開頭分頁線；直接接在 §156 末行之後）。**遷移校正**：原文「導覽（第 3 行）與鏈條行（第 2019 行）」為瘦身前行號；該兩處仍為行內置換，現分別位於本文第 3 行與 `nolang-selfhost-history.md` 歸檔，皆不增行。
 ---
 ### 158. L2 殘留第二十二刀：`co { ... }` 閉包解析——CO 臂改建 `BlockStatement → FunctionLiteral → CoExpression`（coro-basic SIGSEGV 139→0，DIFF 1→0）（2026-11-29 第五十九輪）
 
@@ -2185,7 +2185,7 @@ run(){ cat > /tmp/p.no; ./bin/no run /tmp/p.no 2>&1 | head -3; }
 - **收斂量測**：L2 `files=364 ctl_ok=364 ctl_empty=0 sut_ok=364 sut_empty=0` → **SAME 363→364／DIFF 1→0**；**FIXED 1**（`tests/coro-basic.no`，以 `tmp/s157-l2`↔`tmp/s158` 的 `L2.tsv` 雜湊逐檔比對）、**REGRESSED 0**。per-file census：coro-basic **645→0**、sum **645→0**；oracle 覆蓋 404,119 行、0 行 `<unknown>`（71/71 節點型別全覆蓋）。L1（`--levels L1 --l1-ctl tmp/notok/notok`）**PASS**（files=364、SAME=364／DIFF=0）。self-parse：`noc-s158` 與 `noc-s157` 對**同一份（已修改的）`compiler/src/ps.no`** 輸出**逐位元相同**（census 0）；對 ctl 為 47,399 行 vs 47,476 行、census 350（長期既有 residual 家族，非本輪引入）。smoke ctl／sut 皆 rc=0、輸出 42。
 - **Residuals**：**L2 全語料 DIFF=0**（364 檔全 SAME），corpus 側收官。尚存：① self-parse 對 ctl 的 350 行 difference（長期項，與本輪改動無關，待後續定位）；② 表達式位函式字面量 `(x i64) { ... }` 仍被 LPAREN 臂拆成 GroupedExpression＋BlockStatement（探針 `fl1`），語料未覆蓋，記為 latent；③ `co` 缺 `E_CO_NOT_STATEMENT`／`E_CO_NOT_CALL` 語法檢查。
 - **⚠️下一輪建議**：L2 已清零，可擇一深入：定位 self-parse 的 350 行 difference（建議以 hunk 為單位二分），或補齊表達式位函式字面量（LPAREN 臂加 `isFunctionLiteral` 偵測，對照 Go `src/parser/expr.go:320-323` 與 `expr.go:2323` 的 `parseFunctionLiteral`），順便補 `co` 的語法檢查。
-- **行數自述**：本節末尾 `wc -l` 為 **9667** 行（§157 輪末為 9,655，**+12**＝本節新添的行數，含開頭分頁線；直接接在 §157 末行之後）。導覽（第 3 行）與鏈條行（第 2019 行）為**行內**置換，皆不增行。
+- **行數自述**（遷移前數字）：本節末尾 `wc -l` 為 **9667** 行（§157 輪末為 9,655，**+12**＝本節新添的行數，含開頭分頁線；直接接在 §157 末行之後）。**遷移校正**：原文「導覽（第 3 行）與鏈條行（第 2019 行）」為瘦身前行號；該兩處仍為行內置換，現分別位於本文第 3 行與 `nolang-selfhost-history.md` 歸檔，皆不增行。
 ---
 ### 159. L2 殘留第二十三刀：self-parse 收官——`ps-preserve-wrap-stmt` 包裝閘門改用 `classifyBlockAtCurrent` 鏡像（census 350→0）（2026-11-29 第六十輪）
 
@@ -2197,7 +2197,7 @@ run(){ cat > /tmp/p.no; ./bin/no run /tmp/p.no 2>&1 | head -3; }
 - **收斂量測**：self-parse（對 ctl）§158 殘留 350 行 → 本輪 **0**；分階段為 111（17 hunks）→29（2）→0→3（新增 standalone 註解所致）→0。L2 `files=364 ctl_ok=364 ctl_empty=0 sut_ok=364 sut_empty=0` → **SAME 364／DIFF 0**，與 s158 基準逐檔雜湊比對 **FIXED 0／REGRESSED 0**（oracle 覆蓋 404,119 行、0 行 `<unknown>`，71/71 節點型別全覆蓋）。L1（`--levels L1 --l1-ctl tmp/notok/notok`）**PASS**（files=364、SAME=364／DIFF=0）。smoke ctl／sut 皆 rc=0、輸出 42 且逐位元相同。過程資料：`noc-s159c` 首次改動的 L2 曾令 `src/std/toml.no` 轉 DIFF；`noc-s159d` 的 self-parse 一度殘 3 行（arm-body 內註釋群附著落差）；最終 `noc-s159e` 全部消融。
 - **Residuals**：① `cm1`（`match tk { … }` 前接 LetStatement、臂有 3 行 Standalone Doc）——SUT 把 `match`／`tk` 拆成兩個 ExpressionStatement、註解落 TrailingComments 而非 arm Doc、warnings 少 1；s157／s158 已 DIFF，非本輪引入（另以最小變體 `tmp/s159/cm1m.no` 複核）。② `d6`——`cond -> {…}` 後接獨立 `-> y = 3`（缺 else 組），ctl rc=1（Go else-arm 必須成組檢查）、SUT 缺乏該語法檢查仍 rc=0。③ 表達式位函式字面量 `(x i64) { ... }`（fl1）仍被拆成 GroupedExpression＋BlockStatement。④ `co` 缺 `E_CO_NOT_STATEMENT`／`E_CO_NOT_CALL` 檢查（m8、b1–b6，ctl rc=1 而 SUT rc=0）。
 - **⚠️下一輪建議**：優先追查 `cm1` 揭露的 statement 分派缺口——`match` 關鍵字在 LetStatement 之後未被識別，疑似 `ps-looks-eq-alias`／語句起始前視的交互，因為它同時牽動 arm Doc 附著與 warnings 計數；其次可補表達式位函式字面量（expr.go:320-323／2323）或 `co` 語法檢查。L3／L4 疆域本輪未跑。
-- **行數自述**：本節末尾 `wc -l` 為 **9679** 行（§158 輪末為 9,667，**+12**＝本節新添的行數，含開頭分頁線；直接接在 §158 末行之後）。導覽（第 3 行）與鏈條行（第 2019 行）為**行內**置換，皆不增行。
+- **行數自述**（遷移前數字）：本節末尾 `wc -l` 為 **9679** 行（§158 輪末為 9,667，**+12**＝本節新添的行數，含開頭分頁線；直接接在 §158 末行之後）。**遷移校正**：原文「導覽（第 3 行）與鏈條行（第 2019 行）」為瘦身前行號；該兩處仍為行內置換，現分別位於本文第 3 行與 `nolang-selfhost-history.md` 歸檔，皆不增行。
 ---
 ### 160. statement 分派缺口收官：`match tk { … }` 棄用語法＋`expr { arms }` 裸 match 後綴（cm1 家族 DIFF→SAME）（2026-11-29 第六十一輪）
 
@@ -2209,7 +2209,7 @@ run(){ cat > /tmp/p.no; ./bin/no run /tmp/p.no 2>&1 | head -3; }
 - **收斂量測**：self-parse（`noc-s160 ast compiler/src/ps.no`）輸出 48,044 行，與 ctl **逐位元相同**（census 0；本輪新增程式使行數由 §159 的 47,920 增至 48,044，屬原始碼內容差異而非 AST 語義差）。L2 `files=364 ctl_ok=364 ctl_empty=0 sut_ok=364 sut_empty=0` → **PASS**，SAME 364／DIFF 0，oracle 覆蓋 404,119 行、0 行 `<unknown>`（71/71 節點型別全覆蓋）。L1（`--levels L1 --l1-ctl tmp/notok/notok`）**PASS**（SAME 364／DIFF=0）。smoke ctl／sut 皆 rc=0，程式輸出逐字相同（`len: 3`／`abi: 3`／`ulen: 9`／`elen: 0`）。
 - **Residuals**：① `d6`——`cond -> {…}` 後接獨立 `-> y = 3`（缺 else 組），ctl rc=1（Go else-arm 必須成組檢查）、SUT 缺乏該語法檢查仍 rc=0。② 表達式位函式字面量 `(x i64) { ... }`（`fl1`）仍被拆成 GroupedExpression＋BlockStatement。③ `co` 缺 `E_CO_NOT_STATEMENT`／`E_CO_NOT_CALL` 檢查（`m8`、`b1`–`b6`，ctl rc=1 而 SUT rc=0）。④ 新裸 match 臂只認 K-IDENTIFIER 主体，`f() {}`／`a.b {}` 等裸形依 Go 亦不附著，暫按舊行為；若未來語料出現此形制需再核。
 - **⚠️下一輪建議**：① 補 `co` 的語法檢查（`E_CO_NOT_STATEMENT`／`E_CO_NOT_CALL`，先釐清 Go `src/parser/parser.go` 的觸發條件與錯誤碼格式，再於 `ps-parse-expr-prec` CO 臂或 vet 階段落地，消除 m8/b1–b6 的 ctl rc=1／SUT rc=0 落差）；② 或補表達式位函式字面量（Go `expr.go:320-323` 的 `isFunctionLiteral` 偵測與 `expr.go:2323` 的 `parseFunctionLiteral`，修 `fl1`）；③ L3／L4 疆域仍未跑，可擇輪執行。
-- **行數自述**：本節末尾 `wc -l` 為 **9691** 行（§159 輪末為 9,679，**+12**＝本節新添的行數，含開頭分頁線；直接接在 §159 末行之後）。導覽（第 3 行）與鏈條行（第 2019 行）為**行內**置換，皆不增行。
+- **行數自述**（遷移前數字）：本節末尾 `wc -l` 為 **9691** 行（§159 輪末為 9,679，**+12**＝本節新添的行數，含開頭分頁線；直接接在 §159 末行之後）。**遷移校正**：原文「導覽（第 3 行）與鏈條行（第 2019 行）」為瘦身前行號；該兩處仍為行內置換，現分別位於本文第 3 行與 `nolang-selfhost-history.md` 歸檔，皆不增行。
 ---
 ### 161. `co` 語法檢查收官＋`ast` 失敗語意閘門（c0grp1aa／c0nostmt／c0notcal；m8、b1–b6 DIFF→SAME）（2026-11-29 第六十二輪）
 
@@ -2221,7 +2221,7 @@ run(){ cat > /tmp/p.no; ./bin/no run /tmp/p.no 2>&1 | head -3; }
 - **收斂量測**：self-parse（`noc-s161 ast compiler/src/ps.no`）輸出 48,335 行，與 ctl **逐位元相同**（census 0；行數由 §160 的 48,044 增至 48,335，屬本輪新增程式的內容差異）。L2 `files=364 ctl_ok=364 ctl_empty=0 sut_ok=364 sut_empty=0` → **PASS**，SAME 364／DIFF 0，oracle 覆蓋 404,119 行、0 行 `<unknown>`（71/71 節點型別全覆蓋）。L1（`--levels L1 --l1-ctl tmp/notok/notok`）**PASS**（SAME 364／DIFF=0）。smoke ctl／sut 皆 rc=0，程式輸出逐字相同（`len: 3`／`abi: 3`／`ulen: 9`／`elen: 0`）。
 - **Residuals**：① `d6`——`cond -> {…}` 後接獨立 `-> y = 3`（缺 else 組），ctl rc=1、SUT 仍 rc=0（§160 已登錄，未動）。② 表達式位函式字面量 `(x i64) { ... }`（`fl1`）——新閘門把 SUT 的潛藏 E_GENERAL 表面化為 rc=1，ctl 則 rc=0，DIFF 仍存在（差異性質更誠實，數量不變）。③ `stmt.go:1401-1406` 的「賦值 RHS 為 CoExpression」補檢未做——`x = co f()`（同行）已被 at-stmt-start 攔下，但 `x =\n    co f()` 換行寫法 at-stmt-start 判為合法語句起點而漏檢；語料尚無此形制。④ 新裸 match 臂只認 K-IDENTIFIER 主體（§160 residual ④）不變。
 - **⚠️下一輪建議**：① 補表達式位函式字面量（Go `expr.go:2278-2320` 的 `isFunctionLiteral` 偵測＋`expr.go:2323` 起的 `parseFunctionLiteral`，修 `fl1`）；② 或補 `stmt.go:1401-1406` 的換行賦值 co 邊角；③ L3／L4 疆域仍未跑，可擇輪執行。
-- **行數自述**：本節末尾 `wc -l` 為 **9703** 行（§160 輪末為 9,691，**+12**＝本節新添的行數，含開頭分頁線；直接接在 §160 末行之後）。導覽（第 3 行）與鏈條行（第 2019 行）為**行內**置換，皆不增行。
+- **行數自述**（遷移前數字）：本節末尾 `wc -l` 為 **9703** 行（§160 輪末為 9,691，**+12**＝本節新添的行數，含開頭分頁線；直接接在 §160 末行之後）。**遷移校正**：原文「導覽（第 3 行）與鏈條行（第 2019 行）」為瘦身前行號；該兩處仍為行內置換，現分別位於本文第 3 行與 `nolang-selfhost-history.md` 歸檔，皆不增行。
 ---
 ### 162. 表達式位函式字面量收官（`isFunctionLiteral`／`parseFunctionLiteral`；fl1 FIXED、fl2–fl13／g1–g5 SAME）（2026-11-29 第六十三輪）
 
@@ -2233,7 +2233,7 @@ run(){ cat > /tmp/p.no; ./bin/no run /tmp/p.no 2>&1 | head -3; }
 - **收斂量測**：self-parse（`noc-s162 ast compiler/src/ps.no`）輸出 49,001 行，與 ctl **逐位元相同**（census 0；§161 為 48,335，+666 屬本輪新增程式的內容差異）。L2 `files=364 ctl_ok=364 ctl_empty=0 sut_ok=364 sut_empty=0` → **PASS**，SAME 364／DIFF 0，oracle 覆蓋 404,119 行、0 行 `<unknown>`（71/71 節點型別全覆蓋）。L1（`--levels L1 --l1-ctl tmp/notok/notok`）**PASS**（SAME 364／DIFF=0）。smoke ctl／sut 皆 rc=0，程式輸出逐字相同（`len: 3`／`abi: 3`／`ulen: 9`／`elen: 0`）。FIXED 1（`fl1`）／REGRESSED 0。
 - **Residuals**：① **grouped-`{` 附著缺口**（既存、非本輪引入）：`fl4`（`(*i8) {`）、`fl10`（`(p *i8) {`）、`e1`／`e4` 於 ctl 由 call 解析器報 `j1onng8y`，SUT 把 `grouped {` 讀成 StructLiteral（`noc-s161` 同樣 DIFF）；② **let-alias 缺口**（既存）：`fl6` 的 `x = (a < b)` 在 ctl 為 `LetStatement{GroupedExpression}`，SUT 走 `name = (` 的函式型別 alias 成 `TypeAlias`；③ 新錯誤之後的 **follow-on 級聯**仍用 `E_GENERAL`（`g1` 多出一條、`g4`／`g5` 第二條錯誤碼不同），且**既有**診斷（非本輪新增者）對標點仍用 `tok.name` 純名（如 grouped 錯訊息 `got RBRACKET` 而非 Go 的 `RBRACKET(])`）；④ §161 residual ③（`stmt.go:1401-1406` 換行賦值 `co` 補檢）與 `d6` else-arm、裸 match 主體限 K-IDENTIFIER 照舊。
 - **⚠️下一輪建議**：① 補 `stmt.go:1401-1406` 的換行賦值 `co` 邊角（`x =\n    co f()` 目前 at-stmt-start 誤判為合法語句起點）；② 或收斂 grouped-`{` 與 let-alias 兩缺口（fl4／fl6／fl10／e1／e4）；③ L3／L4 疆域仍未跑，可擇輪執行。
-- **行數自述**：本節末尾 `wc -l` 為 **9715** 行（§161 輪末為 9,703，**+12**＝本節新添的行數，含開頭分頁線；直接接在 §161 末行之後）。導覽（第 3 行）與鏈條行（第 2019 行）為**行內**置換，皆不增行。
+- **行數自述**（遷移前數字）：本節末尾 `wc -l` 為 **9715** 行（§161 輪末為 9,703，**+12**＝本節新添的行數，含開頭分頁線；直接接在 §161 末行之後）。**遷移校正**：原文「導覽（第 3 行）與鏈條行（第 2019 行）」為瘦身前行號；該兩處仍為行內置換，現分別位於本文第 3 行與 `nolang-selfhost-history.md` 歸檔，皆不增行。
 ---
 ### 163. 賦值 RHS co 補檢收官（`ps-reject-co-value`；n2–n4／p1／p6–p9／p14 FIXED、stderr 逐字、L2 持平）（2026-11-29 第六十四輪）
 
@@ -2245,7 +2245,7 @@ run(){ cat > /tmp/p.no; ./bin/no run /tmp/p.no 2>&1 | head -3; }
 - **收斂量測**：self-parse（`noc-s163 ast compiler/src/ps.no`）輸出 49,097 行，與 ctl **逐位元相同**（census 0；§162 為 49,001，+96 屬本輪新增 helper 與呼叫點的內容差異）。L2 `files=364 ctl_ok=364 ctl_empty=0 sut_ok=364 sut_empty=0` → **PASS**，SAME 364／DIFF 0，oracle 覆蓋 404,119 行、0 行 `<unknown>`（71/71 節點型別全覆蓋）。L1（`--levels L1 --l1-ctl tmp/notok/notok`）**PASS**（SAME 364／DIFF=0）。smoke ctl／sut 皆 rc=0、程式輸出逐字相同（`len: 3`／`abi: 3`／`ulen: 9`／`elen: 0`）。
 - **Residuals**：① **p5**——`x ?=` 的「函式需有 option 型結果參數」語意檢在 SUT 缺失（ctl rc=1、SUT rc=0），`noc-s162` 已如此，非本輪引入；② grouped-`{`（fl4／fl10／e1／e4）與 let-alias（fl6）照舊；③ g1／g4／g5 的 follow-on 級聯（§162 residual ③）照舊；④ `d6` else-arm 照舊。
 - **⚠️下一輪建議**：① 收斂 grouped-`{` 與 let-alias 兩缺口；② 或清 p5 的 `?=` option-result 語意檢；③ L3／L4 疆域仍未跑，可擇輪執行。
-- **行數自述**：本節末尾 `wc -l` 為 **9727** 行（§162 輪末為 9,715，**+12**＝本節新添的行數，含開頭分頁線；直接接在 §162 末行之後）。導覽（第 3 行）與鏈條行（第 2019 行）為**行內**置換，皆不增行。
+- **行數自述**（遷移前數字）：本節末尾 `wc -l` 為 **9727** 行（§162 輪末為 9,715，**+12**＝本節新添的行數，含開頭分頁線；直接接在 §162 末行之後）。**遷移校正**：原文「導覽（第 3 行）與鏈條行（第 2019 行）」為瘦身前行號；該兩處仍為行內置換，現分別位於本文第 3 行與 `nolang-selfhost-history.md` 歸檔，皆不增行。
 ---
 ### 164. grouped-`{` 與 let-alias 收斂（`ps-fn-alias-*` lookahead 狀態機、`ps-parse-ftype-param` DOT 分支、`ps-struct-base-ok`、`ps-is-binary-op`；19 FIXED／0 REGRESSED）（2026-11-29 第六十五輪）
 
@@ -2257,7 +2257,7 @@ run(){ cat > /tmp/p.no; ./bin/no run /tmp/p.no 2>&1 | head -3; }
 - **收斂量測**：self-parse（`noc-s164 ast compiler/src/ps.no`）輸出 50,032 行，與 ctl **逐位元相同**（census 0；§163 為 49,097，+935 屬本輪新增 helper 與呼叫點的內容差異）。L2 `files=364 ctl_ok=364 ctl_empty=0 sut_ok=364 sut_empty=0` → **PASS**，SAME 364／DIFF 0，oracle 覆蓋 404,119 行、0 行 `<unknown>`（71/71 節點型別全覆蓋）。L1（`--levels L1 --l1-ctl tmp/notok/notok`）**PASS**（SAME 364／DIFF=0）。smoke ctl／sut 皆 rc=0、程式輸出逐字相同（`len: 3`／`abi: 3`／`ulen: 9`／`elen: 0`）。
 - **Residuals**：① **q1** 既存缺口（非本輪引入）——函式字面量 body 的 `ExpressionStatement{nil}` 未被 SUT 產出（ctl dump 多一行）；② `r1`／`r3`／`s8` 的 follow-on 級聯：ctl 有 3 條（`m0db1nfx`＋`5qjs01mp`＋`3ei0a0o0`），SUT 僅第一條，rc 與 stdout 已對齊；③ fl10／e1／e4 的錯誤碼仍 `E_GENERAL`、token 名未用 Go 裝飾形（`LBRACE` vs `LBRACE({)`，見 §162 residual ③）；④ p5 的 `?=` option-result 語意檢缺失照舊；⑤ g1／g4／g5 的 stderr 殘差照舊。
 - **⚠️下一輪建議**：① 清 p5 的 `?=` option-result 語意檢；② 或補 `r1` 族缺 operand 的 follow-on 級聯（`expected right parenthesis`／`expected expression, got nil instead`）；③ L3／L4 疆域仍未跑，可擇輪執行。
-- **行數自述**：本節末尾 `wc -l` 為 **9739** 行（§163 輪末為 9,727，**+12**＝本節新添的行數，含開頭分頁線；直接接在 §163 末行之後）。導覽（第 3 行）與鏈條行（第 2019 行）為**行內**置換，皆不增行。
+- **行數自述**（遷移前數字）：本節末尾 `wc -l` 為 **9739** 行（§163 輪末為 9,727，**+12**＝本節新添的行數，含開頭分頁線；直接接在 §163 末行之後）。**遷移校正**：原文「導覽（第 3 行）與鏈條行（第 2019 行）」為瘦身前行號；該兩處仍為行內置換，現分別位於本文第 3 行與 `nolang-selfhost-history.md` 歸檔，皆不增行。
 ---
 ### 165. `?=` option-result 語意檢（`l86f91me`；p1–p6／p9／p12 FIXED、抑制探針全數 SAME、REGRESSED 0）（2026-11-29 第六十六輪）
 
@@ -2269,7 +2269,7 @@ run(){ cat > /tmp/p.no; ./bin/no run /tmp/p.no 2>&1 | head -3; }
 - **收斂量測**：self-parse（`noc-s165 ast compiler/src/ps.no`）輸出 50,093 行，與 ctl **逐位元相同**（census 0；§164 為 50,032，+61 屬本輪新增程式的內容差異）。L2 `files=364 ctl_ok=364 ctl_empty=0 sut_ok=364 sut_empty=0` → **PASS**，SAME 364／DIFF 0，oracle 覆蓋 404,119 行、0 行 `<unknown>`（71/71 節點型別全覆蓋；`tree-map.no`／`tree-set.no` 由 DIFF 轉 SAME）。L1（`--levels L1 --l1-ctl tmp/notok/notok`）**PASS**（SAME 364／DIFF=0）。smoke ctl／sut 皆 rc=0、程式輸出逐字相同（`len: 3`／`abi: 3`／`ulen: 9`／`elen: 0`）。回歸組（`tmp/s164` 的 p／q、`tmp/s162` 的 e／fl／g、`tmp/s163` 的 p）相對 `noc-s164` REGRESSED 0，並多 FIXED 1（`s163/p/p5` 的 `x ?=\n co g()`）。
 - **Residuals**：① 抑制以 `p.bm-body`（塊 match 主體＋臂區）近似 Go 的 `blockMatchSubject`，未建模 `expandBlockMatch` 的邊界規則（主體內遇巢狀 `FunctionDefinition`／`BlockMatchStatement` 不遞迴）——靜態構造的 f1–f4 皆 SAME，但邊界組合未窮舉；② p7／p8 的 d9 降糖 AST 落差（rc 0/0；ctl 45／46 行、SUT 13／14 行，§151 遺留）照舊；③ q1 既存 body `ExpressionStatement{nil}`、r1 族 follow-on 級聯、fl10／e1／e4 的 `E_GENERAL`／token 名、g1／g4／g5 stderr 殘差（§164 residual ①②③⑤）照舊；④ 僅涵蓋 `DeprecatedOp == ""` 的 UAS——複合賦算降糖而來的 UAS 在 Go 不發此訊，SUT 亦未觸發（尚無探針）。
 - **⚠️下一輪建議**：① 補 `DeprecatedOp != ""` 形的「不發 l86f91me」分支（若語料出現複合賦算 `?=` 傳播）；② 或收斂 r1 族缺 operand 的 follow-on 級聯（`expected right parenthesis`／`expected expression, got nil instead`）；③ L3／L4 疆域仍未跑，可擇輪執行。
-- **行數自述**：本節末尾 `wc -l` 為 **9751** 行（§164 輪末為 9,739，**+12**＝本節新添的行數，含開頭分頁線；直接接在 §164 末行之後）。導覽（第 3 行）與鏈條行（第 2019 行）為**行內**置換，皆不增行。
+- **行數自述**（遷移前數字）：本節末尾 `wc -l` 為 **9751** 行（§164 輪末為 9,739，**+12**＝本節新添的行數，含開頭分頁線；直接接在 §164 末行之後）。**遷移校正**：原文「導覽（第 3 行）與鏈條行（第 2019 行）」為瘦身前行號；該兩處仍為行內置換，現分別位於本文第 3 行與 `nolang-selfhost-history.md` 歸檔，皆不增行。
 ---
 ### 166. `expr-prec` default 臂消費語意（r1 族 follow-on 級聯收官；FIXED 47／REGRESSED 0）（2026-11-29 第六十七輪）
 
@@ -2281,7 +2281,7 @@ run(){ cat > /tmp/p.no; ./bin/no run /tmp/p.no 2>&1 | head -3; }
 - **收斂量測**：self-parse（`noc-s166 ast compiler/src/ps.no`）輸出 50,118 行，與 ctl **逐位元相同**（census 0；§165 為 50,093，+25 屬本輪新增程式的內容差異）。L2 `files=364 ctl_ok=364 ctl_empty=0 sut_ok=364 sut_empty=0` → **PASS**，SAME 364／DIFF 0，oracle 覆蓋 404,119 行、0 行 `<unknown>`（71/71 節點型別全覆蓋）。L1（`--levels L1 --l1-ctl tmp/notok/notok`）**PASS**（SAME 364／DIFF=0）。smoke ctl／sut 皆 rc=0、程式輸出逐字相同（`len: 3`／`abi: 3`／`ulen: 9`／`elen: 0`）。
 - **Residuals**：① `x = ({ 1)`（z1）——Go 把 `{ 1)` 歸為 blockMatch（`classifyBlockAtCurrent` 的 tok1=INT，`parser.go:827-835`）走 `parseBareMatchExpr`，SUT `ps-bm-scan` 不認此形而只吃 `{`，事後 rparen 誤報（ctl rc=0 且為 `GroupedExpression{nil}`）；② g4／g5／s5／v5 的 follow-on 級聯（`tlwmf1le`／`oswu0as1`／`venvcq6s` 等，§162 residual ③）照舊；③ q1（`s164/p`）既存 body `ExpressionStatement{nil}` 未被 SUT 產出（ctl dump 多一行）；④ p7／p8／d10 的 d9 降糖 AST 落差照舊；⑤ `ps-skip-trivia` 入口連 COMMENT 一併吞的差異（§5.3.4.ap）照舊。
 - **⚠️下一輪建議**：① 收斂 z1 的 `{` 裸 match 誤判（擴大 `ps-bm-scan` 對 INT／FLOAT／STRING 等起首的 blockMatch 判定，鏡像 `classifyBlockAtCurrent:827-835`）；② 或清 g4／g5／s5／v5 的 follow-on 級聯；③ L3／L4 疆域仍未跑，可擇輪執行。
-- **行數自述**：本節末尾 `wc -l` 為 **9763** 行（§165 輪末為 9,751，**+12**＝本節新添的行數，含開頭分頁線；直接接在 §165 末行之後）。導覽（第 3 行）與鏈條行（第 2019 行）為**行內**置換，皆不增行。
+- **行數自述**（遷移前數字）：本節末尾 `wc -l` 為 **9763** 行（§165 輪末為 9,751，**+12**＝本節新添的行數，含開頭分頁線；直接接在 §165 末行之後）。**遷移校正**：原文「導覽（第 3 行）與鏈條行（第 2019 行）」為瘦身前行號；該兩處仍為行內置換，現分別位於本文第 3 行與 `nolang-selfhost-history.md` 歸檔，皆不增行。
 ---
 ### 167. `nil` 主詞後的解析延續語意（g4／g5／s5 follow-on 級聯收官；FIXED 4／REGRESSED 0）（2026-11-29 第六十八輪）
 
@@ -2293,7 +2293,7 @@ run(){ cat > /tmp/p.no; ./bin/no run /tmp/p.no 2>&1 | head -3; }
 - **收斂量測**：self-parse（`noc-s167 ast compiler/src/ps.no`）輸出 50,394 行，與 ctl **逐位元相同**（census 0；§166 為 50,118，+276 屬本輪新增程式與診斷分支的內容差異）。L2 `files=364 ctl_ok=364 ctl_empty=0 sut_ok=364 sut_empty=0` → **PASS**，SAME 364／DIFF 0，oracle 覆蓋 404,119 行、0 行 `<unknown>`（71/71 節點型別全覆蓋）。L1（`--levels L1 --l1-ctl tmp/notok/notok`）**PASS**（SAME 364／DIFF=0）。smoke ctl／sut 皆 rc=0、程式輸出逐字相同（`len: 3`／`abi: 3`／`ulen: 9`／`elen: 0`）。
 - **Residuals**：① `x = ({ 1)`（z1）——Go 把 `{ 1)` 歸為 blockMatch（`classifyBlockAtCurrent` 的 tok1=INT，`parser.go:827-835`）走 `parseBareMatchExpr`，SUT `ps-bm-scan` 不認此形而只吃 `{`，事後 rparen 誤報（ctl rc=0 且為 `GroupedExpression{nil}`）；② q1（`s164/p`）既存 body `ExpressionStatement{nil}` 未被 SUT 產出（ctl dump 多一行）；③ p7／p8／d10 的 d9 降糖 AST 落差照舊；④ `ps-skip-trivia` 入口連 COMMENT 一併吞的差異（§5.3.4.ap）照舊。g4／g5／s5／v5 的 follow-on 級聯已於本輪收官。
 - **⚠️下一輪建議**：① 收斂 z1 的 `{` 裸 match 誤判（擴大 `ps-bm-scan` 對 INT／FLOAT／STRING 等起首的 blockMatch 判定，鏡像 `classifyBlockAtCurrent:827-835`）；② 或清 q1 的 body nil 落差；③ L3／L4 疆域仍未跑，可擇輪執行。
-- **行數自述**：本節末尾 `wc -l` 為 **9775** 行（§166 輪末為 9,763，**+12**＝本節新添的行數，含開頭分頁線；直接接在 §166 末行之後）。導覽（第 3 行）與鏈條行（第 2019 行）為**行內**置換，皆不增行。
+- **行數自述**（遷移前數字）：本節末尾 `wc -l` 為 **9775** 行（§166 輪末為 9,763，**+12**＝本節新添的行數，含開頭分頁線；直接接在 §166 末行之後）。**遷移校正**：原文「導覽（第 3 行）與鏈條行（第 2019 行）」為瘦身前行號；該兩處仍為行內置換，現分別位於本文第 3 行與 `nolang-selfhost-history.md` 歸檔，皆不增行。
 ---
 ### 168. `ps-bm-scan` 的字面量起首判定（z1 `{` 裸 match 誤判收官；FIXED 1／REGRESSED 0）（2026-11-29 第六十九輪）
 
@@ -2305,7 +2305,7 @@ run(){ cat > /tmp/p.no; ./bin/no run /tmp/p.no 2>&1 | head -3; }
 - **收斂量測**：self-parse（`noc-s168 ast compiler/src/ps.no`）輸出 50,448 行，與 ctl **逐位元相同**（census 0；§167 為 50,394，+54 屬本輪新增註解與前視分支的內容差異）。L2 `files=364 ctl_ok=364 ctl_empty=0 sut_ok=364 sut_empty=0` → **PASS**，SAME 364／DIFF 0，oracle 覆蓋 404,119 行、0 行 `<unknown>`（71/71 節點型別全覆蓋）。L1（`--levels L1 --l1-ctl tmp/notok/notok`）**PASS**（SAME 364／DIFF=0）。smoke ctl／sut 皆 rc=0、程式輸出逐字相同（`len: 3`／`abi: 3`／`ulen: 9`／`elen: 0`）。
 - **Residuals**：① q1（`s164/p`）既存 body `ExpressionStatement{nil}` 未被 SUT 產出（ctl dump 多一行）照舊；② p7／p8／d10 的 d9 降糖 AST 落差照舊；③ `ps-skip-trivia` 入口連 COMMENT 一併吞的差異（§5.3.4.ap）照舊。z1 的 `{` 裸 match 誤判已於本輪收官。
 - **⚠️下一輪建議**：① 清 q1 的 body nil 落差；② 或跑 L3／L4 疆域（仍未跑）；③ 留意 `ps-bm-block-shape` 是否有同型的字面量起首缺口。
-- **行數自述**：本節末尾 `wc -l` 為 **9787** 行（§167 輪末為 9,775，**+12**＝本節新添的行數，含開頭分頁線；直接接在 §167 末行之後）。導覽（第 3 行）與鏈條行（第 2019 行）為**行內**置換，皆不增行。
+- **行數自述**（遷移前數字）：本節末尾 `wc -l` 為 **9787** 行（§167 輪末為 9,775，**+12**＝本節新添的行數，含開頭分頁線；直接接在 §167 末行之後）。**遷移校正**：原文「導覽（第 3 行）與鏈條行（第 2019 行）」為瘦身前行號；該兩處仍為行內置換，現分別位於本文第 3 行與 `nolang-selfhost-history.md` 歸檔，皆不增行。
 ---
 ### 169. `parseExpressionStatement` 的 nil 包裹語意（q1／d10 body nil 落差收官；FIXED 2／REGRESSED 0）（2026-11-29 第七十輪）
 
@@ -2317,7 +2317,7 @@ run(){ cat > /tmp/p.no; ./bin/no run /tmp/p.no 2>&1 | head -3; }
 - **收斂量測**：self-parse（`noc-s169 ast compiler/src/ps.no`）輸出 50,480 行，與 ctl **逐位元相同**（census 0；§168 為 50,448，+32 屬本輪新增註解與 nil 包裹臂的內容差異）。L2 `files=364 ctl_ok=364 ctl_empty=0 sut_ok=364 sut_empty=0` → **PASS**，SAME 364／DIFF 0，oracle 覆蓋 404,119 行、0 行 `<unknown>`（71/71 節點型別全覆蓋）。L1（`--levels L1 --l1-ctl tmp/notok/notok`）**PASS**（SAME 364／DIFF=0）。smoke ctl／sut 皆 rc=0、程式輸出逐字相同（`len: 3`／`abi: 3`／`ulen: 9`／`elen: 0`）。
 - **Residuals**：① p7／p8 的 d9 降糖 AST 落差照舊；② `ps-skip-trivia` 入口連 COMMENT 一併吞的差異（§5.3.4.ap）照舊；③ 新發現：孤立 `?`／`-`／`~`／`!` 起首陳述，ctl 分別產出 `ExpressionStatement{nil}`（下掛 `NilLiteral`）／`PrefixExpression{op: -}`（operand `<nil>`）／`PrefixExpression{op: ~}`／`BooleanLiteral{false}`，SUT 仍無輸出（前綴運算元家族）；④ L3／L4 疆域仍未跑。
 - **⚠️下一輪建議**：① 清 p7／p8 的 d9 降糖 AST 落差；② 或補前綴運算元起首陳述（`?`／`-`／`~`／`!` 的 PrefixExpression／Boolean 家族）；③ 或跑 L3／L4 疆域。
-- **行數自述**：本節末尾 `wc -l` 為 **9799** 行（§168 輪末為 9,787，**+12**＝本節新添的行數，含開頭分頁線；直接接在 §168 末行之後）。導覽（第 3 行）與鏈條行（第 2019 行）為**行內**置換，皆不增行。
+- **行數自述**（遷移前數字）：本節末尾 `wc -l` 為 **9799** 行（§168 輪末為 9,787，**+12**＝本節新添的行數，含開頭分頁線；直接接在 §168 末行之後）。**遷移校正**：原文「導覽（第 3 行）與鏈條行（第 2019 行）」為瘦身前行號；該兩處仍為行內置換，現分別位於本文第 3 行與 `nolang-selfhost-history.md` 歸檔，皆不增行。
 ---
 ### 170. 前綴運算元起首陳述家族收官（`?`／`-`／`~`／`!`／`!!`；FIXED 0／REGRESSED 0）（2026-11-29 第七十一輪）
 
@@ -2329,7 +2329,7 @@ run(){ cat > /tmp/p.no; ./bin/no run /tmp/p.no 2>&1 | head -3; }
 - **收斂量測**：self-parse（`noc-s170 ast compiler/src/ps.no`）輸出 50,656 行，與 ctl **逐位元相同**（census 0；§169 為 50,480，+176 屬本輪新增四臂的內容差異）。L2 `files=364 ctl_ok=364 ctl_empty=0 sut_ok=364 sut_empty=0` → **PASS**，SAME 364／DIFF 0，oracle 覆蓋 404,119 行、0 行 `<unknown>`（71/71 節點型別全覆蓋）。L1（`--levels L1 --l1-ctl tmp/notok/notok`）**PASS**（SAME 364／DIFF=0）。smoke ctl／sut 皆 rc=0、程式輸出逐字相同（`len: 3`／`abi: 3`／`ulen: 9`／`elen: 0`）。
 - **Residuals**：① p7／p8 的 d9 降糖 AST 落差照舊；② `ps-skip-trivia` 入口連 COMMENT 一併吞的差異（§5.3.4.ap）照舊，本輪 `- ;` 的 `Doc: //` 落差亦歸此族；③ `return` 後接值語意未實作——`return -`／`return !` ctl 報 `tfwxqucs`（rc=1），SUT 仍拆成 `ReturnStatement{}`＋`ExpressionStatement`（rc=0）；④ L3／L4 疆域仍未跑。
 - **⚠️下一輪建議**：① 清 p7／p8 的 d9 降糖 AST 落差；② 或收 `return`-with-value 的 bare-return 語意（`tfwxqucs`，stmt.go 回傳值檢查）；③ 或跑 L3／L4 疆域。
-- **行數自述**：本節末尾 `wc -l` 為 **9811** 行（§169 輪末為 9,799，**+12**＝本節新添的行數，含開頭分頁線；直接接在 §169 末行之後）。導覽（第 3 行）與鏈條行（第 2019 行）為**行內**置換，皆不增行。
+- **行數自述**（遷移前數字）：本節末尾 `wc -l` 為 **9811** 行（§169 輪末為 9,799，**+12**＝本節新添的行數，含開頭分頁線；直接接在 §169 末行之後）。**遷移校正**：原文「導覽（第 3 行）與鏈條行（第 2019 行）」為瘦身前行號；該兩處仍為行內置換，現分別位於本文第 3 行與 `nolang-selfhost-history.md` 歸檔，皆不增行。
 ---
 ### 171. `return <value>` 禁止語意（`tfwxqucs`；FIXED 11／REGRESSED 0）（2026-11-29 第七十二輪）
 
@@ -2341,4 +2341,20 @@ run(){ cat > /tmp/p.no; ./bin/no run /tmp/p.no 2>&1 | head -3; }
 - **收斂量測**：self-parse（`noc-s171 ast compiler/src/ps.no`）輸出 50,742 行，與 ctl **逐位元相同**（§170 為 50,656，+86 屬本輪 RETURN 臂新增邏輯）。L2/L1 門禁 **PASS**（各 SAME=364／DIFF=0；oracle 覆蓋 404,119 行、0 行 `<unknown>`、71/71 節點型別全覆蓋）。smoke ctl／sut 皆 rc=0、程式輸出逐字相同（`len: 3`／`abi: 3`／`ulen: 9`／`elen: 0`）。
 - **Residuals**：① p7／p8 的 `?=` 泛用降糖落差（Dot／Index 目標的 `__unwrap_<line>` 塊）照舊；② `ps-skip-trivia` 的 COMMENT 吞噬與 ReturnStatement 行尾註解的 `Doc:` vs `Comment:` 落差（rv12／rv13）；③ L3／L4 疆域仍未跑。
 - **⚠️下一輪建議**：① 清 p7／p8 的泛用 `?=` 降糖（可復用 `ps-d9-chain`／`ps-d9-prop-arm`，臨時名 `__unwrap_<line>`）；② 或修 ReturnStatement 行尾註解繫結（rv12／rv13）；③ 或跑 L3／L4 疆域。
-- **行數自述**：本節末尾 `wc -l` 為 **9823** 行（§170 輪末為 9,811，**+12**＝本節新添的行數，含開頭分頁線；直接接在 §170 末行之後）。導覽（第 3 行）與鏈條行（第 2019 行）為**行內**置換，皆不增行。
+- **行數自述**（遷移前數字）：本節末尾 `wc -l` 為 **9823** 行（§170 輪末為 9,811，**+12**＝本節新添的行數，含開頭分頁線；直接接在 §170 末行之後）。**遷移校正**：原文「導覽（第 3 行）與鏈條行（第 2019 行）」為瘦身前行號；該兩處仍為行內置換，現分別位於本文第 3 行與 `nolang-selfhost-history.md` 歸檔，皆不增行。
+---
+### 172. `?=` 泛用降糖（Dot／未定型 index 目標；FIXED 4／REGRESSED 0）（2026-11-29 第七十三輪）
+
+- **動因**：§171 residual ①——p7／p8 的 d9 泛用 `?=` 降糖落差是標準 180 支矩陣唯一未綠項。
+- **根因**：`ps-d9-lower` 只接管 `K-INDEX-EXPRESSION` 且元素型別可解、非 map 基底；Dot 目標（Name 缺）與元素型別不可解的 index 都直接回落既有 D9 降糖，而非 Go `lowerUnwrapAssign` 在索引分支失敗後的泛用路徑（lowering.go:6797-7255）。
+- **本輪異動**（僅 `compiler/src/ps.no`；重建 `tmp/notok/noc-s172b`）：
+  1. 改寫點 Hook（`ps-parse-stmt` 的 D9 段）：D9 失敗後追加泛用路徑條件——`kind == K-UNWRAP-ASSIGN-STATEMENT && Name == '' && p.bm-body == 0 && p.d9-tok != 0 && p.cur-res != ''`。
+  2. 新函式 `ps-d9-generic`：`__unwrap_<line>` 暫存 let＋ok 臂（`it -> target`）＋ nil/err 臂，包成 BlockStatement。
+  3. 型別推斷（復刻 lowering.go:6856-6955）：以 `ps-d9-rhs-inner` 取 Infix→`i64`、Index→元素型別剝 option、Identifier→option 內層；得 `rhs-in` 時標注 `__unwrap_N : ?T` 並 `setVarType`，ok 臂 `it : T`（armBinding）；`rhs-in` 為空（如 CallExpression RHS）時不標注。
+- **證據**：p7／p8 DIFF→SAME（45／46 行逐字相同）；延伸探針 g1／g4 SAME，g5（`o.p ?= g() + 1`）、g6（option 變數 RHS）、g7（index RHS）、h2（未定型 Infix）DIFF→SAME（相對 `noc-s172`），**FIXED 4／REGRESSED 0**；標準 180 支矩陣 **same=180 diff=0（首次全綠）**。仍 DIFF：g2／h1／g8（缺 `5l952ztl`）、g3（既有 `[]i64{}` StructLiteral 缺口，與 `?=` 無關）。
+- **⚠️量測環境記註**：SUT 為 `tmp/notok/noc-s172b`（sha256 前綴 **`5feb10fa6ed1041e…`**、4,467,928 B、本地 mtime **Nov 29 15:59**）；ctl 快照 `tmp/notok/ctl-stable`（sha256 前綴 **`ff92e6009b1bb28c…`**、31,645,202 B、mtime **Nov 29 16:30**）。因平行會話在量測期間重建 `bin/no`（第一次 L3/L4 即觸發 G6 作廢），ctl 與 golden（`tests/golden/mir-baseline.tsv` 複製為 `tmp/s172b-gold.tsv`）皆凍結後重跑。SUT 重建使用 `tmp/notok/ctl-relax`——以 `go build -overlay` 暫時關閉 8patkcyi 匯入強制（未更動任何 tracked 檔，Overlay 副本位於 `tmp/ov/`，終檢時清理）。工作樹中平行會話的修改原樣保留、只追加不覆蓋。
+- **收斂量測**：self-parse（`noc-s172b ast compiler/src/ps.no`）輸出 50,968 行，與 ctl **逐位元相同**（§171 為 50,742，+226）。L2 **PASS**（files=364、SAME=364／DIFF=0；oracle 覆蓋 404,119 行、0 行 `<unknown>`、71/71 節點型別全覆蓋）；L1（`--l1-ctl tmp/notok/notok`）**PASS**（SAME=364／DIFF=0）。smoke ctl／sut 皆 rc=0、程式輸出逐字相同（`len: 3`／`abi: 3`／`ulen: 9`／`elen: 0`）。
+- **L3／L4 疆域（首測）**：L3 **MASS-NOOP**——SUT `vet` 對 364 檔只產生 1 種 stdout 雜湊（有效程式一律 `No issues found.`），未實作 ctl 的 lint／HINT 報告層（ctl 對同一語料有逐檔相異的 hint 輸出）。L4 **FAIL**——244 筆中 SAME 17／UNSTABLE 2／DIFF 225、sut_ok=15；主因是 SUT `run` 對使用 std／SHS 語料的檔案回 `unsupported constructs: NNN (M4-d SHS subset)`（例：aes-vectors 為 107），需在後續輪次定位（本次 ctl／golden 已凍結，G6 不再作廢）。
+- **Residuals**：① `5l952ztl`（字面 RHS／非 option 變數 RHS／全字面 Infix RHS ⇒ 報錯）未實作：g2（`o.p ?= 1 + 2`，ctl rc=1、訊息 `` `?=` RHS `o.p ?= 3` is not an option — use `=` instead ``，注意常數摺疊呈現）、h1、g8 仍 DIFF；② CallExpression RHS 的 `tmpType` 推斷需函式回傳型別表（SUT 無此表；p7／p8 的 `g()` 因 `g` 無回傳型別，ctl 亦不標注）；③ rv12／rv13 ReturnStatement 行尾註解 `Doc:` vs `Comment:` 落差照舊；④ g3 `[]i64{}` StructLiteral vs BlockStatement 既有缺口（與 `?=` 無關）；⑤ L3 MASS-NOOP（SUT 未實作 vet 的 hint／lint 層）；⑥ L4 225 DIFF（SUT `run` 的 M4-d SHS 子集缺口）。
+- **⚠️下一輪建議**：① 補 `5l952ztl`——需在 SUT 新增 `exprToString` 與整數常數摺疊（至少覆蓋 literal／identifier／全字面 infix 的訊息呈現）；② 或補 Call RHS 的函式回傳型別表；③ 或清 L3 的 vet hint 層。
+- **行數自述**：本節末尾 `wc -l` 為 **2360** 行（§171 輪末（遷移前數字）為 9,823；本文瘦身後自 2,345 行起接續，**+16**＝本節新增的行數）。導覽（第 3 行）為**行內**置換，不增行。

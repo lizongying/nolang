@@ -90,6 +90,9 @@ Dependência adicionada: %s = %s
   '2ls7kxqp': 'não é possível reatribuir o nome de função \'%s\''
   '2lsu55tb': 'o módulo wasm nativo %q não está declarado nas dependências de package.noml; adicione dependencies: [\'%s:^latest\'] (ou dev-dependencies) e execute npm install'
   '2lxm8j4k': 'Backend:'
+  '2m7bq9wk': `
+export %q: caminhos locais que começam com '/' não são mais permitidos; use um nome de pacote registrado em workspace.noml (ex.: 'nosql/src/image')
+`
   '2nh7qycu': 'builtin %s: tipo de retorno C não tratado'
   '2nvmt2tf': 'gravando arquivo LLVM IR: %w'
   '2psk9dma': 'Gerar saída voltada ao navegador (HTML + JS, com --js)'

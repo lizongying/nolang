@@ -90,6 +90,9 @@ Abhängigkeit hinzugefügt: %s = %s
   '2ls7kxqp': 'Funktionsname \'%s\' kann nicht neu zugewiesen werden'
   '2lsu55tb': 'natives wasm-Modul %q ist nicht in den package.noml-Abhängigkeiten deklariert; fügen Sie dependencies: [\'%s:^latest\'] (oder dev-dependencies) hinzu und führen Sie npm install aus'
   '2lxm8j4k': 'Backend:'
+  '2m7bq9wk': `
+export %q: Pfade, die mit '/' beginnen, sind nicht mehr erlaubt; verwenden Sie stattdessen einen in workspace.noml registrierten Paketnamen (z. B. 'nosql/src/image')
+`
   '2nh7qycu': 'builtin %s: unbehandelte C-Rückkehrart'
   '2nvmt2tf': 'LLVM-IR-Datei wird geschrieben: %w'
   '2psk9dma': 'Browser-Zielausgabe erzeugen (HTML + JS, mit --js)'

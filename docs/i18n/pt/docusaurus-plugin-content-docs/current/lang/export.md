@@ -15,16 +15,17 @@ O Nolang usa a palavra-chave `@` no ficheiro `lib.no` da raiz do pacote para dec
 [alias]
 ```
 
-- `path` — caminho do módulo (relativo à raiz do pacote ou do workspace, sem a extensão `.no`)
+- `path` — caminho do módulo (**deve começar com um nome de pacote**, p. ex. `test/src/assert`, sem a extensão `.no`)
 - `func` — opcional. Função/constante/enum a exportar; se omitido, exporta o módulo inteiro
 - `alias` — alcunha opcional usada na importação externa; pode conter `/` (ex. `test/assert`)
 
 ## Regras
 
+- **Os caminhos devem começar com um nome de pacote**; endereços locais relativos ao workspace como `@ /local/path` não são mais permitidos (mesma regra das importações `#`).
 - As instruções de exportação só podem **ser escritas** no ficheiro `lib.no` da raiz do pacote (a única exceção é a secção seguinte, "Alcunhas chamáveis globais")
 - Um item de exportação por linha
 - **Exportação de símbolo** `@ path.func [alias]`: exporta uma função, constante ou enum do módulo
-- **Exportação de módulo** `@ path [alias]`: exporta o módulo inteiro. A alcunha é opcional e por omissão é o último segmento de `path`, pelo que `@ /test/src/assert` equivale a `@ /test/src/assert assert`. Uma alcunha com vários segmentos como `@ /test/src/assert test/assert` permite importar o módulo como `# test/assert`
+- **Exportação de módulo** `@ path [alias]`: exporta o módulo inteiro. A alcunha é opcional e por omissão é o último segmento de `path`, pelo que `@ test/src/assert` equivale a `@ test/src/assert assert`. Uma alcunha com vários segmentos como `@ test/src/assert test/assert` permite importar o módulo como `# test/assert`
 - Uma exportação de módulo regista apenas um nome de módulo, não uma alcunha chamável; não pode associar um tipo a um módulo (os tipos não têm essa camada de nome global)
 - Os structs, enums e outros tipos referenciados pelas funções exportadas são **exportados automaticamente**, sem necessidade de declaração manual
 - Se uma função exportada não existir no módulo, o LSP apresenta um erro
@@ -33,9 +34,9 @@ O Nolang usa a palavra-chave `@` no ficheiro `lib.no` da raiz do pacote para dec
 
 ```no
 ; lib.no - ficheiro de exportação da raiz do pacote
-@ /src/utils.greet a
-@ /src/utils.hello b
-@ /src/math.pi
+@ package-name/src/utils.greet a
+@ package-name/src/utils.hello b
+@ package-name/src/math.pi
 ```
 
 ```no

@@ -90,6 +90,9 @@ src ディレクトリ作成エラー: %v
   '2ls7kxqp': '関数名 “%s” を再代入できません'
   '2lsu55tb': 'ネイティブ wasm モジュール %q が package.noml の依存に宣言されていません。dependencies: [\'%s:^latest\']（または dev-dependencies）を追加して npm install を実行してください'
   '2lxm8j4k': 'バックエンド:'
+  '2m7bq9wk': `
+export %q: '/' で始まるローカルパスは使用できません。workspace.noml に登録されたパッケージ名（例: 'nosql/src/image'）を使用してください
+`
   '2nh7qycu': 'builtin %s: 未対応の C 戻り値種別です'
   '2nvmt2tf': 'LLVM IR ファイルの書き込み: %w'
   '2psk9dma': 'ブラウザ向け出力を生成（HTML + JS、--js と併用）'

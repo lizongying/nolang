@@ -11,21 +11,21 @@
 # std/math.add
 ; Remote modules
 # github.com/utils/math.add
-; Local modules (must start with /)
-# /utils/math.add
+; Local package modules (must start with a package name)
+# mypkg/utils/math.add
 ; Aliases
 # std/math.add a
 
 ; ── Old syntax (deprecated, still works) ──
 ; use std/math.add
 ; use github.com/utils/math.add
-; use /utils/math.add
+; use mypkg/utils/math.add
 ; use std/math.add a
 ```
 
 #### Importing `.noml` configuration files directly
 
-`# /cfg/server` resolves `<name>.no` first and falls back to `<name>.noml`. The imported
+`# mypkg/cfg/server` resolves `<name>.no` first and falls back to `<name>.noml`. The imported
 file is rebuilt as nolang source: **the struct name defaults to the file name**
 (`server.noml` → `server`, overridable by a top-level `#{name = '...'}` annotation),
 each member becomes a field, and a same-named global value holds the contents
@@ -43,11 +43,11 @@ each member becomes a field, and a same-named global value holds the contents
 ```
 
 ```no
-# /cfg/server
+# mypkg/cfg/server
 
 print(server.compiler.version); v0.1.0
 
-# /cfg/server as cfg; alias only renames the value binding
+# mypkg/cfg/server as cfg; alias only renames the value binding
 
 print(cfg.host); localhost
 ```
@@ -74,8 +74,8 @@ print(cfg.host); localhost
 ```
 
 ```no
-# /cfg/db
-# /cfg/db as db2
+# mypkg/cfg/db
+# mypkg/cfg/db as db2
 
 print(db-options.host); localhost
 print(db2.host); localhost
@@ -156,15 +156,15 @@ Cross-module imports follow the same pattern:
 
 ```no
 ; ✅ Concise and intuitive
-# /src/tail.tail
-# /src/mktemp.mktemp
+# mypkg/src/tail.tail
+# mypkg/src/mktemp.mktemp
 ```
 
 ```no
 #{fmt-skip}
 ; ❌ Redundant
-; # /src/tail.tail-run
-; # /src/mktemp.mktemp-run
+; # mypkg/src/tail.tail-run
+; # mypkg/src/mktemp.mktemp-run
 ```
 
 > **Avoid keywords**: `match` (conditional match keyword), `awy` (coroutine-group keyword) cannot be used as function names. `run` is no longer reserved. Entry functions should use the module name itself (e.g. `ping.no` → `ping`).
@@ -458,12 +458,13 @@ Nolang uses the `@` keyword to declare exports in the package root `lib.no` file
 [alias]
 ```
 
-- `path` — Module path (relative to package root, starts with `/`, without `.no` extension)
+- `path` — Module path (**must start with a package name**, e.g. `test/src/assert`, without `.no` extension)
 - `func` — Name of the function/constant/enum to export
 - `alias` — Optional alias, the name used when importing externally
 
 #### Rules
 
+- **Both `@` export paths and `#` import paths must start with a package name** (the `name` in `package.noml`, or a `workspace.noml` alias). Paths such as `@ /src/utils` or `# /src/utils` are rejected by the CLI (`build` / `run` / `test` / `vet`) — use `@ mypkg/src/utils` instead.
 - Export statements can **only** be written in the package root `lib.no` file
 - One export item per line
 - Export items can only be final symbols such as functions, constants, enums
@@ -475,9 +476,9 @@ Nolang uses the `@` keyword to declare exports in the package root `lib.no` file
 
 ```no
 ; lib.no - package root export file
-@ /src/utils.greet a
-@ /src/utils.hello b
-@ /src/math.pi
+@ mypkg/src/utils.greet a
+@ mypkg/src/utils.hello b
+@ mypkg/src/math.pi
 ```
 
 ```no

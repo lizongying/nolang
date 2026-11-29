@@ -298,7 +298,10 @@ func (a *compileAssembly) processUseAndMerge(use *parser.UseStatement, direct bo
 	// std/ 模組 → GetStdSourceFile；用戶模組 → workspace 根目錄解析。
 	modFile := resolveModuleFile(use.Path, t.workspaceRoot())
 	if direct {
-		modProg = t.filterPackageExports(modProg, modFile)
+		modProg, err = t.filterPackageExports(modProg, modFile)
+		if err != nil {
+			return err
+		}
 	}
 	useModShort := checker.ModuleShortName(use.Path)
 	if moduleAlias != "" {

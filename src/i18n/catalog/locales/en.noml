@@ -90,6 +90,7 @@ Added dependency: %s = %s
   '2ls7kxqp': 'cannot reassign function name \'%s\''
   '2lsu55tb': 'native wasm module %q is not declared in package.noml dependencies; add dependencies: [\'%s:^latest\'] (or dev-dependencies) and run npm install'
   '2lxm8j4k': 'Backend:'
+  '2m7bq9wk': 'export %q: local paths starting with \'/\' are no longer allowed; use a package name registered in workspace.noml (e.g. \'nosql/src/image\') instead'
   '2nh7qycu': 'builtin %s: unhandled C return kind'
   '2nvmt2tf': 'writing LLVM IR file: %w'
   '2psk9dma': 'Generate browser-targeted output (HTML + JS, requires --js)'

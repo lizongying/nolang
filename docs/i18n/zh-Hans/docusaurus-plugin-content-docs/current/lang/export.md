@@ -15,18 +15,19 @@ Nolang 使用 `@` 关键字在包的根目录 `lib.no` 文件中声明导出项�
 [alias]
 ```
 
-- `path` — 模块路径（相对于包根目录或工作区根目录，不带 `.no` 副档名）
+- `path` — 模块路径（**必须以包名开头**，如 `test/src/assert`；不带 `.no` 副档名）
 - `func` — 可选。要导出的函数/常量/枚举名；省略时表示导出整个模块
 - `alias` — 可选别名，外部导入时使用的名称；可含多段（如 `test/assert`）
 
 ## 规则
 
+- **路径必须以包名开头**；`@ /local/path` 这类工作区相对本地地址已禁止（`#` 导入同规则）。
 - 导出语句**只能**写在包根目录的 `lib.no` 文件中（唯一例外见下节「全域可呼叫别名」）
 - 一行一个导出项
 - **符号导出** `@ path.func [alias]`：导出模块中的函数、常量、枚举等最终符号
 - **模块导出** `@ path [alias]`：导出整个模块。别名可省略，默认取 `path` 最后一段；
-  所以 `@ /test/src/assert` 等价于 `@ /test/src/assert assert`。
-  别名也可以是多段模块名（`@ /test/src/assert test/assert`），外部以 `# test/assert` 导入
+  所以 `@ test/src/assert` 等价于 `@ test/src/assert assert`。
+  别名也可以是多段模块名（`@ test/src/assert test/assert`），外部以 `# test/assert` 导入
 - 模块导出只注册模块名，不注册 callable alias；不能用来「把一个型别绑到某个模组」——
   型别没有全域名这一层
 - 被导出函数引用的结构体、枚举等类型会**自动导出**，无需手动声明
@@ -36,9 +37,9 @@ Nolang 使用 `@` 关键字在包的根目录 `lib.no` 文件中声明导出项�
 
 ```no
 ; lib.no - 包根目录导出文件
-@ /src/utils.greet a
-@ /src/utils.hello b
-@ /src/math.pi
+@ package-name/src/utils.greet a
+@ package-name/src/utils.hello b
+@ package-name/src/math.pi
 ```
 
 ```no

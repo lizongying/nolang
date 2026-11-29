@@ -90,6 +90,9 @@
   '2ls7kxqp': '不能重新赋值函数名 “%s”'
   '2lsu55tb': '原生 wasm 模块 %q 未在 package.noml 的 dependencies 中声明；请添加 dependencies: [\'%s:^latest\']（或 dev-dependencies）并运行 npm install'
   '2lxm8j4k': '后端：'
+  '2m7bq9wk': `
+export %q: 不再允许以 '/' 开头的本地路径；请改用 workspace.noml 中注册的包名（例如 'nosql/src/image'）
+`
   '2nh7qycu': 'builtin %s: 未处理的 C 返回类型'
   '2nvmt2tf': '写入 LLVM IR 文件失败: %w'
   '2psk9dma': '生成面向浏览器的输出（HTML + JS，需配合 --js）'

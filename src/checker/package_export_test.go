@@ -3,8 +3,10 @@ package checker
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
+	pkg "github.com/lizongying/nolang/package"
 	"github.com/lizongying/nolang/parser"
 )
 
@@ -23,6 +25,7 @@ func writeTestWorkspace(t *testing.T, libSource string) string {
 		}
 	}
 	write("workspace.noml", "{\n  test: '/foo'\n}\n")
+	write("foo/package.noml", "{ name: 'foo' }\n")
 	write("foo/lib.no", libSource)
 	write("foo/src/assert.no", "check = (v i64) (ok bool) {\n    {\n        v == 7 -> ok = true\n        -> ok = false\n    }\n}\n")
 	return ws
@@ -40,6 +43,9 @@ func TestResolvePackageExport(t *testing.T) {
 		{"explicit alias", "@ /foo/src/assert assert\n", "test/assert"},
 		{"multi-segment alias", "@ /foo/src/assert test/assert\n", "test/assert"},
 		{"direct package path", "@ /foo/src/assert\n", "test/src/assert"},
+		{"workspace alias path", "@ test/src/assert\n", "test/assert"},
+		{"package.noml name path", "@ foo/src/assert\n", "test/assert"},
+		{"package name direct path", "@ foo/src/assert\n", "test/src/assert"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -185,5 +191,38 @@ func TestResolvePackageExportNoAlias(t *testing.T) {
 	}
 	if got := ResolvePackageExport("test/assert", filepath.Join(ws, "does-not-exist")); got != "" {
 		t.Errorf("nonexistent workspace root must not resolve, got %q", got)
+	}
+}
+
+// TestValidateExportPathsInLib 釘住 CLI 嚴格模式：lib.no 的 `@ /...` 必須
+// 遷成 `@ <包名>/...`；寬鬆模式（編譯器測試夾具）仍放行舊寫法。
+func TestValidateExportPathsInLib(t *testing.T) {
+	root := t.TempDir()
+	lib := filepath.Join(root, "lib.no")
+	if err := os.WriteFile(lib, []byte("@ /foo/src/assert\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	pkg.SetEnforcePackagePaths(false)
+	if err := ValidateExportPathsInLib(lib); err != nil {
+		t.Fatalf("lenient mode must accept legacy export path: %v", err)
+	}
+
+	prev := pkg.EnforcePackagePaths()
+	pkg.SetEnforcePackagePaths(true)
+	t.Cleanup(func() { pkg.SetEnforcePackagePaths(prev) })
+	err := ValidateExportPathsInLib(lib)
+	if err == nil {
+		t.Fatal("strict mode must reject a '/'-prefixed export")
+	}
+	if !strings.Contains(err.Error(), "2m7bq9wk") || !strings.Contains(err.Error(), "package name") {
+		t.Fatalf("error must explain the package-name requirement: %v", err)
+	}
+
+	if err := os.WriteFile(lib, []byte("@ foo/src/assert\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := ValidateExportPathsInLib(lib); err != nil {
+		t.Fatalf("strict mode must accept a package-name export path: %v", err)
 	}
 }

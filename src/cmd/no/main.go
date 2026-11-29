@@ -1066,7 +1066,7 @@ greet = (name str) {
 
 func createLibFile(name string) {
 	content := fmt.Sprintf(`; Export declarations
-@ /%s/src/utils.greet greet
+@ %s/src/utils.greet greet
 `, name)
 	err := os.WriteFile("lib.no", []byte(content), 0644)
 	if err != nil {

@@ -15,16 +15,17 @@ Nolang uses the `@` keyword in the package root `lib.no` file to declare exporte
 [alias]
 ```
 
-- `path` — Module path (relative to the package root or workspace root, without `.no` extension)
+- `path` — Module path (**must start with a package name**, e.g. `test/src/assert`; without the `.no` extension)
 - `func` — Optional. Function/constant/enum to export; omit it to export the whole module
 - `alias` — Optional alias used when importing externally; may contain `/` (e.g. `test/assert`)
 
 ## Rules
 
+- **Paths must start with a package name**; workspace-relative local addresses such as `@ /local/path` are no longer allowed (same rule as `#` imports).
 - Export statements can **only** be written in the package root `lib.no` file (the one exception is the next section, "Global callable aliases")
 - One export item per line
 - **Symbol export** `@ path.func [alias]` exports a function, constant or enum from the module
-- **Module export** `@ path [alias]` exports the whole module. The alias is optional and defaults to the last segment of `path`, so `@ /test/src/assert` is equivalent to `@ /test/src/assert assert`. A multi-segment alias such as `@ /test/src/assert test/assert` makes the module importable as `# test/assert`
+- **Module export** `@ path [alias]` exports the whole module. The alias is optional and defaults to the last segment of `path`, so `@ test/src/assert` is equivalent to `@ test/src/assert assert`. A multi-segment alias such as `@ test/src/assert test/assert` makes the module importable as `# test/assert`
 - A module export registers only a module name, not a callable alias; it cannot bind a type to a module (types have no global-name layer)
 - Structs and enums referenced by exported functions are **automatically exported** — no manual declaration needed
 - If an exported function does not exist in the module, LSP will report an error
@@ -33,9 +34,9 @@ Nolang uses the `@` keyword in the package root `lib.no` file to declare exporte
 
 ```no
 ; lib.no - package root export file
-@ /src/utils.greet a
-@ /src/utils.hello b
-@ /src/math.pi
+@ package-name/src/utils.greet a
+@ package-name/src/utils.hello b
+@ package-name/src/math.pi
 ```
 
 ```no

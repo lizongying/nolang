@@ -392,7 +392,10 @@ func (t *Transpiler) resolveFileWithExportFilter(filePath string, filterExports 
 		return nil, err
 	}
 	if filterExports {
-		prog = t.filterPackageExports(prog, filePath)
+		prog, err = t.filterPackageExports(prog, filePath)
+		if err != nil {
+			return nil, err
+		}
 	}
 	return prog, nil
 }
@@ -402,18 +405,22 @@ func (t *Transpiler) resolveFileWithExportFilter(filePath string, filterExports 
 // see only the declared surface. The caller decides whether an import is direct;
 // transitive dependencies are deliberately unfiltered so an exported API keeps
 // its private implementation closure.
-func (t *Transpiler) filterPackageExports(prog *parser.Program, filePath string) *parser.Program {
+func (t *Transpiler) filterPackageExports(prog *parser.Program, filePath string) (*parser.Program, error) {
 	pkgRoot := findPackageRootFromFile(filePath)
 	if pkgRoot == "" {
-		return prog
+		return prog, nil
 	}
 	entryRoot := findPackageRootFromFile(t.sourcePath)
 	if entryRoot != "" && filepath.Clean(entryRoot) == filepath.Clean(pkgRoot) {
-		return prog
+		return prog, nil
 	}
 	libPath := filepath.Join(pkgRoot, "lib.no")
 	if _, err := os.Stat(libPath); err == nil {
-		return checker.FilterByExports(prog, libPath, filePath)
+		// CLI 嚴格模式：`@ /local` 導出必須先遷成 `@ <包名>/...`。
+		if err := checker.ValidateExportPathsInLib(libPath); err != nil {
+			return nil, err
+		}
+		return checker.FilterByExports(prog, libPath, filePath), nil
 	}
-	return prog
+	return prog, nil
 }

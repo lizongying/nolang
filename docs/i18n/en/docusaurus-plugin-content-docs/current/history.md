@@ -6,6 +6,15 @@ sidebar_position: 2
 
 This page collects Nolang release records for each version, kept consistent with the root `HISTORY.md`.
 
+## v0.4.42
+
+- feat(build): resolve package-name export paths via package.noml with workspace.noml overrides
+- feat(build): reject leading-slash export paths from the CLI and validate symbols for package-name exports
+- refactor(source): migrate export statements from workspace-relative addresses to package names
+- docs: rewrite export path rules and examples in the guide and agent skill references
+- chore(i18n): add a locale string for the rejected export path diagnostic
+- test: cover package-name export resolution and strict export path enforcement
+
 ## v0.4.41
 
 - feat(core): prioritize reusing standard library and nohub community packages before self-implementation

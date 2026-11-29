@@ -16,6 +16,20 @@ import (
 // LoadPackage 會被簽名表 / LSP / builder 反覆呼叫，重複警告只會淹沒使用者。
 var manifestWarned sync.Map
 
+// enforcePackagePaths 控制 `#` 導入與 `@` 導出是否強制以包名開頭（禁止 `/`
+// 開頭的 workspace 相對本地地址）。CLI 命令層在進入前端前呼叫
+// SetEnforcePackagePaths(true) 開啟；直接呼叫底層 API 的編譯器測試夾具不開啟，
+// 以保留對 `# /tmp-mod` / `@ /mod.fn` 這類本地路徑的支援。
+// 寫入只發生在命令分派階段（單一執行緒），之後各 goroutine 唯讀，無資料競爭。
+var enforcePackagePaths bool
+
+// SetEnforcePackagePaths 設定 `#` / `@` 路徑的嚴格模式。CLI build / run / test /
+// vet 入口傳入 true；編譯器自身單元測試不呼叫（預設 false）。
+func SetEnforcePackagePaths(enforce bool) { enforcePackagePaths = enforce }
+
+// EnforcePackagePaths 回報目前是否處於「路徑必須以包名開頭」的嚴格模式。
+func EnforcePackagePaths() bool { return enforcePackagePaths }
+
 // CompilerOptions 表示 package.noml 的 compiler 區塊選項
 type CompilerOptions struct {
 	AnonymousFnType bool   `json:"anonymous-fn-type"`
