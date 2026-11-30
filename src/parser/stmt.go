@@ -1643,6 +1643,17 @@ func (p *Parser) parseLetStatement() Statement {
 			}
 
 		case *SliceLiteral:
+			// An empty literal has no element type of its own. When it rebinds an
+			// existing slice, inherit that binding's contextual type instead of
+			// defaulting to []i64 and retyping earlier receiver uses in HIR/MIR.
+			if len(v.Elements) == 0 {
+				if existing, ok := p.funcVarType(p.curFuncName, stmt.Name.Value); ok && existing != "" {
+					if existingType := tyPool.Parse(existing); existingType != nil && existingType.Kind == ty.Slice {
+						stmt.Type = markInferred(buildType(existing, nameToken))
+						break
+					}
+				}
+			}
 			// 从元素推断切片类型
 			elemValue := "i64"
 			if len(v.Elements) > 0 {

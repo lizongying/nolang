@@ -1742,7 +1742,13 @@ func LowerHIR(pkg *hir.Package, enumVariants map[string][]string) (*Module, *Rep
 				//     global properly (backing array + %str-long initializer),
 				//     so registering it here is enough.
 				constStr := false
-				if referencedByFunc && raw == "str" {
+				// Uppercase module data follows the same registration rule as
+				// numeric constants. A qualified read such as `alg.VALUE` stores
+				// VALUE as a KDot property, so nameUsedInFuncBodies cannot see it
+				// as a bare KIdent. Without the global-style alternative the string
+				// binding was skipped and value-position module resolution produced
+				// NoVal even though the source was valid.
+				if raw == "str" && (referencedByFunc || isGlobalStyleName(gname)) {
 					constStr = l.topLevelStrConst(n)
 				}
 				//  4. A top-level TAGGED-ENUM constant (`a e-num = lo`,
@@ -1816,7 +1822,8 @@ func LowerHIR(pkg *hir.Package, enumVariants map[string][]string) (*Module, *Rep
 				//     store the handle into @ED, so both frames agree.
 				globalRefInit := referencedByFunc && isGlobalStyleName(gname) &&
 					l.letValueIsCall(n)
-				if !(referencedByFunc && (declOnly || constArr || constStr || constEnum || constStruct || globalRefInit)) {
+				if !(referencedByFunc && (declOnly || constArr || constStr || constEnum || constStruct || globalRefInit)) &&
+					!(constStr && isGlobalStyleName(gname)) {
 					if raw == "" || l.foldConstText(n, raw) == "" {
 						continue
 					}
@@ -3367,6 +3374,21 @@ func (l *lowerer) globalVisible(name string) bool {
 	return true
 }
 
+// isModuleGlobalValue reports whether v is the materialized storage of a
+// top-level binding. Qualified reads such as alg.VALUE lower directly to that
+// storage even though their HIR shape is KDot rather than KIdent.
+func (l *lowerer) isModuleGlobalValue(v ValueID) bool {
+	if v == NoVal {
+		return false
+	}
+	for _, global := range l.globals {
+		if global == v {
+			return true
+		}
+	}
+	return false
+}
+
 // intBitsOfRaw returns the DECLARED bit width of a nolang integer type name,
 // or 0 when raw is not a builtin integer type. MIR flattens scalars to i64 at
 // runtime (see unsignedIntWidth), but the declared width is what decides
@@ -3395,10 +3417,9 @@ func intBitsOfRaw(raw string) int {
 // extra parameters. Otherwise "" (the caller then falls back to its previous
 // behaviour and never silently narrows without a method).
 //
-// This is the "assignment target type is known ⇒ look up to-T" rule. The
-// language has no cast syntax that hir2mir can lower (KCast is only read by
-// typeOfNode), so every conversion has to exist as a METHOD. Two registries
-// are consulted, in this order:
+// This is the "assignment target type is known ⇒ look up to-T" rule. Numeric
+// conversions use methods; KCast is reserved for FFI pointer casts. Two
+// registries are consulted, in this order:
 //
 //  1. l.funcNames — real, user-visible Nolang methods (a user-defined
 //     `u16.to-i64`, or any non-`#{buildin}` std method). Their signature is
@@ -4587,7 +4608,7 @@ func (l *lowerer) lowerStmtInner(id int32) {
 			// Either way the two names never share. Owned SLICES keep their
 			// dedicated path below (they are lowered to OpClone directly, and
 			// lowerDeadSourceCopiesToMoves applies the same rule to them).
-			if cn := l.pkg.Node(childID); cn != nil && cn.Kind == hir.KIdent {
+			if cn := l.pkg.Node(childID); cn != nil {
 				// Same hazard for a module-level binding: `K = 100` lowers to a
 				// global VALUE, so `t = K` binds `t` onto @K's own storage and a
 				// later `t = t + 1` writes back into the GLOBAL — corrupting the
@@ -4595,19 +4616,29 @@ func (l *lowerer) lowerStmtInner(id int32) {
 				// the previous call's leftover instead of from K. str-map's
 				// FNV-OFFSET was the victim: the hash differed on every call, so
 				// put() and get() landed on different slots and every lookup
-				// missed. Restricted to SCALARS: array/vec/str/struct globals
-				// (crypto SBOX tables, #{embed} byte arrays) keep the existing
-				// alias so reads still GEP straight from @global and no 2KB+
-				// aggregate copy is introduced.
-				cnName := l.pkg.Str(cn.S)
-				_, isLocal := l.locals[cnName]
+				// missed. Scalars take the independent-slot path. Owned strings do
+				// too, including qualified module reads (`local = alg.VALUE`):
+				// aliasing that string slot lets a later local reassignment mutate
+				// the module constant itself. Arrays/vecs/structs keep their direct
+				// aggregate access to avoid large copies.
+				isLocal := false
 				isScalarGlobal := false
-				if l.globalVisible(cnName) {
-					if vt := l.mod.Type(l.valueTypeOf(val)); vt != nil {
-						switch vt.Kind {
-						case KindInt, KindFloat, KindBool, KindChar, KindPtr:
-							isScalarGlobal = true
+				if cn.Kind == hir.KIdent {
+					cnName := l.pkg.Str(cn.S)
+					_, isLocal = l.locals[cnName]
+					if l.globalVisible(cnName) {
+						if vt := l.mod.Type(l.valueTypeOf(val)); vt != nil {
+							switch vt.Kind {
+							case KindInt, KindFloat, KindBool, KindChar, KindPtr:
+								isScalarGlobal = true
+							}
 						}
+					}
+				}
+				isStringGlobal := false
+				if l.isModuleGlobalValue(val) {
+					if vt := l.mod.Type(l.valueTypeOf(val)); vt != nil && vt.Kind == KindStr {
+						isStringGlobal = true
 					}
 				}
 				// An owned `str` and an owned OPTION take this path too — see
@@ -4642,7 +4673,7 @@ func (l *lowerer) lowerStmtInner(id int32) {
 						}
 					}
 				}
-				if (isLocal || isScalarGlobal) && (!l.isOwnedLocal(val) || ownedStr || ownedOpt) {
+				if (isLocal || isScalarGlobal || isStringGlobal) && (!l.isOwnedLocal(val) || ownedStr || ownedOpt) {
 					typ := l.valueTypeOf(val)
 					if typ == NoType || typ == l.voidType {
 						typ = l.typeOfNode(cn)
@@ -6911,6 +6942,16 @@ func (l *lowerer) resolveModuleCallName(recvName, method string) string {
 	qualified := recvName + "." + method
 	if _, ok := l.funcNames[qualified]; ok {
 		return qualified
+	}
+	// A module and a type with the same name are both prefixed during HIR
+	// lowering, so transport.own-bytes is registered as
+	// transport.transport.own-bytes. Resolve that exact collision before the
+	// owner-checked bare fallback; an unrelated private helper named own-bytes
+	// must neither hijack nor block the qualified call.
+	if doubled := recvName + "." + qualified; doubled != qualified {
+		if _, ok := l.funcNames[doubled]; ok {
+			return doubled
+		}
 	}
 	if _, ok := l.funcNames[method]; ok {
 		// The bare-name fallback only serves module functions the merge kept
@@ -10131,6 +10172,22 @@ func (l *lowerer) lowerExpr(id int32) ValueID {
 	case hir.KCond:
 		// ternary: `c ? a : b`
 		return l.lowerCond(id)
+	case hir.KCast:
+		// FFI pointer casts are real expressions. Leaving KCast unhandled made
+		// every `slice as *T` argument lower to NoVal before codegen could
+		// marshal it for the C ABI.
+		src := l.lowerExpr(n.First)
+		if src == NoVal {
+			return NoVal
+		}
+		raw := l.pkg.Type(n.Type)
+		if raw == "" {
+			raw = l.pkg.InferredType(n.Id)
+		}
+		if raw == "" || raw == "void" {
+			return NoVal
+		}
+		return l.b.Emit(OpCast, l.b.Type(raw), []ValueID{src}, "")
 	case hir.KIndex:
 		// array/slice element read: a[i]
 		var arrID, idxID int32
@@ -12505,6 +12562,17 @@ func (l *lowerer) resolveCallee(n *hir.Node) (callee string, recvV ValueID) {
 				}
 			}
 		}
+		// A registered non-method is a free function even when its name contains
+		// a dot. prefixCollidingFunctions renames same-named module helpers to
+		// `module.helper` and rewrites their in-module calls to that flat spelling;
+		// it does not turn them into methods. Resolve the definition before the
+		// implicit-self heuristic below, which would otherwise borrow the enclosing
+		// namespace receiver whenever its type name matches the module prefix.
+		if fid, ok := l.funcNames[name]; ok {
+			if fn := l.pkg.Node(fid); fn != nil && !fn.Has(hir.FlagMethod) {
+				return name, NoVal
+			}
+		}
 		// Implicit-self method call. nolang lowers `.emit(...)` (called from
 		// inside `regexp.regexp.compile`) to a bare KIdent `regexp.regexp.emit`
 		// with NO receiver child. The MIR function `regexp.regexp.emit`, however,
@@ -12625,6 +12693,12 @@ func (l *lowerer) resolveCallee(n *hir.Node) (callee string, recvV ValueID) {
 		// the KDot path applies at `if _, ok := l.funcNames[concrete]; ok`.
 		if _, ok := l.funcNames[name]; ok {
 			return name, NoVal
+		}
+		if dot := strings.LastIndex(name, "."); dot > 0 {
+			mangled := sliceMangledName(name[:dot]) + "." + name[dot+1:]
+			if _, ok := l.funcNames[mangled]; ok {
+				return mangled, NoVal
+			}
 		}
 		return canonSliceRecv(name), NoVal
 	case hir.KDot:
@@ -12867,6 +12941,13 @@ func (l *lowerer) resolveCallee(n *hir.Node) (callee string, recvV ValueID) {
 		concrete := recvTypeName + "." + method
 		if _, ok := l.funcNames[concrete]; ok {
 			return concrete, rv
+		}
+		// Monomorphized slice/array methods are registered under the transpiler's
+		// concrete mangled receiver name ([]byte.fill -> _xbyte.fill). Prefer that
+		// definition before falling back to the generic []t method namespace.
+		mangled := sliceMangledName(recvTypeName) + "." + method
+		if _, ok := l.funcNames[mangled]; ok {
+			return mangled, rv
 		}
 		// Union-method dispatch (bug #85): a method declared on a union type
 		// (e.g. `num.clamp`, `int.div`, `float.is-nan`, `num.sign`) is
@@ -13953,6 +14034,51 @@ func bareCalleeName(callee string) string {
 	return callee
 }
 
+// synthesizeModuleMethodReceiver supplies the hidden self out-parameter for a
+// method invoked through a module/type namespace (for example kex.server-reply).
+// Explicit receiver calls already carry it in their HIR argument list; namespace
+// calls carry only the declared input parameters and need a zero-initialized
+// receiver. The bool reports whether synthesis happened so the caller can mark
+// the value as synthetic while lowering the argument list.
+func (l *lowerer) synthesizeModuleMethodReceiver(n *hir.Node, callee string, recvV ValueID) (ValueID, bool) {
+	if recvV != NoVal {
+		return recvV, false
+	}
+	fid, ok := l.funcNames[callee]
+	if !ok {
+		return recvV, false
+	}
+	fn := l.pkg.Node(fid)
+	if fn == nil || !fn.Has(hir.FlagMethod) {
+		return recvV, false
+	}
+	paramCount := 0
+	for _, c := range l.pkg.Children(fid) {
+		cn := l.pkg.Node(c)
+		if cn != nil && cn.Kind == hir.KParam {
+			paramCount++
+		}
+	}
+	// An explicit receiver adds one argument beyond the declared inputs.
+	if len(l.slotArgs(n.Id, "arg")) > paramCount {
+		return recvV, false
+	}
+	for _, c := range l.pkg.Children(fid) {
+		cn := l.pkg.Node(c)
+		if cn == nil || cn.Kind != hir.KResult {
+			continue
+		}
+		recvTyp := l.typeOfNode(cn)
+		if recvTyp == NoType || recvTyp == l.voidType {
+			return recvV, false
+		}
+		recvV = l.b.Emit(OpConst, recvTyp, nil, "")
+		l.mod.Values[recvV].Name = "zero-recv"
+		return recvV, true
+	}
+	return recvV, false
+}
+
 func (l *lowerer) lowerCall(n *hir.Node) ValueID {
 	callee, recvV := l.resolveCallee(n)
 	// The checker rewrites `o.pretty()` on ?T straight to the PAYLOAD's
@@ -14144,67 +14270,12 @@ func (l *lowerer) lowerCall(n *hir.Node) ValueID {
 	// value and return it. Methods that DO read self are always called with an
 	// explicit receiver (obj.method()), never via module namespace.
 	if recvV == NoVal {
-		// Only synthesize a receiver when the HIR call args do NOT already
-		// include one. A method call via KDot (`a.fill(99)`) is lowered by
-		// resolveCallee to a KIdent callee (`_3xi64.fill`) with recvV=NoVal,
-		// BUT the HIR call args already list the receiver `a` as the first
-		// arg slot — lowerCallArgs will lower it directly. Synthesizing ANOTHER
-		// receiver here would prepend a spurious extra argument (3 args instead
-		// of 2), causing a type mismatch at the call site.
-		//
-		// The synthesis is only needed for TRUE module-namespace calls
-		// (e.g. `json.parse('')`) where the HIR call args do NOT include a
-		// receiver — the module name was consumed as a namespace prefix, not
-		// an argument. Detect this by checking whether the number of HIR arg
-		// slots is less than the callee's parameter count (excluding the
-		// receiver param): if the args already cover all non-receiver params,
-		// the receiver must be among them.
-		hirArgs := l.slotArgs(n.Id, "arg")
-		needSynthRecv := true
-		if fid, ok := l.funcNames[callee]; ok {
-			if fn := l.pkg.Node(fid); fn != nil && fn.Has(hir.FlagMethod) {
-				// Count the callee's non-receiver params (all KParam children).
-				// self is now a KResult (out-param), so all KParams are real
-				// parameters — none is the receiver.
-				paramCount := 0
-				for _, c := range l.pkg.Children(fid) {
-					cn := l.pkg.Node(c)
-					if cn == nil || cn.Kind != hir.KParam {
-						continue
-					}
-					paramCount++
-				}
-				// If HIR args >= non-receiver params, the args already include
-				// the receiver (e.g. `a.fill(99)` has 2 args for 1 non-receiver
-				// param). Do NOT synthesize.
-				if len(hirArgs) > paramCount {
-					needSynthRecv = false
-				}
-				if needSynthRecv {
-					// Get the receiver type from the first KResult child
-					// (self is the first result / out-param).
-					for _, c := range l.pkg.Children(fid) {
-						cn := l.pkg.Node(c)
-						if cn == nil || cn.Kind != hir.KResult {
-							continue
-						}
-						recvTyp := l.typeOfNode(cn)
-						if recvTyp != NoType && recvTyp != l.voidType {
-							recvV = l.b.Emit(OpConst, recvTyp, nil, "")
-							l.mod.Values[recvV].Name = "zero-recv"
-							// Mark it as SYNTHESIZED so lowerCallArgs prepends it
-							// unconditionally: the HIR's first argument may be the
-							// literal identifier `self` (a bare `.` inside a
-							// method), which is an INPUT here, not this callee's
-							// receiver. See the synthRecv field comment.
-							savedSynth := l.synthRecv
-							l.synthRecv = true
-							defer func() { l.synthRecv = savedSynth }()
-						}
-						break // only the first KResult (self)
-					}
-				}
-			}
+		synthesized := false
+		recvV, synthesized = l.synthesizeModuleMethodReceiver(n, callee, recvV)
+		if synthesized {
+			savedSynth := l.synthRecv
+			l.synthRecv = true
+			defer func() { l.synthRecv = savedSynth }()
 		}
 	}
 
@@ -14794,6 +14865,12 @@ func (l *lowerer) lowerMultiAssign(id int32) {
 		return
 	}
 	l.enqueueCallee(callee)
+	recvV, synthesized := l.synthesizeModuleMethodReceiver(vn, callee, recvV)
+	if synthesized {
+		savedSynth := l.synthRecv
+		l.synthRecv = true
+		defer func() { l.synthRecv = savedSynth }()
+	}
 
 	resTypes := l.resultTypesOfCallee(callee)
 	if len(resTypes) == 0 {
@@ -14843,6 +14920,12 @@ func (l *lowerer) lowerMultiAssignCall(n *hir.Node, innerCallID int32) ValueID {
 		return NoVal
 	}
 	l.enqueueCallee(callee)
+	recvV, synthesized := l.synthesizeModuleMethodReceiver(inner, callee, recvV)
+	if synthesized {
+		savedSynth := l.synthRecv
+		l.synthRecv = true
+		defer func() { l.synthRecv = savedSynth }()
+	}
 
 	targets := l.slotArgs(n.Id, "arg")
 	argv := l.lowerCallArgs(inner, recvV, callee)
@@ -16989,7 +17072,9 @@ func (l *lowerer) lowerAssignNode(assignID int32) ValueID {
 		// （`?i64` 變數 / nil / err(...)）時 wrap 原樣返回，故對既有程式零影響。
 		if key, idx, ok := l.mod.setFieldTarget(recvV, fieldName); ok {
 			if fields := l.mod.StructFields[key]; idx < len(fields) {
-				v = l.wrapOptionIfNeeded(l.b.Type(fields[idx].TypeRaw), v)
+				fieldType := l.b.Type(fields[idx].TypeRaw)
+				v = l.wrapOptionIfNeeded(fieldType, v)
+				v = l.unwrapOptionForElem(fieldType, v)
 			}
 		}
 		// Store the field name in inst.Str (not inst.Sym) so emitSetField's
@@ -17052,7 +17137,7 @@ func (l *lowerer) optionPayloadCoerced(elemRaw string, v ValueID) ValueID {
 }
 
 // unwrapOptionForElem stores the PAYLOAD when a `?T`-typed value is written into
-// a NON-option element slot (`x[i] = v` where the element type is `T`).
+// a NON-option element or field slot (`x[i] = v` / `x.field = v`, target `T`).
 //
 // The value can be option-typed without the user ever writing `?`, and that part
 // is BY DESIGN, not a mis-inference: an unannotated `y = f(p + 2)` is a capture

@@ -1,5 +1,15 @@
 # 更新日誌
 
+## v0.4.45
+
+- fix(mir): lower KCast expressions so FFI pointer casts no longer reach codegen as NoVal
+- fix(codegen): encode pointer types as i64 machine words and add explicit slice/string `as *T` address extraction
+- fix(codegen): spell variadic libc call types at call sites so AAPCS64 variadic tails are passed correctly
+- fix(hir): register monomorphized slice methods under their concrete mangled receiver names
+- fix(hir): stop implicit-self receiver borrowing when a module name collides with a type name
+- fix(parser): inherit the contextual type when an empty slice literal rebinds an existing slice
+- test(mir): cover FFI pointer casts, empty-slice rebinding, global owners and option-match lowering
+
 ## v0.4.44
 
 - feat(parser): add spaced `# /mod` and `@ /mod` forms that reference the current package module

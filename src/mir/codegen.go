@@ -1286,12 +1286,14 @@ func (c *codegen) llvmTypeOf(t *Type) string {
 		// already passed as `T*` in the MIR call ABI, a view can be handed
 		// straight to a method as its `self` receiver with no conversion.
 		//
-		// NOTE: views never reach this case (see the `&` early return above);
-		// this stays for any future KindPtr that is not spelled `&T`.
+		// NOTE: views never reach this case (see the `&` early return above).
 		if ty.IsViewRaw(t.Raw) {
 			return c.viewPtrType(t)
 		}
-		return "i8*"
+		// FFI pointers (`*T`, `**T`, ...) are ptrtoint-encoded machine words
+		// in Nolang storage. The C-side i8*/i8** types are introduced only by
+		// emitExternCall, matching the documented FFI representation.
+		return "i64"
 	case KindFunc:
 		// A function-pointer type renders to the by-reference LLVM signature:
 		// every parameter and result is passed as a pointer (matching Nolang's
@@ -7326,6 +7328,49 @@ func (c *codegen) emitCast(inst *Inst) error {
 	dstLT, _ := c.ptype(inst.Dst)
 	slot := c.valSlot[inst.Dst]
 	srcT, srcV := c.loadVal(inst.Args[0])
+	dstRaw := ""
+	if typ := c.mod.Type(inst.Type); typ != nil {
+		dstRaw = typ.Raw
+	}
+	if ty.IsPtrRaw(dstRaw) {
+		// `as *T` yields the address represented by the source. Slices and
+		// strings contribute their backing-buffer pointer; fixed arrays and
+		// structs contribute the address of their storage; scalar handles are
+		// already ptrtoint-encoded values. The result stays i64 until the FFI
+		// marshaller converts it to the requested C pointer depth.
+		addr := ""
+		switch srcT {
+		case "%vec":
+			c.loadSeq++
+			addr = fmt.Sprintf("%%castp.%d", c.loadSeq)
+			fmt.Fprintf(c.sb, "  %s = extractvalue %%vec %s, 2\n", addr, srcV)
+		case "%str-long":
+			c.loadSeq++
+			p := fmt.Sprintf("%%castp.%d", c.loadSeq)
+			fmt.Fprintf(c.sb, "  %s = extractvalue %%str-long %s, 2\n", p, srcV)
+			c.loadSeq++
+			addr = fmt.Sprintf("%%castp.%d", c.loadSeq)
+			fmt.Fprintf(c.sb, "  %s = ptrtoint i8* %s to i64\n", addr, p)
+		default:
+			if isScalarLLVM(srcT) {
+				addr = c.coerceInt(srcV, srcT, "i64")
+			} else if srcSlot := c.valSlot[inst.Args[0]]; srcSlot != "" {
+				p := srcSlot
+				if strings.HasPrefix(srcT, "[") && strings.HasSuffix(srcT, "]") {
+					c.loadSeq++
+					p = fmt.Sprintf("%%castp.%d", c.loadSeq)
+					fmt.Fprintf(c.sb, "  %s = getelementptr inbounds %s, %s* %s, i64 0, i64 0\n", p, srcT, srcT, srcSlot)
+				}
+				c.loadSeq++
+				addr = fmt.Sprintf("%%castp.%d", c.loadSeq)
+				fmt.Fprintf(c.sb, "  %s = ptrtoint %s* %s to i64\n", addr, srcT, p)
+			} else {
+				return c.failAbort(inst, codegenTraceID, "cannot cast %s to FFI pointer %s", srcT, dstRaw)
+			}
+		}
+		fmt.Fprintf(c.sb, "  store i64 %s, i64* %s\n", addr, slot)
+		return nil
+	}
 	if srcT == dstLT {
 		v := c.coerceInt(srcV, srcT, dstLT)
 		fmt.Fprintf(c.sb, "  store %s %s, %s* %s\n", dstLT, v, dstLT, slot)
@@ -15369,14 +15414,32 @@ func (c *codegen) emitExternCall(f *Function, inst *Inst, cf *Function) error {
 		}
 	}
 
-	// Emit the C call.
+	// Emit the C call. Known variadic libc functions (fcntl, open, ...) must
+	// spell the variadic function type at the call site as well as in the
+	// declaration; otherwise AAPCS64 passes the variadic tail in registers
+	// while libc reads it from the stack.
+	argTypes := make([]string, len(callArgs))
+	for i, arg := range callArgs {
+		if fields := strings.Fields(arg); len(fields) > 0 {
+			argTypes[i] = fields[0]
+		}
+	}
+	callType := variadicCallType(cName, retLLVM, argTypes)
 	var callReg string
 	if retLLVM == "void" {
-		fmt.Fprintf(c.sb, "  call void %s(%s)\n", sym, strings.Join(callArgs, ", "))
+		if callType != "" {
+			fmt.Fprintf(c.sb, "  call %s %s(%s)\n", callType, sym, strings.Join(callArgs, ", "))
+		} else {
+			fmt.Fprintf(c.sb, "  call void %s(%s)\n", sym, strings.Join(callArgs, ", "))
+		}
 	} else {
 		c.loadSeq++
 		callReg = fmt.Sprintf("%%extr.%d", c.loadSeq)
-		fmt.Fprintf(c.sb, "  %s = call %s %s(%s)\n", callReg, retLLVM, sym, strings.Join(callArgs, ", "))
+		if callType != "" {
+			fmt.Fprintf(c.sb, "  %s = call %s %s(%s)\n", callReg, callType, sym, strings.Join(callArgs, ", "))
+		} else {
+			fmt.Fprintf(c.sb, "  %s = call %s %s(%s)\n", callReg, retLLVM, sym, strings.Join(callArgs, ", "))
+		}
 	}
 
 	// Write back pptr/ppptr outputs (load the i8*/i8** and store the i64 back

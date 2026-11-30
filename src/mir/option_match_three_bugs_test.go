@@ -76,9 +76,111 @@ main = () {
 	}
 }
 
+// TestOptionMatchAssignmentUnwrapsPayload pins value-position match capture
+// and direct option-valued calls assigned to plain fields. The destination is
+// plain str/struct, so the stored value must be the payload, not the whole
+// source option. Otherwise LLVM sees an %option-to-%str-long/struct store.
+func TestOptionMatchAssignmentUnwrapsPayload(t *testing.T) {
+	cases := []struct {
+		name string
+		src  string
+	}{
+		{
+			name: "str",
+			src: `get-text = () (out ?str) {
+    out = ok('hello')
+}
+main = () {
+    value = get-text()
+    text = value: {
+        ok -> it
+
+        -> {
+            print('failed')
+            os.exit(1)
+        }
+    }
+    print(text)
+}
+`,
+		},
+		{
+			name: "struct",
+			src: `box {
+    name str
+}
+get-box = () (out ?box) {
+    out = ok(box { name: 'hello' })
+}
+empty-box = () (out box) {
+    out.name = ''
+}
+main = () {
+    value = get-box()
+    result = value: {
+        ok -> it
+
+        -> {
+            print('failed')
+            os.exit(1)
+        }
+    }
+    print(result.name)
+}
+`,
+		},
+		{
+			name: "field-call",
+			src: `box {
+    name str
+}
+get-text = () (out ?str) {
+    out = ok('hello')
+}
+empty-box = () (out box) {
+    out.name = ''
+}
+main = () {
+    result = empty-box()
+    result.name = get-text()
+    print(result.name)
+}
+`,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			mod := lowerForTest(t, tc.src)
+			for _, inst := range mod.Insts {
+				if inst.Op == OpMove && len(inst.Args) == 2 {
+					srcTy := mod.Type(mod.Value(inst.Args[0]).Type)
+					dstTy := mod.Type(mod.Value(inst.Args[1]).Type)
+					if srcTy != nil && srcTy.Kind == KindOption && dstTy != nil && dstTy.Kind != KindOption {
+						t.Fatalf("match assignment stores %s into %s without peeling:\n%s", srcTy.Raw, dstTy.Raw, mod.String())
+					}
+				}
+				if inst.Op == OpSetField && len(inst.Args) == 2 {
+					key, idx, ok := mod.setFieldTarget(inst.Args[0], inst.Str)
+					if !ok || idx >= len(mod.StructFields[key]) {
+						continue
+					}
+					srcTy := mod.Type(mod.Value(inst.Args[1]).Type)
+					dstTy := mod.tyOf(mod.StructFields[key][idx].TypeRaw)
+					if srcTy != nil && srcTy.Kind == KindOption && dstTy != nil && kindOfTy(dstTy) != KindOption {
+						t.Fatalf("field assignment stores %s into %s without peeling:\n%s", srcTy.Raw, dstTy.Raw(), mod.String())
+					}
+				}
+			}
+			if _, err := mod.EmitLLVM(); err != nil {
+				t.Fatalf("EmitLLVM failed: %v\n%s", err, mod.String())
+			}
+		})
+	}
+}
+
 // TestOptionParamMatchPeelsBeforeClone pins bug #3.
 //
-// `g = (r ?str) { r: { ok(s) -> print(s) } }` failed opt-verify with
+// `g = (r ?str) { r: { ok(s) -> print(s) nil -> print('NIL') err -> print('ERR') } }` failed opt-verify with
 // "'%lv' defined with type '%option' but expected '%str-long'". emitMove's
 // borrowed-parameter guard fired on `move str = <param>` and emitted
 // `str_clone(<param>)` — correct when the parameter IS a %str-long, but for a
