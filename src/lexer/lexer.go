@@ -925,6 +925,13 @@ func (l *Lexer) scanToken() (tok Token) {
 	case '@':
 		tok.Type = AT
 		tok.Literal = charLits[l.ch]
+		// `@/mod`（无空格，不允许）与 `@ /mod`（有空格，当前包模块）的空白
+		// 会被 skipWhitespace 吞掉，token 流都是 AT QUO IDENT。这里用现成的
+		// Raw 字段记住「@ 紧贴 /」，parser 据此拒绝无空格形式；不动 Token
+		// 结构，避免 gob 布局连锁改动。
+		if l.peekChar() == '/' {
+			tok.Raw = "@/"
+		}
 	case '~':
 		tok.Type = TILDE
 		tok.Literal = charLits[l.ch]
@@ -952,6 +959,12 @@ func (l *Lexer) scanToken() (tok Token) {
 		}
 		tok.Type = USE
 		tok.Literal = "#"
+		// `#/mod`（无空格，不允许）与 `# /mod`（有空格，当前包模块）必须
+		// 语义不同：skipWhitespace 会让两者 token 流相同，故在此用 Raw 记录
+		// 紧贴的 '/'，交给 parser 拒绝无空格形式。
+		if l.peekChar() == '/' {
+			tok.Raw = "#/"
+		}
 	case '?':
 		if l.peekChar() == '=' {
 			l.readChar()

@@ -678,7 +678,7 @@ dependencies: [
 
 ```no
 ; ✅ допустимо: путь относительно рабочей области
-# /vendor/utils.helper
+# mypkg/vendor/utils.helper
 ; ✅ допустимо: идентификатор удалённого пакета
 # github.com/lizongying/nolang/core.process
 ; ✅ допустимо: стандартная библиотека

@@ -495,7 +495,7 @@ func (a *compileAssembly) mergeNomlModule(use *parser.UseStatement, nomlPath str
 	a.merged.Sem.Merge(modProg.Sem)
 	a.merged.FmtTrivia.Merge(modProg.FmtTrivia)
 	if use.ModuleAlias() == "" {
-		a.loadedUserModules[use.Path] = true
+		a.loadedUserModules[useCacheKey(use)] = true
 	}
 	// 生成物的值名可能是檔名、也可能是頂部註解指定的名字，直接從解析結果取。
 	binding := nomlBindingName(modProg)

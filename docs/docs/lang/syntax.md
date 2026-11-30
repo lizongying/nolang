@@ -430,7 +430,7 @@ result = match-text(/\d+/, text)
 **函數命名慣例（強烈建議）：**
 
 - **不要在函數名前加上模組名前綴**。模組內的函數只需用簡短直觀的名稱，模組前綴由跨模組調用時的 `ShortName.` 自動帶出。例如在 `tail.no` 中定義入口函數 `tail` 而非 `tail-run`，定義輔助函數 `atoi` 而非 `tail-atoi`。這樣程式碼更簡潔，跨模組調用時形如 `tail.tail()` 也更直觀。
-- **入口函數**建議直接使用模組名本身（如 `ping.no` → `ping`、`cat.no` → `cat`）。跨模組導入形如 `# /src/tail.tail`。
+- **入口函數**建議直接使用模組名本身（如 `ping.no` → `ping`、`cat.no` → `cat`）。目前包內跨模組導入形如 `# /src/tail.tail`（跨包則用 `# mypkg/src/tail.tail`）。
 - **注意避開關鍵字**：`awy`（協程組關鍵字）、`match`（條件匹配關鍵字）等不能用作函數名。`run` 已移除，可作普通識別符。
 - **`main` 是保留名，不可用作函數名**：Nolang 的程式入口由**頂層語句自動合成**（見 `hir2mir.synthesizeMainForTopLevel`），因此無需、也**不允許**顯式定義 `main`。一旦出現 `main = (...) { }`——包含方法 `recv.main`、嵌套在其它函數內的 `main`——編譯器直接報錯（`'main' is a reserved name and cannot be used as a function name`）。要作為入口，把陳述直接寫在頂層即可。
 
@@ -3958,7 +3958,9 @@ utils/
 # std/math.add
 ; 遠程模塊（非std/開頭）
 # github.com/utils/math.add
-; 本地模塊，必須/開頭
+; 本地套件模塊（以包名開頭）
+# mypkg/utils/math.add
+; 目前包內模塊（# 後有空格，緊接 /）
 # /utils/math.add
 ; 別名
 # std/math.add a
@@ -3966,9 +3968,11 @@ utils/
 ; ── 以下為舊式語法（deprecated，仍可使用但不推薦）──
 ; use std/math.add
 ; use github.com/utils/math.add
-; use /utils/math.add
+; use mypkg/utils/math.add
 ; use std/math.add a
 ```
+
+> **路徑形式**：`# /mod`（`#` 後**有空格**、緊接 `/`）是目前包的模組，由含本檔的 `package.noml` 目錄解析；與 `# mod/mod`（包名路徑）及無空格的 `#/mod`（CLI 拒絕）不同。`@ /mod` 導出同理；`no fmt` 會保留有空格形式。
 
 #### 直接引入 `.noml` 設定檔
 

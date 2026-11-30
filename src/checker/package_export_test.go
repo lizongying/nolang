@@ -39,10 +39,10 @@ func TestResolvePackageExport(t *testing.T) {
 		libSource  string
 		importPath string
 	}{
-		{"bare export default alias", "@ /foo/src/assert\n", "test/assert"},
-		{"explicit alias", "@ /foo/src/assert assert\n", "test/assert"},
-		{"multi-segment alias", "@ /foo/src/assert test/assert\n", "test/assert"},
-		{"direct package path", "@ /foo/src/assert\n", "test/src/assert"},
+		{"bare export default alias", "@/foo/src/assert\n", "test/assert"},
+		{"explicit alias", "@/foo/src/assert assert\n", "test/assert"},
+		{"multi-segment alias", "@/foo/src/assert test/assert\n", "test/assert"},
+		{"direct package path", "@/foo/src/assert\n", "test/src/assert"},
 		{"workspace alias path", "@ test/src/assert\n", "test/assert"},
 		{"package.noml name path", "@ foo/src/assert\n", "test/assert"},
 		{"package name direct path", "@ foo/src/assert\n", "test/src/assert"},
@@ -62,7 +62,7 @@ func TestResolvePackageExport(t *testing.T) {
 // TestResolvePackageExportRejectsNonModuleExport 確認 `@ path.fn alias` 是符號
 // 匯出，不能被當成模組別名解析（否則 `# test/assert.eq` 會載入錯誤模組）。
 func TestResolvePackageExportRejectsNonModuleExport(t *testing.T) {
-	ws := writeTestWorkspace(t, "@ /foo/src/assert.check assert\n")
+	ws := writeTestWorkspace(t, "@/foo/src/assert.check assert\n")
 	if got := ResolvePackageExport("test/assert", ws); got != "" {
 		t.Fatalf("symbol export must not resolve as module alias, got %q", got)
 	}
@@ -80,7 +80,7 @@ func TestFilterByExportsKeepsTransitiveFieldTypes(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(modPath), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(libPath, []byte("@ /pkg/src/types.make\n"), 0o644); err != nil {
+	if err := os.WriteFile(libPath, []byte("@/pkg/src/types.make\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	prog := mustParse(t, `kind {
@@ -127,7 +127,7 @@ func TestFilterByExportsKeepsPrivateStateAndMethods(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(modPath), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(libPath, []byte("@ /pkg/src/parser.parse\n"), 0o644); err != nil {
+	if err := os.WriteFile(libPath, []byte("@/pkg/src/parser.parse\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	prog := mustParse(t, `state {
@@ -180,7 +180,7 @@ unused = () (out i64) {
 // TestResolvePackageExportNoAlias 確認非工作區別名（如一般 URL 風格導入）
 // 不會被此解析器攔截，交由原有的依賴解析鏈處理。
 func TestResolvePackageExportNoAlias(t *testing.T) {
-	ws := writeTestWorkspace(t, "@ /foo/src/assert\n")
+	ws := writeTestWorkspace(t, "@/foo/src/assert\n")
 	for _, p := range []string{"github.com/x/y", "assert", "std/err"} {
 		if got := ResolvePackageExport(p, ws); got != "" {
 			t.Errorf("ResolvePackageExport(%q) = %q, want empty", p, got)
@@ -199,7 +199,7 @@ func TestResolvePackageExportNoAlias(t *testing.T) {
 func TestValidateExportPathsInLib(t *testing.T) {
 	root := t.TempDir()
 	lib := filepath.Join(root, "lib.no")
-	if err := os.WriteFile(lib, []byte("@ /foo/src/assert\n"), 0o644); err != nil {
+	if err := os.WriteFile(lib, []byte("@/foo/src/assert\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 

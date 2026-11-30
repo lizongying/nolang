@@ -15,16 +15,17 @@ type (
 )
 
 var (
-	LoadPackage             = pkg.LoadPackage
-	NewDependencyGraph      = pkg.NewDependencyGraph
-	LoadLockFile            = pkg.LoadLockFile
-	PackageShortName        = pkg.PackageShortName
-	NoHomeDir               = pkg.NoHomeDir
-	GetStdSourceDir         = pkg.GetStdSourceDir
-	GetStdSourceFile        = pkg.GetStdSourceFile
-	GetSourceDir            = pkg.GetSourceDir
-	DownloadPackage         = pkg.DownloadPackage
-	FindWorkspaceRoot       = pkg.FindWorkspaceRoot
-	FindPackageRoot         = pkg.FindPackageRoot
-	ResolveToWorkspaceRoot  = pkg.ResolveToWorkspaceRoot
+	LoadPackage                 = pkg.LoadPackage
+	NewDependencyGraph          = pkg.NewDependencyGraph
+	LoadLockFile                = pkg.LoadLockFile
+	PackageShortName            = pkg.PackageShortName
+	NoHomeDir                   = pkg.NoHomeDir
+	GetStdSourceDir             = pkg.GetStdSourceDir
+	GetStdSourceFile            = pkg.GetStdSourceFile
+	GetSourceDir                = pkg.GetSourceDir
+	DownloadPackage             = pkg.DownloadPackage
+	FindWorkspaceRoot           = pkg.FindWorkspaceRoot
+	FindPackageRoot             = pkg.FindPackageRoot
+	ResolveCurrentPackageModule = pkg.ResolveCurrentPackageModule
+	ResolveToWorkspaceRoot      = pkg.ResolveToWorkspaceRoot
 )

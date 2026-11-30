@@ -655,6 +655,7 @@ Répertoire du cache AST : %s
   'k3xq7vna': 'builtin %s : récepteur ou source manquant'
   'k72ohub0': 'net-send : aucun emplacement de résultat'
   'k7m2q9xa': '__join-push: handle de tâche manquant'
+  'k7qz4n2m': 'import %q : impossible de résoudre le module du paquet courant sans chemin source'
   'k8je3usi': '%s existe déjà et n’est pas un module ES (pas de "type": "module") ; émettez la sortie en .mjs à la place (no build --js -o out.mjs)'
   'k9179drd': '“%s” est une fonction et doit être appelée ; vouliez-vous %s(...) ?'
   'kfxfk3n1': 'Si aucun fichier/répertoire n\'est donné et que stdin est un terminal :'

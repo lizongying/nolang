@@ -465,6 +465,20 @@ func resolveUseModule(use *parser.UseStatement, p *pkg.Package, rootDir string) 
 // the raw module file directly (bypassing lib.no export filtering).
 func resolveModuleFilePath(use *parser.UseStatement, p *pkg.Package, rootDir string) string {
 	path := use.Path
+	wsRoot := ""
+	if p != nil {
+		wsRoot = p.WorkspaceRoot()
+	}
+	if wsRoot == "" && rootDir != "" {
+		if ws, ok := pkg.FindWorkspaceRoot(rootDir); ok {
+			wsRoot = ws
+		}
+	}
+	// `# /mod`：`#` 後有空格，Path 不帶前導 `/`，表示目前 package 的模組。
+	// 無空格的 `#/mod`（Path 以 '/' 開頭）是不允許的寫法，CLI 嚴格模式拒絕。
+	if use.CurrentPackage {
+		return pkg.ResolveCurrentPackageModule(rootDir, wsRoot, path)
+	}
 	// Local module paths (starting with /)
 	if strings.HasPrefix(path, "/") {
 		var baseDir string
@@ -496,15 +510,6 @@ func resolveModuleFilePath(use *parser.UseStatement, p *pkg.Package, rootDir str
 	// 工作區套件別名 + lib.no 模組級匯出（`# test/assert`）。
 	// 必須在最後的「直接拼 <ws>/<path>.no」之前：那條路徑會把 `test` 當成
 	// 普通目錄，找不到 test/assert.no 就報錯，完全看不到 lib.no 的映射。
-	wsRoot := ""
-	if p != nil {
-		wsRoot = p.WorkspaceRoot()
-	}
-	if wsRoot == "" && rootDir != "" {
-		if ws, ok := pkg.FindWorkspaceRoot(rootDir); ok {
-			wsRoot = ws
-		}
-	}
 	if resolved := ResolvePackageExport(path, wsRoot); resolved != "" {
 		return resolved
 	}
@@ -573,7 +578,7 @@ func ResolvePackageExport(importPath, workspaceRoot string) string {
 		if exportAlias != rest && exportAlias != importPath {
 			continue
 		}
-		if modFile := resolveExportModuleFile(es.Path, pkgDir, workspaceRoot); modFile != "" {
+		if modFile := resolveExportModuleFile(es.Path, pkgDir, workspaceRoot, es.CurrentPackage, libPath); modFile != "" {
 			return modFile
 		}
 	}
@@ -584,10 +589,14 @@ func ResolvePackageExport(importPath, workspaceRoot string) string {
 // 包名前綴（`@ test/src/assert`）是正式寫法：首段經 ResolveWorkspaceAlias
 // 解析成套件目錄，其餘段相對於該目錄；無包名的裸路徑（`src/assert`）仍按
 // 包目錄相對解析，向舊寫法相容。`/` 前綴只在寬鬆模式（編譯器測試夾具）保留。
+// currentPackage 為真時（`@/mod`）改以 lib.no 所在的 package 根為基準。
 // `std/` 由 StdFS 處理，不經過本解析函式。
-func resolveExportModuleFile(exportPath, pkgDir, workspaceRoot string) string {
+func resolveExportModuleFile(exportPath, pkgDir, workspaceRoot string, currentPackage bool, sourceFile string) string {
 	var full string
 	switch {
+	case currentPackage:
+		// `@ /mod`：相對於 lib.no 所在的 package 根，而不是 workspace 根。
+		return pkg.ResolveCurrentPackageModule(sourceFile, pkgDir, exportPath)
 	case strings.HasPrefix(exportPath, "/"):
 		full = filepath.Join(workspaceRoot, strings.TrimPrefix(exportPath, "/"))
 	case strings.HasPrefix(exportPath, "std/") || exportPath == "std":
@@ -614,7 +623,8 @@ func resolveExportModuleFile(exportPath, pkgDir, workspaceRoot string) string {
 }
 
 // ValidateExportPathsInLib 在 CLI 嚴格模式下檢查 lib.no 的 `@` 導出路徑必須
-// 以包名開頭（禁止 `@ /local/path`）。寬鬆模式（編譯器自身測試夾具）直接放行。
+// 以包名開頭（禁止 `@ /local/path`）。無空格的 `@/mod` 是當前包模組，parser
+// 已去掉 Path 前導 '/'，不受本規則攔截。寬鬆模式（編譯器自身測試夾具）直接放行。
 // 解析失敗（lib.no 不存在 / 語法錯）時保持靜默，由既有診斷通道負責。
 func ValidateExportPathsInLib(libPath string) error {
 	if !pkg.EnforcePackagePaths() {

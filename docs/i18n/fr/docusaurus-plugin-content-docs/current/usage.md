@@ -657,7 +657,7 @@ Dans le code source, il n'est pas permis d'écrire directement un import avec un
 
 ```no
 ; ✅ autorisé : chemin relatif à l'espace de travail
-# /vendor/utils.helper
+# mypkg/vendor/utils.helper
 ; ✅ autorisé : identifiant de paquet distant
 # github.com/lizongying/nolang/core.process
 ; ✅ autorisé : bibliothèque standard

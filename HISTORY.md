@@ -1,5 +1,15 @@
 # 更新日誌
 
+## v0.4.44
+
+- feat(parser): add spaced `# /mod` and `@ /mod` forms that reference the current package module
+- feat(build): resolve current-package module paths against the containing package root in native and JS backends
+- feat(checker): validate current-package exports and imports through a dedicated strict path branch
+- feat(fmt): preserve and round-trip the spaced current-package form without collapsing it into package-name paths
+- docs: document current-package module paths in the language guide, i18n copies and agent skill references
+- chore(i18n): add locale diagnostics for unresolvable current-package imports
+- test: cover current-package parsing, HIR flags, formatting and path resolution
+
 ## v0.4.43
 
 - fix(test): derive loopback test ports from process pid so concurrent test-std runs no longer collide on fixed 39211-39224 sockets

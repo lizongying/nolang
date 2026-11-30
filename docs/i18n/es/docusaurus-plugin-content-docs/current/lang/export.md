@@ -21,7 +21,8 @@ Nolang usa la palabra clave `@` en el archivo `lib.no` de la raíz del paquete p
 
 ## Reglas
 
-- **Las rutas deben empezar por un nombre de paquete**; ya no se permiten direcciones locales relativas al workspace como `@ /local/path` (misma regla que las importaciones `#`).
+- **Las rutas deben empezar por un nombre de paquete**; ya no se permiten direcciones locales sin espacio como `@/local/path` (misma regla que las importaciones `#`).
+- **La forma con espacio significa "paquete actual"**: `@ /mod` (con un espacio entre `@` y `/`) exporta `mod.no` del paquete que contiene `lib.no`; no es `@ mod/mod` ni el rechazado `@/mod` (sin espacio). Del mismo modo, `# /mod` importa un módulo del paquete actual. `no fmt` conserva la forma con espacio.
 - Las sentencias de exportación **solo** se pueden escribir en el archivo `lib.no` de la raíz del paquete (la única excepción es la sección siguiente, «Alias invocables globales»)
 - Un elemento exportado por línea
 - **Exportación de símbolo** `@ path.func [alias]`: exporta una función, constante o enumeración del módulo

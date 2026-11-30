@@ -18,13 +18,13 @@ func parseExportSrc(src string) []string {
 //
 // 背景：過去此寫法被解析期錯誤 lgxbfk9a 拒絕（consumers 都以有符號名為前提，
 // Function 為空的宣告會被全部跳過）。但包級 lib.no 需要它來聲明「這個包導出
-// 某個模組」：`@ /test/src/assert` 等價於 `@ /test/src/assert assert`，
+// 某個模組」：`@/test/src/assert` 等價於 `@/test/src/assert assert`，
 // 讓 `# test/assert` 可以導入。現在全局放寬，語義由 checker/build 的
 // lib.no 解析鏈賦予；hir/mir 仍不把它註冊成 callable alias。
 func TestExportWithoutSymbolAccepted(t *testing.T) {
 	cases := map[string]string{
 		"bare path":        "@ std/txt\n",
-		"bare path slash":  "@ /std/txt\n",
+		"bare path slash":  "@/std/txt\n",
 		"path with dots":   "@ github.com/x/y\n",
 		"trailing newline": "@ std/txt\n\n",
 	}
@@ -41,9 +41,9 @@ func TestExportWithoutSymbolAccepted(t *testing.T) {
 // `# test/assert` 可以按這個名字導入模組（見 checker.ResolvePackageExport）。
 func TestExportMultiSegmentAlias(t *testing.T) {
 	cases := map[string]string{
-		"bare module + multi alias": "@ /test/src/assert test/assert\n",
-		"explicit as + multi alias": "@ /test/src/assert as test/assert\n",
-		"symbol + single alias":     "@ /test/src/assert.eq assert-eq\n",
+		"bare module + multi alias": "@/test/src/assert test/assert\n",
+		"explicit as + multi alias": "@/test/src/assert as test/assert\n",
+		"symbol + single alias":     "@/test/src/assert.eq assert-eq\n",
 	}
 	for name, src := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -52,7 +52,7 @@ func TestExportMultiSegmentAlias(t *testing.T) {
 			}
 		})
 	}
-	p := New(lexer.New("@ /test/src/assert test/assert\n"))
+	p := New(lexer.New("@/test/src/assert test/assert\n"))
 	prog := p.ParseProgram()
 	if len(p.Errors()) != 0 {
 		t.Fatalf("parse errors: %v", p.Errors())
@@ -84,10 +84,10 @@ func TestExportWithSymbolAccepted(t *testing.T) {
 		"symbol":                       "@ std/err.new\n",
 		"symbol + alias":               "@ std/err.new err\n",
 		"symbol + as alias":            "@ std/err.new as err\n",
-		"symbol on slash path":         "@ /src/utils.greet a\n",
-		"symbol that is a struct":      "@ /example/mysql-driver/src/mysql.db-mysql\n",
-		"alias only, no symbol (as)":   "@ /cfg/server as cfg\n",
-		"alias only, no symbol (bare)": "@ /cfg/server cfg\n",
+		"symbol on slash path":         "@/src/utils.greet a\n",
+		"symbol that is a struct":      "@/example/mysql-driver/src/mysql.db-mysql\n",
+		"alias only, no symbol (as)":   "@/cfg/server as cfg\n",
+		"alias only, no symbol (bare)": "@/cfg/server cfg\n",
 	}
 	for name, src := range cases {
 		t.Run(name, func(t *testing.T) {

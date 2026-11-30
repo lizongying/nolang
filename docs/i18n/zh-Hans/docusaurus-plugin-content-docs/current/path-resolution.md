@@ -12,6 +12,7 @@ sidebar_position: 99
 
 - "工作区根目录" = `workspace.noml` 所在目录，即 `pkg.WorkspaceRoot()`。
   注意：`package.noml` 所在目录是**包根目录**（`pkg.RootDir`），二者不是同一层——工作区根在上层（含 `workspace.noml`，可包含多个包），包根是具体**包**的目录（含 `package.noml`），包内包含若干**模块**（`.no` 源文件）。不要混淆。
+- **唯一例外：`# /mod` / `@ /mod`（符号后有空格、紧贴 `/`）**表示当前包的模块，基准是含源档 / `lib.no` 的**包根目录**，由 `pkg.ResolveCurrentPackageModule` 解析后同样 `filepath.Clean`。这只是把「当前包」写短的显式语法，**不是**回到「相对当前源文件目录」：`# mod/mod` 仍走包名 / 工作区根，无空格的 `#/mod` 与 `@/mod` 在 CLI 严格模式被拒绝。
 - 解析后做规范化（`filepath.Clean`、去 `.`/`..`、统一分隔符），得到**全局唯一**的规范路径，
   作为模块加载、缓存键、AST/语义归属的唯一标识。
 - 该规范路径是 `lexer.tokenCache` 与 `checker.parseProgramFileCache` 缓存键的**路径分量**。

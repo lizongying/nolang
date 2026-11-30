@@ -21,7 +21,8 @@ Nolang uses the `@` keyword in the package root `lib.no` file to declare exporte
 
 ## Rules
 
-- **Paths must start with a package name**; workspace-relative local addresses such as `@ /local/path` are no longer allowed (same rule as `#` imports).
+- **Paths must start with a package name**; no-space local addresses such as `@/local/path` are no longer allowed (same rule as `#` imports).
+- **Spaced slash means "current package"**: `@ /mod` (a space between `@` and `/`) exports `mod.no` from the package containing `lib.no` — not `@ mod/mod`, and not the no-space `@/mod` (rejected by the CLI). Likewise `# /mod` imports a module from the current package. `no fmt` preserves the spaced form.
 - Export statements can **only** be written in the package root `lib.no` file (the one exception is the next section, "Global callable aliases")
 - One export item per line
 - **Symbol export** `@ path.func [alias]` exports a function, constant or enum from the module
@@ -37,6 +38,7 @@ Nolang uses the `@` keyword in the package root `lib.no` file to declare exporte
 @ package-name/src/utils.greet a
 @ package-name/src/utils.hello b
 @ package-name/src/math.pi
+@ /src/utils.hello h     ; module inside the current package (same target as the line above)
 ```
 
 ```no

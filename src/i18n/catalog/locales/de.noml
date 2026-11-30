@@ -650,6 +650,7 @@ AST-Cache-Verzeichnis: %s
   'k3xq7vna': 'builtin %s: Empfänger oder Quelle fehlt'
   'k72ohub0': 'net-send: kein Ergebnis-Slot'
   'k7m2q9xa': '__join-push: fehlendes Task-Handle'
+  'k7qz4n2m': 'Import %q: aktuelles Paket-Modul kann ohne Quellpfad nicht aufgelöst werden'
   'k8je3usi': '%s existiert bereits und ist kein ES-Modul (kein "type": "module"); geben Sie die Ausgabe stattdessen als .mjs aus (no build --js -o out.mjs)'
   'k9179drd': '\'%s\' ist eine Funktion und muss aufgerufen werden; meinten Sie %s(...)?'
   'kfxfk3n1': 'Ohne Datei-/Verzeichnisangabe und stdin ist ein Terminal:'

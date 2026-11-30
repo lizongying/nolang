@@ -650,6 +650,7 @@ AST 缓存目录: %s
   'k3xq7vna': 'builtin %s: 缺少接收者或来源'
   'k72ohub0': 'net-send: 没有结果槽位'
   'k7m2q9xa': '__join-push: 缺少任务句柄'
+  'k7qz4n2m': 'import %q: 无法确定当前包模块（缺少源文件路径）'
   'k8je3usi': '%s 已存在且不是 ES 模块（没有 "type": "module"）；请改为输出 .mjs（no build --js -o out.mjs）'
   'k9179drd': '“%s” 是函数，必须调用；是否想写 %s(...)?'
   'kfxfk3n1': '未指定文件/目录且标准输入是终端时：'

@@ -70,7 +70,7 @@ atoi = (s str) (v i64) {
 跨模組導入時也保持一致：
 
 ```no
-; ✅ 簡潔直觀
+; ✅ 簡潔直觀（目前包內模組，# 後有空格）
 # /src/tail.tail
 # /src/mktemp.mktemp
 ```

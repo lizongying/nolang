@@ -21,7 +21,8 @@ Nolang utilise le mot-clé `@` dans le fichier `lib.no` à la racine du paquet p
 
 ## Règles
 
-- **Les chemins doivent commencer par un nom de paquet** ; les adresses locales relatives à l'espace de travail comme `@ /local/path` ne sont plus autorisées (même règle que les imports `#`).
+- **Les chemins doivent commencer par un nom de paquet** ; les adresses locales sans espace comme `@/local/path` ne sont plus autorisées (même règle que les imports `#`).
+- **La forme avec espace signifie « paquet courant »** : `@ /mod` (un espace entre `@` et `/`) exporte `mod.no` du paquet contenant `lib.no` ; ce n'est ni `@ mod/mod`, ni `@/mod` (sans espace, rejeté). De même, `# /mod` importe un module du paquet courant. `no fmt` préserve la forme avec espace.
 - Les instructions d'export ne peuvent **être écrites que** dans le fichier `lib.no` à la racine du paquet (la seule exception est la section suivante, « Aliases appelables globaux »)
 - Un élément exporté par ligne
 - **Export de symbole** `@ path.func [alias]` : exporte une fonction, une constante ou une énumération du module

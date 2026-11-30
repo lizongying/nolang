@@ -655,6 +655,7 @@ AST cache directory: %s
   'k3xq7vna': 'builtin %s: missing receiver or source'
   'k72ohub0': 'net-send: no result slot'
   'k7m2q9xa': '__join-push: missing task handle'
+  'k7qz4n2m': 'import %q: cannot resolve current-package module without a source path'
   'k8je3usi': '%s already exists and is not an ES module (no "type": "module"); emit the output as .mjs instead (no build --js -o out.mjs)'
   'k9179drd': '\'%s\' is a function and must be called; did you mean %s(...)?'
   'kfxfk3n1': 'When no file/dir is given and stdin is a terminal:'

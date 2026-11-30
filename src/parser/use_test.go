@@ -19,17 +19,17 @@ func TestUseSyntax(t *testing.T) {
 		{"# std/math.add as alias1", "std/math", "add", "alias1", true},
 		{"# github.com/utils/math.add", "github.com/utils/math", "add", "", false},
 		{"# github.com/utils/math.add as alias2", "github.com/utils/math", "add", "alias2", true},
-		{"# /utils/math.add", "/utils/math", "add", "", false},
+		{"#/utils/math.add", "/utils/math", "add", "", false},
 		{"# fab.fib", "fab", "fib", "", false},
 		{"# fmt", "fmt", "", "", false},
 		// regression: keyword as path segment should be accepted
 		// `run` and `chan` are keyword tokens but should be valid path segments.
-		// `# /nonpm/src/run` imports the module `/nonpm/src/run` (no function name).
-		{"# /nonpm/src/run", "/nonpm/src/run", "", "", false},
+		// `#/nonpm/src/run` imports the module `/nonpm/src/run` (no function name).
+		{"#/nonpm/src/run", "/nonpm/src/run", "", "", false},
 		{"# mymod.run", "mymod", "run", "", false},
-		{"# /path/to/chan", "/path/to/chan", "", "", false},
-		{"# /nonpm/src.run", "/nonpm/src", "run", "", false},
-		{"# /nonpm/src.run as runner", "/nonpm/src", "run", "runner", true},
+		{"#/path/to/chan", "/path/to/chan", "", "", false},
+		{"#/nonpm/src.run", "/nonpm/src", "run", "", false},
+		{"#/nonpm/src.run as runner", "/nonpm/src", "run", "runner", true},
 		// ESM third-party imports (# npm/<specifier>[.fn][as alias]).
 		{"# npm/lodash", "npm/lodash", "", "", false},
 		{"# npm/lodash.get", "npm/lodash", "get", "", false},

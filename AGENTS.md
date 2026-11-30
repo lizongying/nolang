@@ -563,15 +563,21 @@ c = a + b #{overflow=wrap}
 # std/math.add; std 模块
 # github.com/utils/math.add; 远程模块
 # nosql/src/ast; 本地套件模块（以包名开头）
+# /src/ast; 当前包内的模块（# 后有空格，紧跟 /）
 # std/math.add a; 别名
 ```
 
-- 🔴 **本地路径必须以包名开头**：`#` 导入与 `@` 导出都不接受 `/` 开头的 workspace 相对
-  地址（`# /test/src/assert`、`@ /test/src/assert` 已被 CLI build/run/test/vet 拒绝）。
+- 🔴 **本地路径必须以包名开头**：`#` 导入与 `@` 导出都不接受**无空格紧贴符号的** `/`
+  开头地址（`#/test/src/assert`、`@/test/src/assert` 已被 CLI build/run/test/vet 拒绝）。
   包名取自包自身 `package.noml` 的 `name`，`workspace.noml` 的映射可覆盖；例如
   `test/lib.no` 应写 `@ test/src/assert`，外部写 `# test/assert` 或 `# test/src/assert`。
-- 导出写在包根目录的 `lib.no`，一行一項：`@ <包名>/<模块路径>[.函数] [别名]`；
-  模块级导出（无 `.函数`）可用多段别名（`@ test/src/assert test/assert`）。
+- 🔴 **空格紧贴形式表示当前包**：`# /mod` / `@ /mod`（`#`/`@` 后**有空格**且紧跟 `/`）
+  指「当前 package 内的模块」，路径相对含本档的 `package.noml` 目录解析；它**不是**
+  `# mod/mod`、`@ mod/mod`，也**不是**无空格的 `#/mod`、`@/mod`（后者被 CLI 拒绝）。
+  `no fmt` 会保留这个有空格形式，不得正规化成包名写法。
+- 导出写在包根目录的 `lib.no`，一行一項：`@ <包名>/<模块路径>[.函数] [别名]`
+  或 `@ /<模块路径>[.函数] [别名]`（当前包）；模块级导出（无 `.函数`）可用多段别名
+  （`@ test/src/assert test/assert`、`@ /src/assert test/assert`）。
 - 标准库模块由编译器自动加载，**无需显式导入**——跨模块调用直接用 `ShortName.` 前缀
   （如 `math.PI`、`fs.open`、`sha256.sha256`）。**不要重新添加裸 `# std/fmt`**（`no fmt` 会自动清理）。
 - `ShortName` 是模块路径最后一段：`std/crypto/sha256.no` → `sha256`。

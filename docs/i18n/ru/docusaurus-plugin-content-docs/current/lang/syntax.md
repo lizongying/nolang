@@ -3928,6 +3928,8 @@ utils/
 ; use std/math.add a
 ```
 
+> **Path forms:** `# /mod` (with a space after `#`, immediately followed by `/`) is a module of the **current package**, resolved from the containing `package.noml`. It is distinct from `# mod/mod` (package-name path) and the no-space `#/mod` (rejected by the CLI). `@ /mod` follows the same rule for exports; `no fmt` preserves the spaced form.
+
 #### Прямой импорт конфигурационного файла `.noml`
 
 Файл `.noml` можно импортировать напрямую через `#`: порядок разбора сначала ищет `.no` с тем же именем, а если не находит — `.noml`. После импорта

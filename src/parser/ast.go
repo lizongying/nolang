@@ -642,6 +642,11 @@ type UseStatement struct {
 	Function  string // 函數名
 	Alias     string // 可選別名（空 = 不使用別名）
 	AsKeyword bool   // true if alias used 'as' keyword (e.g., "# path.fn as alias")
+	// CurrentPackage 表示源碼寫成 `#/mod`（`#` 後**緊貼** `/`）：_path_
+	// 是當前 package（含本檔的 package.noml 目錄）內的模組，不含包名前綴。
+	// 與 `# /mod`（有空格、舊 workspace 本地路徑，CLI 嚴格模式拒絕）不同，
+	// 因此不能只用 Path 前綴 '/' 區分。Raw 形式的 Path 保持不帶前導 '/'。
+	CurrentPackage bool
 	CommentedNode
 }
 
@@ -676,6 +681,10 @@ type ExportStatement struct {
 	Function  string // 函數/常量/枚舉名
 	Alias     string // 可選別名（空 = 不使用別名）
 	AsKeyword bool   // true if alias used 'as' keyword (e.g., "@ path.fn as alias")
+	// CurrentPackage 表示源碼寫成 `@/mod`（`@` 後**緊貼** `/`）：導出的是
+	// 當前 package 內的模組。與 `@ /mod`（舊 workspace 本地路徑，CLI 拒絕）
+	// 及 `@ pkg/mod`（包名路徑）三者互斥。Path 不帶前導 '/'。
+	CurrentPackage bool
 	CommentedNode
 }
 

@@ -392,7 +392,13 @@ func (f *formatter) annotationStatementEmits(s *parser.AnnotationStatement) bool
 }
 
 func (f *formatter) formatUseStatement(s *parser.UseStatement) {
-	f.write("# ")
+	// 當前包模組寫作 `# /mod`（`#` 後**有空格**，'/' 不進 Path）；不得
+	// 正規化成 `# mod`（會被當成包名導入），也不得改寫成無空格的 `#/mod`。
+	if s.CurrentPackage {
+		f.write("# /")
+	} else {
+		f.write("# ")
+	}
 	f.write(s.Path)
 	if s.Function != "" {
 		f.write(".")
@@ -409,7 +415,11 @@ func (f *formatter) formatUseStatement(s *parser.UseStatement) {
 }
 
 func (f *formatter) formatExportStatement(s *parser.ExportStatement) {
-	f.write("@ ")
+	if s.CurrentPackage {
+		f.write("@ /")
+	} else {
+		f.write("@ ")
+	}
 	f.write(s.Path)
 	if s.Function != "" {
 		f.write(".")

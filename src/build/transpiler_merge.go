@@ -270,7 +270,7 @@ func (a *compileAssembly) processUseAndMerge(use *parser.UseStatement, direct bo
 			return nil
 		}
 	}
-	if use.ModuleAlias() == "" && a.loadedUserModules[use.Path] {
+	if use.ModuleAlias() == "" && a.loadedUserModules[useCacheKey(use)] {
 		return nil
 	}
 	// `.noml` 直接引入：結構體名就是文件名，不參與模組前綴（見 noml_import.go
@@ -296,7 +296,7 @@ func (a *compileAssembly) processUseAndMerge(use *parser.UseStatement, direct bo
 	}
 	// 解析模組的源碼檔案路徑，供 vet lint 歸因使用。
 	// std/ 模組 → GetStdSourceFile；用戶模組 → workspace 根目錄解析。
-	modFile := resolveModuleFile(use.Path, t.workspaceRoot())
+	modFile := t.moduleFilePathForUse(use)
 	if direct {
 		modProg, err = t.filterPackageExports(modProg, modFile)
 		if err != nil {
@@ -308,6 +308,18 @@ func (a *compileAssembly) processUseAndMerge(use *parser.UseStatement, direct bo
 		useModShort = moduleAlias
 	}
 	return a.mergeLoadedModule(use, modProg, useModShort, modFile, false)
+}
+
+// useCacheKey 給去重集合用：`#/mod`（目前包模組）與 `# mod`（包名 mod）的
+// Path 可能相同，不能共用同一個 key，否則其中一個會被靜默跳過。
+func useCacheKey(use *parser.UseStatement) string {
+	if use == nil {
+		return ""
+	}
+	if use.CurrentPackage {
+		return "@/" + use.Path
+	}
+	return use.Path
 }
 
 // moduleShortSegment 回傳模組路徑的最後一段（deep/util → util）。
@@ -361,7 +373,7 @@ func (a *compileAssembly) mergeASTPackageModules(use *parser.UseStatement, tool 
 		}
 	}
 	if use.ModuleAlias() == "" {
-		a.loadedUserModules[use.Path] = true
+		a.loadedUserModules[useCacheKey(use)] = true
 	}
 	return nil
 }
@@ -380,7 +392,7 @@ func (a *compileAssembly) mergeLoadedModule(use *parser.UseStatement, modProg *p
 	a.merged.Sem.Merge(modProg.Sem)
 	a.merged.FmtTrivia.Merge(modProg.FmtTrivia)
 	if use.ModuleAlias() == "" {
-		a.loadedUserModules[use.Path] = true
+		a.loadedUserModules[useCacheKey(use)] = true
 	}
 	if strings.HasPrefix(use.Path, "std/") || use.Path == "std" {
 		a.explicitStdModules[use.Path] = true
@@ -415,7 +427,7 @@ func (a *compileAssembly) mergeLoadedModule(use *parser.UseStatement, modProg *p
 	}
 	for _, ms := range modProg.Statements {
 		if nestedUse, ok := ms.(*parser.UseStatement); ok {
-			if nestedUse.ModuleAlias() == "" && a.loadedUserModules[nestedUse.Path] {
+			if nestedUse.ModuleAlias() == "" && a.loadedUserModules[useCacheKey(nestedUse)] {
 				continue
 			}
 			a.pendingUses = append(a.pendingUses, nestedUse)

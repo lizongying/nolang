@@ -21,7 +21,10 @@ Nolang 使用 `@` 關鍵字在包的根目錄 `lib.no` 文件中聲明導出項�
 
 ## 規則
 
-- **路徑必須以包名開頭**；`@ /local/path` 這類工作區相對本地地址已禁止（`#` 導入同規則）。
+- **路徑必須以包名開頭**；無空格緊貼的 `@/local/path` 這類地址已禁止（`#` 導入同規則）。
+- **空格緊貼形式表示當前包**：`@ /mod`（`@` 後**有空格**且緊接 `/`）導出當前 package 內的
+  `mod.no`，路徑以含 `lib.no` 的 `package.noml` 目錄為基準；它既不是 `@ mod/mod`，
+  也不是無空格的 `@/mod`（被 CLI 拒絕）。同理 `# /mod` 是導入當前包的模組。`no fmt` 會保留有空格形式。
 - 導出語句**只能**寫在包根目錄的 `lib.no` 文件中（唯一例外見下節「全域可呼叫別名」）
 - 一行一個導出項
 - **符號導出** `@ path.func [alias]`：導出模塊中的函數、常量、枚舉等最終符號
@@ -40,6 +43,7 @@ Nolang 使用 `@` 關鍵字在包的根目錄 `lib.no` 文件中聲明導出項�
 @ package-name/src/utils.greet a
 @ package-name/src/utils.hello b
 @ package-name/src/math.pi
+@ /src/utils.hello h; 目前包內模組（等價於上一行的 @ package-name/src/utils.hello）
 ```
 
 ```no

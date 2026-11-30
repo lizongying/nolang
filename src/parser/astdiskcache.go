@@ -445,7 +445,10 @@ import (
 // 2026-11-28.2：resolveReceiverType 現在解析 identifier.field，讓結構欄位上的
 // 容器方法取得回傳型別；舊 blob 可能缺少這批推斷事實，重用會讓 option 算術
 // value match 失去合成主語與型別固定的 it，故必 bump。
-const ASTVersion = "2026-11-28.2"
+// 2026-11-30.1：UseStatement / ExportStatement 新增 CurrentPackage 欄位，
+// 用來區分 `# /mod`（當前包模組）與 `# mod`（包名路徑）；gob 配置
+// 改變，舊 blob 解不出新欄位，故必 bump。
+const ASTVersion = "2026-11-30.1"
 
 // UserASTCache is Tier 1 of the incremental-build AST cache: an on-disk,
 // content-addressed store of parsed user-module Programs. It is independent

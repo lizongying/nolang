@@ -13,6 +13,13 @@ to the workspace root** — **never relative to the importing source file's dire
   (The directory containing `package.noml` is the **package root**, `pkg.RootDir` — a distinct,
   lower level: the workspace root sits above the package root and may contain multiple
   packages. Do not conflate the two.)
+- **Deliberate exception: `# /mod` / `@ /mod`** (a space between `#`/`@` and `/`) means
+  "a module of the current package" and resolves against the **package root** of the file
+  containing the directive (`pkg.ResolveCurrentPackageModule`, then `filepath.Clean`).
+  This is an explicit short form for the current package, NOT a return to
+  "relative to the importing file's directory". It is distinct from:
+  `# mod/mod` / `@ mod/mod` (package-name alias, workspace-root base), and the
+  no-space forms `#/mod` / `@/mod`, which are rejected by CLI strict mode.
 - After resolving, run `filepath.Clean` (strip `.`/`..`, normalize separators) to get a
   **globally unique** canonical path.
 - This canonical path is the **single source of truth** for: module loading, the
@@ -48,6 +55,9 @@ Shared helpers live in `src/package/paths.go` (package `pkg`, stdlib-only, no im
   cwd when `wsRoot == ""`).
 - `ResolveEmbedBase(sourcePath)` — embed base dir: workspace root first, then package root,
   then the source file's dir (legacy fallback for non-workspace projects).
+- `ResolveCurrentPackageRoot(start)` / `ResolveCurrentPackageModule(sourceOrDir, fallbackRoot, modPath)`
+  — the `# /mod` / `@ /mod` path: nearest `package.noml` (the helper accepts either a file or
+  a directory), falling back to the workspace root, then `filepath.Clean`.
 
 Consolidated entry points:
 

@@ -262,6 +262,12 @@ const (
 	// test-std/src/io.no stopped compiling ('%lv126' defined with type
 	// '%err_err' but expected 'i64'). See mir/hir2mir.go resolveCallee.
 	FlagQualifiedCall uint32 = 1 << 24
+	// FlagCurrentPackage marks a KUse / KExport written in the adjacency form
+	// `#/mod` / `@/mod`: Path is relative to the containing package root, not
+	// to the workspace root and not a package-name alias. Bit 19 is already
+	// used by FlagSlice on StructField nodes; KUse/KExport never carry that
+	// flag (same reuse pattern as FlagQualifiedCall vs FlagAwaitGroup).
+	FlagCurrentPackage uint32 = 1 << 19
 )
 
 // NoID marks an absent child, sibling, string or type reference.

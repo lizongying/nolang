@@ -2248,11 +2248,16 @@ func ValidateUndefinedVars(program *parser.Program, rootDir string, entryFile ..
 			use := worklist[0]
 			worklist = worklist[1:]
 
-			// Dedup: skip modules we've already processed
-			if visitedModules[use.Path] {
+			// Dedup: skip modules we've already processed. `#/mod` and
+			// `# mod` can share the same Path but resolve to different files.
+			useKey := use.Path
+			if use.CurrentPackage {
+				useKey = "@/" + use.Path
+			}
+			if visitedModules[useKey] {
 				continue
 			}
-			visitedModules[use.Path] = true
+			visitedModules[useKey] = true
 
 			modProg := resolveUseModule(use, pkg, rootDir)
 			if modProg == nil {
@@ -2272,7 +2277,11 @@ func ValidateUndefinedVars(program *parser.Program, rootDir string, entryFile ..
 			// Collect nested UseStatements for transitive processing.
 			for _, ms := range modProg.Statements {
 				if nestedUse, ok := ms.(*parser.UseStatement); ok {
-					if !visitedModules[nestedUse.Path] {
+					nestedKey := nestedUse.Path
+					if nestedUse.CurrentPackage {
+						nestedKey = "@/" + nestedUse.Path
+					}
+					if !visitedModules[nestedKey] {
 						worklist = append(worklist, nestedUse)
 					}
 				}
@@ -3754,8 +3763,10 @@ func ValidateExportSymbols(program *parser.Program, docPath string) []ValidateRe
 		if !ok {
 			continue
 		}
-		// CLI 嚴格模式：`@ /local/path` 已改為 `@ <包名>/path`，保留舊寫法
+		// CLI 嚴格模式：`@ /local/path` 與無空格的 `@/mod` 都不允許；合法形式
+		// 是 `@ <包名>/path`（包名路徑）或 `@ /mod`（目前包模組）。保留舊寫法
 		// 只會讓符號檢查以為模組不存在，這裡直接給出可 Action 的診斷。
+		// CurrentPackage 形式的 Path 不帶前導 '/'，因此不會誤中這條規則。
 		if pkg.EnforcePackagePaths() && strings.HasPrefix(es.Path, "/") {
 			results = append(results, ValidateResult{
 				TraceID: "2m7bq9wk",
@@ -3774,6 +3785,9 @@ func ValidateExportSymbols(program *parser.Program, docPath string) []ValidateRe
 		modFile := ""
 		path := es.Path
 		switch {
+		case es.CurrentPackage:
+			// `@ /mod` 是 lib.no 所在 package 內的模組，不是 workspace 本地路徑。
+			modFile = pkg.ResolveCurrentPackageModule(docPath, "", path)
 		case strings.HasPrefix(path, "std/") || path == "std":
 			modFile = path + ".no"
 		case strings.HasPrefix(path, "/"):

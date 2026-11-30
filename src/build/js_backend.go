@@ -287,10 +287,19 @@ func resolveAndMergeJSModules(program *parser.Program, inputPath string, pkgConf
 		return prog, nil
 	}
 
-	// resolveModulePath converts a UseStatement path to a file path.
-	// Only local paths (starting with "/") are handled; std/ and js/ paths
-	// are skipped by the caller.
-	resolveModulePath := func(usePath string) string {
+	// resolveModulePath converts a UseStatement to a file path.
+	// `#/mod` resolves against the containing package; other local paths
+	// (starting with "/") use the workspace root. std/ and js/ are skipped
+	// by the caller.
+	resolveModulePath := func(use *parser.UseStatement) string {
+		if use.CurrentPackage {
+			fullPath := ResolveCurrentPackageModule(inputPath, wsRoot, use.Path)
+			if nomlPath := nomlImportPath(fullPath); nomlPath != "" {
+				return nomlPath
+			}
+			return fullPath
+		}
+		usePath := use.Path
 		relPath := strings.TrimPrefix(usePath, "/")
 		fullPath := ResolveToWorkspaceRoot(wsRoot, relPath)
 		if !strings.HasSuffix(fullPath, ".no") {
@@ -349,10 +358,10 @@ func resolveAndMergeJSModules(program *parser.Program, inputPath string, pkgConf
 			merged.Statements = append(merged.Statements, use)
 			return nil
 		}
-		// Only resolve local module imports (path starts with "/").
+		// Only resolve local module imports (`#/mod` or path starts with "/").
 		// Skip js/ modules (handled by builtin.go) and std/ modules
 		// (common functions handled by builtin.go).
-		if !strings.HasPrefix(use.Path, "/") {
+		if !use.CurrentPackage && !strings.HasPrefix(use.Path, "/") {
 			return nil
 		}
 
@@ -365,7 +374,7 @@ func resolveAndMergeJSModules(program *parser.Program, inputPath string, pkgConf
 			jsImportedModules = append(jsImportedModules, moduleAlias)
 		}
 
-		modulePath := resolveModulePath(use.Path)
+		modulePath := resolveModulePath(use)
 		isNoml := strings.HasSuffix(modulePath, ".noml")
 		// 與 LLVM 端同口徑：無別名的導入去重。.noml 的 `as` 別名導入只是在同一份
 		// 型別上多一個值綁定，需要再走一次合併（型別定義由 nomlTypeFiles 去重）。
@@ -403,7 +412,7 @@ func resolveAndMergeJSModules(program *parser.Program, inputPath string, pkgConf
 			// std/ and js/ modules are handled by builtin.go. ESM imports are
 			// queued too — they are kept verbatim by the ESM branch above.
 			if nestedUse, ok := ms.(*parser.UseStatement); ok {
-				if strings.HasPrefix(nestedUse.Path, "/") || js.IsESMUse(nestedUse) {
+				if nestedUse.CurrentPackage || strings.HasPrefix(nestedUse.Path, "/") || js.IsESMUse(nestedUse) {
 					pendingUses = append(pendingUses, nestedUse)
 				}
 				continue

@@ -650,6 +650,7 @@ Diretório do cache AST: %s
   'k3xq7vna': 'builtin %s: receptor ou origem ausente'
   'k72ohub0': 'net-send: sem espaço de resultado'
   'k7m2q9xa': '__join-push: handle de tarefa ausente'
+  'k7qz4n2m': 'importação %q: não é possível resolver o módulo do pacote atual sem um caminho de origem'
   'k8je3usi': '%s já existe e não é um módulo ES (sem "type": "module"); emita a saída como .mjs em vez disso (no build --js -o out.mjs)'
   'k9179drd': '\'%s\' é uma função e deve ser chamada; quis dizer %s(...)?'
   'kfxfk3n1': 'Se nenhum arquivo/diretório for dado e stdin for um terminal:'

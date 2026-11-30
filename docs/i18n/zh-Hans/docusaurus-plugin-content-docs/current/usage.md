@@ -716,7 +716,7 @@ dependencies: [
 
 ```no
 ; ✅ 合法：工作区相对路径
-# /vendor/utils.helper
+# mypkg/vendor/utils.helper
 ; ✅ 合法：远端包标识
 # github.com/lizongying/nolang/core.process
 ; ✅ 合法：标准库

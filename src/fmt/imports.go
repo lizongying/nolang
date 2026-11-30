@@ -2,6 +2,7 @@ package fmt
 
 import (
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/lizongying/nolang/parser"
@@ -80,12 +81,15 @@ func normalizeImportRun(p *parser.Program) {
 	kept := make([]*parser.UseStatement, 0, len(run))
 	seen := map[string]bool{}
 	for _, u := range run {
-		key := strings.Join([]string{u.Path, u.Function, u.Alias}, "\x00")
+		// `# /mod` 与 `# mod` 的 Path 可能相同但语义不同（当前包 vs 包名），
+		// 去重键必须带上 CurrentPackage，否则会静默改掉导入目标。
+		key := strings.Join([]string{u.Path, u.Function, u.Alias,
+			strconv.FormatBool(u.CurrentPackage)}, "\x00")
 		if seen[key] {
 			continue // 完全重複：首行已保留
 		}
 		seen[key] = true
-		if !structured && u.Alias == "" && u.Function == "" {
+		if !structured && !u.CurrentPackage && u.Alias == "" && u.Function == "" {
 			// std 為隱式載入：純模組導入不改變任何綁定，可安全移除。
 			if strings.HasPrefix(u.Path, "std/") || u.Path == "std" {
 				continue

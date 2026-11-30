@@ -23,7 +23,7 @@ func writeGenericWorkspace(t *testing.T, importPath string) string {
 		}
 	}
 	write("workspace.noml", "{\n  test: '/test'\n}\n")
-	write("test/lib.no", "@ /test/src/assert\n")
+	write("test/lib.no", "@/test/src/assert\n")
 	write("test/src/assert.no", `; 隱式泛型斷言（t 由呼叫點推斷）
 eq = (a t, b t, msg str) (ok bool) {
     {

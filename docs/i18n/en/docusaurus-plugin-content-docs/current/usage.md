@@ -580,7 +580,7 @@ Source code cannot use OS absolute paths in imports; all external code reference
 
 ```no
 ; ✅ Valid: workspace-relative path
-# /vendor/utils.helper
+# mypkg/vendor/utils.helper
 ; ✅ Valid: remote package identifier
 # github.com/lizongying/nolang/core.process
 ; ✅ Valid: standard library

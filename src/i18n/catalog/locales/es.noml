@@ -652,6 +652,7 @@ Directorio de caché de AST: %s
   'k3xq7vna': 'builtin %s: falta el receptor o el origen'
   'k72ohub0': 'net-send: no hay ranura para el resultado'
   'k7m2q9xa': '__join-push: falta el identificador de tarea'
+  'k7qz4n2m': 'importación %q: no se puede resolver el módulo del paquete actual sin una ruta de origen'
   'k8je3usi': '%s ya existe y no es un módulo ES (no tiene "type": "module"); emite la salida como .mjs en su lugar (no build --js -o out.mjs)'
   'k9179drd': '“%s” es una función y debe llamarse; ¿quiso decir %s(...)?'
   'kfxfk3n1': 'Si no se indica archivo/directorio y stdin es un terminal:'

@@ -667,7 +667,7 @@ En el código fuente no se permite escribir directamente importaciones con rutas
 
 ```no
 ; ✅ 合法：工作區相對路徑
-# /vendor/utils.helper
+# mypkg/vendor/utils.helper
 ; ✅ 合法：遠端包標識
 # github.com/lizongying/nolang/core.process
 ; ✅ 合法：標準庫

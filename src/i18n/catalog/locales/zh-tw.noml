@@ -650,6 +650,7 @@ AST 快取目錄: %s
   'k3xq7vna': 'builtin %s: 缺少接收者或來源'
   'k72ohub0': 'net-send: 沒有結果槽位'
   'k7m2q9xa': '__join-push: 缺少工作句柄'
+  'k7qz4n2m': 'import %q: 無法確定目前套件模組（缺少來源檔案路徑）'
   'k8je3usi': '%s 已存在且不是 ES 模組（沒有 "type": "module"）；請改為輸出 .mjs（no build --js -o out.mjs）'
   'k9179drd': '“%s” 是函式，必須呼叫；是否想寫 %s(...)?'
   'kfxfk3n1': '未指定檔案／目錄且標準輸入是終端機時：'

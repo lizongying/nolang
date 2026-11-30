@@ -663,7 +663,7 @@ Não é permitido escrever diretamente caminhos absolutos do sistema operativo e
 
 ```no
 ; ✅ válido: caminho relativo ao espaço de trabalho
-# /vendor/utils.helper
+# mypkg/vendor/utils.helper
 ; ✅ válido: identificador de pacote remoto
 # github.com/lizongying/nolang/core.process
 ; ✅ válido: biblioteca padrão

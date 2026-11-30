@@ -21,7 +21,8 @@ O Nolang usa a palavra-chave `@` no ficheiro `lib.no` da raiz do pacote para dec
 
 ## Regras
 
-- **Os caminhos devem começar com um nome de pacote**; endereços locais relativos ao workspace como `@ /local/path` não são mais permitidos (mesma regra das importações `#`).
+- **Os caminhos devem começar com um nome de pacote**; endereços locais sem espaço como `@/local/path` não são mais permitidos (mesma regra das importações `#`).
+- **A forma com espaço significa "pacote atual"**: `@ /mod` (com um espaço entre `@` e `/`) exporta `mod.no` do pacote que contém `lib.no`; não é `@ mod/mod` nem o rejeitado `@/mod` (sem espaço). Da mesma forma, `# /mod` importa um módulo do pacote atual. `no fmt` preserva a forma com espaço.
 - As instruções de exportação só podem **ser escritas** no ficheiro `lib.no` da raiz do pacote (a única exceção é a secção seguinte, "Alcunhas chamáveis globais")
 - Um item de exportação por linha
 - **Exportação de símbolo** `@ path.func [alias]`: exporta uma função, constante ou enum do módulo

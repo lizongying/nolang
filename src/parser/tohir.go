@@ -575,7 +575,7 @@ func (c *hirConv) stmtNode(s Statement) int32 {
 			Kind:  hir.KUse,
 			S:     c.b.Intern(s.Path),
 			S2:    c.b.Intern(s.Function),
-			Flags: hir.FlagAsKeyword * u32(s.AsKeyword),
+			Flags: hir.FlagAsKeyword*u32(s.AsKeyword) + hir.FlagCurrentPackage*u32(s.CurrentPackage),
 			First: c.slot("alias", c.b.Add(hir.Node{Kind: hir.KName, S: c.b.Intern(s.Alias)})),
 			Line:  line, Col: col,
 		})
@@ -585,7 +585,7 @@ func (c *hirConv) stmtNode(s Statement) int32 {
 			Kind:  hir.KExport,
 			S:     c.b.Intern(s.Path),
 			S2:    c.b.Intern(s.Function),
-			Flags: hir.FlagAsKeyword * u32(s.AsKeyword),
+			Flags: hir.FlagAsKeyword*u32(s.AsKeyword) + hir.FlagCurrentPackage*u32(s.CurrentPackage),
 			First: c.slot("alias", c.b.Add(hir.Node{Kind: hir.KName, S: c.b.Intern(s.Alias)})),
 			Line:  line, Col: col,
 		})

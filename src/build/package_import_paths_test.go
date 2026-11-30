@@ -16,7 +16,7 @@ func TestStrictImportPaths_RejectsLocalPath(t *testing.T) {
 		t.Fatal(err)
 	}
 	mainPath := filepath.Join(tmp, "main.no")
-	src := "# /local-mod\n\nprint('x')\n"
+	src := "#/local-mod\n\nprint('x')\n"
 	if err := os.WriteFile(mainPath, []byte(src), 0644); err != nil {
 		t.Fatal(err)
 	}
@@ -50,7 +50,7 @@ func TestStrictExportPaths_RejectsLocalPath(t *testing.T) {
 	}
 	write("workspace.noml", "{ mod: '/mod' }\n")
 	write("mod/package.noml", "{ name: 'mod' }\n")
-	write("mod/lib.no", "@ /mod/helper.h\n")
+	write("mod/lib.no", "@/mod/helper.h\n")
 	write("mod/helper.no", "h = () (r i64) {\n    r = 42\n}\n")
 	mainPath := filepath.Join(tmp, "app", "main.no")
 	write("app/main.no", "# mod/helper\n\nprint(h())\n")

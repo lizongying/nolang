@@ -127,7 +127,8 @@ The compile/execute entry directory is always the **workspace directory** (where
 1. User runs `no build` or `no run <package>` from the workspace directory
 2. Compiler reads `workspace.noml`, looks up the package's subdirectory by name
 3. Loads the `package.noml` in that subdirectory (the **package root**), builds/runs relative to it
-4. All local import/export paths must start with a package name (`# foo/path/to/module`, `@ foo/lib.no.fn`). The package name is resolved from `package.noml` `name` (overridable by `workspace.noml`) to the package directory, and the rest of the path is relative to it. `/`-prefixed local paths are rejected by the CLI.
+4. All local import/export paths must start with a package name (`# foo/path/to/module`, `@ foo/lib.no.fn`). The package name is resolved from `package.noml` `name` (overridable by `workspace.noml`) to the package directory, and the rest of the path is relative to it. `/`-prefixed local paths (`# /path`, `@ /path`, with a space) are rejected by the CLI.
+5. Exception: a space after the sigil (`# /mod`, `@ /mod`) means "module `mod` inside the **current package**" and resolves against the containing `package.noml` directory; it is not a package-name path and not a rejected workspace-local path. `no fmt` keeps this spelling.
 
 ```
 workspace/               ← workspace dir (workspace.noml lives here)

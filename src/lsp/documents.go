@@ -427,9 +427,12 @@ func (m *DocumentManager) ParseDocument(uri string) (*parser.Program, []string, 
 
 		// Index local module imports for go-to-definition
 		for _, stmt := range ast.Statements {
-			if use, ok := stmt.(*parser.UseStatement); ok && strings.HasPrefix(use.Path, "/") {
+			if use, ok := stmt.(*parser.UseStatement); ok && (use.CurrentPackage || strings.HasPrefix(use.Path, "/")) {
 				relPath := strings.TrimPrefix(use.Path, "/")
 				modFilePath := m.resolveLocalModuleFile(relPath, uri)
+				if use.CurrentPackage {
+					modFilePath = m.resolveCurrentPackageModuleFile(use.Path, uri)
+				}
 				if _, err := os.Stat(modFilePath); err != nil {
 					continue
 				}
@@ -447,8 +450,8 @@ func (m *DocumentManager) ParseDocument(uri string) (*parser.Program, []string, 
 		// Index dependency-based module imports (e.g., github.com/org/repo/...)
 		for _, stmt := range ast.Statements {
 			if use, ok := stmt.(*parser.UseStatement); ok {
-				if strings.HasPrefix(use.Path, "/") || strings.HasPrefix(use.Path, "std/") || use.Path == "std" {
-					continue // handled by local or std module indexing
+				if use.CurrentPackage || strings.HasPrefix(use.Path, "/") || strings.HasPrefix(use.Path, "std/") || use.Path == "std" {
+					continue // handled by current-package / local / std module indexing
 				}
 				modFilePath := m.resolveDependencyModuleFile(use.Path, uri)
 				if modFilePath == "" {
@@ -475,6 +478,9 @@ func (m *DocumentManager) ParseDocument(uri string) (*parser.Program, []string, 
 			if export, ok := stmt.(*parser.ExportStatement); ok && export.Path != "" && export.Function != "" {
 				relPath := strings.TrimPrefix(export.Path, "/")
 				targetFilePath := m.resolveLocalModuleFile(relPath, uri)
+				if export.CurrentPackage {
+					targetFilePath = m.resolveCurrentPackageModuleFile(export.Path, uri)
+				}
 				if _, err := os.Stat(targetFilePath); err != nil {
 					continue
 				}
@@ -603,6 +609,14 @@ func (m *DocumentManager) IsDirty(uri string) bool {
 }
 
 var ErrDocumentNotFound = errors.New("document not found")
+
+// resolveCurrentPackageModuleFile 解析 `@/mod` / `#/mod`：`mod` 相對於含 docURI
+// 的 package.noml 目錄；沒有 package 時由 ResolveCurrentPackageModule 退到
+// workspace 根。與 resolveLocalModuleFile（舊 `/mod`）行走不同基準。
+func (m *DocumentManager) resolveCurrentPackageModuleFile(relPath, docURI string) string {
+	docPath := strings.TrimPrefix(docURI, "file://")
+	return pkg.ResolveCurrentPackageModule(docPath, "", relPath)
+}
 
 // resolveLocalModuleFile resolves a local module relative path (no leading /)
 // to an absolute file path by searching for the project root (package.noml).

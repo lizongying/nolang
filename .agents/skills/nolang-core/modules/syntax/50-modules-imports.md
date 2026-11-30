@@ -13,6 +13,8 @@
 # github.com/utils/math.add
 ; Local package modules (must start with a package name)
 # mypkg/utils/math.add
+; Module inside the CURRENT package (sigil + space + '/')
+# /src/math.add
 ; Aliases
 # std/math.add a
 
@@ -22,6 +24,18 @@
 ; use mypkg/utils/math.add
 ; use std/math.add a
 ```
+
+**Path forms are distinguished by adjacency, not by the path string alone:**
+
+| Written | Meaning |
+| --- | --- |
+| `# mypkg/src/math` | package-name path, resolved via `package.noml` `name` / `workspace.noml` |
+| `# /src/math` | module `src/math.no` inside the **current package** (space after `#`, then `/`) |
+| `#/src/math` | no-space form — **rejected** by `no build/run/test/vet` |
+
+`@` exports follow the same three forms (`@ mypkg/src/math`, `@ /src/math`, `@/src/math`).
+`no fmt` preserves the spaced form: rewriting `# /src/math` into `# src/math` would
+silently change the target from a current-package module to a package named `src`.
 
 #### Importing `.noml` configuration files directly
 
@@ -464,7 +478,7 @@ Nolang uses the `@` keyword to declare exports in the package root `lib.no` file
 
 #### Rules
 
-- **Both `@` export paths and `#` import paths must start with a package name** (the `name` in `package.noml`, or a `workspace.noml` alias). Paths such as `@ /src/utils` or `# /src/utils` are rejected by the CLI (`build` / `run` / `test` / `vet`) — use `@ mypkg/src/utils` instead.
+- **Both `@` export paths and `#` import paths must start with a package name** (the `name` in `package.noml`, or a `workspace.noml` alias). Paths such as `@/src/utils` or `#/src/utils` (no space after the sigil) are rejected by the CLI (`build` / `run` / `test` / `vet`) — use `@ mypkg/src/utils` instead. For a module inside the same package, use the spaced form `@ /src/utils` / `# /src/utils`; it is a distinct syntax, not an alias for the rejected no-space form `@/src/utils` / `#/src/utils`.
 - Export statements can **only** be written in the package root `lib.no` file
 - One export item per line
 - Export items can only be final symbols such as functions, constants, enums

@@ -21,7 +21,8 @@ Nolang verwendet das Schlüsselwort `@` in der `lib.no`-Datei im Paket-Stammverz
 
 ## Regeln
 
-- **Pfade müssen mit einem Paketnamen beginnen**; workspace-relative lokale Adressen wie `@ /local/path` sind nicht mehr erlaubt (gleiche Regel wie bei `#`-Importen).
+- **Pfade müssen mit einem Paketnamen beginnen**; lokale Adressen ohne Leerzeichen wie `@/local/path` sind nicht mehr erlaubt (gleiche Regel wie bei `#`-Importen).
+- **Mit Leerzeichen bedeutet „aktuelles Paket“**: `@ /mod` (ein Leerzeichen zwischen `@` und `/`) exportiert `mod.no` aus dem Paket, das `lib.no` enthält — weder `@ mod/mod` noch das abgelehnte `@/mod` (ohne Leerzeichen). Ebenso importiert `# /mod` ein Modul aus dem aktuellen Paket. `no fmt` bewahrt die Form mit Leerzeichen.
 - Exportanweisungen dürfen **nur** in der `lib.no`-Datei im Paket-Stammverzeichnis stehen (die einzige Ausnahme siehe nächsten Abschnitt „Globale aufrufbare Aliase")
 - Ein Exporteintrag pro Zeile
 - **Symbol-Export** `@ path.func [alias]`: exportiert ein Finalsymbol wie Funktion, Konstante oder Enumeration

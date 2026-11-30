@@ -36,7 +36,7 @@ probe.run = () {
 }
 `)
 	mainPath := filepath.Join(dir, "main.no")
-	write("main.no", `# /mod-probe
+	write("main.no", `#/mod-probe
 
 DB = new-probe()
 
@@ -92,15 +92,15 @@ new-probe = () (out probe) {
     out = probe{value: 7}
 }
 `)
-	write("mod-extension.no", `# /mod-probe
+	write("mod-extension.no", `#/mod-probe
 
 probe.run = () {
     .value = 8
 }
 `)
 	mainPath := filepath.Join(dir, "main.no")
-	write("main.no", `# /mod-probe
-# /mod-extension
+	write("main.no", `#/mod-probe
+#/mod-extension
 
 DB = new-probe()
 
@@ -155,18 +155,18 @@ func TestBuildPackageExportKeepsPrivateTransitiveDependencies(t *testing.T) {
 			}
 			write("workspace.noml", `{ test: '.' }`)
 			write("pkg/package.noml", `{ name: 'probe-pkg' }`)
-			write("pkg/lib.no", "@ /pkg/src/api.run\n")
+			write("pkg/lib.no", "@/pkg/src/api.run\n")
 			write("pkg/src/helper.no", `answer = () (out i64) {
     out = 42
 }
 `)
-			write("pkg/src/api.no", `# /pkg/src/helper
+			write("pkg/src/api.no", `#/pkg/src/helper
 
 run = () (out i64) {
     out = helper.answer()
 }
 `)
-			write(tc.entry, `# /pkg/src/api
+			write(tc.entry, `#/pkg/src/api
 
 api.run()
 `)

@@ -739,7 +739,9 @@ dependencies: [
 源碼內不允許直接書寫作業系統絕對路徑導入；所有外部代碼引用，只能通過 workspace 別名或遠端包標識間接引入。`./` 和 `../` 相對跳轉同樣被禁止。
 
 ```no
-; ✅ 合法：工作區相對路徑
+; ✅ 合法：包名路徑（package.noml name 或 workspace.noml 別名）
+# mypkg/vendor/utils.helper
+; ✅ 合法：目前包內模組（# 後有空格，緊接 /）
 # /vendor/utils.helper
 ; ✅ 合法：遠端包標識
 # github.com/lizongying/nolang/core.process

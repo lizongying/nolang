@@ -51,6 +51,60 @@ func FindPackageRoot(start string) string {
 	}
 }
 
+// ResolveCurrentPackageRoot 回傳包含 start 的 package.noml 目錄（start 可以是
+// .no 檔案路徑，也可以是目錄）。找不到時回傳空字串。
+//
+// 與 FindPackageRoot 的差異：後者一律從 start 的**父目錄**開始找，因此傳入
+// 包根目錄本身會漏掉該目錄的 package.noml；`#/mod` 的解析呼叫端同時有檔案
+// 路徑與目錄路徑兩種形態，這裡統一處理。
+func ResolveCurrentPackageRoot(start string) string {
+	if start == "" {
+		return ""
+	}
+	dir := start
+	if info, err := os.Stat(dir); err != nil || !info.IsDir() {
+		dir = filepath.Dir(dir)
+	}
+	for {
+		if _, err := os.Stat(filepath.Join(dir, PackageManifestName)); err == nil {
+			return dir
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return ""
+		}
+		dir = parent
+	}
+}
+
+// ResolveCurrentPackageModule 把 `#/mod` / `@/mod` 的 modPath（**不含前導 /**
+// 的目前包模組路徑）解析成磁碟上的 .no 檔案。
+//
+// 基準順序：含 sourceOrDir 的 package.noml 目錄 → fallbackRoot（工作區根）。
+// 不在 package 內時退回工作區根，仍與舊 `/mod` 的語義保持可用的退路。
+func ResolveCurrentPackageModule(sourceOrDir, fallbackRoot, modPath string) string {
+	if modPath == "" {
+		return ""
+	}
+	root := ResolveCurrentPackageRoot(sourceOrDir)
+	if root == "" {
+		root = fallbackRoot
+	}
+	if root == "" && sourceOrDir != "" {
+		if ws, ok := FindWorkspaceRoot(sourceOrDir); ok {
+			root = ws
+		}
+	}
+	if root == "" {
+		return ""
+	}
+	full := filepath.Join(root, filepath.FromSlash(modPath))
+	if !strings.HasSuffix(full, ".no") {
+		full += ".no"
+	}
+	return filepath.Clean(full)
+}
+
 // ResolveToWorkspaceRoot 把源碼中書寫的導入/嵌入路徑解析為基於工作區根目錄的
 // 規範絕對路徑：
 //   - 絕對路徑：直接 Clean 回傳，不變動。

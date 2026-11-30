@@ -656,16 +656,22 @@ func (p *Parser) parseUseStatement() Statement {
 	stmt := &UseStatement{Token: p.currentToken}
 
 	// use path.fn [alias]
-	// path: std/math, github.com/utils/math, /utils/math
+	// path: std/math, github.com/utils/math, /mod (current package), /utils/math (legacy)
 	// fn: add, println, etc.
 	p.nextToken() // skip USE
 
 	// 解析路徑：由 IDENT、/、. 組成的序列
 	var parts []string
 
-	// 處理前導 /
+	// 處理前導 `/`：合法寫法是 `# /mod`（`#` 後**有空格**），'/' 只是
+	// 「當前包」標記，不進 Path；無空格的 `#/mod` 一律保留前導 '/'，
+	// 讓既有嚴格模式診斷攔截（不允許無空格形式）。
 	if p.currentToken.Type == lexer.QUO {
-		parts = append(parts, "/")
+		if stmt.Token.Raw == "#/" {
+			parts = append(parts, "/")
+		} else {
+			stmt.CurrentPackage = true
+		}
 		p.nextToken()
 	}
 
@@ -772,9 +778,15 @@ func (p *Parser) parseExportStatement() Statement {
 	// 解析路徑：由 IDENT、/、. 組成的序列
 	var parts []string
 
-	// 處理前導 /
+	// 處理前導 `/`：合法寫法是 `@ /mod`（`@` 後**有空格**），'/' 只是
+	// 「當前包」標記，不進 Path；無空格的 `@/mod` 保留前導 '/'，讓既有
+	// 嚴格模式診斷攔截（不允許無空格形式）。
 	if p.currentToken.Type == lexer.QUO {
-		parts = append(parts, "/")
+		if stmt.Token.Raw == "@/" {
+			parts = append(parts, "/")
+		} else {
+			stmt.CurrentPackage = true
+		}
 		p.nextToken()
 	}
 

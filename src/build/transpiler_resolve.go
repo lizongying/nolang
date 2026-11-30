@@ -34,6 +34,18 @@ func (t *Transpiler) workspaceRoot() string {
 	return ""
 }
 
+// moduleFilePathForUse 回傳 UseStatement 對應的磁碟路徑，供 vet lint 歸因等
+// 只需要路徑、不需要載入模組的場合使用。`#/mod` 走目前包基準，其餘維持原狀。
+func (t *Transpiler) moduleFilePathForUse(use *parser.UseStatement) string {
+	if use != nil && use.CurrentPackage {
+		return pkg.ResolveCurrentPackageModule(t.sourcePath, t.workspaceRoot(), use.Path)
+	}
+	if use == nil {
+		return ""
+	}
+	return resolveModuleFile(use.Path, t.workspaceRoot())
+}
+
 // resolveModuleFile resolves a module path (e.g. "std/byte", "/example/test1/src/utils")
 // to its source file path on disk. For std/ modules it uses GetStdSourceFile;
 // for user modules it resolves relative to the workspace root.
@@ -200,6 +212,23 @@ func (t *Transpiler) resolveUseWithExportFilter(use *parser.UseStatement, filter
 	// 所有外部代碼引用只能通過 workspace 別名或遠端包標識間接引入
 	if strings.HasPrefix(path, "./") || strings.HasPrefix(path, "../") {
 		return nil, i18n.Errorf("wlbc2ct9", "import %q: relative paths (./ ../) are not allowed in source code; use workspace alias or remote package identifier instead", path)
+	}
+
+	// `# /mod`：`#` 後有空格，表示**目前 package** 內的模組。Path 不帶
+	// 前導 '/'（parser 已分流），所以下面針對 `/` 開頭的嚴格模式拒絕不會
+	// 誤傷它。基準是含 entry 源檔的 package.noml 目錄，沒有 package 時退回
+	// 工作區根；與 `# workspacepkg/mod` 語義互斥。無空格的 `#/mod` 保留
+	// 前導 '/'，會被下面的嚴格模式拒絕。
+	if use.CurrentPackage {
+		fullPath := pkg.ResolveCurrentPackageModule(t.sourcePath, t.workspaceRoot(), path)
+		if fullPath == "" {
+			return nil, i18n.Errorf("k7qz4n2m",
+				"import %q: cannot resolve current-package module without a source path", path)
+		}
+		if nomlPath := nomlImportPath(fullPath); nomlPath != "" {
+			return t.resolveNomlFile(nomlPath)
+		}
+		return t.resolveFileWithExportFilter(fullPath, filterExports)
 	}
 
 	// `/` 開頭的 workspace 相對本地地址在 CLI 嚴格模式下停用：源碼中的 `#`
