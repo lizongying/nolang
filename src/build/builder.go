@@ -243,9 +243,13 @@ type BuildOptions struct {
 //   - major == 0 時（初始開發階段），API 不穩定，以 minor 作為兼容性判斷依據
 //     （0.1.0 與 0.1.5 兼容，但 0.1.0 與 0.2.0 不兼容）
 //   - 若無法解析為 semver，則要求精確匹配
+//   - "latest" 與 "*" 是追蹤最新版的通配值，明確視為兼容，不發出版本告警
 func versionCompatible(required, current string) bool {
 	required = strings.TrimPrefix(strings.TrimSpace(required), "v")
 	current = strings.TrimPrefix(strings.TrimSpace(current), "v")
+	if required == "latest" || required == "*" {
+		return true
+	}
 	if required == "" || current == "" {
 		return true
 	}

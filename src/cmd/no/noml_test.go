@@ -183,3 +183,17 @@ func TestRenderPackageNoml_RoundTrips(t *testing.T) {
 		t.Errorf("compiler.version = %q, want v0.1.0", cfg.Compiler.Version)
 	}
 }
+
+func TestNewProjectConfig_CompilerVersionLatest(t *testing.T) {
+	cfg := newProjectConfig("demo", GitInfo{})
+	if cfg.Compiler.Version != "latest" {
+		t.Fatalf("compiler.version = %q, want latest", cfg.Compiler.Version)
+	}
+	text := renderPackageNoml(cfg)
+	if !strings.Contains(text, "    version: 'latest'\n") {
+		t.Fatalf("rendered package.noml does not default compiler.version to latest:\n%s", text)
+	}
+	if issues := pkg.CheckManifestFields([]byte(text)); !issues.Empty() {
+		t.Fatalf("rendered package.noml is not complete: %+v\n%s", issues, text)
+	}
+}

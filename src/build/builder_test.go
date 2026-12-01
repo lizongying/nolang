@@ -85,10 +85,10 @@ entry:
 
 	// 驗證安裝提示涵蓋 macOS / Ubuntu / 原始碼建構三種路徑。
 	wantSubstrings := []string{
-		"brew install wasi-libc",       // macOS
-		"wasi-sdk",                    // Ubuntu
-		"WASI_SYSROOT",                // 環境變數提示
-		"git clone",                   // 原始碼建構
+		"brew install wasi-libc", // macOS
+		"wasi-sdk",               // Ubuntu
+		"WASI_SYSROOT",           // 環境變數提示
+		"git clone",              // 原始碼建構
 	}
 	for _, s := range wantSubstrings {
 		if !strings.Contains(err.Error(), s) {
@@ -290,5 +290,32 @@ print(result)`
 	want := "55\n"
 	if stdout != want {
 		t.Errorf("stdout = %q, want %q", stdout, want)
+	}
+}
+
+func TestVersionCompatible(t *testing.T) {
+	cases := []struct {
+		name     string
+		required string
+		current  string
+		want     bool
+	}{
+		{"latest wildcard", "latest", "v0.4.45", true},
+		{"v-prefixed latest", "vlatest", "v0.4.45", true},
+		{"star wildcard", "*", "v0.4.45", true},
+		{"empty required", "", "v0.4.45", true},
+		{"0.x same minor", "v0.1.0", "v0.1.5", true},
+		{"0.x different minor", "v0.1.0", "v0.2.0", false},
+		{"1.x same major", "v1.2.0", "v1.3.1", true},
+		{"1.x different major", "v1.2.0", "v2.0.0", false},
+		{"non-semver exact", "dev", "dev", true},
+		{"non-semver mismatch", "dev", "v0.4.45", false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := versionCompatible(tc.required, tc.current); got != tc.want {
+				t.Errorf("versionCompatible(%q, %q) = %v, want %v", tc.required, tc.current, got, tc.want)
+			}
+		})
 	}
 }

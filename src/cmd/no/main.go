@@ -712,6 +712,26 @@ func initProject() {
 	fmt.Println(i18n.P("glytw3eo", "Next: create a package with `no new <name>`"))
 }
 
+// defaultCompilerVersion is written into newly generated package.noml files.
+// "latest" tracks the newest compiler release instead of pinning a version.
+const defaultCompilerVersion = "latest"
+
+// newProjectConfig builds the manifest config for `no new <name>`.
+func newProjectConfig(name string, gitInfo GitInfo) ProjectConfig {
+	return ProjectConfig{
+		Name:         name,
+		Publish:      true,
+		Author:       gitInfo.Author,
+		Email:        gitInfo.Email,
+		Repository:   gitInfo.Repository,
+		Homepage:     gitInfo.Homepage,
+		Dependencies: map[string]string{},
+		Compiler: CompilerConfig{
+			Version: defaultCompilerVersion,
+		},
+	}
+}
+
 func newProject(name string) {
 	// Register this package in the workspace (defined by `no init`) before changing
 	// into the new package directory. The package directory itself is created next.
@@ -732,18 +752,7 @@ func newProject(name string) {
 	// 從 git 和環境變數中探測作者、郵箱、倉庫等信息
 	gitInfo := detectGitInfo()
 
-	config := ProjectConfig{
-		Name:         name,
-		Publish:      true,
-		Author:       gitInfo.Author,
-		Email:        gitInfo.Email,
-		Repository:   gitInfo.Repository,
-		Homepage:     gitInfo.Homepage,
-		Dependencies: map[string]string{},
-		Compiler: CompilerConfig{
-			Version: "v0.1.0",
-		},
-	}
+	config := newProjectConfig(name, gitInfo)
 
 	createConfigFile(config)
 	createMainFile()
