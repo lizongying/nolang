@@ -1,5 +1,10 @@
 # 更新日誌
 
+## v0.4.48
+
+- fix(mir): mark owned struct/option field reads as borrows so a move source deep-copies instead of double-freeing the receiver's payload
+- test(mir): add field-read-as-move-source ownership regression
+
 ## v0.4.47
 
 - feat(mir): record option peel ownership facts on instructions

@@ -12432,6 +12432,26 @@ func (l *lowerer) lowerFieldReadOn(recvV ValueID, fieldName string) (ValueID, bo
 	v := l.b.Emit(OpGetField, fieldT, []ValueID{recvV}, "")
 	// carry the field name on the instruction for codegen index resolution
 	l.mod.Insts[len(l.mod.Insts)-1].Str = fieldName
+	// A field read borrows storage owned by the receiver struct: the receiver
+	// (not this value) drops the field's heap on scope exit. When the read is
+	// later used as a move source (`out = s.field`, `x = s.field`), the move
+	// MUST deep-copy instead of handing out the receiver's buffer, or the two
+	// owners free the same allocation (double free on glibc; reproduced by a
+	// method returning an owned struct field). Register the TransferAlias
+	// borrow fact for the field shapes that alias the receiver; mirror
+	// Module.isBorrowRead / emitGetField:
+	//   - owned str and opted-in %vec leaves are CLONED on read, not borrows;
+	//   - owned slices go through the separate refcount retain/release path
+	//     (borrowRetained) — marking them here would bypass that encoding
+	//     (see TestMovedBorrowReferenceIsReleasedOnTheDestination).
+	// What remains — an owned struct / option field read — aliases the receiver.
+	if ft := l.mod.Type(fieldT); ft != nil && ft.Kind != KindSlice &&
+		ft.Kind != KindStr && l.mod.typeOwnsHeap(ft) {
+		if l.borrowValues == nil {
+			l.borrowValues = map[ValueID]bool{}
+		}
+		l.borrowValues[v] = true
+	}
 	return v, true
 }
 
