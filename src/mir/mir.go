@@ -1519,7 +1519,31 @@ type Inst struct {
 	// `o: { ok -> ... }` on `ok(1)` would test `1 == 0` and the arm would never
 	// fire — every match on a ?T in std.
 	TagOnly bool
+	// Transfer records the ownership fact of an OpMove (or an OpClone rewritten
+	// from one) at the point where the move is emitted. Codegen and the ownership
+	// analysis must read THIS, rather than re-derive "fresh vs alias" from type
+	// shapes and liveness in two different places.
+	//
+	//   - TransferAuto: legacy path; existing predicates infer the behaviour.
+	//     Kept as the zero value so hand-built MIR in tests stays valid.
+	//   - TransferFresh: the source uniquely owns the heap it carries, so a
+	//     bitwise move may hand ownership to the destination.
+	//   - TransferAlias: the source is a borrow (a container element / a field
+	//     read that codegen did not clone). A bitwise move would make source and
+	//     destination share a buffer even when the borrow value itself dies, so
+	//     the move MUST become a deep copy and the borrower must keep its drop.
+	Transfer TransferKind
 }
+
+// TransferKind is the explicit fresh/alias marker carried by OpMove-family
+// instructions. See Inst.Transfer.
+type TransferKind uint8
+
+const (
+	TransferAuto TransferKind = iota
+	TransferFresh
+	TransferAlias
+)
 
 type Term struct {
 	Op      Op // OpReturn / OpBr / OpCondBr / OpSwitch / OpCoroPark

@@ -79,6 +79,22 @@ func lookupBuiltin(callee string) (*builtin.BuiltinMethod, bool, bool) {
 	return nil, false, false
 }
 
+// isVecPushSym reports whether sym names the vector push builtin.
+//
+// Lowering canonicalizes slice method calls to the element-generic `[]t.push`
+// symbol (see canonSliceRecv), while older AST/MIR inputs may still carry
+// `vec.push` or the bare `push`. Consumers that need to recognize a push must
+// use this helper instead of hard-coding one spelling: the old `vec.push`-only
+// check silently stopped matching after generic slice builtins were added.
+func isVecPushSym(sym string) bool {
+	switch sym {
+	case "[]t.push", "vec.push", "push":
+		return true
+	}
+	bm, _, ok := lookupBuiltin(sym)
+	return ok && bm.ForwardFunc == "vec-push"
+}
+
 // builtinResultTypes returns the nolang type string of EVERY declared result of
 // a builtin, in declaration order.
 //

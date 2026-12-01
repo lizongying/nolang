@@ -115,6 +115,7 @@
 0 5b9aba73b2b69abc61a069897304b94908ef65bbd42a56a4bf47c02561bdb2c9 tests/mem-safety/deep-free-struct-vec.no
 0 faa8f312e43a9b7569d8235b1c7a0bdecdaa1025d32cf156c42ae57d62d7ffae tests/mem-safety/double-move-same-source.no
 0 f665b7a26fe80c1be0eaa38ec59b838cbbf2d9dfdc35e8dbf65b0d34949c5376 tests/mem-safety/element-assign-clone.no
+0 5ed34ffeec49676f4038d9d9a2867908fb79fbada8c338c31d5010d963556984 tests/mem-safety/element-place-alias-clone.no
 0 d438dc61b8ad46ce9ddfd12d8fe3896914d6b2707f855bc126095d62762a8295 tests/mem-safety/ffi-str-return.no
 0 f45d79f5bdfa67b005cdb0a08ca49bdcd4845119c92eead9640f1d29e3ce936d tests/mem-safety/global-heap-free.no
 0 746eb80e45003098231dfae062076bf65050ff3389dd3b3c32d3150a34c000ca tests/mem-safety/if-branch-move-leak.no

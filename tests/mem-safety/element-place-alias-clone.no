@@ -1,0 +1,54 @@
+; A match-arm peel of a container iteration variable borrows the element.
+; Copying that borrow into the match result slot must deep-copy the element's
+; owned fields; otherwise the slot and the container both free them.
+;
+; Pre-fix: "scan=11" then trace/BPT trap.
+; Post-fix: "scan=11" then "done".
+
+person {
+    name str
+    tag str
+}
+
+person {
+    clear
+}
+
+person.clear = () {
+    .name = ''
+}
+
+make-people = () (out []person) {
+    out = []
+    one person
+    one.name = 'ssh-ed25519'
+    one.tag = 'key'
+    out.push(one)
+}
+
+scan = (people []person) {
+    p <- people: {
+        v = p: {
+            ok -> it
+
+            -> continue
+        }
+        print('scan=' - v.name.len().to-str())
+    }
+}
+
+main-fn = () {
+    people = make-people()
+    scan(people)
+    p <- people: {
+        v = p: {
+            ok -> it
+
+            -> continue
+        }
+        v.clear()
+    }
+    print('done')
+}
+
+main-fn()

@@ -6,6 +6,17 @@ sidebar_position: 2
 
 This page collects Nolang release records for each version, kept consistent with the root `HISTORY.md`.
 
+## v0.4.46
+
+- feat(mir): add explicit Fresh/Alias transfer markers to MIR moves
+- fix(mir): deep-copy aliased element-place transfers to prevent double frees
+- fix(mir): recognize canonical slice push symbols in enum escape analysis
+- test(mir): cover alias transfers, enum payload mutation and memory-safety regressions
+- refactor(compiler): implement unused top-level let detection in checker
+- fix(no): default package.noml compiler.version to latest
+- chore(nosql): remove unfinished nosql package and related tests
+- docs(release): stop auto-staging dirty files and stage explicit release paths only
+
 ## v0.4.45
 
 - fix(mir): lower KCast expressions so FFI pointer casts no longer reach codegen as NoVal

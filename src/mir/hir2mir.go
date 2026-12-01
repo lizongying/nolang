@@ -117,6 +117,11 @@ type lowerer struct {
 	// identity binding (`let it = x`) inherits the same place. A read re-reads
 	// the element, a write stores into it — see elemplace.go.
 	elemPlaces map[string]elemPlace
+	// borrowValues records MIR values produced by a plain borrow read (an
+	// element place read today; field reads can join here later). A move whose
+	// SOURCE is one of these must carry Inst.Transfer = TransferAlias so the
+	// ownership pass deep-copies instead of handing the container's buffer.
+	borrowValues map[ValueID]bool
 	// constLocals records, per function, the compile-time constant value of
 	// each `let` binding whose initializer is a pure compile-time constant.
 	// It feeds the implicit comptime evaluator (comptimeFold / evalConst).
@@ -1526,6 +1531,7 @@ func LowerHIR(pkg *hir.Package, enumVariants map[string][]string) (*Module, *Rep
 		cabiNames:    map[string]bool{},
 		locals:       map[string]ValueID{},
 		elemPlaces:   map[string]elemPlace{},
+		borrowValues: map[ValueID]bool{},
 		paramVals:    map[ValueID]bool{},
 		globals:      map[string]ValueID{},
 		globalTypes:  map[string]string{},
@@ -3165,6 +3171,7 @@ func (l *lowerer) lowerFunction(name string, hirID int32) {
 	}
 	l.locals = map[string]ValueID{}
 	l.elemPlaces = map[string]elemPlace{}
+	l.borrowValues = map[ValueID]bool{}
 	l.constLocals = map[string]comptimeVal{}
 	l.constLocalWrites = map[string]int{}
 	l.reassignedNames = map[string]bool{}
@@ -4416,7 +4423,7 @@ func (l *lowerer) lowerStmtInner(id int32) {
 						l.locals[name] = val
 						break
 					}
-					l.b.EmitMoveInto(existing, val)
+					l.b.EmitMoveIntoTransfer(existing, val, l.transferForMove(val))
 					break
 				}
 				// Self-assignment (`it = it`): the RHS lowered to the same slot as
@@ -4469,7 +4476,7 @@ func (l *lowerer) lowerStmtInner(id int32) {
 					val = l.convertForDeclaredTarget(val, evt)
 				}
 				val = l.wrapOptionIfNeeded(l.valueTypeOf(existing), val)
-				l.b.EmitMoveInto(existing, val)
+				l.b.EmitMoveIntoTransfer(existing, val, l.transferForMove(val))
 				// The handle now lives in `existing`; carry the task's result
 				// type across, or `awy t` would await an untyped handle (see
 				// carryAsyncResType).
@@ -4680,6 +4687,7 @@ func (l *lowerer) lowerStmtInner(id int32) {
 					}
 					if typ != NoType && typ != l.voidType {
 						fresh := l.b.Emit(OpMove, typ, []ValueID{val}, "")
+						l.b.Mod.Insts[len(l.b.Mod.Insts)-1].Transfer = l.transferForMove(val)
 						// A copied async handle keeps its task's result type.
 						if l.asyncHandles[val] {
 							l.asyncHandles[fresh] = true
@@ -5376,6 +5384,17 @@ func (l *lowerer) lowerTypeMatch(n *hir.Node) ValueID {
 	return armVal
 }
 
+// transferForMove returns the explicit ownership marker for a move whose SOURCE
+// is src. A value produced by a borrow read must never be treated as a fresh
+// ownership hand-off: the container still owns its buffer, so the move has to
+// deep-copy (see Inst.Transfer).
+func (l *lowerer) transferForMove(src ValueID) TransferKind {
+	if l.borrowValues[src] {
+		return TransferAlias
+	}
+	return TransferAuto
+}
+
 // captureArmValue records one match/if arm's final value into the shared
 // expression slot l.exprSink. The slot is created (zero-initialized, of the
 // arm value's type) on the FIRST captured arm; later arms store into the same
@@ -5410,7 +5429,10 @@ func (l *lowerer) captureArmValue(v ValueID) {
 	if l.isOwnedLocal(v) {
 		stored = l.b.Emit(OpClone, typ, []ValueID{v}, "")
 	}
-	l.b.EmitMoveInto(l.exprSink, stored)
+	// A borrowed arm value (a container element read) must be deep-copied into
+	// the capture slot: a bitwise move would let the slot and the container
+	// drop the same buffer. Mark it explicitly for insertDrops and codegen.
+	l.b.EmitMoveIntoTransfer(l.exprSink, stored, l.transferForMove(stored))
 }
 
 // lowerCond lowers the ternary `c ? a : b` (hir.KCond; children are

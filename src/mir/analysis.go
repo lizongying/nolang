@@ -1062,7 +1062,7 @@ func (m *Module) enumEscapeSinks(f *Function) map[ValueID]bool {
 						if _, _, ok := lookupBuiltin(inst.Sym); !ok {
 							continue
 						}
-						if inst.Sym == "vec.push" && len(inst.Args) > 1 && inst.Args[1] > NoVal {
+						if isVecPushSym(inst.Sym) && len(inst.Args) > 1 && inst.Args[1] > NoVal {
 							if ty := m.valueTypeOf(f, inst.Args[1]); ty != nil && ty.Kind == KindEnum && m.enumPayloadCloneable(ty) {
 								continue
 							}
@@ -1609,6 +1609,41 @@ func (m *Module) moveSliceSharesHeap(f *Function, inst *Inst) bool {
 	return m.typeIsOwnedSlice(f, src) && m.typeIsOwnedSlice(f, dst)
 }
 
+// aliasMoveSharesHeap reports whether an explicitly alias-marked move would
+// share heap if emitted as a bitwise copy. It is deliberately separate from
+// moveStructSharesHeap / moveStrSharesHeap / moveSliceSharesHeap: those answer
+// "would this copy share heap" for AUTO moves, while an alias move additionally
+// needs the knowledge that the SOURCE is a borrow whose own liveness says
+// nothing about the real owner (the container / struct it came from).
+//
+// A scalar alias is a no-op: no heap is shared, so clone and move emit the same
+// bytes. Keeping that case out avoids turning every `it` capture of an `i64`
+// element into a pointless OpClone (and avoids emitClone/emitMove recursion).
+func (m *Module) aliasMoveSharesHeap(f *Function, inst *Inst) bool {
+	if inst == nil || inst.Op != OpMove || inst.Transfer != TransferAlias || len(inst.Args) == 0 {
+		return false
+	}
+	src, dst := inst.Args[0], moveDst(inst)
+	if src <= NoVal || dst <= NoVal || src == dst {
+		return false
+	}
+	// An option PEEL already clones its payload in emitMove; the option is not
+	// consumed. Leave it to the existing option-specific path.
+	if m.isOptionPeelMove(f, inst) {
+		return false
+	}
+	if st := m.valueTypeOf(f, src); st != nil && st.Kind == KindOption {
+		return true
+	}
+	if dt := m.valueTypeOf(f, dst); dt != nil && dt.Kind == KindOption {
+		return true
+	}
+	return m.typeIsPtrStruct(f, src) || m.typeIsPtrStruct(f, dst) ||
+		m.typeIsLeafStruct(f, src) || m.typeIsLeafStruct(f, dst) ||
+		m.typeIsOwnedStr(f, src) || m.typeIsOwnedStr(f, dst) ||
+		m.typeIsOwnedSlice(f, src) || m.typeIsOwnedSlice(f, dst)
+}
+
 // typeIsOwnedStr reports whether v is an owned `str` — i.e. a %str-long whose
 // `data` pointer is a heap allocation this value is responsible for freeing.
 func (m *Module) typeIsOwnedStr(f *Function, v ValueID) bool {
@@ -2006,6 +2041,15 @@ func (m *Module) insertDrops(f *Function, rep *Report) {
 			// enum payload. The callee has no independent parameter drop, so the
 			// caller must not free the same payload after the call.
 			m.markEnumConstructorCallMoves(inst, moveSrc)
+			// An explicit alias transfer is NOT a liveness question: the borrow
+			// value may be dead while the CONTAINER it aliases is still live.
+			// Liveness-based clone-vs-move decisions below would keep the bitwise
+			// move in that case and let two owners drop one buffer. Always pick
+			// the deep copy for Alias; Auto keeps the historical liveness rule.
+			if m.aliasMoveSharesHeap(f, inst) {
+				inst.Op = OpClone
+				continue
+			}
 			// STRUCT WITH POINTER FIELDS: `b = a` lowers to OpMove, and
 			// emitMove lowers OpMove as a BITWISE copy. Under the inline layout
 			// that *is* a value copy, so it was always correct. Under the
@@ -3107,6 +3151,9 @@ func definedValue(inst *Inst) ValueID {
 
 func isTransferringMove(inst *Inst) bool {
 	if inst == nil || inst.Op != OpMove || len(inst.Args) == 0 || inst.Args[0] <= NoVal {
+		return false
+	}
+	if inst.Transfer == TransferAlias {
 		return false
 	}
 	return len(inst.Args) < 2 || inst.Args[1] != inst.Args[0]

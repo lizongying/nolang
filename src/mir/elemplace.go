@@ -54,7 +54,15 @@ func (l *lowerer) readPlace(p elemPlace) ValueID {
 	if p.arr == NoVal || p.idx == NoVal {
 		return NoVal
 	}
-	return l.b.Emit(OpIndex, p.elemT, []ValueID{p.arr, p.idx}, "")
+	v := l.b.Emit(OpIndex, p.elemT, []ValueID{p.arr, p.idx}, "")
+	// The read is a BORROW: the container still owns the element (and its owned
+	// fields). Any later `move` out of this value must be marked TransferAlias
+	// so insertDrops deep-copies instead of transferring the container's heap.
+	if l.borrowValues == nil {
+		l.borrowValues = map[ValueID]bool{}
+	}
+	l.borrowValues[v] = true
+	return v
 }
 
 // storePlace writes v into the element, mirroring the `a[i] = v` path in

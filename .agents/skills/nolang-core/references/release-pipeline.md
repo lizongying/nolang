@@ -117,7 +117,8 @@ GitHub Actions 的 `on: push: tags` 只在 tag **新建**时触发；同 commit 
 ```bash
 python3 <skill-dir>/scripts/release.py apply --version vX.Y.Z --update-existing --body-file /tmp/notes.md
 python3 <skill-dir>/scripts/release.py body --version vX.Y.Z > /tmp/release-msg.txt
-git add -A
+git add HISTORY.md docs/docs/history.md docs/i18n/en/docusaurus-plugin-content-docs/current/history.md
+# 仅当用户逐项确认后，才显式 git add 其它属于本次发版的路径（绝不 -A）
 git commit -F /tmp/release-msg.txt        # commit message = HISTORY.md 段落（含新提交）
 git tag -f vX.Y.Z                        # 把 tag 对齐到当前 HEAD（含新提交）
 git push origin <branch>                 # 先推分支，保证 CI checkout 拿得到新 HISTORY.md

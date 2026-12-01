@@ -54,7 +54,7 @@ main = () {
 			case OpEnumField:
 				enumFields++
 			case OpCall:
-				if inst.Sym == "vec.push" {
+				if isVecPushSym(inst.Sym) {
 					pushCalls++
 				}
 			}
@@ -69,24 +69,53 @@ main = () {
 		t.Fatalf("EmitLLVM failed: %v\n%s", err, mod.String())
 	}
 	body := definedBody(t, ir, "make_cell")
-	// Follow the exact address chain used by vec.push: enum slot -> payload byte
-	// displacement -> %vec field. A load from an enum payload is not enough;
-	// emitEnumField itself emits one for the by-value extraction.
-	enumPtrs := regexp.MustCompile(`(?m)^\s*(%\S+) = bitcast %tenum_cell_result\* (%\S+) to i8\*$`).FindAllStringSubmatch(body, -1)
-	for _, enumPtr := range enumPtrs {
-		geps := regexp.MustCompile(`(?m)^\s*(%\S+) = getelementptr inbounds i8, i8\* `+regexp.QuoteMeta(enumPtr[1])+`, i64 \d+$`).FindAllStringSubmatch(body, -1)
-		for _, gep := range geps {
-			vecPtrs := regexp.MustCompile(`(?m)^\s*(%\S+) = bitcast i8\* `+regexp.QuoteMeta(gep[1])+` to %vec\*$`).FindAllStringSubmatch(body, -1)
-			for _, vecPtr := range vecPtrs {
-				store := regexp.MustCompile(`(?m)^\s*store %vec %[^,]+, %vec\* ` + regexp.QuoteMeta(vecPtr[1]) + `$`)
-				if store.MatchString(body) {
-					return
-				}
-			}
-		}
+	if storesVecThroughEnumPayload(body) {
+		return
 	}
-	if !strings.Contains(body, "vec.push") && !strings.Contains(body, "@nolang_rc_alloc") {
+	if !strings.Contains(body, "@nolang_rc_alloc") {
 		t.Fatalf("emitted function contains no vector growth path\n%s", body)
 	}
 	t.Fatalf("payload mutation did not publish the vector descriptor through tagged-enum storage\n%s", body)
+}
+
+// storesVecThroughEnumPayload follows the address chain used by vec.push back
+// to a tagged-enum slot. A payload may be a nested struct, so the chain can be
+// either:
+//
+//	enum slot -> byte displacement -> %vec*
+//	enum slot -> byte displacement -> payload struct -> field -> %vec*
+//
+// A load from an enum payload is deliberately not enough: emitEnumField emits
+// one for the by-value extraction, which writes only to a temporary alloca.
+func storesVecThroughEnumPayload(body string) bool {
+	enumBytes := map[string]bool{}
+	payloadStructs := map[string]bool{}
+	vecSlots := map[string]bool{}
+	for _, raw := range strings.Split(body, "\n") {
+		line := strings.TrimSpace(raw)
+		if m := regexp.MustCompile(`^(%\S+) = bitcast %tenum_[^\s*]+\* (%\S+) to i8\*$`).FindStringSubmatch(line); m != nil {
+			enumBytes[m[1]] = true
+			continue
+		}
+		if m := regexp.MustCompile(`^(%\S+) = getelementptr inbounds i8, i8\* (%\S+), i64 \d+$`).FindStringSubmatch(line); m != nil && enumBytes[m[2]] {
+			enumBytes[m[1]] = true
+			continue
+		}
+		if m := regexp.MustCompile(`^(%\S+) = bitcast i8\* (%\S+) to %vec\*$`).FindStringSubmatch(line); m != nil && enumBytes[m[2]] {
+			vecSlots[m[1]] = true
+			continue
+		}
+		if m := regexp.MustCompile(`^(%\S+) = bitcast i8\* (%\S+) to %[^\s*]+\*$`).FindStringSubmatch(line); m != nil && enumBytes[m[2]] {
+			payloadStructs[m[1]] = true
+			continue
+		}
+		if m := regexp.MustCompile(`^(%\S+) = getelementptr inbounds %[^\s,]+, %[^\s*]+\* (%\S+), i32 0, i32 \d+$`).FindStringSubmatch(line); m != nil && payloadStructs[m[2]] {
+			vecSlots[m[1]] = true
+			continue
+		}
+		if m := regexp.MustCompile(`^store %vec %[^,]+, %vec\* (%\S+)$`).FindStringSubmatch(line); m != nil && vecSlots[m[1]] {
+			return true
+		}
+	}
+	return false
 }

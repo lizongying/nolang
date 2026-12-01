@@ -9154,6 +9154,17 @@ func (c *codegen) emitMove(inst *Inst) error {
 			return nil
 		}
 	}
+	// Explicit alias marker: emitClone is the deep-copy half of OpMove. In the
+	// normal pipeline insertDrops has already rewritten the instruction, but
+	// emitMove is also called directly (option peels, hand-built tests), so read
+	// the SAME fact here rather than re-deriving it from type shapes. Option
+	// SOURCES keep their own peel path in emitMove/emitClone; routing them here
+	// would recurse.
+	if inst.Transfer == TransferAlias && c.cf != NoFunc {
+		if f := c.mod.Func(c.cf); f != nil && c.mod.aliasMoveSharesHeap(f, inst) {
+			return c.emitClone(inst)
+		}
+	}
 	// Ownership-correctness guard: moving a BORROWED input parameter into an owned
 	// heap slot must CLONE the heap, never bitwise-copy the {len,cap,data} triple.
 	// A bitwise copy shares the data pointer; the caller still owns the parameter

@@ -360,6 +360,13 @@ func (b *Builder) EmitChanRecv(optType, statusType TypeID, ch ValueID) (opt, sta
 // keeps MIR Validate() happy (no "value defined twice") and lets the codegen
 // write into the existing slot.
 func (b *Builder) EmitMoveInto(dst ValueID, src ValueID) InstID {
+	return b.EmitMoveIntoTransfer(dst, src, TransferAuto)
+}
+
+// EmitMoveIntoTransfer is EmitMoveInto with an explicit ownership marker. The
+// lowerer uses TransferAlias when the source is a borrow read; insertDrops and
+// codegen then consult Inst.Transfer instead of guessing independently.
+func (b *Builder) EmitMoveIntoTransfer(dst ValueID, src ValueID, transfer TransferKind) InstID {
 	iid := b.newInstID()
 	inst := &b.Mod.Insts[iid]
 	inst.ID = iid
@@ -367,6 +374,7 @@ func (b *Builder) EmitMoveInto(dst ValueID, src ValueID) InstID {
 	inst.Dst = NoVal
 	inst.Args = []ValueID{src, dst}
 	inst.Block = b.CurBlock
+	inst.Transfer = transfer
 	b.stamp(inst)
 	if f := b.Mod.Func(b.CurFunc); f != nil {
 		b.Mod.Blocks[b.CurBlock].Insts = append(b.Mod.Blocks[b.CurBlock].Insts, iid)
