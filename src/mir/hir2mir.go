@@ -2019,6 +2019,10 @@ func LowerHIR(pkg *hir.Package, enumVariants map[string][]string) (*Module, *Rep
 			fmt.Fprintf(os.Stderr, "[miropt] level=%d %s\n", lvl, stats)
 		}
 	}
+	// Cache the option→slice clone decision on the peel instructions before any
+	// ownership pass or codegen runs. Both consumers then read Inst.PeelCloneElem
+	// instead of re-deriving vecDeepClone's condition from type shapes.
+	l.mod.markPeelCloneFacts()
 	rep := l.mod.Analyze()
 	// The coroutine transformation runs AFTER Analyze, and that order is
 	// load-bearing: drop insertion, view liveness and the spawn-argument
@@ -3953,6 +3957,7 @@ func (l *lowerer) lowerStmtInner(id int32) {
 				if vty := l.mod.Type(vt); vty != nil && vty.Kind == KindOption && vty.T != nil {
 					if et := l.b.Type(vty.T.ElemRaw()); et != NoType && et != l.voidType {
 						peeled := l.b.Emit(OpMove, et, []ValueID{val}, "")
+						l.b.Mod.Insts[len(l.b.Mod.Insts)-1].Transfer = l.transferForMoveInto(peeled, val)
 						if ety := l.mod.Type(et); ety != nil && l.mod.typeOwnsHeap(ety) {
 							val = l.b.Emit(OpClone, et, []ValueID{peeled}, "")
 						} else {
@@ -4071,6 +4076,7 @@ func (l *lowerer) lowerStmtInner(id int32) {
 								errT = l.b.Type("str")
 							}
 							peeled := l.b.Emit(OpMove, errT, []ValueID{val}, "")
+							l.b.Mod.Insts[len(l.b.Mod.Insts)-1].Transfer = l.transferForMoveInto(peeled, val)
 							val = l.b.Emit(OpClone, errT, []ValueID{peeled}, "")
 						}
 					}
@@ -4270,6 +4276,7 @@ func (l *lowerer) lowerStmtInner(id int32) {
 										// its own, and each owner frees its
 										// buffer exactly once.
 										peeled := l.b.Emit(OpMove, dt, []ValueID{val}, "")
+										l.b.Mod.Insts[len(l.b.Mod.Insts)-1].Transfer = l.transferForMoveInto(peeled, val)
 										val = l.b.Emit(OpClone, dt, []ValueID{peeled}, "")
 									}
 								}
@@ -4423,7 +4430,7 @@ func (l *lowerer) lowerStmtInner(id int32) {
 						l.locals[name] = val
 						break
 					}
-					l.b.EmitMoveIntoTransfer(existing, val, l.transferForMove(val))
+					l.b.EmitMoveIntoTransfer(existing, val, l.transferForMoveInto(existing, val))
 					break
 				}
 				// Self-assignment (`it = it`): the RHS lowered to the same slot as
@@ -4476,7 +4483,7 @@ func (l *lowerer) lowerStmtInner(id int32) {
 					val = l.convertForDeclaredTarget(val, evt)
 				}
 				val = l.wrapOptionIfNeeded(l.valueTypeOf(existing), val)
-				l.b.EmitMoveIntoTransfer(existing, val, l.transferForMove(val))
+				l.b.EmitMoveIntoTransfer(existing, val, l.transferForMoveInto(existing, val))
 				// The handle now lives in `existing`; carry the task's result
 				// type across, or `awy t` would await an untyped handle (see
 				// carryAsyncResType).
@@ -4687,7 +4694,7 @@ func (l *lowerer) lowerStmtInner(id int32) {
 					}
 					if typ != NoType && typ != l.voidType {
 						fresh := l.b.Emit(OpMove, typ, []ValueID{val}, "")
-						l.b.Mod.Insts[len(l.b.Mod.Insts)-1].Transfer = l.transferForMove(val)
+						l.b.Mod.Insts[len(l.b.Mod.Insts)-1].Transfer = l.transferForMoveInto(fresh, val)
 						// A copied async handle keeps its task's result type.
 						if l.asyncHandles[val] {
 							l.asyncHandles[fresh] = true
@@ -5395,6 +5402,27 @@ func (l *lowerer) transferForMove(src ValueID) TransferKind {
 	return TransferAuto
 }
 
+// transferForMoveInto is transferForMove with the destination in scope. An
+// option peel (`x = opt`, source ?T and destination T) is a peeling read, not
+// an ownership hand-off and not a plain borrow: codegen clones the payload into
+// x while the option keeps its own payload and its drop. Record that fact on
+// the instruction so analysis and codegen stop re-deriving it from type shapes.
+//
+// The peel test runs BEFORE the borrow test on purpose. An option value read
+// out of a container is itself a borrow, but the peel still clones its payload;
+// marking it Alias would ask insertDrops to clone the option container instead
+// of leaving the peel's payload clone to codegen.
+func (l *lowerer) transferForMoveInto(dst, src ValueID) TransferKind {
+	if dst > NoVal {
+		if st := l.mod.Type(l.valueTypeOf(src)); st != nil && st.Kind == KindOption {
+			if dt := l.mod.Type(l.valueTypeOf(dst)); dt != nil && dt.Kind != KindOption {
+				return TransferPeel
+			}
+		}
+	}
+	return l.transferForMove(src)
+}
+
 // captureArmValue records one match/if arm's final value into the shared
 // expression slot l.exprSink. The slot is created (zero-initialized, of the
 // arm value's type) on the FIRST captured arm; later arms store into the same
@@ -5432,7 +5460,7 @@ func (l *lowerer) captureArmValue(v ValueID) {
 	// A borrowed arm value (a container element read) must be deep-copied into
 	// the capture slot: a bitwise move would let the slot and the container
 	// drop the same buffer. Mark it explicitly for insertDrops and codegen.
-	l.b.EmitMoveIntoTransfer(l.exprSink, stored, l.transferForMove(stored))
+	l.b.EmitMoveIntoTransfer(l.exprSink, stored, l.transferForMoveInto(l.exprSink, stored))
 }
 
 // lowerCond lowers the ternary `c ? a : b` (hir.KCond; children are
@@ -14112,7 +14140,9 @@ func (l *lowerer) unwrapOptionOperand(v ValueID) ValueID {
 	if et == NoType {
 		return v
 	}
-	return l.b.Emit(OpMove, et, []ValueID{v}, "")
+	peeled := l.b.Emit(OpMove, et, []ValueID{v}, "")
+	l.b.Mod.Insts[len(l.b.Mod.Insts)-1].Transfer = l.transferForMoveInto(peeled, v)
+	return peeled
 }
 
 // bareCalleeName strips a module prefix from a callee name (`fs.stat-size` ->

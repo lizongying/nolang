@@ -229,6 +229,46 @@ func (c *codegen) optionPayloadInline(payloadLT string) bool {
 	return !c.optLayoutOfPayload(payloadLT).Boxed
 }
 
+// optionBoxTags is the single source for "which discriminant values can hold a
+// heap box in an option declared with payload declLT". The ok box follows the
+// layout's inline/boxed decision; the err payload is decided independently by
+// errPayloadBoxed. Read, clone, rebox and drop paths must all consult this
+// helper instead of recomputing the threshold policy locally.
+func (c *codegen) optionBoxTags(declLT string) (ok, err bool) {
+	return !c.optionPayloadInline(declLT), c.errPayloadBoxed()
+}
+
+// optionReadBoxTags narrows optionBoxTags to a READ of readLT. It is the tag
+// side of optPayloadAddrAs: a box allocated for one payload type must not be
+// dereferenced as another. The result is deliberately derived from the declared
+// and requested LLVM type names, not from a fresh threshold comparison, so the
+// read path and the layout path cannot drift apart.
+func (c *codegen) optionReadBoxTags(declLT, readLT string) (ok, err bool) {
+	errLT := c.errPayloadLT()
+	if readLT == errLT {
+		if declLT != errLT {
+			return false, true
+		}
+		// The option's own element IS the err payload: both tag 0 and tag 2
+		// carry a value of readLT, boxed or not (the historical inline-err
+		// fallback is still covered by the "ne 1" guard).
+		return true, true
+	}
+	return !c.optionPayloadInline(readLT), false
+}
+
+// optionInlineRead is the read-side counterpart of optionBoxTags: it answers
+// "is word 0 the payload itself, not a box pointer?" for a read of readLT.
+// Keeping this beside the tag helpers stops optPayloadAddrAs from carrying its
+// own copy of the threshold / err-payload policy. The err-payload exception is
+// part of the historic inline-error ABI and must be preserved exactly.
+func (c *codegen) optionInlineRead(readLT string) bool {
+	if readLT == c.errPayloadLT() && c.errPayloadBoxed() {
+		return false
+	}
+	return c.optionPayloadInline(readLT)
+}
+
 // collectOptionLayouts populates the per-module option layout tables before the
 // prelude is emitted. Every `?T` in the module is interned as a Type, so
 // scanning mod.Types is complete; the tables are also filled lazily by

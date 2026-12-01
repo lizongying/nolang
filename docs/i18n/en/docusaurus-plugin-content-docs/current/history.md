@@ -6,6 +6,15 @@ sidebar_position: 2
 
 This page collects Nolang release records for each version, kept consistent with the root `HISTORY.md`.
 
+## v0.4.47
+
+- feat(mir): record option peel ownership facts on instructions
+- refactor(mir): unify option slice clone decisions across analysis and codegen
+- refactor(codegen): share inline and boxed option read policy
+- feat(runtime): add opt-in double-free diagnostics with allocation and release callers
+- test(mir): add ownership matrix and peel fact regression tests
+- build: add ownership verification target and dual-layout gate script
+
 ## v0.4.46
 
 - feat(mir): add explicit Fresh/Alias transfer markers to MIR moves

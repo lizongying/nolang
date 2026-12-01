@@ -30,8 +30,8 @@ import "testing"
 // The two spellings of the same program therefore disagreed, and one of them
 // leaked the clone on every execution.
 //
-// The fix is analysis.optionSlicePeelClones, which mirrors codegen's clone
-// predicate; the exemption now applies only when codegen could not clone.
+// The fix is Inst.PeelCloneElem, recorded once by lowering and read by both
+// analysis and codegen; the exemption now applies only when there is no clone.
 
 // peelDst reports whether func `name` contains an option→slice peel (a move-like
 // instruction whose source is option-typed and whose destination is slice-typed)

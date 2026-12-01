@@ -174,6 +174,15 @@ gen: $(STDSIG_GEN)
 test: $(STDSIG_GEN) verify-ty
 	cd src && $(GO) test -count=1 $(LD_FLAGS_WITH_SIG) ./...
 
+# ── OWNERSHIP GATE ────────────────────────────────
+# Every selected ownership test is compiled and run twice: with the default
+# option payload layout and with --option-payload-inline-threshold=8 (all
+# non-trivial payloads boxed). The gate compares stdout and peak RSS; MIR drop
+# counts are asserted by the Go tests in src/mir.
+.PHONY: verify-ownership
+verify-ownership: $(NO_BIN)
+	./scripts/ownership_gate.sh
+
 # ── TYPE-SYSTEM GATE ──────────────────────────────
 # A type is a structure (src/ty), not a string. This gate fails when a package
 # outside src/ty grows NEW ad-hoc type-string parsing (prefix scans for `?`/`&`/

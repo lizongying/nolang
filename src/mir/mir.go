@@ -1526,24 +1526,109 @@ type Inst struct {
 	//
 	//   - TransferAuto: legacy path; existing predicates infer the behaviour.
 	//     Kept as the zero value so hand-built MIR in tests stays valid.
-	//   - TransferFresh: the source uniquely owns the heap it carries, so a
-	//     bitwise move may hand ownership to the destination.
+	//   - TransferTransferred: the source uniquely owns the heap it carries,
+	//     so a bitwise move hands ownership to the destination and the source
+	//     must NOT be dropped.
 	//   - TransferAlias: the source is a borrow (a container element / a field
 	//     read that codegen did not clone). A bitwise move would make source and
 	//     destination share a buffer even when the borrow value itself dies, so
 	//     the move MUST become a deep copy and the borrower must keep its drop.
+	//   - TransferPeel: the source is an OPTION and the destination is its
+	//     payload (`x = opt`). emitMove gives the destination its own copy while
+	//     the option keeps its payload and its drop. This is neither an alias
+	//     (the destination must own a clone) nor a transfer (the source option
+	//     must NOT be exempted from its drop).
 	Transfer TransferKind
+	// PeelCloneElem is the MIR element type whose vecDeepClone helper the
+	// option→slice peel in this move uses to give the destination its own
+	// buffer. NoType means the peel is a plain %vec bit copy and the option
+	// remains the buffer's owner. Lowering records this fact once; analysis
+	// (drop placement) and codegen (which clone helper to call) both read it,
+	// so the two sides cannot drift into "one thinks clone, other thinks alias".
+	PeelCloneElem TypeID
 }
 
-// TransferKind is the explicit fresh/alias marker carried by OpMove-family
+// TransferKind is the explicit ownership marker carried by OpMove-family
 // instructions. See Inst.Transfer.
 type TransferKind uint8
 
 const (
 	TransferAuto TransferKind = iota
-	TransferFresh
 	TransferAlias
+	TransferPeel
+	TransferTransferred
 )
+
+// TransferFresh is the former name of TransferTransferred. New code should
+// spell the ownership fact explicitly; the alias keeps hand-built MIR sources
+// and older tests compiling unchanged.
+const TransferFresh = TransferTransferred
+
+// optionPeelCloneElem is the single source of truth for "does this option→slice
+// peel hand the destination a private deep-cloned buffer?". Lowering caches the
+// answer in Inst.PeelCloneElem; hand-built MIR and older callers can still ask
+// before the cache exists, in which case the same type-shape rule computes it.
+//
+// It deliberately answers with the ELEMENT TypeID (not a bool) because codegen
+// needs exactly that type to select/emit the vecDeepClone helper.
+func (m *Module) optionPeelCloneElem(f *Function, inst *Inst) TypeID {
+	if inst == nil {
+		return NoType
+	}
+	if inst.PeelCloneElem != NoType {
+		return inst.PeelCloneElem
+	}
+	// An Alias/Transferred marker is a different ownership fact; a peel marked
+	// with either is malformed and must not be silently treated as a clone.
+	if inst.Transfer == TransferAlias || inst.Transfer == TransferTransferred {
+		return NoType
+	}
+	if f == nil || !moveLike(inst) {
+		return NoType
+	}
+	src, dst := moveSrc(inst), moveDst(inst)
+	if src <= NoVal || dst <= NoVal {
+		return NoType
+	}
+	st := m.valueTypeOf(f, src)
+	if st == nil || st.Kind != KindOption || st.Elem == NoType {
+		return NoType
+	}
+	dt := m.valueTypeOf(f, dst)
+	if dt == nil || dt.Kind != KindSlice {
+		return NoType
+	}
+	inner := m.Type(st.Elem)
+	if inner == nil || inner.Kind != KindSlice || inner.Elem == NoType {
+		return NoType
+	}
+	if m.Type(inner.Elem) == nil {
+		return NoType
+	}
+	return inner.Elem
+}
+
+// markPeelCloneFacts records the option→slice clone fact on every move-like
+// instruction. It runs after lowering (and before Analyze) so both the drop
+// pass and codegen consume the cached instruction field instead of maintaining
+// mirror predicates.
+func (m *Module) markPeelCloneFacts() {
+	for fi := range m.Funcs {
+		f := &m.Funcs[fi]
+		for _, bid := range f.Blocks {
+			blk := m.Block(bid)
+			if blk == nil {
+				continue
+			}
+			for _, iid := range blk.Insts {
+				inst := m.Inst(iid)
+				if inst != nil {
+					inst.PeelCloneElem = m.optionPeelCloneElem(f, inst)
+				}
+			}
+		}
+	}
+}
 
 type Term struct {
 	Op      Op // OpReturn / OpBr / OpCondBr / OpSwitch / OpCoroPark

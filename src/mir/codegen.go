@@ -2845,7 +2845,7 @@ func (c *codegen) vecDeepFree(elemType TypeID, depth int) string {
 		// reference was never counted (a map value, whose `put` stores the
 		// descriptor without retaining it — a known, documented, out-of-scope
 		// gap; see §4.2(a)). Skip it instead of raw-freeing.
-		b.WriteString("  %shbase = getelementptr inbounds i8, ptr %ptr, i64 -16\n")
+		fmt.Fprintf(b, "  %%shbase = getelementptr inbounds i8, ptr %%ptr, i64 %d\n", -nolangHeaderBytes())
 		b.WriteString("  %shfp = getelementptr inbounds i8, ptr %shbase, i64 8\n")
 		b.WriteString("  %shflags = load i64, ptr %shfp\n")
 		fmt.Fprintf(b, "  %%shours = icmp eq i64 %%shflags, %d\n", nolangHdrMagic)
@@ -2887,17 +2887,12 @@ func (c *codegen) vecDeepFree(elemType TypeID, depth int) string {
 
 func (c *codegen) optPayloadAddrAs(optSlot, declaredLT, readLT string) string {
 	payAddr := c.optPayloadI8(optSlot, declaredLT)
-	// errLT is the err variant's payload type. It is ALWAYS boxed, so a read
-	// that wants it must go through the box word even when the type would fit
-	// an inline payload area: `err('bad')` into a `?i64` stores a POINTER in
-	// word 0, and reading %err_err straight out of the 8-byte area loaded the
-	// pointer bits as the struct's first field.
-	errLT := c.errPayloadLT()
-	// The inline fast path is not available when readLT is the err payload and
-	// that payload is BOXED: `err('bad')` into a `?i64` stores a POINTER in
-	// word 0, so reading %err_err straight out of the 8-byte area would load
-	// the pointer bits as the struct's first field.
-	if c.optionPayloadInline(readLT) && !(readLT == errLT && c.errPayloadBoxed()) {
+	// The inline fast path is answered by optionInlineRead, the shared
+	// layout fact. It rejects the err payload whenever errPayloadBoxed says the
+	// tag-2 value is a box pointer: `err('bad')` into a `?i64` stores a POINTER
+	// in word 0, and reading %err_err straight out of the 8-byte area would
+	// load the pointer bits as the struct's first field.
+	if c.optionInlineRead(readLT) {
 		c.loadSeq++
 		r := fmt.Sprintf("%%opa.%d", c.loadSeq)
 		fmt.Fprintf(c.sb, "  %s = bitcast i8* %s to i8*\n", r, payAddr)
@@ -2940,12 +2935,13 @@ func (c *codegen) optPayloadAddrAs(optSlot, declaredLT, readLT string) string {
 	// a bare `err()` with no message.
 	// errLT (declared above) is ALWAYS boxed, so an err box belongs to tag 2
 	// and nothing else.
+	okBox, errBox := c.optionReadBoxTags(declaredLT, readLT)
 	switch {
-	case readLT == errLT && declaredLT != errLT:
+	case errBox && !okBox:
 		// Reading the err payload out of an option declared as something else
 		// (?i64 / ?json / ...). Only tag 2 can hold it.
 		fmt.Fprintf(c.sb, "  %s = icmp eq i64 %s, 2\n", hasTag, tg)
-	case readLT == declaredLT && readLT == errLT:
+	case okBox && errBox:
 		// The declared element IS the err payload: both tags carry readLT.
 		fmt.Fprintf(c.sb, "  %s = icmp ne i64 %s, 1\n", hasTag, tg)
 	default:
@@ -3341,8 +3337,7 @@ func (c *codegen) emitOptionReboxHelper(declLT string) {
 	// itself boxed, the err tag only when the err payload is boxed (it is not
 	// for the historical inline %str-long fallback).
 	errLT := c.errPayloadLT()
-	hasErr := c.errPayloadBoxed()
-	hasOk := lay.Boxed
+	hasOk, hasErr := c.optionBoxTags(declLT)
 
 	var b strings.Builder
 	fmt.Fprintf(&b, "define void %s(%s* %%o) {\n", name, lay.LLVM)
@@ -3965,11 +3960,14 @@ func (c *codegen) emitPrelude() {
 ;
 ; Since P4 "full" EVERY compiler-owned heap buffer carries one: allocation goes
 ; through @nolang_rc_alloc, which is why raw @malloc/@free survive in the emitted
-; module ONLY inside the three helpers below. For those blocks data = base + 16.
+; module ONLY inside the three helpers below. For those blocks data = base +
+; 16 in normal builds, or base + 64 with NOLANG_DEBUG_RC.
 ;
 ;   field 0  rc     live reference count, >= 1 for an owned block
 ;   field 1  flags  the tag nolangHdrMagic, written by @nolang_rc_alloc and
 ;                   verified by @nolang_free before it touches the header
+;   fields 2..7    DEBUG_RC only: alloc caller chain, first release chain,
+;                  second release chain (two return addresses each)
 ;
 ; The TAG, not rc, is what tells @nolang_free whether a pointer is one of our
 ; blocks: a pointer that is not (impossible by construction, but the P4 swap
@@ -3982,8 +3980,11 @@ func (c *codegen) emitPrelude() {
 ; it, so a borrowed pointer can never reach @free. This is not optional — the
 ; same hazard as the historical ensureVecBuffer bug that freed a borrowed view
 ; and produced a trace/BPT trap.
-%nolang_hdr = type { i64, i64 }
-
+`)
+	// NOLANG_DEBUG_RC widens the header with caller chains; normal builds keep
+	// the original two-word ABI byte-for-byte.
+	c.sb.WriteString(nolangHeaderType() + "\n\n")
+	c.sb.WriteString(`
 ; getaddrinfo result struct (POSIX). Layout is identical on darwin/linux
 ; x86_64/arm64: { ai_flags, ai_family, ai_socktype, ai_protocol (i32 x4),
 ; ai_addrlen (i32), ai_addr (i8*), ai_canonname (i8*), ai_next (i8*) }.
@@ -8610,13 +8611,10 @@ func (c *codegen) emitOptionDropHelper(elemRaw, payloadLT string) string {
 
 	key := c.structKeyOf(elemRaw)
 	lay := c.optLayoutOfPayload(payloadLT)
-	boxed := !c.optionPayloadInline(payloadLT)
-	// Whether the ERR payload is boxed is a separate question from whether the
-	// ok payload is: the err payload's type is a property of the option itself,
-	// not of its element. It used to be a 16-byte %str-long — inline in the
-	// default slot even when the declared payload was not — and is now std's
-	// structured err.err, which never fits and always goes through a box.
-	errBoxed := c.errPayloadBoxed()
+	// Which tags own a box is a single layout fact shared with the read and
+	// rebox paths. The err payload's boxiness is a property of the option
+	// itself, not of its element, so it cannot be inferred from `boxed`.
+	boxed, errBoxed := c.optionBoxTags(payloadLT)
 	// See optionHelperSplit: a POD ok payload means the body is all err arm, so
 	// it is emitted as `<fn>.slow` behind a 6-instruction inline tag test.
 	split := c.optionHelperSplit(elemRaw, payloadLT)
@@ -9328,6 +9326,13 @@ func (c *codegen) emitMove(inst *Inst) error {
 		return nil
 	}
 	if !isOptionType(dstT) && isOptionType(srcT) {
+		// Lowering now records peels as TransferPeel. An Alias marker here is
+		// contradictory: the peel already clones its payload, so insertDrops
+		// must not also try to deep-copy the option container. Auto is kept for
+		// hand-built MIR in tests, where the shape is the only available fact.
+		if inst.Transfer == TransferAlias {
+			return c.failAbort(inst, codegenTraceID, "option peel carries TransferAlias; expected TransferPeel or TransferAuto")
+		}
 		payloadLT := c.optPayloadLTOf(inst.Args[0])
 		optSlot := c.optSlotOfValue(inst.Args[0])
 		if optSlot == "" || dstSlot == "" {
@@ -9367,16 +9372,21 @@ func (c *codegen) emitMove(inst *Inst) error {
 		// a %vec is type-erased and the element width is only recoverable from
 		// the MIR type. vecDeepClone is specialised on exactly that.
 		if payloadLT == "%vec" && dstT == "%vec" {
-			if fn := c.vecDeepClone(c.optSliceElemType(inst.Args[0]), 0); fn != "" {
-				addr := c.optPayloadTypedAddr(optSlot, payloadLT, "%vec")
-				c.loadSeq++
-				u1 := fmt.Sprintf("%%mvv.%d", c.loadSeq)
-				fmt.Fprintf(c.sb, "  %s = load %%vec, %%vec* %s\n", u1, addr)
-				c.loadSeq++
-				cl := fmt.Sprintf("%%mvvc.%d", c.loadSeq)
-				fmt.Fprintf(c.sb, "  %s = call %%vec %s(%%vec %s)\n", cl, fn, u1)
-				fmt.Fprintf(c.sb, "  store %%vec %s, %%vec* %s\n", cl, dstSlot)
-				return nil
+			// The clone decision is an instruction fact recorded by lowering;
+			// analysis reads the same field, so the two sides cannot disagree
+			// about whether this destination owns a private buffer.
+			if elem := c.mod.optionPeelCloneElem(c.mod.Func(c.cf), inst); elem != NoType {
+				if fn := c.vecDeepClone(elem, 0); fn != "" {
+					addr := c.optPayloadTypedAddr(optSlot, payloadLT, "%vec")
+					c.loadSeq++
+					u1 := fmt.Sprintf("%%mvv.%d", c.loadSeq)
+					fmt.Fprintf(c.sb, "  %s = load %%vec, %%vec* %s\n", u1, addr)
+					c.loadSeq++
+					cl := fmt.Sprintf("%%mvvc.%d", c.loadSeq)
+					fmt.Fprintf(c.sb, "  %s = call %%vec %s(%%vec %s)\n", cl, fn, u1)
+					fmt.Fprintf(c.sb, "  store %%vec %s, %%vec* %s\n", cl, dstSlot)
+					return nil
+				}
 			}
 		}
 		// `err` arm: `it` is the err-variant payload but the option's declared
@@ -16573,6 +16583,165 @@ const depthMsg = "nolang: coroutine nesting limit exceeded (recursive spawn?)"
 // not a plausible rc/size/flag value.
 const nolangHdrMagic int64 = 0x6E6F6C616E670001 // "nolang\0\1"
 
+// The production header is two words ({ rc, flags }); DEBUG_RC widens it to
+// carry an allocation caller chain and two release caller chains. Two frames
+// per chain are enough to answer "who allocated / who released first / who
+// released twice" without turning every heap allocation into a 100-byte
+// object. The debug ABI deliberately never returns a block to malloc after its
+// final release: keeping the header mapped is what makes a later release a
+// REPORTED double free instead of a heap-layout-dependent crash.
+const (
+	nolangDebugRCEnv      = "NOLANG_DEBUG_RC"
+	nolangHdrBytes        = int64(16)
+	nolangDebugHdrStack   = 2
+	nolangDebugHdrWords   = 2 + 3*nolangDebugHdrStack
+	nolangDebugHdrBytes   = int64(nolangDebugHdrWords * 8)
+	nolangDebugAllocField = 2
+	nolangDebugRel1Field  = nolangDebugAllocField + nolangDebugHdrStack
+	nolangDebugRel2Field  = nolangDebugRel1Field + nolangDebugHdrStack
+)
+
+func nolangDebugRCEnabled() bool {
+	return os.Getenv(nolangDebugRCEnv) != ""
+}
+
+func nolangHeaderBytes() int64 {
+	if nolangDebugRCEnabled() {
+		return nolangDebugHdrBytes
+	}
+	return nolangHdrBytes
+}
+
+func nolangHeaderType() string {
+	if !nolangDebugRCEnabled() {
+		return "%nolang_hdr = type { i64, i64 }"
+	}
+	fields := make([]string, nolangDebugHdrWords)
+	for i := range fields {
+		fields[i] = "i64"
+	}
+	return "%nolang_hdr = type { " + strings.Join(fields, ", ") + " } ; rc, flags, alloc[2], rel1[2], rel2[2]"
+}
+
+func emitDebugStackStore(b *strings.Builder, stack, hdr, tag string, field int) {
+	for i := 0; i < nolangDebugHdrStack; i++ {
+		fmt.Fprintf(b, "\t%%sv%s%d = getelementptr inbounds [%d x i64], [%d x i64]* %s, i64 0, i64 %d\n",
+			tag, i, nolangDebugHdrStack, nolangDebugHdrStack, stack, i)
+		fmt.Fprintf(b, "\t%%svv%s%d = load i64, i64* %%sv%s%d\n", tag, i, tag, i)
+		fmt.Fprintf(b, "\t%%sf%s%d = getelementptr inbounds %%nolang_hdr, %%nolang_hdr* %s, i32 0, i32 %d\n",
+			tag, i, hdr, field+i)
+		fmt.Fprintf(b, "\tstore i64 %%svv%s%d, i64* %%sf%s%d\n", tag, i, tag, i)
+	}
+}
+
+func emitDoubleFreeReport(b *strings.Builder, data, base string, symbolize bool) {
+	b.WriteString("\t%dfp = ptrtoint ptr " + data + " to i64\n")
+	b.WriteString("\t%dfh = bitcast ptr " + base + " to %nolang_hdr*\n")
+	for i, field := range []int{
+		nolangDebugAllocField,
+		nolangDebugAllocField + 1,
+		nolangDebugRel1Field,
+		nolangDebugRel1Field + 1,
+		nolangDebugRel2Field,
+		nolangDebugRel2Field + 1,
+	} {
+		fmt.Fprintf(b, "\t%%dfg%d = getelementptr inbounds %%nolang_hdr, %%nolang_hdr* %%dfh, i32 0, i32 %d\n", i, field)
+		fmt.Fprintf(b, "\t%%dfv%d = load i64, i64* %%dfg%d\n", i, i)
+	}
+	b.WriteString("\tcall void @nolang_debug_double_free(i64 %dfp" +
+		", i64 %dfv0, i64 %dfv1, i64 %dfv2, i64 %dfv3, i64 %dfv4, i64 %dfv5)\n")
+	if symbolize {
+		for i, field := range []int{nolangDebugAllocField, nolangDebugRel1Field, nolangDebugRel2Field} {
+			fmt.Fprintf(b, "\t%%dfs%d = getelementptr inbounds %%nolang_hdr, %%nolang_hdr* %%dfh, i32 0, i32 %d\n", i, field)
+			fmt.Fprintf(b, "\t%%dfsp%d = bitcast i64* %%dfs%d to ptr\n", i, i)
+			fmt.Fprintf(b, "\tcall void @backtrace_symbols_fd(ptr %%dfsp%d, i32 %d, i32 2)\n", i, nolangDebugHdrStack)
+		}
+	}
+}
+
+func (c *codegen) emitDebugRCRuntime(b *strings.Builder) {
+	debugMsg := func(name, text string) int {
+		fmt.Fprintf(b, "@%s = private unnamed_addr constant [%d x i8] c\"%s\\00\"\n",
+			name, len(text)+1, text)
+		return len(text)
+	}
+	b.WriteString("declare i8* @llvm.returnaddress(i32)\n")
+	b.WriteString("declare i32 @backtrace(ptr, i32)\n")
+	b.WriteString("declare void @backtrace_symbols_fd(ptr, i32, i32)\n")
+	b.WriteString("@nolang_debug_hexdigits = private unnamed_addr constant [16 x i8] c\"0123456789abcdef\"\n")
+	b.WriteString("@nolang_df_nl = private unnamed_addr constant [2 x i8] c\"\\0A\\00\"\n")
+	headLen := debugMsg("nolang_df_head", "nolang: double free detected at data=0x")
+	alloc0Len := debugMsg("nolang_df_alloc0", "  alloc caller 0: 0x")
+	alloc1Len := debugMsg("nolang_df_alloc1", "  alloc caller 1: 0x")
+	rel10Len := debugMsg("nolang_df_rel10", "  release #1 caller 0: 0x")
+	rel11Len := debugMsg("nolang_df_rel11", "  release #1 caller 1: 0x")
+	rel20Len := debugMsg("nolang_df_rel20", "  release #2 caller 0: 0x")
+	rel21Len := debugMsg("nolang_df_rel21", "  release #2 caller 1: 0x")
+
+	b.WriteString("define void @nolang_debug_msg(i8* %s, i64 %n) {\n")
+	b.WriteString("entry:\n")
+	b.WriteString("\t%w = call i64 @write(i32 2, i8* %s, i64 %n)\n")
+	b.WriteString("\tret void\n}\n")
+
+	b.WriteString("define void @nolang_debug_hex(i64 %v) {\n")
+	b.WriteString("entry:\n")
+	b.WriteString("\t%buf = alloca [16 x i8]\n")
+	b.WriteString("\tbr label %loop\n")
+	b.WriteString("loop:\n")
+	b.WriteString("\t%i = phi i64 [ 0, %entry ], [ %next, %body ]\n")
+	b.WriteString("\t%done = icmp eq i64 %i, 16\n")
+	b.WriteString("\tbr i1 %done, label %emit, label %body\n")
+	b.WriteString("body:\n")
+	b.WriteString("\t%sh = mul i64 %i, 4\n")
+	b.WriteString("\t%rev = sub i64 60, %sh\n")
+	b.WriteString("\t%nib = lshr i64 %v, %rev\n")
+	b.WriteString("\t%m = and i64 %nib, 15\n")
+	b.WriteString("\t%dp = getelementptr inbounds [16 x i8], [16 x i8]* @nolang_debug_hexdigits, i64 0, i64 %m\n")
+	b.WriteString("\t%d = load i8, i8* %dp\n")
+	b.WriteString("\t%bp = getelementptr inbounds [16 x i8], [16 x i8]* %buf, i64 0, i64 %i\n")
+	b.WriteString("\tstore i8 %d, i8* %bp\n")
+	b.WriteString("\t%next = add i64 %i, 1\n")
+	b.WriteString("\tbr label %loop\n")
+	b.WriteString("emit:\n")
+	b.WriteString("\t%out = getelementptr inbounds [16 x i8], [16 x i8]* %buf, i64 0, i64 0\n")
+	b.WriteString("\tcall void @nolang_debug_msg(i8* %out, i64 16)\n")
+	b.WriteString("\tret void\n}\n")
+
+	b.WriteString("define void @nolang_debug_stack(i64* %dst) {\n")
+	b.WriteString("entry:\n")
+	captureCount := nolangDebugHdrStack + 6 // frame 0 is this helper; a few extra frames help unwinding
+	b.WriteString(fmt.Sprintf("\t%%buf = alloca [%d x ptr]\n", captureCount))
+	b.WriteString(fmt.Sprintf("\tstore [%d x ptr] zeroinitializer, [%d x ptr]* %%buf\n", captureCount, captureCount))
+	b.WriteString("\t%n = call i32 @backtrace(ptr %buf, i32 " + strconv.Itoa(captureCount) + ")\n")
+	for i := 0; i < nolangDebugHdrStack; i++ {
+		fmt.Fprintf(b, "\t%%r%d = getelementptr inbounds [%d x ptr], [%d x ptr]* %%buf, i64 0, i64 %d\n", i, captureCount, captureCount, i+1)
+		fmt.Fprintf(b, "\t%%rv%d = load ptr, ptr %%r%d\n", i, i)
+		fmt.Fprintf(b, "\t%%v%d = ptrtoint ptr %%rv%d to i64\n", i, i)
+		fmt.Fprintf(b, "\t%%p%d = getelementptr inbounds i64, i64* %%dst, i64 %d\n", i, i)
+		fmt.Fprintf(b, "\tstore i64 %%v%d, i64* %%p%d\n", i, i)
+	}
+	b.WriteString("\tret void\n}\n")
+
+	b.WriteString("define void @nolang_debug_double_free(i64 %data, i64 %a0, i64 %a1, i64 %r10, i64 %r11, i64 %r20, i64 %r21) {\n")
+	b.WriteString("entry:\n")
+	report := func(name, val string, n int) {
+		fmt.Fprintf(b, "\t%%%sm = getelementptr inbounds [%d x i8], [%d x i8]* @%s, i64 0, i64 0\n",
+			name, n+1, n+1, name)
+		fmt.Fprintf(b, "\tcall void @nolang_debug_msg(i8* %%%sm, i64 %d)\n", name, n)
+		fmt.Fprintf(b, "\tcall void @nolang_debug_hex(i64 %s)\n", val)
+		fmt.Fprintf(b, "\t%%nlm%s = getelementptr inbounds [2 x i8], [2 x i8]* @nolang_df_nl, i64 0, i64 0\n", name)
+		fmt.Fprintf(b, "\tcall void @nolang_debug_msg(i8* %%nlm%s, i64 1)\n", name)
+	}
+	report("nolang_df_head", "%data", headLen)
+	report("nolang_df_alloc0", "%a0", alloc0Len)
+	report("nolang_df_alloc1", "%a1", alloc1Len)
+	report("nolang_df_rel10", "%r10", rel10Len)
+	report("nolang_df_rel11", "%r11", rel11Len)
+	report("nolang_df_rel20", "%r20", rel20Len)
+	report("nolang_df_rel21", "%r21", rel21Len)
+	b.WriteString("\tret void\n}\n")
+}
+
 // scanJoinSetUse reports whether any function in the module calls one of the
 // compiler-internal join-set builtins. The `awy` desugarer inserts these calls
 // only for a `co` in a control-flow arm (loop / if / match / chan-iter); a
@@ -16603,6 +16772,11 @@ func (m *Module) scanJoinSetUse() bool {
 
 func (c *codegen) emitAsyncScheduler() {
 	var b strings.Builder
+	debugRC := nolangDebugRCEnabled()
+	captureStack := debugRC && os.Getenv("NOLANG_DEBUG_RC_STACK") != "0"
+	if debugRC {
+		c.emitDebugRCRuntime(&b)
+	}
 	// READY QUEUE: heap-allocated and GROWABLE, not a fixed 256-slot ring.
 	//
 	// It used to be `@nolang_ready_q = global [256 x i8*]` with head/tail
@@ -16990,9 +17164,10 @@ func (c *codegen) emitAsyncScheduler() {
 	//   awy h               -> release  (emitAsyncAwait)
 	// so the task's three containers are freed by whichever await is LAST.
 	//
-	// The layout is data = base + 16, and rc is the FIRST field, i.e. exactly
-	// at data - 16 — which is why retain/release index backwards off the data
-	// pointer instead of naming the header struct.
+	// The layout is data = base + nolangHeaderBytes(), and rc is the FIRST
+	// field, i.e. exactly at data - nolangHeaderBytes() — which is why
+	// retain/release index backwards off the data pointer instead of naming the
+	// header struct.
 	//
 	// These are emitted unconditionally (like the rest of the scheduler) and
 	// are dead code in a program that never spawns; LLVM drops them.
@@ -17005,16 +17180,31 @@ func (c *codegen) emitAsyncScheduler() {
 	// user values — a borrowed string constant or FFI pointer must never be
 	// freed, and that hazard has already bitten this codebase once (the
 	// ensureVecBuffer borrowed-view free).
+	hdrBytes := nolangHeaderBytes()
 	b.WriteString("define i8* @nolang_rc_alloc(i64 %n) {\n")
 	b.WriteString("entry:\n")
-	b.WriteString("\t%tot = add i64 %n, 16\n")
+	fmt.Fprintf(&b, "\t%%tot = add i64 %%n, %d\n", hdrBytes)
 	b.WriteString("\t%base = call i8* @malloc(i64 %tot)\n")
 	b.WriteString("\t%hdr = bitcast i8* %base to %nolang_hdr*\n")
 	b.WriteString("\t%rcp = getelementptr inbounds %nolang_hdr, %nolang_hdr* %hdr, i32 0, i32 0\n")
 	b.WriteString("\tstore i64 1, i64* %rcp\n")
 	b.WriteString("\t%fp = getelementptr inbounds %nolang_hdr, %nolang_hdr* %hdr, i32 0, i32 1\n")
 	b.WriteString(fmt.Sprintf("\tstore i64 %d, i64* %%fp\n", nolangHdrMagic))
-	b.WriteString("\t%data = getelementptr inbounds i8, i8* %base, i64 16\n")
+	if debugRC {
+		b.WriteString(fmt.Sprintf("\t%%ast = alloca [%d x i64]\n", nolangDebugHdrStack))
+		fmt.Fprintf(&b, "\tstore [%d x i64] zeroinitializer, [%d x i64]* %%ast\n", nolangDebugHdrStack, nolangDebugHdrStack)
+		if captureStack {
+			b.WriteString("\tcall void @nolang_debug_stack(i64* %ast)\n")
+		}
+		emitDebugStackStore(&b, "%ast", "%hdr", "a", nolangDebugAllocField)
+		if captureStack {
+			b.WriteString("\t%aret = call i8* @llvm.returnaddress(i32 0)\n")
+			b.WriteString("\t%arv = ptrtoint i8* %aret to i64\n")
+			fmt.Fprintf(&b, "\t%%af0 = getelementptr inbounds %%nolang_hdr, %%nolang_hdr* %%hdr, i32 0, i32 %d\n", nolangDebugAllocField)
+			b.WriteString("\tstore i64 %arv, i64* %af0\n")
+		}
+	}
+	fmt.Fprintf(&b, "\t%%data = getelementptr inbounds i8, i8* %%base, i64 %d\n", hdrBytes)
 	b.WriteString("\tret i8* %data\n}\n")
 
 	// nolang_rc_retain: bump the count of a block WE allocated. The header-tag
@@ -17038,7 +17228,7 @@ func (c *codegen) emitAsyncScheduler() {
 	b.WriteString("\t%isnull = icmp eq i8* %p, null\n")
 	b.WriteString("\tbr i1 %isnull, label %out, label %go\n")
 	b.WriteString("go:\n")
-	b.WriteString("\t%base = getelementptr inbounds i8, i8* %p, i64 -16\n")
+	fmt.Fprintf(&b, "\t%%base = getelementptr inbounds i8, i8* %%p, i64 %d\n", -hdrBytes)
 	b.WriteString("\t%fp = getelementptr inbounds i8, i8* %base, i64 8\n")
 	b.WriteString("\t%fpi = bitcast i8* %fp to i64*\n")
 	b.WriteString("\t%flags = load i64, i64* %fpi\n")
@@ -17065,20 +17255,52 @@ func (c *codegen) emitAsyncScheduler() {
 	b.WriteString("\t%isnull = icmp eq i8* %p, null\n")
 	b.WriteString("\tbr i1 %isnull, label %no, label %go\n")
 	b.WriteString("go:\n")
-	b.WriteString("\t%base = getelementptr inbounds i8, i8* %p, i64 -16\n")
-	b.WriteString("\t%rc = load i64, i64* %base\n")
-	b.WriteString("\t%borrowed = icmp eq i64 %rc, 0\n")
-	b.WriteString("\tbr i1 %borrowed, label %no, label %dec\n")
-	b.WriteString("dec:\n")
-	b.WriteString("\t%rc1 = sub i64 %rc, 1\n")
-	b.WriteString("\tstore i64 %rc1, i64* %base\n")
-	b.WriteString("\t%zero = icmp eq i64 %rc1, 0\n")
-	b.WriteString("\tbr i1 %zero, label %free, label %no\n")
-	b.WriteString("free:\n")
-	b.WriteString("\tcall void @free(i8* %base)\n")
-	b.WriteString("\tbr label %no\n")
-	b.WriteString("no:\n")
-	b.WriteString("\t%r = phi i1 [ false, %entry ], [ false, %go ], [ false, %dec ], [ true, %free ]\n")
+	fmt.Fprintf(&b, "\t%%base = getelementptr inbounds i8, i8* %%p, i64 %d\n", -hdrBytes)
+	if debugRC {
+		b.WriteString("\t%rh = bitcast i8* %base to %nolang_hdr*\n")
+		b.WriteString("\t%rcp = getelementptr inbounds %nolang_hdr, %nolang_hdr* %rh, i32 0, i32 0\n")
+		b.WriteString("\t%rc = load i64, i64* %rcp\n")
+		b.WriteString("\t%dead = icmp eq i64 %rc, 0\n")
+		b.WriteString("\tbr i1 %dead, label %dup, label %dec\n")
+		b.WriteString("dup:\n")
+		b.WriteString(fmt.Sprintf("\t%%dsp = alloca [%d x i64]\n", nolangDebugHdrStack))
+		fmt.Fprintf(&b, "\tstore [%d x i64] zeroinitializer, [%d x i64]* %%dsp\n", nolangDebugHdrStack, nolangDebugHdrStack)
+		if captureStack {
+			b.WriteString("\tcall void @nolang_debug_stack(i64* %dsp)\n")
+		}
+		emitDebugStackStore(&b, "%dsp", "%rh", "d", nolangDebugRel2Field)
+		emitDoubleFreeReport(&b, "%p", "%base", captureStack)
+		b.WriteString("\tbr label %no\n")
+		b.WriteString("dec:\n")
+		b.WriteString("\t%rc1 = sub i64 %rc, 1\n")
+		b.WriteString("\tstore i64 %rc1, i64* %rcp\n")
+		b.WriteString("\t%zero = icmp eq i64 %rc1, 0\n")
+		b.WriteString("\tbr i1 %zero, label %zerob, label %no\n")
+		b.WriteString("zerob:\n")
+		b.WriteString(fmt.Sprintf("\t%%zsp = alloca [%d x i64]\n", nolangDebugHdrStack))
+		fmt.Fprintf(&b, "\tstore [%d x i64] zeroinitializer, [%d x i64]* %%zsp\n", nolangDebugHdrStack, nolangDebugHdrStack)
+		if captureStack {
+			b.WriteString("\tcall void @nolang_debug_stack(i64* %zsp)\n")
+		}
+		emitDebugStackStore(&b, "%zsp", "%rh", "z", nolangDebugRel1Field)
+		b.WriteString("\tbr label %no\n")
+		b.WriteString("no:\n")
+		b.WriteString("\t%r = phi i1 [ false, %entry ], [ false, %dup ], [ false, %dec ], [ true, %zerob ]\n")
+	} else {
+		b.WriteString("\t%rc = load i64, i64* %base\n")
+		b.WriteString("\t%borrowed = icmp eq i64 %rc, 0\n")
+		b.WriteString("\tbr i1 %borrowed, label %no, label %dec\n")
+		b.WriteString("dec:\n")
+		b.WriteString("\t%rc1 = sub i64 %rc, 1\n")
+		b.WriteString("\tstore i64 %rc1, i64* %base\n")
+		b.WriteString("\t%zero = icmp eq i64 %rc1, 0\n")
+		b.WriteString("\tbr i1 %zero, label %free, label %no\n")
+		b.WriteString("free:\n")
+		b.WriteString("\tcall void @free(i8* %base)\n")
+		b.WriteString("\tbr label %no\n")
+		b.WriteString("no:\n")
+		b.WriteString("\t%r = phi i1 [ false, %entry ], [ false, %go ], [ false, %dec ], [ true, %free ]\n")
+	}
 	b.WriteString("\tret i1 %r\n}\n")
 
 	// nolang_free: the SINGLE free entry point for every compiler-owned heap
@@ -17091,7 +17313,7 @@ func (c *codegen) emitAsyncScheduler() {
 	b.WriteString("\t%isnull = icmp eq i8* %p, null\n")
 	b.WriteString("\tbr i1 %isnull, label %out, label %go\n")
 	b.WriteString("go:\n")
-	b.WriteString("\t%base = getelementptr inbounds i8, i8* %p, i64 -16\n")
+	fmt.Fprintf(&b, "\t%%base = getelementptr inbounds i8, i8* %%p, i64 %d\n", -hdrBytes)
 	b.WriteString("\t%fp = getelementptr inbounds i8, i8* %base, i64 8\n")
 	b.WriteString("\t%fpi = bitcast i8* %fp to i64*\n")
 	b.WriteString("\t%flags = load i64, i64* %fpi\n")
@@ -17101,15 +17323,45 @@ func (c *codegen) emitAsyncScheduler() {
 	b.WriteString("\tcall void @free(i8* %p)\n")
 	b.WriteString("\tbr label %out\n")
 	b.WriteString("rel:\n")
-	b.WriteString("\t%rcp = bitcast i8* %base to i64*\n")
-	b.WriteString("\t%rc = load i64, i64* %rcp\n")
-	b.WriteString("\t%rc1 = sub i64 %rc, 1\n")
-	b.WriteString("\tstore i64 %rc1, i64* %rcp\n")
-	b.WriteString("\t%zero = icmp eq i64 %rc1, 0\n")
-	b.WriteString("\tbr i1 %zero, label %freeit, label %out\n")
-	b.WriteString("freeit:\n")
-	b.WriteString("\tcall void @free(i8* %base)\n")
-	b.WriteString("\tbr label %out\n")
+	if debugRC {
+		b.WriteString("\t%fh = bitcast i8* %base to %nolang_hdr*\n")
+		b.WriteString("\t%rcp = getelementptr inbounds %nolang_hdr, %nolang_hdr* %fh, i32 0, i32 0\n")
+		b.WriteString("\t%rc = load i64, i64* %rcp\n")
+		b.WriteString("\t%dead = icmp eq i64 %rc, 0\n")
+		b.WriteString("\tbr i1 %dead, label %dup, label %dec\n")
+		b.WriteString("dup:\n")
+		b.WriteString(fmt.Sprintf("\t%%dsp = alloca [%d x i64]\n", nolangDebugHdrStack))
+		fmt.Fprintf(&b, "\tstore [%d x i64] zeroinitializer, [%d x i64]* %%dsp\n", nolangDebugHdrStack, nolangDebugHdrStack)
+		if captureStack {
+			b.WriteString("\tcall void @nolang_debug_stack(i64* %dsp)\n")
+		}
+		emitDebugStackStore(&b, "%dsp", "%fh", "d", nolangDebugRel2Field)
+		emitDoubleFreeReport(&b, "%p", "%base", captureStack)
+		b.WriteString("\tbr label %out\n")
+		b.WriteString("dec:\n")
+		b.WriteString("\t%rc1 = sub i64 %rc, 1\n")
+		b.WriteString("\tstore i64 %rc1, i64* %rcp\n")
+		b.WriteString("\t%zero = icmp eq i64 %rc1, 0\n")
+		b.WriteString("\tbr i1 %zero, label %zerob, label %out\n")
+		b.WriteString("zerob:\n")
+		b.WriteString(fmt.Sprintf("\t%%zsp = alloca [%d x i64]\n", nolangDebugHdrStack))
+		fmt.Fprintf(&b, "\tstore [%d x i64] zeroinitializer, [%d x i64]* %%zsp\n", nolangDebugHdrStack, nolangDebugHdrStack)
+		if captureStack {
+			b.WriteString("\tcall void @nolang_debug_stack(i64* %zsp)\n")
+		}
+		emitDebugStackStore(&b, "%zsp", "%fh", "z", nolangDebugRel1Field)
+		b.WriteString("\tbr label %out\n")
+	} else {
+		b.WriteString("\t%rcp = bitcast i8* %base to i64*\n")
+		b.WriteString("\t%rc = load i64, i64* %rcp\n")
+		b.WriteString("\t%rc1 = sub i64 %rc, 1\n")
+		b.WriteString("\tstore i64 %rc1, i64* %rcp\n")
+		b.WriteString("\t%zero = icmp eq i64 %rc1, 0\n")
+		b.WriteString("\tbr i1 %zero, label %freeit, label %out\n")
+		b.WriteString("freeit:\n")
+		b.WriteString("\tcall void @free(i8* %base)\n")
+		b.WriteString("\tbr label %out\n")
+	}
 	b.WriteString("out:\n")
 	b.WriteString("\tret void\n}\n")
 

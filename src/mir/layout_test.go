@@ -56,6 +56,69 @@ func TestLayoutRoundUp(t *testing.T) {
 	}
 }
 
+// TestLayoutOptionBoxTagsShared pins the helper used by the read, drop and
+// rebox paths. The ok half must follow the inline threshold; the err half is
+// independent of it. A read of the err payload out of a differently declared
+// option must not accidentally inherit the ok tag.
+// TestLayoutOptionInlineReadShared pins the read-side inline/boxed decision
+// used by optPayloadAddrAs. It must follow the same layout table as the tag
+// helpers, including the independent err-payload box policy.
+func TestLayoutOptionInlineReadShared(t *testing.T) {
+	def := newLayoutCodegen(lowerForTest(t, layoutSrc))
+	if !def.optionInlineRead("i64") {
+		t.Fatal("default ?i64 payload must be read inline")
+	}
+	errLT := def.errPayloadLT()
+	if errLT == "" {
+		t.Skip("test module has no std err payload")
+	}
+	if def.optionInlineRead(errLT) == def.errPayloadBoxed() {
+		t.Fatal("err-payload inline read must be the inverse of errPayloadBoxed")
+	}
+
+	mod8 := lowerForTest(t, layoutSrc)
+	mod8.OptionPayloadInlineThreshold = 8
+	forced := newLayoutCodegen(mod8)
+	forced.optPayloadInlineLimit = 8
+	if forced.optionInlineRead("%str-long") {
+		t.Fatal("threshold=8 ?str payload must be read through its box")
+	}
+}
+
+func TestLayoutOptionBoxTagsShared(t *testing.T) {
+	def := newLayoutCodegen(lowerForTest(t, layoutSrc))
+	boxed, errBoxed := def.optionBoxTags("%str-long")
+	if boxed {
+		t.Fatalf("default ?str ok payload must be inline, got ok=%v", boxed)
+	}
+	if errBoxed != def.errPayloadBoxed() {
+		t.Fatalf("optionBoxTags err half = %v, want errPayloadBoxed()=%v", errBoxed, def.errPayloadBoxed())
+	}
+
+	mod8 := lowerForTest(t, layoutSrc)
+	mod8.OptionPayloadInlineThreshold = 8
+	forced := newLayoutCodegen(mod8)
+	forced.optPayloadInlineLimit = 8
+	boxed, errBoxed = forced.optionBoxTags("%str-long")
+	if !boxed {
+		t.Fatalf("threshold=8 ?str ok payload must be boxed, got ok=%v", boxed)
+	}
+	if errBoxed != forced.errPayloadBoxed() {
+		t.Fatalf("threshold=8 err half = %v, want errPayloadBoxed()=%v", errBoxed, forced.errPayloadBoxed())
+	}
+
+	errLT := def.errPayloadLT()
+	if errLT == "" {
+		t.Skip("test module has no std err payload")
+	}
+	if ok, err := def.optionReadBoxTags("i64", errLT); ok || !err {
+		t.Fatalf("read err payload from ?i64 tags = (ok=%v err=%v), want (false true)", ok, err)
+	}
+	if ok, err := def.optionReadBoxTags(errLT, errLT); !ok || !err {
+		t.Fatalf("read err payload from ?err tags = (ok=%v err=%v), want (true true)", ok, err)
+	}
+}
+
 const layoutSrc = `small { a i64 b i64 }
 big { pad [32]i64 }
 huge { pad [33]i64 }

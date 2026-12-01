@@ -1373,7 +1373,7 @@ func (m *Module) moveStructSharesHeap(f *Function, inst *Inst) bool {
 	// every iteration and dropped from 7.4 MB to 1.76 MB once this guard was
 	// added, with byte-identical output. moveTransfersOwnership's
 	// isOptionPeelMove guard is the same rule applied to the residual case.
-	if m.isOptionPeelMove(f, inst) {
+	if m.isOptionPeel(f, inst) {
 		return false
 	}
 	// A WRAP into an option (`o ?T = y`) shares heap for exactly the same
@@ -1814,7 +1814,7 @@ func (m *Module) isBorrowRead(f *Function, inst *Inst) bool {
 		if ty := m.valueTypeOf(f, inst.Dst); ty != nil && ty.Owned && ty.Kind == KindSlice {
 			// Mirror emitEnumField's vecDeepClone condition. The element TypeID
 			// resolving is the analysis-side proxy for vecDeepClone returning a
-			// helper, exactly as in optionSlicePeelClones.
+			// helper; option peels use the shared Inst.PeelCloneElem fact.
 			if ty.Elem != NoType && m.Type(ty.Elem) != nil {
 				return false
 			}
@@ -1842,7 +1842,7 @@ func (m *Module) isBorrowRead(f *Function, inst *Inst) bool {
 	// payload via vecDeepClone as soon as the element type resolves, so for that
 	// case the result owns a private buffer and suppressing its drop leaked the
 	// clone. Fixed 2026-09-25 — the exemption now applies only when codegen could
-	// NOT clone, i.e. when optionSlicePeelClones is false. Measured BEFORE the
+	// NOT clone, i.e. when Inst.PeelCloneElem is NoType. Measured BEFORE the
 	// fix, fresh-binding spelling `s []i64 = o`: MIR has
 	// `move dst=10:[]i64(owned=true) args=[9]` and no `drop 10` at all, while
 	// the assignment spelling `s = o` does drop its destination.)
@@ -1851,7 +1851,7 @@ func (m *Module) isBorrowRead(f *Function, inst *Inst) bool {
 		if src > NoVal && dst > NoVal {
 			if st := m.valueTypeOf(f, src); st != nil && st.Kind == KindOption {
 				if dt := m.valueTypeOf(f, dst); dt != nil && dt.Kind == KindSlice {
-					return !m.optionSlicePeelClones(f, src) && m.dropOwnsHeap(f, dst)
+					return m.optionPeelCloneElem(f, inst) == NoType && m.dropOwnsHeap(f, dst)
 				}
 			}
 		}
@@ -1909,38 +1909,6 @@ func (m *Module) borrowRetained(f *Function, inst *Inst) bool {
 	}
 	ty := m.valueTypeOf(f, inst.Dst)
 	return ty != nil && ty.Owned && ty.Kind == KindSlice
-}
-
-// optionSlicePeelClones reports whether the option→slice peel `dst = src` hands
-// the destination its OWN copy of the payload (a vecDeepClone) rather than a
-// bitwise ALIAS of the option's backing store.
-//
-// It mirrors the predicate in codegen's emitMove peel branch exactly:
-//
-//	payloadLT == "%vec" && dstT == "%vec" && vecDeepClone(elem, 0) != ""
-//
-// vecDeepClone returns "" when the element type is missing or has no LLVM
-// lowering, so the clone happens iff the option wraps a SLICE whose element type
-// resolves. The LLVM-type half of that test has no analysis-side equivalent;
-// m.Type(elem) != nil is used as its proxy, which is conservative in the safe
-// direction — if a type were resolvable here but not lowerable there, this
-// returns true and we drop a value codegen had actually aliased. That cannot
-// happen for a type the backend lowers at all, and a module containing such a
-// type fails to codegen regardless.
-//
-// The distinction decides ownership: a CLONED destination owns its buffer and
-// must be dropped; an aliased one must not be (dropping it frees the option's
-// buffer out from under the still-live option).
-func (m *Module) optionSlicePeelClones(f *Function, src ValueID) bool {
-	st := m.valueTypeOf(f, src)
-	if st == nil || st.Kind != KindOption || st.Elem == NoType {
-		return false
-	}
-	inner := m.Type(st.Elem)
-	if inner == nil || inner.Kind != KindSlice || inner.Elem == NoType {
-		return false
-	}
-	return m.Type(inner.Elem) != nil
 }
 
 // insertDrops places exactly one OpDrop for every owned local on EVERY
@@ -2001,7 +1969,7 @@ func (m *Module) insertDrops(f *Function, rep *Report) {
 		}
 		for _, iid := range blk.Insts {
 			inst := m.Inst(iid)
-			if !m.isOptionPeelMove(f, inst) {
+			if !m.isOptionPeel(f, inst) {
 				continue
 			}
 			dst := moveDst(inst)
@@ -3054,6 +3022,24 @@ func (m *Module) isOptionPeelMove(f *Function, inst *Inst) bool {
 	return dt != nil && dt.Kind != KindOption
 }
 
+// isOptionPeel is the ownership passes' reading of the peel fact. Lowering
+// writes TransferPeel at the peeling site; analysis must read that marker
+// instead of re-deriving the answer from source/destination types. TransferAuto
+// keeps the old shape check for hand-built MIR in tests; a conflicting explicit
+// marker is never second-guessed.
+func (m *Module) isOptionPeel(f *Function, inst *Inst) bool {
+	if inst == nil || !moveLike(inst) {
+		return false
+	}
+	if inst.Transfer == TransferPeel {
+		return true
+	}
+	if inst.Transfer != TransferAuto {
+		return false
+	}
+	return m.isOptionPeelMove(f, inst)
+}
+
 // ── OpMove has TWO encodings; every consumer must read both ──────────────────
 //
 //	b.Emit(OpMove, typ, [src])   // Dst = the fresh destination value
@@ -3153,7 +3139,7 @@ func isTransferringMove(inst *Inst) bool {
 	if inst == nil || inst.Op != OpMove || len(inst.Args) == 0 || inst.Args[0] <= NoVal {
 		return false
 	}
-	if inst.Transfer == TransferAlias {
+	if inst.Transfer == TransferAlias || inst.Transfer == TransferPeel {
 		return false
 	}
 	return len(inst.Args) < 2 || inst.Args[1] != inst.Args[0]
@@ -3185,7 +3171,7 @@ func isTransferringMove(inst *Inst) bool {
 // source freed the returned payload: `got: made` became `got:    ` — a silent
 // use-after-free that 4ed84631 (before the enum work) did not have.
 func (m *Module) moveTransfersOwnership(f *Function, inst *Inst) bool {
-	if !isTransferringMove(inst) || m.isOptionPeelMove(f, inst) {
+	if !isTransferringMove(inst) || m.isOptionPeel(f, inst) {
 		return false
 	}
 	dst := moveDst(inst)
