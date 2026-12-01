@@ -3,7 +3,6 @@
   fib: '/bench/fib'
   glossary: '/glossary'
   mysql-driver: '/example/mysql-driver'
-  nosql: '/example/nosql'
   sqlite-driver: '/example/sqlite-driver'
   test: '/test'
   test1: '/example/test1'

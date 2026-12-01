@@ -46,6 +46,8 @@ python3 <skill-dir>/scripts/release.py plan [--version vX.Y.Z] [--no-release-che
 只读，输出：仓库根、当前分支、origin、工作树状态、上一个 tag、本次 tag、
 `commits since <last tag>`、待执行命令（含发布页 URL，由 origin 推出）。
 不带 `--version` 时按惯例**末位 +1**（`vX.Y.Z` → `vX.Y.(Z+1)`）。
+仓库里**没有任何 `vX.Y.Z` tag**（全新仓库）时不报错，初始版本取 **`v0.1.0`**：
+`last tag` 显示 `(none)`，`commits since repo start (no tag)` 列出全部提交；显式 `--version` 仍优先。
 
 **`plan` 会先联网确认「最高本地 tag 是否已经发布」**——按 tag 精确查询公开 API
 `https://api.github.com/repos/<owner>/<repo>/releases/tags/<最高本地 tag>`（不需要 token；
@@ -53,8 +55,7 @@ python3 <skill-dir>/scripts/release.py plan [--version vX.Y.Z] [--no-release-che
 curl 的结论），按 HTTP 状态码判定：
 
 - **200（该 tag 已有已发布 release）**：上次发版成功，走正常 +1 流程。
-- **404（该 tag 查不到 release）**：说明 **tag 推上去后 release action 失败了**（也涵盖「仓库还从未
-  发布过任何 release」）。此时 `plan` **不会 +1**，而是直接复用当前这个 tag，并打印一段
+- **404（该 tag 查不到 release）**：说明 **tag 推上去后 release action 失败了**。此时 `plan` **不会 +1**，而是直接复用当前这个 tag，并打印一段
   `!!! RELEASE CHECK !!!` 与**强制重推命令**。
   因为重推会用 `git tag -f <tag>` 把 tag 对齐到当前 HEAD，**tag 之后的新提交会被折叠进同一个 release**，
   所以**必须同步更新 HISTORY.md**（用 `apply --version <tag> --update-existing` 重写现有 `## <tag>` 段落正文，

@@ -110,59 +110,6 @@ jobs:
           done
           exit $fail
 
-  # ── nosql package regression tests ────────────────────────────────────
-  # Temporarily disabled: the nosql package is still in progress. The job
-  # stays defined but is skipped; remove `if: false` once it is complete.
-  nosql-test:
-    if: false
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-
-      - uses: actions/setup-go@v7
-        with:
-          go-version: "1.27"
-
-      - name: Cache LLVM
-        id: llvm-cache
-        uses: actions/cache@v6
-        with:
-          path: |
-            /usr/lib/llvm-21
-            /usr/local/bin/opt
-            /usr/local/bin/llc
-          key: llvm-21-ubuntu-latest
-
-      - name: Install LLVM (opt/llc)
-        if: steps.llvm-cache.outputs.cache-hit != 'true'
-        run: |
-          wget -qO- https://apt.llvm.org/llvm.sh | sudo bash -s -- 21
-          sudo apt-get install -y llvm-21 llvm-21-dev clang
-          sudo ln -sf /usr/lib/llvm-21/bin/opt /usr/local/bin/opt
-          sudo ln -sf /usr/lib/llvm-21/bin/llc /usr/local/bin/llc
-
-      - name: Add LLVM to PATH
-        run: |
-          sudo ln -sf /usr/lib/llvm-21/bin/opt /usr/local/bin/opt
-          sudo ln -sf /usr/lib/llvm-21/bin/llc /usr/local/bin/llc
-          echo "/usr/lib/llvm-21/bin" >> $GITHUB_PATH
-          /usr/lib/llvm-21/bin/opt --version
-
-      - name: Build no binary
-        run: make no
-
-      - name: Install canonical SQLite 3.54.0
-        run: |
-          mkdir -p "$RUNNER_TEMP/sqlite-3.54.0"
-          curl -fsSL https://www.sqlite.org/2026/sqlite-tools-linux-x64-3540000.zip \
-            -o "$RUNNER_TEMP/sqlite-3.54.0.zip"
-          unzip -q "$RUNNER_TEMP/sqlite-3.54.0.zip" -d "$RUNNER_TEMP/sqlite-3.54.0"
-          test "$("$RUNNER_TEMP/sqlite-3.54.0/sqlite3" --version)" \
-            = "3.54.0 2026-04-09 12:25:13 8fa8248e303219400c646a885e36dfc52eae33d83f4412e3f369b2be5373aapl (64-bit)"
-
-      - name: Run nosql package gates
-        run: make test-nosql SQLITE="$RUNNER_TEMP/sqlite-3.54.0/sqlite3"
-
   # ── std library regression tests ──────────────────────────────────────
   std-test:
     runs-on: ubuntu-latest

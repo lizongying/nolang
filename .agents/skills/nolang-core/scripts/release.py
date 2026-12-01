@@ -12,7 +12,8 @@ plan     Resolve the version to release, list commits since the last tag and
          First checks whether the highest local tag has a *published* release
          (/releases/tags/<tag>); if not, the tag push action failed, so it
          REUSES that tag instead of bumping +1 and prints force re-push
-         commands.
+         commands. When the repo has no vX.Y.Z tag at all (fresh repo), the
+         initial version is INITIAL_VERSION (v0.1.0) instead of an error.
          A dirty working tree is NOT a blocker: pending changes are reported and
          get committed together with HISTORY.md in the release commit.
 apply    Prepend a `## vX.Y.Z` section to HISTORY.md and mirror it into the
@@ -59,6 +60,8 @@ import sys
 TAG_RE = re.compile(r"^v(\d+)\.(\d+)\.(\d+)$")
 HEADER_RE = re.compile(r"^## ")
 HISTORY_FILE = "HISTORY.md"
+# First release of a repo that has no vX.Y.Z tag yet (instead of refusing).
+INITIAL_VERSION = "v0.1.0"
 # Docs history mirrors: CN root docs + English i18n. Each target keeps its own
 # locale frontmatter / title / intro prefix; the `## vX.Y.Z` bullet bodies are
 # identical (English conventional-commit lines) across locales.
@@ -294,7 +297,9 @@ def resolve_version(
     """
     vers = all_tags(repo)
     if not vers:
-        raise SystemExit("no vX.Y.Z tag found in this repo; refuse to guess")
+        # No vX.Y.Z tag anywhere: this is a fresh repo. Start at INITIAL_VERSION
+        # instead of refusing. An explicit --version still wins (normalized).
+        return (normalize_version(requested) if requested else INITIAL_VERSION), None, ""
     prev_tuple = vers[-1]
     prev = "v%d.%d.%d" % prev_tuple
     if requested:
@@ -432,7 +437,7 @@ def cmd_plan(args: argparse.Namespace) -> int:
     print(f"repo:     {repo}")
     print(f"branch:   {run(repo, 'rev-parse', '--abbrev-ref', 'HEAD')}")
     print(f"origin:   {remote_url(repo) or '(none)'}")
-    print(f"last tag: {prev}")
+    print(f"last tag: {prev or '(none)'}")
     print(f"next tag: {version}")
     if args.version and args.version.strip() != version:
         print(f"note:     {args.version.strip()} normalized to {version}")
@@ -469,9 +474,15 @@ def cmd_plan(args: argparse.Namespace) -> int:
             f"    entry (apply --update-existing), do NOT add a new version section.")
         print()
 
-    commits = run(repo, "log", "--no-merges", "--format=%h %s",
-                  f"{prev}..HEAD").splitlines()
-    print(f"commits since {prev}: {len(commits)}")
+    if prev:
+        commits = run(repo, "log", "--no-merges", "--format=%h %s",
+                      f"{prev}..HEAD").splitlines()
+        since = prev
+    else:
+        commits = run(repo, "log", "--no-merges", "--format=%h %s",
+                      "HEAD").splitlines()
+        since = "repo start (no tag)"
+    print(f"commits since {since}: {len(commits)}")
     for c in commits[:200]:
         print(f"  {c}")
     if len(commits) > 200:
