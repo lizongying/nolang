@@ -1299,9 +1299,11 @@ ps-normalize-overflow = (s str) (r str) {
 ;   故改於 ps-parse-stmt 內聯完成（同時產出 ovf 與 keys）。ps-normalize-overflow 仍復用。
 
 ; 把 overflow 模式寫到緊後陳述節點對應的純量槽。
-;   只有 dump overflow 的節點型別才渲染（槽序依 spec 非 child-derived 純量順序）：
+;   dump 會渲染 overflow 的節點型別（槽序依 spec 非 child-derived 純量順序）：
 ;     LetStatement=6 / ForStatement=2 / MultiAssignStatement=1 / FunctionDefinition=4。
-;   ExpressionStatement/ReturnStatement 雖有 OverflowMode 欄位但 dump 不渲染 ⇒ 略過。
+;   ExpressionStatement/ReturnStatement 雖有 OverflowMode 欄位但 dump **不渲染**
+;   （s176：經 ast.dump 指令帶核對，兩者的純量帶不含 overflow）⇒ 其 slot0 可安全
+;   借存標注，供 xmicjezl 走訪讀回；既不影響 L2 dump 對拍，也不改變語意。
 ; t: 輸入
 ; idx: 索引
 ; mode: 模式
@@ -1317,6 +1319,10 @@ ps-apply-overflow = (t ast, idx i64, mode str) {
             k == asp.K-MULTI-ASSIGN-STATEMENT -> ast.set-slot(t, idx, 1, sid)
 
             k == asp.K-FUNCTION-DEFINITION -> ast.set-slot(t, idx, 4, sid)
+
+            k == asp.K-EXPRESSION-STATEMENT -> ast.set-slot(t, idx, 0, sid)
+
+            k == asp.K-RETURN-STATEMENT -> ast.set-slot(t, idx, 0, sid)
         }
     }
 }
@@ -2071,7 +2077,7 @@ ps-parse-stmt = (t ast, p psst) (idx i64) {
         tk.typ == tok.UNDERSCORE && ps-peek-at(p, 1) == tok.ASSIGN -> {
             ps-bump(p); 消費 _
             ps-bump(p); 消費 =
-            idx = ps-parse-let(t, p, '_')
+            idx = ps-parse-let(t, p, '_', -1)
         }
 
         ; s64：泛型陣列接收者的方法定義 `[N]T.method = (params) { body }`
@@ -2161,6 +2167,7 @@ ps-parse-stmt = (t ast, p psst) (idx i64) {
             ;   原 `-> {}` 不傷是因為它是 no-op。
             handled = 0
             nxt-typ == tok.ASSIGN -> {
+                ntok9 = p.pos; s174：name IDENT 的 token 索引（供 let 座標槽）
 
                 ; s53：頂層型別別名分派（Go stmt.go:151-170：isFnDef → isFnTypeAlias → looksLikeEqAlias → let）。
                 ;   FD 判定仍由原 ps-is-func 臂兜后；别名形在 ps-is-func 场景必回 false，故先判别名。
@@ -2209,11 +2216,11 @@ ps-parse-stmt = (t ast, p psst) (idx i64) {
                             {
                                 ps-is-func(p) == 1 -> idx = ps-parse-func(t, p, name)
 
-                                -> idx = ps-parse-let(t, p, name)
+                                -> idx = ps-parse-let(t, p, name, ntok9)
                             }
                         }
 
-                        -> idx = ps-parse-let(t, p, name)
+                        -> idx = ps-parse-let(t, p, name, ntok9)
                     }
                 }
                 handled = 1
@@ -2255,6 +2262,7 @@ ps-parse-stmt = (t ast, p psst) (idx i64) {
 
             ; 明示型別標註：`name TYPE = expr`（第一片只認 NamedType 形式的標註）
             nxt-typ == tok.IDENT && nxt2-typ == tok.ASSIGN -> {
+                ni9 = p.pos
                 ps-bump(p); 消費 IDENT
 
                 ; 先取型別名（仍在 IDENT 之后的位置），然后手动前进到 ASSIGN 之后
@@ -2280,7 +2288,7 @@ ps-parse-stmt = (t ast, p psst) (idx i64) {
                 ast.set-slot(t, idx, 0, ast.put-str(t, name))
                 ast.kid-add(t, idx, typ)
                 ast.kid-add(t, idx, val)
-                ps-reg-let(t, p, name, typ); s51：明示宣告也登記 varType+declared（Go parseLet 尾部）
+                ps-reg-let(t, p, name, typ, idx, ni9); s51：明示宣告也登記 varType+declared（Go parseLet 尾部）
                 ps-mark-ifd(p, name); s8f：含值 let ⇒ IsFuncDeclared（Go stmt.go:1599）
                 handled = 1
             }
@@ -2289,6 +2297,7 @@ ps-parse-stmt = (t ast, p psst) (idx i64) {
             ;   偏移：+0 IDENT name / +1 LBRACKET / +2 INT / +3 RBRACKET / +4 IDENT elem / +5 ASSIGN
             ;   +2 必須是 INT（尺寸字面量）；若是 IDENT ⇒ 是 `[K]V` map 標註（見下臂）
             nxt-typ == tok.LBRACKET && ps-peek-at(p, 2) == tok.INT && ps-peek-at(p, 3) == tok.RBRACKET && ps-peek-at(p, 5) == tok.ASSIGN -> {
+                ni9 = p.pos
                 ps-bump(p); 消費 IDENT name
                 ps-bump(p); 消費 LBRACKET
                 sz = ps-parse-expr(t, p); 尺寸運算式（IntegerLiteral）
@@ -2332,7 +2341,7 @@ ps-parse-stmt = (t ast, p psst) (idx i64) {
                 ast.set-slot(t, idx, 0, ast.put-str(t, name))
                 ast.kid-add(t, idx, at)
                 ast.kid-add(t, idx, al)
-                ps-reg-let(t, p, name, at); s51 登記
+                ps-reg-let(t, p, name, at, idx, ni9); s51 登記
                 ps-mark-ifd(p, name); s8f：含值 let ⇒ IsFuncDeclared（Go stmt.go:1599）
                 handled = 1
             }
@@ -2346,6 +2355,7 @@ ps-parse-stmt = (t ast, p psst) (idx i64) {
             ;   僅 Size>0 才把 RHS 轉 ArrayLiteral（Go stmt.go:1210）；Size==0 保留 SliceLiteral。
             nxt-typ == tok.LBRACKET && ps-peek-at(p, 2) == tok.INT && ps-peek-at(p, 3) == tok.RBRACKET && ps-peek-at(p, 4) == tok.ASSIGN && ps-peek-at(p, 5) == tok.LBRACKET -> {
                 sz-lit = ps-lit-at(p, 2)
+                ni9 = p.pos
                 ps-bump(p); 消費 IDENT name
                 ps-bump(p); 消費 LBRACKET
                 sz = ps-parse-expr(t, p); 尺寸運算式（IntegerLiteral）
@@ -2375,7 +2385,7 @@ ps-parse-stmt = (t ast, p psst) (idx i64) {
                 ast.set-slot(t, idx, 0, ast.put-str(t, name))
                 ast.kid-add(t, idx, at)
                 ast.kid-add(t, idx, val)
-                ps-reg-let(t, p, name, at); s51 登記
+                ps-reg-let(t, p, name, at, idx, ni9); s51 登記
                 ps-mark-ifd(p, name); s8f：含值 let ⇒ IsFuncDeclared（Go stmt.go:1599）
                 handled = 1
             }
@@ -2390,6 +2400,7 @@ ps-parse-stmt = (t ast, p psst) (idx i64) {
             ;   否則普通運算式（`m [K]V = f()`）。舊缺陷：V 非單 IDENT（如 `[]i64`）⇒ 本臂前綴守衛
             ;   +4==IDENT 失敗 ⇒ 落到通用型別 let，`{ }` 被 ps-is-struct-lit 誤判 StructLiteral。
             nxt-typ == tok.LBRACKET && ps-is-map-assign-let(p) == 1 -> {
+                ni9 = p.pos
                 ps-bump(p); 消費 IDENT name
                 ps-bump(p); 消費 LBRACKET
                 kt = ps-peek-token(p)
@@ -2425,7 +2436,7 @@ ps-parse-stmt = (t ast, p psst) (idx i64) {
                 ast.set-slot(t, idx, 0, ast.put-str(t, name))
                 ast.kid-add(t, idx, mt)
                 ast.kid-add(t, idx, ml)
-                ps-reg-let(t, p, name, mt); s51 登記
+                ps-reg-let(t, p, name, mt, idx, ni9); s51 登記
                 ps-mark-ifd(p, name); s8f：含值 let ⇒ IsFuncDeclared（Go stmt.go:1599）
                 handled = 1
             }
@@ -2434,6 +2445,7 @@ ps-parse-stmt = (t ast, p psst) (idx i64) {
             ;   偏移：+0 IDENT name / +1 LBRACKET / +2 RBRACKET（空括）/ +3 IDENT elem / +4 ASSIGN
             ;   舆 `[N]T`（+2 INT）/`[K]V`（+2 IDENT）互斥：此臂要求 +2 為 RBRACKET
             nxt-typ == tok.LBRACKET && ps-peek-at(p, 2) == tok.RBRACKET && ps-peek-at(p, 3) == tok.IDENT && ps-peek-at(p, 4) == tok.ASSIGN -> {
+                ni9 = p.pos
                 ps-bump(p); 消費 IDENT name
                 ps-bump(p); 消費 LBRACKET
                 ps-bump(p); 消費 RBRACKET
@@ -2458,7 +2470,7 @@ ps-parse-stmt = (t ast, p psst) (idx i64) {
                 ast.set-slot(t, idx, 0, ast.put-str(t, name))
                 ast.kid-add(t, idx, styp)
                 ast.kid-add(t, idx, val)
-                ps-reg-let(t, p, name, styp); s51 登記
+                ps-reg-let(t, p, name, styp, idx, ni9); s51 登記
                 ps-mark-ifd(p, name); s8f：含值 let ⇒ IsFuncDeclared（Go stmt.go:1599）
                 handled = 1
             }
@@ -2466,6 +2478,7 @@ ps-parse-stmt = (t ast, p psst) (idx i64) {
             ; Nullable 型別標註：`name ?T = expr`（? 後接命名/切片/巢狀可為空型別）⇒ LetStatement{type: NullableType, value}。
             ;   分派守衛 `nxt-typ == QUESTION`：`IDENT ?` 於陳述層只可能是可為空標註（傳導 `?=` 是 QUESTION-ASSIGN 另一 token）。
             nxt-typ == tok.QUESTION -> {
+                ni9 = p.pos
                 ps-bump(p); 消費 IDENT name
                 nltyp = ps-parse-type(t, p); 消費 ? 與內層型別
 
@@ -2494,7 +2507,7 @@ ps-parse-stmt = (t ast, p psst) (idx i64) {
                 ast.set-slot(t, idx, 0, ast.put-str(t, name))
                 ast.kid-add(t, idx, nltyp)
                 ast.kid-add(t, idx, nlval); guarded CHILD=Value 缺席→0 佔位（dump 印 `value: `）
-                ps-reg-let(t, p, name, nltyp); s51 登記
+                ps-reg-let(t, p, name, nltyp, idx, ni9); s51 登記
                 nl-asg == 1 -> ps-mark-ifd(p, name); s8f：含值 let ⇒ IsFuncDeclared（Go stmt.go:1599）
                 handled = 1
             }
@@ -2617,6 +2630,7 @@ ps-parse-stmt = (t ast, p psst) (idx i64) {
             ;   Value=nil、【不】觸及 SetFuncDeclared。典型觸發：後綴_cast_ `av u64 = (expr) u64`
             ;   尾部的 `u64` 独行成句（bigint.no 實測原被解為 ExpressionStatement）。
             handled == 0 && (nxt-typ == tok.NEWLINE || nxt-typ == tok.SEMICOLON) && ps-is-type-name-literal(name) == 1 -> {
+                ni9 = p.pos
                 ps-bump(p); 消費 IDENT（名與型同一 token，鏡 Go typeToken 回落）
                 la-ty = ast.add(t, asp.K-NAMED-TYPE)
                 ast.set-slot(t, la-ty, 0, ast.put-str(t, name))
@@ -2624,7 +2638,7 @@ ps-parse-stmt = (t ast, p psst) (idx i64) {
                 ast.set-slot(t, idx, 0, ast.put-str(t, name))
                 ast.kid-add(t, idx, la-ty); guarded CHILD=Type
                 ast.kid-add(t, idx, 0); guarded CHILD=Value 缺席→0 佔位（dump 印 `value: `）
-                ps-reg-let(t, p, name, la-ty); 鏡裸分支：setVarType+declaredLocals；early-return 跳過 SetFuncDeclared ⇒ 不 ps-mark-ifd
+                ps-reg-let(t, p, name, la-ty, idx, ni9); 鏡裸分支：setVarType+declaredLocals；early-return 跳過 SetFuncDeclared ⇒ 不 ps-mark-ifd
                 handled = 1
             }
             ; s160：棄用 `match expr { … }`（Go stmt.go:82-84）——MATCH 在識別字位置
@@ -2692,11 +2706,35 @@ ps-parse-stmt = (t ast, p psst) (idx i64) {
         }
     }
 
+    ; s174（pvma2wsn）：Go lowering.go:6774-6781——寫入側 `?=`（Name==nil）且目標為
+    ;   IndexExpression、基底是 map 型別時，硬錯誤並 return nil（map 的寫是 put，
+    ;   任何鍵恒有定義，沒有可傳播的 nil）。此檢查在 isSafeIndexBase **之前**，
+    ;   且不受 resultName 有無影響（Go 該分支只 gate `uas.Name == nil`）。
+    ;   SUT 先前以 skip9 豁免；本輪改為如實報錯。
+    d9-map-hit = 0
+    idx > 0 -> {
+        dd = ast.nd-at(t, idx)
+        ast.kind-at(t, idx) == asp.K-UNWRAP-ASSIGN-STATEMENT && ast.str-at(t, dd.s0) == '' && p.bm-body == 0 && p.d9-tok != 0 -> {
+            tg9 = ast.kid-at(t, dd.kid0)
+            tgd9 = ast.nd-at(t, tg9)
+            tgd9.kind == asp.K-INDEX-EXPRESSION -> {
+                lf9 = ast.kid-at(t, tgd9.kid0)
+                bt9 = ps-d9-expr-ty(t, p, lf9)
+                ps-d9-map-base(bt9) == 1 -> {
+                    msg9 = '`?=` on a map subscript is not supported (base type `' - bt9 - '`); write `' - ps-d9-src(t, tg9) - ' = v` directly — a map key has no out-of-range case, so the write is a put and cannot fail'
+                    ps-error-lncl(p, p.d9-tok / 16777216, p.d9-tok % 16777216, msg9, 'pvma2wsn')
+                    d9-map-hit = 1
+                    idx = 0
+                }
+            }
+        }
+    }
+
     ; s151（D9）：Target 形 `?=`（UnwrapAssignStatement{Name:'', Target:IndexExpression}）
     ;   在 skipSugarExpand 語料（`no ast`）就地降糖為 IfExpression 鏈／雙 Block 變種。
     ;   抑制條件同 Go walk：塊 match 主體與臂內（p.bm-body）、非索引目標、缺 option 結果名。
     d9-new = 0
-    idx > 0 -> {
+    d9-map-hit == 0 && idx > 0 -> {
         dd = ast.nd-at(t, idx)
         ast.kind-at(t, idx) == asp.K-UNWRAP-ASSIGN-STATEMENT && ast.str-at(t, dd.s0) == '' && p.bm-body == 0 && p.d9-tok != 0 && p.cur-res != '' -> d9-new = ps-d9-lower(t, p, idx, ovf)
     }
@@ -2736,7 +2774,7 @@ ps-parse-stmt = (t ast, p psst) (idx i64) {
 
     ; s172：D9 不接管（元素型別不可解／Dot 目標等）⇒ 走 Go lowerUnwrapAssign 的
     ;   泛用路徑（__unwrap_<line>），見 ps-d9-generic。
-    d9-new == 0 && d9-hit == 0 -> {
+    d9-new == 0 && d9-hit == 0 && d9-map-hit == 0 -> {
         idx > 0 -> {
             dd = ast.nd-at(t, idx)
             ast.kind-at(t, idx) == asp.K-UNWRAP-ASSIGN-STATEMENT && ast.str-at(t, dd.s0) == '' && p.bm-body == 0 && p.d9-tok != 0 && p.cur-res != '' -> d9-new = ps-d9-generic(t, p, idx, ovf)
@@ -4070,6 +4108,10 @@ ps-parse-expr-prec = (t ast, p psst, prec i64) (idx i64) {
                 ; arena 順序：左右子樹均已完成 → 先 add 父，再依序 kid-add
                 node = ast.add(t, asp.K-INFIX-EXPRESSION)
                 ast.set-slot(t, node, 0, ast.put-str(t, otk.lit))
+                ; s176：slot1 存運算子座標 (ln*16777216+col)。InfixExpression 的
+                ;   dump/h2m 都不讀 slot1（s0=算子字面、kid0/kid1=左右），借存供
+                ;   xmicjezl 提示定位（對齊 checker.go 以運算子 token 行號報告）。
+                ast.set-slot(t, node, 1, ps-tok-ln(p, op-pos) * 16777216 + ps-tok-cl(p, op-pos))
                 ast.kid-add(t, node, idx)
                 ast.kid-add(t, node, right)
                 idx = node
@@ -4904,13 +4946,23 @@ ps-mark-inferred = (t ast, tn i64) {
 }
 
 ; 明示型別 let 的登記（Go parseLet：Type!=nil 時 setVarType + 尾部 markDeclared）。
+; s174：追加 idx/ti 兩參——把 name token 座標打包（ln*16777216+cl）寫進 LetStatement
+;   slot7（未被 dump 渲染的保留槽），供 ck 的 6kryrbsq（unused vars）提示定位。
+;   authority：checker.go:1734-1737 topLevelVars 用 ls.Name.Token.Line/Column。
 ; t: 輸入
 ; p: 輸入
 ; name: 名稱
 ; tn: 數值
-ps-reg-let = (t ast, p psst, name str, tn i64) {
+; idx: LetStatement 節點索引
+; ti: name IDENT 的 token 索引（-1=未知 ⇒ 不寫）
+ps-reg-let = (t ast, p psst, name str, tn i64, idx i64, ti i64) {
     tn > 0 -> {
         ps-set-var-type(p, name, ast.type-string(t, tn))
+    }
+    idx > 0 && ti >= 0 -> {
+        #{overflow=wrap}
+        pk = ps-tok-ln(p, ti) * 16777216 + ps-tok-cl(p, ti)
+        ast.set-slot(t, idx, 7, ast.put-str(t, pk.to-str()))
     }
     ps-mark-dcl(p, name)
 }
@@ -5761,7 +5813,7 @@ ps-mk-opt-arith-type = (t ast, p psst, name str, val i64) (typ i64) {
 ; p: 輸入
 ; name: 名稱
 ; idx: 索引
-ps-parse-let = (t ast, p psst, name str) (idx i64) {
+ps-parse-let = (t ast, p psst, name str, ntok i64) (idx i64) {
     vc-save = p.val-ctx; s67：let/賦值 RHS ⇒ 值語境（對齊 Go CTX_EXPR，驅動 MatchArm.valueCtx）
     p.val-ctx = 1
     val = ps-parse-expr(t, p)
@@ -6291,6 +6343,11 @@ ps-parse-let = (t ast, p psst, name str) (idx i64) {
 
     idx = ast.add(t, asp.K-LET-STATEMENT)
     ast.set-slot(t, idx, 0, ast.put-str(t, name))
+    ntok >= 0 -> {
+        #{overflow=wrap}
+        pk9 = ps-tok-ln(p, ntok) * 16777216 + ps-tok-cl(p, ntok)
+        ast.set-slot(t, idx, 7, ast.put-str(t, pk9.to-str()))
+    }
     ast.kid-add(t, idx, typ)
     ast.kid-add(t, idx, val)
     ps-mark-dcl(p, name); Go parseLet 尾部：恒記 DeclaredVars
@@ -10905,7 +10962,7 @@ ps-parse-typedecl = (t ast, p psst, name str) (idx i64) {
             ast.set-slot(t, idx, 0, ast.put-str(t, name))
             ast.kid-add(t, idx, ty); guarded CHILD=Type
             ast.kid-add(t, idx, val); guarded CHILD=Value
-            ps-reg-let(t, p, name, ty); s51 登記
+            ps-reg-let(t, p, name, ty, idx, save-pos); s51 登記
             ps-mark-ifd(p, name); 含值 let ⇒ IsFuncDeclared（Go stmt.go:1599 SetFuncDeclared）
         }
 
@@ -10935,7 +10992,7 @@ ps-parse-typedecl = (t ast, p psst, name str) (idx i64) {
             ast.kid-add(t, idx, ty); guarded CHILD=Type
             ast.kind-at(t, ty) == asp.K-CHAN-TYPE -> ast.kid-add(t, idx, wc-cv); guarded CHILD=Value
             ast.kind-at(t, ty) != asp.K-CHAN-TYPE -> ast.kid-add(t, idx, 0); Value 缺席→0 佔位（dump 印 `value: `）
-            ps-reg-let(t, p, name, ty); s51 登記（Go 裸宣告：setVarType + declaredLocals，
+            ps-reg-let(t, p, name, ty, idx, save-pos); s51 登記（Go 裸宣告：setVarType + declaredLocals，
             ;   但 early-return 跳過 SetFuncDeclared ⇒ 【不】記 IsFuncDeclared，故不呼叫 ps-mark-ifd）
         }
 
@@ -13492,4 +13549,1315 @@ tk0.lit != 'ok' && tk0.lit != 'err' && tk0.lit != 'nil' && ps-enum-row(p, st0, t
     }
     p.in-match = old-mat
     idx = res
+}
+
+; ============================================================================
+; s176：xmicjezl —— ValidateIntOverflow（整數四則缺 #{overflow=…} 提示）
+;
+; Go 權威：src/checker/checker.go
+;   · runIntOverflowCore(:4662)      頂層／函式分表、逐陳述走查
+;   · walkStmtForOverflow(:4255)     註解感知語句走訪
+;   · walkExprForIntOverflow(:4135)  表達式走訪 + 運算子 token 行號上報
+;   · operandIntKind(:3966)          運算元「是否整數」啟發式
+;   · collectFuncDeclared(:4350) / collectLetsInStmts(:4512)
+;     / collectTopLevelLets(:4612)   宣告型別表（per-function，無全域回落）
+;   · registerInferredNonIntLet(:4470) 未標註 let 的非整數推斷登記
+;   · iterElemType(:4570)            迭代變數元素型別
+;   · sugar_walk.go matchArmBindings / walkSurfaceMatchChildren（臂綁定）
+;
+; 與 §175 其他 lint 的差異：xmicjezl 走查在【parse 後的 merged program】上執行，
+; 吃 SUT 自己的 AST（t/p/root），不經 ck 族。故本群為 ps.no 內自足實作，
+; drv 端只負責把 pack 與 ck-pack 依 (line,col) 穩定合併（drv.pack-merge）。
+;
+; 口徑要點（逐條對齊，勿憑直覺改）：
+;   · 僅 {+,-,*,/}（不含 %）；`/` 僅在至少一側為有號（含未知保守）時提示。
+;   · 逐語句生效：陳述帶 #{overflow} ⇒ 整條跳過；`_ = expr`／option 目標／
+;     ?=（UnwrapAssignStatement 不走查）亦然。
+;   · 走訪順序：先 Matched/Condition/Body；臂綁定【flat 不恢復】。
+;   · GroupedExpression 在 Go 的 walkExpr switch 沒有 case ⇒ 括號內算術不會
+;     被遞迴（但 operandIntKind 會剝殼）——此處鏡像該「沉默」。
+;   · 巢狀 FunctionDefinition：收集期污染外層表（沿用同一 fn），走查期另起
+;     作用域（Go collectLetsInStmts 有 FD case、walkStmtForOverflow 也有）。
+;   · 自維護宣告表前綴 'xo:'＋fn（Go declared 為 per-function 且【無】全域
+;     回落），缺命中才退 'vt:'＋fn（鏡像 sem.FuncVarTypes 的補鍵）。
+;
+; 已知殘差（§176 登記，不在本次收斂範圍）：
+;   ① arm 的 BindingNames/BindingFields（rect(w,h) 多欄位）SUT 未建模。
+;   ② 容器回退行僅 LET 有 s7 座標，其餘陳述退回 0（Oracle 用 stmt.Pos().Line）。
+;   ③ Condition CallExpression 的枚舉變數綁定（full(e)）型別恆 ''。
+;   ④ 模組限定呼叫（math.sin）與 self.field.method 的深層推斷不查 sig 表。
+; ============================================================================
+
+; ---- 型別字串工具 --------------------------------------------------------
+
+; 剝一層前導 '?'（mirror ty.StripOptionRaw 的一次剥殼）；非 option 回 ''。
+; s: 輸入
+; r: 結果字串
+ps-ovf-unopt = (s str) (r str) {
+    ; 非 option 必須原式回傳（舊版 r='' 使 bigint 家族永不命中 ps-ovf-cls）。
+    r = s
+    s.len-bytes() == 0 -> return
+    c0 = s.byte(0): {
+        ok -> it
+
+        -> 0
+    }
+    c0 == 63 -> {
+        v = s.slice-bytes(1, s.len-bytes()).to-str()
+        v: {
+            ok -> r = it
+
+            -> _
+        }
+    }
+}
+
+; ps-ovf-cls：型別字串 → 1=有號（未知保守）／2=無號／0=確定非整數。
+;   與 Go operandIntKind 的 Identifier/DotExpression 分支同口径：
+;   signed/unsigned 表 → 直接分類；nonInt 表或 bigint 家族 → 非整數；
+;   其餘（含 '?T'、struct 別名）→ 保守當有號。
+; s: 輸入
+; r: 結果數值
+ps-ovf-cls = (s str) (r i64) {
+    r = 1
+    s.len-bytes() == 0 -> return
+    s == 'int' -> return
+    s == 'i8' -> return
+    s == 'i16' -> return
+    s == 'i32' -> return
+    s == 'i64' -> return
+    s == 'i128' -> return
+    s == 'u8' -> {
+        r = 2
+        return
+    }
+    s == 'u16' -> {
+        r = 2
+        return
+    }
+    s == 'u32' -> {
+        r = 2
+        return
+    }
+    s == 'u64' -> {
+        r = 2
+        return
+    }
+    s == 'u128' -> {
+        r = 2
+        return
+    }
+    s == 'float' -> {
+        r = 0
+        return
+    }
+    s == 'number.float' -> {
+        r = 0
+        return
+    }
+    s == 'float.float' -> {
+        r = 0
+        return
+    }
+    s == 'f32' -> {
+        r = 0
+        return
+    }
+    s == 'f64' -> {
+        r = 0
+        return
+    }
+    s == 'str' -> {
+        r = 0
+        return
+    }
+    s == 'txt' -> {
+        r = 0
+        return
+    }
+    s == 'char' -> {
+        r = 0
+        return
+    }
+    s == 'bool' -> {
+        r = 0
+        return
+    }
+    s == 'byte' -> {
+        r = 0
+        return
+    }
+    s == 'rune' -> {
+        r = 0
+        return
+    }
+    u = ps-ovf-unopt(s)
+    u == 'bigint' -> {
+        r = 0
+        return
+    }
+    u == 'bigint.bigint' -> {
+        r = 0
+        return
+    }
+}
+
+; ---- 'xo:' 宣告表 ---------------------------------------------------------
+
+; 登記（值存 ht-ty 下標，與 'vt:'/'sf:' 同款做法，避免跨模块串遗失）。
+; p: 輸入
+; fn: 函式名（頂層 ''）
+; nm: 變數名
+; ty: 型別字串
+ps-ovf-put = (p psst, fn str, nm str, ty str) {
+    ti = p.ht-ty.len()
+    p.ht-ty.push(ty)
+    ps-ht-put(p, 'xo:' - fn - ' ' - nm, ti)
+}
+
+; 查詢。命中 'xo:' 即以該值為準（不回落 'vt:'，鏡像 Go 平坦表語意）；
+;   缺命中才退 'vt:'＋fn（sem.FuncVarTypes 補鍵）。
+; p: 輸入
+; fn: 函式名
+; nm: 變數名
+; r: 結果字串
+; s176b：推斷綁定的捕获狀態表（mirror FuncVarTypes 的「第一次绑定決定型別」）：
+;   0=非 option（如 `%` / 呼叫回傳），1=已因溢出捕获成 ?T。
+; 用於判斷 ctl 的 ovf-int-default 抑制是否延續到後繼再賦值。
+ps-ovf-seen-get = (p psst, fn str, nm str) (r i64) {
+    ; s176e：ps-ht-get 本身就是「取值、缺鍵回 -1」；存的值只有 0/1，
+    ;   直接採用即可（s176d 曾誤把回傳值當 slot 索引再 at-i，導致
+    ;   set(1) 後 get 读到别的槽而回 0，二次賦值不再抑制）。
+    r = ps-ht-get(p, 'os:' - fn - ' ' - nm)
+}
+
+ps-ovf-seen-set = (p psst, fn str, nm str, v i64) {
+    ps-ht-put(p, 'os:' - fn - ' ' - nm, v)
+}
+
+; s176g：右值型別推斷落空的綁定中，凡由「點呼叫」（方法／模組限定呼叫）
+;   而來者記 1。`-` 為 nolang 的字串拼接算子；ctl 靠合併後的 std 簽章知道
+;   `t.encode-header(...)` 回傳 str，單檔 SUT 不知道 ⇒ 兩側都是這種來源時
+;   保守視為拼接、不報整數溢出（避免 tests/hpack:272 之假_hint）。
+ps-ovf-og-get = (p psst, fn str, nm str) (r i64) {
+    r = ps-ht-get(p, 'og:' - fn - ' ' - nm)
+}
+ps-ovf-og-set = (p psst, fn str, nm str, v i64) {
+    ps-ht-put(p, 'og:' - fn - ' ' - nm, v)
+}
+
+ps-ovf-get = (p psst, fn str, nm str) (r str) {
+    r = ''
+    nm.len-bytes() == 0 -> return
+    i = ps-ht-get(p, 'xo:' - fn - ' ' - nm)
+    i >= 0 -> {
+        r = ix.at-s(p.ht-ty, i)
+        return
+    }
+    j = ps-ht-get(p, 'vt:' - fn - ' ' - nm)
+    j >= 0 -> r = ix.at-s(p.ht-ty, j)
+}
+
+; ---- 元素／載荷型別（elemTypeOf） ----------------------------------------
+
+; mirror sugar_walk.go elemTypeOf：'?T'→T、'a|b'→a、其餘原式。
+; t: 輸入
+; r: 結果字串
+ps-ovf-elem-of = (t str) (r str) {
+    r = ''
+    t.len-bytes() == 0 -> return
+    c0 = t.byte(0): {
+        ok -> it
+
+        -> 0
+    }
+    c0 == 63 -> {
+        r = ps-ovf-unopt(t)
+        return
+    }
+    i = t.index('|')
+    i >= 0 -> {
+        v = t.slice-bytes(0, i).to-str()
+        v: {
+            ok -> r = it
+
+            -> _
+        }
+        return
+    }
+    r = t
+}
+
+; ---- 宣告收集期 ----------------------------------------------------------
+
+; 具體整數型別（mirror intTypeBits>0）：i8/u8/byte、i16/u16、i32/u32、
+;   i64/u64、i128/u128。
+; s: 輸入
+; r: 結果數值
+ps-ovf-bits = (s str) (r i64) {
+    r = 1
+    s == 'i8' -> return
+    s == 'u8' -> return
+    s == 'byte' -> return
+    s == 'i16' -> return
+    s == 'u16' -> return
+    s == 'i32' -> return
+    s == 'u32' -> return
+    s == 'i64' -> return
+    s == 'u64' -> return
+    s == 'i128' -> return
+    s == 'u128' -> return
+    r = 1
+}
+
+; 右值型別推斷（mirror inferExprType 常用分支 + registerInferredNonIntLet 的
+;   推斷面）：IDENTIFIER→宣告表；DOT→ps-ovf-dot-ty；PREFIX !→bool、其餘傳遞；
+;   INFIX 比較/邏輯→bool、算術(+ - * /)→左運算元、位元/移位→左為具體整數時；
+;   字面量→內建型；其餘回退 ps-infer-type。
+; t: 輸入
+; p: 輸入
+; fn: 函式名
+; e: 節點
+; r: 結果字串
+ps-ovf-val-type = (t ast, p psst, fn str, e i64) (r str) {
+    r = ''
+    e <= 0 -> return
+    u = ps-unwrap-grouped(t, e)
+    d = ast.nd-at(t, u)
+    {
+        d.kind == asp.K-INTEGER-LITERAL -> r = 'i64'
+        d.kind == asp.K-FLOAT-LITERAL -> r = 'f64'
+        d.kind == asp.K-STRING-LITERAL -> r = 'str'
+        d.kind == asp.K-CHAR-LITERAL -> r = 'char'
+        d.kind == asp.K-BOOLEAN-LITERAL -> r = 'bool'
+        d.kind == asp.K-IDENTIFIER -> {
+            r = ps-ovf-get(p, fn, ast.str-at(t, d.s0))
+        }
+        d.kind == asp.K-PREFIX-EXPRESSION -> {
+            op = ast.str-at(t, d.s0)
+            op == '!' -> r = 'bool'
+            op != '!' -> r = ps-ovf-val-type(t, p, fn, ast.kid-at(t, d.kid0))
+        }
+        d.kind == asp.K-INFIX-EXPRESSION -> {
+            op = ast.str-at(t, d.s0)
+            op == '==' -> r = 'bool'
+            op == '!=' -> r = 'bool'
+            op == '<' -> r = 'bool'
+            op == '>' -> r = 'bool'
+            op == '<=' -> r = 'bool'
+            op == '>=' -> r = 'bool'
+            op == '&&' -> r = 'bool'
+            op == '||' -> r = 'bool'
+            op == '+' -> r = ps-ovf-val-type(t, p, fn, ast.kid-at(t, d.kid0))
+            op == '-' -> r = ps-ovf-val-type(t, p, fn, ast.kid-at(t, d.kid0))
+            op == '*' -> r = ps-ovf-val-type(t, p, fn, ast.kid-at(t, d.kid0))
+            op == '/' -> r = ps-ovf-val-type(t, p, fn, ast.kid-at(t, d.kid0))
+            op == '&' -> {
+                lt = ps-ovf-val-type(t, p, fn, ast.kid-at(t, d.kid0))
+                ps-ovf-bits(lt) == 1 -> r = lt
+            }
+            op == '|' -> {
+                lt = ps-ovf-val-type(t, p, fn, ast.kid-at(t, d.kid0))
+                ps-ovf-bits(lt) == 1 -> r = lt
+            }
+            op == '^' -> {
+                lt = ps-ovf-val-type(t, p, fn, ast.kid-at(t, d.kid0))
+                ps-ovf-bits(lt) == 1 -> r = lt
+            }
+            op == '<<' -> {
+                lt = ps-ovf-val-type(t, p, fn, ast.kid-at(t, d.kid0))
+                ps-ovf-bits(lt) == 1 -> r = lt
+            }
+            op == '>>' -> {
+                lt = ps-ovf-val-type(t, p, fn, ast.kid-at(t, d.kid0))
+                ps-ovf-bits(lt) == 1 -> r = lt
+            }
+        }
+        d.kind == asp.K-DOT-EXPRESSION -> r = ps-ovf-dot-ty(t, p, fn, u)
+        d.kind == asp.K-CALL-EXPRESSION -> {
+            ; s176e：內建／跨模組字串回傳函式補斷（mirror inferExprType 的
+            ;   BuiltinMethodList 與 char-to-str… 清單）。無這層時
+            ;   `s = format(...)` 推斷落空 ⇒ s 被當成有號整數 ⇒ 後續
+            ;   `s - format(...)` 字串拼接被誤報（tests/aes-vectors 13/24）。
+            bfc = ast.kid-at(t, d.kid0)
+            bfd = ast.nd-at(t, bfc)
+            bfd.kind == asp.K-IDENTIFIER -> {
+                bfn = ast.str-at(t, bfd.s0)
+                bfn == 'format' -> {
+                    r = 'str'
+                    return
+                }
+                bfn == 'char-to-str' -> {
+                    r = 'str'
+                    return
+                }
+                bfn == 'i64-to-str' -> {
+                    r = 'str'
+                    return
+                }
+                bfn == 'f64-to-str' -> {
+                    r = 'str'
+                    return
+                }
+                bfn == 'bool-to-str' -> {
+                    r = 'str'
+                    return
+                }
+                bfn == 'byte-to-str' -> {
+                    r = 'str'
+                    return
+                }
+            }
+            ; 呼叫回傳型別＝Function 節點的型別（`.sin()` 等原型方法靠 dot-ty 映射）。
+            r = ps-ovf-val-type(t, p, fn, ast.kid-at(t, d.kid0))
+        }
+        -> r = ps-infer-type(t, u)
+    }
+}
+
+; 未標註 let 的非整數推斷登記（mirror registerInferredNonIntLet）：
+;   右值為裸識別字 ⇒ 別名登記其確定型別（含整數家族）；否則僅在推斷結果
+;   「確定非整數」時登記，整數家族／option／fn 前綴一律不登記（保守口徑）。
+; t: 輸入
+; p: 輸入
+; fn: 函式名
+; nm: 變數名
+; val: 右值節點
+ps-ovf-infer-let = (t ast, p psst, fn str, nm str, val i64) {
+    val <= 0 -> return
+    d = ast.nd-at(t, val)
+    ; s176g：标记「點呼叫來源」供 `-` 拼接保守判定使用（見 ps-ovf-og-*）。
+    d.kind == asp.K-CALL-EXPRESSION -> {
+        cfq = ast.kid-at(t, d.kid0)
+        cdq = ast.nd-at(t, cfq)
+        cdq.kind == asp.K-DOT-EXPRESSION -> ps-ovf-og-set(p, fn, nm, 1)
+    }
+    d.kind == asp.K-IDENTIFIER -> {
+        ty = ps-ovf-get(p, fn, ast.str-at(t, d.s0))
+        ty.len-bytes() > 0 -> ps-ovf-put(p, fn, nm, ty)
+        return
+    }
+    ; bigint 家族呼叫（mirror inferBigintCallType 的 bigint.* 前綴路徑）：
+    ;   `acc = bigint.zero()` 未標註時推斷落空會保守當整數 ⇒ `acc * radix`
+    ;   被誤報（src/std/txt.no:2240/2242 實例）。
+    d.kind == asp.K-CALL-EXPRESSION -> {
+        bghit = 0
+        cf = ast.kid-at(t, d.kid0)
+        cd = ast.nd-at(t, cf)
+        cd.kind == asp.K-IDENTIFIER -> {
+            cnm = ast.str-at(t, cd.s0)
+            cnm.starts-with('bigint.') -> {
+                ps-ovf-put(p, fn, nm, 'bigint')
+                bghit = 1
+            }
+        }
+        cd.kind == asp.K-DOT-EXPRESSION -> {
+            ; bigint.zero()／bigint.from-i64() 等（Function 為 dot 形式）
+            rc = ast.kid-at(t, cd.kid0)
+            rd = ast.nd-at(t, rc)
+            rd.kind == asp.K-IDENTIFIER -> {
+                rn = ast.str-at(t, rd.s0)
+                rn == 'bigint' -> {
+                    ps-ovf-put(p, fn, nm, 'bigint')
+                    bghit = 1
+                }
+                rn != 'bigint' -> {
+                    rt = ps-ovf-get(p, fn, rn)
+                    rt == 'bigint' -> {
+                        ps-ovf-put(p, fn, nm, 'bigint')
+                        bghit = 1
+                    }
+                }
+            }
+        }
+        ; 非 bigint 呼叫（如 `.sin()`）續走 ps-ovf-val-type，才有型別可登。
+        bghit == 1 -> return
+    }
+    inf = ps-ovf-val-type(t, p, fn, val)
+    inf.len-bytes() == 0 -> return
+    inf == nm -> return
+    inf == 'int' -> return
+    inf == 'i8' -> return
+    inf == 'i16' -> return
+    inf == 'i32' -> return
+    inf == 'i64' -> return
+    inf == 'i128' -> return
+    inf == 'u8' -> return
+    inf == 'u16' -> return
+    inf == 'u32' -> return
+    inf == 'u64' -> return
+    inf == 'u128' -> return
+    c0 = inf.byte(0): {
+        ok -> it
+
+        -> 0
+    }
+    ; 確定非整數家族才登記（nonInt 表／bigint／f32-f64／陣列切片前綴），
+    ;   與 Go registerInferredNonIntLet 的最終登錄閘門同口徑。
+    cls = ps-ovf-cls(inf)
+    reg = 0
+    cls == 0 -> reg = 1
+    c0 == 91 -> reg = 1
+    inf.starts-with('f32') -> reg = 1
+    inf.starts-with('f64') -> reg = 1
+    reg == 1 -> ps-ovf-put(p, fn, nm, inf)
+}
+
+; 迭代變數元素型別（mirror iterElemType）：chan[T]／chan-value、str 字面／
+;   str 識別字 ⇒ char；其餘不登記。
+; t: 輸入
+; p: 輸入
+; fn: 函式名
+; ie: IterationExpr 節點
+ps-ovf-decl-iter = (t ast, p psst, fn str, ie i64) {
+    ie <= 0 -> return
+    d = ast.nd-at(t, ie)
+    v = ast.str-at(t, d.s0)
+    v.len-bytes() == 0 -> return
+    re = ast.kid-at(t, d.kid0 + 1)
+    et = ''
+    ast.str-at(t, d.s2) == 'true' -> {
+        ; 通道接收迴圈
+        rd = ast.nd-at(t, re)
+        re > 0 -> {
+            rd.kind == asp.K-IDENTIFIER -> {
+                rt = ps-ovf-get(p, fn, ast.str-at(t, rd.s0))
+                rt.len-bytes() >= 6 -> {
+                    rt.starts-with('chan[') -> {
+                        rt.ends-with(']') -> {
+                            v-in = rt.slice-bytes(5, rt.len-bytes() - 1).to-str()
+                            inner = ''
+                            v-in: {
+                                ok -> inner = it
+
+                                -> _
+                            }
+                            inner.len-bytes() > 0 -> {
+                                ast.str-at(t, d.s3) == 'true' -> et = inner
+                                ast.str-at(t, d.s3) != 'true' -> et = '?' - inner
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        et.len-bytes() > 0 -> {
+            ps-ovf-put(p, fn, v, et)
+            return
+        }
+        return
+    }
+    ; 非 chan：str 字面或 str 識別字 ⇒ char
+    re > 0 -> {
+        rd = ast.nd-at(t, re)
+        rd.kind == asp.K-STRING-LITERAL -> et = 'char'
+        rd.kind == asp.K-IDENTIFIER -> {
+            rt = ps-ovf-get(p, fn, ast.str-at(t, rd.s0))
+            rt == 'str' -> et = 'char'
+        }
+    }
+    et.len-bytes() > 0 -> ps-ovf-put(p, fn, v, et)
+}
+
+; 區塊宣告递迴（mirror collectLetsInStmts 的 BlockStatement 分支）。
+ps-ovf-decl-blk = (t ast, p psst, fn str, blk i64) {
+    blk <= 0 -> return
+    d = ast.nd-at(t, blk)
+    j = 0
+    (j < d.nkid) {
+        s = ast.kid-at(t, d.kid0 + j)
+        s > 0 -> ps-ovf-decl(t, p, fn, s)
+
+        j = ix.inc(j)
+    }
+}
+
+; SurfaceMatch 各臂臂體（blockMatchChildStatements 的臂體段）。
+ps-ovf-decl-sm = (t ast, p psst, fn str, sm i64) {
+    sm <= 0 -> return
+    d = ast.nd-at(t, sm)
+    j = 0
+    (j < d.hcount) {
+        b = ast.aux-at(t, d.hbase + 13 * j + 11)
+        b > 0 -> ps-ovf-decl-blk(t, p, fn, b)
+
+        j = ix.inc(j)
+    }
+}
+
+; 單語句宣告分派（mirror collectLetsInStmts 主 switch）。
+ps-ovf-decl = (t ast, p psst, fn str, s i64) {
+    s <= 0 -> return
+    d = ast.nd-at(t, s)
+    {
+        d.kind == asp.K-LET-STATEMENT -> {
+            nm = ast.str-at(t, d.s0)
+            tn = ast.kid-at(t, d.kid0)
+            tn > 0 -> ps-ovf-put(p, fn, nm, ast.type-string(t, tn))
+            tn == 0 -> ps-ovf-infer-let(t, p, fn, nm, ast.kid-at(t, d.kid0 + 1))
+        }
+
+        d.kind == asp.K-FUNCTION-DEFINITION -> {
+            ; 巢狀函式本體的 let 併入【外層】表（Go 污染行為，刻意沿用）
+            b = ps-ovf-fd-body(t, s)
+            b > 0 -> ps-ovf-decl-blk(t, p, fn, b)
+        }
+
+        d.kind == asp.K-FOR-STATEMENT -> {
+            ini = ast.kid-at(t, d.kid0)
+            ie = ast.kid-at(t, d.kid0 + 4)
+            bd = ast.kid-at(t, d.kid0 + 5)
+            ini > 0 -> ps-ovf-decl(t, p, fn, ini)
+            ie > 0 -> ps-ovf-decl-iter(t, p, fn, ie)
+            bd > 0 -> ps-ovf-decl-blk(t, p, fn, bd)
+        }
+
+        d.kind == asp.K-BLOCK-STATEMENT -> ps-ovf-decl-blk(t, p, fn, s)
+
+        d.kind == asp.K-BLOCK-MATCH-STATEMENT -> {
+            b0 = ast.kid-at(t, d.kid0)
+            sm = ast.kid-at(t, d.kid0 + 1)
+            b0 > 0 -> ps-ovf-decl-blk(t, p, fn, b0)
+            sm > 0 -> ps-ovf-decl-sm(t, p, fn, sm)
+        }
+
+        -> _
+    }
+}
+
+; ---- 走查期 --------------------------------------------------------------
+
+; 陳述是否帶 #{overflow} 標註（mirror overflowAnnotatedNode）。
+ps-ovf-annotated = (t ast, s i64) (r i64) {
+    r = 0
+    d = ast.nd-at(t, s)
+    {
+        d.kind == asp.K-LET-STATEMENT -> {
+            ast.str-at(t, d.s6).len-bytes() > 0 -> r = 1
+        }
+        d.kind == asp.K-FOR-STATEMENT -> {
+            ast.str-at(t, d.s2).len-bytes() > 0 -> r = 1
+        }
+        d.kind == asp.K-MULTI-ASSIGN-STATEMENT -> {
+            ast.str-at(t, d.s1).len-bytes() > 0 -> r = 1
+        }
+        d.kind == asp.K-FUNCTION-DEFINITION -> {
+            ast.str-at(t, d.s4).len-bytes() > 0 -> r = 1
+        }
+        d.kind == asp.K-EXPRESSION-STATEMENT -> {
+            ast.str-at(t, d.s0).len-bytes() > 0 -> r = 1
+        }
+        d.kind == asp.K-RETURN-STATEMENT -> {
+            ast.str-at(t, d.s0).len-bytes() > 0 -> r = 1
+        }
+        -> _
+    }
+}
+
+; FD 本體（kids=[gen…][in…][out…][body]，末值需驗 BLOCK）。
+ps-ovf-fd-body = (t ast, fd i64) (r i64) {
+    r = 0
+    fd <= 0 -> return
+    d = ast.nd-at(t, fd)
+    d.nkid > 0 -> {
+        b = ast.kid-at(t, d.kid0 + d.nkid - 1)
+        b > 0 -> {
+            ast.kind-at(t, b) == asp.K-BLOCK-STATEMENT -> r = b
+        }
+    }
+}
+
+; 被匹配值的靜態型別（Matched 為識別字時查表；其餘 ''）。
+ps-ovf-matched-ty = (t ast, p psst, fn str, sm i64) (r str) {
+    r = ''
+    d = ast.nd-at(t, sm)
+    m = ast.kid-at(t, d.kid0)
+    m > 0 -> {
+        md = ast.nd-at(t, m)
+        md.kind == asp.K-IDENTIFIER -> r = ps-ovf-get(p, fn, ast.str-at(t, md.s0))
+    }
+}
+
+; 臂綁定登記（mirror matchArmBindings；arm aux 13 槽）：
+;   +0 binding / +1 bindingVariant / +2 typePattern / +3 typeBinding /
+;   +4 wildcard / +5 dot-val / +10 Condition。
+;   ⚠️ 隱式 it 與 enum 燮載依 Go 順序列實作；BindingNames/Fields 未建模（殘差①）。
+ps-ovf-arm-bind = (t ast, p psst, fn str, hb i64, mt str) {
+    bn = ast.str-at(t, ast.aux-at(t, hb))
+    tp = ast.str-at(t, ast.aux-at(t, hb + 2))
+    tbn = ast.str-at(t, ast.aux-at(t, hb + 3))
+    wild = ast.str-at(t, ast.aux-at(t, hb + 4))
+    dota = ast.str-at(t, ast.aux-at(t, hb + 5))
+    cnd = ast.aux-at(t, hb + 10)
+    et = ps-ovf-elem-of(mt)
+    bn.len-bytes() > 0 -> {
+        bt = et
+        bt.len-bytes() > 0 -> ps-ovf-put(p, fn, bn, bt)
+    }
+    tbn.len-bytes() > 0 -> ps-ovf-put(p, fn, tbn, tp)
+    it-ty = ''
+    cnd > 0 -> {
+        cd = ast.nd-at(t, cnd)
+        cd.kind == asp.K-IDENTIFIER -> {
+            cv = ast.str-at(t, cd.s0)
+            cv == 'ok' -> it-ty = et
+            cv == 'err' -> it-ty = 'err'
+            cv == 'nil' -> it-ty = ''
+            cv != 'ok' -> {
+                cv != 'err' -> {
+                    cv != 'nil' -> it-ty = cv
+                }
+            }
+        }
+        cd.kind != asp.K-IDENTIFIER -> {
+            dota == 'true' -> it-ty = et
+        }
+    }
+    cnd == 0 -> {
+        wild == 'true' -> {
+            dota != 'true' -> it-ty = mt
+            dota == 'true' -> {
+                bn.len-bytes() == 0 -> it-ty = et
+            }
+        }
+    }
+    it-ty.len-bytes() > 0 -> ps-ovf-put(p, fn, 'it', it-ty)
+}
+
+; 成員鏈基底型別（_identifier／dot.field 兩形；其餘 ''）。
+; t: 輸入
+; p: 輸入
+; fn: 函式名
+; rc: 接收者節點
+; r: 結果字串
+ps-ovf-dot-base = (t ast, p psst, fn str, rc i64) (r str) {
+    r = ''
+    rc <= 0 -> return
+    rd = ast.nd-at(t, rc)
+    {
+        rd.kind == asp.K-IDENTIFIER -> {
+            nm = ast.str-at(t, rd.s0)
+            nm == 'self' -> r = ps-ovf-get(p, fn, 'self')
+            nm != 'self' -> r = ps-ovf-get(p, fn, nm)
+        }
+        rd.kind == asp.K-DOT-EXPRESSION -> {
+            bt = ps-ovf-dot-base(t, p, fn, ast.kid-at(t, rd.kid0))
+            bt.len-bytes() > 0 -> r = ps-struct-field-type(p, bt, ast.str-at(t, rd.s0))
+        }
+        -> _
+    }
+}
+
+; 成員存取的靜態型別——inferExprType 之 DotExpression 分支的【節縮版】：
+;   只解「接收者型別 → 結構欄位」加上常用方法名映射（轉換器／容器方法／
+;   float 原型方法）。查不到回 ''（保守當有號，與 Go 同方向）。
+; 殘差④：模組限定呼叫（math.sin）與 deeper self.field.method 不查 sig 表。
+; t: 輸入
+; p: 輸入
+; fn: 函式名
+; e: DotExpression 節點
+; r: 結果字串
+ps-ovf-dot-ty = (t ast, p psst, fn str, e i64) (r str) {
+    r = ''
+    d = ast.nd-at(t, e)
+    rc = ast.kid-at(t, d.kid0)
+    prop = ast.str-at(t, d.s0)
+    tn = ps-ovf-dot-base(t, p, fn, rc)
+    rc > 0 -> {
+        ast.kind-at(t, rc) == asp.K-STRING-LITERAL -> tn = 'str'
+    }
+    tn.len-bytes() == 0 -> return
+
+    is-int = 0
+    tn == 'int' -> is-int = 1
+    tn == 'i8' -> is-int = 1
+    tn == 'i16' -> is-int = 1
+    tn == 'i32' -> is-int = 1
+    tn == 'i64' -> is-int = 1
+    tn == 'i128' -> is-int = 1
+    tn == 'u8' -> is-int = 1
+    tn == 'u16' -> is-int = 1
+    tn == 'u32' -> is-int = 1
+    tn == 'u64' -> is-int = 1
+    tn == 'u128' -> is-int = 1
+
+    is-flt = 0
+    tn == 'f32' -> is-flt = 1
+    tn == 'f64' -> is-flt = 1
+
+    is-cont = 0
+    c0 = tn.byte(0): {
+        ok -> it
+
+        -> 0
+    }
+    c0 == 91 -> is-cont = 1
+    tn == 'str' -> is-cont = 1
+
+    is-int == 1 -> {
+        prop == 'to-str' -> r = 'str'
+        prop == 'to-i64' -> r = 'i64'
+        prop == 'to-u64' -> r = 'u64'
+        prop == 'to-bool' -> r = 'bool'
+        prop == 'to-f64' -> r = 'f64'
+        prop == 'to-f32' -> r = 'f32'
+    }
+    is-flt == 1 -> {
+        prop == 'to-str' -> r = 'str'
+        prop == 'to-i64' -> r = 'i64'
+        prop == 'to-f64' -> r = 'f64'
+        prop == 'to-f32' -> r = 'f32'
+        prop == 'exp' -> r = tn
+        prop == 'log' -> r = tn
+        prop == 'log2' -> r = tn
+        prop == 'log10' -> r = tn
+        prop == 'sqrt' -> r = tn
+        prop == 'cbrt' -> r = tn
+        prop == 'sin' -> r = tn
+        prop == 'cos' -> r = tn
+        prop == 'tan' -> r = tn
+        prop == 'asin' -> r = tn
+        prop == 'acos' -> r = tn
+        prop == 'atan' -> r = tn
+        prop == 'sinh' -> r = tn
+        prop == 'cosh' -> r = tn
+        prop == 'tanh' -> r = tn
+        prop == 'degrees' -> r = tn
+        prop == 'radians' -> r = tn
+        prop == 'ceil' -> r = tn
+        prop == 'floor' -> r = tn
+        prop == 'round' -> r = tn
+        prop == 'trunc' -> r = tn
+    }
+    is-cont == 1 -> {
+        prop == 'len' -> r = 'i64'
+        prop == 'byte' -> r = 'byte'
+        prop == 'cap' -> r = 'i64'
+        prop == 'index' -> r = 'i64'
+        prop == 'index-from' -> r = 'i64'
+        prop == 'slice' -> r = tn
+        prop == 'copy' -> r = tn
+        prop == 'repeat' -> r = tn
+        prop == 'to-str' -> r = 'str'
+    }
+}
+
+; 運算元「是否整數」（mirror operandIntKind）：1=有號（含未知保守）／
+;   2=無號／0=確定非整數。Grouped 剝殼；PREFIX 僅 `-整數字面` 算有號；
+;   INFIX 任一側非整數即非整數；IDENTIFIER／DOT 查型別表分類；其餘保守當有號。
+; t: 輸入
+; p: 輸入
+; fn: 函式名
+; e: 節點
+; r: 結果數值
+ps-ovf-operand = (t ast, p psst, fn str, e i64) (r i64) {
+    r = 1
+    e <= 0 -> return
+    u = ps-unwrap-grouped(t, e)
+    d = ast.nd-at(t, u)
+    {
+        d.kind == asp.K-INTEGER-LITERAL -> r = 1
+        d.kind == asp.K-FLOAT-LITERAL -> r = 0
+        d.kind == asp.K-STRING-LITERAL -> r = 0
+        d.kind == asp.K-CHAR-LITERAL -> r = 0
+        d.kind == asp.K-BOOLEAN-LITERAL -> r = 0
+        d.kind == asp.K-REGEX-LITERAL -> r = 0
+        d.kind == asp.K-PREFIX-EXPRESSION -> {
+            r = 0
+            op = ast.str-at(t, d.s0)
+            rt = ast.kid-at(t, d.kid0)
+            op == '-' -> {
+                rt > 0 -> {
+                    ast.kind-at(t, rt) == asp.K-INTEGER-LITERAL -> r = 1
+                }
+            }
+        }
+        d.kind == asp.K-INFIX-EXPRESSION -> {
+            r = 1
+            lk = ps-ovf-operand(t, p, fn, ast.kid-at(t, d.kid0))
+            rk = ps-ovf-operand(t, p, fn, ast.kid-at(t, d.kid0 + 1))
+            lk == 0 -> r = 0
+            rk == 0 -> r = 0
+        }
+        d.kind == asp.K-IDENTIFIER -> {
+            r = ps-ovf-cls(ps-ovf-get(p, fn, ast.str-at(t, d.s0)))
+        }
+        d.kind == asp.K-DOT-EXPRESSION -> {
+            r = ps-ovf-cls(ps-ovf-dot-ty(t, p, fn, u))
+        }
+        -> r = 1
+    }
+}
+
+; 表達式走查（mirror walkExprForIntOverflow）。
+; t: 輸入
+; p: 輸入
+; fn: 函式名
+; e: 節點
+; ln: 容器回退行
+; out: 輸出容器（pack 行序列）
+ps-ovf-expr = (t ast, p psst, fn str, e i64, ln i64, out []str) {
+    e <= 0 -> return
+    d = ast.nd-at(t, e)
+    dk = d.kind
+    {
+        dk == asp.K-INFIX-EXPRESSION -> {
+            op = ast.str-at(t, d.s0)
+            hit = 0
+            op == '+' -> hit = 1
+            op == '-' -> hit = 1
+            op == '*' -> hit = 1
+            op == '/' -> hit = 2
+            hit > 0 -> {
+                lk = ps-ovf-operand(t, p, fn, ast.kid-at(t, d.kid0))
+                rk = ps-ovf-operand(t, p, fn, ast.kid-at(t, d.kid0 + 1))
+                ; s176g：`ident - ident` 且兩側皆無型別、至少一側來自點呼叫
+                ;   ⇒ 保守當字串拼接（見 ps-ovf-og-*）。
+                amb = 0
+                op == '-' -> {
+                    i0 = ast.kid-at(t, d.kid0)
+                    i1 = ast.kid-at(t, d.kid0 + 1)
+                    i0 > 0 -> {
+                        i1 > 0 -> {
+                            id0 = ast.nd-at(t, i0).kind
+                            id1 = ast.nd-at(t, i1).kind
+                            id0 == asp.K-IDENTIFIER -> {
+                                id1 == asp.K-IDENTIFIER -> {
+                                    n0 = ast.str-at(t, ast.nd-at(t, i0).s0)
+                                    n1 = ast.str-at(t, ast.nd-at(t, i1).s0)
+                                    (ps-ovf-get(p, fn, n0).len() == 0) -> {
+                                        (ps-ovf-get(p, fn, n1).len() == 0) -> {
+                                            ((ps-ovf-og-get(p, fn, n0) == 1) || (ps-ovf-og-get(p, fn, n1) == 1)) -> amb = 1
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                lk != 0 -> {
+                    rk != 0 -> {
+                        go = 0
+                        hit == 1 -> go = 1
+                        hit == 2 -> {
+                            lk == 1 -> go = 1
+                            rk == 1 -> go = 1
+                        }
+                        amb == 1 -> go = 0
+                        go == 1 -> {
+                            el = ln
+                            cl = 0
+                            c = d.s1
+                            c > 0 -> {
+                                el = c / 16777216
+                                cl = c % 16777216
+                            }
+                            ps-ovf-push(out, el, cl)
+                        }
+                    }
+                }
+            }
+            ps-ovf-expr(t, p, fn, ast.kid-at(t, d.kid0), ln, out)
+            ps-ovf-expr(t, p, fn, ast.kid-at(t, d.kid0 + 1), ln, out)
+        }
+
+        dk == asp.K-PREFIX-EXPRESSION -> {
+            ps-ovf-expr(t, p, fn, ast.kid-at(t, d.kid0), ln, out)
+        }
+
+        dk == asp.K-CALL-EXPRESSION -> {
+            f = ast.kid-at(t, d.kid0)
+            f > 0 -> ps-ovf-expr(t, p, fn, f, ln, out)
+            j = 1
+            (j < d.nkid) {
+                a = ast.kid-at(t, d.kid0 + j)
+                a > 0 -> ps-ovf-expr(t, p, fn, a, ln, out)
+
+                j = ix.inc(j)
+            }
+        }
+
+        dk == asp.K-IF-EXPRESSION -> {
+            c = ast.kid-at(t, d.kid0)
+            q = ast.kid-at(t, d.kid0 + 1)
+            al = ast.kid-at(t, d.kid0 + 2)
+            c > 0 -> ps-ovf-expr(t, p, fn, c, ln, out)
+            q > 0 -> ps-ovf-branch(t, p, fn, q, ln, out)
+            al > 0 -> ps-ovf-branch(t, p, fn, al, ln, out)
+        }
+
+        dk == asp.K-INDEX-EXPRESSION -> {
+            l = ast.kid-at(t, d.kid0)
+            x = ast.kid-at(t, d.kid0 + 1)
+            l > 0 -> ps-ovf-expr(t, p, fn, l, ln, out)
+            x > 0 -> ps-ovf-expr(t, p, fn, x, ln, out)
+        }
+
+        dk == asp.K-ASSIGN-EXPRESSION -> {
+            l = ast.kid-at(t, d.kid0)
+            v = ast.kid-at(t, d.kid0 + 1)
+            l > 0 -> ps-ovf-expr(t, p, fn, l, ln, out)
+            v > 0 -> ps-ovf-expr(t, p, fn, v, ln, out)
+        }
+
+        dk == asp.K-ARRAY-LITERAL -> {
+            j = 1
+            (j < d.nkid) {
+                el = ast.kid-at(t, d.kid0 + j)
+                el > 0 -> ps-ovf-expr(t, p, fn, el, ln, out)
+
+                j = ix.inc(j)
+            }
+        }
+
+        dk == asp.K-SLICE-LITERAL -> {
+            j = 0
+            (j < d.nkid) {
+                el = ast.kid-at(t, d.kid0 + j)
+                el > 0 -> ps-ovf-expr(t, p, fn, el, ln, out)
+
+                j = ix.inc(j)
+            }
+        }
+
+        dk == asp.K-SURFACE-MATCH -> ps-ovf-sm(t, p, fn, e, ln, out)
+
+        -> _
+    }
+}
+
+; if 組的分支（Go 固定走 BlockStatement.Statements；此處容忍非塊外包一層）。
+ps-ovf-branch = (t ast, p psst, fn str, b i64, ln i64, out []str) {
+    b <= 0 -> return
+    ast.kind-at(t, b) == asp.K-BLOCK-STATEMENT -> ps-ovf-blk(t, p, fn, b, ln, out)
+    ast.kind-at(t, b) != asp.K-BLOCK-STATEMENT -> ps-ovf-stmt(t, p, fn, b, ln, out)
+}
+
+; 區塊走查。
+ps-ovf-blk = (t ast, p psst, fn str, blk i64, ln i64, out []str) {
+    blk <= 0 -> return
+    d = ast.nd-at(t, blk)
+    j = 0
+    (j < d.nkid) {
+        s = ast.kid-at(t, d.kid0 + j)
+        s > 0 -> ps-ovf-stmt(t, p, fn, s, ln, out)
+
+        j = ix.inc(j)
+    }
+}
+
+; SurfaceMatch 走查（mirror walkSurfaceMatchChildren：先 Matched，再逐臂
+;   綁定→Condition→Body）。
+ps-ovf-sm = (t ast, p psst, fn str, sm i64, ln i64, out []str) {
+    sm <= 0 -> return
+    d = ast.nd-at(t, sm)
+    m = ast.kid-at(t, d.kid0)
+    m > 0 -> ps-ovf-expr(t, p, fn, m, ln, out)
+    mt = ps-ovf-matched-ty(t, p, fn, sm)
+    j = 0
+    (j < d.hcount) {
+        hb = d.hbase + 13 * j
+        ps-ovf-arm-bind(t, p, fn, hb, mt)
+        cnd = ast.aux-at(t, hb + 10)
+        bod = ast.aux-at(t, hb + 11)
+        cnd > 0 -> ps-ovf-expr(t, p, fn, cnd, ln, out)
+        bod > 0 -> ps-ovf-blk(t, p, fn, bod, ln, out)
+
+        j = ix.inc(j)
+    }
+}
+
+; 語句走查（mirror walkStmtForOverflow）。
+ps-ovf-stmt = (t ast, p psst, fn str, s i64, ln i64, out []str) {
+    s <= 0 -> return
+    d = ast.nd-at(t, s)
+    dk = d.kind
+    dk == asp.K-FUNCTION-DEFINITION -> {
+        ; s176b：未特化泛型模板不報（ctl 走訪前已移除）
+        ps-ovf-tmpl-skip(p, ast.str-at(t, d.s0)) == 1 -> return
+
+        ; 受函式級註解管轄；以本函式自身作用域掃（另起 decl 表）
+        ast.str-at(t, d.s4).len-bytes() == 0 -> {
+            b = ps-ovf-fd-body(t, s)
+            b > 0 -> {
+                nfn = ast.str-at(t, d.s0)
+                ps-ovf-decl-blk(t, p, nfn, b)
+                ps-ovf-blk(t, p, nfn, b, 0, out)
+            }
+        }
+        return
+    }
+    ps-ovf-annotated(t, s) == 1 -> return
+    {
+        dk == asp.K-LET-STATEMENT -> {
+            nm = ast.str-at(t, d.s0)
+            ty = ''
+            tn = ast.kid-at(t, d.kid0)
+            tn > 0 -> ty = ast.type-string(t, tn)
+            ty.len-bytes() > 0 -> {
+                ty.starts-with('?') -> return
+                ; s176e：帶容器型別（[]T／[N]T）的陣列字面值——ctl 走查
+                ;   後的程序已被 lowering 把元素內的溢出算術捕獲成 __cap_N
+                ;   暫存（元素無法持有 option），原陳述因宣告表被補成 ?T 而
+                ;   不再發 xmicjezl。如未抑制，SUT 會多報（tests/async-arg-
+                ;   retain:133 `a []i64 = [i, i + 1]`）。
+                ty.starts-with('[') -> {
+                    cv0 = ast.kid-at(t, d.kid0 + 1)
+                    cv0k = 0
+                    cv0 > 0 -> cv0k = ast.nd-at(t, cv0).kind
+                    cv0k == asp.K-ARRAY-LITERAL -> return
+                    cv0k == asp.K-SLICE-LITERAL -> return
+                }
+            }
+            ty.len-bytes() == 0 -> {
+                dt = ps-ovf-get(p, fn, nm)
+                dt.len-bytes() > 0 -> {
+                    dt.starts-with('?') -> return
+                }
+                dt.len-bytes() == 0 -> {
+                ; s176b：推斷綁定——右值含未標註溢出運算時 lowering 把它捕獲為
+                ;   option（?T）⇒ ctl 的 ovf-int-default 對該語句不提示
+                ;   （同一處由 ovfhndld 另行處理，本輪未實作）。以 dry-run
+                ;   復用同一走查條件，避免 predicate 與 walker 漂移。
+                ;   但 `x = expr: { … }` 糖形態的右值本身是 SurfaceMatch，
+                ;   lowering 不會將該值捕获成 option（match 已就地解包），ctl
+                ;   仍會報（見 time.no rem、tests/match.no add1 臂、xz chunk-size）。
+                v0 = ast.kid-at(t, d.kid0 + 1)
+                v0 > 0 -> {
+                    v0k = ast.nd-at(t, v0).kind
+                    pv = ps-ovf-seen-get(p, fn, nm)
+                    suppress = 0
+                    pv == 0 -> suppress = 0
+                    pv == 1 -> suppress = 1
+                    pv < 0 -> {
+                        v0k == asp.K-SURFACE-MATCH -> suppress = 0
+                        v0k != asp.K-SURFACE-MATCH -> {
+                            lv = ln
+                            lsc0 = ast.slot-at(t, s, 7)
+                            lsc0 > 0 -> lv = lsc0 / 16777216
+                            scratch []str = []
+                            ps-ovf-expr(t, p, fn, v0, lv, scratch)
+                            scratch.len() > 0 -> suppress = 1
+                        }
+                    }
+                    suppress == 1 -> {
+                        ps-ovf-seen-set(p, fn, nm, 1)
+                        return
+                    }
+                    ps-ovf-seen-set(p, fn, nm, 0)
+                }
+                }
+            }
+            nm == '_' -> return
+            lsc = ast.slot-at(t, s, 7)
+            vln = ln
+            lsc > 0 -> vln = lsc / 16777216
+            v = ast.kid-at(t, d.kid0 + 1)
+            v > 0 -> ps-ovf-expr(t, p, fn, v, vln, out)
+        }
+
+        dk == asp.K-RETURN-STATEMENT -> {
+            v = ast.kid-at(t, d.kid0)
+            v > 0 -> ps-ovf-expr(t, p, fn, v, ln, out)
+        }
+
+        dk == asp.K-EXPRESSION-STATEMENT -> {
+            v = ast.kid-at(t, d.kid0)
+            v > 0 -> ps-ovf-expr(t, p, fn, v, ln, out)
+        }
+
+        dk == asp.K-MULTI-ASSIGN-STATEMENT -> {
+            n = ast.count-at(t, s, 0)
+            v = ast.kid-at(t, d.kid0 + n)
+            v > 0 -> ps-ovf-expr(t, p, fn, v, ln, out)
+        }
+
+        dk == asp.K-FOR-STATEMENT -> {
+            c = ast.kid-at(t, d.kid0 + 1)
+            ini = ast.kid-at(t, d.kid0)
+            upd = ast.kid-at(t, d.kid0 + 2)
+            bd = ast.kid-at(t, d.kid0 + 5)
+            c > 0 -> ps-ovf-expr(t, p, fn, c, ln, out)
+            ini > 0 -> ps-ovf-stmt(t, p, fn, ini, ln, out)
+            upd > 0 -> ps-ovf-stmt(t, p, fn, upd, ln, out)
+            bd > 0 -> ps-ovf-blk(t, p, fn, bd, ln, out)
+        }
+
+        dk == asp.K-BLOCK-STATEMENT -> ps-ovf-blk(t, p, fn, s, ln, out)
+
+        dk == asp.K-BLOCK-MATCH-STATEMENT -> {
+            b0 = ast.kid-at(t, d.kid0)
+            sm = ast.kid-at(t, d.kid0 + 1)
+            b0 > 0 -> ps-ovf-blk(t, p, fn, b0, ln, out)
+            sm > 0 -> ps-ovf-sm(t, p, fn, sm, ln, out)
+        }
+
+        -> _
+    }
+}
+
+; 頂層單語句（FD 由 runIntOverflowCore 特別處理：三層出處同上）。
+ps-ovf-root = (t ast, p psst, s i64, out []str) {
+    d = ast.nd-at(t, s)
+    d.kind == asp.K-FUNCTION-DEFINITION -> {
+        ps-ovf-tmpl-skip(p, ast.str-at(t, d.s0)) == 1 -> return
+
+        ast.str-at(t, d.s4).len-bytes() == 0 -> {
+            b = ps-ovf-fd-body(t, s)
+            b > 0 -> {
+                fn = ast.str-at(t, d.s0)
+                ps-ovf-decl-blk(t, p, fn, b)
+                ps-ovf-blk(t, p, fn, b, 0, out)
+            }
+        }
+    }
+    d.kind != asp.K-FUNCTION-DEFINITION -> ps-ovf-stmt(t, p, '', s, 0, out)
+}
+
+; ---- pack ----------------------------------------------------------------
+
+ps-ovf-msg = () (r str) {
+    r = 'integer `a OP b` has no `#{overflow = ...}` annotation, so its overflow behaviour is undeclared. Annotate the statement that owns it to state the value taken on overflow: `#{overflow = wrap}` (silent wraparound) / `clamp0` (underflow to zero) / `min` / `max` / `saturate` (saturating clamp), or a type-prefixed form such as `#{overflow = u8-max}`. The annotation is per statement, so one written on a neighbouring statement does not cover this one.'
+}
+
+; pack 行形對齊 drv 契約：'L|C|LEV|SRC|CODE|MSG'。
+ps-ovf-push = (out []str, ln i64, cl i64) {
+    out.push(ln.to-str() - '|' - cl.to-str() - '|0|nolang-overflow|xmicjezl|' - ps-ovf-msg())
+}
+
+; s176b：泛型模板前綴收集（mirror build/generic_structs.go monomorphizeGenericStructs：
+;   ctl 在 merged vet 前移除「未特化泛型模板」陳述 ⇒ 其函式體內不報 xmicjezl）。
+;   模板結構判定同 isGenericStructTemplate：名以 '-tmpl' 尾，或欄位型別樹含
+;   單一小寫字母 NamedType（ps-detect-generic）。泛型函式名稱形如 '[n]t.m(...)'
+;   一律視同模板（前缀 '[' 由 ps-ovf-tmpl-skip 判定）。
+; t: 輸入
+; p: 輸入
+; root: 程式根
+ps-ovf-tmpl-scan = (t ast, p psst, root i64) {
+    d = ast.nd-at(t, root)
+    acc = ''
+    j = 0
+    (j < d.nkid) {
+        s = ast.kid-at(t, d.kid0 + j)
+        s > 0 -> {
+            sd = ast.nd-at(t, s)
+            {
+                sd.kind == asp.K-STRUCT-DEFINITION -> {
+                nm = ast.str-at(t, sd.s0)
+                gen = 0
+                nm.ends-with('-tmpl') -> gen = 1
+
+                gen == 0 -> {
+                    k = 0
+                    (k < sd.nkid && gen == 0) {
+                        f = ast.kid-at(t, sd.kid0 + k)
+                        f > 0 -> {
+                            fd = ast.nd-at(t, f)
+                            g []str = []
+                            ps-detect-generic(t, ast.kid-at(t, fd.kid0), g)
+                            g.len() > 0 -> gen = 1
+                        }
+
+                        k = ix.inc(k)
+                    }
+                }
+                gen == 1 -> {
+                    acc.len-bytes() > 0 -> acc = acc - '\n'
+
+                    acc = acc - nm
+                }
+            }
+
+                -> _
+            }
+        }
+
+        j = ix.inc(j)
+    }
+    tidx = p.ht-ty.len()
+    p.ht-ty.push(acc)
+    ps-ht-put(p, 'ovf-t', tidx)
+}
+
+; s176b：FD 名稱是否為泛型模板（前導 '['，或 '<tmpl>.' 首碼）。
+; p: 輸入
+; nm: 函式名
+; r: 1=模板（略過）
+ps-ovf-tmpl-skip = (p psst, nm str) (r i64) {
+    r = 0
+    nm.len-bytes() == 0 -> return
+
+    b0 = 0
+    nm.byte(0): {
+        ok -> b0 = it
+
+        -> b0 = 0
+    }
+    b0 == 91 -> {
+        r = 1
+        return
+    }
+    tidx = ps-ht-get(p, 'ovf-t')
+    tidx >= 0 -> {
+        acc = ix.at-s(p.ht-ty, tidx)
+        rest = acc
+        (rest.len-bytes() > 0 && r == 0) {
+            seg = ''
+            nl = rest.index('\n')
+            nl < 0 -> {
+                seg = rest
+                rest = ''
+            }
+            nl >= 0 -> {
+                v-a = rest.slice-bytes(0, nl).to-str()
+                v-a: {
+                    ok -> seg = it
+
+                    -> seg = ''
+                }
+                v-b = rest.slice-bytes(nl + 1, rest.len-bytes()).to-str()
+                v-b: {
+                    ok -> rest = it
+
+                    -> rest = ''
+                }
+            }
+            pf = seg - '.'
+            pf.len-bytes() > 0 -> {
+                nm.starts-with(pf) -> r = 1
+            }
+        }
+    }
+}
+
+; 入口：回傳 '\n' 分隔的 pack 串（drv 再與 ck-pack 合併排序）。
+ps-ovf-hints = (t ast, p psst, root i64) (packed str) {
+    out []str = []
+    d = ast.nd-at(t, root)
+    ps-ovf-tmpl-scan(t, p, root)
+    j = 0
+    (j < d.nkid) {
+        s = ast.kid-at(t, d.kid0 + j)
+        s > 0 -> {
+            sd = ast.nd-at(t, s)
+            sd.kind != asp.K-FUNCTION-DEFINITION -> ps-ovf-decl(t, p, '', s)
+        }
+
+        j = ix.inc(j)
+    }
+    j = 0
+    (j < d.nkid) {
+        s = ast.kid-at(t, d.kid0 + j)
+        s > 0 -> ps-ovf-root(t, p, s, out)
+
+        j = ix.inc(j)
+    }
+    packed = ''
+    k = 0
+    (k < out.len()) {
+        k > 0 -> packed = packed - '\n'
+        packed = packed - out[k]
+
+        k = ix.inc(k)
+    }
 }

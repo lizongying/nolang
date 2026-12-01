@@ -176,7 +176,7 @@ test: $(STDSIG_GEN) verify-ty
 
 # Package-local nosql gates; keep the compiler and engine test surfaces separate.
 .PHONY: test-nosql
-test-nosql:
+test-nosql: $(NO_BIN) $(STDSIG_GEN)
 	$(MAKE) -C example/nosql test-nosql NO=$(abspath $(NO_BIN)) SQLITE=$(if $(SQLITE),$(abspath $(SQLITE)),/usr/bin/sqlite3)
 
 # ── TYPE-SYSTEM GATE ──────────────────────────────

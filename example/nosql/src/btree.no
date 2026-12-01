@@ -208,7 +208,6 @@ btree-make-interior-cell = (child i64, rowid i64) (out btree-cell) {
 
 db-pager.encode-table-cell = (row db-row) (out btree-cell-result) {
     record []sql-value = []
-    record.push(value.integer-value(row.rowid))
     i <- [0..row.values.len()): {
         stored = row.values[i]: {
             ok -> it
@@ -787,27 +786,17 @@ db-pager.read-table-into = (number i64, header-offset i64) (out btree-read-resul
                                                         out = corrupt
                                                         return
                                                     }
-                                                    stored-rowid = values[0]
-                                                    stored-rowid.to-integer(): {
-                                                        ok(decoded-rowid) -> {
-                                                            row = empty-db-row()
-                                                            row.rowid = rowid
-                                                            j <- [1..values.len()): {
-                                                                stored = values[j]: {
-                                                                    ok -> it
+                                                    row = empty-db-row()
+                                                    row.rowid = rowid
+                                                    j <- [0..values.len()): {
+                                                        stored = values[j]: {
+                                                            ok -> it
 
-                                                                    -> value.null-value()
-                                                                }
-                                                                row.values.push(stored)
-                                                            }
-                                                            rows.push(row)
+                                                            -> value.null-value()
                                                         }
-
-                                                        -> {
-                                                            out = corrupt
-                                                            return
-                                                        }
+                                                        row.values.push(stored)
                                                     }
+                                                    rows.push(row)
                                                 }
 
                                                 -> {

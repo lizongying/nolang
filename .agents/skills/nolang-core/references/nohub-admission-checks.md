@@ -53,7 +53,8 @@
 
 ## 四、开 PR 前自查
 
-跑 core 自带的只读自查脚本（把路径换成你的作者记录）：
+跑 core 自带的只读自查脚本（把路径换成你的作者记录）。🔴 作者记录只在 nohub 的 `repos` 分支上，
+先确保工作树在该分支（`main` 上没有 `repos/` 目录）：
 
 ```bash
 <core-dir>/scripts/precheck-nohub.sh repos/github.com/<owner>.noml /Users/lizongying/IdeaProjects/nohub

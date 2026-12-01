@@ -12027,6 +12027,40 @@ func (c *codegen) lvalueAddrOf(v ValueID, use *Inst) (string, TypeID, bool) {
 			}
 		}
 		return g, tid, true
+	case OpEnumField:
+		if len(di.Args) < 1 {
+			return slot, tid, false
+		}
+		// Match-arm extraction moves a payload, but a source-level enum field
+		// projection may also be cloned when the enum remains an owner. Forwarding
+		// is valid only while the source storage is still live and unchanged.
+		if c.projectionWasCloned(v) && (c.sourceAlreadyDropped(di, use) || c.sourceWrittenBetween(di, use)) {
+			return slot, tid, false
+		}
+		src := di.Args[0]
+		srcPtr, srcTid, projected := c.lvalueAddrOf(src, use)
+		if !projected || srcPtr == "" {
+			// Parameters, result parameters and ordinary locals have addressable
+			// slots even when no projection defines them.
+			srcPtr = c.valSlot[src]
+			srcTid = c.localTypeOf(src)
+		}
+		if srcPtr == "" || srcTid == NoType {
+			return slot, tid, false
+		}
+		srcTy := c.mod.Type(srcTid)
+		if srcTy == nil {
+			return slot, tid, false
+		}
+		enumLT := c.llvmTypeOf(srcTy)
+		fieldLT, _ := c.ptype(v)
+		if enumLT == "" || fieldLT == "" {
+			return slot, tid, false
+		}
+		var b strings.Builder
+		gp := c.enumPayloadFieldPtr(&b, enumLT, srcPtr, di.Int, fieldLT)
+		c.sb.WriteString(b.String())
+		return gp, tid, true
 	case OpIndex:
 		if len(di.Args) < 2 {
 			return slot, tid, false
@@ -12147,19 +12181,37 @@ func (c *codegen) valueStoredAsWhole(v ValueID) bool {
 // invalidation guards below: if a cloned field read's owner dies or is rewritten,
 // keep using the private slot instead of projecting back into stale storage.
 func (c *codegen) projectionWasCloned(v ValueID) bool {
-	fieldLT, owned := c.ptype(v)
-	if owned && fieldLT == "%str-long" {
-		return true
-	}
-	if !owned || fieldLT != "%vec" {
-		return false
-	}
 	def, ok := c.defInst[v]
 	if !ok {
 		return false
 	}
 	inst := c.mod.Inst(def)
-	if inst == nil || inst.Op != OpGetField || len(inst.Args) == 0 {
+	if inst == nil || len(inst.Args) == 0 {
+		return false
+	}
+	fieldLT, owned := c.ptype(v)
+	if inst.Op == OpEnumField {
+		// Mirror emitEnumField exactly: a non-owning enum moves its payload; an
+		// owning enum clones direct owned strings and resolvable owned slices.
+		if !c.mod.enumOwnsPayload[inst.Args[0]] {
+			return false
+		}
+		if owned && fieldLT == "%str-long" {
+			return true
+		}
+		if owned && fieldLT == "%vec" {
+			dt := c.mirTypeOfValue(inst.Dst)
+			return dt != nil && dt.Elem != NoType && c.vecDeepClone(dt.Elem, 0) != ""
+		}
+		return false
+	}
+	if inst.Op != OpGetField {
+		return false
+	}
+	if owned && fieldLT == "%str-long" {
+		return true
+	}
+	if !owned || fieldLT != "%vec" {
 		return false
 	}
 	recvTy := c.mod.Type(c.localTypeOf(inst.Args[0]))
@@ -12216,7 +12268,7 @@ func (c *codegen) projectionChain(read *Inst) map[ValueID]bool {
 			break
 		}
 		switch d.Op {
-		case OpGetField, OpIndex:
+		case OpGetField, OpIndex, OpEnumField:
 			cur = d.Args[0]
 		case OpMove:
 			// Both encodings: Dst = fresh (Args=[src]), or Dst = NoVal with

@@ -41,17 +41,21 @@
 # compiler/src/ast
 # compiler/src/asp
 # compiler/src/ck-sig
+# compiler/src/ck-sup
 # compiler/src/ix
 
 ; 对 parse 产物执行 not-defined 族检查（drv.cmd-vet 在 ps 错误数==0 时调用）。
 ;   正主 runParseGate 语义（p90 实证）：有 parse 错 ⇒ 整族跳过，此处同。
-;   回值：诊断条目 vec（'L|C|CODE|MSG'），顺序 = arena 构造序（≈源序）。
+;   回值：打包串——每條 'L|C|LEV|SRC|CODE|MSG'，以 '\n' 分隔，順序 = arena
+;   構造序（≈源序）。s174：改回打包串（裸 []str 跨模組回傳實測遺失元素，
+;   drv 端只讀到長度、內容全空）。
 ; t: 輸入
 ; path: 路徑
-; out: 輸出結果
-check = (t ast, path str) (out []str) {
+; packed: 輸出打包串
+check = (t ast, path str) (packed str) {
     out []str = with-cap(4)
     sig = ck-sig.new()
+    supp = ck-sup.new()
 
     ; ── 第一遍：defs 采集 + dot 接受者压制表 ──
     ; defs =【非 IDENT】节点的 s0/s1 intern id（LET/FD/PARAM/TYPE_ALIAS/
@@ -82,6 +86,9 @@ check = (t ast, path str) (out []str) {
     kf = asp.K-FUNCTION-DEFINITION
     ksm = asp.K-SURFACE-MATCH
     kc = asp.K-CALL-EXPRESSION
+    kl = asp.K-LET-STATEMENT
+    kp = asp.K-PROGRAM
+    kst = asp.K-STRUCT-DEFINITION
     i = 1
     (i < t.n) {
         nd = ast.nd-at(t, i)
@@ -306,11 +313,528 @@ check = (t ast, path str) (out []str) {
                         own != '' -> {
                             m = '\'' - nm - '\' is not defined; call it as \'' - own - '.' - nm - '\' (cross-module calls must be module-qualified)'
                         }
-                        out.push((p8 / 16777216).to-str() - '|' - (p8 % 16777216).to-str() - '|4bek3xc6|' - m)
+                        out.push((p8 / 16777216).to-str() - '|' - (p8 % 16777216).to-str() - '|2|nolang-compile|4bek3xc6|' - m)
                     }
                 }
             }
         }
+        i = ix.inc(i)
+    }
+
+    ; ── 第三遍：頂層未使用 let（6kryrbsq，s174）──
+    ; Authority：src/checker/checker.go:1716-1773 ValidateUnusedVars。
+    ;   只掃【程式直屬子句】的 LetStatement（跳過 `_`），引用集由整棵 AST 走訪收集
+    ;   （generic kids DFS + SurfaceMatch aux offset10/11；見 ck-ref-collect）。
+    ;   座標管線：ps-reg-let / ps-parse-let 把 name token 的 ln*16777216+cl 寫進
+    ;   LetStatement.s7 的字串槽；此處讀回拆 line/col。
+    ;   ⚠️ 合成 let（s1=='true'：臂綁定／it 綁定）不報——Go 走訪的是 lowering 後的
+    ;      merged AST，本檔 AST 尚無合成語意，此路徑在 ctl 語料上零命中。
+    pn = t.n - 1
+    pn > 0 && ast.kind-at(t, pn) == kp -> {
+        pd = ast.nd-at(t, pn)
+        pk0 = pd.kid0
+        pnk = ast.count-at(t, pn, 0)
+
+        lv []i64 = with-cap(8)
+        lc []str = with-cap(8)
+        ti9 = 0
+        (ti9 < pnk) {
+            sn = ast.kid-at(t, pk0 + ti9)
+            sn > 0 && ast.kind-at(t, sn) == kl -> {
+                sd = ast.nd-at(t, sn)
+                nm9 = ast.str-at(t, sd.s0)
+                syn9 = ast.str-at(t, sd.s1)
+                cvs = ast.str-at(t, sd.s7)
+                nm9 != '' && nm9 != '_' && syn9 != 'true' && cvs != '' -> {
+                    lv.push(sd.s0)
+                    lc.push(cvs)
+                }
+            }
+
+            ti9 = ix.inc(ti9)
+        }
+
+        lv.len() > 0 -> {
+            ; s174：同名頂層 let 只報【最後一次定義】（checker.go:1726-1737 map 覆盖 +
+            ;   varOrder 重複經 flattenLints 去重 ⇒ 每名恰一次、座標取最後者）。
+            lv2 []i64 = with-cap(8)
+            lc2 []str = with-cap(8)
+            q9 = 0
+            (q9 < lv.len()) {
+                id9 = ck-i64-at(lv, q9)
+                f9 = ck-find-id(lv2, id9)
+                cs9 = ck-str-at(lc, q9)
+                f9 >= 0 -> lc2[f9] = cs9
+                f9 < 0 -> {
+                    lv2.push(id9)
+                    lc2.push(cs9)
+                }
+
+                q9 = ix.inc(q9)
+            }
+
+            ; s175：泛型 surface 名冊——ctl 的 merged/mono 視未特化泛型模板的
+            ;   方法體為不存在（ValidateUnusedVars 走不到那裡），故其中的引用
+            ;   不會把外層頂層 let 標成已用。此处建冊，供 ref 收集略過整個
+            ;   FunctionDefinition 子樹（對齊 map/static-hashmap FNV 族漏報）。
+            gsurf []i64 = with-cap(8)
+            tg = 0
+            (tg < pnk) {
+                sg = ast.kid-at(t, pk0 + tg)
+                sg > 0 -> {
+                    sgd = ast.nd-at(t, sg)
+                    sgd.kind == kst -> {
+                        ck-surface-generic(t, sg) == 1 -> {
+                            ck-def-has(gsurf, sgd.s0) == 0 -> gsurf.push(sgd.s0)
+                        }
+                    }
+                }
+
+                tg = ix.inc(tg)
+            }
+
+            refs []i64 = with-cap(64)
+            j9 = 0
+            (j9 < pnk) {
+                sn2 = ast.kid-at(t, pk0 + j9)
+                sn2 > 0 -> {
+                    gd = ast.nd-at(t, sn2)
+                    skip2 = 0
+                    gd.kind == kf -> {
+                        fname = ast.str-at(t, gd.s0)
+                        dotp = fname.index('.')
+                        dotp > 0 -> {
+                            rn-op = fname.slice-bytes(0, dotp)
+                            rn = ''
+                            rn-op: {
+                                ok -> rn = it
+
+                                err -> rn = ''
+
+                                nil -> rn = ''
+                            }
+
+                            ck-gsurf-has(t, gsurf, rn) == 1 -> skip2 = 1
+                        }
+                    }
+
+                    skip2 == 0 -> ck-ref-collect(t, sn2, refs)
+                }
+
+                j9 = ix.inc(j9)
+            }
+
+            k9 = 0
+            (k9 < lv2.len()) {
+                ck-def-has(refs, ck-i64-at(lv2, k9)) == 0 -> {
+                    cvs2 = ck-str-at(lc2, k9)
+                    pk9 = 0
+                    o9 = cvs2.to-i64()
+                    o9: {
+                        ok -> pk9 = it
+
+                        -> pk9 = 0
+                    }
+                    pk9 > 0 -> {
+                        nm10 = ast.str-at(t, ck-i64-at(lv2, k9))
+                        ; s175：ctl 在 vet 時合併必然載入的 std 基集，整棵 merged AST
+                        ;   的走訪會把同名裸識別字統統標成「已用」（checker.go:1748-1752），
+                        ;   單檔 SUT 看不到此污染 ⇒ 命中 ck-sup 表者不報。
+                        ck-sup-has(supp, nm10) == 0 -> {
+                            m9 = '\'' - nm10 - '\' is defined but never used'
+                            out.push((pk9 / 16777216).to-str() - '|' - (pk9 % 16777216).to-str() - '|0|nolang-lint|6kryrbsq|' - m9)
+                        }
+                    }
+                }
+
+                k9 = ix.inc(k9)
+            }
+        }
+    }
+
+    ; s174：把條目 vec 打成單串（'\n' 分隔）。drv 端再切開渲染。
+    packed = ''
+    j8 = 0
+    (j8 < out.len()) {
+        e8 = ck-str-at(out, j8)
+        packed = packed - e8
+        j8 < out.len() - 1 -> packed = packed - '\n'
+        j8 = ix.inc(j8)
+    }
+}
+
+; s174：引用收集器——把 n 子樹內所有【真實 IDENT】（s8>0）的 s0 推到 refs。
+;   generic kids DFS + K-SURFACE-MATCH 的 aux 臂區（offset10=Condition、offset11=Body；
+;   ast.no:1745-1766），對齊 Go markReferencesInExpr 對 SurfaceMatch 的 sugar_walk。
+;   ⚠️ dot 屬性名存於 DOT.s0（非 IDENT 節點）⇒ 天然不入；dot 接受者若在 kid 陣則計入，
+;      與 Go DotExpression 只走 Receiver 一致（checker.go:1884-1887）。
+; t: 輸入
+; n: 節點索引
+; refs: 輸出容器（Identifier.s0 intern id 序列）
+ck-ref-collect = (t ast, n i64, refs []i64) {
+    n <= 0 -> return
+
+    ; ⚠️ _KIND 常量必须在本函式內取——check 內的區域別名看不見（s174 實測：
+    ;   直接引用 outer 區域 ki 會靜默成 nil ⇒ 收集器恆空）。
+    ki9 = asp.K-IDENTIFIER
+    ksm9 = asp.K-SURFACE-MATCH
+    d = ast.nd-at(t, n)
+    dk = d.kind
+    dk == ki9 -> {
+        d.s8 > 0 -> refs.push(d.s0)
+    }
+    ; s174：具名格式串 `{name}`／`{expr}` 的引用（checker.go:1973-1996）。
+    ;   ⚠️ Go 先 ParseFormatString 全量解析，任何錯誤（空名／非法規格）⇒ 整條
+    ;      字面【零標記】；故 ck-fmt-scan 先行收集到暫時表，成功才合併。
+    ksl9 = asp.K-STRING-LITERAL
+    dk == ksl9 -> {
+        sv9 = ast.str-at(t, d.s0)
+        fa9 []i64 = with-cap(4)
+        ck-fmt-scan(t, sv9, fa9) == 1 -> {
+            z9 = 0
+            (z9 < fa9.len()) {
+                refs.push(ck-i64-at(fa9, z9))
+
+                z9 = ix.inc(z9)
+            }
+        }
+    }
+
+    kk = d.kid0
+    nk = d.nkid
+    rj = 0
+    (rj < nk) {
+        ck-ref-collect(t, ast.kid-at(t, kk + rj), refs)
+
+        rj = ix.inc(rj)
+    }
+
+    dk == ksm9 -> {
+        hc9 = d.hcount
+        hb9 = d.hbase
+        ra = 0
+        (ra < hc9) {
+            #{overflow=wrap}
+            ab = hb9 + 13 * ra
+            ck-ref-collect(t, ast.aux-at(t, ab + 10), refs)
+            ck-ref-collect(t, ast.aux-at(t, ab + 11), refs)
+
+            ra = ix.inc(ra)
+        }
+    }
+}
+
+; ══ s175：泛型 surface 偵測（對齊 ps-detect-generic，ps.no:7029）══
+;   ctl 的 mono 只保留特化後的泛型模板副本；未特化的泛型方法體不在 merged
+;   走訪範圍內。此處以「結構欄位型別-tree 含單一小寫字母 NamedType」复刻
+;   ps-detect-generic 的泛型參數判定。
+; t: 輸入
+; n: 型別節點索引
+ck-tv-scan = (t ast, n i64) (r i64) {
+    r = 0
+    n <= 0 -> return
+
+    d = ast.nd-at(t, n)
+    dk = d.kind
+    {
+        dk == asp.K-NAMED-TYPE -> {
+            nm = ast.str-at(t, d.s0)
+            b0 = nm.byte(0): {
+                ok -> it
+
+                -> 0
+            }
+
+            nm.len-bytes() == 1 && b0 >= 97 && b0 <= 122 -> r = 1
+        }
+
+        dk == asp.K-NULLABLE-TYPE || dk == asp.K-VIEW-TYPE || dk == asp.K-POINTER-TYPE || dk == asp.K-SLICE-TYPE -> {
+            ck-tv-scan(t, ast.kid-at(t, d.kid0)) == 1 -> r = 1
+        }
+
+        dk == asp.K-ARRAY-TYPE -> {
+            sz = ast.kid-at(t, d.kid0)
+            sz > 0 -> {
+                sd = ast.nd-at(t, sz)
+                sd.kind == asp.K-IDENTIFIER -> {
+                    nm2 = ast.str-at(t, sd.s0)
+                    b2 = nm2.byte(0): {
+                        ok -> it
+
+                        -> 0
+                    }
+
+                    nm2.len-bytes() == 1 && b2 >= 97 && b2 <= 122 -> r = 1
+                }
+            }
+
+            ck-tv-scan(t, ast.kid-at(t, d.kid0 + 1)) == 1 -> r = 1
+        }
+
+        -> {
+        }
+    }
+}
+
+; t: 輸入
+; n: K-STRUCT-DEFINITION 節點索引
+ck-surface-generic = (t ast, n i64) (r i64) {
+    r = 0
+    d = ast.nd-at(t, n)
+    kk = d.kid0
+    nk = d.nkid
+    j = 0
+    (j < nk && r == 0) {
+        f = ast.kid-at(t, kk + j)
+        f > 0 -> {
+            fd = ast.nd-at(t, f)
+            ck-tv-scan(t, ast.kid-at(t, fd.kid0)) == 1 -> r = 1
+        }
+
+        j = ix.inc(j)
+    }
+}
+
+; t: 輸入
+; g: 泛型 surface 名 intern id 序列
+; name: 查名字串
+ck-gsurf-has = (t ast, g []i64, name str) (r i64) {
+    r = 0
+    q = 0
+    (q < g.len() && r == 0) {
+        ast.str-at(t, ck-i64-at(g, q)) == name -> r = 1
+
+        q = ix.inc(q)
+    }
+}
+
+; ══ s174：格式串引用（對齊 parser/format_spec.go + checker.go:1973-1996）══
+
+; Go ParseFormatString 全量解析任一條段，任何錯誤（空名、非法規格、未匹配 '}'）
+;   ⇒ 整條字面【零標記】。此处先把命中名稱收進 acc，全部段落合法才由 caller 合併。
+; ck-fmt-close：自 openIdx（'{' 位置）之後找第一個 '}'；無則 -1。
+ck-fmt-close = (s str, open i64) (e i64) {
+    e = -1
+    n = s.len-bytes()
+    j = ix.inc(open)
+    (j < n && e < 0) {
+        ck-byte-at(s, j) == 125 -> e = j
+
+        j = ix.inc(j)
+    }
+}
+
+; ck-slice-str：子串 [a,b)（byte 偏移，exclusive）；失敗回 ''。
+;   ⚠️ slice-bytes 回 option，需兩步 match 解開（s174 解毒形）。
+ck-slice-str = (s str, a i64, b i64) (r str) {
+    r = ''
+    o9 = s.slice-bytes(a, b).to-str()
+    o9: {
+        ok -> r = it
+
+        -> r = ''
+    }
+}
+
+; ck-ident-start / ck-ident-tail：鏡 isValidIdentifier（ASCII 子集；語料皆 ASCII）。
+;   首字符字母或底線；後續再含數字、連字符、點號。
+ck-ident-start = (c i64) (r i64) {
+    r = 0
+    c == 95 -> r = 1
+    c >= 65 && c <= 90 -> r = 1
+    c >= 97 && c <= 122 -> r = 1
+}
+ck-ident-tail = (c i64) (r i64) {
+    r = 0
+    ck-ident-start(c) == 1 -> r = 1
+    c >= 48 && c <= 57 -> r = 1
+    c == 45 -> r = 1
+    c == 46 -> r = 1
+}
+ck-is-ident = (s str) (r i64) {
+    r = 0
+    n = s.len-bytes()
+    n > 0 && ck-ident-start(ck-byte-at(s, 0)) == 1 -> {
+        ok = 1
+        i = 1
+        (i < n && ok == 1) {
+            ck-ident-tail(ck-byte-at(s, i)) == 0 -> ok = 0
+
+            i = ix.inc(i)
+        }
+        ok == 1 -> r = 1
+    }
+}
+
+; ck-is-align：fill/align 字元 < > = ^（format_spec.go:321-324）。
+ck-is-align = (c i64) (r i64) {
+    r = 0
+    c == 60 || c == 62 || c == 61 || c == 94 -> r = 1
+}
+
+; ck-spec-ok：鏡 ParseFormatSpec 的合法性（不构造 FormatSpec，只判 errs）。
+;   [[fill]align][sign]["#"]["0"][width][grouping][.precision][type]
+ck-spec-ok = (sp str) (r i64) {
+    r = 1
+    n = sp.len-bytes()
+    i = 0
+    ; fill+align（else-if 鏈：先看 spec[1] 是否 align，否則看 spec[0]）
+    n >= 2 && ck-is-align(ck-byte-at(sp, 1)) == 1 -> i = 2
+    n >= 1 && (n < 2 || ck-is-align(ck-byte-at(sp, 1)) == 0) && ck-is-align(ck-byte-at(sp, 0)) == 1 -> i = 1
+    ; sign
+    i < n && (ck-byte-at(sp, i) == 43 || ck-byte-at(sp, i) == 45 || ck-byte-at(sp, i) == 32) -> i = ix.inc(i)
+    ; '#'
+    i < n && ck-byte-at(sp, i) == 35 -> i = ix.inc(i)
+    ; '0'
+    i < n && ck-byte-at(sp, i) == 48 -> i = ix.inc(i)
+    ; width
+    (i < n && ck-byte-at(sp, i) >= 48 && ck-byte-at(sp, i) <= 57) {
+        (i < n && ck-byte-at(sp, i) >= 48 && ck-byte-at(sp, i) <= 57) {
+            i = ix.inc(i)
+        }
+    }
+    ; grouping
+    i < n && (ck-byte-at(sp, i) == 95 || ck-byte-at(sp, i) == 44) -> i = ix.inc(i)
+    ; .precision（無數字 ⇒ 錯誤）
+    i < n && ck-byte-at(sp, i) == 46 -> {
+        i = ix.inc(i)
+        d0 = i
+        (i < n && ck-byte-at(sp, i) >= 48 && ck-byte-at(sp, i) <= 57) {
+            (i < n && ck-byte-at(sp, i) >= 48 && ck-byte-at(sp, i) <= 57) {
+                i = ix.inc(i)
+            }
+        }
+        i == d0 -> r = 0
+    }
+    ; type（必須恰好剩餘一字且為合法型別字元；s175：補上 i 推進——
+    ;   舊版驗證後未推進，凡尾綴型別字元的規格（08x／.2f／.17g…）
+    ;   都在末尾 i != n 判Null非法 ⇒ ck-fmt-field 作廢整條字面 ⇒ 引用零標記）
+    r == 1 && i < n -> {
+        r = 0
+        n - i == 1 -> {
+            tc = ck-byte-at(sp, i)
+            ck-is-type(tc) == 1 -> {
+                i = ix.inc(i)
+
+                r = 1
+            }
+        }
+    }
+    r == 1 && i != n -> r = 0
+}
+ck-is-type = (c i64) (r i64) {
+    r = 0
+    c == 98 || c == 99 || c == 100 || c == 101 || c == 69 || c == 102 || c == 70 -> r = 1
+    c == 103 || c == 71 || c == 111 || c == 112 || c == 115 || c == 116 -> r = 1
+    c == 118 || c == 120 || c == 88 || c == 37 -> r = 1
+}
+
+; ck-expr-scan： expr 字段內掃描識別字運行（跳過引號內文），逐個 intern 進 acc。
+;   對應 Go 把字段名當程式解析後 markReferences 的 Identifier 走訪。
+ck-expr-scan = (t ast, s str, a i64, e i64, acc []i64) {
+    i = a
+    (i < e) {
+        c = ck-byte-at(s, i)
+        c == 34 || c == 39 -> {
+            i = ix.inc(i)
+            (i < e && ck-byte-at(s, i) != c) {
+                i = ix.inc(i)
+            }
+            i = ix.inc(i)
+        }
+        ck-ident-start(c) == 1 -> {
+            j = i
+            ; s175：expr 字段內的點號為 DotExpression 分隔（checker.go:1884-1887
+            ;   只走 Receiver），不得併入識別字run——否則 `loop10.to-str()` 會被
+            ;   當成單一名字 "loop10.to-str"，根識別字漏標。
+            (j < e && ck-ident-tail(ck-byte-at(s, j)) == 1 && ck-byte-at(s, j) != 46) {
+                j = ix.inc(j)
+            }
+            nm9 = ck-slice-str(s, i, j)
+            nm9.len-bytes() > 0 -> acc.push(ast.put-str(t, nm9))
+            i = j
+            ; 屬性名（點後 run）非變數引用，略過不 push
+            ck-byte-at(s, i) == 46 -> {
+                i = ix.inc(i)
+                (i < e && ck-ident-tail(ck-byte-at(s, i)) == 1) {
+                    i = ix.inc(i)
+                }
+            }
+        }
+        ck-ident-start(c) == 0 && c != 34 && c != 39 -> i = ix.inc(i)
+    }
+}
+
+; ck-fmt-field：解析單一段（open='{' 索引，cl='}' 索引）。r=0 表示該字面整體作廢。
+ck-fmt-field = (t ast, s str, op i64, cl i64, acc []i64) (r i64) {
+    r = 1
+    a = ix.inc(op)
+    e = cl
+    col = -1
+    dep = 0
+    j = a
+    (j < e) {
+        c = ck-byte-at(s, j)
+        c == 91 || c == 40 -> dep = ix.inc(dep)
+        c == 93 || c == 41 -> {
+            dep > 0 -> dep = ix.dec(dep)
+        }
+        c == 58 && col < 0 && dep == 0 -> col = j
+
+        j = ix.inc(j)
+    }
+    dep > 0 -> r = 0
+    ne = e
+    col >= 0 -> ne = col
+    nm = ck-slice-str(s, a, ne)
+    nm.len-bytes() == 0 -> r = 0
+    nm.len-bytes() > 0 && r == 1 -> {
+        ck-is-ident(nm) == 1 -> acc.push(ast.put-str(t, nm))
+        ck-is-ident(nm) == 0 -> ck-expr-scan(t, s, a, ne, acc)
+    }
+    r == 1 && col >= 0 -> {
+        sp9 = ck-slice-str(s, ix.inc(col), e)
+        ck-spec-ok(sp9) == 0 -> r = 0
+    }
+}
+
+; ck-fmt-scan：ParseFormatString 的完整語意（含 {{ }}/轉義與錯誤作廢）。
+;   ok=1 表示整條字面解析成功，acc 內的名稱皆為引用。
+ck-fmt-scan = (t ast, s str, acc []i64) (ok i64) {
+    ok = 1
+    n = s.len-bytes()
+    i = 0
+    (i < n && ok == 1) {
+        b = ck-byte-at(s, i)
+        b == 123 -> {
+            nx = ck-byte-at(s, ix.inc(i))
+            nx == 123 -> i = ix.inc(ix.inc(i))
+            nx != 123 -> {
+                e = ck-fmt-close(s, i)
+                e < 0 -> i = ix.inc(i)
+                e >= 0 -> {
+                    ck-fmt-field(t, s, i, e, acc) == 0 -> ok = 0
+
+                    i = ix.inc(e)
+                }
+            }
+        }
+        b == 125 -> {
+            nx = ck-byte-at(s, ix.inc(i))
+            nx == 125 -> i = ix.inc(ix.inc(i))
+            nx != 125 -> i = ix.inc(i)
+        }
+        b != 123 && b != 125 -> i = ix.inc(i)
+    }
+}
+
+; ck-find-id：vec 線性查名稱 id；無回 -1（defs 去重同源，勿用 sort）。
+ck-find-id = (v []i64, x i64) (r i64) {
+    r = -1
+    i = 0
+    (i < v.len() && r < 0) {
+        ck-i64-at(v, i) == x -> r = i
+
         i = ix.inc(i)
     }
 }
@@ -487,5 +1011,66 @@ ck-i64-at = (v []i64, i i64) (r i64) {
     }
     x != nil -> {
         r = x
+    }
+}
+
+; s174：路徑是否落在「被忽略原始碼」範圍（jfo4w2df 的前置判定）。
+;   Authority：src/package/paths.go:119-141 IsIgnoredSourcePath——
+;   ① 末段為 .no 且檔名主體以 '_' 開頭、去掉首底線後剩餘合法；
+;   ② 或任一【中間段】（目錄）以 '_' 開頭且剩餘合法。
+;   兩條皆要求「剩餘部分」符合命名規範（非空、非首尾 '-'、無 '--'、僅 [a-z0-9-]），
+;   見 paths.go:152-163 isValidSourceSegment。
+; path: 路徑
+; r: 結果數值
+ck-is-ignored-src = (path str) (r i64) {
+    r = 0
+    segs = path.split('/')
+    nseg = segs.len()
+    q = 0
+    (q < nseg && r == 0) {
+        sg = ck-str-at(segs, q)
+        sg != '' && sg != '.' && sg != '..' -> {
+            last = q == nseg - 1
+            ; 末段 .no 檔：底線開頭的【檔名主體】
+            last && sg.ends-with('.no') -> {
+                bs = sg.slice-bytes(0, sg.len-bytes() - 3).to-str()
+                bs != '_' && bs.starts-with('_') -> {
+                    ck-seg-valid(bs.slice-bytes(1, bs.len-bytes()).to-str()) == 1 -> r = 1
+                }
+            }
+            ; 中間段（目錄）：底線開頭即整棵忽略
+            last == false -> {
+                sg != '_' && sg.starts-with('_') -> {
+                    ck-seg-valid(sg.slice-bytes(1, sg.len-bytes()).to-str()) == 1 -> r = 1
+                }
+            }
+        }
+
+        q = ix.inc(q)
+    }
+}
+
+; s174：單一路徑段命名規範（paths.go:152-163）——非空、不得首尾 '-',
+;   不得有連續 '--'，字元集 [a-z0-9-]。
+; s: 段名（已去掉首底線）
+; r: 結果數值
+ck-seg-valid = (s str) (r i64) {
+    r = 0
+    n = s.len-bytes()
+    b0 = ck-byte-at(s, 0)
+    bl = ck-byte-at(s, n - 1)
+    n > 0 && b0 != 45 && bl != 45 && s.contains('--') == false -> {
+        ok = 1
+        i = 0
+        (i < n) {
+            cb = ck-byte-at(s, i)
+            lower = cb >= 97 && cb <= 122
+            digit = cb >= 48 && cb <= 57
+            dash = cb == 45
+            lower == false && digit == false && dash == false -> ok = 0
+
+            i = ix.inc(i)
+        }
+        ok == 1 -> r = 1
     }
 }

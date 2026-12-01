@@ -255,6 +255,28 @@ drv.cmd-vet = () (code i64) {
         return
     }
 
+    ; s174：被忽略原始碼（底線開頭）⇒ 只給 jfo4w2df HINT，不解析不檢查。
+    ;   Authority：src/cmd/no/main.go:4112-4124（file mode IsIgnoredSourcePath），
+    ;   判定復刻 src/package/paths.go:119-141（ck.ck-is-ignored-src）。
+    ck.ck-is-ignored-src(path) == 1 -> {
+        d0 = diag{
+            file: path
+            line: 0
+            col: 0
+            level: 0
+            src: 'nolang-lint'
+            msg: ''
+            code: 'jfo4w2df'
+        }
+        q1 = '\''
+        d0.msg = 'source file name starts with ' - q1 - '_' - q1 - ': ' - path - ' — this file is ignored by nolang and will be skipped (rename without the leading underscore to include it)'
+
+        print(d0.render())
+        eprint('')
+        eprint('0 error(s), 0 warning(s), 1 hint(s)')
+        return
+    }
+
     ; 跑完整前端，保證 vet 與 ast 共用同一條 parse 路徑；
     ; ps.no 的語法錯誤收集器（s10/M3-c 首族）掛在 parse 期間。
     t = ast.make()
@@ -264,11 +286,15 @@ drv.cmd-vet = () (code i64) {
     ; s13：checker 骨架首族 `'X' is not defined`（ck.no，TraceID 4bek3xc6）。
     ;   正主 runParseGate 語義（p90 實證）：有 parse 錯 ⇒ checker 整族跳過。
     ;   診斷順序：ps 錯誤在前、ck 在後（各自內部按構造序），摘要計數合併。
-    ;   ck↔drv 介面 = 打包串 vec 'L|C|CODE|MSG'（結構體跨模組按值傳參觸 MIR 坑，s13 實證）。
-    ck-out []str = with-cap(4)
+    ;   ck↔drv 介面 = 打包串（每條 'L|C|LEV|SRC|CODE|MSG'，'\n' 分隔）。
+    ;   s174：裸 []str 跨模組回傳會遺失元素（drv 只讀到長度）⇒ 改單串。
+    ck-pack str = ''
     ps-errs = ps.ps-err-count(p)
     ps-errs == 0 -> {
-        ck-out = ck.check(t, path)
+        ck-pack = ck.check(t, path)
+        ; s176：xmicjezl 整數溢出提示（ps.no 走查）＋ 依 (line,col) 穩定合併
+        ovf-pack = ps-ovf-hints(t, p, root)
+        ck-pack = drv.pack-merge(ck-pack, ovf-pack)
     }
 
     ; s10：渲染 ps 收集的語法錯誤。契約（authority Go printLintResults）：
@@ -300,60 +326,123 @@ drv.cmd-vet = () (code i64) {
         i = ix.inc(i)
     }
 
-    ; s13：渲染 ck 的 not-defined 診斷。ck↔drv 介面 = 打包串 vec，每條 'L|C|CODE|MSG'
-    ;   （前 3 段以 '|' 分隔且無歧義：L/C 為十進制、CODE 為 TraceID；MSG 可含 '|'）。
-    i = 0
-    (i < ck-out.len()) {
-        raw = ck.ck-str-at(ck-out, i)
+    ; s174：渲染 ck 診斷。ck↔drv 介面更新為 6 段 'L|C|LEV|SRC|CODE|MSG'
+    ;   （前 5 段以 '|' 分隔且無歧義；MSG 可含 '|'，取第 5 個分隔後的餘串）。
+    ;   級別統計依 LEV：0=HINT / 1=WARNING / 2=ERROR（diag.no 常數）。
+    nwarn = 0
+    nhint = 0
+    rest9 = ck-pack
+    (rest9.len-bytes() > 0) {
+        ; s174：切出第一條（'\n' 分隔；ck 訊息不含換行）
+        raw = ''
+        nl9 = rest9.index('\n')
+        nl9 < 0 -> {
+            raw = rest9
+            rest9 = ''
+        }
+        nl9 >= 0 -> {
+            v_raw9 = rest9.slice-bytes(0, nl9).to-str()
+            v_rest9 = rest9.slice-bytes(nl9 + 1, rest9.len-bytes()).to-str()
+            raw = ''
+            v_raw9: {
+                ok -> raw = it
 
-        ; 逐段切：L | C | CODE | 余下整段作 MSG
+                -> ''
+            }
+            rest9 = ''
+            v_rest9: {
+                ok -> rest9 = it
+
+                -> ''
+            }
+        }
+
+        ; 逐段切：L | C | LEV | SRC | CODE | 余下整段作 MSG
+        ; ⚠️ 每段一律「先取 option 再於臂內賦值」——直接寫
+        ;   `x = expr: {ok->it}` 在本模組實測被 codegen 生成為指標值（s174）。
         p1 = raw.index('|')
         ln-part = ''
-        rest = ''
+        r1 = ''
         p1 > 0 -> {
-            ln-part = raw.slice-bytes(0, p1).to-str(): {
-                ok -> it
+            v_ln = raw.slice-bytes(0, p1).to-str()
+            v_ln: {
+                ok -> ln-part = it
 
-                -> ''
+                -> ln-part = ''
             }
-            v_rest = raw.slice-bytes(p1 + 1, raw.len-bytes()).to-str()
-            rest = ''
-            v_rest: {
-                ok -> rest = it
-                err -> rest = ''
-                nil -> rest = ''
+            v_r1 = raw.slice-bytes(p1 + 1, raw.len-bytes()).to-str()
+            v_r1: {
+                ok -> r1 = it
+
+                -> r1 = ''
             }
         }
-        p2 = rest.index('|')
+        p2 = r1.index('|')
         cl-part = ''
-        rest2 = ''
+        r2 = ''
         p2 > 0 -> {
-            cl-part = rest.slice-bytes(0, p2).to-str(): {
-                ok -> it
+            v_cl = r1.slice-bytes(0, p2).to-str()
+            v_cl: {
+                ok -> cl-part = it
 
-                -> ''
+                -> cl-part = ''
             }
-            v_rest2 = rest.slice-bytes(p2 + 1, rest.len-bytes()).to-str()
-            rest2 = ''
-            v_rest2: {
-                ok -> rest2 = it
-                err -> rest2 = ''
-                nil -> rest2 = ''
+            v_r2 = r1.slice-bytes(p2 + 1, r1.len-bytes()).to-str()
+            v_r2: {
+                ok -> r2 = it
+
+                -> r2 = ''
             }
         }
-        p3 = rest2.index('|')
-        code-part = rest2
-        msg-part = ''
+        p3 = r2.index('|')
+        lev-part = ''
+        r3 = ''
         p3 > 0 -> {
-            code-part = rest2.slice-bytes(0, p3).to-str(): {
-                ok -> it
+            v_lev = r2.slice-bytes(0, p3).to-str()
+            v_lev: {
+                ok -> lev-part = it
 
-                -> ''
+                -> lev-part = ''
             }
-            msg-part = rest2.slice-bytes(p3 + 1, rest2.len-bytes()).to-str(): {
-                ok -> it
+            v_r3 = r2.slice-bytes(p3 + 1, r2.len-bytes()).to-str()
+            v_r3: {
+                ok -> r3 = it
 
-                -> ''
+                -> r3 = ''
+            }
+        }
+        p4 = r3.index('|')
+        src-part = ''
+        r4 = ''
+        p4 > 0 -> {
+            v_src = r3.slice-bytes(0, p4).to-str()
+            v_src: {
+                ok -> src-part = it
+
+                -> src-part = ''
+            }
+            v_r4 = r3.slice-bytes(p4 + 1, r3.len-bytes()).to-str()
+            v_r4: {
+                ok -> r4 = it
+
+                -> r4 = ''
+            }
+        }
+        p5 = r4.index('|')
+        code-part = r4
+        msg-part = ''
+        p5 > 0 -> {
+            v_code = r4.slice-bytes(0, p5).to-str()
+            v_code: {
+                ok -> code-part = it
+
+                -> code-part = ''
+            }
+            v_msg = r4.slice-bytes(p5 + 1, r4.len-bytes()).to-str()
+            v_msg: {
+                ok -> msg-part = it
+
+                -> msg-part = ''
             }
         }
 
@@ -368,26 +457,150 @@ drv.cmd-vet = () (code i64) {
         }
         d.line = ln-part.to-i64()
         d.col = cl-part.to-i64()
+        d.level = lev-part.to-i64()
+        d.src = src-part
         d.code = code-part
         d.msg = msg-part
         print(d.render())
 
-        nerr = ix.inc(nerr)
-
-        i = ix.inc(i)
+        d.level == 2 -> nerr = ix.inc(nerr)
+        d.level == 1 -> nwarn = ix.inc(nwarn)
+        d.level == 0 -> nhint = ix.inc(nhint)
     }
-    nerr > 0 -> {
+
+    ; s174：摘要走 stderr 的三級版（原只有 error 計數）。
+    ;   自檢：warnings-only 檔 rc 仍為 0（ctl blake2.no 實測）；rc 僅由 errors 決定。
+    nerr + nwarn + nhint > 0 -> {
         eprint('')
-        eprint(nerr.to-str() - ' error(s), 0 warning(s), 0 hint(s)')
+        eprint(nerr.to-str() - ' error(s), ' - nwarn.to-str() - ' warning(s), ' - nhint.to-str() - ' hint(s)')
     }
 
-    nerr == 0 -> {
+    nerr + nwarn + nhint == 0 -> {
         print('No issues found.')
     }
 
     ; rc 鉗制：對齊 Go vet caller `errorCount > 0 ⇒ os.Exit(1)`（main.go:3328-3332）
     nerr > 0 -> {
         code = 1
+    }
+}
+
+; ============================================================================
+; s176：pack 合併——xmicjezl 提示（ps-ovf-hints）＋ ck 診斷，依 (line,col)
+;   穩定排序後交 cmd-vet 渲染。
+;
+; 契約：pack 行形 'L|C|LEV|SRC|CODE|MSG'（渲染端 drv.cmd-vet 同契約）。
+;   Oracle（src/checker/lint.go:1335）對**全部** lint 結果做
+;   sort.SliceStable(results, file, line, column) ⇒ SUT 端亦須合併後排序，
+;   否則同一站點的先後次序與 ctl 不一致（純次序差，不影響 L3 的 [ERROR]
+;   集合判據，但會讓逐檔對拍失真）。
+; ============================================================================
+
+; 把 pack 串按 '\n' 拆進 out（末段無尾換行；空串 ⇒ 不 push）。
+; out: 輸出容器
+; s: pack 串
+drv.pack-push = (out []str, s str) {
+    rest = s
+    (rest.len-bytes() > 0) {
+        raw = ''
+        nl = rest.index('\n')
+        nl < 0 -> {
+            raw = rest
+            rest = ''
+        }
+        nl >= 0 -> {
+            v-a = rest.slice-bytes(0, nl).to-str()
+            v-b = rest.slice-bytes(nl + 1, rest.len-bytes()).to-str()
+            raw = ''
+            v-a: {
+                ok -> raw = it
+
+                -> _
+            }
+            rest = ''
+            v-b: {
+                ok -> rest = it
+
+                -> _
+            }
+        }
+        raw.len-bytes() > 0 -> out.push(raw)
+    }
+}
+
+; 取排序鍵 ln*16777216+col（前兩段）；解析失敗回 -1（不該發生）。
+; s: pack 行
+; k: 結果數值
+drv.pack-key = (s str) (k i64) {
+    k = -1
+    p1 = s.index('|')
+    p1 > 0 -> {
+        ln-p = ''
+        r1 = ''
+        v-a = s.slice-bytes(0, p1).to-str()
+        v-a: {
+            ok -> ln-p = it
+
+            -> _
+        }
+        v-b = s.slice-bytes(p1 + 1, s.len-bytes()).to-str()
+        v-b: {
+            ok -> r1 = it
+
+            -> _
+        }
+        p2 = r1.index('|')
+        p2 > 0 -> {
+            cl-p = ''
+            v-c = r1.slice-bytes(0, p2).to-str()
+            v-c: {
+                ok -> cl-p = it
+
+                -> _
+            }
+            k = ln-p.to-i64() * 16777216 + cl-p.to-i64()
+        }
+    }
+}
+
+; 合併兩 pack 並做「穩定」insertion sort（同鍵保留先者 ⇒ a 的條目在 b 之前，
+;   與 Go sort.SliceStable 的穩定性一致）。
+; a: pack A
+; b: pack B
+; r: 合併排序後的 pack 串
+drv.pack-merge = (a str, b str) (r str) {
+    items []str = []
+    drv.pack-push(items, a)
+    drv.pack-push(items, b)
+    n = items.len()
+    i = 1
+    (i < n) {
+        cur = items[i]
+        ck = drv.pack-key(cur)
+        j = i - 1
+        more = 1
+        (more == 1) {
+            j >= 0 -> {
+                kj = drv.pack-key(items[j])
+                kj > ck -> {
+                    items[j + 1] = items[j]
+                    j = j - 1
+                }
+                kj <= ck -> more = 0
+            }
+            j < 0 -> more = 0
+        }
+        items[j + 1] = cur
+
+        i = ix.inc(i)
+    }
+    r = ''
+    k = 0
+    (k < n) {
+        k > 0 -> r = r - '\n'
+        r = r - items[k]
+
+        k = ix.inc(k)
     }
 }
 
@@ -1206,6 +1419,23 @@ drv.pkg-ll-cov = (path str) (r str) {
     r = drv.pkg-ll(path, true, false)
 }
 
+; s174 診斷子命令：以 emit-cov 口徑復跑 drv.pkg-ll-cov，讓 h2m 把逐條
+;   「fn:K 碼」塊級／葉級／識別符／診斷標記日誌印到 stdout，供 L4 的
+;   unsupported 構造分布統計（只在排查時手動呼叫；不參與任何 oracle 比對）。
+;   ⚠️ pkg-ll 內的 fs.write-file('/tmp/...') 為 best-effort，沙箱下失敗可忽略；
+;   逐條日誌以 stdout 為準（見 drv.pkg-ll 內注）。
+drv.cmd-cov = () (code i64) {
+    code = EXIT-OK
+    n = args.count()
+    n < 3 -> {
+        eprint(NOC-NAME - ': cov requires a file argument')
+        code = EXIT-USAGE
+        return
+    }
+    path = drv.arg-at(2)
+    drv.pkg-ll-cov(path)
+}
+
 ; 取 argv 第 i 項（越界／nil ⇒ ''）
 ; i: 下標
 ; r: 引數文字
@@ -1457,6 +1687,8 @@ drv.dispatch = () (code i64) {
                 'build' -> code = drv.cmd-build()
 
                 'run' -> code = drv.cmd-run()
+
+                'cov' -> code = drv.cmd-cov()
 
                 -> {
                     eprint(NOC-NAME - ': unknown command "' - cmd - '"')

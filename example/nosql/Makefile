@@ -1,16 +1,17 @@
-NO      ?= ../../bin/no
+ROOT    := $(abspath ../..)
+NO      ?= $(ROOT)/bin/no
 SQLITE  ?= /usr/bin/sqlite3
 
 .PHONY: test-nosql vet fixture-check
 
 test-nosql:
-	$(NO) build --check lib.no
-	$(NO) vet .
-	$(NO) test -timeout 120 tests
+	cd $(ROOT) && $(NO) build --check example/nosql/lib.no
+	cd $(ROOT) && $(NO) vet example/nosql
+	cd $(ROOT) && $(NO) test -timeout 120 example/nosql/tests
 	$(MAKE) fixture-check SQLITE="$(SQLITE)"
 
 vet:
-	$(NO) vet .
+	cd $(ROOT) && $(NO) vet example/nosql
 
 fixture-check:
 	@version="$$($(SQLITE) --version)"; \

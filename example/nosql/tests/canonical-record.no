@@ -1,0 +1,56 @@
+# nosql/src/btree
+# nosql/src/pager
+# nosql/src/schema
+# nosql/src/test-support test-support
+# nosql/src/value
+# std/fs
+
+CTX = test-support.new()
+
+made = fs.mkdtemp('tmp/nosql_canonical_record_XXXXXX')
+dir = made: {
+    ok -> it
+
+    -> ''
+}
+CTX.check(dir != '', 'canonical record test creates repository-local directory')
+dir == '' -> CTX.done()
+
+path = dir - '/cell.db'
+P = pager.open-pager(path, true)
+CTX.check(P.result.is-ok(), 'open canonical record pager')
+
+; SQLite table cells keep rowid in the cell header, never as a record column.
+row = empty-db-row()
+row.rowid = 42
+row.values.push(value.null-value())
+row.values.push(value.text-value('A'))
+encoded = P.encode-table-cell(row)
+encoded: {
+    valid(cell) -> {
+        expected []byte = [0x04, 0x2a, 0x03, 0x00, 0x0f, 0x41]
+        CTX.check(cell.data.len() == expected.len(), 'canonical table cell length')
+        eprint('actual canonical length: ' - cell.data.len().to-str())
+        i <- [0..expected.len()): {
+            actual = cell.data[i]: {
+                ok -> it
+
+                -> 0
+            }
+            wanted = expected[i]: {
+                ok -> it
+
+                -> 0
+            }
+            eprint('actual canonical byte ' - i.to-str() - ': ' - actual.to-str() - ' wanted ' - wanted.to-str())
+            CTX.check(actual == wanted, 'canonical table cell byte ' - i.to-str())
+        }
+    }
+
+    -> CTX.check(false, 'canonical table cell encodes')
+}
+
+P.close()
+fs.remove(path)
+fs.rmdir(dir)
+CTX.done()

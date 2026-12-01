@@ -7,17 +7,18 @@
 ## 概述
 
 nohub 是「只索引、不存码」的社区包注册中心。把一个 Nolang 仓库公开到 nohub **不是**往你的仓库里推代码，而是在
-`lizongying/nohub` 的 `repos/<host>/<owner>.noml`（作者收录记录）里加一条你的仓库短名，然后由作者本人开 PR。
-合并后，你的仓库就会被 nohub 收录索引，别人可以用 `no search/info/docs` 找到它。
+`lizongying/nohub` 的 **`repos` 孤儿分支**上的 `repos/<host>/<owner>.noml`（作者收录记录）里加一条你的仓库短名，
+然后由作者本人以 `repos` 为 base 开 PR。合并后，你的仓库就会被 nohub 收录索引，别人可以用 `no search/info/docs` 找到它。
 
 本模块只讲**使用者要做什么、要满足什么要求**。它不替用户执行不可逆的 git 操作（add / commit / push / 开 PR）——
 这些必须由用户逐步确认后自行完成。
 
 ## 关键事实（动手前必读）
 
+- 🔴 **作者记录已迁至 `repos` 孤儿分支**：`main` 上不再有 `repos/` 目录；编辑与开 PR 都在 `repos` 分支上进行，PR 的 base 必须是 `repos`（不是 `main`）。合并进 `repos` 后由该分支的 `sync-repos.yml` 转发触发 `main` 的 `sync.yml` 做同步。
 - 作者记录路径即身份：`repos/github.com/<owner>.noml` 只能由 GitHub login 为 `<owner>` 的人创建/修改/删除。别人代提的 PR 不会被接受。
 - 元素是仓库**短名**（如 `nolang`），对应 `https://github.com/<owner>/<short-name>`；也可写成对象覆盖 `branch` / `workspace` / `status` / `sync`。
-- 先看目标文件当前内容，已有条目不要重复添加：`nolang`、`notools` 已在 `lizongying` 名下。
+- 先看 `repos` 分支上目标文件的当前内容，已有条目不要重复添加：`nolang`、`notools`、`nohub`、`noui`、`noedit`、`nossh` 已在 `lizongying` 名下。
 - nohub 自身不提供检索命令；检索在 `no` 里完成。收录是否生效，以合并后的索引为准。
 
 ## 工作流
@@ -35,7 +36,7 @@ nohub 是「只索引、不存码」的社区包注册中心。把一个 Nolang 
 
 ### 第 2 步：编辑作者记录
 
-在 nohub 仓库（默认 `/Users/lizongying/IdeaProjects/nohub`）的 `repos/<host>/<owner>.noml` 追加一条：
+在 nohub 仓库（默认 `/Users/lizongying/IdeaProjects/nohub`）的 **`repos` 分支**上，对 `repos/<host>/<owner>.noml` 追加一条：
 
 ```noml
 [
@@ -66,7 +67,7 @@ nohub 是「只索引、不存码」的社区包注册中心。把一个 Nolang 
 
 ### 第 3 步：开 PR（由用户执行）
 
-- 基于最新 `main` 新建分支，只提交作者记录文件的改动。
+- 基于最新 `repos` 分支新建分支，只提交作者记录文件的改动；**PR 的 base 选 `repos`，不要选 `main`**。
 - PR 标题建议 `feat(repos): add <owner>/<repo>`，正文说明仓库用途与包清单。
 - 必须用户本人确认后再 `git add <具体路径>` / `commit` / `push` / 开 PR。禁止 `git add -A` 与任何 checkout/reset/stash/restore/clean。
 - 若 `gh` token 失效，改用 git credential（keychain）push，再由用户在网页端开 PR。

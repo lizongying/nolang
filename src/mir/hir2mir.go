@@ -2643,7 +2643,7 @@ func (l *lowerer) enumArmFieldValue(name string) (ValueID, bool) {
 
 // enumArmPositionalExtract lowers the synthetic `it.fN` initializer emitted for
 // a multi-field tagged-enum pattern. It deliberately accepts only the compiler's
-// positional form; ordinary source-level enum field reads remain unsupported.
+// positional form; ordinary source-level reads use lowerEnumPayloadFieldRead.
 func (l *lowerer) enumArmPositionalExtract(n *hir.Node) (ValueID, bool) {
 	if n == nil || n.Kind != hir.KDot || l.armVariant == nil || l.armEnum == nil {
 		return NoVal, false
@@ -12332,6 +12332,20 @@ func (l *lowerer) lowerFieldReadOn(recvV ValueID, fieldName string) (ValueID, bo
 			}
 		}
 	}
+	// Tagged-enum payload projections are source-level field reads, not match
+	// bindings. Resolve the payload variant structurally: a named payload field
+	// can be read directly, and an unnamed struct payload (valid(v cell)) can be
+	// projected through to one of its fields (out.data). Keep the struct payload
+	// as an intermediate OpEnumField instead of flattening offsets here; codegen's
+	// lvalue path follows both projections back to the enum's real storage.
+	if ei := l.mod.TaggedEnums[recvRaw]; ei != nil {
+		return l.lowerEnumPayloadFieldRead(recvV, ei, fieldName)
+	}
+	if q := l.mod.uniqueQualifiedTaggedEnum(recvRaw); q != "" {
+		if ei := l.mod.TaggedEnums[q]; ei != nil {
+			return l.lowerEnumPayloadFieldRead(recvV, ei, fieldName)
+		}
+	}
 	fields, ok := l.mod.StructFields[recvRaw]
 	if !ok {
 		// std structs are registered under their module-qualified raw name
@@ -12369,6 +12383,60 @@ func (l *lowerer) lowerFieldReadOn(recvV ValueID, fieldName string) (ValueID, bo
 	// carry the field name on the instruction for codegen index resolution
 	l.mod.Insts[len(l.mod.Insts)-1].Str = fieldName
 	return v, true
+}
+
+// lowerEnumPayloadFieldRead resolves a source-level dot read through a tagged
+// enum. Unlike enumFieldIndex, it never treats an unnamed single payload as an
+// arbitrary positional binding: that rule belongs to match arms only. A field
+// must therefore be either explicitly named on a variant or found in a struct
+// payload. Multiple viable layouts are rejected instead of selecting a variant.
+func (l *lowerer) lowerEnumPayloadFieldRead(recvV ValueID, ei *TaggedEnumInfo, fieldName string) (ValueID, bool) {
+	if ei == nil {
+		return NoVal, false
+	}
+	type candidate struct {
+		variant *VariantInfo
+		field   int
+		nested  bool
+	}
+	var candidates []candidate
+	for vi := range ei.Variants {
+		v := &ei.Variants[vi]
+		for fi, raw := range v.Fields {
+			if fi < len(v.FieldNames) && v.FieldNames[fi] == fieldName {
+				candidates = append(candidates, candidate{variant: v, field: fi})
+				continue
+			}
+			key := l.mod.StructKeyOf(raw)
+			if key == "" {
+				continue
+			}
+			if _, ok := l.mod.FieldIndex(key, fieldName); ok {
+				candidates = append(candidates, candidate{variant: v, field: fi, nested: true})
+			}
+		}
+	}
+	if len(candidates) == 0 {
+		l.unsupported(l.curFuncName(), "dot", "field "+fieldName+" not found on tagged enum "+ei.Name)
+		return NoVal, false
+	}
+	if len(candidates) > 1 {
+		l.unsupported(l.curFuncName(), "dot", "ambiguous field "+fieldName+" on tagged enum "+ei.Name)
+		return NoVal, false
+	}
+	c := candidates[0]
+	payloadRaw := c.variant.Fields[c.field]
+	payloadT := l.b.Type(payloadRaw)
+	if payloadT == NoType || payloadT == l.voidType {
+		l.unsupported(l.curFuncName(), "dot", "cannot type payload field "+fieldName+" on "+ei.Name)
+		return NoVal, false
+	}
+	payloadV := l.b.Emit(OpEnumField, payloadT, []ValueID{recvV}, "")
+	l.mod.Insts[len(l.mod.Insts)-1].Int = l.layoutCg().enumFieldOffset(c.variant, c.field)
+	if c.nested {
+		return l.lowerFieldReadOn(payloadV, fieldName)
+	}
+	return payloadV, true
 }
 
 // sliceMangledName returns the transpiler's mangled form of a slice/array type
