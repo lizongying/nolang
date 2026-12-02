@@ -6,6 +6,12 @@ sidebar_position: 2
 
 This page collects Nolang release records for each version, kept consistent with the root `HISTORY.md`.
 
+## v0.4.50
+
+- fix(build): serialize directory vet compilations so each file sees a self-consistent checker validation state
+- fix(test): declare clear as an interface method in the ownership regression to avoid the unknown parent interface lint
+- test(build): cover parallel vet of files that each declare their own union type aliases
+
 ## v0.4.49
 
 - feat(parser): require explicit self in method results to allow receiver mutation
