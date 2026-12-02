@@ -892,7 +892,7 @@ QUIC-STATE-CONNECTED = 4
 
 ; 初始化連線
 ; [init](#quic.conn.init)
-conn.init = () {
+conn.init = () (self) {
     .fd = -1
     .state = QUIC-STATE-NEW
     .connected = false
@@ -907,7 +907,7 @@ conn.init = () {
 
 ; 關閉連線
 ; [close](#quic.conn.close)
-conn.close = () {
+conn.close = () (self) {
     .fd >= 0 -> {
         fs.close(.fd)
         .fd = -1
@@ -922,7 +922,7 @@ conn.close = () {
 ; crypto-data: 待承載的 CRYPTO 影格資料（TLS ClientHello）
 ; 返回 out: 成功則為完整 Initial 封包（已加密），失敗為 nil
 ; [build-initial-packet](#quic.conn.build-initial-packet)
-conn.build-initial-packet = (crypto-data []byte) (out ?[]byte) {
+conn.build-initial-packet = (crypto-data []byte) (self, out ?[]byte) {
     out = nil
     pn = .initial-pn
     pn-len = 4
@@ -1226,7 +1226,7 @@ conn.build-initial-packet = (crypto-data []byte) (out ?[]byte) {
 ; 返回 count: 影格數量（-1=錯誤）
 ; 返回 ok: true=成功
 ; [recv-initial](#quic.conn.recv-initial)
-conn.recv-initial = () (frames [32]frame, count i64, ok bool) {
+conn.recv-initial = () (self, frames [32]frame, count i64, ok bool) {
     ok = false
     count = -1
 

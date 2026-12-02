@@ -21,7 +21,7 @@ hash-set {
 
 ; 初始化
 ; [init](#hash-set.hash-set.init)
-hash-set.init = () {
+hash-set.init = () (self) {
     .cap = 64
     .size = 0
     {
@@ -49,7 +49,7 @@ hash-set.hash = (key i64) (idx i64) {
 ; key: 要加入的元素
 ; is-new: true=原先不存在、已插入, false=已存在，未改動
 ; [add](#hash-set.hash-set.add)
-hash-set.add = (key i64) (is-new bool) {
+hash-set.add = (key i64) (self, is-new bool) {
     idx = .hash(key)
 
     ; 探測與寫入共用一個最小 try/catch：本方法沒有 option 結果參數。
@@ -136,7 +136,7 @@ hash-set.contains = (key i64) (found bool) {
 ; key: 要刪除的元素
 ; removed: true=找到並刪除, false=不存在
 ; [remove](#hash-set.hash-set.remove)
-hash-set.remove = (key i64) (removed bool) {
+hash-set.remove = (key i64) (self, removed bool) {
     .size == 0 -> return
     idx = .hash(key)
 
@@ -179,7 +179,7 @@ hash-set.remove = (key i64) (removed bool) {
 
 ; 清空
 ; [clear](#hash-set.hash-set.clear)
-hash-set.clear = () {
+hash-set.clear = () (self) {
     {
         i <- [0..self.cap): {
             .occ[i] ?= 0

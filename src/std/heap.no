@@ -46,7 +46,7 @@ heap.init = (data []t) (h heap) {
 ; val: 要推入的元素，型別 t 由 heap.init 的緩衝區型別決定
 ; 堆積已滿（n >= cap）時直接忽略本次推入，不報錯
 ; [push](#heap.push)
-heap.push = (val t) {
+heap.push = (val t) (self) {
 
     ; 已滿則不推入
     .n >= .cap -> return
@@ -86,7 +86,7 @@ heap.push = (val t) {
 ; 從堆積彈出最小元素並向下調整
 ; val: ok=目前的堆積頂端（最小值）, nil=堆積為空
 ; [pop](#heap.pop)
-heap.pop = () (val ?t) {
+heap.pop = () (self, val ?t) {
     .n == 0 -> {
         val = nil
         return

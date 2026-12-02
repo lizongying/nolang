@@ -31,7 +31,7 @@ chain-pool {
 }
 
 ; 初始化
-chain-pool.init = () {
+chain-pool.init = () (self) {
     .count = 0
     i <- [0..4): {
         .nodes[i]: {
@@ -55,7 +55,7 @@ chain-pool.init = () {
 
 ; 配置下一個節點槽並回傳索引，同時把新節點的 count / kind / str-val 重設為初值
 ; idx: 新節點的索引；池已滿（.count >= 4）時為 -1 且 .count 不變
-chain-pool.alloc = () (idx i64) {
+chain-pool.alloc = () (self, idx i64) {
     idx = -1
     .count >= 4 -> return
     idx = .count

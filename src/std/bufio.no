@@ -32,7 +32,7 @@ reader.init = (fd fd, buf []byte) (r reader) {
 ; 已有未消費資料（avail > 0）時直接複用；否則向 fd 讀一次並重置 pos/avail。
 ; ok: true=緩衝區內有新資料可讀；false=EOF、讀取錯誤或 fd 位置無效
 ; [fill](#bufio.reader.fill)
-reader.fill = () (ok bool) {
+reader.fill = () (self, ok bool) {
     .pos < 0 -> return
     .avail > 0 -> {
         ok = true
@@ -50,7 +50,7 @@ reader.fill = () (ok bool) {
 ; 讀取一個位元組
 ; b: ok=下一個位元組, nil=已到 EOF 或讀取失敗
 ; [read-byte](#bufio.reader.read-byte)
-reader.read-byte = () (b ?byte) {
+reader.read-byte = () (self, b ?byte) {
     ok = .fill()
     ok == false -> {
         b = nil
@@ -75,7 +75,7 @@ reader.read-byte = () (b ?byte) {
 ; 行尾無換行時返回剩餘內容；file 已空且本次未讀到任何內容時返回 nil。
 ; line: ok=該行文字（不帶 '\n'）, nil=EOF 且無殘餘內容
 ; [read-line](#bufio.reader.read-line)
-reader.read-line = () (line ?str) {
+reader.read-line = () (self, line ?str) {
     line = nil
     acc = ''
     got = false

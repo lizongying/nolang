@@ -55,7 +55,7 @@ pool {
 ; port: 目標伺服器的埠號
 ; max-size: 池內允許同時持有的最大連接數
 ; [init](#pool.pool.init)
-pool.init = (host str, port i64, max-size i64) {
+pool.init = (host str, port i64, max-size i64) (self) {
     r-max-size = max-size
     .host = host
     .port = port
@@ -80,7 +80,7 @@ pool.init = (host str, port i64, max-size i64) {
 ; 取得連接（優先複用空閒連接，否則新建）
 ; 返回 c: ok=連接, nil=失敗
 ; [get](#pool.pool.get)
-pool.get = () (c ?net.conn) {
+pool.get = () (self, c ?net.conn) {
     c = nil
 
     ; 尋找空閒連接
@@ -146,7 +146,7 @@ pool.put = (c net.conn) {
 ; 關閉並移除指定連接
 ; idx: 池中要關閉並移除的連接索引
 ; [close-conn](#pool.pool.close-conn)
-pool.close-conn = (idx i64) {
+pool.close-conn = (idx i64) (self) {
     idx < 0 || idx >= .count -> return
 
     {
@@ -183,7 +183,7 @@ pool.close-conn = (idx i64) {
 
 ; 關閉所有連接
 ; [close-all](#pool.pool.close-all)
-pool.close-all = () {
+pool.close-all = () (self) {
     i <- [0..self.count): {
         {
             conn ?= .conns[i]

@@ -796,7 +796,7 @@ send-raw = (fd fd, ct i64, data []byte) {
 ; 將交握訊息追加到緩衝區
 ; data: 待追加到交握緩衝區尾端的訊息位元組
 ; [append-hs](#tls.conn.append-hs)
-conn.append-hs = (data []byte) {
+conn.append-hs = (data []byte) (self) {
     n = data.len()
     i <- [0..n): {
 
@@ -825,7 +825,7 @@ conn.append-hs = (data []byte) {
 ; offset: 起始偏移（通常為 5, 跳過 record header）
 ; n: 要追加的位元組數
 ; [append-hs-from](#tls.conn.append-hs-from)
-conn.append-hs-from = (buf []byte, offset i64, n i64) {
+conn.append-hs-from = (buf []byte, offset i64, n i64) (self) {
     i <- [0..n): {
 
         #{overflow=wrap}
@@ -934,7 +934,7 @@ tls-unpad = (in []byte) (out-n i64) {
 ; seq: 記錄序號
 ; 返回 ok: true=成功
 ; [encrypt-record-gcm](#tls.conn.encrypt-record-gcm)
-conn.encrypt-record-gcm = (ct i64, data []byte, key [16]byte, salt [4]byte, seq i64) (ok bool) {
+conn.encrypt-record-gcm = (ct i64, data []byte, key [16]byte, salt [4]byte, seq i64) (self, ok bool) {
     ok = false
     n = data.len()
 
@@ -1141,7 +1141,7 @@ conn.decrypt-record-gcm = (buf []byte, expected-ct i64, key [16]byte, salt [4]by
 ; data: 明文資料
 ; 返回 ok: true=成功
 ; [encrypt-record](#tls.conn.encrypt-record)
-conn.encrypt-record = (ct i64, data []byte) (ok bool) {
+conn.encrypt-record = (ct i64, data []byte) (self, ok bool) {
     ok = false
 
     ; GCM 套件：AEAD 路徑（RFC 5288）
@@ -1317,7 +1317,7 @@ conn.encrypt-record = (ct i64, data []byte) (ok bool) {
 ; 返回 out: 解密後的明文
 ; expected-ct: 預期 content type（解密後比對，不符即視為錯誤）
 ; [decrypt-record](#tls.conn.decrypt-record)
-conn.decrypt-record = (buf []byte, expected-ct i64) (ct i64, out []byte) {
+conn.decrypt-record = (buf []byte, expected-ct i64) (self, ct i64, out []byte) {
     ct = -1
 
     ; GCM 套件：AEAD 路徑（RFC 5288）
@@ -1625,7 +1625,7 @@ rsa-pkcs1-encrypt = (msg []byte, mod-bytes []byte, exp i64) (out []byte) {
 ; 生成臨時 X25519 金鑰對（存入 .client-priv/.client-pub）
 ; 內聯實現，避免多返回值 [32]byte 的編譯器 bug
 ; [gen-x25519-keypair](#tls.conn.gen-x25519-keypair)
-conn.gen-x25519-keypair = () {
+conn.gen-x25519-keypair = () (self) {
     seed = .rand-state
 
     #{overflow=wrap}
@@ -1704,7 +1704,7 @@ conn.gen-x25519-keypair = () {
 ; 生成臨時 P-256 私鑰（大端序）與未壓縮公鑰
 ; 存入 .client-priv/.pub-p256（secp256r1 ECDHE 使用）
 ; [gen-p256-keypair](#tls.conn.gen-p256-keypair)
-conn.gen-p256-keypair = () {
+conn.gen-p256-keypair = () (self) {
     s = .rand-state
 
     #{overflow=wrap}
@@ -1742,7 +1742,7 @@ conn.gen-p256-keypair = () {
 ; 發送 TLS 1.2 ClientHello（含 ECDHE 密碼套件與擴展）
 ; 返回 ok: true=成功
 ; [send-client-hello](#tls.conn.send-client-hello)
-conn.send-client-hello = () (ok bool) {
+conn.send-client-hello = () (self, ok bool) {
     ok = false
 
     ; 生成臨時 X25519 金鑰對（ECDHE 套件使用；static-RSA 套件無害地忽略）
@@ -2369,7 +2369,7 @@ cipher-is-gcm = (c i64) (r bool) {
 ; 讀取 ServerHello
 ; 返回 ok: true=成功
 ; [read-server-hello](#tls.conn.read-server-hello)
-conn.read-server-hello = () (ok bool) {
+conn.read-server-hello = () (self, ok bool) {
     ok = false
     buf []byte = with-len(16400)
     ct = 0
@@ -2481,7 +2481,7 @@ conn.read-server-hello = () (ok bool) {
 ; cert-out: 輸出憑證 DER 資料
 ; 返回 ok: true=成功
 ; [read-certificate](#tls.conn.read-certificate)
-conn.read-certificate = (cert-out []byte) (ok bool) {
+conn.read-certificate = (cert-out []byte) (self, ok bool) {
     ok = false
     buf []byte = with-len(16400)
     ct = 0
@@ -2569,7 +2569,7 @@ conn.read-certificate = (cert-out []byte) (ok bool) {
 ; 解析出伺服器臨時 X25519 公鑰存入 .server-pub（憑證與簽名不做驗證，與本实现的信任模型一致）
 ; 返回 ok: true=成功
 ; [read-server-key-exchange](#tls.conn.read-server-key-exchange)
-conn.read-server-key-exchange = () (ok bool) {
+conn.read-server-key-exchange = () (self, ok bool) {
     ok = false
     buf []byte = with-len(16400)
     ct = 0
@@ -2680,7 +2680,7 @@ conn.read-server-key-exchange = () (ok bool) {
 ; 讀取 ServerHelloDone
 ; 返回 ok: true=成功
 ; [read-server-hello-done](#tls.conn.read-server-hello-done)
-conn.read-server-hello-done = () (ok bool) {
+conn.read-server-hello-done = () (self, ok bool) {
     ok = false
     buf []byte = with-len(16400)
     ct = 0
@@ -2699,7 +2699,7 @@ conn.read-server-hello-done = () (ok bool) {
 ; cert: 伺服器憑證 DER（static-RSA 套件用）
 ; 返回 ok: true=成功
 ; [send-client-key-exchange](#tls.conn.send-client-key-exchange)
-conn.send-client-key-exchange = (premaster []byte, cert []byte) (ok bool) {
+conn.send-client-key-exchange = (premaster []byte, cert []byte) (self, ok bool) {
     ok = false
 
     ; ECDHE: body = ECPoint（1-byte 長度 + 臨時公鑰）
@@ -2873,7 +2873,7 @@ conn.send-change-cipher-spec = () {
 ; 發送加密的 Finished 訊息
 ; 返回 ok: true=成功
 ; [send-finished](#tls.conn.send-finished)
-conn.send-finished = () (ok bool) {
+conn.send-finished = () (self, ok bool) {
     ok = false
 
     ; 計算 handshake hash
@@ -2940,7 +2940,7 @@ conn.read-change-cipher-spec = () (ok bool) {
 ; 讀取加密的 Finished 訊息
 ; 返回 ok: true=成功
 ; [read-finished](#tls.conn.read-finished)
-conn.read-finished = () (ok bool) {
+conn.read-finished = () (self, ok bool) {
     ok = false
     buf []byte = with-len(16400)
     ct = 0
@@ -2997,7 +2997,7 @@ conn.read-finished = () (ok bool) {
 ; 從 premaster secret 推導所有金鑰
 ; premaster: premaster secret（static-RSA 48 bytes / ECDHE 32 bytes）
 ; [derive-keys](#tls.conn.derive-keys)
-conn.derive-keys = (premaster []byte) {
+conn.derive-keys = (premaster []byte) (self) {
 
     ; master_secret = PRF(premaster, "master secret", client_random + server_random, 48)
     seed []byte = with-len(64)
@@ -3162,7 +3162,7 @@ conn.derive-keys = (premaster []byte) {
 ; 依賴 .cipher-id（read-server-hello / read-server-hello-13 已記入）與 ECDHE 時的 .client-priv/.client-pub
 ; 返回 ok: true=成功
 ; [handshake-12-body](#tls.conn.handshake-12-body)
-conn.handshake-12-body = () (ok bool) {
+conn.handshake-12-body = () (self, ok bool) {
     ok = false
 
     ; 1. 讀取 Certificate
@@ -3300,7 +3300,7 @@ conn.handshake-12-body = () (ok bool) {
 ; 發送 TLS 1.3 ClientHello（含擴展）
 ; 返回 ok: true=成功
 ; [send-client-hello-13](#tls.conn.send-client-hello-13)
-conn.send-client-hello-13 = () (ok bool) {
+conn.send-client-hello-13 = () (self, ok bool) {
     ok = false
 
     ; 生成 X25519 金鑰對
@@ -4076,7 +4076,7 @@ conn.send-client-hello-13 = () (ok bool) {
 ; 讀取 ServerHello 並偵測 TLS 版本
 ; 返回 ok: true=TLS 1.3, false=TLS 1.2 或失敗
 ; [read-server-hello-13](#tls.conn.read-server-hello-13)
-conn.read-server-hello-13 = () (ok bool) {
+conn.read-server-hello-13 = () (self, ok bool) {
     ok = false
     buf []byte = with-len(16400)
     ct = 0
@@ -4323,7 +4323,7 @@ conn.compute-shared-secret-13 = () {
 ; derive-traffic-keys-13: 推導交握金鑰和應用金鑰
 ; 使用 HKDF 金鑰排程（RFC 8446 §7.1）
 ; [derive-handshake-keys-13](#tls.conn.derive-handshake-keys-13)
-conn.derive-handshake-keys-13 = () {
+conn.derive-handshake-keys-13 = () (self) {
 
     ; 1. Early Secret = HKDF-Extract(0, 0^HashLen)
     ;    salt=0 表示使用 HashLen 個零（hkdf-extract 內部處理空 salt）
@@ -4470,7 +4470,7 @@ conn.derive-handshake-keys-13 = () {
 
 ; 推導應用層金鑰
 ; [derive-application-keys-13](#tls.conn.derive-application-keys-13)
-conn.derive-application-keys-13 = () {
+conn.derive-application-keys-13 = () (self) {
 
     ; 從 handshake secret 推導
     hs-prk []byte = with-len(32)
@@ -4838,7 +4838,7 @@ conn.read-encrypted-record-13 = (key [16]byte, iv [12]byte, seq i64) (ct i64, ou
 ; 返回 msg-type: 訊息類型（-1=錯誤）
 ; 返回 msg-data: 訊息資料（不含標頭）
 ; [read-encrypted-handshake-13](#tls.conn.read-encrypted-handshake-13)
-conn.read-encrypted-handshake-13 = () (msg-type i64, msg-data []byte) {
+conn.read-encrypted-handshake-13 = () (self, msg-type i64, msg-data []byte) {
     msg-type = -1
 
     ; 若緩衝區中沒有足夠的資料，讀取新的加密記錄
@@ -4956,7 +4956,7 @@ conn.read-encrypted-handshake-13 = () (msg-type i64, msg-data []byte) {
 ; TLS 1.3 完整交握
 ; 返回 ok: true=成功
 ; [connect-13](#tls.conn.connect-13)
-conn.connect-13 = () (ok bool) {
+conn.connect-13 = () (self, ok bool) {
     ok = false
 
     ; 1. 已在 connect() 中發送 ClientHello
@@ -5105,7 +5105,7 @@ conn.connect-13 = () (ok bool) {
 ; 發送 TLS 1.3 Finished 訊息
 ; 返回 ok: true=成功
 ; [send-finished-13](#tls.conn.send-finished-13)
-conn.send-finished-13 = () (ok bool) {
+conn.send-finished-13 = () (self, ok bool) {
     ok = false
 
     ; 計算 verify_data
@@ -5173,7 +5173,7 @@ conn.send-finished-13 = () (ok bool) {
 
 ; 初始化連線（未連線狀態）
 ; [init](#tls.conn.init)
-conn.init = () {
+conn.init = () (self) {
     .fd = -1
     .host = ''
     .connected = false
@@ -5204,7 +5204,7 @@ conn.init = () {
 ; 在 connect() 之前呼叫。host 為期望的伺服器 hostname（SAN/CN 比對用）；
 ; 傳空字串時使用 connect() 傳入的 host。
 ; [verify-peer-cert](#tls.conn.verify-peer-cert)
-conn.verify-peer-cert = (host str) {
+conn.verify-peer-cert = (host str) (self) {
     .verify-peer = true
     .expected-host = host
 }
@@ -5213,7 +5213,7 @@ conn.verify-peer-cert = (host str) {
 ; 只要 trust-roots 非空，check-peer-cert 就會執行完整鏈驗証
 ; （issuer/subject 串接 + RSA 簽章 + CA + hostname + 有效期）。
 ; [add-trust-root](#tls.conn.add-trust-root)
-conn.add-trust-root = (cert []byte) {
+conn.add-trust-root = (cert []byte) (self) {
     cert.len() == 0 -> {
         return
     }
@@ -5222,7 +5222,7 @@ conn.add-trust-root = (cert []byte) {
 
 ; 啟用完整鏈驗証：等價於 verify-peer-cert(host)，信任錨點由 add-trust-root 提供。
 ; [verify-peer-chain](#tls.conn.verify-peer-chain)
-conn.verify-peer-chain = (host str) {
+conn.verify-peer-chain = (host str) (self) {
     .verify-peer = true
     .expected-host = host
 }
@@ -5230,7 +5230,7 @@ conn.verify-peer-chain = (host str) {
 ; 驗證已讀取的伺服器憑証（內部使用）。
 ; cert: 伺服器憑証 DER
 ; 回傳 true=通過；verify-peer 關閉時一律通過。
-conn.check-peer-cert = (cert []byte) (ok bool) {
+conn.check-peer-cert = (cert []byte) (self, ok bool) {
     ok = true
     ! .verify-peer -> {
         return
@@ -5273,7 +5273,7 @@ conn.check-peer-cert = (cert []byte) (ok bool) {
 ; port: 埠號
 ; 返回 ok: true=成功
 ; [connect](#tls.conn.connect)
-conn.connect = (host str, port i64) (ok bool) {
+conn.connect = (host str, port i64) (self, ok bool) {
     ok = false
     .host = host
 
@@ -5329,7 +5329,7 @@ conn.connect = (host str, port i64) (ok bool) {
 ; port: TCP 埠號
 ; ok: true=TLS 1.2 交握完成
 ; [connect-12](#tls.conn.connect-12)
-conn.connect-12 = (host str, port i64) (ok bool) {
+conn.connect-12 = (host str, port i64) (self, ok bool) {
     ok = false
 
     ; 重置交握緩衝區：當由 connect() 在 TLS 1.3 協商失敗後回退呼叫時，
@@ -5390,7 +5390,7 @@ dial-12 = (host str, port i64) (conn ?conn) {
 ; data: 待發送的明文
 ; written: 已寫入位元組數（nil=加密或發送失敗）
 ; [send](#tls.conn.send)
-conn.send = (data str) (written ?i64) {
+conn.send = (data str) (self, written ?i64) {
     written = nil
     .connected == false -> return
     .encrypted == false -> return
@@ -5436,7 +5436,7 @@ conn.get-fd = () (fd fd) {
 ; n: 最多接收的位元組數
 ; read-n: 實際接收位元組數（-1=錯誤）
 ; [recv](#tls.conn.recv)
-conn.recv = (buf str, n i64) (read-n i64) {
+conn.recv = (buf str, n i64) (self, read-n i64) {
     read-n = -1
     .connected == false -> return
     .encrypted == false -> return
@@ -5522,7 +5522,7 @@ conn.recv = (buf str, n i64) (read-n i64) {
 
 ; 關閉 TLS 連線
 ; [close](#tls.conn.close)
-conn.close = () {
+conn.close = () (self) {
     .connected -> {
         .fd >= 0 -> fs.close(.fd)
         .fd = -1
@@ -5626,7 +5626,7 @@ server-conn {
 ; 追加交握資料到緩衝區
 ; data: 待追加到交握緩衝區的資料
 ; [append-hs](#tls.server-conn.append-hs)
-server-conn.append-hs = (data []byte) {
+server-conn.append-hs = (data []byte) (self) {
     n = data.len()
     i <- [0..n): {
 
@@ -5655,7 +5655,7 @@ server-conn.append-hs = (data []byte) {
 ; offset: 讀取起始偏移
 ; n: 要追加的位元組數
 ; [append-hs-from](#tls.server-conn.append-hs-from)
-server-conn.append-hs-from = (buf []byte, offset i64, n i64) {
+server-conn.append-hs-from = (buf []byte, offset i64, n i64) (self) {
     i <- [0..n): {
 
         #{overflow=wrap}
@@ -5681,7 +5681,7 @@ server-conn.append-hs-from = (buf []byte, offset i64, n i64) {
 ; 讀取 ClientHello
 ; 返回 ok: true=成功
 ; [read-client-hello](#tls.server-conn.read-client-hello)
-server-conn.read-client-hello = () (ok bool) {
+server-conn.read-client-hello = () (self, ok bool) {
     ok = false
     buf []byte = with-len(16400)
     ct = 0
@@ -5998,7 +5998,7 @@ server-conn.read-client-hello = () (ok bool) {
 ; 發送 ServerHello
 ; 返回 ok: true=成功
 ; [send-server-hello](#tls.server-conn.send-server-hello)
-server-conn.send-server-hello = () (ok bool) {
+server-conn.send-server-hello = () (self, ok bool) {
     ok = false
 
     hs []byte = with-len(64)
@@ -6132,7 +6132,7 @@ server-conn.send-server-hello = () (ok bool) {
 ; 發送 Certificate
 ; 返回 ok: true=成功
 ; [send-certificate](#tls.server-conn.send-certificate)
-server-conn.send-certificate = () (ok bool) {
+server-conn.send-certificate = () (self, ok bool) {
     ok = false
 
     cert-len = .cert.len()
@@ -6183,7 +6183,7 @@ server-conn.send-certificate = () (ok bool) {
 ; 發送 ServerHelloDone
 ; 返回 ok: true=成功
 ; [send-server-hello-done](#tls.server-conn.send-server-hello-done)
-server-conn.send-server-hello-done = () (ok bool) {
+server-conn.send-server-hello-done = () (self, ok bool) {
     ok = false
     hs []byte = with-len(4)
 
@@ -6341,7 +6341,7 @@ rsa-pkcs1-decrypt = (ciphertext []byte, n []byte, d []byte) (out []byte) {
 ; 讀取 ClientKeyExchange 並解密 premaster
 ; 返回 ok: true=成功
 ; [read-client-key-exchange](#tls.server-conn.read-client-key-exchange)
-server-conn.read-client-key-exchange = () (ok bool) {
+server-conn.read-client-key-exchange = () (self, ok bool) {
     ok = false
     buf []byte = with-len(16400)
     ct = 0
@@ -6406,7 +6406,7 @@ server-conn.read-client-key-exchange = () (ok bool) {
 ; 從 premaster 推導所有金鑰
 ; premaster: premaster secret (48 bytes)
 ; [derive-keys](#tls.server-conn.derive-keys)
-server-conn.derive-keys = (premaster []byte) {
+server-conn.derive-keys = (premaster []byte) (self) {
 
     ; master_secret = PRF(premaster, "master secret", client_random + server_random, 48)
     seed []byte = with-len(64)
@@ -6522,7 +6522,7 @@ server-conn.derive-keys = (premaster []byte) {
 ; data: 明文資料
 ; 返回 ok: true=成功
 ; [encrypt-record](#tls.server-conn.encrypt-record)
-server-conn.encrypt-record = (ct i64, data []byte) (ok bool) {
+server-conn.encrypt-record = (ct i64, data []byte) (self, ok bool) {
     ok = false
     n = data.len()
 
@@ -6685,7 +6685,7 @@ server-conn.encrypt-record = (ct i64, data []byte) (ok bool) {
 ; 返回 ct: 原始 content type（-1=錯誤）
 ; 返回 out: 解密後的明文
 ; [decrypt-record](#tls.server-conn.decrypt-record)
-server-conn.decrypt-record = (buf []byte, expected-ct i64) (ct i64, out []byte) {
+server-conn.decrypt-record = (buf []byte, expected-ct i64) (self, ct i64, out []byte) {
     ct = -1
     rlen = get-u16(buf, 3)
     rlen < 16 -> return
@@ -6877,7 +6877,7 @@ server-conn.read-change-cipher-spec = () (ok bool) {
 ; 讀取加密的 client Finished 並驗證
 ; 返回 ok: true=成功
 ; [read-finished](#tls.server-conn.read-finished)
-server-conn.read-finished = () (ok bool) {
+server-conn.read-finished = () (self, ok bool) {
     ok = false
     buf []byte = with-len(16400)
     ct = 0
@@ -6930,7 +6930,7 @@ server-conn.read-finished = () (ok bool) {
 ; 發送加密的 server Finished
 ; 返回 ok: true=成功
 ; [send-finished](#tls.server-conn.send-finished)
-server-conn.send-finished = () (ok bool) {
+server-conn.send-finished = () (self, ok bool) {
     ok = false
 
     ; 計算 handshake hash（包含 client Finished）
@@ -6981,7 +6981,7 @@ server-conn.send-finished = () (ok bool) {
 ; 生成 X25519 金鑰對，構建含 supported_versions 和 key_share 擴展的 ServerHello
 ; 返回 ok: true=成功
 ; [send-server-hello-13](#tls.server-conn.send-server-hello-13)
-server-conn.send-server-hello-13 = () (ok bool) {
+server-conn.send-server-hello-13 = () (self, ok bool) {
     ok = false
 
     ; 生成 X25519 金鑰對
@@ -7359,7 +7359,7 @@ server-conn.compute-shared-secret-13 = () {
 
 ; 推導交握金鑰（HKDF 金鑰排程）
 ; [derive-handshake-keys-13](#tls.server-conn.derive-handshake-keys-13)
-server-conn.derive-handshake-keys-13 = () {
+server-conn.derive-handshake-keys-13 = () (self) {
 
     ; 1. Early Secret = HKDF-Extract(0, 0^32)
     zero-32 []byte = with-len(32)
@@ -7502,7 +7502,7 @@ server-conn.derive-handshake-keys-13 = () {
 
 ; 推導應用層金鑰
 ; [derive-application-keys-13](#tls.server-conn.derive-application-keys-13)
-server-conn.derive-application-keys-13 = () {
+server-conn.derive-application-keys-13 = () (self) {
     hs-prk []byte = with-len(32)
     i <- [0..32): {
         hs-prk[i]: {
@@ -7857,7 +7857,7 @@ server-conn.read-encrypted-record-13 = (key [16]byte, iv [12]byte, seq i64) (ct 
 ; msg-type: 交握訊息類型（-1=錯誤）
 ; msg-data: 訊息內容（不含標頭）
 ; [read-encrypted-handshake-13](#tls.server-conn.read-encrypted-handshake-13)
-server-conn.read-encrypted-handshake-13 = () (msg-type i64, msg-data []byte) {
+server-conn.read-encrypted-handshake-13 = () (self, msg-type i64, msg-data []byte) {
     msg-type = -1
 
     #{overflow=wrap}
@@ -7955,7 +7955,7 @@ server-conn.read-encrypted-handshake-13 = () (msg-type i64, msg-data []byte) {
 ; 發送 EncryptedExtensions
 ; 返回 ok: true=成功
 ; [send-encrypted-extensions-13](#tls.server-conn.send-encrypted-extensions-13)
-server-conn.send-encrypted-extensions-13 = () (ok bool) {
+server-conn.send-encrypted-extensions-13 = () (self, ok bool) {
     ok = false
 
     ; EncryptedExtensions: type(1) + length(3) + extensions_list_length(2) = 6 bytes
@@ -7987,7 +7987,7 @@ server-conn.send-encrypted-extensions-13 = () (ok bool) {
 ; 發送 TLS 1.3 Certificate
 ; 返回 ok: true=成功
 ; [send-certificate-13](#tls.server-conn.send-certificate-13)
-server-conn.send-certificate-13 = () (ok bool) {
+server-conn.send-certificate-13 = () (self, ok bool) {
     ok = false
 
     cert-len = .cert.len()
@@ -8060,7 +8060,7 @@ server-conn.send-certificate-13 = () (ok bool) {
 ; 發送 server Finished
 ; 返回 ok: true=成功
 ; [send-finished-13](#tls.server-conn.send-finished-13)
-server-conn.send-finished-13 = () (ok bool) {
+server-conn.send-finished-13 = () (self, ok bool) {
     ok = false
 
     ; server_finished_key = HKDF-Expand-Label(s_hs_traffic, "finished", "", 32)
@@ -8127,7 +8127,7 @@ server-conn.send-finished-13 = () (ok bool) {
 ; 讀取並驗證 client Finished
 ; 返回 ok: true=成功
 ; [read-client-finished-13](#tls.server-conn.read-client-finished-13)
-server-conn.read-client-finished-13 = () (ok bool) {
+server-conn.read-client-finished-13 = () (self, ok bool) {
     ok = false
 
     ; 先計算 verify_data（transcript hash 需為 ClientHello..server Finished，
@@ -8186,7 +8186,7 @@ server-conn.read-client-finished-13 = () (ok bool) {
 ; TLS 1.3 伺服器交握
 ; 返回 ok: true=成功
 ; [handshake-13](#tls.server-conn.handshake-13)
-server-conn.handshake-13 = () (ok bool) {
+server-conn.handshake-13 = () (self, ok bool) {
     ok = false
 
     ; 1. 發送 ServerHello
@@ -8229,7 +8229,7 @@ server-conn.handshake-13 = () (ok bool) {
 ; TLS 伺服器交握（自動協商 1.3/1.2）
 ; 返回 ok: true=成功
 ; [handshake](#tls.server-conn.handshake)
-server-conn.handshake = () (ok bool) {
+server-conn.handshake = () (self, ok bool) {
     ok = false
 
     ; 1. 讀取 ClientHello
@@ -8281,7 +8281,7 @@ server-conn.handshake = () (ok bool) {
 ; data: 待發送的明文
 ; written: 已寫入位元組數（nil=失敗）
 ; [send](#tls.server-conn.send)
-server-conn.send = (data str) (written ?i64) {
+server-conn.send = (data str) (self, written ?i64) {
     written = nil
     .encrypted == false -> return
     data-bytes = data.to-bytes()
@@ -8316,7 +8316,7 @@ server-conn.send = (data str) (written ?i64) {
 ; n: 最多接收位元組數
 ; 返回 read-n: 實際接收位元組數（-1=錯誤）
 ; [recv](#tls.server-conn.recv)
-server-conn.recv = (buf str, n i64) (read-n i64) {
+server-conn.recv = (buf str, n i64) (self, read-n i64) {
     read-n = -1
     .encrypted == false -> return
     plain []byte
@@ -8382,7 +8382,7 @@ server-conn.recv = (buf str, n i64) (read-n i64) {
 
 ; 關閉連線
 ; [close](#tls.server-conn.close)
-server-conn.close = () {
+server-conn.close = () (self) {
     .fd > 0 -> fs.close(.fd)
     .fd = -1
     .encrypted = false

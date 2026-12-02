@@ -42,7 +42,7 @@ tables {
 
 ; 初始化 HPACK 表（靜態表 + 動態表）
 ; [init](#hpack.tables.init)
-tables.init = () {
+tables.init = () (self) {
     .dyn-count = 0
     .dyn-size = 0
     .dyn-max = 4096
@@ -314,7 +314,7 @@ tables.init = () {
 ; name: 要插入的標頭字段名（如 :method）
 ; value: 該標頭字段的值
 ; [dyn-add](#hpack.tables.dyn-add)
-tables.dyn-add = (name str, value str) {
+tables.dyn-add = (name str, value str) (self) {
     .dyn-count >= HPACK-DYN-MAX -> return
 
     ; ⚠️ 2026-11-12 重寫：舊版是「從尾部向後移位 + (i > 0) 手動遞減」，實測會**死循環**。
@@ -903,7 +903,7 @@ decode-str = (data str, pos i64) (out str, next-pos i64) {
 ; value: 待編碼的標頭字段值
 ; out: 編碼後的標頭字節串，編碼結果同時加入動態表
 ; [encode-header](#hpack.tables.encode-header)
-tables.encode-header = (name str, value str) (out str) {
+tables.encode-header = (name str, value str) (self, out str) {
 
     ; 1. 完全匹配 → Indexed Header Field（6.1）
     full-idx = 0
@@ -999,7 +999,7 @@ tables.encode-header = (name str, value str) (out str) {
 ; count: 實際解碼出的標頭數（超過 128 條時截斷）
 ; ok: true=整塊解碼成功，false=中途遇錯或輸出槽位用完
 ; [decode-headers](#hpack.tables.decode-headers)
-tables.decode-headers = (data str) (names [128]str, values [128]str, count i64, ok bool) {
+tables.decode-headers = (data str) (self, names [128]str, values [128]str, count i64, ok bool) {
     ok = false
     count = 0
 

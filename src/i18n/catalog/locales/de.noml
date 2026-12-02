@@ -921,6 +921,10 @@ Fehler beim Schreiben von lib.no: %v
   'sciigwn4': 'Ergebnisname in der Schnittstellen-Methode erwartet, %s erhalten'
   'sckw2o8b': '\'{\' zum Öffnen des Zählschleifenkörpers erwartet, %s erhalten'
   'sd13rw1l': '\'(\' nach \'=\' im Funktions-Typ-Alias erwartet, %s erhalten'
+  'selfmut1': 'Methode \'%s\' schreibt in das Feld \'.%s\' von self, hat aber \'(self)\' nicht in der Ergebnisposition deklariert; füge \'(self)\' zu den Ausgaben der Methode hinzu, um das Ändern des Empfängers zu erlauben, oder schreibe nicht mehr in self.'
+  'selfmut2': 'Methode \'%s\' weist self zu, hat aber \'(self)\' nicht in der Ergebnisposition deklariert; füge \'(self)\' zu den Ausgaben der Methode hinzu, um das Ändern des Empfängers zu erlauben.'
+  'selfmut3': 'Methode \'%s\' ruft die veränderliche Methode \'.%s()\' auf self auf, hat aber \'(self)\' nicht in der Ergebnisposition deklariert; füge \'(self)\' zu den Ausgaben der Methode hinzu, um das Ändern des Empfängers zu erlauben.'
+  'selfmut4': 'Methode \'%s\' verändert self, hat aber \'(self)\' nicht in der Ergebnisposition deklariert.'
   'sgk4yra9': 'keine solche Datei, kein solches Verzeichnis oder Paket: %s'
   'sh7h3f59': `
 Fehler beim Schreiben der Workspace-Datei: %v

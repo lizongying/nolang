@@ -167,7 +167,7 @@ queue.full = () (yes bool) {
 
 ; 清空佇列
 ; [clear](#queue.queue.clear)
-queue.clear = () {
+queue.clear = () (self) {
     .head = 0
     .tail = 0
 }

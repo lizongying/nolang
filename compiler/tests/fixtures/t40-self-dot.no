@@ -3,7 +3,7 @@ reader {
     avail i64
     buf []byte
 }
-reader.fill = () (ok bool) {
+reader.fill = () (self, ok bool) {
     ok = .fill()
     b = .buf[.pos]
     .pos = .avail

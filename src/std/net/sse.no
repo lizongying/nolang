@@ -108,7 +108,7 @@ client {
 ;   nil   = 連線已關閉（EOF）
 ;   err = 錯誤
 ; [next-event](#sse.client.next-event)
-client.next-event = () (ev ?event) {
+client.next-event = () (self, ev ?event) {
     ev = nil
     .connected == false -> {
         ev = err('not connected')
@@ -321,7 +321,7 @@ client.next-event = () (ev ?event) {
 
 ; 關閉 SSE 連線
 ; [close](#sse.client.close)
-client.close = () {
+client.close = () (self) {
     .connected -> {
         .use-tls -> .tls-c.close()
         .use-tls == false -> .fd >= 0 -> fs.close(.fd)
@@ -340,7 +340,7 @@ client.is-connected = () (yes bool) {
 ; 重新連線（使用 last-event-id 繼續接收）
 ; 返回 ok: true=成功
 ; [reconnect](#sse.client.reconnect)
-client.reconnect = () (ok bool) {
+client.reconnect = () (self, ok bool) {
     ok = false
     req = ''
     crlf = ''
@@ -852,7 +852,7 @@ server-conn {
 ; port: 監聽埠號
 ; 返回 ok: true=成功
 ; [listen](#sse.server.listen)
-server.listen = (host str, port i64) (ok bool) {
+server.listen = (host str, port i64) (self, ok bool) {
     ok = false
     .fd = -1
     .host = host
@@ -886,7 +886,7 @@ server.accept = () (c ?server-conn) {
 
 ; 關閉 SSE 服務端
 ; [close](#sse.server.close)
-server.close = () {
+server.close = () (self) {
     .fd >= 0 -> {
         fs.close(.fd)
         .fd = -1
@@ -900,7 +900,7 @@ server.close = () {
 ; 讀取客戶端 HTTP 請求，驗證方法為 GET，發送 SSE 回應標頭。
 ; 返回 ok: true=成功
 ; [handshake](#sse.server-conn.handshake)
-server-conn.handshake = () (ok bool) {
+server-conn.handshake = () (self, ok bool) {
     ok = false
     .fd < 0 -> return
     cr = '\r'
@@ -984,7 +984,7 @@ server-conn.handshake = () (ok bool) {
 ; retry: 重連等待毫秒數（-1=不發送 retry 欄位）
 ; 返回 ok: true=成功
 ; [send-event](#sse.server-conn.send-event)
-server-conn.send-event = (event str, data str, id str, retry i64) (ok bool) {
+server-conn.send-event = (event str, data str, id str, retry i64) (self, ok bool) {
     ok = false
     .connected == false -> return
     lf = '\n'
@@ -1035,7 +1035,7 @@ server-conn.send-event = (event str, data str, id str, retry i64) (ok bool) {
 ; comment: 註解內容
 ; 返回 ok: true=成功
 ; [send-comment](#sse.server-conn.send-comment)
-server-conn.send-comment = (comment str) (ok bool) {
+server-conn.send-comment = (comment str) (self, ok bool) {
     ok = false
     .connected == false -> return
     lf = '\n'
@@ -1059,7 +1059,7 @@ server-conn.is-connected = () (yes bool) {
 
 ; 關閉客戶端連接
 ; [close](#sse.server-conn.close)
-server-conn.close = () {
+server-conn.close = () (self) {
     .fd >= 0 -> {
         fs.close(.fd)
         .fd = -1

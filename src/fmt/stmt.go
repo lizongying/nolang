@@ -668,16 +668,26 @@ func (f *formatter) formatFunctionDefinition(s *parser.FunctionDefinition) {
 	} else {
 		f.write(" = (")
 	}
-	// self is now the first output parameter (Results[0]) for method definitions.
-	// It is implicit and should not be rendered.
 	f.formatParameters(s.Parameters, s.IsVariadic)
 	f.write(")")
+	// Results[0] 是方法的接收者槽：顯式宣告 `self`（SelfMutable）時必須印出
+	// bare `self`（無型別），否則是隱含接收者，不渲染。
 	results := s.Results
+	explicitSelf := false
 	if isMethodDef(s) && len(results) > 0 && results[0].Name == "self" {
+		if s.SelfMutable {
+			explicitSelf = true
+		}
 		results = results[1:]
 	}
-	if len(results) > 0 {
+	if explicitSelf || len(results) > 0 {
 		f.write(" (")
+		if explicitSelf {
+			f.write("self")
+			if len(results) > 0 {
+				f.write(", ")
+			}
+		}
 		f.formatParameters(results, false)
 		f.write(")")
 	}

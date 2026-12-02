@@ -279,7 +279,7 @@ process {
 ; ok: true=子進程已 fork 並啟動
 ; [start-with-opts](#process.start-with-opts)
 #{mac-amd64, mac-arm64, linux-amd64, linux-arm64, wasi-wasm32}
-process.start-with-opts = (program str, args []str, dir str, input str, merge-err bool) (ok bool) {
+process.start-with-opts = (program str, args []str, dir str, input str, merge-err bool) (self, ok bool) {
     ok = false
     .pid = 0
     .stdin-fd = -1
@@ -484,7 +484,7 @@ process.start-with-opts = (program str, args []str, dir str, input str, merge-er
 ; ok: 是否成功（Windows 變體恆為 false）
 ; [start-with-opts](#process.process.start-with-opts)
 #{win-amd64, win-arm64}
-process.start-with-opts = (program str, args []str, dir str, input str, merge-err bool) (ok bool) {
+process.start-with-opts = (program str, args []str, dir str, input str, merge-err bool) (self, ok bool) {
     ok = false
 }
 
@@ -494,7 +494,7 @@ process.start-with-opts = (program str, args []str, dir str, input str, merge-er
 ; 返回 ok=true=成功
 ; ok: 子進程是否啟動成功
 ; [start](#process.start)
-process.start = (program str, arg str) (ok bool) {
+process.start = (program str, arg str) (self, ok bool) {
     ok = .start-with-opts(program, [arg], '', '', false)
 }
 
@@ -506,7 +506,7 @@ process.start = (program str, arg str) (ok bool) {
 ; status: 子進程退出碼（已結束過則直接返回記錄值）
 ; [wait](#process.wait)
 #{mac-amd64, mac-arm64, linux-amd64, linux-arm64, wasi-wasm32}
-process.wait = () (status i64) {
+process.wait = () (self, status i64) {
     status = 0
     .running == 0 -> {
         status = .exit-code
@@ -521,7 +521,7 @@ process.wait = () (status i64) {
 ; status: .exit-code 記錄值（啟動失敗或未記錄時為 0）
 ; [wait](#process.process.wait)
 #{win-amd64, win-arm64}
-process.wait = () (status i64) {
+process.wait = () (self, status i64) {
     status = .exit-code
 }
 
@@ -530,7 +530,7 @@ process.wait = () (status i64) {
 ; status: 已結束時的退出碼；nil=仍在執行
 ; [wait-nohang](#process.wait-nohang)
 #{mac-amd64, mac-arm64, linux-amd64, linux-arm64, wasi-wasm32}
-process.wait-nohang = () (status ?i64) {
+process.wait-nohang = () (self, status ?i64) {
     status = nil
     .running == 0 -> {
         status = .exit-code
@@ -552,7 +552,7 @@ process.wait-nohang = () (status ?i64) {
 ; status: 退出碼（Windows 恆為 nil）
 ; [wait-nohang](#process.process.wait-nohang)
 #{win-amd64, win-arm64}
-process.wait-nohang = () (status ?i64) {
+process.wait-nohang = () (self, status ?i64) {
     status = nil
 }
 
@@ -676,7 +676,7 @@ process.write = (data str, n i64) (written i64) {
 
 ; 關閉子進程的 stdin 管道
 ; [close-stdin](#process.close-stdin)
-process.close-stdin = () {
+process.close-stdin = () (self) {
     .stdin-fd >= 0 -> {
         fs.close(.stdin-fd)
         .stdin-fd = -1
@@ -685,7 +685,7 @@ process.close-stdin = () {
 
 ; 關閉子進程的 stdout 管道
 ; [close-stdout](#process.close-stdout)
-process.close-stdout = () {
+process.close-stdout = () (self) {
     .stdout-fd >= 0 -> {
         fs.close(.stdout-fd)
         .stdout-fd = -1
@@ -694,7 +694,7 @@ process.close-stdout = () {
 
 ; 關閉子進程的 stderr 管道
 ; [close-stderr](#process.close-stderr)
-process.close-stderr = () {
+process.close-stderr = () (self) {
     .stderr-fd >= 0 -> {
         fs.close(.stderr-fd)
         .stderr-fd = -1
@@ -736,7 +736,7 @@ process.parent-pid = () (pid i64) {
 
 ; 關閉所有管道並等待子進程
 ; [close](#process.close)
-process.close = () {
+process.close = () (self) {
     .close-stdin()
     .close-stdout()
     .close-stderr()
@@ -1435,7 +1435,7 @@ new = () (p process) {
 ; content: 捕獲的 stdout 輸出
 ; code: 子進程退出碼
 ; [output](#process.output)
-process.output = (program str, arg str) (content str, code i64) {
+process.output = (program str, arg str) (self, content str, code i64) {
     .start-with-opts(program, [arg], '', '', false)
     content, n = .read-all()
     code = .wait()

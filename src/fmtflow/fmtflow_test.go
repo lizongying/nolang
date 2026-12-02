@@ -68,6 +68,46 @@ func TestFormatFallsBackOnParseError(t *testing.T) {
 	}
 }
 
+// TestFormatRejectsSelfMutation 驗證 fmt 與 vet 共用 self 可寫性判定：
+// 方法沒宣告 (self) 卻寫欄位時，Format 必須回報錯誤且不改寫原始碼。
+func TestFormatRejectsSelfMutation(t *testing.T) {
+	src := `point {
+    x i64
+}
+point.bump = () {
+    .x = 1
+}
+`
+	out, errs := Format(src, nfmt.ParseConfig{}, DefaultOptions(nfmt.LoopStylePrefix))
+	if len(errs) == 0 {
+		t.Fatal("expected self-mutation to be reported by fmt")
+	}
+	if !strings.Contains(errs[0], "point.bump") || !strings.Contains(errs[0], "'(self)'") {
+		t.Fatalf("unexpected self-mutation message: %q", errs[0])
+	}
+	if out != src {
+		t.Fatalf("invalid code must not be rewritten:\ngot:  %q\nwant: %q", out, src)
+	}
+}
+
+// TestFormatAcceptsReadOnlySelf 確保只讀 self 不被 fmt 誤報。
+func TestFormatAcceptsReadOnlySelf(t *testing.T) {
+	src := `point {
+    x i64
+}
+point.getx = () (out i64) {
+    out = .x
+}
+`
+	out, errs := Format(src, nfmt.ParseConfig{}, DefaultOptions(nfmt.LoopStylePrefix))
+	if len(errs) > 0 {
+		t.Fatalf("read-only self must be accepted, got: %v", errs)
+	}
+	if !strings.Contains(out, "out = .x") {
+		t.Fatalf("read-only method was mangled:\n%s", out)
+	}
+}
+
 // TestFormatAllSwitchesOffIsPureFormat 驗證三個開關全關時完全不解析、
 // 直接走純排版（LSP 的 rewrite=false）。
 func TestFormatAllSwitchesOffIsPureFormat(t *testing.T) {

@@ -927,6 +927,10 @@ Erreur d'écriture de lib.no : %v
   'sciigwn4': 'nom de résultat attendu dans la méthode d’interface, %s obtenu'
   'sckw2o8b': '« { » attendu pour ouvrir le corps de la boucle comptée, %s obtenu'
   'sd13rw1l': '« ( » attendu après « = » dans l’alias de type de fonction, %s obtenu'
+  'selfmut1': 'la méthode \'%s\' écrit dans le champ \'.%s\' de self mais n\'a pas déclaré \'(self)\' dans sa position de sortie ; ajoutez \'(self)\' aux sorties de la méthode pour autoriser la modification du receveur, ou cessez d\'écrire dans self.'
+  'selfmut2': 'la méthode \'%s\' affecte self mais n\'a pas déclaré \'(self)\' dans sa position de sortie ; ajoutez \'(self)\' aux sorties de la méthode pour autoriser la modification du receveur.'
+  'selfmut3': 'la méthode \'%s\' appelle la méthode mutable \'.%s()\' sur self mais n\'a pas déclaré \'(self)\' dans sa position de sortie ; ajoutez \'(self)\' aux sorties de la méthode pour autoriser la modification du receveur.'
+  'selfmut4': 'la méthode \'%s\' modifie self mais n\'a pas déclaré \'(self)\' dans sa position de sortie.'
   'sgk4yra9': 'fichier, répertoire ou paquet inexistant : %s'
   'sh7h3f59': `
 Erreur d'écriture du fichier d'espace de travail : %v

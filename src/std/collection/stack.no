@@ -28,7 +28,7 @@ stack {
 ; 注意：本方法不檢查容量，呼叫方需保證 n < len(data)。
 ; val: 要壓入的值；寫入 data[n] 後 n 加 1
 ; [push](#stack.stack.push)
-stack.push = (val i64) {
+stack.push = (val i64) (self) {
     {
         .data[.n] ?= val
 
@@ -48,7 +48,7 @@ stack.push = (val i64) {
 ; 從堆疊頂端彈出元素
 ; val: ok=原頂端元素（已移除）, nil=堆疊為空
 ; [pop](#stack.stack.pop)
-stack.pop = () (val ?i64) {
+stack.pop = () (self, val ?i64) {
     .n == 0 -> {
         val = nil
         return
@@ -102,6 +102,6 @@ stack.empty = () (yes bool) {
 ; 清空堆疊（n 置 0，不釋放 data、不抹除舊內容）
 ; 無參數與返回值；清空後 size() 為 0
 ; [clear](#stack.stack.clear)
-stack.clear = () {
+stack.clear = () (self) {
     .n = 0
 }

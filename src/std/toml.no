@@ -1140,7 +1140,7 @@ toml.pretty = () (out str) {
 ; value: TOML 原始字面值（經語法校驗後存入）
 ; ok: true=寫入成功, false=鍵非法／值非法／已滿
 ; [put](#toml.put)
-toml.put = (key str, value str) (ok bool) {
+toml.put = (key str, value str) (self, ok bool) {
     ok = false
     normalized-key = normalize-key(key)
     normalized-key: {

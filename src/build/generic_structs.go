@@ -347,6 +347,7 @@ func cloneMethod(sem *parser.SemanticContext, fd *parser.FunctionDefinition, sub
 		// BuiltinStub 會讓 stripBuiltinStubs 跳過整個 codegen，而模板方法是真的
 		// 有函式體需要產生符號的；保持現狀（false）才是對的行為。
 		IsMethodDef:  fd.IsMethodDef,
+		SelfMutable:  fd.SelfMutable,
 		OverflowMode: fd.OverflowMode,
 	}
 	// 傳承模板方法的來源檔 / 模組歸屬（理由同 transpiler 的泛型函式單態化：

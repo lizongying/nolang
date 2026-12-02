@@ -34,7 +34,7 @@ deque {
 ; 佇列已滿（元素數 >= cap）時直接忽略本次推入，不報錯。
 ; val: 要放在前端的值
 ; [push-front](#deque.deque.push-front)
-deque.push-front = (val i64) {
+deque.push-front = (val i64) (self) {
 
     #{overflow=wrap}
     n = .tail - .head
@@ -72,7 +72,7 @@ deque.push-front = (val i64) {
 ; 佇列已滿（元素數 >= cap）時直接忽略本次推入，不報錯。
 ; val: 要放在後端的值
 ; [push-back](#deque.deque.push-back)
-deque.push-back = (val i64) {
+deque.push-back = (val i64) (self) {
 
     #{overflow=wrap}
     n = .tail - .head
@@ -116,7 +116,7 @@ deque.push-back = (val i64) {
 ; 從前端彈出元素
 ; val: ok=原前端元素（已移除）, nil=佇列為空
 ; [pop-front](#deque.deque.pop-front)
-deque.pop-front = () (val ?i64) {
+deque.pop-front = () (self, val ?i64) {
 
     #{overflow=wrap}
     n = .tail - .head
@@ -161,7 +161,7 @@ deque.pop-front = () (val ?i64) {
 ; 從後端彈出元素
 ; val: ok=原後端元素（已移除）, nil=佇列為空
 ; [pop-back](#deque.deque.pop-back)
-deque.pop-back = () (val ?i64) {
+deque.pop-back = () (self, val ?i64) {
 
     #{overflow=wrap}
     n = .tail - .head
@@ -305,6 +305,6 @@ deque.empty = () (yes bool) {
 ; 清空雙端佇列（tail 回到 head，不釋放 buf、不重置 head）
 ; 無參數與返回值；清空後 size() 為 0
 ; [clear](#deque.deque.clear)
-deque.clear = () {
+deque.clear = () (self) {
     .tail = .head
 }

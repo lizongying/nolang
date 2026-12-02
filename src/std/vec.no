@@ -138,7 +138,7 @@ vec-clear = () {
 ; []t.pop: 從末尾彈出元素
 ; 空切片返回 nil
 ; [pop](#vec.pop)
-[]t.pop = () (val ?t) {
+[]t.pop = () (self, val ?t) {
     {
         .len() > 0 -> {
             idx = .len()
@@ -220,7 +220,7 @@ vec-clear = () {
 ; 注意：內聯 push 邏輯（.len = cur + 1; .[cur] = val）以規避方法內呼叫 .push()
 ; 觸發的預存在 LLVM bug（_LB__RB_t.push 未定義）。調用方需確保容量足夠。
 ; [insert](#vec.insert)
-[]t.insert = (i i64, val t) {
+[]t.insert = (i i64, val t) (self) {
     {
         i >= .len() -> {
             cur = .len()
@@ -264,7 +264,7 @@ vec-clear = () {
 ; []t.remove: 刪除 i 位置元素並返回
 ; 越界返回 nil
 ; [remove](#vec.remove)
-[]t.remove = (i i64) (val ?t) {
+[]t.remove = (i i64) (self, val ?t) {
     {
         i < 0 -> val = nil
 
@@ -420,7 +420,7 @@ vec-clear = () {
 
 ; []t.truncate: 截斷到 cnt 個元素，cnt < 0 時視為 0，cnt >= .len 時無操作
 ; [truncate](#vec.truncate)
-[]t.truncate = (cnt i64) {
+[]t.truncate = (cnt i64) (self) {
     {
         cnt < 0 -> cnt = 0
 
@@ -432,7 +432,7 @@ vec-clear = () {
 ; 注意：內聯 push 邏輯以規避方法內呼叫 .push() 的預存在 LLVM bug。
 ; 調用方需確保容量足夠。
 ; [extend](#vec.extend)
-[]t.extend = (b []t) {
+[]t.extend = (b []t) (self) {
     blen = b.len()
     i = 0
     (i < blen) {

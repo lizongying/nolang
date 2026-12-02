@@ -29,7 +29,7 @@ zs-bit-reader {
 ; data: 待解碼的壓縮位元組流（只讀不改）
 ; pos: 開始讀取的位元組偏移（解碼器從這裡進入位元流）
 ; [init](#zstd.zs-bit-reader.init)
-zs-bit-reader.init = (data []byte, pos i64) {
+zs-bit-reader.init = (data []byte, pos i64) (self) {
     .data = data
     .pos = pos
     .bit-buf = 0
@@ -39,7 +39,7 @@ zs-bit-reader.init = (data []byte, pos i64) {
 ; 讀取一個位元（LSB-first）
 ; bit: 讀出的位元（0 或 1）；資料耗盡時返回 0
 ; [read-bit](#zstd.zs-bit-reader.read-bit)
-zs-bit-reader.read-bit = () (bit i64) {
+zs-bit-reader.read-bit = () (self, bit i64) {
     bit = 0
     {
         .bit-cnt == 0 -> {
@@ -78,7 +78,7 @@ zs-bit-reader.read-bit = () (bit i64) {
 ; n: 要讀取的位元數（由 LSB 起逐位元拼入整數）
 ; v: 讀出的 n 個位元拼合而成的整數值
 ; [read-bits](#zstd.zs-bit-reader.read-bits)
-zs-bit-reader.read-bits = (n i64) (v i64) {
+zs-bit-reader.read-bits = (n i64) (self, v i64) {
     v = 0
     i <- [0..n): {
         b = .read-bit()
@@ -89,7 +89,7 @@ zs-bit-reader.read-bits = (n i64) (v i64) {
 ; 讀取變長整數（LSB-first，每 7 位元一組）
 ; v: 解出的整數值（每字節低 7 位有效、最高位 1 表示續讀）
 ; [read-varint](#zstd.zs-bit-reader.read-varint)
-zs-bit-reader.read-varint = () (v i64) {
+zs-bit-reader.read-varint = () (self, v i64) {
     v = 0
     shift = 0
     !! {
@@ -122,7 +122,7 @@ zs-bit-reader.read-varint = () (v i64) {
 
 ; 對齊到下一個位元組邊界
 ; [align-to-byte](#zstd.zs-bit-reader.align-to-byte)
-zs-bit-reader.align-to-byte = () {
+zs-bit-reader.align-to-byte = () (self) {
     .bit-cnt = 0
 }
 
@@ -157,7 +157,7 @@ fse-table {
 ; max-symbol: 最大符號值
 ; table-log: 表大小對數
 ; [build](#zstd.fse-table.build)
-fse-table.build = (norm-count []i64, max-symbol i64, table-log i64) {
+fse-table.build = (norm-count []i64, max-symbol i64, table-log i64) (self) {
     .table-log = table-log
     .table-size = 1 << table-log
 
@@ -409,7 +409,7 @@ zs-huffman {
 ; lengths: 各符號的 Huffman 碼長度表（長度決定碼的分佈權重）
 ; max-symbol: 符號值上界（遍歷 lengths 的終點，zstd 字節符號通常為 255）
 ; [build](#zstd.zs-huffman.build)
-zs-huffman.build = (lengths []i64, max-symbol i64) {
+zs-huffman.build = (lengths []i64, max-symbol i64) (self) {
     .max-symbol = max-symbol
     .table-log = 0
 
@@ -603,7 +603,7 @@ zs-frame {
 ; 讀取 frame header
 ; ok: magic 魔數驗證通過且 header 字段解析完整時為 true（此時 pos 已推進到首個區塊起點）
 ; [read-frame-header](#zstd.zs-frame.read-frame-header)
-zs-frame.read-frame-header = () (ok bool) {
+zs-frame.read-frame-header = () (self, ok bool) {
     ok = false
     .pos < .data.len() -> break
     hb0 = .data[.pos]: {
@@ -867,7 +867,7 @@ zs-frame.read-frame-header = () (ok bool) {
 ; 解碼一個區塊（回傳 last-block ?bool：some=成功並帶是否最後區塊，nil=失敗）
 ; last-block: 三態結果 — ok(true) 末個區塊、ok(false) 中間區塊均解碼成功；nil 表示區塊頭不足或遇到保留區塊型別
 ; [decode-block](#zstd.zs-frame.decode-block)
-zs-frame.decode-block = () (last-block ?bool) {
+zs-frame.decode-block = () (self, last-block ?bool) {
     last-block = nil
 
     ; 讀取 Block_Header (3 bytes)
@@ -965,7 +965,7 @@ zs-frame.decode-block = () (last-block ?bool) {
 ; block-size: 壓縮區塊大小
 ; ok: 壓縮區塊的 literals 與序列段解析並展開成功時為 true（解出字節已追加到 out）
 ; [decode-compressed-block](#zstd.zs-frame.decode-compressed-block)
-zs-frame.decode-compressed-block = (block-size i64) (ok bool) {
+zs-frame.decode-compressed-block = (block-size i64) (self, ok bool) {
     ok = false
 
     #{overflow=wrap}

@@ -217,7 +217,7 @@ is-ident-key = (k str) (yes bool) {
 
 ; 初始化節點池（堆 vec 需先初始化為非 nil 才能安全 push）
 ; [init](#noml.pool.init)
-pool.init = () {
+pool.init = () (self) {
     .nodes = with-len(0)
     .strs = with-len(0)
     .anns = with-len(0)
@@ -575,7 +575,7 @@ pool.line-of = (s str, pos i64) (line i64) {
 ; msg: 訊息（不含位置前綴）
 ; ok: 恆為 false（便於 `ok = .fail(...)`）
 ; [fail](#noml.pool.fail)
-pool.fail = (s str, pos i64, msg str) (ok bool) {
+pool.fail = (s str, pos i64, msg str) (self, ok bool) {
     .err = 'noml: line ' - .line-of(s, pos).to-str() - ': ' - msg
     ok = false
 }
@@ -823,7 +823,7 @@ pool.join-ann = (cur str, add str) (out str) {
 ; idx: 根節點索引；-1=失敗
 ; ok: true=解析成功
 ; [parse](#noml.pool.parse)
-pool.parse = (s str) (idx i64, ok bool) {
+pool.parse = (s str) (self, idx i64, ok bool) {
     idx = -1
     ok = false
     sn = s.len-bytes()
@@ -913,7 +913,7 @@ pool.parse = (s str) (idx i64, ok bool) {
 ; next: 值之後的位置
 ; ok: true=解析成功
 ; [parse-value](#noml.pool.parse-value)
-pool.parse-value = (s str, pos i64) (idx i64, next i64, ok bool) {
+pool.parse-value = (s str, pos i64) (self, idx i64, next i64, ok bool) {
     idx = -1
     next = pos
     ok = false
@@ -979,7 +979,7 @@ pool.parse-value = (s str, pos i64) (idx i64, next i64, ok bool) {
 ; next: `}` 之後的位置
 ; ok: true=解析成功
 ; [parse-object](#noml.pool.parse-object)
-pool.parse-object = (s str, pos i64) (idx i64, next i64, ok bool) {
+pool.parse-object = (s str, pos i64) (self, idx i64, next i64, ok bool) {
     idx = .alloc()
     .nodes[idx].kind = NOML-KIND-MAP
     next = pos
@@ -1112,7 +1112,7 @@ pool.parse-object = (s str, pos i64) (idx i64, next i64, ok bool) {
 ; next: `]` 之後的位置
 ; ok: true=解析成功
 ; [parse-array](#noml.pool.parse-array)
-pool.parse-array = (s str, pos i64) (idx i64, next i64, ok bool) {
+pool.parse-array = (s str, pos i64) (self, idx i64, next i64, ok bool) {
     idx = .alloc()
     .nodes[idx].kind = NOML-KIND-ARR
     next = pos
@@ -1187,7 +1187,7 @@ pool.parse-array = (s str, pos i64) (idx i64, next i64, ok bool) {
 ; next: 換行之後（或 `}`）的位置
 ; ok: true=合法
 ; [require-end](#noml.pool.require-end)
-pool.require-end = (s str, pos i64, key str) (next i64, ok bool) {
+pool.require-end = (s str, pos i64, key str) (self, next i64, ok bool) {
     next = pos
     ok = false
     sn = s.len-bytes()
@@ -1271,7 +1271,7 @@ pool.require-end = (s str, pos i64, key str) (next i64, ok bool) {
 ; quoted: true=鍵帶單引號（obj / map 的唯一判據）
 ; 鍵長度上限 255 bytes（解碼後，0–255）；超出即失敗
 ; [parse-key](#noml.pool.parse-key)
-pool.parse-key = (s str, pos i64) (key str, next i64, ok bool, quoted bool) {
+pool.parse-key = (s str, pos i64) (self, key str, next i64, ok bool, quoted bool) {
     key = ''
     next = pos
     ok = false
@@ -1344,7 +1344,7 @@ pool.parse-key = (s str, pos i64) (key str, next i64, ok bool, quoted bool) {
 ; next: 閉引號之後的位置
 ; ok: true=解析成功
 ; [parse-str](#noml.pool.parse-str)
-pool.parse-str = (s str, pos i64) (val str, next i64, ok bool) {
+pool.parse-str = (s str, pos i64) (self, val str, next i64, ok bool) {
     val = ''
     next = pos
     ok = false
@@ -1423,7 +1423,7 @@ pool.parse-str = (s str, pos i64) (val str, next i64, ok bool) {
 ; next: 轉義序列之後的位置
 ; ok: true=解碼成功
 ; [decode-escape](#noml.pool.decode-escape)
-pool.decode-escape = (s str, pos i64) (val str, next i64, ok bool) {
+pool.decode-escape = (s str, pos i64) (self, val str, next i64, ok bool) {
     val = ''
     next = pos
     ok = false
@@ -1524,7 +1524,7 @@ pool.hex4 = (s str, pos i64) (code i64) {
 ; next: 收尾反引號之後的位置
 ; ok: true=解析成功
 ; [parse-raw](#noml.pool.parse-raw)
-pool.parse-raw = (s str, pos i64) (val str, next i64, ok bool) {
+pool.parse-raw = (s str, pos i64) (self, val str, next i64, ok bool) {
     val = ''
     next = pos
     ok = false
@@ -1667,7 +1667,7 @@ pool.parse-raw = (s str, pos i64) (val str, next i64, ok bool) {
 ; next: 數字結束後的位元組下標（失敗時停在出錯位置，供 .fail 標記）
 ; ok: true=解析成功, false=語法錯誤（無整數位、'.' 後無小數位、指數無位數）
 ; [parse-num](#noml.pool.parse-num)
-pool.parse-num = (s str, pos i64) (val f64, next i64, ok bool) {
+pool.parse-num = (s str, pos i64) (self, val f64, next i64, ok bool) {
     val = 0.0
     next = pos
     ok = false
@@ -1828,7 +1828,7 @@ pool.parse-num = (s str, pos i64) (val f64, next i64, ok bool) {
 ; next: 字面量之後的位置；ok=false 時回原 pos
 ; ok: true=解析成功，false=此處不是 true/false（已呼叫 fail 記錄錯誤）
 ; [parse-bool](#noml.pool.parse-bool)
-pool.parse-bool = (s str, pos i64) (val bool, next i64, ok bool) {
+pool.parse-bool = (s str, pos i64) (self, val bool, next i64, ok bool) {
     val = false
     next = pos
     ok = false
@@ -1897,7 +1897,7 @@ pool.match-kw = (s str, pos i64, kw str) (next i64) {
 ; next: 值之後的位置
 ; ok: true=解析成功
 ; [parse-str-node](#noml.pool.parse-str-node)
-pool.parse-str-node = (s str, pos i64) (idx i64, next i64, ok bool) {
+pool.parse-str-node = (s str, pos i64) (self, idx i64, next i64, ok bool) {
     idx = -1
     v, np, vok = .parse-str(s, pos)
     next = np
@@ -1921,7 +1921,7 @@ pool.parse-str-node = (s str, pos i64) (idx i64, next i64, ok bool) {
 ; next: 值之後的位置
 ; ok: true=解析成功
 ; [parse-raw-node](#noml.pool.parse-raw-node)
-pool.parse-raw-node = (s str, pos i64) (idx i64, next i64, ok bool) {
+pool.parse-raw-node = (s str, pos i64) (self, idx i64, next i64, ok bool) {
     idx = -1
     v, np, vok = .parse-raw(s, pos)
     next = np
@@ -1945,7 +1945,7 @@ pool.parse-raw-node = (s str, pos i64) (idx i64, next i64, ok bool) {
 ; next: 值之後的位置
 ; ok: true=解析成功
 ; [parse-bool-node](#noml.pool.parse-bool-node)
-pool.parse-bool-node = (s str, pos i64) (idx i64, next i64, ok bool) {
+pool.parse-bool-node = (s str, pos i64) (self, idx i64, next i64, ok bool) {
     idx = -1
     v, np, vok = .parse-bool(s, pos)
     next = np
@@ -1963,7 +1963,7 @@ pool.parse-bool-node = (s str, pos i64) (idx i64, next i64, ok bool) {
 ; next: 值之後的位置
 ; ok: true=解析成功
 ; [parse-nil-node](#noml.pool.parse-nil-node)
-pool.parse-nil-node = (s str, pos i64) (idx i64, next i64, ok bool) {
+pool.parse-nil-node = (s str, pos i64) (self, idx i64, next i64, ok bool) {
     idx = -1
     next = pos
     ok = false
@@ -1984,7 +1984,7 @@ pool.parse-nil-node = (s str, pos i64) (idx i64, next i64, ok bool) {
 ; next: 值之後的位置
 ; ok: true=解析成功
 ; [parse-num-node](#noml.pool.parse-num-node)
-pool.parse-num-node = (s str, pos i64) (idx i64, next i64, ok bool) {
+pool.parse-num-node = (s str, pos i64) (self, idx i64, next i64, ok bool) {
     idx = -1
     v, np, vok = .parse-num(s, pos)
     next = np
@@ -2867,7 +2867,7 @@ pool.set-ann = (idx i64, text str) (ok bool) {
 ; key: 註解鍵（如 'type'）
 ; v: ok=值, nil=該鍵不存在
 ; [ann-value](#noml.pool.ann-value)
-pool.ann-value = (idx i64, key str) (v ?str) {
+pool.ann-value = (idx i64, key str) (self, v ?str) {
     v = nil
     idx < 0 -> return
     idx >= .nodes.len() -> return
@@ -2923,7 +2923,7 @@ pool.ann-value = (idx i64, key str) (v ?str) {
 ; pos: 值起始位置
 ; v: ok=值, nil=格式非法
 ; [ann-literal](#noml.pool.ann-literal)
-pool.ann-literal = (body str, pos i64) (v ?str) {
+pool.ann-literal = (body str, pos i64) (self, v ?str) {
     v = nil
     n = body.len-bytes()
     pos >= n -> return
@@ -3102,7 +3102,7 @@ doc.root-index = () (idx i64) {
 ; 設定根節點
 ; idx: 節點索引
 ; [set-root](#noml.doc.set-root)
-doc.set-root = (idx i64) {
+doc.set-root = (idx i64) (self) {
     .root = idx
 }
 

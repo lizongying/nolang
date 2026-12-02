@@ -138,7 +138,7 @@ txt.fill = (val byte) {
 
 ; 清空文本（len=0）
 ; [clear](#txt.clear)
-txt.clear = () {
+txt.clear = () (self) {
     .len = 0
 }
 
@@ -324,7 +324,7 @@ txt.ends-with = (sub txt) (yes bool) {
 ; （那是 .push-str 的語義，兩者邊界行為不同）。
 ; c: 追加的碼點
 ; [push](#txt.push)
-txt.push = (c char) {
+txt.push = (c char) (self) {
     e = c.to-txt()
     en i64 = e.len-bytes()
     n i64 = .len-bytes()
@@ -365,7 +365,7 @@ txt.push = (c char) {
 ; .push(c char)。
 ; s: 追加的 str（超出 255 上限則截斷追加）
 ; [push-str](#txt.push-str)
-txt.push-str = (s str) {
+txt.push-str = (s str) (self) {
     sn = s.len-bytes()
     n i64 = .len-bytes()
 
@@ -402,7 +402,7 @@ txt.push-str = (s str) {
 ; 追加 txt（位元組拷貝，不超出 255 限制；超過則按位元組截斷）
 ; t: 追加的 txt（超出 255 上限則截斷追加）
 ; [push-txt](#txt.push-txt)
-txt.push-txt = (t txt) {
+txt.push-txt = (t txt) (self) {
     tn = t.len-bytes()
     n i64 = .len-bytes()
 
@@ -438,7 +438,7 @@ txt.push-txt = (t txt) {
 ; 截斷到指定長度
 ; n: 截斷後保留的位元組長度（n 小於現長時生效）
 ; [truncate](#txt.truncate)
-txt.truncate = (n i64) {
+txt.truncate = (n i64) (self) {
     rn = n
     rn > 255 -> rn = 255
     .len-bytes() < rn -> return

@@ -2233,6 +2233,7 @@ func cloneAndSubstitute(program *parser.Program, fd *parser.FunctionDefinition, 
 		},
 		Body:         newBody,
 		IsMethodDef:  fd.IsMethodDef,
+		SelfMutable:  fd.SelfMutable,
 		OverflowMode: fd.OverflowMode,
 	}
 	// 傳承模板函式的來源檔 / 模組歸屬：單態化產生的是新節點，若不複製會讓

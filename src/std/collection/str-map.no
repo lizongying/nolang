@@ -26,7 +26,7 @@ str-map {
 
 ; 初始化
 ; [init](#str-map.str-map.init)
-str-map.init = () {
+str-map.init = () (self) {
     .cap = 256
     .size = 0
     {
@@ -84,7 +84,7 @@ str-map.str-eq = (a str, b str) (eq bool) {
 ; val: 寫入的字串值（覆寫時取代舊值）
 ; is-new: 首次插入新鍵時為 true，覆寫既有鍵時為 false
 ; [put](#str-map.str-map.put)
-str-map.put = (key str, val str) (is-new bool) {
+str-map.put = (key str, val str) (self, is-new bool) {
     idx = .hash(key)
 
     ; 探測與寫入都在同一個最小 try/catch 裡：本方法沒有 option 結果參數，
@@ -188,7 +188,7 @@ str-map.contains = (key str) (found bool) {
 ; key: 要刪除的鍵
 ; removed: 確有條目被移除時為 true，鍵不存在時為 false
 ; [remove](#str-map.str-map.remove)
-str-map.remove = (key str) (removed bool) {
+str-map.remove = (key str) (self, removed bool) {
     .size == 0 -> return
     idx = .hash(key)
 
@@ -236,7 +236,7 @@ str-map.remove = (key str) (removed bool) {
 
 ; 清空
 ; [clear](#str-map.str-map.clear)
-str-map.clear = () {
+str-map.clear = () (self) {
     {
         i <- [0..self.cap): {
             .occ[i] ?= 0

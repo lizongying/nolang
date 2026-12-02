@@ -921,6 +921,10 @@ Erro ao escrever lib.no: %v
   'sciigwn4': 'esperado nome de resultado no método da interface, obtido %s'
   'sckw2o8b': 'esperado \'{\' para abrir o corpo do laço contável, obtido %s'
   'sd13rw1l': 'esperado \'(\' após \'=\' no apelido de tipo de função, obtido %s'
+  'selfmut1': 'o método \'%s\' grava no campo \'.%s\' de self, mas não declarou \'(self)\' na posição de saída; adicione \'(self)\' às saídas do método para permitir modificar o receptor, ou pare de gravar em self.'
+  'selfmut2': 'o método \'%s\' atribui a self, mas não declarou \'(self)\' na posição de saída; adicione \'(self)\' às saídas do método para permitir modificar o receptor.'
+  'selfmut3': 'o método \'%s\' chama o método mutável \'.%s()\' em self, mas não declarou \'(self)\' na posição de saída; adicione \'(self)\' às saídas do método para permitir modificar o receptor.'
+  'selfmut4': 'o método \'%s\' modifica self, mas não declarou \'(self)\' na posição de saída.'
   'sgk4yra9': 'nenhum arquivo, diretório ou pacote desse nome: %s'
   'sh7h3f59': `
 Erro ao escrever o arquivo do workspace: %v

@@ -34,7 +34,7 @@ bz-bit-reader {
 ; 讀取一個位元（MSB-first），越界返回 0
 ; bit: 讀出的位元（0 或 1）；位元組耗盡後固定返回 0，不報錯
 ; [read-bit](#bzip2.bz-bit-reader.read-bit)
-bz-bit-reader.read-bit = () (bit i64) {
+bz-bit-reader.read-bit = () (self, bit i64) {
     bit = 0
     {
         .bit-cnt == 0 -> {
@@ -73,7 +73,7 @@ bz-bit-reader.read-bit = () (bit i64) {
 ; n: 要連續讀取的位元數
 ; v: 拼出的整數；先讀到的位元放在高位
 ; [read-bits](#bzip2.bz-bit-reader.read-bits)
-bz-bit-reader.read-bits = (n i64) (v i64) {
+bz-bit-reader.read-bits = (n i64) (self, v i64) {
     v = 0
     i <- [0..n): {
         b = .read-bit()
@@ -112,7 +112,7 @@ bz-huffman {
 ; lengths: 每個符號的碼長（0 表示該符號不使用）
 ; alpha-size: 字母表大小（有效符號數上限，≤ 258）
 ; [build](#bzip2.bz-huffman.build)
-bz-huffman.build = (lengths []i64, alpha-size i64) {
+bz-huffman.build = (lengths []i64, alpha-size i64) (self) {
     i <- [0..24): {
         {
             .limit[i] ?= 0

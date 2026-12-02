@@ -127,7 +127,7 @@ path.current = () (out path) {
 ; b: 拼接到 .p 末尾的路徑元素
 ; out: 處理首尾斜線後拼接完成的完整路徑字串（同時原地更新 .p）
 ; [join](#path.join)
-path.join = (b str) (out str) {
+path.join = (b str) (self, out str) {
     an = .p.len-bytes()
     bn = b.len-bytes()
 
@@ -239,7 +239,7 @@ path.base = () (out str) {
 ; 原地修改 .p；**並回傳修改後的 .p**（與 base()/ext()/join() 一致，見 join 上的說明）
 ; out: 去除檔名後的目錄部分（原地更新 .p 並回傳）
 ; [dir](#path.dir)
-path.dir = () (out str) {
+path.dir = () (self, out str) {
 
     ; 找最右邊的 '/'
     last-sep = -1
@@ -358,7 +358,7 @@ path.is-abs = () (yes bool) {
 ; **順序**寫入，最後按實際長度切片轉回 str 並整體指派回 .p。
 ; 輸出永遠不比輸入長，故 len-bytes() 就是安全上界。
 ; [clean](#path.clean)
-path.clean = () {
+path.clean = () (self) {
     n = .p.len-bytes()
 
     ; 絕對路徑：保留根部 '/'
@@ -553,7 +553,7 @@ path.clean = () {
 ; （結構體字面量必須多行，此處為簡寫示意）
 ; f: 分割出的檔名（.p 原地改為其目錄部分）
 ; [split](#path.split)
-path.split = () (f str) {
+path.split = () (self, f str) {
 
     ; 找最右邊的 '/'
     last-sep = -1

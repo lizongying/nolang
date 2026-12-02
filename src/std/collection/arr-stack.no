@@ -125,6 +125,6 @@ arr-stack.full = () (yes bool) {
 
 ; 清空堆疊
 ; [clear](#arr-stack.arr-stack.clear)
-arr-stack.clear = () {
+arr-stack.clear = () (self) {
     .top = 0
 }

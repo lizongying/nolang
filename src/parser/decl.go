@@ -88,14 +88,41 @@ func (p *Parser) parseMethodDefinition(structToken lexer.Token) Statement {
 	// 插入 self 作為首個輸出參數（out-param），而非輸入參數。
 	// 方法語義：type.method = (inputs) (self type, rest-outputs...) {}
 	// self 放在 Results 使 codegen 將其 alias 到調用方的 receiver 指針。
-	selfParam := &Parameter{
-		Token: structToken,
-		Name:  "self",
-		Type:  buildType(structToken.Literal, structToken),
-	}
-	funcDef.Results = append([]*Parameter{selfParam}, funcDef.Results...)
+	// 若源碼在輸出位置顯式寫了 `self`（SelfMutable），接收者槽已在 Results[0]
+	// （解析期為無型別標記），只需補上接收者型別；否則仍插入隱含的唯讀接收者。
+	finalizeMethodSelf(funcDef, structToken.Literal, structToken)
 
 	return funcDef
+}
+
+// finalizeMethodSelf 完成方法接收者槽的建置，統一三個方法定義入口。
+//
+// 新語法下 self 不再無條件隱式添加：輸出位置寫了 bare `self` 的方法
+// （fd.SelfMutable=true）取得**可寫**接收者；沒寫的方法仍保留一個**唯讀**
+// 接收者槽，供方法體讀取 self/.field 及 codegen 的 receiver 別名使用。
+// 兩種情況 Results[0] 都是名為 "self"、帶接收者型別的參數，ABI 不變。
+func finalizeMethodSelf(fd *FunctionDefinition, recvType string, tok lexer.Token) {
+	if fd.SelfMutable {
+		for i, r := range fd.Results {
+			if r != nil && r.Name == "self" && r.Type == nil {
+				r.Type = buildType(recvType, tok)
+				r.Token = tok
+				if i != 0 {
+					// 顯式 self 規範位置是輸出列表首項；移到前面保持 ABI 不變。
+					copy(fd.Results[1:i+1], fd.Results[0:i])
+					fd.Results[0] = r
+				}
+				return
+			}
+		}
+	}
+	// 沒有顯式 self：插入唯讀接收者槽（供讀取與 receiver 別名使用）。
+	selfParam := &Parameter{
+		Token: tok,
+		Name:  "self",
+		Type:  buildType(recvType, tok),
+	}
+	fd.Results = append([]*Parameter{selfParam}, fd.Results...)
 }
 
 // isArrayTypeMethodDefinition 檢測是否為陣列/切片型別方法定義：[n]t.method(…)、[]t.method(…)、[?]t.method(…) {
@@ -417,6 +444,18 @@ func (p *Parser) parseArrayTypeMethodDefinition() Statement {
 				paramToken := p.currentToken
 				p.nextToken()
 
+				// 顯式 self 標記（見 parseFunctionBody 同名分支）
+				if paramName == "self" &&
+					(p.currentToken.Type == lexer.RPAREN || p.currentToken.Type == lexer.COMMA) {
+					def.SelfMutable = true
+					def.Results = append(def.Results, &Parameter{Token: paramToken, Name: "self"})
+					if p.currentToken.Type == lexer.RPAREN {
+						break
+					}
+					p.nextToken()
+					continue
+				}
+
 				paramType := ""
 				isOption := false
 				if p.currentToken.Type == lexer.QUESTION {
@@ -553,13 +592,8 @@ func (p *Parser) parseArrayTypeMethodDefinition() Statement {
 		p.nextToken()
 	}
 
-	// 插入 self 作為首個輸出參數（out-param）
-	selfParam := &Parameter{
-		Token: elemToken,
-		Name:  "self",
-		Type:  buildType(arrayType, elemToken),
-	}
-	def.Results = append([]*Parameter{selfParam}, def.Results...)
+	// 插入 self 接收者槽（顯式 self 時帶型別，否則隱含唯讀接收者）
+	finalizeMethodSelf(def, arrayType, elemToken)
 
 	return def
 }
@@ -1796,18 +1830,31 @@ func (p *Parser) parseFunctionBody(def *FunctionDefinition) {
 				paramToken := p.currentToken
 				p.nextToken()
 
-				// 支援 ?type、[]type 切片、[N]type 陣列、[?]type、fn (...) 函式型別作為結果類型
-				paramTypeParsed, ok := p.parseParamTypeAfterName()
-				if !ok {
-					return
-				}
+				// 顯式 self 標記：輸出位置裸寫 `self`（不帶型別）表示此方法被授權
+				// 修改接收者。`self` 的實際型別由方法定義的包裝層從接收者型別補上。
+				// 它必須是結果列表的第一項；型別省略是刻意設計（接收者型別只有
+				// 包装層知道），所以此處不能走 parseParamTypeAfterName。
+				if paramName == "self" &&
+					(p.currentToken.Type == lexer.RPAREN || p.currentToken.Type == lexer.COMMA) {
+					def.SelfMutable = true
+					def.Results = append(def.Results, &Parameter{Token: paramToken, Name: "self"})
+					if p.currentToken.Type == lexer.RPAREN {
+						break
+					}
+					// p.currentToken == COMMA：交給下方逗號處理
+				} else {
+					// 支援 ?type、[]type 切片、[N]type 陣列、[?]type、fn (...) 函式型別作為結果類型
+					paramTypeParsed, ok := p.parseParamTypeAfterName()
+					if !ok {
+						return
+					}
 
-				param := &Parameter{
-					Token: paramToken,
-					Name:  paramName,
-					Type:  paramTypeParsed,
+					def.Results = append(def.Results, &Parameter{
+						Token: paramToken,
+						Name:  paramName,
+						Type:  paramTypeParsed,
+					})
 				}
-				def.Results = append(def.Results, param)
 
 				if p.currentToken.Type == lexer.RPAREN {
 					break
@@ -2148,13 +2195,8 @@ func (p *Parser) parseColonMethodDefinition(structToken lexer.Token) Statement {
 		p.methodStructStack = p.methodStructStack[:len(p.methodStructStack)-1]
 	}
 
-	// Insert self as first output parameter (out-param)
-	selfParam := &Parameter{
-		Token: structToken,
-		Name:  "self",
-		Type:  buildType(structToken.Literal, structToken),
-	}
-	def.Results = append([]*Parameter{selfParam}, def.Results...)
+	// 接收者槽：顯式 self 帶型別，否則隱含唯讀接收者
+	finalizeMethodSelf(def, structToken.Literal, structToken)
 
 	return def
 }

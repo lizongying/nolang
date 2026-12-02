@@ -77,7 +77,7 @@ unix-listener {
 ; path: socket 檔案路徑（如 '/tmp/myapp.sock'）
 ; ok: true=socket 已建立並進入監聽，false=系統呼叫失敗（fd 保持 -1）
 ; [listen](#unix.unix-listener.listen)
-unix-listener.listen = (path str) (ok bool) {
+unix-listener.listen = (path str) (self, ok bool) {
     ok = false
     .fd = -1
     .path = path
@@ -155,7 +155,7 @@ unix-listener.accept-with-timeout = (timeout-ms i64) (c ?unix-conn) {
 
 ; 關閉監聽 socket（不自動刪除 socket 檔案）
 ; [close](#unix.unix-listener.close)
-unix-listener.close = () {
+unix-listener.close = () (self) {
     .fd >= 0 -> {
         fs.close(.fd)
         .fd = -1
@@ -190,7 +190,7 @@ unix-conn {
 ; path: socket 檔案路徑（如 '/tmp/myapp.sock'）
 ; ok: true=已連上，false=系統呼叫失敗（fd 保持 -1）
 ; [dial](#unix.unix-conn.dial)
-unix-conn.dial = (path str) (ok bool) {
+unix-conn.dial = (path str) (self, ok bool) {
     ok = false
     .fd = -1
     fd = unix-dial(path)
@@ -298,7 +298,7 @@ unix-conn.recv-with-timeout = (buf str, n i64, timeout-ms i64) (read-n i64) {
 
 ; 關閉連接
 ; [close](#unix.unix-conn.close)
-unix-conn.close = () {
+unix-conn.close = () (self) {
     .fd >= 0 -> {
         fs.close(.fd)
         .fd = -1

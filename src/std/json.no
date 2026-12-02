@@ -139,7 +139,7 @@ clone-tree = (src pool, idx i64) (out json) {
 
 ; 初始化節點池（堆 vec 需在使用前先初始化為非 nil，方能安全 push）
 ; [init](#json.pool.init)
-pool.init = () {
+pool.init = () (self) {
     .nodes = with-len(0)
     .strs = with-len(0)
     .ec = with-len(0)
@@ -159,7 +159,7 @@ pool.init = () {
 ; 分配新節點，返回索引（堆 vec 自動擴容，不再有池滿上限）
 ; idx: 新節點索引（kind=null、無子節點；堆 vec 自動擴容，不會失敗）
 ; [alloc](#json.pool.alloc)
-pool.alloc = () (idx i64) {
+pool.alloc = () (self, idx i64) {
     idx = .nodes.len()
     v value
     v.kind = JSON-KIND-NULL
@@ -235,7 +235,7 @@ pool.add-child = (node-idx i64, child-idx i64, key str) {
 ; next-pos: 值之後下一個位元組位置
 ; ok: true=解析成功
 ; [parse](#json.pool.parse)
-pool.parse = (s str, pos i64) (node-idx i64, next-pos i64, ok bool) {
+pool.parse = (s str, pos i64) (self, node-idx i64, next-pos i64, ok bool) {
     ok = false
     node-idx = -1
     sn = s.len-bytes()
@@ -943,7 +943,7 @@ pool.set-key = (obj-idx i64, key str, val-idx i64) (ok bool) {
 ; node-idx: 來源池中的子樹根索引
 ; dst-idx: 接收者池中的新根索引（-1=來源索引無效）
 ; [copy-tree](#json.pool.copy-tree)
-pool.copy-tree = (src pool, node-idx i64) (dst-idx i64) {
+pool.copy-tree = (src pool, node-idx i64) (self, dst-idx i64) {
     dst-idx = -1
     node-idx < 0 || node-idx >= src.count -> return
 
@@ -1591,7 +1591,7 @@ json.alloc-node = () (idx i64) {
 ; val-idx: 值節點索引（須屬本池）
 ; ok: true=已寫入；false=root 非物件（root 為 null 時原地提升為物件）
 ; [set](#json.set)
-json.set = (key str, val-idx i64) (ok bool) {
+json.set = (key str, val-idx i64) (self, ok bool) {
     ok = false
     .root < 0 -> {
 
@@ -1620,7 +1620,7 @@ json.set = (key str, val-idx i64) (ok bool) {
 ; val: 字串值
 ; ok: true=已寫入（同 json.set 的 root 判定）
 ; [set-str](#json.set-str)
-json.set-str = (key str, val str) (ok bool) {
+json.set-str = (key str, val str) (self, ok bool) {
     ok = false
     idx = .alloc-node()
 
@@ -1645,7 +1645,7 @@ json.set-str = (key str, val str) (ok bool) {
 ; val: 數值（寫入節點 num-val，整數小數皆以 f64 存放）
 ; ok: true=已寫入
 ; [set-num](#json.set-num)
-json.set-num = (key str, val f64) (ok bool) {
+json.set-num = (key str, val f64) (self, ok bool) {
     ok = false
     idx = .alloc-node()
     idx < 0 -> return
@@ -1662,7 +1662,7 @@ json.set-num = (key str, val f64) (ok bool) {
 ; val: 整數值
 ; ok: true=已寫入
 ; [set-i64](#json.set-i64)
-json.set-i64 = (key str, val i64) (ok bool) {
+json.set-i64 = (key str, val i64) (self, ok bool) {
     f = val.to-f64()
     ok = .set-num(key, f)
 }
@@ -1675,7 +1675,7 @@ json.set-i64 = (key str, val i64) (ok bool) {
 ; val: 要寫入的布林值（true / false）
 ; ok: true=已掛到物件節點；false=分配節點失敗或掛接失敗
 ; [set-bool](#json.set-bool)
-json.set-bool = (key str, val bool) (ok bool) {
+json.set-bool = (key str, val bool) (self, ok bool) {
     ok = false
     idx = .alloc-node()
     idx < 0 -> return
@@ -1691,7 +1691,7 @@ json.set-bool = (key str, val bool) (ok bool) {
 ; key: 鍵名
 ; ok: true=已寫入 null 子節點
 ; [set-null](#json.set-null)
-json.set-null = (key str) (ok bool) {
+json.set-null = (key str) (self, ok bool) {
     ok = false
     idx = .alloc-node()
     idx < 0 -> return
@@ -1744,7 +1744,7 @@ json.arr-len = () (n i64) {
 ; child-idx: 值節點索引（須屬本池）
 ; ok: true=已附加；false=根非陣列或索引無效（不改變 child-idx 指向的節點）
 ; [arr-push-idx](#json.arr-push-idx)
-json.arr-push-idx = (child-idx i64) (ok bool) {
+json.arr-push-idx = (child-idx i64) (self, ok bool) {
     ok = false
     .root < 0 -> {
 
@@ -1773,7 +1773,7 @@ json.arr-push-idx = (child-idx i64) (ok bool) {
 ; val: 元素 json（其根子樹先深拷貝進本池，再以空鍵附加）
 ; ok: true=已附加；false=val 根索引無效
 ; [arr-push](#json.arr-push)
-json.arr-push = (val json) (ok bool) {
+json.arr-push = (val json) (self, ok bool) {
     ok = false
     val.root < 0 || val.root >= val.pool.count -> return
 
@@ -1795,7 +1795,7 @@ json.arr-push = (val json) (ok bool) {
 ; val: 字串值
 ; ok: true=已附加為字串元素
 ; [arr-push-str](#json.arr-push-str)
-json.arr-push-str = (val str) (ok bool) {
+json.arr-push-str = (val str) (self, ok bool) {
     ok = false
     idx = .alloc-node()
 
@@ -1817,7 +1817,7 @@ json.arr-push-str = (val str) (ok bool) {
 ; val: 數值（寫入節點 num-val，整數小數皆以 f64 存放）
 ; ok: true=已附加為數字元素
 ; [arr-push-num](#json.arr-push-num)
-json.arr-push-num = (val f64) (ok bool) {
+json.arr-push-num = (val f64) (self, ok bool) {
     ok = false
     idx = .alloc-node()
 
@@ -1832,7 +1832,7 @@ json.arr-push-num = (val f64) (ok bool) {
 ; val: 要附加的布林值（true / false）
 ; ok: true=已作為布林元素附加到陣列末尾；false=分配節點或 push 失敗
 ; [arr-push-bool](#json.arr-push-bool)
-json.arr-push-bool = (val bool) (ok bool) {
+json.arr-push-bool = (val bool) (self, ok bool) {
     ok = false
     idx = .alloc-node()
 
@@ -2021,7 +2021,7 @@ json.delete-key = (key str) (ok bool) {
 ; val: 值 json（先深拷貝進臨時新池再轉拷進本池，故自引用 j.set(k, j) 亦安全）
 ; ok: true=已寫入；false=val 根索引無效
 ; [set-key](#json.set-key)
-json.set-key = (key str, val json) (ok bool) {
+json.set-key = (key str, val json) (self, ok bool) {
     ok = false
     val.root < 0 || val.root >= val.pool.count -> return
     .root < 0 -> {

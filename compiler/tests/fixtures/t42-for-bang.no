@@ -3,7 +3,7 @@ worker {
     flag bool
 }
 
-worker.loops = () {
+worker.loops = () (self) {
     .i = 0
 
     ; `!! { }` 恆真無限循環

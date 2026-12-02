@@ -1056,6 +1056,13 @@ type FunctionDefinition struct {
 	// parser 在方法定義位置顯式設定此欄位，formatter 直接讀取以跳過隱式 self 參數，
 	// 避免依賴 `strings.Contains(Name, ".")` 的字串子串啟發式。
 	IsMethodDef bool
+	// SelfMutable 標記此方法在源碼的輸出位置顯式宣告了 `self`（如
+	// `t.m = () (self) { ... }` 或 `t.m = () (self, out i64) { ... }`），
+	// 因而被授權修改接收者。未宣告時方法體仍可**讀取** self（內部 receiver
+	// 槽照常插入 Results[0] 供 ABI 別名使用），但任何寫入 self 都必須報錯。
+	// 由 parser 在解析結果列表時設定；formatter 據此決定是否輸出這個 self，
+	// checker/vet 據此校驗方法體內的 self 寫入。
+	SelfMutable bool
 	// IsSkipNamingCheck 為 true 時跳過 checkNaming 命名規範檢查。
 	// 用於標記編譯器自動生成的函式（如單態化、重載 mangling），
 	// 這些函式名包含下劃線等特殊字元，不受命名規範約束。

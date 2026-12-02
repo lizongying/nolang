@@ -449,7 +449,7 @@ build-frame = (opcode i64, data str, mask bool, mask-key str) (frame str) {
 ; port: 監聽埠號
 ; 返回 ok: true=成功
 ; [listen](#ws.server.listen)
-server.listen = (host str, port i64) (ok bool) {
+server.listen = (host str, port i64) (self, ok bool) {
     ok = false
     .fd = -1
     .host = host
@@ -486,7 +486,7 @@ server.accept = () (c ?server-conn) {
 
 ; 關閉 WebSocket 服務端
 ; [close](#ws.server.close)
-server.close = () {
+server.close = () (self) {
     .fd >= 0 -> {
         fs.close(.fd)
         .fd = -1
@@ -500,7 +500,7 @@ server.close = () {
 ; 讀取客戶端 HTTP 升級請求，驗證必要標頭，發送 101 回應。
 ; 成功時設置 .connected = true。
 ; [handshake](#ws.server-conn.handshake)
-server-conn.handshake = () {
+server-conn.handshake = () (self) {
     .fd < 0 -> return
     cr = '\r'
     lf = '\n'
@@ -645,7 +645,7 @@ server-conn.handshake = () {
 ; data: 訊息內容
 ; 返回 ok: true=成功
 ; [send](#ws.server-conn.send)
-server-conn.send = (opcode i64, data str) (ok bool) {
+server-conn.send = (opcode i64, data str) (self, ok bool) {
     ok = false
     .connected == false -> return
     empty-key = ''
@@ -662,7 +662,7 @@ server-conn.send = (opcode i64, data str) (ok bool) {
 ; data: 訊息內容
 ; 返回 ok: true=成功
 ; [send-text](#ws.server-conn.send-text)
-server-conn.send-text = (data str) (ok bool) {
+server-conn.send-text = (data str) (self, ok bool) {
     ok = .send(WS-OP-TEXT, data)
 }
 
@@ -670,7 +670,7 @@ server-conn.send-text = (data str) (ok bool) {
 ; data: 訊息內容
 ; 返回 ok: true=成功
 ; [send-binary](#ws.server-conn.send-binary)
-server-conn.send-binary = (data str) (ok bool) {
+server-conn.send-binary = (data str) (self, ok bool) {
     ok = .send(WS-OP-BINARY, data)
 }
 
@@ -678,7 +678,7 @@ server-conn.send-binary = (data str) (ok bool) {
 ; data: ping 內容
 ; 返回 ok: true=成功
 ; [send-ping](#ws.server-conn.send-ping)
-server-conn.send-ping = (data str) (ok bool) {
+server-conn.send-ping = (data str) (self, ok bool) {
     ok = .send(WS-OP-PING, data)
 }
 
@@ -686,7 +686,7 @@ server-conn.send-ping = (data str) (ok bool) {
 ; data: pong 內容
 ; 返回 ok: true=成功
 ; [send-pong](#ws.server-conn.send-pong)
-server-conn.send-pong = (data str) (ok bool) {
+server-conn.send-pong = (data str) (self, ok bool) {
     ok = .send(WS-OP-PONG, data)
 }
 
@@ -695,7 +695,7 @@ server-conn.send-pong = (data str) (ok bool) {
 ; reason: 關閉原因
 ; 返回 ok: true=成功
 ; [send-close](#ws.server-conn.send-close)
-server-conn.send-close = (close-code i64, reason str) (ok bool) {
+server-conn.send-close = (close-code i64, reason str) (self, ok bool) {
     ok = false
     .connected == false -> return
 
@@ -723,7 +723,7 @@ server-conn.send-close = (close-code i64, reason str) (ok bool) {
 ;   nil = 連線已關閉
 ;   err = 錯誤
 ; [recv](#ws.server-conn.recv)
-server-conn.recv = () (msg ?message) {
+server-conn.recv = () (self, msg ?message) {
     msg = nil
     .connected == false -> {
         msg = err('not connected')
@@ -1009,7 +1009,7 @@ server-conn.recv = () (msg ?message) {
 ;       需要完整分片重組時仍請使用阻塞版 recv。
 ; msg: ok=本次輪詢已湊齊的完整訊息；nil=暫無資料或 frame 尚未收齊；err=連線關閉或錯誤
 ; [recv-nb](#ws.server-conn.recv-nb)
-server-conn.recv-nb = () (msg ?message) {
+server-conn.recv-nb = () (self, msg ?message) {
     msg = nil
     .connected == false -> {
         msg = err('not connected')
@@ -1244,7 +1244,7 @@ server-conn.is-connected = () (yes bool) {
 
 ; 關閉客戶端連接
 ; [close](#ws.server-conn.close)
-server-conn.close = () {
+server-conn.close = () (self) {
     .fd >= 0 -> {
         fs.close(.fd)
         .fd = -1
@@ -1260,7 +1260,7 @@ server-conn.close = () {
 ; data: 訊息內容
 ; 返回 ok: true=成功
 ; [send](#ws.client.send)
-client.send = (opcode i64, data str) (ok bool) {
+client.send = (opcode i64, data str) (self, ok bool) {
     ok = false
     .connected == false -> return
 
@@ -1308,7 +1308,7 @@ client.send = (opcode i64, data str) (ok bool) {
 ; data: 文字內容
 ; ok: true=發送成功
 ; [send-text](#ws.client.send-text)
-client.send-text = (data str) (ok bool) {
+client.send-text = (data str) (self, ok bool) {
     ok = .send(WS-OP-TEXT, data)
 }
 
@@ -1316,7 +1316,7 @@ client.send-text = (data str) (ok bool) {
 ; data: 二進位內容（位元組序列）
 ; ok: true=發送成功
 ; [send-binary](#ws.client.send-binary)
-client.send-binary = (data str) (ok bool) {
+client.send-binary = (data str) (self, ok bool) {
     ok = .send(WS-OP-BINARY, data)
 }
 
@@ -1324,7 +1324,7 @@ client.send-binary = (data str) (ok bool) {
 ; data: ping 載荷（對方會原樣回 pong）
 ; ok: true=發送成功
 ; [send-ping](#ws.client.send-ping)
-client.send-ping = (data str) (ok bool) {
+client.send-ping = (data str) (self, ok bool) {
     ok = .send(WS-OP-PING, data)
 }
 
@@ -1332,7 +1332,7 @@ client.send-ping = (data str) (ok bool) {
 ; data: pong 載荷（通常原樣回傳收到的 ping 載荷）
 ; ok: true=發送成功
 ; [send-pong](#ws.client.send-pong)
-client.send-pong = (data str) (ok bool) {
+client.send-pong = (data str) (self, ok bool) {
     ok = .send(WS-OP-PONG, data)
 }
 
@@ -1341,7 +1341,7 @@ client.send-pong = (data str) (ok bool) {
 ; reason: 關閉原因
 ; 返回 ok: true=成功
 ; [send-close](#ws.client.send-close)
-client.send-close = (close-code i64, reason str) (ok bool) {
+client.send-close = (close-code i64, reason str) (self, ok bool) {
     ok = false
     .connected == false -> return
 
@@ -1367,7 +1367,7 @@ client.send-close = (close-code i64, reason str) (ok bool) {
 ;   nil = 連線已關閉
 ;   err = 錯誤
 ; [recv](#ws.client.recv)
-client.recv = () (msg ?message) {
+client.recv = () (self, msg ?message) {
     msg = nil
     .connected == false -> {
         msg = err('not connected')
@@ -1736,7 +1736,7 @@ client.is-connected = () (yes bool) {
 
 ; 關閉連線
 ; [close](#ws.client.close)
-client.close = () {
+client.close = () (self) {
     {
         .use-tls -> .tls-c.close()
 

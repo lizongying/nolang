@@ -80,7 +80,7 @@ conn {
 ; pos: 本次影格標頭在 data 中的起始位移
 ; next-pos: ok=標頭之後的位移, nil=資料不足/解析失敗
 ; [parse](#http2.frame.parse)
-frame.parse = (data str, pos i64) (next-pos ?i64) {
+frame.parse = (data str, pos i64) (self, next-pos ?i64) {
     next-pos = nil
 
     #{overflow=wrap}
@@ -202,7 +202,7 @@ frame.serialize = (buf str, pos i64) (next-pos i64) {
 
 ; 初始化連線狀態
 ; [init](#http2.conn.init)
-conn.init = () {
+conn.init = () (self) {
     .fd = -1
     .next-stream-id = HTTP2-INITIAL-STREAM-ID
     .send-window = HTTP2-DEFAULT-WINDOW
@@ -590,7 +590,7 @@ connect-tls = (host str, port i64) (conn ?conn) {
 
 ; 關閉連線（自動處理 TLS/明文）
 ; [close](#http2.conn.close)
-conn.close = () {
+conn.close = () (self) {
     {
         .use-tls -> .tls-c.close()
 
@@ -612,7 +612,7 @@ conn.close = () {
 ; resp-n: 回應主體的位元組長度
 ; ok: true=請求順利完成, false=連線/解析失敗
 ; [request](#http2.conn.request)
-conn.request = (method str, path str, host str, body str) (names [32]str, values [32]str, header-count i64, resp-body str, resp-n i64, ok bool) {
+conn.request = (method str, path str, host str, body str) (self, names [32]str, values [32]str, header-count i64, resp-body str, resp-n i64, ok bool) {
     ok = false
     header-count = 0
     resp-n = 0

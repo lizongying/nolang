@@ -62,8 +62,9 @@ func NarrowConfig(cfg nfmt.ParseConfig) nfmt.ParseConfig {
 
 // Format 對 src 執行一次格式化。回傳值可直接作為輸出 / TextEdit.NewText。
 //
-// perrs 只在「解析失敗、退回純排版」時非空：CLI 用它把錯誤報給使用者並拒絕
-// 寫檔，LSP 則直接忽略（存檔格式化不該因為檔案有錯就整個失敗）。
+// perrs 在「解析失敗、退回純排版」或「self 可寫性違規」時非空：CLI 用它把
+// 錯誤報給使用者並拒絕寫檔，LSP 則直接忽略（存檔格式化不該因為檔案有錯就
+// 整個失敗）。
 func Format(src string, cfg nfmt.ParseConfig, opt Options) (string, []string) {
 	effective := cfg
 	if !opt.CrossModuleSignatures {
@@ -92,6 +93,12 @@ func Format(src string, cfg nfmt.ParseConfig, opt Options) (string, []string) {
 	}
 	if program == nil || len(program.Statements) == 0 {
 		return fallback()
+	}
+
+	// 方法未宣告 (self) 卻修改接收者：fmt 與 vet 共用同一份判定。surface AST
+	// （SkipLowering）保留 `.method()` 原形，正好是fmt需要檢查的形狀。
+	if selfMutErrs := checker.SelfMutFormatErrors(program); len(selfMutErrs) > 0 {
+		return src, selfMutErrs
 	}
 
 	ext := checker.ExternSigTablesFromConfig(effective)

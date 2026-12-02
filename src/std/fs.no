@@ -689,7 +689,7 @@ file.write = (data []byte, n i64) (written i64) {
 ; 標準檔案（STDIN/STDOUT/STDERR）不會被關閉
 ; ok: true=已成功關閉（fd 隨後重設為 -1；標準流與重複關閉為 false）
 ; [close](#fs.file.close)
-file.close = () (ok bool) {
+file.close = () (self, ok bool) {
     {
         .fd < 0 -> {
             ok = false
@@ -967,7 +967,7 @@ write-bytes = (p str, data []byte) (ok ?bool) {
 ; n: 要追加的位元組數
 ; success: true=新資料已寫入檔尾（written == n）
 ; [append](#fs.file.append)
-file.append = (data str, n i64) (success bool) {
+file.append = (data str, n i64) (self, success bool) {
     success = false
     .fd < 0 -> return
     save-path = .path

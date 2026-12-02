@@ -87,7 +87,7 @@ ip-addr {
 ; s: 點分十進位字串（四段以 '.' 分隔，每段 0~255）
 ; ok: true=解析成功且四段已寫入 a/b/c/d，false=格式非法（此時欄位已清零）
 ; [parse](#ip.ip-addr.parse)
-ip-addr.parse = (s str) (ok bool) {
+ip-addr.parse = (s str) (self, ok bool) {
     r-s = s
     ok = false
     .a = 0
@@ -194,7 +194,7 @@ ip-addr.to-u32 = () (v i64) {
 ; 從 32 位無號整數建立
 ; v: 32 位無號整數值（按大端序拆為四段：a=v>>24、b=v>>16、c=v>>8、d=v，逐段掩碼 255）
 ; [from-u32](#ip.ip-addr.from-u32)
-ip-addr.from-u32 = (v i64) {
+ip-addr.from-u32 = (v i64) (self) {
     .a = (v >> 24) & 255
     .b = (v >> 16) & 255
     .c = (v >> 8) & 255

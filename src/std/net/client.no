@@ -42,7 +42,7 @@ client {
 ; port: 目標伺服器埠號
 ; ok: true=已建立 TCP 連接，false=撥號失敗
 ; [connect](#client.client.connect)
-client.connect = (host str, port i64) (ok bool) {
+client.connect = (host str, port i64) (self, ok bool) {
     ok = false
     .host = host
     .port = port
@@ -55,7 +55,7 @@ client.connect = (host str, port i64) (ok bool) {
 ; 先關閉舊連接（避免 fd 洩漏），再重新 dial
 ; ok: 以先前記錄的 host/port 重新撥號成功時為 true（未記錄過則直接返回 false）
 ; [reconnect](#client.client.reconnect)
-client.reconnect = () (ok bool) {
+client.reconnect = () (self, ok bool) {
     ok = false
     .host.len-bytes() == 0 -> return
     .connected -> {
@@ -135,7 +135,7 @@ client.is-connected = () (yes bool) {
 
 ; 關閉連接並重置狀態
 ; [close](#client.client.close)
-client.close = () {
+client.close = () (self) {
     .connected -> {
         .c.close()
         .connected = false

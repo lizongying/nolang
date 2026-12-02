@@ -157,7 +157,7 @@ listener {
 ; 返回 ok=true=成功
 ; ok: true=已綁定並開始監聽（失敗時 fd 保持 -1）
 ; [listen](#net.listener.listen)
-listener.listen = (host str, port i64) (ok bool) {
+listener.listen = (host str, port i64) (self, ok bool) {
     ok = false
     .fd = -1
     fd = net-listen(host, port)
@@ -182,7 +182,7 @@ listener.accept = () (c ?conn) {
 
 ; 關閉監聽 socket
 ; [close](#net.listener.close)
-listener.close = () {
+listener.close = () (self) {
     .fd >= 0 -> {
         fs.close(.fd)
         .fd = -1
@@ -212,7 +212,7 @@ conn {
 ; 返回 ok=true=成功
 ; ok: true=連接建立成功（fd 已寫入 .fd）
 ; [dial](#net.conn.dial)
-conn.dial = (host str, port i64) (ok bool) {
+conn.dial = (host str, port i64) (self, ok bool) {
     ok = false
     .fd = -1
     fd = net-dial(host, port)
@@ -292,7 +292,7 @@ conn.recv-all = () (content str, total i64) {
 
 ; 關閉連接
 ; [close](#net.conn.close)
-conn.close = () {
+conn.close = () (self) {
     .fd >= 0 -> {
         fs.close(.fd)
         .fd = -1
@@ -407,7 +407,7 @@ udp-conn {
 ; 返回 ok=true=成功
 ; ok: true=UDP socket 建立成功
 ; [open](#net.udp-conn.open)
-udp-conn.open = () (ok bool) {
+udp-conn.open = () (self, ok bool) {
     ok = false
     .fd = net-udp-open()
     .fd < 0 -> return
@@ -469,7 +469,7 @@ udp-conn.recv-bytes = (buf []byte, n i64) (read-n i64) {
 
 ; 關閉 UDP socket
 ; [close](#net.udp-conn.close)
-udp-conn.close = () {
+udp-conn.close = () (self) {
     .fd >= 0 -> {
         fs.close(.fd)
         .fd = -1
@@ -651,7 +651,7 @@ enc-conn {
 ; c: 底層 TCP 連接
 ; key: AES-256 金鑰
 ; [init](#net.enc-conn.init)
-enc-conn.init = (c conn, key [32]byte) {
+enc-conn.init = (c conn, key [32]byte) (self) {
     .underlying = c
     .key = key
     .send-seq = 0
@@ -663,7 +663,7 @@ enc-conn.init = (c conn, key [32]byte) {
 ; 返回 iv: 12 位元組 IV
 ; iv: 12 位元組 IV（前 4 位元組為遞增的發送序號，後 8 位元組取自隨機數）
 ; [gen-iv](#net.enc-conn.gen-iv)
-enc-conn.gen-iv = () (iv [12]byte) {
+enc-conn.gen-iv = () (self, iv [12]byte) {
 
     #{overflow=wrap}
     .send-seq = .send-seq + 1: {
@@ -696,7 +696,7 @@ enc-conn.gen-iv = () (iv [12]byte) {
 ; data: 明文資料
 ; 返回 ok: true=成功
 ; [send-encrypted](#net.enc-conn.send-encrypted)
-enc-conn.send-encrypted = (data str) (ok bool) {
+enc-conn.send-encrypted = (data str) (self, ok bool) {
     ok = false
     .underlying.fd < 0 -> return
 
@@ -937,7 +937,7 @@ icmp-conn {
 ; 返回 ok=true=成功
 ; ok: true=socket 建立成功（並記錄 ident 與序號起點）
 ; [open](#net.icmp-conn.open)
-icmp-conn.open = () (ok bool) {
+icmp-conn.open = () (self, ok bool) {
     ok = false
     .fd = net-icmp-open()
     .fd < 0 -> return
@@ -948,7 +948,7 @@ icmp-conn.open = () (ok bool) {
 
 ; 關閉 ICMP socket
 ; [close](#net.icmp-conn.close)
-icmp-conn.close = () {
+icmp-conn.close = () (self) {
     .fd >= 0 -> {
         fs.close(.fd)
         .fd = -1
@@ -1114,7 +1114,7 @@ icmp-checksum = (data []byte, len i64) (checksum i64) {
 ; timeout-ms: 逾時毫秒數
 ; 返回 rtt: ok=往返延遲（微秒）, nil=失敗
 ; [ping-once](#net.icmp-conn.ping-once)
-icmp-conn.ping-once = (host str, timeout-ms i64) (rtt ?i64) {
+icmp-conn.ping-once = (host str, timeout-ms i64) (self, rtt ?i64) {
     rtt = nil
     .fd < 0 -> return
 
@@ -1244,7 +1244,7 @@ icmp-conn.ping-once = (host str, timeout-ms i64) (rtt ?i64) {
 ; count: ping 次數
 ; timeout-ms: 每次逾時毫秒數（預設 1000）
 ; [ping-host](#net.icmp-conn.ping-host)
-icmp-conn.ping-host = (host str, count i64, timeout-ms i64) {
+icmp-conn.ping-host = (host str, count i64, timeout-ms i64) (self) {
     i <- [0..count): {
         r ?i64 = .ping-once(host, timeout-ms)
         r: {

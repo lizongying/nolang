@@ -51,7 +51,7 @@ set.init = (data []t) (s set) {
 ; val: 要加入的元素
 ; 返回 new-size: 新的大小
 ; [add](#set.add)
-set.add = (val t) (new-size i64) {
+set.add = (val t) (self, new-size i64) {
     sz = .size
 
     ; 已存在則不重複加入
@@ -96,7 +96,7 @@ set.add = (val t) (new-size i64) {
 ; val: 要移除的元素
 ; 返回 new-size: 新的大小
 ; [remove](#set.remove)
-set.remove = (val t) (new-size i64) {
+set.remove = (val t) (self, new-size i64) {
     sz = .size
     idx = -1
     i <- [0..sz): {
@@ -155,7 +155,7 @@ set.contains = (val t) (yes bool) {
 ; osize: 另一個集合的元素數量
 ; 返回 new-size: 聯集後的大小
 ; [union](#set.union)
-set.union = (other []t, osize i64) (new-size i64) {
+set.union = (other []t, osize i64) (self, new-size i64) {
     j <- [0..osize): {
         ov = other[j]: {
             ok -> it

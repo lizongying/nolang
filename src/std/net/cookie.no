@@ -352,7 +352,7 @@ build-header = (names [16]str, values [16]str, count i64) (out str) {
 ; path: 所屬路徑前綴
 ; max-age: 最大存活秒數（-1=未設定，由會話級別決定生命週期）
 ; [set](#cookie.jar.set)
-jar.set = (name str, value str, domain str, path str, max-age i64) {
+jar.set = (name str, value str, domain str, path str, max-age i64) (self) {
 
     ; 檢查是否已存在同名 Cookie
     i <- [0..self.count): {
@@ -456,7 +456,7 @@ jar.get = (name str, domain str, path str) (val ?str) {
 ; domain: 所屬域名（須精確相符）
 ; path: 所屬路徑（須精確相符；name/domain/path 三者全等才刪除）
 ; [delete](#cookie.jar.delete)
-jar.delete = (name str, domain str, path str) {
+jar.delete = (name str, domain str, path str) (self) {
     i <- [0..self.count): {
         {
             nm ?= .names[i]
@@ -553,7 +553,7 @@ jar.build-header = (domain str, path str) (out str) {
 ; domain: 回應來源域名（作為儲存 Cookie 的歸屬域名）
 ; path: 回應來源路徑（作為儲存 Cookie 的歸屬路徑）
 ; [parse-response](#cookie.jar.parse-response)
-jar.parse-response = (set-cookie-str str, domain str, path str) {
+jar.parse-response = (set-cookie-str str, domain str, path str) (self) {
     c = parse-set(set-cookie-str)
     c.valid == false -> return
 
@@ -590,7 +590,7 @@ jar.parse-response = (set-cookie-str str, domain str, path str) {
 
 ; 清空 Cookie Jar
 ; [clear](#cookie.jar.clear)
-jar.clear = () {
+jar.clear = () (self) {
     .count = 0
 }
 
@@ -710,7 +710,7 @@ cookie-verify = (name str, signed-value str, key []byte) (ok bool, value str) {
 ; max-age: 最大存活秒數（-1=未設定）
 ; key: HMAC-SHA256 簽名金鑰
 ; [set-signed](#cookie.jar.set-signed)
-jar.set-signed = (name str, value str, domain str, path str, max-age i64, key []byte) {
+jar.set-signed = (name str, value str, domain str, path str, max-age i64, key []byte) (self) {
     signed-value = cookie-sign(name, value, key)
     .set(name, signed-value, domain, path, max-age)
 }

@@ -352,6 +352,21 @@ var lintSteps = []lintStep{
 	{"match-subject-parens", true, runLintMatchSubjectParens},
 	{"parser-warnings", true, runLintParserWarnings},
 	{"trailing-comments", true, runLintTrailingComments},
+	{"self-mutation", true, runLintSelfMutation},
+}
+
+// runLintSelfMutation — 方法未宣告 (self) 卻修改接收者（寫欄位 / 整體賦值 /
+// 呼叫可變方法）時報 ERROR。見 self_mut.go。
+func runLintSelfMutation(program *parser.Program, opts LintOptions) []LintResult {
+	var results []LintResult
+	for _, v := range ValidateSelfMutation(program) {
+		results = append(results, LintResult{
+			Line: v.Line, Column: v.Column, File: v.File,
+			Severity: LintError, Source: "nolang-lint",
+			Message: selfMutMessage(v), TraceID: selfMutTraceID,
+		})
+	}
+	return results
 }
 
 // ── THIR 軌（surface=false）─────────────────────────────────────────────────────

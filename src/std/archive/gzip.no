@@ -35,7 +35,7 @@ bit-reader {
 ; 越界時返回 0，避免 DEFLATE 解碼器讀超時崩潰
 ; bit: 讀出的位元（0 或 1）；位元組耗盡後固定返回 0，不報錯
 ; [read-bit](#gzip.bit-reader.read-bit)
-bit-reader.read-bit = () (bit i64) {
+bit-reader.read-bit = () (self, bit i64) {
 
     #{overflow=wrap}
     .bit-cnt == 0 -> .pos < .data.len() -> {
@@ -66,7 +66,7 @@ bit-reader.read-bit = () (bit i64) {
 ; n: 要連續讀取的位元數
 ; v: 拼出的整數；先讀到的位元放在低位（第 i 個位元在位 i）
 ; [read-bits](#gzip.bit-reader.read-bits)
-bit-reader.read-bits = (n i64) (v i64) {
+bit-reader.read-bits = (n i64) (self, v i64) {
     v = 0
     i <- [0..n): {
         b = .read-bit()
@@ -76,7 +76,7 @@ bit-reader.read-bits = (n i64) (v i64) {
 
 ; 跳到下一個位元組邊界
 ; [skip-to-byte](#gzip.bit-reader.skip-to-byte)
-bit-reader.skip-to-byte = () {
+bit-reader.skip-to-byte = () (self) {
     .bit-cnt = 0
 }
 
@@ -84,7 +84,7 @@ bit-reader.skip-to-byte = () {
 ; 直接從 data[pos]、data[pos+1] 取值（不使用位元緩衝），並把 pos 前移 2。
 ; v: 解出的 0..65535 整數
 ; [read-u16-le](#gzip.bit-reader.read-u16-le)
-bit-reader.read-u16-le = () (v i64) {
+bit-reader.read-u16-le = () (self, v i64) {
     lo = .data[.pos]: {
         ok -> it
 

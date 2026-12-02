@@ -227,13 +227,13 @@ timer {
 
 ; 開始計時
 ; [start](#time.timer.start)
-timer.start = () {
+timer.start = () (self) {
     .start-ts = now-ms()
 }
 
 ; 停止計時
 ; [stop](#time.timer.stop)
-timer.stop = () {
+timer.stop = () (self) {
     .end-ts = now-ms()
 }
 

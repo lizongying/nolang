@@ -162,7 +162,7 @@ parser.eof = () (yes bool) {
 
 ; 前進一個字節
 ; [advance](#yaml.parser.advance)
-parser.advance = () {
+parser.advance = () (self) {
 
     #{overflow=wrap}
     .pos = .pos + 1: {
@@ -175,7 +175,7 @@ parser.advance = () {
 ; 消費一個換行（\n 或 \r\n）
 ; yes: 消費了一個換行；false=不在換行處，位置不變
 ; [newline](#yaml.parser.newline)
-parser.newline = () (yes bool) {
+parser.newline = () (self, yes bool) {
     yes = false
     c = .cur()
     c == 13 -> {
@@ -214,7 +214,7 @@ parser.at-eol = () (yes bool) {
 
 ; 跳過行內空格與制表符
 ; [skip-spaces](#yaml.parser.skip-spaces)
-parser.skip-spaces = () {
+parser.skip-spaces = () (self) {
     !! {
         c = .cur()
         c == 32 -> {
@@ -231,7 +231,7 @@ parser.skip-spaces = () {
 
 ; 跳過行尾空白與行注释（不消費換行）
 ; [skip-to-eol](#yaml.parser.skip-to-eol)
-parser.skip-to-eol = () {
+parser.skip-to-eol = () (self) {
     .skip-spaces()
     c = .cur()
     c == 35 -> {
@@ -295,7 +295,7 @@ parser.line-start-of = (i i64) (ls i64) {
 ; at-doc-marker 也都需要這個位置。
 ; ind: 當前行首個非空字符前的空格列數
 ; [indent-at](#yaml.parser.indent-at)
-parser.indent-at = () (ind i64) {
+parser.indent-at = () (self, ind i64) {
     .skip-spaces()
     ls = .line-start-of(.pos)
 
@@ -310,7 +310,7 @@ parser.indent-at = () (ind i64) {
 ; 記錄解析錯誤
 ; msg: 錯誤描述（存入解析器錯誤信息）
 ; [fail](#yaml.parser.fail)
-parser.fail = (msg str) {
+parser.fail = (msg str) (self) {
     .failed -> return
     .failed = true
     .err = msg
@@ -319,7 +319,7 @@ parser.fail = (msg str) {
 ; 記錄帶位置的解析錯誤
 ; msg: 錯誤描述（自動附加當前位置信息）
 ; [fail-at](#yaml.parser.fail-at)
-parser.fail-at = (msg str) {
+parser.fail-at = (msg str) (self) {
     .failed -> return
     .failed = true
 
@@ -1256,7 +1256,7 @@ parser.push-scalar = (text str, style i64, tag str, anchor str) (idx i64) {
 ; 讀取一個不含分隔符的裸 token
 ; out: 讀到的裸 token（遇空白/指示符即終止）
 ; [read-token](#yaml.parser.read-token)
-parser.read-token = () (out str) {
+parser.read-token = () (self, out str) {
     start = .pos
     !! {
         c = .cur()
@@ -1276,7 +1276,7 @@ parser.read-token = () (out str) {
 ; 讀取一個標簽（!!name / !name / !<verbatim> / !）
 ; out: 標簽全文（含 ! 前綴；裸 ! 返回 ';!'）
 ; [read-tag](#yaml.parser.read-tag)
-parser.read-tag = () (out str) {
+parser.read-tag = () (self, out str) {
     start = .pos
     .at(1) == 60 -> {
         .advance()
@@ -1319,7 +1319,7 @@ parser.read-tag = () (out str) {
 ; tag: 讀到的標簽（空串=無）
 ; anchor: 讀到的锚點名（空串=無；非空時已登記入锚點表）
 ; [parse-props](#yaml.parser.parse-props)
-parser.parse-props = () (tag str, anchor str) {
+parser.parse-props = () (self, tag str, anchor str) {
     tag = ''
     anchor = ''
     !! {
@@ -1567,7 +1567,7 @@ parser.looks-like-map-entry = () (yes bool) {
 
 ; 跳過空行與整行注释，停在下一行內容起始處
 ; [skip-blank-lines](#yaml.parser.skip-blank-lines)
-parser.skip-blank-lines = () {
+parser.skip-blank-lines = () (self) {
     !! {
         .eof() -> break
         save = .pos
@@ -1589,7 +1589,7 @@ parser.skip-blank-lines = () {
 ; 讀取當前位置到行尾的內容（去掉行尾空白與注释）
 ; out: 到行尾的文本（已去行尾空白與 # 注释）
 ; [read-line-content](#yaml.parser.read-line-content)
-parser.read-line-content = () (out str) {
+parser.read-line-content = () (self, out str) {
     start = .pos
     !! {
         .at-eol() -> break
@@ -1622,7 +1622,7 @@ parser.read-line-content = () (out str) {
 ; flow: true=流上下文（',' '}' ']' 亦終止）
 ; idx: 新建標量節點的池索引
 ; [parse-plain](#yaml.parser.parse-plain)
-parser.parse-plain = (cont-min i64, key-mode bool, flow bool) (idx i64) {
+parser.parse-plain = (cont-min i64, key-mode bool, flow bool) (self, idx i64) {
     start = .pos
     !! {
         .at-eol() -> break
@@ -1734,7 +1734,7 @@ parser.parse-plain = (cont-min i64, key-mode bool, flow bool) (idx i64) {
 ; 解析單引號標量
 ; idx: 新建標量節點的池索引
 ; [parse-single](#yaml.parser.parse-single)
-parser.parse-single = () (idx i64) {
+parser.parse-single = () (self, idx i64) {
     .advance()
     out = ''
     closed = false
@@ -1769,7 +1769,7 @@ parser.parse-single = () (idx i64) {
 ; 解析雙引號標量
 ; idx: 新建標量節點的池索引（轉義已處理）
 ; [parse-double](#yaml.parser.parse-double)
-parser.parse-double = () (idx i64) {
+parser.parse-double = () (self, idx i64) {
     .advance()
     raw = ''
     closed = false
@@ -1827,7 +1827,7 @@ parser.parse-double = () (idx i64) {
 ; 解析别名 *name
 ; idx: 别名指向的節點索引（-1=锚點不存在，已記錄錯誤）
 ; [parse-alias](#yaml.parser.parse-alias)
-parser.parse-alias = () (idx i64) {
+parser.parse-alias = () (self, idx i64) {
     .advance()
     name = .read-token()
     target = .anchor-id(name)
@@ -1862,7 +1862,7 @@ parser.parse-alias = () (idx i64) {
 ; cont-min: 塊內容必須達到的縮進列（由調用上下文傳入）
 ; idx: 新建塊標量節點的池索引
 ; [parse-block-scalar](#yaml.parser.parse-block-scalar)
-parser.parse-block-scalar = (cont-min i64) (idx i64) {
+parser.parse-block-scalar = (cont-min i64) (self, idx i64) {
     style = YAML-STYLE-LITERAL
     .cur() == 62 -> style = YAML-STYLE-FOLDED
     .advance()
@@ -2084,7 +2084,7 @@ parser.parse-block-scalar = (cont-min i64) (idx i64) {
 ; flow: true=流上下文
 ; idx: 解析出的節點池索引
 ; [parse-flow-node](#yaml.parser.parse-flow-node)
-parser.parse-flow-node = (cont-min i64, key-mode bool, flow bool) (idx i64) {
+parser.parse-flow-node = (cont-min i64, key-mode bool, flow bool) (self, idx i64) {
     tag = ''
     anchor = ''
     tag, anchor = .parse-props()
@@ -2130,7 +2130,7 @@ parser.parse-flow-node = (cont-min i64, key-mode bool, flow bool) (idx i64) {
 
 ; 流式上下文的空白——行內空格、換行與注释
 ; [skip-flow-ws](#yaml.parser.skip-flow-ws)
-parser.skip-flow-ws = () {
+parser.skip-flow-ws = () (self) {
     !! {
         .skip-spaces()
 
@@ -2153,7 +2153,7 @@ parser.skip-flow-ws = () {
 ; 解析 [a, b, ...]
 ; idx: 新建序列節點的池索引
 ; [parse-flow-seq](#yaml.parser.parse-flow-seq)
-parser.parse-flow-seq = () (idx i64) {
+parser.parse-flow-seq = () (self, idx i64) {
     .advance()
     kids []i64 = with-len(0)
     !! {
@@ -2212,7 +2212,7 @@ parser.parse-flow-seq = () (idx i64) {
 ; 解析 {k: v, ...}
 ; idx: 新建映射節點的池索引
 ; [parse-flow-map](#yaml.parser.parse-flow-map)
-parser.parse-flow-map = () (idx i64) {
+parser.parse-flow-map = () (self, idx i64) {
     .advance()
     keys []i64 = with-len(0)
     vals []i64 = with-len(0)
@@ -2292,7 +2292,7 @@ parser.parse-flow-map = () (idx i64) {
 ; parent-indent: 父键行縮進列（後續行須比它更深才視為值）
 ; idx: 解析出的值節點池索引
 ; [parse-block-indented](#yaml.parser.parse-block-indented)
-parser.parse-block-indented = (parent-indent i64) (idx i64) {
+parser.parse-block-indented = (parent-indent i64) (self, idx i64) {
     .skip-blank-lines()
     .eof() -> {
         idx = .push-null()
@@ -2320,7 +2320,7 @@ parser.parse-block-indented = (parent-indent i64) (idx i64) {
 ; indent: 序列项 '-' 的縮進列（同級项與回退判定基準）
 ; idx: 新建序列節點的池索引
 ; [parse-block-seq](#yaml.parser.parse-block-seq)
-parser.parse-block-seq = (indent i64) (idx i64) {
+parser.parse-block-seq = (indent i64) (self, idx i64) {
     kids []i64 = with-len(0)
     !! {
 
@@ -2484,7 +2484,7 @@ parser.merge-into = (keys []i64, vals []i64, src i64) (ok-keys []i64, ok-vals []
 ; indent: 映射键的縮進列（同層键與回退判定基準）
 ; idx: 新建映射節點的池索引
 ; [parse-block-map](#yaml.parser.parse-block-map)
-parser.parse-block-map = (indent i64) (idx i64) {
+parser.parse-block-map = (indent i64) (self, idx i64) {
     keys []i64 = with-len(0)
     vals []i64 = with-len(0)
     !! {
@@ -2630,7 +2630,7 @@ parser.parse-block-map = (indent i64) (idx i64) {
 ; cont-min: 傳遞給子節點的最小續行縮進
 ; idx: 解析出的節點池索引
 ; [parse-block](#yaml.parser.parse-block)
-parser.parse-block = (indent i64, cont-min i64) (idx i64) {
+parser.parse-block = (indent i64, cont-min i64) (self, idx i64) {
     tag = ''
     anchor = ''
     tag, anchor = .parse-props()
@@ -2669,7 +2669,7 @@ parser.parse-block = (indent i64, cont-min i64) (idx i64) {
 
 ; 跳過空行、注释與指令行
 ; [skip-doc-preamble](#yaml.parser.skip-doc-preamble)
-parser.skip-doc-preamble = () {
+parser.skip-doc-preamble = () (self) {
     !! {
         .eof() -> break
         save = .pos
@@ -2712,7 +2712,7 @@ parser.at-doc-marker = () (which i64) {
 
 ; 跳過當前文檔剩餘內容，停在下一個 --- 或输入末尾
 ; [skip-to-doc-boundary](#yaml.parser.skip-to-doc-boundary)
-parser.skip-to-doc-boundary = () {
+parser.skip-to-doc-boundary = () (self) {
     !! {
         .eof() -> break
         .skip-to-eol()
@@ -2740,7 +2740,7 @@ parser.skip-to-doc-boundary = () {
 ; 解析一份文檔，返回根節點索引
 ; idx: 本文檔根節點的池索引（-1=解析失败）
 ; [parse-document](#yaml.parser.parse-document)
-parser.parse-document = () (idx i64) {
+parser.parse-document = () (self, idx i64) {
     w = .at-doc-marker()
     w == 1 -> {
         .advance()
@@ -2790,7 +2790,7 @@ parser.parse-document = () (idx i64) {
 ; 解析全部文檔
 ; roots: 各文檔根節點的池索引列表
 ; [parse-docs](#yaml.parser.parse-docs)
-parser.parse-docs = () (roots []i64) {
+parser.parse-docs = () (self, roots []i64) {
     roots = with-len(0)
     prev = -1
     !! {

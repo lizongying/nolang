@@ -32,7 +32,7 @@ lzma-rd {
 ; data: 待解碼的 LZMA 壓縮位元組流
 ; start-pos: 資料中開始解碼的位元組偏移
 ; [init](#xz.lzma-rd.init)
-lzma-rd.init = (data []byte, start-pos i64) {
+lzma-rd.init = (data []byte, start-pos i64) (self) {
     .data = data
 
     ; 跳過第一個位元組（必須為 0）
@@ -65,7 +65,7 @@ lzma-rd.init = (data []byte, start-pos i64) {
 
 ; 範圍解碼器正規化
 ; [normalize](#xz.lzma-rd.normalize)
-lzma-rd.normalize = () {
+lzma-rd.normalize = () (self) {
     .range < 0x1000000 -> {
         {
             v ?= .data[.pos]
@@ -91,7 +91,7 @@ lzma-rd.normalize = () {
 ; bit: 解出的位元（0 或 1）
 ; new-prob: 自適應更新後的機率值（供下次解碼續用）
 ; [decode-bit](#xz.lzma-rd.decode-bit)
-lzma-rd.decode-bit = (prob i64) (bit i64, new-prob i64) {
+lzma-rd.decode-bit = (prob i64) (self, bit i64, new-prob i64) {
     .normalize()
 
     #{overflow=wrap}
@@ -135,7 +135,7 @@ lzma-rd.decode-bit = (prob i64) (bit i64, new-prob i64) {
 ; num-bits: 要解碼的直接位元數（不走機率模型）
 ; res: num-bits 個位元拼出的原始整數值
 ; [decode-direct-bits](#xz.lzma-rd.decode-direct-bits)
-lzma-rd.decode-direct-bits = (num-bits i64) (res i64) {
+lzma-rd.decode-direct-bits = (num-bits i64) (self, res i64) {
     res = 0
     i <- [0..num-bits): {
         .normalize()
@@ -164,7 +164,7 @@ lzma-rd.decode-direct-bits = (num-bits i64) (res i64) {
 ; probs: 位元樹各節點的機率陣列
 ; sym: 沿樹逐位元走到底解出的符號值
 ; [decode-bit-tree](#xz.lzma-rd.decode-bit-tree)
-lzma-rd.decode-bit-tree = (probs []i64, num-bits i64) (sym i64) {
+lzma-rd.decode-bit-tree = (probs []i64, num-bits i64) (self, sym i64) {
     m = 1
     i <- [0..num-bits): {
         probs-m = probs[m]: {
@@ -192,7 +192,7 @@ lzma-rd.decode-bit-tree = (probs []i64, num-bits i64) (sym i64) {
 ; num-bits: 樹深（解出符號的位元數）
 ; sym: 反向（低位到高位）走樹解出的符號值
 ; [decode-reverse-bit-tree](#xz.lzma-rd.decode-reverse-bit-tree)
-lzma-rd.decode-reverse-bit-tree = (probs []i64, num-bits i64) (sym i64) {
+lzma-rd.decode-reverse-bit-tree = (probs []i64, num-bits i64) (self, sym i64) {
     m = 1
     sym = 0
     i <- [0..num-bits): {
@@ -290,7 +290,7 @@ lzma-decoder {
 ; 前一個字節
 ; 初始化所有機率值為 0x400（一半機率）
 ; [init-probs](#xz.lzma-decoder.init-probs)
-lzma-decoder.init-probs = () {
+lzma-decoder.init-probs = () (self) {
     {
         i <- [0..16): {
             .is-match[i] ?= 0x400
@@ -342,7 +342,7 @@ lzma-decoder.init-probs = () {
 
 ; 更新狀態（字面量後）
 ; [update-state-literal](#xz.lzma-decoder.update-state-literal)
-lzma-decoder.update-state-literal = () {
+lzma-decoder.update-state-literal = () (self) {
     .state < 4 -> {
         .state = 0
         return
@@ -370,7 +370,7 @@ lzma-decoder.update-state-literal = () {
 
 ; 更新狀態（匹配後）
 ; [update-state-match](#xz.lzma-decoder.update-state-match)
-lzma-decoder.update-state-match = () {
+lzma-decoder.update-state-match = () (self) {
     .state >= 7 -> {
         .state = 10
         return
@@ -380,7 +380,7 @@ lzma-decoder.update-state-match = () {
 
 ; 更新狀態（重複匹配後）
 ; [update-state-rep](#xz.lzma-decoder.update-state-rep)
-lzma-decoder.update-state-rep = () {
+lzma-decoder.update-state-rep = () (self) {
     .state >= 7 -> {
         .state = 11
         return
@@ -390,7 +390,7 @@ lzma-decoder.update-state-rep = () {
 
 ; 更新狀態（短重複後）
 ; [update-state-shortrep](#xz.lzma-decoder.update-state-shortrep)
-lzma-decoder.update-state-shortrep = () {
+lzma-decoder.update-state-shortrep = () (self) {
     .state >= 7 -> {
         .state = 11
         return
@@ -400,7 +400,7 @@ lzma-decoder.update-state-shortrep = () {
 
 ; 解碼字面量
 ; [decode-literal](#xz.lzma-decoder.decode-literal)
-lzma-decoder.decode-literal = () {
+lzma-decoder.decode-literal = () (self) {
 
     ; 簡化版：直接從範圍解碼器讀取一個位元組
     ; 完整版本需要考慮 lc/lp/pb 和前一個字節的上下文
@@ -637,7 +637,7 @@ lzma-decoder.decode-distance = (length i64) (dist i64) {
 ; unpacked-size: 預期解壓大小（-1 表示未知）
 ; start-pos: data 中 LZMA 流的解碼起始偏移
 ; [decode](#xz.lzma-decoder.decode)
-lzma-decoder.decode = (data []byte, start-pos i64, unpacked-size i64) {
+lzma-decoder.decode = (data []byte, start-pos i64, unpacked-size i64) (self) {
     .rd.init(data, start-pos)
     .init-probs()
 

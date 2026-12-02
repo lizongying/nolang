@@ -924,6 +924,10 @@ Error al escribir lib.no: %v
   'sciigwn4': 'se esperaba el nombre del resultado en el método de la interfaz, se obtuvo %s'
   'sckw2o8b': 'se esperaba \'{\' para abrir el cuerpo del bucle contado, se obtuvo %s'
   'sd13rw1l': 'se esperaba \'(\' después de \'=\' en el alias de tipo de función, se obtuvo %s'
+  'selfmut1': 'el método \'%s\' escribe en el campo \'.%s\' de self pero no declaró \'(self)\' en su posición de salida; añade \'(self)\' a las salidas del método para permitir modificar el receptor, o deja de escribir en self.'
+  'selfmut2': 'el método \'%s\' asigna a self pero no declaró \'(self)\' en su posición de salida; añade \'(self)\' a las salidas del método para permitir modificar el receptor.'
+  'selfmut3': 'el método \'%s\' llama al método mutable \'.%s()\' sobre self pero no declaró \'(self)\' en su posición de salida; añade \'(self)\' a las salidas del método para permitir modificar el receptor.'
+  'selfmut4': 'el método \'%s\' modifica self pero no declaró \'(self)\' en su posición de salida.'
   'sgk4yra9': 'no existe tal archivo, directorio o paquete: %s'
   'sh7h3f59': `
 Error al escribir el archivo de espacio de trabajo: %v

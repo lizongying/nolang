@@ -14,7 +14,7 @@ person {
     clear
 }
 
-person.clear = () {
+person.clear = () (self) {
     .name = ''
 }
 

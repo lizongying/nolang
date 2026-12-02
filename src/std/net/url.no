@@ -238,7 +238,7 @@ url-info.get-query = (key str) (val ?str) {
 ; key: 要設定的查詢參數名
 ; value: 該參數的新值
 ; [set-query](#url.url-info.set-query)
-url-info.set-query = (key str, value str) {
+url-info.set-query = (key str, value str) (self) {
     .query.len-bytes() == 0 -> {
         .query = key - '=' - value
         return

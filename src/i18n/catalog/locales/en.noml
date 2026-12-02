@@ -926,6 +926,10 @@ Error writing lib.no: %v
   'sciigwn4': 'expected result name in interface method, got %s'
   'sckw2o8b': 'expected \'{\' to open counted loop body, got %s'
   'sd13rw1l': 'expected \'(\' after \'=\' in function type alias, got %s'
+  'selfmut1': 'method \'%s\' writes field \'.%s\' on self but did not declare \'(self)\' in its result position; add \'(self)\' to the method\'s outputs to allow modifying the receiver, or stop writing to self.'
+  'selfmut2': 'method \'%s\' assigns to self but did not declare \'(self)\' in its result position; add \'(self)\' to the method\'s outputs to allow modifying the receiver.'
+  'selfmut3': 'method \'%s\' calls mutable method \'.%s()\' on self but did not declare \'(self)\' in its result position; add \'(self)\' to the method\'s outputs to allow modifying the receiver.'
+  'selfmut4': 'method \'%s\' modifies self but did not declare \'(self)\' in its result position.'
   'sgk4yra9': 'no such file, directory, or package: %s'
   'sh7h3f59': `
 Error writing workspace file: %v

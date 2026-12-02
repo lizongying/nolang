@@ -6,6 +6,17 @@ sidebar_position: 2
 
 This page collects Nolang release records for each version, kept consistent with the root `HISTORY.md`.
 
+## v0.4.49
+
+- feat(parser): require explicit self in method results to allow receiver mutation
+- feat(checker): reject field writes, self assignments and mutable calls in read-only methods
+- feat(fmt): render explicit self results and refuse formatting sources with self-mutation violations
+- refactor(std): declare explicit self on standard-library methods that mutate their receiver
+- refactor(tests): declare explicit self in tests, examples and compiler fixtures that mutate receivers
+- refactor(i18n): add selfmut diagnostic strings across all supported locales
+- build: bump the AST version and regenerate the embedded std signature table for the new self flag
+- test: cover explicit self parsing, formatting, self-mutation diagnostics and same-name method disambiguation
+
 ## v0.4.47
 
 - feat(mir): record option peel ownership facts on instructions

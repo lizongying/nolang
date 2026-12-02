@@ -116,7 +116,7 @@ regexp {
 ; arg1: 參數1
 ; arg2: 參數2
 ; [emit](#regexp.emit)
-regexp.emit = (op i64, arg1 i64, arg2 i64) {
+regexp.emit = (op i64, arg1 i64, arg2 i64) (self) {
     .n >= RE-OP-MAX -> {
         .overflowed = true
         return
@@ -146,7 +146,7 @@ regexp.emit = (op i64, arg1 i64, arg2 i64) {
 ; atom-char: atom 字元值
 ; atom-cls: atom 類別索引
 ; [emit-atom](#regexp.emit-atom)
-regexp.emit-atom = (atom-type i64, atom-char i64, atom-cls i64) {
+regexp.emit-atom = (atom-type i64, atom-char i64, atom-cls i64) (self) {
     atom-type == RE-OP-CHAR -> .emit(RE-OP-CHAR, atom-char, 0)
     atom-type == RE-OP-ANY -> .emit(RE-OP-ANY, 0, 0)
     atom-type == RE-OP-CLASS -> .emit(RE-OP-CLASS, atom-cls, 0)
@@ -277,7 +277,7 @@ regexp.init-class-all = (cls-idx i64) {
 ; 於是該類別恆不匹配任何字元，不會誤用相鄰類別的 bitmap）
 ; 返回 cls-idx: 類別索引
 ; [alloc-class](#regexp.alloc-class)
-regexp.alloc-class = () (cls-idx i64) {
+regexp.alloc-class = () (self, cls-idx i64) {
     cls-idx = .ncls
     .ncls >= RE-CLS-MAX -> {
         .overflowed = true
@@ -299,7 +299,7 @@ regexp.alloc-class = () (cls-idx i64) {
 ; 建立數字類別 \d [0-9]
 ; 返回 cls-idx: 類別索引
 ; [make-class-digits](#regexp.make-class-digits)
-regexp.make-class-digits = () (cls-idx i64) {
+regexp.make-class-digits = () (self, cls-idx i64) {
     cls-idx = .alloc-class()
     .init-class-zero(cls-idx)
     k <- [48..58): {
@@ -310,7 +310,7 @@ regexp.make-class-digits = () (cls-idx i64) {
 ; 建立非數字類別 \D
 ; 返回 cls-idx: 類別索引
 ; [make-class-nondigits](#regexp.make-class-nondigits)
-regexp.make-class-nondigits = () (cls-idx i64) {
+regexp.make-class-nondigits = () (self, cls-idx i64) {
     cls-idx = .alloc-class()
     .init-class-all(cls-idx)
     k <- [48..58): {
@@ -321,7 +321,7 @@ regexp.make-class-nondigits = () (cls-idx i64) {
 ; 建立文字字元類別 \w [a-zA-Z0-9_]
 ; 返回 cls-idx: 類別索引
 ; [make-class-word](#regexp.make-class-word)
-regexp.make-class-word = () (cls-idx i64) {
+regexp.make-class-word = () (self, cls-idx i64) {
     cls-idx = .alloc-class()
     .init-class-zero(cls-idx)
     k <- [65..91): {
@@ -339,7 +339,7 @@ regexp.make-class-word = () (cls-idx i64) {
 ; 建立非文字字元類別 \W
 ; 返回 cls-idx: 類別索引
 ; [make-class-nonword](#regexp.make-class-nonword)
-regexp.make-class-nonword = () (cls-idx i64) {
+regexp.make-class-nonword = () (self, cls-idx i64) {
     cls-idx = .alloc-class()
     .init-class-all(cls-idx)
     k <- [65..91): {
@@ -357,7 +357,7 @@ regexp.make-class-nonword = () (cls-idx i64) {
 ; 建立空白字元類別 \s
 ; 返回 cls-idx: 類別索引
 ; [make-class-space](#regexp.make-class-space)
-regexp.make-class-space = () (cls-idx i64) {
+regexp.make-class-space = () (self, cls-idx i64) {
     cls-idx = .alloc-class()
     .init-class-zero(cls-idx)
     .set-class-bit(cls-idx, 32)
@@ -371,7 +371,7 @@ regexp.make-class-space = () (cls-idx i64) {
 ; 建立非空白字元類別 \S
 ; 返回 cls-idx: 類別索引
 ; [make-class-nonspace](#regexp.make-class-nonspace)
-regexp.make-class-nonspace = () (cls-idx i64) {
+regexp.make-class-nonspace = () (self, cls-idx i64) {
     cls-idx = .alloc-class()
     .init-class-all(cls-idx)
     .clear-class-bit(cls-idx, 32)
@@ -468,7 +468,7 @@ regexp.set-class-escape = (cls-idx i64, c i64) {
 ; i: 當前位置
 ; 返回 new-i: 解析後的新位置
 ; [parse-atom](#regexp.parse-atom)
-regexp.parse-atom = (pattern str, i i64) (new-i i64) {
+regexp.parse-atom = (pattern str, i i64) (self, new-i i64) {
 
     ; 使用局部變數，最後再賦值給輸出參數
     result-i = i
@@ -536,7 +536,7 @@ regexp.parse-atom = (pattern str, i i64) (new-i i64) {
 ; 返回 new-i: 解析後的新位置（']' 之後）
 ; 副作用：建立新的字元類別，索引存入 .tmp-atom-cls
 ; [parse-class](#regexp.parse-class)
-regexp.parse-class = (pattern str, i i64) (new-i i64) {
+regexp.parse-class = (pattern str, i i64) (self, new-i i64) {
     ri = i
 
     ; 分配類別
@@ -696,7 +696,7 @@ regexp.parse-class = (pattern str, i i64) (new-i i64) {
 ; 返回 new-i: 解析後的新位置
 ; 副作用：設置 .tmp-atom-type, .tmp-atom-char, .tmp-atom-cls
 ; [parse-escape](#regexp.parse-escape)
-regexp.parse-escape = (pattern str, i i64) (new-i i64) {
+regexp.parse-escape = (pattern str, i i64) (self, new-i i64) {
     ri = i
     result-i = i
 
@@ -862,7 +862,7 @@ regexp.parse-escape = (pattern str, i i64) (new-i i64) {
 ; atom-cls: atom 類別索引
 ; atom-i: atom 後的位置
 ; [emit-quantized](#regexp.emit-quantized)
-regexp.emit-quantized = (atom-type i64, atom-char i64, atom-cls i64, atom-i i64) {
+regexp.emit-quantized = (atom-type i64, atom-char i64, atom-cls i64, atom-i i64) (self) {
     q = .tmp-quant
 
     ; * — 零次或多次（貪婪）
@@ -942,7 +942,7 @@ regexp.emit-quantized = (atom-type i64, atom-char i64, atom-cls i64, atom-i i64)
 
 ; 將 pattern 字串編譯為指令序列
 ; [compile](#regexp.compile)
-regexp.compile = () {
+regexp.compile = () (self) {
     .n = 0
     .ncls = 0
     .compiled = true
@@ -1046,7 +1046,7 @@ regexp.compile = () {
 ; 返回 ok: true=匹配成功
 ; 副作用：成功時設置 .match-end = sp
 ; [match-at](#regexp.match-at)
-regexp.match-at = (pc i64, sp i64, text str) (ok bool) {
+regexp.match-at = (pc i64, sp i64, text str) (self, ok bool) {
 
     ; 使用局部變數，最後賦值給輸出參數
     result-ok = false
@@ -1129,7 +1129,7 @@ regexp.match-at = (pc i64, sp i64, text str) (ok bool) {
 ; text: 待匹配文字
 ; 返回 matched: true=匹配
 ; [matches](#regexp.matches)
-regexp.matches = (text str) (matched bool) {
+regexp.matches = (text str) (self, matched bool) {
     result-matched = false
     .compiled == false -> .compile()
 
@@ -1160,7 +1160,7 @@ regexp.matches = (text str) (matched bool) {
 ; text: 待匹配文字
 ; 返回 result: 匹配的子串，未找到返回空字串
 ; [find](#regexp.find)
-regexp.find = (text str) (result str) {
+regexp.find = (text str) (self, result str) {
     result = ''
     .compiled == false -> .compile()
 

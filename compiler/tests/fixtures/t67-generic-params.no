@@ -26,7 +26,7 @@ box {
     n i64
 }
 
-box.set = (v t) {
+box.set = (v t) (self) {
     .n = 0
 }
 

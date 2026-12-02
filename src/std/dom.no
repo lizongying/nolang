@@ -141,7 +141,7 @@ dom {
 
 ; 初始化節點池（堆 vec 需先初始化方能安全 push）
 ; [init](#dom.dom-pool.init)
-dom-pool.init = () {
+dom-pool.init = () (self) {
     .nodes = with-len(0)
     .names = with-len(0)
     .vals = with-len(0)
@@ -1338,7 +1338,7 @@ dom-pool.xml-parse-close = (node i64, s str, p i64) (np ?i64) {
 ; depth: 當前嵌套深度（超過 DOM-MAX-DEPTH 判失敗）
 ; np: 元素結尾標籤之後的位置（nil=解析失敗）
 ; [xml-parse-element](#dom.dom-pool.xml-parse-element)
-dom-pool.xml-parse-element = (s str, parent i64, p i64, depth i64) (np ?i64) {
+dom-pool.xml-parse-element = (s str, parent i64, p i64, depth i64) (self, np ?i64) {
     n = s.len-bytes()
     .errpos = p
     depth > DOM-MAX-DEPTH -> return
@@ -1533,7 +1533,7 @@ dom-pool.err-pos-or = (dflt i64) (v i64) {
 ;   起始位置（元素 entry 記錄，取與掃描位置較大者）
 ; ok: 整份文檔是否解析成功
 ; [xml-parse-doc](#dom.dom-pool.xml-parse-doc)
-dom-pool.xml-parse-doc = (s str) (root i64, failpos i64, ok bool) {
+dom-pool.xml-parse-doc = (s str) (self, root i64, failpos i64, ok bool) {
     ok = false
     .errpos = -1
     root = .alloc(DOM-KIND-DOCUMENT)
@@ -2429,7 +2429,7 @@ dom-pool.html-parse-close-name = (s str, p i64) (np i64, nm str, ok bool) {
 ; s: HTML 源文本
 ; root: document 根節點索引
 ; [html-parse-doc](#dom.dom-pool.html-parse-doc)
-dom-pool.html-parse-doc = (s str) (root i64) {
+dom-pool.html-parse-doc = (s str) (self, root i64) {
     root = .alloc(DOM-KIND-DOCUMENT)
     n = s.len-bytes()
     p = dom-strip-bom(s)

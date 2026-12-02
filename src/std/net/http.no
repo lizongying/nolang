@@ -97,7 +97,7 @@ response {
 ; url: 完整 URL
 ; body: 請求主體（GET/DELETE 可傳空字串）
 ; [init](#http.request.init)
-request.init = (method str, url str, body str) {
+request.init = (method str, url str, body str) (self) {
     .method = method
     .url = url
     .body = body
@@ -122,7 +122,7 @@ request.init = (method str, url str, body str) {
 ; value: 標頭字段值
 ; ok: true=已追加到 headers 並推進 header-count，false=標頭數已達 HTTP-MAX-REQ-HEADERS 上限
 ; [add-header](#http.request.add-header)
-request.add-header = (name str, value str) (ok bool) {
+request.add-header = (name str, value str) (self, ok bool) {
     ok = false
     .header-count >= HTTP-MAX-REQ-HEADERS -> return
     idx = .header-count
@@ -152,7 +152,7 @@ request.add-header = (name str, value str) (ok bool) {
 ; 將 headers 字串拆分到 header-names / header-values
 ; 必須在 headers 欄位被填入後呼叫（do / do-req 內部會自動呼叫）
 ; [parse-headers](#http.response.parse-headers)
-response.parse-headers = () {
+response.parse-headers = () (self) {
     .header-count = 0
 
     ; 初始化標頭陣列（用空格字串使 data buffer 非 null）

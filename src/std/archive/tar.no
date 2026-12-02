@@ -502,7 +502,7 @@ entry.mtime = () (ts i64) {
 ; 預分配緩衝區（用局部變數 push，避免結構體欄位 push 限制）
 ; size: 預分配的緩衝區位元組數（零填充至該長度）
 ; [pre-alloc](#tar.builder.pre-alloc)
-builder.pre-alloc = (size i64) {
+builder.pre-alloc = (size i64) (self) {
     buf []byte
     i <- [0..size): {
         buf.push(0)
@@ -514,7 +514,7 @@ builder.pre-alloc = (size i64) {
 ; name: 檔名（寫入標頭 name 欄）
 ; content: 檔案內容（寫入後補零對齊 512 位元組邊界）
 ; [add-file](#tar.builder.add-file)
-builder.add-file = (name str, content []byte) {
+builder.add-file = (name str, content []byte) (self) {
     .write-header(name, TAR-TYPE-FILE, len(content))
 
     ; 寫入檔案內容
@@ -573,7 +573,7 @@ builder.add-file = (name str, content []byte) {
 ; 新增目錄條目
 ; name: 目錄名（慣例以 / 結尾，無內容區）
 ; [add-dir](#tar.builder.add-dir)
-builder.add-dir = (name str) {
+builder.add-dir = (name str) (self) {
     .write-header(name, TAR-TYPE-DIR, 0)
 }
 
@@ -582,7 +582,7 @@ builder.add-dir = (name str) {
 ; content: 條目內容位元組
 ; typ: 條目型別碼（TAR-TYPE-FILE / TAR-TYPE-DIR）
 ; [add-bytes](#tar.builder.add-bytes)
-builder.add-bytes = (name str, content []byte, typ i64) {
+builder.add-bytes = (name str, content []byte, typ i64) (self) {
     .write-header(name, typ, len(content))
     sz = len(content)
     i <- [0..sz): {
@@ -641,7 +641,7 @@ builder.add-bytes = (name str, content []byte, typ i64) {
 ; typ: typeflag 字元碼（48=檔案、53=目錄）
 ; sz: 內容位元組數（以八進位寫入 size 欄）
 ; [write-header](#tar.builder.write-header)
-builder.write-header = (name str, typ i64, sz i64) {
+builder.write-header = (name str, typ i64, sz i64) (self) {
     {
 
         ; 清零 header 區

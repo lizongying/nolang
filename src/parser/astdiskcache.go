@@ -448,7 +448,9 @@ import (
 // 2026-11-30.1：UseStatement / ExportStatement 新增 CurrentPackage 欄位，
 // 用來區分 `# /mod`（當前包模組）與 `# mod`（包名路徑）；gob 配置
 // 改變，舊 blob 解不出新欄位，故必 bump。
-const ASTVersion = "2026-11-30.1"
+// 2026-12-02.1：FunctionDefinition 新增 SelfMutable 欄位（方法輸出位置顯式
+// `self` 標記，解析期推斷值），gob 配置改變，舊 blob 解不出新欄位，故必 bump。
+const ASTVersion = "2026-12-02.1"
 
 // UserASTCache is Tier 1 of the incremental-build AST cache: an on-disk,
 // content-addressed store of parsed user-module Programs. It is independent

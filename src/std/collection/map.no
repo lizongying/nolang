@@ -40,7 +40,7 @@ hashmap-str-tmpl {
 
 ; 初始化
 ; [init](#map.hashmap-str-tmpl.init)
-hashmap-str-tmpl.init = () {
+hashmap-str-tmpl.init = () (self) {
     .cap = 16
     .size = 0
     .keys = with-len(16)
@@ -88,7 +88,7 @@ hashmap-str-tmpl.str-eq = (a str, b str) (eq bool) {
 ; val: 要儲存的值
 ; is-new: true=插入新鍵, false=覆寫既有值
 ; [put](#map.hashmap-str-tmpl.put)
-hashmap-str-tmpl.put = (key str, val v) (is-new bool) {
+hashmap-str-tmpl.put = (key str, val v) (self, is-new bool) {
 
     ; 若未初始化，自動初始化
     .cap == 0 -> .init()
@@ -213,7 +213,7 @@ hashmap-str-tmpl.contains = (key str) (found bool) {
 ; key: 要刪除的鍵
 ; removed: 是否實際刪除（鍵不存在時不變）
 ; [remove](#map.hashmap-str-tmpl.remove)
-hashmap-str-tmpl.remove = (key str) (removed bool) {
+hashmap-str-tmpl.remove = (key str) (self, removed bool) {
     .size == 0 -> return
     idx = .hash(key)
 
@@ -260,7 +260,7 @@ hashmap-str-tmpl.remove = (key str) (removed bool) {
 
 ; 清空（重新配置 occ vec，舊 vec 由編譯器 move 語義釋放）
 ; [clear](#map.hashmap-str-tmpl.clear)
-hashmap-str-tmpl.clear = () {
+hashmap-str-tmpl.clear = () (self) {
     .occ = with-len(.cap)
     .size = 0
 }
@@ -319,7 +319,7 @@ hashmap-str-tmpl.for-each = () (k str, v v) {
 ; 擴容並重新雜湊所有 occ==1 條目
 ; new-cap: 擴容後的容量（通常為當前容量倍）
 ; [rehash](#map.hashmap-str-tmpl.rehash)
-hashmap-str-tmpl.rehash = (new-cap i64) {
+hashmap-str-tmpl.rehash = (new-cap i64) (self) {
 
     ; 保存舊資料
     old-keys = .keys
@@ -409,7 +409,7 @@ hashmap-int-tmpl {
 
 ; 初始化
 ; [init](#map.hashmap-int-tmpl.init)
-hashmap-int-tmpl.init = () {
+hashmap-int-tmpl.init = () (self) {
     .cap = 16
     .size = 0
     .keys = with-len(16)
@@ -430,7 +430,7 @@ hashmap-int-tmpl.hash = (key k) (idx i64) {
 ; val: 要儲存的值
 ; is-new: true=插入新鍵, false=覆寫既有值
 ; [put](#map.hashmap-int-tmpl.put)
-hashmap-int-tmpl.put = (key k, val v) (is-new bool) {
+hashmap-int-tmpl.put = (key k, val v) (self, is-new bool) {
 
     ; 若未初始化，自動初始化
     .cap == 0 -> .init()
@@ -551,7 +551,7 @@ hashmap-int-tmpl.contains = (key k) (found bool) {
 ; key: 要刪除的鍵
 ; removed: 是否實際刪除（鍵不存在時不變）
 ; [remove](#map.hashmap-int-tmpl.remove)
-hashmap-int-tmpl.remove = (key k) (removed bool) {
+hashmap-int-tmpl.remove = (key k) (self, removed bool) {
     .size == 0 -> return
     idx = .hash(key)
 
@@ -597,7 +597,7 @@ hashmap-int-tmpl.remove = (key k) (removed bool) {
 
 ; 清空（重新配置 occ vec）
 ; [clear](#map.hashmap-int-tmpl.clear)
-hashmap-int-tmpl.clear = () {
+hashmap-int-tmpl.clear = () (self) {
     .occ = with-len(.cap)
     .size = 0
 }
@@ -641,7 +641,7 @@ hashmap-int-tmpl.for-each = () (k k, v v) {
 ; 擴容並重新雜湊所有 occ==1 條目
 ; new-cap: 擴容後的容量（通常為當前容量倍）
 ; [rehash](#map.hashmap-int-tmpl.rehash)
-hashmap-int-tmpl.rehash = (new-cap i64) {
+hashmap-int-tmpl.rehash = (new-cap i64) (self) {
 
     ; 保存舊資料
     old-keys = .keys
@@ -730,7 +730,7 @@ hashmap-bool-tmpl {
 
 ; 初始化
 ; [init](#map.hashmap-bool-tmpl.init)
-hashmap-bool-tmpl.init = () {
+hashmap-bool-tmpl.init = () (self) {
     .cap = 2
     .size = 0
     .keys = with-len(2)
@@ -755,7 +755,7 @@ hashmap-bool-tmpl.hash = (key bool) (idx i64) {
 ; val: 要儲存的值
 ; is-new: true=插入新鍵, false=覆寫既有值
 ; [put](#map.hashmap-bool-tmpl.put)
-hashmap-bool-tmpl.put = (key bool, val v) (is-new bool) {
+hashmap-bool-tmpl.put = (key bool, val v) (self, is-new bool) {
     .cap == 0 -> .init()
 
     idx = .hash(key)
@@ -838,7 +838,7 @@ hashmap-bool-tmpl.contains = (key bool) (found bool) {
 ; key: 要刪除的鍵
 ; removed: 是否實際刪除（鍵不存在時不變）
 ; [remove](#map.hashmap-bool-tmpl.remove)
-hashmap-bool-tmpl.remove = (key bool) (removed bool) {
+hashmap-bool-tmpl.remove = (key bool) (self, removed bool) {
     .size == 0 -> return
     idx = .hash(key)
 
@@ -868,7 +868,7 @@ hashmap-bool-tmpl.remove = (key bool) (removed bool) {
 
 ; 清空（重新配置 occ vec）
 ; [clear](#map.hashmap-bool-tmpl.clear)
-hashmap-bool-tmpl.clear = () {
+hashmap-bool-tmpl.clear = () (self) {
     .occ = with-len(.cap)
     .size = 0
 }
