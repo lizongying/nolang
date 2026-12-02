@@ -11,7 +11,7 @@ person {
 }
 
 person {
-    clear
+    clear()
 }
 
 person.clear = () (self) {

@@ -510,11 +510,23 @@ func VetFile(inputPath string, opts BuildOptions) error {
 	return err
 }
 
+// vetValidationMu serializes whole vet compilations because the checker keeps
+// per-program validation state (union aliases, struct fields, concrete aliases,
+// func types) in package-level variables that it rebuilds on every run. Vet
+// directory mode used to call this function concurrently; two files could then
+// interleave ValidateTypes / ValidateFuncArgs and read each other's state,
+// producing false 6fgg3htw diagnostics for local union aliases (CI job
+// 46834261145). Each file must see one coherent validation snapshot.
+var vetValidationMu sync.Mutex
+
 // VetFileWithLints 與 VetFile 相同，但額外返回 vet 模式下收集的 lint 結果。
 // lint 結果包含命名規範、未用變數、embed 校驗、接口實現、字串拼接等
 // 非阻塞性診斷——調用者可選擇輸出為 warning/hint 或在 --strict 模式下
 // 升級為 error。
 func VetFileWithLints(inputPath string, opts BuildOptions) ([]checker.LintResult, error) {
+	vetValidationMu.Lock()
+	defer vetValidationMu.Unlock()
+
 	// 若指定的是目錄，先找目錄內的 package.noml
 	info, err := os.Stat(inputPath)
 	isDir := err == nil && info.IsDir()
