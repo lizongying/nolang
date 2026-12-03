@@ -839,7 +839,22 @@ func (m *Module) emitLLVM() (out string, diags []CodegenDiag) {
 		}
 		ir = hideInternalSymbols(ir, exports)
 	}
-	return ir, nil
+	// R1 + R6 IR-level hard gates (NOLANG-OWNERSHIP-MODEL.md §4.4). Both run on
+	// the FINISHED IR and refuse codegen on a finding:
+	//   R1 double free — MIR slots are reusable (19 proven-false findings), so
+	//     only SSA free operands in the emitted IR can be checked soundly.
+	//   R6 descriptor header — LLVM's verifier accepts an i64 access to the
+	//     u32 len/cap fields under opaque pointers; this text lint is the only
+	//     guard against silent header corruption.
+	// Both verified 0 findings across all 110 corpus IR files (55 tests x 2
+	// layouts), including files where emitArithErrBox runs (it emits %err_err
+	// or early-returns, never a %str-long header write — the old "false-rejects
+	// err box" concern is obsolete). The two env vars are diagnostic-only
+	// escape hatches; they must stay unset in CI. See irHardGateDiagnostics.
+	diags = append(diags, irHardGateDiagnostics(ir,
+		os.Getenv("NOLANG_MIR_NO_DF_GATE") != "",
+		os.Getenv("NOLANG_MIR_NO_DESC_GATE") != "")...)
+	return ir, diags
 }
 
 // hideInternalSymbols rewrites a finished module so that a shared-library build
@@ -1978,10 +1993,17 @@ func (c *codegen) emitErrMsgGlobal(name, text string) string {
 // unknown=8). file/line/col are left empty because the error is synthetic.
 func (c *codegen) emitArithErrBox(optSlot, declLT, msgConst string, codeVal int64) {
 	errLT := c.errPayloadLT()
-	if errLT == "" {
+	if errLT == "" || errLT == "%str-long" {
 		// No structured err payload in this compilation (std's err module not
-		// linked): keep the historical behaviour and leave a tag-2 option whose
-		// payload is whatever the ok-side computation produced.
+		// linked): errPayloadRaw() falls back to "str", so errLT is %str-long.
+		// Keep the historical inline behaviour — a tag-2 option whose payload
+		// is whatever the ok-side computation produced — for BOTH the
+		// unresolvable and the %str-long case. Writing the 5-field err.err
+		// layout (i64 code / 3x str-long / i64 line/col) into a 16-byte
+		// %str-long would clobber len+cap with an i64 code and overflow past
+		// the struct on fields 3/4; errPayloadBoxed() already says this world
+		// is inline, so the box path must agree. R6's descriptor lint caught
+		// the old missing branch as a real header write, not a false positive.
 		c.optStoreTag(optSlot, declLT, 2)
 		return
 	}
@@ -2882,6 +2904,117 @@ func (c *codegen) vecDeepFree(elemType TypeID, depth int) string {
 	b.WriteString("done:\n")
 	b.WriteString("  ret void\n}\n")
 	c.extraFuncsBody.WriteString(b.String())
+	return "@" + fn
+}
+
+// chanDeepFree emits (once per channel element type) a helper that releases
+// every element still queued in the ring before freeing the ring buffer and the
+// control block. It is the channel counterpart of vecDeepFree: emitChanSend
+// deep-clones owned payloads into the ring, so the channel owns those copies
+// and its drop must free them. The generic @nolang_chan_free deliberately walks
+// neither the elements nor the waiters; this helper keeps the same waiters
+// check but adds the element walk.
+//
+// The ring traversal is exactly the inverse of @nolang_chan_send: len counts
+// the queued elements, head is the read cursor, and (head + i) wraps at cap.
+// Elements already taken by @nolang_chan_recv are no longer in [head, head+len),
+// so they are not touched here — the receiver owns them now.
+//
+// Returns "" when the element owns no heap (scalar chan, POD struct): the
+// caller then uses the generic @nolang_chan_free, which frees only the ring.
+func (c *codegen) chanDeepFree(elemType TypeID) string {
+	t := c.mod.Type(elemType)
+	if t == nil {
+		return ""
+	}
+	elemLT := c.llvmTypeOf(t)
+	if elemLT == "" || elemLT == "void" {
+		return ""
+	}
+
+	// One destructor per element, decided here: value-ABI for str / nested
+	// owned leaves, pointer-ABI for enums with a freeable payload. Nothing
+	// here retains the ring's clones, so no refcount guard is needed (unlike
+	// vecDeepFree, which must skip borrowed views whose elements are shared).
+	perElemFree := ""
+	enumFree := ""
+	if t.Kind == KindEnum && c.mod.enumPayloadFreeable(t) {
+		c.emitEnumDropHelper(c.mod.TaggedEnums[t.Raw], elemLT)
+		enumFree = enumDropName(elemLT)
+	} else {
+		perElemFree = c.ownedLeafFreeFunc(t)
+	}
+	if perElemFree == "" && enumFree == "" {
+		return ""
+	}
+
+	fn := fmt.Sprintf("__nolang_chan_free_%d", elemType)
+	if c.extraFuncs[fn] {
+		return "@" + fn
+	}
+	c.extraFuncs[fn] = true
+
+	b := &strings.Builder{}
+	fmt.Fprintf(b, "define void @%s(i8* %%raw) {\n", fn)
+	b.WriteString("entry:\n")
+	b.WriteString("  %isnull = icmp eq i8* %raw, null\n")
+	b.WriteString("  br i1 %isnull, label %done, label %waiters\n")
+	b.WriteString("waiters:\n")
+	b.WriteString("  %cbw = bitcast i8* %raw to %chancb*\n")
+	b.WriteString("  %pww = getelementptr inbounds %chancb, %chancb* %cbw, i32 0, i32 6\n")
+	b.WriteString("  %wh = load i8*, i8** %pww\n")
+	b.WriteString("  %wnull = icmp eq i8* %wh, null\n")
+	b.WriteString("  br i1 %wnull, label %freebuf, label %bad\n")
+	b.WriteString("bad:\n")
+	b.WriteString("  call void @nolang_deadlock_abort()\n")
+	b.WriteString("  unreachable\n")
+	b.WriteString("freebuf:\n")
+	b.WriteString("  %cb = bitcast i8* %raw to %chancb*\n")
+	b.WriteString("  %pb = getelementptr inbounds %chancb, %chancb* %cb, i32 0, i32 4\n")
+	b.WriteString("  %buf = load i8*, i8** %pb\n")
+	b.WriteString("  %bufnull = icmp eq i8* %buf, null\n")
+	b.WriteString("  br i1 %bufnull, label %freeraw, label %init\n")
+	b.WriteString("init:\n")
+	b.WriteString("  %pl = getelementptr inbounds %chancb, %chancb* %cb, i32 0, i32 0\n")
+	b.WriteString("  %len = load i64, i64* %pl\n")
+	b.WriteString("  %pcap = getelementptr inbounds %chancb, %chancb* %cb, i32 0, i32 1\n")
+	b.WriteString("  %cap = load i64, i64* %pcap\n")
+	b.WriteString("  %ph = getelementptr inbounds %chancb, %chancb* %cb, i32 0, i32 2\n")
+	b.WriteString("  %head = load i64, i64* %ph\n")
+	b.WriteString("  %pesz = getelementptr inbounds %chancb, %chancb* %cb, i32 0, i32 3\n")
+	b.WriteString("  %esz = load i64, i64* %pesz\n")
+	b.WriteString("  br label %loop\n")
+	b.WriteString("loop:\n")
+	b.WriteString("  %i = phi i64 [ 0, %init ], [ %inext, %body ]\n")
+	b.WriteString("  %more = icmp slt i64 %i, %len\n")
+	b.WriteString("  br i1 %more, label %body, label %freeit\n")
+	b.WriteString("body:\n")
+	b.WriteString("  %idx0 = add i64 %head, %i\n")
+	b.WriteString("  %wrap = icmp sge i64 %idx0, %cap\n")
+	b.WriteString("  %idx = select i1 %wrap, i64 0, i64 %idx0\n")
+	b.WriteString("  %off = mul i64 %idx, %esz\n")
+	b.WriteString("  %ep = getelementptr i8, i8* %buf, i64 %off\n")
+	fmt.Fprintf(b, "  %%ept = bitcast i8* %%ep to %s*\n", elemLT)
+	if enumFree != "" {
+		fmt.Fprintf(b, "  call void @%s(%s* %%ept)\n", enumFree, elemLT)
+	} else {
+		fmt.Fprintf(b, "  %%ev = load %s, %s* %%ept\n", elemLT, elemLT)
+		fmt.Fprintf(b, "  call void %s(%s %%ev)\n", perElemFree, elemLT)
+	}
+	b.WriteString("  %inext = add i64 %i, 1\n")
+	b.WriteString("  br label %loop\n")
+	b.WriteString("freeit:\n")
+	b.WriteString("  call void @nolang_free(i8* %buf)\n")
+	b.WriteString("  br label %freeraw\n")
+	b.WriteString("freeraw:\n")
+	b.WriteString("  call void @nolang_free(i8* %raw)\n")
+	b.WriteString("  br label %done\n")
+	b.WriteString("done:\n")
+	b.WriteString("  ret void\n}\n")
+	// %chancb is declared in the channel runtime, which lives in extraGlobals
+	// and is emitted AFTER extraFuncsBody. Putting this helper in extraFuncsBody
+	// would make the verifier reject its %chancb GEPs as unsized.
+	c.extraGlobals = append(c.extraGlobals, b.String())
 	return "@" + fn
 }
 
@@ -8279,6 +8412,16 @@ func (c *codegen) emitDrop(inst *Inst) error {
 		c.loadSeq++
 		h := fmt.Sprintf("%%chdrop.%d", c.loadSeq)
 		fmt.Fprintf(c.sb, "  %s = inttoptr i64 %s to i8*\n", h, v)
+		// An owned payload was deep-cloned into the ring by emitChanSend, so
+		// dropping a non-empty channel must release those queued copies too.
+		// Scalar payloads own nothing: the generic helper (ring + control
+		// block only) is sufficient.
+		if t.Elem != NoType {
+			if fn := c.chanDeepFree(t.Elem); fn != "" {
+				fmt.Fprintf(c.sb, "  call void %s(i8* %s)\n", fn, h)
+				return nil
+			}
+		}
 		fmt.Fprintf(c.sb, "  call void @nolang_chan_free(i8* %s)\n", h)
 		return nil
 	}

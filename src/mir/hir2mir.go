@@ -11951,6 +11951,46 @@ func (l *lowerer) lowerMapIndexStore(arrV, keyV, valV ValueID, mapRaw string) {
 	l.b.EmitCallMulti([]TypeID{boolT}, []ValueID{arrV, keyV, valV}, callee)
 }
 
+// sliceIsForward reports whether a sub-range is statically known to run
+// FORWARD, which is the precondition for representing it as a zero-copy VIEW
+// (cap=0 alias of the receiver buffer). A REVERSED range cannot be a view:
+// codegen's view path ignores revCmp and hands out srcBase + lo*stride, so the
+// "second" element would read past the source allocation (R14: a(3..1] caused
+// an 8-byte heap-buffer-overflow in test-vec-reverse_left_excl).
+//
+// The direction codegen actually observes is `lo > hi` on the RAW hi, i.e.
+// BEFORE the inclusive-']' +1 used for the length. Comparing against hi+1 here
+// would classify a(2..2] (lo=3, hi=2, hi'=3) as forward even though codegen
+// sees a reverse range. Exclusive-'(' adds 1 to lo, mirroring the operand
+// adjustment in lowerSlice.
+//
+// haveStart/haveEnd distinguish an OMITTED bound (a[..3]: lo=0, provably
+// forward) from a DYNAMIC bound (a[i..3]: direction unknown, stay conservative).
+func sliceIsForward(haveStart, haveEnd, haveLo, haveHi, leftInc bool, loLit, hiLit int64) bool {
+	switch {
+	case !haveStart && !haveEnd:
+		// a[..]: lo = 0, hi = len — always forward.
+		return true
+	case !haveStart && haveEnd:
+		// a[..n]: lo = 0; forward iff the literal end is non-negative.
+		// A dynamic end needs the copy path (conservative).
+		return haveHi && hiLit >= 0
+	case haveStart && !haveEnd:
+		// a[n..]: hi is the container length, unknown at compile time.
+		return false
+	default:
+		// Both bounds written: direction is provable only if both are literals.
+		if !haveLo || !haveHi {
+			return false
+		}
+		lo := loLit
+		if !leftInc {
+			lo++
+		}
+		return lo <= hiLit
+	}
+}
+
 // lowerSlice lowers `a[lo:hi]` (KSlice: First = [array, RangeExpression]) into an
 // OpSliceOp. Open bounds (missing start/end) lower to NoVal operands; codegen
 // lowers the sub-range for vec/array receivers and falls back to legacy for types
@@ -11974,9 +12014,13 @@ func (l *lowerer) lowerSlice(n *hir.Node) ValueID {
 	var loV, hiV ValueID = NoVal, NoVal
 	var leftInc, rightInc bool = true, true
 	// Static values of the bounds, used to prove the range is FORWARD (see
-	// sliceForward below).
+	// sliceIsForward below). haveStart/haveEnd record whether a bound was
+	// written at all; haveLo/haveHi record whether it is a compile-time int.
+	// Keeping these distinct matters: `a[..3]` (open start) is provably forward,
+	// but `a[i..3]` (dynamic start) is not — the old code collapsed both into
+	// "haveLo == false" and mis-flagged reverse ranges as views (R14).
 	var loLit, hiLit int64
-	var haveLo, haveHi bool
+	var haveStart, haveEnd, haveLo, haveHi bool
 	if rangeID != hir.NoID {
 		rn := l.pkg.Node(rangeID)
 		if rn != nil {
@@ -11989,47 +12033,23 @@ func (l *lowerer) lowerSlice(n *hir.Node) ValueID {
 				}
 				switch l.pkg.Str(cn.S) {
 				case "start":
+					haveStart = true
 					loV = l.lowerExpr(cn.First)
-					if bn := l.pkg.Node(cn.First); bn != nil && bn.Kind == hir.KIntLit && leftInc {
+					// Record the literal regardless of leftInc: sliceIsForward
+					// applies the exclusive-'(' +1 itself, matching the loV
+					// adjustment below. Gating on leftInc used to lose the
+					// bound entirely for `a(3..1]`.
+					if bn := l.pkg.Node(cn.First); bn != nil && bn.Kind == hir.KIntLit {
 						loLit, haveLo = bn.Val, true
 					}
 				case "end":
+					haveEnd = true
 					hiV = l.lowerExpr(cn.First)
 					if bn := l.pkg.Node(cn.First); bn != nil && bn.Kind == hir.KIntLit {
 						hiLit, haveHi = bn.Val, true
 					}
 				}
 			}
-		}
-	}
-	// sliceForward reports whether the sub-range is statically known to run
-	// FORWARD (lo <= hi'). Only then can it be represented as a contiguous
-	// borrow: a REVERSED range (a[3..1]) yields a different element order and
-	// has no aliasing representation, so it keeps the copying path.
-	//
-	// hi' is hi+1 when the upper bound is inclusive (matches emitSliceOp, which
-	// adds 1 for rightInc before taking abs(hi - lo)).
-	sliceForward := func() bool {
-		switch {
-		case !haveLo && !haveHi:
-			// `a[..]`: lo = 0, hi = len — always forward.
-			return true
-		case !haveLo && haveHi:
-			// `a[..n]`: lo = 0; forward iff hi' >= 0.
-			hiEff := hiLit
-			if rightInc {
-				hiEff++
-			}
-			return hiEff >= 0
-		case haveLo && haveHi:
-			hiEff := hiLit
-			if rightInc {
-				hiEff++
-			}
-			return hiEff >= loLit
-		default:
-			// `a[n..]`: hi is the container length, unknown at compile time.
-			return false
 		}
 	}
 	args := []ValueID{arrV}
@@ -12118,7 +12138,7 @@ func (l *lowerer) lowerSlice(n *hir.Node) ValueID {
 	// (cap = 0 ⇒ never freed) instead of copying it. Only a provably forward
 	// range qualifies. The safety pass (demoteUnsafeSliceViews) turns the flag
 	// back off for any result that outlives its source.
-	if sliceForward() {
+	if sliceIsForward(haveStart, haveEnd, haveLo, haveHi, leftInc, loLit, hiLit) {
 		l.mod.Insts[len(l.mod.Insts)-1].Int |= SliceFlagView
 	}
 	return sliceDst

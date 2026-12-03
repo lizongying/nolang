@@ -74,6 +74,14 @@ main = () () {
 	if err != nil {
 		t.Fatalf("EmitLLVM failed: %v", err)
 	}
+	// No std err module is linked here, so emitArithErrBox takes the %str-long
+	// fallback. Pin that it does NOT write the 5-field err.err layout into the
+	// 16-byte %str-long (which clobbered len+cap with an i64 code and overflowed
+	// fields 3/4). The R6 hard gate inside EmitLLVM above already rejects that
+	// shape; this explicit lint assertion documents the invariant at the source.
+	if errs := ValidateDescriptorIR(ll); len(errs) != 0 {
+		t.Fatalf("no-std arithmetic err path wrote a raw descriptor header: %v", errs)
+	}
 
 	const helper = "__nolang_div_zero_report"
 

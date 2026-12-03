@@ -1,0 +1,36 @@
+; R4/C1 regression: a channel owns the str clones its sends put in the ring.
+;
+; Before the fix, emitChanSend deep-cloned each payload into the ring but
+; dropping a non-empty channel freed only the ring buffer and control block —
+; every queued clone leaked (LSan: 660 bytes for 4 sends). Worse, a chan LOCAL
+; got no scope-exit drop at all because typeOwnsHeap did not count KindChan,
+; so the 56-byte %chancb leaked too.
+;
+; The fix makes typeOwnsHeap count channels (drop-side only — Type.Owned stays
+; false so borrowed chan PARAMETERS are not freed by the callee) and emits a
+; per-element helper that walks head..head+len with wrap, freeing each clone
+; before the ring. This test exercises that path under the ASan and ownership
+; gates; the leak oracle itself is LSan, recorded in the audit report.
+
+t-queued-str-drop = () {
+    c chan[str] = with-cap(4)
+    c <- 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
+    c <- 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'
+    c <- 'cccccccccccccccccccccccccccccccc'
+    c <- 'dddddddddddddddddddddddddddddddd'
+    ; no receive: all 4 clones stay queued when c goes out of scope
+    print(c.len())
+}
+
+; Control: a chan[i64] ring owns no per-element heap, so its drop must stay the
+; generic @nolang_chan_free (no deep helper emitted).
+t-queued-scalar-drop = () {
+    c chan[i64] = with-cap(4)
+    c <- 1
+    c <- 2
+    print(c.len())
+}
+
+t-queued-str-drop()
+t-queued-scalar-drop()
+print('chan-str-queued-drop: done')

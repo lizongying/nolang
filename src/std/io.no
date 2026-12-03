@@ -266,9 +266,5 @@ errln = (s str) (n i64) {
 ; line: ok=自標準輸入讀取的一行，nil=EOF 或讀取失敗
 ; [read-line](#io.read-line)
 read-line = () (line ?str) {
-    line = nil
-    s = ''
-    ok = false
-    s, ok = fs.get-line()
-    ok -> line = s
+    line = fs.get-line()
 }

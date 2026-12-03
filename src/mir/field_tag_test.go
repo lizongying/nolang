@@ -132,6 +132,12 @@ func TestClassifyOwnershipDoesNotOwnFixedArrays(t *testing.T) {
 		// descriptors: owned
 		{"str", true},
 		{"vec", true},
+		// channels own a heap control block, but ClassifyOwnership stays false:
+		// that flag also drives binding aliasing / ABI, and a chan PARAMETER
+		// is borrowed from the caller. The drop-side predicate is typeOwnsHeap
+		// (see TestTypeOwnsHeapIncludesChan).
+		{"chan[i64]", false},
+		{"chan[str]", false},
 		// options recurse
 		{"?str", true},
 		{"?[]pt", true},

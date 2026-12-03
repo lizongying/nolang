@@ -414,14 +414,11 @@ func (m *Module) handleAliasSet(f *Function, root ValueID) []ValueID {
 				var dst ValueID = NoVal
 				switch inst.Op {
 				case OpMove:
-					// Encoding 1: Dst = the fresh destination, Args = [src].
-					// Encoding 2: Dst = NoVal, Args = [src, dst] — an assignment
-					// to an already-bound variable. Both are copies.
-					if inst.Dst > NoVal {
-						dst = inst.Dst
-					} else if len(inst.Args) >= 2 {
-						dst = inst.Args[1]
-					}
+					// Both encodings are copies; moveDst is the single helper
+					// that knows them (see analysis.go:moveDst). Reading
+					// inst.Dst / inst.Args[1] here by hand used to be the one
+					// remaining duplicated decoding of the move shape.
+					dst = moveDst(inst)
 				case OpCast, OpPhi:
 					dst = inst.Dst
 				default:

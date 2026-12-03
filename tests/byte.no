@@ -53,15 +53,17 @@ print('done')
 
 ; merged from tests/bytes-test.no
 ...
-line = ''
-ok = false
-line, ok = fs.get-line()
-! ok -> {
+line ?str = fs.get-line()
+text str = line: {
+    ok -> it
+    -> ''
+}
+text == '' -> {
     print('no input')
     return
 }
 bs []byte = with-cap(4096)
-bs = line.to-bytes()
+bs = text.to-bytes()
 n = bs.len()
 print('bs.len = {n}')
 j = 0

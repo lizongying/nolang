@@ -18,12 +18,11 @@
 ;   把內容已知的臨時檔頂成新的 stdin：fs.close(0) → g = fs.open-read(P)，g 必為 0。
 ;   ok 分支與 nil 分支因此都能確定性測到，且完全不碰父進程的 stdin。
 ;
-; ⚠ `fs.get-line()` 的**單值**形態（`l ?str = fs.get-line()`）是壞的：內建表
-;   （src/builtin/os.go）把 get-line 的 Return 定成 `(str, bool)`，與 src/std/fs.no 寫的
-;   `(line ?str)` 不一致 ⇒ 單值取值時 ok 位被丟掉、option tag 恆 0，EOF 會偽裝成
-;   `ok('')`（實測連讀三次：'abc' / '' / ''，永遠不回 nil）。本檔因此改用與
-;   src/std/io.no 的 read-line 相同的**雙值**形態 `s, ok = fs.get-line()` 測真實語義。
-;   詳見 test/README §5.2 #85。
+; ✅ `fs.get-line()` 的單值形態（`l ?str = fs.get-line()`）已修好（2026-12-03）：
+;   內建表（src/builtin/os.go）原本把 Return 定成 `(str, bool)`，與 src/std/fs.no
+;   的 `(line ?str)` 不一致 ⇒ ok 位丟失、tag 恆 0，EOF 偽裝成 `some('')`。
+;   現在 builtin 表直接宣告 `?str`，codegen 用 storeOptionFromPairStr 把 fgets
+;   的 ok 摺進 tag，EOF 正確回 nil；本檔的 chk-get-line 改用單值形態測真實語義。
 ;
 ; 臨時檔一律落在 /tmp/nolang_fs_test_dir 與 mkdtemp 隨機目錄，測完刪除。
 
@@ -563,24 +562,32 @@ t-special-files = () {
 ; 子進程只回傳一個整數碼：0 = 全部符合預期，其餘是失敗步驟號 —— 這樣即使斷言
 ; 寫錯也不會把子進程的 runner 計數混進父進程。
 
-; 0=符合預期；1=fd0 沒換成功；2=首行內容不符；3=EOF 沒有回 ok=false；91=檔案沒開起來
+; 0=符合預期；1=fd0 沒換成功；2=首行內容不符；3=EOF 沒有回 nil；91=檔案沒開起來
 chk-get-line = () (code i64) {
     code = 91
     fs.close(0)
     g = fs.open-read(S1)
     g == 0 -> {
         code = 1
-        s, ok = fs.get-line()
-        ok -> {
-            code = 2
-            hit = s.eq('abc', 3)
-            hit -> {
+        s ?str = fs.get-line()
+        s: {
+            ok -> {
+                code = 2
+                hit = it.eq('abc', 3)
+                hit -> {
 
-                ; 第二行必須是 EOF：雙值形態的 ok 為 false
-                s2, ok2 = fs.get-line()
-                code = 3
-                ok2 == false -> code = 0
+                    ; 第二行必須是 EOF：單值 ?str 形態回 nil（不是 some('')）
+                    s2 ?str = fs.get-line()
+                    code = 3
+                    s2: {
+                        nil -> code = 0
+                        ok -> {}
+                        err -> {}
+                    }
+                }
             }
+            nil -> {}
+            err -> {}
         }
     }
 }

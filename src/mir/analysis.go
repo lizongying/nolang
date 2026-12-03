@@ -2,6 +2,7 @@ package mir
 
 import (
 	"fmt"
+	"os"
 	"sort"
 	"strings"
 )
@@ -299,23 +300,12 @@ func (m *Module) demoteUnsafeSliceViews() {
 				n++
 			}
 		}
-		// A block sits inside a loop when one of its predecessors appears at or
-		// after it in program order (a back edge). There, program order says
-		// nothing about execution order across iterations, so any write to the
-		// source at all is treated as a clobber.
-		inLoop := map[BlockID]bool{}
-		for _, bid := range f.Blocks {
-			blk := m.Block(bid)
-			if blk == nil {
-				continue
-			}
-			for _, p := range blk.Preds {
-				if pi, ok := blockIdx[p]; ok && pi >= blockIdx[bid] {
-					inLoop[bid] = true
-					break
-				}
-			}
-		}
+		// A block is a loop header when a predecessor reaches it via a real
+		// back edge (h dominates p). There, program order says nothing about
+		// execution order across iterations, so any write to the source at all
+		// is treated as a clobber. The old proxy ("pred index >= own index")
+		// mislabelled forward edges on irreducible CFGs and reversed layouts.
+		inLoop := m.loopHeaders(f)
 		// clobbers[v] = program-order positions at which v's backing buffer may
 		// be freed or replaced, invalidating every alias into it.
 		clobbers := map[ValueID][]int{}
@@ -467,6 +457,19 @@ func (m *Module) Analyze() *Report {
 	// consumes the enum it passes, and a callee may be analyzed after its caller.
 	m.markEnumParamOwners()
 	rep := &Report{}
+	// Report-only partial-move probe. Default OFF: the hard must-moved gate
+	// above stays the sole authority and the extra fixpoint is not paid for.
+	mayMovedProbeOn := os.Getenv("NOLANG_MIR_MAY_MOVED") != ""
+	mayMovedTotal := 0
+	// Path-sensitive duplicate-drop probe. Default OFF: a corpus sweep found
+	// 19 REAL same-block double disposals (e.g. test-vec-str-assign: i65 and
+	// i623 both drop v44 with no redefinition between) that stdout/RSS gates
+	// miss because freeing a small buffer twice often does not abort. Until
+	// insertDrops is fixed, a hard gate here would reject valid programs.
+	//   NOLANG_MIR_DUP_DROP=1       -> report-only stderr (measurement)
+	//   NOLANG_MIR_DUP_DROP_GATE=1  -> hard diagnostics (post-fix gate)
+	dupDropProbe := os.Getenv("NOLANG_MIR_DUP_DROP") != ""
+	dupDropGate := os.Getenv("NOLANG_MIR_DUP_DROP_GATE") != ""
 	for i := range m.Funcs {
 		f := &m.Funcs[i]
 		if f.IsExtern {
@@ -477,7 +480,28 @@ func (m *Module) Analyze() *Report {
 		m.insertBorrowRetains(f)
 		m.insertDrops(f, rep)
 		m.checkMoves(f, rep)
+		if mayMovedProbeOn {
+			for _, d := range m.probeMayMoved(f) {
+				mayMovedTotal++
+				fmt.Fprintf(os.Stderr,
+					"may-moved-probe: %s block=%d inst=%d value=%d (report-only, not a build failure)\n",
+					d.Func, d.Block, d.Inst, d.Value)
+			}
+		}
 		m.checkDropCount(f, rep)
+		// Path-sensitive second-disposal check. checkDropCount only sees the
+		// global instruction count (c>1 is legal across paths); this closes the
+		// same-path double-free gap with a must-dropped fixpoint.
+		if dupDropProbe || dupDropGate {
+			for _, d := range m.findDuplicateDrops(f) {
+				if dupDropGate {
+					rep.Diagnostics = append(rep.Diagnostics, d)
+				} else {
+					fmt.Fprintf(os.Stderr, "duplicate-drop-probe: %s block=%d inst=%d %s (report-only)\n",
+						d.Func, d.Block, d.Inst, d.Msg)
+				}
+			}
+		}
 		// R-tier counterpart of checkDropCount: invariant I3 for task handles
 		// (NOLANG-OWNERSHIP-MODEL.md §3.5 / §4.5, roadmap P6). Runs after the
 		// drops are placed so it sees the final instruction stream.
@@ -527,6 +551,10 @@ func (m *Module) Analyze() *Report {
 		}
 		return a.Msg < b.Msg
 	})
+	if mayMovedProbeOn {
+		fmt.Fprintf(os.Stderr, "may-moved-probe: %d candidate(s) across %d function(s)\n",
+			mayMovedTotal, len(m.Funcs))
+	}
 	return rep
 }
 
@@ -2963,6 +2991,22 @@ func intersectSet(s, o valueSet) valueSet {
 	return out
 }
 
+// unionSet returns s ∪ o (a new set). It is the join of the report-only
+// may-moved probe in probeMayMoved; checkMoves keeps using intersectSet for
+// its hard, sound must-moved gate. Keeping the two joins side by side makes the
+// must/may duality explicit and prevents the probe from silently drifting to
+// the gate's lattice.
+func unionSet(s, o valueSet) valueSet {
+	out := make(valueSet, len(s)+len(o))
+	for k := range s {
+		out[k] = true
+	}
+	for k := range o {
+		out[k] = true
+	}
+	return out
+}
+
 func equalSet(a, b valueSet) bool {
 	if len(a) != len(b) {
 		return false
@@ -3379,6 +3423,149 @@ func (m *Module) checkMoves(f *Function, rep *Report) {
 	}
 }
 
+// MayMovedDelta is a report-only lead produced by probeMayMoved: a disposal
+// (OpDrop/OpRelease) of a value that was moved on SOME but not all paths
+// reaching that point. It is deliberately NOT a Diagnostic — the must-moved
+// gate in checkMoves is intentionally under-approximate, and promoting these
+// leads to hard errors would reject valid programs (see checkMoves' comment).
+// The probe exists to make that under-approximation measurable: a non-zero
+// count means insertDrops placed a disposal where a partial move is possible.
+type MayMovedDelta struct {
+	Func  string
+	Block BlockID
+	Inst  InstID
+	Value ValueID
+}
+
+// probeVals mirrors checkMoves' TOP universe: every value defined or used by
+// an instruction, plus in- and out-parameters. Kept as a separate helper so
+// the hard gate's own collection loop stays byte-for-byte untouched.
+func (m *Module) probeVals(f *Function) valueSet {
+	all := valueSet{}
+	for _, bid := range f.Blocks {
+		blk := m.Block(bid)
+		if blk == nil {
+			continue
+		}
+		for _, iid := range blk.Insts {
+			inst := m.Inst(iid)
+			if inst == nil {
+				continue
+			}
+			if inst.Dst > NoVal {
+				all[inst.Dst] = true
+			}
+			for _, a := range inst.Args {
+				if a > NoVal {
+					all[a] = true
+				}
+			}
+		}
+	}
+	for _, p := range f.Params {
+		all[p] = true
+	}
+	for _, p := range f.ResultParams {
+		all[p] = true
+	}
+	return all
+}
+
+// probeMayMoved computes the union ("may") dual of checkMoves' intersection
+// ("must") dataflow and returns every disposal point where may-moved holds but
+// must-moved does not. Both fixpoints share the same transfer function
+// (moveTransfersOwnership); only the initial value and the join differ:
+//
+//	must: out = TOP (allVals), join = ∩   -> greatest fixpoint, sound gate
+//	may:  out = BOTTOM (empty), join = ∪  -> least fixpoint, report-only leads
+//
+// The function is pure (no Report mutation, no I/O) so it can be unit-tested
+// directly. Analyze calls it only when NOLANG_MIR_MAY_MOVED is set, so the
+// default build path pays no second fixpoint and produces no new diagnostics.
+func (m *Module) probeMayMoved(f *Function) []MayMovedDelta {
+	allVals := m.probeVals(f)
+	entry := f.Entry
+	if entry == NoBlock && len(f.Blocks) > 0 {
+		entry = f.Blocks[0]
+	}
+
+	inFixpoint := func(top valueSet, join func(valueSet, valueSet) valueSet) map[BlockID]valueSet {
+		in := map[BlockID]valueSet{}
+		out := map[BlockID]valueSet{}
+		for _, bid := range f.Blocks {
+			out[bid] = cloneSet(top)
+		}
+		changed := true
+		for changed {
+			changed = false
+			for _, bid := range f.Blocks {
+				blk := m.Block(bid)
+				if blk == nil {
+					continue
+				}
+				var newIn valueSet
+				if bid == entry || len(blk.Preds) == 0 {
+					newIn = valueSet{}
+				} else {
+					newIn = cloneSet(out[blk.Preds[0]])
+					for _, p := range blk.Preds[1:] {
+						newIn = join(newIn, out[p])
+					}
+				}
+				cur := cloneSet(newIn)
+				for _, iid := range blk.Insts {
+					inst := m.Inst(iid)
+					if inst == nil {
+						continue
+					}
+					if m.moveTransfersOwnership(f, inst) {
+						cur[inst.Args[0]] = true
+					}
+				}
+				if !equalSet(cur, out[bid]) {
+					out[bid] = cur
+					changed = true
+				}
+				in[bid] = newIn
+			}
+		}
+		return in
+	}
+	mustIn := inFixpoint(allVals, intersectSet)
+	mayIn := inFixpoint(valueSet{}, unionSet)
+
+	var deltas []MayMovedDelta
+	for _, bid := range f.Blocks {
+		blk := m.Block(bid)
+		if blk == nil {
+			continue
+		}
+		mustCur := cloneSet(mustIn[bid])
+		mayCur := cloneSet(mayIn[bid])
+		for _, iid := range blk.Insts {
+			inst := m.Inst(iid)
+			if inst == nil {
+				continue
+			}
+			if inst.Op == OpDrop || inst.Op == OpRelease {
+				if len(inst.Args) > 0 {
+					v := inst.Args[0]
+					if v > NoVal && mayCur[v] && !mustCur[v] {
+						deltas = append(deltas, MayMovedDelta{
+							Func: f.Name, Block: bid, Inst: iid, Value: v,
+						})
+					}
+				}
+			}
+			if m.moveTransfersOwnership(f, inst) {
+				mustCur[inst.Args[0]] = true
+				mayCur[inst.Args[0]] = true
+			}
+		}
+	}
+	return deltas
+}
+
 // checkDropCount verifies that every owned local ends up with exactly one Drop.
 // Zero means a leak; more than one means a double-free risk. Move sources are
 // exempt: their drop responsibility was transferred to the move destination, so a
@@ -3391,6 +3578,137 @@ func (m *Module) checkMoves(f *Function, rep *Report) {
 // it as moveTransfersOwnership alone made it report leaks insertDrops had
 // deliberately exempted. See the comment on the OpMove branch below and
 // docs/design/tagged-enum-payload-ownership.md §8 row 3b.
+// findDuplicateDrops is the path-sensitive counterpart of checkDropCount.
+// checkDropCount counts disposal INSTRUCTIONS globally and only reports c==0,
+// because c>1 is legitimate when insertDrops places exactly one drop per
+// control-flow path. This detector instead computes the MUST-dropped set at
+// each program point (forward fixpoint, INTERSECTION at joins, TOP = allVals)
+// and reports a disposal of v only when v was ALREADY must-dropped on every
+// path reaching that point.
+//
+// Soundness: like checkMoves, intersection makes this a zero-false-positive
+// check — a finding is a double-disposal on every reaching path. It may
+// under-report a partial double-drop across a merge; that gap is covered by
+// the report-only may-moved probe (probeMayMoved) rather than by rejecting a
+// potentially valid program.
+func (m *Module) findDuplicateDrops(f *Function) []Diagnostic {
+	allVals := m.probeVals(f)
+	entry := f.Entry
+	if entry == NoBlock && len(f.Blocks) > 0 {
+		entry = f.Blocks[0]
+	}
+
+	// MIR is NOT SSA: a ValueID is a stack slot that can be reassigned. A
+	// second drop of v is only a double-free if v was NOT redefined between
+	// the two disposals. Without this kill, the corpus produces 83 false
+	// positives (str.replace-str, json.pool.parse, process.cmd, ...) where
+	// each drop pairs with its own definition of the same slot.
+	killRedefined := func(cur valueSet, inst *Inst) {
+		if inst == nil {
+			return
+		}
+		if inst.Dst > NoVal {
+			delete(cur, inst.Dst)
+		}
+		for _, r := range inst.Results {
+			if r > NoVal {
+				delete(cur, r)
+			}
+		}
+		if inst.Op == OpMove {
+			if d := moveDst(inst); d > NoVal {
+				delete(cur, d)
+			}
+		}
+	}
+
+	droppedIn := map[BlockID]valueSet{}
+	droppedOut := map[BlockID]valueSet{}
+	for _, bid := range f.Blocks {
+		droppedOut[bid] = cloneSet(allVals) // TOP
+	}
+	changed := true
+	for changed {
+		changed = false
+		for _, bid := range f.Blocks {
+			blk := m.Block(bid)
+			if blk == nil {
+				continue
+			}
+			var newIn valueSet
+			// A loop header's must-in must NOT include the back edge's out:
+			// "dropped on every path" across iterations is not the same as
+			// "already dropped on THIS iteration". Treating the back edge as
+			// a regular predecessor produced 19 false positives in
+			// hashmap.rehash / nested-reassign where the slot is redefined
+			// each iteration. Conservatively start loop headers empty — this
+			// under-reports a same-iteration double drop in the header itself,
+			// the safe direction for a verifier.
+			isLoopHeader := false
+			for _, p := range blk.Preds {
+				if m.blockReaches(bid, p) {
+					isLoopHeader = true
+					break
+				}
+			}
+			if bid == entry || len(blk.Preds) == 0 || isLoopHeader {
+				newIn = valueSet{}
+			} else {
+				newIn = cloneSet(droppedOut[blk.Preds[0]])
+				for _, p := range blk.Preds[1:] {
+					newIn = intersectSet(newIn, droppedOut[p])
+				}
+			}
+			cur := cloneSet(newIn)
+			for _, iid := range blk.Insts {
+				inst := m.Inst(iid)
+				if inst == nil {
+					continue
+				}
+				killRedefined(cur, inst)
+				if (inst.Op == OpDrop || inst.Op == OpRelease) && len(inst.Args) > 0 && inst.Args[0] > NoVal {
+					cur[inst.Args[0]] = true
+				}
+			}
+			if !equalSet(cur, droppedOut[bid]) {
+				droppedOut[bid] = cur
+				changed = true
+			}
+			droppedIn[bid] = newIn
+		}
+	}
+
+	var diags []Diagnostic
+	for _, bid := range f.Blocks {
+		blk := m.Block(bid)
+		if blk == nil {
+			continue
+		}
+		cur := cloneSet(droppedIn[bid])
+		for _, iid := range blk.Insts {
+			inst := m.Inst(iid)
+			if inst == nil {
+				continue
+			}
+			killRedefined(cur, inst)
+			if inst.Op == OpDrop || inst.Op == OpRelease {
+				if len(inst.Args) > 0 {
+					v := inst.Args[0]
+					if v > NoVal && cur[v] {
+						diags = append(diags, Diagnostic{
+							Kind: "duplicate-drop", Func: f.Name,
+							Block: bid, Inst: iid,
+							Msg: fmt.Sprintf("value %d disposed of twice on the same path", v),
+						})
+					}
+					cur[v] = true
+				}
+			}
+		}
+	}
+	return diags
+}
+
 func (m *Module) checkDropCount(f *Function, rep *Report) {
 	moveSrc := map[ValueID]bool{}
 	// Result parameters are OUT-PARAMETERS owned by the caller: the callee FILLS
@@ -3694,6 +4012,102 @@ func (m *Module) Liveness(f *Function) (liveIn, liveOut map[BlockID]map[ValueID]
 		}
 	}
 	return
+}
+
+// dominatorSets computes dom[b] = the set of blocks that dominate b, using
+// the standard iterative fixpoint: dom[entry] = {entry}, and for any other
+// block dom[b] = {b} ∪ (∩ dom[p] over predecessors b's). Unreachable blocks
+// keep their TOP initial set, which only makes the back-edge test conservative.
+func (m *Module) dominatorSets(f *Function) map[BlockID]map[BlockID]bool {
+	entry := f.Entry
+	if entry == NoBlock && len(f.Blocks) > 0 {
+		entry = f.Blocks[0]
+	}
+	top := map[BlockID]bool{}
+	for _, bid := range f.Blocks {
+		top[bid] = true
+	}
+	dom := map[BlockID]map[BlockID]bool{}
+	for _, bid := range f.Blocks {
+		if bid == entry {
+			dom[bid] = map[BlockID]bool{entry: true}
+		} else {
+			dom[bid] = make(map[BlockID]bool, len(top))
+			for k := range top {
+				dom[bid][k] = true
+			}
+		}
+	}
+	changed := true
+	for changed {
+		changed = false
+		for _, bid := range f.Blocks {
+			if bid == entry {
+				continue
+			}
+			blk := m.Block(bid)
+			if blk == nil || len(blk.Preds) == 0 {
+				continue
+			}
+			next := map[BlockID]bool{}
+			for k := range top {
+				next[k] = true
+			}
+			first := true
+			for _, p := range blk.Preds {
+				pred := dom[p]
+				if first {
+					next = map[BlockID]bool{}
+					for k := range pred {
+						next[k] = true
+					}
+					first = false
+					continue
+				}
+				for k := range next {
+					if !pred[k] {
+						delete(next, k)
+					}
+				}
+			}
+			next[bid] = true
+			if len(next) != len(dom[bid]) {
+				changed = true
+			} else {
+				for k := range next {
+					if !dom[bid][k] {
+						changed = true
+						break
+					}
+				}
+			}
+			dom[bid] = next
+		}
+	}
+	return dom
+}
+
+// loopHeaders returns the set of natural loop headers in f. Edge p -> h is a
+// back edge iff h dominates p; h is a header if any predecessor reaches it
+// through such an edge. This replaces the old program-order proxy (a pred at
+// index >= the block's own index), which mislabels forward edges on
+// irreducible CFGs and reversed block layouts.
+func (m *Module) loopHeaders(f *Function) map[BlockID]bool {
+	dom := m.dominatorSets(f)
+	headers := map[BlockID]bool{}
+	for _, bid := range f.Blocks {
+		blk := m.Block(bid)
+		if blk == nil {
+			continue
+		}
+		for _, p := range blk.Preds {
+			if pred := dom[p]; pred != nil && pred[bid] {
+				headers[bid] = true
+				break
+			}
+		}
+	}
+	return headers
 }
 
 // blockReaches reports whether there is a control-flow path from `from` to

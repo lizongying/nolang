@@ -66,8 +66,11 @@ print(0)
 ...
 ok = os.set-env('PROBE', '1')
 print('set-env ok: ', ok)
-line, rok = fs.get-line()
-print('get-line rok: ', rok)
+line ?str = fs.get-line()
+line: {
+    ok -> print('get-line ok')
+    -> print('get-line none')
+}
 
 ; merged from tests/std-new.no
 ; test-std-new: 验证新增标准库功能

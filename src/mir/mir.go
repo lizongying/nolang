@@ -441,6 +441,14 @@ func (m *Module) typeOwnsHeap(ty *Type) bool {
 	if ty.Kind == KindOption {
 		return m.OptionOwnsHeap(ty.Raw)
 	}
+	if ty.Kind == KindChan {
+		// A channel handle is an opaque i8* to a heap %chancb (plus its ring
+		// and any owned payload clones). It needs a drop, but must NOT be made
+		// Type.Owned: that flag also drives binding aliasing and the calling
+		// convention, and a chan PARAMETER is the caller's handle (dropping it
+		// in the callee frees a channel the caller still uses).
+		return true
+	}
 	if ty.Kind != KindStruct {
 		return false
 	}

@@ -4889,11 +4889,16 @@ func (c *codegen) curFuncNameForFail() string {
 
 // emitBuiltinGetLine lowers `fs.get-line()` (ForwardFunc read-stdin-line): read
 // one line from stdin into a freshly malloc'd 4096-byte buffer via fgets(3),
-// strip a trailing '\n', and return (line str, ok bool). ok is false on EOF
-// (fgets returns NULL). Mirrors build/llvm/call_stdlib.go get-line: malloc +
-// fgets(stdin) + strlen + newline-strip + %str-long construction. The buffer is
-// adopted as an owned %str-long (cap = len), so the drop pass frees it like any
-// other owned string (the buffer is heap-owned via @malloc, matching @str_free).
+// strip a trailing '\n', and return a single `?str` (matching std/fs.no's
+// `(line ?str)` declaration). The fgets result decides the tag: ok -> tag 0
+// with an owned %str-long payload, EOF -> tag 1 (nil). Mirrors
+// emitBuiltinSysctl's storeOptionFromPairStr path.
+//
+// The buffer is released on EOF right here. A nil option's drop never visits
+// its payload, so leaving the malloc'd buffer inside it would leak 4096 bytes
+// per EOF — a real leak now that `while line != nil` actually terminates.
+// Both the payload pointer and the free pointer are selected branchlessly;
+// nolang_free(NULL) is a no-op.
 func (c *codegen) emitBuiltinGetLine(inst *Inst) error {
 	if len(inst.Results) < 1 || inst.Results[0] <= NoVal {
 		if inst.Dst <= NoVal {
@@ -4962,15 +4967,16 @@ func (c *codegen) emitBuiltinGetLine(inst *Inst) error {
 	c.sb.WriteString(fmt.Sprintf("  %s = select i1 %s, i64 %s, i64 0\n", newLen, hasLen, newLenRaw))
 
 	// Adopt the malloc'd buffer as an owned %str-long {len, cap=len, data}.
-	if err := c.storeRawStr(inst, 0, newLen, newLen, buf); err != nil {
-		return err
-	}
-	if len(inst.Results) >= 2 && inst.Results[1] > NoVal {
-		if err := c.storeResult(inst, 1, ok, "i1"); err != nil {
-			return err
-		}
-	}
-	return nil
+	// On EOF release it and pass a NULL payload: the nil option's drop skips
+	// its payload, so the buffer must not stay inside it. nolang_free(NULL) is
+	// a no-op, which keeps this free branchless.
+	dataSel := c.treg("gl.data")
+	c.sb.WriteString(fmt.Sprintf("  %s = select i1 %s, i8* %s, i8* null\n", dataSel, ok, buf))
+	freeSel := c.treg("gl.free")
+	c.sb.WriteString(fmt.Sprintf("  %s = select i1 %s, i8* null, i8* %s\n", freeSel, ok, buf))
+	c.sb.WriteString(fmt.Sprintf("  call void @nolang_free(i8* %s)\n", freeSel))
+	sr := c.buildStrLongReg(newLen, newLen, dataSel)
+	return c.storeOptionFromPairStr(inst, sr, ok)
 }
 
 // emitBuiltinSysctl lowers `os.sysctl(name)` -> val ?str on macOS/BSD

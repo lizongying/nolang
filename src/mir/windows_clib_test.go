@@ -75,8 +75,11 @@ func TestSetEnvCLibWindowsSubstitution(t *testing.T) {
 // acquired the way the TARGET's CRT exposes it.
 func TestGetLineStdinSymbolFollowsTarget(t *testing.T) {
 	src := `main = () () {
-  line, ok = get-line()
-  print(ok)
+  line ?str = get-line()
+  line: {
+    ok -> print(it)
+    -> print('eof')
+  }
 }
 `
 	cases := []struct {

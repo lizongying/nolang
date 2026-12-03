@@ -216,6 +216,13 @@ func (p *Parser) resolveReceiverType(receiver Expression) string {
 			}
 		}
 	}
+	// SliceExpression receiver（如 `buf[a..b).to-str()`）：切片結果的容器型別
+	// 與被切片對象相同，遞迴解析 Left 即可。缺少此分支時 receiverType 為空 ⇒
+	// `[]byte.to-str` 的 `?str` 回傳查不到 ⇒ 值位 match 的 `it` 未綁定、靜默回空串。
+	// 前置的 vecFromArraySink 視圖懸垂已修，補上後不會再撞 UAF。
+	if slice, ok := receiver.(*SliceExpression); ok {
+		return p.resolveReceiverType(slice.Left)
+	}
 	// CallExpression receiver (e.g., fs.read-file(path).to-str()):
 	// recursively infer the return type of the inner call, then use it
 	// as the receiver type for the outer method call.
@@ -348,11 +355,17 @@ func (p *Parser) returnTypeFromCallExpr(call *CallExpression) string {
 		if receiverType != "" {
 			// Map types are stored as [K]V in varDeclTypes but function
 			// signatures use hashmap-K-V. Convert for lookup.
+			// 🔴 只转换真正的 [K]V：`[]T`（切片，keyPart 为空）与 `[N]T`
+			//（固定数组，keyPart 是长度数字）的方法签名按原样注册，误转成
+			// `hashmap--byte` 会让 `buf[1..4).to-str()` 的返回 ?str 查不到。
 			if strings.HasPrefix(receiverType, "[") {
 				if idx := strings.Index(receiverType, "]"); idx > 0 {
 					keyPart := receiverType[1:idx]
 					valPart := receiverType[idx+1:]
-					receiverType = "hashmap-" + keyPart + "-" + SanitizeLLVMTypeName(valPart)
+					_, atoiErr := strconv.Atoi(keyPart)
+					if keyPart != "" && atoiErr != nil {
+						receiverType = "hashmap-" + keyPart + "-" + SanitizeLLVMTypeName(valPart)
+					}
 				}
 			}
 			// 結構體方法：查 methodSignatures

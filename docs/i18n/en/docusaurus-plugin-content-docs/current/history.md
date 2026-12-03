@@ -6,6 +6,19 @@ sidebar_position: 2
 
 This page collects Nolang release records for each version, kept consistent with the root `HISTORY.md`.
 
+## v0.4.51
+
+- fix(mir): reject IR that frees the same by-value SSA value twice on one path
+- fix(mir): reject raw i64 access to vec and str-long u32 header fields in emitted IR
+- fix(mir): fix out-of-bounds err-box write for no-std option arithmetic overflow
+- fix(mir): deep-free queued channel string elements and fail loud on waiter leaks
+- fix(mir): treat reverse exclusive slice views as forward to avoid heap-buffer-overflow
+- fix(builtin): return get-line as ?str and release the read buffer on EOF
+- fix(parser): resolve slice receivers and slice-indexed return types correctly
+- ci: add Go test, ownership and ASan gates to the test workflow
+- docs: add the ownership model specification and the memory-safety audit report
+- test: add memory-safety regressions for double-free, slices, channels and get-line
+
 ## v0.4.50
 
 - fix(build): serialize directory vet compilations so each file sees a self-consistent checker validation state

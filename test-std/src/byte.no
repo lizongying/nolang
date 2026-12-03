@@ -130,7 +130,11 @@ t-slice = () {
 ; ASCII：每個位元組是 0~127 碼點，1:1 輸出，碼點數與位元組數相同
 t-to-str-ascii = () {
     data []byte = [0x41, 0x42]
-    s = data.to-str()
+    s-opt = data.to-str()
+    s = s-opt: {
+        ok -> it
+        nil || err -> ''
+    }
     runner.eq(s.len-bytes(), 2, 'to-str ASCII bytes == 2')
     runner.eq(s.len(), 2, 'to-str ASCII cps == 2')
     runner.str-eq(s, 'AB', 'to-str ASCII content')
@@ -139,7 +143,11 @@ t-to-str-ascii = () {
 ; 非 ASCII 位元組也原樣拷貝：0x80 0xE9 → 80 E9（不進行 UTF-8 重編碼）
 t-to-str-2byte = () {
     data []byte = [0x80, 0xe9]
-    s = data.to-str()
+    s-opt = data.to-str()
+    s = s-opt: {
+        ok -> it
+        nil || err -> ''
+    }
     runner.eq(s.len-bytes(), 2, 'to-str 2-byte bytes == 2')
     runner.eq(s.len(), 1, 'to-str 2-byte cps == 1')
     h = s.to-bytes().to-hex()
@@ -162,7 +170,11 @@ t-to-str-one-to-one = () {
 ; 空切片 → 空串（with-len(0) 起手，迴圈零次）
 t-to-str-empty = () {
     data []byte = []
-    s = data.to-str()
+    s-opt = data.to-str()
+    s = s-opt: {
+        ok -> it
+        nil || err -> ''
+    }
     runner.eq(s.len-bytes(), 0, 'to-str empty bytes == 0')
     runner.eq(s.len(), 0, 'to-str empty cps == 0')
     runner.str-eq(s, '', 'to-str empty content')

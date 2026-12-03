@@ -534,12 +534,18 @@ func init() {
 		ForwardFunc:  "write-file",
 	})
 
-	// get-line: read a line from stdin
+	// get-line: read a line from stdin. The std declaration is `(line ?str)`
+	// (src/std/fs.no), so the builtin table must expose ONE option result —
+	// not a bare (str, bool) pair. With a pair, lowering binds result 0 into a
+	// plain %str-long slot and the later implicit option wrap hard-codes tag 0,
+	// so EOF surfaces as `some('')` and `while line != nil` never terminates.
+	// The fgets ok flag is folded into the option tag by
+	// storeOptionFromPairStr, exactly as sysctl's ?str result does.
 	BuiltinMethodList = append(BuiltinMethodList, BuiltinMethod{
 		ReceiverType: ReceiverGlobal,
 		MethodName:   "get-line",
 		Params:       []parser.Type{},
-		Return:       []parser.Type{parser.TypeStr, parser.TypeBool},
+		Return:       []parser.Type{&parser.NullableType{Type: parser.TypeStr}},
 		Doc:          "Read a line from standard input",
 		ForwardFunc:  "read-stdin-line",
 	})

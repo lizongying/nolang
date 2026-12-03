@@ -251,9 +251,22 @@ t-space-padded = () {
     ar = b.finish()
 
     raw = ar.data.slice(0, len(ar.data))
-    raw[124] = 32
-    raw[125] = 32
-    raw[135] = 32
+    ; slice 回傳型別推斷修好後，直寫下標會被 idxwrite 攔下，改 place-match
+    raw[124]: {
+        ok -> it = 32
+
+        -> _
+    }
+    raw[125]: {
+        ok -> it = 32
+
+        -> _
+    }
+    raw[135]: {
+        ok -> it = 32
+
+        -> _
+    }
 
     ar2 = tar{}
     ar2.data = raw

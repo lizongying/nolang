@@ -450,7 +450,7 @@ import (
 // 改變，舊 blob 解不出新欄位，故必 bump。
 // 2026-12-02.1：FunctionDefinition 新增 SelfMutable 欄位（方法輸出位置顯式
 // `self` 標記，解析期推斷值），gob 配置改變，舊 blob 解不出新欄位，故必 bump。
-const ASTVersion = "2026-12-02.1"
+const ASTVersion = "2026-12-03.1"
 
 // UserASTCache is Tier 1 of the incremental-build AST cache: an on-disk,
 // content-addressed store of parsed user-module Programs. It is independent

@@ -47,6 +47,48 @@ jobs:
             exit 1
           fi
 
+  # ── Go unit tests: must go through `make test` ──────────────────────────
+  # A bare `cd src && go test ./...` hard-fails with "StdSigKey is empty":
+  # the checker rejects an un-stamped binary, so the key must be injected via
+  # -ldflags. `make test` does exactly that (see Makefile:159-175) and covers
+  # ./... so this job and local verification cannot drift. Some Go tests
+  # shell out to opt/llc, hence the LLVM setup.
+  go-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version: "1.27"
+
+      - name: Cache LLVM
+        id: llvm-cache
+        uses: actions/cache@v6
+        with:
+          path: |
+            /usr/lib/llvm-21
+            /usr/local/bin/opt
+            /usr/local/bin/llc
+          key: llvm-21-ubuntu-latest
+
+      - name: Install LLVM (opt/llc)
+        if: steps.llvm-cache.outputs.cache-hit != 'true'
+        run: |
+          wget -qO- https://apt.llvm.org/llvm.sh | sudo bash -s -- 21
+          sudo apt-get install -y llvm-21 llvm-21-dev clang
+          sudo ln -sf /usr/lib/llvm-21/bin/opt /usr/local/bin/opt
+          sudo ln -sf /usr/lib/llvm-21/bin/llc /usr/local/bin/llc
+
+      - name: Add LLVM to PATH
+        run: |
+          sudo ln -sf /usr/lib/llvm-21/bin/opt /usr/local/bin/opt
+          sudo ln -sf /usr/lib/llvm-21/bin/llc /usr/local/bin/llc
+          echo "/usr/lib/llvm-21/bin" >> $GITHUB_PATH
+
+      - name: Run Go unit tests
+        run: make test
+
   # ── Corpus compile gate (§2 class of "compile directly fails") ──────────
   # Compile (do not run) every corpus file. Cheap, yet it catches the exact
   # regression family the audit flagged — programs that fail MIR/codegen outright.
@@ -148,6 +190,93 @@ jobs:
           # file is capped at 120s and gets killed cleanly with its process
           # group. Never drop a file from the gate silently.
           ./bin/no test -timeout 120 test-std/src
+
+  # ── Ownership gate: emitted binary under both payload layouts ──────────
+  # A leak can keep stdout byte-identical, so gate BOTH layouts' stdout and
+  # peak RSS over the whole mem-safety corpus. The script's default file list
+  # is tests/mem-safety/*.no — a new .no file joins the gate without a CI edit.
+  ownership-gate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version: "1.27"
+
+      - name: Cache LLVM
+        id: llvm-cache
+        uses: actions/cache@v6
+        with:
+          path: |
+            /usr/lib/llvm-21
+            /usr/local/bin/opt
+            /usr/local/bin/llc
+          key: llvm-21-ubuntu-latest
+
+      - name: Install LLVM (opt/llc)
+        if: steps.llvm-cache.outputs.cache-hit != 'true'
+        run: |
+          wget -qO- https://apt.llvm.org/llvm.sh | sudo bash -s -- 21
+          sudo apt-get install -y llvm-21 llvm-21-dev clang
+          sudo ln -sf /usr/lib/llvm-21/bin/opt /usr/local/bin/opt
+          sudo ln -sf /usr/lib/llvm-21/bin/llc /usr/local/bin/llc
+
+      - name: Add LLVM to PATH
+        run: |
+          sudo ln -sf /usr/lib/llvm-21/bin/opt /usr/local/bin/opt
+          sudo ln -sf /usr/lib/llvm-21/bin/llc /usr/local/bin/llc
+          echo "/usr/lib/llvm-21/bin" >> $GITHUB_PATH
+
+      - name: Build no binary
+        run: make no
+
+      - name: Run ownership gate (all mem-safety files, both layouts)
+        run: bash scripts/ownership_gate.sh
+
+  # ── ASan gate: runtime ground truth for UAF / double-free ─────────────
+  # MIR-level duplicate-drop probes FALSELY report on slot-reuse shapes;
+  # ASan is the authority (R1/R12). `clang -x ir -fsanitize=address` alone
+  # does NOT instrument .ll bodies — scripts/asan_instrument.py adds the
+  # `sanitize_address` attribute to every define before linking.
+  asan-gate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version: "1.27"
+
+      - name: Cache LLVM
+        id: llvm-cache
+        uses: actions/cache@v6
+        with:
+          path: |
+            /usr/lib/llvm-21
+            /usr/local/bin/opt
+            /usr/local/bin/llc
+          key: llvm-21-ubuntu-latest
+
+      - name: Install LLVM (opt/llc/clang)
+        if: steps.llvm-cache.outputs.cache-hit != 'true'
+        run: |
+          wget -qO- https://apt.llvm.org/llvm.sh | sudo bash -s -- 21
+          sudo apt-get install -y llvm-21 llvm-21-dev clang
+          sudo ln -sf /usr/lib/llvm-21/bin/opt /usr/local/bin/opt
+          sudo ln -sf /usr/lib/llvm-21/bin/llc /usr/local/bin/llc
+
+      - name: Add LLVM to PATH
+        run: |
+          sudo ln -sf /usr/lib/llvm-21/bin/opt /usr/local/bin/opt
+          sudo ln -sf /usr/lib/llvm-21/bin/llc /usr/local/bin/llc
+          echo "/usr/lib/llvm-21/bin" >> $GITHUB_PATH
+
+      - name: Build no binary
+        run: make no
+
+      - name: Run ASan gate (all mem-safety files)
+        run: bash scripts/asan_gate.sh
 
   # ── Static check gate: std + tests must vet with 0 errors ──────────────
   vet-gate:

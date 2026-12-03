@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Ownership gate: run every selected test twice, once with the default option
 # payload layout and once with every non-trivial payload forced to a heap box.
+# With no explicit paths this covers ALL of tests/mem-safety/*.no; use
+# OWNERSHIP_GATE_LIMIT=N for a quick local subset.
 #
 # The point is not stdout alone. A leak can produce byte-identical stdout, so
 # this gate compares BOTH runs' stdout and checks peak RSS for each. MIR drop
@@ -23,13 +25,21 @@ fi
 if (($# > 0)); then
   files=("$@")
 else
-  files=(
-    tests/mem-safety/element-place-alias-clone.no
-    tests/mem-safety/minimal-option-str.no
-    tests/mem-safety/option-heap-leak.no
-    tests/option-2.no
-    tests/async-ownership.no
-  )
+  # Default to the WHOLE mem-safety corpus (54 files as of 2026-12-02). A leak
+  # can produce byte-identical stdout, so coverage is the point: every owned
+  # payload shape must be compared under both layouts. A new .no file in the
+  # directory is picked up automatically — no gate edit required.
+  files=(tests/mem-safety/*.no)
+  # Local smoke runs can cap the corpus without weakening the CI gate:
+  #   OWNERSHIP_GATE_LIMIT=5 scripts/ownership_gate.sh
+  # Passing paths explicitly still wins over this env var.
+  if [[ -n "${OWNERSHIP_GATE_LIMIT:-}" ]]; then
+    if ! [[ "$OWNERSHIP_GATE_LIMIT" =~ ^[1-9][0-9]*$ ]]; then
+      echo "OWNERSHIP_GATE_LIMIT must be a positive integer" >&2
+      exit 1
+    fi
+    files=("${files[@]:0:OWNERSHIP_GATE_LIMIT}")
+  fi
 fi
 
 rm -rf "$OUT"
