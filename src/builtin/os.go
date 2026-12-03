@@ -226,7 +226,7 @@ func init() {
 		Params:       []parser.Type{parser.TypeFd, &parser.SliceType{Elem: parser.TypeByte}, parser.TypeI64},
 		Return:       []parser.Type{parser.TypeI64},
 		Doc:          "Read n bytes from a file descriptor into buf ([]byte)",
-		CLibCall:     &CLibCall{FuncName: "read", AltFuncs: altWin("_read"), ArgTypes: []LLVMArgType{LLVMI32, LLVMI8Ptr, LLVMI64}, RetType: LLVMI64, TruncArgs: map[int]LLVMArgType{0: LLVMI32}, StrDataArg: map[int]bool{1: true}},
+		CLibCall:     &CLibCall{FuncName: "read", AltFuncs: altWin("_read"), ArgTypes: []LLVMArgType{LLVMI32, LLVMI8Ptr, LLVMI64}, RetType: LLVMI64, TruncArgs: map[int]LLVMArgType{0: LLVMI32}, StrDataArg: map[int]bool{1: true}, OutDataArg: map[int]bool{1: true}},
 	})
 
 	// write: write to a file descriptor

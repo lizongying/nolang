@@ -1,0 +1,61 @@
+; 回归：开放上界切片作为 read 的 out-buffer 必须写回原数组。
+; 根因：buf[lo..] 走 copy 路径生成独立 malloc buffer，C read() 写入副本而非
+;       原容器；OutDataArg 穿透让 C 拿到源 buffer + lo 偏移。
+; ②④ 覆盖 move 与跨分支：别名必须存在每个函数的内存槽里，裸 SSA 寄存器
+;    在 merge 处不支配 use，会让 LLVM verifier 直接拒绝（或静默丢写入）。
+; 未修时四组读回全 0 → exit(1)。
+
+P = '/tmp/nolang_slice_out_buffer.txt'
+fs.write-str(P, 'abcdef')
+
+; ① buf[0..] 整块 out-buffer
+fd = fs.open-read(P)
+b0 []byte = with-len(6)
+n0 = fs.read(fd, b0[0..], 6)
+fs.close(fd)
+ok0 = n0 == 6 && b0[0] == 97 && b0[5] == 102
+
+; ② buf[1..] 非零起点 out-buffer（覆盖偏移穿透，非仅 lo=0）
+fd2 = fs.open-read(P)
+b1 []byte = with-len(6)
+b1[0] = 88
+n1 = fs.read(fd2, b1[1..], 5)
+fs.close(fd2)
+ok1 = n1 == 5 && b1[0] == 88 && b1[1] == 97 && b1[5] == 101
+
+; ③ copy-path 切片 move 到另一个槽后，写入仍须落回源数组
+fd3 = fs.open-read(P)
+b2 []byte = with-len(6)
+b2[0] = 88
+i = 1
+s2 = b2[i..]
+t2 = s2
+n2 = fs.read(fd3, t2, 5)
+fs.close(fd3)
+ok2 = n2 == 5 && b2[0] == 88 && b2[1] == 97 && b2[5] == 101
+
+; ④ 分支中生成的别名在 merge 后仍可用（SSA 支配不能只靠裸寄存器）
+fd4 = fs.open-read(P)
+b3 []byte = with-len(6)
+b3[0] = 88
+s3 []byte = with-len(6)
+{ i == 1 -> {
+    s3 = b3[i..]
+  }
+  -> {
+    s3 = b3
+  }
+}
+n3 = fs.read(fd4, s3, 5)
+fs.close(fd4)
+ok3 = n3 == 5 && b3[0] == 88 && b3[1] == 97 && b3[5] == 101
+
+print('outbuf-0: {ok0}')
+print('outbuf-1: {ok1}')
+print('outbuf-2: {ok2}')
+print('outbuf-3: {ok3}')
+fs.remove(P)
+
+{ ok0 && ok1 && ok2 && ok3 -> exit(0)
+  -> exit(1)
+}

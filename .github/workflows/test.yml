@@ -20,6 +20,9 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version: "1.27"
+          # Go module lives in src/, not at the repository root. Point setup-go
+          # at the real dependency file so module caching does not warn/fail.
+          cache-dependency-path: src/go.sum
       - name: Generate std artifacts (stdsig_gen.go, std_ast.bin)
         # `make` always runs this first; plain `cd src && go build ./...` would
         # otherwise fail to compile: //go:embed std_ast.bin is missing and the
@@ -61,6 +64,9 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version: "1.27"
+          # Go module lives in src/, not at the repository root. Point setup-go
+          # at the real dependency file so module caching does not warn/fail.
+          cache-dependency-path: src/go.sum
 
       - name: Cache LLVM
         id: llvm-cache
@@ -100,6 +106,9 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version: "1.27"
+          # Go module lives in src/, not at the repository root. Point setup-go
+          # at the real dependency file so module caching does not warn/fail.
+          cache-dependency-path: src/go.sum
 
       - name: Cache LLVM
         id: llvm-cache
@@ -161,6 +170,9 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version: "1.27"
+          # Go module lives in src/, not at the repository root. Point setup-go
+          # at the real dependency file so module caching does not warn/fail.
+          cache-dependency-path: src/go.sum
 
       - name: Cache LLVM
         uses: actions/cache@v6
@@ -203,6 +215,9 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version: "1.27"
+          # Go module lives in src/, not at the repository root. Point setup-go
+          # at the real dependency file so module caching does not warn/fail.
+          cache-dependency-path: src/go.sum
 
       - name: Cache LLVM
         id: llvm-cache
@@ -247,6 +262,9 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version: "1.27"
+          # Go module lives in src/, not at the repository root. Point setup-go
+          # at the real dependency file so module caching does not warn/fail.
+          cache-dependency-path: src/go.sum
 
       - name: Cache LLVM
         id: llvm-cache
@@ -287,6 +305,9 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version: "1.27"
+          # Go module lives in src/, not at the repository root. Point setup-go
+          # at the real dependency file so module caching does not warn/fail.
+          cache-dependency-path: src/go.sum
 
       - name: Build no binary
         run: |

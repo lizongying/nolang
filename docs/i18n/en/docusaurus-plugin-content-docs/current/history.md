@@ -6,6 +6,15 @@ sidebar_position: 2
 
 This page collects Nolang release records for each version, kept consistent with the root `HISTORY.md`.
 
+## v0.4.52
+
+- fix(mir): route read out-buffers to the aliased source of copy-path slices so C writes land in the original container
+- fix(mir): propagate the out-buffer alias through moves and clear stale slots on slot redefinition
+- fix(checker): check unknown fields on top-level call-return lets so bad field names fail before codegen
+- fix(ci): unpack optional strings in corpus fixtures and pin setup-go cache-dependency-path
+- test: add slice out-buffer regression for nonzero offsets, moves and branch merges
+- test: cover out-buffer alias slots and top-level let type snapshot scope
+
 ## v0.4.51
 
 - fix(mir): reject IR that frees the same by-value SSA value twice on one path

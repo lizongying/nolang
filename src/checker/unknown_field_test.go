@@ -147,6 +147,33 @@ probe = () {
 //   - 限定名形式的內建方法（`s.eq(x, n)` / `s.clear()`，BuiltinMethodList 裡
 //     記的是 `str.eq` / `str.clear`，成員名只有 `eq` / `clear`）
 //   - `.zero()`（沒有 BuiltinMethod 條目，codegen 直接發 memset 到接收者）
+//
+// TestTopLevelLetTypesSnapshotScope 钉住 checkDot 顶层补断快照的边界：
+// 只收「呼叫回傳」的頂層 let（原始缺陷 `d = noml.new()` 的形态），刻意不收
+// struct 字面量（`n = annotated{}`）——合併語料常見同名變數先標註再改指派，
+// 收字面量會與「每句空作用域」語義衝突而誤報（tests/field.no）。
+func TestTopLevelLetTypesSnapshotScope(t *testing.T) {
+	src := `box {
+    xs []i64
+}
+
+; 跨模組呼叫走 embeddedStdFuncSigs（noml.new → doc），是原始缺陷的形態。
+d = noml.new()
+; struct 字面量刻意不收（合併語料同名變數反覆改指派會誤報）。
+n box = box{}
+x = box{}
+`
+	snap := collectTopLevelLetTypes(parseProg(t, src))
+	if got := snap["d"]; got != "doc" {
+		t.Errorf("std call-return let d must be snapshotted as doc, got %q", got)
+	}
+	for _, name := range []string{"n", "x"} {
+		if got, ok := snap[name]; ok {
+			t.Errorf("struct-literal let %s must NOT be snapshotted, got %q", name, got)
+		}
+	}
+}
+
 func TestUnknownMethodCallAllowsRealAndBuiltinMethods(t *testing.T) {
 	src := `box {
     xs []i64

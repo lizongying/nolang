@@ -51,6 +51,12 @@ type CLibCall struct {
 	FixedArgGlobals map[int]string
 	TruncArgs       map[int]LLVMArgType
 	StrDataArg      map[int]bool
+	// OutDataArg marks StrDataArg positions whose backing bytes the C callee
+	// WRITES into (e.g. read(fd, buf, n)). For those, codegen must hand C the
+	// ALIASED source buffer + offset rather than a copy's fresh malloc buffer,
+	// otherwise the write lands in a discarded copy. write(fd, data, n) is a
+	// StrDataArg but NOT an OutDataArg — C only reads it.
+	OutDataArg map[int]bool
 	// RetCStrToStr: C 函數返回 i8* (C 字串)，需轉換為 Nolang %str-long
 	// 通過 strlen 計算長度，並把 (len, ptr) 寫入目標 %str-long。
 	RetCStrToStr bool

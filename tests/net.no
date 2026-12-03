@@ -185,7 +185,12 @@ test-frame-parse = () {
 
         -> _
     }
-    data = data-b.to-str()
+    ; []byte.to-str() 回 ?str；顯式解包成 str 再傳給期望 str 的參數
+    data str = ''
+    data-b.to-str(): {
+        ok -> data = it
+        -> _
+    }
     f http2.frame
     np = f.parse(data, 0)
     np == nil -> {

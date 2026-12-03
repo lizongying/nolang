@@ -414,6 +414,75 @@ func (c *codegen) coerce(srcTy, srcVal, wantTy string) string {
 	return r
 }
 
+// addAliasSlot gives v an index in the current function's entry-block alias
+// array. Only slice results and move endpoints are indexed, so the array stays
+// small even in large modules.
+func (c *codegen) addAliasSlot(v ValueID) {
+	if v == NoVal {
+		return
+	}
+	if _, ok := c.aliasSlotIdx[v]; ok {
+		return
+	}
+	c.aliasSlotIdx[v] = len(c.aliasSlotIdx)
+}
+
+func (c *codegen) aliasSlotPtr(v ValueID) string {
+	if c.aliasSlotsPtr == "" {
+		return ""
+	}
+	idx, ok := c.aliasSlotIdx[v]
+	if !ok {
+		return ""
+	}
+	n := len(c.aliasSlotIdx)
+	p := c.treg("alp")
+	fmt.Fprintf(c.sb, "  %s = getelementptr inbounds [%d x i8*], [%d x i8*]* %s, i64 0, i64 %d\n", p, n, n, c.aliasSlotsPtr, idx)
+	return p
+}
+
+// setAlias writes (or clears, with base == "") the out-buffer alias for v.
+func (c *codegen) setAlias(v ValueID, base string) {
+	p := c.aliasSlotPtr(v)
+	if p == "" {
+		return
+	}
+	if base == "" {
+		fmt.Fprintf(c.sb, "  store i8* null, i8** %s\n", p)
+		return
+	}
+	fmt.Fprintf(c.sb, "  store i8* %s, i8** %s\n", base, p)
+}
+
+// aliasOf loads the out-buffer alias for v; "" means v has no alias slot.
+func (c *codegen) aliasOf(v ValueID) string {
+	p := c.aliasSlotPtr(v)
+	if p == "" {
+		return ""
+	}
+	r := c.treg("alv")
+	fmt.Fprintf(c.sb, "  %s = load i8*, i8** %s\n", r, p)
+	return r
+}
+
+// outDataPtrOf returns an i8* register for a buffer that the C callee WRITES
+// into (e.g. read(fd, buf, n)). A COPY-path slice's normal data pointer targets
+// a fresh malloc copy whose writes would be discarded; its source+lo alias is
+// kept in a per-function alloca slot so it survives moves and cross-block
+// control flow. A null alias (VIEW results, ordinary containers) falls back to
+// dataPtrOf — their data field already aliases the intended storage.
+func (c *codegen) outDataPtrOf(v ValueID) string {
+	if alias := c.aliasOf(v); alias != "" {
+		nn := c.treg("alnn")
+		fmt.Fprintf(c.sb, "  %s = icmp ne i8* %s, null\n", nn, alias)
+		plain := c.dataPtrOf(v)
+		p := c.treg("alv")
+		fmt.Fprintf(c.sb, "  %s = select i1 %s, i8* %s, i8* %s\n", p, nn, alias, plain)
+		return p
+	}
+	return c.dataPtrOf(v)
+}
+
 // dataPtrOf returns an i8* register pointing at the backing bytes of an owned
 // container (%str-long / %vec). It does NOT null-terminate: use cstrOf for C
 // functions that expect a NUL-terminated string.
@@ -618,7 +687,15 @@ func (c *codegen) emitBuiltinCLib(f *Function, inst *Inst, bm *builtin.BuiltinMe
 			continue
 		}
 		if cl.StrDataArg != nil && cl.StrDataArg[i] {
-			p := c.dataPtrOf(av)
+			// A C callee that WRITES into the buffer (read) must receive the
+			// aliased source address when the argument is a copy-path slice;
+			// a read-only consumer (write) keeps the plain data pointer.
+			var p string
+			if cl.OutDataArg != nil && cl.OutDataArg[i] {
+				p = c.outDataPtrOf(av)
+			} else {
+				p = c.dataPtrOf(av)
+			}
 			if p == "" {
 				return c.failAbort(inst, codegenTraceID, "builtin %s: arg %d is not a byte container in func %s", inst.Sym, i, f.Name)
 			}

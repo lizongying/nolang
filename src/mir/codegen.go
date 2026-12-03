@@ -75,6 +75,23 @@ type codegen struct {
 	// mirSliceCopyEmitted tracks whether @mir_slice_copy has been emitted.
 	mirSliceCopyEmitted bool
 
+	// aliasSlots is a per-function entry-block alloca of [K x i8*] holding the
+	// SOURCE buffer + lo offset for COPY-path OpSliceOp results. A copy slice
+	// owns a fresh malloc buffer, so handing that buffer to a C callee that
+	// WRITES into it (read(fd, buf[lo..], n)) loses the write; OutDataArg
+	// marshalling loads the aliased base from this slot instead.
+	//
+	// A MEMORY slot (not a raw SSA register) is load-bearing: a slice created
+	// in one arm and read after the merge still resolves correctly, and the
+	// verifier never sees a value that fails to dominate the call. Slots start
+	// null => fall back to the ordinary data pointer; VIEW results stay null
+	// because their data field already aliases the source (double offset).
+	// The index covers every OpSliceOp dst and every OpMove src/dst in the
+	// function; OpMove propagates the pointer, anything else redefining a slot
+	// clears it. Rebuilt per function.
+	aliasSlotsPtr string
+	aliasSlotIdx  map[ValueID]int
+
 	// externals discovered during emission: a CLibCall may reach a C symbol
 	// that the prelude does not know about, so declarations are accumulated
 	// here and appended to the module once every function has been emitted
@@ -602,6 +619,7 @@ func (m *Module) emitLLVM() (out string, diags []CodegenDiag) {
 		resultParam:        map[ValueID]bool{},
 		strGlobals:         map[ValueID]strGlobal{},
 		extDecls:           map[string]bool{},
+		aliasSlotIdx:       map[ValueID]int{},
 		optPrintHelper:     map[string]string{},
 		optPrintHelperBool: map[string]string{},
 		optBoxRebox:        map[string]string{},
@@ -6065,11 +6083,44 @@ func (c *codegen) emitFunc(f *Function) error {
 	// references to module constants (e.g. crypto/aes.SBOX) inside any function
 	// resolve to their @global address (emitIndex/emitGetField GEP from it).
 	c.valSlot = map[ValueID]string{}
+	c.aliasSlotIdx = map[ValueID]int{}
+	c.aliasSlotsPtr = ""
+	// Out-buffer aliases live in an entry-block alloca indexed by ValueID.
+	// Pre-scan this function's slice results and move endpoints so every
+	// producer/consumer has a slot, without paying for unused values.
+	for _, bid := range f.Blocks {
+		blk := c.mod.Block(bid)
+		if blk == nil {
+			continue
+		}
+		for _, iid := range blk.Insts {
+			inst := c.mod.Inst(iid)
+			if inst == nil {
+				continue
+			}
+			switch inst.Op {
+			case OpSliceOp:
+				c.addAliasSlot(inst.Dst)
+			case OpMove:
+				c.addAliasSlot(inst.Args[0])
+				if dst := moveDst(inst); dst != NoVal {
+					c.addAliasSlot(dst)
+				}
+			}
+		}
+	}
 	for gid, gslot := range c.globalSlots {
 		c.valSlot[gid] = gslot
 	}
 	entry := f.Blocks[0]
 	fmt.Fprintf(c.sb, "%s.bb0:\n", name)
+	// Must come AFTER the entry label: instructions emitted before any label
+	// are invalid LLVM (clang: "expected instruction opcode").
+	if n := len(c.aliasSlotIdx); n > 0 {
+		c.aliasSlotsPtr = c.treg("alias")
+		fmt.Fprintf(c.sb, "  %s = alloca [%d x i8*], align 8\n", c.aliasSlotsPtr, n)
+		fmt.Fprintf(c.sb, "  store [%d x i8*] zeroinitializer, [%d x i8*]* %s, align 8\n", n, n, c.aliasSlotsPtr)
+	}
 	c.coroFrameReg = ""
 	if coro {
 		c.emitCoroPrologue(f)
@@ -6626,6 +6677,18 @@ func (c *codegen) optionPayloadOf(src ValueID, val, optLT string) (string, strin
 }
 
 func (c *codegen) emitInst(f *Function, inst *Inst, allocaFor func(ValueID) string) error {
+	// A redefinition invalidates any stale out-buffer alias on the destination
+	// slot (MIR values are reusable non-SSA slots). The producers below set the
+	// alias again when the new value actually carries one; moves also clear via
+	// moveDst, which is the destination for the `EmitMoveInto` shape.
+	if inst.Dst != NoVal {
+		c.setAlias(inst.Dst, "")
+	}
+	if inst.Op == OpMove {
+		if dst := moveDst(inst); dst != NoVal {
+			c.setAlias(dst, "")
+		}
+	}
 	switch inst.Op {
 	case OpConst:
 		return c.emitConst(inst, allocaFor)
@@ -9744,6 +9807,15 @@ func (c *codegen) emitMove(inst *Inst) error {
 	fmt.Fprintf(c.sb, "  %s = load %s, %s* %s\n", tmp, dstT, dstT, srcSlot)
 	tmp = c.emitCharClamp(dstVal, tmp, dstT)
 	fmt.Fprintf(c.sb, "  store %s %s, %s* %s\n", dstT, tmp, dstT, dstSlot)
+	// R19 hardening: a COPY-path slice result carries an alias to the SOURCE
+	// buffer in the per-function alias array (the fresh malloc copy is a
+	// transient). A move transfers that alias to the destination slot; without
+	// it, a later OutDataArg call (read(fd, t, n)) falls back to the copy's data
+	// pointer and silently drops the C write. Both shapes reach here: `t = s`
+	// (fresh dst ValueID) and `s = b[i..]` into a predeclared slot (MoveInto).
+	// A move from a value WITHOUT an alias clears any stale alias on the
+	// destination slot, since MIR slots are reused (non-SSA).
+	c.setAlias(dstVal, c.aliasOf(inst.Args[0]))
 	return nil
 }
 
@@ -13921,6 +13993,13 @@ func (c *codegen) emitSliceOp(inst *Inst) error {
 		newBuf = srcBase
 		capV = "0"
 	} else {
+		// COPY path: the result owns a fresh buffer that does NOT alias the
+		// source. Store the source+offset i8* in the alias slot so an
+		// OutDataArg marshaller (e.g. read(fd, buf[lo..], n)) can hand C the
+		// aliased base instead — otherwise the C write lands in this discarded
+		// copy and is lost. VIEW results stay null: their data field already
+		// equals srcBase, so reusing it would apply the offset twice.
+		c.setAlias(inst.Dst, srcBase)
 		// Fresh backing buffer: the sub-slice gets its own copy and never
 		// aliases the source.
 		newBuf = c.treg("snbuf")

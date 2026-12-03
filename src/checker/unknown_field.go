@@ -58,6 +58,7 @@ func ValidateUnknownFields(program *parser.Program) []ValidateResult {
 		tables:     collectStructTables(program),
 		methods:    collectStructMethods(program),
 		builtinSet: builtinMethodNames(),
+		topLets:    collectTopLevelLetTypes(program),
 		seen:       map[string]bool{},
 	}
 	for _, stmt := range program.Statements {
@@ -78,11 +79,75 @@ type fieldAccessWalk struct {
 	// `Type.method` 的定義集合中 —— 少了這層放行，`bigint.copy(x)` 這類寫法
 	// 會被誤報成「沒有成員 copy」。
 	builtinSet map[string]bool
-	curModule  string
-	out        []ValidateResult
+	// topLets 是「頂層 let 名 → 推斷型別」的一次性快照，只服務 checkDot 的
+	// 接收者補斷（詳見 collectTopLevelLetTypes）。它是**唯讀**的：不寫回、
+	// 不共享、不參與 walkStmt 的作用域累積，因此不會引入 it / 同名變數的
+	// 跨語句汙染。
+	topLets   map[string]string
+	curModule string
+	out       []ValidateResult
 	// seen 去重：同一 (行, 列, 成員) 只報一次 —— 合併後的程式會把同一段原始碼
 	// 走兩遍（頂層 + 方法體），不去重會出現重複診斷。
 	seen map[string]bool
+}
+
+// collectTopLevelLetTypes 建一份頂層 let 的「名字 → 型別」快照，只給
+// checkDot 在接收者推不出時補斷用（見 checkDot 的 topLets 分支）。
+//
+// 背景（2026-12-03 P2）：本 walker 刻意讓每個頂層語句從空作用域開始，避免
+// 同名變數 / match 的 it 跨語句汙染。代價是 `d = noml.new()` 之後的
+// `d.pool.x`（錯欄位名）看不到 d 的型別，checkDot 因 recvT 為空放行，
+// 一路滑到 codegen 報 [m1rcg000] NoVal（或靜默垃圾值）；同一段包進函式
+// 卻能正確報 o4x247ya。此快照是**唯讀**的補斷來源，不寫回、不共享、不
+// 參與作用域累積，因此沒有共享 varTypes 的連鎖誤報（it / 同名 / 重複 struct）。
+//
+// 跨模組呼叫（noml.new 等）在 vet 階段 funcTypes 查不到，故對 CallExpression
+// 補查 embeddedStdFuncSigs（如 "noml.new" → "doc"）。
+func collectTopLevelLetTypes(program *parser.Program) map[string]string {
+	out := map[string]string{}
+	if program == nil {
+		return out
+	}
+	for _, stmt := range program.Statements {
+		ls, ok := stmt.(*parser.LetStatement)
+		if !ok || ls == nil || ls.Name == nil || ls.Name.Value == "" || ls.Value == nil {
+			continue
+		}
+		// 只收錄「呼叫回傳 struct」的頂層 let。刻意不收 struct 字面量
+		// （`n = annotated{}`）：合併語料（tests/field.no）常見同名變數
+		// 先顯式標註 `n node` 再重新指派不同 struct，任何快照都會與
+		// 「每句空作用域」的既有語義衝突而誤報。呼叫回傳是原始缺陷
+		// （`d = noml.new()` 後 `d.pool.x`）的唯一形態，收窄到此即可。
+		call, isCall := ls.Value.(*parser.CallExpression)
+		if !isCall {
+			continue
+		}
+		raw := ""
+		// 跨模組呼叫 `noml.new()` 的 callee 是 DotExpression（限定名
+		// "noml.new"），本模組呼叫才是 Identifier；簽名表 key 用完整限定名。
+		sigKey := ""
+		switch fn := call.Function.(type) {
+		case *parser.Identifier:
+			sigKey = fn.Value
+		case *parser.DotExpression:
+			if id, ok := fn.Receiver.(*parser.Identifier); ok {
+				sigKey = id.Value + "." + fn.Property
+			}
+		}
+		if sigKey != "" {
+			if e, exists := embeddedStdFuncSigs[sigKey]; exists && len(e.Results) > 0 {
+				raw = e.Results[0]
+			}
+		}
+		if raw == "" {
+			raw = inferExprType(call, nil, nil, "")
+		}
+		// 標量 / option 回傳即使登記也無害：checkDot 查不到欄位集時照樣放行。
+		if raw != "" && out[ls.Name.Value] == "" {
+			out[ls.Name.Value] = raw
+		}
+	}
+	return out
 }
 
 // structTables 是「結構名 → 欄位集」的兩級索引。
@@ -298,6 +363,16 @@ func (c *fieldAccessWalk) checkDot(e *parser.DotExpression, varTypes map[string]
 	}
 	recvT := ty.StripOptionRaw(inferExprType(e.Receiver, varTypes, nil, selfType))
 	recvT = strings.TrimPrefix(recvT, "%")
+	// 頂層語句從空作用域開始，跨語句的接收者（如 `d = noml.new()` 後的
+	// `d.pool.x`）在此推不出。用一次性快照補斷，只認純識別字接收者 ——
+	// it / match 綁定 / 巢狀 DotExpression 都不走這條，避免作用域汙染。
+	if recvT == "" {
+		if ident, ok := e.Receiver.(*parser.Identifier); ok {
+			if t, exists := c.topLets[ident.Value]; exists {
+				recvT = strings.TrimPrefix(ty.StripOptionRaw(t), "%")
+			}
+		}
+	}
 	if recvT == "" || recvT == "any" || strings.Contains(recvT, "|") {
 		return
 	}

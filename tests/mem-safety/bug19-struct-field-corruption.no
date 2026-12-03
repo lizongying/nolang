@@ -100,7 +100,7 @@ k <- [17..37): {
 test-raw str = ''
 test-raw-b.to-str(): {
     ok -> test-raw = it
-    err -> _
+    -> _
 }
 
 ; Safe: directly use parameter
