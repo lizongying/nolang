@@ -1186,4 +1186,17 @@ import %q: '/' で始まるローカルパスは使用できません。workspac
 workspace.noml の値は有効なパッケージ（package.noml を含むディレクトリ）を指す必要があります。無効なエントリ:
   %s
 `
+  'noenv001': '使い方:'
+  'noenv002': '  no env                    print all variables and their values'
+  'noenv003': '  no env KEY                print the value of one variable'
+  'noenv004': '  no env -w KEY=VALUE       write a value to ~/no/env'
+  'noenv005': '  no env -u KEY             remove a value from ~/no/env'
+  'noenv006': '  no env -l                 list all known variable names'
+  'noenv007': '設定ファイル: ~/no/env ($NOENV で上書き)'
+  'noenv008': '不明なフラグ'
+  'noenv009': 'no env -w には KEY=VALUE が必要です'
+  'noenv010': 'KEY=VALUE が必要ですが、実際は'
+  'noenv011': 'no env -u には KEY が必要です'
+  'noenv012': '不明な変数'
+  'noenv013': 'no env KEY には変数名を 1 つだけ指定してください'
 }

@@ -14,7 +14,7 @@ Nolang プログラミング言語（バージョン %s）
   -v    詳細モード（すべてのコマンドに適用）
   --lang=<tag>  メッセージの言語。例: --lang=zh-cn、--lang=en。
                 既定ではシステムロケール（$LC_ALL / $LANG）に従います。
-                英語がフォールバックです。$NO_LANG でも設定できます。
+                英語がフォールバックです。$NOLANG_LANG でも設定できます。
 
   no version           バージョン情報を表示
 
@@ -117,11 +117,17 @@ Nolang プログラミング言語（バージョン %s）
       no ast main.no             main.no の AST を出力
       no ast src/std/vec.no      vec.no の AST を出力
 
+  no env [KEY]        環境変数を表示 (go env と同様)
+    -w KEY=VALUE      ~/no/env に値を書き込む (設定ファイル)
+    -u KEY            ~/no/env から値を削除
+    -l                既知の変数名をすべて表示
+    $NOENV は設定ファイルのパスを上書きします。環境変数が優先されます。
+
   no info               環境とソースディレクトリの情報を表示
   no search <query>   nohub レジストリのコミュニティパッケージを検索
   no info <pkg>       レジストリパッケージのメタデータを表示
   no docs <pkg>       レジストリパッケージのドキュメント URL を表示
-  ソース: ~/no/sources.noml  ($NOHUB_SOURCES で上書き、-source <name> で選択)
+  ソース: ~/no/sources.noml  ($NOLANG_NOHUB_SOURCES で上書き、-source <name> で選択)
 
   no add <tool>[:<version>]@<host>/<owner>/<repo>
                     依存を追加（事前ビルド済み AST: <tool>-ast.zip）

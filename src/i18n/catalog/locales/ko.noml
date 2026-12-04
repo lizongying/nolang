@@ -1186,4 +1186,17 @@ import %q: '/' 로 시작하는 로컬 경로는 더 이상 허용되지 않습�
 workspace.noml 값은 유효한 패키지(package.noml 이 있는 디렉터리)를 가리켜야 합니다. 잘못된 항목:
   %s
 `
+  'noenv001': '사용법:'
+  'noenv002': '  no env                    print all variables and their values'
+  'noenv003': '  no env KEY                print the value of one variable'
+  'noenv004': '  no env -w KEY=VALUE       write a value to ~/no/env'
+  'noenv005': '  no env -u KEY             remove a value from ~/no/env'
+  'noenv006': '  no env -l                 list all known variable names'
+  'noenv007': '설정 파일: ~/no/env ($NOENV 로 재정의)'
+  'noenv008': '알 수 없는 플래그'
+  'noenv009': 'no env -w 에는 KEY=VALUE 가 필요합니다'
+  'noenv010': 'KEY=VALUE 가 필요하지만 실제 값은'
+  'noenv011': 'no env -u 에는 KEY 가 필요합니다'
+  'noenv012': '알 수 없는 변수'
+  'noenv013': 'no env KEY 는 정확히 하나의 변수 이름만 받습니다'
 }

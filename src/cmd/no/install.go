@@ -65,6 +65,7 @@ func installCommand(args []string) {
 		fmt.Println("  no install -u nogit@github.com/lizongying/notools  force re-download")
 		fmt.Println("")
 		fmt.Println("Set $GITHUB_TOKEN (or $GH_TOKEN) to avoid GitHub API rate limits.")
+		fmt.Println("Set $NOLANG_MIRRORS to use release-asset mirrors (see `no env NOLANG_MIRRORS`).")
 	}
 	_ = fs.Parse(args)
 

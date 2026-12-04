@@ -86,7 +86,7 @@ L’index public est utilisé par défaut. Pour combiner plusieurs instances noh
 }
 ```
 
-`NOHUB_SOURCES` (séparé par des virgules) la remplace temporairement. Les trois commandes acceptent `-source <name>` ; `no search` affiche une colonne `SOURCE`, et un paquet de même nom et même version est résolu par la première source. Une source inaccessible ne produit qu’un avertissement. `no` ne récupère que le `index.noml` de chaque source (`<base>/index.noml` — le même fichier chargé en premier par la page de recherche, une entrée par paquet à sa dernière version) : ni tarball ni `data.js`, avec un mappage des champs identique à `web/app.js`. Les mêmes données sont consultables sur la [page de recherche nohub](https://lizongying.github.io/nohub/).
+`NOLANG_NOHUB_SOURCES` (séparé par des virgules) la remplace temporairement. Les trois commandes acceptent `-source <name>` ; `no search` affiche une colonne `SOURCE`, et un paquet de même nom et même version est résolu par la première source. Une source inaccessible ne produit qu’un avertissement. `no` ne récupère que le `index.noml` de chaque source (`<base>/index.noml` — le même fichier chargé en premier par la page de recherche, une entrée par paquet à sa dernière version) : ni tarball ni `data.js`, avec un mappage des champs identique à `web/app.js`. Les mêmes données sont consultables sur la [page de recherche nohub](https://lizongying.github.io/nohub/).
 
 
 ### Commandes CLI

@@ -14,7 +14,7 @@ Nolang 编程语言（版本 %s）
   -v    详细模式（适用于所有命令）
   --lang=<tag>  消息语言，例如 --lang=zh-cn、--lang=en。
                 默认跟随系统区域设置（$LC_ALL / $LANG）；
-                英语为回退语言。也可通过 $NO_LANG 设置。
+                英语为回退语言。也可通过 $NOLANG_LANG 设置。
 
   no version           打印版本信息
 
@@ -117,11 +117,17 @@ Nolang 编程语言（版本 %s）
       no ast main.no             打印 main.no 的 AST
       no ast src/std/vec.no      打印 vec.no 的 AST
 
+  no env [KEY]        打印环境变量（类似 go env）
+    -w KEY=VALUE      把值写入 ~/no/env（配置文件）
+    -u KEY            从 ~/no/env 移除值
+    -l                列出所有已知变量名
+    $NOENV 覆盖配置文件路径；环境变量优先。
+
   no info               显示环境与源目录信息
   no search <query>   从 nohub registry 搜索社区包
   no info <pkg>       显示 registry 包的元数据
   no docs <pkg>       打印 registry 包的文档地址
-  源列表: ~/no/sources.noml  ($NOHUB_SOURCES 覆盖；-source <name> 选择)
+  源列表: ~/no/sources.noml  ($NOLANG_NOHUB_SOURCES 覆盖；-source <name> 选择)
 
   no add <tool>[:<version>]@<host>/<owner>/<repo>
                     添加依赖（预构建 AST：<tool>-ast.zip）

@@ -86,7 +86,7 @@ Standardmäßig wird der öffentliche Index verwendet. Um mehrere nohub-Instanze
 }
 ```
 
-`NOHUB_SOURCES` (kommagetrennt) überschreibt die Liste vorübergehend. Alle drei Befehle akzeptieren `-source <name>`; `no search` gibt eine `SOURCE`-Spalte aus, und bei gleichem Namen und gleicher Version gewinnt die früher genannte Quelle. Eine fehlgeschlagene Quelle erzeugt nur eine Warnung. `no` lädt nur `index.noml` jeder Quelle (`<base>/index.noml` — dieselbe Datei, die die Suchseite zuerst lädt, mit einem Eintrag pro Paket in der neuesten Version); kein Tarball, kein `data.js`, die Feldzuordnung entspricht `web/app.js`. Dieselben Daten sind auf der [nohub-Suchseite](https://lizongying.github.io/nohub/) durchsuchbar.
+`NOLANG_NOHUB_SOURCES` (kommagetrennt) überschreibt die Liste vorübergehend. Alle drei Befehle akzeptieren `-source <name>`; `no search` gibt eine `SOURCE`-Spalte aus, und bei gleichem Namen und gleicher Version gewinnt die früher genannte Quelle. Eine fehlgeschlagene Quelle erzeugt nur eine Warnung. `no` lädt nur `index.noml` jeder Quelle (`<base>/index.noml` — dieselbe Datei, die die Suchseite zuerst lädt, mit einem Eintrag pro Paket in der neuesten Version); kein Tarball, kein `data.js`, die Feldzuordnung entspricht `web/app.js`. Dieselben Daten sind auf der [nohub-Suchseite](https://lizongying.github.io/nohub/) durchsuchbar.
 
 
 ### CLI-Befehle

@@ -8,8 +8,8 @@ package main
 //
 // Source list resolution order:
 //
-//	1. $NOHUB_SOURCES  (comma/newline separated base URLs)
-//	2. ~/no/sources.noml (or $NOHUB_SOURCES_FILE)
+//	1. $NOLANG_NOHUB_SOURCES  (comma/newline separated base URLs)
+//	2. ~/no/sources.noml (or $NOLANG_NOHUB_SOURCES_FILE)
 //	3. default public site (hubDefaultSource)
 //
 // A source may also be a local directory containing a nohub checkout; we then
@@ -26,8 +26,8 @@ import (
 )
 
 const (
-	hubSourcesEnv     = "NOHUB_SOURCES"
-	hubSourcesFileEnv = "NOHUB_SOURCES_FILE"
+	hubSourcesEnv     = "NOLANG_NOHUB_SOURCES"
+	hubSourcesFileEnv = "NOLANG_NOHUB_SOURCES_FILE"
 )
 
 // hubSource is one nohub instance. Ref is either a gh-pages base URL or a
@@ -87,7 +87,7 @@ func hubParseSourceSpec(spec string) hubSource {
 	return hubSource{Name: spec, Ref: spec}
 }
 
-// hubParseSourcesEnv parses $NOHUB_SOURCES: comma- and newline-separated base
+// hubParseSourcesEnv parses $NOLANG_NOHUB_SOURCES: comma- and newline-separated base
 // URLs or "name = url" specs.
 func hubParseSourcesEnv(raw string) []hubSource {
 	parts := strings.FieldsFunc(raw, func(r rune) bool {

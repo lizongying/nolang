@@ -98,14 +98,19 @@ func TestExportWithSymbolAccepted(t *testing.T) {
 	}
 }
 
-// TestExportAliasEqualToSymbolStillReported 確認既有的 k0fwb241（別名與符號同名）
-// 沒有被新規則取代或吞掉。
-func TestExportAliasEqualToSymbolStillReported(t *testing.T) {
-	errs := parseExportSrc("@ std/err.new new\n")
-	if len(errs) == 0 {
-		t.Fatal("no diagnostic for alias == symbol")
+// TestExportAliasEqualToSymbolIsWarning 釘住 k0fwb241（別名與符號同名）只是
+// 提醒：語法合法，不得擋下構建；診斷仍須保留在 Warnings 裡。
+func TestExportAliasEqualToSymbolIsWarning(t *testing.T) {
+	p := New(lexer.New("@ std/err.new new\n"))
+	p.ParseProgram()
+	if errs := p.Errors(); len(errs) != 0 {
+		t.Fatalf("alias == symbol must not be an error: %v", errs)
 	}
-	if !strings.Contains(strings.Join(errs, "\n"), "k0fwb241") {
-		t.Errorf("diagnostics %v do not mention k0fwb241", errs)
+	warns := p.Warnings()
+	if len(warns) == 0 {
+		t.Fatal("no warning for alias == symbol")
+	}
+	if !strings.Contains(strings.Join(warns, "\n"), "k0fwb241") {
+		t.Errorf("warnings %v do not mention k0fwb241", warns)
 	}
 }

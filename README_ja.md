@@ -86,7 +86,7 @@ no docs <pkg>        # ドキュメント URL を表示（docs → homepage → 
 }
 ```
 
-`NOHUB_SOURCES`（カンマ区切り）で一時的に上書きできます。三つのコマンドは `-source <name>` で特定のソースだけを参照でき、`no search` の出力には `SOURCE` 列が入り、同名同バージョンは先のソースが優先されます。取得に失敗したソースは警告のみで他に影響しません。`no` は各ソースの `index.noml`（`<base>/index.noml`、検索ページの最初に読み込むものと同じく各パッケージの最新バージョンを 1 件ずつ保持）だけを fetch し、tarball も `data.js` も読みません。フィールドの対応は `web/app.js` に揃えています。[nohub 検索ページ](https://lizongying.github.io/nohub/) でも同じデータを閲覧できます。
+`NOLANG_NOHUB_SOURCES`（カンマ区切り）で一時的に上書きできます。三つのコマンドは `-source <name>` で特定のソースだけを参照でき、`no search` の出力には `SOURCE` 列が入り、同名同バージョンは先のソースが優先されます。取得に失敗したソースは警告のみで他に影響しません。`no` は各ソースの `index.noml`（`<base>/index.noml`、検索ページの最初に読み込むものと同じく各パッケージの最新バージョンを 1 件ずつ保持）だけを fetch し、tarball も `data.js` も読みません。フィールドの対応は `web/app.js` に揃えています。[nohub 検索ページ](https://lizongying.github.io/nohub/) でも同じデータを閲覧できます。
 
 
 ### CLI コマンド

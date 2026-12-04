@@ -13,6 +13,7 @@ import (
 
 	"github.com/lizongying/nolang/checker"
 	"github.com/lizongying/nolang/checker/stdastembed"
+	"github.com/lizongying/nolang/envconfig"
 	"github.com/lizongying/nolang/i18n/catalog"
 	"github.com/lizongying/nolang/lsp"
 )
@@ -35,7 +36,12 @@ func main() {
 	// source, so the server still starts.
 	checker.SetStdASTBlob(stdastembed.Blob)
 
-	// 語言：這裡只做「開機時的預設」——$NO_LANG / $LC_ALL / $LANG 決定，沒有
+	// 與 no CLI 一致：~/no/env 的條目只在環境變數缺席時注入，
+	// 讓 LSP 側的 NOLANG_* / NOLANG_LANG 也遵守「環境變數 > 配置 > 默認」。
+	// 必須在 catalog.Init（讀 NOLANG_LANG）與 startPprofServer（讀 NOLANG_LSP_PPROF）之前。
+	envconfig.Apply()
+
+	// 語言：這裡只做「開機時的預設」——$NOLANG_LANG / $LC_ALL / $LANG 決定，沒有
 	// --lang 旗標。客戶端的偏好走 initialize.locale，在 handleInitialize 裡
 	// 覆寫（見 lsp/server.go），優先級高於環境變數。必須在任何診斷產生之前完成，
 	// 因為 checker 在建構訊息時就翻譯，而不是在渲染時。

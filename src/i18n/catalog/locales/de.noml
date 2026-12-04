@@ -1179,4 +1179,17 @@ import %q: Pfade, die mit '/' beginnen, sind nicht mehr erlaubt; verwenden Sie s
 workspace.noml-Werte müssen auf gültige Pakete verweisen (Verzeichnisse mit package.noml); ungültige Einträge:
   %s
 `
+  'noenv001': 'Verwendung:'
+  'noenv002': '  no env                    print all variables and their values'
+  'noenv003': '  no env KEY                print the value of one variable'
+  'noenv004': '  no env -w KEY=VALUE       write a value to ~/no/env'
+  'noenv005': '  no env -u KEY             remove a value from ~/no/env'
+  'noenv006': '  no env -l                 list all known variable names'
+  'noenv007': 'Konfigurationsdatei: ~/no/env ($NOENV überschreibt)'
+  'noenv008': 'unbekanntes Flag'
+  'noenv009': 'no env -w benötigt KEY=VALUE'
+  'noenv010': 'KEY=VALUE erwartet, erhalten'
+  'noenv011': 'no env -u benötigt KEY'
+  'noenv012': 'unbekannte Variable'
+  'noenv013': 'no env KEY benötigt genau einen Variablennamen'
 }

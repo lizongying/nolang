@@ -410,7 +410,7 @@ ignore: ['*_skip.no', 'gen_skip', 'dist/']
 `main`、`alias`、`version` 已從編譯器移除：入口檔固定為 `main.no`，路徑一律相對套件根目錄，套件版本不再由 `package.noml` 提供。這三個鍵現在屬於未知欄位，`no fmt` 會移除它們。
 
 `compiler.lang` 把本專案的消息語言固定下來（`'zh-tw'`、`'ja'` 等，寫法同 `--lang`）：它優先於系統 locale，
-但低於 `--lang` 與 `NO_LANG`；不寫則跟隨系統。
+但低於 `--lang` 與 `NOLANG_LANG`；不寫則跟隨系統。
 
 ### 依賴管理
 

@@ -86,7 +86,7 @@ The public index is used by default. To stack several nohub instances, configure
 }
 ```
 
-`NOHUB_SOURCES` (comma-separated) overrides it temporarily. All three commands accept `-source <name>` to look at one source; `no search` prints a `SOURCE` column, and a package with the same name and version resolves to the earlier source. A failing source only produces a warning. `no` fetches only each source's `index.noml` (`<base>/index.noml` — the same file the search page loads first, one entry per package at its latest version); it downloads no tarball and reads no `data.js`, with field mapping matching `web/app.js`. The same data is browsable on the [nohub search page](https://lizongying.github.io/nohub/).
+`NOLANG_NOHUB_SOURCES` (comma-separated) overrides it temporarily. All three commands accept `-source <name>` to look at one source; `no search` prints a `SOURCE` column, and a package with the same name and version resolves to the earlier source. A failing source only produces a warning. `no` fetches only each source's `index.noml` (`<base>/index.noml` — the same file the search page loads first, one entry per package at its latest version); it downloads no tarball and reads no `data.js`, with field mapping matching `web/app.js`. The same data is browsable on the [nohub search page](https://lizongying.github.io/nohub/).
 
 
 ### CLI Commands

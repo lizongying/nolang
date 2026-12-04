@@ -361,13 +361,18 @@ See [usage docs](#dependency-types--version-rules) for details.
 
 ### Mirror Configuration
 
-Configure mirror addresses in the `mirrors` array of `package.noml` to accelerate remote package downloads:
+Mirrors are configured in the user-level environment file `~/no/env` (or any
+environment variable), **not** in `package.noml`. Set `NOLANG_MIRRORS` to a
+comma- or newline-separated list of base URLs; they are tried before the origin:
 
-```noml
-mirrors: [
-  'https://mirror.example.com/',,
-]
+```bash
+no env -w NOLANG_MIRRORS='https://mirror.example.com/,https://mirror2.example.com/'
+# or, for one command:
+NOLANG_MIRRORS='https://mirror.example.com/' no sync
 ```
+
+An old `package.noml` with a `mirrors` field is treated as an unknown field
+(`no fmt` removes it). See [Environment configuration](#environment-configuration-no-env).
 
 ## package.noml Compiler Configuration
 
@@ -377,3 +382,23 @@ The `compiler` block in `package.noml` controls compiler behavior:
 - `anonymous-fn-type` (bool): Whether anonymous function type syntax is permitted. Default false.
 - `link-libs` ([]string): C libraries to link.
 - `option-payload-inline-threshold` (int): Byte threshold for inlining a `?T` payload, measured over the PAYLOAD only (the 8-byte tag area is not counted). Default **256**, minimum **8**; a payload of 16 bytes (`?str`) needs a threshold of at least **16**. Optional in `package.noml`: omit it to use the default. Command-line `--option-payload-inline-threshold=N` and env `NOLANG_OPTION_PAYLOAD_INLINE_THRESHOLD=N` take precedence over this file. See the dedicated section below.
+
+## Environment configuration (`no env`)
+
+Nolang keeps all `NOLANG_*` variables (plus `NOLANG_LANG`, `NOHUB_*`, `WASI_SYSROOT`)
+in one user-level file: `~/no/env`, plain text with one `KEY='value'` per line and
+`#` comments. `$NOENV` overrides the path (like `$GOENV`). The file is created
+with a fully commented template on first write, so every knob is discoverable.
+
+```bash
+no env                       # print all effective values, grouped + origin
+no env NOLANG_MIR_OPT         # print one value
+no env -w NOLANG_MIR_OPT=2    # persist a value (writes ~/no/env)
+no env -u NOLANG_MIR_OPT      # remove it (falls back to default)
+```
+
+Priority is **process environment > `~/no/env` > built-in default**. At startup
+the config entries are injected into the process environment only when absent,
+so every existing `os.Getenv` call site obeys the same rule; explicit `os.Setenv`
+from CLI flags (e.g. `-opt`) still wins. This is why `NOLANG_MIRRORS` moved here
+from `package.noml`: mirrors are a machine/network concern, not a project one.

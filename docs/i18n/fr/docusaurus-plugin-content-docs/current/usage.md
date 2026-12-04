@@ -376,7 +376,7 @@ Le fichier `package.noml` à la racine du projet décrit les informations du pro
 }
 ```
 
-`compiler.lang` fixe la langue des messages du projet (`'zh-tw'`, `'ja'`, etc. — même orthographe que `--lang`) : elle est prioritaire sur la locale système, mais subordonnée à `--lang` et `NO_LANG` ; si elle est absente, la langue du système est utilisée.
+`compiler.lang` fixe la langue des messages du projet (`'zh-tw'`, `'ja'`, etc. — même orthographe que `--lang`) : elle est prioritaire sur la locale système, mais subordonnée à `--lang` et `NOLANG_LANG` ; si elle est absente, la langue du système est utilisée.
 
 ### Gestion des dépendances
 

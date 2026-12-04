@@ -14,7 +14,7 @@ Nolang 程式語言（版本 %s）
   -v    詳細模式（適用於所有指令）
   --lang=<tag>  訊息語言，例如 --lang=zh-cn、--lang=en。
                 預設跟隨系統區域設定（$LC_ALL / $LANG）；
-                英語為回退語言。也可透過 $NO_LANG 設定。
+                英語為回退語言。也可透過 $NOLANG_LANG 設定。
 
   no version           印出版本資訊
 
@@ -117,11 +117,17 @@ Nolang 程式語言（版本 %s）
       no ast main.no             印出 main.no 的 AST
       no ast src/std/vec.no      印出 vec.no 的 AST
 
+  no env [KEY]        打印環境變數（類似 go env）
+    -w KEY=VALUE      把值寫入 ~/no/env（設定檔）
+    -u KEY            從 ~/no/env 移除值
+    -l                列出所有已知變數名稱
+    $NOENV 覆蓋設定檔路徑；環境變數優先。
+
   no info               顯示環境與源目錄資訊
   no search <query>   從 nohub registry 搜尋社群包
   no info <pkg>       顯示 registry 套件的中繼資料
   no docs <pkg>       列印 registry 套件的文件網址
-  來源列表: ~/no/sources.noml  ($NOHUB_SOURCES 覆蓋；-source <name> 選擇)
+  來源列表: ~/no/sources.noml  ($NOLANG_NOHUB_SOURCES 覆蓋；-source <name> 選擇)
 
   no add <tool>[:<version>]@<host>/<owner>/<repo>
                     新增依賴（預先建置的 AST：<tool>-ast.zip）

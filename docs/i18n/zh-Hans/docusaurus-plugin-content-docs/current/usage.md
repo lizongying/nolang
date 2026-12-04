@@ -394,7 +394,7 @@ Nolang 的所有配置档（`package.noml`、`workspace.noml`、`.workspace.noml
 ```
 
 `compiler.lang` 把本专案的消息语言固定下来（`'zh-tw'`、`'ja'` 等，写法同 `--lang`）：它优先于系统 locale，
-但低于 `--lang` 与 `NO_LANG`；不写则跟随系统。
+但低于 `--lang` 与 `NOLANG_LANG`；不写则跟随系统。
 
 ### 依赖管理
 

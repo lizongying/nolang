@@ -86,7 +86,7 @@ no docs <pkg>        # 列印套件文件網址（docs → homepage → reposito
 }
 ```
 
-`NOHUB_SOURCES`（逗號分隔）可暫時覆蓋。三個命令都接受 `-source <name>` 只看指定源；`no search` 的輸出含 `SOURCE` 欄，同名同版本由靠前的源優先。單一源拉取失敗只會告警，不影響其他源。`no` 只 fetch 每個源的 `index.noml`（`<地址>/index.noml`，與搜尋頁首屏同一份資料，每包一條最新版本），不下載 tarball、不讀取 `data.js`，詳情欄位映射與 `web/app.js` 一致。也可在 [nohub 搜尋頁](https://lizongying.github.io/nohub/) 用網頁瀏覽。
+`NOLANG_NOHUB_SOURCES`（逗號分隔）可暫時覆蓋。三個命令都接受 `-source <name>` 只看指定源；`no search` 的輸出含 `SOURCE` 欄，同名同版本由靠前的源優先。單一源拉取失敗只會告警，不影響其他源。`no` 只 fetch 每個源的 `index.noml`（`<地址>/index.noml`，與搜尋頁首屏同一份資料，每包一條最新版本），不下載 tarball、不讀取 `data.js`，詳情欄位映射與 `web/app.js` 一致。也可在 [nohub 搜尋頁](https://lizongying.github.io/nohub/) 用網頁瀏覽。
 
 
 ### CLI 命令

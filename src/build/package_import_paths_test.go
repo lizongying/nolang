@@ -95,3 +95,59 @@ func TestLenientImportPaths_AcceptsLocalPath(t *testing.T) {
 		t.Fatalf("lenient mode must accept a '/'-prefixed import: %v", err)
 	}
 }
+
+// `# /包名/...` 混用了「目前包內模組」與「包名路徑」兩種語義：空格 + '/'
+// 表示目前包內的相對模組，路径不得再以包名開頭。嚴格模式下必須硬拒絕並
+// 給出 `# 包名/...` 的改寫建議；`# /src/helper` 這類合法寫法不受影響。
+func TestStrictImportPaths_RejectsPackageNameInCurrentPackagePath(t *testing.T) {
+	tmp := t.TempDir()
+	write := func(rel, content string) {
+		p := filepath.Join(tmp, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(content), 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("workspace.noml", "{ app: './app' }\n")
+	write("app/package.noml", "{ name: 'app' }\n")
+	helper := "h = () (r i64) {\n    r = 42\n}\n"
+	write("app/helper.no", helper)
+	write("app/src/helper.no", helper)
+
+	SetEnforcePackageImports(true)
+	t.Cleanup(func() { SetEnforcePackageImports(false) })
+
+	cases := []struct {
+		name    string
+		src     string
+		wantErr bool
+	}{
+		{"package-name-prefix", "# /app/helper\n\nprint(h())\n", true},
+		{"plain-current-package-path", "# /src/helper\n\nprint(h())\n", false},
+		{"package-name-path", "# app/helper\n\nprint(h())\n", false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			tr := NewTranspiler(nil)
+			tr.sourcePath = filepath.Join(tmp, "app", "main.no")
+			_, err := tr.Compile(tc.src)
+			if !tc.wantErr {
+				if err != nil {
+					t.Fatalf("unexpected rejection: %v", err)
+				}
+				return
+			}
+			if err == nil {
+				t.Fatal("expected a package-name prefix in a current-package path to be rejected")
+			}
+			msg := err.Error()
+			for _, want := range []string{"must not start with a package name", "# app/helper"} {
+				if !strings.Contains(msg, want) {
+					t.Fatalf("diagnostic missing %q: %s", want, msg)
+				}
+			}
+		})
+	}
+}

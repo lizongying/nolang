@@ -86,7 +86,7 @@ Por padrão, o índice público é usado. Para combinar várias instâncias nohu
 }
 ```
 
-`NOHUB_SOURCES` (separado por vírgulas) substitui a lista temporariamente. Os três comandos aceitam `-source <name>`; `no search` mostra uma coluna `SOURCE`, e um pacote com mesmo nome e versão é resolvido pela primeira fonte. Uma fonte que falha apenas gera um aviso. O `no` baixa apenas o `index.noml` de cada fonte (`<base>/index.noml` — o mesmo arquivo que a página de pesquisa carrega primeiro, uma entrada por pacote na versão mais recente); sem tarball e sem `data.js`, com mapeamento de campos idêntico ao `web/app.js`. Os mesmos dados podem ser navegados na [página de pesquisa do nohub](https://lizongying.github.io/nohub/).
+`NOLANG_NOHUB_SOURCES` (separado por vírgulas) substitui a lista temporariamente. Os três comandos aceitam `-source <name>`; `no search` mostra uma coluna `SOURCE`, e um pacote com mesmo nome e versão é resolvido pela primeira fonte. Uma fonte que falha apenas gera um aviso. O `no` baixa apenas o `index.noml` de cada fonte (`<base>/index.noml` — o mesmo arquivo que a página de pesquisa carrega primeiro, uma entrada por pacote na versão mais recente); sem tarball e sem `data.js`, com mapeamento de campos idêntico ao `web/app.js`. Os mesmos dados podem ser navegados na [página de pesquisa do nohub](https://lizongying.github.io/nohub/).
 
 
 ### Comandos CLI

@@ -394,7 +394,7 @@ Nolang의 모든 설정 파일(`package.noml`, `workspace.noml`, `.workspace.nom
 ```
 
 `compiler.lang`은 이 프로젝트의 메시지 언어를 고정합니다(`'zh-tw'`, `'ja'` 등, 표기법은 `--lang`과 동일). 시스템 locale보다 우선하지만
-`--lang`과 `NO_LANG`보다는 낮습니다. 쓰지 않으면 시스템을 따릅니다.
+`--lang`과 `NOLANG_LANG`보다는 낮습니다. 쓰지 않으면 시스템을 따릅니다.
 
 ### 의존성 관리
 

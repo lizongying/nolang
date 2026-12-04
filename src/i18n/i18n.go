@@ -33,14 +33,14 @@ import (
 // Options configures Init. Zero values are usable: Env defaults to os.Getenv and
 // Warn defaults to writing nothing.
 type Options struct {
-	// Lang is the explicitly requested tag (from --lang or NO_LANG). Empty means
+	// Lang is the explicitly requested tag (from --lang or NOLANG_LANG). Empty means
 	// "not requested" unless LangSet is true.
 	Lang    string
 	LangSet bool
 	// ProjectLang is the project's own default — `compiler.lang` in the nearest
-	// package.noml. It sits between NO_LANG and the ambient system locale: a
+	// package.noml. It sits between NOLANG_LANG and the ambient system locale: a
 	// project may pin the language its messages are written in, but a deliberate
-	// per-invocation override (--lang, NO_LANG) still wins, because that is what
+	// per-invocation override (--lang, NOLANG_LANG) still wins, because that is what
 	// the user asked for right now.
 	ProjectLang string
 	// Available lists the tags that actually have a catalog, in preference order
@@ -449,16 +449,16 @@ func Init(o Options) error {
 	if env == nil {
 		env = defaultEnv
 	}
-	// Precedence: --lang > NO_LANG > ProjectLang > LC_ALL > LANG > en.
+	// Precedence: --lang > NOLANG_LANG > ProjectLang > LC_ALL > LANG > en.
 	//
 	// ProjectLang is folded into the explicit slot here rather than taught to
 	// Resolve, so "explicit" keeps meaning exactly one thing: a request we
 	// promised to honour, and therefore one worth warning about when it names a
 	// tag we cannot serve. It only takes that slot when nothing more deliberate
-	// is present — NO_LANG is the nolang-specific override and must beat a
+	// is present — NOLANG_LANG is the nolang-specific override and must beat a
 	// project's default, or a user could not escape it.
 	lang, langSet := o.Lang, o.LangSet
-	if !langSet && strings.TrimSpace(env("NO_LANG")) == "" && strings.TrimSpace(o.ProjectLang) != "" {
+	if !langSet && strings.TrimSpace(env("NOLANG_LANG")) == "" && strings.TrimSpace(o.ProjectLang) != "" {
 		lang, langSet = o.ProjectLang, true
 	}
 	tag, explicit, raw := Resolve(env, lang, langSet, o.Available)

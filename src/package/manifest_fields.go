@@ -55,7 +55,6 @@ func CompilerManifestFields() []ManifestField {
 var nonRequiredManifestFields = map[string]bool{
 	"dev-dependencies": true,
 	"publish":          true,
-	"mirrors":          true,
 	"output":           true,
 	"ignore":           true,
 

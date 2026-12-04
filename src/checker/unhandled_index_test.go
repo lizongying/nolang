@@ -420,6 +420,52 @@ f = (a []i64) (res i64) {
 	}
 }
 
+// TestUnwrapAssignRHSNestedIndexNotReported 驗證 `?=` 右側可直接寫 option：
+// `out ?= out + v[i]` 中 `v[i]` 的安全索引 option 由 `?=` 的 nil/err 守衛傳播
+// （lowerUnwrapAssign 會為每個 option 運算元注入守衛），不應被 idxbruse 當成
+// 「裸索引當值用」誤報。surface 與 lowering 兩軌都要一致放行。
+//
+// 對照組用普通 `=`：`out = out + v[i]` 沒有消費者，仍須照舊報 idxbruse。
+func TestUnwrapAssignRHSNestedIndexNotReported(t *testing.T) {
+	allowed := `sum = (v []i64) (out ?i64) {
+    out = 0
+    i <- [0..v.len()): {
+        out ?= out + v[i]
+    }
+}`
+	for _, c := range []struct {
+		name  string
+		parse func(*testing.T, string) *parser.Program
+	}{
+		{name: "lowering", parse: parseProg},
+		{name: "surface", parse: parseSurfaceProg},
+	} {
+		t.Run("allowed_"+c.name, func(t *testing.T) {
+			for _, r := range ValidateUnhandledIndex(c.parse(t, allowed), "src/app.no") {
+				if r.TraceID == bareIndexUseTraceID || r.TraceID == unhandledIndexTraceID {
+					t.Fatalf("unexpected index diagnostic on `?=` RHS: L%d:C%d %s", r.Line, r.Column, r.Message)
+				}
+			}
+		})
+	}
+
+	plain := `sum = (v []i64) (out ?i64) {
+    out = 0
+    i <- [0..v.len()): {
+        out = out + v[i]
+    }
+}`
+	found := false
+	for _, r := range ValidateUnhandledIndex(parseProg(t, plain), "src/app.no") {
+		if r.TraceID == bareIndexUseTraceID {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("plain `=` with nested index must still report idxbruse")
+	}
+}
+
 // TestUnwrapAssignIndexTargetNotReported 驗證 `a[i] ?= v` 的下標**寫入目標**
 // 不被當成「裸 option 當值用」。
 //

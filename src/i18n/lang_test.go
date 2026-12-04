@@ -54,16 +54,16 @@ func TestResolvePrecedence(t *testing.T) {
 			wantTag: "zh-CN",
 		},
 		{
-			name:     "NO_LANG beats the ambient locale",
-			env:      map[string]string{"NO_LANG": "zh_CN.UTF-8", "LANG": "en_US.UTF-8"},
+			name:     "NOLANG_LANG beats the ambient locale",
+			env:      map[string]string{"NOLANG_LANG": "zh_CN.UTF-8", "LANG": "en_US.UTF-8"},
 			wantTag:  "zh-CN",
 			wantExpl: true,
 		},
 		{
-			name:        "explicit flag beats NO_LANG",
+			name:        "explicit flag beats NOLANG_LANG",
 			explicit:    "en",
 			explicitSet: true,
-			env:         map[string]string{"NO_LANG": "zh_CN.UTF-8"},
+			env:         map[string]string{"NOLANG_LANG": "zh_CN.UTF-8"},
 			wantTag:     "en",
 			wantExpl:    true,
 		},
@@ -188,11 +188,11 @@ func TestInitLoadsCatalog(t *testing.T) {
 // TestProjectLangPrecedence pins where a project's own default — `compiler.lang`
 // in package.noml — sits in the chain:
 //
-//	--lang > NO_LANG > ProjectLang > LC_ALL > LANG > en
+//	--lang > NOLANG_LANG > ProjectLang > LC_ALL > LANG > en
 //
 // It beats the ambient system locale, which is the whole point of pinning it in
 // the manifest (a Chinese project should read Chinese on a machine whose LANG is
-// de_DE). It loses to --lang and to NO_LANG, because those are deliberate
+// de_DE). It loses to --lang and to NOLANG_LANG, because those are deliberate
 // per-invocation overrides: without that, a user could not escape the project's
 // choice for one command.
 func TestProjectLangPrecedence(t *testing.T) {
@@ -221,9 +221,9 @@ func TestProjectLangPrecedence(t *testing.T) {
 			wantTag:     "en",
 		},
 		{
-			name:    "NO_LANG beats the project default",
+			name:    "NOLANG_LANG beats the project default",
 			project: "zh-tw",
-			env:     map[string]string{"NO_LANG": "ja", "LANG": "de_DE.UTF-8"},
+			env:     map[string]string{"NOLANG_LANG": "ja", "LANG": "de_DE.UTF-8"},
 			wantTag: "ja",
 		},
 		{

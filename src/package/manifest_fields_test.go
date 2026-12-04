@@ -21,13 +21,13 @@ func TestManifestFieldSets(t *testing.T) {
 	wantTop := []string{
 		"name", "description", "category", "keywords", "author", "email",
 		"organization", "repository", "homepage", "license", "publish",
-		"dependencies", "dev-dependencies", "ignore", "mirrors", "compiler", "output",
+		"dependencies", "dev-dependencies", "ignore", "compiler", "output",
 	}
 	if !reflect.DeepEqual(top, wantTop) {
 		t.Fatalf("ManifestFields() = %v, want %v", top, wantTop)
 	}
 	// 編譯器已移除的欄位不得再出現在欄位集裡（no fmt 視為未知欄位並移除）。
-	for _, removed := range []string{"main", "alias", "version"} {
+	for _, removed := range []string{"main", "alias", "version", "mirrors"} {
 		for _, k := range top {
 			if k == removed {
 				t.Errorf("%q must not be a manifest field", removed)
@@ -46,13 +46,13 @@ func TestManifestFieldSets(t *testing.T) {
 			t.Errorf("compiler.%s must be recognized but not required", k)
 		}
 	}
-	for _, k := range []string{"dev-dependencies", "publish", "mirrors", "output", "ignore"} {
+	for _, k := range []string{"dev-dependencies", "publish", "output", "ignore"} {
 		if !IsNonRequiredManifestField(k) {
 			t.Errorf("%s must be recognized but not required", k)
 		}
 	}
 	requiredTop := fieldKeys(RequiredManifestFields())
-	for _, k := range []string{"dev-dependencies", "publish", "mirrors", "output", "ignore"} {
+	for _, k := range []string{"dev-dependencies", "publish", "output", "ignore"} {
 		for _, got := range requiredTop {
 			if got == k {
 				t.Errorf("%s must not be a required top-level field", k)
@@ -97,7 +97,6 @@ func TestCheckManifestFields(t *testing.T) {
   dependencies: []
   dev-dependencies: []
   ignore: []
-  mirrors: []
   compiler: {
     version: ''
   }
@@ -113,7 +112,7 @@ func TestCheckManifestFields(t *testing.T) {
 	}
 	withoutOptional := complete
 	for _, line := range []string{
-		"  publish: true\n", "  dev-dependencies: []\n", "  mirrors: []\n", "  output: ''\n",
+		"  publish: true\n", "  dev-dependencies: []\n", "  output: ''\n",
 	} {
 		withoutOptional = strings.Replace(withoutOptional, line, "", 1)
 	}
@@ -130,10 +129,10 @@ func TestCheckManifestFields(t *testing.T) {
 	if issues := CheckManifestFields([]byte(minimal)); !issues.Empty() {
 		t.Fatalf("compiler with only version reported issues: %+v", issues)
 	}
-	// 已移除的欄位即使寫了真實值也算未知欄位。
-	legacy := "{\n  name: 'x'\n  version: 'v1.0.0'\n  main: 'app.no'\n  alias: {}\n}\n"
+	// 已移除的欄位即使寫了真實值也算未知欄位（mirrors 已遷移到 env 配置）。
+	legacy := "{\n  name: 'x'\n  version: 'v1.0.0'\n  main: 'app.no'\n  alias: {}\n  mirrors: []\n}\n"
 	legacyIssues := CheckManifestFields([]byte(legacy))
-	if !reflect.DeepEqual(legacyIssues.Extra, []string{"alias", "main", "version"}) {
+	if !reflect.DeepEqual(legacyIssues.Extra, []string{"alias", "main", "mirrors", "version"}) {
 		t.Errorf("legacy fields Extra = %v", legacyIssues.Extra)
 	}
 
@@ -225,7 +224,7 @@ func TestNormalizeManifestFieldsPreservesLayout(t *testing.T) {
 		t.Fatalf("second pass changed the document (issues=%+v):\n%s", againIssues, again)
 	}
 	// 可選欄位不補：缺席時交給各自內建預設，不寫空值／預設值行。
-	for _, optional := range []string{"publish:", "dev-dependencies:", "mirrors:", "output:", "ignore:"} {
+	for _, optional := range []string{"publish:", "dev-dependencies:", "output:", "ignore:"} {
 		if strings.Contains(got, optional) {
 			t.Errorf("optional field was auto-added: %q\n%s", optional, got)
 		}

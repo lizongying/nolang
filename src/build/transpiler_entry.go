@@ -86,6 +86,8 @@ func (t *Transpiler) parseFileWrapped(filePath string) (*parser.Program, error) 
 	if len(p.Errors()) > 0 {
 		return nil, fmt.Errorf("%s: %s", filePath, parser.FormatDiagnostics(p.Diagnostics(), parser.SeverityError))
 	}
+	// export 別名與函數名相同只是提醒；保留給 vet 以 warning 輸出。
+	t.exportAliasHints = append(t.exportAliasHints, parserWarningsByCode(p, parser.WarnExportAlias)...)
 	// W_SEMI_EAT warnings are handled by LSP diagnostics; build path no longer
 	// emits them to stderr to avoid noise during compilation.
 	if t.fileCache != nil {
@@ -409,6 +411,7 @@ func (t *Transpiler) parseEntryProgram(source string) (*parser.Program, error) {
 		t.chainedIfHints = p.WarningsByCode(parser.WarnChainedIf)
 		// 同理收集 `+=` 一族复合赋算的廢棄提示（parser 期診斷，含位置）。
 		t.compoundAssignHints = parserWarningsByCode(p, parser.WarnCompoundAssign)
+		t.exportAliasHints = append(t.exportAliasHints, parserWarningsByCode(p, parser.WarnExportAlias)...)
 		// Tier 1: store the freshly parsed entry AST for the next build.
 		if dc, derr := parser.DefaultUserASTCache(); derr == nil && dc != nil {
 			dc.Put(dc.KeyFor(source, t.astCacheSalt()), program)

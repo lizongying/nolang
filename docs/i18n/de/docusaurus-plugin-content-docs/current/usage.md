@@ -394,7 +394,7 @@ Die Datei `package.noml` im Projektstammverzeichnis beschreibt die Projektinform
 ```
 
 `compiler.lang` legt die Nachrichtensprache dieses Projekts fest (`'zh-tw'`, `'ja'` usw., Notation wie bei `--lang`): Sie hat
-Vorrang vor der System-Locale, jedoch niedrigeren Rang als `--lang` und `NO_LANG`; ohne Angabe folgt sie dem System.
+Vorrang vor der System-Locale, jedoch niedrigeren Rang als `--lang` und `NOLANG_LANG`; ohne Angabe folgt sie dem System.
 
 ### Abhängigkeitsverwaltung
 

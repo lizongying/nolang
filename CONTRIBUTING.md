@@ -194,10 +194,10 @@ source text, so a cosmetic override cannot break `no build`.
 A tag is lowercase-hyphen — the same spelling the `.no` naming rule requires — so
 `--lang=zh-TW` still works but is reported as `zh-tw`: matching is
 case-insensitive on purpose (`$LANG` is machine-generated), the canonical form is
-not. Precedence is `--lang` > `NO_LANG` > `compiler.lang` (from the nearest
+not. Precedence is `--lang` > `NOLANG_LANG` > `compiler.lang` (from the nearest
 `package.noml`) > `LC_ALL` > `LANG` > `en`, so a Chinese or Japanese system
 locale is honoured without a flag (`zh_CN.UTF-8` → `zh-cn`), while a project can
-pin its own default and still lose to a deliberate `--lang` or `NO_LANG`.
+pin its own default and still lose to a deliberate `--lang` or `NOLANG_LANG`.
 Aliases resolve onto the catalog that actually exists: `zh`/`zh-Hans` → `zh-cn`,
 `zh-Hant`/`zh-Hant-TW`/`zh-HK`/`zh-MO` → `zh-tw`. A project may drop
 `locales/<tag>.noml` at its root to override the built-in catalogs (project-local
@@ -209,7 +209,7 @@ The LSP has no `--lang` flag. It resolves the language at startup from the same
 environment variables, then **overrides it from the client's
 `initialize.locale`** — an editor running in English should not show Chinese
 diagnostics just because the machine's `$LANG` is `zh_CN`. Precedence there is
-`initialize.locale` > `NO_LANG` > `compiler.lang` > `LC_ALL` > `LANG` > `en`; an
+`initialize.locale` > `NOLANG_LANG` > `compiler.lang` > `LC_ALL` > `LANG` > `en`; an
 empty locale means
 "no opinion" and the startup resolution stands. Unknown tags warn and fall back
 to `en`.

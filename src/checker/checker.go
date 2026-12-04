@@ -6870,15 +6870,65 @@ func runUnhandledIndexCore(program *parser.Program, mainFile string, view *THIRV
 			handled[idx] = true
 		}
 	}
-	// `h ?= .names[i].to-lower()`：option 來自鏈根的安全索引，整個鏈由 `?=`
-	// 消費。walkExpr 會沿 Function/Receiver 下探到那個索引，若不放行就報
-	// idxbruse。僅限 UnwrapAssignStatement 的 RHS —— 普通 `h = .names[i].f()`
-	// 沒有消費者，仍須照舊報錯。與 parser.SplitIndexReceiverChain 同口徑。
+	// `?=` 的 RHS 整體處於 option 傳播上下文：lowerUnwrapAssign 會為 RHS 中每一個
+	// 可錯源（算術、安全索引、option 呼叫）綁定暫存並注入 nil/err 守衛，所以
+	// RHS 子樹中所有 IndexExpression 都已被 `?=` 顯式消費。walkExpr 沿 Infix /
+	// Call 下鑽時不應再把它們當「裸索引當值用」報 idxbruse。
+	//
+	// 典型誤報：`out ?= out + v[i]` —— `v[i]` 在 infix 內，舊版只 mark 頂層與
+	// receiver chain 根，導致誤報。普通 `out = out + v[i]` 沒有消費者，仍須
+	// 照舊報錯（TestBareIndexUseHardError 的 infix_combination 釘住這條底線）。
+	//
+	// `h ?= .names[i].to-lower()` 的鏈根索引由 SplitIndexReceiverChain 覆蓋，
+	// 與 markRHSIndices 的結果交集，保持與 parser 同口徑。
+	var markRHSIndices func(parser.Expression)
+	markRHSIndices = func(e parser.Expression) {
+		if e == nil {
+			return
+		}
+		switch x := e.(type) {
+		case *parser.IndexExpression:
+			handled[x] = true
+			markRHSIndices(x.Left)
+			markRHSIndices(x.Index)
+		case *parser.InfixExpression:
+			markRHSIndices(x.Left)
+			markRHSIndices(x.Right)
+		case *parser.PrefixExpression:
+			markRHSIndices(x.Right)
+		case *parser.GroupedExpression:
+			markRHSIndices(x.Expression)
+		case *parser.CallExpression:
+			markRHSIndices(x.Function)
+			for _, a := range x.Arguments {
+				markRHSIndices(a)
+			}
+		case *parser.ConditionalExpression:
+			markRHSIndices(x.Condition)
+			markRHSIndices(x.Consequence)
+			markRHSIndices(x.Alternative)
+		case *parser.CastExpression:
+			markRHSIndices(x.Expr)
+		case *parser.DotExpression:
+			markRHSIndices(x.Receiver)
+		case *parser.ArrayLiteral:
+			for _, el := range x.Elements {
+				markRHSIndices(el)
+			}
+		case *parser.SliceExpression:
+			markRHSIndices(x.Left)
+		case *parser.IfExpression:
+			markRHSIndices(x.Condition)
+		case *parser.SurfaceMatch:
+			markRHSIndices(x.Matched)
+		}
+	}
 	markHandledUnwrap := func(e parser.Expression) {
 		markHandled(e)
 		if root, _ := parser.SplitIndexReceiverChain(e); root != nil {
 			handled[root] = true
 		}
+		markRHSIndices(e)
 	}
 	resolveFile := func(n parser.Node, curFile string) string {
 		cf := program.Sem.SourceFileOf(n)

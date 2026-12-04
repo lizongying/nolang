@@ -93,15 +93,8 @@ func DownloadPackage(key, version string, mirrors []string) (pkgDir string, arch
 		assetURL = fallbackURL
 	}
 
-	// Collect download URLs: mirrors first, then original
-	downloadURLs := []string{assetURL}
-	for _, mirror := range mirrors {
-		mirror = strings.TrimRight(mirror, "/")
-		mirrorURL := strings.Replace(assetURL, "https://github.com", mirror, 1)
-		if mirrorURL != assetURL {
-			downloadURLs = append([]string{mirrorURL}, downloadURLs...)
-		}
-	}
+	// Collect download URLs: mirrors first (in priority order), then original.
+	downloadURLs := MirrorURLs(assetURL, mirrors)
 
 	// Try each URL in order
 	var data []byte

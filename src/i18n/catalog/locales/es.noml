@@ -1184,4 +1184,17 @@ import %q: ya no se permiten rutas locales que empiezan con '/'; use un nombre d
 los valores de workspace.noml deben apuntar a paquetes válidos (directorios con package.noml); entradas no válidas:
   %s
 `
+  'noenv001': 'Uso:'
+  'noenv002': '  no env                    print all variables and their values'
+  'noenv003': '  no env KEY                print the value of one variable'
+  'noenv004': '  no env -w KEY=VALUE       write a value to ~/no/env'
+  'noenv005': '  no env -u KEY             remove a value from ~/no/env'
+  'noenv006': '  no env -l                 list all known variable names'
+  'noenv007': 'Archivo de configuración: ~/no/env ($NOENV lo reemplaza)'
+  'noenv008': 'bandera desconocida'
+  'noenv009': 'no env -w requiere KEY=VALUE'
+  'noenv010': 'se esperaba KEY=VALUE, se obtuvo'
+  'noenv011': 'no env -u requiere KEY'
+  'noenv012': 'variable desconocida'
+  'noenv013': 'no env KEY toma exactamente un nombre de variable'
 }

@@ -94,7 +94,7 @@ func TestLoadHubSourcesPrecedence(t *testing.T) {
 		t.Fatalf("config = %+v / %q", sources, origin)
 	}
 
-	// $NOHUB_SOURCES wins over the config file.
+	// $NOLANG_NOHUB_SOURCES wins over the config file.
 	t.Setenv(hubSourcesEnv, "alpha=https://a.example/nohub, beta=https://b.example/nohub")
 	sources, origin, err = loadHubSources()
 	if err != nil {

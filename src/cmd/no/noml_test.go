@@ -107,7 +107,6 @@ func TestNomlParseProjectConfig_WithComments(t *testing.T) {
   repository: 'https://github.com/user/repo'
   homepage: 'https://github.com/user/repo'
   license: 'MIT'
-  mirrors: []
   dependencies: [
     'foo',
   ]

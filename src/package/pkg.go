@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/lizongying/nolang/envconfig"
 	"github.com/lizongying/nolang/i18n"
 )
 
@@ -49,7 +50,7 @@ type CompilerOptions struct {
 	// 前綴；空字串表示使用內建預設 https://esm.sh。
 	ESMCDN string `json:"esm-cdn,omitempty"`
 	// Lang 是本專案預設的消息語言（`compiler.lang = 'zh-tw'`）。空字串表示
-	// 跟隨環境；--lang 與 NO_LANG 永遠優先於它，見 i18n.Resolve 的優先級。
+	// 跟隨環境；--lang 與 NOLANG_LANG 永遠優先於它，見 i18n.Resolve 的優先級。
 	// 值的小寫中劃線形式與 --lang 相同，`zh_TW` 這類寫法由 i18n 正規化。
 	Lang string `json:"lang,omitempty"`
 }
@@ -72,7 +73,6 @@ type Package struct {
 	DevDependencies map[string]string `json:"dev-dependencies,omitempty"`
 	Ignore          []string          `json:"ignore,omitempty"`
 	Workspace       string            `json:"workspace,omitempty"` // 已廢棄：workspace 根目錄現由 workspace.noml 自動偵測
-	Mirrors         []string          `json:"mirrors,omitempty"`   // 下載鏡像清單（依序嘗試）
 	Compiler        CompilerOptions   `json:"compiler,omitempty"`
 	Output          string            `json:"output,omitempty"` // 輸出目錄（如 "./dist"）
 	RootDir         string            // 套件根目錄（含 package.noml）
@@ -590,8 +590,8 @@ func (p *Package) resolveDependency(importPath string) (string, error) {
 		return filepath.Clean(localDir), nil
 	}
 
-	// 無本地覆蓋，需要下載
-	pkgDir, _, err := DownloadPackage(key, version, p.Mirrors)
+	// 無本地覆蓋，需要下載（鏡像清單來自 env / ~/no/env）
+	pkgDir, _, err := DownloadPackage(key, version, envconfig.Mirrors())
 	return pkgDir, err
 }
 
@@ -1012,7 +1012,7 @@ func (p *Package) EnsureDependencies(maxDepth int) (*DependencyGraph, error) {
 	}
 
 	graph := NewDependencyGraph()
-	graph.mirrors = p.Mirrors
+	graph.mirrors = envconfig.Mirrors()
 
 	// 檢查是否有鎖檔案
 	if p.lockFile != nil {
@@ -1112,8 +1112,8 @@ func (p *Package) resolveFromLock(graph *DependencyGraph, maxDepth int) (*Depend
 			return p.resolveFromScratch(graph, maxDepth)
 		}
 
-		// 從快取或下載取得套件目錄及壓縮包 SHA256
-		pkgDir, downloadHash, err := DownloadPackage(key, version, p.Mirrors)
+		// 從快取或下載取得套件目錄及壓縮包 SHA256（鏡像清單來自 env / ~/no/env）
+		pkgDir, downloadHash, err := DownloadPackage(key, version, envconfig.Mirrors())
 		if err != nil {
 			return nil, i18n.Errorf("cpyd2teh", "downloading %s@%s: %w", key, version, err)
 		}

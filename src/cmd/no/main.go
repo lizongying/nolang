@@ -20,6 +20,7 @@ import (
 	nllvmapi "github.com/lizongying/nolang/build/llvmapi"
 	"github.com/lizongying/nolang/checker"
 	"github.com/lizongying/nolang/checker/stdastembed"
+	"github.com/lizongying/nolang/envconfig"
 	nfmt "github.com/lizongying/nolang/fmt"
 	"github.com/lizongying/nolang/fmtflow"
 	"github.com/lizongying/nolang/i18n"
@@ -55,7 +56,6 @@ type ProjectConfig struct {
 	Homepage     string            `json:"homepage"`
 	License      string            `json:"license"`
 	Publish      bool              `json:"publish"`
-	Mirrors      []string          `json:"mirrors"`
 	Dependencies map[string]string `json:"dependencies"`
 	Compiler     CompilerConfig    `json:"compiler"`
 	Output       string            `json:"output"`
@@ -146,6 +146,11 @@ func main() {
 	// checker.StdASTFor 自动回退到从 StdFS 解析，构建不受影响。
 	checker.SetStdASTBlob(stdastembed.Blob)
 
+	// 配置注入必须在任何 os.Getenv 读者之前：~/no/env 的条目只在变量缺席时
+	// 写入进程环境，保证「环境变量 > 配置 > 默认」。NOLANG_LANG 也由此生效，
+	// 所以这一步要在 catalog.Init 之前。
+	envconfig.Apply()
+
 	// 全局 flags
 	os.Args = parseOptFlag(os.Args)
 
@@ -192,6 +197,9 @@ func main() {
 	switch command {
 	case "version":
 		versionCommand()
+		return
+	case "env":
+		envCommand(os.Args[2:])
 		return
 	case "init":
 		initProject()
@@ -283,7 +291,7 @@ func printUsage() {
 	fmt.Println("  -v    Verbose mode (apply to all commands)")
 	fmt.Println("  --lang=<tag>  Message language, e.g. --lang=zh-cn, --lang=en.")
 	fmt.Println("                Defaults to the system locale ($LC_ALL / $LANG);")
-	fmt.Println("                English is the fallback. Also settable via $NO_LANG.")
+	fmt.Println("                English is the fallback. Also settable via $NOLANG_LANG.")
 	fmt.Println("")
 	fmt.Println("  no version           Print version information")
 	fmt.Println("")
@@ -386,11 +394,17 @@ func printUsage() {
 	fmt.Println("      no ast main.no             print AST for main.no")
 	fmt.Println("      no ast src/std/vec.no      print AST for vec.no")
 	fmt.Println("")
+	fmt.Println("  no env [KEY]        Print environment variables (like go env)")
+	fmt.Println("    -w KEY=VALUE      Write a value to ~/no/env (config file)")
+	fmt.Println("    -u KEY            Remove a value from ~/no/env")
+	fmt.Println("    -l                List all known variable names")
+	fmt.Println("    $NOENV overrides the config file path; env vars take precedence.")
+	fmt.Println("")
 	fmt.Println("  no info               Show environment and source directory info")
 	fmt.Println("  no search <query>   Search community packages from the nohub registry")
 	fmt.Println("  no info <pkg>       Show metadata of a registry package")
 	fmt.Println("  no docs <pkg>       Print a registry package's documentation URL")
-	fmt.Println("  Sources: ~/no/sources.noml  ($NOHUB_SOURCES overrides; -source <name> selects)")
+	fmt.Println("  Sources: ~/no/sources.noml  ($NOLANG_NOHUB_SOURCES overrides; -source <name> selects)")
 	fmt.Println("")
 	fmt.Println("  no add <tool>[:<version>]@<host>/<owner>/<repo>")
 	fmt.Println("                    Add a dependency (prebuilt AST: <tool>-ast.zip)")
@@ -524,6 +538,95 @@ func versionCommand() {
 		}
 	}
 	fmt.Printf("%s %s\n", localizedVersionLabel(), version)
+}
+
+// envCommand implements `no env`, modelled on `go env`:
+//
+//	no env                       print all known variables with their origin
+//	no env KEY                   print one value (bare, for shell substitution)
+//	no env -w KEY=VALUE [KEY=…]  persist values to ~/no/env
+//	no env -u KEY [KEY…]         remove values from ~/no/env
+//	no env -l                    list known variable names
+func envCommand(args []string) {
+	mode := "print" // print | query | write | unset | list
+	var keys []string
+
+	for _, arg := range args {
+		switch {
+		case arg == "-w" || arg == "--write":
+			mode, keys = "write", nil
+		case arg == "-u" || arg == "--unset":
+			mode, keys = "unset", nil
+		case arg == "-l" || arg == "--list":
+			mode, keys = "list", nil
+		case arg == "-h" || arg == "--help":
+			fmt.Println(i18n.P("noenv001", "Usage:"))
+			fmt.Println(i18n.P("noenv002", "  no env                    print all variables and their values"))
+			fmt.Println(i18n.P("noenv003", "  no env KEY                print the value of one variable"))
+			fmt.Println(i18n.P("noenv004", "  no env -w KEY=VALUE       write a value to ~/no/env"))
+			fmt.Println(i18n.P("noenv005", "  no env -u KEY             remove a value from ~/no/env"))
+			fmt.Println(i18n.P("noenv006", "  no env -l                 list all known variable names"))
+			fmt.Println(i18n.P("noenv007", "  Config file: ~/no/env ($NOENV overrides)"))
+			return
+		case strings.HasPrefix(arg, "-"):
+			fmt.Fprintf(os.Stderr, "no env: %s %q\n", i18n.P("noenv008", "unknown flag"), arg)
+			os.Exit(2)
+		default:
+			if mode == "print" {
+				mode = "query"
+			}
+			keys = append(keys, arg)
+		}
+	}
+
+	switch mode {
+	case "list":
+		for _, name := range envconfig.SortedNames() {
+			fmt.Println(name)
+		}
+	case "write":
+		if len(keys) == 0 {
+			fmt.Fprintln(os.Stderr, i18n.P("noenv009", "no env -w requires KEY=VALUE"))
+			os.Exit(2)
+		}
+		for _, spec := range keys {
+			eq := strings.IndexByte(spec, '=')
+			if eq <= 0 {
+				fmt.Fprintf(os.Stderr, "no env: %s %q\n", i18n.P("noenv010", "expected KEY=VALUE, got"), spec)
+				os.Exit(2)
+			}
+			if err := envconfig.Set(spec[:eq], spec[eq+1:]); err != nil {
+				fmt.Fprintf(os.Stderr, "no env: %v\n", err)
+				os.Exit(1)
+			}
+		}
+	case "unset":
+		if len(keys) == 0 {
+			fmt.Fprintln(os.Stderr, i18n.P("noenv011", "no env -u requires KEY"))
+			os.Exit(2)
+		}
+		for _, name := range keys {
+			if err := envconfig.Unset(name); err != nil {
+				fmt.Fprintf(os.Stderr, "no env: %v\n", err)
+				os.Exit(1)
+			}
+		}
+	case "query":
+		if len(keys) != 1 {
+			fmt.Fprintln(os.Stderr, i18n.P("noenv013", "no env KEY takes exactly one variable name"))
+			os.Exit(2)
+		}
+		name := keys[0]
+		if !envconfig.Known(name) {
+			fmt.Fprintf(os.Stderr, "no env: %s %q\n", i18n.P("noenv012", "unknown variable"), name)
+			os.Exit(1)
+		}
+		value, _ := envconfig.LookupValue(name)
+		fmt.Println(value)
+	default:
+		cfg, env := envconfig.Snapshots()
+		envconfig.Print(os.Stdout, cfg, env)
+	}
 }
 
 func infoCommand() {

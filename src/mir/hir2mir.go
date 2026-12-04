@@ -148,6 +148,16 @@ type lowerer struct {
 	// "one two three"). Computed by a pre-scan of the function body before any
 	// statement is lowered; names found here are never entered into constLocals.
 	reassignedNames map[string]bool
+	// shadowedResults records a named result parameter that the body constructs
+	// in place — either `v []T = ...` (explicit payload annotation) or the plain
+	// `v = ...` with a payload-typed RHS (`with-cap` / `with-len` / ...).
+	// E.g. `(v ?[]i64)` followed by `v []i64 = with-cap(n)` or `v = with-cap(n)`.
+	// Such a declaration is the idiomatic "construct the named result in place",
+	// so it must get its OWN mutable slot (so `v.push(x)` mutates it directly)
+	// and be written back to the result out-param at function exit. The value
+	// is the result param's ValueID; the name's current binding (l.locals) is
+	// the freshly built local to write back.
+	shadowedResults map[string]ValueID
 	// constCache memoizes comptimeFold results for program nodes (env == nil).
 	constCache map[int32]*comptimeVal
 	// comptimePure maps a top-level function name to whether it is safe to
@@ -3179,6 +3189,7 @@ func (l *lowerer) lowerFunction(name string, hirID int32) {
 	l.constLocals = map[string]comptimeVal{}
 	l.constLocalWrites = map[string]int{}
 	l.reassignedNames = map[string]bool{}
+	l.shadowedResults = map[string]ValueID{}
 	l.movedSlots = map[ValueID]bool{}
 	l.paramVals = map[ValueID]bool{}
 	// Build l.locals: each KParam/KResult name maps to its value. The params
@@ -3282,6 +3293,92 @@ func (l *lowerer) lowerFunction(name string, hirID int32) {
 	l.ensureReturn(fid)
 }
 
+// writebackShadowedResults publishes the final value of every named result that
+// was re-declared in the body with an explicit payload annotation back into its
+// out-param slot. See the shadowedResults field for the motivating case.
+func (l *lowerer) writebackShadowedResults() {
+	for name, rp := range l.shadowedResults {
+		val, ok := l.locals[name]
+		if !ok || val == NoVal || val == rp {
+			continue
+		}
+		val = l.wrapOptionIfNeeded(l.valueTypeOf(rp), val)
+		l.b.EmitMoveIntoTransfer(rp, val, l.transferForMoveInto(rp, val))
+	}
+}
+
+// namedOptionResultPayload reports whether `name` is the current function's
+// named result parameter of type `?Payload`. It returns the out-param slot and
+// the payload type, so both the annotated `v []T = ...` form and the plain
+// `v = ...` assignment form can construct the result in place.
+//
+// Why both forms need this: an option-typed result slot is a `{tag, payload}`
+// aggregate. Assigning a bare payload into it with `EmitMoveInto` overwrites
+// the tag with the payload's first word, and every later `v.push(x)` peels +
+// CLONES the payload into a temporary, discarding the mutation. Giving the
+// name an independent payload-typed slot and writing back at function exit
+// avoids both failures.
+func (l *lowerer) namedOptionResultPayload(name string) (ValueID, TypeID, bool) {
+	if name == "" {
+		return NoVal, NoType, false
+	}
+	slot, ok := l.locals[name]
+	if !ok || slot == NoVal {
+		return NoVal, NoType, false
+	}
+	f := l.mod.Func(l.curFunc)
+	if f == nil {
+		return NoVal, NoType, false
+	}
+	isResult := false
+	for _, rp := range f.ResultParams {
+		if rp == slot {
+			isResult = true
+			break
+		}
+	}
+	if !isResult {
+		return NoVal, NoType, false
+	}
+	rt := l.valueTypeOf(slot)
+	if rt == NoType || rt == l.voidType {
+		return NoVal, NoType, false
+	}
+	mt := l.mod.Type(rt)
+	if mt == nil || mt.Kind != KindOption || mt.T == nil {
+		return NoVal, NoType, false
+	}
+	raw := mt.T.ElemRaw()
+	if raw == "" || raw == "void" {
+		return NoVal, NoType, false
+	}
+	pt := l.b.Type(raw)
+	if pt == NoType || pt == l.voidType {
+		return NoVal, NoType, false
+	}
+	return slot, pt, true
+}
+
+// lhsInferredBuiltinCall reports whether id is a call to one of the builtins
+// (with-len / with-cap / with-cap-len, ...) whose result type comes from the
+// assignment's left-hand side. For such a call the normal left-hand-side hint
+// would be the option type `?T`; constructing a result in place needs the
+// payload type `T` instead.
+func (l *lowerer) lhsInferredBuiltinCall(id int32) bool {
+	if id == hir.NoID {
+		return false
+	}
+	n := l.pkg.Node(id)
+	if n == nil || n.Kind != hir.KCall {
+		return false
+	}
+	fn := l.pkg.Node(l.slot(id, "fn"))
+	if fn == nil || fn.Kind != hir.KIdent {
+		return false
+	}
+	return lhsInferredBuiltins[l.pkg.Str(fn.S)]
+}
+
 func (l *lowerer) ensureReturn(fid FuncID) {
 	f := l.mod.Func(fid)
 	if f == nil {
@@ -3309,6 +3406,7 @@ func (l *lowerer) ensureReturn(fid FuncID) {
 			// merge is not the function's final block.
 			l.b.Terminate(OpBr, nil, []BlockID{target}, "")
 		} else {
+			l.writebackShadowedResults()
 			l.b.Terminate(OpReturn, nil, nil, "")
 		}
 	}
@@ -3764,6 +3862,28 @@ func (l *lowerer) lowerStmtInner(id int32) {
 		// the only hint available is the parser's `?<argtype>` guess — which is
 		// exactly the option-variant reading the alias must override.
 		l.hintDeclared = l.pkg.Type(n.Type) != ""
+		// Unannotated in-place construction of a named option result. In HIR,
+		// `v = with-cap(n)` inside `f = (...) (v ?[]i64) { ... }` is a KLet
+		// with NO type annotation, not a KAssign. Without this detection the
+		// existing-slot override below hints with-cap with `?[]i64`, builds
+		// the option layout, and every later `v.push` mutates a CLONE that is
+		// never returned. Treat it like the annotated `v []i64 = with-cap(n)`
+		// form: hint with the payload type and give the name its own slot.
+		unannotatedRP, unannotatedPayload, unannotatedResult := NoVal, NoType, false
+		if l.pkg.Type(n.Type) == "" {
+			if _, already := l.shadowedResults[name]; !already {
+				unannotatedRP, unannotatedPayload, unannotatedResult = l.namedOptionResultPayload(name)
+			}
+			if unannotatedResult {
+				initNode := l.letInitNode(n)
+				if initNode == nil || !l.lhsInferredBuiltinCall(initNode.Id) {
+					unannotatedResult = false
+				} else {
+					l.typeHint = unannotatedPayload
+					l.hintDeclared = true
+				}
+			}
+		}
 		// A RE-ASSIGNMENT's type is the existing binding's, not the RHS's
 		// inferred one. `x ?i64` followed by `x = err('boom')` carries no type
 		// on the second KLet, so the hint came from inference — and once
@@ -3772,7 +3892,16 @@ func (l *lowerer) lowerStmtInner(id int32) {
 		// says "not an option", `err('boom')` lowers to the aliased constructor,
 		// and a 72-byte struct is stored into a ?i64 slot: the match then reads
 		// a garbage tag. The declared binding wins for every reassignment.
-		if name != "" {
+		//
+		// BUT this override is ONLY for re-assignments, which carry NO declared
+		// type on the KLet node. A name collision that DOES carry an explicit
+		// annotation is a fresh typed declaration shadowing the old binding —
+		// e.g. a named result parameter `v ?[]i64` shadowed in the body by
+		// `v []i64 = with-cap(n)` (the idiomatic named-result construction).
+		// Overriding its `[]i64` hint with the result slot's `?[]i64` made
+		// with-cap build the option (str-long) layout: `v.push(x)` then wrote
+		// into the wrong slot and the returned vector stayed empty.
+		if name != "" && l.pkg.Type(n.Type) == "" && !unannotatedResult {
 			if slot, ok := l.locals[name]; ok {
 				if t := l.valueTypeOf(slot); t != NoType && t != l.voidType {
 					l.typeHint = t
@@ -4317,7 +4446,14 @@ func (l *lowerer) lowerStmtInner(id int32) {
 			// -> opt-inserted trap / wrong output (test-self-write-str,
 			// test-it-probe). A value that is ALREADY an option (e.g. from a
 			// `?i64`-returning call) is left as-is.
-			if dt := l.typeOfNode(n); dt != NoType && dt != l.voidType {
+			// An unannotated named-result construction must stay a PAYLOAD.
+			// `typeOfNode(n)` falls back to the existing binding's `?T` type
+			// for an unannotated reassignment, which would re-wrap the fresh
+			// %vec into an option here: `l.locals[name]` then points at that
+			// option slot, every `v.push` clones its payload, and the writeback
+			// publishes those mutations away. The registered writeback adds
+			// the `ok` tag once, at function exit, instead.
+			if dt := l.typeOfNode(n); !unannotatedResult && dt != NoType && dt != l.voidType {
 				val = l.wrapOptionIfNeeded(dt, val)
 			}
 			// txt is a fixed 256-byte stack struct ({ [255 x i8] data, i8 len }),
@@ -4367,6 +4503,45 @@ func (l *lowerer) lowerStmtInner(id int32) {
 			armBinding := name != "it" && n.Flags&hir.FlagArmBinding != 0
 			armScoped := armBinding
 			existing, hasExisting := l.locals[name]
+			// A named result parameter re-declared with an EXPLICIT annotation of
+			// its option's payload type (`(v ?[]i64)` shadowed by
+			// `v []i64 = with-cap(n)`) is the idiomatic "construct the result in
+			// place". It must get its OWN mutable slot so `v.push(x)` mutates it
+			// directly, then be written back to the out-param at function exit.
+			// Without this, the KLet rebinds into the option slot and every later
+			// `v.push` peels + CLONES the payload into a temporary — the mutation
+			// is discarded and the result stays empty.
+			shadowResult := false
+			if hasExisting && !armScoped && unannotatedResult {
+				// `v = with-cap(n)` (no annotation) constructs the named result
+				// in place just like `v []T = with-cap(n)`. It needs the same
+				// independent slot and end-of-function writeback.
+				shadowResult = true
+				l.shadowedResults[name] = unannotatedRP
+			}
+			if hasExisting && !armScoped && !shadowResult && l.pkg.Type(n.Type) != "" {
+				if f := l.mod.Func(l.curFunc); f != nil {
+					for _, rp := range f.ResultParams {
+						if rp != existing {
+							continue
+						}
+						rt := l.valueTypeOf(existing)
+						if rt == NoType || rt == l.voidType {
+							break
+						}
+						mt := l.mod.Type(rt)
+						if mt == nil || mt.Kind != KindOption || mt.T == nil {
+							break
+						}
+						// The annotation must name the option's payload type.
+						if mt.T.ElemRaw() == l.pkg.Type(n.Type) {
+							shadowResult = true
+							l.shadowedResults[name] = rp
+						}
+						break
+					}
+				}
+			}
 			if hasExisting && armScoped {
 				l.armScoped = append(l.armScoped, armScopedBind{name: name, saved: existing})
 			} else if !hasExisting && armScoped && name != "" {
@@ -4381,7 +4556,7 @@ func (l *lowerer) lowerStmtInner(id int32) {
 				// keeps its own per-arm save/restore in lowerIf.
 				l.armScoped = append(l.armScoped, armScopedBind{name: name, absent: true})
 			}
-			if existing, ok := l.locals[name]; ok && !armScoped {
+			if existing, ok := l.locals[name]; ok && !armScoped && !shadowResult {
 				// A re-assignment of a name that aliases a container element
 				// (`it = v` inside `x: { ok -> ... }` over `x <- a`, or `x = v`
 				// in the loop body): store into the element instead of moving
@@ -4859,6 +5034,12 @@ func (l *lowerer) lowerStmtInner(id int32) {
 		}
 		l.typeHint = savedHint
 		l.hintDeclared = savedDecl
+		// A bare `return` in a function with a shadowed named result must still
+		// publish the local's final value into the out-param. A value-returning
+		// `return <expr>` already wrote its result, so don't overwrite it.
+		if len(vals) == 0 {
+			l.writebackShadowedResults()
+		}
 		l.b.Terminate(OpReturn, vals, nil, "")
 	case hir.KAssign:
 		l.lowerAssignNode(id)
@@ -16885,6 +17066,22 @@ func (l *lowerer) lowerAssignNode(assignID int32) ValueID {
 		l.unsupported(l.curFuncName(), "assign", "assignment with no target")
 		return NoVal
 	}
+	// A plain assignment to an option-typed named result (`v = with-cap(n)`
+	// where the signature is `(v ?[]i64)`) is the unannotated spelling of
+	// "construct the named result in place". Detect it BEFORE lowering the
+	// RHS: the left-hand-side hint must be the payload type, not `?[]i64`,
+	// or with-cap builds the option layout and every later `v.push` mutates
+	// a clone. A result already shadowed by an annotated declaration keeps
+	// the normal rebind path (its slot is already the payload type).
+	assignName := ""
+	shadowRP, shadowPayload, canShadowResult := NoVal, NoType, false
+	if tn.Kind == hir.KIdent {
+		assignName = l.pkg.Str(tn.S)
+		if _, already := l.shadowedResults[assignName]; !already {
+			shadowRP, shadowPayload, canShadowResult = l.namedOptionResultPayload(assignName)
+		}
+	}
+	lhsBuiltin := canShadowResult && l.lhsInferredBuiltinCall(value)
 	// Publish the assignment TARGET's type as a hint while lowering the RHS.
 	// Builtins like with-len/with-cap leave the result type to the LHS, and the
 	// dominant std idiom is an assignment rather than a declaration:
@@ -16895,7 +17092,13 @@ func (l *lowerer) lowerAssignNode(assignID int32) ValueID {
 	// every later read of `val` cascades into "unresolved identifier".
 	if tn.Kind == hir.KIdent {
 		if nm := l.pkg.Str(tn.S); nm != "" {
-			if slot, ok := l.locals[nm]; ok {
+			if lhsBuiltin {
+				// In-place result construction: hint the LHS-inferred builtin
+				// with the option's PAYLOAD type so it materialises the real
+				// %vec / %str-long rather than the option aggregate.
+				l.typeHint = shadowPayload
+				l.hintDeclared = true
+			} else if slot, ok := l.locals[nm]; ok {
 				if t := l.valueTypeOf(slot); t != NoType && t != l.voidType {
 					l.typeHint = t
 				}
@@ -17033,6 +17236,37 @@ func (l *lowerer) lowerAssignNode(assignID int32) ValueID {
 	l.typeHint = NoType
 	if v == NoVal {
 		return NoVal
+	}
+	// The RHS really is the payload (not an option): bind it to its own
+	// payload-typed slot instead of moving it into the `?T` out-param, and
+	// register the writeback that publishes the final value at function exit.
+	// This mirrors the annotated KLet path (`v []T = ...`) but needs no
+	// annotation in the source.
+	if canShadowResult && v != NoVal {
+		if vt := l.valueTypeOf(v); vt != NoType && vt != l.voidType {
+			vty := l.mod.Type(vt)
+			pty := l.mod.Type(shadowPayload)
+			if vty != nil && pty != nil && vty.Raw == pty.Raw {
+				// A bare RHS variable must not alias its source slot: a later
+				// reassignment through either name would silently change the
+				// other (same rule as the KLet new-binding path).
+				if vn := l.pkg.Node(value); vn != nil && vn.Kind == hir.KIdent {
+					if _, bound := l.locals[l.pkg.Str(vn.S)]; bound && l.isOwnedLocal(v) {
+						if cloned := l.b.Emit(OpClone, shadowPayload, []ValueID{v}, ""); cloned != NoVal {
+							v = cloned
+						}
+					}
+				}
+				l.locals[assignName] = v
+				if f := l.mod.Func(l.curFunc); f != nil {
+					if _, ok := f.LocalTypes[v]; !ok {
+						f.LocalTypes[v] = shadowPayload
+					}
+				}
+				l.shadowedResults[assignName] = shadowRP
+				return v
+			}
+		}
 	}
 	switch tn.Kind {
 	case hir.KIdent:

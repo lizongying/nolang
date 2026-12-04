@@ -380,7 +380,7 @@ type Options struct {
 	LangSet bool
 	// ProjectLang is the nearest package.noml's `compiler.lang` (see
 	// pkg.CompilerLang). Empty means the project declares no default. It is
-	// outranked by --lang and NO_LANG and outranks LC_ALL/LANG.
+	// outranked by --lang and NOLANG_LANG and outranks LC_ALL/LANG.
 	ProjectLang string
 	// ProjectDirs are searched for `locales/<tag>.noml` before the embedded
 	// files, most specific first.

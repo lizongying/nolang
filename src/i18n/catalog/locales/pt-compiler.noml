@@ -14,7 +14,7 @@ Opções globais:
   -v    Modo detalhado (aplica-se a todos os comandos)
   --lang=<tag>  Idioma das mensagens, por ex. --lang=zh-cn, --lang=en.
                 Por padrão segue o locale do sistema ($LC_ALL / $LANG);
-                o inglês é o idioma de fallback. Também configurável via $NO_LANG.
+                o inglês é o idioma de fallback. Também configurável via $NOLANG_LANG.
 
   no version           Imprimir informações de versão
 
@@ -117,11 +117,17 @@ Opções globais:
       no ast main.no             imprimir a AST de main.no
       no ast src/std/vec.no      imprimir a AST de vec.no
 
+  no env [KEY]        Imprimir variáveis de ambiente (como go env)
+    -w KEY=VALUE      Gravar um valor em ~/no/env (arquivo de configuração)
+    -u KEY            Remover um valor de ~/no/env
+    -l                Listar todos os nomes de variáveis conhecidos
+    $NOENV substitui o caminho do arquivo de configuração; variáveis de ambiente têm prioridade.
+
   no info               Mostrar informações do ambiente e do diretório de fontes
   no search <query>   Pesquisar pacotes da comunidade no registro nohub
   no info <pkg>       Mostrar metadados de um pacote do registro
   no docs <pkg>       Imprimir a URL de documentação de um pacote do registro
-  Fontes: ~/no/sources.noml  ($NOHUB_SOURCES substitui; -source <name> seleciona)
+  Fontes: ~/no/sources.noml  ($NOLANG_NOHUB_SOURCES substitui; -source <name> seleciona)
 
   no add <tool>[:<version>]@<host>/<owner>/<repo>
                     Adicionar uma dependência (AST pré-compilado: <tool>-ast.zip)

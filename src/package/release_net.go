@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/lizongying/nolang/envconfig"
 	"github.com/lizongying/nolang/i18n"
 )
 
@@ -43,8 +44,22 @@ func LatestReleaseTag(host, owner, repo string) (string, error) {
 }
 
 // DownloadReleaseAsset 下載 url 指向的 release 資產，回傳其內容。
-func DownloadReleaseAsset(url string) ([]byte, error) {
-	return githubGET(url)
+// GitHub 資產先試 NOLANG_MIRRORS 中的鏡像（依優先順序），全部失敗再回退源站；
+// 查询 latest 版本的 API 不走这里（LatestReleaseTag 直接打 api.github.com）。
+func DownloadReleaseAsset(assetURL string) ([]byte, error) {
+	urls := MirrorURLs(assetURL, envconfig.Mirrors())
+	var lastErr error
+	for _, u := range urls {
+		if u != assetURL {
+			fmt.Printf("  Trying mirror: %s\n", u)
+		}
+		data, err := githubGET(u)
+		if err == nil {
+			return data, nil
+		}
+		lastErr = err
+	}
+	return nil, lastErr
 }
 
 // githubGET 發一個帶 User-Agent（與 DownloadPackage 一致）與可選 Authorization
@@ -87,7 +102,9 @@ func githubGETOnce(url string) (data []byte, httpErr bool, err error) {
 	}
 	req.Header.Set("Accept", "*/*")
 	req.Header.Set("User-Agent", "nolang")
-	if tok := githubToken(); tok != "" {
+	// Token only goes to GitHub itself. A mirror is a third party; sending the
+	// user's GITHUB_TOKEN there would leak credentials.
+	if tok := githubToken(); tok != "" && isGitHubHost(url) {
 		req.Header.Set("Authorization", "Bearer "+tok)
 	}
 	resp, err := githubHTTPClient.Do(req)

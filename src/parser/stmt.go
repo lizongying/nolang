@@ -140,11 +140,13 @@ func (p *Parser) parseStatement() Statement {
 			}
 		}
 
-		if p.peekToken.Type == lexer.IDENT {
+		if p.peekToken.Type == lexer.IDENT || p.peekToken.Type == lexer.UNDERSCORE {
 			// Check for labeled bare range-for: outer i <- (a..b] { }
+			// （含丟棄式 `outer _ <- xs: { }`）
 			state := p.saveState()
 			p.nextToken() // skip label
-			if p.currentToken.Type == lexer.IDENT && p.peekToken.Type == lexer.ARROW {
+			if (p.currentToken.Type == lexer.IDENT || p.currentToken.Type == lexer.UNDERSCORE) &&
+				p.peekToken.Type == lexer.ARROW {
 				p.restoreState(state)
 				return p.parseForStatement()
 			}
@@ -834,9 +836,9 @@ func (p *Parser) parseExportStatement() Statement {
 							p.nextToken()
 						}
 					}
-					// 提醒：別名與函數名相同時不需要寫別名
+					// 提醒：別名與函數名相同時不需要寫別名；語法合法，只給 warning。
 					if stmt.Alias != "" && stmt.Alias == stmt.Function {
-						p.saveErrorf("k0fwb241", "line %d, column %d: export alias '%s' is the same as the function name; the alias can be omitted",
+						p.saveWarningWithCodef(WarnExportAlias, "k0fwb241", "line %d, column %d: export alias '%s' is the same as the function name; the alias can be omitted",
 							stmt.Token.Line, stmt.Token.Column, stmt.Alias)
 					}
 					stmt.Path = joinPathParts(parts)
@@ -987,6 +989,11 @@ func (p *Parser) parseAssignTarget() Expression {
 	}
 	return ident
 }
+
+// WarnExportAlias 是「export 別名與函數名相同」警告的穩定診斷碼。
+// 此寫法語法合法（別名可省略），只提醒、不擋構建；vet 會把這條 parser warning
+// 轉成 LintWarning 輸出（見 build/transpiler.go）。
+const WarnExportAlias = "W_EXPORT_ALIAS"
 
 // WarnCompoundAssign 是「複合賦算運算符已廢棄」警告的穩定診斷碼。
 // `+=` / `-=` / `*=` / `/=` / `%=` 在統一 option 規則下等價於 `a ?= a + 1`，
@@ -2851,7 +2858,10 @@ func (p *Parser) parseForStatement() Statement {
 
 	// Bare range-for: i <- (a..b]: { } — 不使用 for 關鍵字
 	// Also handle labeled: outer i <- (a..b]: { }
-	if p.currentToken.Type == lexer.IDENT && p.peekToken.Type == lexer.ARROW {
+	// `_ <- xs: { }` 是丟棄式遍歷：迴圈照跑，但體內不引用元素值。
+	// UNDERSCORE 不是 IDENT，只放行 ARROW 的話會一路掉到「expected 'for'」。
+	if (p.currentToken.Type == lexer.IDENT || p.currentToken.Type == lexer.UNDERSCORE) &&
+		p.peekToken.Type == lexer.ARROW {
 		ir := &IterationExpr{Variable: p.currentToken.Literal, Token: p.peekToken}
 		p.nextToken() // skip IDENT (variable)
 		p.nextToken() // skip ARROW (<-)
@@ -2873,11 +2883,13 @@ func (p *Parser) parseForStatement() Statement {
 		}
 		return stmt
 	}
-	if p.currentToken.Type == lexer.IDENT && p.peekToken.Type == lexer.IDENT {
+	if p.currentToken.Type == lexer.IDENT && (p.peekToken.Type == lexer.IDENT ||
+		p.peekToken.Type == lexer.UNDERSCORE) {
 		state := p.saveState()
 		stmt.Label = p.currentToken.Literal
 		p.nextToken() // skip label
-		if p.currentToken.Type == lexer.IDENT && p.peekToken.Type == lexer.ARROW {
+		if (p.currentToken.Type == lexer.IDENT || p.currentToken.Type == lexer.UNDERSCORE) &&
+			p.peekToken.Type == lexer.ARROW {
 			ir := &IterationExpr{Variable: p.currentToken.Literal, Token: p.peekToken}
 			p.nextToken() // skip IDENT (variable)
 			p.nextToken() // skip ARROW (<-)

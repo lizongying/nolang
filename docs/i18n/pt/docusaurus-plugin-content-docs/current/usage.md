@@ -382,7 +382,7 @@ O ficheiro `package.noml` na raiz do projeto descreve a informação do projeto:
 }
 ```
 
-`compiler.lang` fixa o idioma das mensagens deste projeto (`'zh-tw'`, `'ja'` etc., com a mesma notação de `--lang`): tem precedência sobre o locale do sistema, mas é inferior a `--lang` e `NO_LANG`; se omitido, segue o sistema.
+`compiler.lang` fixa o idioma das mensagens deste projeto (`'zh-tw'`, `'ja'` etc., com a mesma notação de `--lang`): tem precedência sobre o locale do sistema, mas é inferior a `--lang` e `NOLANG_LANG`; se omitido, segue o sistema.
 
 ### Gestão de dependências
 

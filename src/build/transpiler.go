@@ -58,6 +58,9 @@ type Transpiler struct {
 	// transpiler_resolve.go），`no vet example/esm-imports` 因此誤報 ERROR。
 	jsBackend bool
 	vetLints  []checker.LintResult // vet 模式下收集的 lint 結果
+	// exportAliasHints 收集 parser 期「export 別名與函數名相同」的 warning
+	// （k0fwb241），讓 vet 以 warning 呈現而不是悄悄丟掉。
+	exportAliasHints []parser.Diagnostic
 	// importHardLints 收集 `#` 導入的用戶模組在「模組 AST 剛解析、註解側表
 	// 完整」時補跑的硬錯誤診斷（型別錯誤 + optunuse）。不能在合併後對 merged
 	// 補跑：FilterByExports 等步驟會丟棄模組的 Sem，#{overflow=wrap} 側表
@@ -431,6 +434,11 @@ func (t *Transpiler) CompileTarget(source string, _ Target) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	// 導入路徑形式檢查：必須早於入口驗證，否則 `# /包名/...` 這類混用會先被
+	// 誤報成「模組函式未定義」，真正的路徑問題反而被掩蓋。
+	if err := t.checkImportPathForms(program); err != nil {
+		return "", err
+	}
 	// 入口驗證（模組合併前）：陣列邊界 / 重複變數 / 型別檢查七驗證器彙總
 	if err := validateEntryProgram(program, t.sourcePath, varTypes); err != nil {
 		return "", err
@@ -471,6 +479,14 @@ func (t *Transpiler) CompileTarget(source string, _ Target) (string, error) {
 		// `+=` 一族的廢棄提示：parser 期診斷，轉成 LintResult 讓 `no vet`
 		// 以 warning 輸出（位置/文案與 LSP 一致：W_COMPOUND_ASSIGN 碼）。
 		for _, d := range t.compoundAssignHints {
+			t.vetLints = append(t.vetLints, checker.LintResult{
+				Line: d.Pos.Line, Column: d.Pos.Column, File: d.Filename,
+				Severity: checker.LintWarning, Source: "nolang-lint",
+				Message: d.Message, TraceID: d.Code,
+			})
+		}
+		// export 別名與函數名相同（k0fwb241）降為 warning 後仍要讓使用者看到。
+		for _, d := range t.exportAliasHints {
 			t.vetLints = append(t.vetLints, checker.LintResult{
 				Line: d.Pos.Line, Column: d.Pos.Column, File: d.Filename,
 				Severity: checker.LintWarning, Source: "nolang-lint",

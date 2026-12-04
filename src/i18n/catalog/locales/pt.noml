@@ -1179,4 +1179,17 @@ import %q: caminhos locais que começam com '/' não são mais permitidos; use u
 os valores de workspace.noml devem apontar para pacotes válidos (diretórios com package.noml); entradas inválidas:
   %s
 `
+  'noenv001': 'Uso:'
+  'noenv002': '  no env                    print all variables and their values'
+  'noenv003': '  no env KEY                print the value of one variable'
+  'noenv004': '  no env -w KEY=VALUE       write a value to ~/no/env'
+  'noenv005': '  no env -u KEY             remove a value from ~/no/env'
+  'noenv006': '  no env -l                 list all known variable names'
+  'noenv007': 'Arquivo de configuração: ~/no/env ($NOENV substitui)'
+  'noenv008': 'sinalizador desconhecido'
+  'noenv009': 'no env -w requer KEY=VALUE'
+  'noenv010': 'esperado KEY=VALUE, obtido'
+  'noenv011': 'no env -u requer KEY'
+  'noenv012': 'variável desconhecida'
+  'noenv013': 'no env KEY recebe exatamente um nome de variável'
 }

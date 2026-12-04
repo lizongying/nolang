@@ -1179,4 +1179,17 @@ import %q: 不再允许以 '/' 开头的本地路径；请改用 workspace.noml 
 workspace.noml 的值必须指向合法的 package（含 package.noml 的目录）；非法条目：
   %s
 `
+  'noenv001': '用法:'
+  'noenv002': '  no env                    print all variables and their values'
+  'noenv003': '  no env KEY                print the value of one variable'
+  'noenv004': '  no env -w KEY=VALUE       write a value to ~/no/env'
+  'noenv005': '  no env -u KEY             remove a value from ~/no/env'
+  'noenv006': '  no env -l                 list all known variable names'
+  'noenv007': '配置文件: ~/no/env（$NOENV 覆盖）'
+  'noenv008': '未知选项'
+  'noenv009': 'no env -w 需要 KEY=VALUE'
+  'noenv010': '应为 KEY=VALUE，实际为'
+  'noenv011': 'no env -u 需要 KEY'
+  'noenv012': '未知变量'
+  'noenv013': 'no env KEY 只接受一个变量名'
 }

@@ -13,13 +13,13 @@ func defaultEnv(key string) string { return os.Getenv(key) }
 //
 // Precedence, highest first:
 //
-//	--lang=<tag>  >  NO_LANG  >  LC_ALL  >  LANG  >  "en"
+//	--lang=<tag>  >  NOLANG_LANG  >  LC_ALL  >  LANG  >  "en"
 //
 // The default is therefore the SYSTEM language, not English: a user with
 // LANG=zh_CN.UTF-8 gets Chinese without passing any flag. English is only the
 // fallback for when nothing else resolves to a tag we have a catalog for.
 //
-// wasExplicit reports whether the tag came from --lang or NO_LANG (a deliberate
+// wasExplicit reports whether the tag came from --lang or NOLANG_LANG (a deliberate
 // request), as opposed to the ambient system locale. Only an explicit request
 // that cannot be satisfied is worth a warning — otherwise every command on a
 // host with LANG=de_DE would print one.
@@ -33,7 +33,7 @@ func Resolve(env func(string) string, explicit string, explicitSet bool, availab
 	wasExplicit = explicitSet
 	raw = strings.TrimSpace(explicit)
 	if !explicitSet || raw == "" {
-		if v := strings.TrimSpace(env("NO_LANG")); v != "" {
+		if v := strings.TrimSpace(env("NOLANG_LANG")); v != "" {
 			raw, wasExplicit = v, true
 		}
 	}

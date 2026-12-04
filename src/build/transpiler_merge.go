@@ -752,5 +752,10 @@ func (a *compileAssembly) secondStageResolution() error {
 	if errs := checkLowercaseGlobals(a.merged); len(errs) > 0 {
 		return i18n.Errorf("trdj5rp8", "check error: %v", strings.Join(errs, "\n"))
 	}
+	// 函式名必須小寫：build 路徑不跑 RunAllLints，這裡補上與上面對稱的硬錯誤，
+	// 使大寫函式名（如 ADD = (...) {...}）在 build / vet 兩條路徑都被攔下。
+	if errs := checkUppercaseFunctionNames(a.merged); len(errs) > 0 {
+		return i18n.Errorf("trdj5rp8", "check error: %v", strings.Join(errs, "\n"))
+	}
 	return nil
 }

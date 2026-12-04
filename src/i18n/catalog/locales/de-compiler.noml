@@ -14,7 +14,7 @@ Globale Optionen:
   -v    Ausführlicher Modus (gilt für alle Befehle)
   --lang=<tag>  Sprache der Meldungen, z. B. --lang=zh-cn, --lang=en.
                 Standard ist die Systemsprache ($LC_ALL / $LANG);
-                Englisch ist der Rückfall. Auch über $NO_LANG einstellbar.
+                Englisch ist der Rückfall. Auch über $NOLANG_LANG einstellbar.
 
   no version           Versionsinformation ausgeben
 
@@ -117,11 +117,17 @@ Globale Optionen:
       no ast main.no             AST für main.no ausgeben
       no ast src/std/vec.no      AST für vec.no ausgeben
 
+  no env [KEY]        Umgebungsvariablen anzeigen (wie go env)
+    -w KEY=VALUE      Wert in ~/no/env schreiben (Konfigurationsdatei)
+    -u KEY            Wert aus ~/no/env entfernen
+    -l                Alle bekannten Variablennamen auflisten
+    $NOENV überschreibt den Konfigurationspfad; Umgebungsvariablen haben Vorrang.
+
   no info               Umgebung und Quellverzeichnis anzeigen
   no search <query>   Community-Pakete aus der nohub-Registry suchen
   no info <pkg>       Metadaten eines Registry-Pakets anzeigen
   no docs <pkg>       Dokumentations-URL eines Registry-Pakets ausgeben
-  Quellen: ~/no/sources.noml  ($NOHUB_SOURCES überschreibt; -source <name> wählt)
+  Quellen: ~/no/sources.noml  ($NOLANG_NOHUB_SOURCES überschreibt; -source <name> wählt)
 
   no add <tool>[:<version>]@<host>/<owner>/<repo>
                     Abhängigkeit hinzufügen (vorgebautes AST: <tool>-ast.zip)

@@ -530,6 +530,17 @@ func renameBareFnRefsInStmt(stmt parser.Statement, rename map[string]string) {
 		for _, tgt := range s.Targets {
 			renameBareFnRefsInExpr(tgt, rename)
 		}
+	case *parser.UnwrapAssignStatement:
+		// `x ?= fn(...)` / `a[i] ?= fn(...)` 也要改寫被呼叫的裸名函式。
+		// 漏掉這一枝會讓模組內同名衝突時定義被改成 `module.fn`、
+		// 呼叫點卻留著裸名，最後在 MIR 才報 unknown callee。
+		// Name 是指派目標變數，不是函式參考，不改。
+		if s.Target != nil {
+			renameBareFnRefsInExpr(s.Target, rename)
+		}
+		if s.Value != nil {
+			renameBareFnRefsInExpr(s.Value, rename)
+		}
 	case *parser.ExpressionStatement:
 		if s.Expression != nil {
 			renameBareFnRefsInExpr(s.Expression, rename)

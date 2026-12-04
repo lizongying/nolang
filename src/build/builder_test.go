@@ -87,7 +87,7 @@ entry:
 	wantSubstrings := []string{
 		"brew install wasi-libc", // macOS
 		"wasi-sdk",               // Ubuntu
-		"WASI_SYSROOT",           // 環境變數提示
+		"WASI_SYSROOT",    // 環境變數提示
 		"git clone",              // 原始碼建構
 	}
 	for _, s := range wantSubstrings {

@@ -86,7 +86,7 @@ no docs <pkg>        # 패키지 문서 URL 출력 (docs → homepage → reposi
 }
 ```
 
-`NOHUB_SOURCES` (쉼표 구분) 는 일시적으로 덮어씁니다. 세 명령 모두 `-source <name>` 로 특정 소스만 볼 수 있고, `no search` 출력에는 `SOURCE` 열이 포함되며 이름과 버전이 같은 패키지는 앞쪽 소스가 우선합니다. 한 소스의 조회 실패는 경고만 출력하고 나머지에는 영향을 주지 않습니다. `no` 는 각 소스의 `index.noml` (`<base>/index.noml` — 검색 페이지가 먼저 읽는 것과 동일하며 패키지마다 최신 버전을 한 건씩 포함) 만 fetch 하고 tarball 이나 `data.js` 는 읽지 않으며, 필드 매핑은 `web/app.js` 와 동일합니다. [nohub 검색 페이지](https://lizongying.github.io/nohub/) 에서도 같은 데이터를 볼 수 있습니다.
+`NOLANG_NOHUB_SOURCES` (쉼표 구분) 는 일시적으로 덮어씁니다. 세 명령 모두 `-source <name>` 로 특정 소스만 볼 수 있고, `no search` 출력에는 `SOURCE` 열이 포함되며 이름과 버전이 같은 패키지는 앞쪽 소스가 우선합니다. 한 소스의 조회 실패는 경고만 출력하고 나머지에는 영향을 주지 않습니다. `no` 는 각 소스의 `index.noml` (`<base>/index.noml` — 검색 페이지가 먼저 읽는 것과 동일하며 패키지마다 최신 버전을 한 건씩 포함) 만 fetch 하고 tarball 이나 `data.js` 는 읽지 않으며, 필드 매핑은 `web/app.js` 와 동일합니다. [nohub 검색 페이지](https://lizongying.github.io/nohub/) 에서도 같은 데이터를 볼 수 있습니다.
 
 
 ### CLI 명령
