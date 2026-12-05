@@ -225,7 +225,25 @@ const (
 	// FlagAwaitGroup marks a KBlock that came from an `awy { ... }` coroutine
 	// group. DesugarAsyncGroups uses it instead of the old "parent is a block"
 	// heuristic to identify coroutine groups.
+	//
+	// NOTE: this bit is also FlagPropagation below. The two never meet: this
+	// one is read on KBlock, that one on KLet, and every consumer tests the
+	// node kind first. The u32 flag space is full, so KLet-scoped bits reuse
+	// the ones other kinds own rather than widening Node.Flags.
 	FlagAwaitGroup uint32 = 1 << 24
+	// FlagPropagation marks a KLet that is `?=`'s whole-option seed into an
+	// option-typed result parameter (`result = __unwrap_N`, emitted by
+	// lowerUnwrapAssign's nil/err arms). KLet-scoped.
+	//
+	// The MIR lowerer must move the option into the out-param WITHOUT
+	// re-binding the name. A result constructed in place
+	// (`v []T = with-cap(n)` / `v = with-cap(n)`) lives in a SHADOW slot
+	// (see shadowedResults) that the ok path keeps mutating; re-pointing the
+	// name at the out-param instead (the generic non-payload rebind below)
+	// drops that slot and leaves the ok path pushing into the nil option
+	// parked in the out-param. Measured: `v = with-cap(3); v.push(7);
+	// q ?= nextr()` returned nil instead of a len-1 vector.
+	FlagPropagation uint32 = 1 << 24
 	// FlagOverflowWrap / FlagOverflowClamp0 / FlagOverflowMin / FlagOverflowMax /
 	// FlagOverflowSaturate 攜帶函數級 #{overflow = wrap|clamp0|min|max|saturate}
 	// 註解指定的「整數算術溢位」處理模式，貫穿 HIR 重建（parser -> hir ->

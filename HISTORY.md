@@ -1,5 +1,14 @@
 # 更新日誌
 
+## v0.4.56
+
+- fix(mir): keep an option result parameter's payload when the result is assigned before `?=` — the propagation temporary was lowered as a whole-option write, which cancelled the in-place payload slot that the enclosing arm had already bound, so `m = () (v ?i64) { v = 1; q ?= nextr() }` published `ok(nil)` on the success path with no diagnostic; the cancellation is now arm-scoped and only happens when the arm exits
+- fix(mir): mirror the unwrapped scalar payload back into the result slot so `out ?= out + i` accumulates across loop iterations — the loop body is lowered once, so every iteration after the first kept reading the seed `out = 0` and a sum over `[1,2,3,4]` came out as `4`; heap payloads are left alone because mirroring them needs an owner and the `err` branch returns immediately
+- fix(mir): treat `_` as a pure discard target — it no longer borrows the stale loop variable left behind by an earlier `_ <- [0..n)`, whose type mismatch forced the whole output group onto the copy-back path and produced the bogus `'z = f(z)'` diagnostic for `x, _ = f()` whenever the callee reads its output parameter before writing it
+- fix(mir): register a declaration-only scalar top-level binding as the module storage, so `q byte` + `q = 65` keeps `byte` and `q.to-i64()` stops resolving to the non-existent `i64.to-i64` (the later assignment used to be the registration point, taking the literal's inferred type); the module write-back now also accepts an i64 lane value for an integral global, but only inside the entry function, so a same-named local in a real function still shadows the global instead of writing to it
+- test(mir): guard the result-payload, scalar-global and function-local-shadowing fixes with unit tests that fail when the corresponding half of the fix is disabled
+- test(build): guard the `?=` loop accumulation and the `_`-discard borrow by building through `BuildFile` — the same merged path the CLI takes — and running the produced binary, so a regression in cross-module lowering cannot pass unnoticed
+
 ## v0.4.55
 
 - fix(mir): release owned-struct fields and their backing vectors at scope exit — `ownedVecBorrowReadTiers`, `vecDeepFree` and `emitSetField` stop nodb-style types leaking per call (~58 MB per 5000 `DB.query` calls on `[]ast.sql-node`, and one buffer per loop iteration for `.result = ok-result()`) while keeping field reads as borrows, so `.peek()` does not clone whole token vectors

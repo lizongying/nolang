@@ -666,6 +666,7 @@ func (c *hirConv) stmtNode(s Statement) int32 {
 			Flags: hir.FlagSynthetic*u32(s.IsSynthetic) |
 				hir.FlagArmBinding*u32(s.IsArmBinding) |
 				hir.FlagModuleConst*u32(c.sem.ModuleConstOf(s)) |
+				hir.FlagPropagation*u32(s.IsPropagation) |
 				overflowModeFlags(s.OverflowMode),
 			First: c.expr(s.Value),
 			Line:  line, Col: col,

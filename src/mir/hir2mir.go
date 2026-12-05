@@ -598,6 +598,13 @@ type armScopedBind struct {
 	name   string
 	saved  ValueID
 	absent bool
+	// shadowRP, when set, is the out-param the name was a SHADOWED in-place
+	// result of BEFORE the arm dropped the shadow (`unshadowNonPayloadResult`
+	// on a whole-option value such as `?=`'s propagation seed). Restoring it
+	// keeps the payload slot alive for the REST of the function: the seed only
+	// applies to the arm that returns, while the ok path keeps mutating the
+	// shadow slot and publishes it at the exit writeback.
+	shadowRP ValueID
 }
 
 // copiedEnumVariants returns a private copy of the enum-variant table so the
@@ -1859,7 +1866,44 @@ func LowerHIR(pkg *hir.Package, enumVariants map[string][]string) (*Module, *Rep
 				//     store the handle into @ED, so both frames agree.
 				globalRefInit := referencedByFunc && isGlobalStyleName(gname) &&
 					l.letValueIsCall(n)
-				if !(referencedByFunc && (declOnly || constArr || constStr || constEnum || constStruct || globalRefInit)) &&
+				// A DECLARATION-ONLY top-level binding (`q byte`, `data []i64`)
+				// is ALWAYS module storage, whatever the name's case: there is
+				// no initializer to inline, so the only thing a later
+				// `q = 65` can do is write somewhere. Leaving it unregistered
+				// made the LATER let the registration point — it is the first
+				// one with a foldable initializer — so `@q` was declared with
+				// THAT let's inferred type and value (`i64 65`), the declared
+				// `byte` was lost, and `q.to-i64()` resolved to the
+				// nonexistent method `i64.to-i64`:
+				//
+				//	q byte
+				//	q = 65
+				//	print(q.to-i64())   -> unknown callee i64.to-i64 in main
+				//
+				// (`q byte` alone worked: it inlined as a byte local of the
+				// synthetic main. The re-declaration then found no local and
+				// bound a fresh i64 one.) Registering the declaration keeps
+				// the type AND gives the later assignment a global to write
+				// through lowerAssignNode / the visible-global write-back, so
+				// `x i32 = big` + `x = big` keeps working too.
+				// Only SCALARS take the unconditional path. A container or struct
+				// declaration (`b big`, `data []i64`) has no literal to fold and
+				// no inlinable value either, but registering it changes how the
+				// body's own `b = big{...}` lowers: the module global's type then
+				// becomes the write-back target and a later `b == 0` compares the
+				// struct against i64 (tests/option-2.no). Scalars are safe — their
+				// global is a plain i64 lane.
+				declScalar := declOnly
+				if declScalar {
+					declScalar = false
+					if t := l.mod.Type(l.b.Type(raw)); t != nil {
+						switch t.Kind {
+						case KindInt, KindBool, KindChar, KindFloat:
+							declScalar = true
+						}
+					}
+				}
+				if !(declScalar || (referencedByFunc && (declOnly || constArr || constStr || constEnum || constStruct || globalRefInit))) &&
 					!(constStr && isGlobalStyleName(gname)) {
 					if raw == "" || l.foldConstText(n, raw) == "" {
 						continue
@@ -4719,6 +4763,24 @@ func (l *lowerer) lowerStmtInner(id int32) {
 					vt := l.valueTypeOf(val)
 					isPayload := paly != "" && vt != NoType && vt != l.voidType && l.typeRaw(vt) == paly
 					if !isPayload {
+						if n.Has(hir.FlagPropagation) {
+							// `?=` 的整值傳播種子（`result = __unwrap_N`，見
+							// hir.FlagPropagation）：只把整個 option 寫進 out-param，
+							// **不撤 shadow、不改 locals**。
+							//
+							// 這條 let 位於 nil/err 臂內（緊接 return），而 arm 之後的
+							// ok 路徑仍要繼續用那個「就地構造」的載荷槽。撤 shadow 是
+							// 靜態（h2m 走訪）發生的，撤了之後連 ok 路徑的
+							// `v.push(...)` 都會寫進 out-param 裡那個 nil option
+							// ⇒ 成功路徑靜默變成 nil：
+							//   v = with-cap(3) / v.push(7) / q ?= nextr()  ->  nil
+							// （min 探針：標量載荷 `v = 1` + `q ?= …` 同樣丟成 nil）。
+							// 出口回寫只在 fall-through 時發 `ok(載荷)`；err/nil 臂走
+							// return，不經過回寫，所以保留 shadow 不會覆蓋這次傳播。
+							l.b.EmitMoveIntoTransfer(rp, val, l.transferForMoveInto(rp, val))
+							l.stmtVal = val
+							return
+						}
 						delete(l.shadowedResults, name)
 						l.locals[name] = rp
 						l.b.EmitMoveIntoTransfer(rp, val, l.transferForMoveInto(rp, val))
@@ -4977,6 +5039,28 @@ func (l *lowerer) lowerStmtInner(id int32) {
 										writeback = true
 									}
 								}
+							}
+						}
+						// 整數 → 整數同樣寫回（含收窄）：MIR 的整數 lane 一律是
+						// i64，全域槽的宣告型別只決定後續 `<x>.to-<y>` 的方法
+						// 解析與文件語義，不決定存儲寬度（llvmTypeOf 對每個整數
+						// 型別都給 i64）。沒有這一步，`q byte` + `q = 65` 裡那個
+						// i64 字面量值通不過 `vt == gvt`，寫回被跳過，掉進「新
+						// 綁定」把 q 綁到一個全新 **i64** 局部 —— 全域 @q 永遠停在
+						// 初值，宣告型別也一起丟失，之後的 `q.to-i64()` 解析成不
+						// 存在的 `i64.to-i64`（`q byte` / `q = 65` 的頂層腳本）。
+						//
+						// 只給 ENTRY（`main`，顯式或合成）：那裡的 `q = 65` 是對
+						// 腳本頂層那個模組變數的重新賦值，名字就是全域本身，沒有
+						// 「建立新局部」這層歧義。使用者函數裡同一形狀有歧義並且
+						// 現行語義取「新局部」：tests/number.no 的 `test-clamp` 寫
+						// `x = 5`，而頂層另有 `x u32 = 100`；若在這裡也寫回，`x`
+						// 會變成 u32 全域，下一行 `x.clamp(1, 10)` 解析成不存在的
+						// `u32.clamp__i64`。放寬到全部函數會直接打翻那條。
+						if !writeback && l.curFuncName() == "main" {
+							if vty, gty := l.mod.Type(vt), l.mod.Type(gvt); vty != nil && gty != nil &&
+								vty.Kind == KindInt && gty.Kind == KindInt {
+								writeback = true
 							}
 						}
 						if writeback {
@@ -5337,6 +5421,9 @@ func (l *lowerer) blockStartsWithIt(blockID int32) bool {
 // entries, so the stack unwinds in reverse and an inner arm restores first.
 func (l *lowerer) restoreArmScoped(base int) {
 	for i := len(l.armScoped) - 1; i >= base; i-- {
+		if b := l.armScoped[i]; b.shadowRP != NoVal {
+			l.shadowedResults[b.name] = b.shadowRP
+		}
 		if l.armScoped[i].absent {
 			delete(l.locals, l.armScoped[i].name)
 			continue
@@ -16796,6 +16883,14 @@ func (l *lowerer) bindTarget(targetID int32, v ValueID) {
 		return
 	}
 	nm := l.pkg.Str(tn.S)
+	// `_` is a DISCARD, not a binding: `ref, _ = f()` must drop the second
+	// result without touching `locals`. Without this the result is moved into
+	// whatever local was previously named `_` (a discarded loop variable picks
+	// up a stale, wrong-typed slot) and that name stays bound for the rest of
+	// the function. See identBorrowTarget for the fatal shape this produced.
+	if nm == "_" {
+		return
+	}
 	if v == NoVal {
 		l.bindPlaceholder(targetID)
 		return
@@ -16829,6 +16924,9 @@ func (l *lowerer) bindPlaceholder(targetID int32) {
 		return
 	}
 	nm := l.pkg.Str(tn.S)
+	if nm == "_" {
+		return // discard target, never a binding
+	}
 	if _, ok := l.locals[nm]; ok {
 		return
 	}
@@ -17536,7 +17634,24 @@ func (l *lowerer) identBorrowTarget(tn *hir.Node) ValueID {
 	if tn == nil || tn.Kind != hir.KIdent {
 		return NoVal
 	}
-	return l.borrowTargetByName(l.pkg.Str(tn.S))
+	name := l.pkg.Str(tn.S)
+	// `_` is the DISCARD target, not a variable. It must never resolve to
+	// whatever local happened to be called `_` earlier in the function — a
+	// `_ <- [0..n)` loop variable, for instance. Doing so handed the call a
+	// slot of the WRONG type, borrowTargetsMatchTypes then refused the whole
+	// result group, and the copy-back fallback turned a legal
+	// `ref, _ = f()` into the fatal "out-parameter read at a call site that
+	// cannot lend its slot ('z = f(z)')" one line later:
+	//
+	//	_ <- [0..5): { base.push(it) }
+	//	ref, _ = sorting.bubble-sort()      ; bubble-sort takes NO arguments
+	//
+	// NoVal makes freshBorrowTarget supply a correctly typed throwaway slot for
+	// that position, so the group stays borrowable.
+	if name == "_" {
+		return NoVal
+	}
+	return l.borrowTargetByName(name)
 }
 
 // freshBorrowTarget materializes a zero/nil slot for a NEW assignment target
@@ -17796,8 +17911,28 @@ func (l *lowerer) lowerAssignNode(assignID int32) ValueID {
 			vt := l.valueTypeOf(v)
 			isPayload := paly != "" && vt != NoType && vt != l.voidType && l.typeRaw(vt) == paly
 			if !isPayload {
+				if l.matchDepth > 0 {
+					l.armScoped = append(l.armScoped, armScopedBind{name: nm, saved: l.locals[nm], shadowRP: rp})
+				}
+				prevSlot := l.locals[nm]
 				delete(l.shadowedResults, nm)
 				l.locals[nm] = rp
+				// `?=` 寫穿種子（`out = __unwrap_N`，見 parser/lowering.go 的
+				// resultName 分支）把**整個 option** 寫進 out-param，而函式內
+				// 對 `out` 的讀取早已綁定在「就地構造」的載荷槽（prevSlot）上。
+				// 循環體只降級一次，於是下一輪讀到的還是舊載荷 ⇒ 累加器每輪從
+				// 初值重算、函式最後只剩最後一個元素：
+				//   out = 0 / i <- v: { out ?= out + i }   →  sum([1,2,3,4]) = 4
+				// 標量載荷沒有所有權，這裡把解包後的載荷鏡像回 prevSlot，讓已降
+				// 級的讀取看見新值。err 路徑在種子之後立刻 return（nil/err 臂），
+				// 所以鏡像進去的那份殘值不會被讀到；exit 回寫已隨 shadow 撤銷而
+				// 停用，out-param 里仍是剛寫入的整個 option（含 err）。
+				if l.propagationSeedScalarPayload(value, paly) {
+					if pv := l.unwrapOptionOperand(v); pv != NoVal && pv != v &&
+						prevSlot != NoVal && prevSlot != rp {
+						l.b.EmitMoveIntoTransfer(prevSlot, pv, l.transferForMoveInto(prevSlot, pv))
+					}
+				}
 				l.b.EmitMoveIntoTransfer(rp, v, l.transferForMoveInto(rp, v))
 				return v
 			}
@@ -18108,6 +18243,39 @@ func (l *lowerer) optionPayloadCoerced(elemRaw string, v ValueID) ValueID {
 	return v
 }
 
+// propagationSeedScalarPayload reports whether `value` is the whole-option
+// write-through seed that `?=` lowering emits when the assignment target is
+// ALREADY a named result parameter (`out = __unwrap_N`, parser/lowering.go
+// resultName branch) and that result's payload is a SCALAR.
+//
+// Only the scalar case is admitted: the caller mirrors the peeled payload back
+// into the payload slot that already-lowered reads are bound to, which is a bit
+// copy. A heap payload would need an owner (clone) and a drop, and the err path
+// — which returns immediately after the seed — would leave that owner dangling.
+func (l *lowerer) propagationSeedScalarPayload(value int32, payloadRaw string) bool {
+	if value == hir.NoID || payloadRaw == "" {
+		return false
+	}
+	vn := l.pkg.Node(value)
+	if vn == nil || vn.Kind != hir.KIdent {
+		return false
+	}
+	if !strings.HasPrefix(l.pkg.Str(vn.S), "__unwrap_") {
+		return false
+	}
+	t := l.b.Type(payloadRaw)
+	if t == NoType {
+		return false
+	}
+	if mt := l.mod.Type(t); mt != nil {
+		switch mt.Kind {
+		case KindInt, KindBool, KindChar, KindFloat:
+			return true
+		}
+	}
+	return false
+}
+
 // unwrapOptionForElem stores the PAYLOAD when a `?T`-typed value is written into
 // a NON-option element or field slot (`x[i] = v` / `x.field = v`, target `T`).
 //
@@ -18171,6 +18339,17 @@ func (l *lowerer) unshadowNonPayloadResult(name string, val ValueID) bool {
 		if paly := l.resultOptionPayloadRaw(rp); paly != "" && l.typeRaw(vt) == paly {
 			return false
 		}
+	}
+	// ARM-SCOPED: "this value is not the payload" is true only for the arm
+	// that assigns it (`?=`'s nil/err seed, `v = err(...)` at the end of an
+	// arm). The name must keep its in-place payload slot for the paths that
+	// do NOT run this arm — the ok path keeps calling `v.push(...)` on it and
+	// the exit writeback publishes it. Dropping the shadow for the whole
+	// remainder of the function left that slot orphaned and the ok path
+	// pushing into the nil option parked in the out-param (measured: `v =
+	// with-cap(3) / v.push(7) / q ?= nextr()` returned nil).
+	if l.matchDepth > 0 {
+		l.armScoped = append(l.armScoped, armScopedBind{name: name, saved: l.locals[name], shadowRP: rp})
 	}
 	delete(l.shadowedResults, name)
 	l.locals[name] = rp
