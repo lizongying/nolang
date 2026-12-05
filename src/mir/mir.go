@@ -1587,6 +1587,29 @@ type Inst struct {
 	// `o: { ok -> ... }` on `ok(1)` would test `1 == 0` and the arm would never
 	// fire — every match on a ?T in std.
 	TagOnly bool
+	// InBounds marks an OpIndex / OpIndexStore whose subscript has been PROVEN
+	// in range at compile time (`hir.FlagInBounds`, the bounds analyzer in
+	// parser/bounds.go). It is a property of the ACCESS, not of reading or
+	// writing: one proof, consumed identically by both.
+	//
+	// This exists because the proof used to die in hir2mir. The READ side
+	// consumed FlagInBounds by branching to a different lowering
+	// (lowerSafeIndexAt's inBounds arm), so the conclusion never reached
+	// codegen; the WRITE side never looked at the flag at all. The result was
+	// two cost curves for one language feature:
+	//
+	//	read  `v[i]`     cost = 0 (proven) | 4 instructions (unproven)
+	//	write `v[i] = x` cost = 5 instructions + 2 malloc paths, ALWAYS
+	//
+	// The second line is why selection sort (read-only inner loop) reached
+	// cpp parity at 1.01x while bubble sort (two writes per iteration) sat at
+	// 2.55x. Carrying the proof on the instruction lets codegen make the same
+	// decision for a store that it already makes for a load: proven means no
+	// range test, no capacity test, no grow block and no len extension.
+	//
+	// It is purely additive: InBounds=false reproduces the previous behaviour
+	// byte for byte, so an unproven access is never made less safe.
+	InBounds bool
 	// Transfer records the ownership fact of an OpMove (or an OpClone rewritten
 	// from one) at the point where the move is emitted. Codegen and the ownership
 	// analysis must read THIS, rather than re-derive "fresh vs alias" from type

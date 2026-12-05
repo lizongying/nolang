@@ -81,8 +81,10 @@ func TestProvablyInBoundsReads(t *testing.T) {
 			want: 0,
 		},
 		{
-			// p-tmp[i] read is provable; the p[i] write target is not a read.
-			name: "write_target_excluded_from_reads",
+			// 讀寫共用同一個證明：`p-tmp[i]` 的讀取與 `p[i]` 的寫入都可證明，
+			// 兩者都在 Accesses 裡。歷史上這裡刻意把寫入目標排除，那個排除就是
+			// 「同一條規則對讀免費、對寫收費」的根源。
+			name: "write_target_shares_the_read_proof",
 			src: `f = () {
     p-tmp [32]byte
     p []byte = with-len(32)
@@ -90,7 +92,7 @@ func TestProvablyInBoundsReads(t *testing.T) {
         p[i] = p-tmp[i]
     }
 }`,
-			want: 1,
+			want: 2,
 		},
 		{
 			name: "literal_out_of_range_not_provable",
@@ -104,9 +106,9 @@ func TestProvablyInBoundsReads(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			prog := parseSurface(t, c.src)
-			got := len(ProvablyInBoundsIndexReads(prog))
+			got := len(ProvablyInBoundsIndexAccesses(prog))
 			if got != c.want {
-				t.Errorf("ProvablyInBoundsIndexReads = %d, want %d\nsrc:\n%s", got, c.want, c.src)
+				t.Errorf("ProvablyInBoundsIndexAccesses = %d, want %d\nsrc:\n%s", got, c.want, c.src)
 			}
 		})
 	}
@@ -154,7 +156,7 @@ func TestInBoundsProofLivesInSemanticSideTable(t *testing.T) {
 	// syntax AST or the Program.Sem consumer table as a hidden side effect.
 	prog.Sem.SetIndexInBounds(idx, false)
 	res := AnalyzeInBoundsIndex(prog)
-	if !res.Reads[idx] {
+	if !res.Accesses[idx] {
 		t.Fatal("AnalyzeInBoundsIndex omitted the provably in-bounds read")
 	}
 	if prog.Sem.IndexIsInBounds(idx) {

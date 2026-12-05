@@ -258,11 +258,15 @@ func (a *boundsAnalyzer) markExpr(e Expression, ctx boundsCtx) {
 	// 未列舉的運算式型別：保守略過（不標記 → 不會誤刪）。
 }
 
-// markWriteTargetExpr 處理寫入目標（assign-left）：若為索引寫入，僅遞迴其 Index 的
-// 內層讀取，寫入節點本身不是 option 讀取，不標記。
+// markWriteTargetExpr 處理寫入目標（assign-left）。下標寫入 `v[i] = x` 的下標
+// **與讀取共用同一個證明**：`v[i]` 能不能證明落在 `[0, len)`，跟這一步是取還是存
+// 無關。所以這裡照樣 mark 目標節點本身（歷史上刻意排除，那是把「讀取的證明」
+// 當成了「只屬於讀取的證明」），另外遞迴下標與基底的內層讀取。
 func (a *boundsAnalyzer) markWriteTargetExpr(e Expression, ctx boundsCtx) {
 	if idx, ok := e.(*IndexExpression); ok {
+		a.mark(idx, ctx)
 		a.markExpr(idx.Index, ctx)
+		a.markExpr(idx.Left, ctx)
 		return
 	}
 	a.markExpr(e, ctx)
@@ -395,9 +399,11 @@ func reassignsIdent(body *BlockStatement, name string) bool {
 
 // InBoundsIndex 是分析結果。
 type InBoundsIndex struct {
-	// Reads：可證明在界內的索引讀取節點集合（供 codegen/MIR 內部消除與 rngidx
-	// 等診斷降噪使用；**不影響**用戶側類型——in-bounds 讀取仍產生 option）。
-	Reads map[*IndexExpression]bool
+	// Accesses：可證明在界內的索引**存取**節點集合 —— 讀與寫共用同一個集合，
+	// 因為證明是關於「下標落在當前長度內」，與這一步是取還是存無關。
+	// 供 codegen/MIR 內部消除與 rngidx 等診斷降噪使用；**不影響**用戶側類型
+	// （in-bounds 讀取仍產生 option）。
+	Accesses map[*IndexExpression]bool
 }
 
 // analyzeFunc 在一個函數作用域上執行分析：markStmts 已就地填妥 inb。
@@ -417,7 +423,7 @@ func analyzeFunc(sem *SemanticContext, funcName string, idxLocal map[string]*ty.
 // 型別表取自 program.Sem（IdxLocalTypes / FuncVarTypes / VarTypes），與 lowering
 // 期一致。markStmts 走訪時會就地、在正確函數作用域下填妥 inb。
 func AnalyzeInBoundsIndex(prog *Program) InBoundsIndex {
-	res := InBoundsIndex{Reads: map[*IndexExpression]bool{}}
+	res := InBoundsIndex{Accesses: map[*IndexExpression]bool{}}
 	if prog == nil {
 		return res
 	}
@@ -435,7 +441,7 @@ func AnalyzeInBoundsIndex(prog *Program) InBoundsIndex {
 	a.sliceFixedLen = computeSliceFixedLen(prog.Statements)
 	a.markStmts(prog.Statements, boundsCtx{})
 	for k, v := range a.inb {
-		res.Reads[k] = v
+		res.Accesses[k] = v
 	}
 	return res
 }
@@ -586,11 +592,12 @@ func AnalyzInBoundsForFunc(sem *SemanticContext, fd *FunctionDefinition, idxLoca
 	return analyzeFunc(sem, fd.Name, idxLocal, fd.Body)
 }
 
-// ProvablyInBoundsIndexReads 回傳整份程式中「可證明越界安全」的索引讀取節點集合。
+// ProvablyInBoundsIndexAccesses 回傳整份程式中「可證明越界安全」的索引存取節點集合
+// —— 讀與寫同在一個集合裡，因為證明是關於下標落在當前長度內，與取/存無關。
 // 供 checker / MIR 在優化與診斷降噪層面消費（口徑與 codegen 一致），不改變用戶側
 // 的 option 消費義務。
-func ProvablyInBoundsIndexReads(prog *Program) map[*IndexExpression]bool {
-	return AnalyzeInBoundsIndex(prog).Reads
+func ProvablyInBoundsIndexAccesses(prog *Program) map[*IndexExpression]bool {
+	return AnalyzeInBoundsIndex(prog).Accesses
 }
 
 // ---- 泛型 AST 走訪（反射）----

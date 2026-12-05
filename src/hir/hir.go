@@ -201,10 +201,15 @@ const (
 	FlagGenericReceiver
 	FlagLeftInc
 	FlagRightInc
-	FlagAsKeyword                  // `use path.fn as alias`
-	FlagSlice                      // StructField.IsSlice (legacy slice modifier)
-	FlagFuncType                   // declared type renders as a function type
-	FlagInBounds  uint32 = 1 << 22 // index read proven provably in-bounds by the bounds analyzer
+	FlagAsKeyword // `use path.fn as alias`
+	FlagSlice     // StructField.IsSlice (legacy slice modifier)
+	FlagFuncType  // declared type renders as a function type
+	// FlagInBounds: the subscript is proven in range by the bounds analyzer. A
+	// property of the ACCESS, not of reading — a store target `v[i] = x` carries
+	// the same bit and the store side consumes it identically (no range test, no
+	// capacity test, no grow block, no len extension). The old wording here said
+	// "index READ"; that wording was the bug.
+	FlagInBounds uint32 = 1 << 22
 	// FlagGrowWrite marks a place-match write subject `a[i]: { ok -> it = v }`.
 	// For a growable container (slice/vec) it tells the MIR lowerer to lower the
 	// match subject as "ok iff i >= 0" (grow/allocate on write) instead of the

@@ -6256,8 +6256,8 @@ func (l *lowerer) lowerNestedSafeIndex(id, outerID, idxID int32) ValueID {
 // bare OpIndex. It is the KIndex case's own tail, factored out so the nested
 // subscript path uses the identical rules.
 func (l *lowerer) lowerIndexReadWith(id int32, arrV, idxV ValueID, elemT TypeID, promotedFrom string) ValueID {
+	inBounds := l.pkg.Node(id).Has(hir.FlagInBounds)
 	if l.hintIsOption() {
-		inBounds := l.pkg.Node(id).Has(hir.FlagInBounds)
 		if l.isUTF8IndexReceiver(arrV) {
 			return l.lowerSafeUTF8Index(arrV, idxV, elemT, l.typeHint, inBounds, id)
 		}
@@ -6268,6 +6268,14 @@ func (l *lowerer) lowerIndexReadWith(id int32, arrV, idxV ValueID, elemT TypeID,
 	}
 	iv := l.b.Emit(OpIndex, elemT, []ValueID{arrV, idxV}, "")
 	l.mod.SetValueOrigin(iv, promotedFrom)
+	// Mirror of the store side (see Inst.InBounds): the proof travels with the
+	// instruction instead of dying in the branch above, so a consumer that only
+	// sees MIR can tell a proven access from an unproven one. Purely
+	// informational today — a bare OpIndex emits no check either way — but it is
+	// what keeps read and write describable by one predicate.
+	if inBounds {
+		l.b.Mod.Insts[len(l.b.Mod.Insts)-1].InBounds = true
+	}
 	return iv
 }
 
@@ -16955,7 +16963,8 @@ func (l *lowerer) bindTarget(targetID int32, v ValueID) {
 			v = l.wrapOptionIfNeeded(eT, v)
 			v = l.unwrapOptionForElem(eT, v)
 		}
-		l.b.EmitVoid(OpIndexStore, []ValueID{arrV, idxV, v}, "")
+		stID := l.b.EmitVoid(OpIndexStore, []ValueID{arrV, idxV, v}, "")
+		l.mod.Insts[stID].InBounds = l.pkg.Node(targetID).Has(hir.FlagInBounds)
 		return
 	}
 	if tn.Kind != hir.KIdent {
@@ -18211,7 +18220,12 @@ func (l *lowerer) lowerAssignNode(assignID int32) ValueID {
 			v = l.wrapOptionIfNeeded(eT, v)
 			v = l.unwrapOptionForElem(eT, v)
 		}
-		l.b.EmitVoid(OpIndexStore, []ValueID{arrV, idxV, v}, "")
+		stID := l.b.EmitVoid(OpIndexStore, []ValueID{arrV, idxV, v}, "")
+		// The SAME proof the read side consumes, consumed by the store. See
+		// Inst.InBounds: `hir.FlagInBounds` is a fact about the ACCESS, so a
+		// proven store pays no range test, no capacity test, no grow block and
+		// no len extension — exactly like a proven read pays no range test.
+		l.mod.Insts[stID].InBounds = l.pkg.Node(target).Has(hir.FlagInBounds)
 		return v
 	case hir.KDot:
 		// obj.field = v  -> set field of struct/option receiver.

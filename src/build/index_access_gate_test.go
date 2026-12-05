@@ -1,0 +1,271 @@
+//go:build !wasm
+
+package build
+
+import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+// ─────────────────────────────────────────────────────────────────────────────
+// 索引存取的成本，只能由「能不能證明」決定，不能由「這是讀還是寫」決定。
+//
+// 這條規則在文檔裡已經寫死（docs/docs/lang/syntax.md〈下標寫入必須顯式解包〉）：
+//
+//	編譯器能證明下標不越界時……內部消除檢查、直接賦值，沒有運行開銷。
+//
+// 但歷史上它只對讀成立：證明（`hir.FlagInBounds`）在降級期被消費成「走哪條降級
+// 路徑」，結論沒有傳到 codegen，而寫側三個 `OpIndexStore` 生成點從不讀這個旗標。
+// 於是同一條語言規則長出兩條成本曲線：
+//
+//	讀 `v[i]`       證明成立 → 0 條指令
+//	寫 `v[i] = x`   證明成立 → 容量比較 + 擴容塊 + len 延長，永遠
+//
+// 本檔釘住寫側現在與讀側同款：**同一個證明，兩邊都免費**。
+//
+// 讀側的「證明成立就沒有界檢查」由 src/mir/index_compare_test.go
+// （TestIndexCompareInBoundsFastPath）釘住；「證明不成立時錯誤位置不動」由
+// src/build/error_position_gate_test.go 釘住。這裡補的是缺的那一半：寫側。
+// ─────────────────────────────────────────────────────────────────────────────
+
+// indexAccessProvenSource 的下標由 bounds 分析器證明在界內：
+// `v` 由 `with-len(8)` 綁定（運行期長度恆為 8），`i` 來自字面量區間 `[0..8)`。
+// 因此讀與寫都必須是「零檢查」。
+const indexAccessProvenSource = `run = () (r ?no) {
+    r = nil
+    v []i64 = with-len(8)
+    i <- [0..8): {
+        v[i] ?= i
+    }
+    s = 0
+    i <- [0..8): {
+        x ?= v[i]
+        s ?= s + x
+    }
+    print('{s}')
+}
+
+run() (_)
+`
+
+// indexAccessUnprovenSource 是同一段程式的反面：`v` 由 `with-cap` + `push` 建立，
+// 分析器拿不到長度，於是讀與寫都必須保留各自的守衛。它是上面那條斷言的
+// **反向對照**——沒有它，門禁只證明「字串裡沒有某個標記」，不能證明那個標記
+// 本來會出現。
+const indexAccessUnprovenSource = `run = () (r ?no) {
+    r = nil
+    v []i64 = with-cap(8)
+    k <- [0..8): {
+        v.push(k)
+    }
+    i <- [0..8): {
+        v[i] ?= i
+    }
+    s = 0
+    i <- [0..8): {
+        x ?= v[i]
+        s ?= s + x
+    }
+    print('{s}')
+}
+
+run() (_)
+`
+
+// emitIR 建構 src 並回傳編譯器發出的 LLVM IR（未經 opt）。
+//
+// 用「未經 opt」的那份是刻意的：門禁要看的是**編譯器發了什麼**，不是 LLVM 搶救
+// 回什麼。若看 opt 後的產物，一個被 LLVM 自己證明掉的守衛會讓門禁誤判為「我們
+// 已經不發守衛了」——那正是這個 bug 潛伏這麼久的原因（讀側的檢查一直是 LLVM
+// 代勞消掉的，編譯器從來沒少發一條）。
+func emitIR(t *testing.T, dir, name, src string) string {
+	t.Helper()
+	main := filepath.Join(dir, name+".no")
+	if err := os.WriteFile(main, []byte(src), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	bin := filepath.Join(dir, name+".bin")
+	if _, err := BuildFile(main, BuildOptions{CC: "clang", Output: bin, Verbose: true}); err != nil {
+		t.Fatalf("BuildFile(%s) failed: %v", name, err)
+	}
+	raw, err := os.ReadFile(bin + ".ll")
+	if err != nil {
+		t.Fatalf("reading emitted IR for %s: %v", name, err)
+	}
+	return string(raw)
+}
+
+// functionBody 取出 IR 裡某個函式的函式體（`define ... @name(` 到下一個行首的
+// `}`）。門禁必須只看**使用者寫的那個函式**：整份模組還帶著 std 的 push / format
+// 之類本來就該有擴容的函式，對全文計數會把那些算進來，門禁就永遠紅。
+func functionBody(t *testing.T, ir, name string) string {
+	t.Helper()
+	head := "@" + name + "("
+	start := -1
+	for i := 0; i < len(ir); i++ {
+		if !strings.HasPrefix(ir[i:], "define ") {
+			continue
+		}
+		end := strings.IndexByte(ir[i:], '\n')
+		if end < 0 {
+			break
+		}
+		if strings.Contains(ir[i:i+end], head) {
+			start = i
+			break
+		}
+		i += end
+	}
+	if start < 0 {
+		t.Fatalf("no `define ... %s` in the emitted IR — the fixture no longer "+
+			"compiles to a function of that name, so this gate cannot see it", head)
+	}
+	rest := ir[start:]
+	if end := strings.Index(rest, "\n}\n"); end >= 0 {
+		return rest[:end]
+	}
+	return rest
+}
+
+// TestProvenIndexStoreEmitsNoGrowthApparatus is the write half of the parity rule.
+//
+// Two markers, both emitted only by the `%vec` element-store guard:
+//
+//	vfin   — the fast-path range test `idx < len`
+//	vbneed — the first instruction of ensureVecBuffer: it computes `idx+1`, the
+//	         size the buffer would have to reach before the store can land
+//
+// On a subscript the analyser PROVED, both must be absent — the store becomes a
+// bare `store`, exactly what a proven read becomes. On the same program with the
+// proof taken away, both must be present; that is what gives the assertion
+// teeth, since otherwise "no marker" would also be satisfied by a probe that no
+// longer matches the emitted IR.
+//
+// Why this is not just an optimisation: a store that pays for a check the read
+// beside it does not is the read/write asymmetry itself. Bubble sort (two
+// subscript writes per inner iteration) sat at 2.55x cpp while selection sort
+// (read-only inner loop, identical subscript density) reached 1.01x. Removing
+// the write-side guard is what closed that gap.
+func TestProvenIndexStoreEmitsNoGrowthApparatus(t *testing.T) {
+	if err := CheckToolchain("clang"); err != nil {
+		t.Skipf("no C toolchain: %v", err)
+	}
+	ws := t.TempDir()
+	t.Setenv("NOLANG_AST_CACHE_OFF", "1")
+	t.Setenv("NOLANG_MIR_OPT", "")
+	t.Setenv("NOLANG_OPT_LEVEL", "")
+
+	proven := functionBody(t, emitIR(t, ws, "proven", indexAccessProvenSource), "run")
+	unproven := functionBody(t, emitIR(t, ws, "unproven", indexAccessUnprovenSource), "run")
+
+	markers := []struct {
+		name string
+		what string
+	}{
+		{"vfin.", "the store's fast-path range test (`idx < len`)"},
+		{"vbneed.", "the vec growth apparatus (capacity test + grow block + len extension)"},
+	}
+
+	for _, m := range markers {
+		if n := strings.Count(unproven, m.name); n == 0 {
+			t.Fatalf("anti-vacuity: the UNPROVEN fixture emitted no %q (%s), so the "+
+				"proven-side assertion would pass for the wrong reason — the probe no "+
+				"longer matches the emitted IR", m.name, m.what)
+		}
+		if n := strings.Count(proven, m.name); n != 0 {
+			t.Errorf("a PROVEN index store still emits %s (%d x %q). The proof is a "+
+				"property of the ACCESS, not of reading: once the subscript is known to "+
+				"be inside the current length, the store needs no capacity test, no grow "+
+				"block and no len extension — exactly like the proven read next to it.",
+				m.what, n, m.name)
+		}
+	}
+}
+
+// indexGrowthSemanticsSource exercises every branch of the `%vec` element-store
+// guard, so the gate below fails loudly if a fast path ever swallows a growth.
+//
+//  1. 下標在當前長度內           -> 直接存，長度不變
+//  2. 下標等於當前長度           -> 擴容並把 len 提到 idx+1
+//  3. 下標遠超容量（1500）       -> 擴容到能覆蓋 idx+1
+//  4. 借來的視圖（str.bytes()）寫在自己長度內 -> 不擴容、不改 len、寫回原字串
+const indexGrowthSemanticsSource = `mk = (a str) (out str) {
+    out = a - 'f'
+}
+
+run = () (r ?no) {
+    r = nil
+
+    a []i64 = with-len(2)
+    a[0] ?= 10
+    a[1] ?= 20
+    print('1 len={a.len()}')
+
+    a[2] ?= 30
+    print('2 len={a.len()}')
+
+    b []i64 = with-len(1)
+    b[1500] ?= 7
+    print('3 len={b.len()}')
+
+    s = mk('abcde')
+    v []byte = s.bytes()
+    n = v.len()
+    v[0] ?= 90
+    print('4 len={v.len()} n={n} s={s}')
+
+    x ?= a[2]
+    y ?= b[1500]
+    print('5 {x} {y}')
+}
+
+run() (_)
+`
+
+// TestIndexStoreGrowthSemanticsUnchanged pins the SEMANTICS of the store guard
+// while its cost is being removed.
+//
+// Dropping the `len <= cap` half of the fast-path condition is only safe because
+// `len` already means "this many elements exist", so `idx < len` alone guarantees
+// the store lands inside the buffer. The growth behaviour itself must not move:
+// an index at or past `len` still extends the vec, a far index still allocates
+// enough to cover `idx+1`, and a borrowed view still writes through to the
+// storage it aliases without touching its own length.
+func TestIndexStoreGrowthSemanticsUnchanged(t *testing.T) {
+	if err := CheckToolchain("clang"); err != nil {
+		t.Skipf("no C toolchain: %v", err)
+	}
+	ws := t.TempDir()
+	t.Setenv("NOLANG_AST_CACHE_OFF", "1")
+	t.Setenv("NOLANG_MIR_OPT", "")
+	t.Setenv("NOLANG_OPT_LEVEL", "")
+
+	main := filepath.Join(ws, "grow.no")
+	if err := os.WriteFile(main, []byte(indexGrowthSemanticsSource), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	bin := filepath.Join(ws, "grow.bin")
+	if _, err := BuildFile(main, BuildOptions{CC: "clang", Output: bin}); err != nil {
+		t.Fatalf("BuildFile failed: %v", err)
+	}
+	out, err := exec.Command(bin).CombinedOutput()
+	if err != nil {
+		t.Fatalf("running %s: %v\n%s", bin, err, out)
+	}
+
+	// `s.bytes()` is a ZERO-COPY view of the string (cap 0 marks it as borrowed),
+	// so writing its first byte must land in the string itself — `s` becomes
+	// `Zbcdef` — while the view's own length stays 6.
+	const want = `1 len=2
+2 len=3
+3 len=1501
+4 len=6 n=6 s=Zbcdef
+5 30 7
+`
+	if got := string(out); got != want {
+		t.Fatalf("vec element-store growth semantics changed.\nwant:\n%s\ngot:\n%s", want, got)
+	}
+}

@@ -168,7 +168,7 @@ func (p *Parser) prepareInBoundsMetadata(program *Program) {
 		return
 	}
 	program.Sem.IdxLocalTypes = p.idxLocalTypes
-	for idx := range AnalyzeInBoundsIndex(program).Reads {
+	for idx := range AnalyzeInBoundsIndex(program).Accesses {
 		program.Sem.SetIndexInBounds(idx, true)
 	}
 }

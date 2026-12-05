@@ -70,7 +70,7 @@ func CollectEmptyCatchAllArms(program *parser.Program) []CatchAllArm {
 	if program == nil {
 		return nil
 	}
-	inb := parser.ProvablyInBoundsIndexReads(program)
+	inb := parser.ProvablyInBoundsIndexAccesses(program)
 	inits := localInitializers(program)
 
 	var out []CatchAllArm

@@ -12194,23 +12194,44 @@ func (c *codegen) emitIndexStore(inst *Inst) error {
 	//
 	// The guard below sends the common case straight to the store: `idx` inside
 	// the CURRENT length, and `len <= cap` so the buffer really holds `len`
-	// elements. Everything else — append at len, extension past len, a
-	// fresh/null buffer, a borrowed view — takes exactly the old path, so no
-	// semantics change.
+	// elements. Everything else — append at len, extension past len, a fresh/null
+	// buffer, a borrowed view — takes exactly the old path, so no semantics
+	// change.
 	//
-	// `len <= cap` is checked explicitly rather than assumed: it is the invariant
-	// that makes `idx < len` imply `idx < cap`, and the borrowed-view case
-	// (string -> []byte coercion) violates it on purpose, being cap == 0 with a
-	// non-null data pointer that aliases someone else's storage. Keeping those
-	// views on the slow path also keeps this change independent of that
-	// invariant being globally true today.
+	// 🔴 `len <= cap` IS NOT REDUNDANT — do not "simplify" it away. `len` normally
+	// means "this many elements exist", so `idx < len` looks like it already
+	// proves the element is there. But `.len` is directly assignable (std does it
+	// in ~60 places: vec.insert, txt, bigint, bufio, ...), and `[]t.insert`
+	// deliberately does `.len = cur + 1` BEFORE `.[cur] = val` so the caller need
+	// not pre-reserve capacity. At that moment `len == cap + 1` while the buffer
+	// still holds only `cap` elements — `idx < len` holds and the element does NOT
+	// exist. Dropping this test took `tests/mem-safety/vec-insert-capacity.no`
+	// from green to a bus error. The test is cheap insurance against a heap
+	// overflow, and it is the reason the store cannot be as cheap as a read.
+	//
+	// `len <= cap` is also what routes borrowed views (string -> []byte coercion:
+	// cap == 0 with a non-null data pointer aliasing someone else's storage) to
+	// the slow path, which keeps this fast path independent of that invariant.
 	vecFast := false
-	if arrT == "%vec" && NoBoundsCheck() {
-		// `-unsafe`: the index is trusted, so there is no range test to take and
-		// no grow block to guard it. Only the null-data allocation survives (see
-		// ensureVecBuffer). No len extension either — extending len exists to
-		// make an out-of-range write READABLE afterwards, which is a bounds
-		// concern, not an allocation one.
+	if arrT == "%vec" && inst.InBounds {
+		// PROVEN in range (`hir.FlagInBounds`): emit nothing. Not a range test,
+		// not a capacity test, not a grow block, not a len extension, and not
+		// even the null-data allocation — because a proven subscript is inside
+		// the CURRENT length, and a vec whose length is greater than a
+		// non-negative index necessarily HAS a buffer. This is precisely the
+		// bargain a proven READ already gets: `v[i]` with `i < len` compiles to a
+		// bare load with no null check, no test, nothing. Making the write pay
+		// for a check the read does not is the asymmetry this branch removes.
+		vecFast = true
+	} else if arrT == "%vec" && NoBoundsCheck() {
+		// `-unsafe`: the index is TRUSTED but not proven, so `i < len` is not a
+		// fact we hold — an index beyond len on a never-allocated vec is
+		// reachable, and storing through it would fault. Keep the null-data
+		// allocation (see ensureVecBuffer); drop the capacity test, the grow
+		// block and the len extension.
+		//
+		// Deliberately a DIFFERENT branch from `inst.InBounds`: the distinction
+		// is "proven" vs "assumed", not "read" vs "write".
 		c.ensureVecBuffer(arrSlot, inst.Args[0], idxV, elemT, true)
 		vecFast = true
 	} else if arrT == "%vec" && !elemOwned && optElemRaw == "" {
