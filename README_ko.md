@@ -71,7 +71,7 @@ nohub 패키지 목록（커뮤니티 패키지 검색）
 `no` 는 nohub 의 패키지 인덱스를 직접 읽어 세 가지 읽기 전용 명령을 제공합니다:
 
 ```bash
-no search <query>    # 이름/키워드/카테고리로 커뮤니티 패키지 검색
+no search [-category <cat>] <query>...    # 이름/키워드/설명/작성자로 검색
 no info <pkg>        # 패키지 메타데이터와 설치/가져오기 명령 표시
 no docs <pkg>        # 패키지 문서 URL 출력 (docs → homepage → repository)
 ```
@@ -104,7 +104,7 @@ no docs <pkg>        # 패키지 문서 URL 출력 (docs → homepage → reposi
 | `no update <pkg>`                                            | 의존성 업데이트                                                                |
 | `no update-all`                                              | 모든 의존성 업데이트                                                           |
 | `no list`                                                    | 의존성 목록 표시                                                               |
-| `no search <query>`                                            | 이름/키워드/카테고리로 커뮤니티 패키지 검색 |
+| `no search <query>`                                            | 이름/키워드/설명/작성자로 검색 (-category 로 카테고리 필터) |
 | `no info <pkg>`                                                | 패키지 메타데이터와 설치/가져오기 명령 표시 |
 | `no docs <pkg>`                                                | 패키지 문서 URL 출력 |
 | `no sync`                                                    | 의존성 동기화                                                                  |
@@ -249,7 +249,7 @@ nohub에서 glossary 패키지를 볼 수도 있습니다: [glossary on nohub](h
 
 - [nohub — Nolang 생태계의 커뮤니티 패키지 목록 검색](https://lizongying.github.io/nohub/)
 
-  패키지 이름・키워드・카테고리로 수록된 커뮤니티 패키지를 검색하고, 패키지 정보・버전 스냅샷・소스 진입점을 확인할 수 있습니다. 색인은 `web/build.mjs` 가 `packages/` 스냅샷에서 생성합니다.
+  `packages/` 디렉터리 스냅샷을 기반으로 한 패키지 목록 검색입니다. 패키지 이름・키워드・카테고리 외에 설명・작성자로도 검색할 수 있고, 패키지 정보・버전 스냅샷・소스 진입점을 확인할 수 있습니다. 색인은 `web/build.mjs` 가 생성합니다.
 
 - [noui — GPUI의 정신을 Nolang로 다시 구현한 UI 툴킷(nohub 패키지)](https://lizongying.github.io/nohub/?package=noui:latest@github.com/lizongying/nolang)
 

@@ -260,7 +260,7 @@ t-rotl32 = () {
 ; 金標由 python 依 RFC 8439 §2.1 的 16/12/8/7 順序算出。
 t-qr = () {
     st = QR-IN[..16)
-    chacha20-poly1305.qr(st, 0, 4, 8, 12)
+    st = chacha20-poly1305.qr(0, 4, 8, 12)
 
     runner.str-eq(u32-hex(at32(st, 0)), '8000c004', 'qr state[a]')
     runner.str-eq(u32-hex(at32(st, 4)), '64624444', 'qr state[b]')
@@ -273,7 +273,7 @@ t-qr = () {
 
     ; 不同 (a,b,c,d) 應給出不同結果 —— 驗證索引確實被使用
     st2 = QR-IN[..16)
-    chacha20-poly1305.qr(st2, 1, 5, 9, 13)
+    st2 = chacha20-poly1305.qr(1, 5, 9, 13)
     runner.str-eq(u32-hex(at32(st2, 1)), 'b000c006', 'qr 換索引起點 state[1]')
     runner.str-eq(u32-hex(at32(st2, 5)), 'e5e35cdd', 'qr 換索引起點 state[5]')
     runner.str-eq(u32-hex(at32(st2, 9)), '0bcb06b9', 'qr 換索引起點 state[9]')

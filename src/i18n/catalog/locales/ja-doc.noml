@@ -1246,11 +1246,6 @@ byte は u8 の別名ではなく独立した型なので、[]byte.len は []t.l
 新しいスライスを返す
 
 `
-  'bytes.to-str': `
-[]byte.to-str: 1:1 バイト単位コピー（元の []byte.to-str の意味を維持）。
-buf がすでに合法な UTF-8 バイト列である場面（ファイル読み取り / 子プロセス出力）に使う。コードポイント毎の再エンコードは不要。
-本関数は旧版 []byte.to-str と等価。
-`
   'bytes.to-chars': `
 ⚠️ コンパイラ制限：現在 legacy と MIR バックエンドともに []char（i32 要素）スライスサポートは不完全
 （[]byte / []i64 と異なり、[]char の len/cap/stride は codegen に隠れた誤りがあり、
@@ -1262,6 +1257,11 @@ buf がすでに合法な UTF-8 バイト列である場面（ファイル読み
   'bytes.to-hex-lower': '[]byte.to-hex-lower: []byte を小文字の 16 進文字列にエンコードする'
   'bytes.to-i64-be': '[]byte.to-i64-be: ビッグエンディアンのバイト列を int64 に変換する（1〜8 バイト）'
   'bytes.to-i64-le': '[]byte.to-i64-le: リトルエンディアンのバイト列を int64 に変換する（1〜8 バイト）'
+  'bytes.to-str': `
+[]byte.to-str: 1:1 バイト単位コピー（元の []byte.to-str の意味を維持）。
+buf がすでに合法な UTF-8 バイト列である場面（ファイル読み取り / 子プロセス出力）に使う。コードポイント毎の再エンコードは不要。
+本関数は旧版 []byte.to-str と等価。
+`
   'bytes.to-txt': `
 []byte.to-txt: []byte を txt に変換（255 バイトに切り詰め）
 返す out: 固定 256 バイトの txt 構造
@@ -4307,6 +4307,26 @@ method: HTTP メソッド（GET、POST、PUT、DELETE、PATCH など）
 url: 完全な URL
 body: リクエストボディ（GET/DELETE は空文字列可）
 `
+  'http.request.set-api-key': `
+リクエストへ API Key ヘッダを追加
+req: リクエスト構造体
+header-name: ヘッダ名（例 'X-API-Key'）
+api-key: API キー
+返り値 ok=true=成功
+`
+  'http.request.set-basic-auth': `
+リクエストへ HTTP Basic 認証ヘッダを追加
+req: リクエスト構造体
+user: ユーザー名
+password: パスワード
+返り値 ok=true=成功
+`
+  'http.request.set-bearer-auth': `
+リクエストへ Bearer Token 認証ヘッダを追加
+req: リクエスト構造体
+token: Bearer token
+返り値 ok=true=成功
+`
   'http.response': `
 response: HTTP レスポンス
 status-code: ステータスコード（例：200、404）
@@ -4324,26 +4344,6 @@ name: ヘッダ名（例 'Content-Type'）
   'http.response.parse-headers': `
 headers 文字列を header-names / header-values へ分割
 headers フィールドが埋められた後に呼ぶ必要があります（do / do-req の内部で自動呼び出し）
-`
-  'http.set-api-key': `
-リクエストへ API Key ヘッダを追加
-req: リクエスト構造体
-header-name: ヘッダ名（例 'X-API-Key'）
-api-key: API キー
-返り値 ok=true=成功
-`
-  'http.set-basic-auth': `
-リクエストへ HTTP Basic 認証ヘッダを追加
-req: リクエスト構造体
-user: ユーザー名
-password: パスワード
-返り値 ok=true=成功
-`
-  'http.set-bearer-auth': `
-リクエストへ Bearer Token 認証ヘッダを追加
-req: リクエスト構造体
-token: Bearer token
-返り値 ok=true=成功
 `
   'http.upload-put': `
 ストリーミングファイルアップロード（PUT、生バイナリ body）

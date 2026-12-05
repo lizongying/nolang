@@ -119,17 +119,17 @@ t-request-headers = () {
 ; basic = Authorization: Basic base64(user:pass)；bearer / api-key 各走自己的前綴
 t-auth = () {
     p = mk-req('GET', 'http://x/', '')
-    b-ok = http.set-basic-auth(p, 'user', 'pass')
+    b-ok = p.set-basic-auth('user', 'pass')
     runner.is-true(b-ok, 'set-basic-auth: 回 true')
     runner.str-eq(req-hdr(p, 0), 'Authorization: Basic dXNlcjpwYXNz', 'set-basic-auth: base64(user:pass)')
 
     q = mk-req('GET', 'http://x/', '')
-    t-ok = http.set-bearer-auth(q, 'tok')
+    t-ok = q.set-bearer-auth('tok')
     runner.is-true(t-ok, 'set-bearer-auth: 回 true')
     runner.str-eq(req-hdr(q, 0), 'Authorization: Bearer tok', 'set-bearer-auth: 前綴 Bearer')
 
     k = mk-req('GET', 'http://x/', '')
-    a-ok = http.set-api-key(k, 'X-API-Key', 'k1')
+    a-ok = k.set-api-key('X-API-Key', 'k1')
     runner.is-true(a-ok, 'set-api-key: 回 true')
     runner.str-eq(req-hdr(k, 0), 'X-API-Key: k1', 'set-api-key: 自訂標頭名')
 }

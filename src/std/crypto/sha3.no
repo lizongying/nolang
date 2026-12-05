@@ -71,7 +71,7 @@ rotl64 = (x u64, n i64) (r u64) {
 ; 執行 Keccak-f[1600] 置換（24 輪）
 ; state: 25 個 64-bit lane 的狀態陣列（原地輸入/輸出）
 ; [keccak-f1600](#sha3.keccak-f1600)
-keccak-f1600 = (state []u64) {
+keccak-f1600 = () (state []u64) {
     round <- [0..24): {
 
         ; θ (theta)
@@ -311,7 +311,7 @@ keccak-sponge = (data []byte, rate i64, capacity i64, out-len i64, suffix byte) 
             }
         }
 
-        keccak-f1600(state)
+        state = keccak-f1600()
 
         {
 
@@ -399,7 +399,7 @@ keccak-sponge = (data []byte, rate i64, capacity i64, out-len i64, suffix byte) 
         -> _
     }
 
-    keccak-f1600(state)
+    state = keccak-f1600()
 
     ; 擠出階段（squeezing）
     squeezed = 0
@@ -439,7 +439,9 @@ keccak-sponge = (data []byte, rate i64, capacity i64, out-len i64, suffix byte) 
 
             -> _
         }
-        squeezed < out-len -> keccak-f1600(state)
+        squeezed < out-len -> {
+            state = keccak-f1600()
+        }
     }
 }
 

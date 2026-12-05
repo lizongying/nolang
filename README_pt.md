@@ -71,7 +71,7 @@ nohub — índice de pacotes (pacotes da comunidade)
 O `no` lê diretamente o índice de pacotes do nohub e oferece três comandos somente leitura:
 
 ```bash
-no search <query>    # pesquisar por nome / palavra-chave / categoria
+no search [-category <cat>] <query>...    # pesquisar por nome / palavra-chave / descrição / autor
 no info <pkg>        # mostrar metadados e comandos de instalação/importação
 no docs <pkg>        # imprimir a URL de documentação (docs → homepage → repository)
 ```
@@ -104,7 +104,7 @@ Por padrão, o índice público é usado. Para combinar várias instâncias nohu
 | `no update <pkg>`                                            | Atualiza uma dependência                                                        |
 | `no update-all`                                              | Atualiza todas as dependências                                                  |
 | `no list`                                                    | Lista as dependências                                                           |
-| `no search <query>`                                            | Pesquisar pacotes da comunidade por nome / palavra-chave / categoria |
+| `no search <query>`                                            | Pesquisar por nome / palavra-chave / descrição / autor (-category filtra por categoria) |
 | `no info <pkg>`                                                | Mostrar metadados e comandos de instalação/importação |
 | `no docs <pkg>`                                                | Imprimir a URL de documentação do pacote |
 | `no sync`                                                    | Sincroniza as dependências                                                      |
@@ -245,7 +245,7 @@ Você também pode ver o pacote glossary no nohub: [glossary on nohub](https://l
 
 - [nohub — busca do índice de pacotes da comunidade do ecossistema Nolang](https://lizongying.github.io/nohub/)
 
-  Pesquise pacotes da comunidade por nome, palavra-chave ou categoria; veja informações do pacote, snapshots de versão e pontos de entrada para o código-fonte. O índice é gerado por `web/build.mjs` a partir dos snapshots de `packages/`.
+  Busca do índice de pacotes com base nos snapshots do diretório `packages/`: pesquise por nome, palavra-chave ou categoria, além de descrição e autor; veja informações do pacote, snapshots de versão e pontos de entrada para o código-fonte. O índice é gerado por `web/build.mjs`.
 
 - [noui — um conjunto de ferramentas de interface que reescreve o espírito do GPUI em Nolang (pacote nohub)](https://lizongying.github.io/nohub/?package=noui:latest@github.com/lizongying/nolang)
 

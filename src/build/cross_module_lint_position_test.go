@@ -56,7 +56,7 @@ func TestVetCrossModulePositionReliability(t *testing.T) {
 	var depLines []string
 	depLines = append(depLines, "dep-fn = (x i64) (r i64) {")
 	for i := 0; i < 28; i++ {
-		depLines = append(depLines, "    _ = x")
+		depLines = append(depLines, "    r = x")
 	}
 	depLines = append(depLines, "    h = 0XFF")
 	depLines = append(depLines, "    r = x")

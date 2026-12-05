@@ -4,7 +4,7 @@
 ; 測試 16-bit 大端序寫入
 test-tls-put-u16 = () {
     buf []byte
-    tls.put-u16(buf, 0, 0x1234)
+    buf = tls.put-u16(0, 0x1234)
     {
         b0 ?= buf[0]
         b1 ?= buf[1]
@@ -41,7 +41,7 @@ test-tls-get-u16 = () {
 ; 測試 24-bit 大端序寫入
 test-tls-put-u24 = () {
     buf []byte
-    tls.put-u24(buf, 0, 0x123456)
+    buf = tls.put-u24(0, 0x123456)
     {
         b0 ?= buf[0]
         b1 ?= buf[1]

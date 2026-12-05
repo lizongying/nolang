@@ -1503,6 +1503,24 @@ func (l *lowerer) inferValueMatchResult(s *LetStatement) {
 			return
 		}
 		l.publishInferredType(s, subjElem)
+		return
+	}
+	// 主語型別推不出時仍要登記結果型別 —— 值位 match 的結果型別由**臂體末尾
+	// 表達式**決定，與主語 option 的 payload 無關（與 checker.inferExprType
+	// (*SurfaceMatch) 同口徑），故主語未知不構成「結果型別未知」。
+	//
+	// 缺這條時整條型別鏈斷在「無法解析的呼叫回傳型別」上：`r = a.div(3)` 中
+	// `div` 宣告在 union 別名 `int` 上，簽名鍵是 `int.div`，而接收者的具體型別
+	// 是 `i64`，parse 期的 <receiverType>.<prop> 查表因此落空（union 別名表在
+	// 使用者檔案的 parse 期還是空的，成員回查也走不通）。於是 `k = r: { ok -> 7
+	// ? -> 9 }` 的 k 無型別 ⇒ `nv = acc + k` 的 inferOptionArith 判不出運算元
+	// ⇒ nv 不發 `?i64`，加法退化成裸 `add i64`（丟掉溢出/報錯語意）⇒ 下一次
+	// `nv: { ok -> it ? -> 0 }` 的主語型別是裸 i64 ⇒ 條件被降級側折成字面
+	// false ⇒ ok 臂永不命中，**靜默得 0**（本輪 tmp/place-probe/dbg6.no 實測）。
+	//
+	// 寧可不猜：臂尾型別推不出（裸 `it` / 未知呼叫）時 armTy 為空，維持原樣。
+	if armTy := l.valueMatchOkArmType(sm, ""); armTy != "" {
+		l.publishInferredType(s, armTy)
 	}
 }
 
@@ -7016,10 +7034,22 @@ func (l *lowerer) lowerUnwrapAssign(uas *UnwrapAssignStatement) Statement {
 		// sentinel `it` 綁定而未被 codegen 發出（codegen 僅對 ok 臂發出 store
 		// %option 到 %r），導致 r 停留初始 nil、呼叫方匹配到 nil 而非 err。
 		// 提前可徹底規避此 codegen 坑。
-		preStmts = append(preStmts, &LetStatement{
+		//
+		// 形式必須是**賦值**而非 `let`（這是 2026-12-05 修的靜默錯值）：
+		// `let r = __unwrap_N` 在 h2m 裡是「聲明一個新局部」，會把結果參數
+		// `r` 遮蔽掉；此後函式的隱式出口（跑到函式尾、或在 guard 條件不成立
+		// 時直接離開塊）拷回呼叫方的是那個**新局部**。若這條 `?=` 位於條件塊
+		// 內而未執行，該局部仍是 undef ⇒ 出口發 `option-wrap(undef)` ⇒ tag 0
+		// = `ok(0)`。實測 `json.pool.get-key` 未命中回 `ok(0)` 而非 nil，
+		// 全庫 10 個測試檔因此轉紅。改成賦值寫穿參數槽，遮蔽就不存在了。
+		preStmts = append(preStmts, &ExpressionStatement{
 			Token: tok,
-			Name:  &Identifier{Token: tok, Value: resultName},
-			Value: tmpIdent,
+			Expression: &AssignExpression{
+				Token:       tok,
+				Left:        &Identifier{Token: tok, Value: resultName},
+				Value:       tmpIdent,
+				IsSynthetic: true,
+			},
 		})
 		// nil -> return；err -> return（r 已在 match 前寫入 __unwrap_N）。
 		// 分別展開為兩個獨立 arm（而非 multiOptionPatterns 的
@@ -7125,20 +7155,35 @@ func (l *lowerer) lowerUnwrapAssign(uas *UnwrapAssignStatement) Statement {
 			},
 		}
 	} else {
-		// 結果參數目標（r ?= …）：r 是 out-param，本就有 slot，LetStatement 直接賦值。
-		la := &LetStatement{
+		// 結果參數目標（`r ?= …`）：r 是 out-param，寫回它自己的槽。
+		//
+		// 形式必須是「賦值 + 顯式 ok(...)」，不能是帶載荷型別標註的 let
+		// （2026-12-05 修的靜默錯值）：那條 let 在 MIR 裡等於「把結果參數當
+		// 就地構造的載荷槽」（shadowedResults），MIR 會在**每個**函式出口
+		// 補一次 `r = ok(payload)`。一旦這條 `?=` 位於條件塊 / 迴圈內而未
+		// 執行，該出口讀到的是從未定義的載荷值 ⇒ `ok(0)`（實測
+		// `json.pool.get-key` 未命中回 ok(0) 而非 nil，10 個 std 測試檔轉紅）。
+		// 顯式 `ok(...)` 讓 RHS 型別就是 `?T`，走一般的「整值寫入 out-param」
+		// 路徑，三條臂各自把自己那份寫進去，不再依賴出口回寫。
+		var okVal Expression = okValue
+		if lhsType == "" || !ty.IsOptionRaw(lhsType) {
+			// okValue 是載荷（`it` 或鏈式 `it.method(...)` 的回傳值），
+			// 需要自己補上 ok 包裝；lhsType 已是 option（鏈式 RHS 回傳 ?T）
+			// 時直接整值寫入。
+			okVal = &CallExpression{
+				Token:     tok,
+				Function:  &Identifier{Token: tok, Value: "ok"},
+				Arguments: []Expression{okValue},
+			}
+		}
+		okArm = &ExpressionStatement{
 			Token: tok,
-			Name:  uas.Name,
-			Value: okValue,
+			Expression: &AssignExpression{
+				Token: tok,
+				Left:  uas.Name,
+				Value: okVal,
+			},
 		}
-		// 標註 LHS 區域變數的元素型別（安全索引 v[i] 的解箱值），使 generateLet
-		// 以正確型別配置 x 的 alloca，而非退回被全域 VarTypes 同名污染（std 常見
-		// x:str → %str-long）的型別——否則 `%x.val defined with type '%str-long'
-		// but expected 'i64'。節點級標註，零跨函數污染風險。
-		if lhsType != "" {
-			la.Type = &NamedType{Token: tok, Value: lhsType}
-		}
-		okArm = la
 	}
 	okStmts := []Statement{okArm}
 	if resultName == "" {

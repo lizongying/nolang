@@ -95,7 +95,7 @@ entry-key = (e entry) (s str) {
         }
     }
     s-opt = sb.to-str()
-    s str = ''
+    s = ''
     s-opt: {
         ok -> s = it
 
@@ -120,7 +120,7 @@ entry-value = (e entry) (s str) {
         }
     }
     s-opt = sb.to-str()
-    s str = ''
+    s = ''
     s-opt: {
         ok -> s = it
 
@@ -182,7 +182,7 @@ table-name = (t table) (s str) {
         }
     }
     s-opt = sb.to-str()
-    s str = ''
+    s = ''
     s-opt: {
         ok -> s = it
 
@@ -207,7 +207,7 @@ array-name = (t array-table) (s str) {
         }
     }
     s-opt = sb.to-str()
-    s str = ''
+    s = ''
     s-opt: {
         ok -> s = it
 
@@ -714,29 +714,34 @@ valid-value = (raw str) (valid bool) {
     }
 }
 
-; 記錄已定義表格，重複定義回傳 false。
-; doc: 登記目標文件
+; 記錄已定義表格；doc 是呼叫方傳入的可寫借用，函式體可讀其舊值並就地改寫。
 ; name: 表格名稱
-; ok: true=首次定義, false=重複定義
+; doc: ok=登記後的同一份文件, nil=重複定義或容量已滿
 ; [register-table](#toml.register-table)
-register-table = (doc toml, name str) (ok bool) {
-    ok = false
-    i <- [0..doc.table-count): {
+register-table = (name str) (doc ?toml) {
+    current ?= doc
+    i <- [0..current.table-count): {
         {
-            t ?= doc.tables[i]
+            t ?= current.tables[i]
             table-name = table-name(t)
-            table-name.eq-full(name) -> return
+            table-name.eq-full(name) -> {
+                doc = nil
+                return
+            }
         }: {
             err -> _
 
             -> _
         }
     }
-    doc.table-count >= TOML-MAX-TABLES -> return
-    doc.tables[doc.table-count].name-len = name.len-bytes()
+    current.table-count >= TOML-MAX-TABLES -> {
+        doc = nil
+        return
+    }
+    current.tables[current.table-count].name-len = name.len-bytes()
     i <- [0..name.len-bytes()): {
         {
-            doc.tables[doc.table-count].name[i] ?= name.byte(i)
+            current.tables[current.table-count].name[i] ?= name.byte(i)
         }: {
             err -> _
 
@@ -745,12 +750,12 @@ register-table = (doc toml, name str) (ok bool) {
     }
 
     #{overflow=wrap}
-    doc.table-count = doc.table-count + 1: {
+    current.table-count = current.table-count + 1: {
         ok -> it
 
         ->
     }
-    ok = true
+    doc = current
 }
 
 ; 將 array-of-tables 的子表解析到最近一筆元素。
@@ -790,30 +795,36 @@ resolve-section = (doc toml, name str) (resolved str) {
     }
 }
 
-; 取得並登記 array-of-tables 的下一個索引。
-; doc: 當前文件
+; 取得並登記 array-of-tables 的下一個索引；doc 是可寫借用，函式體可讀其舊值。
 ; name: array-of-tables 名稱
-; idx: ok=本筆元素的索引（自動遞增登記）, nil=同名表未找到且容量已滿
+; doc: ok=登記後的同一份文件, nil=同名表未找到且容量已滿
+; idx: 本筆元素的索引（自動遞增登記），失敗為 -1（此時 doc 為 nil）
 ; [next-array-table](#toml.next-array-table)
-next-array-table = (doc toml, name str) (idx ?i64) {
-    i <- [0..doc.array-count): {
-        a ?= doc.arrays[i]
+next-array-table = (name str) (doc ?toml, idx i64) {
+    idx = -1
+    current ?= doc
+    i <- [0..current.array-count): {
+        a ?= current.arrays[i]
         array-name = array-name(a)
         array-name.eq-full(name) -> {
 
             #{overflow=wrap}
             n = a.index + 1
 
-            doc.arrays[i].index = n
+            current.arrays[i].index = n
             idx = n
+            doc = current
             return
         }
     }
-    doc.array-count >= TOML-MAX-ARRAY-TABLES -> return
-    doc.arrays[doc.array-count].name-len = name.len-bytes()
+    current.array-count >= TOML-MAX-ARRAY-TABLES -> {
+        doc = nil
+        return
+    }
+    current.arrays[current.array-count].name-len = name.len-bytes()
     i <- [0..name.len-bytes()): {
         {
-            doc.arrays[doc.array-count].name[i] ?= name.byte(i)
+            current.arrays[current.array-count].name[i] ?= name.byte(i)
         }: {
             err -> _
 
@@ -821,15 +832,16 @@ next-array-table = (doc toml, name str) (idx ?i64) {
         }
     }
 
-    doc.arrays[doc.array-count].index = 0
+    current.arrays[current.array-count].index = 0
 
     #{overflow=wrap}
-    doc.array-count = doc.array-count + 1: {
+    current.array-count = current.array-count + 1: {
         ok -> it
 
         ->
     }
     idx = 0
+    doc = current
 }
 
 ; 解析 TOML 文件，失敗返回 err(message)
@@ -837,7 +849,7 @@ next-array-table = (doc toml, name str) (idx ?i64) {
 ; result: ok=解析後文件, err=帶原因的錯誤訊息
 ; [parse](#toml.parse)
 toml.parse = (s str) (result ?toml) {
-    doc = toml.new()
+    doc ?toml = toml.new()
     section = ''
     lines = s.split('\n')
     line-no = 0
@@ -907,10 +919,9 @@ toml.parse = (s str) (result ?toml) {
             }
             {
                 is-array-table -> {
-                    array-table-index = next-array-table(doc, section)
-                    array-index = 0
-                    array-table-index: {
-                        ok -> array-index = it
+                    doc, array-table-index = next-array-table(section)
+                    doc: {
+                        ok -> _
 
                         -> {
                             result = err('toml array table limit reached')
@@ -918,15 +929,20 @@ toml.parse = (s str) (result ?toml) {
                         }
                     }
 
-                    section = section - '[' - array-index.to-str() - ']'
+                    section = section - '[' - array-table-index.to-str() - ']'
                 }
 
                 -> {
-                    section = resolve-section(doc, section)
-                    table-ok = register-table(doc, section)
-                    ! table-ok -> {
-                        result = err('toml duplicate table at line ' - line-no.to-str())
-                        return
+                    current ?= doc
+                    section = resolve-section(current, section)
+                    doc = register-table(section)
+                    doc: {
+                        ok -> _
+
+                        -> {
+                            result = err('toml duplicate table at line ' - line-no.to-str())
+                            return
+                        }
                     }
                 }
             }
@@ -1026,9 +1042,10 @@ toml.parse = (s str) (result ?toml) {
             result = err('toml parse error at line ' - line-no.to-str())
             return
         }
+        entry-doc ?= doc
         key-exists = false
-        k <- [0..doc.count): {
-            e ?= doc.entries[k]
+        k <- [0..entry-doc.count): {
+            e ?= entry-doc.entries[k]
             entry-key = entry-key(e)
             entry-key.eq-full(key) -> {
                 key-exists = true
@@ -1039,18 +1056,19 @@ toml.parse = (s str) (result ?toml) {
             result = err('toml duplicate key at line ' - line-no.to-str())
             return
         }
-        doc.count >= TOML-MAX-ENTRIES -> {
+        entry-doc.count >= TOML-MAX-ENTRIES -> {
             result = err('toml document is full')
             return
         }
-        doc.entries[doc.count] ?= make-entry(key, raw-value)
+        entry-doc.entries[entry-doc.count] ?= make-entry(key, raw-value)
 
         #{overflow=wrap}
-        doc.count = doc.count + 1: {
+        entry-doc.count = entry-doc.count + 1: {
             ok -> it
 
             ->
         }
+        doc = entry-doc
 
         #{overflow=wrap}
         i ?= i + 1

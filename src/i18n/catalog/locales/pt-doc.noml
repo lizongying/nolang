@@ -1230,11 +1230,6 @@ byte é um tipo distinto e não um alias de u8, portanto []byte.len não é inst
 []byte.slice: extrai a subfatia [start, end)
 Retorna uma nova fatia
 `
-  'bytes.to-str': `
-[]byte.to-str: cópia byte a byte 1:1 (mantém a semântica original de []byte.to-str).
-Para cenários em que buf já é um stream de bytes UTF-8 legal (leitura de arquivos / saída de subprocessos); nenhuma reencodificação por codepoint é necessária.
-esta função equivale ao antigo []byte.to-str.
-`
   'bytes.to-chars': `
 ⚠️ Limitação do compilador: os backends legado e MIR atualmente têm suporte incompleto a fatias []char (elementos i32)
 (ao contrário de []byte / []i64, len/cap/stride de []char têm bugs latentes no codegen,
@@ -1246,6 +1241,11 @@ se você precisa apenas do resultado final byte→codepoint→string UTF-8, use 
   'bytes.to-hex-lower': '[]byte.to-hex-lower: codifica um []byte como string hexadecimal minúscula'
   'bytes.to-i64-be': '[]byte.to-i64-be: converte bytes big-endian em um int64 (1 a 8 bytes)'
   'bytes.to-i64-le': '[]byte.to-i64-le: converte bytes little-endian em um int64 (1 a 8 bytes)'
+  'bytes.to-str': `
+[]byte.to-str: cópia byte a byte 1:1 (mantém a semântica original de []byte.to-str).
+Para cenários em que buf já é um stream de bytes UTF-8 legal (leitura de arquivos / saída de subprocessos); nenhuma reencodificação por codepoint é necessária.
+esta função equivale ao antigo []byte.to-str.
+`
   'bytes.to-txt': `
 []byte.to-txt: converte []byte em txt (truncado para 255 bytes)
 Retorno out: o struct txt fixo de 256 bytes
@@ -4298,6 +4298,26 @@ method: método HTTP (GET, POST, PUT, DELETE, PATCH etc.)
 url: URL completa
 body: corpo da requisição (GET/DELETE podem passar uma string vazia)
 `
+  'http.request.set-api-key': `
+Acrescenta um cabeçalho API Key à requisição
+req: struct de requisição
+header-name: nome do cabeçalho (por ex. 'X-API-Key')
+api-key: chave de API
+ok: true=cabeçalho acrescentado, false=os slots de cabeçalho da requisição estão cheios
+`
+  'http.request.set-basic-auth': `
+Acrescenta um cabeçalho de autenticação HTTP Basic à requisição
+req: struct de requisição
+user: nome de usuário
+password: senha
+ok: true=cabeçalho acrescentado, false=os slots de cabeçalho da requisição estão cheios
+`
+  'http.request.set-bearer-auth': `
+Acrescenta um cabeçalho de autenticação Bearer Token à requisição
+req: struct de requisição
+token: token bearer
+ok: true=cabeçalho acrescentado, false=os slots de cabeçalho da requisição estão cheios
+`
   'http.response': `
 response: resposta HTTP
 status-code: código de status (p. ex. 200, 404)
@@ -4315,26 +4335,6 @@ Retorno val: ok = valor do cabeçalho, nil = não encontrado
   'http.response.parse-headers': `
 Divide a string de cabeçalhos em header-names / header-values
 Deve ser chamado depois que o campo headers é preenchido (do / do-req o chamam automaticamente por dentro)
-`
-  'http.set-api-key': `
-Acrescenta um cabeçalho API Key à requisição
-req: struct de requisição
-header-name: nome do cabeçalho (por ex. 'X-API-Key')
-api-key: chave de API
-ok: true=cabeçalho acrescentado, false=os slots de cabeçalho da requisição estão cheios
-`
-  'http.set-basic-auth': `
-Acrescenta um cabeçalho de autenticação HTTP Basic à requisição
-req: struct de requisição
-user: nome de usuário
-password: senha
-ok: true=cabeçalho acrescentado, false=os slots de cabeçalho da requisição estão cheios
-`
-  'http.set-bearer-auth': `
-Acrescenta um cabeçalho de autenticação Bearer Token à requisição
-req: struct de requisição
-token: token bearer
-ok: true=cabeçalho acrescentado, false=os slots de cabeçalho da requisição estão cheios
 `
   'http.upload-put': `
 Upload de arquivo em streaming (PUT, corpo binário bruto)

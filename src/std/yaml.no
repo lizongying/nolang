@@ -985,7 +985,7 @@ tag-name = (tag str) (name str) {
         #{overflow=wrap}
         n >= 3 -> {
             name-opt = name.slice-bytes(2, n - 1).to-str()
-            name str = ''
+            name = ''
             name-opt: {
                 ok -> name = it
 
@@ -995,7 +995,7 @@ tag-name = (tag str) (name str) {
     }
     name.starts-with('!!') -> {
         name-opt = name.slice-bytes(2, name.len-bytes()).to-str()
-        name str = ''
+        name = ''
         name-opt: {
             ok -> name = it
 
@@ -1004,7 +1004,7 @@ tag-name = (tag str) (name str) {
     }
     name.starts-with('tag:yaml.org,2002:') -> {
         name-opt = name.slice-bytes(18, name.len-bytes()).to-str()
-        name str = ''
+        name = ''
         name-opt: {
             ok -> name = it
 

@@ -285,6 +285,49 @@ func LintIneffectiveOverflow(program *parser.Program, sourcePath string) []LintR
 	return results
 }
 
+// runLintInputParamMutation — 普通函數寫入輸入參數（索引寫 / 可變方法 /
+// 整體賦值 / 欄位寫 / 透過 helper 間接寫）時報 ERROR。見 input_param_mut.go。
+// 與 self-mutation 互補：self-mutation 管方法接收者必須宣告 (self)，
+// 本步管普通函數的輸入參數是唯讀引用，修改後必須以輸出參數回傳。
+func runLintInputParamMutation(program *parser.Program, opts LintOptions) []LintResult {
+	var results []LintResult
+	for _, v := range ValidateInputParamMutation(program) {
+		// Direct writes (index/field/assign) are a hard rule violation: input
+		// parameters are read-only borrows. A call through a declared `(self)`
+		// method (mutable-call) is a legitimate writable-borrow form — the
+		// receiver method owns the mutation contract — so it is only warned
+		// about when the receiver came from the read-only group. This keeps
+		// existing streaming-state readers (e.g. gzip's bit-reader) working
+		// while still surfacing the pattern for review.
+		severity := LintError
+		if v.Kind == "mutable-call" {
+			severity = LintWarning
+		}
+		results = append(results, LintResult{
+			Line: v.Line, Column: v.Column, File: v.File,
+			Severity: severity, Source: "nolang-lint",
+			Message: inputParamMutMessage(v), TraceID: inputParamMutTraceID,
+		})
+	}
+	return results
+}
+
+// runLintInputParamPlaceMutation — place-match 就地寫回輸入參數
+// （`a[i]: { ok -> it = v }`）時報 ERROR。見 input_param_place.go。
+// 這是 input-param-mutation 的補集：那份 walkStmt 只遞歸臂體、不看 match 主體，
+// 所以索引/欄位的就地寫回會漏檢。
+func runLintInputParamPlaceMutation(program *parser.Program, opts LintOptions) []LintResult {
+	var results []LintResult
+	for _, v := range ValidateInputParamPlaceMutation(program) {
+		results = append(results, LintResult{
+			Line: v.Line, Column: v.Column, File: v.File,
+			Severity: LintError, Source: "nolang-lint",
+			Message: inputParamMutMessage(v), TraceID: inputParamMutTraceID,
+		})
+	}
+	return results
+}
+
 // ──────────────────────────────────────────────────────────────────────────────
 // Stage 6A: lintSteps 表 + runLintXxx 步驟函數
 // ──────────────────────────────────────────────────────────────────────────────
@@ -320,6 +363,7 @@ var lintSteps = []lintStep{
 	{"use-keyword", true, runLintUseKeyword},
 	{"use-alias", true, runLintUseAlias},
 	{"redundant-type-annot", true, runLintRedundantTypeAnnot},
+	{"blank-var-discard", true, runLintBlankVarDiscard},
 	{"duplicate-vars", true, runLintDuplicateVars},
 	{"dependency-imports", true, runLintDependencyImports},
 	{"export-symbols", true, runLintExportSymbols},
@@ -353,6 +397,8 @@ var lintSteps = []lintStep{
 	{"parser-warnings", true, runLintParserWarnings},
 	{"trailing-comments", true, runLintTrailingComments},
 	{"self-mutation", true, runLintSelfMutation},
+	{"input-param-mutation", true, runLintInputParamMutation},
+	{"input-param-place-mutation", true, runLintInputParamPlaceMutation},
 }
 
 // runLintSelfMutation — 方法未宣告 (self) 卻修改接收者（寫欄位 / 整體賦值 /
@@ -619,8 +665,12 @@ func runLintDivByZero(program *parser.Program, opts LintOptions) []LintResult {
 	return results
 }
 
-// runLintUnhandledOverflow — 20d. option 生命週期（D2）——產生處 HINT、未消費 ERROR。
-// 嚴重度逐條依 TraceID 決定（ovfhndld→HINT，optunuse→ERROR）。
+// runLintUnhandledOverflow — 20d. option 生命週期（D2）——產生處 HINT、未消費 HINT。
+//
+// optunuse（option 綁定了卻沒上拋也沒解包）自 2026-12-04 起由 ERROR 降為 HINT：
+// 釋放由內存分析按 owned local 在退出路徑插入，與是否寫 `_ = x` 無關（實測兩版
+// MIR 的 OpDrop 數完全相同），因此這條規則不提供任何內存保證；而 `_ = x` 一行
+// 即可繞過，也拦不住真正被忽略的錯誤。留 HINT 只為提示，不再阻斷建置。
 func runLintUnhandledOverflow(program *parser.Program, opts LintOptions) []LintResult {
 	var results []LintResult
 	for _, u := range ValidateUnhandledOverflowTHIR(program, opts.SourcePath, opts.thirView) {
@@ -630,13 +680,9 @@ func runLintUnhandledOverflow(program *parser.Program, opts LintOptions) []LintR
 		if file == "" {
 			file = opts.SourcePath
 		}
-		sev := LintHint
-		if u.TraceID == optUnuseTraceID {
-			sev = LintError
-		}
 		results = append(results, LintResult{
 			Line: u.Line, Column: u.Column,
-			Severity: sev, Source: "nolang-overflow",
+			Severity: LintHint, Source: "nolang-overflow",
 			File:    file,
 			Message: u.Message, TraceID: u.TraceID,
 			Fixes: u.Fixes,
@@ -927,6 +973,26 @@ func runLintRedundantTypeAnnot(program *parser.Program, opts LintOptions) []Lint
 			Line: u.Line, Column: u.Column, File: u.File,
 			Severity: LintHint, Source: "nolang-lint",
 			Message: u.Message, TraceID: u.TraceID,
+		})
+	}
+	return results
+}
+
+// runLintBlankVarDiscard — `_ = <bare local>` is a no-op: the local is owned
+// and released at scope exit, so the discard frees and consumes nothing.
+// `_ = <call>` / `_ = arr[i]` / `_ = <arith>` stay legal. ERROR (the shape is
+// removed from the language; the fix is always "delete the statement").
+func runLintBlankVarDiscard(program *parser.Program, opts LintOptions) []LintResult {
+	var results []LintResult
+	for _, u := range ValidateBlankVarDiscard(program) {
+		endCol := u.Column
+		if u.EndColumn > 0 {
+			endCol = u.EndColumn
+		}
+		results = append(results, LintResult{
+			Line: u.Line, Column: u.Column, EndColumn: endCol, File: u.File,
+			Severity: LintError, Source: "nolang-lint",
+			Message: u.Message, TraceID: u.TraceID, Fixes: u.Fixes,
 		})
 	}
 	return results

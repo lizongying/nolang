@@ -71,7 +71,7 @@ nohub — index des paquets (paquets communautaires)
 `no` lit directement l’index de paquets de nohub et propose trois commandes en lecture seule :
 
 ```bash
-no search <query>    # rechercher par nom / mot-clé / catégorie
+no search [-category <cat>] <query>...    # rechercher par nom / mot-clé / description / auteur
 no info <pkg>        # afficher les métadonnées et les commandes d’installation/import
 no docs <pkg>        # afficher l’URL de documentation (docs → homepage → repository)
 ```
@@ -104,7 +104,7 @@ L’index public est utilisé par défaut. Pour combiner plusieurs instances noh
 | `no update <pkg>`                                            | Met à jour une dépendance                                                                  |
 | `no update-all`                                              | Met à jour toutes les dépendances                                                          |
 | `no list`                                                    | Liste les dépendances                                                                      |
-| `no search <query>`                                            | Rechercher des paquets communautaires par nom / mot-clé / catégorie |
+| `no search <query>`                                            | Rechercher par nom / mot-clé / description / auteur (-category filtre par catégorie) |
 | `no info <pkg>`                                                | Afficher les métadonnées et les commandes d’installation/import |
 | `no docs <pkg>`                                                | Afficher l’URL de documentation du paquet |
 | `no sync`                                                    | Synchronise les dépendances                                                                |
@@ -249,7 +249,7 @@ Vous pouvez aussi consulter le paquet glossary sur nohub : [glossary on nohub](h
 
 - [nohub — recherche de l'index des paquets communautaires de l'écosystème Nolang](https://lizongying.github.io/nohub/)
 
-  Recherche des paquets communautaires par nom, mot-clé ou catégorie ; consultation des informations sur le paquet, des instantanés de version et des points d'entrée vers le code source. L'index est généré par `web/build.mjs` à partir des instantanés de `packages/`.
+  Recherche d'index de paquets basée sur les instantanés du répertoire `packages/` : recherche par nom, mot-clé ou catégorie, ainsi que par description et auteur ; consultation des informations sur le paquet, des instantanés de version et des points d'entrée vers le code source. L'index est généré par `web/build.mjs`.
 
 - [noui — une boîte à outils d'interface réécrivant l'esprit de GPUI en Nolang (paquet nohub)](https://lizongying.github.io/nohub/?package=noui:latest@github.com/lizongying/nolang)
 

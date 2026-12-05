@@ -209,7 +209,7 @@ rand-bytes = (state i64, n i64) (out []byte) {
 ; pos: 寫入起始位置（高位元組在前）
 ; val: 要寫入的 16-bit 整數值
 ; [put-u16](#tls.put-u16)
-put-u16 = (buf []byte, pos i64, val i64) {
+put-u16 = (pos i64, val i64) (buf []byte) {
     buf[pos]: {
         ok -> it = (val >> 8) & 255
 
@@ -229,7 +229,7 @@ put-u16 = (buf []byte, pos i64, val i64) {
 ; pos: 寫入起始位置（高位元組在前）
 ; val: 要寫入的 24-bit 整數值
 ; [put-u24](#tls.put-u24)
-put-u24 = (buf []byte, pos i64, val i64) {
+put-u24 = (pos i64, val i64) (buf []byte) {
     buf[pos]: {
         ok -> it = (val >> 16) & 255
 
@@ -538,7 +538,7 @@ prf = (secret []byte, label str, seed []byte, out-len i64) (out []byte) {
 ; n: 需要讀取的位元組數
 ; 返回 ok: true=成功
 ; [recv-n](#tls.recv-n)
-recv-n = (fd fd, buf []byte, n i64) (ok bool) {
+recv-n = (fd fd, n i64) (buf []byte, ok bool) {
     ok = false
     total = 0
     (total < n) {
@@ -642,7 +642,7 @@ net-recv-wait = (fd fd, buf str, n i64) (r i64) {
 ; 返回 ct: content type（-1=錯誤）
 ; 返回 rlen: 資料長度（不含標頭）
 ; [read-record](#tls.read-record)
-read-record = (fd fd, buf []byte) (ct i64, rlen i64) {
+read-record = (fd fd) (buf []byte, ct i64, rlen i64) {
     ct = -1
     rlen = 0
 
@@ -990,8 +990,8 @@ conn.encrypt-record-gcm = (ct i64, data []byte, key [16]byte, salt [4]byte, seq 
 
         -> _
     }
-    put-u16(aad, 9, TLS-VERSION)
-    put-u16(aad, 11, n)
+    aad = put-u16(9, TLS-VERSION)
+    aad = put-u16(11, n)
     aad.truncate(13)
     sealed []byte
     sealed = aes-gcm.seal-128(key, nonce, aad, data)
@@ -1010,8 +1010,8 @@ conn.encrypt-record-gcm = (ct i64, data []byte, key [16]byte, salt [4]byte, seq 
 
         -> _
     }
-    put-u16(rec, 1, TLS-VERSION)
-    put-u16(rec, 3, frag-len)
+    rec = put-u16(1, TLS-VERSION)
+    rec = put-u16(3, frag-len)
     i <- [0..8): {
         {
 
@@ -1123,8 +1123,8 @@ conn.decrypt-record-gcm = (buf []byte, expected-ct i64, key [16]byte, salt [4]by
 
         -> _
     }
-    put-u16(aad, 9, TLS-VERSION)
-    put-u16(aad, 11, plain-len)
+    aad = put-u16(9, TLS-VERSION)
+    aad = put-u16(11, plain-len)
     aad.truncate(13)
     plain []byte
     plain = aes-gcm.open-128(key, nonce, aad, sealed)
@@ -1182,8 +1182,8 @@ conn.encrypt-record = (ct i64, data []byte) (self, ok bool) {
 
         -> _
     }
-    put-u16(mac-input, 9, TLS-VERSION)
-    put-u16(mac-input, 11, n)
+    mac-input = put-u16(9, TLS-VERSION)
+    mac-input = put-u16(11, n)
     i <- [0..n): {
         {
 
@@ -1266,8 +1266,8 @@ conn.encrypt-record = (ct i64, data []byte) (self, ok bool) {
 
         -> _
     }
-    put-u16(rec, 1, TLS-VERSION)
-    put-u16(rec, 3, rec-len)
+    rec = put-u16(1, TLS-VERSION)
+    rec = put-u16(3, rec-len)
     i <- [0..16): {
 
         #{overflow=wrap}
@@ -1406,8 +1406,8 @@ conn.decrypt-record = (buf []byte, expected-ct i64) (self, ct i64, out []byte) {
 
         -> _
     }
-    put-u16(mac-input, 9, TLS-VERSION)
-    put-u16(mac-input, 11, content-len)
+    mac-input = put-u16(9, TLS-VERSION)
+    mac-input = put-u16(11, content-len)
     i <- [0..content-len): {
         {
 
@@ -1764,7 +1764,7 @@ conn.send-client-hello = () (self, ok bool) {
     pos = 4
 
     ; version = 0x0303
-    put-u16(hs, pos, TLS-VERSION)
+    hs = put-u16(pos, TLS-VERSION)
 
     {
 
@@ -1834,7 +1834,7 @@ conn.send-client-hello = () (self, ok bool) {
     }
 
     ; cipher_suites_length = 10 (5 個套件)
-    put-u16(hs, pos, 10)
+    hs = put-u16(pos, 10)
 
     {
 
@@ -1847,7 +1847,7 @@ conn.send-client-hello = () (self, ok bool) {
     }
 
     ; ECDHE-GCM（真實伺服器首選）> ECDHE-CBC-SHA256 > static-RSA-CBC-SHA256（相容回退）
-    put-u16(hs, pos, TLS-CIPHER-ECDHE-RSA-AES128-GCM-SHA256)
+    hs = put-u16(pos, TLS-CIPHER-ECDHE-RSA-AES128-GCM-SHA256)
 
     {
 
@@ -1858,7 +1858,7 @@ conn.send-client-hello = () (self, ok bool) {
 
         -> _
     }
-    put-u16(hs, pos, TLS-CIPHER-ECDHE-ECDSA-AES128-GCM-SHA256)
+    hs = put-u16(pos, TLS-CIPHER-ECDHE-ECDSA-AES128-GCM-SHA256)
 
     {
 
@@ -1869,7 +1869,7 @@ conn.send-client-hello = () (self, ok bool) {
 
         -> _
     }
-    put-u16(hs, pos, TLS-CIPHER-ECDHE-RSA-AES128-CBC-SHA256)
+    hs = put-u16(pos, TLS-CIPHER-ECDHE-RSA-AES128-CBC-SHA256)
 
     {
 
@@ -1880,7 +1880,7 @@ conn.send-client-hello = () (self, ok bool) {
 
         -> _
     }
-    put-u16(hs, pos, TLS-CIPHER-ECDHE-ECDSA-AES128-CBC-SHA256)
+    hs = put-u16(pos, TLS-CIPHER-ECDHE-ECDSA-AES128-CBC-SHA256)
 
     {
 
@@ -1891,7 +1891,7 @@ conn.send-client-hello = () (self, ok bool) {
 
         -> _
     }
-    put-u16(hs, pos, TLS-CIPHER-RSA-AES128-CBC-SHA256)
+    hs = put-u16(pos, TLS-CIPHER-RSA-AES128-CBC-SHA256)
 
     {
 
@@ -1953,7 +1953,7 @@ conn.send-client-hello = () (self, ok bool) {
     }
 
     ; 擴展 1: server_name (SNI, 0) — 虛擬主機路由的伺服器必要
-    put-u16(hs, pos, TLS-EXT-SERVER-NAME)
+    hs = put-u16(pos, TLS-EXT-SERVER-NAME)
 
     {
 
@@ -1970,7 +1970,7 @@ conn.send-client-hello = () (self, ok bool) {
 
     #{overflow=wrap}
     sni-ext-len = 5 + host-n
-    put-u16(hs, pos, sni-ext-len)
+    hs = put-u16(pos, sni-ext-len)
 
     {
 
@@ -1986,7 +1986,7 @@ conn.send-client-hello = () (self, ok bool) {
 
     #{overflow=wrap}
     sni-list-len = 3 + host-n
-    put-u16(hs, pos, sni-list-len)
+    hs = put-u16(pos, sni-list-len)
 
     {
 
@@ -2017,7 +2017,7 @@ conn.send-client-hello = () (self, ok bool) {
     }
 
     ; name length
-    put-u16(hs, pos, host-n)
+    hs = put-u16(pos, host-n)
 
     {
 
@@ -2046,7 +2046,7 @@ conn.send-client-hello = () (self, ok bool) {
     ; 擴展 2: supported_groups (10) — x25519 + secp256r1
     ; secp256r1 必須在列，否則 OpenSSL 判定 ECDHE-ECDSA 套件不合格（no shared cipher）；
     ; 實際交握 OpenSSL 首選 x25519（列表中排第一）
-    put-u16(hs, pos, TLS-EXT-SUPPORTED-GROUPS)
+    hs = put-u16(pos, TLS-EXT-SUPPORTED-GROUPS)
 
     {
 
@@ -2059,7 +2059,7 @@ conn.send-client-hello = () (self, ok bool) {
     }
 
     ; ext data length = 6（列表長度 2 + 曲線 2×2）
-    put-u16(hs, pos, 6)
+    hs = put-u16(pos, 6)
 
     {
 
@@ -2072,7 +2072,7 @@ conn.send-client-hello = () (self, ok bool) {
     }
 
     ; groups list length = 4
-    put-u16(hs, pos, 4)
+    hs = put-u16(pos, 4)
 
     {
 
@@ -2085,7 +2085,7 @@ conn.send-client-hello = () (self, ok bool) {
     }
 
     ; x25519 = 0x001D
-    put-u16(hs, pos, TLS-GROUP-X25519)
+    hs = put-u16(pos, TLS-GROUP-X25519)
 
     {
 
@@ -2098,7 +2098,7 @@ conn.send-client-hello = () (self, ok bool) {
     }
 
     ; secp256r1 = 0x0017
-    put-u16(hs, pos, TLS-GROUP-SECP256R1)
+    hs = put-u16(pos, TLS-GROUP-SECP256R1)
 
     {
 
@@ -2111,7 +2111,7 @@ conn.send-client-hello = () (self, ok bool) {
     }
 
     ; 擴展 3: ec_point_formats (11) — 0 = uncompressed（OpenSSL 必要）
-    put-u16(hs, pos, TLS-EXT-EC-POINT-FORMATS)
+    hs = put-u16(pos, TLS-EXT-EC-POINT-FORMATS)
 
     {
 
@@ -2124,7 +2124,7 @@ conn.send-client-hello = () (self, ok bool) {
     }
 
     ; ext data length = 2（列表長度 1 + 格式 1）
-    put-u16(hs, pos, 2)
+    hs = put-u16(pos, 2)
 
     {
 
@@ -2173,7 +2173,7 @@ conn.send-client-hello = () (self, ok bool) {
     }
 
     ; 擴展 4: signature_algorithms (13) — 9 個演算法
-    put-u16(hs, pos, TLS-EXT-SIGNATURE-ALGORITHMS)
+    hs = put-u16(pos, TLS-EXT-SIGNATURE-ALGORITHMS)
 
     {
 
@@ -2186,7 +2186,7 @@ conn.send-client-hello = () (self, ok bool) {
     }
 
     ; 9 個演算法 = 18 bytes; ext data length = 2 (list len) + 18 = 20
-    put-u16(hs, pos, 20)
+    hs = put-u16(pos, 20)
 
     {
 
@@ -2199,7 +2199,7 @@ conn.send-client-hello = () (self, ok bool) {
     }
 
     ; sig algs list length = 18
-    put-u16(hs, pos, 18)
+    hs = put-u16(pos, 18)
 
     {
 
@@ -2212,7 +2212,7 @@ conn.send-client-hello = () (self, ok bool) {
     }
 
     ; 依優先順序：RSA-PSS（現代首選）> ECDSA > RSA-PKCS1
-    put-u16(hs, pos, TLS-SIG-RSA-PSS-RSAE-SHA256)
+    hs = put-u16(pos, TLS-SIG-RSA-PSS-RSAE-SHA256)
 
     {
 
@@ -2223,7 +2223,7 @@ conn.send-client-hello = () (self, ok bool) {
 
         -> _
     }
-    put-u16(hs, pos, TLS-SIG-ECDSA-SECP256R1-SHA256)
+    hs = put-u16(pos, TLS-SIG-ECDSA-SECP256R1-SHA256)
 
     {
 
@@ -2234,7 +2234,7 @@ conn.send-client-hello = () (self, ok bool) {
 
         -> _
     }
-    put-u16(hs, pos, TLS-SIG-RSA-PSS-RSAE-SHA384)
+    hs = put-u16(pos, TLS-SIG-RSA-PSS-RSAE-SHA384)
 
     {
 
@@ -2245,7 +2245,7 @@ conn.send-client-hello = () (self, ok bool) {
 
         -> _
     }
-    put-u16(hs, pos, TLS-SIG-ECDSA-SECP384R1-SHA384)
+    hs = put-u16(pos, TLS-SIG-ECDSA-SECP384R1-SHA384)
 
     {
 
@@ -2256,7 +2256,7 @@ conn.send-client-hello = () (self, ok bool) {
 
         -> _
     }
-    put-u16(hs, pos, TLS-SIG-RSA-PSS-RSAE-SHA512)
+    hs = put-u16(pos, TLS-SIG-RSA-PSS-RSAE-SHA512)
 
     {
 
@@ -2267,7 +2267,7 @@ conn.send-client-hello = () (self, ok bool) {
 
         -> _
     }
-    put-u16(hs, pos, TLS-SIG-ECDSA-SECP521R1-SHA512)
+    hs = put-u16(pos, TLS-SIG-ECDSA-SECP521R1-SHA512)
 
     {
 
@@ -2278,7 +2278,7 @@ conn.send-client-hello = () (self, ok bool) {
 
         -> _
     }
-    put-u16(hs, pos, TLS-SIG-RSA-PKCS1-SHA256)
+    hs = put-u16(pos, TLS-SIG-RSA-PKCS1-SHA256)
 
     {
 
@@ -2289,7 +2289,7 @@ conn.send-client-hello = () (self, ok bool) {
 
         -> _
     }
-    put-u16(hs, pos, TLS-SIG-RSA-PKCS1-SHA384)
+    hs = put-u16(pos, TLS-SIG-RSA-PKCS1-SHA384)
 
     {
 
@@ -2300,7 +2300,7 @@ conn.send-client-hello = () (self, ok bool) {
 
         -> _
     }
-    put-u16(hs, pos, TLS-SIG-RSA-PKCS1-SHA512)
+    hs = put-u16(pos, TLS-SIG-RSA-PKCS1-SHA512)
 
     {
 
@@ -2320,7 +2320,7 @@ conn.send-client-hello = () (self, ok bool) {
 
         -> 0
     }
-    put-u16(hs, ext-len-pos, ext-total)
+    hs = put-u16(ext-len-pos, ext-total)
 
     ; 填入 length
 
@@ -2330,7 +2330,7 @@ conn.send-client-hello = () (self, ok bool) {
 
         -> 0
     }
-    put-u24(hs, 1, body-len)
+    hs = put-u24(1, body-len)
 
     ; 設定實際長度（否則 send-raw/append-hs 會把 with-len 的尾隨 0 位元組一併送出，
     ; 伺服器會把它們當成下一個交握訊息 → fatal unexpected_message）
@@ -2374,7 +2374,7 @@ conn.read-server-hello = () (self, ok bool) {
     buf []byte = with-len(16400)
     ct = 0
     rlen = 0
-    ct, rlen = read-record(.fd, buf)
+    buf, ct, rlen = read-record(.fd)
     ct != TLS-CT-HANDSHAKE -> return
 
     ; 追加到交握緩衝區（只追加 handshake 資料部分，跳過 5-byte record header）
@@ -2486,7 +2486,7 @@ conn.read-certificate = (cert-out []byte) (self, ok bool) {
     buf []byte = with-len(16400)
     ct = 0
     rlen = 0
-    ct, rlen = read-record(.fd, buf)
+    buf, ct, rlen = read-record(.fd)
     ct != TLS-CT-HANDSHAKE -> return
     .append-hs-from(buf, 5, rlen)
 
@@ -2574,7 +2574,7 @@ conn.read-server-key-exchange = () (self, ok bool) {
     buf []byte = with-len(16400)
     ct = 0
     rlen = 0
-    ct, rlen = read-record(.fd, buf)
+    buf, ct, rlen = read-record(.fd)
     ct != TLS-CT-HANDSHAKE -> return
     .append-hs-from(buf, 5, rlen)
 
@@ -2685,7 +2685,7 @@ conn.read-server-hello-done = () (self, ok bool) {
     buf []byte = with-len(16400)
     ct = 0
     rlen = 0
-    ct, rlen = read-record(.fd, buf)
+    buf, ct, rlen = read-record(.fd)
     ct != TLS-CT-HANDSHAKE -> return
     .append-hs-from(buf, 5, rlen)
 
@@ -2714,7 +2714,7 @@ conn.send-client-key-exchange = (premaster []byte, cert []byte) (self, ok bool) 
 
                 -> _
             }
-            put-u24(hs, 1, 66)
+            hs = put-u24(1, 66)
 
             hs[4]: {
                 ok -> it = 65
@@ -2748,7 +2748,7 @@ conn.send-client-key-exchange = (premaster []byte, cert []byte) (self, ok bool) 
 
             -> _
         }
-        put-u24(hs, 1, 33)
+        hs = put-u24(1, 33)
 
         hs[4]: {
             ok -> it = 32
@@ -2803,10 +2803,10 @@ conn.send-client-key-exchange = (premaster []byte, cert []byte) (self, ok bool) 
 
         -> _
     }
-    put-u24(hs, 1, body-len)
+    hs = put-u24(1, body-len)
 
     ; encrypted premaster length
-    put-u16(hs, 4, enc-premaster.len())
+    hs = put-u16(4, enc-premaster.len())
 
     ; encrypted premaster
     i <- [0..enc-premaster.len()): {
@@ -2896,7 +2896,7 @@ conn.send-finished = () (self, ok bool) {
 
         -> _
     }
-    put-u24(hs, 1, TLS-FINISHED-SIZE)
+    hs = put-u24(1, TLS-FINISHED-SIZE)
     i <- [0..TLS-FINISHED-SIZE): {
         {
 
@@ -2924,7 +2924,7 @@ conn.read-change-cipher-spec = () (ok bool) {
     buf []byte = with-len(16400)
     ct = 0
     rlen = 0
-    ct, rlen = read-record(.fd, buf)
+    buf, ct, rlen = read-record(.fd)
     ct != TLS-CT-CCS -> return
     rlen != 1 -> return
     ccs-value = buf[5]: {
@@ -2945,7 +2945,7 @@ conn.read-finished = () (self, ok bool) {
     buf []byte = with-len(16400)
     ct = 0
     rlen = 0
-    ct, rlen = read-record(.fd, buf)
+    buf, ct, rlen = read-record(.fd)
     ct != TLS-CT-HANDSHAKE -> return
 
     ; 解密
@@ -3320,7 +3320,7 @@ conn.send-client-hello-13 = () (self, ok bool) {
     pos = 4
 
     ; version = 0x0303（TLS 1.2，相容性）
-    put-u16(hs, pos, TLS-VERSION)
+    hs = put-u16(pos, TLS-VERSION)
 
     {
 
@@ -3390,7 +3390,7 @@ conn.send-client-hello-13 = () (self, ok bool) {
     }
 
     ; cipher_suites: 6 suites = 12 bytes
-    put-u16(hs, pos, 12)
+    hs = put-u16(pos, 12)
 
     {
 
@@ -3403,7 +3403,7 @@ conn.send-client-hello-13 = () (self, ok bool) {
     }
 
     ; TLS_AES_128_GCM_SHA256 (TLS 1.3, 0x1301)
-    put-u16(hs, pos, TLS-CIPHER-AES128-GCM-SHA256)
+    hs = put-u16(pos, TLS-CIPHER-AES128-GCM-SHA256)
 
     {
 
@@ -3416,7 +3416,7 @@ conn.send-client-hello-13 = () (self, ok bool) {
     }
 
     ; TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256 (TLS 1.2, 0xC02F)
-    put-u16(hs, pos, TLS-CIPHER-ECDHE-RSA-AES128-GCM-SHA256)
+    hs = put-u16(pos, TLS-CIPHER-ECDHE-RSA-AES128-GCM-SHA256)
 
     {
 
@@ -3429,7 +3429,7 @@ conn.send-client-hello-13 = () (self, ok bool) {
     }
 
     ; TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256 (TLS 1.2, 0xC02B)
-    put-u16(hs, pos, TLS-CIPHER-ECDHE-ECDSA-AES128-GCM-SHA256)
+    hs = put-u16(pos, TLS-CIPHER-ECDHE-ECDSA-AES128-GCM-SHA256)
 
     {
 
@@ -3442,7 +3442,7 @@ conn.send-client-hello-13 = () (self, ok bool) {
     }
 
     ; TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA256 (TLS 1.2, 0xC027)
-    put-u16(hs, pos, TLS-CIPHER-ECDHE-RSA-AES128-CBC-SHA256)
+    hs = put-u16(pos, TLS-CIPHER-ECDHE-RSA-AES128-CBC-SHA256)
 
     {
 
@@ -3455,7 +3455,7 @@ conn.send-client-hello-13 = () (self, ok bool) {
     }
 
     ; TLS_ECDHE_ECDSA_WITH_AES_128_CBC_SHA256 (TLS 1.2, 0xC023)
-    put-u16(hs, pos, TLS-CIPHER-ECDHE-ECDSA-AES128-CBC-SHA256)
+    hs = put-u16(pos, TLS-CIPHER-ECDHE-ECDSA-AES128-CBC-SHA256)
 
     {
 
@@ -3468,7 +3468,7 @@ conn.send-client-hello-13 = () (self, ok bool) {
     }
 
     ; TLS_RSA_WITH_AES_128_CBC_SHA256 (TLS 1.2, 0x003C)
-    put-u16(hs, pos, TLS-CIPHER-RSA-AES128-CBC-SHA256)
+    hs = put-u16(pos, TLS-CIPHER-RSA-AES128-CBC-SHA256)
 
     {
 
@@ -3529,7 +3529,7 @@ conn.send-client-hello-13 = () (self, ok bool) {
     }
 
     ; 擴展 1: supported_versions (43)
-    put-u16(hs, pos, TLS-EXT-SUPPORTED-VERSIONS)
+    hs = put-u16(pos, TLS-EXT-SUPPORTED-VERSIONS)
 
     {
 
@@ -3542,7 +3542,7 @@ conn.send-client-hello-13 = () (self, ok bool) {
     }
 
     ; ext data length = 3
-    put-u16(hs, pos, 3)
+    hs = put-u16(pos, 3)
 
     {
 
@@ -3573,7 +3573,7 @@ conn.send-client-hello-13 = () (self, ok bool) {
     }
 
     ; TLS 1.3 = 0x0304
-    put-u16(hs, pos, TLS-VERSION-1-3)
+    hs = put-u16(pos, TLS-VERSION-1-3)
 
     {
 
@@ -3586,7 +3586,7 @@ conn.send-client-hello-13 = () (self, ok bool) {
     }
 
     ; 擴展 2: supported_groups (10) — x25519 + secp256r1（ECDSA 套件資格所需；key_share 仍僅 x25519）
-    put-u16(hs, pos, TLS-EXT-SUPPORTED-GROUPS)
+    hs = put-u16(pos, TLS-EXT-SUPPORTED-GROUPS)
 
     {
 
@@ -3599,7 +3599,7 @@ conn.send-client-hello-13 = () (self, ok bool) {
     }
 
     ; ext data length = 6（列表長度 2 + 曲線 2×2）
-    put-u16(hs, pos, 6)
+    hs = put-u16(pos, 6)
 
     {
 
@@ -3612,7 +3612,7 @@ conn.send-client-hello-13 = () (self, ok bool) {
     }
 
     ; groups list length = 4
-    put-u16(hs, pos, 4)
+    hs = put-u16(pos, 4)
 
     {
 
@@ -3625,7 +3625,7 @@ conn.send-client-hello-13 = () (self, ok bool) {
     }
 
     ; x25519 = 0x001D
-    put-u16(hs, pos, TLS-GROUP-X25519)
+    hs = put-u16(pos, TLS-GROUP-X25519)
 
     {
 
@@ -3638,7 +3638,7 @@ conn.send-client-hello-13 = () (self, ok bool) {
     }
 
     ; secp256r1 = 0x0017
-    put-u16(hs, pos, TLS-GROUP-SECP256R1)
+    hs = put-u16(pos, TLS-GROUP-SECP256R1)
 
     {
 
@@ -3651,7 +3651,7 @@ conn.send-client-hello-13 = () (self, ok bool) {
     }
 
     ; 擴展: ec_point_formats (11) — TLS 1.2 ECDHE fallback 需要
-    put-u16(hs, pos, TLS-EXT-EC-POINT-FORMATS)
+    hs = put-u16(pos, TLS-EXT-EC-POINT-FORMATS)
 
     {
 
@@ -3664,7 +3664,7 @@ conn.send-client-hello-13 = () (self, ok bool) {
     }
 
     ; ext data length = 2（列表長度 1 + 格式 1）
-    put-u16(hs, pos, 2)
+    hs = put-u16(pos, 2)
 
     {
 
@@ -3713,7 +3713,7 @@ conn.send-client-hello-13 = () (self, ok bool) {
     }
 
     ; 擴展 3: signature_algorithms (13)
-    put-u16(hs, pos, TLS-EXT-SIGNATURE-ALGORITHMS)
+    hs = put-u16(pos, TLS-EXT-SIGNATURE-ALGORITHMS)
 
     {
 
@@ -3726,7 +3726,7 @@ conn.send-client-hello-13 = () (self, ok bool) {
     }
 
     ; 9 個演算法 = 18 bytes; ext data length = 2 (list len) + 18 = 20
-    put-u16(hs, pos, 20)
+    hs = put-u16(pos, 20)
 
     {
 
@@ -3739,7 +3739,7 @@ conn.send-client-hello-13 = () (self, ok bool) {
     }
 
     ; sig algs list length = 18
-    put-u16(hs, pos, 18)
+    hs = put-u16(pos, 18)
 
     {
 
@@ -3752,7 +3752,7 @@ conn.send-client-hello-13 = () (self, ok bool) {
     }
 
     ; 依優先順序：RSA-PSS（現代首選）> ECDSA > RSA-PKCS1
-    put-u16(hs, pos, TLS-SIG-RSA-PSS-RSAE-SHA256)
+    hs = put-u16(pos, TLS-SIG-RSA-PSS-RSAE-SHA256)
 
     {
 
@@ -3763,7 +3763,7 @@ conn.send-client-hello-13 = () (self, ok bool) {
 
         -> _
     }
-    put-u16(hs, pos, TLS-SIG-ECDSA-SECP256R1-SHA256)
+    hs = put-u16(pos, TLS-SIG-ECDSA-SECP256R1-SHA256)
 
     {
 
@@ -3774,7 +3774,7 @@ conn.send-client-hello-13 = () (self, ok bool) {
 
         -> _
     }
-    put-u16(hs, pos, TLS-SIG-RSA-PSS-RSAE-SHA384)
+    hs = put-u16(pos, TLS-SIG-RSA-PSS-RSAE-SHA384)
 
     {
 
@@ -3785,7 +3785,7 @@ conn.send-client-hello-13 = () (self, ok bool) {
 
         -> _
     }
-    put-u16(hs, pos, TLS-SIG-ECDSA-SECP384R1-SHA384)
+    hs = put-u16(pos, TLS-SIG-ECDSA-SECP384R1-SHA384)
 
     {
 
@@ -3796,7 +3796,7 @@ conn.send-client-hello-13 = () (self, ok bool) {
 
         -> _
     }
-    put-u16(hs, pos, TLS-SIG-RSA-PSS-RSAE-SHA512)
+    hs = put-u16(pos, TLS-SIG-RSA-PSS-RSAE-SHA512)
 
     {
 
@@ -3807,7 +3807,7 @@ conn.send-client-hello-13 = () (self, ok bool) {
 
         -> _
     }
-    put-u16(hs, pos, TLS-SIG-ECDSA-SECP521R1-SHA512)
+    hs = put-u16(pos, TLS-SIG-ECDSA-SECP521R1-SHA512)
 
     {
 
@@ -3818,7 +3818,7 @@ conn.send-client-hello-13 = () (self, ok bool) {
 
         -> _
     }
-    put-u16(hs, pos, TLS-SIG-RSA-PKCS1-SHA256)
+    hs = put-u16(pos, TLS-SIG-RSA-PKCS1-SHA256)
 
     {
 
@@ -3829,7 +3829,7 @@ conn.send-client-hello-13 = () (self, ok bool) {
 
         -> _
     }
-    put-u16(hs, pos, TLS-SIG-RSA-PKCS1-SHA384)
+    hs = put-u16(pos, TLS-SIG-RSA-PKCS1-SHA384)
 
     {
 
@@ -3840,7 +3840,7 @@ conn.send-client-hello-13 = () (self, ok bool) {
 
         -> _
     }
-    put-u16(hs, pos, TLS-SIG-RSA-PKCS1-SHA512)
+    hs = put-u16(pos, TLS-SIG-RSA-PKCS1-SHA512)
 
     {
 
@@ -3853,7 +3853,7 @@ conn.send-client-hello-13 = () (self, ok bool) {
     }
 
     ; 擴展 4: key_share (51)
-    put-u16(hs, pos, TLS-EXT-KEY-SHARE)
+    hs = put-u16(pos, TLS-EXT-KEY-SHARE)
 
     {
 
@@ -3866,7 +3866,7 @@ conn.send-client-hello-13 = () (self, ok bool) {
     }
 
     ; ext data length = 2 (client_shares_len) + 2 (group) + 2 (key_len) + 32 (key) = 38
-    put-u16(hs, pos, 38)
+    hs = put-u16(pos, 38)
 
     {
 
@@ -3879,7 +3879,7 @@ conn.send-client-hello-13 = () (self, ok bool) {
     }
 
     ; client key shares length = 2 (group) + 2 (key_len) + 32 (key) = 36
-    put-u16(hs, pos, 36)
+    hs = put-u16(pos, 36)
 
     {
 
@@ -3892,7 +3892,7 @@ conn.send-client-hello-13 = () (self, ok bool) {
     }
 
     ; group = x25519
-    put-u16(hs, pos, TLS-GROUP-X25519)
+    hs = put-u16(pos, TLS-GROUP-X25519)
 
     {
 
@@ -3905,7 +3905,7 @@ conn.send-client-hello-13 = () (self, ok bool) {
     }
 
     ; key = 32 bytes
-    put-u16(hs, pos, 32)
+    hs = put-u16(pos, 32)
 
     {
 
@@ -3941,7 +3941,7 @@ conn.send-client-hello-13 = () (self, ok bool) {
     }
 
     ; 擴展 5: server_name (SNI, 0) — 必須包含，否則伺服器可能拒絕
-    put-u16(hs, pos, 0)
+    hs = put-u16(pos, 0)
 
     {
 
@@ -3957,7 +3957,7 @@ conn.send-client-hello-13 = () (self, ok bool) {
 
     #{overflow=wrap}
     sni-ext-len = 5 + .host.len-bytes()
-    put-u16(hs, pos, sni-ext-len)
+    hs = put-u16(pos, sni-ext-len)
 
     {
 
@@ -3973,7 +3973,7 @@ conn.send-client-hello-13 = () (self, ok bool) {
 
     #{overflow=wrap}
     sni-list-len = 3 + .host.len-bytes()
-    put-u16(hs, pos, sni-list-len)
+    hs = put-u16(pos, sni-list-len)
 
     {
 
@@ -4004,7 +4004,7 @@ conn.send-client-hello-13 = () (self, ok bool) {
     }
 
     ; name length
-    put-u16(hs, pos, .host.len-bytes())
+    hs = put-u16(pos, .host.len-bytes())
 
     {
 
@@ -4038,7 +4038,7 @@ conn.send-client-hello-13 = () (self, ok bool) {
 
         -> 0
     }
-    put-u16(hs, ext-len-pos, ext-total)
+    hs = put-u16(ext-len-pos, ext-total)
 
     ; 填入 handshake message length
 
@@ -4048,7 +4048,7 @@ conn.send-client-hello-13 = () (self, ok bool) {
 
         -> 0
     }
-    put-u24(hs, 1, body-len)
+    hs = put-u24(1, body-len)
 
     ; 設定實際長度
     hs.truncate(pos)
@@ -4081,7 +4081,7 @@ conn.read-server-hello-13 = () (self, ok bool) {
     buf []byte = with-len(16400)
     ct = 0
     rlen = 0
-    ct, rlen = read-record(.fd, buf)
+    buf, ct, rlen = read-record(.fd)
     ct != TLS-CT-HANDSHAKE -> {
         ct == 21 -> {
 
@@ -4647,12 +4647,12 @@ conn.encrypt-record-13 = (ct i64, data []byte, key [16]byte, iv [12]byte, seq i6
 
         -> _
     }
-    put-u16(aad, 1, TLS-VERSION)
+    aad = put-u16(1, TLS-VERSION)
 
     ; 密文長度 = plain_len + 16 (tag)
 
     #{overflow=wrap}
-    put-u16(aad, 3, plain-len + 16)
+    aad = put-u16(3, plain-len + 16)
     aad.truncate(5)
 
     ; AES-128-GCM 加密
@@ -4672,8 +4672,8 @@ conn.encrypt-record-13 = (ct i64, data []byte, key [16]byte, iv [12]byte, seq i6
 
         -> _
     }
-    put-u16(rec, 1, TLS-VERSION)
-    put-u16(rec, 3, rec-len)
+    rec = put-u16(1, TLS-VERSION)
+    rec = put-u16(3, rec-len)
     i <- [0..rec-len): {
         {
 
@@ -4819,7 +4819,7 @@ conn.read-encrypted-record-13 = (key [16]byte, iv [12]byte, seq i64) (ct i64, ou
     rec []byte = with-len(16640)
     r-ct = 0
     rlen = 0
-    r-ct, rlen = read-record(.fd, rec)
+    rec, r-ct, rlen = read-record(.fd)
     r-ct < 0 -> return
 
     ; CCS (content type 20) 是 TLS 1.3 middlebox compatibility 的 dummy 記錄，
@@ -4827,7 +4827,7 @@ conn.read-encrypted-record-13 = (key [16]byte, iv [12]byte, seq i64) (ct i64, ou
     ; 注意：使用 break-if 模式避免在沒有 CCS 時多讀一筆記錄
     (r-ct == TLS-CT-CCS) {
         r-ct != TLS-CT-CCS -> break
-        r-ct, rlen = read-record(.fd, rec)
+        rec, r-ct, rlen = read-record(.fd)
         r-ct < 0 -> return
     }
     ct, out = .decrypt-record-13(rec, key, iv, seq)
@@ -5143,7 +5143,7 @@ conn.send-finished-13 = () (self, ok bool) {
 
         -> _
     }
-    put-u24(hs, 1, 32)
+    hs = put-u24(1, 32)
     i <- [0..32): {
         {
 
@@ -5455,7 +5455,7 @@ conn.recv = (buf str, n i64) (self, read-n i64) {
                 rec []byte = with-len(16640)
                 r-ct = 0
                 rlen = 0
-                r-ct, rlen = read-record(.fd, rec)
+                rec, r-ct, rlen = read-record(.fd)
                 {
                     r-ct < 0 -> return
 
@@ -5495,7 +5495,7 @@ conn.recv = (buf str, n i64) (self, read-n i64) {
             rec []byte = with-len(16640)
             ct = 0
             rlen = 0
-            ct, rlen = read-record(.fd, rec)
+            rec, ct, rlen = read-record(.fd)
             ct < 0 -> return
             d-ct, plain = .decrypt-record(rec, TLS-CT-APP-DATA)
             d-ct < 0 -> return
@@ -5686,7 +5686,7 @@ server-conn.read-client-hello = () (self, ok bool) {
     buf []byte = with-len(16400)
     ct = 0
     rlen = 0
-    ct, rlen = read-record(.fd, buf)
+    buf, ct, rlen = read-record(.fd)
     ct != TLS-CT-HANDSHAKE -> return
 
     ; 追加到交握緩衝區（跳過 5-byte record header）
@@ -6014,7 +6014,7 @@ server-conn.send-server-hello = () (self, ok bool) {
     pos = 4; 跳過 type(1)+length(3)
 
     ; version = 0x0303
-    put-u16(hs, pos, TLS-VERSION)
+    hs = put-u16(pos, TLS-VERSION)
 
     {
 
@@ -6084,7 +6084,7 @@ server-conn.send-server-hello = () (self, ok bool) {
     }
 
     ; cipher_suite = TLS_RSA_WITH_AES_128_CBC_SHA256
-    put-u16(hs, pos, TLS-CIPHER-RSA-AES128-CBC-SHA256)
+    hs = put-u16(pos, TLS-CIPHER-RSA-AES128-CBC-SHA256)
 
     {
 
@@ -6122,7 +6122,7 @@ server-conn.send-server-hello = () (self, ok bool) {
 
         -> 0
     }
-    put-u24(hs, 1, body-len)
+    hs = put-u24(1, body-len)
     hs.truncate(pos)
     .append-hs(hs)
     send-raw(.fd, TLS-CT-HANDSHAKE, hs)
@@ -6151,14 +6151,14 @@ server-conn.send-certificate = () (self, ok bool) {
 
     #{overflow=wrap}
     body-len = 3 + 3 + cert-len
-    put-u24(hs, 1, body-len)
+    hs = put-u24(1, body-len)
 
     ; total certs length
     #{overflow=wrap}
-    put-u24(hs, 4, 3 + cert-len)
+    hs = put-u24(4, 3 + cert-len)
 
     ; first cert length
-    put-u24(hs, 7, cert-len)
+    hs = put-u24(7, cert-len)
 
     ; cert data
     i <- [0..cert-len): {
@@ -6192,7 +6192,7 @@ server-conn.send-server-hello-done = () (self, ok bool) {
 
         -> _
     }
-    put-u24(hs, 1, 0)
+    hs = put-u24(1, 0)
     hs.truncate(4)
     .append-hs(hs)
     send-raw(.fd, TLS-CT-HANDSHAKE, hs)
@@ -6346,7 +6346,7 @@ server-conn.read-client-key-exchange = () (self, ok bool) {
     buf []byte = with-len(16400)
     ct = 0
     rlen = 0
-    ct, rlen = read-record(.fd, buf)
+    buf, ct, rlen = read-record(.fd)
     ct != TLS-CT-HANDSHAKE -> return
     .append-hs-from(buf, 5, rlen)
 
@@ -6545,8 +6545,8 @@ server-conn.encrypt-record = (ct i64, data []byte) (self, ok bool) {
 
         -> _
     }
-    put-u16(mac-input, 9, TLS-VERSION)
-    put-u16(mac-input, 11, n)
+    mac-input = put-u16(9, TLS-VERSION)
+    mac-input = put-u16(11, n)
     i <- [0..n): {
         {
 
@@ -6634,8 +6634,8 @@ server-conn.encrypt-record = (ct i64, data []byte) (self, ok bool) {
 
         -> _
     }
-    put-u16(rec, 1, TLS-VERSION)
-    put-u16(rec, 3, rec-len)
+    rec = put-u16(1, TLS-VERSION)
+    rec = put-u16(3, rec-len)
     i <- [0..16): {
 
         #{overflow=wrap}
@@ -6755,8 +6755,8 @@ server-conn.decrypt-record = (buf []byte, expected-ct i64) (self, ct i64, out []
 
         -> _
     }
-    put-u16(mac-input, 9, TLS-VERSION)
-    put-u16(mac-input, 11, data-len)
+    mac-input = put-u16(9, TLS-VERSION)
+    mac-input = put-u16(11, data-len)
     i <- [0..data-len): {
         {
 
@@ -6861,7 +6861,7 @@ server-conn.read-change-cipher-spec = () (ok bool) {
     buf []byte = with-len(16400)
     ct = 0
     rlen = 0
-    ct, rlen = read-record(.fd, buf)
+    buf, ct, rlen = read-record(.fd)
     ct != TLS-CT-CCS -> return
     rlen != 1 -> return
     ccs-value = buf[5]: {
@@ -6882,7 +6882,7 @@ server-conn.read-finished = () (self, ok bool) {
     buf []byte = with-len(16400)
     ct = 0
     rlen = 0
-    ct, rlen = read-record(.fd, buf)
+    buf, ct, rlen = read-record(.fd)
     ct != TLS-CT-HANDSHAKE -> return
 
     ; 解密
@@ -6951,7 +6951,7 @@ server-conn.send-finished = () (self, ok bool) {
 
         -> _
     }
-    put-u24(hs, 1, TLS-FINISHED-SIZE)
+    hs = put-u24(1, TLS-FINISHED-SIZE)
     i <- [0..TLS-FINISHED-SIZE): {
         {
 
@@ -7070,7 +7070,7 @@ server-conn.send-server-hello-13 = () (self, ok bool) {
     pos = 4
 
     ; version = 0x0303（legacy）
-    put-u16(hs, pos, TLS-VERSION)
+    hs = put-u16(pos, TLS-VERSION)
 
     {
 
@@ -7140,7 +7140,7 @@ server-conn.send-server-hello-13 = () (self, ok bool) {
     }
 
     ; cipher_suite = TLS_AES_128_GCM_SHA256 (0x1301)
-    put-u16(hs, pos, TLS-CIPHER-AES128-GCM-SHA256)
+    hs = put-u16(pos, TLS-CIPHER-AES128-GCM-SHA256)
 
     {
 
@@ -7184,7 +7184,7 @@ server-conn.send-server-hello-13 = () (self, ok bool) {
     }
 
     ; 擴展 1: supported_versions (43)
-    put-u16(hs, pos, TLS-EXT-SUPPORTED-VERSIONS)
+    hs = put-u16(pos, TLS-EXT-SUPPORTED-VERSIONS)
 
     {
 
@@ -7195,7 +7195,7 @@ server-conn.send-server-hello-13 = () (self, ok bool) {
 
         -> _
     }
-    put-u16(hs, pos, 2)
+    hs = put-u16(pos, 2)
 
     {
 
@@ -7206,7 +7206,7 @@ server-conn.send-server-hello-13 = () (self, ok bool) {
 
         -> _
     }
-    put-u16(hs, pos, TLS-VERSION-1-3)
+    hs = put-u16(pos, TLS-VERSION-1-3)
 
     {
 
@@ -7219,7 +7219,7 @@ server-conn.send-server-hello-13 = () (self, ok bool) {
     }
 
     ; 擴展 2: key_share (51)
-    put-u16(hs, pos, TLS-EXT-KEY-SHARE)
+    hs = put-u16(pos, TLS-EXT-KEY-SHARE)
 
     {
 
@@ -7232,7 +7232,7 @@ server-conn.send-server-hello-13 = () (self, ok bool) {
     }
 
     ; ext data length = 2 (group) + 2 (key_len) + 32 (key) = 36
-    put-u16(hs, pos, 36)
+    hs = put-u16(pos, 36)
 
     {
 
@@ -7243,7 +7243,7 @@ server-conn.send-server-hello-13 = () (self, ok bool) {
 
         -> _
     }
-    put-u16(hs, pos, TLS-GROUP-X25519)
+    hs = put-u16(pos, TLS-GROUP-X25519)
 
     {
 
@@ -7254,7 +7254,7 @@ server-conn.send-server-hello-13 = () (self, ok bool) {
 
         -> _
     }
-    put-u16(hs, pos, 32)
+    hs = put-u16(pos, 32)
 
     {
 
@@ -7297,7 +7297,7 @@ server-conn.send-server-hello-13 = () (self, ok bool) {
 
         -> 0
     }
-    put-u16(hs, ext-len-pos, ext-total)
+    hs = put-u16(ext-len-pos, ext-total)
 
     ; 填入 handshake message length
     #{overflow=wrap}
@@ -7306,7 +7306,7 @@ server-conn.send-server-hello-13 = () (self, ok bool) {
 
         -> 0
     }
-    put-u24(hs, 1, body-len)
+    hs = put-u24(1, body-len)
     hs.truncate(pos)
 
     ; 追加到交握緩衝區
@@ -7672,10 +7672,10 @@ server-conn.encrypt-record-13 = (ct i64, data []byte, key [16]byte, iv [12]byte,
 
         -> _
     }
-    put-u16(aad, 1, TLS-VERSION)
+    aad = put-u16(1, TLS-VERSION)
 
     #{overflow=wrap}
-    put-u16(aad, 3, plain-len + 16)
+    aad = put-u16(3, plain-len + 16)
     aad.truncate(5)
 
     ; AES-128-GCM 加密
@@ -7694,8 +7694,8 @@ server-conn.encrypt-record-13 = (ct i64, data []byte, key [16]byte, iv [12]byte,
 
         -> _
     }
-    put-u16(rec, 1, TLS-VERSION)
-    put-u16(rec, 3, rec-len)
+    rec = put-u16(1, TLS-VERSION)
+    rec = put-u16(3, rec-len)
     i <- [0..rec-len): {
         {
 
@@ -7840,13 +7840,13 @@ server-conn.read-encrypted-record-13 = (key [16]byte, iv [12]byte, seq i64) (ct 
     rec []byte = with-len(16400)
     r-ct = 0
     rlen = 0
-    r-ct, rlen = read-record(.fd, rec)
+    rec, r-ct, rlen = read-record(.fd)
     r-ct < 0 -> return
 
     ; CCS (content type 20) 為 middlebox compat，跳過後讀取下一筆
     (r-ct == TLS-CT-CCS) {
         r-ct != TLS-CT-CCS -> break
-        r-ct, rlen = read-record(.fd, rec)
+        rec, r-ct, rlen = read-record(.fd)
         r-ct < 0 -> return
     }
     ct, out = .decrypt-record-13(rec, key, iv, seq)
@@ -7966,8 +7966,8 @@ server-conn.send-encrypted-extensions-13 = () (self, ok bool) {
 
         -> _
     }
-    put-u24(hs, 1, 2)
-    put-u16(hs, 4, 0)
+    hs = put-u24(1, 2)
+    hs = put-u16(4, 0)
     hs.truncate(6)
 
     ; 追加到交握緩衝區
@@ -8006,7 +8006,7 @@ server-conn.send-certificate-13 = () (self, ok bool) {
 
     #{overflow=wrap}
     body-len = 1 + 3 + 3 + cert-len + 2
-    put-u24(hs, 1, body-len)
+    hs = put-u24(1, body-len)
 
     ; certificate_request_context length = 0
     hs[4]: {
@@ -8018,10 +8018,10 @@ server-conn.send-certificate-13 = () (self, ok bool) {
     ; certificate_list length = 3 + cert-len + 2
 
     #{overflow=wrap}
-    put-u24(hs, 5, 3 + cert-len + 2)
+    hs = put-u24(5, 3 + cert-len + 2)
 
     ; first cert length
-    put-u24(hs, 8, cert-len)
+    hs = put-u24(8, cert-len)
 
     ; cert data
     i <- [0..cert-len): {
@@ -8040,7 +8040,7 @@ server-conn.send-certificate-13 = () (self, ok bool) {
 
     ; extensions length = 0
     #{overflow=wrap}
-    put-u16(hs, 11 + cert-len, 0)
+    hs = put-u16(11 + cert-len, 0)
     hs.truncate(hs-len)
 
     ; 追加到交握緩衝區
@@ -8096,7 +8096,7 @@ server-conn.send-finished-13 = () (self, ok bool) {
 
         -> _
     }
-    put-u24(hs, 1, 32)
+    hs = put-u24(1, 32)
     i <- [0..32): {
         {
 
@@ -8354,7 +8354,7 @@ server-conn.recv = (buf str, n i64) (self, read-n i64) {
             rec-buf []byte = with-len(16400)
             ct = 0
             rlen = 0
-            ct, rlen = read-record(.fd, rec-buf)
+            rec-buf, ct, rlen = read-record(.fd)
             ct != TLS-CT-APP-DATA -> return
             d-ct, plain = .decrypt-record(rec-buf, TLS-CT-APP-DATA)
             d-ct < 0 -> return

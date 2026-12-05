@@ -1258,11 +1258,6 @@ byte es un tipo distinto y no un alias de u8, así que []byte.len no se instanci
 Devuelve un slice nuevo
 
 `
-  'bytes.to-str': `
-[]byte.to-str: copia byte a byte 1:1 (mantiene la semántica del original []byte.to-str).
-Para cuando buf ya es un flujo UTF-8 legal (lectura de archivo / salida de subproceso); no hace falta recodificar por punto de código.
-Esta función equivale al []byte.to-str de la versión anterior.
-`
   'bytes.to-chars': `
 ⚠️ Limitación del compilador: actualmente tanto el backend legacy como el MIR tienen soporte incompleto de slices []char (elementos i32)
 (a diferencia de []byte / []i64, el len/cap/stride de []char tiene errores latentes en codegen,
@@ -1274,6 +1269,11 @@ Si solo hace falta el resultado final «byte→punto de código→cadena UTF-8»
   'bytes.to-hex-lower': '[]byte.to-hex-lower: codifica un []byte como cadena hexadecimal en minúsculas'
   'bytes.to-i64-be': '[]byte.to-i64-be: convierte bytes big-endian en un int64 (de 1 a 8 bytes)'
   'bytes.to-i64-le': '[]byte.to-i64-le: convierte bytes little-endian en un int64 (de 1 a 8 bytes)'
+  'bytes.to-str': `
+[]byte.to-str: copia byte a byte 1:1 (mantiene la semántica del original []byte.to-str).
+Para cuando buf ya es un flujo UTF-8 legal (lectura de archivo / salida de subproceso); no hace falta recodificar por punto de código.
+Esta función equivale al []byte.to-str de la versión anterior.
+`
   'bytes.to-txt': `
 []byte.to-txt: convierte []byte a txt (truncado a 255 bytes)
 Devuelve out: la estructura txt fija de 256 bytes
@@ -4319,6 +4319,26 @@ method: método HTTP (GET, POST, PUT, DELETE, PATCH etc.)
 url: URL completa
 body: cuerpo de la petición (GET/DELETE pueden pasar una cadena vacía)
 `
+  'http.request.set-api-key': `
+Añade a la petición una cabecera API Key
+req: estructura de la petición
+header-name: nombre de la cabecera (p. ej. 'X-API-Key')
+api-key: clave API
+Retorno ok = true = éxito
+`
+  'http.request.set-basic-auth': `
+Añade a la petición una cabecera de autenticación HTTP Basic
+req: estructura de la petición
+user: nombre de usuario
+password: contraseña
+Retorno ok = true = éxito
+`
+  'http.request.set-bearer-auth': `
+Añade a la petición una cabecera de autenticación Bearer Token
+req: estructura de la petición
+token: token Bearer
+Retorno ok = true = éxito
+`
   'http.response': `
 response: respuesta HTTP
 status-code: código de estado (p. ej. 200, 404)
@@ -4336,26 +4356,6 @@ Retorno val: ok = valor de la cabecera, nil = no encontrada
   'http.response.parse-headers': `
 Divide la cadena headers en header-names / header-values
 Debe llamarse después de que el campo headers sea rellenado (do / do-req lo llaman automáticamente por dentro)
-`
-  'http.set-api-key': `
-Añade a la petición una cabecera API Key
-req: estructura de la petición
-header-name: nombre de la cabecera (p. ej. 'X-API-Key')
-api-key: clave API
-Retorno ok = true = éxito
-`
-  'http.set-basic-auth': `
-Añade a la petición una cabecera de autenticación HTTP Basic
-req: estructura de la petición
-user: nombre de usuario
-password: contraseña
-Retorno ok = true = éxito
-`
-  'http.set-bearer-auth': `
-Añade a la petición una cabecera de autenticación Bearer Token
-req: estructura de la petición
-token: token Bearer
-Retorno ok = true = éxito
 `
   'http.upload-put': `
 Sube un archivo en flujo (PUT, cuerpo binario crudo)

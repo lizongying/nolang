@@ -1447,16 +1447,14 @@ shs-check-file = (path str, acc []finding) (r []finding) {
         f1 -> {
             r = shs-add(r, path, lineno2, 'S3', 'FFI declaration #{c} is forbidden in SHS')
         }
-        w1, wc1 = shs-find-word(ln2, 'any')
+        w1, _ = shs-find-word(ln2, 'any')
         w1 -> {
             r = shs-add(r, path, lineno2, 'S4', '`any` is forbidden in SHS')
         }
-        w2, wc2 = shs-find-word(ln2, 'obj')
+        w2, _ = shs-find-word(ln2, 'obj')
         w2 -> {
             r = shs-add(r, path, lineno2, 'S4', '`obj` is forbidden in SHS')
         }
-        _ = wc1
-        _ = wc2
     }
 
     ; ── S5：帶 map 欄位的型別不得有方法 ──

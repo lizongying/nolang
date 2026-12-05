@@ -11,6 +11,7 @@ import (
 
 	"github.com/lizongying/nolang/builtin"
 	"github.com/lizongying/nolang/hir"
+	"github.com/lizongying/nolang/i18n"
 	"github.com/lizongying/nolang/parser"
 	"github.com/lizongying/nolang/ty"
 )
@@ -88,6 +89,12 @@ type lowerer struct {
 	mod       *Module
 	b         *Builder
 	funcNames map[string]int32 // nolang function name -> HIR node id
+	// outReadCache memoises "does this callee read a result parameter before
+	// assigning it" (see outReadFlags). Such a callee REQUIRES the borrow: on
+	// the copy-back fallback it would read a zeroed temp and then overwrite the
+	// caller's value with its no-op result, so lowering refuses to compile that
+	// call site instead of emitting a silently-wrong one.
+	outReadCache map[string]outReadInfo
 	// layMod is a module-only codegen used purely for BYTE LAYOUT: option and
 	// enum payload sizes. It exists so hir2mir asks the emitter's own layout
 	// engine (layout.go) instead of re-deriving sizes — the two must agree to
@@ -158,6 +165,12 @@ type lowerer struct {
 	// is the result param's ValueID; the name's current binding (l.locals) is
 	// the freshly built local to write back.
 	shadowedResults map[string]ValueID
+	// shadowAssigned records, per shadowed result, a bool slot that is set to
+	// true on every path that actually assigns the payload. The exit writeback
+	// publishes `ok(payload)` only when that slot is true, so a path that never
+	// ran the assignment leaves whatever the out-param already holds (usually
+	// the nil the prologue stored) instead of publishing a zero payload.
+	shadowAssigned map[string]ValueID
 	// constCache memoizes comptimeFold results for program nodes (env == nil).
 	constCache map[int32]*comptimeVal
 	// comptimePure maps a top-level function name to whether it is safe to
@@ -282,6 +295,14 @@ type lowerer struct {
 	// so the zero value means "not a statement-position call". Set by lowerStmt's
 	// KExprStmt case; consulted by lowerCallArgsWith and bindOutParams.
 	stmtCall int32
+
+	// callOutTargets records caller-side destination slots for a DIRECT call
+	// used as the RHS of an assignment. Nolang's second parameter group is a
+	// writable borrow: `z = f(...)` must lend z itself to f, not allocate a
+	// temporary result slot and copy it back. Keyed by HIR call node id so
+	// nested argument calls cannot consume another call's target metadata.
+	// lowerCall consumes and deletes the entry when emitting the call.
+	callOutTargets map[int32][]ValueID
 
 	// localEnums records the PLAIN enums defined by the program being
 	// compiled (as opposed to std's). It bounds the "resolve a bare variant
@@ -3190,6 +3211,7 @@ func (l *lowerer) lowerFunction(name string, hirID int32) {
 	l.constLocalWrites = map[string]int{}
 	l.reassignedNames = map[string]bool{}
 	l.shadowedResults = map[string]ValueID{}
+	l.shadowAssigned = map[string]ValueID{}
 	l.movedSlots = map[ValueID]bool{}
 	l.paramVals = map[ValueID]bool{}
 	// Build l.locals: each KParam/KResult name maps to its value. The params
@@ -3302,9 +3324,139 @@ func (l *lowerer) writebackShadowedResults() {
 		if !ok || val == NoVal || val == rp {
 			continue
 		}
+		// Publish only a real payload of this result's option type. A `?=`
+		// propagation let (`result = __unwrap_N`, whole option) re-binds the
+		// same name and therefore lands in shadowedResults as well, but its
+		// value is the OPERAND's option (`?json.value` seeding a `?i64`), not
+		// a payload. Publishing it here would wrap it in `ok()` at every
+		// fall-through exit of the function — including paths that never
+		// executed the statement — reading an undefined slot and reporting
+		// `ok(0)` instead of nil (json.pool.get-key on a missing key; the
+		// failure cluster in test-std/src/json.no, noml.no, pool.no, ...).
+		// Those options already reached the out-param through the arm's own
+		// move (codegen's optPropagateState carries tag + boxed err across
+		// payload types), so there is nothing left to publish.
+		if paly := l.resultOptionPayloadRaw(rp); paly != "" {
+			vt := l.valueTypeOf(val)
+			if vt == NoType || vt == l.voidType || l.typeRaw(vt) != paly {
+				continue
+			}
+		}
+		// Publish CONDITIONALLY: only when this path actually assigned the
+		// payload (shadowAssigned). The exit writeback runs on merge blocks that
+		// several paths reach — `url-info.get-query` falls out of its search
+		// loop after `val = nil`, but the last registered payload came from an
+		// arm that never executed, so publishing unconditionally wrapped a
+		// zeroed slot and reported ok('') for a miss. The flag turns the
+		// publish into `if assigned { rp = ok(payload) }`; otherwise rp keeps
+		// whatever whole-option value the body stored (nil, err, ...).
+		if fl, assigned := l.shadowAssigned[name]; assigned && fl != NoVal {
+			keep := l.b.NewBlock("shadow-keep")
+			pub := l.b.NewBlock("shadow-pub")
+			l.b.Terminate(OpCondBr, []ValueID{fl}, []BlockID{pub, keep}, "")
+			l.b.SetBlock(pub)
+			wrapped := l.wrapOptionIfNeeded(l.valueTypeOf(rp), val)
+			l.b.EmitMoveIntoTransfer(rp, wrapped, l.transferForMoveInto(rp, wrapped))
+			l.b.Terminate(OpBr, nil, []BlockID{keep}, "")
+			l.b.SetBlock(keep)
+			continue
+		}
 		val = l.wrapOptionIfNeeded(l.valueTypeOf(rp), val)
 		l.b.EmitMoveIntoTransfer(rp, val, l.transferForMoveInto(rp, val))
 	}
+}
+
+// markShadowAssigned records that this path assigns `val` as the payload of the
+// shadowed result `name`. It allocates the per-name bool slot on first use and
+// stores true into it, so writebackShadowedResults only publishes on paths where
+// the payload was really built. Assignments of a non-payload value (nil / err /
+// a whole option) are ignored — those go straight into the out-param and the
+// publish must not overwrite them.
+func (l *lowerer) markShadowAssigned(name string, val ValueID) {
+	if name == "" || val == NoVal {
+		return
+	}
+	rp, shadowed := l.shadowedResults[name]
+	if !shadowed {
+		return
+	}
+	paly := l.resultOptionPayloadRaw(rp)
+	if paly == "" {
+		return
+	}
+	vt := l.valueTypeOf(val)
+	if vt == NoType || vt == l.voidType || l.typeRaw(vt) != paly {
+		return
+	}
+	bt := l.b.Type("bool")
+	if bt == NoType {
+		return
+	}
+	fl, ok := l.shadowAssigned[name]
+	if !ok {
+		// A value that is only ever a move DESTINATION gets no alloca (codegen
+		// allocates per instruction Dst), so the flag starts life as a `false`
+		// constant: that gives it a defining instruction, its own zero-initialised
+		// slot, and the correct initial value in one step. It MUST be defined in
+		// the function's ENTRY block, not where the assignment happens: the first
+		// assignment usually sits inside a loop, and an alloca emitted there is
+		// re-executed (and re-zeroed) every iteration — the stack grows per
+		// iteration and the flag forgets earlier assignments.
+		entry := l.b.CurBlock
+		if f := l.mod.Func(l.curFunc); f != nil && f.Entry != NoBlock {
+			entry = f.Entry
+		}
+		saved := l.b.CurBlock
+		l.b.SetBlock(entry)
+		fl = l.b.EmitInt(OpConst, bt, 0, "")
+		l.b.SetBlock(saved)
+		if fl == NoVal {
+			return
+		}
+		l.shadowAssigned[name] = fl
+	}
+	l.b.EmitMoveInto(fl, l.b.EmitInt(OpConst, bt, 1, ""))
+}
+
+// isResultParamSlot reports whether `v` is one of the current function's named
+// result out-params. Used to keep the bare-`err.err` wrapping (see
+// wrapBareErrForOptionTarget) to RESULT assignments: an ordinary option local is
+// wrapped by the generic wrapOptionIfNeeded at its own store site, while a
+// match arm's synthetic `it` binding must keep the bare error value it was just
+// peeled from (wrapping it re-types `it` as the subject's ?T and `it.msg()`
+// then dispatches on the OK element — "unknown callee i64.msg").
+func (l *lowerer) isResultParamSlot(v ValueID) bool {
+	if v == NoVal {
+		return false
+	}
+	f := l.mod.Func(l.curFunc)
+	if f == nil {
+		return false
+	}
+	for _, rp := range f.ResultParams {
+		if rp == v {
+			return true
+		}
+	}
+	return false
+}
+
+// resultOptionPayloadRaw returns the raw payload type of an option-typed result
+// out-param, or "" when `rp` is not an option (nothing to guard).
+func (l *lowerer) resultOptionPayloadRaw(rp ValueID) string {
+	rt := l.valueTypeOf(rp)
+	if rt == NoType || rt == l.voidType {
+		return ""
+	}
+	mt := l.mod.Type(rt)
+	if mt == nil || mt.Kind != KindOption || mt.T == nil {
+		return ""
+	}
+	raw := mt.T.ElemRaw()
+	if raw == "" || raw == "void" {
+		return ""
+	}
+	return raw
 }
 
 // namedOptionResultPayload reports whether `name` is the current function's
@@ -3793,6 +3945,15 @@ func (l *lowerer) lowerStmtInner(id int32) {
 		l.b.EmitVoid(OpChanSend, []ValueID{chV, valV}, "")
 	case hir.KLet:
 		name := l.pkg.Str(n.S)
+		// A re-declaration without a new type (`z ?T = f(...)` where z already
+		// exists) is an assignment to the existing variable, so the call's
+		// writable group borrows that slot. Fresh declarations still use a
+		// temporary result slot: they have no old value to lend.
+		if name != "" && name != "_" {
+			if init := l.letInitNode(n); init != nil && init.Kind == hir.KCall {
+				l.setCallOutTarget(init.Id, l.borrowTargetByName(name))
+			}
+		}
 		// `_ = expr` is an explicit DISCARD, not a reusable local binding.
 		// Keeping one local named `_` typed from the FIRST discard makes every
 		// later `_ = expr` an EmitMoveInto rebind into that same slot, so the
@@ -3843,6 +4004,12 @@ func (l *lowerer) lowerStmtInner(id int32) {
 			break
 		}
 		var val ValueID = NoVal
+		// errArmPayload marks `val` as the arm's err PAYLOAD (an `err.err` peeled
+		// out of the matched option by the `raw == "err"` branch below). Such a
+		// value is the final binding — it must NOT be re-wrapped into the
+		// subject's option type, or `err -> it.msg()` dispatches on `?i64` and
+		// peels the option to its OK payload (i64), i.e. "unknown callee i64.msg".
+		errArmPayload := false
 		var childID int32
 		// fromCapture records that the value came from the exprSink capture
 		// below; freshCapture additionally records that the binding did not
@@ -3903,7 +4070,20 @@ func (l *lowerer) lowerStmtInner(id int32) {
 		// into the wrong slot and the returned vector stayed empty.
 		if name != "" && l.pkg.Type(n.Type) == "" && !unannotatedResult {
 			if slot, ok := l.locals[name]; ok {
-				if t := l.valueTypeOf(slot); t != NoType && t != l.voidType {
+				t := l.valueTypeOf(slot)
+				// A SHADOWED result param: `l.locals[name]` is the payload
+				// construction slot (`v = true` in an arm), so its type says
+				// "not an option". The name's declared type is the OUT-PARAM's
+				// `?T`, and that is what the RHS must be lowered against —
+				// otherwise `v = err('x')` reads the hint as the payload type,
+				// skips the err-variant constructor, and stores the bare
+				// err.err struct into the option (tag = first code byte = ok).
+				if rp, shadowed := l.shadowedResults[name]; shadowed {
+					if rt := l.valueTypeOf(rp); rt != NoType && rt != l.voidType {
+						t = rt
+					}
+				}
+				if t != NoType && t != l.voidType {
 					l.typeHint = t
 					l.hintDeclared = true
 				}
@@ -4207,6 +4387,7 @@ func (l *lowerer) lowerStmtInner(id int32) {
 							peeled := l.b.Emit(OpMove, errT, []ValueID{val}, "")
 							l.b.Mod.Insts[len(l.b.Mod.Insts)-1].Transfer = l.transferForMoveInto(peeled, val)
 							val = l.b.Emit(OpClone, errT, []ValueID{peeled}, "")
+							errArmPayload = val != NoVal
 						}
 					}
 				}
@@ -4230,6 +4411,19 @@ func (l *lowerer) lowerStmtInner(id int32) {
 		// codegen's emitMove sees a char source against a %str-long destination
 		// and encodes it with @str_from_cp (UTF-8) rather than @str_from_i64
 		// (decimal text).
+		//
+		// Before any of the re-typing below runs, decide whether this RHS can
+		// even BE the shadowed result's payload. `v ?i64` / `v ?bool` built in
+		// place (`v = true`, `v = 1`) hold a payload-typed slot; `v = nil` and
+		// `v = err('x')` are WHOLE options, and re-typing them as the payload
+		// destroys the evidence (the peel below turns `?bool` into `bool` with
+		// an OpMove, i.e. a bitwise reinterpretation of {tag,payload}), after
+		// which the shadow looks legitimate and the exit writeback publishes
+		// `ok(<stale payload>)`. Drop the shadow first: `l.locals[name]` goes
+		// back to the out-param, every re-type block below then sees an
+		// option-typed declaration and skips, and the value is written to the
+		// result slot whole.
+		l.unshadowNonPayloadResult(name, val)
 		if val != NoVal {
 			if dt := l.typeOfNode(n); dt != NoType && dt != l.voidType {
 				if dty := l.mod.Type(dt); dty != nil && dty.Raw == "str" {
@@ -4453,7 +4647,7 @@ func (l *lowerer) lowerStmtInner(id int32) {
 			// option slot, every `v.push` clones its payload, and the writeback
 			// publishes those mutations away. The registered writeback adds
 			// the `ok` tag once, at function exit, instead.
-			if dt := l.typeOfNode(n); !unannotatedResult && dt != NoType && dt != l.voidType {
+			if dt := l.typeOfNode(n); !unannotatedResult && !errArmPayload && dt != NoType && dt != l.voidType {
 				val = l.wrapOptionIfNeeded(dt, val)
 			}
 			// txt is a fixed 256-byte stack struct ({ [255 x i8] data, i8 len }),
@@ -4503,6 +4697,36 @@ func (l *lowerer) lowerStmtInner(id int32) {
 			armBinding := name != "it" && n.Flags&hir.FlagArmBinding != 0
 			armScoped := armBinding
 			existing, hasExisting := l.locals[name]
+			// 非載荷值的 RHS（nil / err / 整個 option）寫不進「就地構造」的
+			// 載荷槽：那個槽沒有 tag，寫進去之後出口回寫只會補 ok(...)，把
+			// err 變成 ok(殘留載荷)。這裡先撤掉 shadow，整值寫進 out-param。
+			//
+			// `str.to-bool` 是活例：臂內 `val = true/false` 建立了載荷槽，
+			// 末尾 `val = err('not a bool')` 卻被 move 進 bool 槽，出口再包成
+			// ok(false) ⇒ `'TRUE'.to-bool()` 報 ok 而非 err。
+			if hasExisting && val != NoVal {
+				wrapTarget := existing
+				if rp, shadowed := l.shadowedResults[name]; shadowed {
+					wrapTarget = rp
+				}
+				if l.isResultParamSlot(wrapTarget) {
+					if et := l.valueTypeOf(wrapTarget); et != NoType && et != l.voidType {
+						val = l.wrapBareErrForOptionTarget(et, val)
+					}
+				}
+				if rp, shadowed := l.shadowedResults[name]; shadowed {
+					paly := l.resultOptionPayloadRaw(rp)
+					vt := l.valueTypeOf(val)
+					isPayload := paly != "" && vt != NoType && vt != l.voidType && l.typeRaw(vt) == paly
+					if !isPayload {
+						delete(l.shadowedResults, name)
+						l.locals[name] = rp
+						l.b.EmitMoveIntoTransfer(rp, val, l.transferForMoveInto(rp, val))
+						l.stmtVal = val
+						return
+					}
+				}
+			}
 			// A named result parameter re-declared with an EXPLICIT annotation of
 			// its option's payload type (`(v ?[]i64)` shadowed by
 			// `v []i64 = with-cap(n)`) is the idiomatic "construct the result in
@@ -4657,6 +4881,14 @@ func (l *lowerer) lowerStmtInner(id int32) {
 				if evt := l.valueTypeOf(existing); evt != NoType && evt != l.voidType {
 					val = l.convertForDeclaredTarget(val, evt)
 				}
+				// A payload landing in a shadowed result's own slot is exactly
+				// what the exit writeback must know about: `str.to-bool` sets
+				// `val = true` in one arm (which registers the shadow) and
+				// `val = false` in another (which lands here, re-binding the
+				// existing payload slot). Without marking this path the flag is
+				// false at the arm's `return`, the publish is skipped, and
+				// 'false'.to-bool() reported nil instead of ok(false).
+				l.markShadowAssigned(name, val)
 				val = l.wrapOptionIfNeeded(l.valueTypeOf(existing), val)
 				l.b.EmitMoveIntoTransfer(existing, val, l.transferForMoveInto(existing, val))
 				// The handle now lives in `existing`; carry the task's result
@@ -4936,6 +5168,7 @@ func (l *lowerer) lowerStmtInner(id int32) {
 					}
 				}
 			}
+			l.markShadowAssigned(name, val)
 			l.locals[name] = val
 			// Fallback declared-raw recording: a receiver binding like
 			// `n u64 = .` in an instantiated std method loses its annotation
@@ -11426,18 +11659,39 @@ func (l *lowerer) lowerExpr(id int32) ValueID {
 		// `int.to-str__i128` writes `d = 0 - d`). Only widen; never narrow, so
 		// every existing 64-bit and narrower path is untouched.
 		if !isCmp && isArithOrBitwiseOp(op) {
-			if rt := l.mod.Type(resTyp); rt != nil && rt.Raw != "i128" && rt.Raw != "u128" {
-				for _, side := range [...]ValueID{lv, rv} {
-					if side == NoVal {
-						continue
+			if rt := l.mod.Type(resTyp); rt != nil {
+				// The guard must look THROUGH an option wrapper. Comparing
+				// rt.Raw against "i128" made `?i128` (the declared result of
+				// int.div / int.mod for a 128-bit receiver) look like "not yet
+				// 128-bit", so it was overwritten by the bare operand type: the
+				// division lost its option, codegen took the plain (non
+				// wrapResult) path, and a zero divisor silently produced 0 with
+				// a runtime notice instead of tag=err. Widening now KEEPS the
+				// wrapper.
+				optional := rt.Kind == KindOption
+				payload := rt.Raw
+				if optional {
+					if t := ty.Parse(rt.Raw); t != nil && t.Kind == ty.Option {
+						payload = t.ElemRaw()
 					}
-					st := l.valueTypeOf(side)
-					if st == l.voidType || st == NoType {
-						continue
-					}
-					if stt := l.mod.Type(st); stt != nil && (stt.Raw == "i128" || stt.Raw == "u128") {
-						resTyp = st
-						break
+				}
+				if payload != "i128" && payload != "u128" {
+					for _, side := range [...]ValueID{lv, rv} {
+						if side == NoVal {
+							continue
+						}
+						st := l.valueTypeOf(side)
+						if st == l.voidType || st == NoType {
+							continue
+						}
+						if stt := l.mod.Type(st); stt != nil && (stt.Raw == "i128" || stt.Raw == "u128") {
+							if optional {
+								resTyp = l.b.Type("?" + stt.Raw)
+							} else {
+								resTyp = st
+							}
+							break
+						}
 					}
 				}
 			}
@@ -14725,7 +14979,7 @@ func (l *lowerer) lowerCall(n *hir.Node) ValueID {
 			for _, raw := range brs {
 				types = append(types, l.b.Type(raw))
 			}
-			dsts := l.b.EmitCallMulti(types, argv, callee)
+			dsts := l.emitCallWithTargets(n.Id, types, argv, callee)
 			if len(dsts) == 0 {
 				return NoVal
 			}
@@ -14755,7 +15009,7 @@ func (l *lowerer) lowerCall(n *hir.Node) ValueID {
 	if resultTypes := l.resultTypesOfCallee(callee); len(resultTypes) > 1 {
 		callTypes = resultTypes
 	}
-	dsts := l.b.EmitCallMulti(callTypes, argv, callee)
+	dsts := l.emitCallWithTargets(n.Id, callTypes, argv, callee)
 	if len(dsts) == 0 {
 		return NoVal
 	}
@@ -15236,7 +15490,16 @@ func (l *lowerer) lowerMultiAssign(id int32) {
 	}
 
 	argv := l.lowerCallArgs(vn, recvV, callee)
-	dsts := l.b.EmitCallMulti(resTypes, argv, callee)
+	targetSlots := make([]ValueID, 0, len(targets))
+	for i, t := range targets {
+		slot := l.identBorrowTarget(l.pkg.Node(t))
+		if slot == NoVal && i < len(resTypes) {
+			slot = l.freshBorrowTarget(resTypes[i])
+		}
+		targetSlots = append(targetSlots, slot)
+	}
+	l.setCallOutTarget(valueID, targetSlots...)
+	dsts := l.emitCallWithTargets(valueID, resTypes, argv, callee)
 	for i, t := range targets {
 		if i >= len(dsts) {
 			break
@@ -15289,7 +15552,16 @@ func (l *lowerer) lowerMultiAssignCall(n *hir.Node, innerCallID int32) ValueID {
 		}
 		return NoVal
 	}
-	dsts := l.b.EmitCallMulti(resTypes, argv, callee)
+	targetSlots := make([]ValueID, 0, len(targets))
+	for i, t := range targets {
+		slot := l.identBorrowTarget(l.pkg.Node(t))
+		if slot == NoVal && i < len(resTypes) {
+			slot = l.freshBorrowTarget(resTypes[i])
+		}
+		targetSlots = append(targetSlots, slot)
+	}
+	l.setCallOutTarget(inner.Id, targetSlots...)
+	dsts := l.emitCallWithTargets(inner.Id, resTypes, argv, callee)
 	for i, t := range targets {
 		if i >= len(dsts) {
 			break
@@ -17044,6 +17316,262 @@ func (l *lowerer) elemTypeOfType(ty *Type) TypeID {
 	return l.voidType
 }
 
+// setCallOutTarget records the caller-side slot that a direct call must borrow
+// for its writable parameter group. See lowerer.callOutTargets.
+func (l *lowerer) setCallOutTarget(callID int32, targets ...ValueID) {
+	if callID == hir.NoID || len(targets) == 0 {
+		return
+	}
+	valid := make([]ValueID, 0, len(targets))
+	for _, t := range targets {
+		if t > NoVal {
+			valid = append(valid, t)
+		}
+	}
+	if len(valid) == 0 {
+		return
+	}
+	if l.callOutTargets == nil {
+		l.callOutTargets = map[int32][]ValueID{}
+	}
+	l.callOutTargets[callID] = valid
+}
+
+// takeCallOutTargets consumes the target metadata for a call node. It is
+// deliberately destructive: a stale entry must never leak into a later call
+// with the same HIR id after cache / rebuild.
+func (l *lowerer) takeCallOutTargets(callID int32) []ValueID {
+	if l.callOutTargets == nil {
+		return nil
+	}
+	targets := l.callOutTargets[callID]
+	delete(l.callOutTargets, callID)
+	return targets
+}
+
+// emitCallWithTargets emits a call, borrowing caller slots for its results when
+// assignment lowering supplied them. The target count must match the callee's
+// declared result count; otherwise we keep the ordinary temporary-slot path.
+func (l *lowerer) emitCallWithTargets(callID int32, callTypes []TypeID, argv []ValueID, callee string) []ValueID {
+	targets := l.takeCallOutTargets(callID)
+	// Escape hatch for bisecting a borrow-related regression against the old
+	// copy-back semantics (`NOLANG_NO_OUT_BORROW=1 no test ...`). It must still
+	// consume the target metadata: a stale entry would leak into a later call.
+	if os.Getenv("NOLANG_NO_OUT_BORROW") != "" {
+		return l.b.EmitCallMulti(callTypes, argv, callee)
+	}
+	// Builtins do not have HIR-declared named result parameters. Binding them
+	// by assignment (with-cap, txt.byte, ...) must keep the ordinary temporary
+	// result path — those calls have no writable parameter group to borrow.
+	// Writable output parameters are borrows BY DEFAULT: there is no opt-in
+	// annotation and no per-function whitelist. Every real HIR function with
+	// a declared result group that is bound by assignment lends the caller's
+	// slot to the callee; only signatures without a source-level writable
+	// group (builtins / compiler helpers, see hasHIRResultParams) keep the
+	// temporary %cres + copy-back path.
+	if len(targets) > 0 && len(targets) == len(callTypes) &&
+		l.hasHIRResultParams(callee) && l.borrowTargetsMatchTypes(targets, callTypes) &&
+		!borrowAliasesReadArg(targets, argv) {
+		return l.b.EmitCallMultiBorrowed(callTypes, targets, argv, callee)
+	}
+	l.reportUnborrowableRead(callee, targets, callTypes)
+	return l.b.EmitCallMulti(callTypes, argv, callee)
+}
+
+// reportUnborrowableRead refuses the copy-back fallback for a callee that reads
+// an out-parameter before assigning it.
+//
+// The borrow path gives such a callee the caller's storage, which is exactly the
+// semantics it was written against ("`z = f()` lends z to f"). The fallback
+// hands it a fresh zeroed %cres and copies the result back, so the callee reads
+// a blank slot and then overwrites the caller's value with its no-op result:
+//
+//	g = () (r []byte) { n = r.len(); r = with-cap-len(n, n) }
+//	src []byte = [1,2,3,4]
+//	src = g()        -> 4   (borrowed)
+//	o ?[]byte = g()  -> 0   (fallback: `?[]byte` != `[]byte`, so no borrow)
+//
+// Compiling that silently is worse than refusing it, so the call site becomes a
+// fatal lower diagnostic (kind "outparam", see build.firstFatalLowerDiag).
+func (l *lowerer) reportUnborrowableRead(callee string, targets []ValueID, callTypes []TypeID) {
+	// No destination slots at all: a new binding. The callee sees a zeroed slot
+	// because the caller genuinely has nothing to lend yet — `x = f()` where x
+	// does not exist is "you handed it an empty slot", which is well-defined.
+	if len(targets) == 0 || len(targets) != len(callTypes) {
+		return
+	}
+	if !l.hasHIRResultParams(callee) {
+		// Builtins / compiler helpers / externs have no source-level readable
+		// out-parameter contract; their pointer is a plain out-buffer.
+		return
+	}
+	flags, names, at := l.outReadFlags(callee)
+	for i := range targets {
+		if i >= len(flags) || !flags[i] {
+			continue
+		}
+		name := callee
+		if i < len(names) {
+			name = names[i]
+		}
+		where := ""
+		if i < len(at) && at[i] > 0 {
+			// Locator is appended untranslated on purpose: it is metadata
+			// (a body line number), not prose, and keeps the message ids free
+			// of a placeholder that would print "line 0" when unknown.
+			where = fmt.Sprintf("\n  first read at line %d of its body", at[i])
+		}
+		msg := ""
+		if tt, rt := l.typeRawOf(l.valueTypeOf(targets[i])), l.typeRawOf(callTypes[i]); tt != rt {
+			msg = i18n.T("outprmty", "in '%s': '%s' reads its out-parameter '%s' before writing it, so it needs the caller's storage; but the destination is '%s' while the result is '%s', so the slot cannot be lent. It would read a zeroed temporary and then overwrite the caller's value with the result. Use a second variable of the declared result type, or stop reading '%s' before it is written",
+				l.curFuncName(), callee, name, tt, rt, name)
+		} else {
+			msg = i18n.T("outprmal", "in '%s': '%s' reads its out-parameter '%s' before writing it, so it needs the caller's storage; but this call passes that same variable as an argument ('z = f(z)'), so the slot cannot be lent. It would read a zeroed temporary and then overwrite the caller's value with the result. Use a second variable for the result, or stop reading '%s' before it is written",
+				l.curFuncName(), callee, name, name)
+		}
+		l.unsupported(l.curFuncName(), "outparam", msg+where)
+		return
+	}
+}
+
+// typeRawOf renders a MIR type id as its source spelling, for diagnostics.
+func (l *lowerer) typeRawOf(id TypeID) string {
+	if id == NoType {
+		return "?"
+	}
+	if t := l.mod.Type(id); t != nil && t.Raw != "" {
+		return t.Raw
+	}
+	return "?"
+}
+
+// borrowTargetsMatchTypes reports whether every caller slot has exactly the
+// type the callee's writable group expects. A mismatch must NOT borrow: the
+// motivating case is an option-typed result name being assigned a bare
+// payload (`c ?bigint` ← `c = .add-bigint(v)`, whose result is `bigint`).
+// Lowering constructs that payload in a SHADOW slot and wraps it at function
+// exit; lending the option aggregate itself would make the callee write
+// `bigint.field` offsets into `{tag, payload}` and corrupt both. Falling back
+// to the temp path leaves the shadow/wrap machinery in charge.
+func (l *lowerer) borrowTargetsMatchTypes(targets []ValueID, types []TypeID) bool {
+	if len(targets) != len(types) {
+		return false
+	}
+	for i, t := range targets {
+		if t <= NoVal || types[i] == NoType {
+			return false
+		}
+		tt := l.valueTypeOf(t)
+		if tt == NoType || tt == l.voidType {
+			return false
+		}
+		a := l.mod.Type(tt)
+		b := l.mod.Type(types[i])
+		if a == nil || b == nil || a.Raw != b.Raw {
+			return false
+		}
+	}
+	return true
+}
+
+// borrowAliasesReadArg reports whether lending one of the caller slots would
+// alias a value the callee also reads. `v = f(v)` is the motivating case: the
+// callee may overwrite v (its writable group) while still reading src, so a
+// true borrow would make src observe the new value mid-call. Such a call falls
+// back to the zeroed-temp + copy-back path, which hides the caller's old value
+// exactly as the pre-borrow ABI did.
+func borrowAliasesReadArg(targets, argv []ValueID) bool {
+	for _, t := range targets {
+		if t <= NoVal {
+			continue
+		}
+		for _, a := range argv {
+			if a == t {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// hasHIRResultParams reports whether callee is a real HIR function with a
+// declared writable result group. Builtin signatures are deliberately excluded.
+func (l *lowerer) hasHIRResultParams(callee string) bool {
+	// Compiler-generated builtin helpers (__byte_to_str, __i64_to_str, ...)
+	// are lowered into the module with a KResult node, but they have no
+	// source-level writable parameter group to borrow. Lending them a caller
+	// slot bypasses their copy-back contract and corrupts option ownership
+	// (measured: str_split abort). Only real source functions participate.
+	if strings.HasPrefix(callee, "__") {
+		return false
+	}
+	switch callee {
+	case "char-to-str", "i64-to-str", "f64-to-str", "bool-to-str", "byte-to-str",
+		"load-le-u16", "load-le-u32", "load-le-u64":
+		return false
+	}
+	fid, ok := l.funcNames[callee]
+	if !ok {
+		return false
+	}
+	// An extern has a writable group in its declared signature but no Nolang
+	// body: its ABI contract is external (the pointer is a plain out-buffer),
+	// so it must keep the zeroed-temp + copy-back path.
+	if fn := l.pkg.Node(fid); fn != nil && fn.Kind == hir.KExtern {
+		return false
+	}
+	for _, c := range l.pkg.Children(fid) {
+		if cn := l.pkg.Node(c); cn != nil && cn.Kind == hir.KResult {
+			return true
+		}
+	}
+	return false
+}
+
+// identBorrowTarget resolves a simple identifier assignment target to the
+// caller slot that can be lent to a call's writable parameter group. Field and
+// index targets stay on the temporary-slot path until their real lvalue
+// addresses are threaded through MIR.
+func (l *lowerer) identBorrowTarget(tn *hir.Node) ValueID {
+	if tn == nil || tn.Kind != hir.KIdent {
+		return NoVal
+	}
+	return l.borrowTargetByName(l.pkg.Str(tn.S))
+}
+
+// freshBorrowTarget materializes a zero/nil slot for a NEW assignment target
+// that must participate in a call's borrowed result group. This is needed for
+// multi-result calls like `doc, idx = f()` where doc already exists but idx is
+// introduced by the assignment: codegen borrows the whole result group, so
+// every result needs a real caller slot.
+func (l *lowerer) freshBorrowTarget(rt TypeID) ValueID {
+	t := l.mod.Type(rt)
+	if t == nil || rt == NoType || rt == l.voidType {
+		return NoVal
+	}
+	switch t.Kind {
+	case KindInt, KindBool, KindOption:
+		return l.b.EmitInt(OpConst, rt, 0, "")
+	case KindFloat:
+		return l.b.EmitStr(OpConst, rt, "0", "")
+	}
+	return NoVal
+}
+
+// borrowTargetByName resolves a local/global variable name to its storage slot.
+func (l *lowerer) borrowTargetByName(name string) ValueID {
+	if name == "" {
+		return NoVal
+	}
+	if slot, ok := l.locals[name]; ok {
+		return slot
+	}
+	if l.globalVisible(name) {
+		return l.lowerGlobalRef(name)
+	}
+	return NoVal
+}
+
 // lowerAssignNode lowers an assignment node whose first child is the target and
 // second child is the value. It supports both identifier targets (`x = v`) and
 // indexed targets (`a[i] = v`). It returns the value's MIR value so an assignment
@@ -17231,18 +17759,66 @@ func (l *lowerer) lowerAssignNode(assignID int32) ValueID {
 		}
 	}
 	if v == NoVal {
+		// `z = f(...)` lends z to f's writable parameter group. Record the
+		// caller slot BEFORE lowering the RHS; lowerCall then passes that slot
+		// as the out-pointer instead of a fresh %cres temporary.
+		if vn := l.pkg.Node(value); vn != nil && vn.Kind == hir.KCall {
+			if target := l.identBorrowTarget(tn); target != NoVal {
+				l.setCallOutTarget(value, target)
+			}
+		}
 		v = l.lowerExpr(value)
 	}
 	l.typeHint = NoType
 	if v == NoVal {
 		return NoVal
 	}
+	// A result param that is currently SHADOWED by a payload slot (see
+	// shadowedResults) cannot express nil/err: the shadow slot is payload-typed
+	// and therefore has no tag, so `v = nil` / `v = err(...)` would store the
+	// option into a `bool`/`i64` slot and the exit writeback would publish
+	// `ok(<stale payload>)`. Assigning a non-payload value drops the shadow and
+	// writes the whole option straight into the out-param.
+	//
+	// Why this matters (2026-12-05): `str.to-bool` assigns `val = true` /
+	// `val = false` in its arms and falls through to `val = err('not a bool')`.
+	// The err landed in the bool shadow slot, the writeback wrapped it as
+	// ok(false), and `'TRUE'.to-bool()` reported ok instead of err.
+	if tn.Kind == hir.KIdent {
+		nm := l.pkg.Str(tn.S)
+		if slot, ok := l.locals[nm]; ok && slot != NoVal && l.isResultParamSlot(slot) {
+			if et := l.valueTypeOf(slot); et != NoType && et != l.voidType {
+				v = l.wrapBareErrForOptionTarget(et, v)
+			}
+		}
+		if rp, shadowed := l.shadowedResults[nm]; shadowed {
+			paly := l.resultOptionPayloadRaw(rp)
+			vt := l.valueTypeOf(v)
+			isPayload := paly != "" && vt != NoType && vt != l.voidType && l.typeRaw(vt) == paly
+			if !isPayload {
+				delete(l.shadowedResults, nm)
+				l.locals[nm] = rp
+				l.b.EmitMoveIntoTransfer(rp, v, l.transferForMoveInto(rp, v))
+				return v
+			}
+		}
+	}
 	// The RHS really is the payload (not an option): bind it to its own
 	// payload-typed slot instead of moving it into the `?T` out-param, and
 	// register the writeback that publishes the final value at function exit.
 	// This mirrors the annotated KLet path (`v []T = ...`) but needs no
 	// annotation in the source.
-	if canShadowResult && v != NoVal {
+	//
+	// Gated on lhsBuiltin: only an LHS-inferred builtin (`with-cap` /
+	// `with-len`) NEEDS the payload slot, because the body mutates it in place
+	// afterwards (`v.push(x)`). For every other RHS the slot is pure loss — the
+	// exit writeback then publishes `ok(<slot>)` on paths that never ran the
+	// assignment, so a miss reported `ok(undefined)` instead of staying nil:
+	// url-info.get-query assigned `val = nil` up front and `val = url-decode(v)`
+	// / `val = ''` inside the loop, and a non-matching query returned ok('').
+	// A plain payload RHS is written into the out-param immediately below, which
+	// is exactly right for `v = ''`, `v = f(x)`, `v = true`.
+	if lhsBuiltin && v != NoVal {
 		if vt := l.valueTypeOf(v); vt != NoType && vt != l.voidType {
 			vty := l.mod.Type(vt)
 			pty := l.mod.Type(shadowPayload)
@@ -17264,6 +17840,7 @@ func (l *lowerer) lowerAssignNode(assignID int32) ValueID {
 					}
 				}
 				l.shadowedResults[assignName] = shadowRP
+				l.markShadowAssigned(assignName, v)
 				return v
 			}
 		}
@@ -17355,6 +17932,7 @@ func (l *lowerer) lowerAssignNode(assignID int32) ValueID {
 		// done for `let` declarations (lowerStmt ~1368); this assignment path
 		// was missing it (tests/test-bool-debug, test-bool-direct,
 		// test-min-u8-bool.minimal and the §16 bool-print family).
+		l.markShadowAssigned(nm, v)
 		v = l.wrapOptionIfNeeded(l.valueTypeOf(slot), v)
 		l.b.EmitMoveInto(slot, v)
 		// A transferring move hands `v`'s heap ownership to `slot`; record that
@@ -17560,6 +18138,72 @@ func (l *lowerer) unwrapOptionForElem(elemT TypeID, v ValueID) ValueID {
 	return l.unwrapOptionOperand(v)
 }
 
+// unshadowNonPayloadResult drops an in-place payload shadow of a named option
+// result when the value being assigned is NOT a payload of that result's type —
+// i.e. `nil`, `err(...)`, or a whole `?T`. Returns true when the shadow was
+// dropped.
+//
+// The shadow exists so `v []i64 = with-cap(n)` (and the unannotated
+// `v = with-cap(n)`) can mutate the out-param's payload in place; the exit
+// writeback then publishes it as `ok(payload)`. That only makes sense while
+// the function is still heading for an ok result. Once `v = nil` / `v = err(x)`
+// arrives, the name must go back to meaning "the whole option": the shadow slot
+// has no tag, so the value would be stored into a payload-typed slot and read
+// back as `ok(<garbage>)`.
+//
+// Dropping it early (before the KLet re-typing chain) is what makes the
+// re-typing blocks harmless: they key off the binding's declared type, which is
+// the out-param's `?T` again once `l.locals[name]` points back at it.
+func (l *lowerer) unshadowNonPayloadResult(name string, val ValueID) bool {
+	if name == "" || val == NoVal {
+		return false
+	}
+	rp, shadowed := l.shadowedResults[name]
+	if !shadowed {
+		return false
+	}
+	vt := l.valueTypeOf(val)
+	if vt == NoType || vt == l.voidType {
+		return false
+	}
+	if vty := l.mod.Type(vt); vty == nil || vty.Kind != KindOption {
+		// A real payload keeps the shadow — `v = with-cap(n)` / `v = true`.
+		if paly := l.resultOptionPayloadRaw(rp); paly != "" && l.typeRaw(vt) == paly {
+			return false
+		}
+	}
+	delete(l.shadowedResults, name)
+	l.locals[name] = rp
+	return true
+}
+
+// wrapBareErrForOptionTarget turns a bare `err.err` RHS into the option's err
+// VARIANT before it is stored into an option-typed target.
+//
+// `v = err('x')` — `err(...)` is the err CONSTRUCTOR and lowers to a bare
+// `err.err` struct, while `v` is a `?T`. Moving the struct straight into the
+// option slot leaves the tag byte equal to the struct's first byte (the error
+// code), so an err reads back as `ok(...)`: `str.to-bool`'s `val = err('not a
+// bool')` reported ok(false). `?err.err` itself is exempt — there the struct
+// really is the payload.
+func (l *lowerer) wrapBareErrForOptionTarget(targetType TypeID, v ValueID) ValueID {
+	if targetType == NoType || targetType == l.voidType || v == NoVal {
+		return v
+	}
+	tt := l.mod.Type(targetType)
+	if tt == nil || tt.Kind != KindOption || tt.T == nil {
+		return v
+	}
+	if l.mod.OptionErrRaw != errPayloadRawStd || tt.T.ElemRaw() == errPayloadRawStd {
+		return v
+	}
+	vt := l.valueTypeOf(v)
+	if vt == NoType || vt == l.voidType || l.typeRaw(vt) != errPayloadRawStd {
+		return v
+	}
+	return l.b.EmitOptionWrap(targetType, 2, v)
+}
+
 // wrapOptionIfNeeded implements nolang's implicit `ok(v)` wrap on assignment: a
 // non-option value `v` assigned to an option-typed target (`?T`) must be built
 // into the option {tag=0, payload=v}, never moved in as a bare scalar (which
@@ -17578,6 +18222,18 @@ func (l *lowerer) wrapOptionIfNeeded(targetType TypeID, v ValueID) ValueID {
 	if vt != NoType && vt != l.voidType {
 		if vty := l.mod.Type(vt); vty != nil && vty.Kind == KindOption {
 			return v // already an option — leave as-is
+		}
+	}
+	// A BARE `err.err` on the right of a `?T` binding is the err VARIANT, not an
+	// `ok(err.err)` payload: `str.to-bool` ends with `val = err('not a bool')`,
+	// and wrapping that struct as ok(v) made the function report ok(false) (the
+	// caller's own test: `'TRUE'.to-bool()` must be `err`). Every other payload
+	// type keeps the ok wrap; `?err.err` itself keeps it too, because there the
+	// struct really is the payload.
+	if tt.T != nil && l.mod.OptionErrRaw == errPayloadRawStd {
+		if vt2 := l.valueTypeOf(v); vt2 != NoType && vt2 != l.voidType &&
+			l.typeRaw(vt2) == errPayloadRawStd && tt.T.ElemRaw() != errPayloadRawStd {
+			return l.b.EmitOptionWrap(targetType, 2, v)
 		}
 	}
 	// The payload must be stored AS THE ELEMENT TYPE — see optionPayloadCoerced.

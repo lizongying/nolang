@@ -1449,10 +1449,16 @@ type Inst struct {
 	// (`x, y = f()`). Results[0] always equals Dst, so all single-result
 	// consumers can keep reading Dst unchanged.
 	Results []ValueID
-	Args    []ValueID
-	Type    TypeID
-	Block   BlockID
-	Int     int64 // integer / bool / enum payload (OpConst/OpInt payloads)
+	// BorrowOutSlots marks an OpCall whose result values name the CALLER's
+	// destination slots, not fresh temporaries. Codegen must pass those slots
+	// directly as the callee's out-pointers so the callee reads/writes the
+	// caller's storage (Nolang's writable parameter group = borrow), instead
+	// of allocating a %cres temporary and copying back.
+	BorrowOutSlots bool
+	Args           []ValueID
+	Type           TypeID
+	Block          BlockID
+	Int            int64 // integer / bool / enum payload (OpConst/OpInt payloads)
 	// IntBig carries the DECIMAL TEXT of a 128-bit integer literal whose value
 	// does not fit an int64 (i128/u128 beyond [-2^63, 2^64)). Int alone would
 	// silently truncate, which is exactly the bug that made `i128 x =

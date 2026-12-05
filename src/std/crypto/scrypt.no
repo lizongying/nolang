@@ -39,7 +39,7 @@ rotl32 = (x u32, n i64) (r u32) {
 ; mask: 32 位遮罩
 ; 每一步都讀上一步剛寫入的字，故各自具名讀出，不共用暫存。
 ; [salsa-quarter-round](#scrypt.salsa-quarter-round)
-salsa-quarter-round = (x []u32, a i64, b i64, c i64, d i64, mask u32) {
+salsa-quarter-round = (a i64, b i64, c i64, d i64, mask u32) (x []u32) {
     {
 
         ; b ^= rotl(a + d, 7)
@@ -96,10 +96,11 @@ salsa-quarter-round = (x []u32, a i64, b i64, c i64, d i64, mask u32) {
 ; 輸出為 core(block) + block（逐字模 2^32 相加），寫回同一區塊
 ; block: 64 位元組區塊（原地更新）
 ; [salsa20-8-core](#scrypt.salsa20-8-core)
-salsa20-8-core = (block []byte) {
+salsa20-8-core = () (block []byte) {
 
-    ; 載入 16 個 32-bit 字（小端序）
-    x [16]u32
+    ; 載入 16 個 32-bit 字（小端序）。用切片而非定長陣列：
+    ; salsa-quarter-round 的可寫輸出組要借到 vec 槽，`[16]u32` 與 `[]u32` 借不到。
+    x []u32 = with-len(16)
     i <- [0..16): {
         {
 
@@ -162,16 +163,16 @@ salsa20-8-core = (block []byte) {
     round <- [0..4): {
 
         ; 列
-        salsa-quarter-round(x, 0, 4, 8, 12, mask)
-        salsa-quarter-round(x, 5, 9, 13, 1, mask)
-        salsa-quarter-round(x, 10, 14, 2, 6, mask)
-        salsa-quarter-round(x, 15, 3, 7, 11, mask)
+        x = salsa-quarter-round(0, 4, 8, 12, mask)
+        x = salsa-quarter-round(5, 9, 13, 1, mask)
+        x = salsa-quarter-round(10, 14, 2, 6, mask)
+        x = salsa-quarter-round(15, 3, 7, 11, mask)
 
         ; 行
-        salsa-quarter-round(x, 0, 1, 2, 3, mask)
-        salsa-quarter-round(x, 5, 6, 7, 4, mask)
-        salsa-quarter-round(x, 10, 11, 8, 9, mask)
-        salsa-quarter-round(x, 15, 12, 13, 14, mask)
+        x = salsa-quarter-round(0, 1, 2, 3, mask)
+        x = salsa-quarter-round(5, 6, 7, 4, mask)
+        x = salsa-quarter-round(10, 11, 8, 9, mask)
+        x = salsa-quarter-round(15, 12, 13, 14, mask)
     }
 
     ; x += init，再以小端序寫回 64 位元組
@@ -288,7 +289,7 @@ scrypt-blockmix = (b []byte, r i64) (out []byte) {
         }
 
         ; X = Salsa20/8(X)
-        salsa20-8-core(x)
+        x = salsa20-8-core()
 
         ; Y[i] = X
         j <- [0..64): {

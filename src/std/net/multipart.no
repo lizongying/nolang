@@ -79,7 +79,6 @@ multipart-gen-boundary = (seed i64) (boundary str) {
         }
     }
 
-    #{overflow=wrap}
     tb0o = suffix-b.to-str()
     tb0v = tb0o: {
         ok -> it

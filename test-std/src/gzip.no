@@ -215,7 +215,7 @@ t-build-dynamic = () {
 
     lc = huffman{}
     dc = huffman{}
-    gzip.build-dynamic(br, lc, dc)
+    br = gzip.build-dynamic(lc, dc)
 
     runner.eq(lc.decode(br), 122, '動態表解出 "z"')
     runner.eq(lc.decode(br), 101, '動態表解出 "e"')

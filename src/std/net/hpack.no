@@ -651,7 +651,7 @@ encode-int = (val i64, prefix-bits i64, prefix-byte i64) (out str) {
         ob []byte = with-cap-len(1, 1)
         ob[0] = prefix-byte | val
         out-opt = ob.to-str()
-        out str = ''
+        out = ''
         out-opt: {
             ok -> out = it
 
@@ -715,7 +715,7 @@ encode-int = (val i64, prefix-bits i64, prefix-byte i64) (out str) {
     }
     ob[i] = r-val
     out-opt = ob.to-str()
-    out str = ''
+    out = ''
     out-opt: {
         ok -> out = it
 
@@ -829,7 +829,7 @@ encode-str = (s str) (out str) {
         ob[out-n + i] = s.byte(i)
     }
     out-opt = ob.to-str()
-    out str = ''
+    out = ''
     out-opt: {
         ok -> out = it
 
@@ -885,7 +885,7 @@ decode-str = (data str, pos i64) (out str, next-pos i64) {
         -> _
     }
     out-opt = out-b.slice(0, len).to-str()
-    out str = ''
+    out = ''
     out-opt: {
         ok -> out = it
 

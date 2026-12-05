@@ -110,7 +110,12 @@ bit-reader.read-u16-le = () (self, v i64) {
 
         ->
     }
-    v = lo | (hi << 8)
+    ; lo/hi 都來自 `?byte` 解包，整個運算式因此被推成 byte；byte 是 u8，
+    ; `hi << 8` 在 u8 域內把值整個移出（結果 0），高位永遠不見 —— stored 區塊的
+    ; LEN/NLEN 於是讀成 0，長度檢查全錯，inflate 也就吐不出資料。先拓寬到 i64。
+    lo-i64 i64 = lo
+    hi-i64 i64 = hi
+    v = lo-i64 | (hi-i64 << 8)
 }
 
 ; Huffman 解碼
@@ -281,11 +286,12 @@ build-fixed = (lc huffman, dc huffman) {
 
 ; 從位元串流建構動態 Huffman 表
 ; 先讀 HLIT/HDIST/HCLEN，再按 code-order 讀碼長度碼，最後展開重複碼長得到字面/距離表。
-; br: 位元來源（讀取位置會前移）
 ; lc: 輸出參數，寫入字面/長度碼表
 ; dc: 輸出參數，寫入距離碼表
+; br: 輸出參數，位元來源；讀取位置會前移（呼叫方以 `br = build-dynamic(lc, dc)` 借出自己
+;     的槽，讀到的位置就留在原槽裡，不需要把整個 bit-reader 複製回來）
 ; [build-dynamic](#gzip.build-dynamic)
-build-dynamic = (br bit-reader, lc huffman, dc huffman) {
+build-dynamic = (lc huffman, dc huffman) (br bit-reader) {
 
     #{overflow=wrap}
     hlit = br.read-bits(5) + 257
@@ -602,7 +608,7 @@ inflate-decompress = (data []byte, out-size i64) (out []byte) {
 
                 lc = huffman{}
                 dc = huffman{}
-                build-dynamic(br, lc, dc)
+                br = build-dynamic(lc, dc)
 
                 done = 0
                 (done == 0) {
@@ -819,7 +825,10 @@ decompress = (data []byte) (out []byte) {
 
     ; FEXTRA (bit 2)
     (flg & 4) != 0 -> {
-        xlen = data[pos]: {
+        ; xlen 是 16-bit 小端序欄位：兩個位元組都來自 `?byte` 解包，若不標註成 i64，
+        ; 整個 `xlen = xlen | (data-pos << 8)` 會被推成 byte（u8）域，高位元組
+        ; 整個移出（結果 0），XLEN 大於 255 或帶高位時 pos 會少跳。
+        xlen i64 = data[pos]: {
             ok -> it
 
             -> 0
@@ -838,7 +847,8 @@ decompress = (data []byte) (out []byte) {
             -> _
         }
 
-        xlen = xlen | ((data-pos) << 8)
+        data-pos-i64 i64 = data-pos
+        xlen = xlen | (data-pos-i64 << 8)
         {
             pos ?= pos + xlen
         }: {
@@ -931,7 +941,10 @@ decompress = (data []byte) (out []byte) {
             #{overflow=wrap}
             bit-shift ?= i * 8
 
-            isize = isize | (isize-byte << bit-shift)
+            ; isize-byte 是 byte（u8），`isize-byte << 8/16/24` 在 u8 域內整個移出
+            ; （結果 0）；不先拓寬，ISIZE 只會拿到最低位元組，預期大小必錯。
+            isize-wide i64 = isize-byte
+            isize = isize | (isize-wide << bit-shift)
         }: {
             err -> _
 

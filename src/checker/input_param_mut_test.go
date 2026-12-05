@@ -140,3 +140,55 @@ func TestInputParamMutDiagnosticHasFix(t *testing.T) {
 		}
 	}
 }
+
+// TestInputParamMutationIndirectCall 驗證跨函式副作用摘要：函式體不直接寫，
+// 但呼叫一個會寫該參數的 helper 時，仍須報告間接寫入。
+func TestInputParamMutationIndirectCall(t *testing.T) {
+	src := `set-coord = (p []i64, off i64, src []i64) {
+    {
+        p[off] ?= src[0]
+    }: {
+        err -> _
+
+        -> _
+    }
+}
+
+ge-add = (r []i64, p []i64) (rr ?i64) {
+    x ?= p[0]
+    set-coord(r, 0, p)
+    rr = 0
+}`
+	for _, skip := range []bool{true, false} {
+		vs := ValidateInputParamMutation(parseInputMut(t, src, skip))
+		foundIndirect := false
+		for _, v := range vs {
+			if v.Function == "ge-add" && v.Param == "r" && v.Kind == "indirect-call" {
+				foundIndirect = true
+			}
+		}
+		if !foundIndirect {
+			t.Errorf("skipLowering=%v: want indirect-call for ge-add.r, got %+v", skip, vs)
+		}
+	}
+}
+
+// TestInputParamMutationNoFalseIndirect 驗證只讀 helper 不被誤報為間接寫。
+func TestInputParamMutationNoFalseIndirect(t *testing.T) {
+	src := `get = (v []i64, i i64) (out i64) {
+    out ?= v[i]
+}
+
+sum = (v []i64) (r i64) {
+    i <- [0..v.len()): {
+        x ?= get(v, i)
+        r = r + x
+    }
+}`
+	for _, skip := range []bool{true, false} {
+		vs := ValidateInputParamMutation(parseInputMut(t, src, skip))
+		if len(vs) != 0 {
+			t.Errorf("skipLowering=%v: read-only helper must not be reported, got %+v", skip, vs)
+		}
+	}
+}

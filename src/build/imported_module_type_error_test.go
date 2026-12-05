@@ -100,10 +100,11 @@ func TestBuildImportedModuleTypeErrorFails(t *testing.T) {
 	}
 }
 
-// TestBuildImportedModuleOptUnuseFails optunuse 在入口檔案早已是硬錯誤，
-// 但導入模組內的 optunuse 修復前只在 no vet 可見、no build 成功。
-// 本測試釘住它與型別錯誤走同一條 build 攔截路徑。
-func TestBuildImportedModuleOptUnuseFails(t *testing.T) {
+// TestBuildImportedModuleOptUnuseSucceeds optunuse 自 2026-12-04 起降為 HINT：
+// 導入模組內「option 綁定卻未消費」不再阻斷 build（此前與型別錯誤走同一條
+// 攔截路徑）。釋放由內存分析在退出路徑負責，該診斷只是提示。
+// 反向保障見 TestVetImportedModuleOptUnuseNotDuplicated（vet 仍報 1 條）。
+func TestBuildImportedModuleOptUnuseSucceeds(t *testing.T) {
 	mainPath, _ := writeTypeErrorImportFixture(t, optUnuseModule)
 	src, err := os.ReadFile(mainPath)
 	if err != nil {
@@ -111,22 +112,8 @@ func TestBuildImportedModuleOptUnuseFails(t *testing.T) {
 	}
 	trans := NewTranspiler(nil)
 	trans.sourcePath = mainPath
-	_, err = trans.Compile(string(src))
-	if err == nil {
-		t.Fatal("build 應因導入模組的 optunuse 失敗，但其實成功了")
-	}
-	var diag *DiagnosticError
-	if !errors.As(err, &diag) {
-		t.Fatalf("錯誤應為 *DiagnosticError，實際 %T: %v", err, err)
-	}
-	ok := false
-	for _, l := range diag.Lints {
-		if l.TraceID == checker.OptUnuseTraceID && strings.HasSuffix(l.File, "bad.no") {
-			ok = true
-		}
-	}
-	if !ok {
-		t.Fatalf("DiagnosticError 未攜帶導入模組的 optunuse 診斷：%+v", diag.Lints)
+	if _, err = trans.Compile(string(src)); err != nil {
+		t.Fatalf("optunuse 已降為 HINT，導入模組的未消費 option 不應讓 build 失敗：%v", err)
 	}
 }
 

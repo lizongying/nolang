@@ -56,7 +56,7 @@ rotr = (x u64, n i64) (r u64) {
 ; y: 保留參數（本實作未使用）
 ; 無返回值：結果留在 v[a]/v[b]/v[c]/v[d]
 ; [blake-g](#argon2.blake-g)
-blake-g = (v []u64, a i64, b i64, c i64, d i64, x u64, y u64) {
+blake-g = (a i64, b i64, c i64, d i64, x u64, y u64) (v []u64) {
 
     ; GB 的 4 步 × 2 輪。每次寫回 v[i] 後下一步就讀新值，故各自具名讀出；
     ; 乘數項取低 32 位（2 * lo32(x) * lo32(y)），與 RFC 9106 §3.5 一致。
@@ -425,8 +425,9 @@ compress = (x []byte, y []byte) (out []byte) {
         }
     }
 
-    ; 載入為 128 個 u64（16×8 矩陣）
-    v [128]u64
+    ; 載入為 128 個 u64（16×8 矩陣）。用切片而非定長陣列：blake-g 的
+    ; 可寫輸出組必須借到真實的 vec 槽，`[128]u64` 與 `[]u64` 型別不同借不到。
+    v []u64 = with-len(128)
     i <- [0..128): {
 
         ; 逐位元組小端組字：第 j 個位元組佔 bit [8j, 8j+8)
@@ -466,28 +467,28 @@ compress = (x []byte, y []byte) (out []byte) {
 
         ; 兩輪 G
         #{overflow=wrap}
-        blake-g(v, base + 0, base + 4, base + 8, base + 12, 0, 0)
+        v = blake-g(base + 0, base + 4, base + 8, base + 12, 0, 0)
 
         #{overflow=wrap}
-        blake-g(v, base + 1, base + 5, base + 9, base + 13, 0, 0)
+        v = blake-g(base + 1, base + 5, base + 9, base + 13, 0, 0)
 
         #{overflow=wrap}
-        blake-g(v, base + 2, base + 6, base + 10, base + 14, 0, 0)
+        v = blake-g(base + 2, base + 6, base + 10, base + 14, 0, 0)
 
         #{overflow=wrap}
-        blake-g(v, base + 3, base + 7, base + 11, base + 15, 0, 0)
+        v = blake-g(base + 3, base + 7, base + 11, base + 15, 0, 0)
 
         #{overflow=wrap}
-        blake-g(v, base + 0, base + 5, base + 10, base + 15, 0, 0)
+        v = blake-g(base + 0, base + 5, base + 10, base + 15, 0, 0)
 
         #{overflow=wrap}
-        blake-g(v, base + 1, base + 6, base + 11, base + 12, 0, 0)
+        v = blake-g(base + 1, base + 6, base + 11, base + 12, 0, 0)
 
         #{overflow=wrap}
-        blake-g(v, base + 2, base + 7, base + 8, base + 13, 0, 0)
+        v = blake-g(base + 2, base + 7, base + 8, base + 13, 0, 0)
 
         #{overflow=wrap}
-        blake-g(v, base + 3, base + 4, base + 9, base + 14, 0, 0)
+        v = blake-g(base + 3, base + 4, base + 9, base + 14, 0, 0)
     }
 
     ; 應用 P 函數到每列（stride 8），依 RFC 9106 §3.4：T[j] = v[base + 8*j]
@@ -495,28 +496,28 @@ compress = (x []byte, y []byte) (out []byte) {
         base = i
 
         #{overflow=wrap}
-        blake-g(v, base + 0, base + 32, base + 64, base + 96, 0, 0)
+        v = blake-g(base + 0, base + 32, base + 64, base + 96, 0, 0)
 
         #{overflow=wrap}
-        blake-g(v, base + 8, base + 40, base + 72, base + 104, 0, 0)
+        v = blake-g(base + 8, base + 40, base + 72, base + 104, 0, 0)
 
         #{overflow=wrap}
-        blake-g(v, base + 16, base + 48, base + 80, base + 112, 0, 0)
+        v = blake-g(base + 16, base + 48, base + 80, base + 112, 0, 0)
 
         #{overflow=wrap}
-        blake-g(v, base + 24, base + 56, base + 88, base + 120, 0, 0)
+        v = blake-g(base + 24, base + 56, base + 88, base + 120, 0, 0)
 
         #{overflow=wrap}
-        blake-g(v, base + 0, base + 40, base + 80, base + 120, 0, 0)
+        v = blake-g(base + 0, base + 40, base + 80, base + 120, 0, 0)
 
         #{overflow=wrap}
-        blake-g(v, base + 8, base + 48, base + 88, base + 96, 0, 0)
+        v = blake-g(base + 8, base + 48, base + 88, base + 96, 0, 0)
 
         #{overflow=wrap}
-        blake-g(v, base + 16, base + 56, base + 64, base + 104, 0, 0)
+        v = blake-g(base + 16, base + 56, base + 64, base + 104, 0, 0)
 
         #{overflow=wrap}
-        blake-g(v, base + 24, base + 32, base + 72, base + 112, 0, 0)
+        v = blake-g(base + 24, base + 32, base + 72, base + 112, 0, 0)
     }
 
     ; 輸出 = (X XOR Y) XOR Z（即 R XOR P(R)）

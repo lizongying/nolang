@@ -262,6 +262,9 @@ func ValidateInputParamMutation(program *parser.Program) []InputParamMutViolatio
 		}
 	}
 
+	// 跨函式副作用摘要：找出哪些函式的哪些參數位置會被（直接或間接）寫入。
+	fnMut := computeMutatedParams(program)
+
 	// 只檢查頂層函式定義（含帶 package 前綴者）。方法定義的接收者由 selfmut 管。
 	for _, st := range program.Statements {
 		fd, ok := st.(*parser.FunctionDefinition)
@@ -282,6 +285,38 @@ func ValidateInputParamMutation(program *parser.Program) []InputParamMutViolatio
 			file = program.Sem.SourceFileOf(fd)
 		}
 		walkStmt(fd.Body.Statements, inputs, fd, file)
+
+		// 間接寫：呼叫 helper(arg...)，helper 的第 i 參數會被寫且 arg_i 是本函式參數
+		walkCalls(fd.Body, func(call *parser.CallExpression) {
+			callee := baseName(callName(call.Function))
+			helperMut := fnMut[callee]
+			if len(helperMut) == 0 {
+				return
+			}
+			for pos := range helperMut {
+				if pos >= len(call.Arguments) {
+					continue
+				}
+				if id, ok := call.Arguments[pos].(*parser.Identifier); ok && inputs[id.Value] {
+					// 直接寫已在 walkStmt 報過；只在「本函式未直接寫該參數」時報間接
+					directAlready := false
+					for _, v := range results {
+						if v.Function == fd.Name && v.Param == id.Value {
+							directAlready = true
+							break
+						}
+					}
+					if !directAlready {
+						results = append(results, InputParamMutViolation{
+							Line: call.Token.Line, Column: call.Token.Column, File: file,
+							Function: fd.Name, Param: id.Value, Kind: "indirect-call",
+							Detail: callee,
+						})
+					}
+					break
+				}
+			}
+		})
 	}
 	return results
 }
@@ -341,10 +376,290 @@ func InputParamMutFormatErrors(program *parser.Program) []string {
 }
 
 func inputParamMutMessage(v InputParamMutViolation) string {
-	verb := "inparmut1"
-	msg := "function '%s' writes to input parameter '%s' (%s), but input parameters are read-only; " +
-		"return the modified container as a named output parameter instead: " +
-		"'f = (src []T) (v ?[]T) { v []T = with-cap-len(n, n) ... }' and call 'a ?= f(a)', " +
-		"or declare a mutable method with '(self)'."
-	return i18n.T(verb, msg, v.Function, v.Param, v.Kind)
+	return i18n.T("inparmut", `function '%s' writes to input parameter '%s' (%s), but the read-only parameter group is a read-only borrow; move the modified container into the writable output parameter group so the caller lends its own slot: 'f = (off i64, src []T) (p []T) { p []T = with-cap-len(n, n) ... }' and bind at the call site 'p = f(off, src)', or declare a mutable method with '(self)'. Do not pass the container in and copy/clone it back out.`, v.Function, v.Param, v.Kind)
+}
+
+// ── 跨函數副作用摘要 ──────────────────────────────────────────────────────────
+//
+// 「寫入輸入參數」不只在函式體直接發生，也可能透過呼叫 helper 間接發生：
+//
+//   ge-add = (r []i64, p []i64, q []i64) { set-coord(r, 0, x) }  ; r 被間接寫
+//   set-coord = (p []i64, off i64, src []i64) { p[off] ?= src[i] } ; p 被直接寫
+//
+// 若檢查器只看直接寫，ge-add 的 r 就會漏檢，規則形同虛設。本摘要用不動點迭代
+// 算出每個函式「哪些輸入參數位置會被寫入」（含透過 helper 傳遞），直到收斂。
+
+// mutatedParams 是函式名 → 被寫入的輸入參數位置集合。
+type mutatedParams map[string]map[int]bool
+
+// baseName 取函式名的最後一段（去掉模組前綴），供 surface/merged 形態比對。
+func baseName(name string) string {
+	if i := strings.LastIndex(name, "."); i >= 0 {
+		return name[i+1:]
+	}
+	return name
+}
+
+// computeMutatedParams 計算每個函式的輸入參數寫入位置（不動點）。
+// 只統計「寫入」——直接寫 + 呼叫 helper時把被寫位置從實參传染回本函式參數。
+func computeMutatedParams(program *parser.Program) mutatedParams {
+	res := mutatedParams{}
+	if program == nil {
+		return res
+	}
+	mutable := collectMutableMethods(program)
+
+	// funcs[baseName] = 函式定義（同名取第一個；跨模組同名罕見，保守合併）
+	funcs := map[string]*parser.FunctionDefinition{}
+	var order []string
+	for _, st := range program.Statements {
+		fd, ok := st.(*parser.FunctionDefinition)
+		if !ok || fd == nil || fd.Body == nil {
+			continue
+		}
+		key := baseName(fd.Name)
+		if _, seen := funcs[key]; !seen {
+			funcs[key] = fd
+			order = append(order, key)
+		}
+		// 初始化：空集合
+		if res[key] == nil {
+			res[key] = map[int]bool{}
+		}
+	}
+
+	// 直接寫收集：回傳 (fnKey → 被寫的參數名集合)
+	directWrites := map[string]map[string]bool{}
+	for key, fd := range funcs {
+		set := map[string]bool{}
+		collectDirectParamWrites(fd, mutable, set)
+		directWrites[key] = set
+	}
+
+	// 不動點迭代：直接寫 + 呼叫傳染
+	changed := true
+	for changed {
+		changed = false
+		for _, key := range order {
+			fd := funcs[key]
+			// 從直接寫播種：把參數名轉成位置
+			for i, p := range fd.Parameters {
+				if p != nil && directWrites[key][p.Name] {
+					if !res[key][i] {
+						res[key][i] = true
+						changed = true
+					}
+				}
+			}
+			// 呼叫傳染：helper(args...) 中 helper 的被寫位置 → 本函式實參
+			walkCalls(fd.Body, func(call *parser.CallExpression) {
+				callee := baseName(callName(call.Function))
+				helperMut, ok := res[callee]
+				if !ok || len(helperMut) == 0 {
+					return
+				}
+				for pos := range helperMut {
+					if pos >= len(call.Arguments) {
+						continue
+					}
+					// surface：實參是 Identifier 且是本函式參數名
+					if id, ok := call.Arguments[pos].(*parser.Identifier); ok {
+						for i, p := range fd.Parameters {
+							if p != nil && p.Name == id.Value && !res[key][i] {
+								res[key][i] = true
+								changed = true
+							}
+						}
+					}
+				}
+			})
+		}
+	}
+	return res
+}
+
+// collectDirectParamWrites 收集函式體內直接被寫的參數名（複用主 walker 的寫入判定）。
+func collectDirectParamWrites(fd *parser.FunctionDefinition, mutable map[string]bool, out map[string]bool) {
+	params := map[string]bool{}
+	for _, p := range fd.Parameters {
+		if p != nil && p.Name != "" && isCompositeParamType(p.Type) {
+			params[p.Name] = true
+		}
+	}
+	if len(params) == 0 {
+		return
+	}
+	mark := func(name string) {
+		if params[name] {
+			out[name] = true
+		}
+	}
+	var walkE func(parser.Expression)
+	var walkS func([]parser.Statement)
+	walkE = func(e parser.Expression) {
+		if e == nil {
+			return
+		}
+		if rv := reflect.ValueOf(e); rv.Kind() == reflect.Ptr && rv.IsNil() {
+			return
+		}
+		switch x := e.(type) {
+		case *parser.AssignExpression:
+			mark(paramRootIdent(x.Left))
+			walkE(x.Value)
+		case *parser.CallExpression:
+			if d, ok := x.Function.(*parser.DotExpression); ok && d != nil && isMutatingMethodName(d.Property, mutable) {
+				mark(paramRootIdent(d.Receiver))
+			}
+			walkE(x.Function)
+			for _, a := range x.Arguments {
+				walkE(a)
+			}
+		case *parser.DotExpression:
+			walkE(x.Receiver)
+		case *parser.InfixExpression:
+			walkE(x.Left)
+			walkE(x.Right)
+		case *parser.PrefixExpression:
+			walkE(x.Right)
+		case *parser.IndexExpression:
+			walkE(x.Left)
+			walkE(x.Index)
+		case *parser.GroupedExpression:
+			walkE(x.Expression)
+		case *parser.SurfaceMatch:
+			walkSurfaceMatchChildren(x, nil,
+				func(ee parser.Expression) { walkE(ee) },
+				func(s parser.Statement) { walkS([]parser.Statement{s}) })
+		}
+	}
+	walkS = func(stmts []parser.Statement) {
+		for _, st := range stmts {
+			if st == nil {
+				continue
+			}
+			switch x := st.(type) {
+			case *parser.LetStatement:
+				if x.Name != nil {
+					mark(x.Name.Value)
+				}
+				walkE(x.Value)
+			case *parser.MultiAssignStatement:
+				for _, n := range x.Targets {
+					mark(paramRootIdent(n))
+				}
+				walkE(x.Value)
+			case *parser.UnwrapAssignStatement:
+				if x.Target != nil {
+					mark(paramRootIdent(x.Target))
+				} else if x.Name != nil {
+					mark(x.Name.Value)
+				}
+				walkE(x.Value)
+			case *parser.ReturnStatement:
+				walkE(x.ReturnValue)
+			case *parser.ExpressionStatement:
+				walkE(x.Expression)
+			case *parser.BlockStatement:
+				walkS(x.Statements)
+			case *parser.BlockMatchStatement:
+				walkS(blockMatchChildStatements(x))
+			case *parser.ForStatement:
+				if x.IterRange != nil {
+					walkE(x.IterRange.Range)
+					walkE(x.IterRange.RangeExpr)
+				}
+				walkE(x.Condition)
+				walkE(x.CountExpr)
+				walkS([]parser.Statement{x.Init})
+				walkS([]parser.Statement{x.Update})
+				walkS(x.Body.Statements)
+			case *parser.ChanSendStatement:
+				walkE(x.Value)
+			}
+		}
+	}
+	walkS(fd.Body.Statements)
+}
+
+// walkCalls 遍歷函式體內所有呼叫表達式。
+func walkCalls(b *parser.BlockStatement, fn func(*parser.CallExpression)) {
+	if b == nil {
+		return
+	}
+	var walkE func(parser.Expression)
+	var walkS func([]parser.Statement)
+	walkE = func(e parser.Expression) {
+		if e == nil {
+			return
+		}
+		if rv := reflect.ValueOf(e); rv.Kind() == reflect.Ptr && rv.IsNil() {
+			return
+		}
+		if call, ok := e.(*parser.CallExpression); ok {
+			fn(call)
+		}
+		switch x := e.(type) {
+		case *parser.CallExpression:
+			walkE(x.Function)
+			for _, a := range x.Arguments {
+				walkE(a)
+			}
+		case *parser.AssignExpression:
+			walkE(x.Left)
+			walkE(x.Value)
+		case *parser.DotExpression:
+			walkE(x.Receiver)
+		case *parser.InfixExpression:
+			walkE(x.Left)
+			walkE(x.Right)
+		case *parser.PrefixExpression:
+			walkE(x.Right)
+		case *parser.IndexExpression:
+			walkE(x.Left)
+			walkE(x.Index)
+		case *parser.GroupedExpression:
+			walkE(x.Expression)
+		case *parser.SurfaceMatch:
+			walkSurfaceMatchChildren(x, nil,
+				func(ee parser.Expression) { walkE(ee) },
+				func(s parser.Statement) { walkS([]parser.Statement{s}) })
+		}
+	}
+	walkS = func(stmts []parser.Statement) {
+		for _, st := range stmts {
+			if st == nil {
+				continue
+			}
+			switch x := st.(type) {
+			case *parser.LetStatement:
+				walkE(x.Value)
+			case *parser.MultiAssignStatement:
+				walkE(x.Value)
+			case *parser.UnwrapAssignStatement:
+				walkE(x.Value)
+			case *parser.ReturnStatement:
+				walkE(x.ReturnValue)
+			case *parser.ExpressionStatement:
+				walkE(x.Expression)
+			case *parser.BlockStatement:
+				walkS(x.Statements)
+			case *parser.BlockMatchStatement:
+				walkS(blockMatchChildStatements(x))
+			case *parser.ForStatement:
+				if x.IterRange != nil {
+					walkE(x.IterRange.Range)
+					walkE(x.IterRange.RangeExpr)
+				}
+				walkE(x.Condition)
+				walkE(x.CountExpr)
+				walkS([]parser.Statement{x.Init})
+				walkS([]parser.Statement{x.Update})
+				walkS(x.Body.Statements)
+			case *parser.ChanSendStatement:
+				walkE(x.Value)
+			}
+		}
+	}
+	walkS(b.Statements)
 }

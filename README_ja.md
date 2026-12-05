@@ -71,7 +71,7 @@ nohub パッケージ一覧（コミュニティパッケージ検索）
 `no` は nohub のパッケージインデックスを直接読み取り、3 つの読み取り専用コマンドを提供します：
 
 ```bash
-no search <query>    # 名前・キーワード・カテゴリで検索
+no search [-category <cat>] <query>...    # 名前・キーワード・説明・作者で検索
 no info <pkg>        # パッケージ情報とインストール/取り込みコマンドを表示
 no docs <pkg>        # ドキュメント URL を表示（docs → homepage → repository）
 ```
@@ -104,7 +104,7 @@ no docs <pkg>        # ドキュメント URL を表示（docs → homepage → 
 | `no update <pkg>`                                            | 依存関係を更新する                                                                |
 | `no update-all`                                              | すべての依存関係を更新する                                                         |
 | `no list`                                                    | 依存関係を一覧表示する                                                             |
-| `no search <query>`                                            | 名前・キーワード・カテゴリでコミュニティパッケージを検索 |
+| `no search <query>`                                            | 名前・キーワード・説明・作者で検索（-category でカテゴリ絞り込み） |
 | `no info <pkg>`                                                | パッケージの情報とインストール/取り込みコマンドを表示 |
 | `no docs <pkg>`                                                | パッケージのドキュメント URL を表示 |
 | `no sync`                                                    | 依存関係を同期する                                                                |
@@ -249,7 +249,7 @@ nohub で glossary パッケージを閲覧することもできます: [glossar
 
 - [nohub — Nolang エコシステムのコミュニティパッケージ一覧検索](https://lizongying.github.io/nohub/)
 
-  パッケージ名・キーワード・カテゴリで収録済みのコミュニティパッケージを検索し、パッケージ情報、バージョンスナップショット、ソースへの入口を確認できます。インデックスは `web/build.mjs` が `packages/` のスナップショットから生成します。
+  `packages/` ディレクトリのスナップショットに基づくパッケージ一覧検索。パッケージ名・キーワード・カテゴリに加え説明・作者でも検索でき、パッケージ情報、バージョンスナップショット、ソースへの入口を確認できます。インデックスは `web/build.mjs` が生成します。
 
 - [noui — GPUI の精神を Nolang で書き直した UI ツールキット（nohub パッケージ）](https://lizongying.github.io/nohub/?package=noui:latest@github.com/lizongying/nolang)
 

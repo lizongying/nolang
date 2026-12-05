@@ -413,7 +413,7 @@ func monomorphizeUnions(program *parser.Program) {
 			if !ok {
 				continue
 			}
-			concrete := cloneUnionVariant(p.fd, nt.Value, aliases, program.Sem)
+			concrete := cloneUnionVariant(p.fd, p.unionName, nt.Value, aliases, program.Sem)
 			// 攜帶模板函數的註解（如 #{overflow = wrap}）到單態化複本，
 			// 否則 generic/union 方法體內的有符號相減會遺失溢出模式而誤用預設 option 路徑。
 			if program.Sem != nil {
@@ -496,7 +496,18 @@ func rewriteUnionCalls(program *parser.Program, varTypes map[string]string) {
 			if aggregateCount != 1 {
 				fallback = ""
 			}
-			templates[origName] = &unionTemplateInfo{origName: origName, unionName: unionName, members: memberNames, unionArgIdx: argIdx, fallbackMember: fallback}
+			receiverIsUnion := false
+			if fd.IsMethodDef {
+				if head := unionMemberTail(strings.SplitN(origName, ".", 2)[0]); head != "" && head == unionTail {
+					// The receiver carries the union: after resolveMethodCall
+					// flattened `a.div(1)` into `int.int.div(a, 1)` the receiver
+					// IS arguments[0], so the member must be read from it rather
+					// than from the shifted declared-parameter slot.
+					receiverIsUnion = true
+					argIdx = 0
+				}
+			}
+			templates[origName] = &unionTemplateInfo{origName: origName, unionName: unionName, members: memberNames, unionArgIdx: argIdx, fallbackMember: fallback, receiverIsUnion: receiverIsUnion}
 		}
 	}
 	if len(templates) == 0 {
@@ -694,7 +705,7 @@ func rewriteUnionCallExpr(expr parser.Expression, templates map[string]*unionTem
 				if !strings.HasSuffix(tplName, "."+dot.Property) {
 					continue
 				}
-				memberType := inferArgMemberType(e, tpl, varTypes)
+				memberType := inferMethodCallMemberType(dot, e, tpl, varTypes)
 				if memberType == "" {
 					continue
 				}
@@ -785,6 +796,31 @@ func rewriteUnionCallExpr(expr parser.Expression, templates map[string]*unionTem
 }
 
 // inferArgMemberType 從呼叫引數推斷應使用的聯合成員型別
+// inferMethodCallMemberType picks the union member for a METHOD-STYLE call
+// (`a.div(1)`), where inferArgMemberType alone can only read the arguments.
+//
+// A method declared ON the union alias itself (`int.div = (b int) (q ?int)`)
+// carries that union in two places at once: the implicit receiver and every
+// parameter written as the alias. The receiver is the discriminator — the value
+// whose concrete type selects the copy — so a literal argument must not decide.
+// Measured before this: `a.div(1)` with `a i128 = 2^127-1` inferred i64 from the
+// literal `1`, dispatched to `div__i64`, and returned -1 (the 128-bit operand
+// truncated to its low word) instead of 2^126-1... with no diagnostic.
+//
+// Every other method (`bigint._add`, whose receiver is a struct and whose union
+// lives in the parameter `b big`) keeps the argument-based rule: there the
+// argument really does select the arm (`a + 1` must reach `_add__i64`).
+func inferMethodCallMemberType(dot *parser.DotExpression, call *parser.CallExpression, tpl *unionTemplateInfo, varTypes map[string]string) string {
+	if tpl.receiverIsUnion {
+		if member, known := inferExprMemberType(dot.Receiver, varTypes); known && member != "" {
+			return member
+		}
+	}
+	return inferArgMemberType(call, tpl, varTypes)
+}
+
+// inferArgMemberType picks the union member from the argument at the template's
+// union position.
 func inferArgMemberType(call *parser.CallExpression, tpl *unionTemplateInfo, varTypes map[string]string) string {
 	if len(call.Arguments) == 0 {
 		return ""
@@ -972,11 +1008,175 @@ func isValidType(name string) bool {
 	return false
 }
 
+// unionMemberType rewrites every occurrence of a union alias name inside a
+// declared type to the concrete member the current clone is being built for,
+// recursing through the wrapper types (`?int` -> `?i64`, `[]int` -> `[]i64`,
+// `[4]int`, `[str]int`, `&int`, `*int`, `chan[int]`, and function types).
+//
+// Only the top-level `NamedType` form used to be rewritten, so a union alias
+// that appeared UNDER a wrapper survived into the monomorphized instance. The
+// body then computed in the member's width while the signature still declared
+// the union, and `?T`'s payload was resolved from that union name — which is
+// what produced both the `icmp eq %bigint_bigint %lv(i64), 0` LLVM error and
+// the silent 64-bit truncation of `a.div(1)` for an i128 receiver.
+//
+// The returned node is always a COPY: the argument tree belongs to the
+// template function, which stays in the program for later diagnostics.
+func unionMemberType(t parser.Type, memberType string, aliases map[string]*parser.TypeAlias) (parser.Type, bool) {
+	if t == nil {
+		return nil, false
+	}
+	switch tt := t.(type) {
+	case *parser.NamedType:
+		if _, isUnion := aliases[tt.Value]; !isUnion {
+			return t, false
+		}
+		cp := *tt
+		cp.Value = memberType
+		return &cp, true
+	case *parser.NullableType:
+		if inner, ok := unionMemberType(tt.Type, memberType, aliases); ok {
+			cp := *tt
+			cp.Type = inner
+			return &cp, true
+		}
+	case *parser.ViewType:
+		if inner, ok := unionMemberType(tt.Type, memberType, aliases); ok {
+			cp := *tt
+			cp.Type = inner
+			return &cp, true
+		}
+	case *parser.PointerType:
+		if inner, ok := unionMemberType(tt.Type, memberType, aliases); ok {
+			cp := *tt
+			cp.Type = inner
+			return &cp, true
+		}
+	case *parser.SliceType:
+		if inner, ok := unionMemberType(tt.Elem, memberType, aliases); ok {
+			cp := *tt
+			cp.Elem = inner
+			return &cp, true
+		}
+	case *parser.ChanType:
+		if inner, ok := unionMemberType(tt.Elem, memberType, aliases); ok {
+			cp := *tt
+			cp.Elem = inner
+			return &cp, true
+		}
+	case *parser.ArrayType:
+		if inner, ok := unionMemberType(tt.Elem, memberType, aliases); ok {
+			cp := *tt
+			cp.Elem = inner
+			return &cp, true
+		}
+	case *parser.MapType:
+		// Key and value are rewritten independently: `[int]int` needs both.
+		newKey, ck := unionMemberType(tt.Key, memberType, aliases)
+		newVal, cv := unionMemberType(tt.Value, memberType, aliases)
+		if ck || cv {
+			cp := *tt
+			if ck {
+				cp.Key = newKey
+			}
+			if cv {
+				cp.Value = newVal
+			}
+			return &cp, true
+		}
+	case *parser.FunctionType:
+		var changed bool
+		cp := *tt
+		cp.Params = make([]*parser.Parameter, len(tt.Params))
+		for i, p := range tt.Params {
+			pc := *p
+			if inner, ok := unionMemberType(p.Type, memberType, aliases); ok {
+				pc.Type = inner
+				changed = true
+			}
+			cp.Params[i] = &pc
+		}
+		cp.Results = make([]*parser.Parameter, len(tt.Results))
+		for i, r := range tt.Results {
+			rc := *r
+			if inner, ok := unionMemberType(r.Type, memberType, aliases); ok {
+				rc.Type = inner
+				changed = true
+			}
+			cp.Results[i] = &rc
+		}
+		if changed {
+			return &cp, true
+		}
+	}
+	return t, false
+}
+
+// rewriteUnionTypeRaw is unionMemberType for a TYPE TEXT (`sem.InferredType` /
+// `TypeOverride` entries, which are spellings rather than AST nodes).
+//
+// It rewrites whole type ATOMS only: `?int` -> `?i64`, `[]int` -> `[]i64`,
+// while leaving names that merely CONTAIN the alias alone (`bigint` must stay
+// `bigint`). Comparison is by the atom's last segment, because the two spellings
+// of one alias meet here: the monomorphizer's union name is module-qualified
+// (`int.int` for std's `int`), while inferred/override entries carry the bare
+// form the source wrote (`?int`).
+func rewriteUnionTypeRaw(raw, unionName, memberType string) string {
+	if raw == "" || unionName == "" {
+		return raw
+	}
+	want := typeAtomTail(unionName)
+	var b strings.Builder
+	b.Grow(len(raw))
+	for i := 0; i < len(raw); {
+		c := raw[i]
+		if !isTypeAtomChar(c) {
+			b.WriteByte(c)
+			i++
+			continue
+		}
+		j := i
+		for j < len(raw) && isTypeAtomChar(raw[j]) {
+			j++
+		}
+		atom := raw[i:j]
+		if typeAtomTail(atom) == want {
+			b.WriteString(memberType)
+		} else {
+			b.WriteString(atom)
+		}
+		i = j
+	}
+	return b.String()
+}
+
+// typeAtomTail drops a module prefix from a type atom: `int.int` -> `int`,
+// `int` -> `int`, `bigint` -> `bigint`.
+func typeAtomTail(atom string) string {
+	if i := strings.LastIndexByte(atom, '.'); i >= 0 && i+1 < len(atom) {
+		return atom[i+1:]
+	}
+	return atom
+}
+
+// isTypeAtomChar reports whether c can appear inside one type atom: an
+// identifier character, the module separator '.' and the '-' std uses in
+// compound names (`file-opts`, `hashmap-str-i64`).
+func isTypeAtomChar(c byte) bool {
+	switch {
+	case c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z', c >= '0' && c <= '9':
+		return true
+	case c == '_' || c == '.' || c == '-':
+		return true
+	}
+	return false
+}
+
 // cloneUnionVariant 為 union 函數的某個成員型別複製一份具體實例。
 // 替換函數簽名中的 variadic 元素型別為該成員（若為 variadic），
 // 並將所有 union 別名的參數/結果型別替換為具體成員型別。
 // 對於函數體內所有對「自己」的遞迴呼叫改名為具體版本。
-func cloneUnionVariant(fd *parser.FunctionDefinition, memberType string, aliases map[string]*parser.TypeAlias, sem *parser.SemanticContext) *parser.FunctionDefinition {
+func cloneUnionVariant(fd *parser.FunctionDefinition, unionName, memberType string, aliases map[string]*parser.TypeAlias, sem *parser.SemanticContext) *parser.FunctionDefinition {
 	// 簡單深拷貝：先淺拷貝結構體，再逐欄位拷貝容器。
 	clone := *fd
 	clone.Parameters = make([]*parser.Parameter, len(fd.Parameters))
@@ -999,11 +1199,16 @@ func cloneUnionVariant(fd *parser.FunctionDefinition, memberType string, aliases
 				Elem:  &parser.NamedType{Value: memberType},
 			}
 		} else {
-			// 非 variadic 參數：若型別是 union 別名，替換為具體成員
-			if nt, ok := p.Type.(*parser.NamedType); ok {
-				if _, isUnion := aliases[nt.Value]; isUnion {
-					pCopy.Type = &parser.NamedType{Value: memberType}
-				}
+			// 非 variadic 參數：若型別是 union 別名，替換為具體成員。
+			// 必須**遞迴進包裝型別**（`?int` / `[]int` / `[N]int` / `&int` /
+			// 函數型別）：只認裸 `NamedType` 會把 `(q ?int)` 的 `?int` 原樣
+			// 留在單態化後的簽名裡，於是 `int.div__i128` 的結果仍是「union 的
+			// option」而不是「i128 的 option」——MIR 依宣告取 option 載荷型別，
+			// 算出 i64 除法（`a i128 = 2^127-1` 的 `a.div(1)` 實測回 -1，
+			// 靜默截斷 64 位），或（在 `?int` 載荷被誤解析成 %bigint_bigint 時）
+			// 直接產出 `icmp eq %bigint_bigint %lv(i64), 0` 的非法 IR。
+			if t, changed := unionMemberType(p.Type, memberType, aliases); changed {
+				pCopy.Type = t
 			}
 		}
 		clone.Parameters[i] = &pCopy
@@ -1011,11 +1216,10 @@ func cloneUnionVariant(fd *parser.FunctionDefinition, memberType string, aliases
 	clone.Results = make([]*parser.Parameter, len(fd.Results))
 	for i, r := range fd.Results {
 		rCopy := *r
-		// 若結果型別是 union 別名，替換為具體成員型別
-		if nt, ok := r.Type.(*parser.NamedType); ok {
-			if _, isUnion := aliases[nt.Value]; isUnion {
-				rCopy.Type = &parser.NamedType{Value: memberType}
-			}
+		// 若結果型別是 union 別名（含被 `?` / `[]` / `[N]` / `&` 包住的情形），
+		// 替換為具體成員型別。
+		if t, changed := unionMemberType(r.Type, memberType, aliases); changed {
+			rCopy.Type = t
 		}
 		clone.Results[i] = &rCopy
 	}
@@ -1027,7 +1231,15 @@ func cloneUnionVariant(fd *parser.FunctionDefinition, memberType string, aliases
 	// 有符號相減沿用正確模式（HIR 模式下 side-table 註解拷貝無效，必須以欄位攜帶）。
 	clone.OverflowMode = fd.OverflowMode
 	// 深拷貝 Body
-	clone.Body = cloneBlockForUnion(fd.Body, fd.Name, clone.Name, memberType, sem)
+	u := unionCloneCtx{
+		oldName:    fd.Name,
+		newName:    clone.Name,
+		memberType: memberType,
+		unionName:  unionName,
+		aliases:    aliases,
+		sem:        sem,
+	}
+	clone.Body = u.block(fd.Body)
 	// 🔴 來源檔必須**深**繼承（2026-10-26）：cloneStmtForUnion 是淺拷貝 + 逐欄位
 	// 搬運（TypeOverride 等），它不知道 NodeFacts 裡還有 SourceFile。少了這一行，
 	// 單態化出來的 div__u8 / div__u16 / … 全體失去來源檔，lint 端於是回退成
@@ -1049,18 +1261,31 @@ func cloneUnionVariant(fd *parser.FunctionDefinition, memberType string, aliases
 
 // cloneBlockForUnion 深拷貝一個 block，遞迴地把對 <oldName> 的呼叫
 // 改名為 <newName>。<memberType> 是當前單態化的具體型別。
-func cloneBlockForUnion(bs *parser.BlockStatement, oldName, newName, memberType string, sem *parser.SemanticContext) *parser.BlockStatement {
+// unionCloneCtx carries everything the union-variant deep copy needs. The
+// fields were once six separate parameters threaded through every recursive
+// call, which made adding one more fact (the union alias name, needed to rewrite
+// `?int` in the clone's declared and inferred types) a 28-site edit.
+type unionCloneCtx struct {
+	oldName    string
+	newName    string
+	memberType string
+	unionName  string
+	aliases    map[string]*parser.TypeAlias
+	sem        *parser.SemanticContext
+}
+
+func (u unionCloneCtx) block(bs *parser.BlockStatement) *parser.BlockStatement {
 	if bs == nil {
 		return nil
 	}
 	out := &parser.BlockStatement{Token: bs.Token, RBrace: bs.RBrace}
 	for _, s := range bs.Statements {
-		out.Statements = append(out.Statements, cloneStmtForUnion(s, oldName, newName, memberType, sem))
+		out.Statements = append(out.Statements, u.stmt(s))
 	}
 	return out
 }
 
-func cloneStmtForUnion(stmt parser.Statement, oldName, newName, memberType string, sem *parser.SemanticContext) parser.Statement {
+func (u unionCloneCtx) stmt(stmt parser.Statement) parser.Statement {
 	if stmt == nil {
 		return nil
 	}
@@ -1071,7 +1296,7 @@ func cloneStmtForUnion(stmt parser.Statement, oldName, newName, memberType strin
 	case *parser.ExpressionStatement:
 		// shallow-copy the wrapper and rewrite its expression
 		es := *s
-		es.Expression = cloneExprForUnion(s.Expression, oldName, newName, memberType, sem)
+		es.Expression = u.expr(s.Expression)
 		return &es
 	case *parser.LetStatement:
 		ls := *s
@@ -1079,12 +1304,20 @@ func cloneStmtForUnion(stmt parser.Statement, oldName, newName, memberType strin
 			n := *s.Name
 			ls.Name = &n
 		}
-		ls.Type = s.Type
+		// 宣告型別與推斷型別都要走 union 成員替換：`q int = …` 與 `q = . / b`
+		// （推斷成 `?int`）在複本裡都必須是具體成員型別，否則 body 以成員寬度
+		// 計算、簽名卻宣告 union，`?T` 的載荷就從 union 名解析（實測 i128 的
+		// `a.div(1)` 靜默截斷成 -1）。型別節點屬於模板，改寫一律產生複本。
+		if t, changed := unionMemberType(s.Type, u.memberType, u.aliases); changed {
+			ls.Type = t
+		} else {
+			ls.Type = s.Type
+		}
 		// TypeOverride 必須繼承（S5 stage 5）：舊版複製的是已被裝配覆寫的
 		// s.Type；覆寫搬進 Sem 後，不帶走條目會讓克隆體退回宣告型別。
 		// 與 GenericUnion 的「克隆不繼承」相反——那裡是實例化後語義消失。
-		if ov := sem.TypeOverrideOf(s); ov != "" {
-			sem.SetTypeOverrideOf(&ls, ov)
+		if ov := u.sem.TypeOverrideOf(s); ov != "" {
+			u.sem.SetTypeOverrideOf(&ls, rewriteUnionTypeRaw(ov, u.unionName, u.memberType))
 		}
 		// 推斷型別同樣是 Program 級、以節點為鍵的事實（TypeFacts.Inferred），
 		// clone 是新節點，不搬就不會有條目。少了它，clone 內的
@@ -1096,130 +1329,130 @@ func cloneStmtForUnion(stmt parser.Statement, oldName, newName, memberType strin
 		// ——位數靠 digits-opt 累加，clone 內恆為 0，with-cap(0) 後逐位寫入
 		// 越界，結果是 len=0 或內容全 0。test-std/src/number.no 的
 		// "u64-to-str 255 len/content" 即此。
-		if inf := sem.InferredType(s); inf != "" {
-			sem.SetInferredType(&ls, inf)
+		if inf := u.sem.InferredType(s); inf != "" {
+			u.sem.SetInferredType(&ls, rewriteUnionTypeRaw(inf, u.unionName, u.memberType))
 		}
-		ls.Value = cloneExprForUnion(s.Value, oldName, newName, memberType, sem)
+		ls.Value = u.expr(s.Value)
 		return &ls
 	case *parser.BlockStatement:
-		return cloneBlockForUnion(s, oldName, newName, memberType, sem)
+		return u.block(s)
 	case *parser.ForStatement:
 		fs := *s
 		if s.IterRange != nil {
-			fs.IterRange = cloneIterForUnion(s.IterRange, oldName, newName, memberType, sem)
+			fs.IterRange = u.iter(s.IterRange)
 		}
 		if s.Condition != nil {
-			fs.Condition = cloneExprForUnion(s.Condition, oldName, newName, memberType, sem)
+			fs.Condition = u.expr(s.Condition)
 		}
-		fs.Body = cloneBlockForUnion(s.Body, oldName, newName, memberType, sem)
+		fs.Body = u.block(s.Body)
 		return &fs
 	case *parser.ReturnStatement:
 		rs := *s
-		rs.ReturnValue = cloneExprForUnion(s.ReturnValue, oldName, newName, memberType, sem)
+		rs.ReturnValue = u.expr(s.ReturnValue)
 		return &rs
 	case *parser.MultiAssignStatement:
 		mas := *s
 		mas.Targets = append([]parser.Expression{}, s.Targets...)
-		mas.Value = cloneExprForUnion(s.Value, oldName, newName, memberType, sem)
+		mas.Value = u.expr(s.Value)
 		return &mas
 	}
 	// Fallback: shallow copy via type assertion to the concrete type
 	return stmt
 }
 
-func cloneIterForUnion(it *parser.IterationExpr, oldName, newName, memberType string, sem *parser.SemanticContext) *parser.IterationExpr {
+func (u unionCloneCtx) iter(it *parser.IterationExpr) *parser.IterationExpr {
 	if it == nil {
 		return nil
 	}
 	cp := *it
 	if it.Range != nil {
 		// RangeExpression has Start and End
-		cp.Range = cloneRangeForUnion(it.Range, oldName, newName, memberType, sem)
+		cp.Range = u.rng(it.Range)
 	}
 	if it.RangeExpr != nil {
-		cp.RangeExpr = cloneExprForUnion(it.RangeExpr, oldName, newName, memberType, sem)
+		cp.RangeExpr = u.expr(it.RangeExpr)
 	}
 	return &cp
 }
 
-func cloneRangeForUnion(r *parser.RangeExpression, oldName, newName, memberType string, sem *parser.SemanticContext) *parser.RangeExpression {
+func (u unionCloneCtx) rng(r *parser.RangeExpression) *parser.RangeExpression {
 	if r == nil {
 		return nil
 	}
 	cp := *r
 	if r.Start != nil {
-		cp.Start = cloneExprForUnion(r.Start, oldName, newName, memberType, sem)
+		cp.Start = u.expr(r.Start)
 	}
 	if r.End != nil {
-		cp.End = cloneExprForUnion(r.End, oldName, newName, memberType, sem)
+		cp.End = u.expr(r.End)
 	}
 	return &cp
 }
 
-func cloneExprForUnion(expr parser.Expression, oldName, newName, memberType string, sem *parser.SemanticContext) parser.Expression {
+func (u unionCloneCtx) expr(expr parser.Expression) parser.Expression {
 	if expr == nil {
 		return nil
 	}
 	switch e := expr.(type) {
 	case *parser.CallExpression:
 		ce := *e
-		ce.Function = cloneExprForUnion(e.Function, oldName, newName, memberType, sem)
+		ce.Function = u.expr(e.Function)
 		ce.Arguments = make([]parser.Expression, len(e.Arguments))
 		for i, a := range e.Arguments {
-			ce.Arguments[i] = cloneExprForUnion(a, oldName, newName, memberType, sem)
+			ce.Arguments[i] = u.expr(a)
 		}
 		return &ce
 	case *parser.Identifier:
 		cp := *e
-		if cp.Value == oldName {
-			cp.Value = newName
+		if cp.Value == u.oldName {
+			cp.Value = u.newName
 		}
 		return &cp
 	case *parser.DotExpression:
 		de := *e
-		de.Receiver = cloneExprForUnion(e.Receiver, oldName, newName, memberType, sem)
+		de.Receiver = u.expr(e.Receiver)
 		return &de
 	case *parser.SurfaceMatch:
 		// S1：糖形態 match。克隆 Matched + 每臂 Condition / MultiValuePatterns / Body，
 		// 其餘 MatchArm 欄位（綁定名、型別臂等）隨值拷貝保留。
 		newSm := &parser.SurfaceMatch{
 			Token:   e.Token,
-			Matched: cloneExprForUnion(e.Matched, oldName, newName, memberType, sem),
+			Matched: u.expr(e.Matched),
 		}
 		if len(e.Arms) > 0 {
 			newSm.Arms = make([]parser.MatchArm, len(e.Arms))
 			for i := range e.Arms {
 				arm := e.Arms[i]
 				if arm.Condition != nil {
-					arm.Condition = cloneExprForUnion(arm.Condition, oldName, newName, memberType, sem)
+					arm.Condition = u.expr(arm.Condition)
 				}
 				if len(arm.MultiValuePatterns) > 0 {
 					arm.MultiValuePatterns = make([]parser.Expression, len(arm.MultiValuePatterns))
 					for j, vp := range arm.MultiValuePatterns {
-						arm.MultiValuePatterns[j] = cloneExprForUnion(vp, oldName, newName, memberType, sem)
+						arm.MultiValuePatterns[j] = u.expr(vp)
 					}
 				}
-				arm.Body = cloneBlockForUnion(arm.Body, oldName, newName, memberType, sem)
+				arm.Body = u.block(arm.Body)
 				newSm.Arms[i] = arm
 			}
 		}
 		return newSm
 	case *parser.IfExpression:
 		ie := *e
-		ie.Condition = cloneExprForUnion(e.Condition, oldName, newName, memberType, sem)
-		ie.Consequence = cloneBlockForUnion(e.Consequence, oldName, newName, memberType, sem)
+		ie.Condition = u.expr(e.Condition)
+		ie.Consequence = u.block(e.Consequence)
 		if e.Alternative != nil {
-			ie.Alternative = cloneBlockForUnion(e.Alternative, oldName, newName, memberType, sem)
+			ie.Alternative = u.block(e.Alternative)
 		}
 		return &ie
 	case *parser.InfixExpression:
 		ie := *e
-		ie.Left = cloneExprForUnion(e.Left, oldName, newName, memberType, sem)
-		ie.Right = cloneExprForUnion(e.Right, oldName, newName, memberType, sem)
+		ie.Left = u.expr(e.Left)
+		ie.Right = u.expr(e.Right)
 		return &ie
 	case *parser.PrefixExpression:
 		pe := *e
-		pe.Right = cloneExprForUnion(e.Right, oldName, newName, memberType, sem)
+		pe.Right = u.expr(e.Right)
 		return &pe
 	}
 	return expr
@@ -2598,7 +2831,15 @@ func collectVarTypesFromBodyIn(body *parser.BlockStatement, varTypes map[string]
 				varTypes[ls.Name.Value] = ov
 				declared[ls.Name.Value] = true
 			} else if ls.Type != nil {
-				varTypes[ls.Name.Value] = ls.Type.String()
+				// 重赋值（`b byte = 0x41` … `b = 0`）在降糖後也是一個
+				// LetStatement，且攜帶合成型別（RHS 字面量 → i64）。若讓它覆寫
+				// 已宣告型別，`b` 就被改登記成 i64，union 方法派發接著挑錯單態
+				// 副本：byte 接收者的 `b.to-str()` 被改寫成 `byte.to-str__i64`
+				// （unknown callee；舊版則是靜默讀成 0）。同一 body 內先宣告者
+				// 勝，重賦值不得改型別。
+				if !declared[ls.Name.Value] || varTypes[ls.Name.Value] == "" {
+					varTypes[ls.Name.Value] = ls.Type.String()
+				}
 				declared[ls.Name.Value] = true
 			} else if ls.Value != nil {
 				if t := inferTypeFromExpr(ls.Value); t != "" {
@@ -2768,6 +3009,13 @@ type unionTemplateInfo struct {
 	// 失敗時回退到它。**僅對含聚合體成員的 union 生效**：純標量 union（num/int/
 	// float）無此成員，fallbackMember 為空，推定失敗仍走 i64 默認，行為逐位元組不變。
 	fallbackMember string
+	// receiverIsUnion marks a method declared ON the union alias itself
+	// (`int.div = (b int) (q ?int)`): the receiver's type IS the union, so the
+	// receiver — not an argument — decides which concrete copy runs. Without
+	// this, `a.div(1)` on an i128 receiver inferred the member from the LITERAL
+	// argument (`1` -> i64) and dispatched to `div__i64`, which truncated the
+	// 128-bit value (measured: 2^127-1 divided by 1 came back as -1).
+	receiverIsUnion bool
 }
 
 // unionScalarMemberTail 判定 union 成員末段是否為內建標量型別（可安全傳入標量参數）。

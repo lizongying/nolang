@@ -26,14 +26,14 @@
 ...
 
 ; 源碼串 ⇒ 診斷 vec（path 固定中性 '/tmp/t.no' ⇒ curModule=''）
-; ⚠️ ps.parse 返回值必須捕獲後顯式丟棄（裸語句調用觸發 bug #85 NoVal，實測）
+; ⚠️ ps.parse 返回值必須綁定（裸語句調用觸發 bug #85 NoVal，實測）；
+;     不要改寫成 `_ = ps.parse(...)` —— 返回值立即被釋放，後續 ck.check 讀到的 t 已懸垂（段錯誤）。
 ; src: 來源
 ; out: 輸出結果
 ck-run = (src str) (out []str) {
     t = ast.make()
     p = ps.new(src.to-bytes())
     root = ps.parse(t, p)
-    _ = root
     out = ck.check(t, '/tmp/t.no')
 }
 
@@ -45,7 +45,6 @@ ck-run-in = (src str, path str) (out []str) {
     t = ast.make()
     p = ps.new(src.to-bytes())
     root = ps.parse(t, p)
-    _ = root
     out = ck.check(t, path)
 }
 

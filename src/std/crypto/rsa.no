@@ -339,7 +339,7 @@ _rsa-bn-mul = (a []i64, an i64, b []i64, bn i64) (c []i64, cn i64) {
 ; an: 移位前的有效 limb 數
 ; new-an: 移位後的 limb 數（原最高位 ≥ 2^31 時為 an+1）
 ; [_rsa-bn-shl1](#rsa._rsa-bn-shl1)
-_rsa-bn-shl1 = (a []i64, an i64) (new-an i64) {
+_rsa-bn-shl1 = (an i64) (a []i64, new-an i64) {
     carry = 0
     i <- [0..an): {
         {
@@ -388,7 +388,7 @@ _rsa-bn-shl1 = (a []i64, an i64) (new-an i64) {
 ; an: 移位前的有效 limb 數
 ; new-an: 移位並修剪前導零後的 limb 數（至少為 1）
 ; [_rsa-bn-shr1](#rsa._rsa-bn-shr1)
-_rsa-bn-shr1 = (a []i64, an i64) (new-an i64) {
+_rsa-bn-shr1 = (an i64) (a []i64, new-an i64) {
     carry = 0
 
     #{overflow=wrap}

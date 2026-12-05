@@ -426,28 +426,59 @@ t-value-rules = () {
 ; register-table / next-array-table / resolve-section：
 ; 表格去重、array-of-tables 索引自增、子表名改寫為 base[索引].後綴
 t-doc-model = () {
-    doc = toml.new()
-    runner.is-true(toml.register-table(doc, 'a.b'), 'register-table 首次成功')
-    runner.is-false(toml.register-table(doc, 'a.b'), 'register-table 重複失敗')
-    runner.eq(doc.table-count, 1, 'register-table 只登記一次')
+    doc ?toml = toml.new()
+    doc = toml.register-table('a.b')
+    first-ok = false
+    doc: {
+        ok -> first-ok = true
 
-    i0 = toml.next-array-table(doc, 'p')
-    i0: {
-        ok -> runner.eq(it, 0, 'next-array-table 首次索引 0')
-
-        -> runner.is-false(true, 'next-array-table 首次意外 nil')
+        -> _
     }
-    i1 = toml.next-array-table(doc, 'p')
-    i1: {
-        ok -> runner.eq(it, 1, 'next-array-table 第二次索引 1')
+    runner.is-true(first-ok, 'register-table 首次成功')
+    d toml
+    doc: {
+        ok -> d = it
 
-        -> runner.is-false(true, 'next-array-table 第二次意外 nil')
+        -> _
     }
-    runner.eq(doc.array-count, 1, 'array-of-tables 只登記一次')
+    runner.eq(d.table-count, 1, 'register-table 只登記一次')
 
-    eq-str(toml.resolve-section(doc, 'p.x'), 'p[1].x', 'resolve-section 改寫子表名')
-    eq-str(toml.resolve-section(doc, 'p'), 'p', 'resolve-section 純表名不改寫')
-    eq-str(toml.resolve-section(doc, 'other.y'), 'other.y', 'resolve-section 無關名不改寫')
+    dup-doc ?toml = toml.new()
+    dup-doc = toml.register-table('a.b')
+    dup-doc = toml.register-table('a.b')
+    dup-ok = false
+    dup-doc: {
+        ok -> dup-ok = true
+
+        -> _
+    }
+    runner.is-false(dup-ok, 'register-table 重複失敗')
+
+    doc, i0 = toml.next-array-table('p')
+    doc: {
+        ok -> _
+
+        -> _
+    }
+    runner.eq(i0, 0, 'next-array-table 首次索引 0')
+
+    doc, i1 = toml.next-array-table('p')
+    doc: {
+        ok -> _
+
+        -> _
+    }
+    runner.eq(i1, 1, 'next-array-table 第二次索引 1')
+    doc: {
+        ok -> d = it
+
+        -> _
+    }
+    runner.eq(d.array-count, 1, 'array-of-tables 只登記一次')
+
+    eq-str(toml.resolve-section(d, 'p.x'), 'p[1].x', 'resolve-section 改寫子表名')
+    eq-str(toml.resolve-section(d, 'p'), 'p', 'resolve-section 純表名不改寫')
+    eq-str(toml.resolve-section(d, 'other.y'), 'other.y', 'resolve-section 無關名不改寫')
 }
 
 ; parse-f64 / parse-bool：型別轉換與失敗回 nil

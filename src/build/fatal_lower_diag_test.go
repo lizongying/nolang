@@ -28,6 +28,7 @@ func TestFirstFatalLowerDiagAcceptsDeprecated(t *testing.T) {
 		{"interp (pre-existing fatal kind)", "interp", true},
 		{"deprecated (removed builtin backstop)", "deprecated", true},
 		{"map-index (dropped map subscript)", "map-index", true},
+		{"outparam (unborrowable out-parameter read)", "outparam", true},
 		{"an unrelated non-fatal kind", "for-range", false},
 		{"another unrelated non-fatal kind", "unsupported", false},
 	}

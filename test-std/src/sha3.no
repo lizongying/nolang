@@ -47,7 +47,7 @@ t-keccak-f = () {
         0, 0, 0, 0, 0, 0, 0, 0,
         0,
     ]
-    sha3.keccak-f1600(st)
+    st = sha3.keccak-f1600()
 
     ; 裸下标回 ?T，必须显式消费（D11）
     a0 = st[0]: {

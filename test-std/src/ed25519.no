@@ -221,12 +221,9 @@ b2bytes = (b []byte) (v []i64) {
     }
 }
 
-; 單位元 (0,1,1,0) 寫進 p（同時驗證 set-coord）
-mk-identity = (p []i64) {
-    ed25519.set-coord(p, 0, x25519.fe-zero-v())
-    ed25519.set-coord(p, 10, x25519.fe-one-v())
-    ed25519.set-coord(p, 20, x25519.fe-one-v())
-    ed25519.set-coord(p, 30, x25519.fe-zero-v())
+; 單位元 (0,1,1,0) 寫進 p（同時驗證 build-point）
+mk-identity = () (p []i64) {
+    p = ed25519.build-point(x25519.fe-zero-v(), x25519.fe-one-v(), x25519.fe-one-v(), x25519.fe-zero-v())
 }
 
 ; 點壓縮結果的 hex
@@ -291,54 +288,44 @@ t-add = () {
     bp = ed25519.ge-basepoint()
 
     ; 2B：加法 P+P 與純量乘法 2*B 必須一致
-    dbl []i64 = with-len(40)
-    ed25519.ge-add(dbl, bp, bp)
+    dbl = ed25519.ge-add(bp, bp)
     runner.str-eq(pack-hex(dbl), 'c9a3f86aae465f0e56513864510f3997561fa2c9e85ea21dc2292309f3cd6022', '2B 座標加法')
 
     s2 = sc32(2)
-    via-mul []i64 = with-len(40)
-    ed25519.ge-scalar-mult(via-mul, s2, bp)
+    via-mul = ed25519.ge-scalar-mult(s2, bp)
     runner.str-eq(pack-hex(via-mul), 'c9a3f86aae465f0e56513864510f3997561fa2c9e85ea21dc2292309f3cd6022', '純量乘法 2*B 與加法一致')
 
     ; 3B = 2B + B
-    d3 []i64 = with-len(40)
-    ed25519.ge-add(d3, dbl, bp)
+    d3 = ed25519.ge-add(dbl, bp)
     runner.str-eq(pack-hex(d3), 'd4b4f5784868c3020403246717ec169ff79e26608ea126a1ab69ee77d1b16712', '3B')
 
     s3 = sc32(3)
-    m3 []i64 = with-len(40)
-    ed25519.ge-scalar-mult(m3, s3, bp)
+    m3 = ed25519.ge-scalar-mult(s3, bp)
     runner.str-eq(pack-hex(m3), 'd4b4f5784868c3020403246717ec169ff79e26608ea126a1ab69ee77d1b16712', '純量乘法 3*B')
 
     ; 單位元：P + O = P（O 由 set-coord 組成，再經 pcopy 複製）
-    idt []i64 = with-len(40)
-    mk-identity(idt)
+    idt = mk-identity()
     runner.str-eq(pack-hex(idt), '0100000000000000000000000000000000000000000000000000000000000000', '單位元壓縮')
 
-    cpy []i64 = with-len(40)
-    ed25519.pcopy(cpy, bp)
+    cpy = ed25519.pcopy(bp)
     runner.str-eq(pack-hex(cpy), '5866666666666666666666666666666666666666666666666666666666666666', 'pcopy 複製基點')
 
-    sum1 []i64 = with-len(40)
-    ed25519.ge-add(sum1, bp, idt)
+    sum1 = ed25519.ge-add(bp, idt)
     runner.str-eq(pack-hex(sum1), '5866666666666666666666666666666666666666666666666666666666666666', 'B + O = B')
 
     ; 純量 0 → 單位元；純量 255 → 255B
     s0 = sc32(0)
-    m0 []i64 = with-len(40)
-    ed25519.ge-scalar-mult(m0, s0, bp)
+    m0 = ed25519.ge-scalar-mult(s0, bp)
     runner.str-eq(pack-hex(m0), '0100000000000000000000000000000000000000000000000000000000000000', '0*B = O')
 
     s255 = sc32(255)
-    m255 []i64 = with-len(40)
-    ed25519.ge-scalar-mult(m255, s255, bp)
+    m255 = ed25519.ge-scalar-mult(s255, bp)
     runner.str-eq(pack-hex(m255), 'cc613540cd8c99fa4647e6e83e969761b17515dbe1896fd0a3e4358ebca65c31', '255*B')
 
     ; 多位元組純量（0x1234567890abcdef）
     k32 [32]byte = mk32('efcdab9078563412000000000000000000000000000000000000000000000000')
     sk = arr32(k32)
-    mk []i64 = with-len(40)
-    ed25519.ge-scalar-mult(mk, sk, bp)
+    mk = ed25519.ge-scalar-mult(sk, bp)
     runner.str-eq(pack-hex(mk), 'c4c1227d7fff941a976049ecefad7b663fa5121d769cbbd79a53d344e4773e98', '0x1234567890abcdef * B')
 }
 

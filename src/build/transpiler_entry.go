@@ -218,7 +218,7 @@ func (t *Transpiler) preloadModuleSignatures(source string) (map[string][]string
 	// 真正可省略的 std 工作在第二遍（語義/IR）：見下方自動載入 std 迴圈，
 	// 僅載入程式實際引用到的 std 模組體，其餘略過。
 	stdSigs, stdFields := checker.CollectStdModuleSignatures()
-	stdMethodSigs := checker.CollectStdMethodSigs()
+	stdMethodSigs := stdMethodSigsForParser()
 	// 这里刻意**整表拷贝**，不要改成直接引用：
 	//   - 这三张 std 表是 checker 的全局缓存（stdSigsOnce 背后那几张 map）；
 	//   - 步骤 1 会把本地模块签名写进同一张 map（本地键覆盖同名 std 键）。
@@ -497,6 +497,9 @@ func collectEntryProgramFacts(program *parser.Program, isUserCode bool) (varType
 	varTypes = make(map[string]string)
 	globalVarTypes = make(map[string]string)
 	mainVarNames = make(map[string]bool)
+	// declared 記錄「已在模組層登記過具名型別」，供下面的重賦值守衛判斷：
+	// 同一名字的第二次 Let（`b = 0`）是重賦值，不得改寫已宣告型別。
+	declared := make(map[string]bool)
 	// 預填充已知 std 模塊的 ShortName，允許 math.degrees()、base64.encode-std() 等呼叫無需顯式導入
 	for short := range checker.KnownStdModules() {
 		importedModules = append(importedModules, short)
@@ -528,13 +531,23 @@ func collectEntryProgramFacts(program *parser.Program, isUserCode bool) (varType
 		}
 		// (2) 構建變數類型表
 		if ls, ok := stmt.(*parser.LetStatement); ok {
+			// 模組層的重賦值（`b byte = 0x41` … `b = 0`）同樣是 LetStatement 且
+			// 帶合成型別（i64）；先宣告者勝，否則變數被改型別、union 方法派發
+			// 挑錯單態副本（`byte.to-str__i64`）。
+			firstType := !declared[ls.Name.Value] || varTypes[ls.Name.Value] == ""
 			if ls.Type != nil {
-				varTypes[ls.Name.Value] = ls.Type.String()
-				globalVarTypes[ls.Name.Value] = ls.Type.String()
+				if firstType {
+					varTypes[ls.Name.Value] = ls.Type.String()
+					globalVarTypes[ls.Name.Value] = ls.Type.String()
+				}
+				declared[ls.Name.Value] = true
 			} else if ls.Value != nil {
 				if t := inferTypeFromExpr(ls.Value); t != "" {
-					varTypes[ls.Name.Value] = t
-					globalVarTypes[ls.Name.Value] = t
+					if firstType {
+						varTypes[ls.Name.Value] = t
+						globalVarTypes[ls.Name.Value] = t
+					}
+					declared[ls.Name.Value] = true
 				}
 			}
 			// (4) 收集主程序變量名

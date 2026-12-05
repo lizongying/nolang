@@ -67,10 +67,20 @@ type codegen struct {
 	globalName  []string           // parallel to mod.Globals: emitted symbol (disambiguated vs functions)
 	paramPtr    map[ValueID]string // MIR param value -> incoming llvm param name
 	resultParam map[ValueID]bool   // MIR value is an out-param
-	strGlobals  map[ValueID]strGlobal
-	cf          FuncID
-	curFn       *Function // function currently being emitted (for param ownership checks)
-	loadSeq     int       // unique suffix for materialized load registers
+	// resultParamAlias marks out-params whose valSlot IS the caller's storage
+	// (the default writable-borrow ABI). Overwriting such a slot must release
+	// the caller's previous value exactly once; see emitMove.
+	resultParamAlias map[ValueID]bool
+	// borrowTargets holds the caller-side slots this function lends to a
+	// callee's writable group at least once. Only these slots are cleared
+	// after a drop (see clearDroppedSlot): zeroing every dropped slot changes
+	// the value observed by code that (incorrectly but harmlessly) reads a
+	// moved-out binding, which regressed unrelated parsers.
+	borrowTargets map[ValueID]bool
+	strGlobals    map[ValueID]strGlobal
+	cf            FuncID
+	curFn         *Function // function currently being emitted (for param ownership checks)
+	loadSeq       int       // unique suffix for materialized load registers
 
 	// mirSliceCopyEmitted tracks whether @mir_slice_copy has been emitted.
 	mirSliceCopyEmitted bool
@@ -617,6 +627,8 @@ func (m *Module) emitLLVM() (out string, diags []CodegenDiag) {
 		valSlot:            map[ValueID]string{},
 		paramPtr:           map[ValueID]string{},
 		resultParam:        map[ValueID]bool{},
+		resultParamAlias:   map[ValueID]bool{},
+		borrowTargets:      map[ValueID]bool{},
 		strGlobals:         map[ValueID]strGlobal{},
 		extDecls:           map[string]bool{},
 		aliasSlotIdx:       map[ValueID]int{},
@@ -1757,6 +1769,14 @@ func (c *codegen) optionPayloadLLVMType(elemRaw string) string {
 		return "double"
 	case "i64", "i8", "i1", "byte", "u8", "char", "bool", "":
 		return "i64"
+	// 128-bit integers keep their own LLVM width (see the "i128" cases in
+	// emitInst / llvmScalarWidth), so `?i128`'s payload must be `i128` too.
+	// Without this case the payload fell through to the final `return "i64"`,
+	// giving a 16-byte option with an 8-byte payload: `int.div` on an i128
+	// receiver stored the low word only, and `(2^127-1).div(1)` reported
+	// 4301233392 instead of the value itself.
+	case "i128", "u128":
+		return "i128"
 	// `code` is std's plain error-code enum: it is inlined as an integer
 	// everywhere else (errCodeValue emits its discriminant as an i64/code
 	// scalar), so `?code`'s payload must be i64 too. Without this case it fell
@@ -3144,6 +3164,36 @@ func (c *codegen) optStoreInlinePayload(optSlot, declLT, payloadLT, val string) 
 	fmt.Fprintf(c.sb, "  store %s %s, %s* %s\n", payloadLT, val, payloadLT, p)
 }
 
+// optStoreValuePayload stores an already-computed ok payload VALUE into the
+// option's payload area, in whichever storage class the layout table assigns
+// to payloadLT. It is the value-form counterpart of optStoreRawBytes (which
+// stores from an ADDRESS) and the single entry point every producer of an ok
+// payload must use, so that the inline/boxed decision is never re-made locally.
+//
+// Why it must exist: the arithmetic / neg / shift paths used to call
+// optStoreInlinePayload unconditionally. That is only correct for payloads that
+// the layout keeps inline. An over-aligned payload (i128 / u128, align 16) is
+// BOXED by layout.go — its payload area stays ONE word — so `store i128` into
+// it wrote 8 bytes past the payload area, clobbering whatever slot followed,
+// while the read side (optPayloadAddrAs, obeying the same layout table)
+// dereferenced word 0 as a box pointer. `int.div` on an i128 therefore returned
+// garbage or 0 instead of the quotient. The tag is NOT touched here: callers
+// have already stored it (and may have made it conditional on an err flag).
+func (c *codegen) optStoreValuePayload(optSlot, declLT, payloadLT, val string) {
+	if c.optionPayloadInline(payloadLT) {
+		c.optStoreInlinePayload(optSlot, declLT, payloadLT, val)
+		return
+	}
+	// Boxing copies from an address, so spill the computed value first. The
+	// alloca is what optStoreBoxedPayload's memcpy reads; it is bounded by the
+	// payload type, which is already known to exceed the inline area.
+	c.loadSeq++
+	tmp := fmt.Sprintf("%%osv.%d", c.loadSeq)
+	fmt.Fprintf(c.sb, "  %s = alloca %s\n", tmp, payloadLT)
+	fmt.Fprintf(c.sb, "  store %s %s, %s* %s\n", payloadLT, val, payloadLT, tmp)
+	c.optStoreBoxedPayloadNoTag(optSlot, declLT, payloadLT, tmp)
+}
+
 // optCloneInlinePayloadInto gives the INLINE payload area of optSlot its own
 // heap-owned leaves and pointees, in place. It is the inline counterpart of the
 // deep copy that optStoreBoxedPayload performs inside the box, and it must run
@@ -3208,6 +3258,16 @@ func (c *codegen) optCloneInlinePayloadInto(optSlot, payloadLT string) {
 // payloadLT only for the err pun, where an err box is stored into a `?i64`.
 func (c *codegen) optStoreBoxedPayload(optSlot, declLT string, tag int64, payloadLT, srcAddr string) {
 	c.optStoreTag(optSlot, declLT, tag)
+	c.optStoreBoxedPayloadNoTag(optSlot, declLT, payloadLT, srcAddr)
+}
+
+// optStoreBoxedPayloadNoTag is optStoreBoxedPayload for a caller that has
+// ALREADY written the tag and must not have it rewritten: the arithmetic paths
+// store tag 0 first and then replace it with `select(errCond, 2, 0)` before
+// the payload lands, so re-storing the tag here would drop a conditional err
+// back to ok. Also needed because optStoreTag clears the payload area, which
+// must happen before the box pointer is written, not after.
+func (c *codegen) optStoreBoxedPayloadNoTag(optSlot, declLT, payloadLT, srcAddr string) {
 	sz := c.typeSizeOperand(payloadLT)
 	c.loadSeq++
 	m := fmt.Sprintf("%%obm.%d", c.loadSeq)
@@ -5915,6 +5975,18 @@ func (c *codegen) emitEntry(main *Function) {
 // shape with a garbage len grows without bound. Zeroing costs one store per
 // out-param per call and makes "an untouched out-param reads as the zero value"
 // a hard invariant instead of luck.
+func (c *codegen) emitBorrowSafeZero(lt, s string) {
+	if lt == "void" {
+		return
+	}
+	if isOptionType(lt) {
+		// zeroinitializer would be ok(0), not nil.
+		c.optStoreTag(s, c.optDeclLTOfLLVM(lt), 1)
+		return
+	}
+	fmt.Fprintf(c.sb, "  store %s zeroinitializer, %s* %s\n", lt, lt, s)
+}
+
 func (c *codegen) emitSlotZeroInit(lt string, owned bool, v ValueID, s string) {
 	if isOptionType(lt) {
 		c.optStoreTag(s, c.optDeclLTOfLLVM(lt), 1)
@@ -5955,9 +6027,19 @@ func (c *codegen) emitFunc(f *Function) error {
 	c.cf = f.ID
 	c.curFn = f
 	c.resultParam = map[ValueID]bool{}
-	for _, rp := range f.ResultParams {
+	c.resultParamAlias = map[ValueID]bool{}
+	c.borrowTargets = map[ValueID]bool{}
+	resultParamIndex := map[ValueID]int{}
+	for i, rp := range f.ResultParams {
 		c.resultParam[rp] = true
+		resultParamIndex[rp] = i
 	}
+	// Writable output parameters ARE the caller's storage, by default and
+	// without exception: no annotation, no per-function whitelist, no
+	// module-wide "is this callee borrowed anywhere" scan. Call sites that
+	// cannot lend a slot (fresh binding, aliased read argument) pass a zeroed
+	// %cres temporary instead, which is exactly the old copy-back contract —
+	// so the callee does not need to know which kind of site called it.
 
 	// Reject unsupported types (struct/vec/option/ptr) for a clean fallback.
 	for _, p := range f.Params {
@@ -5983,6 +6065,16 @@ func (c *codegen) emitFunc(f *Function) error {
 			inst := c.mod.Inst(iid)
 			if inst == nil {
 				continue
+			}
+			// Slots lent to a writable group must be re-usable after a drop
+			// (see clearDroppedSlot). Collect them before any instruction is
+			// emitted, because a drop may precede the lending call.
+			if inst.BorrowOutSlots {
+				for _, rv := range inst.Results {
+					if rv > NoVal {
+						c.borrowTargets[rv] = true
+					}
+				}
 			}
 			// Build the defInst map: record which instruction produced each
 			// value, so emitCallBody can detect a method-call receiver that is
@@ -6166,6 +6258,20 @@ func (c *codegen) emitFunc(f *Function) error {
 		slotIdx++
 		fmt.Fprintf(c.sb, "  %s = alloca %s\n", s, lt)
 		c.emitSlotZeroInit(lt, owned, v, s)
+		// Callee side of writable-group borrowing: a result param that still
+		// gets a private slot (coroutine frame / method self) is seeded from
+		// the caller's storage so reads see the caller's current value. The
+		// ordinary path never reaches here — the aliasing branch below runs
+		// first and sets valSlot to the incoming pointer, so allocaFor returns
+		// early for every non-coroutine out-param.
+		if c.resultParam[v] && !(f.IsMethod && resultParamIndex[v] == 0) {
+			if pin := c.paramPtr[v]; pin != "" {
+				c.loadSeq++
+				tmp := fmt.Sprintf("%%brp.%d", c.loadSeq)
+				fmt.Fprintf(c.sb, "  %s = load %s, %s* %s\n", tmp, lt, lt, pin)
+				fmt.Fprintf(c.sb, "  store %s %s, %s* %s\n", lt, tmp, lt, s)
+			}
+		}
 		c.valSlot[v] = s
 		if c.valSlotLT == nil {
 			c.valSlotLT = map[ValueID]string{}
@@ -6207,7 +6313,18 @@ func (c *codegen) emitFunc(f *Function) error {
 						continue
 					}
 				}
-				continue // other out-params are written back by emitReturn, not aliased
+				// A result param IS the caller's storage — always. No alloca, no
+				// zero init, no load/copy-back: the body reads the caller's
+				// current value and every write lands in the caller's storage.
+				// Ordinary (non-borrowing) call sites zero their %cres temporary
+				// before the call, so an untouched result still reads as the
+				// zero value there, while a lending site sees its own old value.
+				if c.paramPtr[p] != "" {
+					c.valSlot[p] = c.paramPtr[p]
+					c.resultParamAlias[p] = true
+					continue
+				}
+				continue // out-param without an incoming pointer (coroutine frame)
 			}
 			plt, powned := c.ptype(p)
 			if powned || byPointerLLVM(plt, powned) || strings.HasSuffix(plt, "*") {
@@ -7345,12 +7462,12 @@ func (c *codegen) emitArith(f *Function, inst *Inst) error {
 			fmt.Fprintf(c.sb, "  br label %%%s\n", adone)
 			fmt.Fprintf(c.sb, "%s:\n", aok)
 			c.optStoreTag(slot, declLT, 0)
-			c.optStoreInlinePayload(slot, declLT, resLT, c.wrapIntToStorage(storageRaw, resVal))
+			c.optStoreValuePayload(slot, declLT, resLT, c.wrapIntToStorage(storageRaw, resVal))
 			fmt.Fprintf(c.sb, "  br label %%%s\n", adone)
 			fmt.Fprintf(c.sb, "%s:\n", adone)
 		} else {
 			c.optStoreTag(slot, declLT, 0)
-			c.optStoreInlinePayload(slot, declLT, resLT, c.wrapIntToStorage(storageRaw, resVal))
+			c.optStoreValuePayload(slot, declLT, resLT, c.wrapIntToStorage(storageRaw, resVal))
 		}
 	} else {
 		// Plain-int path (the statement carries an #{overflow=...} annotation, or
@@ -7457,7 +7574,7 @@ func (c *codegen) emitNeg(inst *Inst) error {
 			fmt.Fprintf(c.sb, "  %s = select i1 %s, i64 2, i64 0\n", errTag, errCond)
 			c.optStoreTagValue(slot, declLT, errTag)
 		}
-		c.optStoreInlinePayload(slot, declLT, resLT, c.wrapIntToStorage(storageRaw, resVal))
+		c.optStoreValuePayload(slot, declLT, resLT, c.wrapIntToStorage(storageRaw, resVal))
 	} else {
 		outV := resVal
 		// char sentinel: negating a non-zero char always yields a negative
@@ -8434,7 +8551,7 @@ func (c *codegen) emitBitwise(inst *Inst) error {
 			fmt.Fprintf(c.sb, "  %s = select i1 %s, i64 2, i64 0\n", errTag, errCond)
 			c.optStoreTagValue(slot, declLT, errTag)
 		}
-		c.optStoreInlinePayload(slot, declLT, resLT, c.wrapIntToStorage(dstRaw, resVal))
+		c.optStoreValuePayload(slot, declLT, resLT, c.wrapIntToStorage(dstRaw, resVal))
 	} else {
 		fmt.Fprintf(c.sb, "  store %s %s, %s* %s\n", lt, c.wrapIntForStore(lt, dstRaw, resVal), lt, slot)
 	}
@@ -8442,6 +8559,54 @@ func (c *codegen) emitBitwise(inst *Inst) error {
 }
 
 func (c *codegen) emitDrop(inst *Inst) error {
+	if inst == nil || len(inst.Args) == 0 || inst.Args[0] <= NoVal {
+		return nil
+	}
+	v := inst.Args[0]
+	if err := c.emitDropInner(inst); err != nil {
+		return err
+	}
+	c.clearDroppedSlot(v)
+	return nil
+}
+
+// clearDroppedSlot returns a dropped slot to its moved-out (zero/nil) state.
+//
+// A slot's ValueID is the VARIABLE, not a single SSA definition: the same id is
+// re-bound by later assignments and re-used across loop iterations. Freeing the
+// payload but leaving the old {len,cap,data} triple in the slot makes the NEXT
+// owner of that slot read a dangling pointer. That used to be merely a
+// moved-value bug; with the writable-borrow ABI it is a double free, because a
+// callee lent the slot reads the stale triple and frees it again:
+//
+//	tmp = ec-point-double(r)   ; tmp owns buffer A
+//	... copy tmp into r ...
+//	<tmp's last use: drop tmp> ; frees A, slot still says A
+//	tmp = ec-point-add(r, p)   ; callee lent tmp reads A and frees it again
+//
+// (measured: test-std/src/ecdsa.no, ASan heap-use-after-free in nolang_free).
+// Clearing the slot makes the next borrow observe the moved-out value instead.
+func (c *codegen) clearDroppedSlot(v ValueID) {
+	if !c.borrowTargets[v] {
+		return
+	}
+	slot := c.valSlot[v]
+	if slot == "" {
+		return
+	}
+	lt, _ := c.ptype(v)
+	if lt == "" || lt == "void" {
+		return
+	}
+	if isOptionType(lt) {
+		// zeroinitializer would be ok(0), not nil.
+		c.optStoreTag(slot, c.optDeclLTOfLLVM(lt), 1)
+		return
+	}
+	fmt.Fprintf(c.sb, "  store %s zeroinitializer, %s* %s\n", lt, lt, slot)
+}
+
+func (c *codegen) emitDropInner(inst *Inst) error {
 	lt, _ := c.ptype(inst.Args[0])
 	// OWNING TAGGED ENUM: the value is matched two or more times, so no single
 	// extraction could take the payload. Free the live variant's payload through
@@ -10555,7 +10720,7 @@ func (c *codegen) elemAddrRaw(arrSlot, idxV, arrT, elemT string) string {
 
 // mirScalarByteSize maps the LLVM-level scalar MIR types to their byte sizes.
 var mirScalarByteSize = map[string]int64{
-	"i1": 1, "i8": 1, "i16": 2, "i32": 4, "i64": 8,
+	"i1": 1, "i8": 1, "i16": 2, "i32": 4, "i64": 8, "i128": 16,
 	"double": 8, "float": 4,
 }
 
@@ -16622,6 +16787,7 @@ func (c *codegen) emitCallBody(f *Function, cf *Function, inst *Inst, calleeName
 		}
 	}
 	var resSlots []string
+	borrowed := make([]bool, len(outParams))
 	for idx, p := range outParams {
 		if idx == 0 && selfOut > 0 {
 			// The first out-param (self) was already passed as the receiver's
@@ -16629,9 +16795,29 @@ func (c *codegen) emitCallBody(f *Function, cf *Function, inst *Inst, calleeName
 			continue
 		}
 		plt, _ := c.ptype(p)
+		resIdx := idx - selfOut
+		// Nolang's writable parameter group is a borrow of the caller's
+		// storage. For assignment binding (`z = f(...)`) lowering records z's
+		// slot in inst.Results and sets BorrowOutSlots. Pass that slot straight
+		// to the callee so it reads the old value and writes the caller's
+		// variable; no %cres temporary / copy-back.
+		if inst.BorrowOutSlots && resIdx >= 0 && resIdx < len(inst.Results) {
+			if rv := inst.Results[resIdx]; rv > NoVal {
+				if slot := c.valSlot[rv]; slot != "" {
+					borrowed[resIdx] = true
+					callArgs = append(callArgs, plt+"* "+slot)
+					resSlots = append(resSlots, slot)
+					continue
+				}
+			}
+		}
 		c.loadSeq++
 		slot := fmt.Sprintf("%%cres.%d", c.loadSeq)
 		fmt.Fprintf(c.sb, "  %s = alloca %s\n", slot, plt)
+		// A callee reads its out-pointer on entry (writable-group borrow), so
+		// every result slot handed over must be initialized: give ordinary
+		// call sites a deterministic nil/zero slot instead of stack garbage.
+		c.emitBorrowSafeZero(plt, slot)
 		callArgs = append(callArgs, plt+"* "+slot)
 		resSlots = append(resSlots, slot)
 	}
@@ -16660,6 +16846,12 @@ func (c *codegen) emitCallBody(f *Function, cf *Function, inst *Inst, calleeName
 		results = []ValueID{inst.Dst}
 	}
 	for i, rs := range resSlots {
+		if i < len(borrowed) && borrowed[i] {
+			// The callee already wrote the caller's slot; copying %cres back
+			// would be a second owner write and would also reintroduce the
+			// old "callee sees zero/nil" behavior through a temporary.
+			continue
+		}
 		if i >= len(results) {
 			break
 		}
@@ -19293,6 +19485,12 @@ func (c *codegen) emitReturn(f *Function) error {
 		// pointer during the method body, so there is nothing to write back
 		// at return — writing back would be a no-op self-store.
 		if f.IsMethod && idx == 0 {
+			continue
+		}
+		// The default writable-borrow ABI aliases the result param straight
+		// onto the caller's storage; there is no private slot to copy back.
+		// (memcpy(ptr, ptr) would also be an overlap violation.)
+		if c.resultParamAlias[rp] {
 			continue
 		}
 		plt, _ := c.ptype(rp)

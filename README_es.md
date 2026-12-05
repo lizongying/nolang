@@ -71,7 +71,7 @@ nohub — índice de paquetes (paquetes de la comunidad)
 `no` lee directamente el índice de paquetes de nohub y ofrece tres comandos de solo lectura:
 
 ```bash
-no search <query>    # buscar por nombre / palabra clave / categoría
+no search [-category <cat>] <query>...    # buscar por nombre / palabra clave / descripción / autor
 no info <pkg>        # mostrar metadatos y comandos de instalación/importación
 no docs <pkg>        # imprimir la URL de documentación (docs → homepage → repository)
 ```
@@ -104,7 +104,7 @@ Por defecto se usa el índice público. Para combinar varias instancias de nohub
 | `no update <pkg>`                                            | Actualiza una dependencia                                                                                                  |
 | `no update-all`                                              | Actualiza todas las dependencias                                                                                           |
 | `no list`                                                    | Lista las dependencias                                                                                                     |
-| `no search <query>`                                            | Buscar paquetes de la comunidad por nombre / palabra clave / categoría |
+| `no search <query>`                                            | Buscar por nombre / palabra clave / descripción / autor (-category filtra por categoría) |
 | `no info <pkg>`                                                | Mostrar metadatos y comandos de instalación/importación |
 | `no docs <pkg>`                                                | Imprimir la URL de documentación del paquete |
 | `no sync`                                                    | Sincroniza las dependencias                                                                                                |
@@ -249,7 +249,7 @@ También puedes ver el paquete glossary en nohub: [glossary on nohub](https://li
 
 - [nohub — búsqueda del índice de paquetes comunitarios del ecosistema Nolang](https://lizongying.github.io/nohub/)
 
-  Busque paquetes comunitarios por nombre, palabra clave o categoría; consulte información del paquete, instantáneas de versión y entradas al código fuente. El índice se genera con `web/build.mjs` a partir de las instantáneas de `packages/`.
+  Búsqueda del índice de paquetes basada en las instantáneas del directorio `packages/`: busca por nombre, palabra clave o categoría, así como por descripción y autor; consulta la información del paquete, las instantáneas de versión y las entradas al código fuente. El índice lo genera `web/build.mjs`.
 
 - [noui — un conjunto de herramientas de interfaz que reescribe el espíritu de GPUI en Nolang (paquete nohub)](https://lizongying.github.io/nohub/?package=noui:latest@github.com/lizongying/nolang)
 

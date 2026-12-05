@@ -30,7 +30,9 @@ X25519-A24 = 121665
 ; 零元素
 ; h: 被寫成零元素的域元素（10 個 limb 全部置 0）
 ; [fe-zero](#x25519.fe-zero)
-fe-zero = (h []i64) {
+fe-zero = () (h []i64) {
+    h = with-cap-len(10, 10)
+
     i <- [0..10): {
         {
             h[i] ?= 0
@@ -45,7 +47,9 @@ fe-zero = (h []i64) {
 ; 一元素
 ; h: 被寫成單位元的域元素（limb0=1，其餘 0）
 ; [fe-one](#x25519.fe-one)
-fe-one = (h []i64) {
+fe-one = () (h []i64) {
+    h = with-cap-len(10, 10)
+
     {
         h[0] ?= 1
     }: {
@@ -69,7 +73,9 @@ fe-one = (h []i64) {
 ; h: 目的域元素（原地被填入 f 的 10 個 limb）
 ; f: 來源域元素
 ; [fe-copy](#x25519.fe-copy)
-fe-copy = (h []i64, f []i64) {
+fe-copy = (f []i64) (h []i64) {
+    h = with-cap-len(10, 10)
+
     i <- [0..10): {
         {
             h[i] ?= f[i]
@@ -86,7 +92,9 @@ fe-copy = (h []i64, f []i64) {
 ; f: 左加數
 ; g: 右加數
 ; [fe-add](#x25519.fe-add)
-fe-add = (h []i64, f []i64, g []i64) {
+fe-add = (f []i64, g []i64) (h []i64) {
+    h = with-cap-len(10, 10)
+
     i <- [0..10): {
         {
             f-limb ?= f[i]
@@ -107,7 +115,9 @@ fe-add = (h []i64, f []i64, g []i64) {
 ; f: 被減數
 ; g: 減數
 ; [fe-sub](#x25519.fe-sub)
-fe-sub = (h []i64, f []i64, g []i64) {
+fe-sub = (f []i64, g []i64) (h []i64) {
+    h = with-cap-len(10, 10)
+
     i <- [0..10): {
         {
             f-limb ?= f[i]
@@ -129,7 +139,9 @@ fe-sub = (h []i64, f []i64, g []i64) {
 ; b: 第二個域元素（原地參與交換）
 ; mask: 0=不交換, 1=交換（內部展成全 1 遮碼，維持常數時間）
 ; [fe-cswap](#x25519.fe-cswap)
-fe-cswap = (a []i64, b []i64, mask i64) {
+fe-cswap = (a []i64, b []i64, mask i64) (x []i64, y []i64) {
+    x = with-cap-len(10, 10)
+    y = with-cap-len(10, 10)
 
     ; 常數時間：mask=0 時不交換，mask=-1（即全1）時交換
     ; 使用 mask = -mask 將 0/1 轉為 0/0xFFFFFFFFFFFFFFFF
@@ -140,8 +152,8 @@ fe-cswap = (a []i64, b []i64, mask i64) {
             a-limb ?= a[i]
             b-limb ?= b[i]
             flip = m & (a-limb ^ b-limb)
-            a[i] ?= a-limb ^ flip
-            b[i] ?= b-limb ^ flip
+            x[i] ?= a-limb ^ flip
+            y[i] ?= b-limb ^ flip
         }: {
             err -> _
 
@@ -160,7 +172,8 @@ fe-cswap = (a []i64, b []i64, mask i64) {
 ; f: 因數（10 limb）
 ; g: 因數（10 limb）
 ; [fe-mul](#x25519.fe-mul)
-fe-mul = (h []i64, f []i64, g []i64) {
+fe-mul = (f []i64, g []i64) (h []i64) {
+    h = with-cap-len(10, 10)
 
     ; 提取 f / g 的各 limb（越界視為 0，與舊 `#{index-out=zero}` 的語意一致）
     {
@@ -566,8 +579,8 @@ fe-mul = (h []i64, f []i64, g []i64) {
 ; h: 平方結果（f² mod p）
 ; f: 被平方的域元素
 ; [fe-sq](#x25519.fe-sq)
-fe-sq = (h []i64, f []i64) {
-    fe-mul(h, f, f)
+fe-sq = (f []i64) (h []i64) {
+    h = fe-mul(f, f)
 }
 
 ; 域元素乘以常數 121665 (= (A-2)/4, A=486662)
@@ -577,7 +590,9 @@ fe-sq = (h []i64, f []i64) {
 ; h: 乘以 121665 後的域元素
 ; f: 被乘的域元素
 ; [fe-mul121665](#x25519.fe-mul121665)
-fe-mul121665 = (h []i64, f []i64) {
+fe-mul121665 = (f []i64) (h []i64) {
+    h = with-cap-len(10, 10)
+
     t []i64 = with-len(10)
 
     ; 逐 limb 乘常數（越界視為 0，與舊 `#{index-out=zero}` 的語意一致）
@@ -879,104 +894,106 @@ fe-mul121665 = (h []i64, f []i64) {
 ; out: 寫入結果的域元素（10 limb）
 ; a: 待求逆的域元素（不可為零元素）
 ; [fe-invert](#x25519.fe-invert)
-fe-invert = (out []i64, a []i64) {
+fe-invert = (a []i64) (out []i64) {
+    out = with-cap-len(10, 10)
+
     t0 []i64 = with-len(10)
     t1 []i64 = with-len(10)
     t2 []i64 = with-len(10)
     t3 []i64 = with-len(10)
 
     ; t0 = a^2
-    fe-sq(t0, a)
+    t0 = fe-sq(a)
 
     ; t1 = a^4
-    fe-sq(t1, t0)
+    t1 = fe-sq(t0)
 
     ; t1 = a^8
-    fe-sq(t1, t1)
+    t1 = fe-sq(t1)
 
     ; t1 = a * a^8 = a^9
-    fe-mul(t1, a, t1)
+    t1 = fe-mul(a, t1)
 
     ; t0 = a^2 * a^9 = a^11
-    fe-mul(t0, t0, t1)
+    t0 = fe-mul(t0, t1)
 
     ; t2 = (a^11)^2 = a^22
-    fe-sq(t2, t0)
+    t2 = fe-sq(t0)
 
     ; t1 = a^9 * a^22 = a^31 = a^(2^5 - 1)
-    fe-mul(t1, t1, t2)
+    t1 = fe-mul(t1, t2)
 
     ; t2 = (a^31)^(2^5) = a^992  (1 + 4 = 5 squarings)
-    fe-sq(t2, t1)
+    t2 = fe-sq(t1)
     i <- [0..4): {
-        fe-sq(t2, t2)
+        t2 = fe-sq(t2)
     }
 
     ; t1 = a^992 * a^31 = a^1023 = a^(2^10 - 1)
-    fe-mul(t1, t2, t1)
+    t1 = fe-mul(t2, t1)
 
     ; t2 = (a^1023)^(2^10) = a^(1023 * 1024)  (1 + 9 = 10 squarings)
-    fe-sq(t2, t1)
+    t2 = fe-sq(t1)
     i <- [0..9): {
-        fe-sq(t2, t2)
+        t2 = fe-sq(t2)
     }
 
     ; t2 = a^(1023*1024) * a^1023 = a^(1023*1025) = a^(2^20 - 1)
-    fe-mul(t2, t2, t1)
+    t2 = fe-mul(t2, t1)
 
     ; t3 = (a^(2^20-1))^(2^20) = a^((2^20-1) * 2^20)  (1 + 19 = 20 squarings)
-    fe-sq(t3, t2)
+    t3 = fe-sq(t2)
     i <- [0..19): {
-        fe-sq(t3, t3)
+        t3 = fe-sq(t3)
     }
 
     ; t2 = a^((2^20-1)*2^20) * a^(2^20-1) = a^(2^40 - 1)
-    fe-mul(t2, t3, t2)
+    t2 = fe-mul(t3, t2)
 
     ; t2 = (a^(2^40-1))^(2^10)  (NO initial sq, 10 squarings)
     ; ref10: for(i=1;i<11) = 10 iterations, NO fe_sq before loop
     i <- [0..10): {
-        fe-sq(t2, t2)
+        t2 = fe-sq(t2)
     }
 
     ; t1 = a^((2^40-1)*2^10) * a^(2^10-1) = a^(2^50-1)
-    fe-mul(t1, t2, t1)
+    t1 = fe-mul(t2, t1)
 
     ; t2 = t1^(2^50)  (1 + 49 = 50 squarings)
-    fe-sq(t2, t1)
+    t2 = fe-sq(t1)
     i <- [0..49): {
-        fe-sq(t2, t2)
+        t2 = fe-sq(t2)
     }
 
     ; t2 = t2 * t1
-    fe-mul(t2, t2, t1)
+    t2 = fe-mul(t2, t1)
 
     ; t3 = t2^(2^100)  (1 + 99 = 100 squarings)
-    fe-sq(t3, t2)
+    t3 = fe-sq(t2)
     i <- [0..99): {
-        fe-sq(t3, t3)
+        t3 = fe-sq(t3)
     }
 
     ; t2 = t3 * t2
-    fe-mul(t2, t3, t2)
+    t2 = fe-mul(t3, t2)
 
     ; t2 = t2^(2^50)  (NO initial sq, 50 squarings)
     ; ref10: for(i=1;i<51) = 50 iterations, NO fe_sq before loop
     i <- [0..50): {
-        fe-sq(t2, t2)
+        t2 = fe-sq(t2)
     }
 
     ; t1 = t2 * t1 = a^(2^250-1)
-    fe-mul(t1, t2, t1)
+    t1 = fe-mul(t2, t1)
 
     ; t1 = t1^(2^5)  (NO initial sq, 5 squarings)
     ; ref10: for(i=1;i<6) = 5 iterations, NO fe_sq before loop
     i <- [0..5): {
-        fe-sq(t1, t1)
+        t1 = fe-sq(t1)
     }
 
     ; out = t1 * t0 = a^(2^255 - 21)
-    fe-mul(out, t1, t0)
+    out = fe-mul(t1, t0)
 }
 
 ; 位元組序列轉換
@@ -989,7 +1006,8 @@ fe-invert = (out []i64, a []i64) {
 ; h: 載入後的域元素（10 limb，已做半規約進位傳播）
 ; s: 32 位元組小端編碼（最高位元 bit255 會被遮掉）
 ; [fe-frombytes](#x25519.fe-frombytes)
-fe-frombytes = (h []i64, s [32]byte) {
+fe-frombytes = (s [32]byte) (h []i64) {
+    h = with-cap-len(10, 10)
 
     ; 載入未遮罩 limb（每個 limb 包含「跨界」位元，由後續進位傳播規整）
     {
@@ -1456,7 +1474,9 @@ num-floor = (x i64, bits i64) (q i64) {
 ; s: 寫入序列化結果的 32 位元組緩衝區
 ; h: 待序列化的域元素（limb 可為小負數）
 ; [fe-tobytes](#x25519.fe-tobytes)
-fe-tobytes = (s [32]byte, h []i64) {
+fe-tobytes = (h []i64) (s [32]byte) {
+    buf [32]byte
+
     {
         h0 ?= h[0]
         h1 ?= h[1]
@@ -1542,197 +1562,199 @@ fe-tobytes = (s [32]byte, h []i64) {
     ; ⚠️ `s` 是 [N]byte 形參：整值賦值（`s = packed`）只寫到形參副本，`s[k] ?= v`
     ; 的降糖路徑同樣寫副本，兩者都不回傳呼叫端（未修缺陷，見 test/README.md）。
     ; 只有 place-match 逐格寫回「元素位置」才會落到呼叫端的陣列上。
-    s[0]: {
+    buf[0]: {
         ok -> it = (h0 >> 0) & 255
 
         -> _
     }
 
-    s[1]: {
+    buf[1]: {
         ok -> it = (h0 >> 8) & 255
 
         -> _
     }
 
-    s[2]: {
+    buf[2]: {
         ok -> it = (h0 >> 16) & 255
 
         -> _
     }
 
-    s[3]: {
+    buf[3]: {
         ok -> it = ((h0 >> 24) | (h1 << 2)) & 255
 
         -> _
     }
 
-    s[4]: {
+    buf[4]: {
         ok -> it = (h1 >> 6) & 255
 
         -> _
     }
 
-    s[5]: {
+    buf[5]: {
         ok -> it = (h1 >> 14) & 255
 
         -> _
     }
 
-    s[6]: {
+    buf[6]: {
         ok -> it = ((h1 >> 22) | (h2 << 3)) & 255
 
         -> _
     }
 
-    s[7]: {
+    buf[7]: {
         ok -> it = (h2 >> 5) & 255
 
         -> _
     }
 
-    s[8]: {
+    buf[8]: {
         ok -> it = (h2 >> 13) & 255
 
         -> _
     }
 
-    s[9]: {
+    buf[9]: {
         ok -> it = ((h2 >> 21) | (h3 << 5)) & 255
 
         -> _
     }
 
-    s[10]: {
+    buf[10]: {
         ok -> it = (h3 >> 3) & 255
 
         -> _
     }
 
-    s[11]: {
+    buf[11]: {
         ok -> it = (h3 >> 11) & 255
 
         -> _
     }
 
-    s[12]: {
+    buf[12]: {
         ok -> it = ((h3 >> 19) | (h4 << 6)) & 255
 
         -> _
     }
 
-    s[13]: {
+    buf[13]: {
         ok -> it = (h4 >> 2) & 255
 
         -> _
     }
 
-    s[14]: {
+    buf[14]: {
         ok -> it = (h4 >> 10) & 255
 
         -> _
     }
 
-    s[15]: {
+    buf[15]: {
         ok -> it = (h4 >> 18) & 255
 
         -> _
     }
 
-    s[16]: {
+    buf[16]: {
         ok -> it = (h5 >> 0) & 255
 
         -> _
     }
 
-    s[17]: {
+    buf[17]: {
         ok -> it = (h5 >> 8) & 255
 
         -> _
     }
 
-    s[18]: {
+    buf[18]: {
         ok -> it = (h5 >> 16) & 255
 
         -> _
     }
 
-    s[19]: {
+    buf[19]: {
         ok -> it = ((h5 >> 24) | (h6 << 1)) & 255
 
         -> _
     }
 
-    s[20]: {
+    buf[20]: {
         ok -> it = (h6 >> 7) & 255
 
         -> _
     }
 
-    s[21]: {
+    buf[21]: {
         ok -> it = (h6 >> 15) & 255
 
         -> _
     }
 
-    s[22]: {
+    buf[22]: {
         ok -> it = ((h6 >> 23) | (h7 << 3)) & 255
 
         -> _
     }
 
-    s[23]: {
+    buf[23]: {
         ok -> it = (h7 >> 5) & 255
 
         -> _
     }
 
-    s[24]: {
+    buf[24]: {
         ok -> it = (h7 >> 13) & 255
 
         -> _
     }
 
-    s[25]: {
+    buf[25]: {
         ok -> it = ((h7 >> 21) | (h8 << 4)) & 255
 
         -> _
     }
 
-    s[26]: {
+    buf[26]: {
         ok -> it = (h8 >> 4) & 255
 
         -> _
     }
 
-    s[27]: {
+    buf[27]: {
         ok -> it = (h8 >> 12) & 255
 
         -> _
     }
 
-    s[28]: {
+    buf[28]: {
         ok -> it = ((h8 >> 20) | (h9 << 6)) & 255
 
         -> _
     }
 
-    s[29]: {
+    buf[29]: {
         ok -> it = (h9 >> 2) & 255
 
         -> _
     }
 
-    s[30]: {
+    buf[30]: {
         ok -> it = (h9 >> 10) & 255
 
         -> _
     }
 
-    s[31]: {
+    buf[31]: {
         ok -> it = (h9 >> 18) & 255
 
         -> _
     }
+
+    s = buf
 }
 
 ; Montgomery Ladder（核心純量乘法）
@@ -1782,7 +1804,7 @@ x25519-scalarmult = (scalar [32]byte, point [32]byte) (out [32]byte) {
 
     ; 載入點座標
     u []i64 = with-len(10)
-    fe-frombytes(u, point)
+    u = fe-frombytes(point)
 
     ; 初始化 Montgomery ladder
     x1 []i64 = with-len(10)
@@ -1798,10 +1820,10 @@ x25519-scalarmult = (scalar [32]byte, point [32]byte) (out [32]byte) {
         }
     }
     x2 []i64 = with-len(10)
-    fe-one(x2)
+    x2 = fe-one()
 
     z2 []i64 = with-len(10)
-    fe-zero(z2)
+    z2 = fe-zero()
 
     x3 []i64 = with-len(10)
     i <- [0..10): {
@@ -1816,7 +1838,7 @@ x25519-scalarmult = (scalar [32]byte, point [32]byte) (out [32]byte) {
         }
     }
     z3 []i64 = with-len(10)
-    fe-one(z3)
+    z3 = fe-one()
 
     ; 預分配 Montgomery ladder 臨時變數（循環外分配一次，循環內重複使用）
     a []i64 = with-len(10)
@@ -1855,8 +1877,8 @@ x25519-scalarmult = (scalar [32]byte, point [32]byte) (out [32]byte) {
 
         ; 條件交換
         swap = swap ^ b
-        fe-cswap(x2, x3, swap)
-        fe-cswap(z2, z3, swap)
+        x2, x3 = fe-cswap(x2, x3, swap)
+        z2, z3 = fe-cswap(z2, z3, swap)
         swap = b
 
         ; Montgomery ladder step (RFC 7748 §5)
@@ -1864,37 +1886,37 @@ x25519-scalarmult = (scalar [32]byte, point [32]byte) (out [32]byte) {
         ; C = X3 + Z3; D = X3 - Z3; DA = D*A; CB = C*B
         ; X3 = (DA+CB)^2; Z3 = X1*(DA-CB)^2
         ; X2 = AA*BB; Z2 = E*(AA + a24*E) where a24 = 121665 (= (A-2)/4, A=486662)
-        fe-add(a, x2, z2)
-        fe-sq(aa, a)
-        fe-sub(b-fe, x2, z2)
-        fe-sq(bb, b-fe)
-        fe-sub(e, aa, bb)
-        fe-add(c, x3, z3)
-        fe-sub(d, x3, z3)
-        fe-mul(da, d, a)
-        fe-mul(cb, c, b-fe)
+        a = fe-add(x2, z2)
+        aa = fe-sq(a)
+        b-fe = fe-sub(x2, z2)
+        bb = fe-sq(b-fe)
+        e = fe-sub(aa, bb)
+        c = fe-add(x3, z3)
+        d = fe-sub(x3, z3)
+        da = fe-mul(d, a)
+        cb = fe-mul(c, b-fe)
 
         ; x3 = (da + cb)^2
-        fe-add(x3, da, cb)
-        fe-sq(x3, x3)
+        x3 = fe-add(da, cb)
+        x3 = fe-sq(x3)
 
         ; z3 = x1 * (da - cb)^2
-        fe-sub(z3, da, cb)
-        fe-sq(z3, z3)
-        fe-mul(z3, z3, x1)
+        z3 = fe-sub(da, cb)
+        z3 = fe-sq(z3)
+        z3 = fe-mul(z3, x1)
 
         ; x2 = aa * bb
-        fe-mul(x2, aa, bb)
+        x2 = fe-mul(aa, bb)
 
         ; z2 = e * (aa + 121665 * e) = e*aa + 121665*e^2  (ref10 / RFC 7748 形式)
         ; 標準 Montgomery 倍點公式: z(2P) = E * (AA + a24 * E)，其中 a24 = (A-2)/4 = 121665
         ;   （A = 486662 為 Curve25519 參數）。4*x*z = E = AA-BB，(x+z)^2 = AA。
         ; 注意：此處必須用 AA（(x2+z2)^2），不是 BB（(x2-z2)^2）；用錯會讓 ladder 倍點崩潰→全零/錯誤。
         ; 使用 'a' 作為臨時變數（下次迭代會被覆寫）
-        fe-sq(a, e)
-        fe-mul121665(a, a)
-        fe-mul(z2, e, aa)
-        fe-add(z2, z2, a)
+        a = fe-sq(e)
+        a = fe-mul121665(a)
+        z2 = fe-mul(e, aa)
+        z2 = fe-add(z2, a)
 
         ; 結束 Montgomery ladder step
         {
@@ -1907,20 +1929,20 @@ x25519-scalarmult = (scalar [32]byte, point [32]byte) (out [32]byte) {
     }
 
     ; 最後一次交換
-    fe-cswap(x2, x3, swap)
-    fe-cswap(z2, z3, swap)
+    x2, x3 = fe-cswap(x2, x3, swap)
+    z2, z3 = fe-cswap(z2, z3, swap)
 
     ; 計算結果: x2 * z2^(-1)
     z-inv []i64 = with-len(10)
-    fe-invert(z-inv, z2)
+    z-inv = fe-invert(z2)
 
     result []i64 = with-len(10)
-    fe-mul(result, x2, z-inv)
+    result = fe-mul(x2, z-inv)
 
     ; 寫入局部陣列再複製到回傳值 out（[32]byte 作為參數為值傳遞，
     ; 直接 fe-tobytes(out, result) 不會寫回回傳槽，故需經局部陣列 + 複製）
     out-arr [32]byte
-    fe-tobytes(out-arr, result)
+    out-arr = fe-tobytes(result)
     out = out-arr
 }
 
@@ -2004,7 +2026,7 @@ x25519-scalarmult-bytes = (scalar []byte, point []byte) (out []byte) {
         }
     }
     u []i64 = with-len(10)
-    fe-frombytes(u, point-arr)
+    u = fe-frombytes(point-arr)
 
     ; 初始化 Montgomery ladder
     x1 []i64 = with-len(10)
@@ -2020,10 +2042,10 @@ x25519-scalarmult-bytes = (scalar []byte, point []byte) (out []byte) {
         }
     }
     x2 []i64 = with-len(10)
-    fe-one(x2)
+    x2 = fe-one()
 
     z2 []i64 = with-len(10)
-    fe-zero(z2)
+    z2 = fe-zero()
 
     x3 []i64 = with-len(10)
     i <- [0..10): {
@@ -2038,7 +2060,7 @@ x25519-scalarmult-bytes = (scalar []byte, point []byte) (out []byte) {
         }
     }
     z3 []i64 = with-len(10)
-    fe-one(z3)
+    z3 = fe-one()
 
     ; 預分配臨時變數
     a []i64 = with-len(10)
@@ -2067,35 +2089,35 @@ x25519-scalarmult-bytes = (scalar []byte, point []byte) (out []byte) {
         }
 
         swap = swap ^ b
-        fe-cswap(x2, x3, swap)
-        fe-cswap(z2, z3, swap)
+        x2, x3 = fe-cswap(x2, x3, swap)
+        z2, z3 = fe-cswap(z2, z3, swap)
         swap = b
 
-        fe-add(a, x2, z2)
-        fe-sq(aa, a)
-        fe-sub(b-fe, x2, z2)
-        fe-sq(bb, b-fe)
-        fe-sub(e, aa, bb)
-        fe-add(c, x3, z3)
-        fe-sub(d, x3, z3)
-        fe-mul(da, d, a)
-        fe-mul(cb, c, b-fe)
+        a = fe-add(x2, z2)
+        aa = fe-sq(a)
+        b-fe = fe-sub(x2, z2)
+        bb = fe-sq(b-fe)
+        e = fe-sub(aa, bb)
+        c = fe-add(x3, z3)
+        d = fe-sub(x3, z3)
+        da = fe-mul(d, a)
+        cb = fe-mul(c, b-fe)
 
-        fe-add(x3, da, cb)
-        fe-sq(x3, x3)
+        x3 = fe-add(da, cb)
+        x3 = fe-sq(x3)
 
-        fe-sub(z3, da, cb)
-        fe-sq(z3, z3)
-        fe-mul(z3, z3, x1)
+        z3 = fe-sub(da, cb)
+        z3 = fe-sq(z3)
+        z3 = fe-mul(z3, x1)
 
-        fe-mul(x2, aa, bb)
+        x2 = fe-mul(aa, bb)
 
         ; 注意：此處必須用 AA（(x2+z2)^2），不是 BB（(x2-z2)^2）；用錯會讓 ladder 倍點崩潰→全零/錯誤。
         ; 使用 'a' 作為臨時變數（下次迭代會被覆寫）
-        fe-sq(a, e)
-        fe-mul121665(a, a)
-        fe-mul(z2, e, aa)
-        fe-add(z2, z2, a)
+        a = fe-sq(e)
+        a = fe-mul121665(a)
+        z2 = fe-mul(e, aa)
+        z2 = fe-add(z2, a)
 
         {
 
@@ -2107,18 +2129,18 @@ x25519-scalarmult-bytes = (scalar []byte, point []byte) (out []byte) {
             -> _
         }
     }
-    fe-cswap(x2, x3, swap)
-    fe-cswap(z2, z3, swap)
+    x2, x3 = fe-cswap(x2, x3, swap)
+    z2, z3 = fe-cswap(z2, z3, swap)
 
     z-inv []i64 = with-len(10)
-    fe-invert(z-inv, z2)
+    z-inv = fe-invert(z2)
 
     result []i64 = with-len(10)
-    fe-mul(result, x2, z-inv)
+    result = fe-mul(x2, z-inv)
 
     ; 輸出 — 複製到 local [32]byte 再呼叫 fe-tobytes，然後複製到 []byte
     out-arr [32]byte
-    fe-tobytes(out-arr, result)
+    out-arr = fe-tobytes(result)
     out = out-arr[..32)
 }
 
@@ -2188,16 +2210,14 @@ x25519-gen-keypair = (seed i64) (priv [32]byte, pub [32]byte) {
 ; h: 新建的零域元素（長度 10）
 ; [fe-zero-v](#x25519.fe-zero-v)
 fe-zero-v = () (h []i64) {
-    h = with-len(10)
-    fe-zero(h)
+    h = fe-zero()
 }
 
 ; 回傳一域元素
 ; h: 新建的單位元域元素（長度 10）
 ; [fe-one-v](#x25519.fe-one-v)
 fe-one-v = () (h []i64) {
-    h = with-len(10)
-    fe-one(h)
+    h = fe-one()
 }
 
 ; 回傳 a + b
@@ -2206,8 +2226,7 @@ fe-one-v = () (h []i64) {
 ; h: 新建的和域元素
 ; [fe-add-v](#x25519.fe-add-v)
 fe-add-v = (a []i64, b []i64) (h []i64) {
-    h = with-len(10)
-    fe-add(h, a, b)
+    h = fe-add(a, b)
 }
 
 ; 回傳 a - b
@@ -2216,8 +2235,7 @@ fe-add-v = (a []i64, b []i64) (h []i64) {
 ; h: 新建的差域元素
 ; [fe-sub-v](#x25519.fe-sub-v)
 fe-sub-v = (a []i64, b []i64) (h []i64) {
-    h = with-len(10)
-    fe-sub(h, a, b)
+    h = fe-sub(a, b)
 }
 
 ; 回傳 a * b mod p
@@ -2226,8 +2244,7 @@ fe-sub-v = (a []i64, b []i64) (h []i64) {
 ; h: 新建的積域元素（a × b mod p）
 ; [fe-mul-v](#x25519.fe-mul-v)
 fe-mul-v = (a []i64, b []i64) (h []i64) {
-    h = with-len(10)
-    fe-mul(h, a, b)
+    h = fe-mul(a, b)
 }
 
 ; 回傳 a^2 mod p
@@ -2235,8 +2252,7 @@ fe-mul-v = (a []i64, b []i64) (h []i64) {
 ; h: 新建的平方結果
 ; [fe-sq-v](#x25519.fe-sq-v)
 fe-sq-v = (a []i64) (h []i64) {
-    h = with-len(10)
-    fe-sq(h, a)
+    h = fe-sq(a)
 }
 
 ; 回傳 a^(-1) mod p
@@ -2244,8 +2260,7 @@ fe-sq-v = (a []i64) (h []i64) {
 ; h: 新建的逆元（a^(p-2)）
 ; [fe-invert-v](#x25519.fe-invert-v)
 fe-invert-v = (a []i64) (h []i64) {
-    h = with-len(10)
-    fe-invert(h, a)
+    h = fe-invert(a)
 }
 
 ; 從 32 位元組（小端）回傳域元素
@@ -2253,8 +2268,7 @@ fe-invert-v = (a []i64) (h []i64) {
 ; h: 新建的域元素
 ; [fe-frombytes-v](#x25519.fe-frombytes-v)
 fe-frombytes-v = (s [32]byte) (h []i64) {
-    h = with-len(10)
-    fe-frombytes(h, s)
+    h = fe-frombytes(s)
 }
 
 ; 將域元素序列化為 32 位元組（小端）回傳
@@ -2264,7 +2278,5 @@ fe-frombytes-v = (s [32]byte) (h []i64) {
 ; s: 新建的 32 位元組小端編碼
 ; [fe-tobytes-v](#x25519.fe-tobytes-v)
 fe-tobytes-v = (h []i64) (s [32]byte) {
-    t [32]byte
-    fe-tobytes(t, h)
-    s = t
+    s = fe-tobytes(h)
 }

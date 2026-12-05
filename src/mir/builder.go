@@ -282,6 +282,42 @@ func (b *Builder) EmitCallMulti(resTypes []TypeID, args []ValueID, sym string) [
 	return dsts
 }
 
+// EmitCallMultiBorrowed emits a call whose out-parameters ARE the caller's
+// destination slots. This is Nolang's writable-parameter model: `z = f()`
+// lends z to f, so f reads z's current value and writes z directly. Unlike
+// EmitCallMulti, no fresh result values are created — Results are exactly
+// targets, and BorrowOutSlots tells codegen to pass those slots as out-pointers
+// (no %cres alloca / copy-back).
+func (b *Builder) EmitCallMultiBorrowed(resTypes []TypeID, targets []ValueID, args []ValueID, sym string) []ValueID {
+	if len(resTypes) == 0 {
+		b.EmitVoid(OpCall, args, sym)
+		return nil
+	}
+	if len(targets) != len(resTypes) {
+		// Defensive fallback: inconsistent target metadata must not produce a
+		// malformed call. Lowering owns the invariant; a mismatch is a compiler
+		// bug, not a reason to silently drop results.
+		return b.EmitCallMulti(resTypes, args, sym)
+	}
+	iid := b.newInstID()
+	dsts := append([]ValueID(nil), targets...)
+	inst := &b.Mod.Insts[iid]
+	inst.ID = iid
+	inst.Op = OpCall
+	inst.Dst = dsts[0]
+	inst.Results = dsts
+	inst.Args = args
+	inst.Type = resTypes[0]
+	inst.Block = b.CurBlock
+	inst.Sym = sym
+	inst.BorrowOutSlots = true
+	b.stamp(inst)
+	if f := b.Mod.Func(b.CurFunc); f != nil {
+		b.Mod.Blocks[b.CurBlock].Insts = append(b.Mod.Blocks[b.CurBlock].Insts, iid)
+	}
+	return dsts
+}
+
 // Terminate sets the terminator of the current block. Calling it twice on the
 // same block is a programming error and will overwrite the previous terminator.
 func (b *Builder) Terminate(op Op, args []ValueID, targets []BlockID, sym string) {
@@ -296,6 +332,7 @@ func (b *Builder) Terminate(op Op, args []ValueID, targets []BlockID, sym string
 // discriminant. tag is the discriminant; payload is the (owned) value moved into
 // the option. The returned value carries optType (e.g. %option or %option_str).
 func (b *Builder) EmitOptionWrap(optType TypeID, tag int64, payload ValueID) ValueID {
+
 	iid := b.newInstID()
 	dst := b.newValueID(optType, "")
 	if f := b.Mod.Func(b.CurFunc); f != nil {

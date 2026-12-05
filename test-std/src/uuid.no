@@ -20,8 +20,8 @@ se = (a str, b str, msg str) {
 ; 目標緩衝長度不足時越界的那一格被安全索引略過（不崩、不改長度）
 t-hex-byte = () {
     buf []byte = with-cap-len(4, 4)
-    uuid.hex-byte(171, 0, buf)
-    uuid.hex-byte(15, 2, buf)
+    buf = uuid.hex-byte(171, 0)
+    buf = uuid.hex-byte(15, 2)
     p-opt = buf.to-str()
     p str = ''
     p-opt: {
@@ -33,7 +33,7 @@ t-hex-byte = () {
 
     ; 只有 1 格時第二個字元寫不進去（pos+1 越界），第一個仍正常
     one []byte = with-cap-len(1, 1)
-    uuid.hex-byte(171, 0, one)
+    one = uuid.hex-byte(171, 0)
     po = one.to-str()
     p = ''
     po: {
@@ -45,14 +45,14 @@ t-hex-byte = () {
 
     ; 完全越界的 pos：長度不變
     small []byte = with-cap-len(2, 2)
-    uuid.hex-byte(255, 5, small)
+    small = uuid.hex-byte(255, 5)
     runner.eq(small.len(), 2, 'hex-byte oob keeps len')
 }
 
 ; 驗證 uuid.to-str-upper：36 字元、連字號位置與 to-str 相同、hex 字元為大寫
 t-to-str-upper = () {
     u uuid
-    ok = uuid.from-str('550e8400-e29b-41d4-a716-446655440000', u)
+    u, ok = uuid.from-str('550e8400-e29b-41d4-a716-446655440000')
     runner.is-true(ok, 'from-str for upper')
     s = u.to-str-upper()
     runner.eq(s.len(), 36, 'to-str-upper len == 36')
@@ -67,8 +67,8 @@ t-to-str-upper = () {
 t-hex-byte-upper = () {
     buf []byte = with-cap-len(4, 4)
     table = '0123456789ABCDEF'
-    uuid.hex-byte-upper(171, 0, buf, table)
-    uuid.hex-byte-upper(15, 2, buf, table)
+    buf = uuid.hex-byte-upper(171, 0, table)
+    buf = uuid.hex-byte-upper(15, 2, table)
     p-opt = buf.to-str()
     p str = ''
     p-opt: {
@@ -81,7 +81,7 @@ t-hex-byte-upper = () {
     ; 自訂字母表：b=3 的高半字節 0 取 table[0]='a'，低半字節 3 取 table[3]='d'
     alt = 'abcdefghijklmnop'
     b2 []byte = with-cap-len(2, 2)
-    uuid.hex-byte-upper(3, 0, b2, alt)
+    b2 = uuid.hex-byte-upper(3, 0, alt)
     po = b2.to-str()
     p = ''
     po: {
@@ -96,21 +96,21 @@ t-hex-byte-upper = () {
 ; 且支援非零起始位置（前置空白／前綴）
 t-parse-with-dashes = () {
     u uuid
-    ok = uuid.parse-with-dashes('550e8400-e29b-41d4-a716-446655440000', 0, u)
+    u, ok = uuid.parse-with-dashes('550e8400-e29b-41d4-a716-446655440000', 0)
     runner.is-true(ok, 'parse-with-dashes ok')
     se(u.to-str(), '550e8400-e29b-41d4-a716-446655440000', 'dashes roundtrip')
 
     u2 uuid
-    bad = uuid.parse-with-dashes('550e8400-e29b-41d4-a716-44665544000z', 0, u2)
+    u2, bad = uuid.parse-with-dashes('550e8400-e29b-41d4-a716-44665544000z', 0)
     runner.is-false(bad, 'dashes bad hex char -> false')
 
     u3 uuid
-    bad2 = uuid.parse-with-dashes('550e8400xe29b-41d4-a716-446655440000', 0, u3)
+    u3, bad2 = uuid.parse-with-dashes('550e8400xe29b-41d4-a716-446655440000', 0)
     runner.is-false(bad2, 'dashes wrong dash pos -> false')
 
     ; 起始位置偏移：前置兩個字元，pos = 2
     u4 uuid
-    ok4 = uuid.parse-with-dashes('xx550e8400-e29b-41d4-a716-446655440000', 2, u4)
+    u4, ok4 = uuid.parse-with-dashes('xx550e8400-e29b-41d4-a716-446655440000', 2)
     runner.is-true(ok4, 'dashes offset pos 2 ok')
     se(u4.to-str(), '550e8400-e29b-41d4-a716-446655440000', 'dashes offset roundtrip')
 }
@@ -118,12 +118,12 @@ t-parse-with-dashes = () {
 ; 驗證 uuid.parse-no-dashes：32 字元無連字號格式，成功後轉出的正規形式與帶連字號一致
 t-parse-no-dashes = () {
     u uuid
-    ok = uuid.parse-no-dashes('550e8400e29b41d4a716446655440000', 0, u)
+    u, ok = uuid.parse-no-dashes('550e8400e29b41d4a716446655440000', 0)
     runner.is-true(ok, 'parse-no-dashes ok')
     se(u.to-str(), '550e8400-e29b-41d4-a716-446655440000', 'no-dashes -> canonical')
 
     u2 uuid
-    bad = uuid.parse-no-dashes('550e8400e29b41d4a71644665544000g', 0, u2)
+    u2, bad = uuid.parse-no-dashes('550e8400e29b41d4a71644665544000g', 0)
     runner.is-false(bad, 'no-dashes bad hex char -> false')
 }
 
@@ -190,7 +190,7 @@ t-from-str = () {
     u = uuid.new-v4(77)
     s = u.to-str()
     u2 uuid
-    ok = uuid.from-str(s, u2)
+    u2, ok = uuid.from-str(s)
     runner.is-true(ok, 'from-str ok')
     yes = u.eq(u2)
     runner.is-true(yes, 'from-str roundtrip eq')
@@ -199,7 +199,7 @@ t-from-str = () {
 ; 驗證 uuid.from-str 解析帶連字符字串：標準 8-4-4-4-12 格式可成功解析，版本欄位為 4
 t-from-str-dashes = () {
     u uuid
-    ok = uuid.from-str('550e8400-e29b-41d4-a716-446655440000', u)
+    u, ok = uuid.from-str('550e8400-e29b-41d4-a716-446655440000')
     runner.is-true(ok, 'from-str with dashes ok')
     v = u.version()
     runner.eq(v, 4, 'parsed version == 4')
@@ -208,7 +208,7 @@ t-from-str-dashes = () {
 ; 驗證 uuid.is-nil：nil-uuid 置零後 is-nil 回 true；new-v4 產出的非零值 is-nil 回 false
 t-is-nil = () {
     u uuid
-    uuid.nil-uuid(u)
+    u = uuid.nil-uuid()
     yes = u.is-nil()
     runner.is-true(yes, 'nil-uuid is-nil')
     u2 = uuid.new-v4(55)
@@ -230,7 +230,7 @@ t-eq = () {
 ; 驗證 uuid.cmp：nil UUID（全零）與非 nil 值比較回負數，可按位元組序排列
 t-cmp = () {
     u1 uuid
-    uuid.nil-uuid(u1)
+    u1 = uuid.nil-uuid()
     u2 = uuid.new-v4(99)
     r = u1.cmp(u2)
     runner.lt(r, 0, 'nil < non-nil')

@@ -1260,11 +1260,6 @@ byte est un type distinct et non un alias de u8, donc []byte.len n'est pas insta
 Renvoie une nouvelle tranche
 
 `
-  'bytes.to-str': `
-[]byte.to-str : copie octet à octet 1:1 (garde la sémantique du []byte.to-str d'origine).
-Pour les cas où buf est déjà un flux UTF-8 légal (lecture de fichier / sortie de sous-processus) ; pas besoin de réencodage par point de code.
-Cette fonction équivaut à l'ancien []byte.to-str.
-`
   'bytes.to-chars': `
 ⚠️ Limite du compilateur : actuellement les backends legacy et MIR supportent mal les slices []char (éléments i32)
 (contrairement à []byte / []i64, le len/cap/stride de []char comporte des erreurs latentes dans codegen,
@@ -1276,6 +1271,11 @@ Si seul le résultat final « octet→point de code→chaîne UTF-8 » intéress
   'bytes.to-hex-lower': '[]byte.to-hex-lower: encode un []byte en chaîne hexadécimale minuscule'
   'bytes.to-i64-be': '[]byte.to-i64-be: convertit des octets big-endian en int64 (de 1 à 8 octets)'
   'bytes.to-i64-le': '[]byte.to-i64-le: convertit des octets little-endian en int64 (de 1 à 8 octets)'
+  'bytes.to-str': `
+[]byte.to-str : copie octet à octet 1:1 (garde la sémantique du []byte.to-str d'origine).
+Pour les cas où buf est déjà un flux UTF-8 légal (lecture de fichier / sortie de sous-processus) ; pas besoin de réencodage par point de code.
+Cette fonction équivaut à l'ancien []byte.to-str.
+`
   'bytes.to-txt': `
 []byte.to-txt : convertit []byte en txt (tronqué à 255 octets)
 Renvoie out: la structure txt fixe de 256 octets
@@ -4321,6 +4321,26 @@ method: méthode HTTP (GET, POST, PUT, DELETE, PATCH etc.)
 url: URL complète
 body: corps de la requête (pour GET/DELETE, une chaîne vide convient)
 `
+  'http.request.set-api-key': `
+Ajoute un en-tête API Key à la requête
+req: structure de requête
+header-name: nom de l'en-tête (par ex. 'X-API-Key')
+api-key: clé API
+Retour ok = true = succès
+`
+  'http.request.set-basic-auth': `
+Ajoute un en-tête d'authentification HTTP Basic à la requête
+req: structure de requête
+user: nom d'utilisateur
+password: mot de passe
+Retour ok = true = succès
+`
+  'http.request.set-bearer-auth': `
+Ajoute un en-tête d'authentification Bearer Token à la requête
+req: structure de requête
+token: jeton Bearer
+Retour ok = true = succès
+`
   'http.response': `
 response: réponse HTTP
 status-code: code d'état (p. ex. 200, 404)
@@ -4338,26 +4358,6 @@ Retour val: ok = valeur de l'en-tête, nil = non trouvé
   'http.response.parse-headers': `
 Répartit la chaîne headers dans header-names / header-values
 Doit être appelé après que le champ headers a été rempli (do / do-req l'appellent automatiquement en interne)
-`
-  'http.set-api-key': `
-Ajoute un en-tête API Key à la requête
-req: structure de requête
-header-name: nom de l'en-tête (par ex. 'X-API-Key')
-api-key: clé API
-Retour ok = true = succès
-`
-  'http.set-basic-auth': `
-Ajoute un en-tête d'authentification HTTP Basic à la requête
-req: structure de requête
-user: nom d'utilisateur
-password: mot de passe
-Retour ok = true = succès
-`
-  'http.set-bearer-auth': `
-Ajoute un en-tête d'authentification Bearer Token à la requête
-req: structure de requête
-token: jeton Bearer
-Retour ok = true = succès
 `
   'http.upload-put': `
 Téléversement en flux (PUT, corps binaire brut)

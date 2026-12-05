@@ -143,17 +143,17 @@ t-zero-one = () {
             -> _
         }
     }
-    x25519.fe-zero(w)
+    w = x25519.fe-zero()
     runner.eq(limb(w, 0), 0, 'fe-zero 就地把 limb0 清 0')
     runner.eq(limb(w, 9), 0, 'fe-zero 就地把 limb9 清 0')
-    x25519.fe-one(w)
+    w = x25519.fe-one()
     runner.eq(limb(w, 0), 1, 'fe-one 就地 limb0')
     runner.eq(limb(w, 5), 0, 'fe-one 就地 limb5')
 
     ; 複製
     a = fv('0a00000000000000000000000000000000000000000000000000000000000000')
     t []i64 = with-len(10)
-    x25519.fe-copy(t, a)
+    t = x25519.fe-copy(a)
     runner.eq(limb(t, 0), 10, 'fe-copy limb0')
     runner.eq(limb(t, 1), 0, 'fe-copy limb1')
     runner.str-eq(hx(x25519.fe-tobytes-v(t)), '0a00000000000000000000000000000000000000000000000000000000000000', 'fe-copy 後 tobytes')
@@ -165,12 +165,12 @@ t-add-sub = () {
     b = fv('0500000000000000000000000000000000000000000000000000000000000000')
 
     s1 []i64 = with-len(10)
-    x25519.fe-add(s1, a, b)
+    s1 = x25519.fe-add(a, b)
     runner.eq(limb(s1, 0), 8, 'fe-add 3+5 limb0')
     runner.str-eq(hx(x25519.fe-tobytes-v(s1)), '0800000000000000000000000000000000000000000000000000000000000000', 'fe-add 3+5 -> 8')
 
     s2 []i64 = with-len(10)
-    x25519.fe-sub(s2, a, b)
+    s2 = x25519.fe-sub(a, b)
     runner.eq(limb(s2, 0), -2, 'fe-sub 3-5 limb0')
     runner.str-eq(hx(x25519.fe-tobytes-v(s2)), 'ebffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f', 'fe-sub 3-5 -> p-2')
 
@@ -185,15 +185,15 @@ t-mul-sq = () {
     b = fv('0500000000000000000000000000000000000000000000000000000000000000')
 
     m []i64 = with-len(10)
-    x25519.fe-mul(m, a, b)
+    m = x25519.fe-mul(a, b)
     runner.str-eq(hx(x25519.fe-tobytes-v(m)), '0f00000000000000000000000000000000000000000000000000000000000000', 'fe-mul 3*5 -> 15')
 
     q []i64 = with-len(10)
-    x25519.fe-sq(q, a)
+    q = x25519.fe-sq(a)
     runner.str-eq(hx(x25519.fe-tobytes-v(q)), '0900000000000000000000000000000000000000000000000000000000000000', 'fe-sq 3^2 -> 9')
 
     k []i64 = with-len(10)
-    x25519.fe-mul121665(k, a)
+    k = x25519.fe-mul121665(a)
     runner.str-eq(hx(x25519.fe-tobytes-v(k)), 'c391050000000000000000000000000000000000000000000000000000000000', 'fe-mul121665 3*121665')
 
     ; 回值版本
@@ -204,9 +204,9 @@ t-mul-sq = () {
     pm1 = fv('ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f')
     one2 = fv('0100000000000000000000000000000000000000000000000000000000000000')
     sq []i64 = with-len(10)
-    x25519.fe-mul(sq, pm1, pm1)
+    sq = x25519.fe-mul(pm1, pm1)
     runner.str-eq(hx(x25519.fe-tobytes-v(sq)), '0100000000000000000000000000000000000000000000000000000000000000', '(p-1)^2 -> 1')
-    x25519.fe-mul(sq, pm1, one2)
+    sq = x25519.fe-mul(pm1, one2)
     runner.str-eq(hx(x25519.fe-tobytes-v(sq)), 'ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f', '(p-1)*1 -> p-1')
 }
 
@@ -216,7 +216,7 @@ t-invert = () {
     ; inv(2) = (p+1)/2
     two = fv('0200000000000000000000000000000000000000000000000000000000000000')
     i2 []i64 = with-len(10)
-    x25519.fe-invert(i2, two)
+    i2 = x25519.fe-invert(two)
     runner.str-eq(hx(x25519.fe-tobytes-v(i2)), 'f7ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff3f', 'fe-invert(2)')
     runner.str-eq(hx(x25519.fe-tobytes-v(x25519.fe-invert-v(two))), 'f7ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff3f', 'fe-invert-v(2)')
 
@@ -225,7 +225,7 @@ t-invert = () {
     i3 = x25519.fe-invert-v(three)
     runner.str-eq(hx(x25519.fe-tobytes-v(i3)), '4955555555555555555555555555555555555555555555555555555555555555', 'fe-invert(3)')
     prod []i64 = with-len(10)
-    x25519.fe-mul(prod, i3, three)
+    prod = x25519.fe-mul(i3, three)
     runner.str-eq(hx(x25519.fe-tobytes-v(prod)), '0100000000000000000000000000000000000000000000000000000000000000', 'fe-invert(3)*3 -> 1')
 
     ; inv(121665)：Montgomery ladder 的 A-2 常數
@@ -233,7 +233,7 @@ t-invert = () {
     ik = x25519.fe-invert-v(k)
     runner.str-eq(hx(x25519.fe-tobytes-v(ik)), 'a9073632890d1fdad1ab86bd6729a2f499304632ebdee9d4bc312aeb2d816f3f', 'fe-invert(121665)')
     pr []i64 = with-len(10)
-    x25519.fe-mul(pr, ik, k)
+    pr = x25519.fe-mul(ik, k)
     runner.str-eq(hx(x25519.fe-tobytes-v(pr)), '0100000000000000000000000000000000000000000000000000000000000000', 'fe-invert(121665)*121665 -> 1')
 }
 
@@ -275,14 +275,14 @@ t-bytes = () {
 
     ; fe-tobytes 就地版本
     o [32]byte
-    x25519.fe-tobytes(o, a)
+    o = x25519.fe-tobytes(a)
     runner.str-eq(hx(o), '0300000000000000000000000000000000000000000000000000000000000000', 'fe-tobytes 就地 3')
 
     ; fe-frombytes 就地版本
     g []i64 = with-len(10)
     e7 [32]byte
     e7 = mk('0700000000000000000000000000000000000000000000000000000000000000')
-    x25519.fe-frombytes(g, e7)
+    g = x25519.fe-frombytes(e7)
     runner.eq(limb(g, 0), 7, 'fe-frombytes 就地 limb0')
     runner.eq(limb(g, 1), 0, 'fe-frombytes 就地 limb1')
     runner.str-eq(hx(x25519.fe-tobytes-v(g)), '0700000000000000000000000000000000000000000000000000000000000000', 'fe-frombytes 就地 -> tobytes')
@@ -294,17 +294,17 @@ t-cswap = () {
     b = fv('0500000000000000000000000000000000000000000000000000000000000000')
 
     ; mask=0 不交換
-    x25519.fe-cswap(a, b, 0)
+    a, b = x25519.fe-cswap(a, b, 0)
     runner.eq(limb(a, 0), 3, 'fe-cswap mask=0 保持 a')
     runner.eq(limb(b, 0), 5, 'fe-cswap mask=0 保持 b')
 
     ; mask=1 交換
-    x25519.fe-cswap(a, b, 1)
+    a, b = x25519.fe-cswap(a, b, 1)
     runner.eq(limb(a, 0), 5, 'fe-cswap mask=1 後 a')
     runner.eq(limb(b, 0), 3, 'fe-cswap mask=1 後 b')
 
     ; 再交換一次還原
-    x25519.fe-cswap(a, b, 1)
+    a, b = x25519.fe-cswap(a, b, 1)
     runner.eq(limb(a, 0), 3, 'fe-cswap 兩次還原 a')
     runner.eq(limb(b, 0), 5, 'fe-cswap 兩次還原 b')
 }

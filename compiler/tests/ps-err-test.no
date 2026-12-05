@@ -46,7 +46,6 @@ parse-err = (src str) (p psst) {
     t = ast.make()
     p = ps.new(src)
     root = ps.parse(t, p)
-    _ = root
 }
 
 ; 1. 實參缺逗號：'x = foo(1 2)' ⇒ 恰 2 條（s12：逗號錯 + 同位級聯 nil 錯）
@@ -102,7 +101,6 @@ test-dedup = () {
     t = ast.make()
     p = ps.new('x = (1 + 2\n')
     root = ps.parse(t, p)
-    _ = root
     n0 = ps-err-count(p)
     n0 == 2 -> {
 

@@ -96,18 +96,18 @@ t-rand-bytes = () {
 ; 大端序寫入 + 讀回；含 0 與 0xFFFF 邊界
 t-u16 = () {
     b []byte = [0, 0, 0, 0]
-    tls.put-u16(b, 0, 0x1234)
+    b = tls.put-u16(0, 0x1234)
     runner.eq(by(b, 0), 18, 'put-u16: 高位元在前')
     runner.eq(by(b, 1), 52, 'put-u16: 低位元在後')
     runner.eq(tls.get-u16(b, 0), 4660, 'get-u16: 讀回 0x1234')
 
-    tls.put-u16(b, 0, 0xffff)
+    b = tls.put-u16(0, 0xffff)
     runner.eq(tls.get-u16(b, 0), 65535, 'get-u16: 0xFFFF 邊界')
 
-    tls.put-u16(b, 0, 0)
+    b = tls.put-u16(0, 0)
     runner.eq(tls.get-u16(b, 0), 0, 'get-u16: 0 邊界')
 
-    tls.put-u16(b, 1, 1)
+    b = tls.put-u16(1, 1)
     runner.eq(by(b, 1), 0, 'put-u16: 偏移 1 的高位元')
     runner.eq(by(b, 2), 1, 'put-u16: 偏移 1 的低位元')
     runner.eq(tls.get-u16(b, 1), 1, 'get-u16: 偏移 1 讀回')
@@ -119,16 +119,16 @@ t-u16 = () {
 ; 24-bit 大端序；含 0xFFFFFF 邊界與非零偏移
 t-u24 = () {
     c []byte = [0, 0, 0, 0, 0]
-    tls.put-u24(c, 1, 0xabcdef)
+    c = tls.put-u24(1, 0xabcdef)
     runner.eq(by(c, 1), 171, 'put-u24: 最高位元')
     runner.eq(by(c, 2), 205, 'put-u24: 中間位元')
     runner.eq(by(c, 3), 239, 'put-u24: 最低位元')
     runner.eq(tls.get-u24(c, 1), 11259375, 'get-u24: 讀回 0xABCDEF')
 
-    tls.put-u24(c, 1, 0xffffff)
+    c = tls.put-u24(1, 0xffffff)
     runner.eq(tls.get-u24(c, 1), 16777215, 'get-u24: 0xFFFFFF 邊界')
 
-    tls.put-u24(c, 1, 0)
+    c = tls.put-u24(1, 0)
     runner.eq(tls.get-u24(c, 1), 0, 'get-u24: 0 邊界')
 }
 
@@ -400,7 +400,7 @@ t-record-gcm = () {
     rbuf []byte = with-len(4096)
     ct = 0
     rlen = 0
-    ct, rlen = tls.read-record(sfd, rbuf)
+    rbuf, ct, rlen = tls.read-record(sfd)
     runner.eq(ct, 23, 'encrypt-record-gcm: 对端读到 content type 23（application_data）')
     runner.eq(rlen, 28, 'encrypt-record-gcm: 记录体 = 8(explicit nonce) + 4(明文) + 16(tag)')
 
@@ -470,7 +470,7 @@ t-record-13 = () {
     rbuf []byte = with-len(4096)
     ct = 0
     rlen = 0
-    ct, rlen = tls.read-record(sfd, rbuf)
+    rbuf, ct, rlen = tls.read-record(sfd)
     runner.eq(ct, 23, 'encrypt-record-13: content type 23')
     runner.eq(rlen, 21, 'encrypt-record-13: 记录体 = 4(明文) + 1(inner type) + 16(tag)')
 
@@ -514,7 +514,7 @@ t-send-raw = () {
     rbuf []byte = with-len(64)
     ct = 0
     rlen = 0
-    ct, rlen = tls.read-record(sfd, rbuf)
+    rbuf, ct, rlen = tls.read-record(sfd)
     runner.eq(ct, 23, 'send-raw: content type 原样写入记录头')
     runner.eq(rlen, 4, 'send-raw: 记录体长度 = 4（不加密）')
 
@@ -523,7 +523,7 @@ t-send-raw = () {
     tls.send-raw(cfd, 21, two)
 
     rb2 []byte = with-len(8)
-    okn = tls.recv-n(sfd, rb2, 2)
+    rb2, okn = tls.recv-n(sfd, 2)
     runner.is-true(okn, 'recv-n: 读到 2 字节即返回')
     k0 = 0
     k1 = 1
@@ -537,12 +537,12 @@ t-send-raw = () {
     ; ⚠️ 先把上一条记录的剩余字节读干（recv-n 只读了 2 字节，缓冲里还有 5 字节），
     ; 否则 read-record 会先读到那条记录的尾巴，永远走不到 FIN 臂。
     rest []byte = with-len(8)
-    tls.recv-n(sfd, rest, 5)
+    rest, _ = tls.recv-n(sfd, 5)
     fs.close(cfd)
     rb3 []byte = with-len(64)
     cct = 0
     crlen = 0
-    cct, crlen = tls.read-record(sfd, rb3)
+    rb3, cct, crlen = tls.read-record(sfd)
     runner.eq(cct, -1, 'read-record: 对端 FIN ⇒ ct = -1')
     runner.eq(crlen, 0, 'read-record: 对端 FIN ⇒ rlen = 0')
 
@@ -1077,7 +1077,7 @@ t-hs-record-cbc = () {
     rbuf []byte = with-len(4096)
     ct = 0
     rlen = 0
-    ct, rlen = tls.read-record(sfd, rbuf)
+    rbuf, ct, rlen = tls.read-record(sfd)
     runner.eq(ct, 23, '1.2/CBC: 对端读到 content type 23')
     runner.eq(byu(rbuf, 0), 23, '1.2/CBC: 记录头[0] = 23')
     runner.eq(byu(rbuf, 1), 3, '1.2/CBC: 记录头[1] = 版本高字节 3')
@@ -1108,7 +1108,7 @@ t-hs-record-cbc = () {
     rbuf2 []byte = with-len(4096)
     ct2 = 0
     rlen2 = 0
-    ct2, rlen2 = tls.read-record(cfd, rbuf2)
+    rbuf2, ct2, rlen2 = tls.read-record(cfd)
     runner.eq(ct2, 23, '1.2/CBC: 客户端读到 server-conn 的记录')
 
     sct = 0

@@ -135,7 +135,7 @@ t-sub-bytes = () {
         0, 0, 0, 0, 0, 0, 0, 0,
     ]
     before = st.to-hex()
-    aes.sub-bytes(st, 16)
+    st = aes.sub-bytes(16)
     v0 = st[0]: {
         ok -> it
 
@@ -149,7 +149,7 @@ t-sub-bytes = () {
     }
     runner.eq(v15.to-i64(), 0x63, 'sub-bytes covers byte 15 too')
 
-    aes.inv-sub-bytes(st, 16)
+    st = aes.inv-sub-bytes(16)
     after = st.to-hex()
     runner.str-eq(after, before, 'inv-sub-bytes undoes sub-bytes')
 }
@@ -161,7 +161,7 @@ t-shift-rows = () {
         8, 9, 10, 11, 12, 13, 14, 15,
     ]
     before = st.to-hex()
-    aes.shift-rows(st)
+    st = aes.shift-rows()
 
     ; 第 0 行不动；第 1 行取旧的第 5 字节；第 2 行取旧的 10；第 3 行取旧的 15
     v0 = st[0]: {
@@ -189,7 +189,7 @@ t-shift-rows = () {
     }
     runner.eq(v3.to-i64(), 15, 'shift-rows: row3 shifts by 3')
 
-    aes.inv-shift-rows(st)
+    st = aes.inv-shift-rows()
     after = st.to-hex()
     runner.str-eq(after, before, 'inv-shift-rows restores the state')
 }
@@ -216,7 +216,7 @@ t-mix-columns = () {
         0, 0, 0, 0, 0, 0, 0, 0,
     ]
     before = st.to-hex()
-    aes.mix-columns(st)
+    st = aes.mix-columns()
     v0 = st[0]: {
         ok -> it
 
@@ -238,7 +238,7 @@ t-mix-columns = () {
     }
     runner.eq(z.to-i64(), 0, 'mix-columns leaves zero column untouched')
 
-    aes.inv-mix-columns(st)
+    st = aes.inv-mix-columns()
     after = st.to-hex()
     runner.str-eq(after, before, 'inv-mix-columns restores the state')
 }
@@ -253,7 +253,7 @@ t-add-round-key = () {
         0x0f, 0x0f, 0x0f, 0x0f, 0x0f, 0x0f, 0x0f, 0x0f,
         0x0f, 0x0f, 0x0f, 0x0f, 0x0f, 0x0f, 0x0f, 0x0f,
     ]
-    aes.add-round-key(st, rk)
+    st = aes.add-round-key(rk)
     v0 = st[0]: {
         ok -> it
 
@@ -277,7 +277,7 @@ t-add-round-key = () {
         0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88,
         0x99, 0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0xff, 0xaa,
     ]
-    aes.add-round-key-at(st2, rk2, 16)
+    st2 = aes.add-round-key-at(rk2, 16)
     a0 = st2[0]: {
         ok -> it
 

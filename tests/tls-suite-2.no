@@ -10,10 +10,11 @@
 print('=== TLS Partial Tests ===')
 
 ; 測試 1: tls-put-u16
-space = ' '
-buf = space.repeat(8)
-tls.put-u16(buf, 0, 0x1234)
-buf[0] != 0x12 -> {
+; 2026-12-05：put-u16/put-u24 的緩衝改為可寫輸出參數（`(pos i64, val i64) (buf []byte)`），
+; 寫入的容器必須是 []byte 且用回傳值接回，不再是「傳入 str 就地改」。
+buf-b1 []byte
+buf-b1 = tls.put-u16(0, 0x1234)
+buf-b1[0] != 0x12 -> {
     print('FAIL: put-u16 expected 0x12')
     return
 }
@@ -38,9 +39,9 @@ val != 0xabcd -> {
 print('PASS: tls-get-u16')
 
 ; 測試 3: tls-put-u24
-buf3 = space.repeat(8)
-tls.put-u24(buf3, 0, 0x123456)
-buf3[0] != 0x12 -> {
+buf-b3 []byte
+buf-b3 = tls.put-u24(0, 0x123456)
+buf-b3[0] != 0x12 -> {
     print('FAIL: put-u24 expected 0x12')
     return
 }

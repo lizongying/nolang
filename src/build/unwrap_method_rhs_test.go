@@ -31,7 +31,7 @@ func TestUnwrapMethodCallRHS(t *testing.T) {
 }
 
 x ?i64 = get-val('123')
-_ = x
+print(x)
 `
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "workspace.noml"), []byte(`{ test: '.' }`), 0644); err != nil {

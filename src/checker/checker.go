@@ -2608,6 +2608,10 @@ func collectAssignedNames(stmts []parser.Statement, assigned map[string]bool, se
 		case *parser.BlockMatchStatement:
 			// 主體 / 臂體展開後是同一函式的扁平陳述，`?=` 目標也算已賦值；
 			// 漏了會讓 ValidateUnassignedReturns 對結果參數誤報。
+			// place-match 就地下標寫回（`out[i]: { ok -> it = v }`）同樣是
+			// 對主體 base 的賦值，否則整批「只靠元素寫填結果參數」的函式
+			// 會被誤報 "never assigned"（i3k422u3）。
+			markSurfaceMatchPlaceAssign(s.Match, assigned)
 			collectAssignedNames(blockMatchChildStatements(s), assigned, sem)
 		case *parser.ForStatement:
 			if s.Init != nil {
@@ -2667,6 +2671,7 @@ func collectAssignedNamesInExpr(expr parser.Expression, assigned map[string]bool
 	case *parser.SurfaceMatch:
 		// S1：結果參數只在 match 臂體內被賦值（`n: { ok -> r = it, -> }`）時，
 		// 少了這一支就會被誤報 "never assigned"（i3k422u3）。見 sugar_walk.go。
+		markSurfaceMatchPlaceAssign(e, assigned)
 		walkSurfaceMatchChildren(e, nil, nil, func(s parser.Statement) {
 			collectAssignedNames([]parser.Statement{s}, assigned, sem)
 		})
@@ -6200,7 +6205,7 @@ func runUnhandledOverflowCore(program *parser.Program, mainFile string, view *TH
 	// 未消費即泄漏。也不看 fnReturnsOption —— 在回傳 ?T 的函式裡 `x = a + b` 同樣
 	// 不會自動上拋，仍必須自己解包或回傳。
 	reportOptUnuse := func(stmt parser.Statement, name, curFile string) {
-		msg := i18n.T("gubuo5cb", "option bound but never consumed: it is neither propagated (`?=`) nor unwrapped (`x: { ... }` / `_ = x`), so the error is silently discarded. %s",
+		msg := i18n.T("gubuo5cb", "option bound but never consumed: it is neither propagated (`?=`) nor unwrapped (`x: { ... }`), so the error is silently discarded. %s",
 			optionUnwrapRecipe(name))
 		key := fmt.Sprintf("%s|%d:%d:%s", canonPath(curFile), stmt.Pos().Line, stmt.Pos().Column, optUnuseTraceID)
 		if seen[key] {
@@ -11038,7 +11043,7 @@ func optionImplicitUnwrapRejected(targetType, valueType string) bool {
 // 暫存，`ok -> it` 拿到 payload。故文案不再說「只認裸識別字」，並把
 // 表達式主語的一段式列為可行修法。
 func optionUnwrapRecipe(name string) string {
-	return i18n.T("2qdpadhy", "Use the two-step unwrap: first `%s = <expr>` (inferred as ?T), then `v = %s: {` with `ok -> it` and `-> <default>` on separate lines; or use a match statement `%s: { ok -> { ... } -> { ... } }`, or propagate with `%s ?= <expr>`, or discard explicitly with `_ = <expr>`. Note that match arms must be separated by newlines (the comma form is a parse error); you may also write the match directly on the expression as `%s = <expr>: {` followed by newline-separated `ok -> it` and `-> <default>` arms — `: { ... }` binds tighter than `=`. If that trailing block is not a match block, `%s` is still an unwrapped ?T.",
+	return i18n.T("2qdpadhy", "Use the two-step unwrap: first `%s = <expr>` (inferred as ?T), then `v = %s: {` with `ok -> it` and `-> <default>` on separate lines; or use a match statement `%s: { ok -> { ... } -> { ... } }`, or propagate with `%s ?= <expr>`, or discard explicitly with `_ = <expr>` (a call, index or arithmetic expression; `_ = <variable>` was removed — a local is released at scope exit). Note that match arms must be separated by newlines (the comma form is a parse error); you may also write the match directly on the expression as `%s = <expr>: {` followed by newline-separated `ok -> it` and `-> <default>` arms — `: { ... }` binds tighter than `=`. If that trailing block is not a match block, `%s` is still an unwrapped ?T.",
 		name, name, name, name, name, name)
 }
 

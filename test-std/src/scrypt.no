@@ -90,19 +90,19 @@ t-salsa = () {
     ; 全零區塊是不動點（每個 QR 都是 0+0 再 xor 0）
     z = seq(0)
     zz []byte = with-len(64)
-    scrypt.salsa20-8-core(zz)
+    zz = scrypt.salsa20-8-core()
     runner.str-eq(bhex(zz), '00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000', 'salsa20-8(全零) = 全零')
     runner.eq(z.len(), 0, 'seq(0) 為空')
 
     ; 對 0x00..0x3f 的標準輸出（純 Python 參考實作，先過 RFC 7914 A.1/A.2 自檢）
     blk = seq(64)
-    scrypt.salsa20-8-core(blk)
+    blk = scrypt.salsa20-8-core()
     runner.eq(blk.len(), 64, 'salsa20-8-core 不改變長度')
     runner.str-eq(bhex(blk), '0480a95cad0a1fe3377c65670cf6443d26683f7605af36ad9dcd018d9d18017aaad09751c075fe3547a9e0002388304dac7f8e77c4c0bbe7d90288100c15e705', 'salsa20-8(0x00..0x3f)')
 
     ; 不是對合：原地再跑一次結果會變
     before = bhex(blk)
-    scrypt.salsa20-8-core(blk)
+    blk = scrypt.salsa20-8-core()
     runner.is-false(before.eq(bhex(blk), 128), 'salsa20-8-core 非對合（二次結果不同）')
 }
 

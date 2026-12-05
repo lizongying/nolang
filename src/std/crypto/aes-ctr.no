@@ -17,7 +17,7 @@
 ; 計數器遞增（大端序，先加最低 32 位元，進位再往高位傳播）
 ; cb: 16 位元組計數器區塊，原地修改；只會動到後 4 位元組（下標 12–15）
 ; [ctr-inc](#aes-ctr.ctr-inc)
-ctr-inc = (cb []byte) {
+ctr-inc = () (cb []byte) {
 
     ; 大端計數器加 1：從最低位元組往上加，位元組回繞成 0 才繼續進位
     carry = 1
@@ -121,7 +121,7 @@ ctr-crypt = (in []byte, iv [16]byte, ek []byte) (out []byte) {
             out[pos + i] = (in-pos-i) ^ (ks-i)
         }
 
-        ctr-inc(cb)
+        cb = ctr-inc()
 
         {
 

@@ -146,7 +146,7 @@ func NewFmtSigLoader(p *Package) *FmtSigLoader {
 	}
 	stdSigs, stdFields := checker.CollectStdModuleSignatures()
 	l.stdFunc = stdSigs
-	l.stdMethod = checker.CollectStdMethodSigs()
+	l.stdMethod = stdMethodSigsForParser()
 	l.stdStruct = stdFields
 	l.enumVariants = checker.CollectStdEnumVariants()
 	// 讓 resolveUse 解析子模組時，子模組內部的 let 推斷也看得到 std 簽名

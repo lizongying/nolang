@@ -47,14 +47,13 @@ fsm-test-remove = () {
     print(ok)
 }
 
-; from fs-error-info.no — 打開不存在檔案後丟棄 option
+; from fs-error-info.no — 打開不存在檔案，忽略返回的 option
 ...
 fe-info-run = () {
     print('测试: 打开不存在的文件')
-    f ?fs.file = fs.open('/nonexistent/file-12345.txt', {
+    _ = fs.open('/nonexistent/file-12345.txt', {
         mode: file-mode.read
     })
-    _ = f
     print('结果已获取')
     print('测试完成')
 }
@@ -66,11 +65,10 @@ fe-open-err-run = () {
     print('')
 
     print('测试: 打开不存在的文件')
-    f ?fs.file = fs.open('/nonexistent/file-test-123.txt', {
+    _ = fs.open('/nonexistent/file-test-123.txt', {
         mode: file-mode.read
     })
-    _ = f
-    print('  f 已获取')
+    print('  返回值已忽略')
 
     print('')
     print('--- 测试完成 ---')
@@ -115,42 +113,38 @@ fe-final-run = () {
     print('测试 1: 文件不存在')
     print('  路径: /nonexistent/file-xyz-12345.txt')
     print('  模式: 只读')
-    f1 ?fs.file = fs.open('/nonexistent/file-xyz-12345.txt', {
+    _ = fs.open('/nonexistent/file-xyz-12345.txt', {
         mode: file-mode.read
     })
-    _ = f1
-    print('  f1 已获取')
+    print('  返回值已忽略')
     print('')
 
     print('测试 2: 打开目录')
     print('  路径: /tmp')
     print('  模式: 只读')
-    f2 ?fs.file = fs.open('/tmp', {
+    _ = fs.open('/tmp', {
         mode: file-mode.read
     })
-    _ = f2
-    print('  f2 已获取')
+    print('  返回值已忽略')
     print('')
 
     print('测试 3: 尝试访问受保护的文件')
     print('  路径: /root/test.txt')
     print('  模式: 写入')
-    f3 ?fs.file = fs.open('/root/test.txt', {
+    _ = fs.open('/root/test.txt', {
         mode: file-mode.write
     })
-    _ = f3
-    print('  f3 已获取')
+    print('  返回值已忽略')
     print('')
 
     print('测试 4: 成功创建并写入文件')
     print('  路径: /tmp/nolang-err-test.txt')
     print('  模式: 写入')
-    f4 ?fs.file = fs.open('/tmp/nolang-err-test.txt', {
+    _ = fs.open('/tmp/nolang-err-test.txt', {
         mode: file-mode.write
         perm: file-perm.perm-644
     })
-    _ = f4
-    print('  f4 已获取')
+    print('  返回值已忽略')
     print('')
     print('======================================')
     print('测试完成')

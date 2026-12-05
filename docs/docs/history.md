@@ -6,6 +6,22 @@ sidebar_position: 2
 
 本頁面收錄 Nolang 各版本的發布紀錄，與倉庫根目錄的 `HISTORY.md` 保持一致。
 
+## v0.4.53
+
+- feat(cli): add `no env` with a commented `~/no/env` template so every Nolang setting can be read and written like `go env`; environment variables still win over the file
+- feat(package): route GitHub asset downloads through prefix-style mirrors for `install`/`add`/latest-release lookups, and never send `GITHUB_TOKEN` to a mirror
+- refactor(i18n): rename `NO_LANG`/`NOHUB_SOURCES*` to `NOLANG_LANG`/`NOLANG_NOHUB_SOURCES*` so all settings share one prefix
+- feat(checker): report input-parameter mutation (`inparmut`) so callers can see which argument a callee writes in place
+- feat(std): move containers that are written in place into the writable output group (crypto, net, archive, toml, uuid, yaml) and update `test-std`
+- fix(mir): stop publishing `ok` for a `?=` result slot that was never assigned — map/url/noml misses returned `ok(0)` instead of nil
+- fix(mir): keep a match arm's bare `err.err` payload unwrapped so `it.msg()` no longer dispatches on the ok element
+- fix(std): widen bytes to `i64` before shifting in gzip/zip/zstd headers — `byte` is u8, so `b << 8` dropped every high byte
+- fix(build): keep a variable's declared type across reassignment so union dispatch stops picking `byte.to-str__i64`
+- feat(build): expand std union-method signatures to their members so `a.div(3)` keeps its `?int` type chain instead of folding the ok arm to `false`
+- fix(build): normalise function-name case and validate import paths before codegen
+- test: migrate the tls/number-2/strconv corpus fixtures to the writable-output signatures
+- docs: refresh the nohub section in all ten READMEs and record the ownership model in the compiler review notes
+
 ## v0.4.52
 
 - fix(mir): route read out-buffers to the aliased source of copy-path slices so C writes land in the original container

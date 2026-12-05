@@ -289,9 +289,23 @@ func (c *codegen) structLLVMType(suffix string) string {
 		return "%" + sanitize(suffix)
 	}
 	for raw := range c.mod.StructFields {
-		if strings.HasSuffix(raw, suffix) {
-			return "%" + sanitize(raw)
+		// The suffix match must land on a NAME BOUNDARY, not any tail:
+		// dropping the module prefix means removing "<module>.", so the
+		// remainder has to end with a '.' (or be the whole name). Without this,
+		// the union alias `int` matched `bigint.bigint` (a name that merely
+		// ENDS with "int"), so `?int`'s payload resolved to the 32-byte
+		// `%bigint_bigint` struct while the value stored into it was an
+		// i64 — `icmp eq %bigint_bigint %lv.2686, 0` with %lv defined as i64,
+		// rejected by the LLVM parser (test-std/src/int.no). A boundary check
+		// keeps every real case working (`utsname` -> `os.utsname`,
+		// `file-opts` -> `fs.file-opts`) while refusing a coincidental tail.
+		if !strings.HasSuffix(raw, suffix) {
+			continue
 		}
+		if head := strings.TrimSuffix(raw, suffix); head != "" && !strings.HasSuffix(head, ".") {
+			continue
+		}
+		return "%" + sanitize(raw)
 	}
 	return ""
 }

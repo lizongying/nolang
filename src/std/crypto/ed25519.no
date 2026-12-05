@@ -9,8 +9,8 @@
 ; 回傳給呼叫端，只有「回傳值」會，故本模組所有中間值都以回值組裝。
 ;
 ; 點以 []i64（長度 40）表示 extended 座標 (X,Y,Z,T)，各佔 10 個 limb，
-; 偏移 0/10/20/30。座標讀取可用切片視圖（唯讀跨模組安全），
-; 寫入則透過本模組內的 set-coord（就地寫入同模組參數會回傳）。
+; 偏移 0/10/20/30。座標讀取可用切片視圖（唯讀），寫入則由本模組的
+; build-point / set-coord 以輸出參數構造新點（輸入參數唯讀）。
 ;
 ; 用法：
 ;   # std/crypto/ed25519
@@ -80,17 +80,30 @@ ED-L [32]byte = [
 ; 點（extended 座標）輔助——皆為同模組函式，就地寫入有效
 ...
 
-; 將 10-limb 域元素 src 寫入點 p 的偏移 off 處
-; p: 目標點緩衝（40 limb：X‖Y‖Z‖T 各 10 limb 串接）
+; 將 10-limb 域元素 src 寫入新點 p 的偏移 off 處
+; 輸入參數唯讀：被寫入的點 p 只能在輸出參數位置，故不接收來源點。
 ; off: 寫入 p 的起始 limb 位移
-; src: 待寫入的域元素（10 limb）
+; src: 待寫入的域元素（10 limb，唯讀）
+; p: 回傳的新點（40 limb：其餘 limb 為 0）
 ; [set-coord](#ed25519.set-coord)
-set-coord = (p []i64, off i64, src []i64) {
+set-coord = (off i64, src []i64) (p []i64) {
+    p = with-cap-len(40, 40)
+    j <- [0..40): {
+        {
+            p[j] ?= 0
+        }: {
+            err -> _
+
+            -> _
+        }
+    }
     i <- [0..10): {
         {
 
             #{overflow=wrap}
-            p[off + i] ?= src[i]
+            d ?= off + i
+            sv ?= src[i]
+            p[d] ?= sv
         }: {
             err -> _
 
@@ -99,14 +112,63 @@ set-coord = (p []i64, off i64, src []i64) {
     }
 }
 
-; 整點複製 dst = src（40 limb）
-; dst: 目的點（40 limb）
-; src: 來源點（40 limb）
-; [pcopy](#ed25519.pcopy)
-pcopy = (dst []i64, src []i64) {
-    i <- [0..40): {
+; 一次性組裝完整擴展座標點（X‖Y‖Z‖T 各 10 limb）
+; x0: X 段（10 limb，唯讀）
+; x1: Y 段（10 limb，唯讀）
+; x2: Z 段（10 limb，唯讀）
+; x3: T 段（10 limb，唯讀）
+; p: 回傳的 40-limb 點
+; [build-point](#ed25519.build-point)
+build-point = (x0 []i64, x1 []i64, x2 []i64, x3 []i64) (p []i64) {
+    p = with-cap-len(40, 40)
+    j <- [0..40): {
         {
-            dst[i] ?= src[i]
+            p[j] ?= 0
+        }: {
+            err -> _
+
+            -> _
+        }
+    }
+    i <- [0..10): {
+        {
+            v0 ?= x0[i]
+            v1 ?= x1[i]
+            v2 ?= x2[i]
+            v3 ?= x3[i]
+
+            #{overflow=wrap}
+            o1 ?= 10 + i
+
+            #{overflow=wrap}
+            o2 ?= 20 + i
+
+            #{overflow=wrap}
+            o3 ?= 30 + i
+
+            p[i] ?= v0
+            p[o1] ?= v1
+            p[o2] ?= v2
+            p[o3] ?= v3
+        }: {
+            err -> _
+
+            -> _
+        }
+    }
+}
+
+; 整點複製：回傳 src 的副本（40 limb）
+; src: 來源點（40 limb，唯讀）
+; out: src 的深拷貝
+; [pcopy](#ed25519.pcopy)
+pcopy = (src []i64) (out []i64) {
+    n = src.len()
+    out = with-cap-len(n, n)
+    i <- [0..n): {
+        {
+            v ?= src[i]
+            out[i] ?= v
         }: {
             err -> _
 
@@ -148,11 +210,11 @@ is-zero-arr = (a [32]byte) (z i64) {
 ...
 
 ; R = P + Q（add-2008-hwcd, a=-1 完整加法法）
+; p: 加數點（40 limb expanded 座標，唯讀）
+; q: 加數點（40 limb expanded 座標，唯讀）
 ; r: 輸出點 R = P + Q（40 limb expanded 座標）
-; p: 加數點（40 limb expanded 座標）
-; q: 加數點（40 limb expanded 座標）
 ; [ge-add](#ed25519.ge-add)
-ge-add = (r []i64, p []i64, q []i64) {
+ge-add = (p []i64, q []i64) (r []i64) {
     d = ed-d()
 
     ; A = (Y1-X1)*(Y2-X2)
@@ -177,33 +239,25 @@ ge-add = (r []i64, p []i64, q []i64) {
     hh = x25519.fe-add-v(b, a)
 
     ; X3=E*F, Y3=G*H, Z3=F*G, T3=E*H
-    set-coord(r, 0, x25519.fe-mul-v(e, f))
-    set-coord(r, 10, x25519.fe-mul-v(g, hh))
-    set-coord(r, 20, x25519.fe-mul-v(f, g))
-    set-coord(r, 30, x25519.fe-mul-v(e, hh))
+    r = build-point(x25519.fe-mul-v(e, f), x25519.fe-mul-v(g, hh), x25519.fe-mul-v(f, g), x25519.fe-mul-v(e, hh))
 }
 
 ; R = scalar * P（double-and-add，逐位元 254..0）
-; scalar: []byte（小端，長度 >= 32）
+; scalar: []byte（小端，長度 >= 32，唯讀）
+; p: 被乘基點（40 limb expanded 座標，唯讀）
 ; r: 輸出點 R = scalar * P（40 limb expanded 座標）
-; p: 被乘基點（40 limb expanded 座標）
 ; [ge-scalar-mult](#ed25519.ge-scalar-mult)
-ge-scalar-mult = (r []i64, scalar []byte, p []i64) {
+ge-scalar-mult = (scalar []byte, p []i64) (r []i64) {
 
     ; 初始化 R 為單位元 (0,1,1,0)
-    set-coord(r, 0, x25519.fe-zero-v())
-    set-coord(r, 10, x25519.fe-one-v())
-    set-coord(r, 20, x25519.fe-one-v())
-    set-coord(r, 30, x25519.fe-zero-v())
-
-    tmp []i64 = with-len(40)
+    r = build-point(x25519.fe-zero-v(), x25519.fe-one-v(), x25519.fe-one-v(), x25519.fe-zero-v())
 
     t = 254
     (t >= 0) {
 
         ; R = 2*R（用完整加法法 P+P）
-        ge-add(tmp, r, r)
-        pcopy(r, tmp)
+        tmp = ge-add(r, r)
+        r = pcopy(tmp)
 
         ; bit t 為 1 → R = R + P
         {
@@ -219,8 +273,8 @@ ge-scalar-mult = (r []i64, scalar []byte, p []i64) {
             bit = (scalar-byte >> bit-at) & 1
 
             bit == 1 -> {
-                ge-add(tmp, r, p)
-                pcopy(r, tmp)
+                tmp = ge-add(r, p)
+                r = pcopy(tmp)
             }
         }: {
             err -> _
@@ -412,10 +466,7 @@ ge-unpack = (s [32]byte) (ok i64, p []i64) {
     }
 
     ; 組裝點 (X,Y,Z,T) = (x, y, 1, x*y)
-    set-coord(p, 0, x)
-    set-coord(p, 10, y)
-    set-coord(p, 20, one)
-    set-coord(p, 30, x25519.fe-mul-v(x, y))
+    p = build-point(x, y, one, x25519.fe-mul-v(x, y))
 
     ok = 1
 }
@@ -427,15 +478,11 @@ ge-unpack = (s [32]byte) (ok i64, p []i64) {
 ; bp: 基點 B 的 expanded 座標（長度 40 的點緩衝）
 ; [ge-basepoint](#ed25519.ge-basepoint)
 ge-basepoint = () (bp []i64) {
-    bp = with-len(40)
     x = x25519.fe-frombytes-v(ED-GX-BYTES)
     y = x25519.fe-frombytes-v(ED-GY-BYTES)
     one = x25519.fe-one-v()
 
-    set-coord(bp, 0, x)
-    set-coord(bp, 10, y)
-    set-coord(bp, 20, one)
-    set-coord(bp, 30, x25519.fe-mul-v(x, y))
+    bp = build-point(x, y, one, x25519.fe-mul-v(x, y))
 }
 
 ; 純量算術 mod L
@@ -814,9 +861,8 @@ ed25519-publickey = (seed [32]byte) (pub [32]byte) {
     }
 
     ; A = a * B
-    point []i64 = with-len(40)
     bp = ge-basepoint()
-    ge-scalar-mult(point, a, bp)
+    point = ge-scalar-mult(a, bp)
     pub = ge-pack(point)
 }
 
@@ -935,9 +981,8 @@ ed25519-sign = (seed [32]byte, msg []byte) (sig [64]byte) {
     rsc = sc-reduce(rhb)
 
     ; R = r * B
-    rpoint []i64 = with-len(40)
     bp = ge-basepoint()
-    ge-scalar-mult(rpoint, rsc, bp)
+    rpoint = ge-scalar-mult(rsc, bp)
     r [32]byte
     r = ge-pack(rpoint)
 
@@ -1173,14 +1218,11 @@ ed25519-verify = (pub [32]byte, msg []byte, sig [64]byte) (ok i64) {
     k = sc-reduce(khb)
 
     ; 比較 S*B 與 R + k*A
-    sb []i64 = with-len(40)
     bp = ge-basepoint()
-    ge-scalar-mult(sb, s, bp)
+    sb = ge-scalar-mult(s, bp)
 
-    ka []i64 = with-len(40)
-    ge-scalar-mult(ka, k, a-point)
-    rka []i64 = with-len(40)
-    ge-add(rka, r-point, ka)
+    ka = ge-scalar-mult(k, a-point)
+    rka = ge-add(r-point, ka)
     sb-bytes [32]byte
     sb-bytes = ge-pack(sb)
     rka-bytes [32]byte

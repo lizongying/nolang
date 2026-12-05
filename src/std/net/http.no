@@ -1147,39 +1147,37 @@ upload-put = (url str, token str, file-path str) (ok bool) {
 ...
 
 ; 為請求加入 HTTP Basic 認證標頭
-; req: 請求結構體
+; 以 (self) 方法原地修改請求：輸入參數唯讀，不能被函數寫入。
 ; user: 用戶名
 ; password: 密碼
 ; ok: true=已加入標頭，false=請求標頭槽位已滿
-; [set-basic-auth](#http.set-basic-auth)
-set-basic-auth = (req request, user str, password str) (ok bool) {
+; [set-basic-auth](#http.request.set-basic-auth)
+request.set-basic-auth = (user str, password str) (self, ok bool) {
 
     ; 拼接 user:password 並 Base64 編碼
     raw = user - ':' - password
     raw-bytes = raw.to-bytes()
     enc-str = base64.encode-std(raw-bytes)
     auth-val = 'Basic ' - enc-str
-    ok = req.add-header('Authorization', auth-val)
+    ok = self.add-header('Authorization', auth-val)
 }
 
 ; 為請求加入 Bearer Token 認證標頭
-; req: 請求結構體
 ; token: Bearer token
 ; ok: true=已加入標頭，false=請求標頭槽位已滿
-; [set-bearer-auth](#http.set-bearer-auth)
-set-bearer-auth = (req request, token str) (ok bool) {
+; [set-bearer-auth](#http.request.set-bearer-auth)
+request.set-bearer-auth = (token str) (self, ok bool) {
     auth-val = 'Bearer ' - token
-    ok = req.add-header('Authorization', auth-val)
+    ok = self.add-header('Authorization', auth-val)
 }
 
 ; 為請求加入 API Key 標頭
-; req: 請求結構體
 ; header-name: 標頭名稱（如 'X-API-Key'）
 ; api-key: API 金鑰
 ; ok: true=已加入標頭，false=請求標頭槽位已滿
-; [set-api-key](#http.set-api-key)
-set-api-key = (req request, header-name str, api-key str) (ok bool) {
-    ok = req.add-header(header-name, api-key)
+; [set-api-key](#http.request.set-api-key)
+request.set-api-key = (header-name str, api-key str) (self, ok bool) {
+    ok = self.add-header(header-name, api-key)
 }
 
 ; 執行帶 Basic 認證的 HTTP GET 請求
@@ -1192,7 +1190,7 @@ get-auth = (url str, user str, password str) (resp ?response) {
     resp = nil
     r request
     r.init('GET', url, '')
-    set-basic-auth(r, user, password)
+    r.set-basic-auth(user, password)
     resp = do-req(r)
 }
 
@@ -1207,7 +1205,7 @@ post-auth = (url str, body str, user str, password str) (resp ?response) {
     resp = nil
     r request
     r.init('POST', url, body)
-    set-basic-auth(r, user, password)
+    r.set-basic-auth(user, password)
     resp = do-req(r)
 }
 

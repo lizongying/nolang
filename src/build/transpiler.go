@@ -507,7 +507,7 @@ func (t *Transpiler) CompileTarget(source string, _ Target) (string, error) {
 		// 補上 `#` 導入模組的函數體型別錯誤。必須 append 而非提前回傳，
 		// 否則 RunAllLints 的 overflow / 未用變數等診斷會被截斷。
 		// optunuse 跳過：RunAllLints 的 unhandled-overflow 已對 merged 報告，
-		// 再 append 會讓 no vet 出現兩條同址診斷。build 路徑仍把它當硬錯誤。
+		// 再 append 會讓 no vet 出現兩條同址診斷。
 		for _, l := range t.importHardLints {
 			if l.TraceID == checker.OptUnuseTraceID {
 				continue
@@ -516,8 +516,8 @@ func (t *Transpiler) CompileTarget(source string, _ Target) (string, error) {
 		}
 		return "", nil
 	}
-	// build 路徑：導入模組的型別錯誤與 optunuse 都是硬錯誤（修復前前者會
-	// 編出靜默降級的二進位，後者只在 vet 可見）。
+	// build 路徑：導入模組的型別錯誤是硬錯誤（修復前會編出靜默降級的二進位）。
+	// optunuse 自 2026-12-04 起降為 HINT，不再進入 importHardLints。
 	if len(t.importHardLints) > 0 {
 		return "", &DiagnosticError{Lints: t.importHardLints, Prefix: "errors in imported modules"}
 	}

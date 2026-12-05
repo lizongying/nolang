@@ -159,32 +159,32 @@ IV-16 = 'f0f1f2f3f4f5f6f7f8f9fafbfcfdfeff'
 
 t-ctr-inc = () {
     cb = mkb('00000000000000000000000000000000')
-    aes-ctr.ctr-inc(cb)
+    cb = aes-ctr.ctr-inc()
     runner.str-eq(bhex(cb), '00000000000000000000000000000001', 'ctr-inc 0 → 1')
 
     cb2 = mkb('0000000000000000000000000000000a')
-    aes-ctr.ctr-inc(cb2)
+    cb2 = aes-ctr.ctr-inc()
     runner.str-eq(bhex(cb2), '0000000000000000000000000000000b', 'ctr-inc 低字節')
 
     cbf = mkb('000000000000000000000000000000ff')
-    aes-ctr.ctr-inc(cbf)
+    cbf = aes-ctr.ctr-inc()
     runner.str-eq(bhex(cbf), '00000000000000000000000000000100', 'ctr-inc 低字節溢位進位')
 
     cbm = mkb('000000000000000000000000ffffffff')
-    aes-ctr.ctr-inc(cbm)
+    cbm = aes-ctr.ctr-inc()
     runner.str-eq(bhex(cbm), '00000000000000000000000100000000', 'ctr-inc 低 32 位溢位')
 
     cbh = mkb('0000000000000000ffffffffffffffff')
-    aes-ctr.ctr-inc(cbh)
+    cbh = aes-ctr.ctr-inc()
     runner.str-eq(bhex(cbh), '00000000000000010000000000000000', 'ctr-inc 低 64 位溢位')
 
     cbw = mkb('ffffffffffffffffffffffffffffffff')
-    aes-ctr.ctr-inc(cbw)
+    cbw = aes-ctr.ctr-inc()
     runner.str-eq(bhex(cbw), '00000000000000000000000000000000', 'ctr-inc 全 ff 回捲')
 
     ; 只動後 4 位元組：高位不變
     cbt = mkb('0123456789abcdef0123456789abcdef')
-    aes-ctr.ctr-inc(cbt)
+    cbt = aes-ctr.ctr-inc()
     runner.str-eq(bhex(cbt), '0123456789abcdef0123456789abcdf0', 'ctr-inc 不動高位')
 }
 

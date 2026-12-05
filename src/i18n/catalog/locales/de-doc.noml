@@ -1230,11 +1230,6 @@ byte ist ein eigenständiger Typ statt eines Alias von u8, daher wird []byte.len
 []byte.slice: nimmt das Unter-Slice [start, end)
 Gibt ein neues Slice zurück
 `
-  'bytes.to-str': `
-[]byte.to-str: 1:1-Byte-für-Byte-Kopie (behält die ursprüngliche []byte.to-str-Semantik bei).
-Für Szenarien, in denen buf bereits ein gültiger UTF-8-Byte-Strom ist (Dateilesen / Unterprozess-Ausgabe); kein erneutes Kodieren pro Codepunkt nötig.
-diese Funktion entspricht dem alten []byte.to-str.
-`
   'bytes.to-chars': `
 ⚠️ Compiler-Beschränkung: sowohl das Legacy- als auch das MIR-Backend haben derzeit eine unvollständige Unterstützung für []char-Slices (i32-Elemente)
 (anders als bei []byte / []i64 haben len/cap/stride von []char latente Bugs im Codegen,
@@ -1246,6 +1241,11 @@ wenn du nur das finale byte→Codepunkt→UTF-8-String-Ergebnis brauchst, verwen
   'bytes.to-hex-lower': '[]byte.to-hex-lower: kodiert ein []byte als Kleinbuchstaben-Hexadezimalzeichenkette'
   'bytes.to-i64-be': '[]byte.to-i64-be: wandelt Big-Endian-Bytes in ein int64 um (1 bis 8 Bytes)'
   'bytes.to-i64-le': '[]byte.to-i64-le: wandelt Little-Endian-Bytes in ein int64 um (1 bis 8 Bytes)'
+  'bytes.to-str': `
+[]byte.to-str: 1:1-Byte-für-Byte-Kopie (behält die ursprüngliche []byte.to-str-Semantik bei).
+Für Szenarien, in denen buf bereits ein gültiger UTF-8-Byte-Strom ist (Dateilesen / Unterprozess-Ausgabe); kein erneutes Kodieren pro Codepunkt nötig.
+diese Funktion entspricht dem alten []byte.to-str.
+`
   'bytes.to-txt': `
 []byte.to-txt: wandelt []byte in txt um (auf 255 Bytes gekürzt)
 Rückgabe out: die feste 256-Byte-txt-Struktur
@@ -4298,6 +4298,26 @@ method: HTTP-Methode (GET, POST, PUT, DELETE, PATCH usw.)
 url: vollständige URL
 body: Anfragetext (GET/DELETE dürfen einen leeren String übergeben)
 `
+  'http.request.set-api-key': `
+Fügt der Anfrage einen API-Key-Header hinzu
+req: Anfrage-Struktur
+header-name: Header-Name (z. B. 'X-API-Key')
+api-key: API-Schlüssel
+ok: true=Header hinzugefügt, false=die Header-Slots der Anfrage sind voll
+`
+  'http.request.set-basic-auth': `
+Fügt der Anfrage einen HTTP-Basic-Authentifizierungs-Header hinzu
+req: Anfrage-Struktur
+user: Benutzername
+password: Passwort
+ok: true=Header hinzugefügt, false=die Header-Slots der Anfrage sind voll
+`
+  'http.request.set-bearer-auth': `
+Fügt der Anfrage einen Bearer-Token-Authentifizierungs-Header hinzu
+req: Anfrage-Struktur
+token: Bearer-Token
+ok: true=Header hinzugefügt, false=die Header-Slots der Anfrage sind voll
+`
   'http.response': `
 response: HTTP-Antwort
 status-code: Statuscode (z. B. 200, 404)
@@ -4315,26 +4335,6 @@ Rückgabe val: ok = Header-Wert, nil = nicht gefunden
   'http.response.parse-headers': `
 Teilt die headers-Zeichenkette in header-names / header-values
 Muss aufgerufen werden, nachdem das headers-Feld gefüllt ist (do / do-req rufen es intern automatisch auf)
-`
-  'http.set-api-key': `
-Fügt der Anfrage einen API-Key-Header hinzu
-req: Anfrage-Struktur
-header-name: Header-Name (z. B. 'X-API-Key')
-api-key: API-Schlüssel
-ok: true=Header hinzugefügt, false=die Header-Slots der Anfrage sind voll
-`
-  'http.set-basic-auth': `
-Fügt der Anfrage einen HTTP-Basic-Authentifizierungs-Header hinzu
-req: Anfrage-Struktur
-user: Benutzername
-password: Passwort
-ok: true=Header hinzugefügt, false=die Header-Slots der Anfrage sind voll
-`
-  'http.set-bearer-auth': `
-Fügt der Anfrage einen Bearer-Token-Authentifizierungs-Header hinzu
-req: Anfrage-Struktur
-token: Bearer-Token
-ok: true=Header hinzugefügt, false=die Header-Slots der Anfrage sind voll
 `
   'http.upload-put': `
 Streaming-Datei-Upload (PUT, roher Binärtext)

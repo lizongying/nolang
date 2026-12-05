@@ -1,6 +1,6 @@
 ---
 name: NOLANG-OWNERSHIP-MODEL
-overview: Nolang 混合所有权模型（S/C/R 三层）的规范性描述：两条拷贝规则、I1–I7 不变量、分析流水线、验证器与 predicate lockstep 纪律。
+overview: Nolang 混合所有权模型（S/C/R 三层）的规范性描述：两条拷贝规则、I1–I8 不变量、分析流水线、验证器与 predicate lockstep 纪律。
 date: 2026-12-03
 status: normative
 supersedes: NOLANG-OWNERSHIP-MODEL.md（仓库根目录旧版，2026-10-08 由 2afea722 删除）
@@ -10,7 +10,7 @@ supersedes: NOLANG-OWNERSHIP-MODEL.md（仓库根目录旧版，2026-10-08 由 2
 
 > **本文是规范正典。** `src/mir/analysis.go` / `tier.go` / `hir2mir.go` 注释中的
 > `NOLANG-OWNERSHIP-MODEL.md §x.y` 一律指向本文。条款编号（§1.1、§3.5、§4.2(b) …）
-> 与不变量编号（I1–I7）保持稳定，不得重排。
+> 与不变量编号（I1–I8）保持稳定，不得重排：新增只能**追加**（I8 = 可写输出参数的写前读门禁，§1.6）。
 >
 > **历史**：旧版在仓库根目录，2040 行 / 194KB，2026-10-08 以 "obsolete" 删除
 > （commit `2afea722`）。本文不是全文恢复，而是**按 live 代码重建的精简规范**，
@@ -122,7 +122,7 @@ spawn 边界对输入参数传独立副本（快照），不共享可变堆数�
 别名关系传递（`h → h2 → h3`），用单调 worklist 定点求解（§3.1）。
 规则一让 C 层的来源大幅缩小：值对值不再产生别名后，C 层别名**只可能来自借读视图**（§1.2）。
 
-### 1.5 不变量（I1–I7）
+### 1.5 不变量（I1–I8）
 
 | # | 不变量 | 违反后果 | 当前强制 |
 |---|---|---|---|
@@ -133,9 +133,49 @@ spawn 边界对输入参数传独立副本（快照），不共享可变堆数�
 | I5 | `release` 只在计数归零时 free，且 free 的是 `base` 而非 `data` | heap 损坏 | 不强制（codegen 层，MIR 看不到 helper 函数体） |
 | I6 | 借用 sentinel 永不 free、永不原地 clone | free 非本编译器内存 | 不强制（同 I5） |
 | I7 | 值对值赋值不产生别名（§1.1） | 回到「随意别名」的分析复杂度 | 规则一 + `lowerDeadSourceCopiesToMoves` |
+| I8 | 被调方在**写入某输出参数任何部分之前**读取它 ⇒ 调用点必须借出真实槽位 | 借不到时读到清零临时对象，再用结果覆盖调用方原值（静默错值） | `outReadFlags` + `reportUnborrowableRead`，fatal lower diag `kind="outparam"`（§1.6） |
 
 > ⚠️ I3 的**等号形式不可作为硬错误**：对「从不被 await 的引用」为假，而那是已接受的泄漏（§2.4）。
 > 强制的是安全方向：每个非 root 别名成员必须是某个 `OpTaskRetain` 的运算元。
+
+### 1.6 可写输出参数 = 可写借用（I8）
+
+第二组参数（具名结果参数）在调用方是**可写借用**：`z = f()` 直接把 `z` 的槽交给 callee，
+callee 侧 `valSlot[p] = paramPtr[p]`，零 alloca 零 copy-back。默认行为，无注解、无函数白名单。
+
+**借不到槽的四类回退**（`%cres` + copy-back）：新绑定、实参别名（`z = f(z)`）、槽型别 ≠ 结果型别
+（`o ?bigint` ← `bigint`）、callee 无源码可写组（内置 / `__` helper / extern）。
+诊断开关 `NOLANG_NO_OUT_BORROW=1` 强制走回退。
+
+**为什么门禁必须存在**：回退对绝大多数 callee 是等价的（它们先写再读，零值临时与真实槽位无差别），
+但对「就地更新既有缓冲」的 callee 不等价——它会把调用方的当前值当输入：
+
+```no
+g = () (r []byte) { n = r.len(); r = with-cap-len(n, n) }
+src []byte = [1,2,3,4]
+src = g()             ; 借到槽：r 看到 src -> len 4
+o ?[]byte = nil
+o = g()               ; 回退：r 看到清零临时 -> len 0
+```
+
+故 I8 的强制点是**拒绝第二个调用点**，而不是改变第一个的语义。
+
+**判据分级**（`outReader` 在 callee 的 HIR 上做 definite-assignment 走查，只统计「还没写过任何部分」时的读）：
+
+| 情形 | 是否计入 `flags[i]` | 理由 |
+|---|---|---|
+| 读 `r` 本身 / `r.len()` / `r[i]`（切片、`%vec`、`str`） | 计入 | 读的是调用方的缓冲区 |
+| 已整值赋值（`r = ...`）之后的任何读 | 不计入 | 值来自 callee 自己的写 |
+| 已写过字段 / 元素 / 经字段的自变接收者之后 | 不计入 | 同上 |
+| 固定数组 `[N]T` 的元素读 | 不计入 | 载荷就在槽内，零值临时读到的也是零字节 |
+| 常量条件的「分支」 | 按**单路径**走 | parser 把兜底臂 `-> { }` 降糖成 `if 1 { }`（`IntegerLiteral{Value:1}` 恒真标记），当两路求交会把赋值擦掉 |
+
+**调用方一侧**与它共用一个决定：`reportUnborrowableRead` 只在 `Inst.BorrowOutSlots` 为空时开火，
+所以「诊断」与「回退」是同一个事实的两个读法（§4.5），不会出现「报了错却借到了」或反之。
+
+新绑定（`x = f()`，`x` 本来不存在）与「实参即目标以外的别名」不在此列：前者没有可丢失的调用方值，
+后者两侧型别一致且槽位确实借到了。
+
 
 ## 2. ABI 与运行时原语
 
@@ -228,6 +268,7 @@ worklist <- 所有值
 | `checkReleaseTarget` | I5, I6 | 刻意不实现（§4.2(c)） |
 | `findDuplicateDrops` | 同路径重复 drop | report-only，默认静默（§4.3） |
 | `ValidateDescriptorIR` | header 读写宽度 | 已落地，硬门禁（IR 层，§4.3/§4.4） |
+| `outReadFlags` + `reportUnborrowableRead` | I8 | 已落地，fatal lower diag `kind="outparam"`（§1.6） |
 
 **`checkTierSoundness` 的两半从相反方向写，才不自证**：
 - constraint 侧（`tierConstraint` / `tierStep`）是**设计表格**；
@@ -276,6 +317,9 @@ worklist <- 所有值
   `checkRefBalance`、`checkTierSoundness`、`checkMoves`。
 - channel drop（C1）：`typeOwnsHeap` 加 `KindChan`（**不改** `ClassifyOwnership` / `Type.Owned`，
   chan 参数是借用），`chanDeepFree(elemType)` 遍历 ring 释放 queued owned 元素；LSan 660B → 0。
+- 可写输出参数借用与 I8 写前读门禁（§1.6）：`z = f()` 借槽零拷贝；借不到的四类回退 + 诊断开关；
+  `outReadFlags` 走查 + `reportUnborrowableRead` fatal diag；诊断文案走 i18n（`outprmal` / `outprmty`
+  正文 + `outprmsl` 前缀，10 个 locale 齐备）。
 
 ### 4.2 落地边界
 
@@ -319,6 +363,8 @@ worklist <- 所有值
 | move 的 src/dst 编码 | `moveSrc` / `moveDst`（`analysis.go:3083-3118`） | `analysis.go`、`codegen.go`、`alias_forward.go`、`tier.go`、`opt.go`、`mir.go` |
 | owned 元素的「谁拥有堆」 | `typeOwnsHeap`（drop 侧）/ `inlineStructPayloadOwnsHeap`（option 侧） | clone 侧与 drop 侧必须是**同一条遍历** |
 | `MovesArg`（字段赋值是否消耗 RHS） | `SetFieldConsumesRHS` | `obj.field = v` 与 `lowerStructLit` 两处调用点 |
+| 调用点能否借出输出槽 | `Inst.BorrowOutSlots`（hir2mir 写，四类回退之后为空） | `EmitCallMultiBorrowed` / `EmitCallMulti`（codegen）与 `reportUnborrowableRead`（I8 诊断）——**同读一值**，故「报了错却借到了」不可能 |
+| option 载荷 inline / boxed | `optLayoutOfPayload`（`layout.go`，按 sizeof+align 与阈值一次定死） | 读侧 `optPayloadAddrAs` / `optionBoxTags`；写侧**所有**生产者必须走 `optStoreValuePayload`，不得直接 `optStoreInlinePayload`（`?i128` 是 16 字节/16 对齐 ⇒ boxed，内联存 16 字节会写穿 8 字节载荷区） |
 
 任两处不一致的失败模式是 **double free**（不是泄漏）。`optCopySource` 直接读 `inst.Dst` / `Args[0]`
 但硬约束 `len(Args)==1`（fresh-value 形态），双参数形态自动跳过，非旁路口。

@@ -760,7 +760,10 @@ zs-frame.read-frame-header = () (self, ok bool) {
 
                 -> _
             }
-            fcs = lo | (hi << 8)
+            ; lo/hi 都是 byte（u8），`hi << 8` 在 u8 域內歸零，必須先拓寬到 i64。
+            lo-i64 i64 = lo
+            hi-i64 i64 = hi
+            fcs = lo-i64 | (hi-i64 << 8)
 
             #{overflow=wrap}
             .pos = .pos + 2: {
@@ -800,7 +803,12 @@ zs-frame.read-frame-header = () (self, ok bool) {
 
                 -> _
             }
-            fcs = e0 | (e1 << 8) | (e2 << 16) | (e3 << 24)
+            ; 同 fcs-flag == 1：先拓寬到 i64，否則 8/16/24 位元移位全部歸零。
+            e0-i64 i64 = e0
+            e1-i64 i64 = e1
+            e2-i64 i64 = e2
+            e3-i64 i64 = e3
+            fcs = e0-i64 | (e1-i64 << 8) | (e2-i64 << 16) | (e3-i64 << 24)
 
             #{overflow=wrap}
             .pos = .pos + 4: {
@@ -824,7 +832,9 @@ zs-frame.read-frame-header = () (self, ok bool) {
                 -> _
             }
 
-            fcs = fcs | (g1 << 8)
+            ; g1 是 byte，與 byte 的 fcs 同域 ⇒ 整個運算式是 u8；先拓寬。
+            g1-i64 i64 = g1
+            fcs = fcs | (g1-i64 << 8)
 
             #{overflow=wrap}
             g2 = .data[.pos + 2]: {
@@ -833,7 +843,8 @@ zs-frame.read-frame-header = () (self, ok bool) {
                 -> _
             }
 
-            fcs = fcs | (g2 << 16)
+            g2-i64 i64 = g2
+            fcs = fcs | (g2-i64 << 16)
 
             #{overflow=wrap}
             g3 = .data[.pos + 3]: {
@@ -842,7 +853,8 @@ zs-frame.read-frame-header = () (self, ok bool) {
                 -> _
             }
 
-            fcs = fcs | (g3 << 24)
+            g3-i64 i64 = g3
+            fcs = fcs | (g3-i64 << 24)
 
             #{overflow=wrap}
             g4 = .data[.pos + 4]: {
@@ -851,7 +863,8 @@ zs-frame.read-frame-header = () (self, ok bool) {
                 -> _
             }
 
-            fcs = fcs | (g4 << 32)
+            g4-i64 i64 = g4
+            fcs = fcs | (g4-i64 << 32)
 
             #{overflow=wrap}
             .pos = .pos + 5: {

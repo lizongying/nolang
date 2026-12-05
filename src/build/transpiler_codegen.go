@@ -155,6 +155,9 @@ func (t *Transpiler) emitMIR(hirPkg *hir.Package) (out string, err error) {
 		if d.Kind == "cabi" {
 			return "", fmt.Errorf("C ABI export error: %s", d.Msg)
 		}
+		if d.Kind == "outparam" {
+			return "", fmt.Errorf("%s %s", i18n.T("outprmsl", "out-parameter read at a call site that cannot lend its slot:"), d.Msg)
+		}
 		return "", fmt.Errorf("unsupported construct in MIR backend: %s: %s", d.Kind, d.Msg)
 	}
 	if os.Getenv("NOLANG_MIR_DUMP_MIR") != "" {
@@ -249,7 +252,13 @@ func firstFatalLowerDiag(diags []mir.LowerDiag) (mir.LowerDiag, bool) {
 		// "cabi": a #{cabi} export declaration the compiler cannot honour
 		//   (method, wrong result count, bad/duplicate symbol). Silently
 		//   dropping the export would produce a library missing its API.
-		if d.Kind == "interp" || d.Kind == "deprecated" || d.Kind == "map-index" || d.Kind == "cabi" {
+		// "outparam": a call to a callee that reads an out-parameter before
+		//   assigning it, at a call site that cannot lend the destination slot.
+		//   The copy-back fallback would feed the callee a zeroed temp and then
+		//   overwrite the caller's value with the no-op result — wrong but
+		//   exit-0, so it is refused (mir.reportUnborrowableRead).
+		if d.Kind == "interp" || d.Kind == "deprecated" || d.Kind == "map-index" || d.Kind == "cabi" ||
+			d.Kind == "outparam" {
 			return d, true
 		}
 	}

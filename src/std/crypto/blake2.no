@@ -73,7 +73,7 @@ rotr64 = (x u64, n i64) (r u64) {
 ; x: 第一條訊息字（併入 a 的首輪加法）
 ; y: 第二條訊息字（併入 a 的次輪加法）
 ; [b-g](#blake2.b-g)
-b-g = (v []u64, a i64, b i64, c i64, d i64, x u64, y u64) {
+b-g = (a i64, b i64, c i64, d i64, x u64, y u64) (v []u64) {
 
     ; ---- 第一輪：併入訊息字 x ----
     ; v[a] 與 v[d] 寫回後立刻被下一步讀取，故每一步各自具名讀出，不共用暫存。
@@ -176,7 +176,7 @@ b-g = (v []u64, a i64, b i64, c i64, d i64, x u64, y u64) {
 ; t: 已處理的累計位元組數（counter，異步入 v[12..13]）
 ; last: 是否為最後一個區塊（1 置位 final 旗標、0 否）
 ; [b-compress](#blake2.b-compress)
-b-compress = (h []u64, block []byte, t u64, last i64) {
+b-compress = (block []byte, t u64, last i64) (h []u64) {
 
     ; 初始化工作向量 v[0..15]
     ; 必須先 with-len 分配：對未分配（len=0）的 vec 做 option 下標寫會靜默丟失，
@@ -300,7 +300,7 @@ b-compress = (h []u64, block []byte, t u64, last i64) {
             word-a ?= m[slot-a]
             word-b ?= m[slot-b]
 
-            b-g(v, 0, 4, 8, 12, word-a, word-b)
+            v = b-g(0, 4, 8, 12, word-a, word-b)
         }: {
             err -> _
 
@@ -315,7 +315,7 @@ b-compress = (h []u64, block []byte, t u64, last i64) {
             word-a ?= m[slot-a]
             word-b ?= m[slot-b]
 
-            b-g(v, 1, 5, 9, 13, word-a, word-b)
+            v = b-g(1, 5, 9, 13, word-a, word-b)
         }: {
             err -> _
 
@@ -330,7 +330,7 @@ b-compress = (h []u64, block []byte, t u64, last i64) {
             word-a ?= m[slot-a]
             word-b ?= m[slot-b]
 
-            b-g(v, 2, 6, 10, 14, word-a, word-b)
+            v = b-g(2, 6, 10, 14, word-a, word-b)
         }: {
             err -> _
 
@@ -345,7 +345,7 @@ b-compress = (h []u64, block []byte, t u64, last i64) {
             word-a ?= m[slot-a]
             word-b ?= m[slot-b]
 
-            b-g(v, 3, 7, 11, 15, word-a, word-b)
+            v = b-g(3, 7, 11, 15, word-a, word-b)
         }: {
             err -> _
 
@@ -360,7 +360,7 @@ b-compress = (h []u64, block []byte, t u64, last i64) {
             word-a ?= m[slot-a]
             word-b ?= m[slot-b]
 
-            b-g(v, 0, 5, 10, 15, word-a, word-b)
+            v = b-g(0, 5, 10, 15, word-a, word-b)
         }: {
             err -> _
 
@@ -375,7 +375,7 @@ b-compress = (h []u64, block []byte, t u64, last i64) {
             word-a ?= m[slot-a]
             word-b ?= m[slot-b]
 
-            b-g(v, 1, 6, 11, 12, word-a, word-b)
+            v = b-g(1, 6, 11, 12, word-a, word-b)
         }: {
             err -> _
 
@@ -390,7 +390,7 @@ b-compress = (h []u64, block []byte, t u64, last i64) {
             word-a ?= m[slot-a]
             word-b ?= m[slot-b]
 
-            b-g(v, 2, 7, 8, 13, word-a, word-b)
+            v = b-g(2, 7, 8, 13, word-a, word-b)
         }: {
             err -> _
 
@@ -405,7 +405,7 @@ b-compress = (h []u64, block []byte, t u64, last i64) {
             word-a ?= m[slot-a]
             word-b ?= m[slot-b]
 
-            b-g(v, 3, 4, 9, 14, word-a, word-b)
+            v = b-g(3, 4, 9, 14, word-a, word-b)
         }: {
             err -> _
 
@@ -490,7 +490,7 @@ b = (data []byte) (hash [64]byte) {
     (offset + 128 < dlen) {
         t = (t + 128) & BLAKE2B-MASK
 
-        b-compress(h, data[offset..], t, 0)
+        h = b-compress(data[offset..], t, 0)
 
         {
             offset ?= offset + 128
@@ -528,7 +528,7 @@ b = (data []byte) (hash [64]byte) {
     }
 
     t = (t + remaining) & BLAKE2B-MASK
-    b-compress(h, last-block, t, 1)
+    h = b-compress(last-block, t, 1)
 
     ; 輸出（小端序）：每個狀態字拆成 8 個位元組
     i <- [0..8): {
@@ -595,7 +595,7 @@ b-256 = (data []byte) (hash [32]byte) {
     (offset + 128 < dlen) {
         t = (t + 128) & BLAKE2B-MASK
 
-        b-compress(h, data[offset..], t, 0)
+        h = b-compress(data[offset..], t, 0)
 
         {
             offset ?= offset + 128
@@ -629,7 +629,7 @@ b-256 = (data []byte) (hash [32]byte) {
     }
 
     t = (t + remaining) & BLAKE2B-MASK
-    b-compress(h, last-block, t, 1)
+    h = b-compress(last-block, t, 1)
 
     ; 輸出前 32 位元組（小端序）
     i <- [0..4): {
@@ -761,7 +761,7 @@ rotr32 = (x u32, n i64) (r u32) {
 ; x: 第一條訊息字（u32）
 ; y: 第二條訊息字（u32）
 ; [s-g](#blake2.s-g)
-s-g = (v []u32, a i64, b i64, c i64, d i64, x u32, y u32) {
+s-g = (a i64, b i64, c i64, d i64, x u32, y u32) (v []u32) {
 
     ; ---- 第一輪：併入訊息字 x ----
     ; v[a] 與 v[d] 寫回後立刻被下一步讀取，故每一步各自具名讀出，不共用暫存。
@@ -864,7 +864,7 @@ s-g = (v []u32, a i64, b i64, c i64, d i64, x u32, y u32) {
 ; t: 已處理的累計位元組數（counter）
 ; last: 是否為最後一個區塊（1 置位 final 旗標、0 否）
 ; [s-compress](#blake2.s-compress)
-s-compress = (h []u32, block []byte, t u32, last i64) {
+s-compress = (block []byte, t u32, last i64) (h []u32) {
     v []u32 = with-len(16)
     i <- [0..8): {
         {
@@ -978,7 +978,7 @@ s-compress = (h []u32, block []byte, t u32, last i64) {
             word-a ?= m[slot-a]
             word-b ?= m[slot-b]
 
-            s-g(v, 0, 4, 8, 12, word-a, word-b)
+            v = s-g(0, 4, 8, 12, word-a, word-b)
         }: {
             err -> _
 
@@ -993,7 +993,7 @@ s-compress = (h []u32, block []byte, t u32, last i64) {
             word-a ?= m[slot-a]
             word-b ?= m[slot-b]
 
-            s-g(v, 1, 5, 9, 13, word-a, word-b)
+            v = s-g(1, 5, 9, 13, word-a, word-b)
         }: {
             err -> _
 
@@ -1008,7 +1008,7 @@ s-compress = (h []u32, block []byte, t u32, last i64) {
             word-a ?= m[slot-a]
             word-b ?= m[slot-b]
 
-            s-g(v, 2, 6, 10, 14, word-a, word-b)
+            v = s-g(2, 6, 10, 14, word-a, word-b)
         }: {
             err -> _
 
@@ -1023,7 +1023,7 @@ s-compress = (h []u32, block []byte, t u32, last i64) {
             word-a ?= m[slot-a]
             word-b ?= m[slot-b]
 
-            s-g(v, 3, 7, 11, 15, word-a, word-b)
+            v = s-g(3, 7, 11, 15, word-a, word-b)
         }: {
             err -> _
 
@@ -1038,7 +1038,7 @@ s-compress = (h []u32, block []byte, t u32, last i64) {
             word-a ?= m[slot-a]
             word-b ?= m[slot-b]
 
-            s-g(v, 0, 5, 10, 15, word-a, word-b)
+            v = s-g(0, 5, 10, 15, word-a, word-b)
         }: {
             err -> _
 
@@ -1053,7 +1053,7 @@ s-compress = (h []u32, block []byte, t u32, last i64) {
             word-a ?= m[slot-a]
             word-b ?= m[slot-b]
 
-            s-g(v, 1, 6, 11, 12, word-a, word-b)
+            v = s-g(1, 6, 11, 12, word-a, word-b)
         }: {
             err -> _
 
@@ -1068,7 +1068,7 @@ s-compress = (h []u32, block []byte, t u32, last i64) {
             word-a ?= m[slot-a]
             word-b ?= m[slot-b]
 
-            s-g(v, 2, 7, 8, 13, word-a, word-b)
+            v = s-g(2, 7, 8, 13, word-a, word-b)
         }: {
             err -> _
 
@@ -1083,7 +1083,7 @@ s-compress = (h []u32, block []byte, t u32, last i64) {
             word-a ?= m[slot-a]
             word-b ?= m[slot-b]
 
-            s-g(v, 3, 4, 9, 14, word-a, word-b)
+            v = s-g(3, 4, 9, 14, word-a, word-b)
         }: {
             err -> _
 
@@ -1141,7 +1141,7 @@ s = (data []byte) (hash [32]byte) {
     (offset + 64 < dlen) {
         t = (t + 64) & BLAKE2S-MASK
 
-        s-compress(h, data[offset..], t, 0)
+        h = s-compress(data[offset..], t, 0)
 
         {
             offset ?= offset + 64
@@ -1175,7 +1175,7 @@ s = (data []byte) (hash [32]byte) {
     }
 
     t = (t + remaining) & BLAKE2S-MASK
-    s-compress(h, last-block, t, 1)
+    h = s-compress(last-block, t, 1)
 
     ; 輸出（小端序）：每個 32-bit 狀態字拆成 4 個位元組
     i <- [0..8): {

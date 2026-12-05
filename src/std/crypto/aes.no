@@ -113,7 +113,7 @@ gf-mul2 = (x i64) (r i64) {
 ; state: 16 位元組狀態（前 16 個元素逐位查 S-box 替換）
 ; n: 保留參數（實作固定處理 16 位元組，未使用）
 ; [sub-bytes](#aes.sub-bytes)
-sub-bytes = (state []byte, n i64) {
+sub-bytes = (n i64) (state []byte) {
     i <- [0..16): {
         b = state[i]: {
             ok -> it
@@ -133,7 +133,7 @@ sub-bytes = (state []byte, n i64) {
 ; state: 16 位元組狀態（前 16 個元素逐位查逆 S-box 替換）
 ; n: 保留參數（實作固定處理 16 位元組，未使用）
 ; [inv-sub-bytes](#aes.inv-sub-bytes)
-inv-sub-bytes = (state []byte, n i64) {
+inv-sub-bytes = (n i64) (state []byte) {
     i <- [0..16): {
         b = state[i]: {
             ok -> it
@@ -152,7 +152,7 @@ inv-sub-bytes = (state []byte, n i64) {
 ; 列位移（第 i 列左旋轉 i 個位元組）
 ; state: 16 位元組狀態矩陣（每 4 個連續位元組為一列，第 i 列循環左移 i 位元組，原位修改）
 ; [shift-rows](#aes.shift-rows)
-shift-rows = (state []byte) {
+shift-rows = () (state []byte) {
     t = state[1]: {
         ok -> it
 
@@ -269,7 +269,7 @@ shift-rows = (state []byte) {
 ; 逆向列位移（右旋轉）
 ; state: 16 位元組狀態矩陣（第 i 列循環右移 i 位元組，原位修改，用於解密）
 ; [inv-shift-rows](#aes.inv-shift-rows)
-inv-shift-rows = (state []byte) {
+inv-shift-rows = () (state []byte) {
     t = state[13]: {
         ok -> it
 
@@ -411,7 +411,7 @@ mix-col = (b0 i64, b1 i64, b2 i64, b3 i64) (d0 i64, d1 i64, d2 i64, d3 i64) {
 ; 混合狀態中所有欄
 ; state: 16 位元組狀態（每 4 個連續位元組視為一欄，逐欄原位混合）
 ; [mix-columns](#aes.mix-columns)
-mix-columns = (state []byte) {
+mix-columns = () (state []byte) {
 
     ; 逐欄處理：第 column 欄佔 state[4*column .. 4*column+4)
     column <- [0..4): {
@@ -511,7 +511,7 @@ inv-mix-col = (b0 i64, b1 i64, b2 i64, b3 i64) (d0 i64, d1 i64, d2 i64, d3 i64) 
 ; 逆向混合狀態中所有欄（係數 {14,11,13,09}，解密輪使用）
 ; state: 16 位元組狀態（每 4 個連續位元組視為一欄，逐欄原位逆混合）
 ; [inv-mix-columns](#aes.inv-mix-columns)
-inv-mix-columns = (state []byte) {
+inv-mix-columns = () (state []byte) {
 
     ; 逐欄處理：第 column 欄佔 state[4*column .. 4*column+4)
     column <- [0..4): {
@@ -571,7 +571,7 @@ inv-mix-columns = (state []byte) {
 ; state: 16 位元組狀態（原位與輪金鑰前 16 位元組異或）
 ; rk: 輪金鑰陣列
 ; [add-round-key](#aes.add-round-key)
-add-round-key = (state []byte, rk []byte) {
+add-round-key = (rk []byte) (state []byte) {
     i <- [0..16): {
         state-i = state[i]: {
             ok -> it
@@ -815,13 +815,13 @@ key-expand-256 = (key [32]byte) (ek []byte) {
 ;   240 位元組 → nr = 14（AES-256）
 ;
 ; 狀態放在真正的切片上：固定陣列的 `arr[..]` 是副本，改不到原陣列，
-; 必須用 with-len 建立的切片並以變數本身傳遞，輪函數才改得到東西。
+; 必須用 with-len 建立的切片，並以 `st = 輪函數(...)` 把 st 的槽借給輪函數原位改寫。
 ; 將狀態與第 off 位元組起的輪金鑰 XOR
 ; state: 16 位元組狀態（原位異或）
 ; rk: 輪金鑰陣列
 ; off: 本輪金鑰在 rk 中的起始位元組偏移（通常為 16×輪序號）
 ; [add-round-key-at](#aes.add-round-key-at)
-add-round-key-at = (state []byte, rk []byte, off i64) {
+add-round-key-at = (rk []byte, off i64) (state []byte) {
     i <- [0..16): {
         state-i = state[i]: {
             ok -> it
@@ -867,24 +867,24 @@ enc-block = (in [16]byte, ek []byte) (out [16]byte) {
         }
     }
 
-    add-round-key-at(st, ek, 0)
+    st = add-round-key-at(ek, 0)
     round <- [1..nr): {
-        sub-bytes(st, 16)
-        shift-rows(st)
-        mix-columns(st)
+        st = sub-bytes(16)
+        st = shift-rows()
+        st = mix-columns()
 
         ; 迴圈內的位移另取名字：`rk-off` 在迴圈外（1219 行）還要再用一次，
         ; 若在此處宣告會因為「可能零次迭代」被判為未初始化（sjuueqqo）。
         #{overflow=wrap}
         rk-off-i = round * 16
-        add-round-key-at(st, ek, rk-off-i)
+        st = add-round-key-at(ek, rk-off-i)
     }
-    sub-bytes(st, 16)
-    shift-rows(st)
+    st = sub-bytes(16)
+    st = shift-rows()
 
     #{overflow=wrap}
     rk-off = nr * 16
-    add-round-key-at(st, ek, rk-off)
+    st = add-round-key-at(ek, rk-off)
 
     i <- [0..16): {
         out[i] = st[i]: {
@@ -920,13 +920,13 @@ dec-block = (in [16]byte, ek []byte) (out [16]byte) {
 
     #{overflow=wrap}
     rk-off = nr * 16
-    add-round-key-at(st, ek, rk-off)
+    st = add-round-key-at(ek, rk-off)
 
     #{overflow=wrap}
     round = nr - 1
     (round > 0) {
-        inv-shift-rows(st)
-        inv-sub-bytes(st, 16)
+        st = inv-shift-rows()
+        st = inv-sub-bytes(16)
 
         {
 
@@ -937,8 +937,8 @@ dec-block = (in [16]byte, ek []byte) (out [16]byte) {
 
             -> _
         }
-        add-round-key-at(st, ek, rk-off)
-        inv-mix-columns(st)
+        st = add-round-key-at(ek, rk-off)
+        st = inv-mix-columns()
 
         {
 
@@ -950,9 +950,9 @@ dec-block = (in [16]byte, ek []byte) (out [16]byte) {
             -> _
         }
     }
-    inv-shift-rows(st)
-    inv-sub-bytes(st, 16)
-    add-round-key-at(st, ek, 0)
+    st = inv-shift-rows()
+    st = inv-sub-bytes(16)
+    st = add-round-key-at(ek, 0)
 
     i <- [0..16): {
         out[i] = st[i]: {

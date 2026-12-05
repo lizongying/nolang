@@ -50,6 +50,23 @@ func (m *Module) defUse(b BlockID) (def map[ValueID]bool, use map[ValueID]bool) 
 		if inst == nil {
 			continue
 		}
+		// A borrowed call (`z = f()` where f's writable parameter group is a
+		// borrow of z's slot) has the callee READ z's current value on entry
+		// before overwriting it — that is the whole point of Nolang's writable
+		// parameter model. Record the lent slots as USES, even when they were
+		// defined earlier in this same block: a borrow slot is a reusable
+		// alloca, so the SSA-style `definedSoFar` gate below would otherwise
+		// hide the read. Concretely, without this a match between two borrows
+		// of one slot looks like the slot's last use, insertDrops frees its
+		// payload at the match arms, and the next borrow reads a dangling
+		// payload -> double free (dm-regmatch-nextmatch repro).
+		if inst.BorrowOutSlots {
+			for _, t := range inst.Results {
+				if t > NoVal {
+					use[t] = true
+				}
+			}
+		}
 		for _, a := range inst.Args {
 			if a <= NoVal {
 				continue

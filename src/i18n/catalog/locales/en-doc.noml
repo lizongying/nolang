@@ -4310,26 +4310,6 @@ returns val: ok = header value, nil = not found
 Split the headers string into header-names / header-values
 Must be called after the headers field is filled (do / do-req call it automatically internally)
 `
-  'http.set-api-key': `
-Add an API Key header to the request
-req: request struct
-header-name: header name (e.g. 'X-API-Key')
-api-key: API key
-ok: true=header added, false=request header slots are full
-`
-  'http.set-basic-auth': `
-Add an HTTP Basic authentication header to the request
-req: request struct
-user: user name
-password: password
-ok: true=header added, false=request header slots are full
-`
-  'http.set-bearer-auth': `
-Add a Bearer Token authentication header to the request
-req: request struct
-token: bearer token
-ok: true=header added, false=request header slots are full
-`
   'http.upload-put': `
 Streaming file upload (PUT, raw binary body)
 Uses native TLS/net, no dependence on external tools (curl etc.).

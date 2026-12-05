@@ -1122,12 +1122,6 @@ byte 是獨立型別，非 u8 別名，因此 []byte.len 不會從 []t.len 自�
 回傳新切片
 
 `
-  'bytes.to-str': `
-[]byte.to-str: 1:1 逐位元組複製（保留原 []byte.to-str 語意）。
-用於 buf 已經是合法 UTF-8 位元組流的情境（讀取檔案 / 子行程輸出），不需要按碼點重新編碼。
-該函式等價於舊版 []byte.to-str。
-
-`
   'bytes.to-chars': `
 ⚠️ 編譯器限制：目前 legacy 與 MIR 後端對 []char（i32 元素）切片的支援均不完整
 （與 []byte / []i64 不同，[]char 的 len/cap/stride 在 codegen 中存在隱性錯誤，
@@ -1140,6 +1134,12 @@ byte 是獨立型別，非 u8 別名，因此 []byte.len 不會從 []t.len 自�
   'bytes.to-hex-lower': '[]byte.to-hex-lower: 將 []byte 編碼為小寫十六進位字串'
   'bytes.to-i64-be': '[]byte.to-i64-be: 將大端序位元組轉為 int64（1~8 位元組）'
   'bytes.to-i64-le': '[]byte.to-i64-le: 將小端序位元組轉為 int64（1~8 位元組）'
+  'bytes.to-str': `
+[]byte.to-str: 1:1 逐位元組複製（保留原 []byte.to-str 語意）。
+用於 buf 已經是合法 UTF-8 位元組流的情境（讀取檔案 / 子行程輸出），不需要按碼點重新編碼。
+該函式等價於舊版 []byte.to-str。
+
+`
   'bytes.to-txt': `
 []byte.to-txt: 將 []byte 轉換為 txt（截斷至 255 位元組）
 回傳 out: 固定 256 位元組的 txt 結構
@@ -3545,6 +3545,26 @@ method: HTTP 方法（GET、POST、PUT、DELETE、PATCH 等）
 url: 完整 URL
 body: 請求主體（GET/DELETE 可傳空字串）
 `
+  'http.request.set-api-key': `
+為請求加入 API Key 標頭
+req: 請求結構體
+header-name: 標頭名稱（如 'X-API-Key'）
+api-key: API 金鑰
+ok: true=已加入標頭，false=請求標頭槽位已滿
+`
+  'http.request.set-basic-auth': `
+為請求加入 HTTP Basic 認證標頭
+req: 請求結構體
+user: 用戶名
+password: 密碼
+ok: true=已加入標頭，false=請求標頭槽位已滿
+`
+  'http.request.set-bearer-auth': `
+為請求加入 Bearer Token 認證標頭
+req: 請求結構體
+token: Bearer token
+ok: true=已加入標頭，false=請求標頭槽位已滿
+`
   'http.response': `
 response: HTTP 回應物件
 status-code: 狀態碼（例如 200、404）
@@ -3562,26 +3582,6 @@ name: 標頭名（如 'Content-Type'）
   'http.response.parse-headers': `
 將 headers 字串拆分到 header-names / header-values
 必須在 headers 欄位被填入後呼叫（do / do-req 內部會自動呼叫）
-`
-  'http.set-api-key': `
-為請求加入 API Key 標頭
-req: 請求結構體
-header-name: 標頭名稱（如 'X-API-Key'）
-api-key: API 金鑰
-ok: true=已加入標頭，false=請求標頭槽位已滿
-`
-  'http.set-basic-auth': `
-為請求加入 HTTP Basic 認證標頭
-req: 請求結構體
-user: 用戶名
-password: 密碼
-ok: true=已加入標頭，false=請求標頭槽位已滿
-`
-  'http.set-bearer-auth': `
-為請求加入 Bearer Token 認證標頭
-req: 請求結構體
-token: Bearer token
-ok: true=已加入標頭，false=請求標頭槽位已滿
 `
   'http.upload-put': `
 串流上傳檔案（PUT，原始二進位 body）

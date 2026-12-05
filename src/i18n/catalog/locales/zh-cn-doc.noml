@@ -1065,11 +1065,6 @@ byte 是独立类型，非 u8 别名，因此 []byte.len 不会从 []t.len 自�
 []byte.slice: 截取子切片 [start, end)
 返回新切片
 `
-  'bytes.to-str': `
-[]byte.to-str: 1:1 逐字节拷贝（保留原 []byte.to-str 语义）。
-用于 buf 已经是合法 UTF-8 字节流的场景（读取文件 / 子进程输出），不需要按码点重编码。
-该函数等价于旧版 []byte.to-str。
-`
   'bytes.to-chars': `
 ⚠️ 编译器限制：当前 legacy 与 MIR 后端对 []char（i32 元素）切片的支持均不完整
 （与 []byte / []i64 不同，[]char 的 len/cap/stride 在 codegen 中存在隐性错误，
@@ -1081,6 +1076,11 @@ byte 是独立类型，非 u8 别名，因此 []byte.len 不会从 []t.len 自�
   'bytes.to-hex-lower': '[]byte.to-hex-lower: 将 []byte 编码为小写十六进制字符串'
   'bytes.to-i64-be': '[]byte.to-i64-be: 将大端序字节转为 int64（1~8 字节）'
   'bytes.to-i64-le': '[]byte.to-i64-le: 将小端序字节转为 int64（1~8 字节）'
+  'bytes.to-str': `
+[]byte.to-str: 1:1 逐字节拷贝（保留原 []byte.to-str 语义）。
+用于 buf 已经是合法 UTF-8 字节流的场景（读取文件 / 子进程输出），不需要按码点重编码。
+该函数等价于旧版 []byte.to-str。
+`
   'bytes.to-txt': `
 []byte.to-txt: 将 []byte 转换为 txt（截断至 255 字节）
 返回 out: 固定 256 字节的 txt 结构
@@ -3410,6 +3410,26 @@ method: HTTP 方法（GET、POST、PUT、DELETE、PATCH 等）
 url: 完整 URL
 body: 请求主体（GET/DELETE 可传空字串）
 `
+  'http.request.set-api-key': `
+为请求加入 API Key 标头
+req: 请求结构体
+header-name: 标头名称（如 'X-API-Key'）
+api-key: API 金钥
+ok: true=已加入标头，false=请求标头槽位已满
+`
+  'http.request.set-basic-auth': `
+为请求加入 HTTP Basic 认证标头
+req: 请求结构体
+user: 用户名
+password: 密码
+ok: true=已加入标头，false=请求标头槽位已满
+`
+  'http.request.set-bearer-auth': `
+为请求加入 Bearer Token 认证标头
+req: 请求结构体
+token: Bearer token
+ok: true=已加入标头，false=请求标头槽位已满
+`
   'http.response': `
 response: HTTP 响应
 status-code: 状态码（例如 200、404）
@@ -3427,26 +3447,6 @@ name: 标头名（如 'Content-Type'）
   'http.response.parse-headers': `
 将 headers 字串拆分到 header-names / header-values
 必须在 headers 栏位被填入后呼叫（do / do-req 内部会自动呼叫）
-`
-  'http.set-api-key': `
-为请求加入 API Key 标头
-req: 请求结构体
-header-name: 标头名称（如 'X-API-Key'）
-api-key: API 金钥
-ok: true=已加入标头，false=请求标头槽位已满
-`
-  'http.set-basic-auth': `
-为请求加入 HTTP Basic 认证标头
-req: 请求结构体
-user: 用户名
-password: 密码
-ok: true=已加入标头，false=请求标头槽位已满
-`
-  'http.set-bearer-auth': `
-为请求加入 Bearer Token 认证标头
-req: 请求结构体
-token: Bearer token
-ok: true=已加入标头，false=请求标头槽位已满
 `
   'http.upload-put': `
 串流上传档案（PUT，原始二进位 body）

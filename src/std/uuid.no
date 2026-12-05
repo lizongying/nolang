@@ -102,64 +102,64 @@ uuid.to-str = () (out str) {
     b byte = 0
     {
         b ?= .bytes[0]
-        hex-byte(b, 0, ob)
+        ob = hex-byte(b, 0)
 
         b ?= .bytes[1]
-        hex-byte(b, 2, ob)
+        ob = hex-byte(b, 2)
 
         b ?= .bytes[2]
-        hex-byte(b, 4, ob)
+        ob = hex-byte(b, 4)
 
         b ?= .bytes[3]
-        hex-byte(b, 6, ob)
+        ob = hex-byte(b, 6)
 
         ; 連字號
         ob[8] = 45
 
         b ?= .bytes[4]
-        hex-byte(b, 9, ob)
+        ob = hex-byte(b, 9)
 
         b ?= .bytes[5]
-        hex-byte(b, 11, ob)
+        ob = hex-byte(b, 11)
 
         ; 連字號
         ob[13] = 45
 
         b ?= .bytes[6]
-        hex-byte(b, 14, ob)
+        ob = hex-byte(b, 14)
 
         b ?= .bytes[7]
-        hex-byte(b, 16, ob)
+        ob = hex-byte(b, 16)
 
         ; 連字號
         ob[18] = 45
 
         b ?= .bytes[8]
-        hex-byte(b, 19, ob)
+        ob = hex-byte(b, 19)
 
         b ?= .bytes[9]
-        hex-byte(b, 21, ob)
+        ob = hex-byte(b, 21)
 
         ; 連字號
         ob[23] = 45
 
         b ?= .bytes[10]
-        hex-byte(b, 24, ob)
+        ob = hex-byte(b, 24)
 
         b ?= .bytes[11]
-        hex-byte(b, 26, ob)
+        ob = hex-byte(b, 26)
 
         b ?= .bytes[12]
-        hex-byte(b, 28, ob)
+        ob = hex-byte(b, 28)
 
         b ?= .bytes[13]
-        hex-byte(b, 30, ob)
+        ob = hex-byte(b, 30)
 
         b ?= .bytes[14]
-        hex-byte(b, 32, ob)
+        ob = hex-byte(b, 32)
 
         b ?= .bytes[15]
-        hex-byte(b, 34, ob)
+        ob = hex-byte(b, 34)
     }: {
         err -> _
 
@@ -180,7 +180,7 @@ uuid.to-str = () (out str) {
 ; out: 目標 []byte 緩衝，原地寫入兩格（越界時該格寫入被安全索引略過）
 ;      （str 下標寫入已全域禁用；呼叫端最後用 to-str() 轉回 str）
 ; [hex-byte](#uuid.hex-byte)
-hex-byte = (b byte, pos i64, out []byte) {
+hex-byte = (b byte, pos i64) (out []byte) {
 
     ; []byte 的下標寫會擴展長度（與舊 str 的「越界安全略過」不同），
     ; 故顯式判長度 + place-match 寫，保留「越界該格不寫、長度不變」語義。
@@ -213,60 +213,60 @@ uuid.to-str-upper = () (out str) {
     b byte = 0
     {
         b ?= .bytes[0]
-        hex-byte-upper(b, 0, ob, hex-u)
+        ob = hex-byte-upper(b, 0, hex-u)
 
         b ?= .bytes[1]
-        hex-byte-upper(b, 2, ob, hex-u)
+        ob = hex-byte-upper(b, 2, hex-u)
 
         b ?= .bytes[2]
-        hex-byte-upper(b, 4, ob, hex-u)
+        ob = hex-byte-upper(b, 4, hex-u)
 
         b ?= .bytes[3]
-        hex-byte-upper(b, 6, ob, hex-u)
+        ob = hex-byte-upper(b, 6, hex-u)
 
         ob[8] = 45
 
         b ?= .bytes[4]
-        hex-byte-upper(b, 9, ob, hex-u)
+        ob = hex-byte-upper(b, 9, hex-u)
 
         b ?= .bytes[5]
-        hex-byte-upper(b, 11, ob, hex-u)
+        ob = hex-byte-upper(b, 11, hex-u)
 
         ob[13] = 45
 
         b ?= .bytes[6]
-        hex-byte-upper(b, 14, ob, hex-u)
+        ob = hex-byte-upper(b, 14, hex-u)
 
         b ?= .bytes[7]
-        hex-byte-upper(b, 16, ob, hex-u)
+        ob = hex-byte-upper(b, 16, hex-u)
 
         ob[18] = 45
 
         b ?= .bytes[8]
-        hex-byte-upper(b, 19, ob, hex-u)
+        ob = hex-byte-upper(b, 19, hex-u)
 
         b ?= .bytes[9]
-        hex-byte-upper(b, 21, ob, hex-u)
+        ob = hex-byte-upper(b, 21, hex-u)
 
         ob[23] = 45
 
         b ?= .bytes[10]
-        hex-byte-upper(b, 24, ob, hex-u)
+        ob = hex-byte-upper(b, 24, hex-u)
 
         b ?= .bytes[11]
-        hex-byte-upper(b, 26, ob, hex-u)
+        ob = hex-byte-upper(b, 26, hex-u)
 
         b ?= .bytes[12]
-        hex-byte-upper(b, 28, ob, hex-u)
+        ob = hex-byte-upper(b, 28, hex-u)
 
         b ?= .bytes[13]
-        hex-byte-upper(b, 30, ob, hex-u)
+        ob = hex-byte-upper(b, 30, hex-u)
 
         b ?= .bytes[14]
-        hex-byte-upper(b, 32, ob, hex-u)
+        ob = hex-byte-upper(b, 32, hex-u)
 
         b ?= .bytes[15]
-        hex-byte-upper(b, 34, ob, hex-u)
+        ob = hex-byte-upper(b, 34, hex-u)
     }: {
         err -> _
 
@@ -288,7 +288,7 @@ uuid.to-str-upper = () (out str) {
 ;      （str 下標寫入已全域禁用；呼叫端最後用 to-str() 轉回 str）
 ; table: 大寫十六進制字符表（如 '0123...ABCDEF'）
 ; [hex-byte-upper](#uuid.hex-byte-upper)
-hex-byte-upper = (b byte, pos i64, out []byte, table str) {
+hex-byte-upper = (b byte, pos i64, table str) (out []byte) {
 
     ; 同 hex-byte：顯式判長度保留「越界不寫、長度不變」語義。
     pos < out.len() -> {
@@ -329,7 +329,7 @@ hex-byte-upper = (b byte, pos i64, out []byte, table str) {
 ; out: 输出參數，解析成功時寫入 16 字節（原內容被覆蓋）
 ; ok: true=格式合法且已寫入, false=長度/字符非法
 ; [from-str](#uuid.from-str)
-from-str = (s str, out uuid) (ok bool) {
+from-str = (s str) (out uuid, ok bool) {
     ok = false
 
     ; 跳過空白
@@ -340,9 +340,9 @@ from-str = (s str, out uuid) (ok bool) {
 
     ; 判斷格式（帶連字號 vs 不帶）
     {
-        s.len-bytes() == 36 -> ok = parse-with-dashes(s, pos, out)
+        s.len-bytes() == 36 -> out, ok = parse-with-dashes(s, pos)
 
-        s.len-bytes() == 32 -> ok = parse-no-dashes(s, pos, out)
+        s.len-bytes() == 32 -> out, ok = parse-no-dashes(s, pos)
     }
 }
 
@@ -356,7 +356,7 @@ from-str = (s str, out uuid) (ok bool) {
 ;    寫進 bytes（成 255）且 ok 仍為 true —— 與本行 doc 及 from-str 的「字符非法 ⇒ false」
 ;    矛盾，也與同族的 parse-no-dashes（有 v < 0 檢查）不一致。現在四組各補一次越界值檢查。
 ; [parse-with-dashes](#uuid.parse-with-dashes)
-parse-with-dashes = (s str, pos i64, out uuid) (ok bool) {
+parse-with-dashes = (s str, pos i64) (out uuid, ok bool) {
     ok = true
     v0 = parse-hex-byte(s, pos)
 
@@ -633,7 +633,7 @@ parse-with-dashes = (s str, pos i64, out uuid) (ok bool) {
 ; out: 输出參數，成功時寫入解析出的 16 字節
 ; ok: true=該段解析成功（全部為 hex 字符）
 ; [parse-no-dashes](#uuid.parse-no-dashes)
-parse-no-dashes = (s str, pos i64, out uuid) (ok bool) {
+parse-no-dashes = (s str, pos i64) (out uuid, ok bool) {
     ok = true
     i <- [0..16): {
 
@@ -862,7 +862,7 @@ hex-val = (c i64) (v i64) {
 ; 建立空 UUID（全零）
 ; out: 输出參數，被填為 16 字節全零的空 UUID
 ; [nil-uuid](#uuid.nil-uuid)
-nil-uuid = (out uuid) {
+nil-uuid = () (out uuid) {
     i <- [0..16): {
         out.bytes[i]: {
             ok -> it = 0

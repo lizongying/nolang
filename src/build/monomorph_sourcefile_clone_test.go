@@ -50,7 +50,7 @@ func TestCloneUnionVariantInheritsSourceFileDeep(t *testing.T) {
 	}
 	prog.Sem.SetSourceFileDeep(fd, "mod.no")
 
-	clone := cloneUnionVariant(fd, "u8", nil, prog.Sem)
+	clone := cloneUnionVariant(fd, "int", "u8", nil, prog.Sem)
 	if clone == nil || clone.Body == nil {
 		t.Fatal("cloneUnionVariant returned a nil body")
 	}

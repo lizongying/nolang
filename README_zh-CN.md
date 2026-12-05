@@ -62,16 +62,16 @@ Nolang CLI
 
 [nolang](https://github.com/lizongying/nolang/releases/latest)
 
-nohub 包清单（社区包搜索）
+nohub 包清单（社区包清单搜索）
 
 [nohub](https://lizongying.github.io/nohub/)
 
-### 社区包搜索（nohub）
+### 社区包清单搜索（nohub）
 
 `no` 直接读取 nohub 的包索引，提供三个只读命令：
 
 ```bash
-no search <query>    # 按包名、关键词、分类搜索社区包
+no search [-category <cat>] <query>...    # 按名称、关键词、描述、作者搜索
 no info <pkg>        # 显示包元数据与安装/导入命令
 no docs <pkg>        # 打印包文档地址（docs → homepage → repository）
 ```
@@ -104,7 +104,7 @@ no docs <pkg>        # 打印包文档地址（docs → homepage → repository�
 | `no update <pkg>`                                            | 更新依赖                                 |
 | `no update-all`                                              | 更新所有依赖                             |
 | `no list`                                                    | 列出依赖                                 |
-| `no search <query>`                                            | 按包名、关键词、分类搜索社区包 |
+| `no search <query>`                                            | 按名称、关键词、描述、作者搜索；可用 -category 按分类筛选 |
 | `no info <pkg>`                                                | 显示包元数据与安装/导入命令 |
 | `no docs <pkg>`                                                | 打印包文档地址 |
 | `no sync`                                                    | 同步依赖                                 |
@@ -247,7 +247,7 @@ no build glossary                        # 产物：glossary/dist/glossary
 
 - [nohub — Nolang 生态的社区包清单搜索](https://lizongying.github.io/nohub/)
 
-  按包名、关键词、分类检索收录的社区包，查看包信息、版本快照与源码入口；索引由 `web/build.mjs` 从 `packages/` 快照生成。
+  以 `packages/` 目录快照为基础的包清单搜索：按包名、关键词、分类检索，也可搜描述与作者；查看包信息、版本快照与源码入口。索引由 `web/build.mjs` 生成。
 
 - [noui — 用 Nolang 重写 GPUI 精神内核的 UI 工具箱（nohub 包）](https://lizongying.github.io/nohub/?package=noui:latest@github.com/lizongying/nolang)
 

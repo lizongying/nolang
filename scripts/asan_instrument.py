@@ -18,12 +18,17 @@ text = open(src).read()
 
 
 def add_attr(m):
-    head, tail = m.group(1), m.group(2)
+    head, tail = m.group(1), m.group(3)
     if 'sanitize_address' in tail:
         return m.group(0)
     return f'{head} sanitize_address {tail}'
 
 
-new, n = re.subn(r'^(define [^@{]*@[A-Za-z0-9_.]+\([^)]*\))(.*)$', add_attr, text, flags=re.M)
+# The parameter list may contain ONE level of nested parentheses: a function
+# pointer parameter lowers to `void ()*` / `void (i8*)*`, whose inner `)`
+# would otherwise terminate the match early and the attribute would be
+# inserted INSIDE the type ("void () sanitize_address ** %p1"), which clang
+# rejects with "this attribute does not apply to parameters".
+new, n = re.subn(r'^(define [^@{]*@[A-Za-z0-9_.]+\(((?:[^()]|\([^()]*\))*)\))(.*)$', add_attr, text, flags=re.M)
 open(dst, 'w').write(new)
 print(f'{dst}: 打了 {n} 个 sanitize_address 属性')

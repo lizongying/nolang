@@ -12,7 +12,7 @@
 
 > ⛔ **D2 修订（2026-11-10）**：`idxhndld` 由 **HINT 升为 ERROR**（`no vet` 报 `[ERROR]`、退出码非 0）。
 > 理由：D11 移除 `#{index-out=DEF}` 后，索引 option 已没有「加注解取默认值」这条出口，产生处未显式消费
-> 不再是风格提示。`ovfhndld` / `ovf-int-default` 仍为 HINT，`optunuse` / `idxbruse` 仍为 ERROR。
+> 不再是风格提示。`ovfhndld` / `ovf-int-default` 仍为 HINT，`optunuse` / `idxbruse` 仍为 ERROR。**⚠️ 2026-12-04 再修订：`optunuse` 降为 HINT（不阻断建置），`_ = <变量>` 语法移除（`blnkvref` ERROR）。**
 > `no build` 的硬错误子集（`build/transpiler_validate.go`）维持只依 `BareIndexUseTraceID` 拦截，
 > 避免 std 既有语料收口前让所有程序无法编译；**语料收口以 `no vet` 为准**。下文 §3.4 表格为 D2
 > 原始定案（历史记录）。实作见 `src/checker/lint.go` 的 `runLintUnhandledIndex`。
@@ -174,7 +174,11 @@ x = <产生 option 的表达式>      ; x 为新变量、无显式类型注解
 
 1. `x ?= expr` —— 上抛（要求所在函数有 `?T` 结果参数，**或**位于陈述层级块 match 主体内，见 D10）。
 2. `x: { ok -> … , nil -> … , err -> … }` —— match 解包（穷尽性由既有 `match_exhaustive.go` 保证）。
-3. `_ = expr` —— 显式丢弃。
+3. `_ = <expr>` —— 显式丢弃表达式的值（副作用调用 `_ = fs.write-str(..)`、
+   索引探针 `_ = a[i]`、算术 `_ = 1 + 2`）。
+   **`_ = <变量>` 已于 2026-12-04 移除**：局部变量由内存分析在作用域退出时释放，
+   显式丢弃既不释放也不消费任何东西（实测两版 MIR 的 `OpDrop` 数相同）；
+   checker 报 `blnkvref` ERROR。
 4. `{ … x ?= expr … }: { nil -> …, err -> …, ok -> … }` —— **块 match 主体**（D10，2026-11-06 实施）。
    `?=` 的失败不再上抛到函式結果參數，而是由**最近的**塊 match 收斂成一條標準三態 option match；
    函式可完全沒有 `?T` 結果參數。穷尽性、臂綁定（`it` 是 `err.err`）沿用既有規則，無 checker 特例。
@@ -189,7 +193,7 @@ x = <产生 option 的表达式>      ; x 为新变量、无显式类型注解
 | 未标注整数算术（"建议加注解"）                            | ERROR | **HINT**                              | `ovf-int-default`  |
 | 未标注算术绑定到新变量                                 | ERROR | **HINT**（"该变量是 ?T，记得 match 或 ?="）     | `ovfhndld`         |
 | 未标注索引读取绑定到新变量                               | ERROR | **HINT**                              | `idxhndld`         |
-| **option 既没上抛也没解包**（含"写了注解但没 match"）        | —     | **ERROR**                             | `optunuse`（新）      |
+| **option 既没上抛也没解包**（含"写了注解但没 match"）        | —     | **ERROR**（2026-12-04 降为 HINT，见下） | `optunuse`（新）      |
 | 区间索引惯用法建议（`for i <- [0..N) { x = arr[i] }`） | —     | **HINT**（建议 `for i <- arr { x = i }`） | `rngidx`（新）        |
 | option 赋给 plain 变量 / 传给 plain 形参            | ERROR | ERROR（不变）                             | 既有 `ValidateTypes` |
 
@@ -253,7 +257,7 @@ a = ao: {
 
 **(a) in-bounds 豁免：两层分离（D7 最终定案，2026-10-15）。** 原稿写「取消」（用户侧一律 option），实施中一度做成「保留用户侧豁免」（D7-R1：可证明在界内的读取不产生 `?T`）。用户复核后定案为**两层分离**，纠正了「内部消除 = 用户侧豁免」的误解：
 
-- **用户侧（语言表面语义）**：**一律 option，必须解包**。即使编译器能静态证明 `arr[i]` 不会越界、`a+b` 不会溢出、`a/b` 不会除零，`x = arr[i]` / `x = a + b` 的 `x` 仍是 `?T`，后续使用必须 match / `?=` / `_ =` 解包。**不存在**「可证明安全 → plain 类型」的用户侧捷径。诊断同理：`optunuse` / `idxhndld` 等对 in-bounds 读取照常生效。
+- **用户侧（语言表面语义）**：**一律 option，必须解包**。即使编译器能静态证明 `arr[i]` 不会越界、`a+b` 不会溢出、`a/b` 不会除零，`x = arr[i]` / `x = a + b` 的 `x` 仍是 `?T`，后续使用必须 match / `?=` 解包（`_ = <变量>` 已移除）。**不存在**「可证明安全 → plain 类型」的用户侧捷径。诊断同理：`optunuse` / `idxhndld` 等对 in-bounds 读取照常生效。
 - **语言内部（编译器优化）**：编译器在能证明安全时**内部消除** option 包装与解包——codegen/MIR 据 `bounds.go` 分析省略 nil 检查、直接走 ok 分支、不生成冗余 match 分支。这是**不可见的代码生成优化**，不改变用户可见的类型与消费义务。
 - `bounds.go` 整套**保留**，服务两个消费方：①内部消除（codegen/MIR 优化依据）；②诊断口径（`rngidx` 等 HINT 在可证明安全处降噪，仅影响提示频率、不影响 ERROR/HINT 的正确性判定）。**三方共用同一份判定**（codegen 优化 / vet 提示 / fmt 删注解），但判定结果**只影响优化与提示**，不影响用户侧类型。
 - 惯用替代写法仍是**直接迭代容器**：`for i <- arr { x = i }`（`i` 即元素，无下标即无 option），`rngidx` HINT 引导这个改写（§5.2）。

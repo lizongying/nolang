@@ -365,7 +365,7 @@ t-header-protection = () {
     k7 = 7
     m0 = at(mk, k0)
 
-    quic.apply-header-protection(pl, k4, hp, true)
+    pl = quic.apply-header-protection(k4, hp, true)
 
     ; 第一位元組：只動低 4 位（長標頭），高 4 位原樣
     runner.eq(at(pl, k0), 0xff ^ (m0 & 0x0f), 'apply-header-protection: 第一位元組只遮低 4 位（長標頭）')
@@ -387,7 +387,7 @@ t-header-protection = () {
         runner.eq(at(pl, i), at(orig, i), 'apply-header-protection: 取樣區不被遮罩')
     }
 
-    quic.remove-header-protection(pl, k4, hp, true)
+    pl = quic.remove-header-protection(k4, hp, true)
     restored = 1
     i <- [0..24): {
         at(pl, i) != at(orig, i) -> restored = 0
@@ -395,12 +395,12 @@ t-header-protection = () {
     runner.eq(restored, 1, 'remove-header-protection: 再套一次即還原（XOR 對稱）')
 
     ; 短標頭（低 5 位）也要能往返，且遮罩寬度不同 ⇒ 第一位元組結果不同
-    quic.apply-header-protection(ps, k4, hp, false)
+    ps = quic.apply-header-protection(k4, hp, false)
     runner.eq(at(ps, k0), 0xff ^ (m0 & 0x1f), 'apply-header-protection: 第一位元組遮低 5 位（短標頭）')
     runner.eq(at(ps, k0) & 0xe0, 0xe0, 'apply-header-protection: 短標頭高 3 位不動')
     runner.ne(at(ps, k0), at(pl, k0), 'apply-header-protection: 短標頭遮罩寬度與長標頭不同')
 
-    quic.remove-header-protection(ps, k4, hp, false)
+    ps = quic.remove-header-protection(k4, hp, false)
     restored2 = 1
     i <- [0..24): {
         at(ps, i) != at(orig, i) -> restored2 = 0
@@ -409,8 +409,8 @@ t-header-protection = () {
 
     ; 太短的封包必須安全返回（不越界、不崩）
     short []byte = with-len(4)
-    quic.apply-header-protection(short, k4, hp, true)
-    quic.remove-header-protection(short, k0, hp, true)
+    short = quic.apply-header-protection(k4, hp, true)
+    short = quic.remove-header-protection(k0, hp, true)
     runner.eq(short.len(), 4, 'apply-header-protection: 封包過短時原樣返回')
 }
 
@@ -661,7 +661,7 @@ t-build-initial-packet = () {
     }
 
     ; ── 移除標頭保護後才能讀首位元組與 PN ──
-    quic.remove-header-protection(p, pn-offset, chp, true)
+    p = quic.remove-header-protection(pn-offset, chp, true)
     first = at(p, 0)
     runner.eq(first & 0xc0, 0xc0, '首位元組: Header Form(0x80) | Fixed Bit(0x40)')
     runner.eq(first & 0x30, 0x00, '首位元組: Initial 型別')

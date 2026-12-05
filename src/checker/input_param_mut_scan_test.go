@@ -12,7 +12,13 @@ import (
 	"github.com/lizongying/nolang/parser"
 )
 
-// TestScanInputMutOnce 是一次性扫描工具：统计 std 源文件里写入输入参数的真实命中。
+// TestScanInputMutOnce 是 env-gated 的全域稽核工具：统计指定根目录里写入输入参数的
+// 真实命中，默认跳过。用法：
+//
+//	SCAN_STD_ROOT=/path/to/no/src/std go test ./checker -run '^TestScanInputMutOnce$' -v
+//
+// 与 input_param_mut_test.go 的单元回归互补：后者钉住判定边界，后者用于改造前后
+// 对整棵源码树做零命中验收。
 func TestScanInputMutOnce(t *testing.T) {
 	root := os.Getenv("SCAN_STD_ROOT")
 	if root == "" {

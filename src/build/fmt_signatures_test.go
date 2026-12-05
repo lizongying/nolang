@@ -70,8 +70,28 @@ func TestFmtSigLoaderStdTables(t *testing.T) {
 	if len(cfg.FuncSigs) != len(stdSigs) {
 		t.Fatalf("std func sigs: got %d, want %d", len(cfg.FuncSigs), len(stdSigs))
 	}
-	if len(cfg.MethodSigs) != len(stdMethods) {
-		t.Fatalf("std method sigs: got %d, want %d", len(cfg.MethodSigs), len(stdMethods))
+	// 方法表**不是**基线 std 表的平移：parser 还需要 union 方法的成员键
+	//（`int.div` ⇒ `i64.div`，见 std_sigs_union.go）。旧断言是 `len == len`，
+	// 它想在「内嵌表被全量注入」这一不变量上把关，却会在每次 union 成员变化时
+	// 误报。逐键比对才是那个不变量；派生键的数量再与 stdMethodSigsForParser
+	// 对齐，防止注入面与展开面分叉。
+	for k, v := range stdMethods {
+		got, ok := cfg.MethodSigs[k]
+		if !ok {
+			t.Fatalf("std method sig %q missing from the injected table", k)
+		}
+		if len(got) != len(v) {
+			t.Fatalf("std method sig %q injected as %v, want %v", k, got, v)
+		}
+		for i := range v {
+			if got[i] != v[i] {
+				t.Fatalf("std method sig %q injected as %v, want %v", k, got, v)
+			}
+		}
+	}
+	if want := stdMethodSigsForParser(); len(cfg.MethodSigs) != len(want) {
+		t.Fatalf("injected method sigs: got %d, want %d (baseline std + union-member keys)",
+			len(cfg.MethodSigs), len(want))
 	}
 	if len(cfg.StructFields) != len(stdFields) {
 		t.Fatalf("std struct fields: got %d, want %d", len(cfg.StructFields), len(stdFields))

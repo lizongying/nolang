@@ -47,7 +47,7 @@ rotl32 = (x u32, n i64) (r u32) {
 ; c: 累加器 c 的字索引（第二輪加法的被加數）
 ; d: 累加器 d 的字索引（被異或後循環左移 16/12 位）
 ; [qr](#chacha20-poly1305.qr)
-qr = (state []u32, a i64, b i64, c i64, d i64) {
+qr = (a i64, b i64, c i64, d i64) (state []u32) {
 
     ; ---- 第一輪：a += b；d、c、b 依次混合 ----
     {
@@ -275,16 +275,16 @@ chacha20-block = (key [32]byte, counter u32, nonce [12]byte) (out [64]byte) {
     round <- [0..10): {
 
         ; 列輪
-        qr(state, 0, 4, 8, 12)
-        qr(state, 1, 5, 9, 13)
-        qr(state, 2, 6, 10, 14)
-        qr(state, 3, 7, 11, 15)
+        state = qr(0, 4, 8, 12)
+        state = qr(1, 5, 9, 13)
+        state = qr(2, 6, 10, 14)
+        state = qr(3, 7, 11, 15)
 
         ; 對角輪
-        qr(state, 0, 5, 10, 15)
-        qr(state, 1, 6, 11, 12)
-        qr(state, 2, 7, 8, 13)
-        qr(state, 3, 4, 9, 14)
+        state = qr(0, 5, 10, 15)
+        state = qr(1, 6, 11, 12)
+        state = qr(2, 7, 8, 13)
+        state = qr(3, 4, 9, 14)
     }
 
     ; state += init（序列化為小端位元組）

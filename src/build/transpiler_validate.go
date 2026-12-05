@@ -15,6 +15,12 @@ import (
 // 用於在模組合併後重新建構 varTypes，使 validateArrayBounds 等檢查能應用於 merged 程式。
 func buildVarTypes(program *parser.Program) map[string]string {
 	varTypes := make(map[string]string)
+	// declared mirrors collectVarTypesFromBodyIn's bookkeeping for module-level
+	// statements: a later `x = <literal>` is a REASSIGNMENT of an already typed
+	// top-level variable, not a redeclaration, so it must not retype it
+	// (a byte variable reassigned from 0 would otherwise be recorded as i64 and
+	// union-method dispatch would pick `byte.to-str__i64`).
+	declared := make(map[string]bool)
 	for _, stmt := range program.Statements {
 		if ls, ok := stmt.(*parser.LetStatement); ok {
 			if ov := program.Sem.TypeOverrideOf(ls); ov != "" {
@@ -22,11 +28,18 @@ func buildVarTypes(program *parser.Program) map[string]string {
 				// 舊版就地寫 ls.Type 使這裡讀到的就是覆寫後的值，搬進 Sem 後必須
 				// 显式解析，否則 devirtualizeInterfaceVars 的結果會被此重建覆蓋回介面名。
 				varTypes[ls.Name.Value] = ov
+				declared[ls.Name.Value] = true
 			} else if ls.Type != nil {
-				varTypes[ls.Name.Value] = ls.Type.String()
+				if !declared[ls.Name.Value] || varTypes[ls.Name.Value] == "" {
+					varTypes[ls.Name.Value] = ls.Type.String()
+				}
+				declared[ls.Name.Value] = true
 			} else if ls.Value != nil {
 				if t := inferTypeFromExpr(ls.Value); t != "" {
-					varTypes[ls.Name.Value] = t
+					if !declared[ls.Name.Value] || varTypes[ls.Name.Value] == "" {
+						varTypes[ls.Name.Value] = t
+					}
+					declared[ls.Name.Value] = true
 				}
 			}
 		}
@@ -1630,6 +1643,14 @@ func validateEntryProgram(program *parser.Program, sourcePath string, varTypes m
 			lints = append(lints, validateResultToLint(e))
 		}
 	}
+	// `_ = <bare local>` 是 no-op（owned local 在退出路徑自動釋放，discard 既不
+	// free 也不 consume），該語法已從語言移除：純語法檢查，不需 THIR。
+	// `_ = <call>` / `_ = arr[i]` 等表達式形態不受影響。
+	if blkErrs := checker.ValidateBlankVarDiscard(program); len(blkErrs) > 0 {
+		for _, e := range blkErrs {
+			lints = append(lints, validateResultToLint(e))
+		}
+	}
 	thirView := checker.BuildTHIRView(program)
 	if typeErrs := checker.ValidateTypesTHIR(program, thirView); len(typeErrs) > 0 {
 		for _, e := range typeErrs {
@@ -1668,18 +1689,11 @@ func validateEntryProgram(program *parser.Program, sourcePath string, varTypes m
 	// option 生命週期檢查（D2 分級）。同一趟 ValidateUnhandledOverflow 產出兩種 trace：
 	//   - ovfhndld（HINT）：整數運算產生 option 並綁定到變數。統一 option 規則（D6）下
 	//     這是常態，只提示「該變數是 ?T，記得 match 或 ?=」——**不是**硬錯誤。
-	//   - optunuse（ERROR）：該 option 既沒上拋（?=）也沒解包（match / `_ =`），錯誤被
-	//     靜默丟棄 —— 這才是唯一該讓 no build / no run / no test 失敗的診斷。
-	// 因此這裡必須逐條依 TraceID 過濾，不能整批當硬錯誤（否則每個 `x = a + b` 都會
-	// 讓建置失敗，而它其實是合法且常見的寫法）。
-	if leakErrs := checker.ValidateUnhandledOverflowTHIR(program, sourcePath, thirView); len(leakErrs) > 0 {
-		for _, e := range leakErrs {
-			if e.TraceID != checker.OptUnuseTraceID {
-				continue
-			}
-			lints = append(lints, validateResultToLint(e))
-		}
-	}
+	//   - optunuse（HINT，2026-12-04 由 ERROR 降級）：該 option 既沒上拋也沒解包。
+	//     降級理由：釋放由內存分析按 owned local 在退出路徑插入，與是否寫 `_ = x`
+	//     無關（實測兩版 MIR 的 OpDrop 數相同），該規則不提供內存保證；且 `_ = x`
+	//     一行即可繞過，本質上只是「表態檢查」。留給 vet 提示，不再阻斷建置。
+	// 兩者都不入 lints（硬錯誤集），建置不再因 option 未消費失敗。
 	// 裸索引 option 當值用（D11）→ ERROR `idxbruse`，**阻斷建置**。
 	// arr/vec/slice 索引 `a[i]` 恆回傳 ?T；D11 移除 `#{index-out=DEF}` 註解後，
 	// 若它被放在中綴 / 呼叫引數 / return 等巢狀「值位置」而未經任何顯式消費者
@@ -1878,7 +1892,6 @@ func (t *Transpiler) checkImportedModuleHardErrors(prog *parser.Program, modFile
 	t.importHardSeen[modFile] = true
 	// 型別診斷本身不帶位置歸因；先把來源檔寫到語句級 SideTable，
 	// runTypesCore 會把它帶到 ValidateResult.File（見 checker.go）。
-	// optunuse 自帶 File（curFile → mainFile 回退），傳 modFile 當 mainFile。
 	for _, stmt := range prog.Statements {
 		prog.Sem.SetSourceFileOf(stmt, modFile)
 	}
@@ -1886,14 +1899,12 @@ func (t *Transpiler) checkImportedModuleHardErrors(prog *parser.Program, modFile
 	for _, e := range checker.ValidateTypesTHIR(prog, view) {
 		t.appendImportDiagnostic(e, modFile)
 	}
-	// optunuse 是唯一該讓 build 失敗的 overflow 診斷（ovfhndld 仍只是 HINT）。
-	// 入口側同口徑見 validateEntryProgram 的 OptUnuseTraceID 過濾。
-	for _, e := range checker.ValidateUnhandledOverflowTHIR(prog, modFile, view) {
-		if e.TraceID != checker.OptUnuseTraceID {
-			continue
-		}
+	// `_ = <bare local>` 是 no-op，語法已移除：導入模組同樣是硬錯誤。
+	for _, e := range checker.ValidateBlankVarDiscard(prog) {
 		t.appendImportDiagnostic(e, modFile)
 	}
+	// option 未消費（optunuse）自 2026-12-04 起是 HINT，不再作為導入模組的
+	// 硬錯誤匯入；入口側同口徑見 validateEntryProgram（該處已整段移除）。
 }
 
 // appendImportDiagnostic 把模組診斷轉為帶精確 File 歸因的 LintResult。

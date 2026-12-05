@@ -624,7 +624,7 @@ derive-initial-keys = (dst-cid []byte, is-client bool) (key [16]byte, iv [12]byt
 ; hp: 用於標頭保護的 16 位元組金鑰
 ; is-long-header: 是否為 Long Header 封包
 ; [apply-header-protection](#quic.apply-header-protection)
-apply-header-protection = (packet []byte, pn-offset i64, hp [16]byte, is-long-header bool) {
+apply-header-protection = (pn-offset i64, hp [16]byte, is-long-header bool) (packet []byte) {
 
     #{overflow=wrap}
     pn-offset + 4 > packet.len() -> return
@@ -724,8 +724,8 @@ apply-header-protection = (packet []byte, pn-offset i64, hp [16]byte, is-long-he
 ; hp: 用於標頭保護的 16 位元組金鑰
 ; is-long-header: 是否為 Long Header 封包
 ; [remove-header-protection](#quic.remove-header-protection)
-remove-header-protection = (packet []byte, pn-offset i64, hp [16]byte, is-long-header bool) {
-    apply-header-protection(packet, pn-offset, hp, is-long-header)
+remove-header-protection = (pn-offset i64, hp [16]byte, is-long-header bool) (packet []byte) {
+    packet = apply-header-protection(pn-offset, hp, is-long-header)
 }
 
 ; 從封包中解碼封包號碼
@@ -1207,7 +1207,7 @@ conn.build-initial-packet = (crypto-data []byte) (self, out ?[]byte) {
     ; 調整 packet 長度（透過設定返回值）
     ; packet 資料從 0 到 final-pos
     ; ── 標頭保護 ──
-    apply-header-protection(packet, pn-offset, .client-initial-hp, true)
+    packet = apply-header-protection(pn-offset, .client-initial-hp, true)
 
     #{overflow=wrap}
     .initial-pn = .initial-pn + 1: {
@@ -1329,7 +1329,7 @@ conn.recv-initial = () (self, frames [32]frame, count i64, ok bool) {
     pn-offset = pos
 
     ; 移除標頭保護
-    remove-header-protection(buf, pn-offset, .server-initial-hp, true)
+    buf = remove-header-protection(pn-offset, .server-initial-hp, true)
 
     ; 解碼封包號碼
     pn = 0

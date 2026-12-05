@@ -262,7 +262,7 @@ t-b-g = () {
             -> _
         }
     }
-    blake2.b-g(v, 0, 4, 8, 12, 0x0123456789abcdef, 0xfedcba9876543210)
+    v = blake2.b-g(0, 4, 8, 12, 0x0123456789abcdef, 0xfedcba9876543210)
 
     runner.str-eq(u64-hex(at64(v, 0)), '23457589abcdf806', 'b-g v[a]')
     runner.str-eq(u64-hex(at64(v, 4)), 'c8901ade24b210be', 'b-g v[b]')
@@ -286,7 +286,7 @@ t-s-g = () {
             -> _
         }
     }
-    blake2.s-g(v, 0, 4, 8, 12, 0x01234567, 0xfedcba98)
+    v = blake2.s-g(0, 4, 8, 12, 0x01234567, 0xfedcba98)
 
     runner.str-eq(u32-hex(at32(v, 0)), '12945605', 's-g v[a]')
     runner.str-eq(u32-hex(at32(v, 4)), '06f24747', 's-g v[b]')
@@ -342,7 +342,7 @@ t-b-compress = () {
     setb(b, 0, 97)
     setb(b, 1, 98)
     setb(b, 2, 99)
-    blake2.b-compress(h, b, 3, 1)
+    h = blake2.b-compress(b, 3, 1)
     runner.str-eq(state64-hex(h, 8), 'ba80a53f981c4d0d6a2797b69f12f6e94c212f14685ac4b74b12bb6fdbffa2d17d87c5392aab792dc252d5de4533cc9518d38aa8dbf1925ab92386edd4009923', 'b-compress abc 終態 = blake2b-512')
 
     ; last 旗標（v[14] ^= ~0）必須真的改變結果
@@ -353,7 +353,7 @@ t-b-compress = () {
 
         -> _
     }
-    blake2.b-compress(h2, b, 3, 0)
+    h2 = blake2.b-compress(b, 3, 0)
     s-notlast = state64-hex(h2, 8)
     s-last = state64-hex(h, 8)
     runner.is-false(s-notlast.eq(s-last, 128), 'b-compress last 旗標有生效')
@@ -366,7 +366,7 @@ t-b-compress = () {
 
         -> _
     }
-    blake2.b-compress(h3, b, 4, 1)
+    h3 = blake2.b-compress(b, 4, 1)
     s-t4 = state64-hex(h3, 8)
     runner.is-false(s-t4.eq(s-last, 128), 'b-compress 計數器 t 有生效')
 }
@@ -383,7 +383,7 @@ t-s-compress = () {
     setb(b, 0, 97)
     setb(b, 1, 98)
     setb(b, 2, 99)
-    blake2.s-compress(h, b, 3, 1)
+    h = blake2.s-compress(b, 3, 1)
     runner.str-eq(state32-hex(h, 8), '508c5e8c327c14e2e1a72ba34eeb452f37458b209ed63a294d999b4c86675982', 's-compress abc 終態 = blake2s-256')
 
     h2 = blake2.s-state()
@@ -393,7 +393,7 @@ t-s-compress = () {
 
         -> _
     }
-    blake2.s-compress(h2, b, 3, 0)
+    h2 = blake2.s-compress(b, 3, 0)
     s-notlast = state32-hex(h2, 8)
     s-last = state32-hex(h, 8)
     runner.is-false(s-notlast.eq(s-last, 64), 's-compress last 旗標有生效')

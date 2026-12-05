@@ -225,7 +225,7 @@ gen-mask-key = (seed i64) (key str) {
     b[2] = (seed >> 16) & 255
     b[3] = (seed >> 24) & 255
     key-opt = b.to-str()
-    key str = ''
+    key = ''
     key-opt: {
         ok -> key = it
 
@@ -433,7 +433,7 @@ build-frame = (opcode i64, data str, mask bool, mask-key str) (frame str) {
     }
     buf.truncate(total)
     frame-opt = buf.to-str()
-    frame str = ''
+    frame = ''
     frame-opt: {
         ok -> frame = it
 

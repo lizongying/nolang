@@ -71,7 +71,7 @@ nohub — Paketindex (Community-Pakete)
 `no` liest nohubs Paketindex direkt und bietet drei schreibgeschützte Befehle:
 
 ```bash
-no search <query>    # Community-Pakete nach Name / Stichwort / Kategorie suchen
+no search [-category <cat>] <query>...    # nach Name / Stichwort / Beschreibung / Autor suchen
 no info <pkg>        # Paketmetadaten sowie Installations-/Importbefehle anzeigen
 no docs <pkg>        # Dokumentations-URL ausgeben (docs → homepage → repository)
 ```
@@ -104,7 +104,7 @@ Standardmäßig wird der öffentliche Index verwendet. Um mehrere nohub-Instanze
 | `no update <pkg>`                                            | Aktualisiert eine Abhängigkeit                                                  |
 | `no update-all`                                              | Aktualisiert alle Abhängigkeiten                                                |
 | `no list`                                                    | Listet Abhängigkeiten auf                                                       |
-| `no search <query>`                                            | Community-Pakete nach Name / Stichwort / Kategorie suchen |
+| `no search <query>`                                            | Nach Name / Stichwort / Beschreibung / Autor suchen (-category filtert nach Kategorie) |
 | `no info <pkg>`                                                | Paketmetadaten sowie Installations-/Importbefehle anzeigen |
 | `no docs <pkg>`                                                | Dokumentations-URL eines Pakets ausgeben |
 | `no sync`                                                    | Synchronisiert Abhängigkeiten                                                   |
@@ -245,7 +245,7 @@ Das glossary-Paket können Sie auch auf nohub ansehen: [glossary on nohub](https
 
 - [nohub — Suche im Paketindex der Nolang-Community](https://lizongying.github.io/nohub/)
 
-  Community-Pakete nach Name, Stichwort oder Kategorie durchsuchen; Paketinformationen, Versions-Snapshots und Einstiegspunkte zum Quellcode ansehen. Der Index wird von `web/build.mjs` aus den `packages/`-Snapshots erzeugt.
+  Paketindex-Suche auf Basis der `packages/`-Verzeichnis-Snapshots: Suche nach Name, Stichwort oder Kategorie sowie nach Beschreibung und Autor; Paketinformationen, Versions-Snapshots und Einstiegspunkte zum Quellcode. Der Index wird von `web/build.mjs` erzeugt.
 
 - [noui — ein UI-Toolkit, das den Geist von GPUI in Nolang neu umsetzt (nohub-Paket)](https://lizongying.github.io/nohub/?package=noui:latest@github.com/lizongying/nolang)
 

@@ -1,18 +1,17 @@
 ; std-int.no — int 联合型别（i8 | … | u128）方法测试
 ;
 ; 执行：no test test-std/src/int.no
-; 覆盖：int.to-str（i128 / u128）、int.div、int.mod（i64 / u64 及除零）
+; 覆盖：int.to-str（i128 / u128）、int.div、int.mod（i64 / u64 / i128 / u128 及除零）
 ;
-; 未测：i128 / u128 的 int.div / int.mod —— **预存 codegen bug**。
-;   复现（HEAD，bin/no 2026-11-10）：
-;       a i128 = 10
-;       b i128 = 3
-;       q = a.div(b)      ; ok 分支的 it 印出 4349468368（垃圾，非 3）
-;   u128 同样（10/3 印出 4349468400）。同一支二进制上 i64/u64 的
-;   int.div / int.mod 完全正常（14 / 2 / 除零 err），故 bug 落在
-;   **?i128 / ?u128 的 option 载荷**（16 字节载荷被按 i64 槽读写）。
-;   本档已用 i64 / u64 覆盖 int.div / int.mod 本身，只有「宽型别单态化」
-;   这一条路径留空。
+; 历史：i128 / u128 的 int.div / int.mod 曾是**预存 codegen bug**——复现时
+;   `a i128 = 10; q = a.div(3)` 的 ok 分支印出 4349468368。当时记下的判断
+;   「bug 落在 ?i128 / ?u128 的 option 载荷（16 字节载荷被按 i64 槽读写）」是对的，
+;   并且还有第二、第三层原因，2026-12-05 一并修掉：
+;     1. optionPayloadLLVMType 没有 i128 分支 → 载荷退回 i64（8 字节）；
+;     2. 联合单态化只替换裸 NamedType，`q ?int` 的 `?int` 原样留在签名里；
+;     3. 方法式联合调用按**实参**（字面量 → 默认 i64）选臂，i128 接收者被派发
+;        到 div__i64（宽值静默截断）。
+;   本档现在用 t-div-wide / t-mod-wide 覆盖这条路径。
 ;
 ; 注意：number 模块已为 i8/i16/i32/i64/u8/u16/u32/u64/byte 定义了具体的 to-str，
 ;       因此 int.to-str 实际只对 i128 / u128 生效，本档特意只测宽型别。
@@ -123,12 +122,154 @@ t-mod = () {
     }
 }
 
+; 宽型别单态化：i128 / u128 走自己的 128 位宽，且 union 方法按**接收者**选臂
+t-div-wide = () {
+    a i128 = 10
+    b i128 = 3
+    q = a.div(b)
+    q: {
+        ok -> runner.str-eq(it.to-str(), '3', 'i128 10.div(3) == 3')
+
+        nil -> runner.is-true(false, 'i128 div never nil')
+
+        err -> runner.is-true(false, 'i128 div(3) must not err')
+    }
+
+    ; 2^127-1：必须完整保留高 64 位（曾是 4301233392 之类的截断值）
+    mx i128 = 170141183460469231731687303715884105727
+    one i128 = 1
+    q2 = mx.div(one)
+    q2: {
+        ok -> runner.str-eq(it.to-str(), '170141183460469231731687303715884105727', 'i128 (2^127-1).div(1) keeps all 64 high bits')
+
+        nil -> runner.is-true(false, 'i128 big div never nil')
+
+        err -> runner.is-true(false, 'i128 big div(1) must not err')
+    }
+
+    na i128 = -100
+    nb i128 = 7
+    q3 = na.div(nb)
+    q3: {
+        ok -> runner.str-eq(it.to-str(), '-14', 'i128 (-100).div(7) == -14')
+
+        nil -> runner.is-true(false, 'i128 neg div never nil')
+
+        err -> runner.is-true(false, 'i128 neg div(7) must not err')
+    }
+
+    ua u128 = 18446744073709551616
+    ub u128 = 3
+    q4 = ua.div(ub)
+    q4: {
+        ok -> runner.str-eq(it.to-str(), '6148914691236517205', 'u128 2^64.div(3)')
+
+        nil -> runner.is-true(false, 'u128 div never nil')
+
+        err -> runner.is-true(false, 'u128 div(3) must not err')
+    }
+}
+
+t-mod-wide = () {
+    a i128 = 10
+    b i128 = 3
+    r = a.mod(b)
+    r: {
+        ok -> runner.str-eq(it.to-str(), '1', 'i128 10.mod(3) == 1')
+
+        nil -> runner.is-true(false, 'i128 mod never nil')
+
+        err -> runner.is-true(false, 'i128 mod(3) must not err')
+    }
+
+    na i128 = -100
+    nb i128 = 7
+    r2 = na.mod(nb)
+    r2: {
+        ok -> runner.str-eq(it.to-str(), '-2', 'i128 (-100).mod(7) == -2 (sign follows dividend)')
+
+        nil -> runner.is-true(false, 'i128 neg mod never nil')
+
+        err -> runner.is-true(false, 'i128 neg mod(7) must not err')
+    }
+
+    ; 除零守卫在宽型别同样必须生效
+    z i128 = 0
+    r3 = a.mod(z)
+    r3: {
+        ok -> runner.is-true(false, 'i128 mod by zero must not return ok')
+
+        nil -> runner.is-true(false, 'i128 mod by zero must not return nil')
+
+        err -> runner.is-true(true, 'i128 mod by zero returns err')
+    }
+}
+
+; 值位 match 的型别链（2026-12-05 修的静默错值）
+;
+; `r = a.div(3)` 的返回型别若没进语义侧表（union 方法只以 `int.div` 一个键
+; 注册，而接收者的具体型别是 i64，parse 期查 `i64.div` 落空），整条链会断：
+;   k = r: { ok -> it }   主语 payload 未知 ⇒ k 无型别
+;   nv = 0 + k            运算元型别判不出 ⇒ 不發 ?i64，退化为裸 add
+;   acc = nv: { ok -> it }  主语是裸 i64 ⇒ 条件折成字面 false ⇒ ok 臂永不命中
+; 结果不是编译错误而是**静默得 0**。本档钉住两次值位 match 串联的观测值。
+t-type-chain = () {
+    a i64 = 10
+    r = a.div(3)
+    k = r: {
+        ok -> it
+
+        nil || err -> 0
+    }
+    nv = 0 + k
+    acc = nv: {
+        ok -> it
+
+        nil || err -> 0
+    }
+    runner.is-true(acc == 3, 'value-match chain keeps option arithmetic (3)')
+
+    ; ok 臂写常量（不经 `it`）：结果型别由臂体末尾表达式决定
+    r2 = a.div(3)
+    k2 = r2: {
+        ok -> 7
+
+        nil || err -> 9
+    }
+    nv2 = 0 + k2
+    acc2 = nv2: {
+        ok -> it
+
+        nil || err -> 0
+    }
+    runner.is-true(acc2 == 7, 'value-match chain with literal arms (7)')
+
+    ; 除数为 0：内层取 err 臂，外层仍须正常走 ok
+    z i64 = 0
+    r3 = a.div(z)
+    k3 = r3: {
+        ok -> it
+
+        nil || err -> 0
+    }
+    nv3 = 1 + k3
+    acc3 = nv3: {
+        ok -> it
+
+        nil || err -> 0
+    }
+    runner.is-true(acc3 == 1, 'value-match chain with zero divisor (1)')
+}
+
 ; 執行
 ...
 
 p1, f1 = runner.test('int.to-str', t-to-str)
 p2, f2 = runner.test('int.div', t-div)
 p3, f3 = runner.test('int.mod', t-mod)
+p4, f4 = runner.test('int.div-wide', t-div-wide)
+p5, f5 = runner.test('int.mod-wide', t-mod-wide)
+p6, f6 = runner.test('int.type-chain', t-type-chain)
 
 total = runner.summary()
 f = runner.failed-count()
