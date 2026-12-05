@@ -10842,6 +10842,23 @@ func (l *lowerer) lowerExpr(id int32) ValueID {
 				// @nolang.utf8_cp_at 的越界哨兵 -1，于是把它当成 ok(-1) 交给用户。
 				// 这两类接收者必须改用哨兵判定。
 				inBounds := l.pkg.Node(id).Has(hir.FlagInBounds)
+				// `-unsafe` (mir.SetNoBoundsCheck): a range comparison is
+				// precisely what this switch removes, so force the
+				// provably-in-bounds arm — no idx/len compare, no err arm, no
+				// code.index-out construction. The subscript then reads at the
+				// raw address (garbage or a fault when the index is out of
+				// range), which is the documented contract of the flag.
+				//
+				// GROW-WRITES ARE EXEMPT. `v[i] = x` on a growable container is
+				// a WRITE whose guard also decides whether the backing buffer
+				// exists at all (an unallocated vec has data == 0); skipping it
+				// would deref null rather than skip a comparison. That guard
+				// lives on the store side (codegen.emitIndexStore), which does
+				// honour the flag for the capacity/growth half.
+				if NoBoundsCheck() &&
+					(inBounds || !l.isGrowableContainer(arrV) || !l.pkg.Node(id).Has(hir.FlagGrowWrite)) {
+					inBounds = true
+				}
 				if l.isUTF8IndexReceiver(arrV) {
 					return l.lowerSafeUTF8Index(arrV, idxV, elemT, l.typeHint, inBounds, id)
 				}

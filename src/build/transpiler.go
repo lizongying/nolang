@@ -247,6 +247,16 @@ func (t *Transpiler) SetOptionPayloadInlineThreshold(n int) {
 
 func (t *Transpiler) SetNoBoundsCheck(skip bool) {
 	t.noBoundsCheck = skip
+	// The switch has to reach the backend or it is dead weight: `-unsafe` used
+	// to stop at this field, so `no build -unsafe` emitted IR byte-identical to
+	// a plain `no build` (504,880 B / 11,407 lines either way) and the flag
+	// bought nothing. mir decides the two elisions (safe-subscript comparison in
+	// hir2mir, store-growth guard in codegen), so it owns the state.
+	//
+	// The false case is NOT a no-op to skip: mir's flag is a package global that
+	// outlives a single build, so a driver that builds one package with -unsafe
+	// and the next without must reset it here.
+	mir.SetNoBoundsCheck(skip)
 }
 
 // SetVerbose mirrors the build/run -v flag into the transpiler so the MIR IR

@@ -8793,6 +8793,37 @@ func (c *codegen) emitRelease(inst *Inst) error {
 // new basic blocks there breaks LLVM verification (the same reason
 // emitOptionBoxHelpers and emitStructDropHelper are functions).
 func (c *codegen) emitOptionDrop(inst *Inst, v, optLT string) {
+	// A PAYLOAD-LESS OPTION LITERAL OWNS NOTHING — its drop is a provable no-op.
+	//
+	// emitOptionWrap's no-payload branch calls optStoreTag, which writes
+	// `{ i8 tag, <slot> zeroinitializer }`: no payload, no box. Every arm of the
+	// drop helper keys off the payload (the tag==2 arm frees an err box; the
+	// inline arms free a %str-long / %vec / struct payload), and a zeroed
+	// payload makes all of them do nothing.
+	//
+	// Why this matters enough to special-case: the `?=` protocol materialises
+	// exactly this literal at EVERY site. `x ?= e` desugars to a match whose
+	// first arm is `nil || err`, and the bare-variant pattern lowers to a
+	// payload-less option literal that is stored, tag-compared, then DROPPED.
+	// So each `?=` paid the whole two-sentinel sequence (store tag, store
+	// payload, load payload, compare, branch, extra block) to discover that
+	// there was nothing to free. In a loop body with seven `?=` sites — bubble
+	// sort's inner loop — that is ~40 instructions per iteration spent proving
+	// a constant is constant.
+	//
+	// Soundness rests on defInst: it holds an entry only while the value has a
+	// SINGLE definition (the map is retracted the moment a value is rebound;
+	// see the recording loop in emitFunc). So "defined once, by a payload-less
+	// OpOptionWrap" means the slot still holds that zeroed literal when the drop
+	// runs — no other instruction can have written it. A literal that is
+	// redefined, or built by OpConst / OpMove / a payload-carrying wrap, keeps
+	// the full drop path.
+	if defIID, ok := c.defInst[inst.Args[0]]; ok {
+		if def := c.mod.Inst(defIID); def != nil && def.Op == OpOptionWrap &&
+			(len(def.Args) == 0 || def.Args[0] == NoVal) {
+			return
+		}
+	}
 	elemRaw := ""
 	if val := c.mod.Value(inst.Args[0]); val != nil {
 		if t := c.mod.Type(val.Type); t != nil && t.Raw != "" {
@@ -11282,7 +11313,7 @@ func (c *codegen) allocBytesOperand(capV, elemLT string) string {
 // case 2 does not apply to it. Writing through such a view is a separate,
 // pre-existing question; silently re-homing it here would free a buffer the
 // string still owns.
-func (c *codegen) ensureVecBuffer(arrSlot string, v ValueID, idxV, elemT string) {
+func (c *codegen) ensureVecBuffer(arrSlot string, v ValueID, idxV, elemT string, trusted bool) {
 	const vecDefaultCap = int64(1024)
 	// Minimum capacity to allocate when growing. Matches the documented vec growth
 	// strategy in src/std/vec.no ("cap == 0 → new-cap = 4") and keeps insert's
@@ -11331,7 +11362,17 @@ func (c *codegen) ensureVecBuffer(arrSlot string, v ValueID, idxV, elemT string)
 	lCheck := fmt.Sprintf("vbC.%d", c.loadSeq)
 	lGrow := fmt.Sprintf("vbG.%d", c.loadSeq)
 	lDone := fmt.Sprintf("vbD.%d", c.loadSeq)
-	fmt.Fprintf(c.sb, "  br i1 %s, label %%%s, label %%%s\n", isnull, lAlloc, lCheck)
+	// trusted (`-unsafe`): the caller has declared the index in range, so the
+	// capacity test and the grow block are dead weight — the null check jumps
+	// straight to done. The null branch itself is KEPT: data == 0 means there is
+	// no storage at all, and the store that follows would fault on a missing
+	// allocation rather than on a missing bounds check. `-unsafe` removes range
+	// comparisons, it does not remove allocation.
+	if trusted {
+		fmt.Fprintf(c.sb, "  br i1 %s, label %%%s, label %%%s\n", isnull, lAlloc, lDone)
+	} else {
+		fmt.Fprintf(c.sb, "  br i1 %s, label %%%s, label %%%s\n", isnull, lAlloc, lCheck)
+	}
 
 	// alloc block (case 1): malloc the default buffer, store data + cap.
 	fmt.Fprintf(c.sb, "%s:\n", lAlloc)
@@ -11368,6 +11409,9 @@ func (c *codegen) ensureVecBuffer(arrSlot string, v ValueID, idxV, elemT string)
 
 	// check block (case 2): a buffer exists — is there room for element idxV?
 	//
+	// Skipped entirely under `-unsafe` (trusted): that is the range test the
+	// switch exists to remove, and the grow block it guards only exists to make
+	// an out-of-range write land inside the allocation.
 	// `cap > 0` is a LOAD-BEARING guard, not a sanity check. A borrowed view
 	// (string -> []byte coercion) is exactly `cap == 0` with a NON-NULL data
 	// pointer that aliases someone else's storage — the string's buffer. Such a
@@ -11382,6 +11426,14 @@ func (c *codegen) ensureVecBuffer(arrSlot string, v ValueID, idxV, elemT string)
 	//
 	// Signed compare on purpose: a negative idxV must not wrap to a huge u64 and
 	// request a petabyte from malloc.
+	if trusted {
+		// `-unsafe`: no capacity test, no grow block, no length extension. The
+		// null branch above already ran, so the caller's store has real storage
+		// to land in — it just may be out of range, which is the caller's claim.
+		fmt.Fprintf(c.sb, "%s:\n", lDone)
+		_ = v
+		return
+	}
 	fmt.Fprintf(c.sb, "%s:\n", lCheck)
 	c.loadSeq++
 	posCap := fmt.Sprintf("%%vbpc.%d", c.loadSeq)
@@ -12153,7 +12205,15 @@ func (c *codegen) emitIndexStore(inst *Inst) error {
 	// views on the slow path also keeps this change independent of that
 	// invariant being globally true today.
 	vecFast := false
-	if arrT == "%vec" && !elemOwned && optElemRaw == "" {
+	if arrT == "%vec" && NoBoundsCheck() {
+		// `-unsafe`: the index is trusted, so there is no range test to take and
+		// no grow block to guard it. Only the null-data allocation survives (see
+		// ensureVecBuffer). No len extension either — extending len exists to
+		// make an out-of-range write READABLE afterwards, which is a bounds
+		// concern, not an allocation one.
+		c.ensureVecBuffer(arrSlot, inst.Args[0], idxV, elemT, true)
+		vecFast = true
+	} else if arrT == "%vec" && !elemOwned && optElemRaw == "" {
 		c.loadSeq++
 		lg := fmt.Sprintf("%%vflg.%d", c.loadSeq)
 		fmt.Fprintf(c.sb, "  %s = getelementptr inbounds %%vec, %%vec* %s, i32 0, i32 0\n", lg, arrSlot)
@@ -12175,7 +12235,7 @@ func (c *codegen) emitIndexStore(inst *Inst) error {
 		ok := fmt.Sprintf("vfo.%d", c.loadSeq)
 		fmt.Fprintf(c.sb, "  br i1 %s, label %%%s, label %%%s\n", fast, ok, grow)
 		fmt.Fprintf(c.sb, "%s:\n", grow)
-		c.ensureVecBuffer(arrSlot, inst.Args[0], idxV, elemT)
+		c.ensureVecBuffer(arrSlot, inst.Args[0], idxV, elemT, false)
 		// len extension happens HERE (the only branch that can extend it), so the
 		// trailing emitExtendLen below is skipped for this shape.
 		c.emitExtendLen("%vec", arrSlot, idxV)
@@ -12183,7 +12243,7 @@ func (c *codegen) emitIndexStore(inst *Inst) error {
 		fmt.Fprintf(c.sb, "%s:\n", ok)
 		vecFast = true
 	} else if arrT == "%vec" {
-		c.ensureVecBuffer(arrSlot, inst.Args[0], idxV, elemT)
+		c.ensureVecBuffer(arrSlot, inst.Args[0], idxV, elemT, false)
 	}
 	// Symmetric null-buffer guard for %str-long: a direct `s[i] = c` on a string
 	// whose backing buffer is null would store through a null i8*. Legacy
