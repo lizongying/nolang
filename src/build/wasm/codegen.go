@@ -900,6 +900,29 @@ func (g *Generator) emitCallExpr(sb *bytes.Buffer, ce *parser.CallExpression) Va
 		t2 := g.emitExpr(sb, ce.Arguments[1])
 		g.emitConvert(sb, t2, I32)
 		return g.emitWithCap(sb, ident.Value, 2)
+	case "ok", "err":
+		// option 變體構造子（`r ?= a + b` 的 ok 臂降糖成 `r = ok(it)`；
+		// 提前失敗的分支會寫 `err('msg')`）。Direct-WASM 後端沒有 option
+		// 表示——它只建模成功路徑（見 optionTagLiteral 的註解）：`x == ok`
+		// 恆真、`x == nil` / `x == err` 恆假。因此成功載荷就是值本身，
+		// `ok(x)` 恆等於 x；`err(e)` 在此模型下不會成為任何值，只求值參數
+		// 後丟棄並壓 0 維持堆疊契約。
+		//
+		// 缺這條分支時 `ok` 落進下面「用戶函數查找失敗」的 OpUnreachable，
+		// 於是每個用 `r ?= …` 寫結果參數的函式在 wasm 裡一被呼叫就 trap
+		// （playground 的 functions / fib 兩個示例實測
+		// "Unreachable code should not be executed"）。
+		if ident.Value == "ok" && len(ce.Arguments) == 1 {
+			return g.emitExpr(sb, ce.Arguments[0])
+		}
+		for _, a := range ce.Arguments {
+			if t := g.emitExpr(sb, a); t != Void {
+				sb.WriteByte(OpDrop)
+			}
+		}
+		sb.WriteByte(OpI64Const)
+		writeSLEB(sb, 0)
+		return I64
 	}
 	// 用戶函數呼叫
 	funcIdx, ok := g.funcTable[ident.Value]

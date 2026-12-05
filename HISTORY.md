@@ -1,5 +1,10 @@
 # 更新日誌
 
+## v0.4.54
+
+- fix(wasm): lower the `ok`/`err` constructors in the direct-WASM backend so demos that write a result parameter with `r ?= …` stop trapping with "Unreachable code should not be executed"; `ok(x)` is the identity and `err(e)` evaluates then discards, matching this backend's success-only option model
+- test(wasm): add regression guards for the constructor lowering plus an end-to-end `r ?= a + b` program, so a dropped branch fails a unit test instead of a browser demo
+
 ## v0.4.53
 
 - feat(cli): add `no env` with a commented `~/no/env` template so every Nolang setting can be read and written like `go env`; environment variables still win over the file
