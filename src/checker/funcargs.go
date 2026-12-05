@@ -56,7 +56,11 @@ var validationCurModule string
 func isConcreteType(typeName string) bool {
 	switch typeName {
 	case "i8", "i16", "i32", "i64", "i128", "u8", "u16", "u32", "u64", "u128",
-		"byte", "f32", "f64", "str", "txt", "bool", "char", "void":
+		"byte", "f32", "f64", "str", "txt", "bool", "char", "void",
+		// `no` — uninhabited. Listed so a leaked bare `no` target is still
+		// type-checked instead of silently skipped; ValidateNoType is the pass
+		// that rejects the spelling itself.
+		"no":
 		return true
 	}
 	// 複合型別：切片、陣列、可空、指針、view（借用）
@@ -2735,6 +2739,24 @@ func checkCallArgsInExpr(expr parser.Expression, sigs map[string]*funcSig, varTy
 									Line:    e.Token.Line,
 									Column:  e.Token.Column,
 									Message: i18n.T("3604icnf", "argument %d of '%s': passing a bare option value of type '%s' where '%s' is expected requires explicit unwrap (match on the value and call inside the `-> it` arm); implicit unwrap of option arguments is not allowed", i+1, ident.Value, optArg, expectedType),
+								})
+								continue
+							}
+						}
+						// A bare ok(...)/err(...) builds an option value, and a
+						// non-option parameter must reject it. argType is "" for
+						// constructors (they are in none of the inference tables),
+						// so the `argType == ""` continue below would swallow the
+						// whole check and `take(ok(1))` would hand the option over
+						// as a plain value -- codegen keeps the payload and drops
+						// the tag, with no diagnostic.
+						if plainScalarTarget(expectedType) {
+							if payload, isCtor := bareOptionCtorPayload(arg, varTypes, nil, ""); isCtor {
+								results = append(results, ValidateResult{
+									TraceID: "6fgg3htw",
+									Line:    e.Token.Line,
+									Column:  e.Token.Column,
+									Message: i18n.T("6fgg3htw", "argument %d of '%s': expected '%s', got '%s'", i+1, ident.Value, expectedType, "?"+payload),
 								})
 								continue
 							}

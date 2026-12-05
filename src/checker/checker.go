@@ -515,8 +515,8 @@ func inferExprType(expr parser.Expression, varTypes map[string]string, funcTypes
 		//
 		//   - 全臂都是 t            → t
 		//   - t 與 ?t 共存          → ?t
-		//   - never 臂（return / break / continue / `_` 丟棄）是么元，被吸收：
-		//     t|never = t、?t|never = ?t
+		//   - no 臂（return / break / continue / `_` 丟棄）是么元，被吸收：
+		//     t|no = t、?t|no = ?t
 		//   - 推斷不出型別的臂（""）忽略，以有型別的臂為準
 		//   - 基型不一致（如 i64 vs str）→ 衝突：此處回 ""，由 validateStmtTypes
 		//     的值 match 臂一致性檢查報錯（inferExprType 沒有錯誤通道）。
@@ -1224,6 +1224,10 @@ func runTypesCore(program *parser.Program, view *THIRView) []ValidateResult {
 	// `co` 的目標必須是「過程」：無宣告回傳值（方法的隱式 self 不算）。
 	// 語句位置由 parser 保證（co 不是值），這裡只管被呼叫者。
 	results = append(results, ValidateCoSpawn(program)...)
+
+	// `no` 是無居民的型別：它只能作為 `?` 的載荷（`?no` = nil / err），
+	// 不能當變數 / 參數 / 回傳 / 欄位的值型別；`?no` 也只能賦 nil 與 err。
+	results = append(results, ValidateNoType(program)...)
 
 	return results
 }
@@ -5882,6 +5886,68 @@ func upgradeOptionArithTargetType(explicitPlain bool, value parser.Expression, t
 //     呼叫端負責擋，這裡只回答「右值是不是 option」；
 //   - 接收者型別推斷不出來就回 ""（寧可漏報，不可誤報）；
 //   - 結果仍帶型別變數的泛型方法（`?v`）由 stdMethodOptionResult 擋掉。
+//
+// bareOptionCtorPayload reports whether expr is a bare `ok(...)` / `err(...)`
+// constructor call and returns the inner type of the option it builds, for use
+// in diagnostics only.
+//
+// Why this is needed: inferExprType only consults the Go builtin table, the std
+// signature table and this program's funcTypes. `ok` / `err` are syntax-level
+// constructors and appear in none of them, so it returns "". Both assignment
+// checks (the LetStatement one and the AssignExpression one) gate their
+// 15w45dqk diagnostic on `inferredType != ""`, so the whole check is skipped and
+// MIR writes the option's {tag, data} pair into a plain slot — `x i64 = ok(42)`
+// yields 42, `x i64 = err('m', code.io)` yields the numeric code — with no
+// diagnostic at all.
+//
+// Only the bare names count: `io.err(...)` is the stderr writer and `mod.ok(...)`
+// is a user function, so a DotExpression callee is never an option constructor.
+// `err(...)` always reports "err": its payload is `err.err`, but the diagnostic
+// only needs "this is an option, not a plain value". For `ok(...)` the payload is
+// inferred when possible and falls back to "option".
+func bareOptionCtorPayload(expr parser.Expression, varTypes map[string]string, funcTypes map[string]string, selfType string) (string, bool) {
+	call, ok := expr.(*parser.CallExpression)
+	if !ok || call == nil {
+		return "", false
+	}
+	ident, ok := call.Function.(*parser.Identifier)
+	if !ok || ident == nil {
+		return "", false
+	}
+	switch ident.Value {
+	case "err":
+		return "err", true
+	case "ok":
+		if len(call.Arguments) == 1 {
+			if t := inferExprType(call.Arguments[0], varTypes, funcTypes, selfType); t != "" && !ty.IsOptionRaw(t) {
+				return t, true
+			}
+		}
+		return "option", true
+	}
+	return "", false
+}
+
+// plainScalarTarget reports whether t is a built-in scalar or container type,
+// i.e. a type that can never be a user-defined tagged enum.
+//
+// `ok(...)` and `err(...)` are overloaded: against a `?T` target they are the
+// option constructors, but against a tagged enum that declares variants of the
+// same name they are variant constructors (`p a-res = ok(5)` in
+// tests/tagged-enum.no). The checker cannot cheaply recover a type → variant
+// table here, so the bare-constructor rejection is restricted to targets that
+// are provably not enums. A user-named type is left alone: under-reporting a
+// rare `x mytype = ok(5)` is preferable to breaking every tagged enum.
+func plainScalarTarget(t string) bool {
+	if t == "" || ty.IsOptionRaw(t) || ty.IsViewRaw(t) {
+		return false
+	}
+	if t == "char" || isBuiltinType(t) {
+		return true
+	}
+	return strings.HasPrefix(t, "[")
+}
+
 func optionResultOfCallTarget(value parser.Expression, varTypes map[string]string, selfType string) string {
 	call, ok := value.(*parser.CallExpression)
 	if !ok || call == nil {
@@ -10915,7 +10981,7 @@ func canBeStructType(raw string) bool {
 	}
 	switch raw {
 	case "i8", "i16", "i32", "i64", "i128", "u8", "u16", "u32", "u64", "u128",
-		"f32", "f64", "bool", "byte", "char", "int", "str", "vec", "txt":
+		"f32", "f64", "bool", "byte", "char", "int", "str", "vec", "txt", "no":
 		return false
 	}
 	switch raw[0] {
@@ -11301,7 +11367,7 @@ func validateStmtTypesIn(stmt parser.Statement, funcNames map[string]bool, funcT
 						TraceID: "kv3rm9ws",
 						Line:    pos.Line,
 						Column:  pos.Column,
-						Message: i18n.T("kv3rm9ws", "match arms have inconsistent value types: %s vs %s; all arms must unify to one type — t|t = t, t|?t = ?t, t|never = t (return/break/continue/_ arms produce no value), t|nil = ?t", ta, tb),
+						Message: i18n.T("kv3rm9ws", "match arms have inconsistent value types: %s vs %s; all arms must unify to one type — t|t = t, t|?t = ?t, t|no = t (return/break/continue/_ arms produce no value), t|nil = ?t", ta, tb),
 					})
 				}
 			}
@@ -11446,6 +11512,29 @@ func validateStmtTypesIn(stmt parser.Statement, funcNames map[string]bool, funcT
 						} else if idxOpt := optionIndexCaptureType(s.Value, varTypes, funcTypes, selfType); idxOpt != "" {
 							inferredType = idxOpt
 						}
+					}
+				}
+			}
+			// Bare `ok(...)` / `err(...)` builds an option value; a non-option
+			// target must reject it. This check sits OUTSIDE the
+			// `inferredType != ""` gate below on purpose: the constructors are in
+			// none of inferExprType's tables, so inferredType is "", and the whole
+			// 15w45dqk block would be skipped. MIR would then write {tag, data}
+			// into the plain slot -- `x i64 = ok(42)` yields 42 and
+			// `x i64 = err('m', code.io)` yields the numeric code, silently.
+			if s.Name != nil && s.Value != nil {
+				if existingType, exists := varTypes[s.Name.Value]; exists &&
+					(st.BoundHere(s.Name.Value) || st.AtTopFrame()) && plainScalarTarget(existingType) {
+					if payload, isCtor := bareOptionCtorPayload(s.Value, varTypes, funcTypes, selfType); isCtor {
+						valPos := s.Value.Pos()
+						msg := fmt.Sprintf("cannot assign ?%s value to %s variable '%s'", payload, existingType, s.Name.Value)
+						msg += optionUnwrapAssignHint("?" + payload)
+						results = append(results, ValidateResult{
+							TraceID: "15w45dqk",
+							Line:    valPos.Line,
+							Column:  valPos.Column,
+							Message: msg,
+						})
 					}
 				}
 			}
@@ -11730,6 +11819,23 @@ func validateStmtTypesIn(stmt parser.Statement, funcNames map[string]bool, funcT
 				if !isNilAssign {
 					if existingType, exists := varTypes[ident.Value]; exists {
 						valType := inferExprType(assign.Value, varTypes, funcTypes, selfType)
+						// Same rule as the LetStatement case above: a bare
+						// `ok(...)` / `err(...)` builds an option, and a plain
+						// target must reject it. Kept outside the `valType != ""`
+						// gate because constructors infer to "".
+						if plainScalarTarget(existingType) {
+							if payload, isCtor := bareOptionCtorPayload(assign.Value, varTypes, funcTypes, selfType); isCtor {
+								valPos := assign.Value.Pos()
+								msg := fmt.Sprintf("cannot assign ?%s value to %s variable '%s'", payload, existingType, ident.Value)
+								msg += optionUnwrapAssignHint("?" + payload)
+								results = append(results, ValidateResult{
+									TraceID: "15w45dqk",
+									Line:    valPos.Line,
+									Column:  valPos.Column,
+									Message: msg,
+								})
+							}
+						}
 						// D1 嚴格模式的升格點只在 LetStatement 那邊（同一行明文標註）。
 						// 這邊刻意不再呼叫 upgradeOptionArithTargetType：ExpressionStatement
 						// 的 AssignExpression 只由 parser/expr.go 為 `a.b = v` / `a[i] = v`
@@ -11873,6 +11979,15 @@ func validateStmtTypesIn(stmt parser.Statement, funcNames map[string]bool, funcT
 					if targetType != "" && isConcreteType(targetType) &&
 						!ty.IsOptionRaw(targetType) && !ty.IsViewRaw(targetType) {
 						valType := inferExprType(assign.Value, varTypes, funcTypes, selfType)
+						// A bare ok(...)/err(...) infers to "", so the
+						// optionImplicitUnwrapRejected gate below would skip it and
+						// `p.x = ok(5)` would store the payload with the tag dropped.
+						// Promote the constructor to ?T and let the existing gate fire.
+						if !ty.IsOptionRaw(valType) {
+							if payload, isCtor := bareOptionCtorPayload(assign.Value, varTypes, funcTypes, selfType); isCtor {
+								valType = "?" + payload
+							}
+						}
 						// inferExprType 只看得見 T，看不到 overflow option 算術／
 						// option 呼叫合成的 tag；補上升格讓既有判定開火。
 						// 呼叫結果一律問單一 resolver（不再各自拼 std 鍵），
