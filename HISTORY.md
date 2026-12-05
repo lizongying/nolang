@@ -1,5 +1,10 @@
 # 更新日誌
 
+## v0.4.55
+
+- fix(mir): release owned-struct fields and their backing vectors at scope exit — `ownedVecBorrowReadTiers`, `vecDeepFree` and `emitSetField` stop nodb-style types leaking per call (~58 MB per 5000 `DB.query` calls on `[]ast.sql-node`, and one buffer per loop iteration for `.result = ok-result()`) while keeping field reads as borrows, so `.peek()` does not clone whole token vectors
+- test(corpus): move `diff-debug`'s `dp-set` into the writable output group so the v0.4.53 `inparmut` check passes — `no vet tests` is back to 0 error(s)
+
 ## v0.4.54
 
 - fix(wasm): lower the `ok`/`err` constructors in the direct-WASM backend so demos that write a result parameter with `r ?= …` stop trapping with "Unreachable code should not be executed"; `ok(x)` is the identity and `err(e)` evaluates then discards, matching this backend's success-only option model

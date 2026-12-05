@@ -45,10 +45,10 @@ dp-at = (dp []i64, k i64) (val i64) {
 }
 
 ; dp 表寫：越界靜默忽略
-; dp: DP 表
 ; k: 攤平後的索引
 ; val: 要寫入的值
-dp-set = (dp []i64, k i64, val i64) {
+; dp: DP 表
+dp-set = (k i64, val i64) (dp []i64) {
     dp[k]: {
         ok -> it = val
 
@@ -113,7 +113,7 @@ diff-engine-lcs = (a []str, b []str) (ops []diff-op) {
             right > cur -> cur = right
 
             #{overflow=wrap}
-            dp-set(dp, ai * cols + aj, cur)
+            dp = dp-set(ai * cols + aj, cur)
         }
     }
 
