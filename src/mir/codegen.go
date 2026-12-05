@@ -8815,6 +8815,58 @@ func (c *codegen) emitOptionDrop(inst *Inst, v, optLT string) {
 	//     a heap box the moment it holds a structured err.err. The inline
 	//     switch below keys off the OK payload only, so without this an err
 	//     box leaks on every `?i64` / `?bool` / POD-struct option.
+	// SPLIT HELPER, GUARD FULLY INLINE.
+	//
+	// When the OK payload owns nothing, the helper's only work is the tag==2 arm
+	// (freeing std's err.err box). optionHelperSplit already inlines the TAG
+	// test, but its `.slow` twin stays a real call — and the tag==2 arm is
+	// reached whenever the slot holds an `err` value, which is exactly what the
+	// `?=` protocol materialises: it stores a bare `err` literal into a slot,
+	// compares that slot's tag against the result, and then DROPS the literal.
+	// So every `?=` in an inner loop paid one call to free a box that is always
+	// null (measured on the noleetcode bench: 4 such calls per iteration of
+	// insertion sort's shift loop, ~12 of its ~39 instructions).
+	//
+	// The `.slow` body's own first two tests are `tag == 2` and `payload != 0`
+	// (see emitOptionDropHelper). Hoisting BOTH into the inlined guard makes the
+	// constant `err`/null literal fold to "no work": the call disappears, and
+	// SROA then deletes the literal's store too, because nothing reads it.
+	if c.optionHelperSplit(elemRaw, payloadLT) && c.errPayloadOwnsHeap() {
+		fn := c.emitOptionDropHelper(elemRaw, payloadLT)
+		lay := c.optLayoutOfPayload(payloadLT)
+		base := c.optBaseI8(slot, payloadLT)
+		c.loadSeq++
+		raw := fmt.Sprintf("%%odt.%d", c.loadSeq)
+		fmt.Fprintf(c.sb, "  %s = load i8, i8* %s\n", raw, base)
+		c.loadSeq++
+		ise := fmt.Sprintf("%%ode.%d", c.loadSeq)
+		fmt.Fprintf(c.sb, "  %s = icmp eq i8 %s, 2\n", ise, raw)
+		c.loadSeq++
+		chk := fmt.Sprintf("odc.%d", c.loadSeq)
+		done := fmt.Sprintf("odd.%d", c.loadSeq)
+		fmt.Fprintf(c.sb, "  br i1 %s, label %%%s, label %%%s\n", ise, chk, done)
+		fmt.Fprintf(c.sb, "%s:\n", chk)
+		// The err arm always stores an i64 box pointer at the payload offset
+		// (emitArithErrBox), whatever the payload's own type is — the same word
+		// `.slow` reads first, so the null test is uniform.
+		c.loadSeq++
+		p64 := fmt.Sprintf("%%odq.%d", c.loadSeq)
+		fmt.Fprintf(c.sb, "  %s = bitcast i8* %s to i64*\n", p64, c.optPayloadI8(slot, payloadLT))
+		c.loadSeq++
+		pw := fmt.Sprintf("%%odp.%d", c.loadSeq)
+		fmt.Fprintf(c.sb, "  %s = load i64, i64* %s\n", pw, p64)
+		c.loadSeq++
+		nz := fmt.Sprintf("%%odn.%d", c.loadSeq)
+		fmt.Fprintf(c.sb, "  %s = icmp ne i64 %s, 0\n", nz, pw)
+		c.loadSeq++
+		slow := fmt.Sprintf("ods.%d", c.loadSeq)
+		fmt.Fprintf(c.sb, "  br i1 %s, label %%%s, label %%%s\n", nz, slow, done)
+		fmt.Fprintf(c.sb, "%s:\n", slow)
+		fmt.Fprintf(c.sb, "  call void %s.slow(%s* %s)\n", fn, lay.LLVM, slot)
+		fmt.Fprintf(c.sb, "  br label %%%s\n", done)
+		fmt.Fprintf(c.sb, "%s:\n", done)
+		return
+	}
 	if !c.optionPayloadInline(payloadLT) || c.errPayloadOwnsHeap() {
 		// BOXED payload: free what is inside the box, then the box itself.
 		// This is the leak boxing introduces — the payload
@@ -12073,7 +12125,64 @@ func (c *codegen) emitIndexStore(inst *Inst) error {
 	// captures the current (possibly null) data pointer into the element address.
 	// Allocating the buffer afterwards would leave the captured address pointing at
 	// the old null location, and the store would still segfault.
-	if arrT == "%vec" {
+	// ── Fast path: in-bounds store into a %vec of non-owning elements ────────
+	//
+	// ensureVecBuffer exists to make an OUT-OF-BOUNDS `v[i] = x` safe (it is the
+	// fix for the push+insert heap overflow documented above), but it runs on
+	// EVERY store: ~12 instructions across five basic blocks plus two malloc
+	// paths, followed by emitExtendLen's len = max(len, idx+1).
+	//
+	// MEASURED, AND SMALLER THAN IT LOOKS: hoisting this off the hot path moved
+	// the noleetcode bench by ~0 (insertion sort 27.1 -> 26.8 ms). LLVM already
+	// amortises the capacity test, so the win here is structural rather than
+	// wall-clock: the growth code becomes cold, and the `idx < len` proof this
+	// establishes is what P3's range analysis will later consume. The change is
+	// kept because it costs one predictable branch and removes the last reason
+	// `len` has to be re-read after every store.
+	//
+	// The guard below sends the common case straight to the store: `idx` inside
+	// the CURRENT length, and `len <= cap` so the buffer really holds `len`
+	// elements. Everything else — append at len, extension past len, a
+	// fresh/null buffer, a borrowed view — takes exactly the old path, so no
+	// semantics change.
+	//
+	// `len <= cap` is checked explicitly rather than assumed: it is the invariant
+	// that makes `idx < len` imply `idx < cap`, and the borrowed-view case
+	// (string -> []byte coercion) violates it on purpose, being cap == 0 with a
+	// non-null data pointer that aliases someone else's storage. Keeping those
+	// views on the slow path also keeps this change independent of that
+	// invariant being globally true today.
+	vecFast := false
+	if arrT == "%vec" && !elemOwned && optElemRaw == "" {
+		c.loadSeq++
+		lg := fmt.Sprintf("%%vflg.%d", c.loadSeq)
+		fmt.Fprintf(c.sb, "  %s = getelementptr inbounds %%vec, %%vec* %s, i32 0, i32 0\n", lg, arrSlot)
+		ln := c.vecHeaderLoadI64(lg)
+		c.loadSeq++
+		cg := fmt.Sprintf("%%vfcg.%d", c.loadSeq)
+		fmt.Fprintf(c.sb, "  %s = getelementptr inbounds %%vec, %%vec* %s, i32 0, i32 1\n", cg, arrSlot)
+		cp := c.vecHeaderLoadI64(cg)
+		c.loadSeq++
+		inb := fmt.Sprintf("%%vfin.%d", c.loadSeq)
+		fmt.Fprintf(c.sb, "  %s = icmp ult i64 %s, %s\n", inb, idxV, ln)
+		c.loadSeq++
+		fits := fmt.Sprintf("%%vfft.%d", c.loadSeq)
+		fmt.Fprintf(c.sb, "  %s = icmp ule i64 %s, %s\n", fits, ln, cp)
+		c.loadSeq++
+		fast := fmt.Sprintf("%%vffs.%d", c.loadSeq)
+		fmt.Fprintf(c.sb, "  %s = and i1 %s, %s\n", fast, inb, fits)
+		grow := fmt.Sprintf("vfg.%d", c.loadSeq)
+		ok := fmt.Sprintf("vfo.%d", c.loadSeq)
+		fmt.Fprintf(c.sb, "  br i1 %s, label %%%s, label %%%s\n", fast, ok, grow)
+		fmt.Fprintf(c.sb, "%s:\n", grow)
+		c.ensureVecBuffer(arrSlot, inst.Args[0], idxV, elemT)
+		// len extension happens HERE (the only branch that can extend it), so the
+		// trailing emitExtendLen below is skipped for this shape.
+		c.emitExtendLen("%vec", arrSlot, idxV)
+		fmt.Fprintf(c.sb, "  br label %%%s\n", ok)
+		fmt.Fprintf(c.sb, "%s:\n", ok)
+		vecFast = true
+	} else if arrT == "%vec" {
 		c.ensureVecBuffer(arrSlot, inst.Args[0], idxV, elemT)
 	}
 	// Symmetric null-buffer guard for %str-long: a direct `s[i] = c` on a string
@@ -12262,7 +12371,7 @@ func (c *codegen) emitIndexStore(inst *Inst) error {
 	// reached for struct element types (str/vec elements have their own
 	// clone path above, scalars own nothing).
 	c.cloneStructElemLeaves(ep, elemT)
-	if arrT == "%str-long" || arrT == "%vec" {
+	if (arrT == "%str-long" || arrT == "%vec") && !vecFast {
 		// Writing an element may extend the logical length. Two cases matter and
 		// both match the legacy codegen:
 		//   - a freshly with-cap'd str has len=0 but a cap-sized buffer;
