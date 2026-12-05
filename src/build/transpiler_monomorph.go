@@ -1850,6 +1850,19 @@ func resolveMethodCall(dot *parser.DotExpression, ce *parser.CallExpression,
 	// receiver and a runtime crash for `it.to-str()` on an option payload.
 	// Stripping here mirrors the existing non-generic branch (recvTypeForMethod)
 	// and is semantically correct: methods on ?T dispatch on T.
+	//
+	// The one receiver that must NOT be peeled is an UNINHABITED option (`?no`).
+	// Peeling leaves the bare `no`, so the flattened callee becomes `no.pretty` —
+	// a name that can never exist, because `no` has no values and therefore can
+	// declare no methods; codegen reports "unknown callee no.pretty". Keep the
+	// call as a method call instead: MIR's resolveCallee renders `?no.pretty()`
+	// inline ("nil", the `$option.pretty` marker), which is the only observable
+	// result. A bare `no` receiver is unreachable (the checker rejects it as a
+	// value type), but bailing out there too is harmless and keeps this rule
+	// stated in one place: never flatten a call on an uninhabited receiver.
+	if typeOf(recvType).IsUninhabited() {
+		return false
+	}
 	recvType = unwrapType(recvType)
 	// A VIEW receiver (`&T` / `?&T`) dispatches on the borrowed type: `v.sum()`
 	// on a `&point` is `point.sum`. A view is `T*` at the LLVM level and a

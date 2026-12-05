@@ -56,6 +56,12 @@ const (
 	Named
 	// Chan is `chan[T]` — an owned channel handle (opaque i8* at runtime).
 	Chan
+	// No is the uninhabited type `no`: it has NO values. It exists so that
+	// "this slot can only ever be nil" is sayable: `?no` is an option whose
+	// payload can never be produced, so the ONLY values of `?no` are `nil` and
+	// `err(...)`. A bare `no` may not appear in a value position (the checker
+	// rejects it) — it is a marker for an option payload, not storage.
+	No
 )
 
 // String returns the spelling name of the kind (diagnostics only).
@@ -95,6 +101,8 @@ func (k Kind) String() string {
 		return "named"
 	case Chan:
 		return "chan"
+	case No:
+		return "no"
 	}
 	return "invalid"
 }
@@ -425,6 +433,35 @@ func (t *Type) IsView() bool {
 func (t *Type) IsVoid() bool {
 	c := t.Canonical()
 	return c != nil && c.Kind == Void
+}
+
+// IsNo reports the uninhabited type `no`.
+func (t *Type) IsNo() bool {
+	c := t.Canonical()
+	return c != nil && c.Kind == No
+}
+
+// IsNoRaw reports whether a type SPELLING is exactly the uninhabited type
+// `no`. It is deliberately exact: `?no` is an ordinary option (its payload is
+// uninhabited, the option itself is not), so it answers false for `?no`.
+func IsNoRaw(raw string) bool { return Parse(raw).Kind == No }
+
+// IsUninhabited reports whether a type has no values at all: `no` itself, or
+// an option whose payload is uninhabited (`?no`, whose only values are `nil`
+// and `err`). Callers use it to answer "can this slot ever hold a payload?".
+func (t *Type) IsUninhabited() bool {
+	c := t.Canonical()
+	if c == nil {
+		return false
+	}
+	if c.Kind == No {
+		return true
+	}
+	if c.Kind == Option && c.Elem != nil {
+		e := c.Elem.Canonical()
+		return e != nil && e.Kind == No
+	}
+	return false
 }
 
 // IsAggregate reports a type that is passed by pointer in the MIR ABI.

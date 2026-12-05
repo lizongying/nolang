@@ -41,6 +41,13 @@ var builtinScalars = map[string]Type{
 	"str": {Kind: Str},
 	"txt": {Kind: Txt},
 
+	// `no` — the uninhabited type (no values). It is a real type NAME, not a
+	// lexer keyword: it stays a legal identifier in expression position, and
+	// only its meaning in a TYPE position is special. Bare `no` in a value
+	// position is rejected by the checker; its purpose is `?no`, the option
+	// whose payload can never be produced (`nil` / `err` only).
+	"no": {Kind: No},
+
 	// std-defined aliases. They are NOT language keywords, but every stage must
 	// agree that `int` is a signed 64-bit integer (it used to fall out of the
 	// "bare name that is not a struct -> integer" fallback, which is exactly the

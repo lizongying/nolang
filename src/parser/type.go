@@ -840,7 +840,7 @@ func isTypeName(literal string) bool {
 	case "i8", "i16", "i32", "i64", "i128",
 		"u8", "u16", "u32", "u64", "u128",
 		"f32", "f64",
-		"byte", "bool", "str":
+		"byte", "bool", "str", "no":
 		return true
 	}
 	return false
@@ -877,7 +877,11 @@ func isBuiltinTypeName(name string) bool {
 	case "str", "txt", "i64", "i32", "i16", "i8", "i128",
 		"u64", "u32", "u16", "u8", "u128",
 		"bool", "byte", "char",
-		"f64", "f32":
+		"f64", "f32",
+		// `no` — the uninhabited type. It is a builtin type NAME so every
+		// spelling check (map key/value disambiguation, `[no]i64`, hover,
+		// completion) treats it as a type rather than an unknown identifier.
+		"no":
 		return true
 	}
 	return false
@@ -1047,6 +1051,7 @@ var builtInTypeNames = map[string]bool{
 	"u8": true, "u16": true, "u32": true, "u64": true, "u128": true,
 	"f32": true, "f64": true,
 	"byte": true, "bool": true, "str": true, "any": true,
+	"no": true,
 }
 
 // looksLikeEqualsTypeAlias reports whether the current statement looks like an

@@ -667,7 +667,7 @@ AST キャッシュディレクトリ: %s
   'kmm43ypb': 'ロックから %s を解決中: %w'
   'krvc469y': 'vec.clear: レシーバが必要です'
   'ksvya88a': '使い方: no cache <stat|clear>'
-  'kv3rm9ws': 'match の各アームの値型が一致しません: %s vs %s。すべてのアームは 1 つの型に統一する必要があります — t|t = t、t|?t = ?t、t|never = t（return/break/continue/_ のアームは値を返しません）、t|nil = ?t'
+  'kv3rm9ws': 'match の各アームの値型が一致しません: %s vs %s。すべてのアームは 1 つの型に統一する必要があります — t|t = t、t|?t = ?t、t|no = t（return/break/continue/_ のアームは値を返しません）、t|nil = ?t'
   'kvp8bxoc': 'ロックファイルと完全性チェックサムを保存しました。'
   'kxikdkzu': 'net-accept: 結果スロットがありません'
   'kzomgjsg': '~match 文が空です'
@@ -759,6 +759,8 @@ and left unchanged. -fix does not apply to them.
 %s:%d: noml: %s
 
 `
+  'n0val001': '\'no\' は値を 1 つも持たない型なので、値型としては使えません。代入できる値が存在しません。代わりに \'?no\' を書いてください —— nil と err(...) だけを値に持つ option です'
+  'n0val002': 'ok(...) を \'%s\' に代入できません: \'?no\' はペイロードを持たず、値は nil と err(...) のみです'
   'n1cabi00': '`no build --shared` requires at least one #{cabi} export; annotate a top-level function with #{cabi=\'symbol\'}'
   'n1cabi01': 'creating header directory: %w'
   'n1cabi02': 'writing C ABI header: %w'

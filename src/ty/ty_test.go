@@ -378,3 +378,36 @@ func TestMakeOnAndChecked(t *testing.T) {
 		t.Error("MakeOn must be visible to later Parse calls")
 	}
 }
+
+// TestParseNoType pins the uninhabited type: `no` is its own kind, `?no` is an
+// ordinary option over it, and neither is an aggregate (nothing is ever stored).
+func TestParseNoType(t *testing.T) {
+	p := newTestPool()
+
+	no := p.Parse("no")
+	if no.Kind != No {
+		t.Fatalf("no: kind = %v, want No", no.Kind)
+	}
+	if no.String() != "no" || no.Kind.String() != "no" {
+		t.Errorf("no: String() = %q, kind name = %q", no.String(), no.Kind.String())
+	}
+	if !no.IsNo() || !no.IsUninhabited() || no.IsAggregate() {
+		t.Errorf("no: IsNo=%v IsUninhabited=%v IsAggregate=%v", no.IsNo(), no.IsUninhabited(), no.IsAggregate())
+	}
+
+	opt := p.Parse("?no")
+	if opt.Kind != Option || opt.Elem == nil || opt.Elem.Kind != No {
+		t.Fatalf("?no = %#v", opt)
+	}
+	if opt.IsNo() || !opt.IsUninhabited() {
+		t.Errorf("?no: IsNo=%v (must be false) IsUninhabited=%v (must be true)", opt.IsNo(), opt.IsUninhabited())
+	}
+	// `?no` is a normal option for every structural question: it is not `no`.
+	if IsNoRaw("?no") || !IsNoRaw("no") {
+		t.Errorf("IsNoRaw must be exact: no=%v ?no=%v", IsNoRaw("no"), IsNoRaw("?no"))
+	}
+	// A plain option over an inhabited payload is NOT uninhabited.
+	if p.Parse("?i64").IsUninhabited() {
+		t.Error("?i64 must not be uninhabited")
+	}
+}

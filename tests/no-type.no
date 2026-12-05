@@ -1,0 +1,76 @@
+; `no` — 无居民型別（uninhabited）：它没有值，所以 `?no` 只有 nil 与 err(...)
+; 两种状态。用它当出参，就把「这个槽只需要重置」写死成唯一的写法 `r = nil`，
+; 不会出现 `?bool` 那样 `r = false` / `r = nil` 两种等价表达。
+;
+; 覆盖：出参赋 nil、出参赋 err、按 tag 匹配、插值渲染（恒为 nil）、
+;       以及 `?no` 作为参数与 struct 字段。
+;
+; 编译期拒绝（裸 `no` 声明、`ok(...)` 赋给 `?no`）由
+; src/checker/no_type_test.go 守，e2e 只跑可执行语义。
+
+f = () (out i64, r ?no) {
+    r = nil
+    out ?= out + 1
+}
+o i64
+r ?no
+o, r = f()
+o != 1 -> exit(1)
+r != nil -> exit(2)
+
+; err 变体不携带 `no` 载荷，所以它是 `?no` 的合法值
+g = () (out i64, r ?no) {
+    r = err('boom', code.io)
+    out ?= out + 1
+}
+o2 i64
+r2 ?no
+o2, r2 = g()
+o2 != 1 -> exit(3)
+seen = 0
+seen = r2: {
+    nil -> 1
+
+    err -> 2
+
+    -> 3
+}
+seen != 2 -> exit(4)
+
+; 参数形态：调用方传 nil
+take = (flag ?no) (out i64) {
+    out = 0
+    out = flag: {
+        nil -> 1
+
+        err -> 2
+
+        -> 3
+    }
+}
+n i64
+n = take(nil)
+n != 1 -> exit(5)
+
+; struct 字段形态
+holder {
+    flag ?no
+    n i64
+}
+h holder
+h.n = 7
+h.flag = nil
+h.n != 7 -> exit(6)
+h.flag != nil -> exit(7)
+
+; 插值：载荷无居民，渲染恒为 nil（与 option.pretty 对 nil / err 的约定一致）
+s = format('r={r}')
+s != 'r=nil' -> exit(8)
+
+; 显式 .pretty()：与插值同一条渲染约定（`?no` 不会被剥成不存在的 `no.pretty`）
+p = r.pretty()
+p != 'nil' -> exit(9)
+q = r2.pretty()
+q != 'nil' -> exit(10)
+
+print('no-type: ok')

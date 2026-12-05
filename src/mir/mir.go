@@ -1393,6 +1393,16 @@ func kindOfTy(t *ty.Type) TypeKind {
 		return KindStruct
 	case ty.Chan:
 		return KindChan
+	case ty.No:
+		// `no` has no values, so it never carries a payload a program can
+		// observe. The checker rejects a BARE `no` in every value position
+		// (declaration / parameter / result / field), so this layout is only
+		// reachable through a leaked spelling; i64 is the historical shape a
+		// scalar newtype gets (see the KindInt fallback in internType) and is
+		// deliberately chosen over KindVoid: a void-typed slot would emit
+		// invalid IR, while an i64 slot merely goes unused. `?no` never uses
+		// this — its payload type is fixed to i64 by optionPayloadLLVMType.
+		return KindInt
 	}
 	return KindStruct
 }

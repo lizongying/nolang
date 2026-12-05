@@ -663,7 +663,7 @@ clang не обнаружен; проверьте, что комплект ин�
   'kmm43ypb': 'разрешение %s из lock: %w'
   'krvc469y': 'vec.clear: требуется получатель'
   'ksvya88a': 'Использование: no cache <stat|clear>'
-  'kv3rm9ws': 'ветки match имеют несовместимые типы значений: %s vs %s; все ветки должны сводиться к одному типу — t|t = t, t|?t = ?t, t|never = t (ветки return/break/continue/_ не возвращают значение), t|nil = ?t'
+  'kv3rm9ws': 'ветки match имеют несовместимые типы значений: %s vs %s; все ветки должны сводиться к одному типу — t|t = t, t|?t = ?t, t|no = t (ветки return/break/continue/_ не возвращают значение), t|nil = ?t'
   'kvp8bxoc': 'Файл блокировки и контрольные суммы целостности сохранены.'
   'kxikdkzu': 'net-accept: нет слота результата'
   'kzomgjsg': 'пустой оператор ~match'
@@ -755,6 +755,8 @@ and left unchanged. -fix does not apply to them.
 %s:%d: noml: %s
 
 `
+  'n0val001': '\'no\' — тип без значений, его нельзя использовать как тип значения: ему никогда ничего не присвоить. Напишите \'?no\' — option, единственные значения которого nil и err(...)'
+  'n0val002': 'нельзя присвоить ok(...) переменной \'%s\': у \'?no\' нет полезной нагрузки, его значения — только nil и err(...)'
   'n1cabi00': '`no build --shared` requires at least one #{cabi} export; annotate a top-level function with #{cabi=\'symbol\'}'
   'n1cabi01': 'creating header directory: %w'
   'n1cabi02': 'writing C ABI header: %w'

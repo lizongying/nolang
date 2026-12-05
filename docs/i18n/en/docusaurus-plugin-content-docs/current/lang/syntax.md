@@ -93,6 +93,45 @@ Basic types
 - usize ; FFI only
 - f32
 - f64
+- no ; uninhabited type: it has no values. Only usable as an option payload (`?no` = `nil` / `err` only); never as the type of a variable, parameter, result or field
+
+### The `no` type (uninhabited)
+
+`no` is the **uninhabited** type: it has no values at all. A bare `no` therefore cannot be the type
+of a variable, parameter, result, struct field or alias — such a declaration could never be
+initialized (the compiler reports `n0val001` and points at `?no`).
+
+Its only purpose is to be an **option payload**. `?T` means `ok(T) | nil | err`, so `?no` means
+`nil | err`: a slot that can only fail and carries nothing. It is narrower than `?bool`, and there
+is exactly one way to spell a reset:
+
+```no
+; ?bool: the reset may be written false OR nil (two equivalent spellings)
+f = () (out i64, r ?bool) {
+    r = false
+    out ?= out + 1
+}
+
+; ?no: the payload cannot be constructed, so the reset can only be nil
+g = () (out i64, r ?no) {
+    r = nil
+    out ?= out + 1
+}
+```
+
+Rules:
+
+- Only `nil` and `err(...)` are assignable. `r = false`, `r = 5`, `r = ok(...)` and assigning a
+  `?i64` to a `?no` are all compile errors (`ok(...)` reports `n0val002`; the rest go through the
+  ordinary assignment type check, `15w45dqk`).
+- Matching follows the usual three-state option form: the `nil` and `err` arms are reachable, the
+  `ok` arm never is (it may be written; it is dead code).
+- The layout is the same as `?i64` (the payload word is **never written**); interpolation `{r}`
+  and an explicit `r.pretty()` always render `nil` (matching `option.pretty`, which renders `nil`
+  for both nil and err), while the built-in `print(r)` renders by tag (`nil` prints `nil`, `err`
+  prints `err`).
+- `no` is **not a lexer keyword**: it stays a legal identifier and is special only in a *type*
+  position.
 
 Container types
 

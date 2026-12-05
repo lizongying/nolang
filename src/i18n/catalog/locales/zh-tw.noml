@@ -663,7 +663,7 @@ AST 快取目錄: %s
   'kmm43ypb': '從鎖定檔解析 %s 失敗: %w'
   'krvc469y': 'vec.clear: 需要 receiver'
   'ksvya88a': '用法: no cache <stat|clear>'
-  'kv3rm9ws': 'match 各臂的值型別不一致：%s vs %s；所有臂必須統一為一個型別 — t|t = t，t|?t = ?t，t|never = t（return/break/continue/_ 臂不產生值），t|nil = ?t'
+  'kv3rm9ws': 'match 各臂的值型別不一致：%s vs %s；所有臂必須統一為一個型別 — t|t = t，t|?t = ?t，t|no = t（return/break/continue/_ 臂不產生值），t|nil = ?t'
   'kvp8bxoc': '鎖檔與完整性校驗和已儲存。'
   'kxikdkzu': 'net-accept: 沒有結果槽位'
   'kzomgjsg': '空的 ~match 語句'
@@ -755,6 +755,8 @@ and left unchanged. -fix does not apply to them.
 %s:%d: noml: %s
 
 `
+  'n0val001': '\'no\' 是無居民型別，不能作為值型別使用：沒有任何值可以賦給它。請寫 \'?no\' —— 一個只有 nil 與 err(...) 兩種值的 option'
+  'n0val002': '不能把 ok(...) 賦給 \'%s\'：\'?no\' 沒有載荷，它的值只有 nil 與 err(...)'
   'n1cabi00': '`no build --shared` requires at least one #{cabi} export; annotate a top-level function with #{cabi=\'symbol\'}'
   'n1cabi01': 'creating header directory: %w'
   'n1cabi02': 'writing C ABI header: %w'

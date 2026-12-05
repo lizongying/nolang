@@ -320,7 +320,7 @@ func walkSurfaceMatchArmBodies(sm *parser.SurfaceMatch, varTypes map[string]stri
 //
 //	全 t  → t
 //	t|?t  → ?t（共存即加寬）
-//	t|never = t、?t|never = ?t —— return / break / continue / `_` 丟棄臂
+//	t|no = t、?t|no = ?t —— return / break / continue / `_` 丟棄臂
 //	不產值，是統一的么元；「可以忽略 _，以有型別的臂為準」由此形式化。
 //	t|nil = ?t —— nil 臂只貢獻 option 標記。
 //	基型不一致（i64 vs str 等）→ 衝突，報錯。
@@ -333,7 +333,7 @@ func walkSurfaceMatchArmBodies(sm *parser.SurfaceMatch, varTypes map[string]stri
 // matchArmTail 是一個臂的「末值分類」。
 type matchArmTail struct {
 	t      string // 末值型別（"" = 推斷不出，統一時忽略）
-	never  bool   // return / break / continue / `_` 丟棄尾：不產值（never）
+	no     bool   // return / break / continue / `_` 丟棄尾：不產值（no）
 	nilLit bool   // 末值是 nil 字面量：只貢獻 option 標記
 	lit    bool   // 末值是數值字面量：可被另一個同族具體型別吸收（u8|0 → u8）
 	litInt int64  // lit 為整數字面量時的值（範圍檢查用；`-> 300` 進 u8 不得吸收）
@@ -353,27 +353,27 @@ func matchArmTailOf(arm *parser.MatchArm, varTypes map[string]string, funcTypes 
 	last := arm.Body.Statements[len(arm.Body.Statements)-1]
 	switch st := last.(type) {
 	case *parser.ReturnStatement, *parser.BreakStatement, *parser.ContinueStatement:
-		// never 臂：控制流離開 match，不產值（t|never = t）。
-		return matchArmTail{never: true}
+		// no 臂：控制流離開 match，不產值（t|no = t）。
+		return matchArmTail{no: true}
 	case *parser.LetStatement:
-		// 臂體以 `_ = expr` 收尾（塊形臂）：顯式丟棄，never。
+		// 臂體以 `_ = expr` 收尾（塊形臂）：顯式丟棄，no。
 		// 其他 let 尾在值語境被 parser 拒收（9q9raufb），到不了這裡。
 		if st.Name != nil && st.Name.Value == "_" {
-			return matchArmTail{never: true}
+			return matchArmTail{no: true}
 		}
 		return matchArmTail{}
 	case *parser.ExpressionStatement:
 		e := st.Expression
 		if e == nil {
 			// `-> _`（裸底線臂）：parser 產出空 ExpressionStatement。
-			return matchArmTail{never: true}
+			return matchArmTail{no: true}
 		}
 		if id, ok := e.(*parser.Identifier); ok && id.Value == "_" {
-			return matchArmTail{never: true}
+			return matchArmTail{no: true}
 		}
 		if as, ok := e.(*parser.AssignExpression); ok {
 			if id, ok := as.Left.(*parser.Identifier); ok && id.Value == "_" {
-				return matchArmTail{never: true}
+				return matchArmTail{no: true}
 			}
 		}
 		t := inferExprType(e, varTypes, funcTypes, selfType)
@@ -441,22 +441,22 @@ func matchTypeFamily(t string) string {
 // unifyMatchArms 統一各臂末值型別。
 //
 // 回 (統一型別, 衝突型別A, 衝突型別B, 是否衝突)。規則（2026-11-20 規定）：
-//   - t|t = t；t|?t = ?t；t|never = t（return/break/continue/`_` 不產值）
+//   - t|t = t；t|?t = ?t；t|no = t（return/break/continue/`_` 不產值）
 //   - t|nil = ?t
 //   - 同族字面量吸收：`u8|0 → u8`，但僅在字面量值可表示於該型別時成立；
 //     `-> 300` 進 u8 不可表示，保持 i64，由賦值點的 15w45dqk 報窄化
 //   - 同族具體整數取較寬者（u8|i64 → i64），避免窄化被統一悄悄吸收
 //   - 不同族（如 char vs str）→ 衝突，回 ("", base, t, true)
 //
-// ""（推斷不出）與 never 臂一律忽略，以有型別的臂為準。
+// ""（推斷不出）與 no 臂一律忽略，以有型別的臂為準。
 func unifyMatchArms(arms []matchArmTail) (string, string, string, bool) {
 	base := ""
 	opt := false
 	seen := false
 	baseIsLit := false
 	for _, a := range arms {
-		if a.never {
-			continue // t|never = t
+		if a.no {
+			continue // t|no = t
 		}
 		if a.nilLit {
 			opt = true // t|nil = ?t
@@ -503,7 +503,7 @@ func unifyMatchArms(arms []matchArmTail) (string, string, string, bool) {
 		}
 	}
 	if !seen {
-		// 全 never / 全 nil / 全無型別：統一不出具體型別，回 ""（寬鬆方向）。
+		// 全 no / 全 nil / 全無型別：統一不出具體型別，回 ""（寬鬆方向）。
 		return "", "", "", false
 	}
 	if opt {

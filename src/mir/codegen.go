@@ -1769,6 +1769,14 @@ func (c *codegen) optionPayloadLLVMType(elemRaw string) string {
 		return "double"
 	case "i64", "i8", "i1", "byte", "u8", "char", "bool", "":
 		return "i64"
+	// `?no` — an option whose payload type is UNINHABITED. The ok variant can
+	// never be constructed (only `nil` / `err(...)` are assignable), so the
+	// payload word is dead storage; it is still given the standard i64 shape so
+	// the option is an ordinary two-field inline struct and every read / clone /
+	// drop path works unchanged. Nothing ever loads this word as a `no`: the
+	// only values that exist are tags 1 (nil) and 2 (err).
+	case "no":
+		return "i64"
 	// 128-bit integers keep their own LLVM width (see the "i128" cases in
 	// emitInst / llvmScalarWidth), so `?i128`'s payload must be `i128` too.
 	// Without this case the payload fell through to the final `return "i64"`,

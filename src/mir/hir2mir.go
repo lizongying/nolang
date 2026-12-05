@@ -14281,6 +14281,17 @@ func (l *lowerer) lowerNamedFormatResult(segs []parser.FormatSegment, src string
 	return true, acc
 }
 
+// uninhabitedFormatValue reports whether v's type has no payload to render:
+// the uninhabited `no` itself, or an option whose payload is `no` (`?no`).
+// Such a value only ever holds a nil / err tag, so its rendering is the
+// constant "nil" (the same text option.pretty produces for nil and err).
+func (l *lowerer) uninhabitedFormatValue(v ValueID) bool {
+	if v == NoVal {
+		return false
+	}
+	return uninhabitedOptionType(l.mod.Type(l.valueTypeOf(v)))
+}
+
 // lowerFormatField renders one {name[:spec]} field into a str value by calling
 // the matching std fmt-* helper. It handles only fields whose name is a simple
 // identifier bound in the current function or as a module global — an
@@ -14294,6 +14305,18 @@ func (l *lowerer) lowerFormatField(f *parser.FormatField) (ValueID, bool) {
 	v, ok := l.lookupFormatValue(f.Name)
 	if !ok {
 		l.unsupported(l.curFuncName(), "interp", "unresolved format field "+f.Name)
+		return NoVal, false
+	}
+	// `?no` — an option whose payload type is UNINHABITED. It has no ok state,
+	// so there is no payload to render: both of its reachable variants are
+	// nil/err, and option.pretty renders both as "nil". Handle it before the
+	// pretty/fmt dispatch: neither can serve an uninhabited payload (there is
+	// no `no.pretty`, and the fmt-* helpers are typed on the payload).
+	if l.uninhabitedFormatValue(v) {
+		if s := l.b.EmitStr(OpConst, l.b.Type("str"), "nil", ""); s != NoVal {
+			return s, true
+		}
+		l.unsupported(l.curFuncName(), "interp", "cannot materialise the 'nil' literal for '?no'")
 		return NoVal, false
 	}
 	// A bare field `{x}` (no `:spec`) renders through .pretty(), so str keeps
@@ -16620,6 +16643,20 @@ func (l *lowerer) int128ToStr(v ValueID, raw string, strT TypeID) ValueID {
 // no-phi convergence used by lowerNestedIndex.
 func (l *lowerer) lowerOptionPrettyInline(v ValueID, optT TypeID) ValueID {
 	strT := l.b.Type("str")
+	// `?no` — an option whose payload type is UNINHABITED. The `some(v)` arm is
+	// unreachable by construction (tag 1 cannot be built: no `no` value exists),
+	// and the payload word is never written, so peeling it and handing it to a
+	// `pretty`/`to-str` callee prints uninitialised bytes. Render the constant
+	// "nil" for the whole option instead — the answer option.pretty documents for
+	// nil and err, and the same one the format-field path gives, so `{r}` and
+	// `r.pretty()` agree. (The built-in `print(r)` is a different renderer: it
+	// branches on the tag and prints "nil" / "err" — it never reads the payload.)
+	if uninhabitedOptionType(l.mod.Type(optT)) {
+		if nv := l.b.EmitStr(OpConst, strT, "nil", ""); nv != NoVal {
+			return nv
+		}
+		return NoVal
+	}
 	sink := l.b.EmitStr(OpConst, strT, "", "")
 	if sink == NoVal {
 		return NoVal
@@ -16669,6 +16706,22 @@ func (l *lowerer) lowerOptionPrettyInline(v ValueID, optT TypeID) ValueID {
 	}
 	l.b.SetBlock(mergeBlk)
 	return sink
+}
+
+// uninhabitedOptionType reports whether t is an option over an UNINHABITED
+// payload (`?no`). Such an option can only ever be `nil` or `err(…)`: its ok
+// arm cannot be constructed, and its payload word is never written.
+//
+// Structural view first; the spelling is the fallback for a type interned
+// without one (isolated lowerings), mirroring optionInnerRaw.
+func uninhabitedOptionType(t *Type) bool {
+	if t == nil {
+		return false
+	}
+	if t.T != nil {
+		return t.T.IsUninhabited()
+	}
+	return ty.IsNoRaw(ty.StripOptionRaw(t.Raw))
 }
 
 // prettyAvailable reports whether the current module has a callable
@@ -16771,6 +16824,16 @@ func (l *lowerer) prettyCalleeFor(ty *Type) string {
 	}
 	switch raw {
 	case "i8", "i16", "i32", "i64", "i128", "u8", "u16", "u32", "u64", "u128":
+		cands = append(cands, "int.pretty")
+	case "no":
+		// `?no` — the payload type is UNINHABITED, so no payload value can ever
+		// exist and no `no.pretty` can be defined (methods live on values).
+		// Answering `int.pretty` here is a PROBE, not a call: it makes
+		// prettyAvailable report "this option knows how to render itself", after
+		// which lowerOptionPrettyInline short-circuits to the constant "nil"
+		// without emitting a call. `no` shares the i64 payload word
+		// (optionPayloadLLVMType), so the callee would even be type-compatible
+		// if a future path did reach it.
 		cands = append(cands, "int.pretty")
 	}
 	// Do NOT fall back to the bare `[]t.pretty` / `[n]t.pretty` templates:

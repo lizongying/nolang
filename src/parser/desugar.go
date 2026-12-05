@@ -10,7 +10,7 @@ import (
 type returnKind int
 
 const (
-	returnNever    returnKind = iota // 不會回傳值（最後一行不是表達式，如迴圈）
+	returnNo       returnKind = iota // 不會回傳值（最後一行不是表達式，如迴圈）
 	returnNil                        // nil 字面量
 	returnErr                        // err() 呼叫
 	returnConcrete                   // 具體值（i64, str, bool 等）
@@ -101,23 +101,23 @@ func (p *Parser) classifyIfExprReturn(expr *IfExpression) returnTypeInfo {
 		if es, ok := last.(*ExpressionStatement); ok {
 			consInfo = p.classifyExprReturnKind(es.Expression)
 		} else {
-			consInfo = returnTypeInfo{kind: returnNever}
+			consInfo = returnTypeInfo{kind: returnNo}
 		}
 	} else {
-		consInfo = returnTypeInfo{kind: returnNever}
+		consInfo = returnTypeInfo{kind: returnNo}
 	}
 	if expr.Alternative != nil && len(expr.Alternative.Statements) > 0 {
 		last := expr.Alternative.Statements[len(expr.Alternative.Statements)-1]
 		if es, ok := last.(*ExpressionStatement); ok {
 			altInfo = p.classifyExprReturnKind(es.Expression)
 		} else {
-			altInfo = returnTypeInfo{kind: returnNever}
+			altInfo = returnTypeInfo{kind: returnNo}
 		}
 	} else {
-		altInfo = returnTypeInfo{kind: returnNever}
+		altInfo = returnTypeInfo{kind: returnNo}
 	}
-	if consInfo.kind == returnNever || altInfo.kind == returnNever {
-		return returnTypeInfo{kind: returnNever}
+	if consInfo.kind == returnNo || altInfo.kind == returnNo {
+		return returnTypeInfo{kind: returnNo}
 	}
 	if consInfo.kind == returnNil && altInfo.kind == returnNil {
 		return returnTypeInfo{kind: returnNil}
@@ -158,9 +158,9 @@ func (p *Parser) validateMatchArmReturns(tok lexer.Token, arms []MatchArm) bool 
 			continue
 		}
 		last := arm.Body.Statements[len(arm.Body.Statements)-1]
-		// D5 既有：值 match 的臂以 return 收尾，不產值。2026-11-20 的 never 型別
-		// 規定（return / break / continue / `_` 皆 never，t|never = t）把 D5
-		// 由豁免升級為正式語意：never 臂由型別統一當么元吸收。
+		// D5 既有：值 match 的臂以 return 收尾，不產值。2026-11-20 的 no 型別
+		// 規定（return / break / continue / `_` 皆為 no，t|no = t）把 D5
+		// 由豁免升級為正式語意：no 臂由型別統一當么元吸收。
 		if _, isRet := last.(*ReturnStatement); isRet {
 			continue
 		}
@@ -186,9 +186,9 @@ func (p *Parser) validateMatchArmReturns(tok lexer.Token, arms []MatchArm) bool 
 
 		info := p.classifyExprReturnKind(es.Expression)
 		switch info.kind {
-		case returnNever:
-			// 2026-11-20：never 臂（如 `-> if cond { return }`）不產值，
-			// t|never = t 由型別統一吸收，不再是 parse 錯誤。
+		case returnNo:
+			// 2026-11-20：no 臂（如 `-> if cond { return }`）不產值，
+			// t|no = t 由型別統一吸收，不再是 parse 錯誤。
 			continue
 		case returnConcrete:
 			if info.typeName != "unknown" {
