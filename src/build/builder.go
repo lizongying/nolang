@@ -1147,7 +1147,7 @@ func buildLLVMInternal(code string, fileName string, outPath string, cc string, 
 	}
 	leakOK := leakDetect && !isWasiTarget && !leakWindows
 	if leakOK {
-		clangArgs = append(clangArgs, "-fsanitize=leak")
+		clangArgs = append(clangArgs, "-fsanitize=leak", "-g")
 	}
 	if shared && isWasiTarget {
 		return i18n.Errorf("n1cabi03", "--shared is not supported for a WASI target")

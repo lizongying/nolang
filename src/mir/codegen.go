@@ -2862,6 +2862,19 @@ func (c *codegen) vecDeepFree(elemType TypeID, depth int) string {
 		c.emitEnumDropHelper(c.mod.TaggedEnums[t.Raw], elemLT)
 		enumDrop = enumDropName(elemLT)
 	}
+	// STRUCT ELEMENTS: mirror vecDeepClone's vecElemStructKey branch. A[]struct
+	// whose elements own inline str/%vec leaves is deep-copied element by element
+	// with @__nolang_struct_clone_<T>; freeing only the outer buffer left every
+	// cloned leaf behind (measured on nodb's []ast.sql-node: ~58 MB per 5000
+	// DB.query calls after the vec-leaf opt-in). The struct destructor is the
+	// exact twin of that clone helper, so call it on each element before the
+	// outer buffer goes away.
+	structDrop := ""
+	if depth < vecCloneMaxDepth && t.Kind == KindStruct && c.vecElemStructKey(t, elemLT) != "" {
+		key := c.vecElemStructKey(t, elemLT)
+		c.emitStructDropHelper(elemLT, key)
+		structDrop = structDropName(elemLT)
+	}
 
 	b := &strings.Builder{}
 	fmt.Fprintf(b, "define void @%s(%%vec %%v) {\n", fn)
@@ -2876,7 +2889,7 @@ func (c *codegen) vecDeepFree(elemType TypeID, depth int) string {
 	b.WriteString("  %null = icmp eq ptr %ptr, null\n")
 	b.WriteString("  br i1 %null, label %done, label %freeit\n")
 	b.WriteString("freeit:\n")
-	if enumDrop == "" && perElem == "" {
+	if enumDrop == "" && structDrop == "" && perElem == "" {
 		b.WriteString("  call void @nolang_free(ptr %ptr)\n")
 		b.WriteString("  br label %done\n")
 	} else {
@@ -2929,6 +2942,8 @@ func (c *codegen) vecDeepFree(elemType TypeID, depth int) string {
 		fmt.Fprintf(b, "  %%ep = getelementptr inbounds %s, ptr %%ptr, i64 %%i\n", elemLT)
 		if enumDrop != "" {
 			fmt.Fprintf(b, "  call void @%s(%s* %%ep)\n", enumDrop, elemLT)
+		} else if structDrop != "" {
+			fmt.Fprintf(b, "  call void @%s(%s* %%ep)\n", structDrop, elemLT)
 		} else {
 			fmt.Fprintf(b, "  %%ev = load %s, ptr %%ep\n", elemLT)
 			fmt.Fprintf(b, "  call void %s(%s %%ev)\n", perElem, elemLT)
@@ -13024,7 +13039,7 @@ func (c *codegen) emitGetField(inst *Inst) error {
 		// Keep this gate synchronized with isBorrowRead and projectionWasCloned:
 		// otherwise the analysis either drops an alias of the field (double free)
 		// or suppresses the drop of this private copy (leak).
-		if owned && c.mod.StructFieldIsOwnedLeaf(structKey, idx) {
+		if owned && c.mod.StructFieldIsOwnedLeaf(structKey, idx) && !c.mod.ownedVecBorrowReadField(structKey, idx) {
 			if f, ok := c.fieldAt(structKey, idx); ok {
 				ft := c.mod.Type(c.mod.internType(f.TypeRaw))
 				c.loadSeq++
@@ -13084,7 +13099,7 @@ func (c *codegen) emitGetField(inst *Inst) error {
 	fmt.Fprintf(c.sb, "  %s = load %s, %s* %s\n", lv, fieldLT, fieldLT, gep)
 	// Owned leaves are read by value, so the clone dispatcher gives the result
 	// an independent allocation before insertDrops releases it.
-	if owned && c.mod.StructFieldIsOwnedLeaf(structKey, idx) {
+	if owned && c.mod.StructFieldIsOwnedLeaf(structKey, idx) && !c.mod.ownedVecBorrowReadField(structKey, idx) {
 		if f, ok := c.fieldAt(structKey, idx); ok {
 			ft := c.mod.Type(c.mod.internType(f.TypeRaw))
 			c.loadSeq++
@@ -13621,8 +13636,10 @@ func (c *codegen) emitSetField(inst *Inst) error {
 	if c.shouldUseMemcpy(fieldLT) {
 		if srcSlot := c.valSlot[inst.Args[1]]; srcSlot != "" {
 			sz := c.typeSizeOperand(fieldLT)
+			oldSlot, oldKey := c.snapshotOldStructField(structKey, idx, gep, fieldLT)
 			c.emitMemcpy(gep, srcSlot, sz)
 			c.cloneStructFieldLeaves(structKey, idx, gep, fieldLT)
+			c.freeSnapshotStructField(oldSlot, fieldLT, oldKey)
 			return nil
 		}
 	}
@@ -13669,8 +13686,10 @@ func (c *codegen) emitSetField(inst *Inst) error {
 	if c.emitOwnedLeafFieldStore(structKey, idx, fieldLT, valLT, valV, gep) {
 		return nil
 	}
+	oldSlot, oldKey := c.snapshotOldStructField(structKey, idx, gep, fieldLT)
 	fmt.Fprintf(c.sb, "  store %s %s, %s* %s\n", fieldLT, valV, fieldLT, gep)
 	c.cloneStructFieldLeaves(structKey, idx, gep, fieldLT)
+	c.freeSnapshotStructField(oldSlot, fieldLT, oldKey)
 	return nil
 }
 
@@ -13793,6 +13812,40 @@ func (c *codegen) sliceFieldStoreMismatch(declared *Type, val ValueID, valLT str
 //     fields, not array elements, so it would clone nothing while
 //     `emitStructDropHelper` (which does not walk arrays either) frees nothing —
 //     the two stay consistent and the array case keeps its current behaviour.
+//
+// snapshotOldStructField saves the current value of a struct-typed field into a
+// temporary slot before the field is overwritten. cloneStructFieldLeaves gives
+// the NEW value its own leaves but deliberately does not free the descriptor it
+// replaces, because for a fresh move that descriptor belongs to the source and
+// the source will drop it. A REASSIGNMENT has no such second owner: `.result =
+// ok-result()` in a loop leaked one message buffer per call. Snapshot here, then
+// freeSnapshotStructField after the new leaves have been cloned (cloning first
+// keeps `p.child = p.child` from cloning a freed buffer).
+func (c *codegen) snapshotOldStructField(structKey string, idx int, fieldAddr, fieldLT string) (string, string) {
+	fields := c.mod.StructFields[structKey]
+	if idx < 0 || idx >= len(fields) {
+		return "", ""
+	}
+	subKey := c.mod.StructKeyOf(fields[idx].TypeRaw)
+	if subKey == "" || !c.mod.StructHasOwnedLeafFields(subKey) {
+		return "", ""
+	}
+	slot := c.treg("osv")
+	val := c.treg("osvv")
+	fmt.Fprintf(c.sb, "  %s = alloca %s\n", slot, fieldLT)
+	fmt.Fprintf(c.sb, "  %s = load %s, %s* %s\n", val, fieldLT, fieldLT, fieldAddr)
+	fmt.Fprintf(c.sb, "  store %s %s, %s* %s\n", fieldLT, val, fieldLT, slot)
+	return slot, subKey
+}
+
+func (c *codegen) freeSnapshotStructField(slot, fieldLT, subKey string) {
+	if slot == "" || subKey == "" {
+		return
+	}
+	c.emitStructDropHelper(fieldLT, subKey)
+	fmt.Fprintf(c.sb, "  call void @%s(%s* %s)\n", structDropName(fieldLT), fieldLT, slot)
+}
+
 func (c *codegen) cloneStructFieldLeaves(structKey string, idx int, dst, fieldLT string) {
 	if fieldLT == "" || strings.HasPrefix(fieldLT, "[") || isBuiltinContainerLT(fieldLT) {
 		return

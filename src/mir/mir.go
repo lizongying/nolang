@@ -189,7 +189,7 @@ func (m *Module) StructOwnedLeafFieldIdxs(key string) []int {
 			// deep-copy / deep-free this leaf, so a struct whose `%vec` field is
 			// actually a borrowed view must stay OUT, or the drop walk frees a
 			// buffer the struct does not own.
-			if m.ownedVecLeafAllowed(key) {
+			if m.ownedVecLeafAllowed(key) || m.ownedVecBorrowRead(key) {
 				out = append(out, i)
 			}
 		}
@@ -280,6 +280,50 @@ func (m *Module) StructFieldIsOwnedLeaf(key string, idx int) bool {
 // established: StructHasOwnedLeafFields fans out to ~25 call sites, so a
 // blanket opt-in flips every %vec-bearing struct at once.
 var ownedVecLeafTiers = []string{"hashmap_", "static_hashmap_", "json_"}
+
+// ownedVecBorrowReadTiers opts a struct's %vec leaves into the clone/drop walks
+// while keeping FIELD READS as borrows (retain/release), the way every non-opted
+// -in %vec field already behaves. The difference from ownedVecLeafTiers is the
+// read side: cloning on every read of e.g. `sql-parser.tokens` created a private
+// deep copy of the whole token vector (and of every token) on each `.peek()`,
+// which the drop analysis could not always release, turning a 5.5 MB leak into
+// 13 MB. Struct copies and field stores still deep-copy, so an alias never
+// outlives its owner; a read that only borrows stays cheap and refcounted.
+var ownedVecBorrowReadTiers = []string{
+	"ast_sql_program", "parser_sql_parser", "token_tokenizer",
+	"db_memory_db", "db_db_execution", "db_db_row",
+	"schema_db_row", "schema_db_table", "schema_db_catalog",
+	"analyzer_analysis_scope", "analyzer_bound_source", "analyzer_sql_analyzer",
+	"expr_exec_source", "expr_exec_context",
+	"select_exec_group", "select_exec_sort_row",
+}
+
+// ownedVecBorrowReadField narrows ownedVecBorrowRead to ONE field: only a
+// %vec leaf keeps the borrow-on-read behaviour. An owned `str` field read is
+// still deep-cloned (isBorrowRead returns false for it), and suppressing that
+// clone would hand out the receiver's buffer as an owned value — the double
+// free this whole gate exists to avoid.
+func (m *Module) ownedVecBorrowReadField(key string, idx int) bool {
+	if !m.ownedVecBorrowRead(key) {
+		return false
+	}
+	fields := m.StructFields[key]
+	if idx < 0 || idx >= len(fields) {
+		return false
+	}
+	ty := m.Type(m.internType(fields[idx].TypeRaw))
+	return ty != nil && ty.Kind == KindSlice
+}
+
+func (m *Module) ownedVecBorrowRead(key string) bool {
+	nk := strings.NewReplacer("-", "_", ".", "_").Replace(key)
+	for _, prefix := range ownedVecBorrowReadTiers {
+		if strings.HasPrefix(nk, prefix) {
+			return true
+		}
+	}
+	return false
+}
 
 func (m *Module) ownedVecLeafAllowed(key string) bool {
 	if len(ownedVecLeafTiers) == 0 {

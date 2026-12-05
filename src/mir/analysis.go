@@ -1809,7 +1809,7 @@ func (m *Module) isBorrowRead(f *Function, inst *Inst) bool {
 				if key == "" {
 					key = raw
 				}
-				if idx, ok := m.FieldIndex(key, inst.Str); ok && m.StructFieldIsOwnedLeaf(key, idx) {
+				if idx, ok := m.FieldIndex(key, inst.Str); ok && m.StructFieldIsOwnedLeaf(key, idx) && !m.ownedVecBorrowRead(key) {
 					return false
 				}
 			}
