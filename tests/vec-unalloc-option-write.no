@@ -1,6 +1,6 @@
-; vec-unalloc-option-write.no — option 下標寫的邊界規則：只能追加一個，不能跳著擴容
+; vec-unalloc-option-write.no — 下標寫的邊界規則：寫與讀同一條界，永不增長
 ;
-; 歷史（三段，方向反覆，結論在最後）：
+; 歷史（四段，方向反覆，結論在最後）：
 ;
 ;  1) 早期 place-match 寫主體 `v[i]: { ok -> it = x }` 沿用讀語義
 ;     `0 <= i < len`，而 store 側經 ensureVecBuffer 會分配 —— 兩邊對「ok」的
@@ -11,47 +11,45 @@
 ;     `v []i64 = with-len(2); v[5] ?= 7` **靜默把 len 長到 6**：沒有錯誤、
 ;     沒有診斷、出現一個沒人寫過的長度，越界寫變成隱式遠端 append。
 ;
-;  3) 定案（本檔鎖死）：寫比讀只多**一個**合法位置 —— append 位 `i == len`
-;     （建立下一個元素，等價於 push）。門控是 `0 <= i <= len`：
+;  3) 第二步收緊成 `0 <= i <= len`：只留 append 位 `i == len`（等同 push）。
+;     但這仍然是「下標寫會改 len」，與讀取不對稱。
+;
+;  4) 定案（本檔鎖死）：寫與讀**同一條界**，沒有 append 位。
 ;
 ;       i < len   → 寫回已存在的元素（與讀同一條界）
-;       i == len  → 追加一個（等同 push）
-;       i > len   → err（code.index-out），len 不變
+;       i == len  → err（code.index-out），len 不變
+;       i > len   → err，len 不變
 ;       i < 0     → err，len 不變
 ;
-; 覆蓋：裸 vec 逐個追加、遠端下標 1500（必須 err）、with-len(0) 跳寫（err）、
-; 負下標、恰好 len（append）、越過 len 一格（err）、push、blake2 形態。
+;     增長是顯式操作：`push`（逐個追加）或 `with-len(n)` / `.len = n`（預分配）。
+;     下標寫只尋址已存在的元素。
+;
+; 覆蓋：裸 vec 下標寫（err）、遠端下標 1500（err）、with-len(0) 寫 2（err）、
+; 負下標、恰好 len（err，本輪核心）、越過 len 一格（err）、push、界內寫、
+; blake2 形態。
 
 # test/runner
 
-; 1) 裸宣告 vec + 迴圈 option 寫：每輪 i == len，逐個追加
+; 1) 裸宣告 vec + 下標寫：len=0，任何下標都越界 → err，不增長
 t-unalloc-loop = () {
     v []u64
+    wrote = false
     i <- [0..4): {
         {
-
             #{overflow=wrap}
             v[i] ?= i + 1
+            wrote = true
         }: {
             err -> _
 
             -> _
         }
     }
-    {
-        first ?= v[0]
-        fourth ?= v[3]
-        runner.eq(first, 1, 'unalloc loop: v[0] == 1')
-        runner.eq(fourth, 4, 'unalloc loop: v[3] == 4')
-    }: {
-        err -> _
-
-        -> _
-    }
-    runner.eq(v.len(), 4, 'unalloc loop: len 4')
+    runner.eq(wrote, false, 'unalloc loop: no write landed')
+    runner.eq(v.len(), 0, 'unalloc loop: len still 0')
 }
 
-; 2) 遠端下標 1500：1500 > len(0)，必須 err，不得分配、不得抬 len
+; 2) 遠端下標 1500：1500 >= len(0)，必須 err，不得分配、不得抬 len
 t-far-index = () {
     v []u64
     ok-arm = false
@@ -67,7 +65,7 @@ t-far-index = () {
     runner.eq(v.len(), 0, 'far index: len still 0')
 }
 
-; 3) with-len(0) + 跳寫 2：2 > len(0)，err
+; 3) with-len(0) + 跳寫 2：2 >= len(0)，err
 t-withlen0 = () {
     v []u64 = with-len(0)
     ok-arm = false
@@ -110,7 +108,7 @@ t-negative-index = () {
     runner.eq(v.len(), 0, 'negative index: len still 0')
 }
 
-; 5) 恰好等於 len：append 位，等價於 push
+; 5) 恰好等於 len：不再是 append 位 —— err，len 不變（本輪核心回歸）
 t-append-at-len = () {
     v []i64 = with-len(2)
     {
@@ -130,19 +128,11 @@ t-append-at-len = () {
 
         -> _
     }
-    runner.eq(appended, true, 'append-at-len: write at len succeeded')
-    runner.eq(v.len(), 3, 'append-at-len: len lifted to 3')
-    {
-        last ?= v[2]
-        runner.eq(last, 9, 'append-at-len: v[2] == 9')
-    }: {
-        err -> _
-
-        -> _
-    }
+    runner.eq(appended, false, 'append-at-len: write at len must fail')
+    runner.eq(v.len(), 2, 'append-at-len: len unchanged')
 }
 
-; 6) 越過 len 一格：靜默擴容必須消失（本輪的核心回歸）
+; 6) 越過 len 一格：靜默擴容必須消失
 t-jump-is-error = () {
     v []i64 = with-len(2)
     {
@@ -185,14 +175,39 @@ t-push-grows = () {
     }
 }
 
-; 8) 忠實重現 blake2 b-compress 的初始化形態：先 with-len 分配，再界內寫
+; 8) 界內寫：with-len(4) 後寫 [0..4) 全部成功
+t-in-range-write = () {
+    v []i64 = with-len(4)
+    i <- [0..4): {
+        {
+            #{overflow=wrap}
+            v[i] ?= i * 2
+        }: {
+            err -> _
+
+            -> _
+        }
+    }
+    runner.eq(v.len(), 4, 'in-range: len unchanged')
+    {
+        e0 ?= v[0]
+        e3 ?= v[3]
+        runner.eq(e0, 0, 'in-range: v[0] == 0')
+        runner.eq(e3, 6, 'in-range: v[3] == 6')
+    }: {
+        err -> _
+
+        -> _
+    }
+}
+
+; 9) 忠實重現 blake2 b-compress 的初始化形態：先 with-len 分配，再界內寫
 WV [8]u64 = [1, 2, 3, 4, 5, 6, 7, 8]
 
 b-state-like = () (st []u64) {
     v []u64 = with-len(16)
     i <- [0..8): {
         {
-
             #{overflow=wrap}
             v[i] ?= WV[i] * 10
         }: {
@@ -203,7 +218,6 @@ b-state-like = () (st []u64) {
     }
     i <- [0..8): {
         {
-
             #{overflow=wrap}
             v[8 + i] ?= WV[i] + 100
         }: {
@@ -241,7 +255,8 @@ p4, f4 = runner.test('negative-index', t-negative-index)
 p5, f5 = runner.test('append-at-len', t-append-at-len)
 p6, f6 = runner.test('jump-is-error', t-jump-is-error)
 p7, f7 = runner.test('push-grows', t-push-grows)
-p8, f8 = runner.test('blake2-like', t-blake2-like)
+p8, f8 = runner.test('in-range-write', t-in-range-write)
+p9, f9 = runner.test('blake2-like', t-blake2-like)
 runner.summary()
 ff = runner.failed-count()
 {

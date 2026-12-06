@@ -81,14 +81,17 @@ type NodeFact struct {
 	IndexInBounds bool
 
 	// GrowWrite 標記某 IndexExpression 是 place-match 寫主體 `a[i]: { ok -> it = v }`
-	// 的下標。它標記「這是寫主體」，因而多一個合法位置：append 位 `i == len`
-	// （建立下一個元素，等同 push）。所以門控是 `0 <= i <= len`，其餘與讀取
-	// 相同；`i > len` 是錯誤。歷史上它用 `i >= 0` 單條門控並讓 store 擴容到
-	// `i + 1`，`v[5] ?= 7` 會靜默把 len 長到 6，已移除。
+	// 的下標。它**不再改變門控**：寫與讀同一條界 `0 <= i < len`，下標寫只尋址
+	// 已存在的元素，永不增長容器（增長是顯式操作：`push` / `with-len` / `.len = n`）。
+	// 歷史上它先後用過 `i >= 0`（store 擴容到 `i+1`，`v[5] ?= 7` 靜默把 len 長到 6）
+	// 與 `i <= len`（允許 append 位），兩者都已移除。
+	//
+	// 保留這個位只是讓 HIR 仍能區分「寫目標」與「讀取」（dump / 除錯用）；
+	// 降級側已不再讀它。
 	//
 	// 寫入者：parser/lowering.go 在 place-write 主體被識別時（`prep.placeWriteUsed &&
 	// prep.origIdxExpr != nil`）。讀取者：parser/tohir.go 在 KIndex 轉 HIR 時把
-	// 它轉成 hir.FlagGrowWrite，hir2mir 據此走 lowerPlaceWriteSubject。
+	// 它轉成 hir.FlagGrowWrite。
 	GrowWrite bool
 
 	// ModuleConst 標記 LetStatement 為「模組級常量」（可參與常量傳播）。

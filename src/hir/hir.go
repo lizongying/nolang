@@ -211,14 +211,16 @@ const (
 	// "index READ"; that wording was the bug.
 	FlagInBounds uint32 = 1 << 22
 	// FlagGrowWrite marks a place-match write subject `a[i]: { ok -> it = v }`.
-	// A write has exactly one legal position a read does not: the APPEND
-	// position `i == len`, which creates the next element (the same operation as
-	// push). So the gate is `0 <= i <= len` instead of the read rule
-	// `0 <= i < len` — and nothing else. `i > len` is an error.
+	// It no longer changes the gate: a write addresses an element that already
+	// exists, exactly like a read (`0 <= i < len`). Growing a container is a
+	// separate, explicit operation — `push`, `with-len`, or `.len = n`. The flag
+	// survives only so the HIR still distinguishes a write target from a read
+	// when dumping / debugging; lowering ignores it.
 	//
-	// It used to gate on `i >= 0` alone and let the store grow to `i + 1`, so
-	// `v []i64 = with-len(2); v[5] ?= 7` silently produced a six-element
-	// vector: no error, no diagnostic, a length nobody wrote. That is gone.
+	// History: it used to gate on `i >= 0` alone and let the store grow to
+	// `i + 1`, so `v []i64 = with-len(2); v[5] ?= 7` silently produced a
+	// six-element vector. Then it allowed the single append position `i == len`.
+	// Both are gone: no subscript write ever invents a length.
 	FlagGrowWrite uint32 = 1 << 23
 	// FlagTypeDefault marks a KTypeArm of a KTypeMatch that catches every union
 	// member not covered by an explicit type pattern (the `->` default arm).

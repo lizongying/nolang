@@ -699,7 +699,7 @@ t-build-initial-packet = () {
             ->
         }
     }
-    aad []byte
+    aad []byte = with-len(pn-end)
     i <- [0..pn-end): {
         aad[i]: {
             ok -> it = p[i]: {
@@ -712,7 +712,6 @@ t-build-initial-packet = () {
         }
     }
 
-    sealed []byte
     sealed-len = 0
     {
 
@@ -724,6 +723,7 @@ t-build-initial-packet = () {
             ->
         }
     }
+    sealed []byte = with-len(sealed-len)
     i <- [0..sealed-len): {
         sealed[i]: {
             ok -> it = p[pn-end + i]: {

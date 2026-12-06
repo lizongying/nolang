@@ -713,7 +713,9 @@ enc-conn.send-encrypted = (data str) (self, ok bool) {
     ; length = 12 + sealed-n
     #{overflow=wrap}
     payload-len = 12 + sealed-n
-    packet []byte
+    ; 長度必須先定好：下標寫只尋址已存在的元素，不會替你把 len 往上推。
+    #{overflow=wrap}
+    packet []byte = with-len(16 + sealed-n)
 
     packet[0]: {
         ok -> it = (payload-len >> 24) & 255
@@ -820,7 +822,7 @@ enc-conn.recv-encrypted = () (data ?str) {
     ; 提取密文
     #{overflow=wrap}
     sealed-n = payload-len - 12
-    sealed []byte
+    sealed []byte = with-len(sealed-n)
     i <- [0..sealed-n): {
 
         #{overflow=wrap}

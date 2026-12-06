@@ -66,7 +66,7 @@ tdes-enc = (in []byte, n i64, key [24]byte) (out []byte) {
     (blk + 8 <= n) {
 
         ; 提取當前區塊
-        block []byte
+        block []byte = with-len(8)
         i <- [0..8): {
             {
 
@@ -161,7 +161,7 @@ tdes-dec = (in []byte, n i64, key [24]byte) (out []byte) {
     out = with-len(n)
     blk = 0
     (blk < n) {
-        block []byte
+        block []byte = with-len(8)
         i <- [0..8): {
             {
 

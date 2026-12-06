@@ -561,7 +561,7 @@ parse-frames = (buf []byte, pos i64, end i64) (frames [32]frame, count i64) {
 derive-initial-keys = (dst-cid []byte, is-client bool) (key [16]byte, iv [12]byte, hp [16]byte) {
 
     ; 1. Initial Secret = HKDF-Extract(Initial_Salt, dst_cid)
-    initial-salt []byte
+    initial-salt []byte = with-len(20)
     i <- [0..20): {
         initial-salt[i]: {
             ok -> it = QUIC-INITIAL-SALT[i]
@@ -929,7 +929,7 @@ conn.build-initial-packet = (crypto-data []byte) (self, out ?[]byte) {
 
     ; ── 構建未保護的封包 ──
     pos = 0
-    packet []byte = with-cap(QUIC-MAX-PACKET-SIZE)
+    packet []byte = with-len(QUIC-MAX-PACKET-SIZE)
 
     ; 1. 第一位元組: Header Form + Fixed Bit + Initial type + pn-len-1
     ; ⚠️ 2026-11-12 修：原實作只寫 QUIC-LONG-HEADER-FIXED-BIT(0x80)，漏了
@@ -1151,7 +1151,7 @@ conn.build-initial-packet = (crypto-data []byte) (self, out ?[]byte) {
 
         -> _
     }
-    aad []byte
+    aad []byte = with-len(pn-end)
     i <- [0..pn-end): {
         aad[i]: {
             ok -> it = packet[i]: {
@@ -1165,8 +1165,6 @@ conn.build-initial-packet = (crypto-data []byte) (self, out ?[]byte) {
     }
 
     ; Plaintext = packet[pn_end..pos]（PN 之後的影格資料）
-    plain []byte
-
     plain-len = 0
     {
 
@@ -1177,6 +1175,7 @@ conn.build-initial-packet = (crypto-data []byte) (self, out ?[]byte) {
 
         -> _
     }
+    plain []byte = with-len(plain-len)
     i <- [0..plain-len): {
         plain[i]: {
             ok -> it = packet[pn-end + i]: {
@@ -1392,7 +1391,7 @@ conn.recv-initial = () (self, frames [32]frame, count i64, ok bool) {
 
         -> _
     }
-    aad []byte
+    aad []byte = with-len(pn-end)
     i <- [0..pn-end): {
         {
             aad[i] ?= buf[i]
@@ -1414,7 +1413,7 @@ conn.recv-initial = () (self, frames [32]frame, count i64, ok bool) {
 
         -> _
     }
-    sealed []byte
+    sealed []byte = with-len(payload-len)
     i <- [0..payload-len): {
         {
             sealed[i] ?= buf[pn-end + i]

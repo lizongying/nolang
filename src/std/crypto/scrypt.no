@@ -239,14 +239,14 @@ salsa20-8-core = () (block []byte) {
 scrypt-blockmix = (b []byte, r i64) (out []byte) {
 
     #{overflow=wrap}
-    out = with-cap(2 * r * 64)
+    out = with-len(2 * r * 64)
     block-size = 64
 
     #{overflow=wrap}
     total = 2 * r
 
     ; X = B[2r-1]（最後一個 64 位元組區塊）
-    x []byte
+    x []byte = with-len(64)
     i <- [0..64): {
         {
 
@@ -260,7 +260,8 @@ scrypt-blockmix = (b []byte, r i64) (out []byte) {
     }
 
     ; Y 陣列（2r 個 64 位元組區塊）
-    y []byte
+    #{overflow=wrap}
+    y []byte = with-len(total * 64)
 
     ; 逐區塊處理
     i <- [0..total): {
@@ -347,7 +348,7 @@ scrypt-blockmix = (b []byte, r i64) (out []byte) {
 scrypt-romix = (b []byte, n i64, r i64) (out []byte) {
 
     #{overflow=wrap}
-    out = with-cap(2 * r * 64)
+    out = with-len(2 * r * 64)
 
     #{overflow=wrap}
     block-bytes = 128 * r
@@ -356,7 +357,7 @@ scrypt-romix = (b []byte, n i64, r i64) (out []byte) {
     ; 由於記憶體限制，逐塊處理
 
     ; X = B
-    x []byte
+    x []byte = with-len(block-bytes)
     i <- [0..block-bytes): {
         {
             x[i] ?= b[i]
@@ -369,7 +370,8 @@ scrypt-romix = (b []byte, n i64, r i64) (out []byte) {
 
     ; 第一階段：填充 V
     ; V[0] = X, V[i] = BlockMix(V[i-1])
-    v []byte
+    #{overflow=wrap}
+    v []byte = with-len(n * block-bytes)
     i <- [0..block-bytes): {
         {
             v[i] ?= x[i]
@@ -523,7 +525,7 @@ scrypt = (password []byte, salt []byte, n i64, r i64, p i64, key-len i64) (out [
     i <- [0..p): {
 
         ; 提取 B_i
-        b-i []byte
+        b-i []byte = with-len(block-bytes)
         j <- [0..block-bytes): {
             {
 

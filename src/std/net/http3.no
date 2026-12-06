@@ -76,7 +76,7 @@ encode-header = (name str, value str) (buf []byte, n i64) {
     value-bytes = value.to-bytes()
 
     #{overflow=wrap}
-    buf = with-cap(name.len-bytes() + value.len-bytes() + 16)
+    buf = with-len(name.len-bytes() + value.len-bytes() + 16)
 
     ; 字面標頭前綴: 0010 0000（不使用靜態表參考，名稱為字面值）
     buf[pos] = QPACK-LITERAL-PREFIX
@@ -206,18 +206,13 @@ encode-header = (name str, value str) (buf []byte, n i64) {
 ; 返回 n: 編碼寫入 buf 的總位元組數
 ; [encode-headers](#http3.encode-headers)
 encode-headers = (names [16]str, values [16]str, count i64) (buf []byte, n i64) {
-    pos = 0
-
     ; 前綴: 2 位元組（required insert count=0, delta base=0）
+    ; 長度先定好，其餘標頭逐段 push 追加（push 是顯式增長）。
+    buf = with-len(2)
     buf[0] = 0
-
     buf[1] = 0
-    pos = 2
 
     i <- [0..count): {
-        hdr-buf []byte
-        hdr-n = 0
-
         names-i = names[i]: {
             ok -> it
 
@@ -232,28 +227,15 @@ encode-headers = (names [16]str, values [16]str, count i64) (buf []byte, n i64) 
 
         hdr-buf, hdr-n = encode-header(names-i, values-i)
         j <- [0..hdr-n): {
-            {
+            b = hdr-buf[j]: {
+                ok -> it
 
-                #{overflow=wrap}
-                buf[pos + j] ?= hdr-buf[j]
-            }: {
-                err -> _
-
-                -> _
+                -> 0
             }
-        }
-
-        {
-
-            #{overflow=wrap}
-            pos ?= pos + hdr-n
-        }: {
-            err -> _
-
-            -> _
+            buf.push(b)
         }
     }
-    n = pos
+    n = buf.len()
 }
 
 ; 從 buf 的 pos 位置解碼一個標頭
@@ -440,12 +422,21 @@ decode-header = (buf []byte, pos i64) (name str, value str, next-pos i64) {
 ; 返回 n: 編碼後的影格總位元組數
 ; [encode-frame](#http3.encode-frame)
 encode-frame = (frame-type i64, payload []byte) (buf []byte, n i64) {
-    pos = 0
-
     ; 影格類型（varint）
     ft-buf []byte
     ft-n = 0
     ft-buf, ft-n = quic.varint-encode(frame-type)
+
+    ; 影格長度（varint）
+    len-buf []byte
+    len-n = 0
+    len-buf, len-n = quic.varint-encode(payload.len())
+
+    ; 長度必須先定好：下標寫只尋址已存在的元素，不會替你把 len 往上推。
+    #{overflow=wrap}
+    buf = with-len(ft-n + len-n + payload.len())
+
+    pos = 0
     i <- [0..ft-n): {
         {
 
@@ -458,20 +449,9 @@ encode-frame = (frame-type i64, payload []byte) (buf []byte, n i64) {
         }
     }
 
-    {
+    #{overflow=wrap}
+    pos = pos + ft-n
 
-        #{overflow=wrap}
-        pos ?= pos + ft-n
-    }: {
-        err -> _
-
-        -> _
-    }
-
-    ; 影格長度（varint）
-    len-buf []byte
-    len-n = 0
-    len-buf, len-n = quic.varint-encode(payload.len())
     i <- [0..len-n): {
         {
 
@@ -484,15 +464,8 @@ encode-frame = (frame-type i64, payload []byte) (buf []byte, n i64) {
         }
     }
 
-    {
-
-        #{overflow=wrap}
-        pos ?= pos + len-n
-    }: {
-        err -> _
-
-        -> _
-    }
+    #{overflow=wrap}
+    pos = pos + len-n
 
     ; 影格資料
     i <- [0..payload.len()): {
@@ -835,7 +808,8 @@ send-request = (conn quic.conn, method str, path str, host str, body str) (resp 
     body.len-bytes() > 0 -> data-buf, data-n = encode-data-frame(body)
 
     ; ── 合併為串流資料 ──
-    stream-data []byte
+    #{overflow=wrap}
+    stream-data []byte = with-len(hdr-n + data-n)
     stream-pos = 0
     i <- [0..hdr-n): {
 
@@ -860,13 +834,34 @@ send-request = (conn quic.conn, method str, path str, host str, body str) (resp 
 
     ; STREAM 影格: type=0x08 | OFF(0) | LEN | FIN
     ; 0x08 | 0x04(has_off) | 0x02(has_len) | 0x01(fin) = 0x0f
-    pkt []byte
-    pkt-pos = 0
+    ;
+    ; 先算出每一段的長度，再一次性把 pkt 的 len 定好：下標寫只尋址已存在的
+    ; 元素，不會替你把 len 往上推。
 
     ; STREAM 影格類型
     stream-ft []byte
     stream-ft-n = 0
     stream-ft, stream-ft-n = quic.varint-encode(0x0f)
+
+    ; 串流 ID
+    sid-buf []byte
+    sid-n = 0
+    sid-buf, sid-n = quic.varint-encode(stream-id)
+
+    ; Offset = 0
+    off-buf []byte
+    off-n = 0
+    off-buf, off-n = quic.varint-encode(0)
+
+    ; Length
+    len-buf []byte
+    len-n = 0
+    len-buf, len-n = quic.varint-encode(stream-pos)
+
+    #{overflow=wrap}
+    pkt []byte = with-len(stream-ft-n + sid-n + off-n + len-n + stream-pos)
+    pkt-pos = 0
+
     i <- [0..stream-ft-n): {
 
         #{overflow=wrap}
@@ -876,10 +871,6 @@ send-request = (conn quic.conn, method str, path str, host str, body str) (resp 
     #{overflow=wrap}
     pkt-pos ?= pkt-pos + stream-ft-n
 
-    ; 串流 ID
-    sid-buf []byte
-    sid-n = 0
-    sid-buf, sid-n = quic.varint-encode(stream-id)
     i <- [0..sid-n): {
 
         #{overflow=wrap}
@@ -889,10 +880,6 @@ send-request = (conn quic.conn, method str, path str, host str, body str) (resp 
     #{overflow=wrap}
     pkt-pos ?= pkt-pos + sid-n
 
-    ; Offset = 0
-    off-buf []byte
-    off-n = 0
-    off-buf, off-n = quic.varint-encode(0)
     i <- [0..off-n): {
 
         #{overflow=wrap}
@@ -902,10 +889,6 @@ send-request = (conn quic.conn, method str, path str, host str, body str) (resp 
     #{overflow=wrap}
     pkt-pos ?= pkt-pos + off-n
 
-    ; Length
-    len-buf []byte
-    len-n = 0
-    len-buf, len-n = quic.varint-encode(stream-pos)
     i <- [0..len-n): {
 
         #{overflow=wrap}

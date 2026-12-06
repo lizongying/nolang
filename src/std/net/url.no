@@ -877,7 +877,7 @@ url-parse-basic-auth = (header str) (user str, password str) {
     colon < 0 -> return
 
     ; 提取 user 和 password
-    user-bytes []byte
+    user-bytes []byte = with-len(colon)
     j <- [0..colon): {
         {
             user-bytes[j] ?= raw[j]
@@ -894,7 +894,7 @@ url-parse-basic-auth = (header str) (user str, password str) {
 
         -> _
     }
-    pass-bytes []byte
+    pass-bytes []byte = with-len(raw.len() - colon - 1)
     k = 0
 
     j <- [colon + 1..raw.len()): {

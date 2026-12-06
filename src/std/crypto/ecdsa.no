@@ -1079,6 +1079,8 @@ bn-invmod = (a []byte, m []byte) (out [32]byte) {
 ; 返回 r: 輸出點 (X, Y, Z)，96 位元組
 ; [ec-point-double](#ecdsa.ec-point-double)
 ec-point-double = (p []byte) (r []byte) {
+    ; 輸出 Jacobian 三座標：下標寫只尋址已存在的元素，長度必須先定好。
+    r = with-len(96)
 
     ; 如果 Y == 0，返回無窮遠點
     is-zero = 1
@@ -1208,6 +1210,8 @@ ec-point-double = (p []byte) (r []byte) {
 ; q: 被加點（Jacobian 座標，96 位元組）
 ; [ec-point-add](#ecdsa.ec-point-add)
 ec-point-add = (p []byte, q []byte) (r []byte) {
+    ; 輸出 Jacobian 三座標：長度必須先定好，下標寫不增長容器。
+    r = with-len(96)
     x1 = p[0..32]
     y1 = p[32..64]
     z1 = p[64..96]

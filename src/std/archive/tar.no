@@ -519,6 +519,7 @@ builder.add-file = (name str, content []byte) (self) {
 
     ; 寫入檔案內容
     sz = len(content)
+    .ensure(sz)
     i <- [0..sz): {
         {
 
@@ -547,6 +548,7 @@ builder.add-file = (name str, content []byte) (self) {
 
         #{overflow=wrap}
         pad = TAR-BLOCK - rem
+        .ensure(pad)
         j <- [0..pad): {
             {
 
@@ -585,6 +587,7 @@ builder.add-dir = (name str) (self) {
 builder.add-bytes = (name str, content []byte, typ i64) (self) {
     .write-header(name, typ, len(content))
     sz = len(content)
+    .ensure(sz)
     i <- [0..sz): {
         {
 
@@ -613,6 +616,7 @@ builder.add-bytes = (name str, content []byte, typ i64) (self) {
 
         #{overflow=wrap}
         pad = TAR-BLOCK - rem
+        .ensure(pad)
         j <- [0..pad): {
             {
 
@@ -636,6 +640,23 @@ builder.add-bytes = (name str, content []byte, typ i64) (self) {
     }
 }
 
+; 確保 .buf 至少有 .pos + n 個元素
+;
+; 下標寫只尋址已存在的元素，不會替你把 len 往上推；增長一律走 push。builder 的
+; 所有欄位寫入都是「在 .pos 之後按下標填」，所以進入寫入區之前先把長度補齊。
+;
+; n: 從 .pos 起需要的位元組數
+; [ensure](#tar.builder.ensure)
+builder.ensure = (n i64) (self) {
+    #{overflow=wrap}
+    need = .pos + n
+    l = .buf.len()
+    (l < need) {
+        .buf.push(0)
+        l = l + 1
+    }
+}
+
 ; 寫入 512 位元組 header（內部方法）
 ; name: 檔名（寫入標頭偏移 0）
 ; typ: typeflag 字元碼（48=檔案、53=目錄）
@@ -643,6 +664,8 @@ builder.add-bytes = (name str, content []byte, typ i64) (self) {
 ; [write-header](#tar.builder.write-header)
 builder.write-header = (name str, typ i64, sz i64) (self) {
     {
+        ; 整個 header 區先存在，後續欄位才是「界內寫」
+        .ensure(TAR-BLOCK)
 
         ; 清零 header 區
         i <- [0..TAR-BLOCK): {

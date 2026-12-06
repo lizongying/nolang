@@ -5775,10 +5775,9 @@ func (p *Parser) emitSubjectMatchPlain(prep *subjectMatchPrep) Expression {
 					Index: &Identifier{Token: tok, Value: idxTempName},
 				}
 				// 借用原節點（bounds 分析已證明）的 InBounds 事實；寫入主體另
-				// 標「這是寫主體」：寫比讀多一個合法位置（append 位 `i == len`，
-				// 等同 push），hir2mir 據此走 lowerPlaceWriteSubject。與
-				// emitSubjectMatchHIR 逐條對應，少了它兩軌在 MIR 上分叉
-				// （mir/d9_write_bce_test.go 會紅）。
+				// 標「這是寫主體」，但**不改變門控**：寫與讀同一條界
+				// `0 <= i < len`，下標寫不增長容器。與 emitSubjectMatchHIR
+				// 逐條對應，少了它兩軌在 MIR 上分叉（mir/d9_write_bce_test.go 會紅）。
 				//
 				// 純提升（無 place-write）的讀取**不得**標：它不是寫主體。
 				if p.sem != nil {

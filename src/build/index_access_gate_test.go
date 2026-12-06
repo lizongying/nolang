@@ -185,12 +185,11 @@ func TestProvenIndexStoreEmitsNoGrowthApparatus(t *testing.T) {
 	}
 }
 
-// indexGrowthSemanticsSource exercises every branch of the `%vec` element-store
-// guard, so the gate below fails loudly if a fast path ever swallows a growth
-// or, conversely, lets a write invent a length.
+// indexGrowthSemanticsSource exercises every branch of the subscript-write gate,
+// so the gate below fails loudly if a write ever invents a length.
 //
 //  1. 下標在當前長度內           -> 直接存，長度不變
-//  2. 下標等於當前長度（append 位）-> 擴容並把 len 提到 idx+1
+//  2. 下標等於當前長度（append 位）-> err，len 不變（增長只能 push / with-len）
 //  3. 下標遠超長度（1500）       -> err，len 不變（不得靜默跳到 1501）
 //  4. 借來的視圖（str.bytes()）寫在自己長度內 -> 不擴容、不改 len、寫回原字串
 const indexGrowthSemanticsSource = `mk = (a str) (out str) {
@@ -205,8 +204,16 @@ run = () (r ?no) {
     a[1] ?= 20
     print('1 len={a.len()}')
 
-    a[2] ?= 30
-    print('2 len={a.len()}')
+    appended = false
+    {
+        a[2] ?= 30
+        appended = true
+    }: {
+        err -> _
+
+        -> _
+    }
+    print('2 len={a.len()} appended={appended}')
 
     b []i64 = with-len(1)
     b[0] ?= 1
@@ -227,23 +234,21 @@ run = () (r ?no) {
     v[0] ?= 90
     print('4 len={v.len()} n={n} s={s}')
 
-    x ?= a[2]
-    print('5 {x}')
+    print('5 {a.len()}')
 }
 
 run() (_)
 `
 
-// TestIndexStoreGrowthSemanticsUnchanged pins the SEMANTICS of the store guard
-// while its cost is being removed.
+// TestSubscriptWriteNeverInventsALength pins the SEMANTICS of the write gate.
 //
-// Dropping the `len <= cap` half of the fast-path condition is only safe because
-// `len` already means "this many elements exist", so `idx < len` alone guarantees
-// the store lands inside the buffer. The growth behaviour itself must not move:
-// an index AT `len` still appends (one element), an index PAST `len` is an error
-// rather than a silent jump, and a borrowed view still writes through to the
-// storage it aliases without touching its own length.
-func TestIndexStoreGrowthSemanticsUnchanged(t *testing.T) {
+// A subscript — read or write — addresses an element that already exists:
+// `0 <= i < len`. The store fast path `idx < len` is safe because `len` already
+// means "this many elements exist"; nothing grows on a subscript write. Growth
+// is explicit (`push` / `with-len` / `.len = n`), so an index AT `len` is an
+// error exactly like one past it, and a borrowed view still writes through to
+// the storage it aliases without touching its own length.
+func TestSubscriptWriteNeverInventsALength(t *testing.T) {
 	if err := CheckToolchain("clang"); err != nil {
 		t.Skipf("no C toolchain: %v", err)
 	}
@@ -269,12 +274,12 @@ func TestIndexStoreGrowthSemanticsUnchanged(t *testing.T) {
 	// so writing its first byte must land in the string itself — `s` becomes
 	// `Zbcdef` — while the view's own length stays 6.
 	const want = `1 len=2
-2 len=3
+2 len=2 appended=false
 3 len=1 jumped=false
 4 len=6 n=6 s=Zbcdef
-5 30
+5 2
 `
 	if got := string(out); got != want {
-		t.Fatalf("vec element-store growth semantics changed.\nwant:\n%s\ngot:\n%s", want, got)
+		t.Fatalf("subscript-write semantics changed.\nwant:\n%s\ngot:\n%s", want, got)
 	}
 }

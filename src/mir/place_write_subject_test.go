@@ -3,24 +3,25 @@ package mir
 // place_write_subject_test.go — place-match 寫主體（`a[i]: { ok -> it = v }`）
 // 的 MIR 級回歸。
 //
-// 規則：寫比讀多**一個**合法位置 —— append 位 `i == len`（建立下一個元素，
-// 等同 push）。除此之外與讀取同一條界：
+// 規則：寫與讀**同一條界**，沒有 append 位。
 //
-//	ok  iff  0 <= i <= len        （寫主體）
-//	ok  iff  0 <= i <  len        （讀取）
+//	ok  iff  0 <= i < len        （讀取與寫主體共用）
 //
-// `i > len` 是程式錯誤，走 err（code.index-out）。歷史上寫主體的門控是
-// `i >= 0`，於是 `v []i64 = with-len(2); v[5] ?= 7` 靜默把 len 長到 6 ——
-// 沒有錯誤、沒有診斷、出現一個沒人寫過的長度。本檔釘住它不再發生。
+// 下標寫只尋址已存在的元素，永不增長容器。增長是顯式操作（`push` /
+// `with-len` / `.len = n`）。`i == len` 與 `i > len` 都是程式錯誤，走 err
+// （code.index-out），len 不變。
+//
+// 歷史：門控先是 `i >= 0`（store 擴容到 i+1，`v[5] ?= 7` 靜默把 len 長到 6），
+// 再是 `0 <= i <= len`（允許 append 位）。兩者都已移除 —— 寫主體現在直接走
+// lowerSafeIndexAt，與讀共用 idx.* 塊。
 //
 // 兩條不變量：
-//   - slice 寫主體（非可證下標）：必須走 pwo.* 塊（ok 條件含 `idx <= len`），
-//     且不得出現純讀語義的 idx.* 塊（那會連 append 位一起判越界）。
-//   - 固定陣列寫主體（非可證下標）：走 idx.* 塊 —— 定長陣列沒有 append 位。
+//   - 寫主體（非可證下標）必須走 idx.* 塊，且不得再出現 pwo.* 這套寫專用門控。
+//   - 門控比較用 `<`，不是 `<=`：出現 `<=` 就意味著 append 位又回來了。
 
 import "testing"
 
-func TestPlaceWriteSubjectAllowsAppendPositionOnly(t *testing.T) {
+func TestPlaceWriteSubjectSharesTheReadGate(t *testing.T) {
 	src := `foo = (v []i64) () {
     v[3]: {
         ok -> it = 7
@@ -32,15 +33,14 @@ main = () {
     foo(w)
 }`
 	m := lowerSrc(t, src)
-	if !hasBlockNamed(m, "pwo.ok") || !hasBlockNamed(m, "pwo.none") || !hasBlockNamed(m, "pwo.merge") {
-		t.Fatalf("slice place-write subject did not lower via lowerPlaceWriteSubject (missing pwo.ok/pwo.none/pwo.merge)")
+	if !hasBlockNamed(m, "idx.ok") || !hasBlockNamed(m, "idx.none") || !hasBlockNamed(m, "idx.merge") {
+		t.Fatalf("place-write subject did not lower via lowerSafeIndexAt (missing idx.ok/idx.none/idx.merge)")
 	}
-	if hasBlockNamed(m, "idx.ok") || hasBlockNamed(m, "idx.none") || hasBlockNamed(m, "idx.merge") {
-		t.Fatalf("slice place-write subject used the read gate (idx.*); the append position `i == len` must stay legal for a write")
+	if hasBlockNamed(m, "pwo.ok") || hasBlockNamed(m, "pwo.read") || hasBlockNamed(m, "pwo.zero") {
+		t.Fatalf("place-write subject still uses a write-specific gate (pwo.*); read and write must share one predicate")
 	}
-	// The gate must compare against len with `<=` (append allowed) and `>= 0`.
-	if mirCountOp(m, OpLe) == 0 {
-		t.Fatalf("slice place-write subject never compares idx <= len; a jump write would be accepted again")
+	if mirCountOp(m, OpLe) != 0 {
+		t.Fatalf("place-write subject compares with `<=`; the append position `i == len` must be an error again")
 	}
 }
 
@@ -62,6 +62,6 @@ main = () {
 		t.Fatalf("fixed-array place-write subject lost the lowerSafeIndex blocks")
 	}
 	if hasBlockNamed(m, "pwo.ok") {
-		t.Fatalf("fixed-array place-write subject wrongly routed to the append-aware write gate")
+		t.Fatalf("fixed-array place-write subject wrongly routed to a write-specific gate")
 	}
 }

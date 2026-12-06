@@ -798,6 +798,15 @@ send-raw = (fd fd, ct i64, data []byte) {
 ; [append-hs](#tls.conn.append-hs)
 conn.append-hs = (data []byte) (self) {
     n = data.len()
+    ; hs-buf 的邏輯長度是 .hs-buf-len，真實 len 可能落後；下標寫只尋址已存在
+    ; 的元素，所以先把它補齊到 .hs-buf-len + n（push 是顯式增長）。
+    #{overflow=wrap}
+    hs-need = .hs-buf-len + n
+    hs-l = .hs-buf.len()
+    (hs-l < hs-need) {
+        .hs-buf.push(0)
+        hs-l = hs-l + 1
+    }
     i <- [0..n): {
 
         #{overflow=wrap}
@@ -826,6 +835,15 @@ conn.append-hs = (data []byte) (self) {
 ; n: 要追加的位元組數
 ; [append-hs-from](#tls.conn.append-hs-from)
 conn.append-hs-from = (buf []byte, offset i64, n i64) (self) {
+    ; hs-buf 的邏輯長度是 .hs-buf-len，真實 len 可能落後；下標寫只尋址已存在
+    ; 的元素，所以先把它補齊到 .hs-buf-len + n（push 是顯式增長）。
+    #{overflow=wrap}
+    hs-need = .hs-buf-len + n
+    hs-l = .hs-buf.len()
+    (hs-l < hs-need) {
+        .hs-buf.push(0)
+        hs-l = hs-l + 1
+    }
     i <- [0..n): {
 
         #{overflow=wrap}
@@ -5628,6 +5646,15 @@ server-conn {
 ; [append-hs](#tls.server-conn.append-hs)
 server-conn.append-hs = (data []byte) (self) {
     n = data.len()
+    ; hs-buf 的邏輯長度是 .hs-buf-len，真實 len 可能落後；下標寫只尋址已存在
+    ; 的元素，所以先把它補齊到 .hs-buf-len + n（push 是顯式增長）。
+    #{overflow=wrap}
+    hs-need = .hs-buf-len + n
+    hs-l = .hs-buf.len()
+    (hs-l < hs-need) {
+        .hs-buf.push(0)
+        hs-l = hs-l + 1
+    }
     i <- [0..n): {
 
         #{overflow=wrap}
@@ -5656,6 +5683,15 @@ server-conn.append-hs = (data []byte) (self) {
 ; n: 要追加的位元組數
 ; [append-hs-from](#tls.server-conn.append-hs-from)
 server-conn.append-hs-from = (buf []byte, offset i64, n i64) (self) {
+    ; hs-buf 的邏輯長度是 .hs-buf-len，真實 len 可能落後；下標寫只尋址已存在
+    ; 的元素，所以先把它補齊到 .hs-buf-len + n（push 是顯式增長）。
+    #{overflow=wrap}
+    hs-need = .hs-buf-len + n
+    hs-l = .hs-buf.len()
+    (hs-l < hs-need) {
+        .hs-buf.push(0)
+        hs-l = hs-l + 1
+    }
     i <- [0..n): {
 
         #{overflow=wrap}

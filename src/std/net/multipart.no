@@ -579,7 +579,9 @@ multipart-writer.write-encrypted-file = (name str, filename str, content-type st
 
     ; 將 IV + 密文轉為 Base64 字串
     ; 格式: base64(iv || sealed)
-    combined []byte
+    sealed-n = sealed.len()
+    #{overflow=wrap}
+    combined []byte = with-len(12 + sealed-n)
     i <- [0..12): {
         combined[i]: {
             ok -> it = iv[i]: {
@@ -591,7 +593,6 @@ multipart-writer.write-encrypted-file = (name str, filename str, content-type st
             -> _
         }
     }
-    sealed-n = sealed.len()
     i <- [0..sealed-n): {
 
         #{overflow=wrap}
@@ -639,7 +640,9 @@ multipart-writer.write-encrypted-field = (name str, value str, key [32]byte, iv 
     sealed = aes-gcm.seal-256(key, iv, aad, plain)
 
     ; 將 IV + 密文轉為 Base64
-    combined []byte
+    sealed-n = sealed.len()
+    #{overflow=wrap}
+    combined []byte = with-len(12 + sealed-n)
     i <- [0..12): {
         combined[i]: {
             ok -> it = iv[i]: {
@@ -651,7 +654,6 @@ multipart-writer.write-encrypted-field = (name str, value str, key [32]byte, iv 
             -> _
         }
     }
-    sealed-n = sealed.len()
     i <- [0..sealed-n): {
 
         #{overflow=wrap}
@@ -709,10 +711,9 @@ multipart-decrypt-field = (encrypted-data str, key [32]byte, aad []byte) (plain 
     }
 
     ; 提取密文+tag
-    sealed []byte
-
     #{overflow=wrap}
     sealed-n = raw.len() - 12
+    sealed []byte = with-len(sealed-n)
     i <- [0..sealed-n): {
 
         #{overflow=wrap}

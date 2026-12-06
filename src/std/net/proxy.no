@@ -267,7 +267,7 @@ proxy-tls-dial = (proxy-host str, proxy-port i64, target-host str, target-port i
             }
 
             ; 生成 premaster secret
-            premaster []byte
+            premaster []byte = with-len(48)
 
             premaster[0]: {
                 ok -> it = 0x03
@@ -379,7 +379,7 @@ config.tls-connect = (target-host str, target-port i64) (tc ?tls.conn) {
                 c.close()
                 return
             }
-            premaster []byte
+            premaster []byte = with-len(48)
 
             premaster[0]: {
                 ok -> it = 0x03
@@ -475,7 +475,11 @@ socks5-connect = (proxy-host str, proxy-port i64, target-host str, target-port i
     fd < 0 -> return
 
     ; 1. 握手 — 方法協商
-    req []byte
+    ; 長度必須先定好：下標寫只尋址已存在的元素，不會替你把 len 往上推。
+    use-auth = username.len-bytes() > 0
+    req-n = 3
+    use-auth -> req-n = 4
+    req []byte = with-len(req-n)
 
     req[0]: {
         ok -> it = SOCKS5-VERSION
@@ -519,10 +523,9 @@ socks5-connect = (proxy-host str, proxy-port i64, target-host str, target-port i
     }
 
     ; SOCKS5 握手是二進位位元組流，必須 1:1 拷貝（見 §5.2 #88）。
-    ; `[]byte` 的 `len` 在寫入索引 i 之後就是 i+1（實測：寫 0..2 ⇒ len = 3），
-    ; 所以這裡**不能**再 `+ 1`：舊寫法 `req.len() + 1` 會多送一個 0x00
-    ; （無認證時送 4 位元組、認證時送 5 位元組），對端若嚴格按 RFC1928 讀
-    ; 第 3 / 4 位元組就會讀到垃圾。test-std/src/proxy.no 的 §9 §10 釘住這條。
+    ; 長度由上面的 with-len(req-n) 決定（無認證 3 位元組、認證 4 位元組），
+    ; `req.len()` 因此恰好是實際位元組數，不需要也不再允許靠「寫入索引把 len
+    ; 撐大」來定長 —— 那條路已經移除。test-std/src/proxy.no 的 §9 §10 釘住這條。
     req-str-opt = req.to-str()
     req-str str = ''
     req-str-opt: {
@@ -558,7 +561,9 @@ socks5-connect = (proxy-host str, proxy-port i64, target-host str, target-port i
 
     ; 如果需要用戶名/密碼認證
     method == SOCKS5-METHOD-USER-PASS -> {
-        auth-req []byte
+        ; 長度 = VER + ULEN + uname + PLEN + passwd
+        #{overflow=wrap}
+        auth-req []byte = with-len(3 + username.len-bytes() + password.len-bytes())
         pos = 0
 
         auth-req[pos]: {
@@ -657,7 +662,9 @@ socks5-connect = (proxy-host str, proxy-port i64, target-host str, target-port i
     }
 
     ; 2. 連接請求
-    conn-req []byte
+    ; 長度 = VER + CMD + RSV + ATYP + 域名長度 + 域名 + 埠(2)
+    #{overflow=wrap}
+    conn-req []byte = with-len(7 + target-host.len-bytes())
     pos = 0
 
     conn-req[pos]: {

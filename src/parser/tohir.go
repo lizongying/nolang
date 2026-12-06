@@ -2190,13 +2190,11 @@ func (c *hirConv) emitSubjectMatchWrappersHIR(prep *subjectMatchPrep, inner int3
 				if c.sem.IndexIsInBounds(prep.origMatched) {
 					c.sem.SetIndexInBounds(subjValue, true)
 				}
-				// This fresh node is the WRITE subject of a place match. A write
-				// has one extra legal position — the append position
-				// `i == len` — so hir2mir routes it to
-				// lowerPlaceWriteSubject (`0 <= i <= len`) instead of the read
-				// gate (`0 <= i < len`). `i > len` is an error: a write never
-				// invents a length. Only growable containers get this; a fixed
-				// array has no append position and keeps the read rule.
+				// This fresh node is the WRITE subject of a place match. It takes
+				// the SAME gate as a read (`0 <= i < len`): a subscript write
+				// addresses an element that already exists and never grows the
+				// container. `i == len` and `i > len` are both errors. Growing is
+				// explicit (`push` / `with-len` / `.len = n`).
 				// A promotion-only temp is a READ: it must keep `0 <= i < len`.
 				if prep.placeWriteUsed {
 					c.sem.SetGrowWrite(subjValue, true)
