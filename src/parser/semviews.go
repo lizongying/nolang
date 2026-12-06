@@ -154,6 +154,9 @@ func BuildSemViews(prog *Program, cfg SemRebuildConfig) {
 	// IndexInBounds。不補的話 ASTToHIR 少掉 hir.FlagGrowWrite，
 	// TestBuildSemViewsMatchesFreshParse 的 HIR 對拍會抓到（std/heap.no 三處
 	// `?=` 寫目標 → 3 × 15 bytes 分叉）。
+	//
+	// 該旗標現在只決定寫主體多一個合法位置（append 位 `i == len`），但仍要
+	// 逐位元還原：HIR 是內容定址的，少一位就與 fresh parse 對不上。
 	rebuildGrowWriteFacts(prog)
 
 	// `?T` 推斷（`TypeFacts.InferredType` + `FuncVarTypes`）。與 ParseProgram

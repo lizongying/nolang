@@ -6252,9 +6252,14 @@ func (l *lowerer) lowerNestedSafeIndex(id, outerID, idxID int32) ValueID {
 
 // lowerIndexReadWith applies the read-side dispatch for `arrV[idxV]` once the
 // element type is known: a consumer that wants an option gets a bounds-checked
-// read (UTF-8 receiver / grow-write / plain safe index), anything else gets a
-// bare OpIndex. It is the KIndex case's own tail, factored out so the nested
-// subscript path uses the identical rules.
+// read (UTF-8 receiver / plain safe index), anything else gets a bare OpIndex.
+// It is the KIndex case's own tail, factored out so the nested subscript path
+// uses the identical rules.
+//
+// There is one write-side difference and it is not about cost: a write subject
+// may also land on the APPEND position `i == len`, which creates the next
+// element (the same operation as push). See lowerPlaceWriteSubject; `i > len`
+// is an error, so a write never invents a length.
 func (l *lowerer) lowerIndexReadWith(id int32, arrV, idxV ValueID, elemT TypeID, promotedFrom string) ValueID {
 	inBounds := l.pkg.Node(id).Has(hir.FlagInBounds)
 	if l.hintIsOption() {
@@ -6262,7 +6267,7 @@ func (l *lowerer) lowerIndexReadWith(id int32, arrV, idxV ValueID, elemT TypeID,
 			return l.lowerSafeUTF8Index(arrV, idxV, elemT, l.typeHint, inBounds, id)
 		}
 		if l.pkg.Node(id).Has(hir.FlagGrowWrite) && !inBounds && l.isGrowableContainer(arrV) {
-			return l.lowerGrowWriteIndex(arrV, idxV, elemT, l.typeHint, id)
+			return l.lowerPlaceWriteSubject(arrV, idxV, elemT, l.typeHint, id)
 		}
 		return l.lowerSafeIndexAt(arrV, idxV, elemT, l.typeHint, inBounds, id)
 	}
@@ -6387,6 +6392,100 @@ func (l *lowerer) lowerSafeIndexAt(arrV, idxV ValueID, elemT, optT TypeID, inBou
 	return sink
 }
 
+// lowerPlaceWriteSubject lowers the match SUBJECT of a place-match write on a
+// growable container: `a[i]: { ok -> it = v / -> _ }` where `a` is a slice/vec.
+//
+// A write has exactly ONE legal position a read does not: the append position
+// `i == len`, which creates the next element — the same operation `push`
+// performs. So the gate is
+//
+//	ok  iff  0 <= i <= len
+//
+// and nothing more. `i > len` is a program error and yields err
+// (code.index-out): a write never INVENTS a length. It used to gate on `i >= 0`
+// alone and let ensureVecBuffer grow to `i+1`, so
+// `v []i64 = with-len(2); v[5] ?= 7` silently produced a six-element vector —
+// no error, no diagnostic, a length nobody wrote. That is gone.
+//
+// The ok payload is a REAL read when the slot exists (`i < len`). At the append
+// position there is nothing to read yet, so it is elemT's zero — which is
+// exactly what the freshly grown slot will hold, so a read-modify-write arm
+// (`ok -> it = it + 1`) sees the same value the store is about to overwrite.
+//
+// (The read arm also makes the ok payload correct for `[]?T`, where the element
+// already IS the option: it goes into the sink unwrapped, because a second wrap
+// would read the option struct as its payload.)
+func (l *lowerer) lowerPlaceWriteSubject(arrV, idxV ValueID, elemT, optT TypeID, site int32) ValueID {
+	i64T := l.b.Type("i64")
+	boolT := l.b.Type("bool")
+	if i64T == l.voidType || boolT == l.voidType {
+		return l.lowerSafeIndexAt(arrV, idxV, elemT, optT, false, site)
+	}
+	sink := l.b.EmitInt(OpConst, optT, 0, "") // nil: tag=1, zero payload
+	zero := l.b.EmitInt(OpConst, i64T, 0, "")
+	nonneg := l.b.Emit(OpGe, boolT, []ValueID{idxV, zero}, "")
+	n := l.b.Emit(OpLen, i64T, []ValueID{arrV}, "")
+	if n == NoVal {
+		return l.lowerSafeIndexAt(arrV, idxV, elemT, optT, false, site)
+	}
+	notPast := l.b.Emit(OpLe, boolT, []ValueID{idxV, n}, "")
+	okCond := l.b.Emit(OpAnd, boolT, []ValueID{nonneg, notPast}, "")
+
+	okBlk := l.b.NewBlock("pwo.ok")
+	noneBlk := l.b.NewBlock("pwo.none")
+	mergeBlk := l.b.NewBlock("pwo.merge")
+	l.b.Terminate(OpCondBr, []ValueID{okCond}, []BlockID{okBlk, noneBlk}, "")
+
+	l.b.SetBlock(okBlk)
+	optElem := false
+	if et := l.mod.Type(elemT); et != nil && et.Kind == KindOption && elemT == optT {
+		optElem = true
+	}
+	fill := func(v ValueID) {
+		if v == NoVal {
+			return
+		}
+		if optElem {
+			l.b.EmitMoveInto(sink, l.cloneOptionElem(optT, v))
+			return
+		}
+		l.b.EmitMoveInto(sink, l.b.EmitOptionWrap(optT, 0, v))
+	}
+	curBlk := okBlk
+	inRange := l.b.Emit(OpLt, boolT, []ValueID{idxV, n}, "")
+	readBlk := l.b.NewBlock("pwo.read")
+	zeroBlk := l.b.NewBlock("pwo.zero")
+	joinBlk := l.b.NewBlock("pwo.join")
+	l.b.Terminate(OpCondBr, []ValueID{inRange}, []BlockID{readBlk, zeroBlk}, "")
+
+	l.b.SetBlock(readBlk)
+	fill(l.b.Emit(OpIndex, elemT, []ValueID{arrV, idxV}, ""))
+	l.b.Terminate(OpBr, nil, []BlockID{joinBlk}, "")
+
+	l.b.SetBlock(zeroBlk)
+	fill(l.b.EmitInt(OpConst, elemT, 0, ""))
+	l.b.Terminate(OpBr, nil, []BlockID{joinBlk}, "")
+
+	l.b.SetBlock(joinBlk)
+	curBlk = joinBlk
+	if l.mod.Block(curBlk).Term == nil {
+		l.b.Terminate(OpBr, nil, []BlockID{mergeBlk}, "")
+	}
+
+	// Out of range (negative, or past the append position) yields err —— 與讀取
+	// 側同一條錯誤（code.index-out），並帶上下標自己的位置。
+	l.b.SetBlock(noneBlk)
+	if l.mod.Block(noneBlk).Term == nil {
+		if ev := l.indexOutOfRangeErr(optT, site); ev != NoVal {
+			l.b.EmitMoveInto(sink, ev)
+		}
+		l.b.Terminate(OpBr, nil, []BlockID{mergeBlk}, "")
+	}
+
+	l.b.SetBlock(mergeBlk)
+	return sink
+}
+
 // indexOutOfRangeErr builds the `?T` value an out-of-range subscript yields:
 // `err('index out of range', code.index-out)` carrying the subscript's own
 // file:line:col. Returns NoVal when std's structured err is not linked (the
@@ -6445,9 +6544,9 @@ func (l *lowerer) codeValueByName(name string) ValueID {
 
 // isGrowableContainer reports whether indexing v targets a GROWABLE container
 // (slice/vec — the %vec { len, cap, data } triple) as opposed to a fixed-size
-// array. Only growable containers may take a grow-write (FlagGrowWrite): a
-// fixed array cannot extend, so its place-write keeps the read-style bounds
-// check (mir/d9_write_bce_test.go).
+// array. Only a growable container has an append position, so only its write
+// subject may use `0 <= i <= len`; a fixed array cannot extend and keeps the
+// read rule `0 <= i < len` (mir/d9_write_bce_test.go).
 func (l *lowerer) isGrowableContainer(v ValueID) bool {
 	if v <= NoVal {
 		return false
@@ -6468,100 +6567,6 @@ func (l *lowerer) isGrowableContainer(v ValueID) bool {
 	}
 	ty := l.mod.Type(t)
 	return ty != nil && ty.Kind == KindSlice
-}
-
-// lowerGrowWriteIndex lowers the match SUBJECT of a place-match WRITE on a
-// growable container: `a[i]: { ok -> it = v / -> _ }` where `a` is a slice.
-//
-// The read-side subject (lowerSafeIndex) gates ok on `0 <= i < len`. For a
-// WRITE that is wrong: the ok arm's store (`a[i] = it`) grows/allocates the
-// vec via codegen's ensureVecBuffer, so the only genuinely invalid index is a
-// negative one — gating on len makes every write into an unallocated vec
-// (len=0) take the nil path and the write is silently lost (the "未分配 vec
-// option 写丢失" bug class, seen as blake2's `v []u64` hashes going wrong).
-//
-// The ok payload used to be a hard-coded ZERO of elemT, on the grounds that it
-// is dead: the place-write rewrite rebinds `it` to the value being written
-// (`it = __place`). That reasoning is now void — the rewrite assigns through
-// `it` itself, and an arm may legitimately READ it first
-// (`ok -> it = it + 1` is a read-modify-write). With a zero payload that read
-// returned the zero value for every element: `[5,6,7]` became `[1,1,1]`, and a
-// `[]?str` element read as the empty string.
-//
-// The payload is therefore a REAL read, but only where a slot exists: this path
-// gates on `i >= 0` alone (see above), so on an unallocated vec the data
-// pointer is still null at subject-evaluation time and a read would deref null.
-// Guard it with `i < len` and fall back to elemT's zero — which is exactly what
-// a freshly grown slot holds, so the write path keeps its old behaviour.
-func (l *lowerer) lowerGrowWriteIndex(arrV, idxV ValueID, elemT, optT TypeID, site int32) ValueID {
-	i64T := l.b.Type("i64")
-	boolT := l.b.Type("bool")
-	if i64T == l.voidType || boolT == l.voidType {
-		return l.lowerSafeIndexAt(arrV, idxV, elemT, optT, false, site)
-	}
-	sink := l.b.EmitInt(OpConst, optT, 0, "") // nil: tag=1, zero payload
-	zero := l.b.EmitInt(OpConst, i64T, 0, "")
-	nonneg := l.b.Emit(OpGe, boolT, []ValueID{idxV, zero}, "")
-
-	okBlk := l.b.NewBlock("gwo.ok")
-	noneBlk := l.b.NewBlock("gwo.none")
-	mergeBlk := l.b.NewBlock("gwo.merge")
-	l.b.Terminate(OpCondBr, []ValueID{nonneg}, []BlockID{okBlk, noneBlk}, "")
-
-	l.b.SetBlock(okBlk)
-	// `[]?T`: the element already IS the option, so it goes into the sink
-	// unwrapped (a second wrap would read the option struct as its payload).
-	optElem := false
-	if et := l.mod.Type(elemT); et != nil && et.Kind == KindOption && elemT == optT {
-		optElem = true
-	}
-	fill := func(v ValueID) {
-		if v == NoVal {
-			return
-		}
-		if optElem {
-			l.b.EmitMoveInto(sink, l.cloneOptionElem(optT, v))
-			return
-		}
-		l.b.EmitMoveInto(sink, l.b.EmitOptionWrap(optT, 0, v))
-	}
-	curBlk := okBlk
-	if n := l.b.Emit(OpLen, i64T, []ValueID{arrV}, ""); n != NoVal {
-		inRange := l.b.Emit(OpLt, boolT, []ValueID{idxV, n}, "")
-		readBlk := l.b.NewBlock("gwo.read")
-		zeroBlk := l.b.NewBlock("gwo.zero")
-		joinBlk := l.b.NewBlock("gwo.join")
-		l.b.Terminate(OpCondBr, []ValueID{inRange}, []BlockID{readBlk, zeroBlk}, "")
-
-		l.b.SetBlock(readBlk)
-		fill(l.b.Emit(OpIndex, elemT, []ValueID{arrV, idxV}, ""))
-		l.b.Terminate(OpBr, nil, []BlockID{joinBlk}, "")
-
-		l.b.SetBlock(zeroBlk)
-		fill(l.b.EmitInt(OpConst, elemT, 0, ""))
-		l.b.Terminate(OpBr, nil, []BlockID{joinBlk}, "")
-
-		l.b.SetBlock(joinBlk)
-		curBlk = joinBlk
-	} else {
-		fill(l.b.EmitInt(OpConst, elemT, 0, ""))
-	}
-	if l.mod.Block(curBlk).Term == nil {
-		l.b.Terminate(OpBr, nil, []BlockID{mergeBlk}, "")
-	}
-
-	// The none arm (negative index) yields err —— 負下標同樣是程式錯誤，與
-	// 讀取側的越界語義一致（先前只讓 slot 停在 nil）。
-	l.b.SetBlock(noneBlk)
-	if l.mod.Block(noneBlk).Term == nil {
-		if ev := l.indexOutOfRangeErr(optT, site); ev != NoVal {
-			l.b.EmitMoveInto(sink, ev)
-		}
-		l.b.Terminate(OpBr, nil, []BlockID{mergeBlk}, "")
-	}
-
-	l.b.SetBlock(mergeBlk)
-	return sink
 }
 
 // isUTF8IndexReceiver reports whether indexing v must go through the UTF-8
@@ -10857,12 +10862,15 @@ func (l *lowerer) lowerExpr(id int32) ValueID {
 				// raw address (garbage or a fault when the index is out of
 				// range), which is the documented contract of the flag.
 				//
-				// GROW-WRITES ARE EXEMPT. `v[i] = x` on a growable container is
-				// a WRITE whose guard also decides whether the backing buffer
-				// exists at all (an unallocated vec has data == 0); skipping it
-				// would deref null rather than skip a comparison. That guard
-				// lives on the store side (codegen.emitIndexStore), which does
-				// honour the flag for the capacity/growth half.
+				// WRITE SUBJECTS ON GROWABLE CONTAINERS ARE EXEMPT. A place-match
+				// subject `a[i]: {...}` is the gate in front of a STORE, and that
+				// store's guard also decides whether the backing buffer exists at
+				// all (an unallocated vec has data == 0). Skipping the gate would
+				// hand the ok arm an index it never validated, and the write would
+				// deref null rather than skip a comparison. Keeping those subjects
+				// checked also keeps error POSITIONS where they were
+				// (build/error_position_gate_test.go). A fixed array has no
+				// buffer to allocate, so it takes the elision like any read.
 				if NoBoundsCheck() &&
 					(inBounds || !l.isGrowableContainer(arrV) || !l.pkg.Node(id).Has(hir.FlagGrowWrite)) {
 					inBounds = true
@@ -10870,14 +10878,13 @@ func (l *lowerer) lowerExpr(id int32) ValueID {
 				if l.isUTF8IndexReceiver(arrV) {
 					return l.lowerSafeUTF8Index(arrV, idxV, elemT, l.typeHint, inBounds, id)
 				}
-				// D9 grow-write：place-match 写主体（FlagGrowWrite）落在可增长
-				// 容器（slice/vec）上时，ok 判定改用写语义 `i >= 0`——ok 臂里的
-				// store 会经 codegen 的 ensureVecBuffer 分配/扩容，len 门控只会
-				// 让未分配 vec（len=0）的每次写都判越界而静默丢失。可证界内
-				// （inBounds）时 buffer 必非空，走 lowerSafeIndex 快路同样满足
-				// 写语义（且不重发 gwo.* 块）。
+				// A place-match write subject on a GROWABLE container may also
+				// use the append position `i == len` (creating the next element,
+				// like push) — but not one step further: `i > len` is an error,
+				// so a write never invents a length. Fixed arrays have no append
+				// position and keep the read rule.
 				if l.pkg.Node(id).Has(hir.FlagGrowWrite) && !inBounds && l.isGrowableContainer(arrV) {
-					return l.lowerGrowWriteIndex(arrV, idxV, elemT, l.typeHint, id)
+					return l.lowerPlaceWriteSubject(arrV, idxV, elemT, l.typeHint, id)
 				}
 				return l.lowerSafeIndexAt(arrV, idxV, elemT, l.typeHint, inBounds, id)
 			}

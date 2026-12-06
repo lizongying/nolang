@@ -2190,15 +2190,13 @@ func (c *hirConv) emitSubjectMatchWrappersHIR(prep *subjectMatchPrep, inner int3
 				if c.sem.IndexIsInBounds(prep.origMatched) {
 					c.sem.SetIndexInBounds(subjValue, true)
 				}
-				// D9 grow-write: this fresh node is the WRITE subject. For a
-				// growable container (slice/vec) the match subject must gate on
-				// `i >= 0` (grow/allocate on write), not the read semantics
-				// `0 <= i < len` — an unallocated vec (len=0) would otherwise
-				// make every index out-of-bounds and the write is silently lost.
-				// hir2mir routes a FlagGrowWrite index to lowerGrowWriteIndex
-				// ONLY when the container is actually growable and not already
-				// provably in-bounds, so fixed arrays keep the read-style bounds
-				// check (mir/d9_write_bce_test.go regresses otherwise).
+				// This fresh node is the WRITE subject of a place match. A write
+				// has one extra legal position — the append position
+				// `i == len` — so hir2mir routes it to
+				// lowerPlaceWriteSubject (`0 <= i <= len`) instead of the read
+				// gate (`0 <= i < len`). `i > len` is an error: a write never
+				// invents a length. Only growable containers get this; a fixed
+				// array has no append position and keeps the read rule.
 				// A promotion-only temp is a READ: it must keep `0 <= i < len`.
 				if prep.placeWriteUsed {
 					c.sem.SetGrowWrite(subjValue, true)

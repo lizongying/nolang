@@ -186,11 +186,12 @@ func TestProvenIndexStoreEmitsNoGrowthApparatus(t *testing.T) {
 }
 
 // indexGrowthSemanticsSource exercises every branch of the `%vec` element-store
-// guard, so the gate below fails loudly if a fast path ever swallows a growth.
+// guard, so the gate below fails loudly if a fast path ever swallows a growth
+// or, conversely, lets a write invent a length.
 //
 //  1. 下標在當前長度內           -> 直接存，長度不變
-//  2. 下標等於當前長度           -> 擴容並把 len 提到 idx+1
-//  3. 下標遠超容量（1500）       -> 擴容到能覆蓋 idx+1
+//  2. 下標等於當前長度（append 位）-> 擴容並把 len 提到 idx+1
+//  3. 下標遠超長度（1500）       -> err，len 不變（不得靜默跳到 1501）
 //  4. 借來的視圖（str.bytes()）寫在自己長度內 -> 不擴容、不改 len、寫回原字串
 const indexGrowthSemanticsSource = `mk = (a str) (out str) {
     out = a - 'f'
@@ -208,8 +209,17 @@ run = () (r ?no) {
     print('2 len={a.len()}')
 
     b []i64 = with-len(1)
-    b[1500] ?= 7
-    print('3 len={b.len()}')
+    b[0] ?= 1
+    jumped = false
+    {
+        b[1500] ?= 7
+        jumped = true
+    }: {
+        err -> _
+
+        -> _
+    }
+    print('3 len={b.len()} jumped={jumped}')
 
     s = mk('abcde')
     v []byte = s.bytes()
@@ -218,8 +228,7 @@ run = () (r ?no) {
     print('4 len={v.len()} n={n} s={s}')
 
     x ?= a[2]
-    y ?= b[1500]
-    print('5 {x} {y}')
+    print('5 {x}')
 }
 
 run() (_)
@@ -231,8 +240,8 @@ run() (_)
 // Dropping the `len <= cap` half of the fast-path condition is only safe because
 // `len` already means "this many elements exist", so `idx < len` alone guarantees
 // the store lands inside the buffer. The growth behaviour itself must not move:
-// an index at or past `len` still extends the vec, a far index still allocates
-// enough to cover `idx+1`, and a borrowed view still writes through to the
+// an index AT `len` still appends (one element), an index PAST `len` is an error
+// rather than a silent jump, and a borrowed view still writes through to the
 // storage it aliases without touching its own length.
 func TestIndexStoreGrowthSemanticsUnchanged(t *testing.T) {
 	if err := CheckToolchain("clang"); err != nil {
@@ -261,9 +270,9 @@ func TestIndexStoreGrowthSemanticsUnchanged(t *testing.T) {
 	// `Zbcdef` — while the view's own length stays 6.
 	const want = `1 len=2
 2 len=3
-3 len=1501
+3 len=1 jumped=false
 4 len=6 n=6 s=Zbcdef
-5 30 7
+5 30
 `
 	if got := string(out); got != want {
 		t.Fatalf("vec element-store growth semantics changed.\nwant:\n%s\ngot:\n%s", want, got)

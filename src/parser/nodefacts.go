@@ -81,13 +81,14 @@ type NodeFact struct {
 	IndexInBounds bool
 
 	// GrowWrite 標記某 IndexExpression 是 place-match 寫主體 `a[i]: { ok -> it = v }`
-	// 的下標。對可增長容器（slice/vec），編譯器據此把「讀 a[i] 是否 ok」的門控從
-	// 讀語義的 `0 <= i < len` 改成寫語義的 `i >= 0`（寫時增長/分配），否則未分配
-	// vec（len=0）會讓每個下標都越界，寫靜默丟失。
+	// 的下標。它標記「這是寫主體」，因而多一個合法位置：append 位 `i == len`
+	// （建立下一個元素，等同 push）。所以門控是 `0 <= i <= len`，其餘與讀取
+	// 相同；`i > len` 是錯誤。歷史上它用 `i >= 0` 單條門控並讓 store 擴容到
+	// `i + 1`，`v[5] ?= 7` 會靜默把 len 長到 6，已移除。
 	//
 	// 寫入者：parser/lowering.go 在 place-write 主體被識別時（`prep.placeWriteUsed &&
 	// prep.origIdxExpr != nil`）。讀取者：parser/tohir.go 在 KIndex 轉 HIR 時把
-	// 它轉成 hir.FlagGrowWrite。
+	// 它轉成 hir.FlagGrowWrite，hir2mir 據此走 lowerPlaceWriteSubject。
 	GrowWrite bool
 
 	// ModuleConst 標記 LetStatement 為「模組級常量」（可參與常量傳播）。

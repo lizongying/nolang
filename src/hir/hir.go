@@ -211,10 +211,14 @@ const (
 	// "index READ"; that wording was the bug.
 	FlagInBounds uint32 = 1 << 22
 	// FlagGrowWrite marks a place-match write subject `a[i]: { ok -> it = v }`.
-	// For a growable container (slice/vec) it tells the MIR lowerer to lower the
-	// match subject as "ok iff i >= 0" (grow/allocate on write) instead of the
-	// read semantics "ok iff 0 <= i < len" — an unallocated vec (len=0) would
-	// otherwise make every index out-of-bounds and the write is silently lost.
+	// A write has exactly one legal position a read does not: the APPEND
+	// position `i == len`, which creates the next element (the same operation as
+	// push). So the gate is `0 <= i <= len` instead of the read rule
+	// `0 <= i < len` — and nothing else. `i > len` is an error.
+	//
+	// It used to gate on `i >= 0` alone and let the store grow to `i + 1`, so
+	// `v []i64 = with-len(2); v[5] ?= 7` silently produced a six-element
+	// vector: no error, no diagnostic, a length nobody wrote. That is gone.
 	FlagGrowWrite uint32 = 1 << 23
 	// FlagTypeDefault marks a KTypeArm of a KTypeMatch that catches every union
 	// member not covered by an explicit type pattern (the `->` default arm).

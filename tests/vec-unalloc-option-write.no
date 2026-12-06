@@ -1,18 +1,30 @@
-; vec-unalloc-option-write.no — 未分配 vec 的 option 下標寫 回歸
+; vec-unalloc-option-write.no — option 下標寫的邊界規則：只能追加一個，不能跳著擴容
 ;
-; 歷史：place-match 寫主體 `v[i]: { ok -> it = x }` 的 ok/nil 判定沿用讀語義
-; `0 <= i < len`。未分配 vec（裸宣告 `v []u64`，len=cap=data=0）的每個下標都
-; 判越界 → ok 臂永不觸發 → ensureVecBuffer（分配+寫入）永不執行 → 寫靜默丟失
-; （blake2 `v []u64` 哈希全錯的根因）。修法：寫主體在可增長容器上改用寫語義
-; `i >= 0` 門控（hir.FlagGrowWrite → lowerGrowWriteIndex），ok 臂的 store 經
-; ensureVecBuffer 分配/擴容並把 len 提到 max(len, i+1)。
+; 歷史（三段，方向反覆，結論在最後）：
 ;
-; 鎖死四種形態：裸宣告 vec 迴圈寫、遠端下標（> 預設 1024 容量，驗證分配尺寸
-; 覆蓋 idx+1）、with-len(0)、負下標走 catch-all（不寫入）。
+;  1) 早期 place-match 寫主體 `v[i]: { ok -> it = x }` 沿用讀語義
+;     `0 <= i < len`，而 store 側經 ensureVecBuffer 會分配 —— 兩邊對「ok」的
+;     定義不一致，未分配 vec（裸宣告 `v []u64`，len=cap=data=0）的寫入在
+;     store 之前就被判越界，ok 臂永不觸發，寫靜默丟失（blake2 哈希全錯）。
+;
+;  2) 當時的修法是把寫主體改成「寫語義」`i >= 0`，讓寫自己擴容到 i+1。代價是
+;     `v []i64 = with-len(2); v[5] ?= 7` **靜默把 len 長到 6**：沒有錯誤、
+;     沒有診斷、出現一個沒人寫過的長度，越界寫變成隱式遠端 append。
+;
+;  3) 定案（本檔鎖死）：寫比讀只多**一個**合法位置 —— append 位 `i == len`
+;     （建立下一個元素，等價於 push）。門控是 `0 <= i <= len`：
+;
+;       i < len   → 寫回已存在的元素（與讀同一條界）
+;       i == len  → 追加一個（等同 push）
+;       i > len   → err（code.index-out），len 不變
+;       i < 0     → err，len 不變
+;
+; 覆蓋：裸 vec 逐個追加、遠端下標 1500（必須 err）、with-len(0) 跳寫（err）、
+; 負下標、恰好 len（append）、越過 len 一格（err）、push、blake2 形態。
 
 # test/runner
 
-; 1) 裸宣告 vec + 迴圈 option 寫
+; 1) 裸宣告 vec + 迴圈 option 寫：每輪 i == len，逐個追加
 t-unalloc-loop = () {
     v []u64
     i <- [0..4): {
@@ -36,56 +48,48 @@ t-unalloc-loop = () {
 
         -> _
     }
-    runner.eq(v.len(), 4, 'unalloc loop: len lifted to 4')
+    runner.eq(v.len(), 4, 'unalloc loop: len 4')
 }
 
-; 2) 遠端下標 1500（超過預設分配 1024）：分配尺寸必須覆蓋 idx+1
-t-unalloc-far-index = () {
+; 2) 遠端下標 1500：1500 > len(0)，必須 err，不得分配、不得抬 len
+t-far-index = () {
     v []u64
+    ok-arm = false
     v[1500]: {
-        ok -> it = 77
+        ok -> {
+            it = 77
+            ok-arm = true
+        }
 
         -> _
     }
-    {
-        far ?= v[1500]
-        runner.eq(far, 77, 'far index: v[1500] == 77')
-    }: {
-        err -> _
-
-        -> _
-    }
-    runner.eq(v.len(), 1501, 'far index: len lifted to 1501')
+    runner.eq(ok-arm, false, 'far index: ok arm NOT taken')
+    runner.eq(v.len(), 0, 'far index: len still 0')
 }
 
-; 3) with-len(0) + option 寫
+; 3) with-len(0) + 跳寫 2：2 > len(0)，err
 t-withlen0 = () {
     v []u64 = with-len(0)
+    ok-arm = false
     v[2]: {
-        ok -> it = 9
+        ok -> {
+            it = 9
+            ok-arm = true
+        }
 
         -> _
     }
-    {
-        third ?= v[2]
-        runner.eq(third, 9, 'with-len(0): v[2] == 9')
-    }: {
-        err -> _
-
-        -> _
-    }
-    runner.eq(v.len(), 3, 'with-len(0): len lifted to 3')
+    runner.eq(ok-arm, false, 'with-len(0): ok arm NOT taken')
+    runner.eq(v.len(), 0, 'with-len(0): len still 0')
 }
 
-; 4) 負下標：寫語義下唯一非法索引，必須走 catch-all（不寫入、不崩潰）
+; 4) 負下標：err，不寫入、不崩潰
 t-negative-index = () {
     v []u64
     i = 0
 
     #{overflow=wrap}
     {
-
-        #{overflow=wrap}
         i-opt = i - 1
         i-opt: {
             ok -> i = it
@@ -106,14 +110,86 @@ t-negative-index = () {
     runner.eq(v.len(), 0, 'negative index: len still 0')
 }
 
-; 5) 忠實重現 blake2 b-compress 的初始化形態：未分配 vec + 值 match 消費 ?T +
-;    RHS 含下標讀（觸發索引讀降糖）+ 迴圈 + 函數返回該 vec
+; 5) 恰好等於 len：append 位，等價於 push
+t-append-at-len = () {
+    v []i64 = with-len(2)
+    {
+        v[0] ?= 1
+        v[1] ?= 2
+    }: {
+        err -> _
+
+        -> _
+    }
+    appended = false
+    {
+        v[2] ?= 9
+        appended = true
+    }: {
+        err -> _
+
+        -> _
+    }
+    runner.eq(appended, true, 'append-at-len: write at len succeeded')
+    runner.eq(v.len(), 3, 'append-at-len: len lifted to 3')
+    {
+        last ?= v[2]
+        runner.eq(last, 9, 'append-at-len: v[2] == 9')
+    }: {
+        err -> _
+
+        -> _
+    }
+}
+
+; 6) 越過 len 一格：靜默擴容必須消失（本輪的核心回歸）
+t-jump-is-error = () {
+    v []i64 = with-len(2)
+    {
+        v[0] ?= 1
+        v[1] ?= 2
+    }: {
+        err -> _
+
+        -> _
+    }
+    ok-arm = false
+    v[5]: {
+        ok -> {
+            it = 7
+            ok-arm = true
+        }
+
+        -> _
+    }
+    runner.eq(ok-arm, false, 'jump write: ok arm NOT taken')
+    runner.eq(v.len(), 2, 'jump write: len still 2')
+}
+
+; 7) push 仍是正常增長路徑
+t-push-grows = () {
+    v []i64 = with-cap(8)
+    v.push(10)
+    v.push(20)
+    v.push(30)
+    runner.eq(v.len(), 3, 'push: len == 3')
+    {
+        a ?= v[0]
+        c ?= v[2]
+        runner.eq(a, 10, 'push: v[0] == 10')
+        runner.eq(c, 30, 'push: v[2] == 30')
+    }: {
+        err -> _
+
+        -> _
+    }
+}
+
+; 8) 忠實重現 blake2 b-compress 的初始化形態：先 with-len 分配，再界內寫
 WV [8]u64 = [1, 2, 3, 4, 5, 6, 7, 8]
 
-; 重現 blake2 compress 的初始化形態：未配置 vec + 值 match 消費 ?T + RHS 下標讀 + 迴圈 + 返回
-; st: 長度 16 的 vec；[0..8) 為 WV[i]*10，[8..16) 為 WV[i]+100
 b-state-like = () (st []u64) {
-    v []u64
+    v []u64 = with-len(16)
     i <- [0..8): {
         {
 
@@ -139,7 +215,6 @@ b-state-like = () (st []u64) {
     st = v
 }
 
-; 承接返回的 vec：v[0]=10、v[7]=80、v[8]=101、v[15]=108，len 為 16
 t-blake2-like = () {
     st = b-state-like()
     {
@@ -160,10 +235,13 @@ t-blake2-like = () {
 }
 
 p1, f1 = runner.test('unalloc-loop', t-unalloc-loop)
-p2, f2 = runner.test('unalloc-far-index', t-unalloc-far-index)
+p2, f2 = runner.test('far-index', t-far-index)
 p3, f3 = runner.test('withlen0', t-withlen0)
 p4, f4 = runner.test('negative-index', t-negative-index)
-p5, f5 = runner.test('blake2-like', t-blake2-like)
+p5, f5 = runner.test('append-at-len', t-append-at-len)
+p6, f6 = runner.test('jump-is-error', t-jump-is-error)
+p7, f7 = runner.test('push-grows', t-push-grows)
+p8, f8 = runner.test('blake2-like', t-blake2-like)
 runner.summary()
 ff = runner.failed-count()
 {

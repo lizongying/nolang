@@ -8,9 +8,9 @@ import "sync/atomic"
 //
 // WHY THIS IS A PACKAGE GLOBAL (and not a Module field): the checks are decided
 // in TWO different places that do not share a context — hir2mir lowers `x ?= v[i]`
-// into an explicit idx/len comparison (`lowerSafeIndexAt`, `lowerSafeUTF8Index`,
-// `lowerGrowWriteIndex`), while codegen emits the store-growth guard
-// (`emitIndexStore` -> `ensureVecBuffer`). Threading a flag through both would
+// into an explicit idx/len comparison (`lowerSafeIndexAt`, `lowerSafeUTF8Index`),
+// while codegen emits the store-growth guard (`emitIndexStore` ->
+// `ensureVecBuffer`). Threading a flag through both would
 // mean a new parameter on LowerHIR, on EmitLLVM, and on every helper between
 // them, for a switch that is per-BUILD and never per-module. This mirrors
 // mirTarget / emitTriple, which are declared here for the same reason.
