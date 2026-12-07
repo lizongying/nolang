@@ -8916,7 +8916,6 @@ func (c *codegen) emitOptionDrop(inst *Inst, v, optLT string) {
 	// SROA then deletes the literal's store too, because nothing reads it.
 	if c.optionHelperSplit(elemRaw, payloadLT) && c.errPayloadOwnsHeap() {
 		fn := c.emitOptionDropHelper(elemRaw, payloadLT)
-		lay := c.optLayoutOfPayload(payloadLT)
 		base := c.optBaseI8(slot, payloadLT)
 		c.loadSeq++
 		raw := fmt.Sprintf("%%odt.%d", c.loadSeq)
@@ -8945,7 +8944,15 @@ func (c *codegen) emitOptionDrop(inst *Inst, v, optLT string) {
 		slow := fmt.Sprintf("ods.%d", c.loadSeq)
 		fmt.Fprintf(c.sb, "  br i1 %s, label %%%s, label %%%s\n", nz, slow, done)
 		fmt.Fprintf(c.sb, "%s:\n", slow)
-		fmt.Fprintf(c.sb, "  call void %s.slow(%s* %s), !noalias !3\n", fn, lay.LLVM, slot)
+		// The box pointer goes in BY VALUE. Passing `%option*` here is what made
+		// the alloca escape — and an escaping option slot cannot be promoted by
+		// mem2reg, so every read paid a tag store + a payload store + this call
+		// for a box that is null on the fast path. Measured on a 2000-element
+		// bubble probe: 8 slot stores + 2 loads + 2 calls per iteration, 8.9 ms
+		// against 4.9 ms with the drop deleted outright (3.7 ms with no checks
+		// at all). The guard above has already loaded the word and proven it
+		// non-null, so `.slow` needs nothing else.
+		fmt.Fprintf(c.sb, "  call void %s.slow(i64 %s), !noalias !3\n", fn, pw)
 		fmt.Fprintf(c.sb, "  br label %%%s\n", done)
 		fmt.Fprintf(c.sb, "%s:\n", done)
 		return
@@ -9153,68 +9160,96 @@ func (c *codegen) emitOptionDropHelper(elemRaw, payloadLT string) string {
 	}
 
 	var b strings.Builder
-	fmt.Fprintf(&b, "define void @%s(%s* %%o) {\n", bodyName, lay.LLVM)
-	b.WriteString("entry:\n")
-	fmt.Fprintf(&b, "  %%ob = bitcast %s* %%o to i8*\n", lay.LLVM)
-	b.WriteString("  %t8 = load i8, i8* %ob\n")
-	b.WriteString("  %t = zext i8 %t8 to i64\n")
-	// The payload pointer is computed in ENTRY: both the ok and the err branch
-	// use it, and a value defined inside `ok` would not dominate its use in
-	// `err`.
-	fmt.Fprintf(&b, "  %%sp = getelementptr inbounds i8, i8* %%ob, i64 %d\n", optionPayloadOffset)
-	b.WriteString("  %isok = icmp eq i64 %t, 0\n")
-	b.WriteString("  br i1 %isok, label %ok, label %notok\n")
-	b.WriteString("notok:\n")
-	b.WriteString("  %iserr = icmp eq i64 %t, 2\n")
-	b.WriteString("  br i1 %iserr, label %err, label %done\n")
-
-	// ---- tag 0: the ok payload -------------------------------------------
-	b.WriteString("ok:\n")
-	if boxed {
-		b.WriteString("  %okp0 = bitcast i8* %sp to i64*\n")
-		b.WriteString("  %raw = load i64, i64* %okp0\n")
-		// A nil/err slot is zeroed, so slot[0] is 0 and there is no box. Check
-		// it rather than dereferencing: the payload read below goes through the
-		// pointer.
-		b.WriteString("  %nobox = icmp eq i64 %raw, 0\n")
-		b.WriteString("  br i1 %nobox, label %done, label %okfree\n")
-		b.WriteString("okfree:\n")
-		b.WriteString("  %box = inttoptr i64 %raw to i8*\n")
-		b.WriteString(fmt.Sprintf("  %%op = bitcast i8* %%box to %s*\n", payloadLT))
-	} else {
-		b.WriteString(fmt.Sprintf("  %%op = bitcast i8* %%sp to %s*\n", payloadLT))
-	}
-	c.emitOptionPayloadContentFree(&b, elemRaw, payloadLT, key)
-	if boxed {
-		b.WriteString("  call void @nolang_free(i8* %box)\n")
-	}
-	b.WriteString("  br label %done\n")
-
-	// ---- tag 2: the err payload -------------------------------------------
-	b.WriteString("err:\n")
-	if errBoxed {
-		// slot[0] is the box pointer. A bare `err()` stores nothing, so the
-		// pointer must be checked before it is dereferenced.
-		b.WriteString("  %erp0 = bitcast i8* %sp to i64*\n")
-		b.WriteString("  %eraw = load i64, i64* %erp0\n")
-		b.WriteString("  %noebox = icmp eq i64 %eraw, 0\n")
+	// valueSlow: the OK payload owns nothing AND the err payload is boxed, so
+	// the ONLY thing this helper can free is the err box — and its pointer is
+	// payload word 0. Taking that pointer BY VALUE (i64) instead of taking
+	// `%option*` is what keeps the caller's option alloca from escaping, and
+	// that escape is the whole cost of the drop: measured on a 2000-element
+	// bubble probe, `%option*` kept 8 slot stores + 2 loads + the call alive per
+	// loop iteration (8.9 ms vs 4.9 ms with the drop removed entirely; the
+	// no-check-at-all build is 3.7 ms). See optionHelperSplit for why the
+	// wrapper is alwaysinline but that alone was not enough: the slow branch
+	// still passed `%o`, so the alloca escaped through it.
+	valueSlow := split && !boxed && errBoxed
+	if valueSlow {
+		errLT := c.errPayloadLT()
+		fmt.Fprintf(&b, "define void @%s(i64 %%raw) {\n", bodyName)
+		b.WriteString("entry:\n")
+		b.WriteString("  %noebox = icmp eq i64 %raw, 0\n")
 		b.WriteString("  br i1 %noebox, label %done, label %errfree\n")
 		b.WriteString("errfree:\n")
-		b.WriteString("  %ebox = inttoptr i64 %eraw to i8*\n")
-		errLT := c.errPayloadLT()
-		b.WriteString(fmt.Sprintf("  %%eop = bitcast i8* %%ebox to %s*\n", errLT))
+		b.WriteString("  %ebox = inttoptr i64 %raw to i8*\n")
+		fmt.Fprintf(&b, "  %%eop = bitcast i8* %%ebox to %s*\n", errLT)
 		c.emitErrContentFree(&b, "%eop")
 		b.WriteString("  call void @nolang_free(i8* %ebox)\n")
-	} else {
-		// The payload occupies the payload area itself. Unreachable while
-		// errPayloadBoxed is true, but kept as the honest counterpart of the
-		// branch above: an err payload small enough to fit would live here.
-		b.WriteString(fmt.Sprintf("  %%eop = bitcast i8* %%sp to %s*\n", c.errPayloadLT()))
-		c.emitErrContentFree(&b, "%eop")
+		b.WriteString("  br label %done\n")
+		b.WriteString("done:\n")
+		b.WriteString("  ret void\n}\n")
 	}
-	b.WriteString("  br label %done\n")
-	b.WriteString("done:\n")
-	b.WriteString("  ret void\n}\n")
+	if !valueSlow {
+		fmt.Fprintf(&b, "define void @%s(%s* %%o) {\n", bodyName, lay.LLVM)
+		b.WriteString("entry:\n")
+		fmt.Fprintf(&b, "  %%ob = bitcast %s* %%o to i8*\n", lay.LLVM)
+		b.WriteString("  %t8 = load i8, i8* %ob\n")
+		b.WriteString("  %t = zext i8 %t8 to i64\n")
+		// The payload pointer is computed in ENTRY: both the ok and the err branch
+		// use it, and a value defined inside `ok` would not dominate its use in
+		// `err`.
+		fmt.Fprintf(&b, "  %%sp = getelementptr inbounds i8, i8* %%ob, i64 %d\n", optionPayloadOffset)
+		b.WriteString("  %isok = icmp eq i64 %t, 0\n")
+		b.WriteString("  br i1 %isok, label %ok, label %notok\n")
+		b.WriteString("notok:\n")
+		b.WriteString("  %iserr = icmp eq i64 %t, 2\n")
+		b.WriteString("  br i1 %iserr, label %err, label %done\n")
+
+		// ---- tag 0: the ok payload -------------------------------------------
+		b.WriteString("ok:\n")
+		if boxed {
+			b.WriteString("  %okp0 = bitcast i8* %sp to i64*\n")
+			b.WriteString("  %raw = load i64, i64* %okp0\n")
+			// A nil/err slot is zeroed, so slot[0] is 0 and there is no box. Check
+			// it rather than dereferencing: the payload read below goes through the
+			// pointer.
+			b.WriteString("  %nobox = icmp eq i64 %raw, 0\n")
+			b.WriteString("  br i1 %nobox, label %done, label %okfree\n")
+			b.WriteString("okfree:\n")
+			b.WriteString("  %box = inttoptr i64 %raw to i8*\n")
+			b.WriteString(fmt.Sprintf("  %%op = bitcast i8* %%box to %s*\n", payloadLT))
+		} else {
+			b.WriteString(fmt.Sprintf("  %%op = bitcast i8* %%sp to %s*\n", payloadLT))
+		}
+		c.emitOptionPayloadContentFree(&b, elemRaw, payloadLT, key)
+		if boxed {
+			b.WriteString("  call void @nolang_free(i8* %box)\n")
+		}
+		b.WriteString("  br label %done\n")
+
+		// ---- tag 2: the err payload -------------------------------------------
+		b.WriteString("err:\n")
+		if errBoxed {
+			// slot[0] is the box pointer. A bare `err()` stores nothing, so the
+			// pointer must be checked before it is dereferenced.
+			b.WriteString("  %erp0 = bitcast i8* %sp to i64*\n")
+			b.WriteString("  %eraw = load i64, i64* %erp0\n")
+			b.WriteString("  %noebox = icmp eq i64 %eraw, 0\n")
+			b.WriteString("  br i1 %noebox, label %done, label %errfree\n")
+			b.WriteString("errfree:\n")
+			b.WriteString("  %ebox = inttoptr i64 %eraw to i8*\n")
+			errLT := c.errPayloadLT()
+			b.WriteString(fmt.Sprintf("  %%eop = bitcast i8* %%ebox to %s*\n", errLT))
+			c.emitErrContentFree(&b, "%eop")
+			b.WriteString("  call void @nolang_free(i8* %ebox)\n")
+		} else {
+			// The payload occupies the payload area itself. Unreachable while
+			// errPayloadBoxed is true, but kept as the honest counterpart of the
+			// branch above: an err payload small enough to fit would live here.
+			b.WriteString(fmt.Sprintf("  %%eop = bitcast i8* %%sp to %s*\n", c.errPayloadLT()))
+			c.emitErrContentFree(&b, "%eop")
+		}
+		b.WriteString("  br label %done\n")
+		b.WriteString("done:\n")
+		b.WriteString("  ret void\n}\n")
+	}
 	if split {
 		// The wrapper is what every call site names; the body above is reached
 		// only from its `slow` block, i.e. only for a tag==2 slot.
@@ -9226,7 +9261,15 @@ func (c *codegen) emitOptionDropHelper(elemRaw, payloadLT string) string {
 		w.WriteString("  %siserr = icmp eq i8 %st8, 2\n")
 		w.WriteString("  br i1 %siserr, label %slow, label %ret\n")
 		w.WriteString("slow:\n")
-		fmt.Fprintf(&w, "  call void @%s(%s* %%o)\n", bodyName, lay.LLVM)
+		if valueSlow {
+			// Hand the box pointer over by value; see valueSlow above.
+			fmt.Fprintf(&w, "  %%sp = getelementptr inbounds i8, i8* %%stb, i64 %d\n", optionPayloadOffset)
+			w.WriteString("  %sp64 = bitcast i8* %sp to i64*\n")
+			w.WriteString("  %raw = load i64, i64* %sp64\n")
+			fmt.Fprintf(&w, "  call void @%s(i64 %%raw)\n", bodyName)
+		} else {
+			fmt.Fprintf(&w, "  call void @%s(%s* %%o)\n", bodyName, lay.LLVM)
+		}
 		w.WriteString("  br label %ret\n")
 		w.WriteString("ret:\n")
 		w.WriteString("  ret void\n}\n")
