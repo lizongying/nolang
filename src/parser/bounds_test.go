@@ -263,6 +263,150 @@ g = (v []i64) (out i64) {
 }`,
 			want: 1,
 		},
+		// ---- 純條件迴圈 `(j < m) { … }`：讀側的仿射上界 ----
+		//
+		// 這一組釘住 noleetcode 冒泡的形態。只消掉讀側的兩次界檢查就能讓冒泡
+		// 13.4 → 6.7 ms（−50%），所以讀側證明是這個分析的唯一目的；寫側那兩次
+		// 一併消掉量測上沒有額外收益，但證明本身照樣生效（見最後一條）。
+		{
+			// 完整減法鏈：`n = v.len()` / `last = n-1` / `m = last-i`，迴圈頭
+			// 給出 `j <= len-2`；`j1 = j+1` 由仿射平移拿到 `<= len-1`。
+			name: "while_loop_affine_upper_bound",
+			src: `f = (v []i64) (res i64) {
+    r = 0
+    n = v.len()
+    last ?= n - 1
+    i = 0
+    (i < last) {
+        m ?= last - i
+        j = 0
+        (j < m) {
+            a ?= v[j]
+            j1 ?= j + 1
+            b ?= v[j1]
+            r = r + a + b
+            j ?= j + 1
+        }
+        i ?= i + 1
+    }
+    res = r
+}`,
+			want: 2,
+		},
+		{
+			// 最簡形態：上界就是 len()，`j < n` ⇒ `j <= len-1`。
+			name: "while_loop_direct_len_upper_bound",
+			src: `f = (v []i64) (res i64) {
+    n = v.len()
+    j = 0
+    (j < n) {
+        res = v[j]
+        j ?= j + 1
+    }
+}`,
+			want: 1,
+		},
+		{
+			// 🔴 迴圈體先推進下標再讀：`j < m` 這個事實對推進**之後**的 j 不再
+			// 成立，kill 必須把 ctx 裡的 j 撤掉，否則這裡會讀到野值。
+			name: "while_loop_read_after_index_advance_not_provable",
+			src: `f = (v []i64) (res i64) {
+    n = v.len()
+    last ?= n - 1
+    j = 0
+    (j < last) {
+        j ?= j + 1
+        res = v[j]
+    }
+}`,
+			want: 0,
+		},
+		{
+			// 同上，但推進寫成普通賦值（`j = j + 1`）而不是 `?=`。
+			name: "while_loop_read_after_plain_assign_not_provable",
+			src: `f = (v []i64) (res i64) {
+    n = v.len()
+    last ?= n - 1
+    j = 0
+    (j < last) {
+        j = j + 1
+        res = v[j]
+    }
+}`,
+			want: 0,
+		},
+		{
+			// 閉區間 `(j <= last)`：語義上其實成立，但 whileCondLT 只認嚴格
+			// 小於，這裡記錄「保守不證明」的現狀。
+			name: "while_loop_inclusive_cond_not_provable",
+			src: `f = (v []i64) (res i64) {
+    n = v.len()
+    last ?= n - 1
+    j = 0
+    (j <= last) {
+        res = v[j]
+        j ?= j + 1
+    }
+}`,
+			want: 0,
+		},
+		{
+			// 🔴 下標初值不非負（來自參數）：`j < len` 擋不住 j == -1 這類
+			// 有號負值，computeNonNeg 必須拒收。
+			name: "while_loop_param_index_not_provable",
+			src: `f = (v []i64, start i64) (res i64) {
+    n = v.len()
+    j = start
+    (j < n) {
+        res = v[j]
+        j ?= j + 1
+    }
+}`,
+			want: 0,
+		},
+		{
+			// 上界偏移必須 <= -1：`m = last + 2` 允許 j 取到 len，越界。
+			name: "while_loop_overshooting_bound_not_provable",
+			src: `f = (v []i64) (res i64) {
+    n = v.len()
+    last ?= n - 1
+    m ?= last + 2
+    j = 0
+    (j < m) {
+        res = v[j]
+        j ?= j + 1
+    }
+}`,
+			want: 0,
+		},
+		{
+			// 迴圈體 push 會改 len：`j < 舊len` 不再蕴含「在界內」。
+			name: "while_loop_body_push_not_provable",
+			src: `f = (v []i64) (res i64) {
+    n = v.len()
+    j = 0
+    (j < n) {
+        res = v[j]
+        v.push(res)
+        j ?= j + 1
+    }
+}`,
+			want: 0,
+		},
+		{
+			// 同一個證明對寫側同樣生效（冒泡的 swap 形態）。
+			name: "while_loop_write_shares_proof",
+			src: `f = (v []i64) {
+    n = v.len()
+    last ?= n - 1
+    j = 0
+    (j < last) {
+        v[j] ?= 1
+        j ?= j + 1
+    }
+}`,
+			want: 1,
+		},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

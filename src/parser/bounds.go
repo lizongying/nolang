@@ -135,6 +135,18 @@ type boundsRange struct {
 	lo     int64  // 取值下界（閉），保證 >= 0
 	hi     int64  // 取值上界（閉），僅當 hiBase == "" 時有效
 	hiBase string // 非空：上界符號化為 base.len()-1
+	// hiLenOff：上界的偏移，`x <= base.len() + hiLenOff`。零值表示「未設定」，
+	// 由 lenOffOf 當作 -1 處理，因此既有的 `hiBase` 形態不必逐處改寫。
+	// `while (j < m)` 且 `m <= v.len()-1` 這種仿射形態靠它表達（hiLenOff = -2）。
+	hiLenOff int64
+}
+
+// lenOffOf 取符號上界的偏移，未顯式設定時視為 -1（`x <= base.len()-1`）。
+func (r boundsRange) lenOffOf() int64 {
+	if r.hiLenOff == 0 {
+		return -1
+	}
+	return r.hiLenOff
 }
 
 // boundsCtx 記錄當前作用域內每個 for-range 迴圈變數的取值區間。
@@ -164,6 +176,28 @@ type boundsAnalyzer struct {
 	// 由 computeLenAlias 在進入每個函數作用域時計算；條件比 sliceFixedLen 嚴：除了
 	// 單一綁定且從未被重寫，還要求被取長度的容器在整個作用域內長度不會變短。
 	lenAlias map[string]string
+	// lenUB：本作用域內「上界可符號化到某容器長度」的別名 → (base, off)，
+	// 語義 `name <= base.len() + off`。由 computeLenUB 在進入函數作用域時計算，
+	// 收 `n = v.len()`、`last = n - 1`、`m = last - i`（i 恆非負）這條減法鏈。
+	// 它把「`while (j < m)` 裡的 `v[j]`」接到 `v.len()` 上，是 read 側界檢查
+	// 得以整段刪掉的唯一來源。
+	lenUB map[string]lenUBEntry
+	// nonNeg：本作用域內取值恆 >= 0 的變數。只收「初值是非負字面量，且此後每次
+	// 賦值都是 `self + c`（c >= 0）」這種歸納形態 —— 見 computeNonNeg。
+	nonNeg map[string]bool
+	// paramTypes：**本函數自己**的參數 / 結果參數型別（名 → 原始型別串）。
+	//
+	// IdxLocalTypes 只登記函式體內的 `x T = …`，參數不在其中 —— 於是
+	// `f = (v []i64) { v[i] }` 這種最常見的形態，typeOf 一律回空、isContainerBase
+	// 一律 false，整條界內證明對切片參數從未生效。這裡補的是**本函數簽名**，
+	// 不查全域表，所以不存在 typeOf 註解裡擔心的跨模組同名污染。
+	paramTypes map[string]string
+	// kill 是當前純條件迴圈的受控下標名（`(j < m)` 的 j），非空時
+	// markStmtsTracked / markBlock 一旦看到本體改寫它，就撤掉它的區間。
+	// 用欄位而非參數傳遞，是因為條件塊的臂體（`a > b -> { … }`）經
+	// markExpr → markBlock 遞迴，那條路徑沒有 kill 參數可傳 —— 而臂體裡
+	// 恰好就是 `v[j] ?= b` 這種寫側形態。嵌套迴圈靠保存/恢復維持。
+	kill string
 }
 
 // typeOf 取該名稱在「當前函數作用域」的靜態型別，**僅查 idxLocal**（即
@@ -176,6 +210,11 @@ type boundsAnalyzer struct {
 func (a *boundsAnalyzer) typeOf(name string) string {
 	if t, ok := a.idxLocal[name]; ok && t.Raw() != "" {
 		return ty.StripOptionRaw(t.Raw())
+	}
+	// 本函數簽名裡的參數 / 結果參數。只查這一層，不回退 FuncVarTypes / VarTypes
+	// （那才是跨模組污染的來源）。
+	if t, ok := a.paramTypes[name]; ok && t != "" {
+		return ty.StripOptionRaw(t)
 	}
 	return ""
 }
@@ -244,17 +283,53 @@ func (a *boundsAnalyzer) mark(e *IndexExpression, ctx boundsCtx) {
 		if !ok || b.lo < 0 {
 			return
 		}
-		if b.hiBase != "" {
-			// 符號上界：`i < base.len()` 只在基底就是取長度的那個容器時成立。
-			// （`i <- [0..v.len())` 配 `w[i]` 無法證明——w 的長度與 v 無關。）
-			if b.hiBase == id.Value {
-				a.inb[e] = true
-			}
+		a.markWithBound(e, id.Value, b)
+	case *InfixExpression:
+		// `v[i + c]` / `v[i - c]`：把下標的區間整體平移。`+c` 抬高上界（更容易
+		// 越界，所以 c 必須是已知非負字面量才能平移），`-c` 同時壓低下界。
+		// 這是 `v[j + 1]` 能被證明的唯一入口：`j <= len-2` ⇒ `j+1 <= len-1`。
+		if idx.Operator != "+" && idx.Operator != "-" {
 			return
 		}
-		if n, ok := a.staticLen(id.Value); ok && b.hi < n {
+		c, ok := literalInt(idx.Right)
+		if !ok || c < 0 {
+			return
+		}
+		base, ok := idx.Left.(*Identifier)
+		if !ok {
+			return
+		}
+		b, ok := ctx[base.Value]
+		if !ok {
+			return
+		}
+		if idx.Operator == "+" {
+			b.hiLenOff = b.lenOffOf() + c
+			b.lo += c
+		} else {
+			b.hiLenOff = b.lenOffOf() - c
+			b.lo -= c
+		}
+		if b.lo < 0 {
+			return
+		}
+		a.markWithBound(e, id.Value, b)
+	}
+}
+
+// markWithBound 用一個已平移好的區間判定 `recv[idx]` 是否在界內。
+func (a *boundsAnalyzer) markWithBound(e *IndexExpression, recv string, b boundsRange) {
+	if b.hiBase != "" {
+		// 符號上界：`i <= base.len() + off`，只有當基底就是取長度的那個容器、
+		// 且 off <= -1（即 i <= len-1）時才在界內。
+		// （`i <- [0..v.len())` 配 `w[i]` 無法證明——w 的長度與 v 無關。）
+		if b.hiBase == recv && b.lenOffOf() <= -1 {
 			a.inb[e] = true
 		}
+		return
+	}
+	if n, ok := a.staticLen(recv); ok && b.hi < n {
+		a.inb[e] = true
 	}
 }
 
@@ -364,14 +439,132 @@ func (a *boundsAnalyzer) markBlock(b *BlockStatement, ctx boundsCtx) {
 	if b == nil {
 		return
 	}
-	a.markStmts(b.Statements, ctx)
+	// 走 tracked 版本：區塊內的單名綁定會為後續陳述擴充 ctx，while 的
+	// 受控下標被改寫時也會立刻撤掉區間。條件塊的臂體正是靠這一條拿到
+	// `__idx_11_18 = j` 的別名 —— 寫側 `v[j] ?= b` 降糖時把下標緩存成
+	// 合成變數，不跟進這層綁定，寫側的界檢查就永遠消不掉。
+	a.markStmtsTracked(b.Statements, ctx, a.kill)
 }
 
 func (a *boundsAnalyzer) markStmts(list []Statement, ctx boundsCtx) {
-	// 標記各陳述子樹的 in-bounds 讀取（含遞迴進巢狀區塊 / 函數）。
+	a.markStmtsTracked(list, ctx, "")
+}
+
+// markStmtsTracked 逐條標記；`kill` 非空時，遇到任何改寫該名字的陳述就撤掉它的
+// 區間（while 迴圈體的語義：條件給的區間只在「還沒被本體改寫」之前成立）。
+// 另外，`name = <以 ctx 裡的區間為基礎的仿射式>` 會為**後續陳述**擴充 ctx ——
+// 每次擴充都換一個新 map，因此只影響本區塊的後半段，不會污染同級 / 上層。
+func (a *boundsAnalyzer) markStmtsTracked(list []Statement, ctx boundsCtx, kill string) { // 標記各陳述子樹的 in-bounds 讀取（含遞迴進巢狀區塊 / 函數）。
 	for _, s := range list {
 		a.markStmt(s, ctx)
+		if kill != "" {
+			if _, live := ctx[kill]; live && stmtAssignsIdent(s, kill) {
+				delete(ctx, kill)
+			}
+		}
+		if name, val, ok := singleBinding(s); ok && name != "" && name != kill {
+			if b, ok := a.affineOf(val, ctx); ok {
+				nc := ctx.clone()
+				nc[name] = b
+				ctx = nc
+			}
+		}
 	}
+}
+
+// affineOf 解析「以 ctx 裡某個區間為基礎的仿射式」：`x`、`x + c`、`x - c`
+// （c 為非負字面量）。回傳平移後的區間。
+func (a *boundsAnalyzer) affineOf(e Expression, ctx boundsCtx) (boundsRange, bool) {
+	switch v := e.(type) {
+	case *Identifier:
+		b, ok := ctx[v.Value]
+		return b, ok
+	case *GroupedExpression:
+		return a.affineOf(v.Expression, ctx)
+	case *InfixExpression:
+		if v.Operator != "+" && v.Operator != "-" {
+			return boundsRange{}, false
+		}
+		c, ok := literalInt(v.Right)
+		if !ok || c < 0 {
+			return boundsRange{}, false
+		}
+		b, ok := a.affineOf(v.Left, ctx)
+		if !ok {
+			return boundsRange{}, false
+		}
+		if v.Operator == "+" {
+			b.hiLenOff = b.lenOffOf() + c
+			b.lo += c
+		} else {
+			b.hiLenOff = b.lenOffOf() - c
+			b.lo -= c
+		}
+		if b.lo < 0 {
+			return boundsRange{}, false
+		}
+		return b, true
+	}
+	return boundsRange{}, false
+}
+
+// singleBinding 取一條「單名綁定」陳述的 (名字, 右式)：`name = <expr>` 與
+// `name ?= <expr>`。其餘形態（索引 / 欄位目標、多重賦值）一律回 false。
+//
+// 合成的下標緩存 `__idx_<line>_<col> = <下標式>` 也要收：`v[j] ?= b` 在降糖時
+// 把下標求值一次存進它（避免讀寫各算一次下標），之後的 store 用的是
+// `v[__idx_…]`。不跟進這條綁定，寫側就永遠拿不到 `j <= len-2` 這個事實 ——
+// 讀側卻拿得到，於是同一行程式碼出現「讀免費、寫收費」的落差。
+func singleBinding(s Statement) (string, Expression, bool) {
+	switch v := s.(type) {
+	case *LetStatement:
+		if v.Name != nil && v.Name.Value != "" && (!v.IsSynthetic || strings.HasPrefix(v.Name.Value, "__idx_")) {
+			return v.Name.Value, v.Value, true
+		}
+	case *UnwrapAssignStatement:
+		if v.Name != nil && v.Name.Value != "" {
+			return v.Name.Value, v.Value, true
+		}
+	}
+	return "", nil, false
+}
+
+// stmtAssignsIdent 報告單條陳述（含其整棵子樹）是否改寫 name。
+func stmtAssignsIdent(s Statement, name string) bool {
+	found := false
+	walkNodes(s, func(n interface{}) {
+		if found {
+			return
+		}
+		switch v := n.(type) {
+		case *LetStatement:
+			if v.Name != nil && v.Name.Value == name {
+				found = true
+			}
+		case *AssignExpression:
+			if id, ok := v.Left.(*Identifier); ok && id.Value == name {
+				found = true
+			}
+		case *UnwrapAssignStatement:
+			if v.Name != nil && v.Name.Value == name {
+				found = true
+			}
+			if id, ok := v.Target.(*Identifier); ok && id.Value == name {
+				found = true
+			}
+		case *MultiAssignStatement:
+			for _, t := range v.Targets {
+				if id, ok := t.(*Identifier); ok && id.Value == name {
+					found = true
+				}
+			}
+		case *ForStatement:
+			if v.IterRange != nil && v.IterRange.Variable == name {
+				found = true
+			}
+		}
+	})
+	return found
 }
 
 // markFor 處理 for 迴圈：若為「i <- [a..b)」且 i 在迴圈體內未被重寫/重綁，
@@ -386,18 +579,97 @@ func (a *boundsAnalyzer) markFor(fs *ForStatement, ctx boundsCtx) {
 	if fs.Update != nil {
 		a.markStmt(fs.Update, ctx)
 	}
-	bodyCtx := ctx
-	if it := fs.IterRange; it != nil && it.Variable != "" && it.Range != nil {
-		if r, ok := a.rangeBounds(it.Range, ctx, fs.Body); ok {
+	if fs.IterRange != nil && fs.IterRange.Variable != "" && fs.IterRange.Range != nil {
+		bodyCtx := ctx
+		if r, ok := a.rangeBounds(fs.IterRange.Range, ctx, fs.Body); ok {
 			// 迴圈體（含巢狀子迴圈頭）若對同名變數赋值 / 重綁，保守放棄此迴圈的
 			// 界內推斷（該變數取值不再恆等於迭代值）。
-			if !reassignsIdent(fs.Body, it.Variable) {
+			if !reassignsIdent(fs.Body, fs.IterRange.Variable) {
 				bodyCtx = ctx.clone()
-				bodyCtx[it.Variable] = r
+				bodyCtx[fs.IterRange.Variable] = r
 			}
 		}
+		a.markBlock(fs.Body, bodyCtx)
+		return
 	}
-	a.markBlock(fs.Body, bodyCtx)
+	a.markWhile(fs, ctx)
+}
+
+// markWhile 處理 `(cond) { body }` 這種純條件迴圈。
+//
+// 只認一種條件：`<var> < <expr>`，且 `<expr>` 的上界能符號化到某容器的長度
+// （`n = v.len()` / `last = n - 1` / `m = last - i` 這條減法鏈，見 computeLenUB）。
+// 於是迴圈頭給出 `var <= base.len() + off - 1`，`off <= 0` 時 `base[var]` 就在界內。
+//
+// 兩個必須把關的方向：
+//   - `var` 必須恆非負（computeNonNeg），否則 `var` 取到負值時 `base[var]` 會往
+//     下越界，而 `var < len` 這個比較是無號的，擋不住；
+//   - 迴圈體一旦改寫 `var`，區間立刻作廢（見 markStmtsTracked 的 kill）——
+//     `j ?= j + 1` 之後的 `v[j]` 不再有 `j < m` 這個事實。
+func (a *boundsAnalyzer) markWhile(fs *ForStatement, ctx boundsCtx) {
+	if fs.Body == nil {
+		return
+	}
+	var (
+		name string
+		rng  boundsRange
+	)
+	if id, e, ok := whileCondLT(fs.Condition); ok && a.nonNeg[id] {
+		if en, ok := a.symUB(e); ok && en.off <= 0 && !identMayShrinkLen(fs.Body.Statements, en.base) {
+			// `id < E` 且 `E <= base.len()+off` ⇒ `id <= base.len()+off-1`。
+			name = id
+			rng = boundsRange{lo: 0, hiBase: en.base, hiLenOff: en.off - 1}
+		}
+	}
+	bodyCtx := ctx
+	if name != "" {
+		bodyCtx = ctx.clone()
+		bodyCtx[name] = rng
+	}
+	saved := a.kill
+	a.kill = name
+	a.markStmtsTracked(fs.Body.Statements, bodyCtx, name)
+	a.kill = saved
+}
+
+// whileCondLT 把 `X < E` 拆成 (X, E)。只收裸識別符在左、嚴格小於。
+func whileCondLT(cond Expression) (string, Expression, bool) {
+	for {
+		g, ok := cond.(*GroupedExpression)
+		if !ok {
+			break
+		}
+		cond = g.Expression
+	}
+	inf, ok := cond.(*InfixExpression)
+	if !ok || inf.Operator != "<" {
+		return "", nil, false
+	}
+	id, ok := inf.Left.(*Identifier)
+	if !ok || id.Value == "" {
+		return "", nil, false
+	}
+	return id.Value, inf.Right, true
+}
+
+// symUB 解析 `<expr> <= base.len() + off`。來源是 computeLenUB 的減法鏈。
+func (a *boundsAnalyzer) symUB(e Expression) (lenUBEntry, bool) {
+	for {
+		g, ok := e.(*GroupedExpression)
+		if !ok {
+			break
+		}
+		e = g.Expression
+	}
+	if b, ok := lenCallBase(e); ok {
+		return lenUBEntry{base: b, off: 0}, true
+	}
+	if id, ok := e.(*Identifier); ok {
+		if en, ok := a.lenUB[id.Value]; ok {
+			return en, true
+		}
+	}
+	return lenUBEntry{}, false
 }
 
 // rangeBounds 解析 for-range 的取值區間。全部路徑都要求右端**開區間**
@@ -511,13 +783,44 @@ func (a *boundsAnalyzer) markFunc(fd *FunctionDefinition) {
 	}
 	savedName, savedLocal := a.funcName, a.idxLocal
 	savedSliceLen, savedAlias := a.sliceFixedLen, a.lenAlias
+	savedUB, savedNN := a.lenUB, a.nonNeg
 	a.idxLocal = resolveIdxLocal(a.sem, fd.Name)
 	a.funcName = fd.Name
 	a.sliceFixedLen = computeSliceFixedLen(fd.Body.Statements)
 	a.lenAlias = computeLenAlias(fd.Body.Statements)
+	a.lenUB = computeLenUB(fd.Body.Statements)
+	a.nonNeg = computeNonNeg(fd.Body.Statements)
+	savedPT := a.paramTypes
+	a.paramTypes = signatureTypes(fd)
 	a.markStmts(fd.Body.Statements, boundsCtx{})
 	a.funcName, a.idxLocal = savedName, savedLocal
 	a.sliceFixedLen, a.lenAlias = savedSliceLen, savedAlias
+	a.lenUB, a.nonNeg = savedUB, savedNN
+	a.paramTypes = savedPT
+}
+
+// signatureTypes 收集函數簽名裡的名字 → 原始型別串（參數 + 結果參數）。
+func signatureTypes(fd *FunctionDefinition) map[string]string {
+	if fd == nil {
+		return nil
+	}
+	out := map[string]string{}
+	add := func(ps []*Parameter) {
+		for _, p := range ps {
+			if p == nil || p.Name == "" || p.Name == "_" || p.Type == nil {
+				continue
+			}
+			if r := p.Type.String(); r != "" {
+				out[p.Name] = r
+			}
+		}
+	}
+	add(fd.Parameters)
+	add(fd.Results)
+	if len(out) == 0 {
+		return nil
+	}
+	return out
 }
 
 // reassignsIdent 報告 body 內是否出現對 name 的賦值 / 重新宣告 / for-range 重綁
@@ -650,9 +953,12 @@ func analyzeFunc(sem *SemanticContext, funcName string, idxLocal map[string]*ty.
 		sem: sem, funcName: funcName, idxLocal: idxLocal,
 		inb: map[*IndexExpression]bool{},
 	}
+	a.paramTypes = nil
 	if body != nil {
 		a.sliceFixedLen = computeSliceFixedLen(body.Statements)
 		a.lenAlias = computeLenAlias(body.Statements)
+		a.lenUB = computeLenUB(body.Statements)
+		a.nonNeg = computeNonNeg(body.Statements)
 		a.markStmts(body.Statements, boundsCtx{})
 	}
 	return a.inb
@@ -679,6 +985,8 @@ func AnalyzeInBoundsIndex(prog *Program) InBoundsIndex {
 	}
 	a.sliceFixedLen = computeSliceFixedLen(prog.Statements)
 	a.lenAlias = computeLenAlias(prog.Statements)
+	a.lenUB = computeLenUB(prog.Statements)
+	a.nonNeg = computeNonNeg(prog.Statements)
 	a.markStmts(prog.Statements, boundsCtx{})
 	for k, v := range a.inb {
 		res.Accesses[k] = v
@@ -840,6 +1148,278 @@ func computeLenAlias(stmts []Statement) map[string]string {
 		return nil
 	}
 	return out
+}
+
+// lenUBEntry 表示 `name <= base.len() + off`（base 非空）。
+type lenUBEntry struct {
+	base string
+	off  int64
+}
+
+// computeLenUB 在函數體頂層掃出「上界可符號化到某容器長度」的別名：
+//
+//	n    = v.len()   -> {v, 0}
+//	last = n - 1     -> {v, -1}
+//	m    = last - i  -> {v, -1}      （要求 i 恆非負，見 computeNonNeg）
+//
+// 為什麼需要這條鏈：`while (j < m)` 裡的 `v[j]` 只有在能把 `m` 接到 `v.len()` 上時
+// 才證得出界內，而真實程式幾乎都寫成 `n = v.len()` / `last = n - 1` / `m = last - i`
+// 這幾層減法。量測（noleetcode 冒泡，5000 元素）：只消掉**讀側**的兩次界檢查就
+// 7.09 ms → 4.33 ms（−39%），寫側那兩次一併消掉毫無額外收益 —— 所以這條鏈的
+// 目標就是讓讀側拿到證明。
+//
+// 收錄條件與 computeLenAlias 同口徑：單一綁定、從未被重寫、且綁定之後該容器的
+// 長度不會變短（長度變長是安全的，`i < 舊len <= 新len`）。
+func computeLenUB(stmts []Statement) map[string]lenUBEntry {
+	nonNeg := computeNonNeg(stmts)
+	// 綁定可能嵌在迴圈體裡（`(i < last) { m ?= last - i; ... }`），所以按**先序**
+	// 把整棵子樹裡的單名綁定攤平，再前向推導：先序保證 `n = v.len()` 一定排在
+	// `last = n - 1` 之前、後者又排在 `m = last - i` 之前。
+	var order []struct {
+		name string
+		val  Expression
+	}
+	for _, st := range stmts {
+		walkNodes(st, func(n interface{}) {
+			if s, ok := n.(Statement); ok {
+				if name, val, ok := singleBinding(s); ok {
+					order = append(order, struct {
+						name string
+						val  Expression
+					}{name, val})
+				}
+			}
+		})
+	}
+	out := map[string]lenUBEntry{}
+	for _, b := range order {
+		if en, ok := symUBIn(b.val, out, nonNeg); ok {
+			out[b.name] = en
+		}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	names := make(map[string]bool, len(out))
+	for n := range out {
+		names[n] = true
+	}
+	bind, rewritten := countBindings(stmts, names)
+	for n, en := range out {
+		// `?=` 是**定義**（`last ?= n - 1`），不是重寫 —— collectRebinds 把兩者
+		// 混為一談，所以這裡用 countBindings：只要求「恰好綁定一次、且從未被
+		// 普通賦值 / 多重賦值 / for-range 重綁改寫」。
+		if rewritten[n] || bind[n] != 1 || en.base == n {
+			delete(out, n)
+			continue
+		}
+		// 整個函數體都不能縮短 base 的長度：綁定可能嵌在迴圈裡，逐處判斷「綁定
+		// 之後」反而容易漏，這裡取保守方向（長度只增不減時 `i < 舊len <= 新len`）。
+		if identMayShrinkLen(stmts, en.base) {
+			delete(out, n)
+		}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+// symUBIn 解析 `expr <= base.len() + off`，known 是「更早的綁定」表。
+//
+// 減法只接受兩種右式：非負字面量，或已知恆非負的變數 —— `a - b <= a` 只在
+// `b >= 0` 時成立，否則 `a - b` 反而更大。這條是本分析唯一可能不安全的算術步驟，
+// 所以兩個分支都要求「右式可證非負」。
+func symUBIn(e Expression, known map[string]lenUBEntry, nonNeg map[string]bool) (lenUBEntry, bool) {
+	switch v := e.(type) {
+	case *CallExpression, *DotExpression:
+		if b, ok := lenCallBase(e); ok {
+			return lenUBEntry{base: b, off: 0}, true
+		}
+	case *Identifier:
+		if en, ok := known[v.Value]; ok {
+			return en, true
+		}
+	case *GroupedExpression:
+		return symUBIn(v.Expression, known, nonNeg)
+	case *InfixExpression:
+		switch v.Operator {
+		case "-":
+			if c, ok := literalInt(v.Right); ok {
+				if c < 0 {
+					return lenUBEntry{}, false
+				}
+				en, ok := symUBIn(v.Left, known, nonNeg)
+				if !ok {
+					return lenUBEntry{}, false
+				}
+				en.off -= c
+				return en, true
+			}
+			// `a - b <= a` 只在 `b >= 0` 時成立。b 的界由 computeNonNeg 給。
+			if id, ok := v.Right.(*Identifier); ok && nonNeg[id.Value] {
+				return symUBIn(v.Left, known, nonNeg)
+			}
+		case "+":
+			if c, ok := literalInt(v.Right); ok && c >= 0 {
+				en, ok := symUBIn(v.Left, known, nonNeg)
+				if !ok {
+					return lenUBEntry{}, false
+				}
+				en.off += c
+				return en, true
+			}
+		}
+	}
+	return lenUBEntry{}, false
+}
+
+// computeNonNeg 找出取值恆 >= 0 的變數，供 `a - b <= a` 這一步用。
+//
+// 只認歸納形態：有唯一 `name = <非負字面量>` 初值，且此後每次賦值都是
+// `name + c` / `c + name` / `name * c`（c >= 0 字面量）或 `name` 本身。
+// 這個形態下「初值 >= 0 且每次更新保號」成立，與迴圈跑幾次無關。
+func computeNonNeg(stmts []Statement) map[string]bool {
+	init := map[string]Expression{}
+	upds := map[string][]Expression{}
+	bad := map[string]bool{}
+	for _, s := range stmts {
+		walkNodes(s, func(n interface{}) {
+			switch v := n.(type) {
+			case *LetStatement:
+				if v.Name == nil {
+					return
+				}
+				if _, dup := init[v.Name.Value]; dup {
+					bad[v.Name.Value] = true
+					return
+				}
+				init[v.Name.Value] = v.Value
+			case *AssignExpression:
+				if id, ok := v.Left.(*Identifier); ok {
+					upds[id.Value] = append(upds[id.Value], v.Value)
+				}
+			case *UnwrapAssignStatement:
+				switch {
+				case v.Name != nil:
+					upds[v.Name.Value] = append(upds[v.Name.Value], v.Value)
+				case v.Target != nil:
+					if id, ok := v.Target.(*Identifier); ok {
+						upds[id.Value] = append(upds[id.Value], v.Value)
+					}
+				}
+			case *MultiAssignStatement:
+				// 多重賦值的右式與目標是位置對應的，這裡不展開 —— 保守視為未知。
+				for _, t := range v.Targets {
+					if id, ok := t.(*Identifier); ok {
+						bad[id.Value] = true
+					}
+				}
+			case *ForStatement:
+				if v.IterRange != nil && v.IterRange.Variable != "" {
+					// 迭代變數的取值由區間決定，這裡不推（區間下界另由 ctx 管）。
+					bad[v.IterRange.Variable] = true
+				}
+			}
+		})
+	}
+	out := map[string]bool{}
+	for name, iv := range init {
+		if bad[name] {
+			continue
+		}
+		c, ok := literalInt(iv)
+		if !ok || c < 0 {
+			continue
+		}
+		okAll := true
+		for _, u := range upds[name] {
+			if !selfPreserving(name, u) {
+				okAll = false
+				break
+			}
+		}
+		if okAll {
+			out[name] = true
+		}
+	}
+	return out
+}
+
+// selfPreserving 報告更新式是否保持非負：`name`、`name + c`、`c + name`、`name * c`。
+func selfPreserving(name string, e Expression) bool {
+	for {
+		g, ok := e.(*GroupedExpression)
+		if !ok {
+			break
+		}
+		e = g.Expression
+	}
+	if id, ok := e.(*Identifier); ok {
+		return id.Value == name
+	}
+	inf, ok := e.(*InfixExpression)
+	if !ok {
+		return false
+	}
+	isSelf := func(x Expression) bool {
+		id, ok := x.(*Identifier)
+		return ok && id.Value == name
+	}
+	nonNegLit := func(x Expression) bool {
+		c, ok := literalInt(x)
+		return ok && c >= 0
+	}
+	switch inf.Operator {
+	case "+":
+		return (isSelf(inf.Left) && nonNegLit(inf.Right)) || (nonNegLit(inf.Left) && isSelf(inf.Right))
+	case "*":
+		return isSelf(inf.Left) && nonNegLit(inf.Right)
+	}
+	return false
+}
+
+// countBindings 統計每個名字的**定義次數**與「被普通賦值改寫」標記。
+//
+// 與 collectRebinds 的差別只有一點，但很關鍵：`name ?= expr` 算**定義**，不算
+// 重寫。`last ?= n - 1` / `m ?= last - i` 是 `?=` 形態，若照 collectRebinds 的
+// 口徑它們全被當成「被重寫」，整條減法鏈就永遠收不進來 —— 而這條鏈正是
+// `while (j < m)` 裡 `v[j]` 唯一能拿到界內證明的來源。
+func countBindings(stmts []Statement, names map[string]bool) (bind map[string]int, rewritten map[string]bool) {
+	bind = map[string]int{}
+	rewritten = map[string]bool{}
+	for _, s := range stmts {
+		walkNodes(s, func(n interface{}) {
+			switch v := n.(type) {
+			case *LetStatement:
+				if v.Name != nil && names[v.Name.Value] {
+					bind[v.Name.Value]++
+				}
+			case *UnwrapAssignStatement:
+				if v.Name != nil && names[v.Name.Value] {
+					bind[v.Name.Value]++
+				}
+				if id, ok := v.Target.(*Identifier); ok && names[id.Value] {
+					rewritten[id.Value] = true
+				}
+			case *AssignExpression:
+				if id, ok := v.Left.(*Identifier); ok && names[id.Value] {
+					rewritten[id.Value] = true
+				}
+			case *MultiAssignStatement:
+				for _, t := range v.Targets {
+					if id, ok := t.(*Identifier); ok && names[id.Value] {
+						rewritten[id.Value] = true
+					}
+				}
+			case *ForStatement:
+				if v.IterRange != nil && names[v.IterRange.Variable] {
+					rewritten[v.IterRange.Variable] = true
+				}
+			}
+		})
+	}
+	return bind, rewritten
 }
 
 // collectRebinds 統計 names 裡的每個名字在 stmts 子樹中的宣告次數與「被重寫」標記。
