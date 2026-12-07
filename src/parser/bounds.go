@@ -383,7 +383,7 @@ func (a *boundsAnalyzer) markExpr(e Expression, ctx boundsCtx) {
 		}
 	case *IfExpression:
 		a.markExpr(v.Condition, ctx)
-		a.markBlock(v.Consequence, ctx)
+		a.markBlock(v.Consequence, a.refineCtx(ctx, v.Condition))
 		a.markBlock(v.Alternative, ctx)
 	case *SurfaceMatch:
 		// place-match 的被匹配表达式（a[1]: { ok -> ... } 中的 a[1]）本身是一
@@ -391,11 +391,18 @@ func (a *boundsAnalyzer) markExpr(e Expression, ctx boundsCtx) {
 		// 拿不到 InBounds 旗标（写侧被读侧支配）。臂体内也可能含下标读。
 		a.markExpr(v.Matched, ctx)
 		for _, arm := range v.Arms {
-			a.markBlock(arm.Body, ctx)
+			armCtx := ctx
+			// 裸條件塊（`{ cond -> … }`，Matched == nil）：該臂的條件在臂體內成立，
+			// 於是可以精化下標範圍。`{ l < n -> { v[l] } }` 這類「先判範圍再取」
+			// 的寫法全靠這一條 —— 它不是 while 條件，markWhile 收不到。
+			if v.Matched == nil && arm.Condition != nil {
+				armCtx = a.refineCtx(ctx, arm.Condition)
+			}
+			a.markBlock(arm.Body, armCtx)
 		}
 	case *ConditionalExpression:
 		a.markExpr(v.Condition, ctx)
-		a.markExpr(v.Consequence, ctx)
+		a.markExpr(v.Consequence, a.refineCtx(ctx, v.Condition))
 		a.markExpr(v.Alternative, ctx)
 	case *CastExpression:
 		a.markExpr(v.Expr, ctx)
@@ -719,6 +726,63 @@ func (a *boundsAnalyzer) symUB(e Expression) (lenUBEntry, bool) {
 	return lenUBEntry{}, false
 }
 
+// refineCtx 把一條「成立時才進得來」的條件加進 ctx。只在 If / 條件塊的**臂體**
+// 裡使用，而且只加真值方向的事實：`A && B` 兩者都成立，`A || B` 一無所獲。
+//
+// 目前只認 `X < E` / `X <= E`，且 E 能符號化到某容器的長度。這正是
+//
+//	{ l < n -> { lv ?= v[l] } }
+//
+// 這種「先判範圍、再取下標」的寫法 —— 它和 markWhile 是同一條推理，差別只在事實
+// 來自臂的條件而不是迴圈頭。noleetcode 堆排序的 `l < n` / `rr < n` 就是後者。
+//
+// 🔴 兩個保守方向：`off` 必須嚴格小於 0（`X <= base.len()` 推不出「在界內」，
+// 而 boundsRange 的 hiLenOff 零值被當成 -1，表達不了 0，所以直接放棄）；
+// 名字的恆非負必須另有來源（ctx 已有的下界，或守衛 / computeNonNeg）。
+func (a *boundsAnalyzer) refineCtx(ctx boundsCtx, cond Expression) boundsCtx {
+	for {
+		g, ok := cond.(*GroupedExpression)
+		if !ok {
+			break
+		}
+		cond = g.Expression
+	}
+	inf, ok := cond.(*InfixExpression)
+	if !ok {
+		return ctx
+	}
+	if inf.Operator == "&&" {
+		return a.refineCtx(a.refineCtx(ctx, inf.Left), inf.Right)
+	}
+	if inf.Operator != "<" && inf.Operator != "<=" {
+		return ctx
+	}
+	id, ok := inf.Left.(*Identifier)
+	if !ok || id.Value == "" {
+		return ctx
+	}
+	en, ok := a.symUB(inf.Right)
+	if !ok || en.base == "" {
+		return ctx
+	}
+	off := en.off
+	if inf.Operator == "<" {
+		off--
+	}
+	if off >= 0 {
+		return ctx
+	}
+	lo := int64(0)
+	if b, ok := ctx[id.Value]; ok {
+		lo = b.lo
+	} else if !a.nonNeg[id.Value] {
+		return ctx
+	}
+	nc := ctx.clone()
+	nc[id.Value] = boundsRange{lo: lo, hiBase: en.base, hiLenOff: off}
+	return nc
+}
+
 // rangeBounds 解析 for-range 的取值區間。全部路徑都要求右端**開區間**
 // （`[a..b]` 含 b，可能等於 len，不能證明在界內）：
 //
@@ -846,19 +910,39 @@ func (a *boundsAnalyzer) markFunc(fd *FunctionDefinition) {
 	savedLower := a.lenLower
 	a.idxLocal = resolveIdxLocal(a.sem, fd.Name)
 	a.funcName = fd.Name
-	a.sliceFixedLen = computeSliceFixedLen(fd.Body.Statements)
-	a.lenAlias = computeLenAlias(fd.Body.Statements)
-	a.lenUB = computeLenUB(fd.Body.Statements)
-	a.nonNeg = computeNonNeg(fd.Body.Statements)
-	a.lenLower = computeLenLower(fd.Body.Statements, a.lenAlias)
+	seed := a.loadScopeFacts(fd.Body.Statements)
 	savedPT := a.paramTypes
 	a.paramTypes = signatureTypes(fd)
-	a.markStmts(fd.Body.Statements, boundsCtx{})
+	a.markStmts(fd.Body.Statements, seed)
 	a.funcName, a.idxLocal = savedName, savedLocal
 	a.sliceFixedLen, a.lenAlias = savedSliceLen, savedAlias
 	a.lenUB, a.nonNeg = savedUB, savedNN
 	a.lenLower = savedLower
 	a.paramTypes = savedPT
+}
+
+// loadScopeFacts 在進入一個作用域時把四張表算齊，回傳函數體的初始 ctx。
+//
+// 順序有依賴，不能換：
+//
+//	lenAlias  → lenUB（綁定鏈）→ 守衛事實（會就地擴充 lenUB）→ nonNeg（吃守衛
+//	給的非負性，並沿綁定做不動點）→ 初始 ctx（守衛給的「已驗證下標」）
+func (a *boundsAnalyzer) loadScopeFacts(stmts []Statement) boundsCtx {
+	a.sliceFixedLen = computeSliceFixedLen(stmts)
+	a.lenAlias = computeLenAlias(stmts)
+	a.lenUB = computeLenUB(stmts)
+	if a.lenUB == nil {
+		a.lenUB = map[string]lenUBEntry{}
+	}
+	gf := collectGuardFacts(stmts, a.lenAlias, a.lenUB)
+	var seedNonNeg map[string]bool
+	a.lenLower = nil
+	if gf != nil {
+		a.lenLower = gf.lenLower
+		seedNonNeg = gf.nonNeg
+	}
+	a.nonNeg = computeNonNeg(stmts, seedNonNeg)
+	return gf.rangeSeed(a.nonNeg)
 }
 
 // signatureTypes 收集函數簽名裡的名字 → 原始型別串（參數 + 結果參數）。
@@ -1017,12 +1101,8 @@ func analyzeFunc(sem *SemanticContext, funcName string, idxLocal map[string]*ty.
 	}
 	a.paramTypes = nil
 	if body != nil {
-		a.sliceFixedLen = computeSliceFixedLen(body.Statements)
-		a.lenAlias = computeLenAlias(body.Statements)
-		a.lenUB = computeLenUB(body.Statements)
-		a.nonNeg = computeNonNeg(body.Statements)
-		a.lenLower = computeLenLower(body.Statements, a.lenAlias)
-		a.markStmts(body.Statements, boundsCtx{})
+		seed := a.loadScopeFacts(body.Statements)
+		a.markStmts(body.Statements, seed)
 	}
 	return a.inb
 }
@@ -1046,12 +1126,8 @@ func AnalyzeInBoundsIndex(prog *Program) InBoundsIndex {
 		idxLocal: idxLocal,
 		inb:      map[*IndexExpression]bool{},
 	}
-	a.sliceFixedLen = computeSliceFixedLen(prog.Statements)
-	a.lenAlias = computeLenAlias(prog.Statements)
-	a.lenUB = computeLenUB(prog.Statements)
-	a.nonNeg = computeNonNeg(prog.Statements)
-	a.lenLower = computeLenLower(prog.Statements, a.lenAlias)
-	a.markStmts(prog.Statements, boundsCtx{})
+	seed := a.loadScopeFacts(prog.Statements)
+	a.markStmts(prog.Statements, seed)
 	for k, v := range a.inb {
 		res.Accesses[k] = v
 	}
@@ -1214,59 +1290,206 @@ func computeLenAlias(stmts []Statement) map[string]string {
 	return out
 }
 
-// computeLenLower 從函數體頂層的**早退守衛**推出容器長度的下界：容器名 →
-// `base.len() >= v`。
+// guardFacts 是函數體前導區的**早退守衛**能給出的全部事實。
 //
-// 收錄形態（全部成立）：
+// 三類，都是「守衛成立之後」才成立、且對整個函數體餘下部分適用的：
 //
-//	<名字或 X.len()>  <= c  -> return      ⇒ 下界 c+1
-//	<名字或 X.len()>  <  c  -> return      ⇒ 下界 c
+//	lenLower  容器名 → base.len() >= v     （`X <= 1 -> return` ⇒ len >= 2）
+//	nonNeg    名字   → 取值恆 >= 0          （`X < 0 -> return` ⇒ X >= 0）
+//	upper     名字   → name <= base.len()+off（`X >= v.len() -> return` ⇒ X <= len-1）
 //
-// 三條保守條件：
-//  1. 守衛是頂層 ExpressionStatement 裡的 IfExpression，**沒有** Alternative，
+// 為什麼要有 upper 這一類：`heap-sink(start, n)` 這種「n 是長度、start 是下標」
+// 的函數，形參和 `v.len()` 之間沒有任何可靜態推導的聯繫，於是 `v[l]`（`l < n`）、
+// `v[big]`（`big = start`）全都要留運行期檢查。實測（noleetcode 堆排序，200000
+// 元素）：把這 4 個檢查都證明掉、並把 `v-swap` 內聯之後，heap 從 21.3 → 15.5 ms
+// （−27%）；只證掉一半或只內聯都只有 1%–3% —— 兩者缺一不可。
+type guardFacts struct {
+	lenLower map[string]int64
+	nonNeg   map[string]bool
+	upper    map[string]lenUBEntry
+}
+
+func newGuardFacts() *guardFacts {
+	return &guardFacts{
+		lenLower: map[string]int64{},
+		nonNeg:   map[string]bool{},
+		upper:    map[string]lenUBEntry{},
+	}
+}
+
+func (f *guardFacts) empty() bool {
+	return len(f.lenLower) == 0 && len(f.nonNeg) == 0 && len(f.upper) == 0
+}
+
+func (f *guardFacts) merge(g *guardFacts) {
+	for k, v := range g.lenLower {
+		if cur, ok := f.lenLower[k]; !ok || v > cur {
+			f.lenLower[k] = v
+		}
+	}
+	for k, v := range g.nonNeg {
+		if v {
+			f.nonNeg[k] = true
+		}
+	}
+	for k, v := range g.upper {
+		f.upper[k] = v
+	}
+}
+
+// rangeSeed 把「名字恆非負且 <= base.len()-1」的守衛事實轉成函數體的初始 ctx ——
+// 也就是「這個名字已經是一個驗證過的下標」。只有 off 恰為 -1 且非負性同時成立時才收，
+// 兩個條件缺一不可：`boundsRange.lo` 被下游當作「恆 >= 0」使用，`hiLenOff` 則必須
+// 嚴格小於 0 才推得出 `name < base.len()`。
+func (f *guardFacts) rangeSeed(nonNeg map[string]bool) boundsCtx {
+	out := boundsCtx{}
+	if f == nil {
+		return out
+	}
+	for name, en := range f.upper {
+		if en.off != -1 || en.base == "" || !nonNeg[name] {
+			continue
+		}
+		out[name] = boundsRange{lo: 0, hiBase: en.base, hiLenOff: -1}
+	}
+	return out
+}
+
+// collectGuardFacts 只掃函數體的**前導區**：一連串 let 與早退守衛，遇到第一條
+// 其他陳述（迴圈、賦值、呼叫…）就停。
+//
+// 用「前導區」而不是「逐條判位置」是刻意的：事實是守衛之後才成立的，若把它記進
+// 函數作用域的表卻不做位置檢查，守衛之前的迴圈會白白借到它。前導區這個結構約束
+// 讓「守衛在前、用法在後」由構造保證，不必再逐處判斷。額外還要兩條：
+//
+//   - 守衛是頂層 ExpressionStatement 裡的 IfExpression，**沒有** Alternative，
 //     且 Consequence 只有一條裸 `return`（有 else 就不是無條件早退）；
-//  2. 比較右端是非負整數字面量（`x <= n/2` 這種運行期式子不推）；
-//  3. 守衛**之前**的陳述裡沒有以該容器為基底的索引存取 —— 下界是守衛之後才成立的
-//     事實，若不看位置就記進函數作用域的表，守衛之前的 `i <- [1..n)` 會白白借到它。
+//   - 守衛之前沒有以事實涉及的容器為基底的索引存取（前導區裡的 let 右端可能有）。
 //
-// 名字若是 len 別名（`n = v.len()`，且 computeLenAlias 已驗證 n 與 v.len() 同步），
-// 就把下界記到容器 v 上；直接寫 `v.len() <= 1` 也一樣記到 v。
+// lenUB 會被就地擴充：守衛給出的 upper 事實對後面的守衛同樣可見，所以
+// `n > v.len() -> return` 之後寫 `i >= n -> return` 能推出 `i <= v.len()-1`。
 //
-// 為什麼需要它：`i <- [1..n)` 是最常見的「跳過首元素」遍歷，而區間是雙向的 ——
-// `n == 0` 時 `[1..0)` 是降序，會以 i == 1 執行一次，跳過界檢查就是讀越界。
-// 只有先證明 `n >= 1`，`1 <= len` 才成立，區間必為升序（或空）。實測（noleetcode
-// 插入排序，200000 元素）：加上 `n <= 1 -> return` 並放行 `[1..n)` 之後，函數體
-// 內所有索引讀寫的界檢查全部消失。
-func computeLenLower(stmts []Statement, lenAlias map[string]string) map[string]int64 {
-	out := map[string]int64{}
+// 🔴 事實必須在**整個函數體**裡都成立，不是「守衛之後到下一個寫入為止」：
+// 這些表是函數作用域級的，一旦收進去就會被後面所有區塊借走。所以先把整個函數體
+// 掃一遍，凡是被**單名綁定改寫**（`n = 100` / `n ?= f()`）的名字一律不收 ——
+// 否則
+//
+//	n <= 1 -> return
+//	n = 100
+//	i <- [1..n): { v[i] }      ← 白白借到「len >= 2」
+//
+// 這種形態就會跳過界檢查去讀越界下標。容器基底同理：`v = 新切片` 之後
+// `n <= v.len()` 不再成立。
+func collectGuardFacts(stmts []Statement, lenAlias map[string]string, lenUB map[string]lenUBEntry) *guardFacts {
+	if lenUB == nil {
+		lenUB = map[string]lenUBEntry{}
+	}
+	f := newGuardFacts()
+	// 先收集候選，全部收完才知道要查哪些名字的綁定情況。
+	var guards []*guardFacts
+	// 守衛就地擴充 lenUB 之後可能又被上面的失效檢查撤回，這裡記下原值以便還原
+	// （`n = v.len()` 本來就在 lenUB 裡，被守衛覆蓋成 {v,-1} 再撤回時要放回去）。
+	type savedUB struct {
+		en  lenUBEntry
+		had bool
+	}
+	saved := map[string]savedUB{}
+	symUB := func(e Expression) (lenUBEntry, bool) { return symUBIn(e, lenUB, nil) }
 	for i, s := range stmts {
 		es, ok := s.(*ExpressionStatement)
 		if !ok {
-			continue
+			if _, isLet := s.(*LetStatement); isLet {
+				continue
+			}
+			break
 		}
 		ie, ok := es.Expression.(*IfExpression)
 		if !ok || ie.Alternative != nil || !isBareReturn(ie.Consequence) {
-			continue
+			break
 		}
-		name, bound, ok := guardLowerBound(ie.Condition)
-		if !ok || bound <= 0 {
-			continue
+		one := newGuardFacts()
+		if !one.addCond(ie.Condition, lenAlias, symUB) {
+			break
 		}
-		base := name
-		if b, ok := lenAlias[name]; ok && b != "" {
-			base = b
+		bad := false
+		for _, en := range one.upper {
+			if indexesBase(stmts[:i], en.base) {
+				bad = true
+			}
 		}
-		if indexesBase(stmts[:i], base) {
-			continue
+		for base := range one.lenLower {
+			if indexesBase(stmts[:i], base) {
+				bad = true
+			}
 		}
-		if cur, ok := out[base]; !ok || bound > cur {
-			out[base] = bound
+		if bad {
+			break
+		}
+		guards = append(guards, one)
+		for name, en := range one.upper {
+			if _, seen := saved[name]; !seen {
+				prev, had := lenUB[name]
+				saved[name] = savedUB{prev, had}
+			}
+			lenUB[name] = en
 		}
 	}
-	if len(out) == 0 {
+	if len(guards) == 0 {
 		return nil
 	}
-	return out
+	names := map[string]bool{}
+	for _, one := range guards {
+		for n := range one.upper {
+			names[n] = true
+			if one.upper[n].base != "" {
+				names[one.upper[n].base] = true
+			}
+		}
+		for b := range one.lenLower {
+			names[b] = true
+		}
+		for n := range one.nonNeg {
+			names[n] = true
+		}
+	}
+	bind, rewritten := countBindings(stmts, names)
+	for _, one := range guards {
+		for n, en := range one.upper {
+			// 名字被改寫 ⇒ 上界失效；基底被改寫 ⇒ 長度不再是當初那個。
+			if bind[n] != 0 || rewritten[n] || bind[en.base] != 0 {
+				delete(one.upper, n)
+			}
+		}
+		for b := range one.lenLower {
+			// lenLower 說的是**容器的長度**，名字只是別名（`n = v.len()` 就會
+			// 給 n 記一次綁定），所以只查基底，不查名字。
+			if bind[b] != 0 {
+				delete(one.lenLower, b)
+			}
+		}
+		for n := range one.nonNeg {
+			if bind[n] != 0 || rewritten[n] {
+				delete(one.nonNeg, n)
+			}
+		}
+		if !one.empty() {
+			f.merge(one)
+		}
+	}
+	for name, sv := range saved {
+		if _, live := f.upper[name]; live {
+			continue
+		}
+		if sv.had {
+			lenUB[name] = sv.en
+		} else {
+			delete(lenUB, name)
+		}
+	}
+	if f.empty() {
+		return nil
+	}
+	return f
 }
 
 // isBareReturn 報告區塊體是否「只有一條裸 `return`」——早退守衛的唯一形態。
@@ -1276,46 +1499,6 @@ func isBareReturn(b *BlockStatement) bool {
 	}
 	rs, ok := b.Statements[0].(*ReturnStatement)
 	return ok && rs.ReturnValue == nil
-}
-
-// guardLowerBound 從早退守衛的條件裡讀出「某個名字的下界」。
-// `x <= c -> return` ⇒ x >= c+1；`x < c -> return` ⇒ x >= c。
-// 名字可以是裸識別符（`n`）或 `X.len()`（此時回傳 X）。
-func guardLowerBound(cond Expression) (string, int64, bool) {
-	for {
-		g, ok := cond.(*GroupedExpression)
-		if !ok {
-			break
-		}
-		cond = g.Expression
-	}
-	inf, ok := cond.(*InfixExpression)
-	if !ok {
-		return "", 0, false
-	}
-	c, ok := literalInt(inf.Right)
-	if !ok || c < 0 {
-		return "", 0, false
-	}
-	var name string
-	switch left := inf.Left.(type) {
-	case *Identifier:
-		name = left.Value
-	case *CallExpression, *DotExpression:
-		if b, ok := lenCallBase(left); ok {
-			name = b
-		}
-	}
-	if name == "" {
-		return "", 0, false
-	}
-	switch inf.Operator {
-	case "<=":
-		return name, c + 1, true
-	case "<":
-		return name, c, true
-	}
-	return "", 0, false
 }
 
 // indexesBase 報告 stmts 子樹內是否出現以 base 為基底的索引存取（讀或寫）。
@@ -1342,6 +1525,94 @@ func indexesBase(stmts []Statement, base string) bool {
 	return found
 }
 
+// addCond 把「一條會早退的條件」拆成事實。回傳 false 表示形態不認得（呼叫方會
+// 就此停止收集，前面的守衛仍然有效）。
+//
+// 認得的形態：
+//
+//	A || B              兩者都會早退 ⇒ 兩者的事實同時成立
+//	X <  0              ⇒ X >= 0
+//	X <= c / X <  c     ⇒ 容器長度下界（X 是容器或它的 len 別名）
+//	X >  E / X >= E     ⇒ X <= E / X <= E-1，E 經 symUB 化成 base.len()+off
+//	X <  E / X <= E     ⇒ X <= E-1 / X <= E
+func (f *guardFacts) addCond(cond Expression, lenAlias map[string]string, symUB func(Expression) (lenUBEntry, bool)) bool {
+	for {
+		g, ok := cond.(*GroupedExpression)
+		if !ok {
+			break
+		}
+		cond = g.Expression
+	}
+	inf, ok := cond.(*InfixExpression)
+	if !ok {
+		return false
+	}
+	if inf.Operator == "||" {
+		// 短路「或」：任一支成立都會早退，所以兩支各自的事實都成立。
+		// 一支認得就夠 —— 不認得的那支只是不貢獻事實，不會讓已收集的失效。
+		okA := f.addCond(inf.Left, lenAlias, symUB)
+		okB := f.addCond(inf.Right, lenAlias, symUB)
+		return okA || okB
+	}
+	name := ""
+	switch left := inf.Left.(type) {
+	case *Identifier:
+		name = left.Value
+	case *CallExpression, *DotExpression:
+		// 守衛直接寫在容器上：`v.len() <= 1 -> return`。
+		if b, ok := lenCallBase(left); ok {
+			name = b
+		}
+	}
+	if name == "" {
+		return false
+	}
+	if c, isLit := literalInt(inf.Right); isLit {
+		// `X < c -> return` ⇒ 之後 X >= c；`X <= c -> return` ⇒ 之後 X >= c+1。
+		// c == 0 的 `<` 形態額外給出「X 恆非負」。
+		bound := int64(-1)
+		switch inf.Operator {
+		case "<":
+			bound = c
+			if c == 0 {
+				f.nonNeg[name] = true
+			}
+		case "<=":
+			bound = c + 1
+		default:
+			return false
+		}
+		if bound <= 0 {
+			return bound == 0
+		}
+		base := name
+		if b, ok := lenAlias[name]; ok && b != "" {
+			base = b
+		}
+		if cur, ok := f.lenLower[base]; !ok || bound > cur {
+			f.lenLower[base] = bound
+		}
+		return true
+	}
+	en, ok := symUB(inf.Right)
+	if !ok {
+		return false
+	}
+	switch inf.Operator {
+	case ">":
+		f.upper[name] = en
+	case ">=":
+		f.upper[name] = lenUBEntry{base: en.base, off: en.off - 1}
+	case "<":
+		f.upper[name] = lenUBEntry{base: en.base, off: en.off - 1}
+	case "<=":
+		f.upper[name] = en
+	default:
+		return false
+	}
+	return true
+}
+
 // lenUBEntry 表示 `name <= base.len() + off`（base 非空）。
 type lenUBEntry struct {
 	base string
@@ -1363,7 +1634,7 @@ type lenUBEntry struct {
 // 收錄條件與 computeLenAlias 同口徑：單一綁定、從未被重寫、且綁定之後該容器的
 // 長度不會變短（長度變長是安全的，`i < 舊len <= 新len`）。
 func computeLenUB(stmts []Statement) map[string]lenUBEntry {
-	nonNeg := computeNonNeg(stmts)
+	nonNeg := computeNonNeg(stmts, nil)
 	// 綁定可能嵌在迴圈體裡（`(i < last) { m ?= last - i; ... }`），所以按**先序**
 	// 把整棵子樹裡的單名綁定攤平，再前向推導：先序保證 `n = v.len()` 一定排在
 	// `last = n - 1` 之前、後者又排在 `m = last - i` 之前。
@@ -1466,39 +1737,48 @@ func symUBIn(e Expression, known map[string]lenUBEntry, nonNeg map[string]bool) 
 	return lenUBEntry{}, false
 }
 
-// computeNonNeg 找出取值恆 >= 0 的變數，供 `a - b <= a` 這一步用。
+// computeNonNeg 找出取值恆 >= 0 的變數。
 //
-// 只認歸納形態：有唯一 `name = <非負字面量>` 初值，且此後每次賦值都是
-// `name + c` / `c + name` / `name * c`（c >= 0 字面量）或 `name` 本身。
-// 這個形態下「初值 >= 0 且每次更新保號」成立，與迴圈跑幾次無關。
-func computeNonNeg(stmts []Statement) map[string]bool {
-	init := map[string]Expression{}
-	upds := map[string][]Expression{}
+// 用途有兩處：`a - b <= a` 的減法前提（symUBIn），以及「名字能不能當下標」
+// （boundsRange.lo 被下游當作恆 >= 0）。seed 是守衛給的非負性（`X < 0 -> return`）。
+//
+// 做法是在「單名綁定」上跑不動點：一個名字恆非負，當且僅當它的**每一次**綁定
+// （let 或 `?=`）的右式都可證非負，且沒有其它寫入形態（普通賦值、多重賦值、
+// for-range 重綁）能改到它。可證非負的右式見 nonNegExpr。
+//
+// 比舊版（唯一初值必須是非負字面量 + 每次更新自保持）寬的部分：`l = i*2+1` 這種
+// 「非負 * 非負 + 非負」的形態現在也能證 —— 堆排序的 `v[l]` 就卡在 `l` 的非負性上。
+func computeNonNeg(stmts []Statement, seed map[string]bool) map[string]bool {
+	nonNeg := map[string]bool{}
+	seeded := map[string]bool{}
+	for k, v := range seed {
+		if v {
+			nonNeg[k] = true
+			seeded[k] = true
+		}
+	}
+	binds := map[string][]Expression{}
 	bad := map[string]bool{}
 	for _, s := range stmts {
 		walkNodes(s, func(n interface{}) {
 			switch v := n.(type) {
 			case *LetStatement:
-				if v.Name == nil {
+				if v.Name == nil || v.Name.Value == "" {
 					return
 				}
-				if _, dup := init[v.Name.Value]; dup {
-					bad[v.Name.Value] = true
-					return
-				}
-				init[v.Name.Value] = v.Value
-			case *AssignExpression:
-				if id, ok := v.Left.(*Identifier); ok {
-					upds[id.Value] = append(upds[id.Value], v.Value)
-				}
+				binds[v.Name.Value] = append(binds[v.Name.Value], v.Value)
 			case *UnwrapAssignStatement:
 				switch {
-				case v.Name != nil:
-					upds[v.Name.Value] = append(upds[v.Name.Value], v.Value)
+				case v.Name != nil && v.Name.Value != "":
+					binds[v.Name.Value] = append(binds[v.Name.Value], v.Value)
 				case v.Target != nil:
 					if id, ok := v.Target.(*Identifier); ok {
-						upds[id.Value] = append(upds[id.Value], v.Value)
+						bad[id.Value] = true
 					}
+				}
+			case *AssignExpression:
+				if id, ok := v.Left.(*Identifier); ok {
+					bad[id.Value] = true
 				}
 			case *MultiAssignStatement:
 				// 多重賦值的右式與目標是位置對應的，這裡不展開 —— 保守視為未知。
@@ -1515,31 +1795,64 @@ func computeNonNeg(stmts []Statement) map[string]bool {
 			}
 		})
 	}
-	out := map[string]bool{}
-	for name, iv := range init {
-		if bad[name] {
-			continue
-		}
-		c, ok := literalInt(iv)
-		if !ok || c < 0 {
-			continue
-		}
-		okAll := true
-		for _, u := range upds[name] {
-			if !selfPreserving(name, u) {
-				okAll = false
-				break
-			}
-		}
-		if okAll {
-			out[name] = true
+	// 樂觀不動點：先把「只由單名綁定定義」的名字全部假設為非負，再逐輪反駁。
+	//
+	// 為什麼不能只做最小不動點：`i = start` / `i = big` 與 `big = i` 會構成一個環
+	// （`i` 是循環攜帶變數，`big` 在臂體裡被賦成 `i` / `l` / `rr`），環上只有
+	// `i = start` 一個接地點。最小不動點推不進去，樂觀不動點可以。這個環一定
+	// 接地 —— 本語言要求先定義後使用，純環（`a = b` 且 `b = a`）在型別檢查期
+	// 就被拒，所以「假設為真 → 逐輪反駁」不會停在無接地的環上。
+	for name := range binds {
+		if !bad[name] {
+			nonNeg[name] = true
 		}
 	}
-	return out
+	for round := 0; round <= len(binds)+1; round++ {
+		changed := false
+		for name := range nonNeg {
+			if bad[name] {
+				// 有綁定以外的寫入形態（普通賦值 / 多重賦值 / for 重綁）：
+				// 非負性無從保證，守衛給的種子也一併撤。
+				delete(nonNeg, name)
+				changed = true
+				continue
+			}
+			if len(binds[name]) == 0 {
+				// 守衛直接給的事實（`start < 0 -> return`）落在**形參**上，
+				// 形參本來就沒有綁定可查 —— 這種名字要留住，否則種子等於白給。
+				if seeded[name] {
+					continue
+				}
+				delete(nonNeg, name)
+				changed = true
+				continue
+			}
+			okAll := true
+			for _, e := range binds[name] {
+				if !nonNegExpr(e, nonNeg) {
+					okAll = false
+					break
+				}
+			}
+			if !okAll {
+				delete(nonNeg, name)
+				changed = true
+			}
+		}
+		if !changed {
+			break
+		}
+	}
+	return nonNeg
 }
 
-// selfPreserving 報告更新式是否保持非負：`name`、`name + c`、`c + name`、`name * c`。
-func selfPreserving(name string, e Expression) bool {
+// nonNegExpr 報告表達式是否可證非負。
+//
+// 只認保守的構造：非負字面量、已知非負的名字、`+`/`*` 兩側皆非負、除以正字面量。
+// 減法一律不收（`a - b` 可能翻號）；除法要求除數是正字面量（0 會 err，負數翻號）。
+// 溢位方向不影響結論：預設 `#{overflow}` 下溢出的算式走 err 分支，成功路徑上
+// 的值仍在非負域內。
+func nonNegExpr(e Expression, nonNeg map[string]bool) bool {
 	for {
 		g, ok := e.(*GroupedExpression)
 		if !ok {
@@ -1547,26 +1860,19 @@ func selfPreserving(name string, e Expression) bool {
 		}
 		e = g.Expression
 	}
-	if id, ok := e.(*Identifier); ok {
-		return id.Value == name
-	}
-	inf, ok := e.(*InfixExpression)
-	if !ok {
-		return false
-	}
-	isSelf := func(x Expression) bool {
-		id, ok := x.(*Identifier)
-		return ok && id.Value == name
-	}
-	nonNegLit := func(x Expression) bool {
-		c, ok := literalInt(x)
-		return ok && c >= 0
-	}
-	switch inf.Operator {
-	case "+":
-		return (isSelf(inf.Left) && nonNegLit(inf.Right)) || (nonNegLit(inf.Left) && isSelf(inf.Right))
-	case "*":
-		return isSelf(inf.Left) && nonNegLit(inf.Right)
+	switch v := e.(type) {
+	case *IntegerLiteral:
+		return v.Value >= 0
+	case *Identifier:
+		return nonNeg[v.Value]
+	case *InfixExpression:
+		switch v.Operator {
+		case "+", "*":
+			return nonNegExpr(v.Left, nonNeg) && nonNegExpr(v.Right, nonNeg)
+		case "/":
+			c, ok := literalInt(v.Right)
+			return ok && c > 0 && nonNegExpr(v.Left, nonNeg)
+		}
 	}
 	return false
 }

@@ -553,6 +553,136 @@ g = (v []i64) (out i64) {
 }`,
 			want: 0,
 		},
+		{
+			// 堆排序 heap-sink 的真實形態：`||` 複合守衛同時給出「start 非負」
+			// 與「start <= len-1」，`n > v.len()` 給出「n <= len」，裸條件塊的
+			// `l < n` / `rr < n` 再把上界傳給 l / rr。四個下標全部可證 ——
+			// 這是唯一需要三件能力同時到位的用例（複合守衛、條件塊精化、
+			// 循環攜帶變數 `i = start` / `big = i` 的非負性不動點）。
+			name: "heap_sink_shape_all_proven",
+			src: `heap-sink = (start i64, n i64) (v []i64, r ?no) {
+    r = nil
+    start < 0 || start >= v.len() -> return
+    n > v.len() -> return
+    i = start
+    !! {
+        l ?= i * 2 + 1
+        rr ?= l + 1
+        big = i
+        {
+            l < n -> {
+                lv ?= v[l]
+                bv ?= v[big]
+                lv > bv -> big = l
+            }
+
+            rr < n -> {
+                rv ?= v[rr]
+                bv ?= v[big]
+                rv > bv -> big = rr
+            }
+
+            big == i -> break
+        }
+        v, _ = v-swap(i, big)
+        i = big
+    }
+}`,
+			want: 4,
+		},
+		{
+			// `X > E` 形態的守衛：`n > v.len()` 成立時早退 ⇒ 之後 n <= len。
+			// 單獨看 n 沒有下界，所以 `v[n]` 還需要非負性 —— 這裡沒有，故為 0；
+			// 換成 `n >= v.len()` 才有 `n <= len-1`，配合形參的非負性可證。
+			name: "guard_strict_greater_len_needs_non_negativity",
+			src: `f = (v []i64, n i64) (res i64) {
+    n > v.len() -> return
+    res = v[n]
+}`,
+			want: 0,
+		},
+		{
+			// 同上，但守衛先給非負性：`n < 0 || n >= v.len() -> return`。
+			name: "composite_guard_gives_non_negativity_and_upper",
+			src: `f = (v []i64, n i64) (res i64) {
+    n < 0 || n >= v.len() -> return
+    res = v[n]
+}`,
+			want: 1,
+		},
+		{
+			// 守衛直接寫在容器上（不經 `n = v.len()` 別名）。
+			name: "guard_upper_from_direct_len_call",
+			src: `f = (v []i64, n i64) (res i64) {
+    n < 0 || n >= v.len() -> return
+    res = v[n]
+}`,
+			want: 1,
+		},
+		{
+			// 裸條件塊（不是 If）的條件在臂體內成立：`i < n` 且 n 是 v.len()
+			// 的別名 ⇒ 臂體裡的 `v[i]` 在界內。這裡的 for-range 走的是 w 的長度，
+			// 所以證明只可能來自臂條件本身。
+			name: "conditional_arm_refines_subscript",
+			src: `f = (v []i64, w []i64) (res i64) {
+    n = v.len()
+    i <- [0..w.len()): {
+        {
+            i < n -> { res = v[i] }
+        }
+    }
+}`,
+			want: 1,
+		},
+		{
+			// 條件掛在別的容器上，對 v 無話可說。
+			name: "conditional_arm_on_other_container_not_applicable",
+			src: `f = (v []i64, w []i64) (res i64) {
+    i <- [0..w.len()): {
+        {
+            i < w.len() -> { res = v[i] }
+        }
+    }
+}`,
+			want: 0,
+		},
+		{
+			// 🔴 守衛事實是函數作用域級的，必須在整個函數體都成立。守衛之後
+			// 重新綁定被守衛的名字（`n = 100`）就讓上界失效 —— 留著就會把
+			// `i < n` 當成「i < v.len()」，跳過界檢查去讀越界下標。
+			name: "guard_fact_dropped_when_name_rebound",
+			src: `f = (v []i64, w []i64, n i64) (res i64) {
+    n > v.len() -> return
+    n = 100
+    i <- [0..w.len()): {
+        {
+            i < n -> { res = v[i] }
+        }
+    }
+}`,
+			want: 0,
+		},
+		{
+			// 容器本身被重新綁定（長度可能變了），`n <= v.len()` 也不再成立。
+			name: "guard_fact_dropped_when_container_rebound",
+			src: `f = (n i64) (v []i64, res i64) {
+    n < 0 || n >= v.len() -> return
+    v = with-cap-len(0, 0)
+    res = v[n]
+}`,
+			want: 0,
+		},
+		{
+			// lenLower 說的是容器長度，容器換成空切片後 `[1..v.len())` 會降序
+			// 執行一次（`i == 1`），下界 1 不再成立。
+			name: "guard_len_lower_dropped_when_container_rebound",
+			src: `f = () (v []i64, res i64) {
+    v.len() <= 1 -> return
+    v = with-cap-len(0, 0)
+    i <- [1..v.len()): { res = v[i] }
+}`,
+			want: 0,
+		},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
