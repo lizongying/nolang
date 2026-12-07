@@ -69,7 +69,7 @@ Nolang 是**無 GC** 語言，記憶體安全由編譯器自動插入 `free` 保
 
 | Nolang 型別 | 記憶體結構 | 欄位 | 分配策略 |
 |------------|-----------|------|---------|
-| `[]T`（切片） | **16 字節** | **u32 len, u32 cap, i64 data（ptrtoint）** | malloc（堆） |
+| `[]T`（切片） | **16 字節** | **u32 len, u32 cap, i8\* data** | malloc（堆） |
 | `[N]T`（固定陣列） | N × sizeof(T) | 元素內聯，**無 len/cap 描述符** | alloca（棧）或 malloc |
 | `str`（長字串） | **16 字節** | **u32 len, u32 cap, i8\* data** | malloc（堆） |
 | `txt`（固定字串） | 256 字節 | `[255 x i8]` data, i8 len | alloca（棧） |
@@ -101,13 +101,13 @@ store、以及全域字串常量的 `{ i32 len, i32 cap, i8* data }` 字面量�
 字節（2 個 i64 word，第一個 word 打包 len 與 cap），所以 `?str` 是 24 字節的內聯 option；
 標籤列舉裡 `str` 變體的載荷同樣是 2 個 word。`txt` 維持原樣，不隨 `str` 改成 u32。
 
-**`[]T` 的 u32 header**：`%vec = type { i32, i32, i64 }`（16 字節）。`len` / `cap` 與 `str`
-同構，內部是 `u32`、對外 API 仍是 `i64`；差異在 **data 欄位仍是 `i64`**（`ptrtoint` 編碼的
-指標，而非 `i8*`），以保持 `inttoptr` / `ptrtoint` 的既有呼叫點不變。這層邊界由
-`vecLenI64` / `vecCapI64` / `vecHeaderLoadI64` / `vecHeaderStoreI64` / `vecFromParts`
-（以及通用的 `hdrFieldI64` / `hdrTrunc` / `hdrWiden`）統一處理，`emitLenCap` / `emitGetField` /
-`emitSetField` / `ensureVecBuffer` 全部走它們。與 `str` 相同的禁令也適用：**不可**對
-`%vec` 的第 0 / 1 欄位直接發 `load i64` / `store i64`。
+**`[]T` 的 u32 header**：`%vec = type { i32, i32, i8* }`（16 字節）。`len` / `cap` 與 `str`
+同構，內部是 `u32`、對外 API 仍是 `i64`；`data` 欄位也與 `%str-long` 一致，是**真指標**
+（2026-12-07 起；此前存 `ptrtoint` 編碼的 `i64`，取元素要先 `load i64` + `inttoptr`）。這層
+u32 ↔ i64 邊界由 `vecLenI64` / `vecCapI64` / `vecHeaderLoadI64` / `vecHeaderStoreI64` /
+`vecFromParts`（以及通用的 `hdrFieldI64` / `hdrTrunc` / `hdrWiden`）統一處理，`emitLenCap` /
+`emitGetField` / `emitSetField` / `ensureVecBuffer` 全部走它們。與 `str` 相同的禁令也適用：
+**不可**對 `%vec` 的第 0 / 1 欄位直接發 `load i64` / `store i64`。
 
 `cap == 0` 對 `%vec` 是**借用視圖**標記（`s.bytes()`、`[N]T` → `[]T` 借用、str → `[]byte`
 強制轉換）：不擁有堆、`@vec_free` / `@vec_retain` 會跳過；`cap > 0` 才擁有 `data` 指向的塊。

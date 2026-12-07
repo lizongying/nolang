@@ -69,7 +69,7 @@ Stack-slot rebind only affects the **value copy** semantics of stack-type `b = a
 
 | Nolang Type | Memory Layout | Fields | Allocation |
 |------------|---------------|--------|-----------|
-| `[]T` (slice) | **16 bytes** | **u32 len, u32 cap, i64 data (ptrtoint)** | malloc (heap) |
+| `[]T` (slice) | **16 bytes** | **u32 len, u32 cap, i8\* data** | malloc (heap) |
 | `[N]T` (fixed array) | N x sizeof(T) | elements inline, **no len/cap descriptor** | alloca (stack) or malloc |
 | `str` (long string) | **16 bytes** | **u32 len, u32 cap, i8\* data** | malloc (heap) |
 | `txt` (fixed string) | 256 bytes | `[255 x i8]` data, i8 len | alloca (stack) |
@@ -105,10 +105,10 @@ backing store of `os.args()`, and global string constants spelled `{ i32 len, i3
 `?str` is a 24-byte inline option and a `str` variant in a tagged enum occupies two words.
 `txt` keeps its fixed 256-byte layout and does not adopt u32.
 
-**`[]T`'s u32 header**: `%vec = type { i32, i32, i64 }` (16 bytes). `len` / `cap` mirror `str`
-(u32 inside, `i64` in every public API); the difference is that **the data field stays `i64`**
-(a `ptrtoint`-encoded pointer rather than `i8*`), which keeps the existing `inttoptr` /
-`ptrtoint` call sites unchanged. The boundary lives in `vecLenI64` / `vecCapI64` /
+**`[]T`'s u32 header**: `%vec = type { i32, i32, i8* }` (16 bytes). `len` / `cap` mirror `str`
+(u32 inside, `i64` in every public API); and the data field is a **real `i8*`** too (before 2026-12-07 it
+held a `ptrtoint`-encoded `i64`, paying a `load i64` + `inttoptr` per element access). The
+u32 <-> i64 boundary lives in `vecLenI64` / `vecCapI64` /
 `vecHeaderLoadI64` / `vecHeaderStoreI64` / `vecFromParts` (plus the generic `hdrFieldI64` /
 `hdrTrunc` / `hdrWiden`), and `emitLenCap` / `emitGetField` / `emitSetField` /
 `ensureVecBuffer` all go through them. The same prohibition as `str` applies: **never** emit a

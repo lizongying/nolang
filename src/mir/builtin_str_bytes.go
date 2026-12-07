@@ -57,11 +57,9 @@ func (c *codegen) emitBuiltinStrBytes(inst *Inst) error {
 		return i18n.Errorf("j8e31b1f", "builtin %s: receiver has no slot", ff)
 	}
 
-	// %vec stores its data pointer as an i64 (see vec_free: inttoptr i64).
-	// vecFromParts owns the u32/i64 len-cap narrowing boundary.
-	dataI := c.treg("sbd")
-	fmt.Fprintf(c.sb, "  %s = ptrtoint i8* %s to i64\n", dataI, dataPtr)
-	v2 := c.vecFromParts(lenV, "0", dataI)
+	// dataPtrOf already yields the vec's i8* data field (real pointer since the
+	// 16-byte %vec layout). vecFromParts owns the u32 len/cap narrowing boundary.
+	v2 := c.vecFromParts(lenV, "0", dataPtr)
 	fmt.Fprintf(c.sb, "  store %%vec %s, %%vec* %s\n", v2, dstSlot)
 	return nil
 }
@@ -92,13 +90,12 @@ func (c *codegen) emitBuiltinStrFromBytes(inst *Inst) error {
 	if vt != "%vec" {
 		return c.failAbort(inst, codegenTraceID, "builtin %s: expected []byte argument, got %s", ff, vt)
 	}
-	// %vec = { u32 len, u32 cap, i64 data }; data is a ptrtoint-encoded pointer.
+	// %vec = { u32 len, u32 cap, i8* data }; field 2 is the pointer itself, so
+	// the extractvalue result needs no inttoptr.
 	// vecLenI64 owns the u32/i64 header widening boundary.
 	vecLen := c.vecLenI64(vv)
-	vecData := c.treg("fbd")
-	fmt.Fprintf(c.sb, "  %s = extractvalue %%vec %s, 2\n", vecData, vv)
-	dataPtr := c.treg("fbp")
-	fmt.Fprintf(c.sb, "  %s = inttoptr i64 %s to i8*\n", dataPtr, vecData)
+	dataPtr := c.treg("fbd")
+	fmt.Fprintf(c.sb, "  %s = extractvalue %%vec %s, 2\n", dataPtr, vv)
 
 	// The result SHARES the vec's buffer. Retain it so BOTH owners release
 	// once: the source []byte's @vec_free and the result's @str_free would

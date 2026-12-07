@@ -77,7 +77,7 @@ El religado de ranura de pila solo actúa sobre la semántica de **copia de valo
 
 | Tipo Nolang | Estructura en memoria | Campos | Estrategia de asignación |
 |------------|-----------|------|---------|
-| `[]T` (segmento) | **16 bytes** | **u32 len, u32 cap, i64 data (ptrtoint)** | malloc (montón) |
+| `[]T` (segmento) | **16 bytes** | **u32 len, u32 cap, i8\* data** | malloc (montón) |
 | `[N]T` (array fijo) | N × sizeof(T) | elementos en línea, **sin descriptor len/cap** | alloca (pila) o malloc |
 | `str` (cadena larga) | **16 bytes** | **u32 len, u32 cap, i8\* data** | malloc (montón) |
 | `txt` (cadena fija) | 256 bytes | `[255 x i8]` data, i8 len | alloca (pila) |
@@ -109,10 +109,10 @@ almacenamiento de respaldo de argv de `os.args()` y los literales de constantes 
 bytes (dos palabras i64, la primera empaqueta len y cap), por lo que `?str` es una option en línea de 24 bytes y
 la carga de la variante `str` en una enumeración etiquetada ocupa igualmente dos palabras. `txt` se mantiene igual y no pasa a u32 como `str`.
 
-**La cabecera u32 de `[]T`**: `%vec = type { i32, i32, i64 }` (16 bytes). `len` / `cap` son
-isomórficos a los de `str` (u32 por dentro, `i64` en todas las API públicas); la diferencia es que **el campo data sigue siendo `i64`**
-(un puntero codificado con `ptrtoint`, no un `i8*`), para mantener sin cambios los puntos de llamada existentes de `inttoptr` /
-`ptrtoint`. Esta capa frontera se gestiona de forma centralizada en
+**La cabecera u32 de `[]T`**: `%vec = type { i32, i32, i8* }` (16 bytes). `len` / `cap` son
+isomórficos a los de `str` (u32 por dentro, `i64` en todas las API públicas); el campo `data` también es ahora un **`i8*` real**
+(antes del 2026-12-07 guardaba un `i64` codificado con `ptrtoint`, pagando un `load i64` + `inttoptr` en cada acceso a elemento).
+Esta capa frontera u32 ↔ i64 se gestiona de forma centralizada en
 `vecLenI64` / `vecCapI64` / `vecHeaderLoadI64` / `vecHeaderStoreI64` / `vecFromParts` (y los genéricos `hdrFieldI64` / `hdrTrunc` / `hdrWiden`);
 `emitLenCap` / `emitGetField` / `emitSetField` / `ensureVecBuffer` pasan todos por ellos. Se aplica la misma prohibición que para `str`: **no se debe**
 emitir un `load i64` / `store i64` directo sobre los campos 0 / 1 de `%vec`.

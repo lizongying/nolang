@@ -83,8 +83,8 @@ Le descripteur `str` est `{ u32 len, u32 cap, i8* data }` (16 octets sur 64 bits
 **restent tous en `i64`** : la conversion u32 ↔ i64 est effectuée par le compilateur à la frontière du descripteur.
 Voir [Chaînes : structure interne et API publique](../lang/str.md). `txt` n'est pas concerné par ce changement.
 
-Le descripteur de la tranche `[]t` est isomorphe : `%vec = { u32 len, u32 cap, i64 data }` (16 octets, `data` est un
-pointeur encodé par `ptrtoint`) ; `v.len()` reste lui aussi en `i64`. `[n]t` n'a pas de descripteur à l'exécution (les éléments sont
+Le descripteur de la tranche `[]t` est isomorphe : `%vec = { u32 len, u32 cap, i8* data }` (16 octets, `data` est un
+pointeur réel) ; `v.len()` reste lui aussi en `i64`. `[n]t` n'a pas de descripteur à l'exécution (les éléments sont
 en ligne dans `[n x t]`, et `.len` est une constante de compilation).
 
 ```no

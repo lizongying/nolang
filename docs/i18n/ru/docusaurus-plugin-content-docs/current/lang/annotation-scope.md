@@ -249,7 +249,7 @@ always = () {
 | Тип | Источник реального размещения | Источник документации / ссылок |
 | --- | --- | --- |
 | `str` | Ручной дескриптор MIR `%str-long = { i32 len, i32 cap, i8* data }` | `parser.BuiltinTypes()` |
-| `vec` | Ручной дескриптор MIR `%vec = { i32 len, i32 cap, i64 data }` | `parser.BuiltinTypes()` |
+| `vec` | Ручной дескриптор MIR `%vec = { i32 len, i32 cap, i8* data }` | `parser.BuiltinTypes()` |
 | `txt` | Ручной дескриптор MIR `%txt = { [255 x i8] data, i8 len }` | `parser.BuiltinTypes()` |
 | `arr` | Дескриптора нет: `[n]t` — это просто агрегат `[N x T]`, а `.len` — константа времени компиляции `n` | `parser.BuiltinTypes()` |
 

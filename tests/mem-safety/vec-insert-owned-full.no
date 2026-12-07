@@ -1,0 +1,153 @@
+; vec 下標寫的「快路徑只信 idx < len」契約測試（擁有型元素）
+...
+;
+; 背景
+; emitIndexStore 的快路徑原本測 `idx < len && len <= cap`。第二個比較存在的唯一
+; 理由是 `[]t.insert` 先 `.len = cur + 1` 再寫元素——那一瞬間 len == cap + 1，
+; 而緩衝區只有 cap 格，`idx < len` 成立但元素不存在。std 改成「先寫元素、由寫入
+; 自己抬 len」之後，這個形態消失了，`len <= cap` 改由 `.len` 賦值處
+; （ensureContainerStorageForLen）維持，快路徑只剩 `idx < len`。
+;
+; 本檔從用戶側釘住這條契約的兩個方向：
+;   1. 滿緩衝區上 insert（擴容 + 搬移擁有型元素）——不得丟元素、不得 double free
+;   2. 滿緩衝區上寫 idx < len（快路徑）——不得擴容、不得改 len、舊元素被 drop
+;
+; 「寫 idx == len 自己擴容並抬 len」這條**用戶寫不出來**（直寫下標是編譯錯誤，
+; 見 [idxwrite]），它只由 std 的 `[]t.insert` 觸達，所以由上面兩條覆蓋。
+;
+; 擁有型元素（[]str / []?str / [][]T）比 []i64 嚴格：擴容後若把 [len, cap) 的
+; malloc 垃圾當成存活元素 drop，就是 free(野指標)。所以每一條都比 []i64 版本多
+; 一倍信息量。
+...
+
+; 測試 1：push 一次（cap=1, len=1）後 insert 到頭部，元素必須都在且順序正確
+; ok: [z, a] 且長度 2 才為 true
+test-str-insert-after-push = () (ok bool) {
+    names []str
+    names.push('a')
+    names.insert(0, 'z')
+
+    names.len() == 2 -> ok = true
+    {
+        first ?= names[0]
+        second ?= names[1]
+        first == 'z' -> ok = true
+        second == 'a' -> ok = true
+    }: {
+        err -> _
+
+        -> _
+    }
+}
+
+; 測試 2：push 兩次把 cap 撐到 2（len==cap），再 insert 到中間
+; ok: [a, m, b] 且長度 3 才為 true
+test-str-insert-middle-when-full = () (ok bool) {
+    names []str
+    names.push('a')
+    names.push('b')
+    names.insert(1, 'm')
+
+    names.len() == 3 -> ok = true
+    {
+        e0 ?= names[0]
+        e1 ?= names[1]
+        e2 ?= names[2]
+        e0 == 'a' -> ok = true
+        e1 == 'm' -> ok = true
+        e2 == 'b' -> ok = true
+    }: {
+        err -> _
+
+        -> _
+    }
+}
+
+; 測試 3：滿緩衝區上寫 idx < len（快路徑）：不得擴容、不得改 len，舊元素被 drop
+; ok: 長度仍為 2、內容為 [cc, bb] 才為 true
+test-str-store-within-full-buffer = () (ok bool) {
+    names []str
+    names.push('aa')
+    names.push('bb')
+
+    names[0]: {
+        ok -> it = 'cc'
+        -> _
+    }
+
+    names.len() == 2 -> ok = true
+    {
+        first ?= names[0]
+        second ?= names[1]
+        first == 'cc' -> ok = true
+        second == 'bb' -> ok = true
+    }: {
+        err -> _
+
+        -> _
+    }
+}
+
+; 測試 4：[]i64 同一組形態，確認快路徑沒有把 cap 當成必須條件而退化
+; ok: 滿緩衝區上寫 idx < len 後 len 仍為 2、內容 [9, 2] 才為 true
+test-i64-store-within-full-buffer = () (ok bool) {
+    v []i64
+    v.push(1)
+    v.push(2)
+
+    v[0]: {
+        ok -> it = 9
+        -> _
+    }
+
+    v.len() == 2 -> ok = true
+    {
+        e0 ?= v[0]
+        e1 ?= v[1]
+        e0 == 9 -> ok = true
+        e1 == 2 -> ok = true
+    }: {
+        err -> _
+
+        -> _
+    }
+}
+
+; 測試 5：[]?str 的元素寫（optElemRaw 非空，走 ensureVecBuffer 那條分支），
+;         確認兩條路徑對「滿緩衝區」的處理一致
+; ok: 長度 2、第一個為 ok('x') 才為 true
+test-opt-str-store-when-full = () (ok bool) {
+    vals []?str = [ok('a'), nil]
+
+    vals[0]: {
+        ok -> it = ok('x')
+        -> _
+    }
+
+    vals.len() == 2 -> ok = true
+    {
+        first ?= vals[0]
+        first == ok('x') -> ok = true
+    }: {
+        err -> _
+
+        -> _
+    }
+}
+
+ok1 = test-str-insert-after-push()
+print('test-str-insert-after-push: {ok1}')
+
+ok2 = test-str-insert-middle-when-full()
+print('test-str-insert-middle-when-full: {ok2}')
+
+ok3 = test-str-store-within-full-buffer()
+print('test-str-store-within-full-buffer: {ok3}')
+
+ok4 = test-i64-store-within-full-buffer()
+print('test-i64-store-within-full-buffer: {ok4}')
+
+ok5 = test-opt-str-store-when-full()
+print('test-opt-str-store-when-full: {ok5}')
+
+print('all done')

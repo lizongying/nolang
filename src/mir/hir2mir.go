@@ -7955,10 +7955,13 @@ func (l *lowerer) lowerEmbedBinding(name string, data []byte) {
 	gv := l.b.Global(name, l.b.Type("[]byte"))
 	n := len(data)
 	for i := range l.mod.Globals {
+			// The data field is a REAL pointer, so the constant names the
+			// embedded global directly (opaque pointers make the [N x i8]
+			// element type irrelevant to the reference).
 		if l.mod.Globals[i].Init == gv {
 			l.mod.Globals[i].ConstText = fmt.Sprintf(
-				"%%vec { i32 %d, i32 %d, i64 ptrtoint ([%d x i8]* @.embed.%s to i64) }",
-				n, n, n, name)
+				"%%vec { i32 %d, i32 %d, i8* @.embed.%s }",
+				n, n, name)
 			l.mod.Globals[i].EmbedBytes = data
 			break
 		}

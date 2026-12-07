@@ -69,7 +69,7 @@ Stack-Slot-Rebind wirkt nur auf die **Wertkopie**-Semantik von Stack-Typ-`b = a`
 
 | Nolang-Typ | Speicherstruktur | Felder | Allokationsstrategie |
 |------------|-----------|------|---------|
-| `[]T` (Slice) | **16 Bytes** | **u32 len, u32 cap, i64 data (ptrtoint)** | malloc (Heap) |
+| `[]T` (Slice) | **16 Bytes** | **u32 len, u32 cap, i8\* data** | malloc (Heap) |
 | `[N]T` (festes Array) | N × sizeof(T) | Elemente inline, **kein len/cap-Descriptor** | alloca (Stack) oder malloc |
 | `str` (lange Zeichenkette) | **16 Bytes** | **u32 len, u32 cap, i8\* data** | malloc (Heap) |
 | `txt` (feste Zeichenkette) | 256 Bytes | `[255 x i8]` data, i8 len | alloca (Stack) |
@@ -101,10 +101,9 @@ Alle Größenkonstanten müssen ebenfalls 16 Bytes folgen: der Element-Stride vo
 `?str` sind genau diese 16 Bytes (zwei i64-Wörter, das erste packt len und cap), daher ist `?str` eine 24-Byte-Inline-Option;
 die Nutzlast einer `str`-Variante in einem Tagged Enum sind ebenfalls zwei Wörter. `txt` bleibt unverändert und übernimmt nicht u32 von `str`.
 
-**`[]T`s u32-Header**: `%vec = type { i32, i32, i64 }` (16 Bytes). `len` / `cap` sind zu `str`
-isomorph, intern `u32`, öffentliche API weiterhin `i64`; der Unterschied ist, dass **das Datenfeld `i64` bleibt**
-(ein über `ptrtoint` kodierter Zeiger statt `i8*`), damit die bestehenden `inttoptr` / `ptrtoint`-Aufrufstellen
-unverändert bleiben. Diese Grenze liegt in `vecLenI64` / `vecCapI64` / `vecHeaderLoadI64` / `vecHeaderStoreI64` / `vecFromParts`
+**`[]T`s u32-Header**: `%vec = type { i32, i32, i8* }` (16 Bytes). `len` / `cap` sind zu `str`
+isomorph, intern `u32`, öffentliche API weiterhin `i64`; das Datenfeld ist ebenfalls ein **echter `i8*`** (vor dem 2026-12-07 lag dort ein
+`ptrtoint`-kodiertes `i64`, und jeder Elementzugriff zahlte ein `load i64` + `inttoptr`). Diese u32-↔-i64-Grenze liegt in `vecLenI64` / `vecCapI64` / `vecHeaderLoadI64` / `vecHeaderStoreI64` / `vecFromParts`
 (sowie den generischen `hdrFieldI64` / `hdrTrunc` / `hdrWiden`); `emitLenCap` / `emitGetField` /
 `emitSetField` / `ensureVecBuffer` gehen alle darüber. Das gleiche Verbot wie bei `str` gilt: **Es darf niemals**
 ein rohes `load i64` / `store i64` auf die Felder 0 / 1 von `%vec` ausgegeben werden.

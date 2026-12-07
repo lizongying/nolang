@@ -2539,18 +2539,17 @@ func (c *codegen) vecDeepClone(elemType TypeID, depth int) string {
 	b.WriteString("  %data = extractvalue %vec %v, 2\n")
 	// A slice that was never pushed to has data == 0; cloning it must not
 	// malloc(0) and must not hand back the source's (null) pointer.
-	b.WriteString("  %hasdata = icmp ne i64 %data, 0\n")
+	b.WriteString("  %hasdata = icmp ne ptr %data, null\n")
 	b.WriteString("  %nonempty = icmp ugt i64 %len, 0\n")
 	b.WriteString("  %do = and i1 %hasdata, %nonempty\n")
 	b.WriteString("  br i1 %do, label %cp, label %none\n")
 	b.WriteString("none:\n")
-	b.WriteString("  ret %vec { i32 0, i32 0, i64 0 }\n")
+	b.WriteString("  ret %vec { i32 0, i32 0, i8* null }\n")
 	b.WriteString("cp:\n")
 	fmt.Fprintf(b, "  %%es = ptrtoint ptr getelementptr (%s, ptr null, i64 1) to i64\n", elemLT)
 	b.WriteString("  %bytes = mul i64 %len, %es\n")
-	b.WriteString("  %oldp = inttoptr i64 %data to i8*\n")
 	b.WriteString("  %newp = call i8* @nolang_rc_alloc(i64 %bytes)\n")
-	b.WriteString("  call void @llvm.memcpy.p0.p0.i64(ptr %newp, ptr %oldp, i64 %bytes, i1 false)\n")
+	b.WriteString("  call void @llvm.memcpy.p0.p0.i64(ptr %newp, ptr %data, i64 %bytes, i1 false)\n")
 	if enumClone != "" {
 		b.WriteString("  br label %lp\n")
 		b.WriteString("lp:\n")
@@ -2559,7 +2558,7 @@ func (c *codegen) vecDeepClone(elemType TypeID, depth int) string {
 		b.WriteString("  br i1 %more, label %body, label %fin\n")
 		b.WriteString("body:\n")
 		fmt.Fprintf(b, "  %%nep = getelementptr inbounds %s, ptr %%newp, i64 %%i\n", elemLT)
-		fmt.Fprintf(b, "  %%oep = getelementptr inbounds %s, ptr %%oldp, i64 %%i\n", elemLT)
+		fmt.Fprintf(b, "  %%oep = getelementptr inbounds %s, ptr %%data, i64 %%i\n", elemLT)
 		fmt.Fprintf(b, "  call void @%s(%s* %%nep, %s* %%oep)\n", enumClone, elemLT, elemLT)
 		b.WriteString("  %inext = add i64 %i, 1\n")
 		b.WriteString("  br label %lp\n")
@@ -2571,7 +2570,7 @@ func (c *codegen) vecDeepClone(elemType TypeID, depth int) string {
 		b.WriteString("  br i1 %more, label %body, label %fin\n")
 		b.WriteString("body:\n")
 		fmt.Fprintf(b, "  %%nep = getelementptr inbounds %s, ptr %%newp, i64 %%i\n", elemLT)
-		fmt.Fprintf(b, "  %%oep = getelementptr inbounds %s, ptr %%oldp, i64 %%i\n", elemLT)
+		fmt.Fprintf(b, "  %%oep = getelementptr inbounds %s, ptr %%data, i64 %%i\n", elemLT)
 		fmt.Fprintf(b, "  call void @%s(%s* %%nep, %s* %%oep)\n", structCloneName(elemLT), elemLT, elemLT)
 		b.WriteString("  %inext = add i64 %i, 1\n")
 		b.WriteString("  br label %lp\n")
@@ -2592,10 +2591,9 @@ func (c *codegen) vecDeepClone(elemType TypeID, depth int) string {
 		b.WriteString("  br label %lp\n")
 	}
 	b.WriteString("fin:\n")
-	b.WriteString("  %newi = ptrtoint i8* %newp to i64\n")
 	b.WriteString("  %r0 = insertvalue %vec undef, i32 %len32, 0\n")
 	b.WriteString("  %r1 = insertvalue %vec %r0, i32 %len32, 1\n")
-	b.WriteString("  %r2 = insertvalue %vec %r1, i64 %newi, 2\n")
+	b.WriteString("  %r2 = insertvalue %vec %r1, i8* %newp, 2\n")
 	b.WriteString("  ret %vec %r2\n}\n")
 	c.extraFuncsBody.WriteString(b.String())
 	return "@" + fn
@@ -2663,10 +2661,8 @@ func (c *codegen) vecDeepEq(elemType TypeID, depth int) string {
 	b.WriteString("  %leneq = icmp eq i64 %la, %lb\n")
 	b.WriteString("  br i1 %leneq, label %cmp, label %no\n")
 	b.WriteString("cmp:\n")
-	b.WriteString("  %da = extractvalue %vec %a, 2\n")
-	b.WriteString("  %db = extractvalue %vec %b, 2\n")
-	b.WriteString("  %pa = inttoptr i64 %da to ptr\n")
-	b.WriteString("  %pb = inttoptr i64 %db to ptr\n")
+	b.WriteString("  %pa = extractvalue %vec %a, 2\n")
+	b.WriteString("  %pb = extractvalue %vec %b, 2\n")
 	if elemEq == "" {
 		fmt.Fprintf(b, "  %%es = ptrtoint ptr getelementptr (%s, ptr null, i64 1) to i64\n", elemLT)
 		b.WriteString("  %bytes = mul i64 %la, %es\n")
@@ -2750,7 +2746,7 @@ func (c *codegen) vecBufClone(elemType TypeID, depth int) string {
 	// The store therefore holds max(cap, len) element slots.
 	b.WriteString("  %gt = icmp ugt i64 %cap, %len\n")
 	b.WriteString("  %sz = select i1 %gt, i64 %cap, i64 %len\n")
-	b.WriteString("  %hasdata = icmp ne i64 %data, 0\n")
+	b.WriteString("  %hasdata = icmp ne ptr %data, null\n")
 	b.WriteString("  br i1 %hasdata, label %cp, label %none\n")
 	b.WriteString("none:\n")
 	b.WriteString("  ret %vec %v\n")
@@ -2758,11 +2754,10 @@ func (c *codegen) vecBufClone(elemType TypeID, depth int) string {
 	fmt.Fprintf(b, "  %%es = ptrtoint ptr getelementptr (%s, ptr null, i64 1) to i64\n", elemLT)
 	b.WriteString("  %bytes = mul i64 %sz, %es\n")
 	b.WriteString("  %copy = mul i64 %len, %es\n")
-	b.WriteString("  %oldp = inttoptr i64 %data to i8*\n")
 	b.WriteString("  %newp = call i8* @nolang_rc_alloc(i64 %bytes)\n")
 	c.decl("declare void @llvm.memset.p0i8.i64(i8*, i8, i64, i1)")
 	b.WriteString("  call void @llvm.memset.p0i8.i64(i8* %newp, i8 0, i64 %bytes, i1 false)\n")
-	b.WriteString("  call void @llvm.memcpy.p0.p0.i64(ptr %newp, ptr %oldp, i64 %copy, i1 false)\n")
+	b.WriteString("  call void @llvm.memcpy.p0.p0.i64(ptr %newp, ptr %data, i64 %copy, i1 false)\n")
 	if enumClone != "" {
 		b.WriteString("  br label %lp\n")
 		b.WriteString("lp:\n")
@@ -2771,7 +2766,7 @@ func (c *codegen) vecBufClone(elemType TypeID, depth int) string {
 		b.WriteString("  br i1 %more, label %body, label %fin\n")
 		b.WriteString("body:\n")
 		fmt.Fprintf(b, "  %%ep = getelementptr inbounds %s, ptr %%newp, i64 %%i\n", elemLT)
-		fmt.Fprintf(b, "  %%op = getelementptr inbounds %s, ptr %%oldp, i64 %%i\n", elemLT)
+		fmt.Fprintf(b, "  %%op = getelementptr inbounds %s, ptr %%data, i64 %%i\n", elemLT)
 		fmt.Fprintf(b, "  call void @%s(%s* %%ep, %s* %%op)\n", enumClone, elemLT, elemLT)
 		b.WriteString("  %inext = add i64 %i, 1\n")
 		b.WriteString("  br label %lp\n")
@@ -2792,10 +2787,9 @@ func (c *codegen) vecBufClone(elemType TypeID, depth int) string {
 		b.WriteString("  br label %lp\n")
 	}
 	b.WriteString("fin:\n")
-	b.WriteString("  %newi = ptrtoint i8* %newp to i64\n")
 	b.WriteString("  %r0 = insertvalue %vec undef, i32 %len32, 0\n")
 	b.WriteString("  %r1 = insertvalue %vec %r0, i32 %cap32, 1\n")
-	b.WriteString("  %r2 = insertvalue %vec %r1, i64 %newi, 2\n")
+	b.WriteString("  %r2 = insertvalue %vec %r1, i8* %newp, 2\n")
 	b.WriteString("  ret %vec %r2\n}\n")
 	c.extraFuncsBody.WriteString(b.String())
 	return "@" + fn
@@ -2892,8 +2886,7 @@ func (c *codegen) vecDeepFree(elemType TypeID, depth int) string {
 	b.WriteString("  %cap0 = icmp eq i64 %cap, 0\n")
 	b.WriteString("  br i1 %cap0, label %done, label %check\n")
 	b.WriteString("check:\n")
-	b.WriteString("  %data = extractvalue %vec %v, 2\n")
-	b.WriteString("  %ptr = inttoptr i64 %data to ptr\n")
+	b.WriteString("  %ptr = extractvalue %vec %v, 2\n")
 	b.WriteString("  %null = icmp eq ptr %ptr, null\n")
 	b.WriteString("  br i1 %null, label %done, label %freeit\n")
 	b.WriteString("freeit:\n")
@@ -4102,19 +4095,40 @@ func (c *codegen) strHeaderStoreI64(gep, v string) {
 	fmt.Fprintf(c.sb, "  store i32 %s, i32* %s\n", n, gep)
 }
 
-// vecFromParts assembles a %vec from i64 len/cap and an i64 ptrtoint-encoded
-// data pointer (the %vec data field deliberately stays i64, unlike %str-long).
+// vecFromParts assembles a %vec from i64 len/cap and a REAL i8* data pointer.
+// The data field is a pointer, not a ptrtoint-encoded integer: keeping it
+// opaque is what lets LLVM prove the element buffer never aliases the vec
+// header, so `len`/`data` survive across stores (LICM / mem2reg).
 func (c *codegen) vecFromParts(lenV, capV, dataV string) string {
 	l := c.hdrTrunc(lenV)
 	cp := c.hdrTrunc(capV)
 	s0 := c.treg("vlh0")
-	fmt.Fprintf(c.sb, "  %s = insertvalue %%vec { i32 0, i32 0, i64 0 }, i32 %s, 0\n", s0, l)
+	fmt.Fprintf(c.sb, "  %s = insertvalue %%vec { i32 0, i32 0, i8* null }, i32 %s, 0\n", s0, l)
 	s1 := c.treg("vlh1")
 	fmt.Fprintf(c.sb, "  %s = insertvalue %%vec %s, i32 %s, 1\n", s1, s0, cp)
 	s2 := c.treg("vlh2")
-	fmt.Fprintf(c.sb, "  %s = insertvalue %%vec %s, i64 %s, 2\n", s2, s1, dataV)
+	fmt.Fprintf(c.sb, "  %s = insertvalue %%vec %s, i8* %s, 2\n", s2, s1, dataV)
 	return s2
 }
+// vecDataGEP / vecLoadData / vecStoreData are the ONLY places that touch field 2
+// of a %vec. Centralised so the field type can change in one place, and so a
+// new call site cannot reintroduce a ptrtoint/inttoptr round-trip.
+func (c *codegen) vecDataGEP(slot string) string {
+	g := c.treg("vdg")
+	fmt.Fprintf(c.sb, "  %s = getelementptr inbounds %%vec, %%vec* %s, i32 0, i32 2\n", g, slot)
+	return g
+}
+
+func (c *codegen) vecLoadData(slot string) string {
+	d := c.treg("vdp")
+	fmt.Fprintf(c.sb, "  %s = load i8*, i8** %s\n", d, c.vecDataGEP(slot))
+	return d
+}
+
+func (c *codegen) vecStoreData(slot, ptr string) {
+	fmt.Fprintf(c.sb, "  store i8* %s, i8** %s\n", ptr, c.vecDataGEP(slot))
+}
+
 
 // vecLenI64 / vecCapI64 read the u32 header fields of a %vec VALUE as i64.
 func (c *codegen) vecLenI64(v string) string { return c.hdrFieldI64("%vec", v, 0) }
@@ -4138,7 +4152,7 @@ func (c *codegen) emitPrelude() {
 		fmt.Fprintf(c.sb, "target triple = %q\n\n", t)
 	}
 	c.sb.WriteString(`%str-long = type { i32, i32, i8* }   ; u32 len, u32 cap, data (16B); external API stays i64
-%vec = type { i32, i32, i64 }   ; u32 len, u32 cap, data (ptrtoint, 16B); external API stays i64
+%vec = type { i32, i32, i8* }   ; u32 len, u32 cap, data (REAL pointer, 16B); external API stays i64
 `)
 	// One option type per payload. `%option_<key> = { i8 tag, [K x i64] }`:
 	// LLVM pads the one-byte tag out to the array's 8-byte alignment, so the
@@ -4282,10 +4296,10 @@ done:
 ; (opt-verify: "invalid type for function argument"). txt equality is therefore
 ; lowered INLINE at the comparison site -- see txtEqInline.
 
-; vec_free: free a %vec's backing store. %vec = { i32 len, i32 cap, i64 data }
-; (data is a heap pointer stored as an integer). The 3rd field is the malloc'd
-; buffer; free it unless null. The %vec struct itself is by-value (stack/inline)
-; and needs no free.
+; vec_free: free a %vec's backing store. %vec = { i32 len, i32 cap, i8* data }
+; (field 2 is a REAL pointer -- 16 bytes total, no ptrtoint encoding). The 3rd
+; field is the malloc'd buffer; free it unless null. The %vec struct itself is
+; by-value (stack/inline) and needs no free.
 define void @vec_free(%vec %v) {
 entry:
   ; Borrowed slice views (over string constants or stack arrays) carry cap=0 and
@@ -4296,8 +4310,7 @@ entry:
   %cap0 = icmp eq i64 %cap, 0
   br i1 %cap0, label %done, label %check
 check:
-  %data = extractvalue %vec %v, 2
-  %ptr = inttoptr i64 %data to i8*
+  %ptr = extractvalue %vec %v, 2
   %null = icmp eq i8* %ptr, null
   br i1 %null, label %done, label %freeit
 freeit:
@@ -4349,8 +4362,7 @@ entry:
   %cap0 = icmp eq i64 %cap, 0
   br i1 %cap0, label %done, label %check
 check:
-  %data = extractvalue %vec %v, 2
-  %ptr = inttoptr i64 %data to i8*
+  %ptr = extractvalue %vec %v, 2
   %null = icmp eq i8* %ptr, null
   br i1 %null, label %done, label %do
 do:
@@ -10797,12 +10809,10 @@ func (c *codegen) elemAddrRaw(arrSlot, idxV, arrT, elemT string) string {
 		fmt.Fprintf(c.sb, "  %s = getelementptr i8, i8* %s, i64 %s\n", p, d, idxV)
 		return p
 	case "%vec":
-		g := c.treg("eg")
-		fmt.Fprintf(c.sb, "  %s = getelementptr inbounds %%vec, %%vec* %s, i32 0, i32 2\n", g, arrSlot)
-		pi := c.treg("epi")
-		fmt.Fprintf(c.sb, "  %s = load i64, i64* %s\n", pi, g)
-		dp := c.treg("edp")
-		fmt.Fprintf(c.sb, "  %s = inttoptr i64 %s to %s*\n", dp, pi, elemT)
+		// The data field is a real pointer, so the element address is one GEP
+		// off it — no load-i64 + inttoptr round trip (and, more importantly, no
+		// integer in the middle for alias analysis to give up on).
+		dp := c.vecLoadData(arrSlot)
 		p := c.treg("ep")
 		fmt.Fprintf(c.sb, "  %s = getelementptr %s, %s* %s, i64 %s\n", p, elemT, elemT, dp, idxV)
 		return p
@@ -11342,12 +11352,9 @@ func (c *codegen) ensureVecBuffer(arrSlot string, v ValueID, idxV, elemT string,
 
 	// Load data (field 2) and cap (field 1) once, in the entry block, so both
 	// dominate every branch below.
-	c.loadSeq++
-	dg := fmt.Sprintf("%%vbdg.%d", c.loadSeq)
-	fmt.Fprintf(c.sb, "  %s = getelementptr inbounds %%vec, %%vec* %s, i32 0, i32 2\n", dg, arrSlot)
-	c.loadSeq++
-	di := fmt.Sprintf("%%vbdi.%d", c.loadSeq)
-	fmt.Fprintf(c.sb, "  %s = load i64, i64* %s\n", di, dg)
+	dg := c.vecDataGEP(arrSlot)
+	di := c.treg("vbdi")
+	fmt.Fprintf(c.sb, "  %s = load i8*, i8** %s\n", di, dg)
 	c.loadSeq++
 	cg := fmt.Sprintf("%%vbcg.%d", c.loadSeq)
 	fmt.Fprintf(c.sb, "  %s = getelementptr inbounds %%vec, %%vec* %s, i32 0, i32 1\n", cg, arrSlot)
@@ -11355,7 +11362,7 @@ func (c *codegen) ensureVecBuffer(arrSlot string, v ValueID, idxV, elemT string,
 
 	c.loadSeq++
 	isnull := fmt.Sprintf("%%vbnull.%d", c.loadSeq)
-	fmt.Fprintf(c.sb, "  %s = icmp eq i64 %s, 0\n", isnull, di)
+	fmt.Fprintf(c.sb, "  %s = icmp eq i8* %s, null\n", isnull, di)
 
 	c.loadSeq++
 	lAlloc := fmt.Sprintf("vbA.%d", c.loadSeq)
@@ -11384,10 +11391,7 @@ func (c *codegen) ensureVecBuffer(arrSlot string, v ValueID, idxV, elemT string,
 	// garbage %str-long there would free() an arbitrary pointer.
 	c.decl("declare void @llvm.memset.p0i8.i64(i8*, i8, i64, i1)")
 	fmt.Fprintf(c.sb, "  call void @llvm.memset.p0i8.i64(i8* %s, i8 0, i64 %s, i1 false)\n", buf, sizeReg)
-	c.loadSeq++
-	ptri := fmt.Sprintf("%%vbptri.%d", c.loadSeq)
-	fmt.Fprintf(c.sb, "  %s = ptrtoint i8* %s to i64\n", ptri, buf)
-	fmt.Fprintf(c.sb, "  store i64 %s, i64* %s\n", ptri, dg)
+	fmt.Fprintf(c.sb, "  store i8* %s, i8** %s\n", buf, dg)
 	c.vecHeaderStoreI64(cg, allocElems)
 	// Make the freshly-allocated buffer's written element READABLE: a vec declared
 	// with no capacity (nil data) has len=0, so an index write would store into the
@@ -11489,9 +11493,7 @@ func (c *codegen) ensureVecBuffer(arrSlot string, v ValueID, idxV, elemT string,
 	c.loadSeq++
 	cbytes := fmt.Sprintf("%%vbcb.%d", c.loadSeq)
 	fmt.Fprintf(c.sb, "  %s = mul i64 %s, %s\n", cbytes, copyN, elemSz)
-	c.loadSeq++
-	oldp := fmt.Sprintf("%%vbop.%d", c.loadSeq)
-	fmt.Fprintf(c.sb, "  %s = inttoptr i64 %s to i8*\n", oldp, di)
+	oldp := di
 	c.decl("declare void @llvm.memcpy.p0i8.p0i8.i64(i8*, i8*, i64, i1)")
 	fmt.Fprintf(c.sb, "  call void @llvm.memcpy.p0i8.p0i8.i64(i8* %s, i8* %s, i64 %s, i1 false)\n", gbuf, oldp, cbytes)
 	c.decl("declare void @free(i8*)")
@@ -11501,10 +11503,7 @@ func (c *codegen) ensureVecBuffer(arrSlot string, v ValueID, idxV, elemT string,
 	// that the header ABI turns fatal. insertBorrowRetains retains every borrow
 	// read, which is what makes this call a safe release. See emitBuiltinVecPush.
 	fmt.Fprintf(c.sb, "  call void @nolang_free(i8* %s)\n", oldp)
-	c.loadSeq++
-	ptri2 := fmt.Sprintf("%%vbpti.%d", c.loadSeq)
-	fmt.Fprintf(c.sb, "  %s = ptrtoint i8* %s to i64\n", ptri2, gbuf)
-	fmt.Fprintf(c.sb, "  store i64 %s, i64* %s\n", ptri2, dg)
+	fmt.Fprintf(c.sb, "  store i8* %s, i8** %s\n", gbuf, dg)
 	c.vecHeaderStoreI64(cg, newCap)
 	fmt.Fprintf(c.sb, "  br label %%%s\n", lDone)
 
@@ -12193,25 +12192,32 @@ func (c *codegen) emitIndexStore(inst *Inst) error {
 	// `len` has to be re-read after every store.
 	//
 	// The guard below sends the common case straight to the store: `idx` inside
-	// the CURRENT length, and `len <= cap` so the buffer really holds `len`
-	// elements. Everything else — append at len, extension past len, a fresh/null
-	// buffer, a borrowed view — takes exactly the old path, so no semantics
-	// change.
+	// the CURRENT length. Everything else — append at len, extension past len, a
+	// fresh/null buffer — takes exactly the old path, so no semantics change.
 	//
-	// 🔴 `len <= cap` IS NOT REDUNDANT — do not "simplify" it away. `len` normally
-	// means "this many elements exist", so `idx < len` looks like it already
-	// proves the element is there. But `.len` is directly assignable (std does it
-	// in ~60 places: vec.insert, txt, bigint, bufio, ...), and `[]t.insert`
-	// deliberately does `.len = cur + 1` BEFORE `.[cur] = val` so the caller need
-	// not pre-reserve capacity. At that moment `len == cap + 1` while the buffer
-	// still holds only `cap` elements — `idx < len` holds and the element does NOT
-	// exist. Dropping this test took `tests/mem-safety/vec-insert-capacity.no`
-	// from green to a bus error. The test is cheap insurance against a heap
-	// overflow, and it is the reason the store cannot be as cheap as a read.
+	// 🔴 THE GUARD USED TO BE `idx < len && len <= cap`. The second half is gone
+	// ON PURPOSE, and the reason is a rule, not a measurement: **`len <= cap` is
+	// an invariant of every `len` assignment, not a per-store test.**
 	//
-	// `len <= cap` is also what routes borrowed views (string -> []byte coercion:
-	// cap == 0 with a non-null data pointer aliasing someone else's storage) to
-	// the slow path, which keeps this fast path independent of that invariant.
+	// It used to be load-bearing because `[]t.insert` wrote `.len = cur + 1`
+	// BEFORE `.[cur] = val` to spare the caller from reserving capacity. At that
+	// moment `len == cap + 1` while the buffer held only `cap` elements: `idx <
+	// len` was true and the element did NOT exist. Dropping the test then took
+	// `tests/mem-safety/vec-insert-capacity.no` from green to a bus error.
+	//
+	// That spelling is gone. `[]t.insert` now writes the element FIRST and lets
+	// the store raise `len` (idx == len takes the slow path below, which grows the
+	// buffer and extends the length in one step — see src/std/vec.no), and
+	// `ensureContainerStorageForLen` refuses to publish a `len` that the buffer
+	// cannot hold. So a store that observes `idx < len` is looking at an element
+	// that really exists, and paying a second compare against `cap` on every
+	// element write buys nothing but a load of field 1.
+	//
+	// The same rule covers borrowed views (string -> []byte coercion: cap == 0
+	// with a non-null data pointer aliasing someone else's storage): their `len`
+	// never exceeds the source string's, so `idx < len` is inside the real
+	// buffer. They used to be routed to the slow path by `len <= cap`; now they
+	// store directly, which is what the view is for.
 	vecFast := false
 	if arrT == "%vec" && inst.InBounds {
 		// PROVEN in range (`hir.FlagInBounds`): emit nothing. Not a range test,
@@ -12240,21 +12246,11 @@ func (c *codegen) emitIndexStore(inst *Inst) error {
 		fmt.Fprintf(c.sb, "  %s = getelementptr inbounds %%vec, %%vec* %s, i32 0, i32 0\n", lg, arrSlot)
 		ln := c.vecHeaderLoadI64(lg)
 		c.loadSeq++
-		cg := fmt.Sprintf("%%vfcg.%d", c.loadSeq)
-		fmt.Fprintf(c.sb, "  %s = getelementptr inbounds %%vec, %%vec* %s, i32 0, i32 1\n", cg, arrSlot)
-		cp := c.vecHeaderLoadI64(cg)
-		c.loadSeq++
 		inb := fmt.Sprintf("%%vfin.%d", c.loadSeq)
 		fmt.Fprintf(c.sb, "  %s = icmp ult i64 %s, %s\n", inb, idxV, ln)
-		c.loadSeq++
-		fits := fmt.Sprintf("%%vfft.%d", c.loadSeq)
-		fmt.Fprintf(c.sb, "  %s = icmp ule i64 %s, %s\n", fits, ln, cp)
-		c.loadSeq++
-		fast := fmt.Sprintf("%%vffs.%d", c.loadSeq)
-		fmt.Fprintf(c.sb, "  %s = and i1 %s, %s\n", fast, inb, fits)
 		grow := fmt.Sprintf("vfg.%d", c.loadSeq)
 		ok := fmt.Sprintf("vfo.%d", c.loadSeq)
-		fmt.Fprintf(c.sb, "  br i1 %s, label %%%s, label %%%s\n", fast, ok, grow)
+		fmt.Fprintf(c.sb, "  br i1 %s, label %%%s, label %%%s\n", inb, ok, grow)
 		fmt.Fprintf(c.sb, "%s:\n", grow)
 		c.ensureVecBuffer(arrSlot, inst.Args[0], idxV, elemT, false)
 		// len extension happens HERE (the only branch that can extend it), so the
@@ -13343,6 +13339,42 @@ func containerFieldIndex(name string) (int, bool) {
 // crash, which no correct program can depend on.
 //
 // Layouts: %str-long = { u32 len, u32 cap, i8* data } (a real pointer);
+// ensureContainerStorageForLen makes `recv.len = n` safe, and it is the ONLY
+// place that maintains the invariant the store fast path depends on:
+//
+//	len <= cap   (a published length always fits the buffer)
+//
+// Why the invariant matters: `emitIndexStore`'s fast path trusts `idx < len`
+// alone to mean "the element exists" (see the comment there). A length raised
+// past the buffer would make that inference false and turn every in-range store
+// into a heap overflow. `.len` is directly assignable from std (~60 sites:
+// bufio.fill, tls.hs-buf, http2 frame payloads, bigint, ...), so the invariant
+// has to be enforced where the length is published, not re-tested on every
+// element write.
+//
+// Two cases:
+//
+//   - data == NULL: no storage at all — malloc exactly n elements, cap = n.
+//   - data != NULL and n > cap: the buffer is too small for the length being
+//     published. Grow to max(n, cap*2), copy the live elements, free the old
+//     buffer. This is the shape that used to be a silent OOB: `vec.insert` did
+//     `.len = cur + 1` before writing, and `tests/mem-safety/vec-insert-capacity.no`
+//     caught it as a bus error. std no longer writes that way (it writes the
+//     element first and lets the store grow), so this branch is a backstop for
+//     any future raiser — not the mechanism insert relies on.
+//
+// 🔴 The raise must NOT initialise the slots it exposes. `bufio.reader.fill` is
+// the canonical counter-example: it fills the buffer through a RAW POINTER
+// (`fs.read(.fd, .buf, .buf.cap)`) and only then publishes the byte count with
+// `.buf.len = n`. Zeroing [oldLen, n) there would erase the bytes just read —
+// measured: `read-byte` returned nothing and every bufio test failed. The raiser
+// owns the content; the compiler only guarantees the memory exists.
+//
+// 🔴 `cap == 0` with non-NULL data is a BORROWED view (string -> []byte
+// coercion) that aliases someone else's storage. Such a view is never grown and
+// never freed — growing it would malloc a fresh buffer and free a pointer this
+// code does not own (the source string's), a use-after-free. Its `len` stays
+// within the source string's length, so the store invariant holds without help.
 // %vec = { i64 len, i64 cap, i64 data } (ptrtoint-encoded).
 func (c *codegen) ensureContainerStorageForLen(slot, recvLT string, ty *Type, nV string) {
 	// Element size: a str's backing store is bytes; a slice's is its element.
@@ -13352,9 +13384,14 @@ func (c *codegen) ensureContainerStorageForLen(slot, recvLT string, ty *Type, nV
 			elemSz = c.typeSizeOperand(c.llvmTypeOf(et))
 		}
 	}
-	dataLT := "i64"
-	if ty.Kind == KindStr {
-		dataLT = "i8*"
+	// Both container layouts store data as a REAL pointer (%str-long and %vec
+	// alike), so there is no ptrtoint/inttoptr at this boundary any more.
+	const dataLT = "i8*"
+	// Header field readers, picked by layout so the register names in the dump
+	// say which container is being touched (both are `load i32` + zext).
+	hdrLoad := c.vecHeaderLoadI64
+	if recvLT == "%str-long" {
+		hdrLoad = c.strHeaderLoadI64
 	}
 	// Field 2 is data, field 1 is cap.
 	c.loadSeq++
@@ -13362,7 +13399,7 @@ func (c *codegen) ensureContainerStorageForLen(slot, recvLT string, ty *Type, nV
 	fmt.Fprintf(c.sb, "  %s = getelementptr inbounds %s, %s* %s, i32 0, i32 2\n", dg, recvLT, recvLT, slot)
 	c.loadSeq++
 	dv := fmt.Sprintf("%%lsv.%d", c.loadSeq)
-	fmt.Fprintf(c.sb, "  %s = load %s, %s* %s\n", dv, dataLT, dataLT, dg)
+	fmt.Fprintf(c.sb, "  %s = load i8*, i8** %s\n", dv, dg)
 	c.loadSeq++
 	cg := fmt.Sprintf("%%lcg.%d", c.loadSeq)
 	fmt.Fprintf(c.sb, "  %s = getelementptr inbounds %s, %s* %s, i32 0, i32 1\n", cg, recvLT, recvLT, slot)
@@ -13370,15 +13407,27 @@ func (c *codegen) ensureContainerStorageForLen(slot, recvLT string, ty *Type, nV
 	// is-null test: %str-long holds a pointer, %vec an integer.
 	c.loadSeq++
 	isnull := fmt.Sprintf("%%lsn.%d", c.loadSeq)
-	if dataLT == "i8*" {
-		fmt.Fprintf(c.sb, "  %s = icmp eq i8* %s, null\n", isnull, dv)
-	} else {
-		fmt.Fprintf(c.sb, "  %s = icmp eq i64 %s, 0\n", isnull, dv)
-	}
+	fmt.Fprintf(c.sb, "  %s = icmp eq i8* %s, null\n", isnull, dv)
 	c.loadSeq++
+	lCheck := fmt.Sprintf("lsC.%d", c.loadSeq)
+	lGrow := fmt.Sprintf("lsG.%d", c.loadSeq)
 	lAlloc := fmt.Sprintf("lsA.%d", c.loadSeq)
 	lDone := fmt.Sprintf("lsD.%d", c.loadSeq)
-	fmt.Fprintf(c.sb, "  br i1 %s, label %%%s, label %%%s\n", isnull, lAlloc, lDone)
+	fmt.Fprintf(c.sb, "  br i1 %s, label %%%s, label %%%s\n", isnull, lAlloc, lCheck)
+
+	// check block: a buffer exists — does it hold n elements?
+	fmt.Fprintf(c.sb, "%s:\n", lCheck)
+	ci := hdrLoad(cg)
+	c.loadSeq++
+	posCap := fmt.Sprintf("%%lspc.%d", c.loadSeq)
+	fmt.Fprintf(c.sb, "  %s = icmp sgt i64 %s, 0\n", posCap, ci)
+	c.loadSeq++
+	need := fmt.Sprintf("%%lsnd.%d", c.loadSeq)
+	fmt.Fprintf(c.sb, "  %s = icmp sgt i64 %s, %s\n", need, nV, ci)
+	c.loadSeq++
+	tooSmall := fmt.Sprintf("%%lsts.%d", c.loadSeq)
+	fmt.Fprintf(c.sb, "  %s = and i1 %s, %s\n", tooSmall, posCap, need)
+	fmt.Fprintf(c.sb, "  br i1 %s, label %%%s, label %%%s\n", tooSmall, lGrow, lDone)
 
 	fmt.Fprintf(c.sb, "%s:\n", lAlloc)
 	c.loadSeq++
@@ -13391,14 +13440,7 @@ func (c *codegen) ensureContainerStorageForLen(slot, recvLT string, ty *Type, nV
 	// the previous element, and garbage there would free() a wild pointer.
 	c.decl("declare void @llvm.memset.p0i8.i64(i8*, i8, i64, i1)")
 	fmt.Fprintf(c.sb, "  call void @llvm.memset.p0i8.i64(i8* %s, i8 0, i64 %s, i1 false)\n", buf, sizeReg)
-	if dataLT == "i8*" {
-		fmt.Fprintf(c.sb, "  store i8* %s, i8** %s\n", buf, dg)
-	} else {
-		c.loadSeq++
-		ptri := fmt.Sprintf("%%lspi.%d", c.loadSeq)
-		fmt.Fprintf(c.sb, "  %s = ptrtoint i8* %s to i64\n", ptri, buf)
-		fmt.Fprintf(c.sb, "  store i64 %s, i64* %s\n", ptri, dg)
-	}
+	fmt.Fprintf(c.sb, "  store i8* %s, i8** %s\n", buf, dg)
 	// cap = n: the buffer is exactly big enough for the length being written,
 	// and cap > 0 marks the container as owning its buffer (cap == 0 means
 	// "borrowed view" and must never be freed).
@@ -13408,6 +13450,55 @@ func (c *codegen) ensureContainerStorageForLen(slot, recvLT string, ty *Type, nV
 		c.vecHeaderStoreI64(cg, nV)
 	}
 	fmt.Fprintf(c.sb, "  br label %%%s\n", lDone)
+	// grow block: the buffer exists but is too small for the published length.
+	// newCap = max(n, cap*2); copy the live elements (a shallow copy of the
+	// descriptors — ownership moves to the new array, exactly like
+	// ensureVecBuffer's grow), then free the old buffer.
+	fmt.Fprintf(c.sb, "%s:\n", lGrow)
+	c.loadSeq++
+	dbl := fmt.Sprintf("%%lsdb.%d", c.loadSeq)
+	fmt.Fprintf(c.sb, "  %s = mul i64 %s, 2\n", dbl, ci)
+	c.loadSeq++
+	over := fmt.Sprintf("%%lsov.%d", c.loadSeq)
+	fmt.Fprintf(c.sb, "  %s = icmp sgt i64 %s, %s\n", over, dbl, nV)
+	c.loadSeq++
+	newCap := fmt.Sprintf("%%lsnc.%d", c.loadSeq)
+	fmt.Fprintf(c.sb, "  %s = select i1 %s, i64 %s, i64 %s\n", newCap, over, dbl, nV)
+	c.loadSeq++
+	gsz := fmt.Sprintf("%%lsgs.%d", c.loadSeq)
+	fmt.Fprintf(c.sb, "  %s = mul i64 %s, %s\n", gsz, newCap, elemSz)
+	c.loadSeq++
+	gbuf := fmt.Sprintf("%%lsgb.%d", c.loadSeq)
+	fmt.Fprintf(c.sb, "  %s = call i8* @nolang_rc_alloc(i64 %s)\n", gbuf, gsz)
+	c.decl("declare void @llvm.memset.p0i8.i64(i8*, i8, i64, i1)")
+	fmt.Fprintf(c.sb, "  call void @llvm.memset.p0i8.i64(i8* %s, i8 0, i64 %s, i1 false)\n", gbuf, gsz)
+	// Copy min(len, cap) elements — never more than the old buffer holds.
+	c.loadSeq++
+	lg := fmt.Sprintf("%%lslg.%d", c.loadSeq)
+	fmt.Fprintf(c.sb, "  %s = getelementptr inbounds %s, %s* %s, i32 0, i32 0\n", lg, recvLT, recvLT, slot)
+	li := hdrLoad(lg)
+	c.loadSeq++
+	lenOver := fmt.Sprintf("%%lslo.%d", c.loadSeq)
+	fmt.Fprintf(c.sb, "  %s = icmp sgt i64 %s, %s\n", lenOver, li, ci)
+	c.loadSeq++
+	copyN := fmt.Sprintf("%%lscn.%d", c.loadSeq)
+	fmt.Fprintf(c.sb, "  %s = select i1 %s, i64 %s, i64 %s\n", copyN, lenOver, ci, li)
+	c.loadSeq++
+	cbytes := fmt.Sprintf("%%lscb.%d", c.loadSeq)
+	fmt.Fprintf(c.sb, "  %s = mul i64 %s, %s\n", cbytes, copyN, elemSz)
+	oldp := dv
+	c.decl("declare void @llvm.memcpy.p0i8.p0i8.i64(i8*, i8*, i64, i1)")
+	fmt.Fprintf(c.sb, "  call void @llvm.memcpy.p0i8.p0i8.i64(i8* %s, i8* %s, i64 %s, i1 false)\n", gbuf, oldp, cbytes)
+	c.decl("declare void @free(i8*)")
+	fmt.Fprintf(c.sb, "  call void @nolang_free(i8* %s)\n", oldp)
+	fmt.Fprintf(c.sb, "  store i8* %s, i8** %s\n", gbuf, dg)
+	if recvLT == "%str-long" {
+		c.strHeaderStoreI64(cg, newCap)
+	} else {
+		c.vecHeaderStoreI64(cg, newCap)
+	}
+	fmt.Fprintf(c.sb, "  br label %%%s\n", lDone)
+
 
 	fmt.Fprintf(c.sb, "%s:\n", lDone)
 }
@@ -13780,15 +13871,7 @@ func (c *codegen) emitSetField(inst *Inst) error {
 	// reverse array<->slice coercion already accepts.
 	if strings.HasPrefix(fieldLT, "[") && valLT == "%vec" {
 		if vecSlot := c.valSlot[inst.Args[1]]; vecSlot != "" {
-			c.loadSeq++
-			dg := fmt.Sprintf("%%vaf.%d", c.loadSeq)
-			fmt.Fprintf(c.sb, "  %s = getelementptr inbounds %%vec, %%vec* %s, i32 0, i32 2\n", dg, vecSlot)
-			c.loadSeq++
-			di := fmt.Sprintf("%%vaf.%d", c.loadSeq)
-			fmt.Fprintf(c.sb, "  %s = load i64, i64* %s\n", di, dg)
-			c.loadSeq++
-			dp := fmt.Sprintf("%%vaf.%d", c.loadSeq)
-			fmt.Fprintf(c.sb, "  %s = inttoptr i64 %s to i8*\n", dp, di)
+			dp := c.vecLoadData(vecSlot)
 			c.loadSeq++
 			gp := fmt.Sprintf("%%vaf.%d", c.loadSeq)
 			fmt.Fprintf(c.sb, "  %s = getelementptr inbounds %s, %s* %s, i32 0, i32 %d\n", gp, recvLT, recvLT, recvSlot, idx)
@@ -14203,10 +14286,9 @@ func (c *codegen) emitSliceOp(inst *Inst) error {
 		fmt.Fprintf(c.sb, "  %s = load %s, %s* %s\n", rv, recvLT, recvLT, recvSlot)
 		rlen = c.treg("sol")
 		fmt.Fprintf(c.sb, "  %s = extractvalue %s %s, 0\n", rlen, recvLT, rv)
-		rdata := c.treg("sod")
-		fmt.Fprintf(c.sb, "  %s = extractvalue %s %s, 2\n", rdata, recvLT, rv)
-		srcPtr = c.treg("sosp")
-		fmt.Fprintf(c.sb, "  %s = inttoptr i64 %s to i8*\n", srcPtr, rdata)
+		// Field 2 is the i8* itself (16-byte %vec layout): no inttoptr.
+		srcPtr = c.treg("sod")
+		fmt.Fprintf(c.sb, "  %s = extractvalue %s %s, 2\n", srcPtr, recvLT, rv)
 		if st := c.mod.Type(inst.Type); st != nil && st.Elem != NoType {
 			if et := c.mod.Type(st.Elem); et != nil {
 				setElemStride(c.llvmTypeOf(et))
@@ -14440,9 +14522,7 @@ func (c *codegen) emitSliceOp(inst *Inst) error {
 		fmt.Fprintf(c.sb, "  call void @llvm.memcpy.p0i8.p0i8.i64(i8* %s, i8* %s, i64 %s, i1 false)\n", dstData, newBuf, bytes)
 	} else {
 		// %vec (default): data stored as i64 intptr.
-		dp := c.treg("sodp")
-		fmt.Fprintf(c.sb, "  %s = ptrtoint i8* %s to i64\n", dp, newBuf)
-		s2 := c.vecFromParts(newLen, capV, dp)
+		s2 := c.vecFromParts(newLen, capV, newBuf)
 		fmt.Fprintf(c.sb, "  store %%vec %s, %%vec* %s\n", s2, dstSlot)
 	}
 	return nil
@@ -15258,11 +15338,8 @@ func (c *codegen) emitStrFromVec(inst *Inst) error {
 	lv := c.hdrFieldI64("%vec", srcV, 0)
 	cv := c.hdrFieldI64("%vec", srcV, 1)
 	c.loadSeq++
-	dv := fmt.Sprintf("%%svd.%d", c.loadSeq)
-	fmt.Fprintf(c.sb, "  %s = extractvalue %%vec %s, 2\n", dv, srcV)
-	c.loadSeq++
 	pv := fmt.Sprintf("%%svp.%d", c.loadSeq)
-	fmt.Fprintf(c.sb, "  %s = inttoptr i64 %s to i8*\n", pv, dv)
+	fmt.Fprintf(c.sb, "  %s = extractvalue %%vec %s, 2\n", pv, srcV)
 	c.loadSeq++
 	s2 := c.strLongFromParts(lv, cv, pv)
 	fmt.Fprintf(c.sb, "  store %%str-long %s, %%str-long* %s\n", s2, dstSlot)
@@ -16269,9 +16346,7 @@ func (c *codegen) vecViewValue(argT, arrSlot string) string {
 	dataPtr := fmt.Sprintf("%%cav.%d", c.loadSeq)
 	fmt.Fprintf(c.sb, "  %s = getelementptr inbounds %s, %s* %s, i64 0, i64 0\n", dataPtr, argT, argT, arrSlot)
 	c.loadSeq++
-	pt := fmt.Sprintf("%%cav.%d", c.loadSeq)
-	fmt.Fprintf(c.sb, "  %s = ptrtoint i8* %s to i64\n", pt, dataPtr)
-	s2 := c.vecFromParts(fmt.Sprintf("%d", n), "0", pt)
+	s2 := c.vecFromParts(fmt.Sprintf("%d", n), "0", dataPtr)
 	return s2
 }
 
@@ -16320,9 +16395,7 @@ func (c *codegen) vecOwnedFromArray(argT, arrSlot string) string {
 	src := c.treg("bva")
 	fmt.Fprintf(c.sb, "  %s = getelementptr inbounds %s, %s* %s, i64 0, i64 0\n", src, argT, argT, arrSlot)
 	fmt.Fprintf(c.sb, "  call void @llvm.memcpy.p0i8.p0i8.i64(i8* %s, i8* %s, i64 %s, i1 false)\n", buf, src, total)
-	dp := c.treg("bva")
-	fmt.Fprintf(c.sb, "  %s = ptrtoint i8* %s to i64\n", dp, buf)
-	s2 := c.vecFromParts(fmt.Sprintf("%d", n), fmt.Sprintf("%d", n), dp)
+	s2 := c.vecFromParts(fmt.Sprintf("%d", n), fmt.Sprintf("%d", n), buf)
 	return s2
 }
 
@@ -16391,9 +16464,7 @@ func (c *codegen) buildVecViewFromValues(elemLLT string, argLLVMs []string) stri
 	dataPtr := fmt.Sprintf("%%cav.%d", c.loadSeq)
 	fmt.Fprintf(c.sb, "  %s = getelementptr inbounds %s, %s* %s, i64 0, i64 0\n", dataPtr, arrType, arrType, arr)
 	c.loadSeq++
-	pt := fmt.Sprintf("%%cav.%d", c.loadSeq)
-	fmt.Fprintf(c.sb, "  %s = ptrtoint i8* %s to i64\n", pt, dataPtr)
-	s2 := c.vecFromParts(fmt.Sprintf("%d", n), "0", pt)
+	s2 := c.vecFromParts(fmt.Sprintf("%d", n), "0", dataPtr)
 	c.loadSeq++
 	slot := fmt.Sprintf("%%cav.%d", c.loadSeq)
 	fmt.Fprintf(c.sb, "  %s = alloca %%vec\n", slot)
@@ -16757,10 +16828,7 @@ func (c *codegen) emitCallBody(f *Function, cf *Function, inst *Inst, calleeName
 				dataPtr := fmt.Sprintf("%%cav.%d", c.loadSeq)
 				fmt.Fprintf(c.sb, "  %s = getelementptr inbounds %s, %s* %s, i64 0, i64 0\n", dataPtr, argT, argT, arrSlot)
 				c.loadSeq++
-				pt := fmt.Sprintf("%%cav.%d", c.loadSeq)
-				fmt.Fprintf(c.sb, "  %s = ptrtoint i8* %s to i64\n", pt, dataPtr)
-				c.loadSeq++
-				s2 := c.vecFromParts(fmt.Sprintf("%d", n), "0", pt)
+				s2 := c.vecFromParts(fmt.Sprintf("%d", n), "0", dataPtr)
 				c.loadSeq++
 				slot := fmt.Sprintf("%%carg.%d", c.loadSeq)
 				fmt.Fprintf(c.sb, "  %s = alloca %%vec\n", slot)
@@ -16777,12 +16845,10 @@ func (c *codegen) emitCallBody(f *Function, cf *Function, inst *Inst, calleeName
 				strLen := c.strLenI64(av)
 				strData := c.treg("csv.d")
 				fmt.Fprintf(c.sb, "  %s = extractvalue %%str-long %s, 2\n", strData, av)
-				strPt := c.treg("csv.p")
-				fmt.Fprintf(c.sb, "  %s = ptrtoint i8* %s to i64\n", strPt, strData)
 				// cap is 0: this is a borrowed view over the string constant's data,
 				// not a heap allocation. Its drop must NOT free the constant memory
 				// (legacy @vec_free skips cap==0). len is still correct for reads.
-				s2 := c.vecFromParts(strLen, "0", strPt)
+				s2 := c.vecFromParts(strLen, "0", strData)
 				slot := c.treg("carg")
 				fmt.Fprintf(c.sb, "  %s = alloca %%vec\n", slot)
 				fmt.Fprintf(c.sb, "  store %%vec %s, %%vec* %s\n", s2, slot)
@@ -18484,9 +18550,7 @@ func (c *codegen) coerceAsyncArg(av ValueID, plt string) (string, string, bool) 
 		l := c.strLenI64(areg)
 		d := c.treg("asv.d")
 		fmt.Fprintf(c.sb, "  %s = extractvalue %%str-long %s, 2\n", d, areg)
-		p := c.treg("asv.p")
-		fmt.Fprintf(c.sb, "  %s = ptrtoint i8* %s to i64\n", p, d)
-		s2 := c.vecFromParts(l, "0", p)
+		s2 := c.vecFromParts(l, "0", d)
 		return "%vec", s2, false
 	}
 	return alt, areg, false
@@ -19965,10 +20029,7 @@ func (c *codegen) emitBuiltinAlloc(inst *Inst, ff string) error {
 	fmt.Fprintf(c.sb, "  %s = phi i8* [ null, %%%s ], [ %s, %%%s ]\n", mp, lEmpty, buf, lAlloc)
 	c.loadSeq++
 	if lt == "%vec" {
-		dp := fmt.Sprintf("%%ba.%d", c.loadSeq)
-		c.loadSeq++
-		fmt.Fprintf(c.sb, "  %s = ptrtoint i8* %s to i64\n", dp, mp)
-		s2 := c.vecFromParts(lenV, capV, dp)
+		s2 := c.vecFromParts(lenV, capV, mp)
 		fmt.Fprintf(c.sb, "  store %%vec %s, %%vec* %s\n", s2, slot)
 	} else {
 		s2 := c.strLongFromParts(lenV, capV, mp)

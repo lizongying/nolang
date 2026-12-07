@@ -102,6 +102,167 @@ func TestProvablyInBoundsReads(t *testing.T) {
 }`,
 			want: 0,
 		},
+		// ---- 符號上界：`i < v.len()` ----
+		{
+			// 切片長度靜態未知，但上界就是同一個容器的 len()：命題自證。
+			name: "slice_len_upper_bound",
+			src: `f = (v []i64) (res i64) {
+    i <- [0..v.len()): {
+        res = v[i]
+    }
+}`,
+			want: 1,
+		},
+		{
+			// `n = v.len()` 的別名 + 切片長度**靜態已知**：len() 換成常量 8，
+			// `[1..8)` 是升序，取值 1..7，可證明。
+			name: "len_alias_static_len_upper_bound",
+			src: `f = () (res i64) {
+    v []i64 = with-len(8)
+    n = v.len()
+    i <- [1..n): {
+        res = v[i]
+    }
+}`,
+			want: 1,
+		},
+		{
+			// 🔴 區間是雙向的：`[1..v.len())` 在空容器上（len == 0）是**降序**，
+			// 會以 i == 1 執行一次。運行期長度未知時無法證明 1 <= len，必須放棄。
+			name: "positive_lower_bound_with_runtime_len_not_provable",
+			src: `f = (v []i64) (res i64) {
+    i <- [1..v.len()): {
+        res = v[i]
+    }
+}`,
+			want: 0,
+		},
+		{
+			// 同一個別名，但別名被重寫 ⇒ 不再等於 v.len()，保守放棄。
+			name: "len_alias_reassigned_not_provable",
+			src: `f = (v []i64) (res i64) {
+    n = v.len()
+    n = 3
+    i <- [1..n): {
+        res = v[i]
+    }
+}`,
+			want: 0,
+		},
+		{
+			// 迴圈體內 push 會改 len（本分析不區分增減，一律算「可能變短」）。
+			name: "len_loop_with_push_not_provable",
+			src: `f = (v []i64) (res i64) {
+    i <- [0..v.len()): {
+        res = v[i]
+        v.push(res)
+    }
+}`,
+			want: 0,
+		},
+		{
+			// 🔴 `v = v[0..0]` 是 **LetStatement**（重新綁定），不是 AssignExpression。
+			// 漏掉它時這裡會被判成界內，跳過檢查後讀到野值。
+			name: "rebind_in_body_not_provable",
+			src: `f = (v []i64) (res i64) {
+    i <- [0..v.len()): {
+        res = v[i]
+        v = v[0..0]
+    }
+}`,
+			want: 0,
+		},
+		{
+			// pop 縮短長度。
+			name: "pop_in_body_not_provable",
+			src: `f = (v []i64) (res i64) {
+    i <- [0..v.len()): {
+        res = v[i]
+        v.pop()
+    }
+}`,
+			want: 0,
+		},
+		{
+			// 以 v 為接收者的方法呼叫（insert / sort / clear…）無法判斷是否動 len。
+			name: "method_call_on_base_not_provable",
+			src: `f = (v []i64) (res i64) {
+    i <- [0..v.len()): {
+        res = v[i]
+        v.insert(0, 1)
+    }
+}`,
+			want: 0,
+		},
+		{
+			// 把 v 當實參傳出去：callee 可能以可寫借用接收。
+			name: "pass_base_as_arg_not_provable",
+			src: `f = (v []i64) (res i64) {
+    i <- [0..v.len()): {
+        res = v[i]
+        res = res + g(v)
+    }
+}
+g = (v []i64) (out i64) {
+    out = v.len()
+}`,
+			want: 0,
+		},
+		{
+			// 只讀 v.len() 是安全的：不動 len，證明保留。
+			name: "read_len_in_body_keeps_proof",
+			src: `f = (v []i64) (res i64) {
+    i <- [0..v.len()): {
+        res = v[i]
+        res = res + v.len()
+    }
+}`,
+			want: 1,
+		},
+		{
+			// 上界取自 v，下標卻落在 w 上：兩者長度無關，不能證明。
+			name: "len_upper_bound_other_base_not_provable",
+			src: `f = (v []i64, w []i64) (res i64) {
+    i <- [0..v.len()): {
+        res = w[i]
+    }
+}`,
+			want: 0,
+		},
+		{
+			// 右端閉區間 `[0..v.len()]` 可能取到 i == len，不成立。
+			name: "inclusive_right_not_provable",
+			src: `f = (v []i64) (res i64) {
+    i <- [0..v.len()]: {
+        res = v[i]
+    }
+}`,
+			want: 0,
+		},
+		{
+			// 巢狀：內層下界是外層迴圈變數（其下界 >= 0 已在 ctx 裡），
+			// 上界仍是同一個容器的 len()。讀寫各一，共 2 次存取。
+			name: "nested_lo_from_outer_ctx",
+			src: `f = (v []i64) {
+    i <- [0..v.len()): {
+        j <- [i..v.len()): {
+            v[j] = v[i]
+        }
+    }
+}`,
+			want: 2,
+		},
+		{
+			// 定長陣列也用 `len()` 寫上界：同樣成立（長度是常量）。
+			name: "fixed_array_len_upper_bound",
+			src: `f = () (res i64) {
+    a [8]i64 = [0, 1, 2, 3, 4, 5, 6, 7]
+    i <- [0..a.len()): {
+        res = a[i]
+    }
+}`,
+			want: 1,
+		},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

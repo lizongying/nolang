@@ -83,8 +83,8 @@ Der `str`-Descriptor ist `{ u32 len, u32 cap, i8* data }` (16 Bytes auf 64-Bit),
 **bleiben durchgängig `i64`**: Die Umwandlung u32 ↔ i64 führt der Compiler an der Descriptor-Grenze durch.
 Siehe [Zeichenketten: internes Layout und öffentliche API](../lang/str.md). `txt` ist von dieser Änderung nicht betroffen.
 
-Der Descriptor des Slices `[]t` ist isomorph: `%vec = { u32 len, u32 cap, i64 data }` (16 Bytes, `data` ist ein
-über `ptrtoint` kodierter Zeiger), und `v.len()` bleibt ebenfalls `i64`. `[n]t` besitzt keinen Laufzeit-Descriptor (die Elemente sind inline in
+Der Descriptor des Slices `[]t` ist isomorph: `%vec = { u32 len, u32 cap, i8* data }` (16 Bytes, `data` ist ein
+echter Zeiger), und `v.len()` bleibt ebenfalls `i64`. `[n]t` besitzt keinen Laufzeit-Descriptor (die Elemente sind inline in
 `[n x t]` enthalten, `.len` ist eine Kompilierzeitkonstante).
 
 ```no

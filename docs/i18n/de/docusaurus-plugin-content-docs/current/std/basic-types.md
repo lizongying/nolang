@@ -18,20 +18,22 @@ Zuordnung der Nolang-Typen zu LLVM:
 | `f32`            | `float`                                            |
 | `f64`            | `double`                                           |
 | `str`            | `%str-long = { i32, i32, i8* }` (u32 len, u32 cap, data; 16 Bytes auf 64-Bit, heap-allokiert) |
-| `[]t`            | `%vec = { i32, i32, i64 }` (u32 len, u32 cap, ptrtoint data; 16 Bytes auf 64-Bit, heap-allokiert) |
+| `[]t`            | `%vec = { i32, i32, i8* }` (u32 len, u32 cap, data; 16 Bytes auf 64-Bit, heap-allokiert) |
 | `[n]t`           | `[n x t]` (nacktes Aggregat, Elemente inline; **kein len-/cap-Descriptor**) |
 | `txt`            | `{ [255 x i8], i8 }` (feste 256 Bytes) |
 
 > **Sowohl `str` als auch `[]t` speichern len / cap intern als `u32`, expose sie aber durchgängig als `i64`.** An der Descriptor-Grenze wird beim Lesen `zext i32 -> i64` und beim Schreiben `trunc i64 -> i32` angewandt; die Signaturen von `s.len-bytes()`, `s.len()`, `s.cap()` sowie der privaten `_len` / `_cap` / `_set-len` /
 > `_set-cap` bleiben alle `i64`, ebenso `v.len()`. Siehe [Zeichenketten: internes Layout und öffentliche API](../lang/str.md)
 > und [Speichermodell: Typ-Layout](../lang/memory.md#型別佈局).
-> Das `data`-Feld von `%vec` bleibt bewusst `i64` (über `ptrtoint` kodiert), anders als das `i8*` in `%str-long`; daher
-> **teilen beide kein Layout mehr** und dürfen nicht per `getelementptr` wie derselbe Descriptor behandelt werden.
+> `%vec` und `%str-long` halten in `data` jetzt beide einen **echten `i8*`** (vor dem 2026-12-07 speicherte `%vec` ein
+> `ptrtoint`-kodiertes `i64` und zahlte bei jedem Elementzugriff ein `load i64` + `inttoptr`). Beide Descriptoren haben damit
+> dieselbe Form (16 Bytes, `{ i32 len, i32 cap, i8* data }`), dürfen aber weiterhin **nicht austauschbar** verwendet werden:
+> `@str_free` / `@vec_free` und die Bedeutung von `cap == 0` unterscheiden sich.
 > `txt` besitzt kein `cap`-Feld; die Länge ist ein einzelnes `i8` (0–255) und **wendet nicht u32 an**.
 
 **Zusammengesetzte Typen:**
 
-- **Variabel langes Array `[]t`**: zugrunde liegendes `%vec = { u32 len, u32 cap, i64 data }` (16 Bytes; `cap == 0` kennzeichnet eine geliehene Ansicht ohne eigenen Puffer)
+- **Variabel langes Array `[]t`**: zugrunde liegendes `%vec = { u32 len, u32 cap, i8* data }` (16 Bytes; `cap == 0` kennzeichnet eine geliehene Ansicht ohne eigenen Puffer)
 - **Festlanges Array `[n]t`**: LLVM-Array fester Größe `[n x t]`, Elemente inline, kein Laufzeit-Descriptor; `.len` ist die Kompilierzeitkonstante `n`, es gibt kein `cap`
 - **Zeichenkette `str`**: heap-allokierte Bytefolge mit Descriptor `{ u32 len, u32 cap, i8* data }` (16 Bytes auf 64-Bit); unterstützt `s[i]`, `s[i..j]`, `s + t`. Länge/Kapazität werden nach außen als `i64` dargestellt (`s.len-bytes()` / `s.cap()`), intern als `u32` gespeichert
 - **Feststring `txt`**: feste 256-Byte-Struktur `{ [255]byte data, byte len }`, die ersten 255 Bytes speichern die Daten, das letzte Byte die **Byte**-Länge (0–255), keine Heap-Allokation nötig, Typannotation erforderlich (`t txt = 'abc'`); `t.len()` gibt die Anzahl der Codepunkte zurück (an `str` angeglichen, entspricht `t.count()`), `t.len-bytes()` die Byte-Anzahl; die **Lese**-Indizierung `t[i]` erfolgt nach **Codepunkten** (gibt das `char` dieses Codepunkts zurück, bei Out-of-Bounds `err`, `code.index-out`); **Schreiben `t[i] = c` ist seit 2026-11-12 global verboten** (Kompilierfehler `idxwrite`) — es kodiert `c` neu als UTF-8 und verschiebt die nachfolgenden Bytes, die Länge ändert sich implizit mit dem Schreiben (Anhängen bei `i` gleich der Codepunktzahl, alles über 255 Bytes hinaus wird still verworfen); für Wachstum verwende `t.push(c char)` / `t.push-str(s)` / `t.push-txt(u)`, für In-Place-Änderungen place-match `t[i]: { ok -> it = c }`; Byte-Lesen erfolgt mit `t.byte(i)` (gibt `?byte` zurück, Out-of-Bounds nil); um Byte für Byte zusammenzusetzen, sammle direkt ein `[]byte` und kopiere es mit `txt.from-bytes(b)` in einem Schritt hinein (über 255 Bytes hinaus abgeschnitten, Länge aus der tatsächlichen Bytezahl). Der Byte-Schreiber `txt._set-byte` ist seit 2026-11-11 **std-privat** und für Benutzercode nicht aufrufbar. Das `s[i] = v` von `str` wurde am 2026-11-11 **global verboten** (Kompilierfehler `idxwrite`, auch `with-cap`-Basen sind nicht mehr ausgenommen); auf der `str`-Seite bleiben nur `s.fill(val byte)`, place-match `s[i]: { ok -> it = v }` sowie die Wachstumspaare `s.push(c)` / `s.push-str(s)`

@@ -251,7 +251,7 @@ El tercero merece una explicación aparte, porque apunta en dirección contraria
 | Tipo | Fuente del diseño real | Fuente de documentación / enlaces |
 | --- | --- | --- |
 | `str` | Descriptor escrito a mano en MIR `%str-long = { i32 len, i32 cap, i8* data }` | `parser.BuiltinTypes()` |
-| `vec` | Descriptor escrito a mano en MIR `%vec = { i32 len, i32 cap, i64 data }` | `parser.BuiltinTypes()` |
+| `vec` | Descriptor escrito a mano en MIR `%vec = { i32 len, i32 cap, i8* data }` | `parser.BuiltinTypes()` |
 | `txt` | Descriptor escrito a mano en MIR `%txt = { [255 x i8] data, i8 len }` | `parser.BuiltinTypes()` |
 | `arr` | Sin descriptor: `[n]t` es el agregado desnudo `[N x T]` y `.len` es la constante de compilación `n` | `parser.BuiltinTypes()` |
 

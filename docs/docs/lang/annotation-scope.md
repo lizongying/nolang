@@ -249,7 +249,7 @@ always = () {
 | 型別 | 真實佈局的來源 | 文檔 / 鏈接的來源 |
 | --- | --- | --- |
 | `str` | MIR 手寫描述符 `%str-long = { i32 len, i32 cap, i8* data }` | `parser.BuiltinTypes()` |
-| `vec` | MIR 手寫描述符 `%vec = { i32 len, i32 cap, i64 data }` | `parser.BuiltinTypes()` |
+| `vec` | MIR 手寫描述符 `%vec = { i32 len, i32 cap, i8* data }` | `parser.BuiltinTypes()` |
 | `txt` | MIR 手寫描述符 `%txt = { [255 x i8] data, i8 len }` | `parser.BuiltinTypes()` |
 | `arr` | 沒有描述符：`[n]t` 就是裸聚合 `[N x T]`，`.len` 是編譯期常量 `n` | `parser.BuiltinTypes()` |
 

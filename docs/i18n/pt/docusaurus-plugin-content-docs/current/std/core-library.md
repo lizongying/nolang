@@ -83,8 +83,8 @@ O descritor de `str` é `{ u32 len, u32 cap, i8* data }` (16 bytes em 64 bits), 
 **continuam todos em `i64`**: a conversão u32 ↔ i64 é feita pelo compilador na fronteira do descritor.
 Ver [Strings: layout interno e API pública](../lang/str.md). O `txt` não é afetado por esta alteração.
 
-O descritor do slice `[]t` é isomorfo: `%vec = { u32 len, u32 cap, i64 data }` (16 bytes, em que `data` é
-um ponteiro codificado com `ptrtoint`), e `v.len()` também continua em `i64`. O `[n]t` não tem descritor em tempo de execução (os elementos ficam inline
+O descritor do slice `[]t` é isomorfo: `%vec = { u32 len, u32 cap, i8* data }` (16 bytes, em que `data` é
+um ponteiro real), e `v.len()` também continua em `i64`. O `[n]t` não tem descritor em tempo de execução (os elementos ficam inline
 em `[n x t]` e `.len` é uma constante de compilação).
 
 ```no

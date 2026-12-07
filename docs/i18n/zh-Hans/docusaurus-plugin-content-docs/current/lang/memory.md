@@ -69,7 +69,7 @@ Nolang 是**无 GC** 语言，记忆体安全由编译器自动插入 `free` 保
 
 | Nolang 型别 | 记忆体结构 | 栏位 | 分配策略 |
 |------------|-----------|------|---------|
-| `[]T`（切片） | **16 字节** | **u32 len, u32 cap, i64 data（ptrtoint）** | malloc（堆） |
+| `[]T`（切片） | **16 字节** | **u32 len, u32 cap, i8\* data** | malloc（堆） |
 | `[N]T`（固定阵列） | N × sizeof(T) | 元素内联，**无 len/cap 描述符** | alloca（栈）或 malloc |
 | `str`（长字串） | **16 字节** | **u32 len, u32 cap, i8\* data** | malloc（堆） |
 | `txt`（固定字串） | 256 字节 | `[255 x i8]` data, i8 len | alloca（栈） |
@@ -101,9 +101,9 @@ store、以及全域字串常量的 `{ i32 len, i32 cap, i8* data }` 字面量�
 字节（2 个 i64 word，第一个 word 打包 len 与 cap），所以 `?str` 是 24 字节的内联 option；
 标签列举里 `str` 变体的载荷同样是 2 个 word。`txt` 维持原样，不随 `str` 改成 u32。
 
-**`[]T` 的 u32 header**：`%vec = type { i32, i32, i64 }`（16 字节）。`len` / `cap` 与 `str`
-同构，内部是 `u32`、对外 API 仍是 `i64`；差异在 **data 栏位仍是 `i64`**（`ptrtoint` 编码的
-指标，而非 `i8*`），以保持 `inttoptr` / `ptrtoint` 的既有呼叫点不变。这层边界由
+**`[]T` 的 u32 header**：`%vec = type { i32, i32, i8* }`（16 字节）。`len` / `cap` 与 `str`
+同构，内部是 `u32`、对外 API 仍是 `i64`；`data` 栏位也已经是**真指标 `i8*`**（2026-12-07
+起；此前存 `ptrtoint` 编码的 `i64`，取元素要先 `load i64` + `inttoptr`）。这层 u32 ↔ i64 边界由
 `vecLenI64` / `vecCapI64` / `vecHeaderLoadI64` / `vecHeaderStoreI64` / `vecFromParts`
 （以及通用的 `hdrFieldI64` / `hdrTrunc` / `hdrWiden`）统一处理，`emitLenCap` / `emitGetField` /
 `emitSetField` / `ensureVecBuffer` 全部走它们。与 `str` 相同的禁令也适用：**不可**对

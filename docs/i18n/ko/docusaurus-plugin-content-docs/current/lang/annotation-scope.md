@@ -222,7 +222,7 @@ always = () {
 | 타입 | 실제 레이아웃의 출처 | 문서 / 링크의 출처 |
 | --- | --- | --- |
 | `str` | MIR 수동 기술자 `%str-long = { i32 len, i32 cap, i8* data }` | `parser.BuiltinTypes()` |
-| `vec` | MIR 수동 기술자 `%vec = { i32 len, i32 cap, i64 data }` | `parser.BuiltinTypes()` |
+| `vec` | MIR 수동 기술자 `%vec = { i32 len, i32 cap, i8* data }` | `parser.BuiltinTypes()` |
 | `txt` | MIR 수동 기술자 `%txt = { [255 x i8] data, i8 len }` | `parser.BuiltinTypes()` |
 | `arr` | 기술자 없음: `[n]t` 는 그대로 베어 집계 `[N x T]` 이며 `.len` 은 컴파일 타임 상수 `n` | `parser.BuiltinTypes()` |
 

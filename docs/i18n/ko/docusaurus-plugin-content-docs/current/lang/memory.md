@@ -69,7 +69,7 @@ Nolang은 **GC가 없는** 언어이며, 메모리 안전은 컴파일러가 `fr
 
 | Nolang 타입 | 메모리 구조 | 필드 | 할당 전략 |
 |------------|-----------|------|---------|
-| `[]T`(슬라이스) | **16바이트** | **u32 len, u32 cap, i64 data(ptrtoint)** | malloc(힙) |
+| `[]T`(슬라이스) | **16바이트** | **u32 len, u32 cap, i8\* data** | malloc(힙) |
 | `[N]T`(고정 배열) | N × sizeof(T) | 요소 인라인, **len/cap 디스크립터 없음** | alloca(스택) 또는 malloc |
 | `str`(긴 문자열) | **16바이트** | **u32 len, u32 cap, i8\* data** | malloc(힙) |
 | `txt`(고정 문자열) | 256바이트 | `[255 x i8]` data, i8 len | alloca(스택) |
@@ -85,7 +85,7 @@ Nolang은 **GC가 없는** 언어이며, 메모리 안전은 컴파일러가 `fr
 
 관련된 크기 상수도 16바이트를 따라야 합니다: `[]str`의 element stride, `os.args()`의 argv backing store, 그리고 전역 문자열 상수의 `{ i32 len, i32 cap, i8* data }` 리터럴. `?str`의 페이로드는 정확히 16바이트(2개의 i64 word, 첫 번째 word에 len과 cap이 패킹됨)이므로 `?str`은 24바이트 인라인 option입니다. 태그 열거형에서 `str` 변형의 페이로드 역시 2개의 word입니다. `txt`는 기존대로 유지되며 `str`을 따라 u32로 바뀌지 않습니다.
 
-**`[]T`의 u32 헤더**: `%vec = type { i32, i32, i64 }`(16바이트). `len` / `cap`은 `str`과 동형이며 내부는 `u32`, 외부 API는 여전히 `i64`입니다. 차이점은 **data 필드가 여전히 `i64`**라는 점입니다(`i8*`가 아닌 `ptrtoint`로 인코딩된 포인터). 이는 `inttoptr` / `ptrtoint`의 기존 호출 지점을 변경하지 않기 위함입니다. 이 경계는 `vecLenI64` / `vecCapI64` / `vecHeaderLoadI64` / `vecHeaderStoreI64` / `vecFromParts`(그리고 범용 `hdrFieldI64` / `hdrTrunc` / `hdrWiden`)가 일괄 처리하며, `emitLenCap` / `emitGetField` / `emitSetField` / `ensureVecBuffer`가 모두 이를 거칩니다. `str`과 동일한 금지 사항도 적용됩니다: `%vec`의 0 / 1번 필드에 `load i64` / `store i64`를 직접 내보내서는 **안 됩니다**.
+**`[]T`의 u32 헤더**: `%vec = type { i32, i32, i8* }`(16바이트). `len` / `cap`은 `str`과 동형이며 내부는 `u32`, 외부 API는 여전히 `i64`입니다. `data` 필드도 이제 **실제 `i8*`**입니다(2026-12-07 이전에는 `ptrtoint`로 인코딩한 `i64`를 보관하며 요소에 접근할 때마다 `load i64` + `inttoptr`을 지불했습니다). 이 u32 ↔ i64 경계는 `vecLenI64` / `vecCapI64` / `vecHeaderLoadI64` / `vecHeaderStoreI64` / `vecFromParts`(그리고 범용 `hdrFieldI64` / `hdrTrunc` / `hdrWiden`)가 일괄 처리하며, `emitLenCap` / `emitGetField` / `emitSetField` / `ensureVecBuffer`가 모두 이를 거칩니다. `str`과 동일한 금지 사항도 적용됩니다: `%vec`의 0 / 1번 필드에 `load i64` / `store i64`를 직접 내보내서는 **안 됩니다**.
 
 `cap == 0`은 `%vec`에 대해 **빌린 뷰** 표시자입니다(`s.bytes()`, `[N]T` → `[]T` 빌리기, str → `[]byte` 강제 변환): 힙을 소유하지 않으며 `@vec_free` / `@vec_retain`이 건너뜁니다. `cap > 0`일 때만 `data`가 가리키는 블록을 소유합니다.
 

@@ -185,6 +185,51 @@ func TestProvenIndexStoreEmitsNoGrowthApparatus(t *testing.T) {
 	}
 }
 
+// TestUnprovenIndexStorePaysNoCapacityPretest pins the OTHER half of the write
+// path: what an UNPROVEN store still pays.
+//
+// The fast path used to test `idx < len && len <= cap`, because `[]t.insert`
+// published `.len = cur + 1` BEFORE writing the element, so `len` could exceed
+// `cap` while the buffer held only `cap` elements. That spelling is gone
+// (src/std/vec.no writes the element first and lets the store grow), and the
+// invariant `len <= cap` is now maintained where it belongs — at the `.len`
+// assignment, in ensureContainerStorageForLen.
+//
+// So an unproven store pays exactly ONE range test (`vfin`). The capacity
+// pre-test (`vfft`, an `icmp ule` against header field 1) must be absent: it is
+// a second load plus two instructions per element write, bought to re-derive an
+// invariant the compiler already maintains.
+//
+// Anti-vacuity: `vfin` must be present, otherwise the fixture stopped emitting
+// the fast path altogether and "no vfft" would be true for the wrong reason.
+// The semantic half of this rule — that removing the test does not turn an
+// out-of-range write into a heap overflow — is pinned by
+// tests/mem-safety/vec-insert-capacity.no and by indexGrowthSemanticsSource
+// below (its case 4 is a borrowed `str.bytes()` view, which now takes this fast
+// path instead of being diverted to the grow block).
+func TestUnprovenIndexStorePaysNoCapacityPretest(t *testing.T) {
+	if err := CheckToolchain("clang"); err != nil {
+		t.Skipf("no C toolchain: %v", err)
+	}
+	ws := t.TempDir()
+	t.Setenv("NOLANG_AST_CACHE_OFF", "1")
+	t.Setenv("NOLANG_MIR_OPT", "")
+	t.Setenv("NOLANG_OPT_LEVEL", "")
+
+	body := functionBody(t, emitIR(t, ws, "unproven_cap", indexAccessUnprovenSource), "run")
+	if n := strings.Count(body, "vfin."); n == 0 {
+		t.Fatalf("anti-vacuity: the unproven fixture emitted no `vfin.` — the store "+
+			"fast path is gone entirely, so the assertion below would pass for the "+
+			"wrong reason (n=%d)", n)
+	}
+	if n := strings.Count(body, "vfft."); n != 0 {
+		t.Errorf("an UNPROVEN index store still emits the `len <= cap` capacity "+
+			"pre-test (%d x `vfft.`). `idx < len` already means the element exists: "+
+			"`len <= cap` is an invariant of every `.len` assignment "+
+			"(ensureContainerStorageForLen), not a per-store test.", n)
+	}
+}
+
 // indexGrowthSemanticsSource exercises every branch of the subscript-write gate,
 // so the gate below fails loudly if a write ever invents a length.
 //

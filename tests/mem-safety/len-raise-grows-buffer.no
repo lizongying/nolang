@@ -1,0 +1,150 @@
+; `.len = n` 的容量自證：抬 len 必須先把緩衝區撐到裝得下 n
+...
+;
+; 背景
+; 下標寫的快路徑只信 `idx < len`（emitIndexStore）。這條推理成立的前提是
+; **`len <= cap` 恆成立**，而維持它的唯一位置就是 `.len` 的賦值
+; （ensureContainerStorageForLen）：
+;   - data == NULL            -> 配置 n 個元素
+;   - data != NULL && n > cap -> 擴到 max(n, cap*2)、搬移存活元素、釋放舊緩衝
+;   - cap == 0（借用視圖）    -> 不動（不能 free 別人的緩衝區）
+;
+; 為甚麼要有這條門禁
+; `with-len(2)` 給的是 cap == 2 的緩衝區。把它抬到 len == 4 之後若**不**擴容，
+; 那麼 `v[3]` 這類「len 之內、緩衝區之外」的寫入就是真·堆溢出——而快路徑已經
+; 不再測 cap，沒有任何東西會攔住它。用戶側只有方法內的 `self.len = n` 能抬 len
+; （普通變數 `v.len = n` 是編譯錯誤），所以本檔用一個方法把它抬起來。
+;
+; 抬 len **不初始化**新槽位（[len, cap) 不保證有值），所以本檔只斷言：
+; 舊元素沒丟、抬完之後那個下標寫得進去讀得回來、進程不崩。
+...
+
+[]i64.force-len = (n i64) (self) {
+    self.len = n
+}
+
+[]str.force-len = (n i64) (self) {
+    self.len = n
+}
+
+; 測試 1：cap == 2 抬到 len == 4，舊元素保留、新下標可寫可讀
+; ok: len 4、v[0]==1、v[1]==2、寫入後 v[3]==7 才為 true
+test-i64-raise-grows = () (ok bool) {
+    v []i64 = with-len(2)
+    v[0]: {
+        ok -> it = 1
+        -> _
+    }
+    v[1]: {
+        ok -> it = 2
+        -> _
+    }
+
+    v.force-len(4)
+
+    v.len() == 4 -> ok = true
+    v[3]: {
+        ok -> it = 7
+        -> _
+    }
+    {
+        e0 ?= v[0]
+        e1 ?= v[1]
+        e3 ?= v[3]
+        e0 == 1 -> ok = true
+        e1 == 2 -> ok = true
+        e3 == 7 -> ok = true
+    }: {
+        err -> _
+
+        -> _
+    }
+}
+
+; 測試 2：一次抬到遠大於原 cap（2 -> 100），確認擴容量與寫入位置無關
+; ok: len 100、v[99]==9、v[0]==5 才為 true
+test-i64-raise-far = () (ok bool) {
+    v []i64 = with-len(2)
+    v[0]: {
+        ok -> it = 5
+        -> _
+    }
+
+    v.force-len(100)
+
+    v.len() == 100 -> ok = true
+    v[99]: {
+        ok -> it = 9
+        -> _
+    }
+    {
+        e0 ?= v[0]
+        e99 ?= v[99]
+        e0 == 5 -> ok = true
+        e99 == 9 -> ok = true
+    }: {
+        err -> _
+
+        -> _
+    }
+}
+
+; 測試 3：擁有型元素（[]str）——擴容是描述符的淺搬移，舊元素不能被 free 掉
+; ok: len 3、s[0]=='a'、寫入後 s[2]=='c' 才為 true
+test-str-raise-keeps-elements = () (ok bool) {
+    s []str = with-len(1)
+    s[0]: {
+        ok -> it = 'a'
+        -> _
+    }
+
+    s.force-len(3)
+
+    s.len() == 3 -> ok = true
+    s[2]: {
+        ok -> it = 'c'
+        -> _
+    }
+    {
+        e0 ?= s[0]
+        e2 ?= s[2]
+        e0 == 'a' -> ok = true
+        e2 == 'c' -> ok = true
+    }: {
+        err -> _
+
+        -> _
+    }
+}
+
+; 測試 4：抬完 len 之後再 push（push 會看 cap 決定是否擴容，cap 已被抬到 >= len）
+; ok: len 5、v[4]==4 才為 true
+test-raise-then-push = () (ok bool) {
+    v []i64 = with-len(2)
+    v.force-len(4)
+    v.push(4)
+
+    v.len() == 5 -> ok = true
+    {
+        e4 ?= v[4]
+        e4 == 4 -> ok = true
+    }: {
+        err -> _
+
+        -> _
+    }
+}
+
+ok1 = test-i64-raise-grows()
+print('test-i64-raise-grows: {ok1}')
+
+ok2 = test-i64-raise-far()
+print('test-i64-raise-far: {ok2}')
+
+ok3 = test-str-raise-keeps-elements()
+print('test-str-raise-keeps-elements: {ok3}')
+
+ok4 = test-raise-then-push()
+print('test-raise-then-push: {ok4}')
+
+print('all done')

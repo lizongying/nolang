@@ -223,7 +223,7 @@ always = () {
 | 型 | 真のレイアウトの出所 | ドキュメント / リンクの出所 |
 | --- | --- | --- |
 | `str` | MIR の手書きディスクリプタ `%str-long = { i32 len, i32 cap, i8* data }` | `parser.BuiltinTypes()` |
-| `vec` | MIR の手書きディスクリプタ `%vec = { i32 len, i32 cap, i64 data }` | `parser.BuiltinTypes()` |
+| `vec` | MIR の手書きディスクリプタ `%vec = { i32 len, i32 cap, i8* data }` | `parser.BuiltinTypes()` |
 | `txt` | MIR の手書きディスクリプタ `%txt = { [255 x i8] data, i8 len }` | `parser.BuiltinTypes()` |
 | `arr` | ディスクリプタなし：`[n]t` そのものが裸の集約 `[N x T]` であり、`.len` はコンパイル時定数 `n` | `parser.BuiltinTypes()` |
 

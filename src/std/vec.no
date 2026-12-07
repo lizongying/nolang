@@ -86,7 +86,7 @@
 ; 記憶體佈局由 LLVM 後端的 `%vec` 型別決定，16 字節：
 ;   offset 0  u32 len
 ;   offset 4  u32 cap
-;   offset 8  i64 data   —— ptrtoint 編碼的元素指標
+;   offset 8  i8* data   —— 元素指標（真指標；不是 ptrtoint 編碼的整數）
 ; 對外 API（.len()）一律返回 i64，u32 只存在於描述符內部；cap 不開放讀取方法。
 ; cap == 0 是「借用視圖」標記：不擁有緩衝區，@vec_free / @vec_retain 會跳過；
 ; cap > 0 才擁有 data 指向的堆塊。
@@ -95,7 +95,7 @@
 vec {
     len u32; 對外：i64 元素個數（.len()）
     cap u32; 對外：無讀取方法（0 = 借用視圖，不擁有緩衝）
-    data i64; 對外：ptrtoint 編碼的元素指標
+    data i64; 對外：不開放讀取（ABI 上是 i8* 真指標；此處宣告僅供 LSP/文檔）
 }
 ...
 
@@ -217,16 +217,20 @@ vec-clear = () {
 
 ; []t.insert: 在 i 位置插入元素 val
 ; i >= .len() 時等同 push
-; 注意：內聯 push 邏輯（.len = cur + 1; .[cur] = val）以規避方法內呼叫 .push()
-; 觸發的預存在 LLVM bug（_LB__RB_t.push 未定義）。調用方需確保容量足夠。
+; 注意：內聯 push 邏輯（.[cur] = val，cur == .len()）以規避方法內呼叫 .push()
+; 觸發的預存在 LLVM bug（_LB__RB_t.push 未定義）。容量不足時下標寫自己會擴容。
+;
+; 🔴 **先寫元素，再抬 len** —— 順序不能反。抬 len 不初始化任何槽位（分配內建只清
+; [0, len)，見 docs/docs/lang/str.md〈初始化範圍〉），所以「.len = cur + 1」之後
+; 那個槽對編譯器來說已經「存在」但內容仍是 malloc 垃圾；接著的 `.[cur] = v` 會先
+; **drop 被覆寫的舊元素**，對 []str / [][]T / []?T 就是 free(野指標) → abort。
+; 反過來先寫，idx == len 落在界外，寫入路徑跳過 drop、自己把 len 抬到 cur + 1，
+; 兩件事一次做完。
 ; [insert](#vec.insert)
 []t.insert = (i i64, val t) (self) {
     {
         i >= .len() -> {
             cur = .len()
-
-            #{overflow=wrap}
-            .len = cur + 1
             .[cur] = val
         }
 
@@ -238,9 +242,6 @@ vec-clear = () {
             #{overflow=wrap}
             last = last - 1
             cur = .len()
-
-            #{overflow=wrap}
-            .len = cur + 1
             .[cur] = .[last]
 
             ; 從末尾向前平移元素到 i+1
@@ -430,7 +431,7 @@ vec-clear = () {
 
 ; []t.extend: 追加另一切片所有元素
 ; 注意：內聯 push 邏輯以規避方法內呼叫 .push() 的預存在 LLVM bug。
-; 調用方需確保容量足夠。
+; 同 insert：**先寫元素再抬 len**，理由見 insert 的說明。
 ; [extend](#vec.extend)
 []t.extend = (b []t) (self) {
     blen = b.len()
@@ -438,9 +439,6 @@ vec-clear = () {
     (i < blen) {
         i >= blen -> break
         cur = .len()
-
-        #{overflow=wrap}
-        .len = cur + 1
 
         .[cur] = b[i]: {
             ok -> it

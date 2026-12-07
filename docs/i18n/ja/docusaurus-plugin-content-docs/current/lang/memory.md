@@ -69,7 +69,7 @@ Nolang は**GC なし**の言語であり、メモリ安全はコンパイラが
 
 | Nolang の型 | メモリ構造 | フィールド | 割り当て戦略 |
 |------------|-----------|------|---------|
-| `[]T`（スライス） | **16 バイト** | **u32 len, u32 cap, i64 data（ptrtoint）** | malloc（ヒープ） |
+| `[]T`（スライス） | **16 バイト** | **u32 len, u32 cap, i8\* data** | malloc（ヒープ） |
 | `[N]T`（固定長配列） | N × sizeof(T) | 要素はインライン、**len/cap ディスクリプタなし** | alloca（スタック）または malloc |
 | `str`（長い文字列） | **16 バイト** | **u32 len, u32 cap, i8\* data** | malloc（ヒープ） |
 | `txt`（固定文字列） | 256 バイト | `[255 x i8]` data, i8 len | alloca（スタック） |
@@ -101,9 +101,9 @@ store、そしてグローバル文字列定数の `{ i32 len, i32 cap, i8* data
 バイト（2 つの i64 word で、最初の word に len と cap がパックされている）なので、`?str` は 24 バイトのインライン option です；
 タグ付き列挙型の `str` バリアントのペイロードも同様に 2 つの word です。`txt` は従来どおりで、`str` に合わせて u32 には変更しません。
 
-**`[]T` の u32 ヘッダ**：`%vec = type { i32, i32, i64 }`（16 バイト）。`len` / `cap` は `str` と
-同型で、内部的には `u32`、対外 API は `i64` のままです。違いは **data フィールドが `i64` のまま**（`i8*` ではなく
-`ptrtoint` でエンコードされたポインタ）である点で、`inttoptr` / `ptrtoint` の既存の呼び出し箇所を変えないためです。この境界は
+**`[]T` の u32 ヘッダ**：`%vec = type { i32, i32, i8* }`（16 バイト）。`len` / `cap` は `str` と
+同型で、内部的には `u32`、対外 API は `i64` のままです。`data` フィールドも**真の `i8*`** です（2026-12-07 以前は
+`ptrtoint` でエンコードした `i64` を保持し、要素アクセスのたびに `load i64` + `inttoptr` を払っていました）。この u32 ↔ i64 の境界は
 `vecLenI64` / `vecCapI64` / `vecHeaderLoadI64` / `vecHeaderStoreI64` / `vecFromParts`
 （および汎用の `hdrFieldI64` / `hdrTrunc` / `hdrWiden`）が一括して処理し、`emitLenCap` / `emitGetField` /
 `emitSetField` / `ensureVecBuffer` はすべてこれらを経由します。`str` と同じ禁止事項が適用されます：**`%vec` の

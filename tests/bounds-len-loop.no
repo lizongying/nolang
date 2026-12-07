@@ -1,0 +1,200 @@
+; bounds-len-loop.no — 符號上界證明：`i <- [0..v.len())`（含巢狀 `[i..v.len())`）
+;
+; 切片 / vec 的運行期長度通常靜態未知（來自參數、`with-len(變數)`），過去這類
+; 下標一律按「可能越界」處理：每次讀寫都要付 `0 <= i < len` 的比較與分支，讀取
+; 還要把結果包成 option 再解開。
+;
+; 但 `i <- [0..v.len())` 的上界**就是**那個容器自己的 len()——命題自證，與 codegen
+; 在越界檢查裡算的是同一個式子。於是 parser/bounds.go 把它記成「符號上界」：
+; 只要下標基底是同一個容器、且容器長度不會變短，該次下標讀寫即可證明在界內。
+;
+; 🔴 為甚麼 `[1..n)`（n = v.len()）**不在**證明範圍內：nolang 的區間是雙向的，
+; `start > end` 時從 start 降序走到 end。空容器上 `[1..0)` 會以 i == 1 執行一次，
+; 而運行期長度未知時無法證明 `1 <= len`，跳過檢查就是讀越界（實測 trace/BPT trap）。
+; 只有下界能證明 `<= len` 的寫法才安全：字面量 0，或巢狀迴圈裡「本身就以同一個
+; X.len() 為上界」的外層變數。
+;
+; 本檔從用戶側釘住這條規則的**語義**（證明是否生效由 parser/bounds_test.go 釘住，
+; 因為 InBounds 旗標不出現在語言層面）：證明生效時生成的碼必須與檢查版逐值一致，
+; 證明該放棄時（別名被重寫、迴圈體內 push、上界與基底不是同一個容器、帶正下界）
+; 也不能誤判成在界內——那會把一次「優雅的越界錯誤」變成段錯誤。
+
+# test/runner
+
+rd-i64 = (v []i64, i i64) (out i64) {
+    out = -1
+    v[i]: {
+        ok -> out = it
+
+        -> _
+    }
+}
+
+; 1) 上界直接寫成 v.len()：最常見的遍歷
+sum-len = (v []i64) (out i64) {
+    i <- [0..v.len()) {
+        v[i]: {
+            ok -> out = out + it
+
+            -> _
+        }
+    }
+}
+
+; 2) 別名 + 開區間下界 1：**不**證明（見檔頭），只驗語義仍然正確
+sum-alias = (v []i64) (out i64) {
+    n = v.len()
+    i <- [1..n) {
+        v[i]: {
+            ok -> out = out + it
+
+            -> _
+        }
+    }
+}
+
+; 3) 寫側共用同一個證明：整段填滿（用戶側直寫 `v[i] = x` 已禁，走 place-match）
+fill-all = (v []i64) {
+    i <- [0..v.len()) {
+        v[i]: {
+            ok -> it = i
+
+            -> _
+        }
+    }
+}
+
+; 4) 別名在 push 之後失效（本分析不區分增減，push 也算「可能變短」）：
+;    證明放棄，但語義必須仍然正確——只累加前 n 個。
+sum-stale-alias = (v []i64) (out i64) {
+    n = v.len()
+    v.push(999)
+    i <- [0..n) {
+        v[i]: {
+            ok -> out = out + it
+
+            -> _
+        }
+    }
+}
+
+; 5) 巢狀：內層下界是外層迴圈變數，上界仍是同一個容器
+count-pairs = (v []i64) (out i64) {
+    i <- [0..v.len()) {
+        j <- [i..v.len()) {
+            v[j]: {
+                ok -> out = out + it
+
+                -> _
+            }
+        }
+    }
+}
+
+; 6) with-cap-len 建的切片：長度是字面量，但走的是同一條符號路徑
+t-with-cap-len = () {
+    v []i64 = with-cap-len(8, 5)
+    i <- [0..v.len()) {
+        v[i]: {
+            ok -> it = 3
+
+            -> _
+        }
+    }
+    runner.eq(v.len(), 5, 'with-cap-len: len 5')
+    runner.eq(rd-i64(v, 0), 3, 'with-cap-len: v[0]')
+    runner.eq(rd-i64(v, 4), 3, 'with-cap-len: v[4]')
+    runner.eq(sum-len(v), 15, 'with-cap-len: sum')
+}
+
+; 7) [0..v.len()) 的讀：長度 6，值 0..5，和 = 15
+t-sum-len = () {
+    v []i64 = with-len(6)
+    i <- [0..v.len()) {
+        v[i]: {
+            ok -> it = i
+
+            -> _
+        }
+    }
+    runner.eq(sum-len(v), 15, '[0..v.len()) 讀: sum')
+    runner.eq(sum-len(v), 15, '[0..v.len()) 讀: 再跑一次')
+}
+
+; 8) 別名 + [1..n)：跳過 0，和 = 1+2+3+4+5 = 15（v[0] = 0）
+t-sum-alias = () {
+    v []i64 = with-len(6)
+    i <- [0..v.len()) {
+        v[i]: {
+            ok -> it = i
+
+            -> _
+        }
+    }
+    runner.eq(sum-alias(v), 15, 'n = v.len() + [1..n): sum')
+}
+
+; 9) 空切片：`[0..0)` 一次都不進；`[1..0)` 是**降序**、會以 i == 1 執行一次
+;    ——這正是符號證明必須排除帶正下界的理由（舊版把它當上界 < len，直接段錯誤）
+t-empty = () {
+    v []i64 = with-len(0)
+    runner.eq(v.len(), 0, 'empty: len 0')
+    runner.eq(sum-len(v), 0, 'empty: sum 0')
+    runner.eq(sum-alias(v), 0, 'empty: alias sum 0')
+    fill-all(v)
+    runner.eq(v.len(), 0, 'empty: fill 不改 len')
+}
+
+; 10) 寫側：整段覆寫後逐格核對
+t-fill-all = () {
+    v []i64 = with-len(5)
+    fill-all(v)
+    runner.eq(rd-i64(v, 0), 0, 'fill: v[0]')
+    runner.eq(rd-i64(v, 1), 1, 'fill: v[1]')
+    runner.eq(rd-i64(v, 2), 2, 'fill: v[2]')
+    runner.eq(rd-i64(v, 3), 3, 'fill: v[3]')
+    runner.eq(rd-i64(v, 4), 4, 'fill: v[4]')
+}
+
+; 11) 別名失效後仍正確：只累加 push 之前的那 n 個
+t-stale-alias = () {
+    v []i64 = with-len(4)
+    i <- [0..v.len()) {
+        v[i]: {
+            ok -> it = 2
+
+            -> _
+        }
+    }
+    runner.eq(sum-stale-alias(v), 8, 'stale alias: 只加前 4 個')
+    runner.eq(v.len(), 5, 'stale alias: push 之後 len 5')
+    runner.eq(rd-i64(v, 4), 999, 'stale alias: v[4]')
+}
+
+; 12) 巢狀 [i..v.len())：4 個元素兩兩求和 = 0+1+2+3 各出現 (5-i) 次
+t-count-pairs = () {
+    v []i64 = with-len(4)
+    i <- [0..v.len()) {
+        v[i]: {
+            ok -> it = i
+
+            -> _
+        }
+    }
+    runner.eq(count-pairs(v), 20, 'nested: sum')
+}
+
+p1, f1 = runner.test('with-cap-len 走符號路徑', t-with-cap-len)
+p2, f2 = runner.test('[0..v.len()) 讀', t-sum-len)
+p3, f3 = runner.test('n = v.len() + [1..n) 讀', t-sum-alias)
+p4, f4 = runner.test('空切片', t-empty)
+p5, f5 = runner.test('寫側共用證明', t-fill-all)
+p6, f6 = runner.test('別名在 push 後失效', t-stale-alias)
+p7, f7 = runner.test('巢狀 [i..v.len())', t-count-pairs)
+runner.summary()
+ff = runner.failed-count()
+{
+    ff > 0 -> exit(1)
+
+    -> exit(0)
+}

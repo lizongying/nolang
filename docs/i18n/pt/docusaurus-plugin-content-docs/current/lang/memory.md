@@ -69,7 +69,7 @@ O rebind de slot de pilha atua apenas sobre a semântica de **cópia de valor** 
 
 | Tipo Nolang | Estrutura de memória | Campos | Estratégia de alocação |
 |------------|-----------|------|---------|
-| `[]T` (fatia) | **16 bytes** | **u32 len, u32 cap, i64 data (ptrtoint)** | malloc (heap) |
+| `[]T` (fatia) | **16 bytes** | **u32 len, u32 cap, i8\* data** | malloc (heap) |
 | `[N]T` (array fixo) | N × sizeof(T) | Elementos inline, **sem descritores len/cap** | alloca (pilha) ou malloc |
 | `str` (string longa) | **16 bytes** | **u32 len, u32 cap, i8\* data** | malloc (heap) |
 | `txt` (string fixa) | 256 bytes | `[255 x i8]` data, i8 len | alloca (pilha) |
@@ -86,7 +86,7 @@ A largura da tag de um **enum com tag** varia com o número de variantes (`<=256
 
 As constantes de tamanho correlatas também têm de acompanhar os 16 bytes: o stride dos elementos de `[]str`, o armazenamento de apoio de argv de `os.args()` e os literais `{ i32 len, i32 cap, i8* data }` das constantes de string globais. O payload de `?str` tem exatamente 16 bytes (2 words i64, em que o primeiro word empacota len e cap), pelo que `?str` é uma opção inline de 24 bytes; o payload da variante `str` num enum com tag também é 2 words. `txt` mantém-se inalterado e não passa a u32 como `str`.
 
-**O header u32 de `[]T`**: `%vec = type { i32, i32, i64 }` (16 bytes). `len` / `cap` são isomórficos a `str`, internamente `u32` e com APIs públicas ainda `i64`; a diferença está em que **o campo data continua a ser `i64`** (um ponteiro codificado com `ptrtoint`, em vez de `i8*`), para manter inalterados os pontos de chamada existentes de `inttoptr` / `ptrtoint`. Esta camada de fronteira é tratada de forma uniforme por `vecLenI64` / `vecCapI64` / `vecHeaderLoadI64` / `vecHeaderStoreI64` / `vecFromParts` (assim como os genéricos `hdrFieldI64` / `hdrTrunc` / `hdrWiden`); `emitLenCap` / `emitGetField` / `emitSetField` / `ensureVecBuffer` passam todos por eles. A mesma proibição de `str` aplica-se: **não é permitido** emitir `load i64` / `store i64` diretamente nos campos 0 / 1 de `%vec`.
+**O header u32 de `[]T`**: `%vec = type { i32, i32, i8* }` (16 bytes). `len` / `cap` são isomórficos a `str`, internamente `u32` e com APIs públicas ainda `i64`; o campo `data` também passou a ser um **`i8*` real** (antes de 2026-12-07 guardava um `i64` codificado com `ptrtoint`, pagando um `load i64` + `inttoptr` em cada acesso a elemento). Esta camada de fronteira u32 ↔ i64 é tratada de forma uniforme por `vecLenI64` / `vecCapI64` / `vecHeaderLoadI64` / `vecHeaderStoreI64` / `vecFromParts` (assim como os genéricos `hdrFieldI64` / `hdrTrunc` / `hdrWiden`); `emitLenCap` / `emitGetField` / `emitSetField` / `ensureVecBuffer` passam todos por eles. A mesma proibição de `str` aplica-se: **não é permitido** emitir `load i64` / `store i64` diretamente nos campos 0 / 1 de `%vec`.
 
 `cap == 0` é um marcador de **vista de empréstimo** para `%vec` (`s.bytes()`, empréstimo `[N]T` → `[]T`, conversão forçada de str → `[]byte`): não possui heap e `@vec_free` / `@vec_retain` ignoram-no; só `cap > 0` possui o bloco apontado por `data`.
 

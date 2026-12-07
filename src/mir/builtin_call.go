@@ -513,12 +513,12 @@ func (c *codegen) dataPtrOf(v ValueID) string {
 			r := c.treg("dpl")
 			c.sb.WriteString(fmt.Sprintf("  %s = extractvalue %%str-long %s, 2\n", r, pv))
 			return r
+			// Field 2 is already an i8* (real pointer since the 16-byte %vec
+			// layout), so the extractvalue result IS the data pointer.
 		case "%vec":
 			l := c.treg("dpl")
 			c.sb.WriteString(fmt.Sprintf("  %s = extractvalue %%vec %s, 2\n", l, pv))
-			r := c.treg("dpp")
-			c.sb.WriteString(fmt.Sprintf("  %s = inttoptr i64 %s to i8*\n", r, l))
-			return r
+			return l
 		}
 		return ""
 	}
@@ -537,13 +537,7 @@ func (c *codegen) dataPtrOf(v ValueID) string {
 		c.sb.WriteString(fmt.Sprintf("  %s = load i8*, i8** %s\n", r, g))
 		return r
 	case "%vec":
-		g := c.treg("dpg")
-		c.sb.WriteString(fmt.Sprintf("  %s = getelementptr inbounds %%vec, %%vec* %s, i32 0, i32 2\n", g, slot))
-		l := c.treg("dpl")
-		c.sb.WriteString(fmt.Sprintf("  %s = load i64, i64* %s\n", l, g))
-		r := c.treg("dpp")
-		c.sb.WriteString(fmt.Sprintf("  %s = inttoptr i64 %s to i8*\n", r, l))
-		return r
+		return c.vecLoadData(slot)
 	}
 	if os.Getenv("NOLANG_MIR_DEBUG_CSTR") != "" {
 		fmt.Fprintf(os.Stderr, "[dptr] v=%d lt=%q slot=%q\n", v, lt, slot)
@@ -1513,13 +1507,7 @@ func (c *codegen) byteDataPtr(v ValueID) (string, error) {
 	lt, _ := c.ptype(v)
 	switch {
 	case lt == "%vec":
-		g := c.treg("bd.g")
-		c.sb.WriteString(fmt.Sprintf("  %s = getelementptr inbounds %%vec, %%vec* %s, i32 0, i32 2\n", g, slot))
-		l := c.treg("bd.l")
-		c.sb.WriteString(fmt.Sprintf("  %s = load i64, i64* %s\n", l, g))
-		r := c.treg("bd.p")
-		c.sb.WriteString(fmt.Sprintf("  %s = inttoptr i64 %s to i8*\n", r, l))
-		return r, nil
+		return c.vecLoadData(slot), nil
 	case strings.HasPrefix(lt, "["):
 		r := c.treg("bd.p")
 		c.sb.WriteString(fmt.Sprintf("  %s = bitcast %s* %s to i8*\n", r, lt, slot))
@@ -1831,12 +1819,11 @@ func (c *codegen) emitBuiltinCharsNew(inst *Inst) error {
 		return c.failAbort(inst, codegenTraceID, "builtin chars-new: expected []char slice, got %s", ct)
 	}
 	// n = vec field 0 (element count, u32 in storage); data = vec field 2
-	// (i64-held pointer).
+	// (a real i8* since the 16-byte layout).
 	nReg := c.hdrFieldI64("%vec", cv, 0)
 	dReg := c.treg("cd")
 	c.sb.WriteString(fmt.Sprintf("  %s = extractvalue %%vec %s, 2\n", dReg, cv))
-	cReg := c.treg("cp")
-	c.sb.WriteString(fmt.Sprintf("  %s = inttoptr i64 %s to i8*\n", cReg, dReg))
+	cReg := dReg
 	switch dstLT {
 	case "%str-long":
 		r := c.treg("cns")
@@ -2353,8 +2340,7 @@ func (c *codegen) emitBuiltinVecPush(inst *Inst) error {
 	// bytes/srcPtr 在 **entry 块**里算出：entry 支配所有后继块，故三路都能安全引用。
 	bytes := c.treg("vpby")
 	c.sb.WriteString(fmt.Sprintf("  %s = mul i64 %s, %s\n", bytes, lenG, strideOp))
-	srcPtr := c.treg("vpsp")
-	c.sb.WriteString(fmt.Sprintf("  %s = inttoptr i64 %s to i8*\n", srcPtr, dataG))
+	srcPtr := dataG
 	//
 	// ⚠️ O(N²) → O(N) 修正：重分配（alloc + memcpy + release）**必须只在缓冲区满时**执行。
 	//
@@ -2505,9 +2491,7 @@ func (c *codegen) emitBuiltinVecPush(inst *Inst) error {
 	c.cloneStructElemLeaves(eptr, elemTy)
 	newLen := c.treg("vpnl")
 	c.sb.WriteString(fmt.Sprintf("  %s = add i64 %s, 1\n", newLen, lenG))
-	dataI64 := c.treg("vpdi")
-	c.sb.WriteString(fmt.Sprintf("  %s = ptrtoint i8* %s to i64\n", dataI64, newBuf))
-	s2 := c.vecFromParts(newLen, newCap, dataI64)
+	s2 := c.vecFromParts(newLen, newCap, newBuf)
 	c.sb.WriteString(fmt.Sprintf("  store %%vec %s, %%vec* %s\n", s2, slot))
 	return nil
 }
@@ -2619,15 +2603,7 @@ func (c *codegen) emitBuiltinArrZero(inst *Inst) error {
 		lg := fmt.Sprintf("%%azlg.%d", c.loadSeq)
 		c.sb.WriteString(fmt.Sprintf("  %s = getelementptr inbounds %%vec, %%vec* %s, i32 0, i32 0\n", lg, slot))
 		lv := c.vecHeaderLoadI64(lg)
-		c.loadSeq++
-		dg := fmt.Sprintf("%%azdg.%d", c.loadSeq)
-		c.sb.WriteString(fmt.Sprintf("  %s = getelementptr inbounds %%vec, %%vec* %s, i32 0, i32 2\n", dg, slot))
-		c.loadSeq++
-		dv := fmt.Sprintf("%%azdv.%d", c.loadSeq)
-		c.sb.WriteString(fmt.Sprintf("  %s = load i64, i64* %s\n", dv, dg))
-		c.loadSeq++
-		dp := fmt.Sprintf("%%azdp.%d", c.loadSeq)
-		c.sb.WriteString(fmt.Sprintf("  %s = inttoptr i64 %s to i8*\n", dp, dv))
+		dp := c.vecLoadData(slot)
 		c.loadSeq++
 		tb := fmt.Sprintf("%%aztb.%d", c.loadSeq)
 		c.sb.WriteString(fmt.Sprintf("  %s = mul i64 %s, %s\n", tb, lv, stride))
@@ -2703,8 +2679,7 @@ func (c *codegen) emitBuiltinVecPop(inst *Inst) error {
 	lenG := c.hdrFieldI64("%vec", vv, 0)
 	dataG := c.treg("ppd")
 	c.sb.WriteString(fmt.Sprintf("  %s = extractvalue %%vec %s, 2\n", dataG, vv))
-	base := c.treg("ppb")
-	c.sb.WriteString(fmt.Sprintf("  %s = inttoptr i64 %s to %s*\n", base, dataG, elemLL))
+	base := dataG
 	last := c.treg("ppla")
 	c.sb.WriteString(fmt.Sprintf("  %s = sub i64 %s, 1\n", last, lenG))
 	z := c.treg("ppz")
@@ -2748,8 +2723,7 @@ func (c *codegen) emitBuiltinVecReverse(inst *Inst) error {
 	lenG := c.hdrFieldI64("%vec", vv, 0)
 	dataG := c.treg("rvd")
 	c.sb.WriteString(fmt.Sprintf("  %s = extractvalue %%vec %s, 2\n", dataG, vv))
-	base := c.treg("rvb")
-	c.sb.WriteString(fmt.Sprintf("  %s = inttoptr i64 %s to %s*\n", base, dataG, elemLL))
+	base := dataG
 	skip := c.treg("rvs")
 	c.sb.WriteString(fmt.Sprintf("  %s = icmp ult i64 %s, 2\n", skip, lenG))
 	lDone := c.label("rvd")
@@ -2837,8 +2811,7 @@ func (c *codegen) emitBuiltinVecInsert(inst *Inst) error {
 	// srcPtr / idxClamp2 / headBytes / restBytes / dstRestOff 在**入口块**算出：
 	// 入口块支配所有后继块，故 grow 与 fast 两条路径都能安全引用
 	// （同 emitBuiltinVecPush 的做法）。
-	srcPtr := c.treg("ivsp")
-	c.sb.WriteString(fmt.Sprintf("  %s = inttoptr i64 %s to i8*\n", srcPtr, dataG))
+	srcPtr := dataG
 	idxLo := c.treg("ivil")
 	c.sb.WriteString(fmt.Sprintf("  %s = icmp slt i64 %s, 0\n", idxLo, idx))
 	idxClamp := c.treg("ivic")
@@ -3003,9 +2976,7 @@ func (c *codegen) emitBuiltinVecInsert(inst *Inst) error {
 	newCap := c.treg("ivnc")
 	c.sb.WriteString(fmt.Sprintf("  %s = phi i64 [ %s, %%%s ], [ %s, %%%s ]\n",
 		newCap, growCap, lGrow, capG, lFast))
-	dataI64 := c.treg("ivdi")
-	c.sb.WriteString(fmt.Sprintf("  %s = ptrtoint i8* %s to i64\n", dataI64, newBuf))
-	s2 := c.vecFromParts(newLen, newCap, dataI64)
+	s2 := c.vecFromParts(newLen, newCap, newBuf)
 	c.sb.WriteString(fmt.Sprintf("  store %%vec %s, %%vec* %s\n", s2, slot))
 	return nil
 }
@@ -3033,8 +3004,7 @@ func (c *codegen) emitBuiltinVecRemove(inst *Inst) error {
 	lenG := c.hdrFieldI64("%vec", vv, 0)
 	dataG := c.treg("rmd")
 	c.sb.WriteString(fmt.Sprintf("  %s = extractvalue %%vec %s, 2\n", dataG, vv))
-	base := c.treg("rmb")
-	c.sb.WriteString(fmt.Sprintf("  %s = inttoptr i64 %s to %s*\n", base, dataG, elemLL))
+	base := dataG
 	eptr := c.treg("rmep")
 	c.sb.WriteString(fmt.Sprintf("  %s = getelementptr inbounds %s, %s* %s, i64 %s\n", eptr, elemLL, elemLL, base, idx))
 	removed := c.treg("rmrv")
@@ -3050,8 +3020,7 @@ func (c *codegen) emitBuiltinVecRemove(inst *Inst) error {
 	c.sb.WriteString(fmt.Sprintf("  %s = sub i64 %s, 1\n", dec, lenG))
 	newLen := c.treg("rmnl")
 	c.sb.WriteString(fmt.Sprintf("  %s = select i1 %s, i64 0, i64 %s\n", newLen, z, dec))
-	srcPtr := c.treg("rmsp")
-	c.sb.WriteString(fmt.Sprintf("  %s = inttoptr i64 %s to i8*\n", srcPtr, dataG))
+	srcPtr := dataG
 	sz := c.treg("rmsz")
 	c.sb.WriteString(fmt.Sprintf("  %s = mul i64 %s, %s\n", sz, newLen, stride))
 	newBuf := c.treg("rmnb")
@@ -3089,9 +3058,7 @@ func (c *codegen) emitBuiltinVecRemove(inst *Inst) error {
 	// Release the old buffer; see emitBuiltinVecPush for why this is
 	// unconditional (the borrow read retained it, so this is a release).
 	c.sb.WriteString(fmt.Sprintf("  call void @nolang_free(i8* %s)\n", srcPtr))
-	dataI64 := c.treg("rmdi")
-	c.sb.WriteString(fmt.Sprintf("  %s = ptrtoint i8* %s to i64\n", dataI64, newBuf))
-	s2 := c.vecFromParts(newLen, newLen, dataI64)
+	s2 := c.vecFromParts(newLen, newLen, newBuf)
 	c.sb.WriteString(fmt.Sprintf("  store %%vec %s, %%vec* %s\n", s2, slot))
 	return nil
 }
@@ -3117,8 +3084,7 @@ func (c *codegen) emitBuiltinVecSort(inst *Inst, asc bool) error {
 	lenG := c.hdrFieldI64("%vec", vv, 0)
 	dataG := c.treg("std")
 	c.sb.WriteString(fmt.Sprintf("  %s = extractvalue %%vec %s, 2\n", dataG, vv))
-	base := c.treg("stb")
-	c.sb.WriteString(fmt.Sprintf("  %s = inttoptr i64 %s to i8*\n", base, dataG))
+	base := dataG
 	tmp := c.treg("stt")
 	c.sb.WriteString(fmt.Sprintf("  %s = alloca i8, i64 %s\n", tmp, stride))
 	nMinus1 := c.treg("stn1")
@@ -4128,11 +4094,7 @@ func (c *codegen) emitBuiltinReadFile(inst *Inst) error {
 		capGEP := c.treg("rf.cgep")
 		c.sb.WriteString(fmt.Sprintf("  %s = getelementptr inbounds %%vec, %%vec* %s, i32 0, i32 1\n", capGEP, dstSlot))
 		c.vecHeaderStoreI64(capGEP, ln)
-		dataGEP := c.treg("rf.dgep")
-		c.sb.WriteString(fmt.Sprintf("  %s = getelementptr inbounds %%vec, %%vec* %s, i32 0, i32 2\n", dataGEP, dstSlot))
-		dataInt := c.treg("rf.data")
-		c.sb.WriteString(fmt.Sprintf("  %s = ptrtoint i8* %s to i64\n", dataInt, buf))
-		c.sb.WriteString(fmt.Sprintf("  store i64 %s, i64* %s\n", dataInt, dataGEP))
+		c.vecStoreData(dstSlot, buf)
 		return nil
 	}
 	// New API: fs.read-file returns a str. Reinterpret the malloc'd buffer as a
@@ -4195,12 +4157,7 @@ func (c *codegen) emitBuiltinWriteFile(inst *Inst) error {
 		lenGEP := c.treg("wf.lgep")
 		c.sb.WriteString(fmt.Sprintf("  %s = getelementptr inbounds %%vec, %%vec* %s, i32 0, i32 0\n", lenGEP, dataSlot))
 		wfLen = c.vecHeaderLoadI64(lenGEP)
-		dataGEP := c.treg("wf.dgep")
-		c.sb.WriteString(fmt.Sprintf("  %s = getelementptr inbounds %%vec, %%vec* %s, i32 0, i32 2\n", dataGEP, dataSlot))
-		dataPtr := c.treg("wf.data")
-		c.sb.WriteString(fmt.Sprintf("  %s = load i64, i64* %s\n", dataPtr, dataGEP))
-		dataPtrCast = c.treg("wf.dp")
-		c.sb.WriteString(fmt.Sprintf("  %s = inttoptr i64 %s to i8*\n", dataPtrCast, dataPtr))
+		dataPtrCast = c.vecLoadData(dataSlot)
 	}
 
 	c.decl("declare i32 @open(i8*, i32, i32)")
@@ -4586,11 +4543,7 @@ func (c *codegen) emitBuiltinArgsList(inst *Inst) error {
 	capGEP := c.treg("al.cgep")
 	c.sb.WriteString(fmt.Sprintf("  %s = getelementptr inbounds %%vec, %%vec* %s, i32 0, i32 1\n", capGEP, slot))
 	c.vecHeaderStoreI64(capGEP, n)
-	dataGEP := c.treg("al.dgep")
-	c.sb.WriteString(fmt.Sprintf("  %s = getelementptr inbounds %%vec, %%vec* %s, i32 0, i32 2\n", dataGEP, slot))
-	dataInt := c.treg("al.data")
-	c.sb.WriteString(fmt.Sprintf("  %s = ptrtoint i8* %s to i64\n", dataInt, heap))
-	c.sb.WriteString(fmt.Sprintf("  store i64 %s, i64* %s\n", dataInt, dataGEP))
+	c.vecStoreData(slot, heap)
 	return nil
 }
 
@@ -4779,11 +4732,7 @@ func (c *codegen) emitBuiltinGetGroups(inst *Inst) error {
 	capGEP := c.treg("gg.cgep")
 	c.sb.WriteString(fmt.Sprintf("  %s = getelementptr inbounds %%vec, %%vec* %s, i32 0, i32 1\n", capGEP, gidsSlot))
 	c.vecHeaderStoreI64(capGEP, cnt)
-	dataGEP := c.treg("gg.dgep")
-	c.sb.WriteString(fmt.Sprintf("  %s = getelementptr inbounds %%vec, %%vec* %s, i32 0, i32 2\n", dataGEP, gidsSlot))
-	dataInt := c.treg("gg.data")
-	c.sb.WriteString(fmt.Sprintf("  %s = ptrtoint i8* %s to i64\n", dataInt, heap))
-	c.sb.WriteString(fmt.Sprintf("  store i64 %s, i64* %s\n", dataInt, dataGEP))
+	c.vecStoreData(gidsSlot, heap)
 
 	// --- count result ------------------------------------------------------
 	c.sb.WriteString(fmt.Sprintf("  store i64 %s, i64* %s\n", cnt, nSlot))
@@ -4913,11 +4862,7 @@ func (c *codegen) emitBuiltinGetGrouplist(inst *Inst) error {
 	capGEP := c.treg("gl.cgep")
 	c.sb.WriteString(fmt.Sprintf("  %s = getelementptr inbounds %%vec, %%vec* %s, i32 0, i32 1\n", capGEP, gidsSlot))
 	c.vecHeaderStoreI64(capGEP, cnt)
-	dataGEP := c.treg("gl.dgep")
-	c.sb.WriteString(fmt.Sprintf("  %s = getelementptr inbounds %%vec, %%vec* %s, i32 0, i32 2\n", dataGEP, gidsSlot))
-	dataInt := c.treg("gl.data")
-	c.sb.WriteString(fmt.Sprintf("  %s = ptrtoint i8* %s to i64\n", dataInt, heap))
-	c.sb.WriteString(fmt.Sprintf("  store i64 %s, i64* %s\n", dataInt, dataGEP))
+	c.vecStoreData(gidsSlot, heap)
 
 	// --- count result ----------------------------------------------------
 	c.sb.WriteString(fmt.Sprintf("  store i64 %s, i64* %s\n", cnt, nSlot))

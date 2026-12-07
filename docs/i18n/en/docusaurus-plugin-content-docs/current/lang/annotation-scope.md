@@ -265,7 +265,7 @@ elsewhere:
 | Type | Source of the real layout | Source of docs / links |
 | --- | --- | --- |
 | `str` | MIR hand-written descriptor `%str-long = { i32 len, i32 cap, i8* data }` | `parser.BuiltinTypes()` |
-| `vec` | MIR hand-written descriptor `%vec = { i32 len, i32 cap, i64 data }` | `parser.BuiltinTypes()` |
+| `vec` | MIR hand-written descriptor `%vec = { i32 len, i32 cap, i8* data }` | `parser.BuiltinTypes()` |
 | `txt` | MIR hand-written descriptor `%txt = { [255 x i8] data, i8 len }` | `parser.BuiltinTypes()` |
 | `arr` | no descriptor: `[n]t` is the bare aggregate `[N x T]`, and `.len` is the compile-time constant `n` | `parser.BuiltinTypes()` |
 

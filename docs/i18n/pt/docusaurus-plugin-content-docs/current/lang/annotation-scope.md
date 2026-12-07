@@ -245,7 +245,7 @@ enquanto o struct de layout é "o compilador **não usa** esta declaração; ela
 
 | Tipo | Origem do layout real | Origem da documentação / ligação |
 | `str` | Descritor escrito à mão no MIR `%str-long = { i32 len, i32 cap, i8* data }` | `parser.BuiltinTypes()` |
-| `vec` | Descritor escrito à mão no MIR `%vec = { i32 len, i32 cap, i64 data }` | `parser.BuiltinTypes()` |
+| `vec` | Descritor escrito à mão no MIR `%vec = { i32 len, i32 cap, i8* data }` | `parser.BuiltinTypes()` |
 | `txt` | Descritor escrito à mão no MIR `%txt = { [255 x i8] data, i8 len }` | `parser.BuiltinTypes()` |
 | `arr` | Sem descritor: `[n]t` é uma agregação nua `[N x T]`, e `.len` é a constante de compilação `n` | `parser.BuiltinTypes()` |
 

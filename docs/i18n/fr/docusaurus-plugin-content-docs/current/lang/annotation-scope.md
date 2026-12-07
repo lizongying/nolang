@@ -222,7 +222,7 @@ Le troisième cas mérite une explication à part, car il va dans le sens invers
 | Type | Source de la vraie disposition | Source des docs / des liens |
 | --- | --- | --- |
 | `str` | Descripteur MIR écrit à la main `%str-long = { i32 len, i32 cap, i8* data }` | `parser.BuiltinTypes()` |
-| `vec` | Descripteur MIR écrit à la main `%vec = { i32 len, i32 cap, i64 data }` | `parser.BuiltinTypes()` |
+| `vec` | Descripteur MIR écrit à la main `%vec = { i32 len, i32 cap, i8* data }` | `parser.BuiltinTypes()` |
 | `txt` | Descripteur MIR écrit à la main `%txt = { [255 x i8] data, i8 len }` | `parser.BuiltinTypes()` |
 | `arr` | Aucun descripteur : `[n]t` est l'agrégat brut `[N x T]`, et `.len` est la constante de compilation `n` | `parser.BuiltinTypes()` |
 

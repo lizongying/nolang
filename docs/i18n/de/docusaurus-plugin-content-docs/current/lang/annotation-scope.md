@@ -249,7 +249,7 @@ eine lesbare Layout-Beschreibung". Die tatsächliche Layout-Definition und die D
 | Typ | Quelle des tatsächlichen Layouts | Quelle der Dokumentation / Links |
 | --- | --- | --- |
 | `str` | Handgeschriebener MIR-Deskriptor `%str-long = { i32 len, i32 cap, i8* data }` | `parser.BuiltinTypes()` |
-| `vec` | Handgeschriebener MIR-Deskriptor `%vec = { i32 len, i32 cap, i64 data }` | `parser.BuiltinTypes()` |
+| `vec` | Handgeschriebener MIR-Deskriptor `%vec = { i32 len, i32 cap, i8* data }` | `parser.BuiltinTypes()` |
 | `txt` | Handgeschriebener MIR-Deskriptor `%txt = { [255 x i8] data, i8 len }` | `parser.BuiltinTypes()` |
 | `arr` | Kein Deskriptor: `[n]t` ist die nackte Aggregatstruktur `[N x T]`, `.len` ist die Kompilierzeitkonstante `n` | `parser.BuiltinTypes()` |
 

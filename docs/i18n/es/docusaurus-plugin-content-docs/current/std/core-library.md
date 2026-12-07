@@ -80,7 +80,7 @@ c.to-str(); Unicode → cadena (UTF-8, método)
 
 El descriptor de `str` es `{ u32 len, u32 cap, i8* data }` (16 bytes en 64 bits), pero los parámetros y valores devueltos de `s.len()` / `s.len-bytes()` / `s.cap()` y de `with-cap` / `with-len` / `with-cap-len` **siguen siendo todos `i64`**: el compilador hace la conversión u32 ↔ i64 en la frontera del descriptor. Véase [Cadenas: layout interno y API pública](../lang/str.md). `txt` no se ve afectado por este cambio.
 
-El descriptor de la rebanada `[]t` es isomorfo: `%vec = { u32 len, u32 cap, i64 data }` (16 bytes, `data` es un puntero codificado con `ptrtoint`), y `v.len()` también sigue siendo `i64`. `[n]t` no tiene descriptor en tiempo de ejecución (los elementos están en línea en `[n x t]` y `.len` es una constante en tiempo de compilación).
+El descriptor de la rebanada `[]t` es isomorfo: `%vec = { u32 len, u32 cap, i8* data }` (16 bytes, `data` es un puntero real), y `v.len()` también sigue siendo `i64`. `[n]t` no tiene descriptor en tiempo de ejecución (los elementos están en línea en `[n x t]` y `.len` es una constante en tiempo de compilación).
 
 ```no
 #{fmt-skip}

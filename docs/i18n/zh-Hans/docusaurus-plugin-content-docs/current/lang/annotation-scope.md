@@ -249,7 +249,7 @@ always = () {
 | 型别 | 真实布局的来源 | 文档 / 链接的来源 |
 | --- | --- | --- |
 | `str` | MIR 手写描述符 `%str-long = { i32 len, i32 cap, i8* data }` | `parser.BuiltinTypes()` |
-| `vec` | MIR 手写描述符 `%vec = { i32 len, i32 cap, i64 data }` | `parser.BuiltinTypes()` |
+| `vec` | MIR 手写描述符 `%vec = { i32 len, i32 cap, i8* data }` | `parser.BuiltinTypes()` |
 | `txt` | MIR 手写描述符 `%txt = { [255 x i8] data, i8 len }` | `parser.BuiltinTypes()` |
 | `arr` | 没有描述符：`[n]t` 就是裸聚合 `[N x T]`，`.len` 是编译期常量 `n` | `parser.BuiltinTypes()` |
 
