@@ -126,8 +126,9 @@ func rangeInterval(start, end int64, leftInc, rightInc bool) (lo, hi int64) {
 // 這個證明比常量形態多兩個前提（都由 rangeBounds 檢查）：
 //   - 上界是**同一個容器**的 `.len()`（base 必須等於索引基底的名字）；
 //   - 下界必須保證 `<= len`：區間是雙向的，`[lo..len)` 在 `lo > len` 時是降序，
-//     迭代值全部越界。所以符號形態只收 `[0..X.len())` 與巢狀 `[i..X.len())`
-//     （i 本身以同一個 X.len() 為上界），`[1..n)` 這種帶正下界的寫法不在此列；
+//     迭代值全部越界。所以符號形態只收 `[0..X.len())`、巢狀 `[i..X.len())`
+//     （i 本身以同一個 X.len() 為上界），以及由早退守衛證明過 `X.len() >= lo`
+//     的 `[lo..X.len())`（見 computeLenLower）；
 //   - 從取長度那一刻到最後一次用 `i` 下標，該容器的長度**不會變短**。
 //     長度只會變長是安全的（i < 舊 len <= 新 len），變短才是致命方向，所以只需要
 //     排除「縮短」的寫法（見 identMayShrinkLen）。
@@ -198,6 +199,15 @@ type boundsAnalyzer struct {
 	// markExpr → markBlock 遞迴，那條路徑沒有 kill 參數可傳 —— 而臂體裡
 	// 恰好就是 `v[j] ?= b` 這種寫側形態。嵌套迴圈靠保存/恢復維持。
 	kill string
+	// lenLower 是本作用域內「某容器長度的下界」：容器名 → `base.len() >= v`。
+	// 來源只有一種 —— 函數體頂層的**早退守衛** `x <= c -> return`
+	// （之後 x >= c+1）或 `x < c -> return`（之後 x >= c），x 是容器本身或它的
+	// len 別名（`n = v.len()`）。它存在的唯一理由是放行 `i <- [1..n)`：區間是
+	// 雙向的，`n == 0` 時 `[1..n)` 降序會以 i == 1 執行一次，所以只有能證明
+	// `n >= 1` 時才安全。
+	// 由 computeLenLower 在進入函數作用域時計算，且要求守衛排在「任何以該容器
+	// 為基底的索引存取」之前 —— 否則守衛之前的迴圈會借用守衛之後才成立的下界。
+	lenLower map[string]int64
 }
 
 // typeOf 取該名稱在「當前函數作用域」的靜態型別，**僅查 idxLocal**（即
@@ -467,9 +477,46 @@ func (a *boundsAnalyzer) markStmtsTracked(list []Statement, ctx boundsCtx, kill 
 				nc := ctx.clone()
 				nc[name] = b
 				ctx = nc
+			} else if _, live := ctx[name]; live {
+				// 重新綁定但推不出新的區間（`j ?= j - 10`、`j = 0`）：舊區間作廢。
+				//
+				// 🔴 不撤掉就是**越界**：`j = i` 給出「j 恆在 [0, len-1]」，若之後
+				// `j ?= j - 10` 把 j 推到負值，而 affineOf 因為新下界 < 0 拒絕更新，
+				// 陳舊區間會留在 ctx 裡，於是 `v[j]` 被證明在界內、跳過檢查後讀寫
+				// 負下標。這裡是「證明失效」而非「證明更弱」的分界，必須撤。
+				nc := ctx.clone()
+				delete(nc, name)
+				ctx = nc
+			}
+		} else if name := invalidatingTarget(s); name != "" {
+			// 多重賦值 / 目標為識別符的 `?=`：同樣無法重新推導，撤掉舊區間。
+			if _, live := ctx[name]; live {
+				nc := ctx.clone()
+				delete(nc, name)
+				ctx = nc
 			}
 		}
 	}
+}
+
+// invalidatingTarget 取一條陳述裡「被寫入、但 singleBinding 認不出來」的識別符名。
+// 目前只有多重賦值的目標與 `x ?= …` 的識別符 Target 兩種。
+func invalidatingTarget(s Statement) string {
+	switch v := s.(type) {
+	case *MultiAssignStatement:
+		for _, t := range v.Targets {
+			if id, ok := t.(*Identifier); ok && id.Value != "" {
+				return id.Value
+			}
+		}
+	case *UnwrapAssignStatement:
+		if v.Name == nil {
+			if id, ok := v.Target.(*Identifier); ok && id.Value != "" {
+				return id.Value
+			}
+		}
+	}
+	return ""
 }
 
 // affineOf 解析「以 ctx 裡某個區間為基礎的仿射式」：`x`、`x + c`、`x - c`
@@ -703,12 +750,14 @@ func (a *boundsAnalyzer) rangeBounds(rng *RangeExpression, ctx boundsCtx, body *
 	//
 	// 🔴 區間是雙向的（見 rangeInterval）：`[lo..len)` 在 `lo > len` 時是**降序**，
 	// 迭代值 lo、lo-1 …，全部越界；在 `lo == len` 時才是空迴圈。所以「上界 = len-1」
-	// 這個假設只在 `lo <= len` 時成立。能靜態證明 `lo <= len` 的只有兩種下界：
+	// 這個假設只在 `lo <= len` 時成立。能靜態證明 `lo <= len` 的有三種下界：
 	//   - 字面量 0（len 恆 >= 0，且 len == 0 時 start == end 為空迴圈）；
-	//   - ctx 裡另一個**同樣以 X.len() 為上界**的迴圈變數（它的取值恆 <= len-1）。
-	// 其餘（如 `i <- [1..n)` 的 1）一律放棄——空容器上它會以 i == 1 執行一次，
+	//   - ctx 裡另一個**同樣以 X.len() 為上界**的迴圈變數（它的取值恆 <= len-1）；
+	//   - 字面量 lo，但早退守衛已證明 `X.len() >= lo`（computeLenLower）——
+	//     `i <- [1..n)` 全靠這一條。
+	// 其餘（如 `i <- [gap..n)` 的運行期 gap）一律放棄——空容器上它會以降序執行，
 	// 跳過檢查就是讀越界。
-	lo, ok := symbolicLowerBound(rng.Start, ctx, base)
+	lo, ok := symbolicLowerBound(rng.Start, ctx, base, a.lenLower[base])
 	if !ok {
 		return boundsRange{}, false
 	}
@@ -728,11 +777,21 @@ func literalInt(e Expression) (int64, bool) {
 
 // symbolicLowerBound 判斷符號上界迴圈的下界是否保證 `<= base.len()`，是則回傳一個
 // 不超過它的非負常量（只用作下界，取保守值即可）。
-func symbolicLowerBound(e Expression, ctx boundsCtx, base string) (int64, bool) {
+//
+// baseLower 是 `base.len()` 的已知下界（computeLenLower 從早退守衛取得，0 表示未知）。
+// 它放行的是 `i <- [1..n)` 這種**帶正下界**的寫法：插入排序、希爾排序、`for i = 1`
+// 這類「跳過首元素」的遍歷全都長這樣，而它們之前一律因為「下界 1 可能大於 len，
+// 區間降序會以 i == 1 越界」被整條否掉。有了 `n >= 1` 這個事實，`1 <= len` 成立，
+// 區間必為升序（或空），`i` 恆 < len。
+func symbolicLowerBound(e Expression, ctx boundsCtx, base string, baseLower int64) (int64, bool) {
 	switch v := e.(type) {
 	case *IntegerLiteral:
 		if v.Value == 0 {
 			return 0, true
+		}
+		// 正下界：`k <= base.len()` 由守衛保證時才收。
+		if v.Value > 0 && v.Value <= baseLower {
+			return v.Value, true
 		}
 	case *Identifier:
 		// 巢狀迴圈：外層變數的取值恆在 [0, base.len())，故它 <= len-1 < len。
@@ -784,18 +843,21 @@ func (a *boundsAnalyzer) markFunc(fd *FunctionDefinition) {
 	savedName, savedLocal := a.funcName, a.idxLocal
 	savedSliceLen, savedAlias := a.sliceFixedLen, a.lenAlias
 	savedUB, savedNN := a.lenUB, a.nonNeg
+	savedLower := a.lenLower
 	a.idxLocal = resolveIdxLocal(a.sem, fd.Name)
 	a.funcName = fd.Name
 	a.sliceFixedLen = computeSliceFixedLen(fd.Body.Statements)
 	a.lenAlias = computeLenAlias(fd.Body.Statements)
 	a.lenUB = computeLenUB(fd.Body.Statements)
 	a.nonNeg = computeNonNeg(fd.Body.Statements)
+	a.lenLower = computeLenLower(fd.Body.Statements, a.lenAlias)
 	savedPT := a.paramTypes
 	a.paramTypes = signatureTypes(fd)
 	a.markStmts(fd.Body.Statements, boundsCtx{})
 	a.funcName, a.idxLocal = savedName, savedLocal
 	a.sliceFixedLen, a.lenAlias = savedSliceLen, savedAlias
 	a.lenUB, a.nonNeg = savedUB, savedNN
+	a.lenLower = savedLower
 	a.paramTypes = savedPT
 }
 
@@ -959,6 +1021,7 @@ func analyzeFunc(sem *SemanticContext, funcName string, idxLocal map[string]*ty.
 		a.lenAlias = computeLenAlias(body.Statements)
 		a.lenUB = computeLenUB(body.Statements)
 		a.nonNeg = computeNonNeg(body.Statements)
+		a.lenLower = computeLenLower(body.Statements, a.lenAlias)
 		a.markStmts(body.Statements, boundsCtx{})
 	}
 	return a.inb
@@ -987,6 +1050,7 @@ func AnalyzeInBoundsIndex(prog *Program) InBoundsIndex {
 	a.lenAlias = computeLenAlias(prog.Statements)
 	a.lenUB = computeLenUB(prog.Statements)
 	a.nonNeg = computeNonNeg(prog.Statements)
+	a.lenLower = computeLenLower(prog.Statements, a.lenAlias)
 	a.markStmts(prog.Statements, boundsCtx{})
 	for k, v := range a.inb {
 		res.Accesses[k] = v
@@ -1148,6 +1212,134 @@ func computeLenAlias(stmts []Statement) map[string]string {
 		return nil
 	}
 	return out
+}
+
+// computeLenLower 從函數體頂層的**早退守衛**推出容器長度的下界：容器名 →
+// `base.len() >= v`。
+//
+// 收錄形態（全部成立）：
+//
+//	<名字或 X.len()>  <= c  -> return      ⇒ 下界 c+1
+//	<名字或 X.len()>  <  c  -> return      ⇒ 下界 c
+//
+// 三條保守條件：
+//  1. 守衛是頂層 ExpressionStatement 裡的 IfExpression，**沒有** Alternative，
+//     且 Consequence 只有一條裸 `return`（有 else 就不是無條件早退）；
+//  2. 比較右端是非負整數字面量（`x <= n/2` 這種運行期式子不推）；
+//  3. 守衛**之前**的陳述裡沒有以該容器為基底的索引存取 —— 下界是守衛之後才成立的
+//     事實，若不看位置就記進函數作用域的表，守衛之前的 `i <- [1..n)` 會白白借到它。
+//
+// 名字若是 len 別名（`n = v.len()`，且 computeLenAlias 已驗證 n 與 v.len() 同步），
+// 就把下界記到容器 v 上；直接寫 `v.len() <= 1` 也一樣記到 v。
+//
+// 為什麼需要它：`i <- [1..n)` 是最常見的「跳過首元素」遍歷，而區間是雙向的 ——
+// `n == 0` 時 `[1..0)` 是降序，會以 i == 1 執行一次，跳過界檢查就是讀越界。
+// 只有先證明 `n >= 1`，`1 <= len` 才成立，區間必為升序（或空）。實測（noleetcode
+// 插入排序，200000 元素）：加上 `n <= 1 -> return` 並放行 `[1..n)` 之後，函數體
+// 內所有索引讀寫的界檢查全部消失。
+func computeLenLower(stmts []Statement, lenAlias map[string]string) map[string]int64 {
+	out := map[string]int64{}
+	for i, s := range stmts {
+		es, ok := s.(*ExpressionStatement)
+		if !ok {
+			continue
+		}
+		ie, ok := es.Expression.(*IfExpression)
+		if !ok || ie.Alternative != nil || !isBareReturn(ie.Consequence) {
+			continue
+		}
+		name, bound, ok := guardLowerBound(ie.Condition)
+		if !ok || bound <= 0 {
+			continue
+		}
+		base := name
+		if b, ok := lenAlias[name]; ok && b != "" {
+			base = b
+		}
+		if indexesBase(stmts[:i], base) {
+			continue
+		}
+		if cur, ok := out[base]; !ok || bound > cur {
+			out[base] = bound
+		}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+// isBareReturn 報告區塊體是否「只有一條裸 `return`」——早退守衛的唯一形態。
+func isBareReturn(b *BlockStatement) bool {
+	if b == nil || len(b.Statements) != 1 {
+		return false
+	}
+	rs, ok := b.Statements[0].(*ReturnStatement)
+	return ok && rs.ReturnValue == nil
+}
+
+// guardLowerBound 從早退守衛的條件裡讀出「某個名字的下界」。
+// `x <= c -> return` ⇒ x >= c+1；`x < c -> return` ⇒ x >= c。
+// 名字可以是裸識別符（`n`）或 `X.len()`（此時回傳 X）。
+func guardLowerBound(cond Expression) (string, int64, bool) {
+	for {
+		g, ok := cond.(*GroupedExpression)
+		if !ok {
+			break
+		}
+		cond = g.Expression
+	}
+	inf, ok := cond.(*InfixExpression)
+	if !ok {
+		return "", 0, false
+	}
+	c, ok := literalInt(inf.Right)
+	if !ok || c < 0 {
+		return "", 0, false
+	}
+	var name string
+	switch left := inf.Left.(type) {
+	case *Identifier:
+		name = left.Value
+	case *CallExpression, *DotExpression:
+		if b, ok := lenCallBase(left); ok {
+			name = b
+		}
+	}
+	if name == "" {
+		return "", 0, false
+	}
+	switch inf.Operator {
+	case "<=":
+		return name, c + 1, true
+	case "<":
+		return name, c, true
+	}
+	return "", 0, false
+}
+
+// indexesBase 報告 stmts 子樹內是否出現以 base 為基底的索引存取（讀或寫）。
+func indexesBase(stmts []Statement, base string) bool {
+	if base == "" {
+		return true
+	}
+	found := false
+	for _, s := range stmts {
+		if found {
+			break
+		}
+		walkNodes(s, func(n interface{}) {
+			if found {
+				return
+			}
+			if idx, ok := n.(*IndexExpression); ok {
+				if id, ok := idx.Left.(*Identifier); ok && id.Value == base {
+					found = true
+				}
+			}
+		})
+	}
+	return found
 }
 
 // lenUBEntry 表示 `name <= base.len() + off`（base 非空）。

@@ -407,6 +407,152 @@ g = (v []i64) (out i64) {
 }`,
 			want: 1,
 		},
+		{
+			// 早退守衛 `n <= 1 -> return` ⇒ 之後 n >= 2，於是 `[1..n)` 的下界 1
+			// 不超過 len，區間必為升序（或空），`v[i]` 可證。
+			name: "guard_early_return_enables_positive_lower_bound",
+			src: `f = (v []i64) (res i64) {
+    n = v.len()
+    n <= 1 -> return
+    i <- [1..n): {
+        res = v[i]
+    }
+}`,
+			want: 1,
+		},
+		{
+			// `<` 形態：`n < 1 -> return` ⇒ n >= 1，同樣放行 `[1..n)`。
+			name: "guard_strict_less_enables_positive_lower_bound",
+			src: `f = (v []i64) (res i64) {
+    n = v.len()
+    n < 1 -> return
+    i <- [1..n): {
+        res = v[i]
+    }
+}`,
+			want: 1,
+		},
+		{
+			// 守衛直接寫在 `v.len()` 上，不經別名。
+			name: "guard_on_direct_len_call",
+			src: `f = (v []i64) (res i64) {
+    v.len() <= 1 -> return
+    i <- [1..v.len()): {
+        res = v[i]
+    }
+}`,
+			want: 1,
+		},
+		{
+			// 🔴 位置：下界是守衛**之後**才成立的事實。守衛排在索引存取之後時
+			// 不得回溯生效，否則守衛之前的迴圈會白白借到它。
+			name: "guard_after_use_not_applicable",
+			src: `f = (v []i64) (res i64) {
+    n = v.len()
+    i <- [1..n): {
+        res = v[i]
+    }
+    n <= 1 -> return
+}`,
+			want: 0,
+		},
+		{
+			// 守衛掛在別的容器上，對 v 的長度無話可說。
+			name: "guard_on_other_container_not_applicable",
+			src: `f = (v []i64, w []i64) (res i64) {
+    n = v.len()
+    m = w.len()
+    m <= 1 -> return
+    i <- [1..n): {
+        res = v[i]
+    }
+}`,
+			want: 0,
+		},
+		{
+			// 守衛寫在短路組裡（帶 else 臂）就不是無條件早退 —— 條件為假時
+			// 函數並未返回，下界不成立。
+			name: "guard_in_short_circuit_group_not_applicable",
+			src: `f = (v []i64) (res i64) {
+    n = v.len()
+    {
+        n <= 1 -> return
+        -> { res = 0 }
+    }
+    i <- [1..n): {
+        res = v[i]
+    }
+}`,
+			want: 0,
+		},
+		{
+			// 插入排序的真實形態：守衛放行 `[1..n)`，`j = i` 把區間傳下去，
+			// `j ?= j - 1` 是仿射收窄（新下界仍 >= 0），於是讀側兩處
+			// （v[i] / v[prev-i]）與寫側兩處（v[j] 交換 / v[j] 落位）全部可證。
+			name: "insertion_sort_shape_all_proven",
+			src: `insertion-sort = () (v []i64, r ?no) {
+    r = nil
+    n = v.len()
+    n <= 1 -> return
+    i <- [1..n): {
+        key ?= v[i]
+        j = i
+        (j > 0) {
+            prev-i ?= j - 1
+            prev ?= v[prev-i]
+            v[j] ?= prev
+            j ?= j - 1
+        }
+        v[j] ?= key
+    }
+}`,
+			want: 4,
+		},
+		{
+			// 🔴 仿射更新推不出新區間時（新下界 < 0），舊區間必須作廢 ——
+			// `j = i` 給出「j 恆在 [0, len-1]」，而 `j ?= j - 10` 會把 j 推到負值。
+			// 留著陳舊區間就會跳過界檢查去讀寫負下標。
+			name: "affine_update_out_of_range_invalidates_stale_bound",
+			src: `f = (v []i64) (res i64) {
+    n = v.len()
+    i <- [0..n): {
+        j = i
+        (j > 0) {
+            j ?= j - 10
+            res = v[j]
+        }
+    }
+}`,
+			want: 0,
+		},
+		{
+			// 同一個洞的寫側形態。
+			name: "affine_update_out_of_range_invalidates_stale_bound_write",
+			src: `f = (v []i64) {
+    n = v.len()
+    i <- [0..n): {
+        j = i
+        (j > 0) {
+            j ?= j - 10
+            v[j] ?= 1
+        }
+    }
+}`,
+			want: 0,
+		},
+		{
+			// 重新綁定到字面量同樣讓舊區間失效（`j = 999` 可能 >= len）。
+			name: "rebind_to_literal_invalidates_stale_bound",
+			src: `f = (v []i64) {
+    n = v.len()
+    i <- [0..n): {
+        j = i
+        j = 999
+        v[j] ?= 1
+    }
+}`,
+			want: 0,
+		},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
