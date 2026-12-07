@@ -43,6 +43,18 @@ DEFAULT_FILES = [
     "tests/str-push.no",
     "tests/strconv.no",
     "tests/vec-struct-writeback-field.no",
+    "tests/arr.no",
+    "tests/arr-more.no",
+    "tests/byte.no",
+    "tests/chain-copy.no",
+    "tests/enum-owning-str.no",
+    "tests/json-more.no",
+    "tests/crypto-more.no",
+    "tests/sha-more.no",
+    "tests/str-more.no",
+    "tests/tls13-crypto.no",
+    "tests/alloc-zero-init.no",
+    "tests/map.no",
 ]
 
 
