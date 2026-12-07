@@ -343,6 +343,27 @@ var (
 // measured with (same binary, same std, only the metadata differs).
 var branchWeightsOff = os.Getenv("NOLANG_NO_BRANCH_WEIGHTS") != ""
 
+// coldProf returns the `, !prof !4` suffix for a `br i1 %hot, label %hot,
+// label %cold` — i.e. the COLD target is operand 1. `!4` is the 2000:1
+// hot-first weight declared in the module metadata; see the !4 / !5 comment
+// there and `coldProfFirst` for the reversed operand order.
+func (c *codegen) coldProf(enabled bool) string {
+	if !enabled {
+		return ""
+	}
+	return ", !prof !4"
+}
+
+// coldProfFirst is coldProf for a `br i1 %cond, label %cold, label %hot` — the
+// error/overflow guards, where the cold target is operand 0 and `!5` (1:2000)
+// applies.
+func (c *codegen) coldProfFirst(enabled bool) string {
+	if !enabled {
+		return ""
+	}
+	return ", !prof !5"
+}
+
 // diag is the single recording primitive. inst may be nil for failures with
 // no IR instruction (module-level checks); otherwise the diagnostic inherits
 // the instruction's file/line/col established by HIR->MIR lowering.
@@ -7527,11 +7548,7 @@ func (c *codegen) emitArith(f *Function, inst *Inst) error {
 			// the error block on the true edge, so without weights LLVM puts
 			// the malloc+str_clone error box in the fall-through slot and the
 			// hot store has to jump over it.
-			profOv := ""
-			if !branchWeightsOff {
-				profOv = ", !prof !5"
-			}
-			fmt.Fprintf(c.sb, "  br i1 %s, label %%%s, label %%%s%s\n", errCond, ebb, aok, profOv)
+			fmt.Fprintf(c.sb, "  br i1 %s, label %%%s, label %%%s%s\n", errCond, ebb, aok, c.coldProfFirst(!branchWeightsOff))
 			fmt.Fprintf(c.sb, "%s:\n", ebb)
 			c.emitArithErrBox(slot, declLT, errMsg, errCode)
 			fmt.Fprintf(c.sb, "  br label %%%s\n", adone)
@@ -12333,7 +12350,14 @@ func (c *codegen) emitIndexStore(inst *Inst) error {
 		fmt.Fprintf(c.sb, "  %s = icmp ult i64 %s, %s\n", inb, idxV, ln)
 		grow := fmt.Sprintf("vfg.%d", c.loadSeq)
 		ok := fmt.Sprintf("vfo.%d", c.loadSeq)
-		fmt.Fprintf(c.sb, "  br i1 %s, label %%%s, label %%%s\n", inb, ok, grow)
+		// `!prof !4` (hot first): the write is inside len far more often than
+		// not, and the grow block is emitted RIGHT HERE — malloc + bzero +
+		// memcpy + free, ~50 instructions. Without weights LLVM keeps creation
+		// order, so the hot block lands after the grow block and every write
+		// has to JUMP OVER it. Measured on noleetcode's bubble sort, whose swap
+		// body is exactly `v[j] ?= b` / `v[j1] ?= a`: the swap path was split by
+		// this block and cost two extra branches on ~half of all iterations.
+		fmt.Fprintf(c.sb, "  br i1 %s, label %%%s, label %%%s%s\n", inb, ok, grow, c.coldProf(!branchWeightsOff))
 		fmt.Fprintf(c.sb, "%s:\n", grow)
 		c.ensureVecBuffer(arrSlot, inst.Args[0], idxV, elemT, false)
 		// len extension happens HERE (the only branch that can extend it), so the
@@ -14273,6 +14297,25 @@ func (c *codegen) emitLenCap(inst *Inst) error {
 		recvSlot := c.valSlot[inst.Args[0]]
 		if recvSlot == "" {
 			return c.failAbort(inst, codegenTraceID, "len/cap receiver has no slot in func %d", c.cf)
+		}
+		// A %vec header is only reachable through a borrow, and the ONE u32
+		// field is all `.len()` / `.cap()` needs. Load the field, not the whole
+		// 16-byte aggregate:
+		//
+		//   (a) the aggregate load drags `data` in too, so the hot path paid
+		//       two loads (ldr len / ldr data) where one i32 load suffices, and
+		//   (b) an aggregate load carries no alias scope, so an element store
+		//       into the buffer looked like it might rewrite the header — every
+		//       later `.len()` had to reload.
+		//
+		// vecHeaderLoadI64 already carries `!alias.scope !3`, which is what
+		// pairs with the `!noalias !3` on the element stores.
+		if recvLT == "%vec" {
+			g := c.treg("vhg")
+			fmt.Fprintf(c.sb, "  %s = getelementptr inbounds %%vec, %%vec* %s, i32 0, i32 %d\n", g, recvSlot, fieldIdx)
+			ev := c.vecHeaderLoadI64(g)
+			fmt.Fprintf(c.sb, "  store i64 %s, i64* %s\n", ev, dstSlot)
+			return nil
 		}
 		c.loadSeq++
 		lv := fmt.Sprintf("%%lc.%d", c.loadSeq)
@@ -20274,11 +20317,7 @@ func (c *codegen) emitTerm(f *Function, t *Term) error {
 			// branch_weights is what lets MachineBlockPlacement move the
 			// cold "build the error value" block out of the fall-through
 			// position; see the !4 metadata for the measurement.
-			prof := ""
-			if t.Sym == "cold" && !branchWeightsOff {
-				prof = ", !prof !4"
-			}
-			fmt.Fprintf(c.sb, "  br i1 %s, label %%%s, label %%%s%s\n", v, c.labelFor[t.Targets[0]], c.labelFor[t.Targets[1]], prof)
+			fmt.Fprintf(c.sb, "  br i1 %s, label %%%s, label %%%s%s\n", v, c.labelFor[t.Targets[0]], c.labelFor[t.Targets[1]], c.coldProf(t.Sym == "cold" && !branchWeightsOff))
 			return nil
 		}
 	}

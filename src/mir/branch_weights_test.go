@@ -91,3 +91,52 @@ main = () {
 		t.Fatalf("no `br` carries !prof !4; the bounds guard lost its weights")
 	}
 }
+
+// TestSubscriptWriteGrowIsMarkedCold covers the OTHER half of the layout
+// problem, found on noleetcode's bubble sort: `v[j] ?= x` emits
+//
+//	%vfin = icmp ult i64 %idx, %len
+//	br i1 %vfin, label %vfo, label %vfg      ; vfg = malloc+bzero+memcpy+free
+//	vfg: ...
+//	vfo: <the actual store>
+//
+// i.e. the capacity-growth block is emitted INLINE, between the two halves of a
+// swap. Unweighted, LLVM keeps creation order and the hot block lands after the
+// grow block, so every write has to jump over ~50 instructions. On bubble sort
+// the swap path is `v[j] ?= b` / `v[j1] ?= a`, so this hit ~half of all
+// iterations; weighting it cold took bubble 15.9 ms -> 14.3 ms (min of 5).
+//
+// Gate: the `%vfin` branch must carry `!prof !4` (hot target = operand 0).
+func TestSubscriptWriteGrowIsMarkedCold(t *testing.T) {
+	// `it = 7` is a write through a place-match whose index is a PARAMETER, so
+	// the bounds proof fails and the grow branch is emitted.
+	src := `foo = (v []i64, i i64) () {
+    v[i]: {
+        ok -> it = 7
+        -> _
+    }
+}
+main = () {
+    w []i64 = with-len(1)
+    foo(w, 0)
+}`
+	m := lowerSrc(t, src)
+	ir, err := m.EmitLLVM()
+	if err != nil {
+		t.Fatalf("EmitLLVM failed: %v\n%s", err, m.String())
+	}
+	if !strings.Contains(ir, "%vfin.") {
+		t.Fatalf("fixture no longer reaches the grow-branch path (no %%vfin in the IR)")
+	}
+	found := false
+	for _, line := range strings.Split(ir, "\n") {
+		if strings.Contains(line, "br i1 %vfin.") && strings.HasSuffix(line, ", !prof !4") {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatalf("the subscript-write grow branch has no !prof !4; the capacity-grow " +
+			"block will be laid out inline and every in-bounds write will jump over it")
+	}
+}
