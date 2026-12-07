@@ -337,6 +337,12 @@ var (
 	errCodegenAbort    = errors.New("codegen aborted after diagnostic")
 )
 
+// branchWeightsOff disables the `!prof branch_weights` attached to the bounds /
+// overflow guards (see the !4 / !5 metadata). Set NOLANG_NO_BRANCH_WEIGHTS=1 to
+// get the pre-2026-12-07 layout back — that is the A/B switch this change was
+// measured with (same binary, same std, only the metadata differs).
+var branchWeightsOff = os.Getenv("NOLANG_NO_BRANCH_WEIGHTS") != ""
+
 // diag is the single recording primitive. inst may be nil for failures with
 // no IR instruction (module-level checks); otherwise the diagnostic inherits
 // the instruction's file/line/col established by HIR->MIR lowering.
@@ -833,7 +839,24 @@ func (m *Module) emitLLVM() (out string, diags []CodegenDiag) {
 		// loop that stores elements but never grows the vector.
 		"!1 = !{!\"nolang.root\"}\n" +
 		"!2 = !{!\"nolang.vec.hdr\", !1}\n" +
-		"!3 = !{!2}\n")
+		"!3 = !{!2}\n" +
+		// Branch weights for the bounds / overflow guards. A guard's failure
+		// edge is taken ~never, but LLVM has no way to know: without weights
+		// BranchProbabilityInfo answers 50/50, so MachineBlockPlacement keeps
+		// the blocks in creation order — and since every guard creates its
+		// cold "build the error value" block right after the hot one, the hot
+		// path ends up jumping OVER each cold block. Measured on a 2000-element
+		// bubble probe: inner_swap was 10.4 KB of machine code (62% of the
+		// binary's whole __text) laid out as hot/cold/hot/cold, and the loop
+		// body was one unconditional branch per guard plus two per iteration
+		// for the `j+1` overflow check. Declaring the guard edges cold lets
+		// LLVM lay the cold blocks out of line, which removes those jumps.
+		// 2000:1 is the ratio LLVM's own `likely`/`unlikely` builtins use.
+		"!4 = !{!\"branch_weights\", i32 2000, i32 1}\n" +
+		// Same weights, reversed: the overflow guard branches TO the error
+		// block on the first edge (`br i1 %errCond, label %arerr, label %arok`),
+		// so the cold target is operand 0.
+		"!5 = !{!\"branch_weights\", i32 1, i32 2000}\n")
 	if len(c.errs) > 0 {
 		return "", c.errs
 	}
@@ -4119,6 +4142,7 @@ func (c *codegen) vecFromParts(lenV, capV, dataV string) string {
 	fmt.Fprintf(c.sb, "  %s = insertvalue %%vec %s, i8* %s, 2\n", s2, s1, dataV)
 	return s2
 }
+
 // vecDataGEP / vecLoadData / vecStoreData are the ONLY places that touch field 2
 // of a %vec. Centralised so the field type can change in one place, and so a
 // new call site cannot reintroduce a ptrtoint/inttoptr round-trip.
@@ -4137,7 +4161,6 @@ func (c *codegen) vecLoadData(slot string) string {
 func (c *codegen) vecStoreData(slot, ptr string) {
 	fmt.Fprintf(c.sb, "  store i8* %s, i8** %s, !alias.scope !3\n", ptr, c.vecDataGEP(slot))
 }
-
 
 // vecLenI64 / vecCapI64 read the u32 header fields of a %vec VALUE as i64.
 func (c *codegen) vecLenI64(v string) string { return c.hdrFieldI64("%vec", v, 0) }
@@ -7500,7 +7523,15 @@ func (c *codegen) emitArith(f *Function, inst *Inst) error {
 			// branch ONLY. The merge block (adone) must NOT touch the slot,
 			// otherwise it unconditionally overwrites the err (tag 2) payload
 			// that arerr just stored — making 10/0 land in the ok arm.
-			fmt.Fprintf(c.sb, "  br i1 %s, label %%%s, label %%%s\n", errCond, ebb, aok)
+			// `!prof !5` (cold target FIRST): the arithmetic guard branches to
+			// the error block on the true edge, so without weights LLVM puts
+			// the malloc+str_clone error box in the fall-through slot and the
+			// hot store has to jump over it.
+			profOv := ""
+			if !branchWeightsOff {
+				profOv = ", !prof !5"
+			}
+			fmt.Fprintf(c.sb, "  br i1 %s, label %%%s, label %%%s%s\n", errCond, ebb, aok, profOv)
 			fmt.Fprintf(c.sb, "%s:\n", ebb)
 			c.emitArithErrBox(slot, declLT, errMsg, errCode)
 			fmt.Fprintf(c.sb, "  br label %%%s\n", adone)
@@ -13507,7 +13538,6 @@ func (c *codegen) ensureContainerStorageForLen(slot, recvLT string, ty *Type, nV
 		c.vecHeaderStoreI64(cg, newCap)
 	}
 	fmt.Fprintf(c.sb, "  br label %%%s\n", lDone)
-
 
 	fmt.Fprintf(c.sb, "%s:\n", lDone)
 }
@@ -20196,7 +20226,16 @@ func (c *codegen) emitTerm(f *Function, t *Term) error {
 				fmt.Fprintf(c.sb, "  %s = icmp ne %s %s, 0\n", nb, vT, v)
 				v = nb
 			}
-			fmt.Fprintf(c.sb, "  br i1 %s, label %%%s, label %%%s\n", v, c.labelFor[t.Targets[0]], c.labelFor[t.Targets[1]])
+			// `Term.Sym == "cold"` marks a guard whose FALSE edge is the
+			// error path (bounds check / overflow check). Attaching
+			// branch_weights is what lets MachineBlockPlacement move the
+			// cold "build the error value" block out of the fall-through
+			// position; see the !4 metadata for the measurement.
+			prof := ""
+			if t.Sym == "cold" && !branchWeightsOff {
+				prof = ", !prof !4"
+			}
+			fmt.Fprintf(c.sb, "  br i1 %s, label %%%s, label %%%s%s\n", v, c.labelFor[t.Targets[0]], c.labelFor[t.Targets[1]], prof)
 			return nil
 		}
 	}

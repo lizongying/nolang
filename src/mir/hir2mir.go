@@ -6351,7 +6351,10 @@ func (l *lowerer) lowerSafeIndexAt(arrV, idxV ValueID, elemT, optT TypeID, inBou
 	okBlk := l.b.NewBlock("idx.ok")
 	noneBlk := l.b.NewBlock("idx.none")
 	mergeBlk := l.b.NewBlock("idx.merge")
-	l.b.Terminate(OpCondBr, []ValueID{ok}, []BlockID{okBlk, noneBlk}, "")
+	// "cold" on the terminator asks codegen to attach branch_weights so the
+	// out-of-range arm (which builds a full err value: malloc + two str_clone +
+	// memcpy) is laid out out of line instead of in the fall-through slot.
+	l.b.Terminate(OpCondBr, []ValueID{ok}, []BlockID{okBlk, noneBlk}, "cold")
 
 	l.b.SetBlock(okBlk)
 	e := l.b.Emit(OpIndex, elemT, []ValueID{arrV, idxV}, "")
@@ -7955,9 +7958,9 @@ func (l *lowerer) lowerEmbedBinding(name string, data []byte) {
 	gv := l.b.Global(name, l.b.Type("[]byte"))
 	n := len(data)
 	for i := range l.mod.Globals {
-			// The data field is a REAL pointer, so the constant names the
-			// embedded global directly (opaque pointers make the [N x i8]
-			// element type irrelevant to the reference).
+		// The data field is a REAL pointer, so the constant names the
+		// embedded global directly (opaque pointers make the [N x i8]
+		// element type irrelevant to the reference).
 		if l.mod.Globals[i].Init == gv {
 			l.mod.Globals[i].ConstText = fmt.Sprintf(
 				"%%vec { i32 %d, i32 %d, i8* @.embed.%s }",
