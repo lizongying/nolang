@@ -824,7 +824,16 @@ func (m *Module) emitLLVM() (out string, diags []CodegenDiag) {
 	// codegen flags — notably --fp-contract=off, because MIR's IR shape lets
 	// llc fuse `fmul`+`fadd` into an FMA where the legacy IR does not, which
 	// shifts float results by 1 ulp relative to legacy (test-tmp-nbody-debug).
-	c.sb.WriteString("!nolang.mir.backend = !{!0}\n!0 = !{i32 1}\n")
+	c.sb.WriteString("!nolang.mir.backend = !{!0}\n!0 = !{i32 1}\n" +
+		// Scoped-alias domain for the %vec HEADER (fields 0/1/2). Header
+		// accesses carry `!alias.scope !3`; element-buffer accesses carry
+		// `!noalias !3`. The two never overlap (data points at a separate
+		// malloc'd block, a borrowed view, or an @.embed global), so telling
+		// LLVM this is sound — and it is what lets LICM hoist `len` out of a
+		// loop that stores elements but never grows the vector.
+		"!1 = !{!\"nolang.root\"}\n" +
+		"!2 = !{!\"nolang.vec.hdr\", !1}\n" +
+		"!3 = !{!2}\n")
 	if len(c.errs) > 0 {
 		return "", c.errs
 	}
@@ -4121,12 +4130,12 @@ func (c *codegen) vecDataGEP(slot string) string {
 
 func (c *codegen) vecLoadData(slot string) string {
 	d := c.treg("vdp")
-	fmt.Fprintf(c.sb, "  %s = load i8*, i8** %s\n", d, c.vecDataGEP(slot))
+	fmt.Fprintf(c.sb, "  %s = load i8*, i8** %s, !alias.scope !3\n", d, c.vecDataGEP(slot))
 	return d
 }
 
 func (c *codegen) vecStoreData(slot, ptr string) {
-	fmt.Fprintf(c.sb, "  store i8* %s, i8** %s\n", ptr, c.vecDataGEP(slot))
+	fmt.Fprintf(c.sb, "  store i8* %s, i8** %s, !alias.scope !3\n", ptr, c.vecDataGEP(slot))
 }
 
 
@@ -4138,13 +4147,13 @@ func (c *codegen) vecCapI64(v string) string { return c.hdrFieldI64("%vec", v, 1
 // to field 0 (len) or 1 (cap), widening/narrowing at the storage boundary.
 func (c *codegen) vecHeaderLoadI64(gep string) string {
 	raw := c.treg("vhl")
-	fmt.Fprintf(c.sb, "  %s = load i32, i32* %s\n", raw, gep)
+	fmt.Fprintf(c.sb, "  %s = load i32, i32* %s, !alias.scope !3\n", raw, gep)
 	return c.hdrWiden(raw)
 }
 
 func (c *codegen) vecHeaderStoreI64(gep, v string) {
 	n := c.hdrTrunc(v)
-	fmt.Fprintf(c.sb, "  store i32 %s, i32* %s\n", n, gep)
+	fmt.Fprintf(c.sb, "  store i32 %s, i32* %s, !alias.scope !3\n", n, gep)
 }
 
 func (c *codegen) emitPrelude() {
@@ -8905,7 +8914,7 @@ func (c *codegen) emitOptionDrop(inst *Inst, v, optLT string) {
 		slow := fmt.Sprintf("ods.%d", c.loadSeq)
 		fmt.Fprintf(c.sb, "  br i1 %s, label %%%s, label %%%s\n", nz, slow, done)
 		fmt.Fprintf(c.sb, "%s:\n", slow)
-		fmt.Fprintf(c.sb, "  call void %s.slow(%s* %s)\n", fn, lay.LLVM, slot)
+		fmt.Fprintf(c.sb, "  call void %s.slow(%s* %s), !noalias !3\n", fn, lay.LLVM, slot)
 		fmt.Fprintf(c.sb, "  br label %%%s\n", done)
 		fmt.Fprintf(c.sb, "%s:\n", done)
 		return
@@ -8917,7 +8926,7 @@ func (c *codegen) emitOptionDrop(inst *Inst, v, optLT string) {
 		// and re-malloc'd on every option copy (optBoxClone), and nothing ever
 		// freed either.
 		fn := c.emitOptionDropHelper(elemRaw, payloadLT)
-		fmt.Fprintf(c.sb, "  call void %s(%s* %s)\n", fn, c.optLayoutOfPayload(payloadLT).LLVM, slot)
+		fmt.Fprintf(c.sb, "  call void %s(%s* %s), !noalias !3\n", fn, c.optLayoutOfPayload(payloadLT).LLVM, slot)
 		return
 	}
 	// Switch on the PAYLOAD LLVM TYPE, not on the element raw. The element raw
@@ -8979,7 +8988,7 @@ func (c *codegen) emitOptionDrop(inst *Inst, v, optLT string) {
 		// helper used for a boxed enum rather than treating it as a POD aggregate.
 		if et := c.taggedEnumTypeByLLVM(payloadLT); et != nil && c.mod.enumPayloadFreeable(et) {
 			fn := c.emitOptionDropHelper(elemRaw, payloadLT)
-			fmt.Fprintf(c.sb, "  call void %s(%s* %s)\n", fn, c.optLayoutOfPayload(payloadLT).LLVM, slot)
+			fmt.Fprintf(c.sb, "  call void %s(%s* %s), !noalias !3\n", fn, c.optLayoutOfPayload(payloadLT).LLVM, slot)
 			return
 		}
 		// INLINE payload that still owns heap: a small struct whose owned `str`
@@ -8997,7 +9006,7 @@ func (c *codegen) emitOptionDrop(inst *Inst, v, optLT string) {
 		// nothing), which is the leak this change removes.
 		if key := c.structKeyOf(elemRaw); key != "" && (c.mod.StructHasPtrFields(key) || c.mod.StructHasOwnedLeafFields(key)) {
 			fn := c.emitOptionDropHelper(elemRaw, payloadLT)
-			fmt.Fprintf(c.sb, "  call void %s(%s* %s)\n", fn, c.optLayoutOfPayload(payloadLT).LLVM, slot)
+			fmt.Fprintf(c.sb, "  call void %s(%s* %s), !noalias !3\n", fn, c.optLayoutOfPayload(payloadLT).LLVM, slot)
 			return
 		}
 		// ?i64 / ?bool / a POD struct payload: nothing heap-owned to free.
@@ -11916,7 +11925,7 @@ func (c *codegen) emitIndex(inst *Inst) error {
 	}
 	c.loadSeq++
 	lv := fmt.Sprintf("%%lx.%d", c.loadSeq)
-	fmt.Fprintf(c.sb, "  %s = load %s, %s* %s\n", lv, elemT, elemT, ep)
+	fmt.Fprintf(c.sb, "  %s = load %s, %s* %s, !noalias !3\n", lv, elemT, elemT, ep)
 	// Owned element types (%str-long) must be DEEP CLONED on read, not just
 	// shallow-copied: `s = arr[i]` loads the {len,cap,data} triple, which
 	// SHARES the heap buffer with arr[i]. When `s` goes out of scope it is
@@ -12442,7 +12451,7 @@ func (c *codegen) emitIndexStore(inst *Inst) error {
 		}
 	}
 	if !stored {
-		fmt.Fprintf(c.sb, "  store %s %s, %s* %s\n", elemT, valV, elemT, ep)
+		fmt.Fprintf(c.sb, "  store %s %s, %s* %s, !noalias !3\n", elemT, valV, elemT, ep)
 	}
 	// Same by-value sharing as vec.push — see cloneStructElemLeaves. Only
 	// reached for struct element types (str/vec elements have their own
