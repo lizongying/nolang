@@ -4007,9 +4007,24 @@ func (l *lowerer) lowerStmtInner(id int32) {
 		// exists) is an assignment to the existing variable, so the call's
 		// writable group borrows that slot. Fresh declarations still use a
 		// temporary result slot: they have no old value to lend.
+		// borrowSlot is the pre-existing slot this name's initializer lends to
+		// the call's writable result group. When the call is actually borrowed,
+		// its result value IS this slot (EmitCallMultiBorrowed returns the
+		// targets verbatim) — the callee writes the caller's storage directly.
+		// The new-binding path below must then NOT emit another read-as-move of
+		// that slot: the move creates a second heap-owning value whose drop
+		// frees the slot's payload while the slot itself still points at it,
+		// so the next borrow reads a dangling buffer (double free). Concretely,
+		// `C-OLD = f(h)` with a module-level str C-OLD used to lower to
+		//   %8(C-OLD) = call f(%7)   ; BorrowOutSlots
+		//   %9 = move %8 <-          ; second owner
+		//   drop(%9)                 ; frees @C-OLD's payload
+		// and three calls aborted tests/no-diff.no.
+		borrowSlot := NoVal
 		if name != "" && name != "_" {
 			if init := l.letInitNode(n); init != nil && init.Kind == hir.KCall {
-				l.setCallOutTarget(init.Id, l.borrowTargetByName(name))
+				borrowSlot = l.borrowTargetByName(name)
+				l.setCallOutTarget(init.Id, borrowSlot)
 			}
 		}
 		// `_ = expr` is an explicit DISCARD, not a reusable local binding.
@@ -5191,6 +5206,16 @@ func (l *lowerer) lowerStmtInner(id int32) {
 							}
 						}
 					}
+				}
+				// A borrowed call's result value IS the caller's slot itself. Binding
+				// the name to that slot is already done by setCallOutTarget; emitting
+				// a read-as-move here would create a second owner of the slot's heap
+				// payload, and the drop inserted for that temporary frees storage the
+				// slot still points at — the next borrow then double-frees it.
+				if borrowSlot != NoVal && val == borrowSlot {
+					l.locals[name] = val
+					l.recordRawFromValue(name, val, l.pkg.Type(n.Type))
+					break
 				}
 				if (isLocal || isScalarGlobal || isStringGlobal) && (!l.isOwnedLocal(val) || ownedStr || ownedOpt) {
 					typ := l.valueTypeOf(val)
