@@ -1791,8 +1791,9 @@ def main():
         print(f"   ! {p}")
     print()
 
-    json.dump(spec, open("/tmp/ast_spec.json", "w"), indent=1, sort_keys=True)
-    print("wrote /tmp/ast_spec.json")
+    json.dump(spec, open(os.path.join(ROOT, "tmp/ast_spec.json"), "w"),
+              indent=1, sort_keys=True)
+    print("wrote tmp/ast_spec.json")
 
     emit_go(spec, os.path.join(ROOT, "src/parser/dump/spec_gen_test.go"))
     emit_nolang(spec, os.path.join(ROOT, "compiler/src/asp.no"))

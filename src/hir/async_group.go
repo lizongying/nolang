@@ -477,7 +477,16 @@ func (g *groupRewriter) group(blockID int32) bool {
 		}
 	}
 	for _, j := range plan.Tail {
-		out = append(out, g.awaitAt(handle[j], stmts[len(stmts)-1]))
+		h := handle[j]
+		// cancel-on-leave：**先**取消再等。反过来的话 await 一定等到任务
+		// 自然结束，取消就永远观察不到（见 FlagCancelOnLeave 的注释）。
+		//
+		// 只处理组尾，不处理 barrier 的 Flush：barrier 是「在这里等它」，不是
+		// 「离开组」，语义上不该取消。
+		if h != NoID && g.p.Nodes[h].Flags&FlagCancelOnLeave != 0 {
+			out = append(out, g.callWithHandle("cancel", h, stmts[len(stmts)-1]))
+		}
+		out = append(out, g.awaitAt(h, stmts[len(stmts)-1]))
 	}
 	g.p.Nodes[blockID].First = g.p.link(out)
 	// Control-flow-arm `co`s (loops/if/match) cannot use static slots; route
@@ -494,10 +503,18 @@ func (g *groupRewriter) spawn(stmtID, call int32, name string) int32 {
 	if s == nil {
 		return NoID
 	}
+	// 具名 `co j ...`：沿用用户写的名字，别把 KLet(j) 换成 KLet(__agN)。
+	// 组尾的 await 也是按这个 S 生成标识符的，名字一旦被换掉，await 就会指向
+	// 一个不存在的绑定（实测表现为 MIR 里多出一个零值 task 槽）。
+	if s.Kind == KLet && g.p.Str(s.S) != "" {
+		name = g.p.Str(s.S)
+	}
+	// cancel-on-leave 跟着 KLet 走：组尾要按它决定先插不插 `cancel(h)`。
+	flags := s.Flags & FlagCancelOnLeave
 	run := g.p.add(Node{Kind: KRun, First: call, Line: s.Line, Col: s.Col})
 	// The binding holds an opaque handle, never a result: `co` produces no
 	// value, so no result type is carried anywhere.
-	return g.p.add(Node{Kind: KLet, S: g.p.intern(name), First: run, Line: s.Line, Col: s.Col})
+	return g.p.add(Node{Kind: KLet, S: g.p.intern(name), First: run, Line: s.Line, Col: s.Col, Flags: flags})
 }
 
 // awaitAt builds `awy <handle>` as a statement, positioned at the statement
@@ -521,7 +538,14 @@ func (g *groupRewriter) awaitAt(handleID int32, at int32) int32 {
 // the call node, or NoID for a barrier. Only KExprStmt qualifies: `co` is not a
 // value, so it can never appear as the right-hand side of a binding.
 func (g *groupRewriter) spawnable(stmt *Node) int32 {
-	if stmt == nil || stmt.Kind != KExprStmt {
+	// 两种语句形状都是 spawn：
+	//	KExprStmt -> KCall   匿名 `co f(...)`
+	//	KLet      -> KCall   具名 `co j f(...)` / `co k { ... }`
+	//
+	// 具名形态在 tohir 里就已经是 KLet（名字即用户写的名字），所以这里只
+	// 需要放行 KLet 这个 Kind；后面 spawn() 会沿用它的 S 而不是另起合成名。
+	// 两条路径共用一套调度/屏障/组尾逻辑，没有第二份实现。
+	if stmt == nil || (stmt.Kind != KExprStmt && stmt.Kind != KLet) {
 		return NoID
 	}
 	call := stmt.First

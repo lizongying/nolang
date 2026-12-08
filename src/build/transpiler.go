@@ -459,6 +459,18 @@ func (t *Transpiler) CompileTarget(source string, _ Target) (string, error) {
 	if err := asm.mergeModules(); err != nil {
 		return "", err
 	}
+	// Actor 入口守衛（設計文檔 §4.2）：必須早於 std 按需載入——守衛裡的
+	// `actor.boot()` 是 std/actor 被掃到並載入的唯一線索。無 #{actor} 時
+	// 整段不注入（見 actor_guard.go）。
+	if err := asm.injectActorBootGuard(); err != nil {
+		return "", err
+	}
+	// Actor codec（設計文檔 §5.3 / §7.4）：為每個 #{actor} 類型生成
+	// `__wire-encode/decode-<T>`。同樣必須早於 std 按需載入（生成體引用
+	// actor-wire）。無 #{actor} 時不生成任何東西。
+	if err := asm.injectActorCodecs(); err != nil {
+		return "", err
+	}
 	// 第二遍按需載入 std 模組體（可達閉包，避免為未使用的 std 付出解析成本）
 	if err := asm.loadStdModulesOnDemand(); err != nil {
 		return "", err
@@ -477,8 +489,9 @@ func (t *Transpiler) CompileTarget(source string, _ Target) (string, error) {
 	}
 	// 收斂後的最終單態化（泛型結構體 / 聯合型別）+ 跨模組重載名稱修飾
 	asm.finalizeMonomorphization()
-	// 合併後驗證（D16 邊界 / loop-scoped / LHS-inferred / arg-count / div-zero）
-	if err := validateMergedProgram(asm.merged); err != nil {
+	// 合併後驗證（D16 邊界 / loop-scoped / LHS-inferred / arg-count / div-zero /
+	// self-mutation）
+	if err := validateMergedProgram(asm.merged, t.sourcePath); err != nil {
 		return "", err
 	}
 	// vet 模式：前端驗證（語法+型別+模組合併+單態化）已全部完成，

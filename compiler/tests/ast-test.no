@@ -325,29 +325,30 @@ test-kind-table = () {
     ; 下面仍先落到區域變數，只是為了讓失敗訊息看得懂，不再有繞路作用。
     kprog = asp.K-PROGRAM
 
-    ; 2026-11-23 校正：本處的 72／54／65／36／40 是 2026-11-17「刪除 RunExpression／
-    ; AwaitExpression 後 74 → 72」的舊值，但 `src/parser/dump/dump.go` 在 `ca5156e0`
-    ; 與現行 HEAD 都還是 74 個 case、本來就沒有 Run/Await 條目（Go 側
-    ; `TestSpecKindCount` 斷言 74、`TestSpecMatchesDump` 243 檔 byte-identical），
-    ; 且 `scripts/gen_ast_spec.py` 重跑產出的 `K-*` 常量與盤上 `asp.no` 逐條相同。
-    ; ⇒ 是期望值過期，不是 `asp.no` 漂移；已改回 74／56／67／38／42。
-    runner.eq(asp.KIND-COUNT, 74, 'KIND-COUNT = 74')
-    runner.eq(kprog, 56, 'Program is kind 56')
+    ; 2026-12-08 校正：74 → 79。kind id 由 `sorted(spec.keys())` 的**字母序**决定，
+    ; 于是新增的种类会把名字排在自己后面的所有种类整体后移，跟 case 在 switch 里
+    ; 的位置无关（编号 = 字母序索引 + 1，0 号保留）。本批新增 5 个：`ActorConfigItem`(1)、
+    ; `ActorSpawnStatement`(2)、`ActorType`(3)、`EntityConfigItem`(30)、
+    ; `EntityDeclStatement`(31)。
+    ; 名字都在 `Program` 之前，故 Program 56 → 61、Identifier 38 → 43、
+    ; IntegerLiteral 42 → 47、SurfaceMatch 67 → 72（各 +5）。
+    ; ⚠️ 这几个值是「台账形状」的哨兵，台账合法增长时必须同步；Go 侧
+    ; `TestSpecKindCount`（生成文件，同一份 spec）已是 79。
+    runner.eq(asp.KIND-COUNT, 79, 'KIND-COUNT = 79')
+    runner.eq(kprog, 61, 'Program is kind 61')
 
     ; SurfaceMatch 是 2026-10-16 新增的種類（dump.go 的 SurfaceMatch case）。
-    ; 它被**追加在 switch 尾端**（default: 之前），之後的種類才位移。目前它在
-    ; 67（id 由 `sorted(spec.keys())` 的 Go 型別名字母序決定，非 switch 順序）。
     ; ⚠️ 如果不釘它，KIND-COUNT 就算寫錯也只會被數字比對抓到，
     ;    而 kind-name / kind-id 兩張表對這個種類的條目會是**死條目**——
     ;    沒有任何人呼叫它，位移錯了也沒人報警。
     ksrf = asp.K-SURFACE-MATCH
-    runner.eq(ksrf, 67, 'SurfaceMatch is kind 67')
+    runner.eq(ksrf, 72, 'SurfaceMatch is kind 72')
     runner.eq(asp.kind-id('SurfaceMatch'), ksrf, 'kind-id(SurfaceMatch) round-trips')
-    runner.is-true(asp.kind-name(ksrf).eq-full('SurfaceMatch'), 'kind-name(67) = SurfaceMatch')
-    runner.eq(asp.K-IDENTIFIER, 38, 'Identifier is kind 38')
-    runner.eq(asp.K-INTEGER-LITERAL, 42, 'IntegerLiteral is kind 42')
+    runner.is-true(asp.kind-name(ksrf).eq-full('SurfaceMatch'), 'kind-name(72) = SurfaceMatch')
+    runner.eq(asp.K-IDENTIFIER, 43, 'Identifier is kind 43')
+    runner.eq(asp.K-INTEGER-LITERAL, 47, 'IntegerLiteral is kind 47')
     runner.eq(asp.kind-id('Program'), kprog, 'kind-id(Program) round-trips')
-    runner.is-true(asp.kind-name(kprog).eq-full('Program'), 'kind-name(56) = Program')
+    runner.is-true(asp.kind-name(kprog).eq-full('Program'), 'kind-name(61) = Program')
     runner.eq(asp.kind-id('NoSuchNode'), 0, 'kind-id of an unknown name is 0')
 }
 
@@ -413,7 +414,8 @@ build-surface-match = () (t ast, root i64) {
     ast.set-count(t, blk2, 0, 1)
     ast.kid-add(t, blk2, esnil)
 
-    ; SurfaceMatch{arms: 2}：Matched 走 kid，兩臂資料走 aux（每臂 12 個值）
+    ; SurfaceMatch{arms: 2}：Matched 走 kid，兩臂資料走 aux（每臂 **13** 個值：
+    ; 槽 12 = multiOption，ast.no 的 `hb = d.hbase + 13 * j` 按 13 跨步）
     sm = ast.add(t, asp.K-SURFACE-MATCH)
     ast.set-slot(t, sm, 0, ast.put-str(t, '2'))
     ast.kid-add(t, sm, ix)
@@ -432,6 +434,7 @@ build-surface-match = () (t ast, root i64) {
     ast.aux-add(t, 0); valueCtx
     ast.aux-add(t, 0); Condition（無）
     ast.aux-add(t, blk1); Body
+    ast.aux-add(t, 0); multiOption
 
     ; 臂 2：僅 wildcard
     ast.aux-add(t, 0)
@@ -446,6 +449,7 @@ build-surface-match = () (t ast, root i64) {
     ast.aux-add(t, 0)
     ast.aux-add(t, 0)
     ast.aux-add(t, blk2)
+    ast.aux-add(t, 0); multiOption
 
     es = ast.add(t, asp.K-EXPRESSION-STATEMENT)
     ast.kid-add(t, es, sm)

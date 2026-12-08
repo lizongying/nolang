@@ -341,6 +341,7 @@ set-sig-extras = (t ast, i i64, union i64, variadic i64) {
 ; i: 索引
 ; v: 值
 set-doc = (t ast, i i64, v i64) {
+
     ; s157：Go 的 setDoc（src/parser/parser.go:1628-1699）是**白名單**——
     ;   ChanSendStatement 不在其中（parser 從不把行前 Doc 掛到 `ch <- v`），
     ;   故 SUT 也不得掛，否則 `tests/_known-deadlock/join-parked.no` 的單行
@@ -1733,7 +1734,7 @@ signature = (t ast, o sb, d nd, depth i64) {
 ;   taggedEnumField: 2 個 aux 值 / 元素
 ;       aux[hbase + 2j]     = name 的 str id
 ;       aux[hbase + 2j + 1] = Type 節點索引（0 = 無 Type，-1 = 元素本身為 nil）
-;   matchArm:        12 個 aux 值 / 臂（見下方 s66 註解）
+;   matchArm:        13 個 aux 值 / 臂（0..12，槽 12 = multiOption；見下方 s66 註解）
 ; t: 輸入
 ; o: 輸入
 ; d: 輸入
@@ -1745,7 +1746,8 @@ helper = (t ast, o sb, d nd, hname str, base i64, depth i64) {
     ; s66：matchArm —— SurfaceMatch 的臂。MatchArm **不是 Node**
     ;   （dump.go:876-877 明言：非 Node、無 dumpNode case、只經 SurfaceMatch 的
     ;   HELPER 到達）⇒ 資料全部走 aux，不佔 kid 區。
-    ;   ⚠️ 元素寬度 12（taggedEnumField 是 2）：4 個字串 + 6 個 bool + 2 個節點索引。
+    ;   ⚠️ 元素寬度 **13**（taggedEnumField 是 2；s145 把 multiOption 加在槽 12）：
+    ;      4 個字串 + 7 個 bool/字串 + 2 個節點索引；跨步見 `hb = d.hbase + 13 * j`。
     ;      因只有 SurfaceMatch 用 matchArm，按 hname 分派不會與 2-值編碼衝突；
     ;      HELPER 是 SurfaceMatch 的最後一條指令，故「cur += hcount」的過度前進
     ;      不影響任何後續輸出（無需改動 hcount/hbase 預掃）。
@@ -1769,6 +1771,7 @@ helper = (t ast, o sb, d nd, hname str, base i64, depth i64) {
 
                 #{overflow=wrap}
                 mbvar = ast.str-at(t, ast.aux-at(t, hb + 1))
+
                 ; s137：ps 以字串 'nil' 作「未設定」哨兵（h2m 三態 ok/nil/err 依賴），
                 ;   但 Go 的 BindingVariant 零值是空字串、dump 恆印 kv ⇒ 在 dump 層
                 ;   把哨兵映射回 ''，不改 AST 儲存值（見 nolang-selfhost.md §137）。

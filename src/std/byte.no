@@ -74,17 +74,12 @@
 ;       nil || err -> ''
 ;   }
 ;
-; 實現走 str.from-chars：把每個字節當成 0~255 的碼點塞進 []char，再由內建
-; 一次建成 len=cap=n 的 str（每 char 只取低 8 位，正好是 1:1 位元組拷貝）。
-; str 的下標寫入已全域禁用，這是唯一不碰私有 _set-byte 的公開路徑。
+; 實現：str.from-bytes(.) —— 一次 malloc + memcpy（内建 str-from-bytes-copy）。
+; 旧实现先逐字节 push 进 []char 再 from-chars，每个字节都要一次 push 调用 +
+; 一次 bounds check；P4 基准里这条循环占载荷往返成本的一大块。
 ; [to-str](#bytes.to-str)
 []byte.to-str = () (out ?str) {
-    n = .len()
-    cs []char
-    i <- [0..n): {
-        cs.push(.[i] & 0xff)
-    }
-    r str = str.from-chars(cs)
+    r str = str.from-bytes(.)
     out = r
 }
 

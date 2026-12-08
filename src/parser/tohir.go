@@ -676,6 +676,29 @@ func (c *hirConv) stmtNode(s Statement) int32 {
 		return c.b.Add(hir.Node{Kind: hir.KReturn, First: c.expr(s.ReturnValue), Line: line, Col: col})
 
 	case *ExpressionStatement:
+		// 具名 `co`：`co j work(ch)` / `co k { ... }`。
+		//
+		// 名字在这里落成 KLet 的绑定名，而不是由协程组降糖另起一个合成名。
+		// 这与匿名 `co` 的降糖形状**完全相同**（`__agN = run ...`），只差
+		// 名字来源，所以 DesugarAsyncGroups 不需要为具名形态另写一条路径：
+		// 它只要认得出「KLet 包 KCall」也是可 spawn 的语句即可。
+		//
+		// 为什么不给 checker 建绑定：见 CoExpression.Name 的注释 —— 这个名字
+		// 不对用户代码可见，只是给 IR / 调试输出与模板配置用的标签。
+		if co, ok := s.Expression.(*CoExpression); ok && co.Name != nil {
+			callID := c.expr(s.Expression) // 已登记 goSpawns / 已合成 closure
+			flags := overflowModeFlags(s.OverflowMode)
+			if co.CancelOnLeave {
+				flags |= hir.FlagCancelOnLeave
+			}
+			return c.b.Add(hir.Node{
+				Kind:  hir.KLet,
+				S:     c.b.Intern(co.Name.Value),
+				First: callID,
+				Line:  line, Col: col,
+				Flags: flags,
+			})
+		}
 		return c.b.Add(hir.Node{Kind: hir.KExprStmt, First: c.expr(s.Expression), Line: line, Col: col, Flags: overflowModeFlags(s.OverflowMode)})
 
 	case *ChanSendStatement:
@@ -704,6 +727,21 @@ func (c *hirConv) stmtNode(s Statement) int32 {
 			First: c.kids(stmts),
 			Line:  line, Col: col,
 		})
+
+	case *ActorSpawnStatement:
+		// 正常管线里走不到：LowerSurface 的 expandActorSpawns 已经把每个
+		// `ac` 展开成 `h = actor.spawn(T{...}, actor.opts{...})` + 组尾
+		// `actor.stop(h)`。走到这里只有 SkipLowering 的路径（LSP / 纯分析），
+		// 此时**丢弃**这条语句，而不是降成 KUnknown —— KUnknown 会让「一行
+		// 没被翻译」伪装成「一个能跑的空操作」，恰恰是这类糖最容易被误判的
+		// 失效方式。
+		return hir.NoID
+
+	case *EntityDeclStatement:
+		// `feed = coroutine(...)` / `pool = actor(...)` 是**编译期**声明：
+		// 它不产生运行期代码，配置在 parser 期就被消费（模板表）。与 `ac`
+		// 同一条理由丢弃，而不是降成空操作。
+		return hir.NoID
 
 	case *BlockMatchStatement:
 		// S3 H0 直出：塊 match 在這裡展開成 KBlock+KLet+KIf 鏈，沒有任何

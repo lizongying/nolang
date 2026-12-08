@@ -143,6 +143,40 @@ func inferExprType(expr parser.Expression, varTypes map[string]string, funcTypes
 		if t := inferBigintCallType(e, varTypes); t != "" {
 			return t
 		}
+		// `actor.spawn(T{...})` / `actor.self()` 的结果型别不能查签名表——
+		// 它们的实现由编译器按类型生成（见 actor.go 的 actorNamespaceArity），
+		// std 里根本没有这两个函数。
+		//
+		// `spawn`：结果型别由**实参的类型**决定，`T{...}` → `?actor[T]`。
+		// 这是 `ac h = T{...}` 展开成 `h = actor.spawn(T{...})` 之后唯一的
+		// 推断点；推不出来就没有 h 的型别，后续 `h.m()` 找不到方法号。
+		//
+		// `self`：结果型别是当前方法的接收者，`actor[当前类型]`。`awy` 组内
+		// `ac {}` / `co {}` 块里的 `it` 就绑到这个调用上。
+		if dot, ok := e.Function.(*parser.DotExpression); ok {
+			if recv, ok2 := dot.Receiver.(*parser.Identifier); ok2 && recv.Value == "actor" {
+				if _, isVar := varTypes["actor"]; !isVar {
+					switch dot.Property {
+					case "spawn":
+						if len(e.Arguments) > 0 {
+							if sl, ok3 := e.Arguments[0].(*parser.StructLiteral); ok3 && sl.Type != "" {
+								// 不带 `?`：生成的 actor-spawn-T 签名是
+								// (v T, o opts) (h actor[T], ok bool)，单目标
+								// `h = actor.spawn(...)` 拿到的是**句柄本身**，
+								// ok 是第二结果。登记成 ?actor[T] 会让
+								// `actor.stop(h)` 走 option 解包路径，实测
+								// stop 静默返回 ok=false（STOP 帧发不出去）。
+								return "actor[" + sl.Type + "]"
+							}
+						}
+					case "self":
+						if selfType != "" {
+							return "actor[" + selfType + "]"
+						}
+					}
+				}
+			}
+		}
 		// 1. 檢查內建函數
 		if ident, ok := e.Function.(*parser.Identifier); ok {
 			for _, m := range builtin.BuiltinMethodList {
@@ -236,8 +270,20 @@ func inferExprType(expr parser.Expression, varTypes map[string]string, funcTypes
 						return "f32"
 					}
 				}
-				methodName := typeName + "." + dot.Property
+				// `h.m()`：接收者是 `actor[T]` 句柄 ⇒ 方法定義在 T 上，
+				// 且跨進程呼叫的結果必然可失敗，推斷出的型別要包一層 option。
+				// 與 resolveMethodSig 的 actor 分支逐字對稱（actor.go 頂註解）。
+				methodRecv := typeName
+				actorCall := false
+				if elem, ok := actorHandleElem(typeName); ok {
+					methodRecv = elem
+					actorCall = true
+				}
+				methodName := methodRecv + "." + dot.Property
 				if retType, exists := funcTypes[methodName]; exists {
+					if actorCall && retType != "" {
+						return "?" + retType
+					}
 					return retType
 				}
 				// 查詢內建方法（如 i64.to-str, str.to-i64, str.to-bool 等）
@@ -1228,6 +1274,11 @@ func runTypesCore(program *parser.Program, view *THIRView) []ValidateResult {
 	// `no` 是無居民的型別：它只能作為 `?` 的載荷（`?no` = nil / err），
 	// 不能當變數 / 參數 / 回傳 / 欄位的值型別；`?no` 也只能賦 nil 與 err。
 	results = append(results, ValidateNoType(program)...)
+
+	// `actor.opts` 里已声明、但运行时从不读的字段：写了不生效且无输出。
+	// 只报「会让人误判行为已生效」的三项（mailbox-bytes / env / dir），
+	// P5/P6 的预留位保持沉默（见 actor_opts.go 顶注）。
+	results = append(results, ValidateActorOpts(program)...)
 
 	return results
 }

@@ -76,6 +76,15 @@ var sugarTiers = map[string]sugarTier{
 	"BlockMatchStatement": removedByH0,
 	"GroupedExpression":     removedByH0,
 	"MultiAssignStatement":  removedByH0,
+	// `ac [h =] T{...}`：**刻意**在 parser 侧展开（V1），因为展开要往
+	// 「组的 Statements 尾部」追加 stop，H0 的逐语句转换够不到那个位置。
+	// 代价是 ParseProgram 返回的 AST 不再镜像源码；补偿手段是 `no fmt`
+	// 走 SkipLowering（fmt/api.go），拿到的仍是带 `ac` 的糖 AST。
+	"ActorSpawnStatement": removedByParser,
+	// 实体模板声明同样是 parser 期消费（登记模板表），语句本身不进 HIR。
+	// 与 ac 的差别：它不需要往组尾追加东西，所以留在 AST 里给人看也无害，
+	// 但 tohir 仍然丢弃它 —— 声明没有运行期表示。
+	"EntityDeclStatement": removedByH0,
 }
 
 // TestSugarTierClassificationIsComplete keeps sugarTiers and sugarASTTypes in

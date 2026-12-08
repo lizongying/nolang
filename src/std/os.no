@@ -512,6 +512,33 @@ args = () (argv []str) {
 arg = (idx i64) (val ?str) {
 }
 
+; 當前可執行檔的絕對路徑
+;
+; 用途：Actor 的 spawn 要重新執行自己（fork + exec），必須知道自己是誰。
+;
+; 為什麼不讀 /proc/self/exe：那條路徑只在 Linux 存在，macOS 沒有 /proc。
+; argv[0] 兩個平台都有，realpath 會把它解析成絕對路徑 —— 前提是 exec 之前
+; 沒改過 cwd。Actor 的做法是先 fork、子進程才可能 chdir，所以父進程的 cwd
+; 一直是啟動時那一個。
+;
+; 已知限制：若程式是從 PATH 找到的（argv[0] 只是裸名、且不在 cwd），realpath
+; 解析失敗，這裡返回空串。調用方必須把空串當成「無法 spawn」處理，而不是拿
+; 空串去 exec —— 那會變成只能靠 errno 猜的失敗。
+;
+; path: 絕對路徑（無法解析時為空串）
+; [exe-path](#os.exe-path)
+exe-path = () (path str) {
+    path = ''
+    a = arg(0)
+    a: {
+        nil -> return
+
+        err -> return
+
+        ok -> path = fs.realpath(it)
+    }
+}
+
 ;     // LLVM: access argv[idx]
 ; }
 ; Windows 平台專用（內建）

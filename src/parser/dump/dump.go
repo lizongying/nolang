@@ -538,6 +538,57 @@ func (d *dumper) node(node parser.Node, depth int) {
 			d.node(n.Value, depth+1)
 		}
 
+	case *parser.ActorSpawnStatement:
+		// `ac h = ctr { it.meta = … }` / `co { … }`：句柄名与模板名进头部，
+		// 配置项作为子节点（每条走下面的 ActorConfigItem case）。Name 可 nil
+		// （只起不收句柄），Template 可 nil（块内必须给 it.meta，由 checker 兜）。
+		name := ""
+		if n.Name != nil {
+			name = n.Name.Value
+		}
+		tmpl := ""
+		if n.Template != nil {
+			tmpl = n.Template.Value
+		}
+		fmt.Fprintf(&d.buf, "%sActorSpawnStatement{%s}\n", indent(depth),
+			fields(kv("name", name), kvs("template", tmpl), kvc("config", len(n.Config))))
+		d.comments(n, depth+1)
+		for _, c := range n.Config {
+			d.node(c, depth+1)
+		}
+
+	case *parser.ActorConfigItem:
+		// `it.<key> = <值>`（assign）或 `it.<key>(<args>)`（call）。两种形式都
+		// 映射到 opts 的同名字段；这里把形式与载荷都摊开，`no ast` 才看得见。
+		fmt.Fprintf(&d.buf, "%sActorConfigItem{%s}\n", indent(depth),
+			fields(kv("key", n.Key), kvb("call", n.IsCall), kvc("args", len(n.Args))))
+		if n.Value != nil {
+			d.node(n.Value, depth+1)
+		}
+		for _, a := range n.Args {
+			d.node(a, depth+1)
+		}
+
+	case *parser.EntityDeclStatement:
+		// `feed = coroutine(cancel-on-leave = true)` / `pool = actor(meta = ctr{n: 0})`：
+		// 编译期声明，不产生运行期代码，但仍是 AST（`no ast` 与 L2 oracle 都要看见）。
+		name := ""
+		if n.Name != nil {
+			name = n.Name.Value
+		}
+		fmt.Fprintf(&d.buf, "%sEntityDeclStatement{%s}\n", indent(depth),
+			fields(kv("name", name), kv("kind", n.Kind), kvc("config", len(n.Config))))
+		d.comments(n, depth+1)
+		for _, c := range n.Config {
+			d.node(c, depth+1)
+		}
+
+	case *parser.EntityConfigItem:
+		fmt.Fprintf(&d.buf, "%sEntityConfigItem{%s}\n", indent(depth), kv("key", n.Key))
+		if n.Value != nil {
+			d.node(n.Value, depth+1)
+		}
+
 	case *parser.SliceExpression:
 		fmt.Fprintf(&d.buf, "%sSliceExpression\n", indent(depth))
 		d.node(n.Left, depth+1)
@@ -685,6 +736,15 @@ func (d *dumper) node(node parser.Node, depth int) {
 		// `chan[T]`：元素型別是子節點，`inferred` 與其它容器同口徑（formatter
 		// 據此決定要不要渲染這層標註）。
 		fmt.Fprintf(&d.buf, "%sChanType{%s}\n", indent(depth),
+			fields(kvb("inferred", n.IsInferred)))
+		if n.Elem != nil {
+			d.node(n.Elem, depth+1)
+		}
+
+	case *parser.ActorType:
+		// `actor[T]`：句柄型別，T 是子節點（決定方法分派與載荷解碼，
+		// 不進句柄佈局）。
+		fmt.Fprintf(&d.buf, "%sActorType{%s}\n", indent(depth),
 			fields(kvb("inferred", n.IsInferred)))
 		if n.Elem != nil {
 			d.node(n.Elem, depth+1)

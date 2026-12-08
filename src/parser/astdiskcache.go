@@ -452,7 +452,16 @@ import (
 // `self` 標記，解析期推斷值），gob 配置改變，舊 blob 解不出新欄位，故必 bump。
 // 2026-12-04.1：export 別名與函數名相同（k0fwb241）由 error 降為 warning；
 // Program.Warnings 會進 gob blob，舊 blob 的診斷分級不同，故必 bump。
-const ASTVersion = "2026-12-04.1"
+// 2026-12-06.1：新增 `actor[T]` 句柄型別：AST 多了 ActorType 節點（型別位置、
+// 欄位、參數、`?actor[T]` 都會產生它），gob 配置改變，舊 blob 解不出新節點，
+// 故必 bump。
+// 2026-12-06.2：`cond -> x ?= rhs` 的 inline body 現在是真正的
+// UnwrapAssignStatement（此前被拆成 `x` / `nil` / `rhs` 三條陳述）。gob 配置沒變，
+// 但快取鍵只看原始碼 + 版本 + salt；舊 blob 會繼續提供壞掉的 AST，故必 bump。
+// 2026-12-07.1：`classifyBlock` 認得 `?actor[T]` / `&actor[T]` 欄位型別（此前
+// 前綴鏈後跟 `[` 就判成 match 臂，整個結構體從未註冊）。gob 配置沒變，但舊 blob
+// 會繼續提供「結構體被當成語句塊」的 AST，故必 bump。
+const ASTVersion = "2026-12-07.2"
 
 // UserASTCache is Tier 1 of the incremental-build AST cache: an on-disk,
 // content-addressed store of parsed user-module Programs. It is independent

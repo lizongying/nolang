@@ -56,6 +56,10 @@ const (
 	Named
 	// Chan is `chan[T]` — an owned channel handle (opaque i8* at runtime).
 	Chan
+	// Actor is `actor[T]` — a 24-byte handle `{id u64, pid u32, gen u32, node u32, tmo u32}`
+	// to an actor whose state is T. T never appears in the layout; it selects which
+	// type's methods the handle dispatches to and how payloads decode.
+	Actor
 	// No is the uninhabited type `no`: it has NO values. It exists so that
 	// "this slot can only ever be nil" is sayable: `?no` is an option whose
 	// payload can never be produced, so the ONLY values of `?no` are `nil` and
@@ -101,6 +105,8 @@ func (k Kind) String() string {
 		return "named"
 	case Chan:
 		return "chan"
+	case Actor:
+		return "actor"
 	case No:
 		return "no"
 	}
@@ -255,6 +261,13 @@ func IsArrayRaw(raw string) bool { return Parse(raw).Kind == Array }
 
 // IsMapRaw reports whether a spelling is a map type (`[K]V`).
 func IsMapRaw(raw string) bool { return Parse(raw).Kind == Map }
+
+// IsActorRaw reports whether a spelling is an actor handle type (`actor[T]`).
+//
+// Used by the MIR field path to give `actor[T]` the same `{id, pid, gen, node, tmo}`
+// field layout as the runtime sees, without threading a *Type through the
+// StructFields lookup (which is keyed by spelling).
+func IsActorRaw(raw string) bool { return Parse(raw).Kind == Actor }
 
 // IsContainerRaw reports whether a spelling is a slice, array or map.
 func IsContainerRaw(raw string) bool {
@@ -417,6 +430,18 @@ func (t *Type) IsNamed() bool {
 	return c != nil && c.Kind == Named
 }
 
+// IsActor reports `actor[T]`.
+func (t *Type) IsActor() bool {
+	c := t.Canonical()
+	return c != nil && c.Kind == Actor
+}
+
+// IsChan reports `chan[T]`.
+func (t *Type) IsChan() bool {
+	c := t.Canonical()
+	return c != nil && c.Kind == Chan
+}
+
 // IsPtr reports `*T` / `ptr T`.
 func (t *Type) IsPtr() bool {
 	c := t.Canonical()
@@ -471,7 +496,7 @@ func (t *Type) IsAggregate() bool {
 		return false
 	}
 	switch c.Kind {
-	case Str, Txt, Slice, Array, Map, Option, Func, View, Named:
+	case Str, Txt, Slice, Array, Map, Option, Func, View, Named, Actor:
 		return true
 	}
 	return false

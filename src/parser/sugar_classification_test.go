@@ -66,6 +66,10 @@ var sugarASTTypes = map[string]string{
 	"GroupedExpression": "§5 rules KGrouped SUGAR (pure parentheses, no semantics), " +
 		"so H0 must erase it — §10.2's first non-vacuous instance; erased at tohir " +
 		"since 2026-10-21 (G3 gate pins the count at 0)",
+	"ActorSpawnStatement": "`ac h [pool] { it.meta = ... }` — expands to `h = actor.spawn(T{...}, actor.opts{...})` " +
+		"plus a group-tail `actor.stop(h)`; never reaches HIR",
+	"EntityDeclStatement": "`feed = coroutine(...)` / `pool = actor(...)` — a compile-time template; " +
+		"the parser records it and emits no code; never reaches HIR",
 }
 
 // baseASTTypes names every remaining AST node type: nodes H0 emits 1:1 with a
@@ -79,6 +83,7 @@ var sugarASTTypes = map[string]string{
 // Keep sorted; TestSugarClassificationIsTotal checks the partition, not the
 // order.
 var baseASTTypes = []string{
+	"ActorType",
 	"AnnotationArrayValue",
 	"AnnotationBoolValue",
 	"AnnotationIdentValue",

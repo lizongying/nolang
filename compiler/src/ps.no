@@ -1711,6 +1711,43 @@ ps-parse-multi-assign = (t ast, p psst) (r i64) {
     }
     ast.kid-add(t, idx, ma-val); guarded CHILD=Value（缺席以 0 佔位）
     r = idx
+
+    ; 對齊 Go parseMultiAssignStatement 尾端的 skipToStatementEnd（stmt.go:986-988）：
+    ;   `y, z = 1, 2` 的 RHS 只取首值，尾隨 `, 2` 必須在此吞掉。輪到語句層處理
+    ;   時 `,` 會走「非運算式起首 ⇒ 幽靈 ExpressionStatement{nil}」，SUT 因此比
+    ;   oracle 多一顆節點（ps-test 的 multi-assign-index-target 實測）。
+    ;   同 Go：match 臂體內不吞（CTX_MATCH_ARM 分支）。
+    p.in-match == 0 -> ps-skip-to-stmt-end(p)
+}
+
+; ps-stmt-boundary（SUT 新增）：鏡像 Go isStatementBoundary（stmt.go:2423-2487）。
+;   `ps-skip-to-stmt-end` 的停車判據，集合逐條對齊 —— 少一項就等於把該起首的
+;   下一條陳述連同前面的換行一起吞掉（Go 側每條的歷史事故見 stmt.go 註解）。
+;   ⚠️ NEWLINE **不是**邊界：skip 的本意就是跨行，停在「能開始新陳述」的 token 上。
+; typ: token 型別
+; r: 1 = 是語句邊界
+ps-stmt-boundary = (typ i64) (r i64) {
+    r = 0
+    (typ == tok.IF || typ == tok.IDENT || typ == tok.RBRACE || typ == tok.FOR) -> r = 1
+    (typ == tok.RETURN || typ == tok.BREAK || typ == tok.CONTINUE) -> r = 1
+    (typ == tok.LPAREN || typ == tok.LBRACE || typ == tok.SEMICOLON) -> r = 1
+    (typ == tok.DOT || typ == tok.NOT || typ == tok.INT || typ == tok.STRING || typ == tok.SUB) -> r = 1
+    (typ == tok.TRUE || typ == tok.FALSE || typ == tok.NIL || typ == tok.USE || typ == tok.AT) -> r = 1
+    (typ == tok.SWITCH || typ == tok.TILDE || typ == tok.FLOAT) -> r = 1
+    (typ == tok.LBRACKET || typ == tok.HASH-LBRACE || typ == tok.REGEX) -> r = 1
+    (typ == tok.MUL || typ == tok.STAR-STAR || typ == tok.BANG-BANG || typ == tok.LABEL) -> r = 1
+    (typ == tok.RARROW || typ == tok.MATCH || typ == tok.QUESTION-ASSIGN) -> r = 1
+    (typ == tok.IN || typ == tok.UNDERSCORE || typ == tok.AWY || typ == tok.CO) -> r = 1
+    (typ == tok.ELLIPSIS3 || typ == tok.ARROW) -> r = 1
+}
+
+; ps-skip-to-stmt-end（SUT 新增）：鏡像 Go skipToStatementEnd。
+;   ⚠️ 與 ps-skip-trivia 不同：本函式**可以跨換行**，這是刻意的（同上）。
+; p: 輸入
+ps-skip-to-stmt-end = (p psst) {
+    (ps-peek(p) != tok.EOF && ps-stmt-boundary(ps-peek(p)) == 0) {
+        ps-bump(p)
+    }
 }
 
 ; ps-parse-assign-target（s8x）：多重指派目標 = IDENT 或 IDENT[expr]（鏡 Go parseAssignTarget stmt.go:834-847）。

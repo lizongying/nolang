@@ -31,7 +31,7 @@ new-probe = () (out probe) {
     out = probe{value: 7}
 }
 
-probe.run = () {
+probe.run = () (self) {
     .value = 8
 }
 `)
@@ -94,7 +94,7 @@ new-probe = () (out probe) {
 `)
 	write("mod-extension.no", `#/mod-probe
 
-probe.run = () {
+probe.run = () (self) {
     .value = 8
 }
 `)

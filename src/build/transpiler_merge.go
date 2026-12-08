@@ -137,6 +137,13 @@ type compileAssembly struct {
 	nomlTypes     map[string]bool
 	nomlStmts     map[parser.Statement]bool
 	nomlTypeFiles map[string]string
+	// actorGuardInjected 記錄「合成 main 的 Actor 入口守衛」是否已注入
+	// （見 actor_guard.go）。注入只做一次：重複插入會讓 worker 模式多跑
+	// 一次 argv 掃描，非 worker 模式則完全無感，但沒必要。
+	actorGuardInjected bool
+	// actorCodecsInjected 記錄 `__wire-encode/decode-<T>` 是否已生成
+	// （見 actor_codec.go）。同樣只做一次。
+	actorCodecsInjected bool
 }
 
 // newCompileAssembly 取 program 的工作副本並初始化合併產物（原 CompileTarget

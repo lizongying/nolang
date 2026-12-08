@@ -200,4 +200,69 @@ func init() {
 		Doc:          "Initialize Winsock 2.2 on Windows (WSAStartup). Returns true on success",
 		ForwardFunc:  "win-wsa-startup",
 	})
+
+	// net-socketpair: create a connected pair of AF_UNIX stream sockets
+	// Performs: socketpair(AF_UNIX, SOCK_STREAM, 0, sv)
+	// Args: none
+	// Returns: (a, b) fds; both -1 on error
+	//
+	// Why a socketpair and not two pipes: a pipe pair is unidirectional, so a
+	// full-duplex link needs four fds and two poll entries per peer. A
+	// socketpair gives one fd per direction with a single fd per end, and it
+	// also carries SCM_RIGHTS later if handles ever need to be passed.
+	//
+	// MethodName has NO `net-` prefix on purpose: it must match the std
+	// declaration `net.socketpair` verbatim (the merge rebuilds `#{buildin}`
+	// entries from this registry, so a mismatched name silently disappears from
+	// the merged program and every call reports "module has no top-level
+	// function"). ForwardFunc keeps the prefix because it is only a dispatch
+	// key inside MIR.
+	BuiltinMethodList = append(BuiltinMethodList, BuiltinMethod{
+		ReceiverType: ReceiverGlobal,
+		MethodName:   "socketpair",
+		Params:       []parser.Type{},
+		Return:       []parser.Type{parser.TypeFd, parser.TypeFd},
+		Doc:          "Create a connected pair of AF_UNIX stream sockets. Returns (a, b); both -1 on error",
+		ForwardFunc:  "net-socketpair",
+	})
+
+	// net-poll: wait until at least one fd is ready for its requested events
+	// Performs: poll(pollfd[], nfds, timeout)
+	// Args: fds []i64, events []i64, timeout-ms i64
+	// Returns: (idx, revents)
+	//
+	// idx is the INDEX into fds (-1 timeout, -2 error / length mismatch), not
+	// the fd itself: the caller almost always maps the ready entry back onto its
+	// own table, and an index survives duplicate fds while a value would not.
+	//
+	// events is PER FD, not one mask for the whole call. An actor loop waits for
+	// POLLIN on every link but for POLLOUT only on the links with a pending
+	// outbound queue; a uniform mask would attach POLLOUT to idle links, which
+	// are writable essentially always, so poll would return immediately and the
+	// loop would spin at 100% CPU.
+	BuiltinMethodList = append(BuiltinMethodList, BuiltinMethod{
+		ReceiverType: ReceiverGlobal,
+		MethodName:   "poll",
+		Params:       []parser.Type{&parser.SliceType{Elem: parser.TypeI64}, &parser.SliceType{Elem: parser.TypeI64}, parser.TypeI64},
+		Return:       []parser.Type{parser.TypeI64, parser.TypeI64},
+		Doc:          "Wait until at least one fd is ready for its requested events. Returns (idx, revents); idx -1 = timeout, -2 = error or fds/events length mismatch",
+		ForwardFunc:  "net-poll",
+	})
+
+	// net-send-nb: non-blocking send
+	// Performs: send(fd, buf, n, MSG_DONTWAIT)
+	// Args: fd fd, data str, n i64
+	// Returns: written i64 (>=0 bytes, -1 hard error, -2 would block)
+	//
+	// -2 separates "try again after POLLOUT" from "the peer is gone". A blocking
+	// send here would stall the whole event loop on a full socket buffer, which
+	// is exactly how a forwarding actor deadlocks against its own reply.
+	BuiltinMethodList = append(BuiltinMethodList, BuiltinMethod{
+		ReceiverType: ReceiverGlobal,
+		MethodName:   "send-nb",
+		Params:       []parser.Type{parser.TypeFd, parser.TypeStr, parser.TypeI64},
+		Return:       []parser.Type{parser.TypeI64},
+		Doc:          "Non-blocking send. Returns bytes written, -1 hard error, -2 would block (retry after POLLOUT)",
+		ForwardFunc:  "net-send-nb",
+	})
 }

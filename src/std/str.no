@@ -119,6 +119,32 @@ str._set-byte = (i i64, b byte) (ok ?bool) {
 _from-bytes = (bs []byte, n i64) (s str) {
 }
 
+; str.from-bytes: 公开的安全构造器 —— 把整个 []byte **复制**进一条新的 str 缓冲
+; （malloc + memcpy，一次完成）。与 _from-bytes 的区别是所有权：_from-bytes 接管
+; 调用方的缓冲（零拷贝，故模块私有），本函数自己分配，结果不与任何切片共享内存。
+; 与 from-chars 的区别是路径：from-chars 走 []char，逐元素 trunc i32→i8 写一个
+; 字节；本函数是纯字节 memcpy，没有逐字节循环。
+; 由编译器内建处理（#{buildin}，ForwardFunc "str-from-bytes-copy"）。
+; bs: 位元組來源切片（複製後即可釋放）
+; s: 擁有新緩衝的 str（len = cap = bs.len()）
+; [from-bytes](#str.from-bytes)
+#{buildin}
+from-bytes = (bs []byte) (s str) {
+}
+
+; str._slice-bytes-raw: 私有原始切片器 —— 把字节区间 [start, end) 复制成一条新的
+; []byte（malloc + memcpy）。调用前必须已由 str.slice-bytes 夹好边界且保证
+; start < end：夹取策略留在 std 可见代码里，这里只做数据搬运。
+; 🔒 私有（`_` 前缀）：只有 src/std/str.no 自己可调用（checker 以 raqvyltn 拒绝）。
+; 由编译器内建处理（#{buildin}，ForwardFunc "str-slice-bytes"）。
+; start: 起始字节偏移（含）
+; end: 结束字节偏移（不含）
+; buf: [start,end) 的副本（len = cap = end - start）
+; [_slice-bytes-raw](#str._slice-bytes-raw)
+#{buildin}
+_slice-bytes-raw = (start i64, end i64) (buf []byte) {
+}
+
 ; str.from-chars: 從 []char 安全構造 str（公開構造器，每個 char 寫成一個原始位元組）
 ; 由編譯器內建處理（#{buildin}，ForwardFunc "chars-new"，與 new() 同一實作）：
 ; 一次性分配新緩衝、逐位元組寫入並設定長度（len = cap = cs.len()），不借用
@@ -677,14 +703,9 @@ str.slice-bytes = (start i64, end i64) (val ?[]byte) {
     r-end > .len-bytes() -> r-end = .len-bytes()
     r-start >= r-end -> return
 
-    #{overflow=wrap}
-    n = r-end - r-start
-    buf []byte = with-cap-len(n, n)
-    i <- [0..n): {
-
-        #{overflow=wrap}
-        buf[i] = .byte(r-start + i)
-    }
+    ; 一次 @llvm.memcpy（_slice-bytes-raw 内建）；旧实现是逐字节
+    ; `buf[i] = .byte(r-start + i)`，实测占载荷往返成本的一大块。
+    buf []byte = ._slice-bytes-raw(r-start, r-end)
     val = buf
 }
 

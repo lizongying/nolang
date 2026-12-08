@@ -168,6 +168,19 @@ func resolveCalleeSig(call *parser.CallExpression, sigs map[string]*funcSig, var
 // resolveMethodSig 統一 "接收者型別 + 方法名" 的查表順序：
 // 本地 → std → builtin。任何一步查到就回傳，不再讓引數與回傳各走一條路。
 func resolveMethodSig(recvType, method string, sigs map[string]*funcSig, structFields map[string]map[string]string) calleeSig {
+	// `h.m()` 的接收者是 `actor[T]` 句柄：方法定義在 T 上，而跨進程呼叫
+	// 必然可能失敗（對端已死、逾時、重啟後 gen 不符），所以每個結果都包
+	// 一層 option。這是唯一「接收者型別不是 T 卻要查 T 的方法」的入口，
+	// 與 inferExprType 的同名分支必須逐字對稱（見 actor.go 頂註解）。
+	if elem, ok := actorHandleElem(recvType); ok {
+		inner := resolveMethodSig(elem, method, sigs, structFields)
+		if !inner.ok() {
+			return calleeSig{}
+		}
+		inner.ReceiverType = recvType
+		actorOptionizeResults(inner.Results)
+		return inner
+	}
 	base := baseTypeNameForMethod(recvType)
 	localKey := base + "." + method
 	if sig, ok := sigs[localKey]; ok {

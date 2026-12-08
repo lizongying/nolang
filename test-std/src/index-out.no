@@ -183,7 +183,7 @@ t-promote {
     i ?i64
 }
 
-t-promote.set = () {
+t-promote.set = () (self) {
     .i = 42
 }
 

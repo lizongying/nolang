@@ -513,9 +513,9 @@ func (c *codegen) dataPtrOf(v ValueID) string {
 			r := c.treg("dpl")
 			c.sb.WriteString(fmt.Sprintf("  %s = extractvalue %%str-long %s, 2\n", r, pv))
 			return r
+		case "%vec":
 			// Field 2 is already an i8* (real pointer since the 16-byte %vec
 			// layout), so the extractvalue result IS the data pointer.
-		case "%vec":
 			l := c.treg("dpl")
 			c.sb.WriteString(fmt.Sprintf("  %s = extractvalue %%vec %s, 2\n", l, pv))
 			return l
@@ -1090,6 +1090,10 @@ func (c *codegen) emitBuiltinForward(f *Function, inst *Inst, bm *builtin.Builti
 		return c.emitBuiltinStrBytes(inst)
 	case "str-from-bytes":
 		return c.emitBuiltinStrFromBytes(inst)
+	case "str-from-bytes-copy":
+		return c.emitBuiltinStrFromBytesCopy(inst)
+	case "str-slice-bytes":
+		return c.emitBuiltinStrSliceBytes(inst)
 	case "str-_len", "str-_cap", "str-_data", "str-_set-len", "str-_set-cap", "str-_set-data", "txt-_len", "txt-_data", "txt-_set-len":
 		return c.emitBuiltinPrivateField(inst, bm.ForwardFunc)
 	case "str-clear":
@@ -1148,8 +1152,14 @@ func (c *codegen) emitBuiltinForward(f *Function, inst *Inst, bm *builtin.Builti
 		return c.emitBuiltinNetUdpOpen(inst)
 	case "net-send":
 		return c.emitBuiltinNetSend(inst)
+	case "net-send-nb":
+		return c.emitBuiltinNetSendNb(inst)
 	case "net-recv":
 		return c.emitBuiltinNetRecv(inst)
+	case "net-socketpair":
+		return c.emitBuiltinNetSocketPair(inst)
+	case "net-poll":
+		return c.emitBuiltinNetPoll(inst)
 	case "net-set-recv-timeout":
 		return c.emitBuiltinNetSetRecvTimeout(inst)
 	case "read-file":
@@ -3655,6 +3665,78 @@ func (c *codegen) emitBuiltinNetSend(inst *Inst) error {
 	return nil
 }
 
+// emitBuiltinNetSendNb lowers `net.send-nb(fd, data, n)` -> written i64:
+// send(2) with MSG_DONTWAIT so the call can never block.
+//
+// 契约与 net-recv-nb / net-accept-nb 一致：
+//
+//	>= 0 = 实际写出字节数（可能短写，调用方必须自己推进偏移）
+//	  -1 = 硬错误（对端已关 / EPIPE / EBADF）
+//	  -2 = 暂时写不出去（EAGAIN），队列留着，等 poll 报 POLLOUT 再来
+//
+// 为什么要有这个原语，而不是「poll 报可写之后再阻塞 send」：POLLOUT 只保证
+// 「至少还能写 1 字节」，不保证能写完一整帧。帧比内核剩余空间大时，阻塞 send
+// 会把整个事件循环卡在这一次写里 —— 而此时本进程可能正被对端等着转发它自己
+// 的回执，一次卡顿就升级成环内死锁。所以写侧必须非阻塞 + 自己排队。
+//
+// MSG_DONTWAIT 的平台值：Linux 0x40，Darwin 0x80（Darwin 的 0x40 是
+// MSG_WAITALL，写进去就变成「等到全写完」的阻塞调用）。
+func (c *codegen) emitBuiltinNetSendNb(inst *Inst) error {
+	if len(inst.Args) < 3 {
+		return i18n.Errorf("n5bwsend", "net-send-nb: needs (fd, data, n)")
+	}
+	dstSlot := c.valSlot[inst.Dst]
+	if dstSlot == "" {
+		return i18n.Errorf("n5bwslot", "net-send-nb: no result slot")
+	}
+	fdReg, err := c.marshalScalar(inst, 0, "i32")
+	if err != nil {
+		return err
+	}
+	dataPtr := c.dataPtrOf(inst.Args[1])
+	if dataPtr == "" {
+		return i18n.Errorf("n5bwdata", "net-send-nb: cannot take data pointer of arg 1")
+	}
+	msgDontWait := "64"
+	if targetGOOS() == "darwin" {
+		msgDontWait = "128"
+	}
+	_, nReg := c.loadVal(inst.Args[2])
+	c.decl("declare i64 @send(i32, i8*, i64, i32)")
+	ret := c.treg("netsnb")
+	c.sb.WriteString(fmt.Sprintf("  %s = call i64 @send(i32 %s, i8* %s, i64 %s, i32 %s)\n", ret, fdReg, dataPtr, nReg, msgDontWait))
+
+	// EAGAIN/EWOULDBLOCK 折成 -2：与 -1（硬错误）分开，否则「队列留着下次再写」
+	// 和「对端已经没了」在调用方看来是同一件事。macOS EAGAIN=35，Linux 11。
+	efn := c.errnoFnName()
+	c.decl(fmt.Sprintf("declare i32* @%s()", efn))
+	ePtr := c.treg("sndnb.ep")
+	c.sb.WriteString(fmt.Sprintf("  %s = call i32* @%s()\n", ePtr, efn))
+	eagain := "35"
+	if targetGOOS() == "linux" {
+		eagain = "11"
+	}
+	isErr := c.treg("sndnb.err")
+	c.sb.WriteString(fmt.Sprintf("  %s = icmp eq i64 %s, -1\n", isErr, ret))
+	en := c.treg("sndnb.en")
+	c.sb.WriteString(fmt.Sprintf("  %s = load i32, i32* %s\n", en, ePtr))
+	isAgain := c.treg("sndnb.again")
+	c.sb.WriteString(fmt.Sprintf("  %s = icmp eq i32 %s, %s\n", isAgain, en, eagain))
+	wouldBlock := c.treg("sndnb.wb")
+	c.sb.WriteString(fmt.Sprintf("  %s = and i1 %s, %s\n", wouldBlock, isErr, isAgain))
+	res := c.treg("sndnb.res")
+	c.sb.WriteString(fmt.Sprintf("  %s = select i1 %s, i64 -2, i64 %s\n", res, wouldBlock, ret))
+	dstLT, _ := c.ptype(inst.Dst)
+	if dstLT == "" {
+		dstLT = "i64"
+	}
+	if cv := c.coerce("i64", res, dstLT); cv != "" {
+		res = cv
+	}
+	c.sb.WriteString(fmt.Sprintf("  store %s %s, %s* %s\n", dstLT, res, dstLT, dstSlot))
+	return nil
+}
+
 // emitBuiltinNetRecv lowers `net.net-recv(fd, buf, n)` -> read-n i64: a direct
 // recv(2) into buf's data buffer. Mirrors the legacy backend (build/llvm/
 // call_stdlib.go net-recv). The received byte count is the result; the Nolang
@@ -3681,6 +3763,312 @@ func (c *codegen) emitBuiltinNetRecv(inst *Inst) error {
 	c.sb.WriteString(fmt.Sprintf("  %s = call i64 @recv(i32 %s, i8* %s, i64 %s, i32 0)\n", ret, fdReg, bufPtr, nReg))
 	c.sb.WriteString(fmt.Sprintf("  store i64 %s, i64* %s\n", ret, dstSlot))
 	return nil
+}
+
+// emitBuiltinNetSocketPair lowers `net.net-socketpair()` -> (a, b): a direct
+// socketpair(2) on AF_UNIX / SOCK_STREAM.
+//
+// 为什么用 socketpair 而不是两根 pipe：pipe 是单向的，全双工要 4 个 fd、
+// 每端两个 poll 项；socketpair 每端一个 fd，日后要传 fd（SCM_RIGHTS）也
+// 不必换传输层。
+//
+// 两个 fd 都带 FD_CLOEXEC：Actor 会 fork+exec 出子进程，父链路的 fd 若漏进
+// 孙子进程，一个已经死掉的 Actor 的 socket 就被永久持有、poll 永远可读，
+// 整个事件循环空转。macOS 的 socketpair 不接受 Linux 的 SOCK_CLOEXEC 标志
+// 位，所以统一走 fcntl；在失败时的 fd（-1）上调用只是 EBADF，无害。
+// fcntlSetfdCallLine renders the `fcntl(fd, F_SETFD, FD_CLOEXEC)` call emitted by
+// net.socketpair.
+//
+// It exists as a function instead of an inline fmt.Sprintf so that a unit test
+// can assert the variadic spelling directly, without rebuilding a whole module
+// through the buildin path (socketpair_cloexec_test.go). Reverting the call site
+// to the plain `call i32 @fcntl(...)` form silently writes stack garbage into
+// the descriptor's flags, so this is worth pinning down.
+func fcntlSetfdCallLine(fd string) string {
+	typ := variadicCallType("fcntl", "i32", []string{"i32", "i32", "i32"})
+	if typ == "" {
+		typ = "i32"
+	}
+	return fmt.Sprintf("  call %s @fcntl(i32 %s, i32 2, i32 1)\n", typ, fd)
+}
+
+func (c *codegen) emitBuiltinNetSocketPair(inst *Inst) error {
+	if len(inst.Results) < 2 {
+		return c.failAbort(inst, codegenTraceID, "net-socketpair: needs two result slots")
+	}
+	sv := c.treg("sp")
+	c.sb.WriteString(fmt.Sprintf("  %s = alloca [2 x i32]\n", sv))
+	sv0 := c.treg("sp0")
+	c.sb.WriteString(fmt.Sprintf("  %s = getelementptr inbounds [2 x i32], [2 x i32]* %s, i64 0, i64 0\n", sv0, sv))
+	c.decl("declare i32 @socketpair(i32, i32, i32, i32*)")
+	c.decl("declare i32 @fcntl(i32, i32, i32)")
+	// AF_UNIX=1, SOCK_STREAM=1, protocol=0 —— 这三个常量 darwin 与 linux 相同。
+	ret := c.treg("spr")
+	c.sb.WriteString(fmt.Sprintf("  %s = call i32 @socketpair(i32 1, i32 1, i32 0, i32* %s)\n", ret, sv0))
+	ok := c.treg("spok")
+	c.sb.WriteString(fmt.Sprintf("  %s = icmp sge i32 %s, 0\n", ok, ret))
+	a := c.treg("spa")
+	c.sb.WriteString(fmt.Sprintf("  %s = load i32, i32* %s\n", a, sv0))
+	sv1 := c.treg("sp1")
+	c.sb.WriteString(fmt.Sprintf("  %s = getelementptr inbounds [2 x i32], [2 x i32]* %s, i64 0, i64 1\n", sv1, sv))
+	b := c.treg("spb")
+	c.sb.WriteString(fmt.Sprintf("  %s = load i32, i32* %s\n", b, sv1))
+	// 失败时两端都给 -1：调用方只需检查 a >= 0，不用记第二条规则。
+	a2 := c.treg("spa2")
+	c.sb.WriteString(fmt.Sprintf("  %s = select i1 %s, i32 %s, i32 -1\n", a2, ok, a))
+	b2 := c.treg("spb2")
+	c.sb.WriteString(fmt.Sprintf("  %s = select i1 %s, i32 %s, i32 -1\n", b2, ok, b))
+	// F_SETFD=2, FD_CLOEXEC=1（darwin 与 linux 相同）。
+	//
+	// fcntl 是变参函数（int fcntl(int, int, ...)），c.decl 已把声明重写成
+	// `declare i32 @fcntl(i32, i32, ...)`，所以调用点也必须拼出 `(i32, i32, ...)`：
+	// 否则 LLVM 按定长调用生成代码，第三个参数走 x2 寄存器，而 libc 的 va_arg
+	// 在 Apple ARM64 上从栈读（见 net-accept-nb 那段注释）—— 落到 F_SETFD 里的
+	// 是栈垃圾。
+	//
+	// 这个 bug 的后果比「标志没设上」严重得多：实测第一次调用垃圾恰好为 0
+	// （CLOEXEC 未设，行为正常），第二次为 3（含非法位 bit1），而 macOS 内核对
+	// 带非法 flags 的 fd 在 fork 时**不复制给子进程** —— 子进程出生即缺这两个
+	// fd，child-boot 的 dup2 全 EBADF，父进程只看到 EPIPE。症状看起来像 Actor
+	// 的 fd 交接坏了，实际是这里一次性写坏了 fd 的 flags。
+	for _, fd := range []string{a2, b2} {
+		c.sb.WriteString(fcntlSetfdCallLine(fd))
+	}
+	for i, v := range []string{a2, b2} {
+		w := c.treg("spw")
+		c.sb.WriteString(fmt.Sprintf("  %s = sext i32 %s to i64\n", w, v))
+		if err := c.storeResult(inst, i, w, "i64"); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// emitBuiltinNetPoll lowers `net.poll(fds, events, timeout-ms)` -> (idx, revents):
+// a poll(2) over the fds in `fds`, waiting at most timeout-ms for any of the
+// per-fd events in `events`.
+//
+// 语义：
+//
+//	idx     = 第一个就绪项在 fds 里的下标；-1 = 超时；-2 = poll 出错 / 两数组不等长
+//	revents = 该项的 revents 位（POLLIN=1 / POLLOUT=4 / POLLERR=8 / POLLHUP=16 / POLLNVAL=32）
+//
+// 为什么返回「下标」而不是 fd：调用方（Actor 事件循环）几乎总要把就绪项映射
+// 回自己的表（父链路 / 子 Actor 表），返回下标省掉一次线性查找；返回 fd 的话
+// 同一个 fd 在表里出现两次就分不清是哪一项。
+//
+// 为什么 events 是**逐 fd** 的数组，而不是一个全局掩码：Actor 事件循环要对
+// 所有链路等 POLLIN，但只对「出站队列非空」的那几条等 POLLOUT。若用一个全局
+// 掩码，就得给空闲链路也挂 POLLOUT，而可写几乎恒为真 —— poll 立即返回、循环
+// 空转，CPU 打满。逐 fd 掩码是唯一能表达「这条链路我只关心可读」的形状。
+//
+// events 与 fds 必须等长；不等长按错误返回（-2），绝不按较短的那个读——
+// 那是一次越界读，而越界的来源是调用方 bug，不是对端输入。
+//
+// nfds_t 在两个平台上宽度不同（darwin: unsigned int，linux: unsigned long），
+// 必须按目标平台选，否则 x86-64 上高位垃圾会让 poll 读越界。
+func (c *codegen) emitBuiltinNetPoll(inst *Inst) error {
+	if targetGOOS() == "windows" {
+		return c.failAbort(inst, codegenTraceID, "net-poll: unsupported on windows")
+	}
+	if len(inst.Results) < 2 {
+		return c.failAbort(inst, codegenTraceID, "net-poll: needs two result slots")
+	}
+	fdsV, err := c.argIndex(inst, 0)
+	if err != nil {
+		return err
+	}
+	evV, err := c.argIndex(inst, 1)
+	if err != nil {
+		return err
+	}
+	timeoutReg, err := c.marshalScalar(inst, 2, "i32")
+	if err != nil {
+		return err
+	}
+	lt, _ := c.ptype(fdsV)
+	if lt != "%vec" {
+		return c.failAbort(inst, codegenTraceID, "net-poll: fds must be []i64, got %s", lt)
+	}
+	slot := c.valSlot[fdsV]
+	if slot == "" {
+		return c.failAbort(inst, codegenTraceID, "net-poll: fds has no slot")
+	}
+	evLT, _ := c.ptype(evV)
+	if evLT != "%vec" {
+		return c.failAbort(inst, codegenTraceID, "net-poll: events must be []i64, got %s", evLT)
+	}
+	evSlot := c.valSlot[evV]
+	if evSlot == "" {
+		return c.failAbort(inst, codegenTraceID, "net-poll: events has no slot")
+	}
+
+	// n = len(fds); data = (i64*) fds.data
+	lg := c.treg("poll.lg")
+	c.sb.WriteString(fmt.Sprintf("  %s = getelementptr inbounds %%vec, %%vec* %s, i32 0, i32 0\n", lg, slot))
+	l32 := c.treg("poll.l32")
+	c.sb.WriteString(fmt.Sprintf("  %s = load i32, i32* %s\n", l32, lg))
+	n := c.treg("poll.n")
+	c.sb.WriteString(fmt.Sprintf("  %s = sext i32 %s to i64\n", n, l32))
+	dptr := c.vecLoadData(slot)
+
+	// en = len(events); edata = (i64*) events.data
+	elg := c.treg("poll.elg")
+	c.sb.WriteString(fmt.Sprintf("  %s = getelementptr inbounds %%vec, %%vec* %s, i32 0, i32 0\n", elg, evSlot))
+	el32 := c.treg("poll.el32")
+	c.sb.WriteString(fmt.Sprintf("  %s = load i32, i32* %s\n", el32, elg))
+	en := c.treg("poll.en")
+	c.sb.WriteString(fmt.Sprintf("  %s = sext i32 %s to i64\n", en, el32))
+	edptr := c.vecLoadData(evSlot)
+
+	// 结果槽先建：等长检查的早退与正常汇合走同一个出口。MIR 无 phi，跨块的
+	// 值一律落 alloca，所以两个结果在这里就分配好，初值就是「错误」。
+	idxp := c.treg("poll.idxp")
+	c.sb.WriteString(fmt.Sprintf("  %s = alloca i64\n", idxp))
+	c.sb.WriteString(fmt.Sprintf("  store i64 -2, i64* %s\n", idxp))
+	revp := c.treg("poll.revp")
+	c.sb.WriteString(fmt.Sprintf("  %s = alloca i64\n", revp))
+	c.sb.WriteString(fmt.Sprintf("  store i64 0, i64* %s\n", revp))
+
+	endL := c.label("poll.end")
+	fillCond := c.label("poll.fill.cond")
+
+	// pfd = alloca %pollfd, n —— 动态 alloca：n 是运行期值，且整函数只此一次，
+	// 不会在循环里累积栈帧。
+	//
+	// 必须在等长分支**之前**分配：alloca 若落在分支之后，它所在的块就成了
+	// 不可达块，fillCond / 扫描块里的每次使用都会报 "Instruction does not
+	// dominate all uses"（llc 直接失败）。
+	pfd := c.treg("poll.pfd")
+	c.sb.WriteString(fmt.Sprintf("  %s = alloca %%pollfd, i64 %s\n", pfd, n))
+	ip := c.treg("poll.ip")
+	c.sb.WriteString(fmt.Sprintf("  %s = alloca i64\n", ip))
+	c.sb.WriteString(fmt.Sprintf("  store i64 0, i64* %s\n", ip))
+
+	sameLen := c.treg("poll.samelen")
+	c.sb.WriteString(fmt.Sprintf("  %s = icmp eq i64 %s, %s\n", sameLen, n, en))
+	c.sb.WriteString(fmt.Sprintf("  br i1 %s, label %%%s, label %%%s\n", sameLen, fillCond, endL))
+
+	// 填充循环：pfd[i] = { fds[i], events[i], 0 }
+	fillBody := c.label("poll.fill.body")
+	fillDone := c.label("poll.fill.done")
+	c.sb.WriteString(fillCond + ":\n")
+	iv := c.treg("poll.iv")
+	c.sb.WriteString(fmt.Sprintf("  %s = load i64, i64* %s\n", iv, ip))
+	ic := c.treg("poll.ic")
+	c.sb.WriteString(fmt.Sprintf("  %s = icmp slt i64 %s, %s\n", ic, iv, n))
+	c.sb.WriteString(fmt.Sprintf("  br i1 %s, label %%%s, label %%%s\n", ic, fillBody, fillDone))
+	c.sb.WriteString(fillBody + ":\n")
+	ep := c.treg("poll.ep")
+	c.sb.WriteString(fmt.Sprintf("  %s = getelementptr %%pollfd, %%pollfd* %s, i64 %s\n", ep, pfd, iv))
+	fdsp := c.treg("poll.fdsp")
+	c.sb.WriteString(fmt.Sprintf("  %s = getelementptr i64, i64* %s, i64 %s\n", fdsp, dptr, iv))
+	fdv := c.treg("poll.fdv")
+	c.sb.WriteString(fmt.Sprintf("  %s = load i64, i64* %s\n", fdv, fdsp))
+	fd32 := c.treg("poll.fd32")
+	c.sb.WriteString(fmt.Sprintf("  %s = trunc i64 %s to i32\n", fd32, fdv))
+	epfd := c.treg("poll.epfd")
+	c.sb.WriteString(fmt.Sprintf("  %s = getelementptr inbounds %%pollfd, %%pollfd* %s, i32 0, i32 0\n", epfd, ep))
+	c.sb.WriteString(fmt.Sprintf("  store i32 %s, i32* %s\n", fd32, epfd))
+	epev := c.treg("poll.epev")
+	c.sb.WriteString(fmt.Sprintf("  %s = getelementptr inbounds %%pollfd, %%pollfd* %s, i32 0, i32 1\n", epev, ep))
+	evsp := c.treg("poll.evsp")
+	c.sb.WriteString(fmt.Sprintf("  %s = getelementptr i64, i64* %s, i64 %s\n", evsp, edptr, iv))
+	evv := c.treg("poll.evv")
+	c.sb.WriteString(fmt.Sprintf("  %s = load i64, i64* %s\n", evv, evsp))
+	ev16 := c.treg("poll.ev16")
+	c.sb.WriteString(fmt.Sprintf("  %s = trunc i64 %s to i16\n", ev16, evv))
+	c.sb.WriteString(fmt.Sprintf("  store i16 %s, i16* %s\n", ev16, epev))
+	eprev := c.treg("poll.eprev")
+	c.sb.WriteString(fmt.Sprintf("  %s = getelementptr inbounds %%pollfd, %%pollfd* %s, i32 0, i32 2\n", eprev, ep))
+	c.sb.WriteString(fmt.Sprintf("  store i16 0, i16* %s\n", eprev))
+	inext := c.treg("poll.inext")
+	c.sb.WriteString(fmt.Sprintf("  %s = add i64 %s, 1\n", inext, iv))
+	c.sb.WriteString(fmt.Sprintf("  store i64 %s, i64* %s\n", inext, ip))
+	c.sb.WriteString(fmt.Sprintf("  br label %%%s\n", fillCond))
+	c.sb.WriteString(fillDone + ":\n")
+
+	// nfds_t 宽度按目标平台选。
+	nfdsTy := "i64"
+	if targetGOOS() == "darwin" {
+		nfdsTy = "i32"
+	}
+	c.decl(fmt.Sprintf("declare i32 @poll(%%pollfd*, %s, i32)", nfdsTy))
+	nArg := n
+	if nfdsTy == "i32" {
+		n32 := c.treg("poll.n32")
+		c.sb.WriteString(fmt.Sprintf("  %s = trunc i64 %s to i32\n", n32, n))
+		nArg = n32
+	}
+	ret := c.treg("poll.ret")
+	c.sb.WriteString(fmt.Sprintf("  %s = call i32 @poll(%%pollfd* %s, %s %s, i32 %s)\n", ret, pfd, nfdsTy, nArg, timeoutReg))
+
+	// 三条出口（错误 / 超时 / 就绪）在 endL 合流，读一次 idxp/revp 即可。
+	negL := c.label("poll.neg")
+	zeroL := c.label("poll.zero")
+	timeoutL := c.label("poll.timeout")
+	scanL := c.label("poll.scan")
+
+	negC := c.treg("poll.negc")
+	c.sb.WriteString(fmt.Sprintf("  %s = icmp slt i32 %s, 0\n", negC, ret))
+	c.sb.WriteString(fmt.Sprintf("  br i1 %s, label %%%s, label %%%s\n", negC, negL, zeroL))
+	c.sb.WriteString(negL + ":\n")
+	c.sb.WriteString(fmt.Sprintf("  br label %%%s\n", endL))
+	c.sb.WriteString(zeroL + ":\n")
+	zeroC := c.treg("poll.zeroc")
+	c.sb.WriteString(fmt.Sprintf("  %s = icmp eq i32 %s, 0\n", zeroC, ret))
+	c.sb.WriteString(fmt.Sprintf("  br i1 %s, label %%%s, label %%%s\n", zeroC, timeoutL, scanL))
+	c.sb.WriteString(timeoutL + ":\n")
+	c.sb.WriteString(fmt.Sprintf("  store i64 -1, i64* %s\n", idxp))
+	c.sb.WriteString(fmt.Sprintf("  br label %%%s\n", endL))
+
+	// 扫描：找第一个 revents != 0 的项
+	c.sb.WriteString(scanL + ":\n")
+	jp := c.treg("poll.jp")
+	c.sb.WriteString(fmt.Sprintf("  %s = alloca i64\n", jp))
+	c.sb.WriteString(fmt.Sprintf("  store i64 0, i64* %s\n", jp))
+	scanCond := c.label("poll.scan.cond")
+	scanBody := c.label("poll.scan.body")
+	scanNext := c.label("poll.scan.next")
+	foundL := c.label("poll.found")
+	c.sb.WriteString(fmt.Sprintf("  br label %%%s\n", scanCond))
+	c.sb.WriteString(scanCond + ":\n")
+	jv := c.treg("poll.jv")
+	c.sb.WriteString(fmt.Sprintf("  %s = load i64, i64* %s\n", jv, jp))
+	jc := c.treg("poll.jc")
+	c.sb.WriteString(fmt.Sprintf("  %s = icmp slt i64 %s, %s\n", jc, jv, n))
+	c.sb.WriteString(fmt.Sprintf("  br i1 %s, label %%%s, label %%%s\n", jc, scanBody, endL))
+	c.sb.WriteString(scanBody + ":\n")
+	jep := c.treg("poll.jep")
+	c.sb.WriteString(fmt.Sprintf("  %s = getelementptr %%pollfd, %%pollfd* %s, i64 %s\n", jep, pfd, jv))
+	jrevp := c.treg("poll.jrevp")
+	c.sb.WriteString(fmt.Sprintf("  %s = getelementptr inbounds %%pollfd, %%pollfd* %s, i32 0, i32 2\n", jrevp, jep))
+	jrev := c.treg("poll.jrev")
+	c.sb.WriteString(fmt.Sprintf("  %s = load i16, i16* %s\n", jrev, jrevp))
+	jnz := c.treg("poll.jnz")
+	c.sb.WriteString(fmt.Sprintf("  %s = icmp ne i16 %s, 0\n", jnz, jrev))
+	c.sb.WriteString(fmt.Sprintf("  br i1 %s, label %%%s, label %%%s\n", jnz, foundL, scanNext))
+	c.sb.WriteString(scanNext + ":\n")
+	jn := c.treg("poll.jn")
+	c.sb.WriteString(fmt.Sprintf("  %s = add i64 %s, 1\n", jn, jv))
+	c.sb.WriteString(fmt.Sprintf("  store i64 %s, i64* %s\n", jn, jp))
+	c.sb.WriteString(fmt.Sprintf("  br label %%%s\n", scanCond))
+	c.sb.WriteString(foundL + ":\n")
+	c.sb.WriteString(fmt.Sprintf("  store i64 %s, i64* %s\n", jv, idxp))
+	jrev64 := c.treg("poll.jrev64")
+	c.sb.WriteString(fmt.Sprintf("  %s = sext i16 %s to i64\n", jrev64, jrev))
+	c.sb.WriteString(fmt.Sprintf("  store i64 %s, i64* %s\n", jrev64, revp))
+	c.sb.WriteString(fmt.Sprintf("  br label %%%s\n", endL))
+
+	c.sb.WriteString(endL + ":\n")
+	idxV := c.treg("poll.idx")
+	c.sb.WriteString(fmt.Sprintf("  %s = load i64, i64* %s\n", idxV, idxp))
+	revV := c.treg("poll.rev")
+	c.sb.WriteString(fmt.Sprintf("  %s = load i64, i64* %s\n", revV, revp))
+	if err := c.storeResult(inst, 0, idxV, "i64"); err != nil {
+		return err
+	}
+	return c.storeResult(inst, 1, revV, "i64")
 }
 
 // emitBuiltinNetAcceptNb lowers `net.net-accept-nb(fd)` -> fd i64: a
@@ -5239,9 +5627,22 @@ func (c *codegen) emitBuiltinWaitpid(inst *Inst) error {
 	}
 	c.decl("declare i32 @waitpid(i32, i32*, i32)")
 	st := c.treg("wp.st")
-	c.sb.WriteString(fmt.Sprintf("  %s = alloca i32\n", st))
+	c.sb.WriteString(fmt.Sprintf("  %s = alloca i32, align 4\n", st))
+	// Zero the out-parameter BEFORE the call. libc waitpid does not write it on
+	// failure (ECHILD / EINTR / bad pid), and reading it then would be a read of
+	// an uninitialised alloca — which optimises to poison and, in practice, made
+	// `process-waitpid` report exit code 0 for a pid that was never waited on.
+	// That silently turned "wait failed" into "child exited cleanly".
+	c.sb.WriteString(fmt.Sprintf("  store i32 0, i32* %s, align 4\n", st))
 	ret := c.treg("wp.ret")
 	c.sb.WriteString(fmt.Sprintf("  %s = call i32 @waitpid(i32 %s, i32* %s, i32 %s)\n", ret, pid, st, opt))
+	// A negative return means waitpid itself failed and st was not updated.
+	// Report -1 instead of decoding whatever stale value st holds, matching the
+	// process.waitpid-nohang contract and process.shell's documented `-1`.
+	rext := c.treg("wp.retext")
+	c.sb.WriteString(fmt.Sprintf("  %s = sext i32 %s to i64\n", rext, ret))
+	fail := c.treg("wp.fail")
+	c.sb.WriteString(fmt.Sprintf("  %s = icmp slt i64 %s, 0\n", fail, rext))
 	ld := c.treg("wp.ld")
 	c.sb.WriteString(fmt.Sprintf("  %s = load i32, i32* %s\n", ld, st))
 	sh := c.treg("wp.sh")
@@ -5250,7 +5651,9 @@ func (c *codegen) emitBuiltinWaitpid(inst *Inst) error {
 	c.sb.WriteString(fmt.Sprintf("  %s = and i32 %s, 255\n", code, sh))
 	ext := c.treg("wp.ext")
 	c.sb.WriteString(fmt.Sprintf("  %s = sext i32 %s to i64\n", ext, code))
-	return c.storeResult(inst, 0, ext, "i64")
+	res := c.treg("wp.result")
+	c.sb.WriteString(fmt.Sprintf("  %s = select i1 %s, i64 -1, i64 %s\n", res, fail, ext))
+	return c.storeResult(inst, 0, res, "i64")
 }
 
 // emitBuiltinPipe lowers `process.pipe()` -> i64, packing the two file
@@ -5307,7 +5710,11 @@ func (c *codegen) emitBuiltinWaitpidNohang(inst *Inst) error {
 	}
 	c.decl("declare i32 @waitpid(i32, i32*, i32)")
 	st := c.treg("wn.st")
-	c.sb.WriteString(fmt.Sprintf("  %s = alloca i32\n", st))
+	c.sb.WriteString(fmt.Sprintf("  %s = alloca i32, align 4\n", st))
+	// Same reason as emitBuiltinWaitpid: on failure libc leaves st untouched, and
+	// the select below only masks the result — the uninitialised load would still
+	// be UB. Zero it first.
+	c.sb.WriteString(fmt.Sprintf("  store i32 0, i32* %s, align 4\n", st))
 	ret := c.treg("wn.ret")
 	c.sb.WriteString(fmt.Sprintf("  %s = call i32 @waitpid(i32 %s, i32* %s, i32 1)\n", ret, pid, st))
 	rext := c.treg("wn.retext")

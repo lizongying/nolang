@@ -3553,6 +3553,17 @@ func lookupReturnCount(callExpr *parser.CallExpression, sigs map[string]*funcSig
 	// Method call: receiver.method(args)
 	if dot, ok := callExpr.Function.(*parser.DotExpression); ok {
 		methodName := dot.Property
+		// `actor.*` 生命週期入口先攔：它們不是 std 模組函式（實作由編譯器
+		// 按型別生成），掉進下面的「模組名 + 裸方法名」查表會撞上 std 裡
+		// 同名但不同義的函式（`stop` 就是一個）。見 actor.go 的
+		// actorNamespaceArity。
+		if recv, ok2 := dot.Receiver.(*parser.Identifier); ok2 {
+			if _, isVar := varTypes[recv.Value]; !isVar && recv.Value == "actor" {
+				if n, ok3 := actorNamespaceArity(methodName); ok3 {
+					return n
+				}
+			}
+		}
 		stdMethodSigs := CollectStdMethodSigs()
 		// Std METHOD signatures live in a table separate from std module
 		// functions (CollectStdMethodSigs). Consulting only the latter makes

@@ -26,11 +26,11 @@ fake-db {
     closed i64
 }
 
-fake-db.enter = () {
+fake-db.enter = () (self) {
     .opened = 1
 }
 
-fake-db.leave = () {
+fake-db.leave = () (self) {
     .closed = 1
 }
 
@@ -58,14 +58,14 @@ fake-rows {
     cursor i64
 }
 
-fake-rows.enter = () {
+fake-rows.enter = () (self) {
     .cursor = 0
 }
 
 fake-rows.leave = () {
 }
 
-fake-rows.next = () (ok bool) {
+fake-rows.next = () (self, ok bool) {
     ok = .cursor < 2
 
     #{overflow=wrap}
@@ -99,7 +99,7 @@ fake-stmt {
     bound i64
 }
 
-fake-stmt.enter = () {
+fake-stmt.enter = () (self) {
     .bound = 0
 }
 

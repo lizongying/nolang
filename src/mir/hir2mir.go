@@ -1690,7 +1690,21 @@ func LowerHIR(pkg *hir.Package, enumVariants map[string][]string) (*Module, *Rep
 					// alias is suppressed. (Regression: fs.open's internal
 					// `open-file(...)` bound to log's ?bool function -> wrong
 					// fd -> every fs write leaked to stdout.)
-					if owner, ok := pkg.FuncOwners[bare]; ok && owner == name[:dot] && builtin.FindBuiltinMethod(bare) == nil {
+					//
+					// 🔴 A METHOD definition must not claim a bare alias either.
+					// `funcNames` is the table a BARE call site resolves through
+					// (resolveCallee's KIdent branch returns `name` as soon as
+					// `funcNames[name]` exists), so aliasing `int.div` to the bare
+					// key "div" made a plain `div(10, 2)` compile into the METHOD
+					// call `10.div(2)`. `int.div` returns `?int`, so `x = div(10, 2)`
+					// silently became an option (`some(5)` + one box/unbox) with no
+					// diagnostic; and when the user ALSO defined a top-level `div`,
+					// which of the two won depended on the order of pkg.Top — the
+					// same source printed `5` in 9 of 12 runs and `some(5)` in 3.
+					// A method is reachable ONLY through its dot form (`10.div(2)`,
+					// resolved by the KDot branch below); a bare name must mean a
+					// free function, or nothing.
+					if owner, ok := pkg.FuncOwners[bare]; ok && !n.Has(hir.FlagMethod) && owner == name[:dot] && builtin.FindBuiltinMethod(bare) == nil {
 						if _, exists := l.funcNames[bare]; !exists {
 							l.funcNames[bare] = id
 						}
@@ -5490,6 +5504,62 @@ func (l *lowerer) optionArmType(condID int32) TypeID {
 	return NoType
 }
 
+// bindUnnormalizedOptionArm binds `it` for a desugared option match whose HIR
+// was NOT normalized — no `if 1 { let __match_subj ?T = <subject>; ... }`
+// wrapper, so the arm block opens with a bare `it` instead of `let it`.
+//
+// Normalization happens in the parser only when it can resolve the subject's
+// type (parser.returnTypeFromCallExpr). A method call on a local whose type
+// never reached the side table fails that lookup: `raw = w.buf` is an
+// unannotated field read, so `let raw` carries no type, `raw.to-str()` returns
+// "", and the HIR keeps the raw shape
+//
+//	if (raw.to-str() == ok) { it } else { ... }
+//
+// Without this binding the ok arm's `it` resolved to nothing and the arm
+// silently produced a zero value (`s = raw.to-str(): { ok -> it }` gave an
+// empty str for a 6-byte buffer, while the same code with `raw []byte = w.buf`
+// worked because the annotation made the parser normalize).
+//
+// The subject has ALREADY been lowered as the condition's left operand, so we
+// reuse that MIR value instead of re-evaluating it: re-lowering would run a
+// side-effecting subject twice.
+func (l *lowerer) bindUnnormalizedOptionArm(condInst InstID) {
+	if condInst < 0 || int(condInst) >= len(l.mod.Insts) {
+		return
+	}
+	inst := l.mod.Inst(condInst)
+	if inst == nil || (inst.Op != OpEq && inst.Op != OpNe) || len(inst.Args) == 0 {
+		return
+	}
+	mv := inst.Args[0]
+	mt := l.valueTypeOf(mv)
+	oty := l.mod.Type(mt)
+	if oty == nil || oty.Kind != KindOption || oty.T == nil {
+		return
+	}
+	pt := l.b.Type(oty.T.ElemRaw())
+	if pt == NoType || pt == l.voidType {
+		return
+	}
+	// `it` is the arm's payload view: OpMove from ?T to T is the option peel
+	// (codegen clones the payload, the option keeps its own drop).
+	itV := l.b.Emit(OpMove, pt, []ValueID{mv}, "")
+	// Emit returns the VALUE id; the instruction that just produced it is the
+	// last one appended.
+	l.mod.Insts[InstID(len(l.mod.Insts)-1)].Transfer = l.transferForMoveInto(itV, mv)
+	if f := l.mod.Func(l.curFunc); f != nil {
+		f.LocalTypes[itV] = pt
+	}
+	if saved, ok := l.locals["it"]; ok {
+		l.armScoped = append(l.armScoped, armScopedBind{name: "it", saved: saved})
+	} else {
+		l.armScoped = append(l.armScoped, armScopedBind{name: "it", absent: true})
+	}
+	l.locals["it"] = itV
+	l.armOptionType = mt
+}
+
 func (l *lowerer) lowerIf(n *hir.Node) {
 	condID := l.slot(n.Id, "cond")
 	thenID := l.slot(n.Id, "then")
@@ -5541,6 +5611,10 @@ func (l *lowerer) lowerIf(n *hir.Node) {
 	// initBlk dominates both arms; it is where the capture slot's seed has to
 	// be stored (see the seeding block at the end of this function).
 	initBlk := l.b.CurBlock
+	// condInst is the instruction that produced the arm condition's value,
+	// kept in the outer scope so the then-branch can recover the matched
+	// subject from it (see bindUnnormalizedOptionArm).
+	var condInst InstID = -1
 	if condID != hir.NoID {
 		// An arm condition may be a tagged-enum variant pattern
 		// (`s: { circle(r) -> ... }`), which the parser desugars into an
@@ -5582,8 +5656,17 @@ func (l *lowerer) lowerIf(n *hir.Node) {
 			}
 		}
 		l.inArmCond = true
+		condBefore := len(l.mod.Insts)
 		c := l.lowerExpr(condID)
 		l.inArmCond = false
+		// Locate the instruction that PRODUCED the condition value; the
+		// unnormalized option arm recovers its matched subject from it.
+		for i := condBefore; i < len(l.mod.Insts); i++ {
+			if l.mod.Insts[i].Dst == c {
+				condInst = InstID(i)
+				break
+			}
+		}
 		l.armEnumPrefer = ""
 		if c != NoVal {
 			l.b.Terminate(OpCondBr, []ValueID{c}, []BlockID{thenBlk, elseBlk}, "")
@@ -5597,8 +5680,19 @@ func (l *lowerer) lowerIf(n *hir.Node) {
 	l.b.SetBlock(thenBlk)
 	if thenID != hir.NoID {
 		l.armSubjectID = hir.NoID
+		// Arm-scoped bindings (see lowerer.armScoped): restore the enclosing
+		// `locals` entries this arm's synthetic bindings shadowed as soon as
+		// the arm body ends, so a nested match cannot leak its payload out.
+		// Captured BEFORE the `it` binding below so that binding is arm-scoped
+		// too.
+		armScopedBase := len(l.armScoped)
 		if thenIsArm {
 			l.armOptionType = l.optionArmType(condID)
+		} else if l.slot(n.Id, "matched") != hir.NoID && l.slot(n.Id, "eq") != hir.NoID {
+			// Desugared option match whose HIR was NOT normalized (see
+			// bindUnnormalizedOptionArm). The arm body starts with a bare `it`
+			// instead of `let it = <subject>`, so nothing bound it.
+			l.bindUnnormalizedOptionArm(condInst)
 		}
 		// A NESTED match arm (matchDepth > 0 before the increment) rebinds the
 		// function-global `it` slot to its own subject — that rebinding is
@@ -5625,10 +5719,6 @@ func (l *lowerer) lowerIf(n *hir.Node) {
 		if thenIsArm {
 			l.matchDepth++
 		}
-		// Arm-scoped bindings (see lowerer.armScoped): restore the enclosing
-		// `locals` entries this arm's synthetic bindings shadowed as soon as
-		// the arm body ends, so a nested match cannot leak its payload out.
-		armScopedBase := len(l.armScoped)
 		// Element places an arm's `it` aliased (elemplace.go) die with the arm
 		// for the same reason.
 		armPlaceBase := len(l.armPlaces)
@@ -7958,10 +8048,10 @@ func (l *lowerer) lowerEmbedBinding(name string, data []byte) {
 	gv := l.b.Global(name, l.b.Type("[]byte"))
 	n := len(data)
 	for i := range l.mod.Globals {
-		// The data field is a REAL pointer, so the constant names the
-		// embedded global directly (opaque pointers make the [N x i8]
-		// element type irrelevant to the reference).
 		if l.mod.Globals[i].Init == gv {
+			// The data field is a REAL pointer, so the constant names the
+			// embedded global directly (opaque pointers make the [N x i8]
+			// element type irrelevant to the reference).
 			l.mod.Globals[i].ConstText = fmt.Sprintf(
 				"%%vec { i32 %d, i32 %d, i8* @.embed.%s }",
 				n, n, name)
@@ -8319,12 +8409,32 @@ func (l *lowerer) foldStructLitConst(initNode *hir.Node, raw, name string) strin
 		// A field that does not fold (or folds to a different LLVM type) keeps
 		// its zero value — `zeroinitializer` is a legal element constant for
 		// every type, so the enclosing struct literal stays well-formed.
+		//
+		// EXCEPT for an option, where all-zero means tag 0 = some(zero payload),
+		// not nil. A `?actor[T]` field would then read back as some(handle 0) —
+		// handle 0 being the root process. Spell the nil discriminant instead;
+		// same rule as seedMissingOptionFields on the runtime literal path.
 		if ct == "" || !strings.HasPrefix(ct, lt+" ") {
-			ct = lt + " zeroinitializer"
+			if ty.IsOptionRaw(f.TypeRaw) {
+				if nc := l.nilOptionConstText(f.TypeRaw); nc != "" {
+					ct = nc
+				}
+			}
+			if ct == "" || !strings.HasPrefix(ct, lt+" ") {
+				ct = lt + " zeroinitializer"
+			}
 		}
 		parts = append(parts, ct)
 	}
 	return fmt.Sprintf("%%%s { %s }", sanitize(key), strings.Join(parts, ", "))
+}
+
+// nilOptionConstText spells an option-typed constant with the NIL discriminant
+// (tag 1). The spelling lives on codegen (same file as the layout engine) so
+// the lowering-time and emission-time forms cannot drift; see
+// codegen.nilOptionConstText for why all-zero is wrong here.
+func (l *lowerer) nilOptionConstText(optRaw string) string {
+	return l.layoutCg().nilOptionConstText(optRaw)
 }
 
 // letInitNode returns the initializer expression of a top-level KLet — the
@@ -9165,6 +9275,32 @@ func (l *lowerer) scanReassignedNames(id int32) {
 				}
 				break
 			}
+		case hir.KMultiAssign:
+			// `a, b = f()` writes every target, but the KLet / KAssign cases
+			// above never see them: the targets live in `target` slots. Missing
+			// this made a result parameter whose only visible write was
+			// `v = -2` look like a single-assignment compile-time constant, so
+			// `v, w = pair()` followed by `ok = v >= 0` folded `v` back to -2
+			// and answered false for a run-time v of 1.
+			for _, c := range l.pkg.Children(cur) {
+				cn := l.pkg.Node(c)
+				if cn != nil && cn.Kind == hir.KSlot && l.pkg.Str(cn.S) == "target" {
+					l.noteWriteTarget(cn.First, writeCount)
+				}
+			}
+		case hir.KCall:
+			// The other multi-assign shape (`a, b = obj.m()`) is a KCall whose
+			// `fn` slot is the INNER call and whose `arg` slots are the LHS
+			// targets — see lowerMultiAssignCall. A plain call's `arg` slots are
+			// arguments, not writes, so only the nested-call shape counts; that
+			// is exactly the test lowerMultiAssignCall is reached under.
+			if fnID := l.slot(cur, "fn"); fnID != hir.NoID {
+				if fnn := l.pkg.Node(fnID); fnn != nil && fnn.Kind == hir.KCall {
+					for _, a := range l.slotArgs(cur, "arg") {
+						l.noteWriteTarget(a, writeCount)
+					}
+				}
+			}
 		}
 		for _, c := range l.pkg.Children(cur) {
 			stack = append(stack, c)
@@ -9172,6 +9308,28 @@ func (l *lowerer) scanReassignedNames(id int32) {
 	}
 	for nm, c := range writeCount {
 		if c > 1 {
+			l.reassignedNames[nm] = true
+		}
+	}
+}
+
+// noteWriteTarget counts one write to an assignment target, for
+// scanReassignedNames. Shared by the multi-assign shapes so they invalidate
+// constLocals exactly like the single-assign ones: a bare identifier is a
+// scalar write, while a field / element target mutates an aggregate and
+// disqualifies its ROOT name outright (same rule as the KAssign case).
+func (l *lowerer) noteWriteTarget(id int32, writeCount map[string]int) {
+	n := l.pkg.Node(id)
+	if n == nil {
+		return
+	}
+	switch n.Kind {
+	case hir.KIdent:
+		if nm := l.pkg.Str(n.S); nm != "" && nm != "_" {
+			writeCount[nm]++
+		}
+	case hir.KDot, hir.KIndex:
+		if nm := l.dotRootName(id); nm != "" {
 			l.reassignedNames[nm] = true
 		}
 	}
@@ -11900,8 +12058,40 @@ func (l *lowerer) lowerNilLit(n *hir.Node) ValueID {
 	v := l.b.EmitInt(OpConst, t, 0, "")
 	if tt := l.mod.Type(t); tt != nil && tt.Kind == KindOption {
 		l.bareVariant[v] = true
+		return v
+	}
+	// 非 option 上下文里的 `nil` 是**模式**，不是值：主语是聚合型别
+	// （vec / struct / enum / chan / actor）时，这个 i64 零与主语比较会发出
+	// 非法 IR —— `p []byte; p: { nil -> ... }` 实测就是
+	// `icmp eq i64 %vec, i64` 直接 linking failed（`?[]byte` 本身是好的，
+	// 坏的是「把非 option 主语当 option 匹配」）。标记成 plainVariantPattern，
+	// 外层 == / != 折叠成常量（false / true）。
+	//
+	// 语义依据：ok / err 走同一族折叠（见 lowerIdent 的 plainPattern 段），
+	// `tests/match.no` 的 `n: { err -> …; -> '' }`（n i64）与 `tests/fmt.no`
+	// 的 `fixed: { ok -> …; -> … }`（[3]u16）都把「裸变体关键字对普通值永不
+	// 匹配」钉住了。这里让 nil 与它们同口径 —— 之前只有 nil 漏了这步，
+	// 于是同一段语义在聚合主语上变成编译失败。回归：tests/match-nil-arm-plain-subject.no
+	if ht := l.typeHint; ht != NoType && ht != l.voidType {
+		if h := l.mod.Type(ht); h != nil && !nilCompareScalarKind(h.Kind) {
+			l.plainVariantPattern[v] = true
+		}
 	}
 	return v
+}
+
+// nilCompareScalarKind reports whether a `nil` pattern compared against a value
+// of kind k can be lowered as an ordinary scalar comparison. Scalars keep the
+// legacy behaviour (`x == nil` on a plain integer means `x == 0`); every
+// aggregate kind must go through the plainVariantPattern fold instead, because
+// `icmp eq <aggregate>, i64` is illegal IR. `str` is excluded too: lowerNilLit
+// returns an empty %str-long for it before reaching the fold.
+func nilCompareScalarKind(k TypeKind) bool {
+	switch k {
+	case KindInt, KindFloat, KindBool, KindChar, KindPtr, KindVoid, KindUnknown:
+		return true
+	}
+	return false
 }
 
 // canonStructRaw resolves a possibly-unqualified struct type name to the exact
@@ -12048,12 +12238,14 @@ func (l *lowerer) lowerStructLit(n *hir.Node) ValueID {
 	}
 	typ := l.b.Type(raw)
 	res := l.b.Emit(OpStructLit, typ, nil, raw)
+	given := make(map[string]bool, len(l.pkg.Children(n.Id)))
 	for _, fID := range l.pkg.Children(n.Id) {
 		fn := l.pkg.Node(fID)
 		if fn == nil || fn.Kind != hir.KStructField {
 			continue
 		}
 		fieldName := l.pkg.Str(fn.S)
+		given[fieldName] = true
 		var valID int32
 		for _, c := range l.pkg.Children(fID) {
 			valID = c
@@ -12098,7 +12290,51 @@ func (l *lowerer) lowerStructLit(n *hir.Node) ValueID {
 		// container cases it was written for still keep their suppression.
 		l.mod.Insts[sid].MovesArg = l.mod.SetFieldConsumesRHS(res, fieldName)
 	}
+	l.seedMissingOptionFields(res, raw, given)
 	return res
+}
+
+// seedMissingOptionFields writes `nil` into every OPTION-typed field the
+// literal did not mention.
+//
+// Why: OpStructLit zero-initialises the whole slot, and an option is
+// `{ i8 tag, payload }` with tag 0 = ok/some, 1 = nil (see layout.go's
+// optionTagOffset). All-zero therefore means some(zeroed payload) — NOT nil.
+// For `?i64` that is a harmless-looking some(0); for `?actor[T]` it is
+// some(handle 0), and handle 0 IS the root process, so a field nobody
+// assigned reads back as a live handle pointing at main. Chained actors
+// (`kid ?actor[link]`) then forward past the tail instead of stopping, which
+// shows up as a phantom `actor deadlock: 0 -> 1 -> 257 -> 0`.
+//
+// The language's canonical zero value for an option is stated as `nil`
+// (docs/docs/lang/code-style.md: the return path zero-fills untouched out
+// params with `nil` for options) — the literal path was the one place that
+// disagreed. This restores it, and it is exactly the instruction sequence a
+// hand-written `kid: nil` produces (option-typed OpConst -> emitConst emits
+// tag=1 + zeroed payload), so `x T{ f: nil }` and `x T{}` now agree.
+//
+// Residual (not covered here): a struct declared without a literal
+// (`x T` with no initialiser) is zeroed by the PROLOGUE, not by OpStructLit,
+// so its option fields still read some(zero). Same class of bug; fixing it
+// needs the owned-slot zero-fill to know the field layout. Tracked in
+// MEMORY-RISKS.md.
+func (l *lowerer) seedMissingOptionFields(res ValueID, structRaw string, given map[string]bool) {
+	key := l.mod.StructKeyOf(structRaw)
+	if key == "" {
+		return
+	}
+	for _, f := range l.mod.StructFields[key] {
+		if given[f.Name] || !ty.IsOptionRaw(f.TypeRaw) {
+			continue
+		}
+		t := l.b.Type(f.TypeRaw)
+		if tt := l.mod.Type(t); tt == nil || tt.Kind != KindOption {
+			continue
+		}
+		nv := l.b.EmitInt(OpConst, t, 0, "")
+		sid := l.b.EmitVoid(OpSetField, []ValueID{res, nv}, "")
+		l.mod.Insts[sid].Str = f.Name
+	}
 }
 
 // structFieldTypeRaw returns the declared nolang type string of fieldName on
@@ -12764,6 +13000,163 @@ func (l *lowerer) lowerDotRead(n *hir.Node) ValueID {
 	return v
 }
 
+// splitActorCallee 把被调者名 `actor[T].m` 拆成 (T, m)。
+//
+// 只在**整串**以 `actor[` 开头、且 `].` 之后还有内容时成立：`actor.spawn`
+// 这类模块调用走的是另一条路（`actor` 是模块名，不是句柄型别）。
+func splitActorCallee(name string) (elem, method string, ok bool) {
+	const prefix = "actor["
+	if !strings.HasPrefix(name, prefix) {
+		return "", "", false
+	}
+	i := strings.Index(name, "].")
+	if i <= len(prefix)-1 || i+2 >= len(name) {
+		return "", "", false
+	}
+	return strings.TrimSpace(name[len(prefix):i]), name[i+2:], true
+}
+
+// hasFunc 报告 funcNames 里是否有这个函数（生成物在合并后才进表）。
+func (l *lowerer) hasFunc(name string) bool {
+	_, ok := l.funcNames[name]
+	return ok
+}
+
+// actorElemOfRaw 解出 `actor[T]` 里的 T（保留原拼写）。不是句柄型别返回 ""。
+//
+// 与 checker 的 actorElemRaw 同一规则，但 MIR 侧只拿得到拼写（ty.Raw），
+// 所以就地剥前后缀，不建 ty.Type。
+func actorElemOfRaw(raw string) string {
+	raw = strings.TrimSpace(raw)
+	const prefix = "actor["
+	if !strings.HasPrefix(raw, prefix) || !strings.HasSuffix(raw, "]") {
+		return ""
+	}
+	return strings.TrimSpace(raw[len(prefix) : len(raw)-1])
+}
+
+// actorSendFuncName 与 src/build/actor_codec.go 的同名函数**必须逐字一致**：
+// 那边生成函数，这边拼调用目标。只做「点换短横线」一种规范化。
+func actorSendFuncName(elemRaw, method string) string {
+	return "actor-send-" + strings.ReplaceAll(elemRaw, ".", "-") + "-" + method
+}
+
+// actorSpawnTarget 把 `actor.spawn(v)` / `actor.spawn(v, o)` 落成
+// `actor-spawn-<T>` / `actor-spawn-<T>-opts`。
+//
+// T 只能从**第一个实参**的静态型别解出来（`spawn(counter{n:0})`），std 写不出
+// 泛型，所以生成端按类型各生成一份（见 build/actor_codec.go 的
+// actorSpawnFuncName / actorSpawnOptsFuncName）。
+//
+// 为什么用实参个数而不是「第二实参是不是 actor.opts」来选目标：型别判据要
+// 解 option / 别名 / 字面量的静态型别，而个数是语法层面确定的事实。用户写了
+// 第二个实参就必须是 opts —— 写成别的型别时 checker 会在参数型别上报错，
+// 不需要这里再猜一次。
+func (l *lowerer) actorSpawnTarget(callID int32) (string, bool) {
+	args := l.slotArgs(callID, "arg")
+	// 1 或 2 个实参；0 个（`actor.spawn()`）和 3 个以上都落回常规路径报
+	// unknown callee —— 静默取前两个实参比报错更难查。
+	if len(args) == 0 || len(args) > 2 {
+		return "", false
+	}
+	an := l.pkg.Node(args[0])
+	if an == nil {
+		return "", false
+	}
+	t := l.mod.Type(l.typeOfNode(an))
+	if t == nil || t.Raw == "" {
+		return "", false
+	}
+	name := "actor-spawn-" + strings.ReplaceAll(t.Raw, ".", "-")
+	if len(args) == 2 {
+		name += "-opts"
+	}
+	if !l.hasFunc(name) {
+		return "", false
+	}
+	return name, true
+}
+
+// actorLifecycleTarget 把 `actor.<op>(h)` 落成 `actor-<op>-<T>`。
+//
+// T 只能从**实参**的静态型别解出来（`actor.stop(c)` 里 `c` 是 `actor[counter]`），
+// std 写不出泛型，所以生成端按类型各生成一份（见 build/actor_codec.go 的
+// buildActorStopSource / buildActorSyncSource）。
+//
+// 为什么生命周期入口一律走 `actor.*` 命名空间而不是 `h.stop()`：`stop` /
+// `sync` / `wait` 都是用户可能自己定义的方法名，句柄上的方法分派 100% 属于
+// 用户（设计 §2.3）。这条约束在这里体现为「只认 `actor.` 前缀」。
+func (l *lowerer) actorLifecycleTarget(callID int32, op string) (string, bool) {
+	args := l.slotArgs(callID, "arg")
+	if len(args) == 0 {
+		return "", false
+	}
+	an := l.pkg.Node(args[0])
+	if an == nil {
+		return "", false
+	}
+	t := l.mod.Type(l.typeOfNode(an))
+	if t == nil {
+		return "", false
+	}
+	elem := actorElemOfRaw(t.Raw)
+	if elem == "" {
+		return "", false
+	}
+	name := "actor-" + op + "-" + strings.ReplaceAll(elem, ".", "-")
+	if !l.hasFunc(name) {
+		return "", false
+	}
+	return name, true
+}
+
+// ensureActorHandleFields 给 `actor[T]` 在 StructFields 里注册固定布局。
+//
+// 一个具名 LLVM 结构 `%actor-handle = { i64, i32, i32, i32, i32 }` 服务所有 T，但
+// StructFields 是按**拼写**索引的，所以每个 T 的拼写各注册一条。字段顺序
+// 必须与 emitStructTypes 的 %actor-handle 一致：id = 0, pid = 1, gen = 2,
+// node = 3, tmo = 4。
+func (l *lowerer) ensureActorHandleFields(raw string) {
+	if _, ok := l.mod.StructFields[raw]; ok {
+		return
+	}
+	l.mod.StructFields[raw] = []FieldInfo{
+		// id 是**层级 id**（u64，每层 8 位，见设计 §3.2），不是链路描述符。
+		// P1 曾把它声明成 `fd`（单跳没有路由，「发给谁」与「写哪条 fd」是
+		// 同一件事），P2 换成多跳后必须分开：id 描述「最终目标」，写哪条
+		// fd 由 actor-route.fd-for 按树形算出。
+		//
+		// 顺带解掉的另一个死结：`fd = i64` 是封闭 newtype，与 i64/u64 之间
+		// 没有隐式赋值，所以 id 是 fd 时 `actor[T]` 根本无法进线格式
+		// （句柄传递因此卡住）。id 改成 u64 之后这条路径就通了。
+		{Name: "id", TypeRaw: "u64", Tag: FieldTagInline},
+		// pid 是**本地子进程**的 pid，只有「本进程 fork 出来的」才有值：
+		// 远端节点上的 Actor、或从别处转来的句柄，pid 恒 0。它不进线格式
+		// （句柄本身在线格式里是 P1 之后的事），只服务 `actor.stop` /
+		// `actor.kill` / `actor.wait` —— 谁 fork 谁回收，pid 不留在本地就
+		// 只能靠 init 兜底，那等于长期漏僵尸。
+		// 声明成 u32 而不是 i64：pid_t 本来就是 i32，声明成 i64 只是把符号位
+		// 铺满高 32 位。收窄换来的 4 字节正好给 tmo，句柄因此**没有变大**
+		// （见 codegen.go 的 actorHandleFieldIndex）。
+		{Name: "pid", TypeRaw: "u32", Tag: FieldTagInline},
+		// gen：句柄来自哪个世代（P1 恒 1，restart 落地后每次重启 +1）。
+		{Name: "gen", TypeRaw: "u32", Tag: FieldTagInline},
+		// node：0 = 本节点（P1 只有 0，P5 多节点）。
+		{Name: "node", TypeRaw: "u32", Tag: FieldTagInline},
+		// tmo：call 逾时毫秒。0 = 不限，非 0 = 毫秒数。
+		//
+		// 为什么放在句柄里而不是每条 call 传参：逾时是 spawn 时由
+		// `actor.opts{call-timeout-ms}` 决定的**Actor 属性**，而 `h.m(args)`
+		// 的调用点看不到 opts（opts 只活在 spawn 那一行）。放句柄里是唯一
+		// 能让属性跟着句柄走的位置 —— 句柄转手给别的 Actor 时逾时也跟着走。
+		//
+		// 为什么 0 表示「不限」而不是 -1：字段是 u32，装不下 -1。把 -1 的
+		// 语义压成 0 之后，spawn 侧负责「opts 的 0（默认）→ 30000」与
+		// 「opts 的 -1 → 0」两次映射，发送侧只需要一次 `tmo == 0 -> 不限`。
+		{Name: "tmo", TypeRaw: "u32", Tag: FieldTagInline},
+	}
+}
+
 // lowerFieldReadOn reads `fieldName` off the value recvV.
 //
 // It is the shared tail of lowerDotRead (an explicit `recv.field` in HIR) and
@@ -12845,6 +13238,18 @@ func (l *lowerer) lowerFieldReadOn(recvV ValueID, fieldName string) (ValueID, bo
 		if ei := l.mod.TaggedEnums[q]; ei != nil {
 			return l.lowerEnumPayloadFieldRead(recvV, ei, fieldName)
 		}
+	}
+	// `actor[T]` 句柄：布局固定 `{id u64, gen u32, node u32}`（与 T 无关，
+	// 见 codegen 的 %actor-handle），但字段读/写是按「型别名 → 字段表」查的，
+	// 所以每个拼写（`actor[counter]` / `actor[db]`）都要有一条。注册之后
+	// `h.id` / `h.id = x` 直接走既有 struct 路径（GEP + load/store），不需要
+	// 为句柄单开一条指令。
+	//
+	// 为什么允许用户碰这三个字段：运行时自己要用（发消息前取链路、诊断时取 id），
+	// 而「生成代码」就是编译期注入的源码，没有「只给生成代码看」的可见性机制。
+	// 字段名与 `actor.id(h)` / `actor.node-of(h)` 一一对应，语义一致。
+	if ty.IsActorRaw(recvRaw) {
+		l.ensureActorHandleFields(recvRaw)
 	}
 	fields, ok := l.mod.StructFields[recvRaw]
 	if !ok {
@@ -13106,6 +13511,40 @@ func (l *lowerer) resolveCallee(n *hir.Node) (callee string, recvV ValueID) {
 	switch fnn.Kind {
 	case hir.KIdent:
 		name := l.pkg.Str(fnn.S)
+		// `actor[T]` 句柄上的方法 = 跨进程消息（设计 §2.2）。
+		//
+		// checker 已经做过两件事：把接收者解包成 T 去查签名（于是 `h.get()`
+		// 的型别是 `?i64` 而不是 `i64`），并把 HIR 里的被调者**扁平**成
+		// `actor[T].m`，句柄本身已经是第一个实参（见 a2.hir 的
+		// `ident s=actor[counter].inc` + `arg ident s=h`）。所以这里只做一件事：
+		// 把被调者换成编译期生成的发送函数，实参一个都不动。
+		//
+		// 判据只有「被调者是句柄方法」这一条 —— 有结果还是有参数、参数能不能
+		// 编码，全由生成端决定：有结果的方法生成 call 形，没结果的生成 cast 形。
+		// `#{local}` 方法不生成发送函数，于是落到下面的常规路径，由
+		// 「unknown callee actor[T].m」报错：本地方法本来就不该在句柄上调用。
+		if elem, method, ok := splitActorCallee(name); ok {
+			if send := actorSendFuncName(elem, method); l.hasFunc(send) {
+				return send, NoVal
+			}
+		}
+		// `actor.spawn(state)` / `actor.spawn(state, opts)`：T 只能从**实参**
+		// 推出来（`spawn(counter{n:0})`），std 写不出泛型，所以按类型生成
+		// `actor-spawn-<T>` / `actor-spawn-<T>-opts`（见 build/actor_codec.go
+		// 的 buildActorSpawnSource）。不是 `#{actor}` 结构体时落回常规路径，
+		// 由「unknown callee actor.spawn」报错。
+		if name == "actor.spawn" {
+			if spawn, ok := l.actorSpawnTarget(n.Id); ok {
+				return spawn, NoVal
+			}
+		}
+		// `actor.stop(h)` / `actor.sync(h)`：生命周期入口，T 同样只能从实参
+		// 的静态型别解出来（见 actorLifecycleTarget）。
+		if op, cut := strings.CutPrefix(name, "actor."); cut && (op == "stop" || op == "sync") {
+			if target, ok := l.actorLifecycleTarget(n.Id, op); ok {
+				return target, NoVal
+			}
+		}
 		// Callable alias (`@ <path>.<fn> <alias>`, global.no's
 		// `@ std/err.new err`): a BARE name that declares another module's
 		// function IS that function, so the call below becomes an ordinary call
@@ -13279,8 +13718,20 @@ func (l *lowerer) resolveCallee(n *hir.Node) (callee string, recvV ValueID) {
 		// registered `[]i64.test-len` to `[]t.test-len` (never defined) produced
 		// "unknown callee []t.test-len". This mirrors the concrete-name preference
 		// the KDot path applies at `if _, ok := l.funcNames[concrete]; ok`.
-		if _, ok := l.funcNames[name]; ok {
-			return name, NoVal
+		//
+		// ⚠️ A **dotless** name that resolves to a METHOD definition is NOT a
+		// valid call target: methods exist only in their dot form
+		// (`10.div(2)` → KDot). Accepting one here is how a bare `div(10, 2)`
+		// silently turned into `10.div(2)` (returning `?i64`) whenever the
+		// bare alias existed; see the funcNames registration note. Qualified
+		// names (`[]i64.test-len`, `pkg.Type.method`) keep the behaviour above.
+		if fid, ok := l.funcNames[name]; ok {
+			// A registered non-method is a free function even when its name contains
+			// a dot (prefixCollidingFunctions renames same-named module helpers to
+			// `module.helper` without turning them into methods).
+			if fn := l.pkg.Node(fid); fn == nil || !fn.Has(hir.FlagMethod) || strings.Contains(name, ".") {
+				return name, NoVal
+			}
 		}
 		if dot := strings.LastIndex(name, "."); dot > 0 {
 			mangled := sliceMangledName(name[:dot]) + "." + name[dot+1:]
@@ -13296,6 +13747,31 @@ func (l *lowerer) resolveCallee(n *hir.Node) (callee string, recvV ValueID) {
 		for _, c := range l.pkg.Children(fnID) {
 			recvID = c
 			break
+		}
+		// `actor.spawn(state)` / `actor.spawn(state, opts)`：T 只能从**实参**
+		// 推出来（`spawn(counter{n:0})`），std 写不出泛型，所以按类型生成
+		// `actor-spawn-<T>` / `actor-spawn-<T>-opts`（见 build/actor_codec.go
+		// 的 buildActorSpawnSource）。放在模块命名空间解析之前：`actor` 在这里
+		// 是模块名，不先拦就会被解析成 `actor.spawn` 这个不存在的函数。
+		if method == "spawn" {
+			if rn := l.pkg.Node(recvID); rn != nil && rn.Kind == hir.KIdent && l.pkg.Str(rn.S) == "actor" {
+				if _, bound := l.locals["actor"]; !bound {
+					if spawn, ok := l.actorSpawnTarget(n.Id); ok {
+						return spawn, NoVal
+					}
+				}
+			}
+		}
+		// `actor.stop(h)` / `actor.sync(h)`：生命周期入口。与上面两条同一个
+		// 判据（`actor` 在这里是模块名，不先拦就会被解析成不存在的函数）。
+		if method == "stop" || method == "sync" {
+			if rn := l.pkg.Node(recvID); rn != nil && rn.Kind == hir.KIdent && l.pkg.Str(rn.S) == "actor" {
+				if _, bound := l.locals["actor"]; !bound {
+					if target, ok := l.actorLifecycleTarget(n.Id, method); ok {
+						return target, NoVal
+					}
+				}
+			}
 		}
 		// Implicit receiver `.method()` used OUTSIDE a method body. The parser
 		// lowers a bare `.method(args)` to `self.method(args)` (see
@@ -13483,6 +13959,18 @@ func (l *lowerer) resolveCallee(n *hir.Node) (callee string, recvV ValueID) {
 		// view, which is already `T*` and is passed to `self` unchanged by
 		// emitCallBody's view branch.
 		recvTypeName = ty.StripViewRaw(recvTypeName)
+		// `actor[T]` 句柄上的方法 = 跨进程消息（设计 §2.2）。
+		//
+		// 这一条与 KIdent 分支里的同名逻辑是**同一件事的两条入口**：句柄来自
+		// 一个「parser 推不出型别」的绑定（如 match 臂里的 `c = it`）时，HIR
+		// 不会把 `c.inc(3)` 扁平成 `actor[T].inc`，仍是 DotExpression，接收者
+		// 型别到 MIR 才由 rv 定下来。两条入口必须同时存在 —— 只有一条时，
+		// 一半写法能编、另一半报 "unknown callee actor[T].m"。
+		if elem := actorElemOfRaw(recvTypeName); elem != "" {
+			if send := actorSendFuncName(elem, method); l.hasFunc(send) {
+				return send, rv
+			}
+		}
 		// A slice/array method that the builtin table supplies for a vec/array
 		// receiver must be emitted as that BUILTIN, not as a call to the generic
 		// stub (see sliceMethodBuiltin). Otherwise `v.len()` lowers to
@@ -16863,6 +17351,11 @@ func (l *lowerer) bindTarget(targetID int32, v ValueID) {
 	if nm == "_" {
 		return
 	}
+	// A multi-assign target is a WRITE, so any compile-time constant recorded
+	// for that name is stale from here on. scanReassignedNames catches the
+	// common (loop-body-reads-first) case up front; this half covers the
+	// straightforward ordering where the read follows the write.
+	delete(l.constLocals, nm)
 	if v == NoVal {
 		l.bindPlaceholder(targetID)
 		return

@@ -1,6 +1,6 @@
+; ═══════════════════════════════════════════════════════════════════
 ; asp — `no ast` dump 的規格表（module short name: asp）（**自動生成，不要手改**）
-...
-
+; ═══════════════════════════════════════════════════════════════════
 ;
 ; ⚠️ 模組短名 asp（<=3 字元，見設計文檔 §4.4）：跨模組寫 asp.tape()。
 ;
@@ -34,8 +34,7 @@
 ; ⚠️ 定義順序：本檔的函式彼此不呼叫，故順序無關；但呼叫方 ast.no
 ;    一律向後引用，故本檔必須先於 ast.no 被導入。
 
-; 指令 opcode
-...
+; ── 指令 opcode ──
 OP-HDR = 0
 OP-SCALAR = 1
 OP-COMMENTS = 2
@@ -52,8 +51,7 @@ OP-IMPLEMENTS = 12
 OP-ANNOTS = 13
 OP-MODULEDOC = 14
 
-; 純量出處（of）
-...
+; ── 純量出處（of）──
 OF-FIELD = 0
 OF-LEN = 1
 OF-TYPE = 2
@@ -63,8 +61,7 @@ OF-SPRINTF = 5
 OF-BARE = 6
 OF-LOCAL = 7
 
-; 純量渲染器（render）
-...
+; ── 純量渲染器（render）──
 R-STR = 0
 R-INT = 1
 R-FLOAT = 2
@@ -73,28 +70,40 @@ R-TYPE = 4
 R-NODE-STRING = 5
 R-LABEL-KIND = 6
 
-; 純量印出政策（policy）
-...
+; ── 純量印出政策（policy）──
 P-ALWAYS = 0
 P-NON-EMPTY = 1
 P-TRUE = 2
 P-NON-ZERO = 3
 P-COUNT = 4
 
-; 槽位上限（由生成器實測，供 ast.no 宣告 arena 用）
-...
+; ── 槽位上限（由生成器實測，供 ast.no 宣告 arena 用）──
 MAX-STR-SLOTS = 8
 MAX-COUNT-SLOTS = 2
-KIND-COUNT = 74
-STR-COUNT = 193
-INSTR-COUNT = 320
+KIND-COUNT = 79
+STR-COUNT = 204
+INSTR-COUNT = 344
 
 ; strs: 字串池（id 0 = 空字串，不在此列）
 strs = () (r []str) {
     r = [
         '',
-        'AnnotationArrayValue',
+        'ActorConfigItem',
         '',
+        'key',
+        'call',
+        'args',
+        'Value',
+        'Args',
+        'ActorSpawnStatement',
+        'name',
+        'template',
+        'config',
+        'Config',
+        'ActorType',
+        'inferred',
+        'Elem',
+        'AnnotationArrayValue',
         'elements',
         'Elements',
         'AnnotationBoolValue',
@@ -120,11 +129,8 @@ strs = () (r []str) {
         'wasSliceLiteral',
         'Size',
         'ArrayType',
-        'inferred',
-        'Elem',
         'AssignExpression',
         'Left',
-        'Value',
         'BlockMatchStatement',
         'subject',
         'Body',
@@ -138,7 +144,6 @@ strs = () (r []str) {
         'kind',
         'CallExpression',
         'fn',
-        'args',
         'Function',
         'Arguments',
         'CastExpression',
@@ -162,8 +167,9 @@ strs = () (r []str) {
         'property',
         'Receiver',
         'EmptyStatement',
+        'EntityConfigItem',
+        'EntityDeclStatement',
         'EnumDefinition',
-        'name',
         'values',
         'Values',
         'EnumValue',
@@ -291,482 +297,512 @@ strs = () (r []str) {
 ; tape: 扁平指令帶，每 5 個 i64 一條
 tape = () (r []i64) {
     r = [
-        0, 1, 1, 0, 2, 1, 4, 1,
-        1, 3, 4, 4, 1, 0, 0, 0,
-        5, 1, 0, 2, 1, 0, 3, 6,
-        2, 7, 6, 0, 0, 0, 0, 8,
-        1, 0, 2, 1, 0, 0, 6, 2,
-        0, 9, 1, 0, 2, 1, 0, 1,
-        6, 2, 0, 10, 1, 0, 2, 1,
-        2, 3, 0, 11, 1, 2, 3, 0,
-        16777228, 3, 13, 1, 0, 0, 3, 14,
-        1, 0, 0, 0, 15, 1, 0, 2,
-        1, 4, 1, 1, 16, 2, 0, 0,
-        0, 0, 13, 0, 0, 0, 0, 0,
-        17, 1, 0, 2, 1, 0, 0, 6,
-        2, 0, 18, 1, 0, 2, 1, 0,
-        0, 0, 19, 1, 4, 1, 1, 16777236,
-        5, 21, 0, 22, 0, 0, 23, 1,
-        0, 2, 1, 0, 5, 3, 24, 1,
-        4, 1, 1, 3, 1, 2, 3, 0,
-        16777241, 3, 26, 1, 0, 0, 4, 4,
-        0, 0, 0, 0, 27, 1, 0, 2,
-        1, 0, 5, 3, 24, 1, 2, 3,
-        0, 28, 3, 26, 1, 0, 0, 3,
-        29, 1, 0, 0, 0, 30, 0, 0,
-        2, 3, 31, 0, 0, 0, 3, 32,
-        0, 0, 0, 0, 33, 1, 0, 2,
-        1, 1, 0, 0, 34, 2, 0, 0,
-        0, 0, 3, 35, 1, 0, 0, 3,
-        36, 1, 0, 0, 0, 37, 1, 0,
-        2, 1, 2, 3, 0, 38, 2, 0,
-        0, 0, 0, 4, 39, 0, 0, 0,
-        11, 0, 0, 0, 0, 9, 0, 0,
-        0, 0, 10, 0, 0, 0, 0, 0,
-        40, 1, 0, 2, 1, 0, 3, 6,
-        2, 0, 41, 1, 0, 2, 1, 0,
-        0, 0, 42, 1, 0, 6, 4, 16777259,
-        2, 0, 0, 0, 0, 0, 44, 1,
-        0, 2, 1, 0, 5, 3, 45, 1,
-        4, 1, 1, 46, 3, 47, 0, 0,
-        0, 4, 48, 0, 0, 0, 0, 49,
-        1, 0, 2, 1, 1, 4, 2, 16777235,
-        3, 50, 1, 0, 0, 3, 51, 1,
-        0, 0, 0, 52, 0, 0, 2, 2,
-        0, 0, 0, 0, 3, 53, 1, 0,
-        0, 3, 32, 1, 0, 0, 0, 54,
-        1, 0, 2, 1, 2, 3, 0, 28,
-        3, 29, 1, 0, 0, 0, 55, 1,
-        0, 2, 1, 0, 0, 0, 56, 1,
-        1, 0, 0, 16777273, 0, 58, 0, 0,
-        2, 3, 59, 1, 0, 0, 0, 60,
-        0, 0, 2, 3, 61, 0, 0, 0,
-        3, 62, 0, 0, 0, 3, 63, 0,
-        0, 0, 0, 64, 1, 0, 2, 1,
-        0, 0, 0, 42, 1, 0, 6, 4,
-        16777259, 2, 0, 0, 0, 0, 0, 65,
-        1, 0, 2, 1, 0, 5, 3, 66,
-        1, 0, 0, 0, 67, 3, 68, 0,
-        0, 0, 0, 69, 0, 0, 2, 2,
-        0, 0, 0, 0, 0, 70, 1, 0,
-        2, 1, 0, 0, 0, 71, 1, 4,
-        1, 1, 16777288, 2, 0, 0, 0, 0,
-        4, 73, 1, 0, 0, 0, 74, 1,
-        0, 2, 1, 0, 0, 0, 71, 1,
-        0, 1, 5, 16777272, 1, 2, 3, 0,
-        33554507, 0, 76, 1, 0, 2, 1, 0,
-        0, 0, 77, 1, 0, 0, 0, 16777294,
-        1, 0, 0, 0, 33554511, 1, 2, 3,
-        0, 50331728, 2, 0, 0, 0, 0, 0,
-        81, 1, 1, 82, 3, 83, 1, 0,
-        0, 2, 0, 0, 0, 0, 0, 84,
-        1, 0, 2, 1, 0, 0, 0, 85,
-        1, 0, 0, 7, 16777287, 1, 4, 1,
-        1, 33554518, 1, 4, 1, 1, 50331735, 2,
-        0, 0, 0, 0, 4, 88, 1, 0,
-        0, 4, 89, 1, 0, 0, 0, 90,
-        1, 0, 2, 1, 0, 2, 5, 56,
-        1, 1, 0, 0, 16777273, 0, 91, 1,
-        0, 2, 1, 0, 0, 0, 42, 1,
-        2, 3, 0, 16777308, 1, 1, 0, 0,
-        33554525, 2, 0, 0, 0, 0, 3, 94,
-        1, 0, 0, 3, 61, 1, 0, 0,
-        3, 95, 1, 0, 0, 3, 96, 1,
-        0, 0, 3, 97, 1, 0, 0, 3,
-        35, 1, 0, 0, 0, 98, 1, 0,
-        2, 1, 0, 0, 0, 71, 1, 2,
-        3, 0, 16777315, 1, 2, 3, 0, 33554532,
-        1, 2, 3, 0, 50331749, 1, 1, 0,
-        0, 67108957, 1, 2, 3, 0, 83886182, 1,
-        1, 0, 0, 100663399, 1, 2, 3, 0,
-        117440616, 2, 0, 0, 0, 0, 6, 0,
-        0, 0, 0, 3, 35, 1, 0, 0,
-        0, 105, 0, 0, 2, 2, 0, 0,
+        0, 1, 1, 0, 2, 1, 0, 0,
+        0, 3, 1, 2, 3, 0, 16777220, 1,
+        4, 1, 1, 33554437, 3, 6, 1, 0,
+        0, 4, 7, 0, 0, 0, 0, 8,
+        1, 0, 2, 1, 0, 0, 7, 9,
+        1, 1, 0, 7, 16777226, 1, 4, 1,
+        1, 33554443, 2, 0, 0, 0, 0, 4,
+        12, 0, 0, 0, 0, 13, 1, 0,
+        2, 1, 2, 3, 0, 14, 3, 15,
+        1, 0, 0, 0, 16, 1, 0, 2,
+        1, 4, 1, 1, 17, 4, 18, 1,
+        0, 0, 0, 19, 1, 0, 2, 1,
+        0, 3, 6, 2, 7, 20, 0, 0,
+        0, 0, 22, 1, 0, 2, 1, 0,
+        0, 6, 2, 0, 23, 1, 0, 2,
+        1, 0, 1, 6, 2, 0, 24, 1,
+        0, 2, 1, 2, 3, 0, 25, 1,
+        2, 3, 0, 16777242, 3, 27, 1, 0,
+        0, 3, 28, 1, 0, 0, 0, 29,
+        1, 0, 2, 1, 4, 1, 1, 30,
+        2, 0, 0, 0, 0, 13, 0, 0,
+        0, 0, 0, 31, 1, 0, 2, 1,
+        0, 0, 6, 2, 0, 32, 1, 0,
+        2, 1, 0, 0, 0, 33, 1, 4,
+        1, 1, 16777250, 5, 35, 0, 36, 0,
+        0, 37, 1, 0, 2, 1, 0, 5,
+        3, 38, 1, 4, 1, 1, 17, 1,
+        2, 3, 0, 16777255, 3, 40, 1, 0,
+        0, 4, 18, 0, 0, 0, 0, 41,
+        1, 0, 2, 1, 0, 5, 3, 38,
+        1, 2, 3, 0, 14, 3, 40, 1,
+        0, 0, 3, 15, 1, 0, 0, 0,
+        42, 0, 0, 2, 3, 43, 0, 0,
+        0, 3, 6, 0, 0, 0, 0, 44,
+        1, 0, 2, 1, 1, 0, 0, 45,
+        2, 0, 0, 0, 0, 3, 46, 1,
+        0, 0, 3, 47, 1, 0, 0, 0,
+        48, 1, 0, 2, 1, 2, 3, 0,
+        49, 2, 0, 0, 0, 0, 4, 50,
+        0, 0, 0, 11, 0, 0, 0, 0,
+        9, 0, 0, 0, 0, 10, 0, 0,
+        0, 0, 0, 51, 1, 0, 2, 1,
+        0, 3, 6, 2, 0, 52, 1, 0,
+        2, 1, 0, 0, 0, 53, 1, 0,
+        6, 4, 16777270, 2, 0, 0, 0, 0,
+        0, 55, 1, 0, 2, 1, 0, 5,
+        3, 56, 1, 4, 1, 1, 5, 3,
+        57, 0, 0, 0, 4, 58, 0, 0,
+        0, 0, 59, 1, 0, 2, 1, 1,
+        4, 2, 16777249, 3, 60, 1, 0, 0,
+        3, 61, 1, 0, 0, 0, 62, 0,
+        0, 2, 2, 0, 0, 0, 0, 3,
+        63, 1, 0, 0, 3, 6, 1, 0,
+        0, 0, 64, 1, 0, 2, 1, 2,
+        3, 0, 14, 3, 15, 1, 0, 0,
+        0, 65, 1, 0, 2, 1, 0, 0,
+        0, 66, 1, 1, 0, 0, 16777283, 0,
+        68, 0, 0, 2, 3, 69, 1, 0,
+        0, 0, 70, 0, 0, 2, 3, 71,
+        0, 0, 0, 3, 72, 0, 0, 0,
+        3, 73, 0, 0, 0, 0, 74, 1,
+        0, 2, 1, 0, 0, 0, 53, 1,
+        0, 6, 4, 16777270, 2, 0, 0, 0,
+        0, 0, 75, 1, 0, 2, 1, 0,
+        5, 3, 76, 1, 0, 0, 0, 77,
+        3, 78, 0, 0, 0, 0, 79, 0,
+        0, 2, 2, 0, 0, 0, 0, 0,
+        80, 1, 0, 2, 1, 0, 0, 0,
+        3, 3, 6, 1, 0, 0, 0, 81,
+        1, 0, 2, 1, 0, 0, 7, 9,
+        1, 0, 0, 0, 16777270, 1, 4, 1,
+        1, 33554443, 2, 0, 0, 0, 0, 4,
+        12, 0, 0, 0, 0, 82, 1, 0,
+        2, 1, 0, 0, 0, 9, 1, 4,
+        1, 1, 16777299, 2, 0, 0, 0, 0,
+        4, 84, 1, 0, 0, 0, 85, 1,
+        0, 2, 1, 0, 0, 0, 9, 1,
+        0, 1, 5, 16777282, 1, 2, 3, 0,
+        33554518, 0, 87, 1, 0, 2, 1, 0,
+        0, 0, 88, 1, 0, 0, 0, 16777305,
+        1, 0, 0, 0, 33554522, 1, 2, 3,
+        0, 50331739, 2, 0, 0, 0, 0, 0,
+        92, 1, 1, 93, 3, 94, 1, 0,
+        0, 2, 0, 0, 0, 0, 0, 95,
+        1, 0, 2, 1, 0, 0, 0, 96,
+        1, 0, 0, 7, 16777225, 1, 4, 1,
+        1, 33554529, 1, 4, 1, 1, 50331746, 2,
+        0, 0, 0, 0, 4, 99, 1, 0,
+        0, 4, 100, 1, 0, 0, 0, 101,
+        1, 0, 2, 1, 0, 2, 5, 66,
+        1, 1, 0, 0, 16777283, 0, 102, 1,
+        0, 2, 1, 0, 0, 0, 53, 1,
+        2, 3, 0, 16777319, 1, 1, 0, 0,
+        33554536, 2, 0, 0, 0, 0, 3, 105,
+        1, 0, 0, 3, 71, 1, 0, 0,
+        3, 106, 1, 0, 0, 3, 107, 1,
+        0, 0, 3, 108, 1, 0, 0, 3,
+        46, 1, 0, 0, 0, 109, 1, 0,
+        2, 1, 0, 0, 0, 9, 1, 2,
+        3, 0, 16777326, 1, 2, 3, 0, 33554543,
+        1, 2, 3, 0, 50331760, 1, 1, 0,
+        0, 67108968, 1, 2, 3, 0, 83886193, 1,
+        1, 0, 0, 100663410, 1, 2, 3, 0,
+        117440627, 2, 0, 0, 0, 0, 6, 0,
+        0, 0, 0, 3, 46, 1, 0, 0,
+        0, 116, 0, 0, 2, 2, 0, 0,
         0, 0, 6, 0, 0, 0, 0, 3,
-        35, 1, 0, 0, 0, 106, 1, 0,
-        2, 1, 4, 1, 1, 86, 1, 4,
-        1, 1, 16777303, 4, 107, 1, 0, 0,
-        4, 89, 1, 0, 0, 0, 108, 0,
-        0, 2, 3, 83, 0, 0, 0, 0,
-        109, 1, 0, 2, 1, 0, 0, 0,
-        71, 1, 2, 3, 0, 16777326, 0, 111,
-        0, 0, 2, 3, 61, 0, 0, 0,
-        3, 62, 1, 0, 0, 3, 63, 1,
-        0, 0, 0, 112, 0, 0, 2, 3,
-        31, 0, 0, 0, 3, 113, 0, 0,
-        0, 0, 114, 1, 0, 2, 1, 0,
-        0, 0, 115, 3, 31, 0, 0, 0,
-        3, 116, 0, 0, 0, 0, 117, 1,
-        0, 2, 1, 0, 1, 5, 56, 1,
-        1, 0, 0, 16777273, 0, 118, 1, 0,
-        2, 1, 0, 0, 0, 71, 1, 4,
-        1, 1, 16777335, 12, 0, 0, 0, 0,
-        2, 0, 0, 0, 0, 5, 120, 0,
-        121, 0, 0, 122, 1, 0, 2, 1,
-        1, 0, 0, 123, 1, 1, 0, 0,
-        16777340, 1, 2, 3, 0, 33554557, 1, 2,
-        3, 0, 50331774, 3, 127, 1, 0, 0,
-        3, 128, 1, 0, 0, 0, 129, 1,
-        0, 2, 1, 0, 0, 0, 71, 1,
-        1, 4, 2, 19, 1, 0, 5, 7,
-        16777272, 1, 2, 3, 0, 16777346, 1, 2,
-        3, 0, 33554563, 1, 2, 3, 0, 50331780,
-        1, 2, 3, 0, 67108997, 1, 1, 0,
-        0, 83886214, 1, 1, 0, 0, 100663389, 2,
-        0, 0, 0, 0, 3, 51, 1, 0,
-        0, 3, 32, 1, 0, 0, 0, 135,
-        1, 0, 2, 1, 4, 1, 1, 136,
-        4, 137, 0, 1, 0, 3, 138, 1,
-        0, 0, 0, 139, 0, 0, 2, 3,
-        140, 1, 0, 0, 3, 32, 1, 0,
-        0, 0, 138, 1, 0, 2, 1, 2,
-        3, 0, 28, 3, 140, 1, 0, 0,
-        3, 32, 1, 0, 0, 0, 141, 1,
-        0, 2, 1, 4, 1, 1, 142, 1,
-        1, 0, 0, 16777309, 2, 0, 0, 0,
-        0, 4, 143, 0, 0, 0, 3, 32,
-        1, 0, 0, 0, 144, 1, 0, 2,
-        1, 0, 0, 0, 71, 1, 2, 3,
-        0, 16777244, 0, 145, 0, 0, 2, 0,
-        146, 0, 0, 2, 3, 51, 1, 0,
-        0, 0, 147, 1, 0, 2, 1, 0,
-        0, 0, 71, 1, 1, 4, 2, 19,
-        3, 51, 1, 0, 0, 0, 148, 0,
-        0, 2, 3, 51, 1, 0, 0, 0,
-        149, 1, 0, 2, 1, 0, 0, 0,
-        115, 3, 116, 0, 0, 0, 0, 150,
-        1, 0, 2, 1, 4, 1, 1, 151,
-        14, 0, 0, 0, 0, 4, 39, 0,
+        46, 1, 0, 0, 0, 117, 1, 0,
+        2, 1, 4, 1, 1, 97, 1, 4,
+        1, 1, 16777314, 4, 118, 1, 0, 0,
+        4, 100, 1, 0, 0, 0, 119, 0,
+        0, 2, 3, 94, 0, 0, 0, 0,
+        120, 1, 0, 2, 1, 0, 0, 0,
+        9, 1, 2, 3, 0, 16777337, 0, 122,
+        0, 0, 2, 3, 71, 0, 0, 0,
+        3, 72, 1, 0, 0, 3, 73, 1,
+        0, 0, 0, 123, 0, 0, 2, 3,
+        43, 0, 0, 0, 3, 124, 0, 0,
+        0, 0, 125, 1, 0, 2, 1, 0,
+        0, 0, 126, 3, 43, 0, 0, 0,
+        3, 127, 0, 0, 0, 0, 128, 1,
+        0, 2, 1, 0, 1, 5, 66, 1,
+        1, 0, 0, 16777283, 0, 129, 1, 0,
+        2, 1, 0, 0, 0, 9, 1, 4,
+        1, 1, 16777346, 12, 0, 0, 0, 0,
+        2, 0, 0, 0, 0, 5, 131, 0,
+        132, 0, 0, 133, 1, 0, 2, 1,
+        1, 0, 0, 134, 1, 1, 0, 0,
+        16777351, 1, 2, 3, 0, 33554568, 1, 2,
+        3, 0, 50331785, 3, 138, 1, 0, 0,
+        3, 139, 1, 0, 0, 0, 140, 1,
+        0, 2, 1, 0, 0, 0, 9, 1,
+        1, 4, 2, 33, 1, 0, 5, 7,
+        16777282, 1, 2, 3, 0, 16777357, 1, 2,
+        3, 0, 33554574, 1, 2, 3, 0, 50331791,
+        1, 2, 3, 0, 67109008, 1, 1, 0,
+        0, 83886225, 1, 1, 0, 0, 100663400, 2,
+        0, 0, 0, 0, 3, 61, 1, 0,
+        0, 3, 6, 1, 0, 0, 0, 146,
+        1, 0, 2, 1, 4, 1, 1, 147,
+        4, 148, 0, 1, 0, 3, 149, 1,
+        0, 0, 0, 150, 0, 0, 2, 3,
+        151, 1, 0, 0, 3, 6, 1, 0,
+        0, 0, 149, 1, 0, 2, 1, 2,
+        3, 0, 14, 3, 151, 1, 0, 0,
+        3, 6, 1, 0, 0, 0, 152, 1,
+        0, 2, 1, 4, 1, 1, 153, 1,
+        1, 0, 0, 16777320, 2, 0, 0, 0,
+        0, 4, 154, 0, 0, 0, 3, 6,
+        1, 0, 0, 0, 155, 1, 0, 2,
+        1, 0, 0, 0, 9, 1, 2, 3,
+        0, 16777230, 0, 156, 0, 0, 2, 0,
+        157, 0, 0, 2, 3, 61, 1, 0,
+        0, 0, 158, 1, 0, 2, 1, 0,
+        0, 0, 9, 1, 1, 4, 2, 33,
+        3, 61, 1, 0, 0, 0, 159, 0,
+        0, 2, 3, 61, 1, 0, 0, 0,
+        160, 1, 0, 2, 1, 0, 0, 0,
+        126, 3, 127, 0, 0, 0, 0, 161,
+        1, 0, 2, 1, 4, 1, 1, 162,
+        14, 0, 0, 0, 0, 4, 50, 0,
         0, 0, 8, 0, 0, 0, 0, 10,
-        0, 0, 0, 0, 0, 152, 1, 0,
-        2, 1, 0, 5, 3, 153, 1, 0,
-        5, 3, 16777370, 1, 2, 3, 0, 11,
-        1, 2, 3, 0, 16777228, 3, 13, 1,
-        0, 0, 3, 14, 1, 0, 0, 0,
-        155, 1, 0, 2, 1, 0, 0, 0,
-        156, 1, 1, 0, 0, 16777373, 0, 158,
-        1, 1, 2, 3, 159, 1, 0, 0,
-        2, 0, 0, 0, 0, 0, 160, 0,
-        0, 2, 3, 31, 0, 0, 0, 3,
-        127, 1, 0, 0, 0, 161, 1, 0,
-        2, 1, 4, 1, 1, 3, 4, 4,
-        0, 0, 0, 0, 162, 1, 0, 2,
-        1, 2, 3, 0, 28, 3, 29, 1,
-        0, 0, 0, 163, 1, 0, 2, 1,
-        0, 0, 0, 56, 1, 1, 0, 0,
-        16777273, 0, 164, 1, 0, 2, 1, 0,
-        0, 0, 71, 1, 4, 1, 1, 16777381,
-        1, 4, 1, 1, 33554452, 2, 0, 0,
-        0, 0, 4, 21, 1, 0, 0, 0,
+        0, 0, 0, 0, 0, 163, 1, 0,
+        2, 1, 0, 5, 3, 164, 1, 0,
+        5, 3, 16777381, 1, 2, 3, 0, 25,
+        1, 2, 3, 0, 16777242, 3, 27, 1,
+        0, 0, 3, 28, 1, 0, 0, 0,
         166, 1, 0, 2, 1, 0, 0, 0,
-        71, 1, 1, 4, 2, 19, 1, 3,
-        1, 0, 16777383, 1, 2, 3, 0, 33554600,
-        1, 2, 3, 0, 50331817, 1, 2, 3,
-        0, 67109034, 3, 51, 1, 0, 0, 3,
-        32, 1, 0, 0, 0, 171, 1, 0,
-        2, 1, 0, 0, 0, 19, 1, 4,
-        1, 1, 16777236, 4, 21, 1, 0, 0,
-        0, 172, 1, 0, 2, 1, 4, 1,
-        1, 173, 2, 0, 0, 0, 0, 3,
-        174, 1, 0, 0, 5, 175, 0, 176,
-        0, 0, 177, 1, 0, 2, 1, 0,
-        0, 0, 71, 1, 2, 3, 0, 16777394,
-        1, 4, 1, 1, 33554611, 2, 0, 0,
-        0, 0, 4, 180, 1, 0, 0, 0,
-        181, 1, 0, 2, 1, 0, 0, 0,
-        71, 1, 1, 4, 2, 19, 1, 3,
-        1, 0, 16777398, 1, 4, 1, 1, 33554452,
-        3, 51, 1, 0, 0, 5, 21, 0,
-        183, 0, 0, 184, 1, 0, 2, 1,
-        0, 0, 0, 71, 1, 1, 4, 2,
-        19, 2, 0, 0, 0, 0, 3, 51,
-        1, 0, 0, 3, 185, 1, 0, 0,
-        0, 186, 1, 0, 2, 1, 4, 1,
-        1, 187, 4, 188, 0, 0, 0, 0,
-        189, 1, 0, 2, 1, 0, 0, 7,
-        71, 2, 0, 0, 0, 0, 3, 190,
-        1, 0, 0, 3, 32, 1, 0, 0,
-        0, 191, 1, 0, 2, 1, 0, 0,
-        0, 77, 1, 0, 0, 0, 16777294, 1,
-        0, 0, 0, 33554511, 1, 2, 3, 0,
-        50331728, 2, 0, 0, 0, 0, 0, 192,
-        0, 0, 2, 3, 51, 1, 0, 0,
+        167, 1, 1, 0, 0, 16777384, 0, 169,
+        1, 1, 2, 3, 170, 1, 0, 0,
+        2, 0, 0, 0, 0, 0, 171, 0,
+        0, 2, 3, 43, 0, 0, 0, 3,
+        138, 1, 0, 0, 0, 172, 1, 0,
+        2, 1, 4, 1, 1, 17, 4, 18,
+        0, 0, 0, 0, 173, 1, 0, 2,
+        1, 2, 3, 0, 14, 3, 15, 1,
+        0, 0, 0, 174, 1, 0, 2, 1,
+        0, 0, 0, 66, 1, 1, 0, 0,
+        16777283, 0, 175, 1, 0, 2, 1, 0,
+        0, 0, 9, 1, 4, 1, 1, 16777392,
+        1, 4, 1, 1, 33554466, 2, 0, 0,
+        0, 0, 4, 35, 1, 0, 0, 0,
+        177, 1, 0, 2, 1, 0, 0, 0,
+        9, 1, 1, 4, 2, 33, 1, 3,
+        1, 0, 16777394, 1, 2, 3, 0, 33554611,
+        1, 2, 3, 0, 50331828, 1, 2, 3,
+        0, 67109045, 3, 61, 1, 0, 0, 3,
+        6, 1, 0, 0, 0, 182, 1, 0,
+        2, 1, 0, 0, 0, 33, 1, 4,
+        1, 1, 16777250, 4, 35, 1, 0, 0,
+        0, 183, 1, 0, 2, 1, 4, 1,
+        1, 184, 2, 0, 0, 0, 0, 3,
+        185, 1, 0, 0, 5, 186, 0, 187,
+        0, 0, 188, 1, 0, 2, 1, 0,
+        0, 0, 9, 1, 2, 3, 0, 16777405,
+        1, 4, 1, 1, 33554622, 2, 0, 0,
+        0, 0, 4, 191, 1, 0, 0, 0,
+        192, 1, 0, 2, 1, 0, 0, 0,
+        9, 1, 1, 4, 2, 33, 1, 3,
+        1, 0, 16777409, 1, 4, 1, 1, 33554466,
+        3, 61, 1, 0, 0, 5, 35, 0,
+        194, 0, 0, 195, 1, 0, 2, 1,
+        0, 0, 0, 9, 1, 1, 4, 2,
+        33, 2, 0, 0, 0, 0, 3, 61,
+        1, 0, 0, 3, 196, 1, 0, 0,
+        0, 197, 1, 0, 2, 1, 4, 1,
+        1, 198, 4, 199, 0, 0, 0, 0,
+        200, 1, 0, 2, 1, 0, 0, 7,
+        9, 2, 0, 0, 0, 0, 3, 201,
+        1, 0, 0, 3, 6, 1, 0, 0,
+        0, 202, 1, 0, 2, 1, 0, 0,
+        0, 88, 1, 0, 0, 0, 16777305, 1,
+        0, 0, 0, 33554522, 1, 2, 3, 0,
+        50331739, 2, 0, 0, 0, 0, 0, 203,
+        0, 0, 2, 3, 61, 1, 0, 0,
     ]
 }
 
 ; kinds: 每 4 個 i64 一種節點 (name-id, first, num, reserved)
 kinds = () (r []i64) {
     r = [
-        0, 0, 0, 0, 1, 0, 3, 0,
-        5, 3, 2, 0, 7, 5, 1, 0,
-        8, 6, 2, 0, 9, 8, 2, 0,
-        10, 10, 5, 0, 15, 15, 4, 0,
-        17, 19, 2, 0, 18, 21, 4, 0,
-        23, 25, 6, 0, 27, 31, 5, 0,
-        30, 36, 3, 0, 33, 39, 5, 0,
-        37, 44, 7, 0, 40, 51, 2, 0,
-        41, 53, 4, 0, 44, 57, 5, 0,
-        49, 62, 4, 0, 52, 66, 4, 0,
-        54, 70, 3, 0, 55, 73, 3, 0,
-        58, 76, 2, 0, 60, 78, 4, 0,
-        64, 82, 4, 0, 65, 86, 4, 0,
-        69, 90, 2, 0, 70, 92, 5, 0,
-        74, 97, 4, 0, 76, 101, 6, 0,
-        81, 107, 3, 0, 84, 110, 8, 0,
-        90, 118, 3, 0, 91, 121, 11, 0,
-        98, 132, 12, 0, 105, 144, 4, 0,
-        106, 148, 5, 0, 108, 153, 2, 0,
-        109, 155, 3, 0, 111, 158, 4, 0,
-        112, 162, 3, 0, 114, 165, 4, 0,
-        117, 169, 3, 0, 118, 172, 6, 0,
-        122, 178, 7, 0, 129, 185, 13, 0,
-        135, 198, 4, 0, 139, 202, 3, 0,
-        138, 205, 4, 0, 141, 209, 6, 0,
-        144, 215, 3, 0, 145, 218, 1, 0,
-        146, 219, 2, 0, 147, 221, 4, 0,
-        148, 225, 2, 0, 149, 227, 3, 0,
-        150, 230, 6, 0, 152, 236, 7, 0,
-        155, 243, 3, 0, 158, 246, 3, 0,
-        160, 249, 3, 0, 161, 252, 3, 0,
-        162, 255, 3, 0, 163, 258, 3, 0,
-        164, 261, 6, 0, 166, 267, 9, 0,
-        171, 276, 4, 0, 172, 280, 5, 0,
-        177, 285, 6, 0, 181, 291, 7, 0,
-        184, 298, 6, 0, 186, 304, 3, 0,
-        189, 307, 5, 0, 191, 312, 6, 0,
-        192, 318, 2, 0,
+        0, 0, 0, 0, 1, 0, 6, 0,
+        8, 6, 6, 0, 13, 12, 3, 0,
+        16, 15, 3, 0, 19, 18, 2, 0,
+        21, 20, 1, 0, 22, 21, 2, 0,
+        23, 23, 2, 0, 24, 25, 5, 0,
+        29, 30, 4, 0, 31, 34, 2, 0,
+        32, 36, 4, 0, 37, 40, 6, 0,
+        41, 46, 5, 0, 42, 51, 3, 0,
+        44, 54, 5, 0, 48, 59, 7, 0,
+        51, 66, 2, 0, 52, 68, 4, 0,
+        55, 72, 5, 0, 59, 77, 4, 0,
+        62, 81, 4, 0, 64, 85, 3, 0,
+        65, 88, 3, 0, 68, 91, 2, 0,
+        70, 93, 4, 0, 74, 97, 4, 0,
+        75, 101, 4, 0, 79, 105, 2, 0,
+        80, 107, 3, 0, 81, 110, 6, 0,
+        82, 116, 5, 0, 85, 121, 4, 0,
+        87, 125, 6, 0, 92, 131, 3, 0,
+        95, 134, 8, 0, 101, 142, 3, 0,
+        102, 145, 11, 0, 109, 156, 12, 0,
+        116, 168, 4, 0, 117, 172, 5, 0,
+        119, 177, 2, 0, 120, 179, 3, 0,
+        122, 182, 4, 0, 123, 186, 3, 0,
+        125, 189, 4, 0, 128, 193, 3, 0,
+        129, 196, 6, 0, 133, 202, 7, 0,
+        140, 209, 13, 0, 146, 222, 4, 0,
+        150, 226, 3, 0, 149, 229, 4, 0,
+        152, 233, 6, 0, 155, 239, 3, 0,
+        156, 242, 1, 0, 157, 243, 2, 0,
+        158, 245, 4, 0, 159, 249, 2, 0,
+        160, 251, 3, 0, 161, 254, 6, 0,
+        163, 260, 7, 0, 166, 267, 3, 0,
+        169, 270, 3, 0, 171, 273, 3, 0,
+        172, 276, 3, 0, 173, 279, 3, 0,
+        174, 282, 3, 0, 175, 285, 6, 0,
+        177, 291, 9, 0, 182, 300, 4, 0,
+        183, 304, 5, 0, 188, 309, 6, 0,
+        192, 315, 7, 0, 195, 322, 6, 0,
+        197, 328, 3, 0, 200, 331, 5, 0,
+        202, 336, 6, 0, 203, 342, 2, 0,
     ]
 }
 
-; 節點種類 id
-...
-
+; ── 節點種類 id ──
 ; 命名照 tok.no 的風格：大寫 + 中劃線，跨模組寫 asp.K-IDENTIFIER。
-K-ANNOTATION-ARRAY-VALUE = 1
-K-ANNOTATION-BOOL-VALUE = 2
-K-ANNOTATION-ENTRY = 3
-K-ANNOTATION-IDENT-VALUE = 4
-K-ANNOTATION-INT-VALUE = 5
-K-ANNOTATION-RANGE-VALUE = 6
-K-ANNOTATION-STATEMENT = 7
-K-ANNOTATION-STRING-VALUE = 8
-K-ANNOTATION-STRUCT-VALUE = 9
-K-ARRAY-LITERAL = 10
-K-ARRAY-TYPE = 11
-K-ASSIGN-EXPRESSION = 12
-K-BLOCK-MATCH-STATEMENT = 13
-K-BLOCK-STATEMENT = 14
-K-BOOLEAN-LITERAL = 15
-K-BREAK-STATEMENT = 16
-K-CALL-EXPRESSION = 17
-K-CAST-EXPRESSION = 18
-K-CHAN-SEND-STATEMENT = 19
-K-CHAN-TYPE = 20
-K-CHAR-LITERAL = 21
-K-CO-EXPRESSION = 22
-K-CONDITIONAL-EXPRESSION = 23
-K-CONTINUE-STATEMENT = 24
-K-DOT-EXPRESSION = 25
-K-EMPTY-STATEMENT = 26
-K-ENUM-DEFINITION = 27
-K-ENUM-VALUE = 28
-K-EXPORT-STATEMENT = 29
-K-EXPRESSION-STATEMENT = 30
-K-EXTERN-STATEMENT = 31
-K-FLOAT-LITERAL = 32
-K-FOR-STATEMENT = 33
-K-FUNCTION-DEFINITION = 34
-K-FUNCTION-LITERAL = 35
-K-FUNCTION-TYPE = 36
-K-GROUPED-EXPRESSION = 37
-K-IDENTIFIER = 38
-K-IF-EXPRESSION = 39
-K-INDEX-EXPRESSION = 40
-K-INFIX-EXPRESSION = 41
-K-INTEGER-LITERAL = 42
-K-INTERFACE-DEFINITION = 43
-K-ITERATION-EXPR = 44
-K-LET-STATEMENT = 45
-K-MAP-LITERAL = 46
-K-MAP-PAIR = 47
-K-MAP-TYPE = 48
-K-MULTI-ASSIGN-STATEMENT = 49
-K-NAMED-TYPE = 50
-K-NIL-LITERAL = 51
-K-NULLABLE-TYPE = 52
-K-PARAMETER = 53
-K-POINTER-TYPE = 54
-K-PREFIX-EXPRESSION = 55
-K-PROGRAM = 56
-K-RANGE-EXPRESSION = 57
-K-REGEX-LITERAL = 58
-K-RETURN-STATEMENT = 59
-K-SLICE-EXPRESSION = 60
-K-SLICE-LITERAL = 61
-K-SLICE-TYPE = 62
-K-STRING-LITERAL = 63
-K-STRUCT-DEFINITION = 64
-K-STRUCT-FIELD = 65
-K-STRUCT-LITERAL = 66
-K-SURFACE-MATCH = 67
-K-TAGGED-ENUM-DEFINITION = 68
-K-TAGGED-ENUM-VARIANT = 69
-K-TYPE-ALIAS = 70
-K-UNION-TYPE = 71
-K-UNWRAP-ASSIGN-STATEMENT = 72
-K-USE-STATEMENT = 73
-K-VIEW-TYPE = 74
+K-ACTOR-CONFIG-ITEM = 1
+K-ACTOR-SPAWN-STATEMENT = 2
+K-ACTOR-TYPE = 3
+K-ANNOTATION-ARRAY-VALUE = 4
+K-ANNOTATION-BOOL-VALUE = 5
+K-ANNOTATION-ENTRY = 6
+K-ANNOTATION-IDENT-VALUE = 7
+K-ANNOTATION-INT-VALUE = 8
+K-ANNOTATION-RANGE-VALUE = 9
+K-ANNOTATION-STATEMENT = 10
+K-ANNOTATION-STRING-VALUE = 11
+K-ANNOTATION-STRUCT-VALUE = 12
+K-ARRAY-LITERAL = 13
+K-ARRAY-TYPE = 14
+K-ASSIGN-EXPRESSION = 15
+K-BLOCK-MATCH-STATEMENT = 16
+K-BLOCK-STATEMENT = 17
+K-BOOLEAN-LITERAL = 18
+K-BREAK-STATEMENT = 19
+K-CALL-EXPRESSION = 20
+K-CAST-EXPRESSION = 21
+K-CHAN-SEND-STATEMENT = 22
+K-CHAN-TYPE = 23
+K-CHAR-LITERAL = 24
+K-CO-EXPRESSION = 25
+K-CONDITIONAL-EXPRESSION = 26
+K-CONTINUE-STATEMENT = 27
+K-DOT-EXPRESSION = 28
+K-EMPTY-STATEMENT = 29
+K-ENTITY-CONFIG-ITEM = 30
+K-ENTITY-DECL-STATEMENT = 31
+K-ENUM-DEFINITION = 32
+K-ENUM-VALUE = 33
+K-EXPORT-STATEMENT = 34
+K-EXPRESSION-STATEMENT = 35
+K-EXTERN-STATEMENT = 36
+K-FLOAT-LITERAL = 37
+K-FOR-STATEMENT = 38
+K-FUNCTION-DEFINITION = 39
+K-FUNCTION-LITERAL = 40
+K-FUNCTION-TYPE = 41
+K-GROUPED-EXPRESSION = 42
+K-IDENTIFIER = 43
+K-IF-EXPRESSION = 44
+K-INDEX-EXPRESSION = 45
+K-INFIX-EXPRESSION = 46
+K-INTEGER-LITERAL = 47
+K-INTERFACE-DEFINITION = 48
+K-ITERATION-EXPR = 49
+K-LET-STATEMENT = 50
+K-MAP-LITERAL = 51
+K-MAP-PAIR = 52
+K-MAP-TYPE = 53
+K-MULTI-ASSIGN-STATEMENT = 54
+K-NAMED-TYPE = 55
+K-NIL-LITERAL = 56
+K-NULLABLE-TYPE = 57
+K-PARAMETER = 58
+K-POINTER-TYPE = 59
+K-PREFIX-EXPRESSION = 60
+K-PROGRAM = 61
+K-RANGE-EXPRESSION = 62
+K-REGEX-LITERAL = 63
+K-RETURN-STATEMENT = 64
+K-SLICE-EXPRESSION = 65
+K-SLICE-LITERAL = 66
+K-SLICE-TYPE = 67
+K-STRING-LITERAL = 68
+K-STRUCT-DEFINITION = 69
+K-STRUCT-FIELD = 70
+K-STRUCT-LITERAL = 71
+K-SURFACE-MATCH = 72
+K-TAGGED-ENUM-DEFINITION = 73
+K-TAGGED-ENUM-VARIANT = 74
+K-TYPE-ALIAS = 75
+K-UNION-TYPE = 76
+K-UNWRAP-ASSIGN-STATEMENT = 77
+K-USE-STATEMENT = 78
+K-VIEW-TYPE = 79
 
 ; kind-name: 節點種類 id → 型別名（供 <unknown> 與除錯用）
 kind-name = (id i64) (r str) {
     r = id: {
-        1 -> 'AnnotationArrayValue'
+        1 -> 'ActorConfigItem'
 
-        2 -> 'AnnotationBoolValue'
+        2 -> 'ActorSpawnStatement'
 
-        3 -> 'AnnotationEntry'
+        3 -> 'ActorType'
 
-        4 -> 'AnnotationIdentValue'
+        4 -> 'AnnotationArrayValue'
 
-        5 -> 'AnnotationIntValue'
+        5 -> 'AnnotationBoolValue'
 
-        6 -> 'AnnotationRangeValue'
+        6 -> 'AnnotationEntry'
 
-        7 -> 'AnnotationStatement'
+        7 -> 'AnnotationIdentValue'
 
-        8 -> 'AnnotationStringValue'
+        8 -> 'AnnotationIntValue'
 
-        9 -> 'AnnotationStructValue'
+        9 -> 'AnnotationRangeValue'
 
-        10 -> 'ArrayLiteral'
+        10 -> 'AnnotationStatement'
 
-        11 -> 'ArrayType'
+        11 -> 'AnnotationStringValue'
 
-        12 -> 'AssignExpression'
+        12 -> 'AnnotationStructValue'
 
-        13 -> 'BlockMatchStatement'
+        13 -> 'ArrayLiteral'
 
-        14 -> 'BlockStatement'
+        14 -> 'ArrayType'
 
-        15 -> 'BooleanLiteral'
+        15 -> 'AssignExpression'
 
-        16 -> 'BreakStatement'
+        16 -> 'BlockMatchStatement'
 
-        17 -> 'CallExpression'
+        17 -> 'BlockStatement'
 
-        18 -> 'CastExpression'
+        18 -> 'BooleanLiteral'
 
-        19 -> 'ChanSendStatement'
+        19 -> 'BreakStatement'
 
-        20 -> 'ChanType'
+        20 -> 'CallExpression'
 
-        21 -> 'CharLiteral'
+        21 -> 'CastExpression'
 
-        22 -> 'CoExpression'
+        22 -> 'ChanSendStatement'
 
-        23 -> 'ConditionalExpression'
+        23 -> 'ChanType'
 
-        24 -> 'ContinueStatement'
+        24 -> 'CharLiteral'
 
-        25 -> 'DotExpression'
+        25 -> 'CoExpression'
 
-        26 -> 'EmptyStatement'
+        26 -> 'ConditionalExpression'
 
-        27 -> 'EnumDefinition'
+        27 -> 'ContinueStatement'
 
-        28 -> 'EnumValue'
+        28 -> 'DotExpression'
 
-        29 -> 'ExportStatement'
+        29 -> 'EmptyStatement'
 
-        30 -> 'ExpressionStatement'
+        30 -> 'EntityConfigItem'
 
-        31 -> 'ExternStatement'
+        31 -> 'EntityDeclStatement'
 
-        32 -> 'FloatLiteral'
+        32 -> 'EnumDefinition'
 
-        33 -> 'ForStatement'
+        33 -> 'EnumValue'
 
-        34 -> 'FunctionDefinition'
+        34 -> 'ExportStatement'
 
-        35 -> 'FunctionLiteral'
+        35 -> 'ExpressionStatement'
 
-        36 -> 'FunctionType'
+        36 -> 'ExternStatement'
 
-        37 -> 'GroupedExpression'
+        37 -> 'FloatLiteral'
 
-        38 -> 'Identifier'
+        38 -> 'ForStatement'
 
-        39 -> 'IfExpression'
+        39 -> 'FunctionDefinition'
 
-        40 -> 'IndexExpression'
+        40 -> 'FunctionLiteral'
 
-        41 -> 'InfixExpression'
+        41 -> 'FunctionType'
 
-        42 -> 'IntegerLiteral'
+        42 -> 'GroupedExpression'
 
-        43 -> 'InterfaceDefinition'
+        43 -> 'Identifier'
 
-        44 -> 'IterationExpr'
+        44 -> 'IfExpression'
 
-        45 -> 'LetStatement'
+        45 -> 'IndexExpression'
 
-        46 -> 'MapLiteral'
+        46 -> 'InfixExpression'
 
-        47 -> 'MapPair'
+        47 -> 'IntegerLiteral'
 
-        48 -> 'MapType'
+        48 -> 'InterfaceDefinition'
 
-        49 -> 'MultiAssignStatement'
+        49 -> 'IterationExpr'
 
-        50 -> 'NamedType'
+        50 -> 'LetStatement'
 
-        51 -> 'NilLiteral'
+        51 -> 'MapLiteral'
 
-        52 -> 'NullableType'
+        52 -> 'MapPair'
 
-        53 -> 'Parameter'
+        53 -> 'MapType'
 
-        54 -> 'PointerType'
+        54 -> 'MultiAssignStatement'
 
-        55 -> 'PrefixExpression'
+        55 -> 'NamedType'
 
-        56 -> 'Program'
+        56 -> 'NilLiteral'
 
-        57 -> 'RangeExpression'
+        57 -> 'NullableType'
 
-        58 -> 'RegexLiteral'
+        58 -> 'Parameter'
 
-        59 -> 'ReturnStatement'
+        59 -> 'PointerType'
 
-        60 -> 'SliceExpression'
+        60 -> 'PrefixExpression'
 
-        61 -> 'SliceLiteral'
+        61 -> 'Program'
 
-        62 -> 'SliceType'
+        62 -> 'RangeExpression'
 
-        63 -> 'StringLiteral'
+        63 -> 'RegexLiteral'
 
-        64 -> 'StructDefinition'
+        64 -> 'ReturnStatement'
 
-        65 -> 'StructField'
+        65 -> 'SliceExpression'
 
-        66 -> 'StructLiteral'
+        66 -> 'SliceLiteral'
 
-        67 -> 'SurfaceMatch'
+        67 -> 'SliceType'
 
-        68 -> 'TaggedEnumDefinition'
+        68 -> 'StringLiteral'
 
-        69 -> 'TaggedEnumVariant'
+        69 -> 'StructDefinition'
 
-        70 -> 'TypeAlias'
+        70 -> 'StructField'
 
-        71 -> 'UnionType'
+        71 -> 'StructLiteral'
 
-        72 -> 'UnwrapAssignStatement'
+        72 -> 'SurfaceMatch'
 
-        73 -> 'UseStatement'
+        73 -> 'TaggedEnumDefinition'
 
-        74 -> 'ViewType'
+        74 -> 'TaggedEnumVariant'
+
+        75 -> 'TypeAlias'
+
+        76 -> 'UnionType'
+
+        77 -> 'UnwrapAssignStatement'
+
+        78 -> 'UseStatement'
+
+        79 -> 'ViewType'
 
         -> 'UNKNOWN-KIND'
     }
@@ -775,153 +811,163 @@ kind-name = (id i64) (r str) {
 ; kind-id: 型別名 → 節點種類 id（找不到回 0）
 kind-id = (name str) (r i64) {
     r = name: {
-        'AnnotationArrayValue' -> 1
+        'ActorConfigItem' -> 1
 
-        'AnnotationBoolValue' -> 2
+        'ActorSpawnStatement' -> 2
 
-        'AnnotationEntry' -> 3
+        'ActorType' -> 3
 
-        'AnnotationIdentValue' -> 4
+        'AnnotationArrayValue' -> 4
 
-        'AnnotationIntValue' -> 5
+        'AnnotationBoolValue' -> 5
 
-        'AnnotationRangeValue' -> 6
+        'AnnotationEntry' -> 6
 
-        'AnnotationStatement' -> 7
+        'AnnotationIdentValue' -> 7
 
-        'AnnotationStringValue' -> 8
+        'AnnotationIntValue' -> 8
 
-        'AnnotationStructValue' -> 9
+        'AnnotationRangeValue' -> 9
 
-        'ArrayLiteral' -> 10
+        'AnnotationStatement' -> 10
 
-        'ArrayType' -> 11
+        'AnnotationStringValue' -> 11
 
-        'AssignExpression' -> 12
+        'AnnotationStructValue' -> 12
 
-        'BlockMatchStatement' -> 13
+        'ArrayLiteral' -> 13
 
-        'BlockStatement' -> 14
+        'ArrayType' -> 14
 
-        'BooleanLiteral' -> 15
+        'AssignExpression' -> 15
 
-        'BreakStatement' -> 16
+        'BlockMatchStatement' -> 16
 
-        'CallExpression' -> 17
+        'BlockStatement' -> 17
 
-        'CastExpression' -> 18
+        'BooleanLiteral' -> 18
 
-        'ChanSendStatement' -> 19
+        'BreakStatement' -> 19
 
-        'ChanType' -> 20
+        'CallExpression' -> 20
 
-        'CharLiteral' -> 21
+        'CastExpression' -> 21
 
-        'CoExpression' -> 22
+        'ChanSendStatement' -> 22
 
-        'ConditionalExpression' -> 23
+        'ChanType' -> 23
 
-        'ContinueStatement' -> 24
+        'CharLiteral' -> 24
 
-        'DotExpression' -> 25
+        'CoExpression' -> 25
 
-        'EmptyStatement' -> 26
+        'ConditionalExpression' -> 26
 
-        'EnumDefinition' -> 27
+        'ContinueStatement' -> 27
 
-        'EnumValue' -> 28
+        'DotExpression' -> 28
 
-        'ExportStatement' -> 29
+        'EmptyStatement' -> 29
 
-        'ExpressionStatement' -> 30
+        'EntityConfigItem' -> 30
 
-        'ExternStatement' -> 31
+        'EntityDeclStatement' -> 31
 
-        'FloatLiteral' -> 32
+        'EnumDefinition' -> 32
 
-        'ForStatement' -> 33
+        'EnumValue' -> 33
 
-        'FunctionDefinition' -> 34
+        'ExportStatement' -> 34
 
-        'FunctionLiteral' -> 35
+        'ExpressionStatement' -> 35
 
-        'FunctionType' -> 36
+        'ExternStatement' -> 36
 
-        'GroupedExpression' -> 37
+        'FloatLiteral' -> 37
 
-        'Identifier' -> 38
+        'ForStatement' -> 38
 
-        'IfExpression' -> 39
+        'FunctionDefinition' -> 39
 
-        'IndexExpression' -> 40
+        'FunctionLiteral' -> 40
 
-        'InfixExpression' -> 41
+        'FunctionType' -> 41
 
-        'IntegerLiteral' -> 42
+        'GroupedExpression' -> 42
 
-        'InterfaceDefinition' -> 43
+        'Identifier' -> 43
 
-        'IterationExpr' -> 44
+        'IfExpression' -> 44
 
-        'LetStatement' -> 45
+        'IndexExpression' -> 45
 
-        'MapLiteral' -> 46
+        'InfixExpression' -> 46
 
-        'MapPair' -> 47
+        'IntegerLiteral' -> 47
 
-        'MapType' -> 48
+        'InterfaceDefinition' -> 48
 
-        'MultiAssignStatement' -> 49
+        'IterationExpr' -> 49
 
-        'NamedType' -> 50
+        'LetStatement' -> 50
 
-        'NilLiteral' -> 51
+        'MapLiteral' -> 51
 
-        'NullableType' -> 52
+        'MapPair' -> 52
 
-        'Parameter' -> 53
+        'MapType' -> 53
 
-        'PointerType' -> 54
+        'MultiAssignStatement' -> 54
 
-        'PrefixExpression' -> 55
+        'NamedType' -> 55
 
-        'Program' -> 56
+        'NilLiteral' -> 56
 
-        'RangeExpression' -> 57
+        'NullableType' -> 57
 
-        'RegexLiteral' -> 58
+        'Parameter' -> 58
 
-        'ReturnStatement' -> 59
+        'PointerType' -> 59
 
-        'SliceExpression' -> 60
+        'PrefixExpression' -> 60
 
-        'SliceLiteral' -> 61
+        'Program' -> 61
 
-        'SliceType' -> 62
+        'RangeExpression' -> 62
 
-        'StringLiteral' -> 63
+        'RegexLiteral' -> 63
 
-        'StructDefinition' -> 64
+        'ReturnStatement' -> 64
 
-        'StructField' -> 65
+        'SliceExpression' -> 65
 
-        'StructLiteral' -> 66
+        'SliceLiteral' -> 66
 
-        'SurfaceMatch' -> 67
+        'SliceType' -> 67
 
-        'TaggedEnumDefinition' -> 68
+        'StringLiteral' -> 68
 
-        'TaggedEnumVariant' -> 69
+        'StructDefinition' -> 69
 
-        'TypeAlias' -> 70
+        'StructField' -> 70
 
-        'UnionType' -> 71
+        'StructLiteral' -> 71
 
-        'UnwrapAssignStatement' -> 72
+        'SurfaceMatch' -> 72
 
-        'UseStatement' -> 73
+        'TaggedEnumDefinition' -> 73
 
-        'ViewType' -> 74
+        'TaggedEnumVariant' -> 74
+
+        'TypeAlias' -> 75
+
+        'UnionType' -> 76
+
+        'UnwrapAssignStatement' -> 77
+
+        'UseStatement' -> 78
+
+        'ViewType' -> 79
 
         -> 0
     }

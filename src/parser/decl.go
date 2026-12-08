@@ -1500,8 +1500,48 @@ func (p *Parser) parseStructDefinition() Statement {
 				p.nextToken()
 			}
 			if p.currentToken.Type == lexer.IDENT || p.currentToken.Type == lexer.PTR {
+				// `?actor[T]` / `&actor[T]`：前綴已消耗，內層照句柄型別解析。
+				if p.currentToken.Literal == "actor" && p.peekToken.Type == lexer.LBRACKET {
+					at, ok := p.parseActorType()
+					if !ok {
+						return nil
+					}
+					var ft Type = at
+					if strings.HasPrefix(prefix, "?") {
+						ft = &NullableType{Token: typeTok, Type: at}
+					}
+					field.Type = ft
+				} else {
+					typeStr := p.currentToken.Literal
+					p.nextToken()
+					for p.currentToken.Type == lexer.DOT {
+						typeStr += "."
+						p.nextToken()
+						if p.currentToken.Type == lexer.IDENT {
+							typeStr += p.currentToken.Literal
+							p.nextToken()
+						}
+					}
+					field.Type = buildType(prefix+typeStr, typeTok)
+				}
+			} else {
+				p.saveErrorf("bbv2nbtt", "line %d, column %d: expected field type after %q, got %s instead",
+					p.currentToken.Line, p.currentToken.Column, prefix, p.currentToken.Type.String())
+				return nil
+			}
+		} else if p.currentToken.Type == lexer.IDENT || p.currentToken.Type == lexer.PTR {
+			// 句柄欄位：`peer actor[counter]`。`actor` 在欄位型別位置緊跟 `[`
+			// 才是句柄型別，其餘（`actor.foo` 等）走下面的普通型別名分支。
+			if p.currentToken.Literal == "actor" && p.peekToken.Type == lexer.LBRACKET {
+				if at, ok := p.parseActorType(); ok {
+					field.Type = at
+				}
+			} else {
+				// 普通类型定义 (including ptr keyword)
 				typeStr := p.currentToken.Literal
-				p.nextToken()
+				typeTok := p.currentToken
+				p.nextToken() // 跳过 type
+				// Support dotted/qualified type names: sql.result, etc.
 				for p.currentToken.Type == lexer.DOT {
 					typeStr += "."
 					p.nextToken()
@@ -1510,27 +1550,8 @@ func (p *Parser) parseStructDefinition() Statement {
 						p.nextToken()
 					}
 				}
-				field.Type = buildType(prefix+typeStr, typeTok)
-			} else {
-				p.saveErrorf("bbv2nbtt", "line %d, column %d: expected field type after %q, got %s instead",
-					p.currentToken.Line, p.currentToken.Column, prefix, p.currentToken.Type.String())
-				return nil
+				field.Type = buildType(typeStr, typeTok)
 			}
-		} else if p.currentToken.Type == lexer.IDENT || p.currentToken.Type == lexer.PTR {
-			// 普通类型定义 (including ptr keyword)
-			typeStr := p.currentToken.Literal
-			typeTok := p.currentToken
-			p.nextToken() // 跳过 type
-			// Support dotted/qualified type names: sql.result, etc.
-			for p.currentToken.Type == lexer.DOT {
-				typeStr += "."
-				p.nextToken()
-				if p.currentToken.Type == lexer.IDENT {
-					typeStr += p.currentToken.Literal
-					p.nextToken()
-				}
-			}
-			field.Type = buildType(typeStr, typeTok)
 		} else if p.currentToken.Type == lexer.COLON {
 			// colon syntax: "field : type" or "field : value" (struct literal)
 			p.nextToken() // 跳过 COLON

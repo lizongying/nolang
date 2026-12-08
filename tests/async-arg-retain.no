@@ -136,19 +136,6 @@ test-share-loop = () {
             co first-into(ch, a)
         }
 
-        {
-            m-opt = a[1]: {
-                ok -> it
-
-                -> 0
-            }
-            m-opt: {
-                ok -> m = it
-
-                ->
-            }
-        }
-
         n = take-i64(ch)
 
         #{overflow=wrap}

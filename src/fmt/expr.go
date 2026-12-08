@@ -105,6 +105,12 @@ func (f *formatter) formatExpression(expr parser.Expression) {
 		f.write(")")
 	case *parser.CoExpression:
 		f.write("co ")
+		// 具名形态：`co j work(ch)` / `co k { ... }`。名字后面的空格是必需的，
+		// 否则 `co j{` 会被读成一个 IDENT（`coj`）。
+		if e.Name != nil {
+			f.write(e.Name.Value)
+			f.write(" ")
+		}
 		// `co { ... }` — the closure form. The AST holds it as `co` + a
 		// zero-parameter FunctionLiteral, so the parenthesised spelling
 		// (`co () { ... }`) would be a faithful but wrong round-trip: the

@@ -30,13 +30,16 @@ func init() {
 	})
 
 	// process-waitpid: wait for child process
-	// Returns exit code (0-255)
+	// Returns exit code (0-255), or -1 when waitpid itself fails (ECHILD, EINTR,
+	// bad pid). The -1 case must be distinguishable from a clean exit: before
+	// this contract existed the failure path read an uninitialised status slot
+	// and reported 0, so "wait failed" looked exactly like "child exited fine".
 	BuiltinMethodList = append(BuiltinMethodList, BuiltinMethod{
 		ReceiverType: ReceiverGlobal,
 		MethodName:   "process-waitpid",
 		Params:       []parser.Type{parser.TypeI64, parser.TypeI64},
 		Return:       []parser.Type{parser.TypeI64},
-		Doc:          "Wait for child process. Returns exit code (WEXITSTATUS)",
+		Doc:          "Wait for child process. Returns exit code (WEXITSTATUS), or -1 if the wait itself failed",
 		ForwardFunc:  "process-waitpid",
 	})
 

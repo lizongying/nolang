@@ -108,6 +108,13 @@ func (p *Parser) LowerSurface(program *Program) {
 		p.prog = program
 	}
 
+	// `ac` 必须在 match 降糖之前展开：它自己的状态字面量与块体里可能含
+	// SurfaceMatch，展开后那些子节点仍要经过本轮 lowerProgram。
+	// 顺序有依赖：ac 的配置块可以从 actor 模板继承 meta / opts，所以模板
+	// 必须在展开之前收集完毕。
+	p.applyEntityTemplates(program)
+	p.expandActorSpawns(program)
+
 	p.lowerProgram(program)
 	// S1 flip (2026-10-17): the default pipeline now KEEPS *SurfaceMatch nodes
 	// intact. The match is no longer expanded here — instead:
@@ -221,6 +228,575 @@ func (p *Parser) lowerProgram(prog *Program) {
 	// 仍走原展開（lowerUnwrapAssignToIndex）。
 	l := &lowerer{p: p, visited: map[uintptr]bool{}, declaredLocals: map[string]bool{}, deferMatchDesugar: true, skipSugarExpand: true}
 	l.walk(reflect.ValueOf(prog))
+}
+
+// applyEntityTemplates 收集顶层模板（`coroutine(...)` / `actor(...)`）并把
+// `coroutine` 的配置贴到用到它的每个 `co` 上。
+//
+// 为什么不在解析时做：模板可能声明在 `co` 之后（Nolang 不要求声明先于使用），
+// 而 `co` 是表达式、解析时就已定形。放到 LowerSurface 里做两遍 —— 先扫顶层
+// 收集模板，再走一遍整棵树给 CoExpression 打标记 —— 顺序就无关了。
+//
+// 目前只消费 `cancel-on-leave` 一项：它是唯一会改变**代码形状**的配置（组尾
+// 多插一条 cancel）。其余键（`name` / `stack-bytes`）是诊断与保留项，不产生
+// 节点。actor 模板本身不在这里消费，它由 expandActorGroup 读取。
+func (p *Parser) applyEntityTemplates(prog *Program) {
+	if prog == nil {
+		return
+	}
+	cancelOnLeave := map[string]bool{}
+	p.entityTemplates = map[string]*EntityDeclStatement{}
+	for _, st := range prog.Statements {
+		ed, ok := st.(*EntityDeclStatement)
+		if !ok || ed.Name == nil {
+			continue
+		}
+		if prev, dup := p.entityTemplates[ed.Name.Value]; dup {
+			p.errorf(ed.Token, "entdup01", "E_ENTITY_DUP",
+				"'%s' is already declared as a %s template", ed.Name.Value, prev.Kind)
+			continue
+		}
+		p.entityTemplates[ed.Name.Value] = ed
+		if ed.Kind != "coroutine" {
+			continue
+		}
+		for _, it := range ed.Config {
+			if it.Key != "cancel-on-leave" {
+				continue
+			}
+			bl, isBool := it.Value.(*BooleanLiteral)
+			if !isBool {
+				p.errorf(it.Token, "entcfg1d", "E_ENTITY_UNKNOWN_CONFIG",
+					"'cancel-on-leave' takes true or false")
+				continue
+			}
+			if bl.Value {
+				cancelOnLeave[ed.Name.Value] = true
+			}
+		}
+	}
+	if len(cancelOnLeave) == 0 {
+		return
+	}
+	visited := map[uintptr]bool{}
+	var walk func(v reflect.Value)
+	walk = func(v reflect.Value) {
+		if !v.IsValid() {
+			return
+		}
+		switch v.Kind() {
+		case reflect.Ptr:
+			if v.IsNil() || !v.CanInterface() {
+				return
+			}
+			ptr := v.Pointer()
+			if visited[ptr] {
+				return
+			}
+			visited[ptr] = true
+			if co, ok := v.Interface().(*CoExpression); ok && co.Name != nil {
+				if cancelOnLeave[co.Name.Value] {
+					co.CancelOnLeave = true
+				}
+			}
+			walk(v.Elem())
+		case reflect.Interface:
+			if v.IsNil() {
+				return
+			}
+			walk(v.Elem())
+		case reflect.Struct:
+			for i := 0; i < v.NumField(); i++ {
+				if f := v.Field(i); f.CanInterface() {
+					walk(f)
+				}
+			}
+		case reflect.Slice:
+			for i := 0; i < v.Len(); i++ {
+				if e := v.Index(i); e.CanInterface() {
+					walk(e)
+				}
+			}
+		}
+	}
+	walk(reflect.ValueOf(prog))
+}
+
+// renameGroupBindings 实现设计文档 §6 的「组内绑定不外泄」：
+// 把 `awy` 组里用户命名的绑定（`ac h ...` 的 `h`、`co j ...` 的 `j`）alpha
+// 重命名成 `__ag<N>_<原名>`，并把**组内**对该名字的引用同步改写。
+//
+// 为什么这么做而不是在 checker 里加「块作用域」：
+//
+//   - checker 现在根本不读 `BlockStatement.IsAwaitGroup`（`awy` 在 checker 眼里
+//     就是普通块），要支持组作用域就得引进一套新的作用域规则，影响面远大于
+//     一次重命名；
+//   - 重命名之后，组外写 `h.add(1)` 自然变成「未定义标识符」，报错落点正好是
+//     用户写错的那一行 —— 不需要新的诊断码，也不会误伤「组外另有一个同名局部
+//     变量」这种合法写法（那个局部变量活在另一个块里，重命名后互不相干）。
+//
+// 重命名的方向是「组内的名字变长」，不是「组外的引用报错」：组外那个 `h`
+// 保持原样，`no ast` / `no fmt` 看到的用户代码不变（fmt 走 SkipLowering，
+// 压根不经过这里）。
+//
+// 为什么 N 用全局单调计数器而不是行号：同一行可以有多个组（`awy { ... } awy { ... }`），
+// 行号会撞；计数器单调保证组间不撞，`__` 前缀保证不与用户标识符撞。
+func (p *Parser) renameGroupBindings(bs *BlockStatement) {
+	if bs == nil || len(bs.Statements) == 0 {
+		return
+	}
+	renames := map[string]string{}
+	record := func(name *Identifier) {
+		if name == nil || name.Value == "" {
+			return
+		}
+		if _, dup := renames[name.Value]; dup {
+			// 同名二次绑定：`co` 有 E_CO_NAME_CONFLICT 把关，`ac` 同名在
+			// 组里本来就会被后一条覆盖。保持首个映射即可，别把一个名字
+			// 拆成两个新名字 —— 那会让组内引用只认得后者。
+			return
+		}
+		p.entityBindSeq++
+		orig := name.Value
+		name.Value = fmt.Sprintf("__ag%d_%s", p.entityBindSeq, orig)
+		renames[orig] = name.Value
+		if p.entityOrigName == nil {
+			p.entityOrigName = map[*Identifier]string{}
+		}
+		p.entityOrigName[name] = orig
+	}
+	// 收集阶段：只看本组自己的 `ac` / `co`，**不进嵌套 awy 组** —— 嵌套组有
+	// 自己的作用域，由外层 walk 单独处理（否则同一名字会被包两层前缀）。
+	p.collectGroupNames(bs.Statements, record)
+	if len(renames) == 0 {
+		return
+	}
+	p.rewriteIdents(bs.Statements, renames, map[uintptr]bool{})
+}
+
+// collectGroupNames 在组内语句里找出所有「用户命名的绑定」并回调 record。
+// 嵌套的 awy 组整棵跳过（见 renameGroupBindings 的说明）。
+func (p *Parser) collectGroupNames(root interface{}, record func(*Identifier)) {
+	if root == nil {
+		return
+	}
+	visited := map[uintptr]bool{}
+	var walk func(v reflect.Value)
+	walk = func(v reflect.Value) {
+		if !v.IsValid() {
+			return
+		}
+		switch v.Kind() {
+		case reflect.Ptr:
+			if v.IsNil() || !v.CanInterface() {
+				return
+			}
+			ptr := v.Pointer()
+			if visited[ptr] {
+				return
+			}
+			visited[ptr] = true
+			switch n := v.Interface().(type) {
+			case *ActorSpawnStatement:
+				record(n.Name)
+				return
+			case *CoExpression:
+				record(n.Name)
+				// 块形式 `co j { ... }` 里可能还有嵌套的 co：继续走。
+				walk(v.Elem())
+				return
+			case *BlockStatement:
+				if n.IsAwaitGroup {
+					return
+				}
+			}
+			walk(v.Elem())
+		case reflect.Interface:
+			if v.IsNil() {
+				return
+			}
+			walk(v.Elem())
+		case reflect.Struct:
+			for i := 0; i < v.NumField(); i++ {
+				if f := v.Field(i); f.CanInterface() {
+					walk(f)
+				}
+			}
+		case reflect.Slice:
+			for i := 0; i < v.Len(); i++ {
+				if e := v.Index(i); e.CanInterface() {
+					walk(e)
+				}
+			}
+		}
+	}
+	walk(reflect.ValueOf(root))
+}
+
+// rewriteIdents 把子树里所有 `*Identifier` 从旧名改成新名。
+//
+// 遮蔽处理：进入一个**自己声明了同名局部**的块时，把该名字从映射里摘掉再往下走
+// —— 块内那个 `h` 是新变量，不是组里的绑定，改了就是张冠李戴。
+// 判定「声明」只看直接子语句的 LetStatement / MultiAssignStatement 目标 /
+// FunctionDefinition，不做控制流敏感分析：组内遮蔽一个 actor 句柄本来就不是
+// 值得支持的写法，估宽一点（宁可少改）比猜错方向安全。
+func (p *Parser) rewriteIdents(root interface{}, renames map[string]string, visited map[uintptr]bool) {
+	if root == nil || len(renames) == 0 {
+		return
+	}
+	var walk func(v reflect.Value, rn map[string]string)
+	walk = func(v reflect.Value, rn map[string]string) {
+		if !v.IsValid() || len(rn) == 0 {
+			return
+		}
+		switch v.Kind() {
+		case reflect.Ptr:
+			if v.IsNil() || !v.CanInterface() {
+				return
+			}
+			ptr := v.Pointer()
+			if visited[ptr] {
+				return
+			}
+			visited[ptr] = true
+			if id, ok := v.Interface().(*Identifier); ok {
+				if nn, hit := rn[id.Value]; hit {
+					id.Value = nn
+				}
+				return
+			}
+			if bs, ok := v.Interface().(*BlockStatement); ok {
+				if shadowed := declaredNames(bs); len(shadowed) > 0 {
+					copied := false
+					var next map[string]string
+					for name := range shadowed {
+						if _, hit := rn[name]; hit {
+							if !copied {
+								next = make(map[string]string, len(rn))
+								for k, v := range rn {
+									next[k] = v
+								}
+								copied = true
+							}
+							delete(next, name)
+						}
+					}
+					if copied {
+						rn = next
+					}
+				}
+			}
+			walk(v.Elem(), rn)
+		case reflect.Interface:
+			if v.IsNil() {
+				return
+			}
+			walk(v.Elem(), rn)
+		case reflect.Struct:
+			for i := 0; i < v.NumField(); i++ {
+				if f := v.Field(i); f.CanInterface() {
+					walk(f, rn)
+				}
+			}
+		case reflect.Slice:
+			for i := 0; i < v.Len(); i++ {
+				if e := v.Index(i); e.CanInterface() {
+					walk(e, rn)
+				}
+			}
+		}
+	}
+	walk(reflect.ValueOf(root), renames)
+}
+
+// declaredNames 返回一个块**直接**声明出来的名字集合（用于遮蔽判定）。
+func declaredNames(bs *BlockStatement) map[string]bool {
+	if bs == nil || len(bs.Statements) == 0 {
+		return nil
+	}
+	out := map[string]bool{}
+	for _, st := range bs.Statements {
+		switch s := st.(type) {
+		case *LetStatement:
+			if s.Name != nil && s.Name.Value != "" {
+				out[s.Name.Value] = true
+			}
+		case *MultiAssignStatement:
+			for _, t := range s.Targets {
+				if id, ok := t.(*Identifier); ok && id.Value != "" {
+					out[id.Value] = true
+				}
+			}
+		case *FunctionDefinition:
+			if s.Name != "" {
+				out[s.Name] = true
+			}
+		case *ActorSpawnStatement:
+			// 嵌套 awy 组自己的 `ac h`：对外层是**遮蔽**，不是引用。这条
+			// 不加上去会出双重前缀（`__ag2___ag1_h`）—— 外层先把嵌套组的
+			// 绑定名当引用改了一遍，内层再包一层。
+			if s.Name != nil && s.Name.Value != "" {
+				out[s.Name.Value] = true
+			}
+		case *ExpressionStatement:
+			if co, ok := s.Expression.(*CoExpression); ok && co.Name != nil && co.Name.Value != "" {
+				out[co.Name.Value] = true
+			}
+		}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+// expandActorSpawns 把 `awy { ... }` 组里的 `ac` 语句展开成
+// `h = actor.spawn(T{...})` + 组尾 `actor.stop(h)`。
+//
+// 为什么在 LowerSurface 里而不是解析期：`no fmt` 走 `SkipLowering`，拿的是
+// 糖 AST，必须看到 `ac` 本身；只有 build / checker 这条路径需要展开后的
+// 形状。把它放在解析期会让 `no fmt` 把用户的 `ac` 永久改写成 spawn。
+//
+// 为什么按「整组」而不是「逐语句」处理：组尾的 stop 必须追加到组的
+// Statements 末尾，单语句替换够不到那个位置；而 `ac` 的合法性本身就以
+// 「位于 awy 组内」为前提，所以组就是天然的展开单位。
+//
+// 这里自己走一遍 reflect，而不是复用 lowerer：lowerer 的 walk 是按节点
+// 类型手写分支的（match / 中缀 / unwrap …），它的 interface 分支只会替换
+// 「当前节点」，没有“往父 slice 尾部追加”的能力。这个 pass 只需要找到
+// BlockStatement，逻辑独立且更短。
+func (p *Parser) expandActorSpawns(prog *Program) {
+	if prog == nil {
+		return
+	}
+	visited := map[uintptr]bool{}
+	var walk func(v reflect.Value)
+	walk = func(v reflect.Value) {
+		if !v.IsValid() {
+			return
+		}
+		switch v.Kind() {
+		case reflect.Ptr:
+			if v.IsNil() || !v.CanInterface() {
+				return
+			}
+			ptr := v.Pointer()
+			if visited[ptr] {
+				return
+			}
+			visited[ptr] = true
+			if bs, ok := v.Interface().(*BlockStatement); ok && bs.IsAwaitGroup {
+				// P6（组内绑定不外泄）必须在展开**之前**：展开会按
+				// `as.Name` 生成 `h = actor.spawn(...)`，先把名字改掉，
+				// 生成的绑定与改写后的引用才是同一个标识符。反序的话
+				// 改名只改了引用、绑定还叫原名，等于什么都没做。
+				p.renameGroupBindings(bs)
+				p.expandActorGroup(bs)
+			}
+			walk(v.Elem())
+		case reflect.Interface:
+			if v.IsNil() {
+				return
+			}
+			walk(v.Elem())
+		case reflect.Struct:
+			for i := 0; i < v.NumField(); i++ {
+				if f := v.Field(i); f.CanInterface() {
+					walk(f)
+				}
+			}
+		case reflect.Slice:
+			for i := 0; i < v.Len(); i++ {
+				if e := v.Index(i); e.CanInterface() {
+					walk(e)
+				}
+			}
+		}
+	}
+	walk(reflect.ValueOf(prog))
+}
+
+// expandActorGroup 展开一个 `awy` 组内的全部 `ac`。
+//
+// 展开形状（对每条 ac）：
+//
+//	h = actor.spawn(T{...}, actor.opts{...})   ; opts 只在有配置项时出现
+//	…组内其它语句…
+//	__ac0a = h
+//	__ac0c, __ac0k = actor.stop(__ac0a)        ; 组尾
+//
+// 配置块的每条 `it.<key>` 都被翻成 spawn 的一个实参：`it.meta` 是**状态**
+// （也是 Actor 类型的来源），其余键进 `actor.opts{...}` 的同名字段。块本身
+// 在降糖后不再存在 —— 它不是运行时容器，只是两个实参的键值写法。
+//
+// 句柄用局部名承载，用户拿不到它（无名形式）或只拿到组内局部名（命名形式），
+// 两条路径都**没有**把句柄变成函数结果的机会：`ac` 不是表达式，这就是
+// 「不逃逸」在语法层的落点。
+//
+// 组尾用 `actor.stop` 而不是 `kill`：stop 是排空信箱 → 发 STOP 帧 → 阻塞
+// waitpid 的完整优雅路径，组结束时就该等它真正退出，否则「组内 spawn 的
+// actor 还在跑」会泄漏到组外。
+func (p *Parser) expandActorGroup(bs *BlockStatement) {
+	if bs == nil || len(bs.Statements) == 0 {
+		return
+	}
+	kept := make([]Statement, 0, len(bs.Statements)+2)
+	var stops []Statement
+	n := 0
+	for _, st := range bs.Statements {
+		as, ok := st.(*ActorSpawnStatement)
+		if !ok {
+			kept = append(kept, st)
+			continue
+		}
+		tok := as.Token
+		name := as.Name
+		// 诊断里用的名字：无名形态不能把合成的内部名（acspawn0）印给用户看，
+		// 具名形态也不能印 alpha 重命名后的 `__ag3_h` —— 两者都取用户写法。
+		shown := ""
+		if name != nil {
+			d := name.Value
+			if orig, ok := p.entityOrigName[name]; ok {
+				d = orig
+			}
+			shown = " " + d
+		}
+		if name == nil {
+			name = &Identifier{Token: tok, Value: fmt.Sprintf("acspawn%d", n)}
+		}
+
+		// ── 把配置块摊平成 spawn 的实参 ──
+		//
+		// 三个来源按优先级叠：actor 模板 < 配置块。模板给「这一类 actor 的
+		// 默认值」，块给「这一个实例的覆盖」。同名键后者胜，未提及的沿用前者。
+		var state Expression
+		var optFields []*StructField
+		if as.Template != nil {
+			tmpl := p.entityTemplates[as.Template.Value]
+			if tmpl == nil {
+				p.errorf(as.Template.Token, "entmiss1", "E_ENTITY_UNKNOWN_TEMPLATE",
+					"unknown entity template '%s'", as.Template.Value)
+			} else if tmpl.Kind != "actor" {
+				p.errorf(as.Template.Token, "entkind1", "E_ENTITY_UNKNOWN_TEMPLATE",
+					"'%s' is a %s template; 'ac' needs an 'actor' template",
+					as.Template.Value, tmpl.Kind)
+			} else {
+				for _, it := range tmpl.Config {
+					if it.Key == "meta" {
+						state = it.Value
+						continue
+					}
+					optFields = append(optFields, &StructField{Token: it.Token, Name: it.Key, Value: it.Value})
+				}
+			}
+		}
+		metaSeen := false
+		for _, it := range as.Config {
+			if it.Key == "meta" {
+				if it.IsCall {
+					p.errorf(it.Token, "accfg01c", "E_AC_META_NOT_LITERAL",
+						"'it.meta' takes a state literal ('it.meta = ctr{ n: 0 }'), not a call")
+					continue
+				}
+				if metaSeen {
+					p.errorf(it.Token, "accfg01i", "E_AC_NO_META",
+						"'it.meta' is set more than once in one 'ac' block")
+					continue
+				}
+				metaSeen = true
+				state = it.Value
+				continue
+			}
+			var val Expression
+			if it.IsCall {
+				// `it.register('pool')` = `register: 'pool'`。call 形式只接受一个
+				// 实参：opts 的字段全是单值，多参数只会让人以为在调方法。
+				if len(it.Args) != 1 {
+					p.errorf(it.Token, "accfg01j", "E_AC_CONFIG_ONLY",
+						"'it.%s(...)' takes exactly one argument in an 'ac' block", it.Key)
+					continue
+				}
+				val = it.Args[0]
+			} else {
+				val = it.Value
+			}
+			replaced := false
+			for i, f := range optFields {
+				if f.Name == it.Key {
+					optFields[i] = &StructField{Token: it.Token, Name: it.Key, Value: val}
+					replaced = true
+					break
+				}
+			}
+			if !replaced {
+				optFields = append(optFields, &StructField{Token: it.Token, Name: it.Key, Value: val})
+			}
+		}
+		if state == nil {
+			p.errorf(tok, "accfg01b", "E_AC_NO_META",
+				"'ac%s' needs 'it.meta = T{...}' in its config block, or an actor template that supplies it", shown)
+			n++
+			continue
+		}
+		if _, literal := state.(*StructLiteral); !literal {
+			p.errorf(tok, "accfg01d", "E_AC_META_NOT_LITERAL",
+				"'it.meta' must be a state literal like 'ctr{n: 0}'")
+			n++
+			continue
+		}
+
+		args := []Expression{state}
+		if len(optFields) > 0 {
+			// 必须写全 `actor.opts`：`opts` 是 std/actor.no 的顶层类型，
+			// 用户文件里没有裸名 `opts` 这个绑定。
+			args = append(args, &StructLiteral{Token: tok, Type: "actor.opts", Fields: optFields})
+		}
+		kept = append(kept, &LetStatement{
+			Token: tok,
+			Name:  name,
+			Value: &CallExpression{
+				Token: tok,
+				Function: &DotExpression{
+					Token:    tok,
+					Receiver: &Identifier{Token: tok, Value: "actor"},
+					Property: "spawn",
+				},
+				Arguments: args,
+			},
+		})
+		// 句柄先落到一个独立临时名再传进 stop：`actor.stop(h)` 里 h 是
+		// 直接实参时，MIR 会在组尾这个位置复用某个槽，实测 stop 拿到的是
+		// 一个 id=0 的零句柄（`actor-send.stop` 回 false，STOP 帧发不出去，
+		// 而组内的 `h.m()` 仍然正常 —— 典型的槽覆盖形状）。
+		tmpName := fmt.Sprintf("acstoparg%d", n)
+		kept = append(kept, &LetStatement{
+			Token: tok,
+			Name:  &Identifier{Token: tok, Value: tmpName},
+			Value: &Identifier{Token: tok, Value: name.Value},
+		})
+		handle := &Identifier{Token: tok, Value: tmpName}
+		stops = append(stops, &MultiAssignStatement{
+			Token: tok,
+			Targets: []Expression{
+				&Identifier{Token: tok, Value: fmt.Sprintf("acstop%d", n)},
+				&Identifier{Token: tok, Value: fmt.Sprintf("acstopok%d", n)},
+			},
+			Value: &CallExpression{
+				Token: tok,
+				Function: &DotExpression{
+					Token:    tok,
+					Receiver: &Identifier{Token: tok, Value: "actor"},
+					Property: "stop",
+				},
+				Arguments: []Expression{handle},
+			},
+		})
+		n++
+	}
+	if n == 0 {
+		return
+	}
+	bs.Statements = append(kept, stops...)
 }
 
 // DesugarSurfaceMatchesPlain is the js/wasm re-home entry point (design doc §5

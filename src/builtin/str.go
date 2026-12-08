@@ -238,6 +238,45 @@ func init() {
 		ForwardFunc:  "str-from-bytes",
 	})
 
+	// str.from-bytes: the PUBLIC, safe BYTE-level constructor — copy the whole
+	// []byte into a FRESH str buffer with one @llvm.memcpy (alloc + copy), so
+	// the result owns its storage and cannot alias the caller's slice.
+	//
+	// Contrast the two neighbours:
+	//   _from-bytes  — zero-copy, TAKES OVER the caller's buffer (module-private
+	//                  precisely because ownership moves);
+	//   from-chars   — byte-level but through []char, so its lowering writes
+	//                  one byte per element (trunc i32->i8) in a loop.
+	// `[]byte.to-str` used to build a []char copy first (one push per byte) and
+	// hand it to from-chars; that loop was ~60% of the measured payload cost.
+	// This entry (emitBuiltinStrFromBytesCopy) is the straight memcpy path.
+	BuiltinMethodList = append(BuiltinMethodList, BuiltinMethod{
+		ReceiverType: ReceiverGlobal,
+		MethodName:   "from-bytes",
+		Params:       []parser.Type{&parser.SliceType{Elem: parser.TypeByte}},
+		Return:       []parser.Type{parser.TypeStr},
+		Doc:          "Build a str by copying a []byte in one memcpy (fresh buffer; public safe constructor)",
+		ForwardFunc:  "str-from-bytes-copy",
+	})
+
+	// str._slice-bytes-raw: PRIVATE raw byte slicer — copy the byte range
+	// [start, end) into a FRESH []byte with one @llvm.memcpy.
+	//
+	// The underscore prefix makes it module-internal (checkPrivateStdCall,
+	// TraceID raqvyltn): the caller is str.slice-bytes, which clamps both
+	// bounds and rejects the empty range BEFORE calling, so this emitter never
+	// sees start < 0, end > len, or start >= end. Keeping the clamp in std code
+	// is deliberate — it is the visible, auditable policy; this emitter is only
+	// the memcpy.
+	BuiltinMethodList = append(BuiltinMethodList, BuiltinMethod{
+		ReceiverType: ReceiverStr,
+		MethodName:   "_slice-bytes-raw",
+		Params:       []parser.Type{parser.TypeI64, parser.TypeI64},
+		Return:       []parser.Type{&parser.SliceType{Elem: parser.TypeByte}},
+		Doc:          "PRIVATE: copy the byte range [start,end) into a fresh []byte (module-internal only)",
+		ForwardFunc:  "str-slice-bytes",
+	})
+
 	// str.from-chars: the PUBLIC, safe constructor — build a str from a []char
 	// by allocating a FRESH buffer and writing one raw byte per char (low 8
 	// bits via trunc i32->i8; no UTF-8 re-encode). Shares the "chars-new"

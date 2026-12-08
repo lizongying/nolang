@@ -523,21 +523,49 @@ func rewriteUnionCalls(program *parser.Program, varTypes map[string]string) {
 		}
 	}
 	// 遍歷所有語句，重寫呼叫
-	rewriteUnionCallStmts(program.Statements, templates, varTypes, program.Sem)
+	rewriteUnionCallStmts(program.Statements, templates, varTypes, program.Sem, unionFreeFunctionNames(program))
+}
+
+// unionFreeFunctionNames 收集「自由函式」的名字：顶层 FunctionDefinition 中
+// 非方法定義者，以及以 FunctionLiteral 為值的 LetStatement。
+//
+// 這張表是 else 分支的唯一否決依據（見 rewriteUnionCallExpr）：裸呼叫
+// `f(a, …)` 只有在 `f` **不是**任何自由函式時才允許被解釋成方法呼叫
+// `a.f(…)`。缺了它，用戶自己定義的 `div(a, b)` 會被 union 模板 `int.div`
+// 搶走 —— 見 rewriteUnionCallExpr 的註釋（實測：同一份源碼一半的執行印
+// `some(5)`、一半印 `5`）。
+func unionFreeFunctionNames(program *parser.Program) map[string]bool {
+	names := make(map[string]bool)
+	for _, stmt := range program.Statements {
+		switch s := stmt.(type) {
+		case *parser.FunctionDefinition:
+			if !s.IsMethodDef {
+				names[s.Name] = true
+			}
+		case *parser.LetStatement:
+			if s.Name == nil {
+				continue
+			}
+			if _, isFn := s.Value.(*parser.FunctionLiteral); isFn && !strings.Contains(s.Name.Value, ".") {
+				names[s.Name.Value] = true
+			}
+		}
+	}
+	return names
 }
 
 // rewriteUnionCallStmts 遍歷語句列表，對每個語句中的聯合型別泛型呼叫進行重寫。
 // 此函數與 rewriteUnionCallExpr 互相遞迴：rewriteUnionCallExpr 處理 IfExpression
 // 的 Consequence/Alternative 時會呼叫本函數，以正確走訪所有語句類型
 // （包括 LetStatement、ReturnStatement 等，而不僅是 ExpressionStatement）。
-func rewriteUnionCallStmts(stmts []parser.Statement, templates map[string]*unionTemplateInfo, vt map[string]string, sem *parser.SemanticContext) {
+func rewriteUnionCallStmts(stmts []parser.Statement, templates map[string]*unionTemplateInfo, vt map[string]string, sem *parser.SemanticContext, freeFns map[string]bool) {
 	for _, stmt := range stmts {
 		switch s := stmt.(type) {
 		case *parser.ExpressionStatement:
-			rewriteUnionCallExpr(s.Expression, templates, vt, sem)
+			rewriteUnionCallExpr(s.Expression, templates, vt, sem, freeFns)
 		case *parser.LetStatement:
 			if s.Value != nil {
-				rewriteUnionCallExpr(s.Value, templates, vt, sem)
+				rewriteUnionCallExpr(s.Value, templates, vt, sem, freeFns)
 			}
 		case *parser.FunctionDefinition:
 			if os.Getenv("NOLANG_UNION_DEBUG") != "" {
@@ -568,24 +596,24 @@ func rewriteUnionCallStmts(stmts []parser.Statement, templates map[string]*union
 				// union member type. Without this, a single global varTypes entry
 				// would leak across functions and produce wrong memberType inference.
 				collectVarTypesFromBody(s.Body, localVt, sem)
-				rewriteUnionCallStmts(s.Body.Statements, templates, localVt, sem)
+				rewriteUnionCallStmts(s.Body.Statements, templates, localVt, sem, freeFns)
 			}
 		case *parser.BlockStatement:
-			rewriteUnionCallStmts(s.Statements, templates, vt, sem)
+			rewriteUnionCallStmts(s.Statements, templates, vt, sem, freeFns)
 		case *parser.ForStatement:
 			if s.Condition != nil {
-				rewriteUnionCallExpr(s.Condition, templates, vt, sem)
+				rewriteUnionCallExpr(s.Condition, templates, vt, sem, freeFns)
 			}
 			if s.Body != nil {
-				rewriteUnionCallStmts(s.Body.Statements, templates, vt, sem)
+				rewriteUnionCallStmts(s.Body.Statements, templates, vt, sem, freeFns)
 			}
 		case *parser.MultiAssignStatement:
 			if s.Value != nil {
-				rewriteUnionCallExpr(s.Value, templates, vt, sem)
+				rewriteUnionCallExpr(s.Value, templates, vt, sem, freeFns)
 			}
 		case *parser.ReturnStatement:
 			if s.ReturnValue != nil {
-				rewriteUnionCallExpr(s.ReturnValue, templates, vt, sem)
+				rewriteUnionCallExpr(s.ReturnValue, templates, vt, sem, freeFns)
 			}
 		}
 	}
@@ -604,7 +632,7 @@ func unionMemberTail(name string) string {
 	return name
 }
 
-func rewriteUnionCallExpr(expr parser.Expression, templates map[string]*unionTemplateInfo, varTypes map[string]string, sem *parser.SemanticContext) {
+func rewriteUnionCallExpr(expr parser.Expression, templates map[string]*unionTemplateInfo, varTypes map[string]string, sem *parser.SemanticContext, freeFns map[string]bool) {
 	if expr == nil {
 		return
 	}
@@ -612,11 +640,11 @@ func rewriteUnionCallExpr(expr parser.Expression, templates map[string]*unionTem
 	case *parser.CallExpression:
 		// 先遞迴處理引數中的呼叫
 		for _, arg := range e.Arguments {
-			rewriteUnionCallExpr(arg, templates, varTypes, sem)
+			rewriteUnionCallExpr(arg, templates, varTypes, sem, freeFns)
 		}
 		// 處理 curried 呼叫：(innerCall)(args)
 		if _, ok := e.Function.(*parser.CallExpression); ok {
-			rewriteUnionCallExpr(e.Function, templates, varTypes, sem)
+			rewriteUnionCallExpr(e.Function, templates, varTypes, sem, freeFns)
 			return
 		}
 		// 檢查是否為聯合型別泛型呼叫
@@ -650,6 +678,24 @@ func rewriteUnionCallExpr(expr parser.Expression, templates map[string]*unionTem
 			} else {
 				// Not found by plain name; try method-style resolution
 				// e.g., "sign" → "num.sign"
+				//
+				// 🔴 否決第一條：**自由函式優先**。`f(a, …)` 寫的是呼叫一個
+				// 自由函式；只有當 `f` 根本不是任何自由函式時，才允許把它
+				// 解釋成方法呼叫 `a.f(…)`（symbol overloading 的便利形態）。
+				//
+				// 缺了這條否決，用戶自己定義的 `div(a, b)` 會被 union 模板
+				// `int.div`（`members = i8…u128`）搶走：`inferArgMemberType`
+				// 看到實參 `10` 推成 i64、模板成員裡有 i64 ⇒ 改寫成
+				// `int.int.div__i64`，於是呼叫點綁到**方法**（回傳 `?i64`），
+				// 而 parser 的 `returnTypeFromCallExpr` 用裸名查
+				// `funcSignatures` 得到用戶函式的 `i64` —— 兩邊不一致。
+				// 實測（同一份源碼連跑 12 次）：`x = div(10, 2)` 有時印 `5`、
+				// 有時印 `some(5)`，且 12 次的 callee 全是 `int.int.div__i64`
+				// —— 也就是說「5」那一半是**讀 ?i64 的第一個字**換來的靜默
+				// 錯值，不是用戶函式真的被呼叫。沒有任何診斷。
+				if freeFns[ident.Value] {
+					return
+				}
 				for tplName, tpl := range templates {
 					if strings.HasSuffix(tplName, "."+ident.Value) {
 						// Found a method template, rewrite the identifier to use it
@@ -686,7 +732,7 @@ func rewriteUnionCallExpr(expr parser.Expression, templates map[string]*unionTem
 			// 先遞迴進 Receiver：聯合方法呼叫常嵌在另一方法呼叫的接收者位，如
 			// `(a + 1).to-str()`——運算子 `a._add(1)` 藏在 `.to-str` 的 Receiver 裡，
 			// 舊碼不下降 Receiver 就永遠走不到，產生 "unknown callee ..._add"。
-			rewriteUnionCallExpr(dot.Receiver, templates, varTypes, sem)
+			rewriteUnionCallExpr(dot.Receiver, templates, varTypes, sem, freeFns)
 			// `math.clamp(...)`：接收者是模組名而非值，這是模組限定的「全域內建」呼叫，
 			// 不是方法派發。math.no 的 clamp 是 `#{buildin}` 空體樁（合併期被剝掉），
 			// resolveModuleCalls 因此不會把它攤平成裸名 clamp；而它的屬性恰好與聯合方法
@@ -722,20 +768,20 @@ func rewriteUnionCallExpr(expr parser.Expression, templates map[string]*unionTem
 			}
 		}
 	case *parser.InfixExpression:
-		rewriteUnionCallExpr(e.Left, templates, varTypes, sem)
-		rewriteUnionCallExpr(e.Right, templates, varTypes, sem)
+		rewriteUnionCallExpr(e.Left, templates, varTypes, sem, freeFns)
+		rewriteUnionCallExpr(e.Right, templates, varTypes, sem, freeFns)
 	case *parser.GroupedExpression:
 		// `(a + 1).to-str()` 等場景：聯合方法呼叫被括號包成 GroupedExpression 作
 		// 另一呼叫的 Receiver／實參。舊碼不下降到 Grouped 內層，導致嵌在括號裡的
 		// `_add(a, 1)` 永遠漏改寫 → "unknown callee ..._add"。展開內層表達式續走。
-		rewriteUnionCallExpr(e.Expression, templates, varTypes, sem)
+		rewriteUnionCallExpr(e.Expression, templates, varTypes, sem, freeFns)
 	case *parser.PrefixExpression:
-		rewriteUnionCallExpr(e.Right, templates, varTypes, sem)
+		rewriteUnionCallExpr(e.Right, templates, varTypes, sem, freeFns)
 	case *parser.SurfaceMatch:
 		// S1：糖形態 match。降糖後 Condition 已內嵌 subject 比較與模式值，
 		// 此處分臂顯式重寫 Matched / Condition / MultiValuePatterns / Body。
 		if e.Matched != nil {
-			rewriteUnionCallExpr(e.Matched, templates, varTypes, sem)
+			rewriteUnionCallExpr(e.Matched, templates, varTypes, sem, freeFns)
 		}
 		// 每個臂是獨立作用域，且**必須按臂重收區域型別**（同 scanSurfaceMatchForGenericCalls）：
 		// 體層級的 collectVarTypesFromBody 不會走進還沒降糖的臂體，直接把外層 varTypes
@@ -752,11 +798,11 @@ func rewriteUnionCallExpr(expr parser.Expression, templates map[string]*unionTem
 		for i := range e.Arms {
 			arm := &e.Arms[i]
 			if arm.Condition != nil {
-				rewriteUnionCallExpr(arm.Condition, templates, varTypes, sem)
+				rewriteUnionCallExpr(arm.Condition, templates, varTypes, sem, freeFns)
 			}
 			for _, vp := range arm.MultiValuePatterns {
 				if vp != nil {
-					rewriteUnionCallExpr(vp, templates, varTypes, sem)
+					rewriteUnionCallExpr(vp, templates, varTypes, sem, freeFns)
 				}
 			}
 			if arm.Body == nil {
@@ -774,24 +820,24 @@ func rewriteUnionCallExpr(expr parser.Expression, templates map[string]*unionTem
 				}
 			}
 			collectVarTypesFromBody(arm.Body, armVarTypes, sem)
-			rewriteUnionCallStmts(arm.Body.Statements, templates, armVarTypes, sem)
+			rewriteUnionCallStmts(arm.Body.Statements, templates, armVarTypes, sem, freeFns)
 		}
 	case *parser.IfExpression:
 		if e.Condition != nil {
-			rewriteUnionCallExpr(e.Condition, templates, varTypes, sem)
+			rewriteUnionCallExpr(e.Condition, templates, varTypes, sem, freeFns)
 		}
 		// 走訪 Consequence/Alternative 中的所有語句類型（不僅 ExpressionStatement），
 		// 以正確重寫 LetStatement（如 `blen-str = body-len.to-str()`）等內部的呼叫。
 		// 僅走 ExpressionStatement 會導致 standalone if-then (`cond -> { let = call() }`)
 		// 內的聯合型別呼叫未被重寫，產生 undefined `@int.to-str` 錯誤。
 		if e.Consequence != nil {
-			rewriteUnionCallStmts(e.Consequence.Statements, templates, varTypes, sem)
+			rewriteUnionCallStmts(e.Consequence.Statements, templates, varTypes, sem, freeFns)
 		}
 		if e.Alternative != nil {
-			rewriteUnionCallStmts(e.Alternative.Statements, templates, varTypes, sem)
+			rewriteUnionCallStmts(e.Alternative.Statements, templates, varTypes, sem, freeFns)
 		}
 	case *parser.AssignExpression:
-		rewriteUnionCallExpr(e.Value, templates, varTypes, sem)
+		rewriteUnionCallExpr(e.Value, templates, varTypes, sem, freeFns)
 	}
 }
 

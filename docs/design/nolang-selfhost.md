@@ -2443,3 +2443,22 @@ run(){ cat > /tmp/p.no; ./bin/no run /tmp/p.no 2>&1 | head -3; }
   ⑤ **L4 UNAVAILABLE**（同 §175 residual ⑤）。
 - **⚠️下一輪建議**：① 仿 `ck-sup.no` 生成 **std 簽章表**（函式名／方法名 → 回傳型別）供 `ps-ovf-val-type` 查詢，可回收 residual ② 的大部；② 統整 P1 走查抑制口徑——把 SurfaceMatch arm／`<arm>:` 內的推斷 let 一律納入 `ps-ovf-seen-*`，清掉 residual ③ 的 tests/chan 7 站；③ 之後再可依構造族攻 L4 M4-d SHS。
 - **行數自述**：本節末尾 `wc -l` 為 **2,445** 行（§175 輪末為 2,423，**+22**＝本節新添的行數，含開頭分頁線）。導覽（第 3 行）為**行內**置換，不增行。`compiler/src/ps.no` 本輪後為 **14,863** 行。
+
+### 177. `ps-test` 六紅清零：多重指派尾隨逗號的 `skipToStatementEnd` 鏡像（2026-12-08 第七十八輪）
+
+- **動因**：`./bin/no run compiler/tests/ps-test.no` 長期停在 **46 passed / 6 failed**，被當成「自舉既有缺口」放著。這 6 條並非同一病因 —— 分診後是「4 條 want 過期 + 1 條 SUT 真缺陷 + 1 條 src 用了已廢棄語法」。
+- **分診方法（可複用）**：want 是「L2 oracle 實測取得」的歷史快照，oracle 本身（`./bin/no ast`）會隨 Go parser 演進而變。所以第一刀不是看 SUT，而是**先跑 oracle 看 want 還站不站得住**：把 6 條 src 寫成臨時檔逐個 `no ast`，與 want 對比。
+- **四條 want 過期**（SUT 其實早已與現行 oracle 一致，是期望值沒跟上）：
+  1. `MatchArm{..., bindingVariant: nil}` → `bindingVariant: `（`NilLiteral` 臂不再填變體名），涉及 `match-newline-empty-arms`、`match-blockmatch-fallback-extract`、`match-unreachable-warn-option` 三檔共 3 處。
+  2. `op-overload-return-strip`：Go 側的 `stripOperatorOverloadReturn` **已整支移除**，`c = a._mul(b)` 現在推 `?t`（含 `NullableType` 節點）而非剥成 `t`。want 與該節的「規則B」註解一併改寫 —— 這條規則的方向已經反了，留著會誤導下一個人。
+- **一條 src 失效**：`lone-type-name-statement` 原本用 `x = (x & 255) u64` 演示「後綴 cast 尾部的 `u64` 独行成句」。該 cast 語法現已被 parser 拒絕（`tlwmf1le`：explicit type cast `expr u64` is not allowed），整個 src 直接 parse error。改成 `x = x & 255`，保留真正要釘的那半（裸型名独行 ⇒ `LetStatement{name: u64, type: u64, value: }`）。
+- **一條 SUT 真缺陷**：`multi-assign-index-target-no-swallow` 的 SUT 比 oracle 多一顆 `ExpressionStatement{nil}`。
+  - **根因**：Go `parseMultiAssignStatement`（`stmt.go:986-988`）尾端調 `skipToStatementEnd()`，`y, z = 1, 2` 的 RHS 只取首值 `1`，留下的 `, 2` 由它吞掉 —— 循環從 `,` 起走，遇 `INT`（`isStatementBoundary` 成員）即停，於是 `2` 仍是一條正常陳述，**中間不生任何節點**。SUT 的 `ps-parse-multi-assign` 沒有這一步 ⇒ `,` 落到語句層，`parseExpression` 回 0，撞上 s169 的「幽靈 nil 陳述」分支（`ps-parse-expr-stmt` 尾端）⇒ 多一顆節點。
+  - **對照實驗**（確認是「前一句有沒有 skip」而不是 token 本身）：`y = 1\n, 2` 與 `y, z = 1, 2` 都**不**產 nil（前一句的 skip 把 `,` 吃了），而檔案開頭就是 `, 2` 時**會**產 nil（沒有前一句）。這正是 `skipToStatementEnd` 的指紋。
+- **本輪異動**（`compiler/src/ps.no`，+37 行）：
+  1. 新增 `ps-stmt-boundary(typ)` —— 逐條鏡像 Go `isStatementBoundary`（`stmt.go:2423-2487`）的 40 餘個成員（含 `MUL`/`STAR-STAR`/`LABEL`/`RARROW`/`QUESTION-ASSIGN`/`AWY`/`CO`/`ELLIPSIS3`/`ARROW`，以及 `IN`/`UNDERSCORE` 這兩個「關鍵字當名字」的邊界）。**NEWLINE 刻意不在集合內** —— skip 的本意就是跨行。
+  2. 新增 `ps-skip-to-stmt-end(p)` —— `ps-peek != EOF && ps-stmt-boundary == 0` 就 `ps-bump`。與破壞性的 `ps-skip-trivia` 完全分開。
+  3. `ps-parse-multi-assign` 尾端補 `p.in-match == 0 -> ps-skip-to-stmt-end(p)`（同 Go 的 `!ctx.contains(CTX_MATCH_ARM)` 守衛）。
+- **證據**：`ps-test` **46/6 → 52/0**；另以一支臨時探針把 6 條 src 的 SUT dump 與 `./bin/no ast` 逐字比對，**5/5 SAME**（修前 c4 是唯一 DIFF）。自舉其餘四檔持平：`ast-test` 48／`lx-test` 81／`tok-test` 62／`util-test` 27，全 0 紅。
+- **⚠️ `ps.no` 的 fmt 債**：`no fmt -d compiler/src/ps.no` 報 **252 個 hunk**（塊首空行、空臂體展開、導入排序等）。已核對 HEAD 版同樣是 252 ⇒ **本輪 +37 行未引入任何新差異**；整檔歸零屬獨立工作項，不在本輪範圍。
+- **行數自述**：`compiler/src/ps.no` 14,863 → **14,900**（+37）；`compiler/tests/ps-test.no` 776 → **781**（+5）。本文末為 **2,464** 行（§176 輪末 2,445，+19＝本節行數）。**導覽（第 3 行）本輪未改** —— 它已落後 §172–§176 五節，單獨補 §177 只會更不一致，留待一次性重寫。

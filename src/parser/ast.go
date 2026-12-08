@@ -252,6 +252,31 @@ func (ct *ChanType) Pos() lexer.Position    { return posFromToken(ct.Token) }
 func (ct *ChanType) EndPos() lexer.Position { return ct.Elem.EndPos() }
 func (ct *ChanType) String() string         { return "chan[" + ct.Elem.String() + "]" }
 
+// ActorType represents `actor[T]` — a handle to an actor whose state is a T.
+//
+// The handle is a 16-byte value `{ id u64, gen u32, node u32 }`; T does NOT
+// appear in the layout (every handle is the same shape), it only determines
+// which type's methods the handle dispatches to and which type the payload
+// decodes into. Layout-wise the checker materializes `actor[T]` as the
+// synthesized struct `actor-<T>`, so every existing struct path (layout, copy,
+// drop, wire encoding) applies unchanged.
+//
+// `actor` is not a keyword: the node is produced only when an identifier
+// spelled `actor` is followed by `[` in a TYPE position, which is disjoint from
+// the module-qualified spelling `actor.spawn(...)` in expression position.
+type ActorType struct {
+	Token lexer.Token // the `actor` identifier token
+	Elem  Type        // state type T
+	// IsInferred 標記此型別由 parser 推斷（非源碼顯式標注），與其它容器的
+	// 同名欄位對稱：formatter 據此不渲染，冗餘標註檢查據此跳過。
+	IsInferred bool
+}
+
+func (at *ActorType) typeNode()              {}
+func (at *ActorType) Pos() lexer.Position    { return posFromToken(at.Token) }
+func (at *ActorType) EndPos() lexer.Position { return at.Elem.EndPos() }
+func (at *ActorType) String() string         { return "actor[" + at.Elem.String() + "]" }
+
 // MapType represents a map type: [K]V where K is the key type and V is the value type.
 // Syntax: m [str]i64 declares a map with str keys and i64 values.
 // Distinct from ArrayType [N]T where N is a size; here the bracket content is a type.
@@ -401,6 +426,8 @@ func typeString(n Node) string {
 	case *NullableType:
 		return "?" + typeString(n.Type)
 	case *ChanType:
+		return n.String()
+	case *ActorType:
 		return n.String()
 	case *PointerType:
 		return "*" + typeString(n.Type)
@@ -709,9 +736,18 @@ type MultiAssignStatement struct {
 	CommentedNode
 }
 
-func (mas *MultiAssignStatement) statementNode()         {}
-func (mas *MultiAssignStatement) Pos() lexer.Position    { return posFromToken(mas.Token) }
-func (mas *MultiAssignStatement) EndPos() lexer.Position { return mas.Value.EndPos() }
+func (mas *MultiAssignStatement) statementNode()      {}
+func (mas *MultiAssignStatement) Pos() lexer.Position { return posFromToken(mas.Token) }
+func (mas *MultiAssignStatement) EndPos() lexer.Position {
+	// Value 可能為 nil：解析失敗（例如左側或右側出現 ILLEGAL token，如使用者
+	// 寫了 `__foo`——`__` 開頭在 lexer 就是 ILLEGAL）時，parser 仍會把這條
+	// 半成品語句放進語句列表以便報錯。此時不能解引用，否則 attachInlineComment
+	// 取語句結束行時直接 SIGSEGV——使用者看到的是 panic 而不是那條真正的語法錯。
+	if mas.Value == nil {
+		return mas.Pos()
+	}
+	return mas.Value.EndPos()
+}
 
 // UnwrapAssignStatement represents an unwrap-and-propagate assignment:
 //
@@ -1711,9 +1747,29 @@ func (ie *InfixExpression) EndPos() lexer.Position {
 // compiler-internal detail over stackless coroutines. The monomorphization
 // pass (src/hir) generates `worker-async` from `worker` when it does not
 // already exist, and propagates the async coloring transitively upward.
+// Name 是 `co <name> ...` 的可选名字（`co j work(ch)` / `co k { ... }`）。
+//
+// 🔴 这个名字**不对用户代码可见**：它不给 checker 的变量表添加绑定，组内写
+// `cancel(j)` 会报「未定义标识符」。它的两个用途都在编译器侧：
+//   1. 降糖时作为 `KLet` 的绑定名（而不是合成的 `__agN`），出问题时的 IR /
+//      调试输出里能直接认出是哪个 spawn；
+//   2. 把 `coroutine` 模板的配置（`cancel-on-leave`）关联到这个 spawn。
+//
+// 为什么不让用户引用：让 `j` 可见就要给 checker 建绑定、赋予 task 句柄类型，
+// 并处理「组内任何非 co 语句都是 barrier，所以 cancel(j) 一定先 await 再取消」
+// 这个必然失效的组合。收益与代价不成比例 —— 要取消就写模板配置。
 type CoExpression struct {
 	Token lexer.Token
-	Call  Expression // *CallExpression, or *FunctionLiteral for `co { ... }`
+	Name  *Identifier // nil = 匿名（`co f(...)` / `co { ... }`）
+	Call  Expression  // *CallExpression, or *FunctionLiteral for `co { ... }`
+	// CancelOnLeave 由 LowerSurface 的 applyCoroutineTemplates 写入：当 Name
+	// 命中一个 `cancel-on-leave = true` 的 coroutine 模板时为 true，降糖会在
+	// 组尾的 await **之前**插一条 `cancel(h)`。
+	//
+	// 为什么必须由编译器插而不是让用户写 `cancel(j)`：组内任何非 `co` 语句
+	// 都是 barrier，barrier 会先 await 所有在飞任务 —— 用户写出 `cancel(j)`
+	// 时任务已经跑完，取消永远观察不到。只有组尾（最后一刻）才是有效位置。
+	CancelOnLeave bool
 }
 
 func (ge *CoExpression) expressionNode()     {}
@@ -1723,6 +1779,131 @@ func (ge *CoExpression) EndPos() lexer.Position {
 		return posFromToken(ge.Token)
 	}
 	return ge.Call.EndPos()
+}
+
+// ActorSpawnStatement — `ac <name> [<template>] { <config> }`，只在 `awy { ... }`
+// 组内合法。
+//
+// 存在的唯一理由是**让 Actor 的句柄不逃逸**。`actor.spawn` 是表达式，结果是
+// 一个 24 字节的句柄值，能进变量、进字段、进消息 —— 也就等于能活得比创建它的
+// 那段代码更久，回收责任落到用户身上。`ac` 是语句：没有结果位，句柄只能被
+// 降糖绑到一个组内局部名，组尾由 stop/wait 统一回收。
+//
+// 与 `co` 的三点对照：
+//   - 位置：都在 `awy` 组内，可共存；组外出现即报错。
+//   - 实体：`co` 是协程（组尾 join），`ac` 是进程（组尾 stop）。
+//   - 值：都不是值。`co` 从来不是，`ac` 刻意不是。
+//
+// 形态（2026-12-07 定，取代旧的 `ac h = T{...}`）：
+//
+//	ac h {                 ; 就地声明：块内 it.meta 给出类型与初始状态
+//	    it.meta = ctr{n: 0}
+//	    it.register('pool')
+//	}
+//	ac h pool { ... }      ; 用顶层模板平，块内只写覆盖项
+//
+// 为什么状态从 `ac h = ctr{...}` 挪进块：spawn 的两个实参（状态 + opts）都是
+// 一堆键值，挤在括号里可读性极差，而块形式让「状态」和「选项」能用同一种写法
+// 表达。块内**只允许** `it.<key> = <值>` 与 `it.<key>(<参数>)` 两种形状，别
+// 的一律报 E_AC_CONFIG_ONLY —— 块不是一个作用域，是一个字面量的另一种拼法。
+//
+// 降糖（parser/lowering.go，expandActorSpawns）：
+//
+//	ac h { it.meta = ctr{n: 0}; it.register('pool') }
+//	  ⇒ h = actor.spawn(ctr{n: 0}, opts{register: 'pool'})
+//	    …组内其它语句…
+//	    __ac0a = h
+//	    __ac0c, __ac0k = actor.stop(__ac0a)      ; 组尾
+type ActorSpawnStatement struct {
+	Token    lexer.Token
+	Name     *Identifier      // nil = 无名（只起不收句柄）
+	Template *Identifier      // nil = 无模板，块内必须给 it.meta
+	Config   []*ActorConfigItem
+	// 所有 statement 都嵌 CommentedNode：setDoc 的白名单 switch 靠它把
+	// 语句上方的注释挂回去，`no fmt` 才不会把说明整段删掉。
+	CommentedNode
+}
+
+// ActorConfigItem — `ac` 配置块里的一条：`it.<key> = <值>`（assign 形式）或
+// `it.<key>(<args>)`（call 形式）。两种形式都映射到 `opts` 的同名字段，唯一
+// 例外是 `meta`：它给的是 Actor 类型 + 初始状态，不接受 call 形式。
+type ActorConfigItem struct {
+	Token  lexer.Token
+	Key    string
+	Value  Expression   // assign 形式
+	Args   []Expression // call 形式
+	IsCall bool
+}
+
+// Pos/EndPos 让配置项本身成为可递归的 Node：`no ast` 必须把 `ac h { it.meta = … }`
+// 里每一条都摊开，否则配置项携带的表达式子树在 L2 oracle 里整体隐身
+// （dump_completeness_test.go 只判「节点类型是否 unknown」，看不出漏子节点）。
+func (c *ActorConfigItem) Pos() lexer.Position { return posFromToken(c.Token) }
+
+func (c *ActorConfigItem) EndPos() lexer.Position {
+	if n := len(c.Args); n > 0 && c.Args[n-1] != nil {
+		return c.Args[n-1].EndPos()
+	}
+	if c.Value != nil {
+		return c.Value.EndPos()
+	}
+	return posFromToken(c.Token)
+}
+
+func (s *ActorSpawnStatement) statementNode()      {}
+func (s *ActorSpawnStatement) Pos() lexer.Position { return posFromToken(s.Token) }
+func (s *ActorSpawnStatement) EndPos() lexer.Position {
+	if n := len(s.Config); n > 0 {
+		return posFromToken(s.Config[n-1].Token)
+	}
+	return posFromToken(s.Token)
+}
+
+// EntityDeclStatement — 顶层实体模板声明：
+//
+//	feed = coroutine(cancel-on-leave = true)
+//	pool = actor(meta = ctr{n: 0}, register = 'pool')
+//
+// `coroutine` / `actor` 都是**上下文判定**的构造器，不是词法关键字：`actor`
+// 已是 std 模块名（`actor.spawn`），`coroutine` 暂时没占用但走同一条规则。
+// 判定条件：语句开头 `IDENT '=' ('coroutine'|'actor') '('`。
+//
+// 声明是**编译期**的：它不产生运行期代码，只把键值登记到
+// Program.EntityTemplates，供 `co <name>` / `ac <name> <template>` 读取。
+// 配置项全部是常量（它们决定生成什么代码），做成运行期值没有意义。
+type EntityDeclStatement struct {
+	Token  lexer.Token
+	Name   *Identifier
+	Kind   string // "coroutine" | "actor"
+	Config []*EntityConfigItem
+	// 所有 statement 都嵌 CommentedNode（`no fmt` 靠它把声明上方的注释印回去）。
+	CommentedNode
+}
+
+// EntityConfigItem — 模板声明里的一条 `key = value`。
+type EntityConfigItem struct {
+	Token lexer.Token
+	Key   string
+	Value Expression
+}
+
+// Pos/EndPos 同 ActorConfigItem：让模板声明里的每条配置成为可递归的 Node。
+func (c *EntityConfigItem) Pos() lexer.Position { return posFromToken(c.Token) }
+
+func (c *EntityConfigItem) EndPos() lexer.Position {
+	if c.Value != nil {
+		return c.Value.EndPos()
+	}
+	return posFromToken(c.Token)
+}
+
+func (s *EntityDeclStatement) statementNode()      {}
+func (s *EntityDeclStatement) Pos() lexer.Position { return posFromToken(s.Token) }
+func (s *EntityDeclStatement) EndPos() lexer.Position {
+	if n := len(s.Config); n > 0 {
+		return posFromToken(s.Config[n-1].Token)
+	}
+	return posFromToken(s.Token)
 }
 
 // if

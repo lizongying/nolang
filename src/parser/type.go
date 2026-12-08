@@ -1268,6 +1268,12 @@ func (p *Parser) parseTypeExpression() (Type, bool) {
 		//   - NamedType (e.g., "i64")
 		//   - PointerType (e.g., "ptr i64") — though typical syntax is
 		//     "ptr" followed by an IDENT.
+		//
+		// `actor[T]` 先攔：`actor` 不是關鍵字，只有在**型別位置**緊跟 `[` 時才是
+		// 句柄型別；運算式位置的 `actor.spawn(...)` 走普通模組限定名，兩者不衝突。
+		if p.currentToken.Literal == "actor" && p.peekToken.Type == lexer.LBRACKET {
+			return p.parseActorType()
+		}
 		if p.peekToken.Type == lexer.IDENT {
 			// Check for "ptr T" form
 			if p.currentToken.Literal == "ptr" {
@@ -1364,6 +1370,13 @@ func (p *Parser) parseTypeExpression() (Type, bool) {
 	case lexer.QUESTION:
 		// ?T
 		p.nextToken() // skip ?
+		if p.currentToken.Literal == "actor" && p.peekToken.Type == lexer.LBRACKET {
+			inner, ok := p.parseActorType()
+			if !ok {
+				return nil, false
+			}
+			return &NullableType{Token: startTok, Type: inner}, true
+		}
 		innerName := p.currentToken.Literal
 		innerTok := p.currentToken
 		p.nextToken()
@@ -1391,6 +1404,37 @@ func (p *Parser) parseTypeExpression() (Type, bool) {
 		return &ChanType{Token: chanTok, Elem: elem}, true
 	}
 	return nil, false
+}
+
+// parseActorType 解析 `actor[T]`（呼叫時 currentToken 在 `actor` 上）。
+// 與 chan[T] 同形：括號內是一個**型別**，不是尺寸。
+func (p *Parser) parseActorType() (Type, bool) {
+	actorTok := p.currentToken
+	p.nextToken() // skip actor
+	if p.currentToken.Type != lexer.LBRACKET {
+		p.saveErrorf("actopnbr", "line %d, column %d: expected '[' after 'actor' in actor type, got %s instead",
+			p.currentToken.Line, p.currentToken.Column, p.currentToken.Type.String())
+		return nil, false
+	}
+	return p.parseActorTypeFrom(actorTok)
+}
+
+// parseActorTypeFrom 解析 `actor[T]` 的 `[T]` 尾段（呼叫時 currentToken 在 `[` 上，
+// 呼叫方已吃掉 `actor`）。宣告語句的型別解析先按字串累積型別名，遇到 `[` 才回頭
+// 走這裡，故與 parseActorType 分開。
+func (p *Parser) parseActorTypeFrom(actorTok lexer.Token) (Type, bool) {
+	p.nextToken() // skip [
+	elem, ok := p.parseTypeExpression()
+	if !ok {
+		return nil, false
+	}
+	if p.currentToken.Type != lexer.RBRACKET {
+		p.saveErrorf("actclsbr", "line %d, column %d: expected ']' to close actor type, got %s instead",
+			p.currentToken.Line, p.currentToken.Column, p.currentToken.Type.String())
+		return nil, false
+	}
+	p.nextToken() // skip ]
+	return &ActorType{Token: actorTok, Elem: elem}, true
 }
 
 // parseFunctionType parses a function type: (params) (results)?
@@ -1599,6 +1643,18 @@ func (p *Parser) parseParamTypeAfterName() (Type, bool) {
 		}
 		return chanType, true
 	}
+	// 句柄型別：`actor[T]`。與 chan[T] 同路徑，只換節點。
+	if p.currentToken.Type == lexer.IDENT && p.currentToken.Literal == "actor" &&
+		p.peekToken.Type == lexer.LBRACKET {
+		at, ok := p.parseActorType()
+		if !ok {
+			return nil, false
+		}
+		if isOption {
+			return &NullableType{Token: at.(*ActorType).Token, Type: at}, true
+		}
+		return at, true
+	}
 	if p.currentToken.Type == lexer.LBRACKET {
 		// Parse first bracket group: [], [N], [?], or [K]
 		p.nextToken() // skip [
@@ -1743,6 +1799,9 @@ func markInferred(t Type) Type {
 	case *ChanType:
 		typ.IsInferred = true
 		markInferred(typ.Elem)
+	case *ActorType:
+		typ.IsInferred = true
+		markInferred(typ.Elem)
 	case *PointerType:
 		markInferred(typ.Type)
 	case *ViewType:
@@ -1767,6 +1826,8 @@ func typeIsInferred(t Type) bool {
 	case *MapType:
 		return typ.IsInferred
 	case *ChanType:
+		return typ.IsInferred
+	case *ActorType:
 		return typ.IsInferred
 	case *ViewType:
 		return typ.IsInferred
@@ -1832,6 +1893,12 @@ func buildType(typeStr string, tok lexer.Token) Type {
 			elem = &NamedType{Token: tok, Value: rawOf(st.Elem)}
 		}
 		return &ChanType{Token: tok, Elem: elem}
+	case ty.Actor:
+		elem := buildType(rawOf(st.Elem), tok)
+		if elem == nil {
+			elem = &NamedType{Token: tok, Value: rawOf(st.Elem)}
+		}
+		return &ActorType{Token: tok, Elem: elem}
 	}
 	// 簡單名稱型別（含純量、別名、模組限定名與單態化殘留名）
 	return &NamedType{Token: tok, Value: typeStr}

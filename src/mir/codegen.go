@@ -461,6 +461,16 @@ func supportedLLVM(lt string) bool {
 	// OpSetField. %vec and %option are now first-class: their by-value codegen
 	// (alloca/load/store/arith/field) is handled generically via ptype, and their
 	// drops are implemented in emitDrop (vec_free / option element free).
+	//
+	// ⚠️ `len > 2` 会连**单字符**用户类型名一起拒掉：LLVM 具名类型的拼写是
+	// `%` + 名字，`struct s` 给出 `%s`（长度正好 2），于是整个函数在
+	// emitFunc 里被 abort，而报错文本 `unsupported value type %s in func %s`
+	// 的第一个 %s 又被类型名 `%s` 自己替换掉，看起来像"格式串没填参数"。
+	//
+	// 判据改成 `len > 1` 能让这一步通过，但**修不完整**：单字符类型名出现在
+	// 函数**签名**（参数/结果）时，该函数不会被降级进 FuncByName，调用点随后
+	// 报 `unknown callee <f>` —— 换个更难查的错法而已。真正的原因在签名解析
+	// 那一侧（与这里的长度判据无关），未查清前不要单独改这一行。
 	if len(lt) > 2 && lt[0] == '%' {
 		return true
 	}
@@ -853,8 +863,8 @@ func (m *Module) emitLLVM() (out string, diags []CodegenDiag) {
 	// shifts float results by 1 ulp relative to legacy (test-tmp-nbody-debug).
 	c.sb.WriteString("!nolang.mir.backend = !{!0}\n!0 = !{i32 1}\n" +
 		// Scoped-alias domain for the %vec HEADER (fields 0/1/2). Header
-		// accesses carry `!alias.scope !3`; element-buffer accesses carry
-		// `!noalias !3`. The two never overlap (data points at a separate
+		// accesses carry `!alias.scope !1`; element-buffer accesses carry
+		// `!noalias !1`. The two never overlap (data points at a separate
 		// malloc'd block, a borrowed view, or an @.embed global), so telling
 		// LLVM this is sound — and it is what lets LICM hoist `len` out of a
 		// loop that stores elements but never grows the vector.
@@ -1353,6 +1363,12 @@ func (c *codegen) llvmTypeOf(t *Type) string {
 		// supportedLLVM about a bare pointer type. The ptr<->int conversion
 		// happens at the runtime call boundary in codegen_chan.go.
 		return "i64"
+	case KindActor:
+		// `actor[T]` is an inline 24-byte handle `{ i64 id, i64 pid, i32 gen, i32 node }`.
+		// Deliberately a NAMED struct (not [2 x i64]): the wire codec and the
+		// runtime index its fields by name, and T is irrelevant to the layout,
+		// so one declaration serves every actor type.
+		return "%actor-handle"
 	case KindOption:
 		// A `?T` lowers to its OWN `%option_<key>`, sized from the payload
 		// (layout.go). The element survives in the nolang type and is what
@@ -1850,6 +1866,11 @@ func (c *codegen) optionPayloadLLVMType(elemRaw string) string {
 	}
 	if strings.HasPrefix(elemRaw, "[]") {
 		return "%vec"
+	}
+	// `?actor[T]` — the handle is a fixed 24-byte struct regardless of T, so the
+	// payload shape never needs the inner type resolved.
+	if strings.HasPrefix(elemRaw, "actor[") {
+		return "%actor-handle"
 	}
 	if ty.IsViewRaw(elemRaw) {
 		// `?&T` — an optional view. The payload is the view pointer itself
@@ -4206,6 +4227,8 @@ func (c *codegen) emitPrelude() {
 	}
 	c.sb.WriteString(`%str-long = type { i32, i32, i8* }   ; u32 len, u32 cap, data (16B); external API stays i64
 %vec = type { i32, i32, i8* }   ; u32 len, u32 cap, data (REAL pointer, 16B); external API stays i64
+%actor-handle = type { i64, i32, i32, i32, i32 }   ; id, pid, gen, node, tmo (24B, no padding); T never enters the layout
+%pollfd = type { i32, i16, i16 }   ; struct pollfd: fd, events, revents (8B, matches libc on darwin+linux)
 `)
 	// One option type per payload. `%option_<key> = { i8 tag, [K x i64] }`:
 	// LLVM pads the one-byte tag out to the array's 8-byte alignment, so the
@@ -5958,6 +5981,22 @@ func dataStr(s string) string {
 	return b.String()
 }
 
+// signalIgnoreDecl is the module-level declaration of libc `signal(2)` used by
+// emitEntry to ignore SIGPIPE. It lives next to the actor design because the
+// whole point is `actor-send.cast` to a dead peer: without the ignore the
+// default disposition KILLS the sender instead of returning EPIPE.
+//
+// 🔴 The text must be byte-identical to what the `os.signal` builtin emits
+// (src/builtin/os.go: CLibCall{FuncName:"signal", ArgTypes:[i32 i64],
+// RetType:i64}), because c.decl dedupes by the WHOLE LINE. Two declarations of
+// the same symbol with different signatures (the earlier version here used
+// `void (i32)* @signal(i32, void (i32)*)`) make LLVM/clang reject the module
+// with `invalid redefinition of function 'signal'` — test-std/src/os.no is
+// exactly the module that both calls os.signal and gets entry injection, and
+// it failed to link for that reason. See
+// TestSignalIgnoreDeclCollapsesWithOSSignalBuiltin.
+const signalIgnoreDecl = "declare i64 @signal(i32, i64)"
+
 // emitEntryGlobals declares the process-wide state that the C entry fills in.
 // It is emitted for EVERY module, including shared libraries that suppress the
 // entry itself: os.args / os.arg read @nolang_argc and @nolang_argv directly
@@ -5978,6 +6017,21 @@ func (c *codegen) emitEntryGlobals() {
 	if targetGOOS() == "windows" {
 		c.sb.WriteString("@nolang_wsa_data = global [512 x i8] zeroinitializer\n")
 		c.sb.WriteString("declare i32 @WSAStartup(i16, i8*)\n")
+	} else {
+		// SIGPIPE 的忽略（见 emitEntry）需要 libc 的 signal(2)。声明放在
+		// 模块级、与 @main 分开：声明本身没有副作用，未被引用的声明 LLVM
+		// 也不报错，所以不需要判断本模块是否真的发出入口。
+		//
+		// 🔴 这一行必须与 `os.signal` 内建发射的声明**逐字一致**
+		// （`i64 @signal(i32, i64)`，见 src/builtin/os.go 的 CLibCall），
+		// 并且走 c.decl 的去重表。内建那条也走 c.decl，但去重键是整行文本，
+		// 所以签名不同就折不掉 —— LLVM 对同名函数的两份声明报
+		// `invalid redefinition of function 'signal'`，clang 直接拒绝整份
+		// .ll。test-std/src/os.no 恰好同时「调用 os.signal」+「进过入口注入」，
+		// 整档链接失败（2026-12-08 全量套件唯一一片红）。
+		// 第二参数在 C 里是函数指针，这里按标量 i64 传（见 emitEntry）：
+		// libc 的 ABI 里整型与指针同寄存器，两版内建也一直这么用。
+		c.decl(signalIgnoreDecl)
 	}
 }
 
@@ -5994,6 +6048,20 @@ func (c *codegen) emitEntry(main *Function) {
 	c.sb.WriteString("define i32 @main(i32 %0, i8** %1) {\nentry:\n")
 	c.sb.WriteString("  store i32 %0, i32* @nolang_argc\n")
 	c.sb.WriteString("  store i8** %1, i8*** @nolang_argv\n")
+	// 🔴 SIGPIPE 必须忽略。默认处置是**终止进程**，而 socketpair 的对端退出
+	// 之后任何一次 write 都会触发它 —— 于是「往一个已经死掉的 Actor 发一条
+	// cast」不再是「投递失败」，而是把发送方也杀掉。actor-send.cast 的契约
+	// 是「投递即遗忘，失败通过监督传播」（设计 §2.6），这条默认处置直接
+	// 把它变成「一起死」。
+	//
+	// 忽略之后 write 返回 EPIPE，actor-wire.write-all 已经把它当失败
+	// （`w <= 0 -> return`），契约就成立。这也是 Go / Rust / Erlang 的做法。
+	// SIGPIPE == 13 在 Linux 与 macOS 上一致；SIG_IGN 是 `(void (*)(int))1`，
+	// 这里按 i64 传（与声明一致：整型与指针在 libc ABI 里同寄存器）。
+	// Windows 没有 SIGPIPE，走不到这里。
+	if targetGOOS() != "windows" {
+		c.sb.WriteString("  call i64 @signal(i32 13, i64 1)\n")
+	}
 	if targetGOOS() == "windows" {
 		c.sb.WriteString("  call i32 @WSAStartup(i16 514, i8* bitcast ([512 x i8]* @nolang_wsa_data to i8*))\n")
 	}
@@ -7078,9 +7146,135 @@ func (c *codegen) emitConst(inst *Inst, allocaFor func(ValueID) string) error {
 		bits := math.Float64bits(inst.Flt)
 		fmt.Fprintf(c.sb, "  store double 0x%016X, double* %s\n", bits, slot)
 	default:
+		// A struct constant is normally all-zero, but all-zero makes every
+		// OPTION field some(zeroed payload) instead of nil — and for
+		// `?actor[T]` the zeroed payload is handle 0, i.e. the root process.
+		// Spell the struct out with nil discriminants when (and only when) it
+		// actually contains an option field; otherwise keep the compact form.
+		if ct := c.structZeroConstText(lt); ct != "" {
+			fmt.Fprintf(c.sb, "  store %s, %s* %s\n", ct, lt, slot)
+			return nil
+		}
 		fmt.Fprintf(c.sb, "  store %s zeroinitializer, %s* %s\n", lt, lt, slot)
 	}
 	return nil
+}
+
+// structZeroConstText spells a struct-typed constant initializer in which every
+// option field carries the NIL discriminant (tag 1) instead of tag 0 (= some).
+// It returns "" when lt is not a known struct, when no field (at any nesting
+// depth) is an option, or when a field cannot be spelled — the caller then
+// keeps `zeroinitializer`, which is always well-formed.
+//
+// It exists because struct zeroing is the one place where the language's
+// "an option's zero value is nil" rule (see nilOptionConstText) has to reach
+// through a layout instead of a single value: `x T` declared without an
+// initialiser, and any all-zero struct constant, would otherwise hand back
+// some(zero) for every option field.
+func (c *codegen) structZeroConstText(lt string) string {
+	return c.structZeroConstTextAt(lt, nil)
+}
+
+// structZeroConstTextAt is structZeroConstText with the recursion stack of
+// enclosing struct types. A struct that (transitively) contains ITSELF as a
+// non-option field cannot be spelled with a finite constant, so the cycle
+// simply reports "not spellable" and the caller keeps `zeroinitializer`.
+func (c *codegen) structZeroConstTextAt(lt string, seen []string) string {
+	for _, s := range seen {
+		if s == lt {
+			return ""
+		}
+	}
+	key := c.structKeyOfLLVMType(lt)
+	if key == "" {
+		return ""
+	}
+	// Builtin LAYOUTs (vec / str / txt) are described by hand in MIR, not by
+	// their source declaration: `vec`'s own fields mention a slice, whose LLVM
+	// type IS `%vec`. Their zero value means "empty container", not "every
+	// field zeroed", so rewriting them would be both pointless and recursive.
+	if isBuiltinLayoutStruct(key) {
+		return ""
+	}
+	fields := c.mod.StructFields[key]
+	if len(fields) == 0 {
+		return ""
+	}
+	seen = append(seen, lt)
+	parts := make([]string, 0, len(fields))
+	touched := false
+	for _, f := range fields {
+		if ty.IsOptionRaw(f.TypeRaw) {
+			nc := c.nilOptionConstText(f.TypeRaw)
+			if nc == "" {
+				return ""
+			}
+			parts = append(parts, nc)
+			touched = true
+			continue
+		}
+		ft := c.mod.Type(c.mod.internType(f.TypeRaw))
+		if ft == nil {
+			return ""
+		}
+		flt := c.llvmTypeOf(ft)
+		if flt == "" || flt == "void" {
+			return ""
+		}
+		if sub := c.structZeroConstTextAt(flt, seen); sub != "" {
+			parts = append(parts, sub)
+			touched = true
+			continue
+		}
+		parts = append(parts, flt+" zeroinitializer")
+	}
+	if !touched {
+		return ""
+	}
+	return fmt.Sprintf("%s { %s }", lt, strings.Join(parts, ", "))
+}
+
+// structKeyOfLLVMType reverses the `"%"+sanitize(key)` naming used when a
+// struct's LLVM type is declared, so a layout can be looked up from the type
+// name alone.
+func (c *codegen) structKeyOfLLVMType(lt string) string {
+	if !strings.HasPrefix(lt, "%") {
+		return ""
+	}
+	want := lt[1:]
+	if _, ok := c.mod.StructFields[want]; ok {
+		return want
+	}
+	for k := range c.mod.StructFields {
+		if sanitize(k) == want {
+			return k
+		}
+	}
+	return ""
+}
+
+// nilOptionConstText spells an option-typed constant with the NIL discriminant
+// (tag 1) and a zeroed payload, e.g. `%option_i64 { i8 1, [1 x i64] zero }`.
+// It returns "" when the option's layout is unavailable, in which case the
+// caller falls back to zeroinitializer (tag 0 = some).
+//
+// Why it exists: `zeroinitializer` on an option is tag 0, i.e. some(zero). A
+// field the source never mentioned must read back as nil, and for `?actor[T]`
+// the difference is "no handle" vs "handle pointing at the root process".
+func (c *codegen) nilOptionConstText(optRaw string) string {
+	elemRaw := ty.StripOptionRaw(optRaw)
+	if elemRaw == "" {
+		return ""
+	}
+	lay := c.optLayoutOfElem(elemRaw)
+	if lay == nil || lay.LLVM == "" {
+		return ""
+	}
+	slot := lay.SlotLT
+	if slot == "" {
+		slot = "[1 x i64]"
+	}
+	return fmt.Sprintf("%s { i8 1, %s zeroinitializer }", lay.LLVM, slot)
 }
 
 // emitOptionWrap builds a ?T option value (`%option_<key>`: `{ i8 tag, [K x i64] }`) from a
@@ -8961,6 +9155,10 @@ func (c *codegen) emitOptionDrop(inst *Inst, v, optLT string) {
 		slow := fmt.Sprintf("ods.%d", c.loadSeq)
 		fmt.Fprintf(c.sb, "  br i1 %s, label %%%s, label %%%s\n", nz, slow, done)
 		fmt.Fprintf(c.sb, "%s:\n", slow)
+		// `!noalias !3`: the drop helper touches only the option slot and its
+		// payload box, never a %vec header — so it must not block LICM from
+		// hoisting a loop-invariant `len` across it.
+		//
 		// The box pointer goes in BY VALUE. Passing `%option*` here is what made
 		// the alloca escape — and an escaping option slot cannot be promoted by
 		// mem2reg, so every read paid a tag store + a payload store + this call
@@ -12016,6 +12214,10 @@ func (c *codegen) emitIndex(inst *Inst) error {
 	}
 	c.loadSeq++
 	lv := fmt.Sprintf("%%lx.%d", c.loadSeq)
+	// `!noalias !1`: the element buffer never overlaps the %vec header, so
+	// this load cannot observe a `len`/`cap`/`data` write. Paired with the
+	// `!alias.scope !1` on vecHeaderLoadI64 / vecLoadData, it is what lets
+	// LICM hoist a loop-invariant `len` out of a loop that only READS elements.
 	fmt.Fprintf(c.sb, "  %s = load %s, %s* %s, !noalias !3\n", lv, elemT, elemT, ep)
 	// Owned element types (%str-long) must be DEEP CLONED on read, not just
 	// shallow-copied: `s = arr[i]` loads the {len,cap,data} triple, which
@@ -12362,7 +12564,7 @@ func (c *codegen) emitIndexStore(inst *Inst) error {
 		c.ensureVecBuffer(arrSlot, inst.Args[0], idxV, elemT, false)
 		// len extension happens HERE (the only branch that can extend it), so the
 		// trailing emitExtendLen below is skipped for this shape.
-		c.emitExtendLen("%vec", arrSlot, idxV)
+		c.emitExtendLen("%vec", arrSlot, idxV, elemT, false)
 		fmt.Fprintf(c.sb, "  br label %%%s\n", ok)
 		fmt.Fprintf(c.sb, "%s:\n", ok)
 		vecFast = true
@@ -12385,6 +12587,35 @@ func (c *codegen) emitIndexStore(inst *Inst) error {
 	}
 	ep := c.elemAddr(inst.Args[0], arrSlot, idxV, arrT, elemT)
 	if elemOwned {
+		// Drop ONLY a slot that is LIVE (idx < len). `elemOwned` means the previous
+		// element owns heap, so the store has to release it first — but a slot in
+		// [len, cap) is not part of the container, and since emitBuiltinAlloc now
+		// zeroes just [0, len) that slot holds whatever malloc left there: dropping
+		// it would hand free() a wild pointer. Liveness is `idx < len`, which a
+		// proven subscript already establishes (inst.InBounds), so the test is
+		// emitted only where the proof is missing — and only for a %vec, because a
+		// %str-long's elements are bytes and never own anything.
+		//
+		// The write that opens the gap is the one that raises len, so a store
+		// BEYOND len takes the `not live` edge here and lands in emitExtendLen,
+		// which zeroes [oldLen, idx) — the slots that become live without ever
+		// being written. Together the two keep every live slot a defined value
+		// without touching [len, cap) up front.
+		dropEnd := ""
+		if !inst.InBounds && arrT == "%vec" {
+			c.loadSeq++
+			lg := fmt.Sprintf("%%dlg.%d", c.loadSeq)
+			fmt.Fprintf(c.sb, "  %s = getelementptr inbounds %%vec, %%vec* %s, i32 0, i32 0\n", lg, arrSlot)
+			curLen := c.vecHeaderLoadI64(lg)
+			c.loadSeq++
+			live := fmt.Sprintf("%%dlv.%d", c.loadSeq)
+			fmt.Fprintf(c.sb, "  %s = icmp ult i64 %s, %s\n", live, idxV, curLen)
+			c.loadSeq++
+			dropBody := fmt.Sprintf("dld.%d", c.loadSeq)
+			dropEnd = fmt.Sprintf("dle.%d", c.loadSeq)
+			fmt.Fprintf(c.sb, "  br i1 %s, label %%%s, label %%%s\n", live, dropBody, dropEnd)
+			fmt.Fprintf(c.sb, "%s:\n", dropBody)
+		}
 		c.loadSeq++
 		old := fmt.Sprintf("%%old.%d", c.loadSeq)
 		fmt.Fprintf(c.sb, "  %s = load %s, %s* %s\n", old, elemT, elemT, ep)
@@ -12413,6 +12644,10 @@ func (c *codegen) emitIndexStore(inst *Inst) error {
 			fmt.Fprintf(c.sb, "  call void @%s(%s* %s)\n", enumDropName(elemT), elemT, ep)
 		} else {
 			fmt.Fprintf(c.sb, "  call void @str_free(%s %s)\n", elemT, old)
+		}
+		if dropEnd != "" {
+			fmt.Fprintf(c.sb, "  br label %%%s\n", dropEnd)
+			fmt.Fprintf(c.sb, "%s:\n", dropEnd)
 		}
 	}
 	// Truncate/extend the stored value to the element type (e.g. i64 -> i8 for a
@@ -12549,13 +12784,15 @@ func (c *codegen) emitIndexStore(inst *Inst) error {
 		}
 	}
 	if !stored {
+		// `!noalias !1` (see emitIndex): storing an element does not write the
+		// header, so a `len` loaded before the loop stays valid across it.
 		fmt.Fprintf(c.sb, "  store %s %s, %s* %s, !noalias !3\n", elemT, valV, elemT, ep)
 	}
 	// Same by-value sharing as vec.push — see cloneStructElemLeaves. Only
 	// reached for struct element types (str/vec elements have their own
 	// clone path above, scalars own nothing).
 	c.cloneStructElemLeaves(ep, elemT)
-	if (arrT == "%str-long" || arrT == "%vec") && !vecFast {
+	if (arrT == "%str-long" || arrT == "%vec") && !vecFast && !inst.InBounds {
 		// Writing an element may extend the logical length. Two cases matter and
 		// both match the legacy codegen:
 		//   - a freshly with-cap'd str has len=0 but a cap-sized buffer;
@@ -12569,14 +12806,19 @@ func (c *codegen) emitIndexStore(inst *Inst) error {
 		//     iteration over the slice saw an EMPTY container — the root cause
 		//     of a wrong (but exit-0) SHA-1 digest, since std/crypto/sha1
 		//     builds its padding buffer exactly this way.
-		c.emitExtendLen(arrT, arrSlot, idxV)
+		//
+		// `!inst.InBounds` (a PROVEN `0 <= idx < len`) skips all of it: len is
+		// already > idx, so max(len, idx+1) == len and the whole sequence is a
+		// load, a select and a store that writes back what it read.
+		c.emitExtendLen(arrT, arrSlot, idxV, elemT, elemOwned)
 	}
 	return nil
 }
 
 // emitExtendLen stores len = max(len, idx+1) into field 0 of a %str-long /
-// %vec slot, so a write past the current logical length becomes visible.
-func (c *codegen) emitExtendLen(arrT, arrSlot, idxV string) {
+// %vec slot, so a write past the current logical length becomes visible, and
+// zeroes the slots that the extension brings into existence.
+func (c *codegen) emitExtendLen(arrT, arrSlot, idxV, elemT string, zeroGap bool) {
 	c.loadSeq++
 	lenGep := fmt.Sprintf("%%slg.%d", c.loadSeq)
 	fmt.Fprintf(c.sb, "  %s = getelementptr inbounds %s, %s* %s, i32 0, i32 0\n", lenGep, arrT, arrT, arrSlot)
@@ -12602,6 +12844,72 @@ func (c *codegen) emitExtendLen(arrT, arrSlot, idxV string) {
 	} else {
 		c.vecHeaderStoreI64(lenGep, newLen)
 	}
+	// Zero the slots this extension brought into existence: [curLen, idx). The
+	// store that triggered the extension lands on idx itself, so the gap is every
+	// slot BELOW it that was never written.
+	//
+	// ONLY for an element type that OWNS HEAP (`zeroGap`). Those slots are live
+	// the moment len covers them, so a garbage %str-long / %vec / %option there
+	// is handed to a destructor -> free(<random pointer>). A scalar element has
+	// no destructor, so a garbage hole is only a garbage VALUE — and reading a
+	// slot you never wrote is already a bug. Zeroing it would be free of charge
+	// only if the test cost nothing, but it does: `icmp` + `br` on EVERY
+	// subscript write. Measured on the noleetcode bench (5000-element bubble
+	// sort, ~25M in-range writes, gap never taken): 17.8 ms -> 19.6 ms, i.e. 10%
+	// for a memset that never runs. Scalar containers therefore follow the same
+	// rule as `with-cap` itself — [len, cap) is NOT initialised; write before
+	// you read.
+	//
+	// A DENSE fill — `buf[i] = b` for i = 0,1,2… , the shape every buffer builder
+	// uses — has idx == curLen, so the gap is empty and the branch skips the
+	// memset even for owned elements. Nothing is paid on the hot path.
+	if !zeroGap {
+		return
+	}
+	c.loadSeq++
+	gapN := fmt.Sprintf("%%slgp.%d", c.loadSeq)
+	fmt.Fprintf(c.sb, "  %s = icmp ugt i64 %s, %s\n", gapN, idxV, curLen)
+	c.loadSeq++
+	lGap := fmt.Sprintf("slG.%d", c.loadSeq)
+	lGapEnd := fmt.Sprintf("slE.%d", c.loadSeq)
+	fmt.Fprintf(c.sb, "  br i1 %s, label %%%s, label %%%s\n", gapN, lGap, lGapEnd)
+	fmt.Fprintf(c.sb, "%s:\n", lGap)
+	// The base is field 2 (data). Both call sites ran ensureVecBuffer /
+	// ensureStrLongBuffer first, so it is non-null here.
+	c.loadSeq++
+	dg := fmt.Sprintf("%%slgd.%d", c.loadSeq)
+	fmt.Fprintf(c.sb, "  %s = getelementptr inbounds %s, %s* %s, i32 0, i32 2\n", dg, arrT, arrT, arrSlot)
+	stride := "1"
+	if arrT != "%str-long" {
+		stride = c.typeSizeOperand(elemT)
+	}
+	c.loadSeq++
+	base := fmt.Sprintf("%%slgb.%d", c.loadSeq)
+	// Both %str-long and %vec keep a real i8* in field 2, so one load serves
+	// both layouts (no ptrtoint-encoded scalar to convert back).
+	fmt.Fprintf(c.sb, "  %s = load i8*, i8** %s\n", base, dg)
+	c.loadSeq++
+	gapOff := curLen
+	if stride != "1" {
+		gapOff = fmt.Sprintf("%%slgo.%d", c.loadSeq)
+		fmt.Fprintf(c.sb, "  %s = mul i64 %s, %s\n", gapOff, curLen, stride)
+	}
+	c.loadSeq++
+	gapPtr := fmt.Sprintf("%%slga.%d", c.loadSeq)
+	fmt.Fprintf(c.sb, "  %s = getelementptr i8, i8* %s, i64 %s\n", gapPtr, base, gapOff)
+	c.loadSeq++
+	gapCnt := fmt.Sprintf("%%slgn.%d", c.loadSeq)
+	fmt.Fprintf(c.sb, "  %s = sub i64 %s, %s\n", gapCnt, idxV, curLen)
+	c.loadSeq++
+	gapBytes := gapCnt
+	if stride != "1" {
+		gapBytes = fmt.Sprintf("%%slgs.%d", c.loadSeq)
+		fmt.Fprintf(c.sb, "  %s = mul i64 %s, %s\n", gapBytes, gapCnt, stride)
+	}
+	c.decl("declare void @llvm.memset.p0i8.i64(i8*, i8, i64, i1)")
+	fmt.Fprintf(c.sb, "  call void @llvm.memset.p0i8.i64(i8* %s, i8 0, i64 %s, i1 false)\n", gapPtr, gapBytes)
+	fmt.Fprintf(c.sb, "  br label %%%s\n", lGapEnd)
+	fmt.Fprintf(c.sb, "%s:\n", lGapEnd)
 }
 
 // localTypeOf resolves the MIR type of a value, preferring the enclosing
@@ -12722,6 +13030,14 @@ func (c *codegen) lvalueAddrOf(v ValueID, use *Inst) (string, TypeID, bool) {
 		}
 		idx, ok := c.mod.FieldIndex(structKey, di.Str)
 		if !ok {
+			return slot, tid, false
+		}
+		// `%actor-handle` 的窄字段（pid / gen / node / tmo 都是 i32）**不能**
+		// 转发地址。值域是机器字（i64），被调者拿到字段地址后按 i64 读那
+		// 4 字节就是越界 4 字节：`h.node` 实测读到 0x1_0000_0000，而
+		// `h.node.to-str()` 走的正是这条「把字段地址直传」的优化。退回值槽
+		// 即可 —— emitGetField 已经按真实宽度 load 并 zext 好了。
+		if baseLT == "%actor-handle" {
 			return slot, tid, false
 		}
 		g := c.treg("lvg")
@@ -13205,6 +13521,61 @@ func (c *codegen) emitPos(f *Function, inst *Inst) (emitPosition, bool) {
 	return emitPosition{}, false
 }
 
+// actorHandleFieldIndex 把 `actor[T]` 句柄的字段名映射到 `%actor-handle` 的
+// 成员下标。顺序必须与 prelude 的 `%actor-handle = type { i64, i32, i32, i32, i32 }`
+// 一致（id, pid, gen, node, tmo）。返回 -1 表示不是句柄字段。
+//
+// 为什么用名字而不是让 StructFields 的 FieldIndex 兜底：StructFields 里注册的
+// 每个 `actor[T]` 拼写都带同样的五条字段，索引一致，但 emitGetField/emitSetField
+// 走到这个分支时手里只有 LLVM 类型 —— 用一张固定的表比再查一次 map 更直白，
+// 也让「句柄布局只有一处定义」这件事在代码里看得见。
+//
+// 为什么 pid 是 i32 而不是 i64：句柄要同时装 pid 和 call 逾时，而 24 字节
+// 只够 1 个 i64 + 4 个 i32。pid_t 本身就是 i32（posix_spawn / fork 的返回值），
+// 声明成 i64 只是把符号位铺满高 32 位。收窄回 i32 换来 tmo 的 4 字节，
+// 不增加任何布局填充——`{i64,i32,i32,i32,i32}` 正好 24 字节，与 `{i64,i64,i32,i32}`
+// 一样大。这是句柄从「{id,pid,gen,node}」变成「{id,pid,gen,node,tmo}」却**没有
+// 变大**的原因。
+func actorHandleFieldIndex(name string) int {
+	switch name {
+	case "id":
+		return 0
+	case "pid":
+		return 1
+	case "gen":
+		return 2
+	case "node":
+		return 3
+	case "tmo":
+		return 4
+	}
+	return -1
+}
+
+// actorHandleFieldLoadType splits "storage width" from "value-domain width" for
+// `%actor-handle` fields.
+//
+// MIR values are always a machine word, so emitGetField derives `fieldLT` from
+// the DESTINATION slot and gets i64 for every field. For the handle that is
+// wrong for pid/gen/node/tmo: the struct really is
+// `{ i64, i32, i32, i32, i32 }`, so `load i64` reaches 4 bytes past the end of
+// the 24-byte struct and the neighbouring memory becomes the high half of the
+// value. Measured: `h.tmo` came back as `(neighbour << 32) | 5000` instead of
+// 5000, and under `opt -O2` it sometimes looked correct simply because the
+// neighbour happened to be zero — the exact "flaky, layout-sensitive" signature.
+//
+// Two call sites need it: the dedicated `%actor-handle` branch below (receiver
+// typed as the bare handle) and the `?actor[T]` option-peel branch, which
+// rewrites the type to the payload while already past that branch. Returning
+// narrow=true means "load i32, then zext to i64" — the caller must do the zext
+// and restore fieldLT to i64 before storing into the (machine-word) dst slot.
+func actorHandleFieldLoadType(structLT, fieldName, fieldLT string) (string, bool) {
+	if structLT != "%actor-handle" || actorHandleFieldIndex(fieldName) <= 0 {
+		return fieldLT, false
+	}
+	return "i32", true
+}
+
 // emitGetField lowers `recv.field`: compute the field address via GEP into the
 // receiver's struct slot, load the field, and store it in the result slot. The
 // field index comes from the module's StructFields layout (keyed by the
@@ -13284,6 +13655,44 @@ func (c *codegen) emitGetField(inst *Inst) error {
 		fmt.Fprintf(c.sb, "  store %s %s, %s* %s\n", dstLT, v, dstLT, c.valSlot[inst.Dst])
 		return nil
 	}
+	// `actor[T]` 是**唯一**保持紧凑布局的结构体：`%actor-handle = { i64, i32, i32, i32, i32 }`。
+	// 用户结构体的窄字段在 LLVM 里一律加宽成 i64（`trip{a u64, b u32, c u32}`
+	// 生成的是 `{i64,i64,i64}`），句柄却不能加宽 —— 24 字节是设计契约
+	// （docs/design/nolang-actor.md §2.4：句柄可放进消息，`?actor[T]` 的载荷也是
+	// 它）。所以字段读必须按**真实宽度** load 再 zext 到值域（MIR 的值域一律是
+	// 机器字）。走通用路径的后果实测过：`h.node` 变成 `load i64` 越界 4 字节，
+	// 读到 4294967296（0x1_0000_0000）—— 结构体后面的内存被当成了高 32 位。
+	//
+	// 只有 idx 0（id）是 i64：pid / gen / node / tmo 全是 i32。判据必须是
+	// `idx == 0` 而不是「前两个是 i64」—— pid 收窄到 i32 是为了腾出 tmo 的
+	// 4 字节（见 actorHandleFieldIndex 的注释），漏改这里会让 `h.pid` 读越界。
+	if recvLT == "%actor-handle" {
+		idx := actorHandleFieldIndex(inst.Str)
+		if idx < 0 {
+			return c.failAbort(inst, codegenTraceID, "getfield: field %q not found on %q in func %d", inst.Str, recvRaw, c.cf)
+		}
+		gep := c.treg("sfh")
+		fmt.Fprintf(c.sb, "  %s = getelementptr inbounds %s, %s* %s, i32 0, i32 %d\n", gep, recvLT, recvLT, recvSlot, idx)
+		var v string
+		if idx == 0 {
+			v = c.treg("sfv")
+			fmt.Fprintf(c.sb, "  %s = load i64, i64* %s\n", v, gep)
+		} else {
+			w := c.treg("sfv")
+			fmt.Fprintf(c.sb, "  %s = load i32, i32* %s\n", w, gep)
+			v = c.treg("sfz")
+			fmt.Fprintf(c.sb, "  %s = zext i32 %s to i64\n", v, w)
+		}
+		dstLT, _ := c.ptype(inst.Dst)
+		if dstLT == "" {
+			dstLT = "i64"
+		}
+		if cv := c.coerce("i64", v, dstLT); cv != "" {
+			v = cv
+		}
+		fmt.Fprintf(c.sb, "  store %s %s, %s* %s\n", dstLT, v, dstLT, c.valSlot[inst.Dst])
+		return nil
+	}
 	if isOptionType(recvLT) {
 		// `?T.field`: peel the option (field 1 holds the inline payload of type
 		// payloadLT), then GEP into the inner struct's field.
@@ -13311,6 +13720,7 @@ func (c *codegen) emitGetField(inst *Inst) error {
 		if fieldLT == "" {
 			fieldLT = "i64"
 		}
+		fieldLT, narrowHandle := actorHandleFieldLoadType(payloadLT, inst.Str, fieldLT)
 		// optPayloadTypedAddr, not `getelementptr %option_<key> ... , 1`: a payload
 		// larger than the payload area is BOXED, and word 0 then holds the box
 		// POINTER rather than the struct (tests/opt-struct-field.no).
@@ -13336,6 +13746,13 @@ func (c *codegen) emitGetField(inst *Inst) error {
 		c.loadSeq++
 		lv := fmt.Sprintf("%%lx.%d", c.loadSeq)
 		fmt.Fprintf(c.sb, "  %s = load %s, %s* %s\n", lv, fieldLT, fieldLT, gp)
+		if narrowHandle {
+			c.loadSeq++
+			zv := fmt.Sprintf("%%lz.%d", c.loadSeq)
+			fmt.Fprintf(c.sb, "  %s = zext i32 %s to i64\n", zv, lv)
+			lv = zv
+			fieldLT = "i64"
+		}
 		// Clone exactly the owned leaf types opted in by the declaring struct.
 		// Keep this gate synchronized with isBorrowRead and projectionWasCloned:
 		// otherwise the analysis either drops an alias of the field (double free)
@@ -13367,6 +13784,7 @@ func (c *codegen) emitGetField(inst *Inst) error {
 	if fieldLT == "" {
 		fieldLT = "i64"
 	}
+	fieldLT, narrowHandle := actorHandleFieldLoadType(structLT, inst.Str, fieldLT)
 	c.loadSeq++
 	gep := fmt.Sprintf("%%gp.%d", c.loadSeq)
 	fmt.Fprintf(c.sb, "  %s = getelementptr inbounds %s, %s* %s, i32 0, i32 %d\n", gep, structLT, structLT, recvSlot, idx)
@@ -13398,6 +13816,13 @@ func (c *codegen) emitGetField(inst *Inst) error {
 	c.loadSeq++
 	lv := fmt.Sprintf("%%lx.%d", c.loadSeq)
 	fmt.Fprintf(c.sb, "  %s = load %s, %s* %s\n", lv, fieldLT, fieldLT, gep)
+	if narrowHandle {
+		c.loadSeq++
+		zv := fmt.Sprintf("%%lz.%d", c.loadSeq)
+		fmt.Fprintf(c.sb, "  %s = zext i32 %s to i64\n", zv, lv)
+		lv = zv
+		fieldLT = "i64"
+	}
 	// Owned leaves are read by value, so the clone dispatcher gives the result
 	// an independent allocation before insertDrops releases it.
 	if owned && c.mod.StructFieldIsOwnedLeaf(structKey, idx) && !c.mod.ownedVecBorrowReadField(structKey, idx) {
@@ -13445,7 +13870,18 @@ func containerFieldIndex(name string) (int, bool) {
 // of every std slice/string write at once; this only removes the null-buffer
 // crash, which no correct program can depend on.
 //
+// 🔴 A raise also must NOT initialise the slots it exposes. `bufio.reader.fill`
+// is the canonical counter-example: it fills the buffer through a RAW POINTER
+// (`fs.read(.fd, .buf, .buf.cap)`) and only then publishes the byte count with
+// `.buf.len = n`. Zeroing [oldLen, n) there would erase the bytes just read —
+// measured: `read-byte` returned nothing and every bufio test failed. So
+// "raising len" means exactly that and nothing more; whoever raises it owns the
+// contents. `[]t.insert` / `[]t.extend` comply by writing the element BEFORE
+// raising (see src/std/vec.no), which is also what keeps the drop in
+// emitIndexStore from tripping over an uninitialised slot.
+//
 // Layouts: %str-long = { u32 len, u32 cap, i8* data } (a real pointer);
+// %vec = { i64 len, i64 cap, i64 data } (ptrtoint-encoded).
 // ensureContainerStorageForLen makes `recv.len = n` safe, and it is the ONLY
 // place that maintains the invariant the store fast path depends on:
 //
@@ -13482,7 +13918,6 @@ func containerFieldIndex(name string) (int, bool) {
 // never freed — growing it would malloc a fresh buffer and free a pointer this
 // code does not own (the source string's), a use-after-free. Its `len` stays
 // within the source string's length, so the store invariant holds without help.
-// %vec = { i64 len, i64 cap, i64 data } (ptrtoint-encoded).
 func (c *codegen) ensureContainerStorageForLen(slot, recvLT string, ty *Type, nV string) {
 	// Element size: a str's backing store is bytes; a slice's is its element.
 	elemSz := "1"
@@ -13516,9 +13951,9 @@ func (c *codegen) ensureContainerStorageForLen(slot, recvLT string, ty *Type, nV
 	isnull := fmt.Sprintf("%%lsn.%d", c.loadSeq)
 	fmt.Fprintf(c.sb, "  %s = icmp eq i8* %s, null\n", isnull, dv)
 	c.loadSeq++
+	lAlloc := fmt.Sprintf("lsA.%d", c.loadSeq)
 	lCheck := fmt.Sprintf("lsC.%d", c.loadSeq)
 	lGrow := fmt.Sprintf("lsG.%d", c.loadSeq)
-	lAlloc := fmt.Sprintf("lsA.%d", c.loadSeq)
 	lDone := fmt.Sprintf("lsD.%d", c.loadSeq)
 	fmt.Fprintf(c.sb, "  br i1 %s, label %%%s, label %%%s\n", isnull, lAlloc, lCheck)
 
@@ -13557,6 +13992,7 @@ func (c *codegen) ensureContainerStorageForLen(slot, recvLT string, ty *Type, nV
 		c.vecHeaderStoreI64(cg, nV)
 	}
 	fmt.Fprintf(c.sb, "  br label %%%s\n", lDone)
+
 	// grow block: the buffer exists but is too small for the published length.
 	// newCap = max(n, cap*2); copy the live elements (a shallow copy of the
 	// descriptors — ownership moves to the new array, exactly like
@@ -13712,6 +14148,36 @@ func (c *codegen) emitSetField(inst *Inst) error {
 		fmt.Fprintf(c.sb, "  store i8 %s, i8* %s\n", v, gep)
 		return nil
 	}
+	// `actor[T]` 句柄的字段写：紧凑布局，窄字段按真实宽度 store（见 emitGetField
+	// 的同名分支）。通用路径会按 RHS 的宽度写 8 字节，`h.gen = 3` 于是把
+	// node 一起覆盖掉。
+	if recvLT == "%actor-handle" {
+		idx := actorHandleFieldIndex(inst.Str)
+		if idx < 0 {
+			return c.failAbort(inst, codegenTraceID, "setfield: field %q not found on %q in func %d", inst.Str, recvRaw, c.cf)
+		}
+		_, valV := c.loadVal(inst.Args[1])
+		valLT, _ := c.ptype(inst.Args[1])
+		if valLT == "" {
+			valLT = "i64"
+		}
+		v := valV
+		storeLT := "i64"
+		if idx != 0 {
+			storeLT = "i32"
+			if valLT != "i32" {
+				c.loadSeq++
+				t := fmt.Sprintf("%%tlx.%d", c.loadSeq)
+				fmt.Fprintf(c.sb, "  %s = trunc %s %s to i32\n", t, valLT, v)
+				v = t
+			}
+		}
+		c.loadSeq++
+		gep := fmt.Sprintf("%%tlp.%d", c.loadSeq)
+		fmt.Fprintf(c.sb, "  %s = getelementptr inbounds %s, %s* %s, i32 0, i32 %d\n", gep, recvLT, recvLT, recvSlot, idx)
+		fmt.Fprintf(c.sb, "  store %s %s, %s* %s\n", storeLT, v, storeLT, gep)
+		return nil
+	}
 	if isOptionType(recvLT) {
 		// `?T.field = v`: peel the option (field 1 holds the inline payload),
 		// then GEP into the inner struct's field and store v there.
@@ -13844,6 +14310,14 @@ func (c *codegen) emitSetField(inst *Inst) error {
 			// Back the length write with an allocation so the container really
 			// has n elements' worth of storage.
 			if inst.Str == "len" {
+				// n has to be i64 for the allocation / gap arithmetic inside;
+				// the store below narrows it to the u32 header field itself.
+				if valLT != "i64" {
+					if cv := c.coerce(valLT, valV, "i64"); cv != "" {
+						valV = cv
+						valLT = "i64"
+					}
+				}
 				c.ensureContainerStorageForLen(recvSlot, recvLT, recvTy, valV)
 			}
 			c.loadSeq++
@@ -14306,8 +14780,12 @@ func (c *codegen) emitLenCap(inst *Inst) error {
 		//       two loads (ldr len / ldr data) where one i32 load suffices, and
 		//   (b) an aggregate load carries no alias scope, so an element store
 		//       into the buffer looked like it might rewrite the header — every
-		//       later `.len()` had to reload.
+		//       later `.len()` had to reload, and the reload also blocked the
+		//       data-pointer loads from being CSE'd.
 		//
+		// Measured on the 2000-element bubble probe: `inner_swap` calls
+		// `v.len()` four times per inner iteration, and each one emitted
+		// `load %vec` -> 4x (ldr len + ldr data) in a 41-instruction loop.
 		// vecHeaderLoadI64 already carries `!alias.scope !3`, which is what
 		// pairs with the `!noalias !3` on the element stores.
 		if recvLT == "%vec" {
@@ -20137,16 +20615,49 @@ func (c *codegen) emitBuiltinAlloc(inst *Inst, ff string) error {
 	fmt.Fprintf(c.sb, "  br i1 %s, label %%%s, label %%%s\n", isEmpty, lEmpty, lAlloc)
 	fmt.Fprintf(c.sb, "%s:\n", lAlloc)
 	fmt.Fprintf(c.sb, "  %s = call i8* @nolang_rc_alloc(i64 %s)\n", buf, szStr)
-	// Zero the fresh buffer. A malloc'd block is UNINITIALIZED, and for owned
-	// element types (%str-long / nested %vec / %option) the slice's element slots
-	// must read back as a defined empty value: `a[i] = v` drops the PREVIOUS
-	// element before overwriting, and a garbage %str-long there is handed to
-	// @str_free -> free(<random pointer>) -> abort trap. Legacy zeroes the buffer
-	// for exactly this reason ("load undef -> icmp -> free(undef) is UB that SCCP
-	// deletes the whole fn"); MIR must match. For a %str-long the element slots are
-	// 1 byte, so this also makes with-len(n) a zero-filled string like legacy.
-	c.decl("declare void @llvm.memset.p0i8.i64(i8*, i8, i64, i1)")
-	fmt.Fprintf(c.sb, "  call void @llvm.memset.p0i8.i64(i8* %s, i8 0, i64 %s, i1 false)\n", buf, szStr)
+	// Zero-init exactly the LIVE elements: [0, len). Slots in [len, cap) are not
+	// part of the value, so they keep whatever malloc handed back — a buffer whose
+	// capacity is asked for ahead of time exists precisely to be filled, and it
+	// should not pay to zero slots it is about to overwrite.
+	//
+	// ONE RULE, three spellings (no special cases):
+	//   with-len(n)        -> len = n, zero [0, n)
+	//   with-cap-len(c, l) -> len = l, zero [0, l)
+	//   with-cap(n)        -> len = 0, zero nothing at all
+	//
+	// WHY [0, len) AND NOT [0, cap): a slot has to be a defined empty value when
+	// something READS it as live — `a[i] = v` drops the element it overwrites, and
+	// a garbage %str-long there goes to @str_free -> free(<random pointer>).
+	// Liveness is `i < len`, so zeroing [0, len) is exactly the set of slots that
+	// can be read or dropped. Slots that become live LATER are the business of
+	// whoever raises `len`, never of this allocation:
+	//   - a subscript write past the end zeroes the gap it opens (emitExtendLen),
+	//     but only for an element type that owns heap — a scalar hole is garbage,
+	//     which is the same rule as [len, cap) itself;
+	//   - a `.len = n` raise initialises NOTHING on purpose — see
+	//     ensureContainerStorageForLen for the bufio.reader.fill counter-example;
+	//   - so that a slot nobody initialised can still not be dropped, the drop in
+	//     emitIndexStore is guarded on the slot being live.
+	//
+	// The clamp against the allocation size keeps `with-cap-len(2, 100)` — a
+	// len > cap misuse — from turning into a heap overwrite. It folds away
+	// whenever lenV == capV, which is every with-len and every with-cap-len(n, n).
+	if lenV != "0" {
+		zStr := lenV
+		if lt != "%str-long" {
+			// %str-long slots are 1 byte, so the byte count IS the length; a %vec
+			// holds ELEMENT slots and needs the stride (see szStr above).
+			zStr = c.allocBytesOperand(lenV, c.elemTypeOfReceiver(inst.Dst))
+		}
+		c.loadSeq++
+		zOver := fmt.Sprintf("%%bzo.%d", c.loadSeq)
+		c.loadSeq++
+		zClamp := fmt.Sprintf("%%bzc.%d", c.loadSeq)
+		fmt.Fprintf(c.sb, "  %s = icmp ugt i64 %s, %s\n", zOver, zStr, szStr)
+		fmt.Fprintf(c.sb, "  %s = select i1 %s, i64 %s, i64 %s\n", zClamp, zOver, szStr, zStr)
+		c.decl("declare void @llvm.memset.p0i8.i64(i8*, i8, i64, i1)")
+		fmt.Fprintf(c.sb, "  call void @llvm.memset.p0i8.i64(i8* %s, i8 0, i64 %s, i1 false)\n", buf, zClamp)
+	}
 	fmt.Fprintf(c.sb, "  br label %%%s\n", lDone)
 	fmt.Fprintf(c.sb, "%s:\n", lEmpty)
 	fmt.Fprintf(c.sb, "  br label %%%s\n", lDone)

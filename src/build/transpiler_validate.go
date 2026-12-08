@@ -1759,7 +1759,10 @@ func validateEntryProgram(program *parser.Program, sourcePath string, varTypes m
 //  4. 問題 8：合併後重新執行函數引數數量檢查（只檢查數量不檢查型別，
 //     避免標準庫內部複雜型別推斷產生的誤報）
 //  5. 字面零除數檢查（整數 / 與 % 的除數為字面常數 0 會觸發 LLVM UB）
-func validateMergedProgram(merged *parser.Program) error {
+//  6. 方法未宣告 `(self)` 卻修改接收者（build 路徑不跑 lint，見 self_mut.go）
+//
+// sourcePath 只供第 6 項過濾 std 歸屬用（與 `no vet` 的 finalize 同口徑）。
+func validateMergedProgram(merged *parser.Program, sourcePath string) error {
 	// D16: 模組合併後重新執行 validateArrayBounds。
 	// 原本僅在主程式合併前執行，導入模組內的錯誤（如 out.len = 1
 	// 違反 str.len 只讀約束）被靜默吞掉，直到連結期才以 undefined symbol 報錯。
@@ -1859,10 +1862,34 @@ func validateMergedProgram(merged *parser.Program) error {
 		}
 		return &DiagnosticError{Lints: lints, Prefix: "duplicate globals"}
 	}
+	// 方法未宣告 `(self)` 卻修改接收者：build 路徑不跑 RunAllLints，這條
+	// 規則原本只有 vet / fmt 看得見，這裡補成硬錯誤（見 checkSelfMutation）。
+	if err := checkSelfMutation(merged, sourcePath); err != nil {
+		return err
+	}
 	// `#` 導入的模組硬錯誤檢查見 (*Transpiler).checkImportedModuleHardErrors：
 	// 它在模組 AST 剛解析時執行，不能放在合併後，也不能放在本函式裡提前回傳，
 	// 否則會截斷 RunAllLints 的 overflow / 未用變數等既有診斷。
 	return nil
+}
+
+// checkSelfMutation 把「方法未宣告 `(self)` 卻修改接收者」接成 build 的硬錯誤。
+//
+// 這條規則原本只在 `no vet`（RunAllLints 的 self-mutation 步）與 `no fmt`
+// （fmtflow 的 SelfMutFormatErrors）可見，`no build` 直接放行：MIR 把接收者
+// 當唯讀借用傳進來，寫入落在他人的槽位上，行為未定義卻靜默通過。實測
+// `m.bump = (by i64) { .n = .n + by }` 能 build 成功並執行，只有 `no fmt`
+// 報 0ik1j9cf（parse error）與 `no vet` 報 selfmut1。
+//
+// 位置選在 validateMergedProgram 而非 secondStageResolution：此時單態化
+// 與方法呼叫改寫都已完成，`Type.m(self, ...)` 的 merged 形態穩定，
+// 與 vet 掃描的是同一份 AST。
+func checkSelfMutation(merged *parser.Program, sourcePath string) error {
+	lints := checker.SelfMutationBuildErrors(merged, sourcePath)
+	if len(lints) == 0 {
+		return nil
+	}
+	return &DiagnosticError{Lints: lints, Prefix: "self mutation errors"}
 }
 
 // checkImportedModuleHardErrors 對剛解析完成的用戶模組補跑硬錯誤檢查：

@@ -358,8 +358,18 @@ func (p *Parser) parseExpression(precedence int) Expression {
 					"'co' spawns a procedure and produces no value; it must stand alone as a statement")
 			}
 			p.nextToken() // consume 'co'
+			// 具名形态：`co j work(ch)`（名字 + 调用）与 `co k { ... }`（名字 + 块）。
+			// 两者都只在「`co` 后紧跟 IDENT」时成立，靠 peek 区分下一个 token：
+			// `{` = 块，IDENT = 另一个调用目标。这条判定用 peek 就够，不需要
+			// 更远的 lookahead —— 因为 current 已经站在 `co` 之后的第一个 token 上。
+			var coName *Identifier
+			if p.currentToken.Type == lexer.IDENT &&
+				(p.peekToken.Type == lexer.LBRACE || p.peekToken.Type == lexer.IDENT) {
+				coName = &Identifier{Token: p.currentToken, Value: p.currentToken.Literal}
+				p.nextToken() // currentToken = '{' 或 调用目标
+			}
 			if p.currentToken.Type == lexer.LBRACE {
-				// 閉包形式：`co { ... }` 等價於一個零參數匿名函式的 spawn。
+				// 閉包形式：`co [name] { ... }` 等價於一個零參數匿名函式的 spawn。
 				// 區塊內是獨立的函式體，`co` 的組深度要歸零（與函式字面量一致）。
 				savedGroupDepth := p.awaitGroupDepth
 				p.awaitGroupDepth = 0
@@ -374,6 +384,7 @@ func (p *Parser) parseExpression(precedence int) Expression {
 				}
 				leftExp = &CoExpression{
 					Token: tok,
+					Name:  coName,
 					Call: &FunctionLiteral{
 						Token:         tok,
 						FuncSignature: FuncSignature{Parameters: []*Parameter{}},
@@ -388,6 +399,7 @@ func (p *Parser) parseExpression(precedence int) Expression {
 				}
 				leftExp = &CoExpression{
 					Token: tok,
+					Name:  coName,
 					Call:  callExpr,
 				}
 			}

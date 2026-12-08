@@ -603,7 +603,7 @@ func TestRewriteUnionCallsDescendsIntoSurfaceMatch(t *testing.T) {
 		"pick9": {origName: "pick9", unionName: "u9", members: []string{"i64", "agg9"}, unionArgIdx: 0, fallbackMember: "agg9"},
 	}
 	vt := map[string]string{"k": "i64"}
-	rewriteUnionCallStmts(prog.Statements, templates, vt, nil)
+	rewriteUnionCallStmts(prog.Statements, templates, vt, nil, nil)
 
 	callee := func(c *parser.CallExpression) string {
 		if i, ok := c.Function.(*parser.Identifier); ok {
@@ -684,7 +684,7 @@ func TestRewriteUnionCallsArmSeesArmLocalVarTypes(t *testing.T) {
 	}
 	templates := map[string]*unionTemplateInfo{"agg9._add": tpl}
 	// 外層 varTypes 刻意不含 d：只有「按臂收集」才看得见它。
-	rewriteUnionCallStmts(prog.Statements, templates, map[string]string{"recv": "agg9", "b": "i64"}, nil)
+	rewriteUnionCallStmts(prog.Statements, templates, map[string]string{"recv": "agg9", "b": "i64"}, nil, nil)
 
 	prop := func(c *parser.CallExpression) string {
 		if dot, ok := c.Function.(*parser.DotExpression); ok {

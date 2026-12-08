@@ -97,6 +97,25 @@ net-send = (fd fd, data str, n i64) (written i64) {
 net-recv = (fd fd, buf str, n i64) (read-n i64) {
 }
 
+; 非阻塞發送
+;
+; 契約與 net-recv-nb / net-accept-nb 一致：>=0 實際寫出位元組數（可能短寫，
+; 呼叫方必須自己推進偏移）、-1 硬錯誤、-2 暫時寫不出去（EAGAIN）。
+;
+; 為什麼不能「poll 報可寫之後再阻塞 send」：POLLOUT 只保證「至少還能寫 1
+; 位元組」，不保證寫得完一整幀。幀比內核剩餘空間大時，阻塞 send 會把整個
+; 事件循環卡在這次寫入裡；而此時本進程可能正被對端等著轉發它自己的回執，
+; 一次卡頓就升級成環內死鎖。所以寫側必須非阻塞 + 自己排隊。
+;
+; fd: 已連接的 socket 檔案描述符
+; data: 待發送內容（取其前 n 個位元組）
+; n: 要發送的位元組數
+; written: 實際寫出位元組數（-1=硬錯誤，-2=暫時寫不出去）
+; [send-nb](#net.send-nb)
+#{buildin}
+send-nb = (fd fd, data str, n i64) (written i64) {
+}
+
 ; 關閉檔案描述符（來自 fs 模組）
 ; fd: 要關閉的 socket/檔案描述符
 ; ok: 0=成功, -1=失敗
@@ -105,6 +124,39 @@ net-recv = (fd fd, buf str, n i64) (read-n i64) {
 close = (fd fd) (ok i64) {
 }
 
+; 建立一對已連接的 AF_UNIX 全雙工 socket
+;
+; 兩端都是 AF_UNIX / SOCK_STREAM，任一端寫的位元組另一端都能讀到；位元組流
+; 沒有訊息邊界，所以調用方必須自己分幀（Actor 鏈路的幀頭就是為此存在的）。
+;
+; 兩個 fd 都帶 FD_CLOEXEC：Actor 會 fork+exec 出子進程，父鏈路的 fd 若漏進
+; 孫子進程，一個已經死掉的 Actor 的 socket 就被永久持有、poll 永遠可讀。
+;
+; a: 本端 fd（-1=失敗）
+; b: 對端 fd（-1=失敗）
+; [socketpair](#net.socketpair)
+#{buildin}
+socketpair = () (a fd, b fd) {
+}
+
+; 等待一組 fd 中至少一個對其請求的事件就緒
+;
+; 這是 Actor 事件循環的核心：每個 Actor 要同時等父鏈路、所有子鏈路、以及
+; 監聽 fd，任何一個就緒就醒來處理。
+;
+; events 是**逐 fd** 的（與 fds 等長），不是一個全域遮罩。事件循環對所有鏈路
+; 等 POLLIN，但只對「出站佇列非空」的那幾條等 POLLOUT；若用全域遮罩，空閒
+; 鏈路也會掛上 POLLOUT，而可寫幾乎恆為真 —— poll 立刻返回，循環空轉打滿 CPU。
+;
+; fds: 要等待的 fd 陣列
+; events: 與 fds 逐項對應的事件位（POLLIN=1 / POLLOUT=4）
+; timeout-ms: 逾時毫秒（-1 = 永久等待，0 = 只輪詢）
+; idx: 第一個就緒項在 fds 裡的**下標**（-1=逾時，-2=錯誤或兩陣列不等長）
+; revents: 該項的 revents 位（POLLIN=1 / POLLOUT=4 / POLLERR=8 / POLLHUP=16 / POLLNVAL=32）
+; [poll](#net.poll)
+#{buildin}
+poll = (fds []i64, events []i64, timeout-ms i64) (idx i64, revents i64) {
+}
 ; 網路常量
 ...
 
@@ -131,6 +183,25 @@ BACKLOG = 128
 ; 預設緩衝區大小
 ; [NET-BUF-SIZE](#net.net-buf-size)
 NET-BUF-SIZE = 4096
+
+; poll(2) 事件位
+...
+; 這些值在 Linux / Darwin 上一致（POSIX 只固定了少數幾個，poll 這組恰好相同），
+; 所以不需要按平台分岔。POLLIN / POLLOUT 是請求位，其餘只出現在 revents。
+; [POLLIN](#net.pollin)
+POLLIN = 1
+
+; [POLLOUT](#net.pollout)
+POLLOUT = 4
+
+; [POLLERR](#net.pollerr)
+POLLERR = 8
+
+; [POLLHUP](#net.pollhup)
+POLLHUP = 16
+
+; [POLLNVAL](#net.pollnval)
+POLLNVAL = 32
 
 ; Windows Winsock 初始化
 ...

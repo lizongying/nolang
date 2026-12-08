@@ -54,10 +54,10 @@ process-pipe = () (fds i64) {
 }
 
 ; 等待子進程
-; 返回退出碼 (WEXITSTATUS)
+; 返回退出碼 (WEXITSTATUS)，等待本身失敗時返回 -1
 ; pid: 要等待回收的子進程 ID
 ; options: waitpid 選項（0=阻塞, WNOHANG=非阻塞）
-; code: 解碼後的退出碼（WEXITSTATUS）
+; code: 解碼後的退出碼（WEXITSTATUS）；waitpid 失敗（ECHILD / EINTR / pid 非法）為 -1
 ; [process-waitpid](#process.process-waitpid)
 #{buildin}
 process-waitpid = (pid i64, options i64) (code i64) {

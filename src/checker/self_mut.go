@@ -319,6 +319,30 @@ func ValidateSelfMutation(program *parser.Program) []SelfMutViolation {
 	return results
 }
 
+// SelfMutationBuildErrors 是 `no build` 的硬錯誤入口。
+//
+// 背景：這條規則原本只在 `no vet`（RunAllLints）與 `no fmt`（fmtflow）可見，
+// `no build` 一路放行——未宣告 `(self)` 的方法寫入接收者時，MIR 仍照常
+// 生成（接收者被當成唯讀借用傳入），寫入落在別人的槽位上，行為未定義卻不報。
+//
+// 口徑必須與 lint 步完全一致，故直接復用 runLintSelfMutation，再過
+// finalizeLintResults：merged program 帶進了 std 的函數體，而 std 的
+// `#{overflow}` 註解在 lowering 重建節點後會查不到，raw 結果裡會混進
+// `no vet src/std` 判為乾淨的假警報。finalize 的 std 歸屬過濾與
+// 「多檔無法歸因」過濾正是為此而設，跳過它 build 就會無故變紅。
+func SelfMutationBuildErrors(program *parser.Program, sourcePath string) []LintResult {
+	if program == nil {
+		return nil
+	}
+	opts := LintOptions{SourcePath: sourcePath}
+	raw := runLintSelfMutation(program, opts)
+	if program.Sem == nil {
+		// 無語意側表時 finalize 的行號回退歸因無從下手，直接回報 raw。
+		return raw
+	}
+	return finalizeLintResults(raw, program, opts)
+}
+
 // SelfMutFormatErrors 把 self 修改違規轉成 `no fmt` 可回報的錯誤字串。
 // fmtflow 位於 checker / fmt 之上，靠這個入口取得與 vet 完全相同的判定與文案。
 func SelfMutFormatErrors(program *parser.Program) []string {
