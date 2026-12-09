@@ -1,0 +1,184 @@
+; bytes-batch.no — memcpy 级字节原语（P4-2）
+;
+; 要证的两件事：
+;
+;   1. **`[]byte.to-str` 是 1:1 字节拷贝**：0x00..0xff 全 256 个值原样过去，
+;      包括非法 UTF-8 序列 —— 它是字节搬运，不是编码转换。
+;   2. **`str.slice-bytes` 的边界策略仍在 std 层**：左负夹 0、右超夹 len、
+;      空区间返回 nil。内建 `_slice-bytes-raw` 只做 memcpy，夹取是可见的
+;      std 代码（str.no），所以这些断言其实是在钉「夹取没有被搬进内建后
+;      走样」。
+;
+; 为什么不用耗时断言：这两条原语是把逐字节循环换成一次 memcpy，收益只有
+; 基准能看见（bench/actor/BENCHMARK-actor.md 的 ns/B）。进 CI 的判据只能是
+; **值正确** —— 一个 memcpy 写错偏移，值就会错，这比耗时抖动可靠得多。
+;
+; 为什么 64 KiB 那条只抽样：目的不是校验每一个字节，而是确认大块路径不会
+; 因为长度跨越 u32 边界、或 memcpy 长度算错而截断。抽首/中/尾 3 个位置足够
+; 发现「只拷了前 n 个」这类错误。
+
+# test/runner
+
+t-copy-roundtrip = () {
+    raw []byte
+    i <- [0..256): {
+        raw.push(i & 0xff)
+    }
+    s-opt = raw.to-str()
+    s = s-opt: {
+        ok -> it
+
+        nil || err -> ''
+    }
+
+    runner.eq(s.len-bytes(), 256, 'copy: 长度 256')
+    first = s.byte(0): {
+        ok -> it
+
+        -> 0
+    }
+    last = s.byte(255): {
+        ok -> it
+
+        -> 0
+    }
+    runner.eq(first, 0, 'copy: 首字节 0x00')
+    runner.eq(last, 255, 'copy: 末字节 0xff')
+}
+
+t-invalid-utf8 = () {
+
+    ; 0xff 0xfe 不是合法 UTF-8 起始字节；to-str 明言「若结果并非合法 UTF-8，
+    ; 仍原样返回」。这条同时钉住「不要再顺手加一次 UTF-8 校验/重编码」。
+    bad []byte = [0xff, 0xfe, 0x41]
+    s-opt = bad.to-str()
+    s = s-opt: {
+        ok -> it
+
+        nil || err -> ''
+    }
+    runner.eq(s.len-bytes(), 3, 'invalid-utf8: 原样 3 字节')
+    b0 = s.byte(0): {
+        ok -> it
+
+        -> 0
+    }
+    b2 = s.byte(2): {
+        ok -> it
+
+        -> 0
+    }
+    runner.eq(b0, 255, 'invalid-utf8: 0xff 保留')
+    runner.eq(b2, 65, 'invalid-utf8: 0x41 保留')
+}
+
+t-empty = () {
+    empty []byte
+    e-opt = empty.to-str()
+    e = e-opt: {
+        ok -> it
+
+        nil || err -> 'BAD'
+    }
+    runner.eq(e.len-bytes(), 0, 'empty: 空切片 → 空 str')
+}
+
+t-slice-range = () {
+    raw []byte
+    i <- [0..256): {
+        raw.push(i & 0xff)
+    }
+    s-opt = raw.to-str()
+    s = s-opt: {
+        ok -> it
+
+        nil || err -> ''
+    }
+
+    p-opt = s.slice-bytes(10, 20)
+    p = p-opt: {
+        ok -> it
+
+        nil || err -> []
+    }
+    runner.eq(p.len(), 10, 'slice: [10,20) 长度 10')
+    runner.is-true(p[0] == 10, 'slice: 首元素 = 10')
+    runner.is-true(p[9] == 19, 'slice: 末元素 = 19')
+
+    ; 左负夹 0
+    l-opt = s.slice-bytes(-5, 4)
+    l = l-opt: {
+        ok -> it
+
+        nil || err -> []
+    }
+    runner.eq(l.len(), 4, 'slice: start<0 夹到 0')
+
+    ; 右超夹 len
+    r-opt = s.slice-bytes(250, 999)
+    r = r-opt: {
+        ok -> it
+
+        nil || err -> []
+    }
+    runner.eq(r.len(), 6, 'slice: end>len 夹到 len')
+
+    ; 空区间 → nil
+    z-opt = s.slice-bytes(5, 5)
+    z = z-opt: {
+        ok -> it
+
+        nil || err -> []
+    }
+    runner.eq(z.len(), 0, 'slice: start>=end 返回 nil')
+}
+
+t-large = () {
+    big []byte
+    j <- [0..65536): {
+        big.push(j & 0xff)
+    }
+    bs-opt = big.to-str()
+    bs = bs-opt: {
+        ok -> it
+
+        nil || err -> ''
+    }
+    runner.eq(bs.len-bytes(), 65536, 'large: 64 KiB 长度不变')
+
+    h0 = bs.byte(0): {
+        ok -> it
+
+        -> 0
+    }
+    hm = bs.byte(32767): {
+        ok -> it
+
+        -> 0
+    }
+    hm2 = bs.byte(32768): {
+        ok -> it
+
+        -> 1
+    }
+    he = bs.byte(65535): {
+        ok -> it
+
+        -> 0
+    }
+    runner.eq(h0, 0, 'large: 首字节')
+    runner.eq(hm, 255, 'large: 中点前 0x7fff → 255')
+    runner.eq(hm2, 0, 'large: 中点后 0x8000 → 0')
+    runner.eq(he, 255, 'large: 末字节')
+}
+
+t-copy-roundtrip()
+t-invalid-utf8()
+t-empty()
+t-slice-range()
+t-large()
+
+runner.summary()
+fails = runner.failed-count()
+fails > 0 -> exit(1)
+exit(0)

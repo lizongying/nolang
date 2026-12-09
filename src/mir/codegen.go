@@ -4241,8 +4241,9 @@ func (c *codegen) emitPrelude() {
 
 ; async task runtime (mirrors legacy build/llvm cooperative scheduler).
 ; %task = { resume_fn, data(i64 ptr), done, cancelled, waiters, frame, next,
-;           waitnext };
-; 56 bytes (padding after the two i1s is implicit).
+;           waitnext, depth, pad, join_top, deadline_ms };
+; 80 bytes. deadline_ms = absolute ms (0 = none), set by __set-timeout and read
+; by cancelled(); it is the whole implementation of coroutine(_, ms) timeouts.
 ;
 ; field 4 (waiters) is the HEAD of the chain of tasks blocked on THIS task (set
 ; by @nolang_async_wait, drained by @nolang_async_done); field 7 (waitnext)
@@ -4273,7 +4274,7 @@ func (c *codegen) emitPrelude() {
 ; it per-task is what makes a cooperative suspend inside an awy group safe:
 ; another task entering a group must not pop this task's frame. A plain top-level
 ; main has no %task, so the root frames still live in the globals below.
-%task = type { void (i8*)*, i64, i1, i1, i8*, i8*, i8*, i8*, i32, i32, i8* }
+%task = type { void (i8*)*, i64, i1, i1, i8*, i8*, i8*, i8*, i32, i32, i8*, i64 }
 
 ; One join-set frame: prev link, handle count, nesting depth, handle array.
 ; 16 + joinMaxHandles*8 bytes, allocated with @nolang_rc_alloc and freed with
@@ -19551,8 +19552,8 @@ func (c *codegen) emitAsyncRun(f *Function, inst *Inst) error {
 	argsI64 := fmt.Sprintf("%%arun.argsi64.%d", c.loadSeq)
 	fmt.Fprintf(c.sb, "  %s = ptrtoint i8* %s to i64\n", argsI64, argsI8)
 
-	// 3. task struct (heap). 72 bytes: %task = { resume_fn, data, done,
-	// cancelled, waiters, frame, next, waitnext, depth, pad, join_top }. Must stay
+	// 3. task struct (heap). 80 bytes: %task = { resume_fn, data, done,
+	// cancelled, waiters, frame, next, waitnext, depth, pad, join_top, deadline_ms }. Must stay
 	// in sync with the `%task` type in the prelude — a short malloc would leave the
 	// trailing fields pointing past the block.
 	//
@@ -19568,7 +19569,7 @@ func (c *codegen) emitAsyncRun(f *Function, inst *Inst) error {
 	depthVal := c.emitSpawnDepthCheck()
 	c.loadSeq++
 	taskBuf := fmt.Sprintf("%%arun.task.%d", c.loadSeq)
-	c.sb.WriteString("  " + taskBuf + " = call i8* @nolang_rc_alloc(i64 72)\n")
+	c.sb.WriteString("  " + taskBuf + " = call i8* @nolang_rc_alloc(i64 80)\n")
 	c.loadSeq++
 	taskT := fmt.Sprintf("%%arun.task.t.%d", c.loadSeq)
 	fmt.Fprintf(c.sb, "  %s = bitcast i8* %s to %%task*\n", taskT, taskBuf)
@@ -19626,6 +19627,15 @@ func (c *codegen) emitAsyncRun(f *Function, inst *Inst) error {
 	tf10 := fmt.Sprintf("%%arun.tf10.%d", c.loadSeq)
 	fmt.Fprintf(c.sb, "  %s = getelementptr inbounds %%task, %%task* %s, i32 0, i32 10\n", tf10, taskT)
 	fmt.Fprintf(c.sb, "  store i8* null, i8** %s\n", tf10)
+	// field 11 = deadline_ms: 0 = no deadline. rc_alloc is a plain malloc, so
+	// every field MUST be stored here — an uninitialised deadline would make
+	// `cancelled()` compare the clock against stack garbage and report a
+	// cancellation that nobody requested. `__set-timeout` overwrites it right
+	// after the spawn when the `co <name>` policy asked for a timeout.
+	c.loadSeq++
+	tf11 := fmt.Sprintf("%%arun.tf11.%d", c.loadSeq)
+	fmt.Fprintf(c.sb, "  %s = getelementptr inbounds %%task, %%task* %s, i32 0, i32 11\n", tf11, taskT)
+	fmt.Fprintf(c.sb, "  store i64 0, i64* %s\n", tf11)
 
 	// ENQUEUE. The ready queue is the ONLY thing that ever runs a task: an
 	// awaiter drives it through @nolang_async_drain_until, which pops whatever

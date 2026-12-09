@@ -1,0 +1,337 @@
+; actor-remote-spawn.no — 远程 spawn 的服务端（P5）
+;
+; 覆盖的是「远端节点收到 KIND-SPAWN，在本节点拉起一个子 Actor，回
+; KIND-SPAWN-REPLY」这半条链路。发起侧（`opts{at}` → connect-addr →
+; spawn-request → 句柄）需要两个真实的节点号，单进程里造不出来
+; （adopt 拒绝「连自己」）—— 那半条留给双进程探针，理由与 tests/actor-node.no
+; 不覆盖 actor.connect 的 dial 侧相同。
+;
+; 单进程怎么测：本档自己当节点 B（`actor.node` 起监听），再用裸 fd 拨号进来
+; 扮演节点 A，手工写 KIND-SPAWN。除「A 在另一台机器上」这个物理事实外全是
+; 产品代码：
+;   accept-one / parse-hello / adopt / deliver      （帧从对等链路进网关）
+;   serve-spawn / parse-spawn / spawn-local         （真 fork 一个子进程）
+;   actor-proc.spawn / accept-hello / worker 派发   （子进程用自己的二进制）
+;   spawn-reply-body / write-frame                  （回执原路返回）
+;
+; 产出的子 Actor 用 **actor-send.call-at(id, my-node, ...)** 调用：句柄的
+; node 字段等于本节点时 route-to 走本地树，所以这条调用等价于「远端 spawn
+; 出来的句柄被拿回来用」，而它跑的是完整的树路由 + codec + 回执路径。
+;
+; type-id 为什么写死 1：类型号 = 按类型名排序后从 1 编号
+; （src/build/actor_codec.go 的 buildActorCodecSpecs）。本档只声明一个
+; `#{actor}` 类型（echoer），所以它的号必然是 1。声明第二个类型前先读那条
+; 排序规则 —— 号变了，子进程的派发表与这里手工填的号就对不上。
+
+# test/runner
+# std/actor
+# std/actor-node
+
+; echoer: 远程 spawn 的目标类型。只有一个方法，mid = 1（方法号按名字字典序，
+; 从 1 起；本档只有 inc 一个方法）。
+; [echoer](#echoer)
+#{actor}
+echoer {
+    n i64
+}
+
+; inc: 加上 by 并返回新值。回绕而不是报错：这里测的是远程 spawn，
+; 不是溢出语义。
+; by: 增量
+; r: 新值
+; [echoer.inc](#echoer.inc)
+echoer.inc = (by i64) (self, r i64) {
+
+    #{overflow=wrap}
+    nv = .n + by: {
+        ok -> it
+
+        -> 0
+    }
+    .n = nv
+    r = nv
+}
+
+; state-of: 造一个 echoer 的初始状态编码。
+;
+; 手工编而不是调 `actor-codec-encode-echoer`：那个函数在入口验证阶段不可见
+; （测试档与生成代码不在同一遍里，见 tests/actor-codec.no 的同一条注释）。
+; echoer 只有一个 i64 字段，线格式就是 8 字节小端 —— 与 decode 侧一致。
+; n: 初始值
+; out: 载荷字节
+; [state-of](#state-of)
+state-of = (n i64) (out []byte) {
+    w = actor-wire.writer{}
+    w.u64(n)
+    out = w.buf
+}
+
+; bytes-str: []byte → str（失败给空串）。
+;
+; 单独封一层而不是到处写 `x.to-str(): { ok -> it ... -> '' }`：那个表达式在
+; **调用结果上**取方法（`state-of(0).to-str()`）实测会让 MIR 复用槽、把
+; vec 与 str 的槽并成一个 —— 生成出 `store %str-long %lv` 而 %lv 是 %vec。
+; 先落局部再转换是安全的形状，而这个 helper 就是那个局部。
+; b: 字节
+; s: 字符串
+; [bytes-str](#bytes-str)
+bytes-str = (b []byte) (s str) {
+    s = ''
+    b.to-str(): {
+        ok -> s = it
+
+        nil || err -> {
+        }
+    }
+}
+
+; drive: 驱动网关直到客户端侧可读（或轮次用尽）。
+;
+; 每一轮 node-step 只推进一个事件：可能是 accept、可能是读到 SPAWN 并就地
+; fork（这一步会阻塞几十毫秒）、也可能是子链路上的别的帧。所以必须循环。
+; c: 客户端侧的链路
+; got: 客户端侧是否可读
+; [drive](#drive)
+drive = (c fd) (got bool) {
+    got = false
+    k = 0
+    (k < 300) {
+        ! got -> {
+            bz = actor.node-step(20)
+            got = actor-send.wait-readable(c, 0)
+
+            #{overflow=wrap}
+            k = k + 1: {
+                ok -> it
+
+                -> 300
+            }
+        }
+
+        got -> k = 300
+    }
+}
+
+; drain: 空转网关若干轮，让「STOP → 子退出 → EOF → 回收」这条路走完。
+;
+; 为什么必须是函数而不是顶层循环：顶层名字是模块级的，而顶层 `(cond) { i = i + 1 }`
+; 里的重新赋值会被当成**重复声明**（sm7rjfcm）。函数内的同名赋值就是普通的
+; 局部变量重赋值，不受这条限制。
+; rounds: 轮数（每轮一个 20 ms 的 poll）
+; [drain](#drain)
+drain = (rounds i64) {
+    i = 0
+    (i < rounds) {
+        bz = actor.node-step(20)
+
+        #{overflow=wrap}
+        i = i + 1: {
+            ok -> it
+
+            -> rounds
+        }
+    }
+}
+
+; spawn-at: 扮远端 A，发一条 SPAWN 请求并读回执。
+; anode: A 的节点号
+; bnode: B 的节点号（本节点）
+; c: 对等链路
+; tid: 类型号
+; name: 类型名
+; state: 初始状态
+; seq: 请求序号
+; code: 回执码（-1 = 没读到回执）
+; id: 新 Actor 的层级 id
+; gen: 新 Actor 的世代号（父进程在 spawn 那一刻分配的）
+; [spawn-at](#spawn-at)
+spawn-at = (anode i64, bnode i64, c fd, tid i64, name str, state str, seq i64) (code i64, id u64, gen i64) {
+    code = -1
+    id = 0
+    gen = 0
+    pb = actor-node.spawn-body(name, state)
+    fr = actor-wire.frame{}
+    fr.kind = actor-wire.KIND-SPAWN
+    fr.type-id = tid
+    fr.seq = seq
+
+    ; dst = 0：请求发给**节点根**，不指向任何具体 Actor。这正是 serve-spawn
+    ; 能只被根进程处理的原因（非根 Actor 的 id 不是 0）。
+    fr.dst = 0
+    fr.src-node = anode
+    fr.dst-node = bnode
+    fr.flags = actor-wire.FLAG-CROSS-NODE
+    wok = actor-wire.write-frame(c, fr, pb)
+    ! wok -> return
+    got = drive(c)
+    ! got -> return
+    rf, rb, rok = actor-wire.read-frame(c)
+    ! rok -> return
+    rf.kind != actor-wire.KIND-SPAWN-REPLY -> return
+    rseq i64 = rf.seq
+    runner.eq(rseq, seq, '回执: seq 原样带回')
+    rsn i64 = rf.src-node
+    runner.eq(rsn, bnode, '回执: src-node = 服务端节点')
+    rdn i64 = rf.dst-node
+    runner.eq(rdn, anode, '回执: dst-node = 请求方节点')
+    code, id, gen, pok = actor-node.parse-spawn-reply(rb)
+    runner.is-true(pok, '回执: 载荷可解析')
+}
+
+; ── ① 载荷编解码 ──
+; 名字与状态必须原样回来，且状态长度可以为零（空状态的 Actor 合法）。
+st7 = state-of(7)
+st7s = bytes-str(st7)
+sb = actor-node.spawn-body('echoer', st7s)
+sbs = bytes-str(sb)
+rn, rs, rok1 = actor-node.parse-spawn(sbs)
+runner.is-true(rok1, 'spawn-body: 可往返')
+runner.str-eq(rn, 'echoer', 'spawn-body: 类型名原样')
+runner.eq(rs.len-bytes(), 8, 'spawn-body: 状态 8 字节')
+
+em []byte = with-cap(0)
+em-s = bytes-str(em)
+sb2 = actor-node.spawn-body('t', em-s)
+sbs2 = bytes-str(sb2)
+rn2, rs2, rok2 = actor-node.parse-spawn(sbs2)
+runner.is-true(rok2, 'spawn-body: 空状态也合法')
+runner.eq(rs2.len-bytes(), 0, 'spawn-body: 空状态长度 0')
+
+; 截断与空名字一律判失败：远端据此回错误码，而不是拿半个载荷去 fork。
+_, _, rok3 = actor-node.parse-spawn('')
+runner.is-false(rok3, 'parse-spawn: 空载荷 ⇒ false')
+_, _, rok4 = actor-node.parse-spawn(actor-wire.slice-bytes-str(sbs, 0, 3))
+runner.is-false(rok4, 'parse-spawn: 截断载荷 ⇒ false')
+
+; 回执载荷：成功与失败都必须是 20 字节（定长，接收侧只有一条解析路径）。
+rb-ok = actor-node.spawn-reply-body(0, 0x0102, 1)
+rb-bad = actor-node.spawn-reply-body(3, 0, 1)
+bs-ok = bytes-str(rb-ok)
+bs-bad = bytes-str(rb-bad)
+runner.eq(rb-ok.len-bytes(), 20, 'spawn-reply-body: 定长 20 字节')
+rc1, ri1, rg1, rp1 = actor-node.parse-spawn-reply(bs-ok)
+runner.is-true(rp1, 'spawn-reply: 可解析')
+runner.eq(rc1, 0, 'spawn-reply: 码原样')
+runner.eq(rg1, 1, 'spawn-reply: gen 原样')
+rid1 u64 = ri1
+runner.eq(rid1, 0x0102, 'spawn-reply: id 原样')
+rc2, _, _, rp2 = actor-node.parse-spawn-reply(bs-bad)
+runner.is-true(rp2, 'spawn-reply: 失败载荷同样可解析')
+runner.eq(rc2, 3, 'spawn-reply: 失败码原样')
+_, _, _, rp3 = actor-node.parse-spawn-reply('short')
+runner.is-false(rp3, 'spawn-reply: 短载荷 ⇒ false')
+
+; ── ② 地址表：没有链路时一律查不到 ──
+; 空地址不该命中任何东西（入站链路记的就是空地址）。
+runner.eq(actor-node.link-for-addr('unix:///tmp/no-actor-rs-none.sock'), 0, 'link-for-addr: 未连过 ⇒ 0')
+runner.eq(actor-node.link-for-addr(''), 0, 'link-for-addr: 空地址 ⇒ 0')
+
+; ── ③ 成为节点并接受一条入站链路 ──
+P = '/tmp/no-actor-remote-spawn.sock'
+rok0 = fs.remove(P)
+n1 = actor.node(actor.node-opts{
+    addr: 'unix:///tmp/no-actor-remote-spawn.sock'
+})
+vb = 0
+n1: {
+    ok -> vb = it
+
+    nil || err -> {
+    }
+}
+runner.is-true(vb > 0, 'node: 成为节点')
+runner.eq(actor.my-node(), vb, 'node: my-node 与返回值一致')
+
+; A 的节点号刻意避开本节点号：adopt 拒绝「连自己」，撞上会让整段静默失败。
+anode = 881001
+anode == vb -> anode = 881002
+
+c = net.unix-dial(P)
+runner.is-true(c >= 0, 'dial: 连上本节点的 listener')
+hf = actor-wire.frame{}
+hf.kind = actor-wire.KIND-NODE-HELLO
+hf.src-node = anode
+hb = actor-node.hello-body(anode)
+wok0 = actor-wire.write-frame(c, hf, hb)
+runner.is-true(wok0, 'HELLO: 客户端侧写出')
+hok = actor-node.accept-one()
+runner.is-true(hok, 'accept-one: 接入一条对等链路')
+runner.eq(actor-node.count(), 1, 'accept-one: 对等链路 1 条')
+
+; ACK 必须读掉：它就排在 socket 里，不读的话下一次 read-frame 会先读到它，
+; 把「SPAWN 的回执」认成「握手应答」——症状是 spawn 静默返回失败。
+af, ab, aok = actor-wire.read-frame(c)
+runner.is-true(aok, 'ACK: 客户端侧读到一帧')
+runner.eq(af.kind, actor-wire.KIND-NODE-ACK, 'ACK: 帧类型')
+runner.eq(af.src-node, vb, 'ACK: src-node = 本节点')
+
+; ── ④ 远程 spawn 端到端：真 fork 一个子进程 ──
+st0 = state-of(0)
+st0s = bytes-str(st0)
+code1, id1, gen1 = spawn-at(anode, vb, c, 1, 'echoer', st0s, 777)
+runner.eq(code1, 0, 'serve-spawn: 回执码 = 0')
+runner.is-true(id1 > 0, 'serve-spawn: 新 Actor 的层级 id 非 0')
+
+; gen 必须是**父进程分配的真值**：早先这里恒等于 1（占位），于是远端拿到的
+; 句柄与子进程记下的 MY-GEN 无法对账。现在 spawn 分配、HELLO 带过去、
+; SPAWN-REPLY 带回来 —— 三处同一个值，这条断言就是钉这一点的。
+runner.is-true(gen1 > 0, 'serve-spawn: 回执带非 0 世代号')
+runner.ne(gen1, 1, 'serve-spawn: 世代号不是恒 1 的占位值')
+
+; 子 Actor 的 id 是「本进程的直接子」：低 8 位就是槽位，深度比本进程深一层。
+runner.is-true(actor-route.slot-of(id1) > 0, 'serve-spawn: id 落在合法槽位')
+runner.eq(actor-route.depth-of(id1), actor-route.depth-of(0) + 1, 'serve-spawn: id 比根深一层')
+
+; ── ⑤ 产出的 Actor 真的能干活 ──
+; 句柄的 node 字段等于本节点时 route-to 走本地树 —— 这条调用与「远端 spawn
+; 的句柄被拿回来用」是同一条路径（区别只在帧从哪里出发）。gen 用回执带回的
+; 那个：它就是「远端句柄」上会带的字段，两处必须能对上。
+arg = actor-wire.writer{}
+arg.u64(5)
+rbody, cok = actor-send.call-at(id1, gen1, vb, 1, arg.buf, -1)
+runner.is-true(cok, '产出: call-at 拿到回执')
+raw = rbody.bytes()
+rlen = raw.len()
+runner.eq(rlen, 8, '产出: 回执载荷 8 字节')
+rraw u64 = raw.load-le-u64(0)
+rval i64 = rraw
+runner.eq(rval, 5, '产出: inc(5) = 5')
+
+; 再发一条 cast（不等回执）验证状态真的在子进程里累积。
+arg2 = actor-wire.writer{}
+arg2.u64(3)
+cok2 = actor-send.cast-at(id1, gen1, vb, 1, arg2.buf)
+runner.is-true(cok2, '产出: cast-at 写出')
+empty []byte = with-cap(0)
+rbody2, cok3 = actor-send.call-at(id1, gen1, vb, 0, empty, -1)
+runner.is-true(cok3, '产出: 屏障回执')
+raw2 = rbody2.bytes()
+runner.eq(raw2.len(), 8, '产出: 探针载荷 8 字节')
+rv2 u64 = raw2.load-le-u64(0)
+rvi2 i64 = rv2
+runner.eq(rvi2, 8, '产出: cast 之后状态累积到 8')
+
+; ── ⑥ 载荷坏 ⇒ 错误码，且不 fork ──
+; 这条路径的意义：远端拿到不认识的东西必须回绝，而不是拿半截载荷去 spawn
+; （那会得到一个解码失败但已经跑起来的进程，且它的死讯看起来像崩溃）。
+; 构造手法是空**类型名** —— parse-spawn 对 `nl <= 0` 直接判失败，等价于
+; 「载荷里没有类型」，与真正截断的载荷走同一条回绝路径。
+badcode, badid, bgen = spawn-at(anode, vb, c, 1, '', st0s, 778)
+runner.eq(badcode, 1, 'serve-spawn: 无类型名 ⇒ 码 1')
+bid u64 = badid
+runner.eq(bid, 0, 'serve-spawn: 失败时不带 id')
+runner.eq(bgen, 0, 'serve-spawn: 失败时不带世代号')
+
+; ── ⑦ 停止产出的 Actor：STOP → 子退出 → 网关回收 ──
+SOK = actor-send.stop-at(id1, gen1, vb)
+runner.is-true(SOK, '停止: STOP 写出')
+drain(50)
+runner.eq(actor-route.child-count(), 0, '停止: 子链路已从树里摘掉')
+
+; 收尾：客户端 fd 与 socket 文件（listener 随进程退出由内核关掉，socket 文件
+; 是文件系统实体，不删会挡住下一次运行）。
+fs.close(c)
+rok1 = fs.remove(P)
+
+runner.summary()
+runner.failed-count() > 0 -> exit(1)

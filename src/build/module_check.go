@@ -80,7 +80,7 @@ func checkUnresolvedModuleCalls(merged *parser.Program, importedModules []string
 	}
 	// moduleLowerBindingsOf：短名模組 → 該模組的小寫頂層「數據綁定」名。
 	//
-	// 語言規範：module-level global 必須大寫開頭。小寫頂層綁定是模組私有的局部
+	// 語言規範：module-level global 必須**全大寫**（SCREAMING）。小寫頂層綁定是模組私有的局部
 	// （合成 main 的局部），跨模組以 `mod.lower-name` 訪問它會讀到另一份存储或
 	// 靜默失敗。同模組內函式讀寫小寫頂層是完全合法的（局部變量），因此這裡
 	// 只收集「有 owner 的模組語句」，主程序綁定（owner == ""）不納入。
@@ -208,16 +208,10 @@ func checkUnresolvedModuleCalls(merged *parser.Program, importedModules []string
 		}
 		seen[key] = true
 		pos := dot.Pos()
-		suggest := name
-		if suggest != "" {
-			r := []byte(suggest)
-			if r[0] >= 'a' && r[0] <= 'z' {
-				r[0] -= 'a' - 'A'
-			}
-			suggest = string(r)
-		}
+		// 建議名給**全大寫**：全局判據是「整名不含小寫」，不是「首字母大寫」。
+		suggest := strings.ToUpper(name)
 		errs = append(errs, fmt.Sprintf(
-			"line %d: cross-module access to lowercase binding '%s.%s': module-level globals must start with an uppercase letter; a lowercase binding is module-private and reads a separate copy across modules. Rename it to '%s' in module '%s' (and update references).",
+			"line %d: cross-module access to lowercase binding '%s.%s': module-level globals must be ALL uppercase (SCREAMING); a lowercase binding is module-private and reads a separate copy across modules. Rename it to '%s' in module '%s' (and update references).",
 			pos.Line, short, name, suggest, short))
 	}
 
@@ -287,7 +281,7 @@ func checkUnresolvedModuleCalls(merged *parser.Program, importedModules []string
 					!known[name] && !known[short+"."+name] && !propNames[name] {
 					reportConst(x, modPath, name)
 				}
-				// 跨模組訪問小寫頂層數據綁定：module global 必須大寫開頭，
+				// 跨模組訪問小寫頂層數據綁定：module global 必須全大寫，
 				// 小寫綁定是模組私有的局部，跨模組只會讀到另一份存儲或靜默失敗。
 				// 只報「目標模組確實宣告了同名小寫頂層數據綁定」的情況，避免
 				// 誤傷 struct 欄位 / 方法 / std 模組成員（後者不在 merged）。
@@ -446,6 +440,145 @@ func checkUnresolvedModuleCalls(merged *parser.Program, importedModules []string
 	}
 	if len(errs) > 0 {
 		sort.Strings(errs)
+		return fmt.Errorf("%s", strings.Join(errs, "; "))
+	}
+	return nil
+}
+
+// checkBareWholeModuleCalls 攔截「整模組導入」的跨模組裸呼叫。
+//
+// prefixWholeModuleFunctions 已把這類函式改名為 module.fn，但 MIR 仍會為
+// 限定函式註冊裸名別名，裸呼叫因此不會自然變成 undefined。這裡在裝配期
+// 明確拒絕它，並給出限定名與函式級導入兩種修法。
+//
+// 仍以裸名存在的定義（自建、`# path.fn` 函式級導入）優先放行。只查主程序
+// 與整模組導入的用戶模組語句：noui 元件檔呼叫 core 就落在後者。std 模組
+// 內部大量裸呼叫同名函式（如 read），不進此規則，避免誤報。
+func checkBareWholeModuleCalls(merged *parser.Program, prefixedFns, qualifyModuleFns map[string]bool) error {
+	bareOwners := make(map[string][]string)
+	for full := range prefixedFns {
+		dot := strings.Index(full, ".")
+		if dot <= 0 || !qualifyModuleFns[full[:dot]] {
+			continue
+		}
+		bare := full[dot+1:]
+		bareOwners[bare] = append(bareOwners[bare], full[:dot])
+	}
+	if len(bareOwners) == 0 {
+		return nil
+	}
+	bareDefined := make(map[string]bool)
+	for _, stmt := range merged.Statements {
+		switch s := stmt.(type) {
+		case *parser.FunctionDefinition:
+			if !s.IsMethodDef && !strings.Contains(s.Name, ".") {
+				bareDefined[s.Name] = true
+			}
+		case *parser.LetStatement:
+			if s.Name != nil && !strings.Contains(s.Name.Value, ".") {
+				if _, isFn := s.Value.(*parser.FunctionLiteral); isFn {
+					bareDefined[s.Name.Value] = true
+				}
+			}
+		}
+	}
+
+	var errs []string
+	seen := make(map[string]bool)
+	var checkExpr func(parser.Expression)
+	var checkStmt func(parser.Statement)
+	checkExpr = func(e parser.Expression) {
+		if e == nil {
+			return
+		}
+		switch x := e.(type) {
+		case *parser.CallExpression:
+			if ident, ok := x.Function.(*parser.Identifier); ok {
+				owners := bareOwners[ident.Value]
+				if len(owners) > 0 && !bareDefined[ident.Value] && !seen[ident.Value] {
+					seen[ident.Value] = true
+					sort.Strings(owners)
+					pos := ident.Pos()
+					errs = append(errs, fmt.Sprintf(
+						"line %d: '%s' is a member of whole-module import '%s'; call it as '%s.%s', or import the function directly with '# <module-path>.%s'",
+						pos.Line, ident.Value, owners[0], owners[0], ident.Value, ident.Value))
+				}
+			}
+			checkExpr(x.Function)
+			for _, arg := range x.Arguments {
+				checkExpr(arg)
+			}
+		case *parser.PrefixExpression:
+			checkExpr(x.Right)
+		case *parser.InfixExpression:
+			checkExpr(x.Left)
+			checkExpr(x.Right)
+		case *parser.ConditionalExpression:
+			checkExpr(x.Condition)
+			checkExpr(x.Consequence)
+			checkExpr(x.Alternative)
+		case *parser.GroupedExpression:
+			checkExpr(x.Expression)
+		case *parser.DotExpression:
+			checkExpr(x.Receiver)
+		case *parser.IndexExpression:
+			checkExpr(x.Left)
+			checkExpr(x.Index)
+		case *parser.SliceExpression:
+			checkExpr(x.Left)
+		case *parser.AssignExpression:
+			checkExpr(x.Left)
+			checkExpr(x.Value)
+		}
+	}
+	checkStmt = func(s parser.Statement) {
+		if s == nil {
+			return
+		}
+		switch x := s.(type) {
+		case *parser.FunctionDefinition:
+			if x.Body != nil {
+				for _, bs := range x.Body.Statements {
+					checkStmt(bs)
+				}
+			}
+		case *parser.LetStatement:
+			checkExpr(x.Value)
+		case *parser.MultiAssignStatement:
+			checkExpr(x.Value)
+			for _, tgt := range x.Targets {
+				checkExpr(tgt)
+			}
+		case *parser.UnwrapAssignStatement:
+			checkExpr(x.Target)
+			checkExpr(x.Value)
+		case *parser.ExpressionStatement:
+			checkExpr(x.Expression)
+		case *parser.ForStatement:
+			checkStmt(x.Init)
+			checkExpr(x.Condition)
+			checkStmt(x.Update)
+			if x.Body != nil {
+				for _, bs := range x.Body.Statements {
+					checkStmt(bs)
+				}
+			}
+		case *parser.BlockStatement:
+			for _, bs := range x.Statements {
+				checkStmt(bs)
+			}
+		case *parser.ReturnStatement:
+			checkExpr(x.ReturnValue)
+		}
+	}
+	for _, stmt := range merged.Statements {
+		owner := merged.Sem.ModuleOwnerOf(stmt)
+		if owner != "" && !qualifyModuleFns[owner] {
+			continue
+		}
+		checkStmt(stmt)
+	}
+	if len(errs) > 0 {
 		return fmt.Errorf("%s", strings.Join(errs, "; "))
 	}
 	return nil

@@ -1717,6 +1717,28 @@ func (m *Module) typeIsPtrStruct(f *Function, v ValueID) bool {
 	return m.StructHasPtrFields(m.StructKeyOf(ty.Raw))
 }
 
+// isModuleGlobal reports whether v is the storage of a module-level binding.
+//
+// Such a binding lives for the whole program, so it never gets a function-exit
+// drop: it is released by the NEXT overwrite (hir2mir.storeOwnedGlobal) or never.
+// The exclusion matters because a direct call may borrow the global as its
+// writable out slot (`G = f()` — the parameter ABI lends the destination), which
+// makes an instruction's Dst equal to the global value. Without this,
+// insertDrops saw "an owned value defined here" and added an exit drop that
+// freed the global's fresh content when the helper returned (measured: setbuf's
+// `GBUF = mkvec(10)` printed len=2 inside the function and len=0 right after).
+func (m *Module) isModuleGlobal(v ValueID) bool {
+	if v <= NoVal {
+		return false
+	}
+	for i := range m.Globals {
+		if m.Globals[i].Init == v {
+			return true
+		}
+	}
+	return false
+}
+
 // isSliceViewOfArray reports whether inst is an OpSliceOp whose receiver is a
 // fixed array (`[N x T]`). Such a slice is a VIEW over the array's own stack
 // storage (emitted by emitSliceOp's fixed-array->%vec aliasing path), so it
@@ -2223,7 +2245,7 @@ func (m *Module) insertDrops(f *Function, rep *Report) {
 			if inst == nil {
 				continue
 			}
-			if inst.Dst > NoVal && m.dropOwnsHeap(f, inst.Dst) && !isParam[inst.Dst] && !m.isSliceViewOfArray(f, inst) && !m.isBorrowRead(f, inst) {
+			if inst.Dst > NoVal && m.dropOwnsHeap(f, inst.Dst) && !isParam[inst.Dst] && !m.isSliceViewOfArray(f, inst) && !m.isBorrowRead(f, inst) && !m.isModuleGlobal(inst.Dst) {
 				wouldDrop[inst.Dst] = true
 			}
 		}
@@ -3845,7 +3867,7 @@ func (m *Module) checkDropCount(f *Function, rep *Report) {
 					// Caller-owned out-param: not dropped by the callee.
 					continue
 				}
-				if m.dropOwnsHeap(f, inst.Dst) && !m.isSliceViewOfArray(f, inst) && !m.isBorrowRead(f, inst) {
+				if m.dropOwnsHeap(f, inst.Dst) && !m.isSliceViewOfArray(f, inst) && !m.isBorrowRead(f, inst) && !m.isModuleGlobal(inst.Dst) {
 					declared[inst.Dst] = true
 				}
 			}

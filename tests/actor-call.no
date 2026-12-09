@@ -1,0 +1,222 @@
+; actor-call.no — call 回执端到端（P1-f）
+;
+; 与 tests/actor-basic.no 的分工：那一档只发 cast（投递即返回，不回执），
+; 这一档发 call（阻塞到拿到回执）。两者的派发路径完全相同，唯一差别是
+; 帧类型 KIND-CALL vs KIND-CAST —— 见 src/build/actor_codec.go 的
+; emitActorReply：**回执由帧类型决定，不由方法决定**。
+;
+; 覆盖：
+;   1. 有结果的方法 call 回来能拿到值（i64 / str / 两个结果）
+;   2. 无结果的方法 call 回来是空载荷（不是「没有回执」——等待必须有终点）
+;   3. cast 不回执：等一个不可能存在的 seq 必须超时，而不是拿到 cast 的帧
+;   4. 逾时后链路仍然可用（超时是「这次没等到」，不是「链路坏了」）
+;   5. STOP 后子进程以 0 退出
+;
+; mid 按**方法名排序**编号（与 type-id 同一套规则）：add=1、both=2、get=3、
+; reset=4。改方法名就要改这里的常量。
+
+# test/runner
+# std/os
+# std/fs
+# std/net
+# std/process
+# std/actor-wire
+# std/actor-proc
+# std/actor-link
+
+; 触发守卫 / codec / 派发表的生成。
+#{actor}
+counter {
+    n i64
+}
+
+; cast 专用：加 by，无结果。
+; by: 增量
+; [counter.add](#counter.add)
+counter.add = (by i64) (self) {
+    t = .n + by: {
+        ok -> it
+
+        -> .n
+    }
+    .n = t
+}
+
+; 两个结果：i64 + str。用来验证「多返回值」的回执编码顺序
+; （第 1 个结果在前，与结果声明顺序一致）。
+; v: 当前值
+; s: 固定标签
+; [counter.both](#counter.both)
+counter.both = () (v i64, s str) {
+    v = .n
+    s = 'tag'
+}
+
+; call 专用：读当前值。
+; v: 当前值
+; [counter.get](#counter.get)
+counter.get = () (v i64) {
+    v = .n
+}
+
+; 无结果、无参数：验证「空载荷回执」那条路径。
+; [counter.reset](#counter.reset)
+counter.reset = () (self) {
+    .n = 0
+}
+
+MID-ADD = 1
+MID-BOTH = 2
+MID-GET = 3
+MID-RESET = 4
+
+; 空载荷。
+; out: 0 字节
+empty = () (out []byte) {
+    out = with-cap(0)
+}
+
+; counter 的 state-blob：只有 n（8 字节小端）。
+; n: 初始值
+; out: 编码后的字节
+state-of = (n i64) (out []byte) {
+    w = actor-wire.writer{}
+    w.u64(n)
+    out = w.buf
+}
+
+; add 的载荷：一个 i64。
+; by: 增量
+; out: 编码后的字节
+i64-payload = (by i64) (out []byte) {
+    w = actor-wire.writer{}
+    w.u64(by)
+    out = w.buf
+}
+
+; 解回执里的 i64（前 8 字节小端）。
+; body: 回执载荷
+; v: 解出的值（失败为 -1）
+; ok: 是否够 8 字节
+reply-i64 = (body str) (v i64, ok bool) {
+    v = -1
+    ok = false
+    raw = body.bytes()
+    raw.len() < 8 -> return
+    v = raw.load-le-u64(0)
+    ok = true
+}
+
+; 解回执里的 str（u32 字节长度 + 原始字节）。
+; body: 回执载荷
+; v: 解出的字符串（失败为空串）
+; ok: 是否完整
+reply-str = (body str) (v str, ok bool) {
+    v = ''
+    ok = false
+    raw = body.bytes()
+    raw.len() < 4 -> return
+    n = raw.load-le-u32(0)
+    n < 0 -> return
+    raw.len() - 4 < n -> return
+    e = actor-link.add-wrap(4, n)
+    v = actor-wire.slice-bytes-str(body, 4, e)
+    ok = true
+}
+
+t-call = () {
+    sb = state-of(0).to-str(): {
+        ok -> it
+
+        nil || err -> ''
+    }
+    pid, lfd, sok = actor-proc.spawn(1, 'counter', sb, 0, 1, '')
+    runner.is-true(sok, 'call: 握手成功')
+    lfd < 0 -> return
+
+    ; 把裸 fd 包成链路：call 的两端（begin-call / await-reply）都在链路上。
+    ; 握手是 raw fd 上的直接读写，没有留下缓冲字节，所以这里新建链路不会
+    ; 丢掉已读到的数据。
+    lk = actor-link.link{}
+    lk.start(lfd, 1)
+
+    ; 1. call 有结果的方法：get() → 0
+    s1, c1 = lk.begin-call(MID-GET, empty())
+    runner.is-true(c1, 'call: begin-call 发出 get')
+    b1, r1 = lk.await-reply(s1, 5000)
+    runner.is-true(r1, 'call: 收到 get 的回执')
+    v1, d1 = reply-i64(b1)
+    runner.is-true(d1, 'call: 回执载荷能解出 i64')
+    runner.eq(v1, 0, 'call: 初始状态 n = 0')
+
+    ; 2. call 无结果的方法：add(5) → 空载荷回执（不是没有回执）
+    s2, c2 = lk.begin-call(MID-ADD, i64-payload(5))
+    runner.is-true(c2, 'call: begin-call 发出 add')
+    b2, r2 = lk.await-reply(s2, 5000)
+    runner.is-true(r2, 'call: 无结果的方法也回执')
+    runner.eq(b2.len-bytes(), 0, 'call: 无结果方法的回执是空载荷')
+
+    ; 3. 状态真的改了（call 之后立刻 call 读，FIFO 保证读到的是新值）
+    s3, _ = lk.begin-call(MID-GET, empty())
+    b3, r3 = lk.await-reply(s3, 5000)
+    runner.is-true(r3, 'call: add 之后 get 有回执')
+    v3, _ = reply-i64(b3)
+    runner.eq(v3, 5, 'call: add(5) 生效（call 是同步的）')
+
+    ; 4. 两个结果：先 i64 后 str（与结果声明顺序一致）
+    s4, _ = lk.begin-call(MID-BOTH, empty())
+    b4, r4 = lk.await-reply(s4, 5000)
+    runner.is-true(r4, 'call: both 有回执')
+    v4, d4 = reply-i64(b4)
+    runner.is-true(d4, 'call: both 的第 1 个结果能解出')
+    runner.eq(v4, 5, 'call: both 的第 1 个结果是 i64')
+    n4 = b4.len-bytes()
+    tail = actor-wire.slice-bytes-str(b4, 8, n4)
+    s4v, ds4 = reply-str(tail)
+    runner.is-true(ds4, 'call: both 的第 2 个结果能解出')
+    runner.str-eq(s4v, 'tag', 'call: both 的第 2 个结果是 str')
+
+    ; 5. cast 不回执：cast 一条 get，然后等 seq 0 —— 若 cast 也回执，这里会
+    ;    立刻拿到那条帧（cast 帧的 seq 是 0，正好匹配）。
+    cf = actor-wire.frame{}
+    cf.dst = 1
+    cf.kind = actor-wire.KIND-CAST
+    cf.mid = MID-GET
+    actor-wire.write-frame(lfd, cf, empty())
+    tb, tr = lk.await-reply(0, 200)
+    runner.is-false(tr, 'call: cast 不回执（等 seq 0 必须超时）')
+    runner.eq(tb.len-bytes(), 0, 'call: 超时返回空载荷')
+
+    ; 6. 逾时后链路仍可用：紧接着一条真 call 必须成功
+    s6, _ = lk.begin-call(MID-GET, empty())
+    b6, r6 = lk.await-reply(s6, 5000)
+    runner.is-true(r6, 'call: 超时之后链路仍然可用')
+    v6, _ = reply-i64(b6)
+    runner.eq(v6, 5, 'call: 超时不影响状态')
+
+    ; 7. 无参无结果的 call：reset()
+    s7, _ = lk.begin-call(MID-RESET, empty())
+    b7, r7 = lk.await-reply(s7, 5000)
+    runner.is-true(r7, 'call: reset 有回执')
+    s8, _ = lk.begin-call(MID-GET, empty())
+    b8, r8 = lk.await-reply(s8, 5000)
+    runner.is-true(r8, 'call: reset 之后 get 有回执')
+    v8, _ = reply-i64(b8)
+    runner.eq(v8, 0, 'call: reset() 生效')
+
+    ; 8. 优雅停止
+    sf = actor-wire.frame{}
+    sf.dst = 1
+    sf.kind = actor-wire.KIND-STOP
+    actor-wire.write-frame(lfd, sf, empty())
+    lk.shut()
+    code = process.process-waitpid(pid, 0)
+    runner.eq(code, 0, 'call: 子进程以 0 退出（不留僵尸）')
+}
+
+t-call()
+
+runner.summary()
+fails = runner.failed-count()
+fails > 0 -> exit(1)
+exit(0)

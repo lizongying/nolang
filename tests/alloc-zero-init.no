@@ -1,0 +1,195 @@
+; alloc-zero-init.no — 三條分配內建的初始化範圍：只保證 [0, len)
+;
+;   with-len(n)        → len = n, cap = n, 清 [0, n)
+;   with-cap-len(c, l) → len = l, cap = c, 清 [0, l)
+;   with-cap(n)        → len = 0, cap = n, 不清（[len, cap) 內容未定義）
+;
+; 一條規則，由 len 決定，與 cap 無關。理由：能讀到的位置一定是 0；
+; [len, cap) 只是尚未使用的空間，malloc 給什麼就是什麼。with-cap 存在的意義
+; 就是「我接下來要自己填」，不該為即將被覆寫的槽位付清零成本。
+;
+; 本檔同時釘住「槽位變成 live 時由誰初始化」——這是上面那條規則的另一半：
+;
+;   * 下標寫越過 len（buf[i] = v）→ 中間的洞 [oldLen, i) 只有**擁有堆的元素型別**
+;     （[]str / [][]T / []?T / 帶 owned 變體的 enum）會被補成 0：那些槽一旦被 drop
+;     就是 free(野指標)。純量元素（i64 / byte）沒有解構器，洞保持未定義——與
+;     with-cap 的 [len, cap) 同一條規則：先寫再讀。
+;   * `.len = n` 抬升**不初始化任何槽位**。bufio.reader.fill 先經原始指標
+;     fs.read 填滿緩衝、再 `.buf.len = n` 公布長度，補零會抹掉剛讀進來的資料。
+;     因此抬 len 的一方自己負責內容：[]t.insert / []t.extend 都是先寫元素、
+;     再讓下標寫把 len 抬上去（見 src/std/vec.no）。
+;   * 上面兩條合起來保證：任何「已存在且會被 drop 的槽」都是 0 或已寫入的值，
+;     所以 []str / [][]T / []?T 的元素覆寫不會 free 到野指標。純量元素（i64 / byte）
+;     沒有解構器，洞保持未定義——本檔只斷言「寫進去的那一格有值」與 with-cap 的 len。
+
+# test/runner
+
+rd-i64 = (v []i64, i i64) (out i64) {
+    out = -1
+    v[i]: {
+        ok -> out = it
+
+        -> _
+    }
+}
+
+rd-str = (v []str, i i64) (out str) {
+    out = '<oob>'
+    v[i]: {
+        ok -> out = it
+
+        -> _
+    }
+}
+
+; 1) with-len：整段可讀、全 0
+t-with-len = () {
+    v []i64 = with-len(4)
+    runner.eq(v.len(), 4, 'with-len: len')
+    runner.eq(rd-i64(v, 0), 0, 'with-len: v[0]')
+    runner.eq(rd-i64(v, 1), 0, 'with-len: v[1]')
+    runner.eq(rd-i64(v, 2), 0, 'with-len: v[2]')
+    runner.eq(rd-i64(v, 3), 0, 'with-len: v[3]')
+
+    s str = with-len(4)
+    runner.eq(s.len(), 4, 'with-len str: len')
+    runner.eq(s.len-bytes(), 4, 'with-len str: len-bytes')
+    runner.is-true(s == '\0\0\0\0', 'with-len str: 全 0')
+}
+
+; 2) with-cap：len 為 0；稀疏寫入把 len 抬到 4，寫進去的那一格有值。
+;    中間的洞（v[0..2]）**不保證是 0**——純量元素沒有解構器，和 [len, cap) 同一條規則。
+t-with-cap-sparse = () {
+    v []i64 = with-cap(8)
+    runner.eq(v.len(), 0, 'with-cap: len 0')
+    v[3] = 7
+    runner.eq(v.len(), 4, 'with-cap sparse: len 4')
+    runner.eq(rd-i64(v, 3), 7, 'with-cap sparse: v[3]')
+    v[0] = 1
+    v[1] = 2
+    v[2] = 3
+    runner.eq(rd-i64(v, 0), 1, 'with-cap sparse: v[0] 寫入後')
+    runner.eq(rd-i64(v, 1), 2, 'with-cap sparse: v[1] 寫入後')
+    runner.eq(rd-i64(v, 2), 3, 'with-cap sparse: v[2] 寫入後')
+    runner.eq(rd-i64(v, 3), 7, 'with-cap sparse: v[3] 仍在')
+}
+
+; 3) with-cap + []byte：同樣的洞（str 的下標寫已禁，用 []byte 驗）
+t-with-cap-byte-sparse = () {
+    b []byte = with-cap(8)
+    runner.eq(b.len(), 0, 'with-cap []byte: len 0')
+    b[3] = 97
+    runner.eq(b.len(), 4, 'with-cap []byte sparse: len 4')
+    b3 = b[3]: {
+        ok -> it
+
+        -> 255
+    }
+    runner.eq(b3, 97, 'with-cap []byte sparse: b[3]')
+}
+
+; 4) with-cap-len：len 段清零，cap 段不管；稀疏寫到 cap 內仍然清洞
+t-with-cap-len = () {
+    v []i64 = with-cap-len(8, 3)
+    runner.eq(v.len(), 3, 'with-cap-len: len 3')
+    runner.eq(rd-i64(v, 0), 0, 'with-cap-len: v[0]')
+    runner.eq(rd-i64(v, 1), 0, 'with-cap-len: v[1]')
+    runner.eq(rd-i64(v, 2), 0, 'with-cap-len: v[2]')
+
+    v[6] = 9
+    runner.eq(v.len(), 7, 'with-cap-len sparse: len 7')
+    runner.eq(rd-i64(v, 6), 9, 'with-cap-len sparse: v[6]')
+}
+
+; 5) owned 元素：with-cap 的 []str 稀疏寫，洞是空字串
+;    （寫入路徑要 drop 被覆寫的元素；洞不是 0 就會 free 野指標）
+t-with-cap-owned-elem = () {
+    v []str = with-cap(6)
+    v[2] = 'x'
+    runner.eq(v.len(), 3, 'with-cap []str: len 3')
+    runner.str-eq(rd-str(v, 0), '', 'with-cap []str: v[0] 空')
+    runner.str-eq(rd-str(v, 1), '', 'with-cap []str: v[1] 空')
+    runner.str-eq(rd-str(v, 2), 'x', 'with-cap []str: v[2]')
+    v[2] = 'yy'
+    runner.str-eq(rd-str(v, 2), 'yy', 'with-cap []str: 覆寫 v[2]')
+    runner.str-eq(rd-str(v, 0), '', 'with-cap []str: 覆寫後 v[0] 仍空')
+}
+
+; 6) []str.insert：先寫元素再抬 len，不能 drop 從未初始化的槽
+t-insert-owned = () {
+    v []str = with-cap(8)
+    v.insert(0, 'a')
+    v.insert(1, 'c')
+    v.insert(1, 'b')
+    runner.eq(v.len(), 3, 'insert []str: len 3')
+    runner.str-eq(rd-str(v, 0), 'a', 'insert []str: v[0]')
+    runner.str-eq(rd-str(v, 1), 'b', 'insert []str: v[1]')
+    runner.str-eq(rd-str(v, 2), 'c', 'insert []str: v[2]')
+}
+
+; 7) []i64.insert：cap 足夠時插入不擴容
+t-insert-i64 = () {
+    v []i64 = with-cap(8)
+    v.insert(0, 3)
+    v.insert(0, 2)
+    v.insert(0, 1)
+    runner.eq(v.len(), 3, 'insert []i64: len 3')
+    runner.eq(rd-i64(v, 0), 1, 'insert []i64: v[0]')
+    runner.eq(rd-i64(v, 1), 2, 'insert []i64: v[1]')
+    runner.eq(rd-i64(v, 2), 3, 'insert []i64: v[2]')
+}
+
+; 8) push 家族：追加的元素正常，緩衝區成長後既有的洞仍是 0
+t-push-after-sparse = () {
+    v []i64 = with-cap(2)
+    v[1] = 5
+    runner.eq(v.len(), 2, 'push after sparse: len 2')
+    runner.eq(rd-i64(v, 1), 5, 'push after sparse: v[1]')
+    v.push(6)
+    runner.eq(v.len(), 3, 'push after sparse: len 3')
+    runner.eq(rd-i64(v, 1), 5, 'push after sparse: v[1] 仍在')
+    runner.eq(rd-i64(v, 2), 6, 'push after sparse: v[2]')
+}
+
+; 9) push 擴容後 insert：擴容出來的新緩衝區 [len, cap) 是 malloc 垃圾，
+;    insert 必須先寫再抬 len，不能 drop 那個從未初始化的槽
+t-insert-after-push-grow = () {
+    v []str
+    v.push('a')
+    v.push('b')
+    v.insert(0, 'z')
+    runner.eq(v.len(), 3, 'push-grow + insert: len 3')
+    runner.str-eq(rd-str(v, 0), 'z', 'push-grow + insert: v[0]')
+    runner.str-eq(rd-str(v, 1), 'a', 'push-grow + insert: v[1]')
+    runner.str-eq(rd-str(v, 2), 'b', 'push-grow + insert: v[2]')
+}
+
+; 10) extend：同樣的先寫再抬
+t-extend = () {
+    v []str = with-cap(8)
+    v.push('a')
+    more []str = ['b', 'c']
+    v.extend(more)
+    runner.eq(v.len(), 3, 'extend: len 3')
+    runner.str-eq(rd-str(v, 0), 'a', 'extend: v[0]')
+    runner.str-eq(rd-str(v, 1), 'b', 'extend: v[1]')
+    runner.str-eq(rd-str(v, 2), 'c', 'extend: v[2]')
+}
+
+p1, f1 = runner.test('with-len 清 [0, len)', t-with-len)
+p2, f2 = runner.test('with-cap 稀疏寫的洞是 0', t-with-cap-sparse)
+p3, f3 = runner.test('with-cap []byte 稀疏寫的洞是 0', t-with-cap-byte-sparse)
+p4, f4 = runner.test('with-cap-len 清 [0, len)', t-with-cap-len)
+p5, f5 = runner.test('with-cap []str 的洞是空字串', t-with-cap-owned-elem)
+p6, f6 = runner.test('[]str.insert', t-insert-owned)
+p7, f7 = runner.test('[]i64.insert', t-insert-i64)
+p8, f8 = runner.test('push 之後洞仍是 0', t-push-after-sparse)
+p9, f9 = runner.test('push 擴容後 insert', t-insert-after-push-grow)
+p10, f10 = runner.test('extend', t-extend)
+runner.summary()
+ff = runner.failed-count()
+{
+    ff > 0 -> exit(1)
+
+    -> exit(0)
+}

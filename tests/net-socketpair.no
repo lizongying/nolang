@@ -1,0 +1,84 @@
+; net-socketpair.no — `net.socketpair()` 原语
+;
+; 运行：no test tests/net-socketpair.no
+;
+; 这个原语是 Actor 链路的传输层基础：每个 Actor 与父/子之间就是一条
+; socketpair。本档只钉三件事——返回两个可用 fd、两个方向都能通、
+; 以及关闭后 fd 真的失效（避免"看起来能用其实是别的 fd"的假绿）。
+
+# test/runner
+# std/net
+# std/fs
+
+; 基本形状：成功时两端都 >= 0
+t-pair = () {
+    a, b = net.socketpair()
+    runner.is-true(a >= 0, 'socketpair: 本端 fd >= 0')
+    runner.is-true(b >= 0, 'socketpair: 对端 fd >= 0')
+    runner.is-true(a != b, 'socketpair: 两端不是同一个 fd')
+    fs.close(a)
+    fs.close(b)
+}
+
+; 单向：a 写、b 读
+t-one-way = () {
+    a, b = net.socketpair()
+    runner.is-true(a >= 0, 'socketpair: a 可用')
+    a < 0 -> return
+
+    n = net.net-send(a, 'ping', 4)
+    runner.eq(n, 4, 'socketpair: a 写入 4 字节')
+
+    buf = ' '.repeat(16)
+    got = net.net-recv(b, buf, 16)
+    runner.eq(got, 4, 'socketpair: b 读到 4 字节')
+    runner.str-eq(buf.slice(0, got), 'ping', 'socketpair: 内容一致')
+
+    fs.close(a)
+    fs.close(b)
+}
+
+; 全双工：同一条链路两个方向同时有效
+t-duplex = () {
+    a, b = net.socketpair()
+    a < 0 -> return
+
+    net.net-send(a, 'ab', 2)
+    net.net-send(b, 'cd', 2)
+
+    buf = ' '.repeat(16)
+    from-a = net.net-recv(b, buf, 16)
+    runner.eq(from-a, 2, 'socketpair: b 收到 a 的 2 字节')
+    runner.str-eq(buf.slice(0, from-a), 'ab', 'socketpair: a→b 内容')
+
+    buf2 = ' '.repeat(16)
+    from-b = net.net-recv(a, buf2, 16)
+    runner.eq(from-b, 2, 'socketpair: a 收到 b 的 2 字节')
+    runner.str-eq(buf2.slice(0, from-b), 'cd', 'socketpair: b→a 内容')
+
+    fs.close(a)
+    fs.close(b)
+}
+
+; 关闭后不可读：对端关闭 ⇒ recv 返回 0（不是阻塞，也不是 -1）
+t-eof = () {
+    a, b = net.socketpair()
+    a < 0 -> return
+
+    fs.close(a)
+    buf = ' '.repeat(16)
+    got = net.net-recv(b, buf, 16)
+    runner.eq(got, 0, 'socketpair: 对端关闭后 recv 返回 0')
+
+    fs.close(b)
+}
+
+t-pair()
+t-one-way()
+t-duplex()
+t-eof()
+
+runner.summary()
+fails = runner.failed-count()
+fails > 0 -> exit(1)
+exit(0)

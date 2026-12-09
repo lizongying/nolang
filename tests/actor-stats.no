@@ -1,0 +1,212 @@
+; actor-stats.no — 运行时计数器与帧级 trace（P3 观测面）
+;
+; 要证的两件事：
+;
+;   1. **本进程计数真的在动**：`actor.stats()` 在 handler 里读到的 recv/sent
+;      随收发增长，`dropped` 恒为 0。
+;   2. **转发计数是真的**：帧经中间节点走一趟，中间节点的 `fwd` 必须增加 ——
+;      这是「转发泵在搬帧」唯一的直接证据（耗时比较只能证明「没卡住」，证明
+;      不了「是泵搬的」）。
+;
+; 拓扑：
+;
+;   main(0)
+;     ├── worker(1)            被调三次，回报自己的计数
+;     └── mid(2)               转发者
+;           └── leaf(0x0201=513) 转发目标
+;
+; 为什么计数必须在**各自进程里**读：每个 Actor 有一份自己的计数，别的 Actor 的
+; 那份在别的地址空间 —— 跨进程取要网络往返（P5 的 `h.stats()`）。所以本档的
+; 每条判据都是「让目标自己读、把值回传」。
+;
+; 为什么 `dropped` 也算一条判据：它在本档里恒为 0，看起来是废断言；但背压不
+; 丢帧是设计 §5.5 的硬约束，而这个计数器是**唯一**能发现「某次重构开始丢帧」
+; 的观测点 —— 没有它，丢帧只能表现为「业务结果偶尔不对」。
+;
+; trace 不在断言里：它写 stderr，断言要看 stdout。开启方式与格式见
+; `src/std/actor-trace.no`，人工核对用
+;   NOLANG_ACTOR_TRACE=1 ./<bin> 2>&1 | grep nolang-actor
+
+# test/runner
+# std/os
+# std/time
+# std/actor
+# std/actor-stats
+
+; 被调的。字段只为让类型非空（空 struct 的 spawn 会报 unknown callee）。
+#{actor}
+worker {
+    hits i64
+}
+
+; ping: 有结果 ⇒ 调用方走 CALL ⇒ 每次调用都换来一条回执，把 sent 推上去。
+;
+; 🔴 不能写成 `(v i64) (self)` 那种「只写字段」的方法：无结果的方法在调用点
+; 被编译成 **cast**，cast 不回执，于是 sent 一直不涨（实测 4 次调用后 sent=0，
+; 而 recv/sent 的语义显然不该只统计用户发起的帧）。要把 sent 测出来，就用
+; 有结果的方法。
+; v: 回显值
+; out: 与 v 相同
+; [worker.ping](#worker.ping)
+worker.ping = (v i64) (out i64) {
+    out = v
+}
+
+; recv-n: 本进程累计读出的帧数（**含**这次 CALL 自己那一帧）。
+; v: 帧数
+; [worker.recv-n](#worker.recv-n)
+worker.recv-n = () (v i64) {
+    s = actor.stats()
+    v = s.recv
+}
+
+; sent-n: 本进程累计写出的帧数。
+;
+; ⚠️ 回执是在 handler **返回之后**才写的，所以这里读到的不含本次回执 ——
+; 「滞后一格」是语义，不是 bug：断言写成 >= 而不是 ==。
+; v: 帧数
+; [worker.sent-n](#worker.sent-n)
+worker.sent-n = () (v i64) {
+    s = actor.stats()
+    v = s.sent
+}
+
+; dropped-n: 本进程累计丢弃的帧数（正常恒为 0）。
+; v: 帧数
+; [worker.dropped-n](#worker.dropped-n)
+worker.dropped-n = () (v i64) {
+    s = actor.stats()
+    v = s.dropped
+}
+
+; 转发目标：收到就记下。
+#{actor}
+leaf {
+    n i64
+}
+
+; touch: 记下值（cast：无结果）。
+; v: 值
+; [leaf.touch](#leaf.touch)
+leaf.touch = (v i64) (self) {
+    .n = v
+}
+
+; 中间节点：转发经过它的帧。
+#{actor}
+mid {
+    l ?actor[leaf]
+    recv i64
+    sent i64
+    fwd i64
+    dropped i64
+}
+
+; make: spawn 叶子进程。
+; [mid.make](#mid.make)
+mid.make = () (self) {
+    k ?actor[leaf] = actor.spawn(leaf{})
+    .l = k
+}
+
+; leaf-hand: 把叶子句柄交出去（main 要直接给叶子发帧）。
+; h: 句柄（nil = 没有）
+; [mid.leaf-hand](#mid.leaf-hand)
+mid.leaf-hand = () (h ?actor[leaf]) {
+    h = .l
+}
+
+; snap: 把本进程计数快照记进字段。
+; [mid.snap](#mid.snap)
+mid.snap = () (self) {
+    s = actor.stats()
+    .recv = s.recv
+    .sent = s.sent
+    .fwd = s.fwd
+    .dropped = s.dropped
+}
+
+; get-fwd: 本进程累计转发帧数。
+; v: 帧数
+; [mid.get-fwd](#mid.get-fwd)
+mid.get-fwd = () (v i64) {
+    v = .fwd
+}
+
+; get-dropped: 本进程累计丢帧数。
+; v: 帧数
+; [mid.get-dropped](#mid.get-dropped)
+mid.get-dropped = () (v i64) {
+    v = .dropped
+}
+
+; ── 1. 本进程计数随收发增长，dropped 恒 0 ──
+t-local = () {
+    m ?actor[worker] = actor.spawn(worker{})
+    m: {
+        ok -> {
+            mm = it
+
+            ; 4 次 CALL：worker 侧 4 条入帧 + 4 条回执
+            runner.eq(mm.ping(1), 1, 'stats: ping 回显正确')
+            runner.eq(mm.ping(2), 2, 'stats: ping 回显正确')
+            runner.eq(mm.ping(3), 3, 'stats: ping 回显正确')
+            runner.eq(mm.ping(4), 4, 'stats: ping 回显正确')
+
+            ; recv-n 自己的帧也已读出，所以至少 5（4 次 ping + 本次）
+            runner.gt(mm.recv-n(), 4, 'stats: recv 随收帧增长（>= 5）')
+
+            ; 4 次 ping 的回执都已发出（本次回执尚未写），所以至少 4
+            runner.gt(mm.sent-n(), 3, 'stats: sent 随发帧增长（>= 4）')
+
+            runner.eq(mm.dropped-n(), 0, 'stats: dropped 恒为 0')
+            _, _ = actor.stop(mm)
+        }
+
+        nil || err -> runner.is-true(false, 'stats: spawn worker 失败')
+    }
+}
+
+; ── 2. 转发计数：帧经 mid 到 leaf，mid.fwd 必须增加 ──
+;
+; 用 sync 屏障而不是 sleep：cast 到 leaf 的帧先经过 mid 的链路，mid 处理完它
+; （转发出去）之后才处理 main 发来的 sync 探针 —— 同链路 FIFO 保证顺序。
+t-forward = () {
+    o = actor.opts{
+        call-timeout-ms: 3000
+    }
+    m ?actor[mid] = actor.spawn(mid{}, o)
+    m: {
+        ok -> {
+            mm = it
+            mm.make()
+            h ?actor[leaf] = mm.leaf-hand()
+            h: {
+                ok -> {
+                    it.touch(9)
+
+                    ; 屏障：确保 mid 已经处理完前面那条 cast
+                    _ = actor-send.sync(m.id, 3000)
+
+                    mm.snap()
+                    f = mm.get-fwd()
+                    runner.gt(f, 0, 'stats: 中间节点的 fwd 记录了转发')
+                    runner.eq(mm.get-dropped(), 0, 'stats: 转发路径 dropped 为 0')
+                }
+
+                nil || err -> runner.is-true(false, 'stats: 取 leaf 句柄失败')
+            }
+            _, _ = actor.stop(mm)
+        }
+
+        nil || err -> runner.is-true(false, 'stats: spawn mid 失败')
+    }
+}
+
+t-local()
+t-forward()
+
+runner.summary()
+fails = runner.failed-count()
+fails > 0 -> exit(1)
+exit(0)

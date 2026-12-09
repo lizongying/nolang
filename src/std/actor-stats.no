@@ -1,0 +1,117 @@
+; actor-stats — 运行时的帧级计数器（P3 观测面）
+;
+; 只做一件事：把「每个进程各收了几帧、发了几帧、替别人搬了几帧、入了几次
+; 信箱、退化了多少次」记成一组 i64。用户侧入口是 `actor.stats()`。
+;
+; 为什么必须有它：Actor 的失败模式几乎都不是「报错」，而是**静默**的 ——
+; 消息在一个不该丢的地方丢了、转发在某条边上断了、信箱在某个尖峰上退化了。
+; 这些现象全靠计数器才能观察到；没有计数器时唯一的证据是「结果不对」，而
+; 结果不对有十几种可能。
+;
+; 为什么计数值不带任何时间/排序信息：它们只加不减、永不清零。要测「某一段
+; 时间的增量」请自己取两次快照相减 —— 模块级变量带清零语义会踩上「赋字面量
+; 0 不生效」（见 actor-chain）的坑，而计数器的全部价值就在于它是**单调**的。
+;
+; 为什么这些计数不放在 actor-pump：那会让 actor-pump ↔ actor-stats 成环
+; （pump 在退化时要 bump，stats 要读信箱深度）。所以本模块**只**持有计数，
+; 不含任何队列状态；信箱深度由 actor.stats() 单独从 actor-pump 取。
+
+; 从链路上读出的帧总数（含转发出去的、入信箱的、自己处理的）。
+C-RECV = 0
+
+; 写出去的帧总数（call / cast / stop / 回执）。
+C-SENT = 0
+
+; 替别人转发的帧数（dst 不是我）。这是「转发泵真的在搬帧」的直接证据。
+C-FWD = 0
+
+; 压进信箱的帧数（dst 是我，但我在阻塞中，不能就地执行）。
+C-QUEUED = 0
+
+; 信箱满导致 next-link 退回单链路等待的次数。
+C-DEGRADED = 0
+
+; 真正丢弃的帧数。只有「链路坏 / 解析失败」才会增加 —— 背压**不丢帧**是
+; 设计 §5.5 的硬约束，所以这个值在任何正常场景下都该是 0；非 0 就是 bug。
+C-DROPPED = 0
+
+; inc: x + 1，溢出回绕（i64 跑到回绕要几百年，但不能写成未声明）。
+;
+; 单独封一层是因为每个 bump 都要用它，而 bump 的调用点在别人的条件块里 ——
+; 内联 unwrap 会污染**调用方**的 place-match（见 actor-pump.inc1 的注释）。
+; x: 原值
+; y: x + 1
+; [actor-stats.inc](#actor-stats.inc)
+inc = (x i64) (y i64) {
+
+    #{overflow=wrap}
+    y = x + 1: {
+        ok -> it
+
+        -> x
+    }
+}
+
+; bump-recv: 记一帧从链路读出。
+; [actor-stats.bump-recv](#actor-stats.bump-recv)
+bump-recv = () {
+    C-RECV = inc(C-RECV)
+}
+
+; bump-sent: 记一帧写出。
+; [actor-stats.bump-sent](#actor-stats.bump-sent)
+bump-sent = () {
+    C-SENT = inc(C-SENT)
+}
+
+; bump-forwarded: 记一帧转发。
+; [actor-stats.bump-forwarded](#actor-stats.bump-forwarded)
+bump-forwarded = () {
+    C-FWD = inc(C-FWD)
+}
+
+; bump-queued: 记一帧入信箱。
+; [actor-stats.bump-queued](#actor-stats.bump-queued)
+bump-queued = () {
+    C-QUEUED = inc(C-QUEUED)
+}
+
+; bump-degraded: 记一次背压退化。
+; [actor-stats.bump-degraded](#actor-stats.bump-degraded)
+bump-degraded = () {
+    C-DEGRADED = inc(C-DEGRADED)
+}
+
+; bump-dropped: 记一帧真丢。
+; [actor-stats.bump-dropped](#actor-stats.bump-dropped)
+bump-dropped = () {
+    C-DROPPED = inc(C-DROPPED)
+}
+
+; degraded: 单取退化次数（actor-pump.overflows 的转发目标）。
+; n: 次数
+; [actor-stats.degraded](#actor-stats.degraded)
+degraded = () (n i64) {
+    n = C-DEGRADED
+}
+
+; counters: 一次取全部计数。
+; 多值返回而不是返回 struct：调用点都是 `a, b, c = ...`，而返回 struct 要
+; 多一次字段搬运；更关键的是多目标赋值在本仓库有槽合并的历史问题（见
+; actor-route.reserve-child 的注释），值越少越好 —— 这里六个 i64 同型，
+; 合并也不改变语义。
+; recv: 读出的帧数
+; sent: 写出的帧数
+; fwd: 转发数
+; queued: 入信箱数
+; degraded: 退化次数
+; dropped: 丢弃数
+; [actor-stats.counters](#actor-stats.counters)
+counters = () (recv i64, sent i64, fwd i64, queued i64, degraded i64, dropped i64) {
+    recv = C-RECV
+    sent = C-SENT
+    fwd = C-FWD
+    queued = C-QUEUED
+    degraded = C-DEGRADED
+    dropped = C-DROPPED
+}

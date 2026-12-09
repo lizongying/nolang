@@ -1,0 +1,378 @@
+; actor-wire-enum.no — 枚举与 f64 的跨进程往返（P1-j）
+;
+; actor-wire-types.no 覆盖 struct / []T / [N]T / ?T；这一档补上 §5.3 表里
+; 剩下的两类：
+;
+;   tagged enum   u32 变体号 + 该变体的载荷
+;   f64           8 字节 IEEE754 位模式（to-bits / from-bits 的 bitcast）
+;
+; 枚举的线格式有两处**容易错但不会报错**的地方，所以断言要钉住：
+;   1. 变体号是**声明顺序的下标**，不是变体名字。按名字排序会得到另一种编号，
+;      两端各自"看起来对"，只有跨进程读回来才暴露。
+;   2. 载荷只编**当前变体**的那几个字段。按最大变体的宽度写死，会让无载荷变体
+;      也占掉 `rect` 的 16 字节，读回来时整条流错位。
+;      本档的两个枚举刻意让单元变体分别排在**首位**（tone.quiet）与**末位**
+;      （shape.dot），两种顺序各测一遍。
+;
+; 另外这一档钉住 f64 的**位模式**语义：0.5 用十进制文本往返也能"看起来对"，
+; 但 -0.25 这类负值只有位模式能保真（文本往返会引入格式差异）。
+;
+; 🔴 明确不覆盖：
+;   - 普通 enum（`color { red, green, blue }`，全是裸变体）。它在 MIR 里是 i64
+;     判别值，与整数互不转换，codec 会给出明确报错（见 build/actor_codec.go
+;     的 plainEnumOf 分支），不是"忘了实现"。
+;   - 枚举载荷为 f64 的变体：那条路径要在 match 臂里读 f64 再 bitcast，
+;     当前未验证，不在本档断言。
+
+# test/runner
+
+; 单元变体排在**首位**的 tagged enum
+tone {
+    quiet,
+    loud(n i64),
+}
+
+; 单元变体排在**末位**的 tagged enum
+shape {
+    circle(r i64),
+    rect(w i64, h i64),
+    dot,
+}
+
+; 枚举载荷里的 struct（枚举 + struct 互相嵌套）
+point {
+    x i64
+    y i64
+}
+
+#{actor}
+panel {
+    voice tone
+    geom shape
+    pts []point
+    grid []shape
+    alias ?tone
+    ratio f64
+    hits i64
+}
+
+panel.set-voice = (t tone) (self) {
+    .voice = t
+}
+
+panel.set-geom = (s shape) (self) {
+    .geom = s
+}
+
+panel.add-pt = (x i64, y i64) (self) {
+    .pts.push(point{
+        x: x
+        y: y
+    })
+    .hits = .hits + 1: {
+        ok -> it
+
+        -> .hits
+    }
+}
+
+panel.set-ratio = (r f64) (self) {
+    .ratio = r
+}
+
+panel.set-alias = (t tone) (self) {
+    .alias = t
+}
+
+panel.clear-alias = () (self) {
+    .alias = nil
+}
+
+panel.push-shape = (s shape) (self) {
+    .grid.push(s)
+}
+
+; 枚举作为**方法结果**：worker 侧 encode、发送侧 decode。
+panel.geom-of = () (v shape) {
+    v = .geom
+}
+
+; 枚举作为**方法参数**：发送侧 encode、worker 侧 decode。
+; 返回载荷之和，让"参数真的解出来了"有一个可断言的值。
+panel.sum-of = (s shape) (v i64) {
+    v = s: {
+        circle(r) -> r
+
+        rect(w, h) -> w + h: {
+            ok -> it
+
+            -> 0
+        }
+
+        dot -> 0
+    }
+}
+
+; 枚举切片作为结果：`[]shape` 没有堆指针，不受 `[]str` 结果那条 MIR 缺陷影响。
+panel.shapes = () (v []shape) {
+    v = with-cap(0)
+    i <- [0..self.grid.len()): {
+        .grid[i]: {
+            ok -> v.push(it)
+
+            nil || err -> {
+            }
+        }
+    }
+}
+
+; 整状态拼成一条字符串：一条断言失败时人眼就能定位到哪个字段错。
+panel.report = () (v str) {
+    tv = '?'
+    t0 = .voice
+    t0: {
+        quiet -> tv = 'quiet'
+
+        loud(n) -> tv = 'loud' - n.to-str()
+    }
+
+    gv = '?'
+    g0 = .geom
+    g0: {
+        circle(r) -> gv = 'c' - r.to-str()
+
+        rect(w, h) -> gv = 'r' - w.to-str() - 'x' - h.to-str()
+
+        dot -> gv = 'd'
+    }
+
+    av = '-'
+    a0 = .alias
+    a0: {
+        nil -> av = '-'
+
+        err -> av = '!'
+
+        ok -> {
+            a1 = it
+            a1: {
+                quiet -> av = 'quiet'
+
+                loud(n) -> av = 'loud' - n.to-str()
+            }
+        }
+    }
+
+    v = tv - '|' - gv - '|' - .pts.len().to-str() - '|' - .grid.len().to-str() - '|' - av - '|' - .ratio.to-str() - '|' - .hits.to-str()
+}
+
+; ── 构造初始状态 ──
+; 用赋值语句而不是结构体字面量：字面量给 `?T` 字段非 option 值时当前会静默
+; 丢值（HEAD 预存缺陷，见 actor-wire-types.no 的同一段注释）。
+;
+; 🔴 `?T` 字段的**零值是 nil**（option 的 tag 1）。2026-12-08 之前这里全零
+; 初始化、tag 0 被读成 `ok(quiet)`，期望串第 5 段因此写成 `quiet`；修掉之后
+; 它就是 nil，第 5 段是 `-`。要 ok 态必须显式 `set-alias`。
+; （顺带记住：`?T` 的 tag 布局是 0=ok / 1=nil / 2=err，见 §5.3。）
+seed = panel{}
+seed.voice = quiet
+seed.geom = dot
+seed.ratio = 0.5
+seed.hits = 0
+
+H ?actor[panel] = actor.spawn(seed)
+H: {
+    ok -> {
+        c = it
+
+        ; 1. 初始状态整体往返：单元变体（quiet / dot）+ f64（0.5）
+        r0 = c.report()
+        r0: {
+            ok -> runner.str-eq(it, 'quiet|d|0|0|-|0.5|0', 'wire-enum: 初始状态（单元变体 + f64）跨进程保真')
+
+            nil -> runner.is-true(false, 'wire-enum: 初始 report 应为 ok')
+
+            err -> runner.is-true(false, 'wire-enum: 初始 report 不应 err')
+        }
+
+        ; 2. 多字段载荷变体
+        c.set-geom(rect(7, 9))
+        r1 = c.report()
+        r1: {
+            ok -> runner.str-eq(it, 'quiet|r7x9|0|0|-|0.5|0', 'wire-enum: 多字段载荷变体往返')
+
+            nil -> runner.is-true(false, 'wire-enum: set-geom 后 report 应为 ok')
+
+            err -> runner.is-true(false, 'wire-enum: set-geom 后 report 不应 err')
+        }
+
+        ; 3. 从带载荷变体回到单元变体：载荷不残留（宽度不同的两个变体相邻）
+        c.set-geom(dot)
+        r2 = c.report()
+        r2: {
+            ok -> runner.str-eq(it, 'quiet|d|0|0|-|0.5|0', 'wire-enum: 带载荷变体 → 单元变体不残留载荷')
+
+            nil -> runner.is-true(false, 'wire-enum: 回 dot 后 report 应为 ok')
+
+            err -> runner.is-true(false, 'wire-enum: 回 dot 后 report 不应 err')
+        }
+
+        ; 4. 单字段载荷变体
+        c.set-geom(circle(123))
+        r3 = c.report()
+        r3: {
+            ok -> runner.str-eq(it, 'quiet|c123|0|0|-|0.5|0', 'wire-enum: 单字段载荷变体往返')
+
+            nil -> runner.is-true(false, 'wire-enum: circle 后 report 应为 ok')
+
+            err -> runner.is-true(false, 'wire-enum: circle 后 report 不应 err')
+        }
+
+        ; 5. 枚举作为方法**参数**（发送侧 encode、worker 侧 decode）
+        sm = c.sum-of(rect(30, 12))
+        sm: {
+            ok -> runner.eq(it, 42, 'wire-enum: 枚举参数在 worker 侧解出正确变体与载荷')
+
+            nil -> runner.is-true(false, 'wire-enum: sum-of 应为 ok')
+
+            err -> runner.is-true(false, 'wire-enum: sum-of 不应 err')
+        }
+
+        ; 6. 枚举作为方法**结果**（worker 侧 encode、发送侧 decode）
+        g = c.geom-of()
+        g: {
+            ok -> {
+                gs = it
+                got = ''
+                gs: {
+                    circle(r) -> got = 'c' - r.to-str()
+
+                    rect(w, h) -> got = 'r' - w.to-str()
+
+                    dot -> got = 'd'
+                }
+                runner.str-eq(got, 'c123', 'wire-enum: 枚举结果解出正确变体')
+            }
+
+            nil -> runner.is-true(false, 'wire-enum: geom-of 应为 ok')
+
+            err -> runner.is-true(false, 'wire-enum: geom-of 不应 err')
+        }
+
+        ; 7. 枚举切片：push 三个不同变体，长度与元素都要对
+        c.push-shape(dot)
+        c.push-shape(rect(2, 3))
+        c.push-shape(circle(9))
+        r4 = c.report()
+        r4: {
+            ok -> runner.str-eq(it, 'quiet|c123|0|3|-|0.5|0', 'wire-enum: []shape push 后长度一致')
+
+            nil -> runner.is-true(false, 'wire-enum: push-shape 后 report 应为 ok')
+
+            err -> runner.is-true(false, 'wire-enum: push-shape 后 report 不应 err')
+        }
+
+        ss = c.shapes()
+        ss: {
+            ok -> {
+                runner.eq(it.len(), 3, 'wire-enum: []shape 结果长度')
+
+                e0 = ''
+                it[0]: {
+                    ok -> {
+                        q = it
+                        q: {
+                            circle(r) -> e0 = 'c'
+
+                            rect(w, h) -> e0 = 'r'
+
+                            dot -> e0 = 'd'
+                        }
+                    }
+
+                    nil || err -> e0 = '!'
+                }
+                runner.str-eq(e0, 'd', 'wire-enum: []shape 第 0 个元素是 dot')
+
+                e2 = ''
+                it[2]: {
+                    ok -> {
+                        q = it
+                        q: {
+                            circle(r) -> e2 = 'c' - r.to-str()
+
+                            rect(w, h) -> e2 = 'r'
+
+                            dot -> e2 = 'd'
+                        }
+                    }
+
+                    nil || err -> e2 = '!'
+                }
+                runner.str-eq(e2, 'c9', 'wire-enum: []shape 第 2 个元素载荷正确')
+            }
+
+            nil -> runner.is-true(false, 'wire-enum: shapes 应为 ok')
+
+            err -> runner.is-true(false, 'wire-enum: shapes 不应 err')
+        }
+
+        ; 8. ?tone 的 ok 态（option 包 enum：tag 之后才是变体号）
+        c.set-alias(loud(5))
+        r5 = c.report()
+        r5: {
+            ok -> runner.str-eq(it, 'quiet|c123|0|3|loud5|0.5|0', 'wire-enum: ?tone 的 ok 态往返')
+
+            nil -> runner.is-true(false, 'wire-enum: set-alias 后 report 应为 ok')
+
+            err -> runner.is-true(false, 'wire-enum: set-alias 后 report 不应 err')
+        }
+
+        ; 9. ?tone 的 nil 态
+        c.clear-alias()
+        r6 = c.report()
+        r6: {
+            ok -> runner.str-eq(it, 'quiet|c123|0|3|-|0.5|0', 'wire-enum: ?tone 的 nil 态往返')
+
+            nil -> runner.is-true(false, 'wire-enum: clear-alias 后 report 应为 ok')
+
+            err -> runner.is-true(false, 'wire-enum: clear-alias 后 report 不应 err')
+        }
+
+        ; 10. f64 负值：十进制文本往返区分不出位模式差异，这一条覆盖符号位
+        c.set-ratio(-0.25)
+        r7 = c.report()
+        r7: {
+            ok -> runner.str-eq(it, 'quiet|c123|0|3|-|-0.25|0', 'wire-enum: f64 负值往返')
+
+            nil -> runner.is-true(false, 'wire-enum: set-ratio 后 report 应为 ok')
+
+            err -> runner.is-true(false, 'wire-enum: set-ratio 后 report 不应 err')
+        }
+
+        ; 11. 状态开头的枚举字段可重复修改（定位不能"第一次之后就读错位"）
+        c.set-voice(loud(9))
+        r8 = c.report()
+        r8: {
+            ok -> runner.str-eq(it, 'loud9|c123|0|3|-|-0.25|0', 'wire-enum: 状态开头的枚举字段可重复修改')
+
+            nil -> runner.is-true(false, 'wire-enum: set-voice 后 report 应为 ok')
+
+            err -> runner.is-true(false, 'wire-enum: set-voice 后 report 不应 err')
+        }
+
+        ; 12. 优雅停止
+        code, sok = actor.stop(c)
+        runner.is-true(sok, 'wire-enum: stop 成功')
+        runner.eq(code, 0, 'wire-enum: 子进程以 0 退出')
+    }
+
+    nil -> runner.is-true(false, 'wire-enum: spawn 应为 ok')
+
+    err -> runner.is-true(false, 'wire-enum: spawn 不应 err')
+}
+
+runner.summary()
+fails = runner.failed-count()
+fails > 0 -> exit(1)
+exit(0)

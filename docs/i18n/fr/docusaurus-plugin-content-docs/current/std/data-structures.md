@@ -239,7 +239,7 @@ yes = s.full()
 s.clear()
 ```
 
-### collection/link — Liste doublement chaînée générique
+### collection/linked-list — Liste doublement chaînée générique
 
 Une liste doublement chaînée basée sur un pool de nœuds en tableau de longueur fixe ; les valeurs sont fournies par le récepteur `[n]t` :
 
@@ -247,13 +247,13 @@ Une liste doublement chaînée basée sur un pool de nœuds en tableau de longue
 buf [128]i64
 nxt [128]i64
 prv [128]i64
-l = buf.link-init(nxt, prv)
-ok = buf.link-push-front(l, val); insère en tête
-ok = buf.link-push-back(l, val); insère en queue
-val = buf.link-pop-front(l); dépile la tête (?t)
-val = buf.link-pop-back(l); dépile la queue (?t)
-val = buf.link-peek-front(l); consulte la tête (?t)
-val = buf.link-peek-back(l); consulte la queue (?t)
+l = buf.linked-list-init(nxt, prv)
+ok = buf.linked-list-push-front(l, val); insère en tête
+ok = buf.linked-list-push-back(l, val); insère en queue
+val = buf.linked-list-pop-front(l); dépile la tête (?t)
+val = buf.linked-list-pop-back(l); dépile la queue (?t)
+val = buf.linked-list-peek-front(l); consulte la tête (?t)
+val = buf.linked-list-peek-back(l); consulte la queue (?t)
 sz = l.size()
 yes = l.empty()
 yes = l.full()

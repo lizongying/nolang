@@ -9,7 +9,8 @@ import (
 
 // checkLowercaseGlobals 落實語言規範：頂層（module-level）**數據綁定**的四檔命名規則。
 //
-// 全局由大寫前綴唯一標識；`_` 前綴是「私有」（僅模組內可見），不是公開全局。四檔如下：
+// 全局由**全大寫**名字唯一標識（`BUF` / `MAX-SIZE` / `HEX-CHARS`，不是 `Buf`）；
+// `_` 前綴是「私有」（僅模組內可見），不是公開全局。四檔如下：
 //
 //	name      | 類別     | 同模組函式引用 | 跨模組引用
 //	----------|----------|---------------|-----------
@@ -17,6 +18,9 @@ import (
 //	buf       | 局部     | 報錯          | 報錯（module_check.go）
 //	_BUF      | 私有全局 | 合法          | 報錯（module_check.go）
 //	_buf      | 私有局部 | 報錯（無條件）| 報錯
+//
+// 🔴 判據是**整名不含小寫**，不是「首字母大寫」：`Buf` / `_Buf` 都不算全局。
+// 舊判據只看 name[0]，`Buf = 1` 能编译、还能被同模組函式讀寫 —— 2026-12-09 收緊。
 //
 // 私有全局 `_BUF` 的語義是「模組內可見的全局」：同模組內任何函式都能讀寫它
 // （MIR 的 globalVisible 按 owner 作用域解析，_大寫 已被 isGlobalStyleName 註冊
@@ -45,6 +49,22 @@ func checkLowercaseGlobals(merged *parser.Program) []string {
 	}
 	isUpper := func(b byte) bool { return b >= 'A' && b <= 'Z' }
 	isLower := func(b byte) bool { return b >= 'a' && b <= 'z' }
+	// hasLower 判定名字里是否含任何小写字母。
+	//
+	// 规则是**全大写**（SCREAMING），不是「首字母大写」：旧判据只看 name[0]，
+	// 于是 `Buf = 1` 能编译、还能被同模组函数读写 —— 实测放行。收紧后全仓
+	// 有效源集（排除 `IsIgnoredSourcePath` 的忽略档）已 100% 全大写，不伤存量。
+	// 唯一形似违规的 `test-std/src/_hmac.no`（`K1-slice`）以 `_` 开头，被
+	// `package.IsIgnoredSourcePath` 整档跳过（不参与 build / vet / test），
+	// 且档头注明是「未改動任何一行程式碼」的原样存档，故不进入本函式视野。
+	hasLower := func(s string) bool {
+		for i := 0; i < len(s); i++ {
+			if isLower(s[i]) {
+				return true
+			}
+		}
+		return false
+	}
 
 	type binding struct {
 		name string
@@ -95,7 +115,14 @@ func checkLowercaseGlobals(merged *parser.Program) []string {
 
 		switch {
 		case isUpper(name[0]):
-			// 全局：合法，放行。
+			// 全局：合法 —— 但必须**全大写**，`Buf` 这种混合大小写不是全局命名。
+			if hasLower(name) {
+				addErr(owner, name, fmt.Sprintf(
+					"line %d: top-level binding '%s' %s mixes lowercase into a global name: "+
+						"globals and constants must be ALL uppercase (SCREAMING), not merely start with one. "+
+						"Rename it to '%s' (and update all references).",
+					pos.Line, name, where, strings.ToUpper(name)))
+			}
 			continue
 		case name[0] == '_':
 			// `_` 單獨是通配/丟棄綁定（wildcard），合法，放行。
@@ -105,17 +132,22 @@ func checkLowercaseGlobals(merged *parser.Program) []string {
 			if len(name) > 1 && isUpper(name[1]) {
 				// _大寫：私有全局，同模組內可被任何函式引用（合法）。
 				// 跨模組訪問 `mod._BUF` 由 checkUnresolvedModuleCalls 診斷。
+				// 与公开全局同一条全大写要求：`_Buf` 不是私有全局。
+				if hasLower(name[1:]) {
+					addErr(owner, name, fmt.Sprintf(
+						"line %d: top-level binding '%s' %s mixes lowercase into a private global name: "+
+							"'_' plus uppercase must be ALL uppercase (SCREAMING). "+
+							"Rename it to '_%s' (and update all references).",
+						pos.Line, name, where, strings.ToUpper(name[1:])))
+				}
 				continue
 			}
 			// _小寫：私有局部，Nolang 不開放 —— 無條件報錯。
-			suggest := name[1:]
-			if len(suggest) > 0 {
-				suggest = strings.ToUpper(suggest[:1]) + suggest[1:]
-			}
+			suggest := strings.ToUpper(name[1:])
 			addErr(owner, name, fmt.Sprintf(
 				"line %d: top-level binding '%s' %s uses '_' followed by a lowercase name: "+
 					"private locals are not allowed in Nolang (the '_' prefix is meaningless on a local). "+
-					"Rename it to '%s' (uppercase global) or '%s' (plain local).",
+					"Rename it to '_%s' (private global, ALL uppercase) or '%s' (plain local).",
 				pos.Line, name, where, suggest, name[1:]))
 		case isLower(name[0]):
 			// 小寫局部：收集，被函式引用時報錯。
@@ -205,10 +237,10 @@ func checkLowercaseGlobals(merged *parser.Program) []string {
 			b := bindings[name]
 			pos := b.stmt.Pos()
 			where := whereOf(owner)
-			suggest := strings.ToUpper(name[:1]) + name[1:]
+			suggest := strings.ToUpper(name)
 			addErr(owner, name, fmt.Sprintf(
 				"line %d: top-level binding '%s' %s is used from a function but has a lowercase name: "+
-					"module-level variables and constants must start with an uppercase letter, "+
+					"module-level globals and constants must be ALL uppercase (SCREAMING), "+
 					"even when accessed from a function in the same module. "+
 					"Rename it to '%s' (and update all references).",
 				pos.Line, name, where, suggest))

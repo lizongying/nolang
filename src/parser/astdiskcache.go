@@ -461,7 +461,9 @@ import (
 // 2026-12-07.1：`classifyBlock` 認得 `?actor[T]` / `&actor[T]` 欄位型別（此前
 // 前綴鏈後跟 `[` 就判成 match 臂，整個結構體從未註冊）。gob 配置沒變，但舊 blob
 // 會繼續提供「結構體被當成語句塊」的 AST，故必 bump。
-const ASTVersion = "2026-12-07.2"
+// 2026-12-09.2：CoExpression 去掉 CancelOnLeave（cancel-on-leave 配置移除），
+// coroutine 配置改成一个 struct 实参；gob 形状变了，旧快取必须失效。
+const ASTVersion = "2026-12-09.2"
 
 // UserASTCache is Tier 1 of the incremental-build AST cache: an on-disk,
 // content-addressed store of parsed user-module Programs. It is independent

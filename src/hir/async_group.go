@@ -93,7 +93,7 @@ func DesugarAsyncGroups(p *Package) int {
 	if len(bare) == 0 {
 		return 0
 	}
-	g := &groupRewriter{p: p, taken: map[string]bool{}}
+	g := &groupRewriter{p: p, taken: map[string]bool{}, timeout: map[int32]int64{}}
 	g.collectNames()
 	n := 0
 	// Innermost first: an outer group rebuilds its child list, which relinks
@@ -114,6 +114,12 @@ type groupRewriter struct {
 	p     *Package
 	taken map[string]bool
 	seq   int
+	// timeout records the per-spawn deadline (milliseconds, 0 = none) read off
+	// the `co <name>` KLet's Val — i.e. folded from `coroutine({ timeout: 5000 })`.
+	// Keyed by the spawn's handle-binding node so the three insertion sites
+	// (direct child, nested bare block, control-flow arm) can emit
+	// `__set-timeout(<handle>, ms)` right after the binding.
+	timeout map[int32]int64
 }
 
 // collectNames records every identifier the package mentions. A synthesized
@@ -408,7 +414,11 @@ func (g *groupRewriter) desugarFlowArmSpawns(blockID int32) bool {
 		replaced := make([]int32, 0, len(kids)+1)
 		for _, kid := range kids {
 			if kid == ref.stmt {
-				replaced = append(replaced, runBinding, push)
+				replaced = append(replaced, runBinding)
+				if t := g.setTimeoutStmt(runBinding, ref.stmt); t != NoID {
+					replaced = append(replaced, t)
+				}
+				replaced = append(replaced, push)
 			} else {
 				replaced = append(replaced, kid)
 			}
@@ -459,6 +469,9 @@ func (g *groupRewriter) group(blockID int32) bool {
 		for _, kid := range kids {
 			if kid == ref.stmt {
 				replaced = append(replaced, handle[i])
+				if t := g.setTimeoutStmt(handle[i], ref.stmt); t != NoID {
+					replaced = append(replaced, t)
+				}
 			} else {
 				replaced = append(replaced, kid)
 			}
@@ -472,20 +485,18 @@ func (g *groupRewriter) group(blockID int32) bool {
 		}
 		if st.Spawn {
 			out = append(out, handle[st.Handle])
+			if t := g.setTimeoutStmt(handle[st.Handle], sid); t != NoID {
+				out = append(out, t)
+			}
 		} else {
 			out = append(out, sid)
 		}
 	}
 	for _, j := range plan.Tail {
 		h := handle[j]
-		// cancel-on-leave：**先**取消再等。反过来的话 await 一定等到任务
-		// 自然结束，取消就永远观察不到（见 FlagCancelOnLeave 的注释）。
-		//
-		// 只处理组尾，不处理 barrier 的 Flush：barrier 是「在这里等它」，不是
-		// 「离开组」，语义上不该取消。
-		if h != NoID && g.p.Nodes[h].Flags&FlagCancelOnLeave != 0 {
-			out = append(out, g.callWithHandle("cancel", h, stmts[len(stmts)-1]))
-		}
+		// 组尾只等，不取消：`awy` 的语义是「等全部子任务真正结束」，先 cancel
+		// 会把还没轮到的任务直接丢掉（曾由 cancel-on-leave 引入，2026-12-09 移除）。
+		// barrier 的 Flush 同理，只等不取消。
 		out = append(out, g.awaitAt(h, stmts[len(stmts)-1]))
 	}
 	g.p.Nodes[blockID].First = g.p.link(out)
@@ -509,12 +520,39 @@ func (g *groupRewriter) spawn(stmtID, call int32, name string) int32 {
 	if s.Kind == KLet && g.p.Str(s.S) != "" {
 		name = g.p.Str(s.S)
 	}
-	// cancel-on-leave 跟着 KLet 走：组尾要按它决定先插不插 `cancel(h)`。
-	flags := s.Flags & FlagCancelOnLeave
 	run := g.p.add(Node{Kind: KRun, First: call, Line: s.Line, Col: s.Col})
 	// The binding holds an opaque handle, never a result: `co` produces no
 	// value, so no result type is carried anywhere.
-	return g.p.add(Node{Kind: KLet, S: g.p.intern(name), First: run, Line: s.Line, Col: s.Col, Flags: flags})
+	handle := g.p.add(Node{Kind: KLet, S: g.p.intern(name), First: run, Line: s.Line, Col: s.Col})
+	// timeout 来自 `coroutine({ timeout: ms })` 的编译期折叠
+	// （tohir 放在 KLet 的 Val 上）。记在 handle 上，由插入点紧跟绑定发射
+	// `__set-timeout`。
+	if s.Val > 0 {
+		g.timeout[handle] = s.Val
+	}
+	return handle
+}
+
+// setTimeoutStmt builds `__set-timeout(<handle>, <ms>)` as a statement, so the
+// task's deadline is measured from the spawn, not from the group tail.
+func (g *groupRewriter) setTimeoutStmt(handle int32, at int32) int32 {
+	ms, ok := g.timeout[handle]
+	if !ok || ms <= 0 {
+		return NoID
+	}
+	line, col := int32(0), int32(0)
+	if n := g.p.Node(at); n != nil {
+		line, col = n.Line, n.Col
+	}
+	ident := g.p.add(Node{Kind: KIdent, S: g.p.intern("__set-timeout"), Line: line, Col: col})
+	fnSlot := g.p.add(Node{Kind: KSlot, S: g.p.intern("fn"), First: ident, Line: line, Col: col})
+	hName := g.p.Str(g.p.Nodes[handle].S)
+	hIdent := g.p.add(Node{Kind: KIdent, S: g.p.intern(hName), Line: line, Col: col})
+	hSlot := g.p.add(Node{Kind: KSlot, S: g.p.intern("arg"), First: hIdent, Line: line, Col: col})
+	msLit := g.p.add(Node{Kind: KIntLit, Val: ms, Line: line, Col: col})
+	msSlot := g.p.add(Node{Kind: KSlot, S: g.p.intern("arg"), First: msLit, Line: line, Col: col})
+	call := g.p.add(Node{Kind: KCall, First: g.p.link([]int32{fnSlot, hSlot, msSlot}), Line: line, Col: col})
+	return g.p.add(Node{Kind: KExprStmt, First: call, Line: line, Col: col})
 }
 
 // awaitAt builds `awy <handle>` as a statement, positioned at the statement

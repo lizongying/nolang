@@ -410,18 +410,10 @@ func (p *Parser) parseArrayTypeMethodDefinition() Statement {
 		p.nextToken()
 	}
 
-	// 可選回傳型別：…) i64 {
+	// 裸回傳型別：…) i64 { —— 拒絕（見 rejectUnnamedResultGroup）。
 	if p.currentToken.Type == lexer.IDENT {
-		result := &Parameter{
-			Token: p.currentToken,
-			Name:  "",
-			Type:  buildType(p.currentToken.Literal, p.currentToken),
-		}
-		def.Results = append(def.Results, result)
-		p.nextToken()
-		for p.currentToken.Type == lexer.NEWLINE {
-			p.nextToken()
-		}
+		p.rejectUnnamedResultGroup(p.currentToken)
+		return nil
 	}
 
 	// 可選結果參數：…)(r i64) {
@@ -1734,6 +1726,30 @@ func (p *Parser) skipRemovedDefaultParam() {
 	}
 }
 
+// rejectUnnamedResultGroup reports a signature that declares a result with a
+// bare type and no name (`f = () i64 {`, `fib(n i64) i64 {`).
+//
+// Such a signature builds a result parameter with an EMPTY name, which leaves
+// the body with no writable output slot: Nolang publishes results by assigning
+// a NAMED out-param, `return` takes no value, and `->` is a branch arrow rather
+// than a return. The body therefore cannot produce a value, and every call
+// reads the result slot's zero initialiser — silently 0. Measured with
+// NOLANG_COMPTIME=0 on `f = () i64 { -> 5 }`, `f = () i64 { x = 6; -> x }` and
+// `f = () i64 { -> GN }`: all 0. With comptime on, the whole call folds away,
+// which is why the shape can look correct until it stops being foldable.
+//
+// Nothing in this repository uses the shape (0 occurrences over src/std,
+// test-std/, tests/, example/, compiler/, glossary/), so rejecting it removes a
+// silent wrong-code trap without changing any working code. If the sugar is
+// ever given real publish semantics, delete this check instead of special
+// casing it.
+func (p *Parser) rejectUnnamedResultGroup(tok lexer.Token) {
+	p.saveErrorfFix("rgrslt01", []DiagnosticFix{{
+		Description: "name the result parameter and assign it in the body: `) (r i64) {` ... `r = ...`",
+	}}, "line %d, column %d: a result group needs a name; the bare result type `%s` gives the body no writable output parameter, so calls would silently read 0; write `) (r %s) {` and assign `r = ...` inside the body",
+		tok.Line, tok.Column, tok.Literal, tok.Literal)
+}
+
 // parseFunctionBody parses the parameter list, result parameters, and body block.
 // It assumes currentToken is the token after the '=' or ':' that introduces the body.
 func (p *Parser) parseFunctionBody(def *FunctionDefinition) {
@@ -1903,24 +1919,9 @@ func (p *Parser) parseFunctionBody(def *FunctionDefinition) {
 
 	// 解析回傳型別：fib(n i64) i64 {  → 在 { 前的 IDENT 為回傳型別
 	if p.currentToken.Type == lexer.IDENT {
-		retTypeStr := p.currentToken.Literal
-		retTypeTok := p.currentToken
-		p.nextToken()
-		// Support dotted/qualified type names: sql.result, etc.
-		for p.currentToken.Type == lexer.DOT {
-			retTypeStr += "."
-			p.nextToken()
-			if p.currentToken.Type == lexer.IDENT {
-				retTypeStr += p.currentToken.Literal
-				p.nextToken()
-			}
-		}
-		result := &Parameter{
-			Token: retTypeTok,
-			Name:  "",
-			Type:  buildType(retTypeStr, retTypeTok),
-		}
-		def.Results = append(def.Results, result)
+		// 裸回傳型別：fib(n i64) i64 { —— 拒絕（見 rejectUnnamedResultGroup）。
+		p.rejectUnnamedResultGroup(p.currentToken)
+		return
 	}
 
 	// 從參數型別中推斷隱式泛型參數（單字母 a-z 做為陣列大小）

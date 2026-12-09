@@ -80,7 +80,7 @@ sidebar_position: 4.5
 | map/tree-set        | Submodule | AVL ordered set                         |
 | collection/queue    | Submodule | Generic queue                           |
 | collection/arr-stack| Submodule | Generic stack                           |
-| collection/link     | Submodule | Generic doubly linked list              |
+| collection/linked-list     | Submodule | Generic doubly linked list              |
 | collection/map      | Submodule | Generic dynamic hash map                |
 | collection/static-hashmap | Submodule | Generic fixed-capacity hash map   |
 | database/sql        | Submodule | Database access interface               |

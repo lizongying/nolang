@@ -53,14 +53,14 @@ func TestStrictExportPaths_RejectsLocalPath(t *testing.T) {
 	write("mod/lib.no", "@/mod/helper.h\n")
 	write("mod/helper.no", "h = () (r i64) {\n    r = 42\n}\n")
 	mainPath := filepath.Join(tmp, "app", "main.no")
-	write("app/main.no", "# mod/helper\n\nprint(h())\n")
+	write("app/main.no", "# mod/helper\n\nprint(helper.h())\n")
 
 	SetEnforcePackageImports(true)
 	t.Cleanup(func() { SetEnforcePackageImports(false) })
 
 	tr := NewTranspiler(nil)
 	tr.sourcePath = mainPath
-	_, err := tr.Compile("# mod/helper\n\nprint(h())\n")
+	_, err := tr.Compile("# mod/helper\n\nprint(helper.h())\n")
 	if err == nil {
 		t.Fatal("strict mode must reject a '/'-prefixed export in lib.no")
 	}
@@ -83,7 +83,7 @@ func TestLenientImportPaths_AcceptsLocalPath(t *testing.T) {
 		t.Fatal(err)
 	}
 	mainPath := filepath.Join(tmp, "main.no")
-	src := "# /helper\n\nprint(h())\n"
+	src := "# /helper\n\nprint(helper.h())\n"
 	if err := os.WriteFile(mainPath, []byte(src), 0644); err != nil {
 		t.Fatal(err)
 	}
@@ -124,9 +124,9 @@ func TestStrictImportPaths_RejectsPackageNameInCurrentPackagePath(t *testing.T) 
 		src     string
 		wantErr bool
 	}{
-		{"package-name-prefix", "# /app/helper\n\nprint(h())\n", true},
-		{"plain-current-package-path", "# /src/helper\n\nprint(h())\n", false},
-		{"package-name-path", "# app/helper\n\nprint(h())\n", false},
+		{"package-name-prefix", "# /app/helper\n\nprint(helper.h())\n", true},
+		{"plain-current-package-path", "# /src/helper\n\nprint(helper.h())\n", false},
+		{"package-name-path", "# app/helper\n\nprint(helper.h())\n", false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

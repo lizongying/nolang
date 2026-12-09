@@ -418,15 +418,15 @@ func (c *codegen) emitCoroRun(f *Function, inst *Inst, cid FuncID, cf *Function)
 	argsI64 := fmt.Sprintf("%%cr.argsi64.%d", c.loadSeq)
 	fmt.Fprintf(c.sb, "  %s = ptrtoint i8* %s to i64\n", argsI64, argsStruct)
 
-	// 3. task (64 bytes: resume_fn, data, done, cancelled, waiters, frame,
-	// next, waitnext, depth, pad). depth inherits from @nolang_current_task —
+	// 3. task (80 bytes: resume_fn, data, done, cancelled, waiters, frame,
+	// next, waitnext, depth, pad, join_top, deadline_ms). depth inherits from @nolang_current_task —
 	// a recursively spawning coroutine must abort before it allocates another
 	// frame, not after it has exhausted the heap.
 	c.loadSeq++
 	depthVal := c.emitSpawnDepthCheck()
 	c.loadSeq++
 	taskBuf := fmt.Sprintf("%%cr.task.%d", c.loadSeq)
-	c.sb.WriteString("  " + taskBuf + " = call i8* @nolang_rc_alloc(i64 72)\n")
+	c.sb.WriteString("  " + taskBuf + " = call i8* @nolang_rc_alloc(i64 80)\n")
 	c.loadSeq++
 	taskT := fmt.Sprintf("%%cr.task.t.%d", c.loadSeq)
 	fmt.Fprintf(c.sb, "  %s = bitcast i8* %s to %%task*\n", taskT, taskBuf)
@@ -489,6 +489,13 @@ func (c *codegen) emitCoroRun(f *Function, inst *Inst, cid FuncID, cf *Function)
 	jg := fmt.Sprintf("%%cr.fjoin.%d", c.loadSeq)
 	fmt.Fprintf(c.sb, "  %s = getelementptr inbounds %%task, %%task* %s, i32 0, i32 10\n", jg, taskT)
 	fmt.Fprintf(c.sb, "  store i8* null, i8** %s\n", jg)
+	// field 11 = deadline_ms: 0 = no deadline. See emitAsyncRun — rc_alloc does
+	// not zero, so this store is what keeps `cancelled()` from comparing the
+	// clock against uninitialised heap.
+	c.loadSeq++
+	dlg := fmt.Sprintf("%%cr.fdl.%d", c.loadSeq)
+	fmt.Fprintf(c.sb, "  %s = getelementptr inbounds %%task, %%task* %s, i32 0, i32 11\n", dlg, taskT)
+	fmt.Fprintf(c.sb, "  store i64 0, i64* %s\n", dlg)
 
 	// 5. parameter slots. The deep-copy protocol is the same one emitAsyncRun
 	// applies to its per-argument heap buffers; only the destination changed.

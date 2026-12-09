@@ -183,15 +183,15 @@
 `
       refs: ['src/std/collection/hash-set.no']
     }
-    'link': {
-      title: 'link'
+    'linked-list': {
+      title: 'linked-list'
       kind: 'module'
       status: 'stable'
       summary: '泛型雙向鏈結串列（基於定長陣列節點池）'
       definition: `
-标准库分组 collection。源码 src/std/collection/link.no。
+标准库分组 collection。源码 src/std/collection/linked-list.no。
 `
-      refs: ['src/std/collection/link.no']
+      refs: ['src/std/collection/linked-list.no']
     }
     'linked-hash-map': {
       title: 'linked-hash-map'

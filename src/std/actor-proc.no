@@ -1,0 +1,834 @@
+; actor-proc — 本地 worker 进程的拉起与握手
+;
+; 这一层只管「进程」这件事：socketpair → fork → dup2 → exec 自己 → 交换
+; HELLO/HELLO-ACK，然后把链路交出去。它不认识方法号、不认识派发表、不认识
+; 状态解码——那些是上一层的事。
+;
+; 边界划在这里的理由：进程原语（fork/exec/dup2）是最容易出错、也最难调试的
+; 部分（fd 泄漏、CLOEXEC 漏设、exec 失败静默退出），而它恰好可以只靠一条
+; 链路 + 一次握手就完整验证。把它单独成模块，就能用「父进程和子进程是同一个
+; 二进制」的测试把整条链路钉住，不需要编译器先支持派发表。
+;
+; 为什么 exec 自己而不是纯 fork：纯 fork 会把父进程的信箱、其它 Actor 的 fd、
+; 协程队列一起复制过去，每个隐藏全局都是 fork 安全陷阱。exec 给的是干净地址
+; 空间，重启就是真的重启。
+
+; 握手协议版本。任何不匹配都拒绝连接——codec 是编译期生成的，没有「半兼容」。
+;
+; v2（P2 多跳）：HELLO 增加 u64 id（子 Actor 的层级 id）。布局变了就必须
+; 改版本号：v1 的 worker 会把 id 当成 type-name 的长度去读，得到一个巨大的
+; 偏移然后拒绝——拒绝是对的，但让它在握手阶段就失败比在派发阶段错位好。
+;
+; v3（P5 子节点）：HELLO 末尾追加 str addr（`opts{addr}`：子进程在哪个地址上
+; 监听，空串 = 普通子 Actor）。追加在**末尾**而不是插在中间，是为了让
+; HELLO-FIXED 那一段的偏移全部不动 —— 那段里有六个字段，挪一个就要重算后面
+; 全部。
+;
+; v4（P5 代次）：定长段末尾追加 u32 gen（本进程的世代号）。这一条**必须**动
+; 定长段：gen 要在 type-name 之前，否则每次读它都得先走完两个变长段。代价是
+; HELLO-FIXED 从 28 涨到 32，type-name 的偏移跟着后移 —— 所以 v3 的 worker
+; 会把 gen 当成名字长度去读，得到一个荒唐的偏移然后拒绝。拒绝正是我们要的：
+; 版本闸在解析长度之前，错位根本不会发生。
+PROTO-VERSION = 4
+
+; worker 模式的 argv 选项名（`--nolang-actor=<type-id>`）
+ARG-OPTION = '--nolang-actor'
+
+; worker 链路固定占用 fd 3
+WORKER-FD = 3
+
+; worker-link: 以 `fd` 型别取回 worker 链路描述符。
+;
+; 为什么不在需要 fd 的地方直接用 WORKER-FD：`fd = i64` 是别名，但别名与 i64
+; 之间不做隐式赋值（字面量可以，具名常量不行），所以常量只能出现在 i64 位置
+; （dup2）。这里用一个函数把字面量 3 转成 fd，两边都合法。
+; f: worker 链路描述符
+; [worker-link](#actor-proc.worker-link)
+worker-link = () (f fd) {
+    f = 3
+}
+
+; HELLO 载荷布局（全小端）：
+;   [u32 proto][u64 build-fp][u32 type-id][u32 node][u64 id][u32 gen][str type-name][str state][str addr]
+; build-fp 目前恒 0：它要等编译期指纹（同二进制校验）落地后才有值，
+; 位子先占住，避免以后改布局。
+;
+; id 是子 Actor 的层级 id（设计 §3.2），由父进程算好随握手交给它。为什么
+; 由父进程算而不是子进程自己推：id 是「我在父的哪个槽位」+ 父的 id，子进程
+; 两样都不知道；而且同一份源码可能被 spawn 出很多实例，id 必须由调用方给。
+;
+; addr 是 `opts{addr}` 的落点：子进程拿着它在自己的引导阶段 bind，成为
+; 一个独立的节点。走 HELLO 而不是 argv，是因为 `process-exec` 只支持一个
+; 参数（execlp(prog, prog, arg, NULL)），argv 里塞不下第二个 `--k=v`。
+;
+; gen 是**父进程给这一代实例分配**的世代号（见 new-gen）：spawn 时取一个新的
+; 随机非 0 值，restart 也是重新取一个（不 +1 —— 随机值加一既没有可读性也不
+; 比重新取更独特）。子进程把它记进 MY-GEN，句柄把它带给持有者。
+HELLO-FIXED = 32
+
+; worker-type-id: 当前进程是否以 worker 身份启动。
+;
+; 只认 argv 里的 `--nolang-actor=<n>`，不看环境变量：环境会被子进程继承，
+; 而一个「因为父进程设了环境变量就变成 worker」的进程是不可预测的。
+; type-id: 解析出的 Actor 类型号（非 worker 时为 0）
+; is-worker: 是否为 worker
+; [worker-type-id](#actor-proc.worker-type-id)
+worker-type-id = () (type-id i64, is-worker bool) {
+    type-id = 0
+    is-worker = false
+    v = args.get-option(ARG-OPTION)
+    v: {
+        ok -> {
+            is-worker = true
+            type-id = it.to-i64(): {
+                ok -> it
+
+                -> 0
+            }
+        }
+
+        nil || err -> {
+        }
+    }
+}
+
+; hello-body: 编出 HELLO 载荷。
+; type-id: Actor 类型号
+; type-name: 类型名（诊断与校验用）
+; state: 序列化后的初始状态
+; node: 节点号（0 = 本机）
+; id: 子 Actor 的层级 id
+; addr: 子进程要监听的地址（`unix://path`；空 = 不是子节点）
+; gen: 这一代实例的世代号（见 new-gen）
+; out: 载荷字节
+; [hello-body](#actor-proc.hello-body)
+hello-body = (type-id i64, type-name str, state str, node i64, id u64, addr str, gen i64) (out []byte) {
+    w = actor-wire.writer{}
+    w.u32(PROTO-VERSION)
+    w.u64(0)
+    w.u32(type-id)
+    w.u32(node)
+    w.u64(id)
+    w.u32(gen)
+    w.wire-str(type-name)
+    w.wire-str(state)
+    w.wire-str(addr)
+    out = w.buf
+}
+
+; parse-hello: 解出 HELLO 载荷。
+;
+; 所有长度都来自对端，必须逐个校验后才切片——这是「不可信输入」的落点。
+; body: 载荷
+; type-id: Actor 类型号
+; type-name: 类型名
+; state: 初始状态
+; node: 节点号
+; id: 子 Actor 的层级 id
+; gen: 世代号（0 = 对端没给，v4 之前不可能走到这里）
+; addr: 子进程要监听的地址（空 = 不是子节点）
+; ok: 是否解析成功（版本不符 / 越界一律 false）
+; [parse-hello](#actor-proc.parse-hello)
+parse-hello = (body str) (type-id i64, type-name str, state str, node i64, id u64, gen i64, addr str, ok bool) {
+    type-id = 0
+    type-name = ''
+    state = ''
+    node = 0
+    id = 0
+    gen = 0
+    addr = ''
+    ok = false
+    n = body.len-bytes()
+    n < HELLO-FIXED -> return
+    b = body.bytes()
+
+    proto = b.load-le-u32(0) & 0xffff
+    proto != PROTO-VERSION -> return
+    type-id = b.load-le-u32(12)
+    node = b.load-le-u32(16)
+    id = b.load-le-u64(20)
+
+    ; gen 是定长段的最后一个字段（偏移 28 = HELLO-FIXED - 4，紧跟其后就是
+    ; type-name 的长度）。写死 28 而不是 `HELLO-FIXED - 4`：常量相减是算术
+    ; 表达式（?i64），喂给 load-le-u32 要显式消一次，而这里没有任何值得付那
+    ; 个代价的灵活性 —— 改布局时这两行本来就必须一起改。
+    gen = b.load-le-u32(28)
+
+    tn-len = b.load-le-u32(HELLO-FIXED)
+    tn-len < 0 -> return
+
+    #{overflow=wrap}
+    tn-beg = HELLO-FIXED + 4
+
+    #{overflow=wrap}
+    tn-end = tn-beg + tn-len
+    tn-end > n -> return
+    type-name = actor-wire.slice-bytes-str(body, tn-beg, tn-end)
+
+    st-len-at = tn-end
+
+    #{overflow=wrap}
+    st-len-at + 4 > n -> return
+
+    st-len = b.load-le-u32(st-len-at)
+    st-len < 0 -> return
+
+    #{overflow=wrap}
+    st-beg = st-len-at + 4
+
+    #{overflow=wrap}
+    st-end = st-beg + st-len
+    st-end > n -> return
+    state = actor-wire.slice-bytes-str(body, st-beg, st-end)
+
+    ; addr 段（v3 起）。普通 spawn 送空串，但**这一段必须存在**：缺了就说明
+    ; 对端是个老版本——而版本闸已经在上面拦过了，所以这里再缺就是载荷被截断，
+    ; 回 false 是对的。
+    #{overflow=wrap}
+    st-end + 4 > n -> return
+    ad-len = b.load-le-u32(st-end)
+    ad-len < 0 -> return
+
+    #{overflow=wrap}
+    ad-beg = st-end + 4
+
+    #{overflow=wrap}
+    ad-end = ad-beg + ad-len
+    ad-end > n -> return
+    addr = actor-wire.slice-bytes-str(body, ad-beg, ad-end)
+    ok = true
+}
+
+; ack-body: 编出 HELLO-ACK 载荷：[u32 status][str msg]。
+; status: 0 = ok，非 0 = 拒绝
+; msg: 拒绝原因（成功时可为空串）
+; out: 载荷字节
+; [ack-body](#actor-proc.ack-body)
+ack-body = (status i64, msg str) (out []byte) {
+    w = actor-wire.writer{}
+    w.u32(status)
+    w.wire-str(msg)
+    out = w.buf
+}
+
+; parse-ack: 解出 HELLO-ACK 载荷的 status。
+; body: 载荷
+; status: 0 = ok，非 0 = 拒绝
+; msg: 拒绝原因
+; ok: 是否解析成功
+; [parse-ack](#actor-proc.parse-ack)
+parse-ack = (body str) (status i64, msg str, ok bool) {
+    status = -1
+    msg = ''
+    ok = false
+    n = body.len-bytes()
+    n < 4 -> return
+    b = body.bytes()
+    status = b.load-le-u32(0)
+
+    msg-len-at = 4
+
+    #{overflow=wrap}
+    msg-len-at + 4 > n -> {
+        ok = true
+        return
+    }
+
+    msg-len = b.load-le-u32(msg-len-at)
+
+    #{overflow=wrap}
+    msg-beg = msg-len-at + 4
+
+    #{overflow=wrap}
+    msg-end = msg-beg + msg-len
+    msg-end <= n -> msg = actor-wire.slice-bytes-str(body, msg-beg, msg-end)
+    ok = true
+}
+
+; child-boot: 子进程侧的全部准备动作（fork 返回 0 之后）。
+;
+; 单独成函数，是为了让「每个系统调用都必须接返回值」这条纪律有一个固定的
+; 落点。这条链路上的失败模式全是**静默**的：dup2 失败后 fd 3 仍然是父进程
+; 继承下来的那条链路，exec 出去的 worker 会去读父进程自己的帧（kind 对不
+; 上），最终表现成「握手失败」—— 与真正的成因差着两个抽象层。所以这里每步
+; 都校验，失败就以专属退出码结束，让父进程的 waitpid 一眼看出死在哪。
+;
+; 退出码：100+errno = dup2 失败，125 = close(b) 失败，127 = exec 失败（惯例值）。
+; close(a) 失败**不致命**：那说明本端本来就没拿到这个 fd，链路仍在 b 那一侧，
+; 继续 dup2 是安全的；早期版本在这里 exit(124)，结果把一个可恢复的小问题变成
+; 了整次 spawn 失败。
+; a: 本端 fd（关掉；失败不致命）
+; b: 对端 fd（挪到 fd 3）
+; type-id: Actor 类型号（写进 argv）
+; [child-boot](#actor-proc.child-boot)
+child-boot = (a fd, b fd, type-id i64) {
+
+    ; close(a) 失败不致命：说明本端本来就没拿到这个 fd，链路仍在 b 那一侧。
+    ; 返回值只接住、不判死；读回一次是为了让它不落在「赋值后从未使用」的
+    ; 形状上——丢弃调用结果在本仓库的 MIR 上不是一个可靠的形状（设计 §7.9）。
+    c1 = fs.close(a)
+    c1 < 0 -> c1 = 0
+
+    ; dup2 可能被信号打断（EINTR）而回 -1，重试一次就够；第二次仍不是
+    ; WORKER-FD 说明是真错（旧 fd 已失效 / 目标 fd 非法），再往下走只会
+    ; 得到误导性的握手失败。
+    d1 = process.process-dup2(b, WORKER-FD)
+    d1 < 0 -> d1 = process.process-dup2(b, WORKER-FD)
+    d1 != WORKER-FD -> exit(100 + os.get-errno())
+
+    c2 = 0
+    b != WORKER-FD -> c2 = fs.close(b)
+    c2 < 0 -> exit(125)
+
+    ; exec 只在失败时返回。e 只用来接住返回值 —— 丢弃调用结果在本仓库的
+    ; MIR 上不是一个可靠的形状（见设计 §7.9 的踩坑清单）。
+    e = process.process-exec(os.exe-path(), ARG-OPTION - '=' - type-id.to-str())
+    e < 0 -> exit(127)
+    exit(127)
+}
+
+; 最近一次 spawn 失败的原因码（0 = 未失败）。
+;
+; 失败模式在这条链路上全是**静默**的：子进程死在 child-boot 里时父进程只会
+; 看到「HELLO 写不出去」，与真正的成因差着两个抽象层。所以每条失败路径都记
+; 一个码，测试可以断言「死在哪一步」而不是只断言「失败了」。
+;
+; 编码：1 = socketpair 失败，2 = fork 失败，5 = 读 ACK 失败，6 = 不是 ACK 帧，
+; 7 = ACK 载荷坏，200+status = 对端拒绝，1000+code = 子进程退出码（此时
+; code-100 就是 child-boot 的失败点）。
+;
+; 1004 是一个值得单独认的值：它表示子进程在**引导阶段**绑定监听地址失败
+; （`opts{addr}` 的 addr 非法或路径不可写）。与 1001 的区别是「握手都没成」
+; 与「握手成了但节点起不来」—— 后者要检查的是那个地址，不是 spawn 本身。
+LAST-FAIL = 0
+
+; last-fail: 取最近一次 spawn 失败的原因码。
+; code: 原因码（0 = 未失败）
+; [last-fail](#actor-proc.last-fail)
+last-fail = () (code i64) {
+    code = LAST-FAIL
+}
+
+; 本进程的世代号 —— 从 HELLO 继承（父进程为这一代实例分配的随机值）。
+;
+; 它与 MY-NODE 是两种身份，不能合并：
+;   MY-NODE  标识**节点**（一棵进程树），同一棵树里所有进程一样，进程重启就变；
+;   MY-GEN   标识**这一个 Actor 实例**，同一次 spawn 出来的才一样。
+;
+; 🔴 这个字段**目前没有任何一处做比对**，这是刻意的，不要顺手加校验。理由在
+; 设计 §5.1.4（2026-12-09 修订）：本地 Actor 重启（restart: on-failure）要求
+; 「用户的旧句柄继续可用」，而跨节点严格比对会让远端手里的旧句柄在对方重启
+; 后全部失效、且没有任何机制能修好（父进程的 KIDS-GEN 只能修本地发送方）。
+; 而真正需要区分的「节点重启」已经由 MY-NODE 的随机性覆盖：节点重启 ⇒ 节点号
+; 变了 ⇒ 旧句柄的 node 在路由表里查不到 ⇒ 发送失败 ⇒ call 得到 nil。
+;
+; 于是 gen 的定位是**可观测的世代标签**：`h.gen` 交给应用，应用据此判断「这个
+; 句柄指向的实例还活着吗」；帧头带上它，让线上抓包看到真值而不是恒 0。
+MY-GEN = 0
+
+; my-gen: 本进程的世代号（0 = 还没握手，纯单机根进程）。
+; g: 世代号
+; [my-gen](#actor-proc.my-gen)
+my-gen = () (g i64) {
+    g = MY-GEN
+}
+
+; set-my-gen: 记下本进程的世代号。
+;
+; 只由 `read-hello` 调用（HELLO 带进来的那一刻）。写成函数而不是在 read-hello
+; 里直接赋值，是为了让「谁写 MY-GEN」只有一处 —— 模块级变量的写入点在条件块
+; 里会落到临时槽（见 actor-pump.put 的注释），包一层就没有这个形状。
+; g: 世代号
+; [set-my-gen](#actor-proc.set-my-gen)
+set-my-gen = (g i64) {
+    MY-GEN = g
+}
+
+; 最近一次 spawn 给新实例分配的世代号。
+;
+; 为什么要有它：`serve-spawn` 要回一条 SPAWN-REPLY，载荷里有 gen，而 gen 是
+; `spawn` 内部生成的。让它再生成一次会给父进程与子进程两个不同的值 —— 句柄
+; 从此指向一个不存在的世代。所以 spawn 生成一次、记在这里，需要的人来读。
+;
+; 与 LAST-FAIL 同一种形态（都是「最近一次 spawn 的旁证」），生命周期也一样：
+; 只有紧接着 spawn 成功之后读才有意义，单线程运行时里不存在交错。
+LAST-GEN = 0
+
+; last-gen: 取最近一次 spawn 分配的世代号。
+; g: 世代号（0 = 还没 spawn 过）
+; [last-gen](#actor-proc.last-gen)
+last-gen = () (g i64) {
+    g = LAST-GEN
+}
+
+; new-gen: 生成一个非 0 的世代号。
+;
+; 取纳秒时钟的低 32 位，与 actor-node.gen-id 同一个做法、同一条理由：它要区分
+; 的是「同一个 id 的上一代与这一代」，而上一代与这一代之间隔着一次 fork+exec
+; （微秒级），纳秒低位的重复概率可以忽略。真撞上了也只能是「把上一代的句柄
+; 当成这一代」—— 而这一代**不比对** gen，所以撞了没有可观测后果。
+;
+; 不用自增：父进程的计数器在进程重启后归零，重启出来的新实例会拿到与旧实例
+; 相同的值 —— 那正是 gen 唯一想避免的事。随机值没有这个弱点。
+; g: 世代号（1..0xffffffff）
+; [new-gen](#actor-proc.new-gen)
+new-gen = () (g i64) {
+    t = time.now-ns()
+    g = t & 0xffffffff
+    g > 0 -> return
+    g = 1
+}
+
+; spawn: 拉起一个 worker 进程并完成握手。
+;
+; 时序（与设计文档 §4.1 一致）：
+;   0. 先试**预热池**（pool-take）：命中则跳过 1–3，直接握手 —— 这是 P4-1
+;      的全部收益来源（省掉 fork+exec 的 2.5 ms 地板）
+;   1. socketpair 拿 (a, b)
+;   2. fork
+;   3. 子：child-boot —— close(a) → dup2(b, 3) → close(b) → exec 自己
+;   4. 父：close(b)，发 HELLO，读 HELLO-ACK
+;   5. 失败一律 kill + waitpid，绝不留孤儿
+;
+; 子进程只保留 fd 3：其余 fd 在 exec 时是否关闭取决于各自的 CLOEXEC，
+; 而 socketpair 两端都设了 CLOEXEC，所以父进程的链路不会漏进子进程。
+;
+; 🔴 池命中失败（池员死了 / 写不出去）必须**回退现拉**，不能直接报错：
+; 池是优化，不能成为新的失败源。回退时把池员的退出码记进 LAST-FAIL
+; （1100+code），并把 POOL-MISSES 加一 —— 否则「池一直在失败」会表现为
+; 「spawn 又变慢了」，没有任何观测面。
+; type-id: Actor 类型号
+; type-name: 类型名
+; state: 初始状态（已序列化）
+; node: 节点号（0 = 本机）
+; id: 子 Actor 的层级 id（由 actor-route.reserve-child 算出）
+; addr: 子进程要监听的地址（`opts{addr}`；空 = 普通子 Actor）
+; pid: 子进程 id（失败为 -1）
+; link: 父侧链路描述符（失败为 -1）
+; ok: 是否完成握手
+; [spawn](#actor-proc.spawn)
+
+spawn = (type-id i64, type-name str, state str, node i64, id u64, addr str) (pid i64, link fd, ok bool) {
+    pid = -1
+    link = -1
+    ok = false
+    LAST-FAIL = 0
+
+    ; 世代号在**这里**分配，一次 spawn 一个：池命中与现拉两条路都从 handshake
+    ; 读它，所以两条路发出去的是同一个值；`serve-spawn` 也从 last-gen 取它去
+    ; 填 SPAWN-REPLY。放在最前面（而不是握手前）是因为失败路径也会覆盖它 ——
+    ; 但失败时调用方不会用（ok=false），所以没有可观测后果。
+    LAST-GEN = new-gen()
+
+    ; ── 0. 预热池 ──
+    pp, pl, pok = pool-take()
+    pok -> {
+        hold = handshake(pl, type-id, type-name, state, node, id, addr)
+        hold -> {
+            pid = pp
+            link = pl
+            ok = true
+            POOL-HITS = bump(POOL-HITS)
+            return
+        }
+
+        ; 池员不可用：写失败说明它已经死了（握手读失败同理）。收掉它，
+        ; 记录成因，然后落到下面的现拉路径 —— spawn 必须仍然成功。
+        fs.close(pl)
+        reap(pp)
+        POOL-MISSES = bump(POOL-MISSES)
+    }
+
+    ; ── 1. 现拉 ──
+    a, b = net.socketpair()
+    a < 0 -> {
+        LAST-FAIL = 1
+        return
+    }
+
+    p = process.process-fork()
+    p < 0 -> {
+        LAST-FAIL = 2
+        fs.close(a)
+        fs.close(b)
+        return
+    }
+
+    p == 0 -> {
+
+        ; ── 子进程 ──
+        child-boot(a, b, type-id)
+
+        ; 走不到：child-boot 的每条路径都以 exec 或 exit 结束。留着是为了
+        ; 万一以后有人改坏了 child-boot，子进程也不会掉进父进程分支。
+        exit(127)
+    }
+
+    ; ── 父进程 ──
+    fs.close(b)
+    pid = p
+    link = a
+
+    hold = handshake(a, type-id, type-name, state, node, id, addr)
+    ! hold -> {
+
+        ; 写不出去通常是子进程在 child-boot 阶段就死了。先非阻塞探一次退出码
+        ; 再 reap —— 顺序不能反：kill 会把退出码变成信号，信息就没了；而阻塞
+        ; waitpid 在子进程还活着时会永久挂住。
+        fs.close(a)
+        code = process.process-waitpid(pid, 0)
+        LAST-FAIL = 1000 + code
+        pid = -1
+        link = -1
+        return
+    }
+    ok = true
+}
+
+; handshake: 在一条**已建好**的链路上完成 HELLO / HELLO-ACK 交换。
+;
+; 从 spawn 里抽出来的唯一理由是池化：现拉与池命中走的是同一段握手，
+; 抽出来才能保证两条路径不会漂移（协议改动只改一处）。
+;
+; 失败时写 LAST-FAIL 后返回 false —— 调用方仍负责收尸（现拉要 waitpid
+; 探退出码，池员要 close+reap）。
+; link: 链路描述符
+; type-id: Actor 类型号
+; type-name: 类型名
+; state: 初始状态
+; node: 节点号
+; id: 子 Actor 的层级 id
+; addr: 子进程要监听的地址（空 = 不是子节点）
+; ok: 是否握手成功
+; [handshake](#actor-proc.handshake)
+handshake = (link fd, type-id i64, type-name str, state str, node i64, id u64, addr str) (ok bool) {
+    ok = false
+    LAST-FAIL = 0
+
+    ; gen 读 LAST-GEN 而不是自己生成：同一次 spawn 走池命中与现拉两条路，
+    ; 两条都要发出**同一个**世代号，否则 SPAWN-REPLY 回给远端的 gen 会与
+    ; 子进程自己记下的 MY-GEN 不同（句柄从此指向一个不存在的世代）。
+    hb = hello-body(type-id, type-name, state, node, id, addr, LAST-GEN)
+    hf = actor-wire.frame{}
+    hf.kind = actor-wire.KIND-HELLO
+    hf.type-id = type-id
+    wok = actor-wire.write-frame(link, hf, hb)
+    ! wok -> {
+        LAST-FAIL = 4
+        return
+    }
+
+    af, ab, rok = actor-wire.read-frame(link)
+    ! rok -> {
+        LAST-FAIL = 5
+        return
+    }
+    af.kind != actor-wire.KIND-HELLO-ACK -> {
+        LAST-FAIL = 6
+        return
+    }
+
+    status, _, aok = parse-ack(ab)
+    ! aok -> {
+        LAST-FAIL = 7
+        return
+    }
+    status != 0 -> {
+        LAST-FAIL = 200 + status
+        return
+    }
+    ok = true
+}
+
+; accept-hello: worker 侧接收握手（读 HELLO + 立刻回 ACK）。
+;
+; 这条是 P1 的老路径（`actor.serve` 与 tests/actor-proc.no 用它），**不处理**
+; addr：它读完就把 ACK 回了，子进程没有机会先 bind 再应答。真正带节点引导的
+; 路径是 `read-hello` + `ack-ok`（生成代码用）。
+;
+; 收到「你要当节点」却走这条路径 ⇒ 不回 ACK 直接返回 false（调用方会 exit）。
+; 不静默当普通子 Actor —— 静默的后果是那个子永远不监听，父进程连上去只能
+; 等到逾时。
+; type-id: 父进程给的 Actor 类型号
+; type-name: 类型名
+; state: 初始状态
+; node: 节点号
+; id: 本进程的层级 id
+; link: 链路描述符（失败为 -1）
+; ok: 是否握手成功
+; [accept-hello](#actor-proc.accept-hello)
+accept-hello = () (type-id i64, type-name str, state str, node i64, id u64, link fd, ok bool) {
+    type-id = 0
+    type-name = ''
+    state = ''
+    node = 0
+    id = 0
+    link = -1
+    ok = false
+
+    type-id, type-name, state, node, id, addr, lf, rok = read-hello()
+    ! rok -> return
+    link = lf
+    an = addr.len-bytes()
+
+    ; 一条 addr 却走了老路径 ⇒ **不回 ACK 直接返回**：调用方（actor.serve）
+    ; 会 exit(1)，父进程拿到 EOF 后在 LAST-FAIL 里看到 1000+1。不静默放过 ——
+    ; 静默的后果是那个子永远不监听，父进程连上去只能等到逾时。
+    an > 0 -> return
+    ok = ack-ok(lf, type-id)
+}
+
+; read-hello: worker 侧读一帧 HELLO 并解析（**不回 ACK**）。
+;
+; 把「读」与「应答」拆开的唯一理由是 `opts{addr}`：子进程必须在回 ACK 之前
+; bind 自己的监听地址，否则「绑不上」这一个失败会发生在父进程已经认定
+; spawn 成功之后 —— 于是父进程去连一个不存在的监听，调用方看到的是一次
+; 说不清原因的逾时，而子进程是个没人回收的孤儿。
+;
+; 拆开之后 bind 的失败走 `ack-fail(link, 2, …)`，父进程的 handshake 会把它
+; 变成 LAST-FAIL = 202，与「进程根本没起来」（1000+code）区分得开。
+; type-id: Actor 类型号
+; type-name: 类型名
+; state: 初始状态
+; node: 节点号（父进程指定，子进程照抄）
+; id: 本进程的层级 id
+; addr: 要监听的地址（空 = 不是子节点）
+; link: 链路描述符（失败为 -1）
+; ok: 是否读到合法 HELLO
+; [read-hello](#actor-proc.read-hello)
+read-hello = () (type-id i64, type-name str, state str, node i64, id u64, addr str, link fd, ok bool) {
+    type-id = 0
+    type-name = ''
+    state = ''
+    node = 0
+    id = 0
+    addr = ''
+    link = -1
+    ok = false
+
+    hf, hb, rok = actor-wire.read-frame(worker-link())
+    ! rok -> return
+    hf.kind != actor-wire.KIND-HELLO -> return
+
+    type-id, type-name, state, node, id, hg, addr, pok = parse-hello(hb)
+    ! pok -> {
+        reply(worker-link(), 1, 'bad hello')
+        return
+    }
+
+    ; 世代号就地记账，**不做成返回值**：read-hello 已经有八个结果，再加一个
+    ; 就要动两个调用点（生成代码里的 worker 入口与 accept-hello）和各自的
+    ; 多目标赋值形状，而它们没有一个是需要这个值的 —— 需要它的是 MY-GEN。
+    set-my-gen(hg)
+    link = worker-link()
+    ok = true
+}
+
+; ack-ok: 回一条 status=0 的 HELLO-ACK。
+; link: 链路
+; type-id: Actor 类型号（原样回带，便于对端与自己的 argv 对账）
+; ok: 是否写出
+; [ack-ok](#actor-proc.ack-ok)
+ack-ok = (link fd, type-id i64) (ok bool) {
+    ak = ack-body(0, '')
+    af = actor-wire.frame{}
+    af.kind = actor-wire.KIND-HELLO-ACK
+    af.type-id = type-id
+    ok = actor-wire.write-frame(link, af, ak)
+}
+
+; ack-fail 没有对应实现，是刻意的：拒绝的通道是**进程退出码**，不是 ACK。
+;
+; 子进程在 bind 失败 / 走的路径不认 addr 时直接 exit，父进程的 handshake
+; 拿到 EOF（LAST-FAIL=5），随后 spawn 那句 `waitpid` 把它改写成 1000+code。
+; 一条通道能说清的事不要开两条：ACK 里的 status 与退出码是两套编号，同时
+; 存在时读日志的人永远要先问「这个数字是哪一套的」。
+;
+; 反过来说，`status != 0` 那条分支仍然保留（LAST-FAIL = 200+status）：它是
+; 给**未来的**拒绝理由留的（协议版本不匹配之类），不是给 bind 失败用的。
+
+; reply: 在链路上回一帧 HELLO-ACK（失败路径用）。
+; fd: 链路
+; status: 非 0 表示拒绝
+; msg: 原因
+; ok: 是否写出
+; [reply](#actor-proc.reply)
+reply = (fd fd, status i64, msg str) (ok bool) {
+    body = ack-body(status, msg)
+    f = actor-wire.frame{}
+    f.kind = actor-wire.KIND-HELLO-ACK
+    ok = actor-wire.write-frame(fd, f, body)
+}
+
+; reap: 收掉一个子进程，避免僵尸。
+; 先 SIGKILL 再 waitpid：此时子进程可能已经退出，kill 失败无所谓。
+; pid: 子进程 id
+; [reap](#actor-proc.reap)
+reap = (pid i64) {
+    pid <= 0 -> return
+    process.process-kill(pid, 9)
+    process.process-waitpid(pid, 0)
+}
+
+; bump: 自增（溢出回绕）。模块级计数器不能写 `X = X + 1`：算术返回 `?i64`，
+; 解包写法在模块级读数上会踩「赋字面量 0 不生效」那类坑（见项目记忆），
+; 所以统一走一个显式 helper。
+; v: 旧值
+; r: 新值
+; [bump](#actor-proc.bump)
+bump = (v i64) (r i64) {
+
+    #{overflow=wrap}
+    r = v + 1: {
+        ok -> it
+
+        -> v
+    }
+}
+
+; ── 预热池（P4-1）───────────────────────────────────────────────────────────
+;
+; 为什么要池：实测 spawn = fork + exec 自己 + 握手 = 3.3 ms，其中
+; **fork+exec 的地板是 2.5 ms**（`fork+exec /usr/bin/true`+waitpid），
+; 运行时自己只占 0.8 ms（23%）。所以「优化 spawn 代码」的天花板是 23%，
+; 真正的解药是**把 exec 从关键路径上挪走**。
+;
+; 为什么不是「纯 fork 不 exec」：那条路的代价不是性能而是正确性 —— 纯 fork
+; 会把父进程的信箱、其它 Actor 的 fd、协程队列一起复制进子进程，而每一个
+; 隐藏全局都是 fork 安全陷阱（本文件开头那段注释就是当时否决它的理由）。
+; 池化保留 exec（地址空间干净），只是把 exec 提前到使用之前。
+;
+; 池里的 worker 与现拉的 worker 走**完全相同**的引导链：argv 是
+; `--nolang-actor=0`（哨兵，仅用于「我是 worker」这一判定），真实 type-id
+; 从 HELLO 读（`actor-worker-main` 的派发表就用 HELLO 里的 tid）。
+; 所以池不引入第二种进程形态，也不需要在 worker 侧加任何分支。
+;
+; 水位语义：`prewarm(n)` 把池补到 n 个**空闲** worker；spawn 先取池，
+; 取不到（池空 / 池员握手失败）就回退现拉。池是可选加速，不是必需品：
+; 不调 prewarm 时池恒空、spawn 走的仍是池化前那条路，逐字节相同。
+;
+; 🔴 **不做自动回补**。取走一个之后就地再 fork 一个，会把 1.4 ms 的 fork
+; 地板重新塞回 spawn 的关键路径（3.3 ms → 2.2 ms，白做）；而后台回补需要
+; 一条额外的事件源（池员就绪通知），那是 P5 的量。所以预热是**显式的一
+; 次性动作**：一次性要拉起 k 个 Actor，就在前面调 `prewarm(k)`。
+;
+; POOL-PIDS / POOL-FDS 是**并行数组**：末尾即栈顶，push/pop 必须成对，
+; 否则 pid 与 fd 会错位（一个 worker 的 fd 配另一个的 pid —— 症状是
+; 「池命中后握手超时」，因为写进了一个没人读的 socket）。
+POOL-PIDS []i64
+POOL-FDS []fd
+POOL-HITS = 0
+POOL-MISSES = 0
+
+; boot-idle: fork + exec 一个**空闲** worker，不等它起来。
+;
+; 与 spawn 的区别只有两点：argv 的 type-id 写 0（哨兵），以及**不握手** ——
+; 子进程会阻塞在 accept-hello 的读上，直到有人把 HELLO 写进这条链路。
+; 父进程只付 fork 的钱（exec 在子进程里并行发生），这就是池化省掉的那 2.5 ms。
+; pid: 子进程 id（失败为 -1）
+; link: 父侧链路（失败为 -1）
+; ok: 是否 fork 成功
+; [boot-idle](#actor-proc.boot-idle)
+boot-idle = () (pid i64, link fd, ok bool) {
+    pid = -1
+    link = -1
+    ok = false
+    a, b = net.socketpair()
+    a < 0 -> return
+
+    p = process.process-fork()
+    p < 0 -> {
+        fs.close(a)
+        fs.close(b)
+        return
+    }
+
+    p == 0 -> {
+        child-boot(a, b, 0)
+        exit(127)
+    }
+
+    fs.close(b)
+    pid = p
+    link = a
+    ok = true
+}
+
+; prewarm: 把空闲池补到 n 个。n <= 0 时什么都不做（池里的存量留给 spawn
+; 取用，不会白丢）。
+;
+; 预热是**串行 fork**：每次 fork 只付页表复制的钱（父进程小），exec 在子进程
+; 里并行跑。所以 n 个 worker 的墙钟时间远小于 n × spawn。
+; n: 目标水位
+; n-done: 本次新拉起的个数
+; [prewarm](#actor-proc.prewarm)
+prewarm = (n i64) (n-done i64) {
+    n-done = 0
+    n <= 0 -> return
+    (POOL-PIDS.len() < n) {
+        p, l, ok = boot-idle()
+        ! ok -> break
+        POOL-PIDS.push(p)
+        POOL-FDS.push(l)
+        n-done = bump(n-done)
+    }
+}
+
+; pool-clear: 回收全部空闲池员（close + kill + waitpid），返回回收个数。
+;
+; 池员在空闲时**阻塞在 accept-hello 的读上**，即「活着但不干活」——不回收
+; 就是 k 个僵尸槽位。进程正常退出时它们会因链路 EOF 自行退出，但库代码
+; 不该依赖进程退出，所以关池必须显式。
+; n: 回收个数
+; [pool-clear](#actor-proc.pool-clear)
+pool-clear = () (n i64) {
+    n = 0
+    (POOL-PIDS.len() > 0) {
+        p = POOL-PIDS.pop()
+        l = POOL-FDS.pop()
+        fs.close(l)
+        reap(p)
+        n = bump(n)
+    }
+}
+
+; pool-take: 从池顶取一个空闲 worker。取不到时 ok = false（调用方回退现拉）。
+; pid: 子进程 id
+; link: 父侧链路
+; ok: 是否取到
+; [pool-take](#actor-proc.pool-take)
+; 🔴 条件循环的括号是**语法必需**，不是风格：`cond { … }`（不带括号）会被
+; 解析成「一条表达式语句 + 一个无条件执行的块」，条件为假时块照样跑 ——
+; 编译期一声不响，运行期静默错行为（这里表现为「空池也去 pop」，直接
+; 段错误 RC=139）。而守卫 `cond -> stmt` 反而两种写法都对。所以：
+; 循环一律 `(整个条件) {`，守卫裸写。
+pool-take = () (pid i64, link fd, ok bool) {
+    pid = -1
+    link = -1
+    ok = false
+    POOL-PIDS.len() == 0 -> return
+    pid = POOL-PIDS.pop()
+    link = POOL-FDS.pop()
+    ok = true
+}
+
+; pool-size: 当前空闲池员数量。
+; n: 空闲 worker 个数
+; [pool-size](#actor-proc.pool-size)
+pool-size = () (n i64) {
+    n = POOL-PIDS.len()
+}
+
+; pool-hits / pool-misses: spawn 走池命中 / 回退现拉的次数。
+; 这两个计数是验证池**真的被用上**的唯一手段（耗时在单次调用上分不清
+; 「命中」与「恰好很快」）。
+; n: 计数
+; [pool-hits](#actor-proc.pool-hits)
+pool-hits = () (n i64) {
+    n = POOL-HITS
+}
+
+; [pool-misses](#actor-proc.pool-misses)
+pool-misses = () (n i64) {
+    n = POOL-MISSES
+}

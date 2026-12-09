@@ -2118,7 +2118,7 @@ ps-parse-stmt = (t ast, p psst) (idx i64) {
         }
 
         ; s64：泛型陣列接收者的方法定義 `[N]T.method = (params) { body }`
-        ;   （語料：src/std/arr.no 22 處、collection/arr-stack.no、collection/link.no、
+        ;   （語料：src/std/arr.no 22 處、collection/arr-stack.no、collection/linked-list.no、
         ;    sort.no…）。對應 Go parseMethodDefinition 的「接收者為 ArrayType」形。
         ;   偏移：+0 LBRACKET / +1 尺寸（IDENT 或 INT）/ +2 RBRACKET / +3 元素型別 IDENT /
         ;   +4 DOT / +5 方法名 IDENT / +6 ASSIGN / +7 LPAREN。

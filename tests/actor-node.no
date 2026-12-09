@@ -1,0 +1,324 @@
+; actor-node.no — 节点层（P5）：握手、节点表、跨节点帧的三个方向
+;
+; 为什么这个档能在**单进程**里测跨节点：`no test` 只有一个进程，但一条
+; AF_UNIX 连接的两头都在同一个进程里。于是本档自己当节点 A（`actor.node`
+; 起监听），再用裸 fd 拨号进来扮演节点 B，手工发 HELLO / CALL —— 被替换掉的
+; 只有「对端在另一台机器上」这个物理事实，跑的全是产品代码：
+;   accept-one / parse-hello / adopt / fd-for / fd-at
+;   deliver / forward / send-to-node
+;   生成的 codec（解参数、执行 handler、编回执、填 src-node/dst-node）
+;
+; 三条方向对应设计 §3.7 的判定表：
+;   出站  dst-node != MY-NODE            → send-to-node 写到对等链路，帧头原样
+;   入站  dst-node == MY-NODE 且 dst≠me   → 进本节点的树路由，真的执行 handler
+;   回程  子 Actor 的 REPLY 回到网关      → 网关再出站（节点字段由 codec 填）
+;
+; 网关的驱动用 `actor.node-step` 而不是 `node-serve`：后者是阻塞循环，测试
+; 要在两次事件之间构造帧、查节点表，所以只能用「处理一个事件」那个入口。
+; 这正是 node-step 从 node-serve 里拆出来的原因（拆的是同一段代码，不是副本）。
+;
+; 刻意**不覆盖**：`actor.connect` 的 dial 侧。它要求对端真的在监听并回 ACK，
+; 而同进程里没人能在这条连接上应答（没有并发）—— 那半条留给双进程探针。
+; 握手的两半各自被覆盖：应答侧走 accept-one（产品代码），发起侧用裸 fd 写
+; HELLO、读 ACK（帧格式由 actor-wire 的产品代码编解码）。
+;
+; 为什么路径是固定字面量：`no test` 的 cwd 是仓库根，`tmp/` 可能不存在；
+; 用 /tmp 下一个固定名字 + 开头 remove，与 test-std/src/unix.no 同一做法。
+; 拼字符串会引入「fmt 把 `+` 改成 `-`」那类噪音，而这里没有唯一的必要。
+
+# test/runner
+# std/actor
+# std/actor-node
+
+; some64: ?i64 → (值, 是否有值)。
+; [some64](#some64)
+some64 = (o ?i64) (v i64, ok bool) {
+    v = 0
+    ok = false
+    o: {
+        ok -> {
+            v = it
+            ok = true
+        }
+
+        nil || err -> {
+        }
+    }
+}
+
+; echoer: 跨节点调用的目标。只有一个方法，mid = 1（方法号按名字字典序，从 1 起）。
+; [echoer](#echoer)
+#{actor}
+echoer {
+    n i64
+}
+
+; inc: 加上 by 并返回新值。回绕而不是报错：这里测的是路由，不是溢出。
+; by: 增量
+; r: 新值
+; [echoer.inc](#echoer.inc)
+echoer.inc = (by i64) (self, r i64) {
+
+    #{overflow=wrap}
+    nv = .n + by: {
+        ok -> it
+
+        -> 0
+    }
+    .n = nv
+    r = nv
+}
+
+; remote-call: 扮演远端节点，对 A 的子 Actor 发一条 CALL 并取回结果。
+;
+; 帧的构造逐字对着 actor-send.call-at 做，但不调用它：call-at 要求「这条链路
+; 是我发出去的」，而这里链路是 A 自己接受来的（本进程只有一条 AF_UNIX 连接，
+; 两头都在手里）。所以手写帧头，其余全部交给产品代码。
+; aid: A 的节点号
+; bnode: 扮演者（B）的节点号
+; c: 对等链路的客户端侧
+; gen: 帧头要声明的接收者世代（0 = 不知道；故意错的值用来验「不拒绝」）
+; v: 回执里的值（-1 = 失败）
+; [remote-call](#remote-call)
+remote-call = (aid i64, bnode i64, c fd, gen i64) (v i64) {
+    v = -1
+    eh ?actor[echoer] = actor.spawn(echoer{})
+    eh: {
+        ok -> {
+            h = it
+
+            ; 参数按线格式编：i64 与 u64 同宽同形（codec 的 decl 在生成端区分，
+            ; 线上只有一个 u64）。
+            arg = actor-wire.writer{}
+            arg.u64(7)
+
+            sq u64 = 4242
+            body []byte = actor-chain.payload(arg.buf, sq)
+
+            fr = actor-wire.frame{}
+            fr.kind = actor-wire.KIND-CALL
+            fr.flags = actor-wire.FLAG-CHAIN | actor-wire.FLAG-CROSS-NODE
+            fr.mid = 1
+            fr.src = 0
+            fr.dst = h.id
+            fr.seq = sq
+            fr.gen = gen
+            fr.src-node = bnode
+            fr.dst-node = aid
+
+            wok = actor-wire.write-frame(c, fr, body)
+            wok -> {
+
+                ; 驱动网关直到回执出现在**客户端侧**：网关从对等链路读到请求、
+                ; 按 dst 下发、再从树链路读回执、按 dst-node 写出 —— 每一轮
+                ; node-step 只推进一步，所以这里必须循环。
+                k = 0
+                got = false
+                (k < 300) {
+                    ! got -> {
+                        bz = actor.node-step(20)
+                        got = actor-send.wait-readable(c, 0)
+
+                        #{overflow=wrap}
+                        k = k + 1: {
+                            ok -> it
+
+                            -> 300
+                        }
+                    }
+
+                    got -> k = 300
+                }
+                runner.is-true(got, '入站: 回执经网关回到对等链路')
+
+                got -> {
+                    rf, rb, rok = actor-wire.read-frame(c)
+                    runner.is-true(rok, '回执: 读到完整帧')
+
+                    rok -> {
+                        runner.eq(rf.kind, actor-wire.KIND-REPLY, '回执: 帧类型 REPLY')
+
+                        rseq i64 = rf.seq
+                        runner.eq(rseq, 4242, '回执: seq 原样带回')
+
+                        rdn i64 = rf.dst-node
+                        runner.eq(rdn, bnode, '回执: dst-node = 请求方节点')
+
+                        rsn i64 = rf.src-node
+                        runner.eq(rsn, aid, '回执: src-node = 本节点')
+
+                        ; 回执载荷是方法**结果**的线格式：inc 返回 i64 ⇒ 一个 u64。
+                        raw = rb.bytes()
+                        blen = raw.len()
+                        blen >= 8 -> {
+                            rv u64 = raw.load-le-u64(0)
+                            rvi i64 = rv
+                            v = rvi
+                            runner.eq(rvi, 7, '回执: inc(7) 的结果 = 7')
+                        }
+                    }
+                }
+            }
+
+            _ = actor.stop(h)
+        }
+
+        nil || err -> {
+        }
+    }
+}
+
+; ── ① 默认不成为节点 ──
+; 空 node-opts 是「我没配」，不是「配输了」：两者都必须是 nil，但只有一个
+; 能保持 MY-NODE = 0 —— 而 0 表示不开端口、不可被跨机访问（§3.9 的安全默认）。
+n0 = actor.node(actor.node-opts{})
+vn0, okn0 = some64(n0)
+runner.is-false(okn0, 'node: 空 node-opts ⇒ nil')
+runner.eq(actor.my-node(), 0, 'node: 未配置 ⇒ my-node 仍是 0（纯单机）')
+
+; ── ② 配置 addr ⇒ 成为节点 ──
+P = '/tmp/no-actor-node-p5.sock'
+rok0 = fs.remove(P)
+
+n1 = actor.node(actor.node-opts{
+    addr: 'unix:///tmp/no-actor-node-p5.sock'
+})
+va, oka = some64(n1)
+runner.is-true(oka, 'node: addr 合法 ⇒ 返回节点号')
+runner.is-true(va > 0, 'node: 节点号必须是正数（0 是纯单机哨兵）')
+runner.eq(actor.my-node(), va, 'node: my-node 与返回值一致')
+runner.eq(actor-node.count(), 0, 'node: 起步时没有对等链路')
+
+; 对端节点号：刻意避开本节点号 —— adopt 拒绝「连自己」，撞上会让整段静默失败。
+bnode = 771001
+bnode == va -> bnode = 771002
+runner.ne(bnode, va, '对端节点号与本节点不同')
+
+; ── ③ 握手（应答侧走 accept-one）──
+c = net.unix-dial(P)
+runner.is-true(c >= 0, 'dial: 连上本节点的 listener')
+
+hf = actor-wire.frame{}
+hf.kind = actor-wire.KIND-NODE-HELLO
+hf.src-node = bnode
+hb = actor-node.hello-body(bnode)
+wok0 = actor-wire.write-frame(c, hf, hb)
+runner.is-true(wok0, 'HELLO: 客户端侧写出')
+
+hok = actor-node.accept-one()
+runner.is-true(hok, 'accept-one: 接入一条对等链路')
+runner.eq(actor-node.count(), 1, 'accept-one: 对等链路 1 条')
+
+pf, pok = actor-node.fd-for(bnode)
+runner.is-true(pok, 'fd-for: 按节点号查到链路')
+runner.is-true(pf > 0, 'fd-for: 返回有效 fd')
+runner.is-true(actor-node.is-node-fd(pf), 'is-node-fd: 认出对等链路')
+runner.is-false(actor-node.is-listen-fd(pf), '对等链路不是 listener')
+runner.eq(actor-node.fd-at(1), pf, 'fd-at(1): 第 0 条对等链路')
+
+; 应答必须回到客户端侧：帧类型 + 载荷（node id + 协议版本）。
+af, ab, aok = actor-wire.read-frame(c)
+runner.is-true(aok, 'ACK: 客户端侧读到一帧')
+runner.eq(af.kind, actor-wire.KIND-NODE-ACK, 'ACK: 帧类型')
+runner.eq(af.src-node, va, 'ACK: src-node = 本节点')
+
+anode, aproto, apok = actor-node.parse-hello(ab)
+runner.is-true(apok, 'ACK: 载荷可解析')
+runner.eq(anode, va, 'ACK: 载荷里的节点号 = 本节点')
+runner.eq(aproto, 1, 'ACK: 协议版本 = 1')
+
+; ── ④ 出站：dst-node 非本节点 ⇒ 写到对等链路，帧头一个字不改 ──
+empty []byte = with-cap(0)
+COK = actor-send.cast-at(0x99, 0, bnode, 5, empty)
+runner.is-true(COK, '出站: cast-at 跨节点写出')
+
+gf, gb, gok = actor-wire.read-frame(c)
+runner.is-true(gok, '出站: 客户端侧收到帧')
+runner.eq(gf.kind, actor-wire.KIND-CAST, '出站: 帧类型 CAST')
+gdst i64 = gf.dst
+runner.eq(gdst, 0x99, '出站: dst 原样保留')
+runner.eq(gf.mid, 5, '出站: mid 原样保留')
+runner.eq(gf.dst-node, bnode, '出站: dst-node = 目标节点')
+runner.eq(gf.src-node, va, '出站: src-node = 本节点')
+runner.eq(gf.flags, actor-wire.FLAG-CROSS-NODE, '出站: 跨节点位置位')
+
+; gen 是**真值**而不是恒 0 的占位：句柄带来的世代必须原样出现在帧头上。
+; 这条断言的作用是拦「句柄 → 帧头」这一步漏填 —— 漏了不会报错，只会让线上
+; 抓到的帧永远显示 0（而 0 的语义是「不知道」，看起来永远正常）。
+GOK = actor-send.cast-at(0x9a, 424242, bnode, 6, empty)
+runner.is-true(GOK, '出站: cast-at 带 gen 写出')
+g2, _, g2ok = actor-wire.read-frame(c)
+runner.is-true(g2ok, '出站: 第二条帧可读')
+gg2 i64 = g2.gen
+runner.eq(gg2, 424242, '出站: 帧头 gen = 句柄的世代（不是恒 0）')
+
+; ── ⑤ 入站 + 回程：真跑一次 handler ──
+;
+; 两次调用只差帧头的 gen：第一次声明 0（「不知道」），第二次声明一个必然不
+; 匹配的值。**两次都必须成功** —— 这是「gen 只写不判」的判据（设计 §5.1.4
+; 2026-12-09 修订）。如果哪天有人加了严格比对，这条断言会立刻红，并且报的
+; 是「跨节点帧被拒」而不是某个说不清的路由问题。
+rv = remote-call(va, bnode, c, 0)
+runner.eq(rv, 7, '入站/回程: 跨节点 call 拿到 inc(7) 的结果')
+
+rv2 = remote-call(va, bnode, c, 987654321)
+runner.eq(rv2, 7, '入站/回程: gen 不匹配也照常执行（gen 不做校验）')
+
+; ── ⑥ 摘链路（与末位交换）──
+dn, dok = actor-node.drop-fd(pf)
+runner.is-true(dok, 'drop-fd: 摘掉对等链路')
+runner.eq(dn, bnode, 'drop-fd: 回报被摘掉的节点号')
+runner.eq(actor-node.count(), 0, 'drop-fd: 表回到 0 条')
+
+; ── ⑦ hop 超限：不再写出去，而是掐掉出方向那条链路 ──
+;
+; ⑥ 把链路摘了，这里重新接一条。hop 的自增与判限都在 send-to-node 里，所以
+; 这一档能单进程测到「判限 + 掐链 + 记数」三件事，不需要真的组一个环。
+;
+; 为什么断言「链路被掐」而不只断言「返回 false」：只丢帧的话发起方的 call
+; 会等满 30 秒才失败，而且报的是「逾时」不是「成环」—— 掐链才是把绕圈变成
+; 立刻可见事实的那一步（见 actor-node.refuse-hop 的注释）。
+c2 = net.unix-dial(P)
+runner.is-true(c2 >= 0, 'hop: 重新连上 listener')
+
+hf2 = actor-wire.frame{}
+hf2.kind = actor-wire.KIND-NODE-HELLO
+hf2.src-node = bnode
+hb2 = actor-node.hello-body(bnode)
+actor-wire.write-frame(c2, hf2, hb2)
+hok2 = actor-node.accept-one()
+runner.is-true(hok2, 'hop: 再接入一条链路')
+runner.eq(actor-node.count(), 1, 'hop: 对等链路 1 条')
+
+; 握手 ACK 必须读掉（不读的话后面那条 EOF 断言会读到 ACK 而不是 EOF）
+af2, ab2, aok2 = actor-wire.read-frame(c2)
+runner.is-true(aok2, 'hop: 读掉 ACK')
+
+; 造一个「已经走了 8 跳」的帧：再转发一次就是第 9 跳
+hf3 = actor-wire.frame{}
+hf3.kind = actor-wire.KIND-CAST
+hf3.hop = actor-wire.MAX-HOP
+hf3.src-node = va
+hf3.dst-node = bnode
+before = actor.stats()
+ok3 = actor-node.send-to-node(bnode, hf3, '')
+runner.is-false(ok3, 'hop: 第 9 跳被拒（没有写出去）')
+runner.eq(actor-node.count(), 0, 'hop: 出方向的链路被掐掉')
+
+after = actor.stats()
+runner.eq(after.dropped - before.dropped, 1, 'hop: 记一次 dropped')
+
+; 对端此刻该看到 EOF，而不是收到一条帧
+_, _, eofok = actor-wire.read-frame(c2)
+runner.is-false(eofok, 'hop: 对端读到 EOF（链路真的断了）')
+
+fs.close(c2)
+
+; 收尾：客户端侧 fd 与 socket 文件。网关的 listener 随进程退出由内核关掉，
+; 但 socket 文件是文件系统里的实体，不删会挡住下一次运行（虽然 listen 会先
+; unlink，但测试环境里留垃圾不合算）。
+fs.close(c)
+rok1 = fs.remove(P)
+
+runner.summary()
+runner.failed-count() > 0 -> exit(1)

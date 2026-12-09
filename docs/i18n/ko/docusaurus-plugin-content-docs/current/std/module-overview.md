@@ -80,7 +80,7 @@ sidebar_position: 4.3
 | map/tree-set        | 하위 모듈 | AVL 정렬된 집합     |
 | collection/queue    | 하위 모듈 | 범용 큐         |
 | collection/arr-stack| 하위 모듈 | 범용 스택         |
-| collection/link     | 하위 모듈 | 범용 양방향 연결 리스트 |
+| collection/linked-list     | 하위 모듈 | 범용 양방향 연결 리스트 |
 | collection/map      | 하위 모듈 | 범용 동적 해시 맵 |
 | collection/static-hashmap | 하위 모듈 | 범용 고정 용량 해시 맵 |
 | database/sql        | 하위 모듈 | 데이터베이스 접근 인터페이스   |

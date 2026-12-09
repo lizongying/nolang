@@ -249,7 +249,7 @@ yes = s.full()
 s.clear()
 ```
 
-### collection/link — Generic Doubly Linked List
+### collection/linked-list — Generic Doubly Linked List
 
 A doubly linked list based on a fixed-length array node pool; values are provided by the `[n]t` receiver:
 
@@ -258,13 +258,13 @@ A doubly linked list based on a fixed-length array node pool; values are provide
 buf [128]i64
 nxt [128]i64
 prv [128]i64
-l = buf.link-init(nxt, prv)
-ok = buf.link-push-front(l, val)    ; Insert at head
-ok = buf.link-push-back(l, val)     ; Insert at tail
-val = buf.link-pop-front(l)         ; Pop head (?t)
-val = buf.link-pop-back(l)          ; Pop tail (?t)
-val = buf.link-peek-front(l)        ; Peek head (?t)
-val = buf.link-peek-back(l)         ; Peek tail (?t)
+l = buf.linked-list-init(nxt, prv)
+ok = buf.linked-list-push-front(l, val)    ; Insert at head
+ok = buf.linked-list-push-back(l, val)     ; Insert at tail
+val = buf.linked-list-pop-front(l)         ; Pop head (?t)
+val = buf.linked-list-pop-back(l)          ; Pop tail (?t)
+val = buf.linked-list-peek-front(l)        ; Peek head (?t)
+val = buf.linked-list-peek-back(l)         ; Peek tail (?t)
 sz = l.size()
 yes = l.empty()
 yes = l.full()

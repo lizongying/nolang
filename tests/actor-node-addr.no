@@ -1,0 +1,243 @@
+; actor-node-addr.no — `opts{addr}`：一个 Actor 独占地址、自己成节点（P5）
+;
+; 与 actor-node.no / actor-remote-spawn.no 不同，这一档**不需要**扮演对端：
+; `opts{addr}` 会真 fork 一个子进程，子进程自己 bind 自己 accept，而父进程
+; （本档自己）就是那个去 dial 的节点。所以这里是完整的端到端 —— 两个真实的
+; 进程、两条真实的 socket、一条真实的 UDS 对等链路。
+;
+; 覆盖的判定链（设计 §7.21）：
+;   spawn 分支：addr 为空 → 普通本地子 Actor（不进网关）
+;               addr 非空 → 先查地址占用 → 定节点号 → fork → dial 接回
+;   子进程引导：read-hello → 继承节点号 → **先 bind 再回 ACK** → 进循环
+;   发送路径：  句柄的 node 字段非 0 且 != 本节点 ⇒ 走对等链路（route-to）
+;   回收路径：  stop → 子进程退出 → 对等链路 EOF → 网关摘表
+;
+; 断言里最要紧的一条是「子进程真的是个节点」：光看 inc 的返回值证明不了
+; ——本地子 Actor 也能加。证明它的是 ④：用一个**陌生节点号**拨号进去，拿到
+; 对方的 ACK，ACK 里的节点号等于父进程在 HELLO 里指定的那个号。那是只有
+; listeinng + accept + adopt 全都通了才拿得到的东西。
+;
+; 为什么地址用固定字面量：`no test` 的 cwd 是仓库根，`tmp/` 不保证存在；
+; 用 /tmp 下一个固定名字（与 tests/actor-node.no 同一做法）。`net.unix-listen`
+; 自己会先 unlink，所以不必在开头 remove。
+
+# test/runner
+# std/actor
+# std/actor-node
+
+; 地址：给子节点独占。父进程自己不监听，所以整档只有一个监听端点。
+ADDR = 'unix:///tmp/no-actor-node-addr.sock'
+
+; PROBE-NODE: ④ 里用来拨号的「陌生节点号」。
+;
+; 必须是陌生的：本进程（父）已经在这个子节点上有一条对等链路，用同一个
+; 节点号再连一次会被 adopt 的「首条链路胜」拒掉 —— 那样测到的就不是
+; 「它在监听」，而是「它在拒绝重复」。留 99 万起的号段，与随机节点号不会撞。
+PROBE-NODE = 991001
+
+; counter: 子节点的类型。只有一个方法，mid = 1（方法号按名字字典序，从 1 起）。
+; [counter](#counter)
+#{actor}
+counter {
+    n i64
+}
+
+; inc: 加上 by 并返回新值。回绕而不是报错：这里测的是链路，不是溢出语义。
+; by: 增量
+; r: 新值
+; [counter.inc](#counter.inc)
+counter.inc = (by i64) (self, r i64) {
+
+    #{overflow=wrap}
+    nv = .n + by: {
+        ok -> it
+
+        -> 0
+    }
+    .n = nv
+    r = nv
+}
+
+; some64: ?i64 → (值, 是否有值)。
+; o: 可选值
+; v: 值
+; ok: 是否为 ok 臂
+; [some64](#some64)
+some64 = (o ?i64) (v i64, ok bool) {
+    v = 0
+    ok = false
+    o: {
+        ok -> {
+            v = it
+            ok = true
+        }
+
+        nil || err -> {
+        }
+    }
+}
+
+; dial-probe: 用一个陌生节点号拨进 addr，读回 ACK 里的节点号。
+;
+; 这是「它真的在监听」的唯一硬证据：HELLO 写出去、对方 accept 并 adopt、
+; 再回一条带自己节点号的 ACK，三步全通才有值回来。
+; addr: 目标地址
+; pnode: 冒充的节点号（必须与目标节点号不同）
+; peer: ACK 里的节点号（0 = 失败）
+; ok: 是否完成握手
+; [dial-probe](#dial-probe)
+dial-probe = (addr str, pnode i64) (peer i64, ok bool) {
+    peer = 0
+    ok = false
+    path, pok = actor-node.unix-path(addr)
+    ! pok -> return
+    f = net.unix-dial(path)
+    f < 0 -> return
+
+    hf = actor-wire.frame{}
+    hf.kind = actor-wire.KIND-NODE-HELLO
+    hf.src-node = pnode
+    hb = actor-node.hello-body(pnode)
+    wok = actor-wire.write-frame(f, hf, hb)
+    ! wok -> {
+        fs.close(f)
+        return
+    }
+
+    af, ab, aok = actor-wire.read-frame(f)
+    ! aok -> {
+        fs.close(f)
+        return
+    }
+
+    pv, _, hok = actor-node.parse-hello(ab)
+    peer = pv
+    ok = hok
+
+    ; 关掉：这条链路只是「证明它在监听」，留着会占子节点的对等表。
+    ; 子节点下一次 poll 看到 EOF 会自己摘掉，不需要我们做别的。
+    fs.close(f)
+}
+
+; drain: 空转网关若干轮，让「对等链路 EOF → 摘表」这条路走完。
+;
+; 为什么包成函数：顶层 `(cond) { i = i + 1 }` 的重赋值在模块级会被当成
+; 重复声明（sm7rjfcm）；函数内才是普通的局部变量重赋值。
+; rounds: 轮数（每轮一个 20 ms 的 poll）
+; [drain](#drain)
+drain = (rounds i64) {
+    i = 0
+    (i < rounds) {
+        bz = actor.node-step(20)
+
+        #{overflow=wrap}
+        i = i + 1: {
+            ok -> it
+
+            -> rounds
+        }
+    }
+}
+
+; ── ① addr 为空 ⇒ 仍然是普通的本地子 Actor ──
+;
+; 这是「零值即默认」的守门：`opts{addr: ''}` 不能被当成「要当节点但地址空」，
+; 更不能让本进程莫名其妙地变成节点（那会多开一个监听端点、也多一个被攻击面）。
+h0 ?actor[counter] = actor.spawn(counter{
+    n: 0
+}, actor.opts{
+    addr: ''
+})
+h0: {
+    ok -> {
+        hh = it
+        rr = hh.inc(1)
+        iv, iok = some64(rr)
+        runner.is-true(iok, 'addr 为空: 普通子 Actor 照常应答')
+        runner.eq(iv, 1, 'addr 为空: inc(1) = 1')
+        _ = actor.stop(hh)
+    }
+
+    nil || err -> runner.is-true(false, 'addr 为空: 应拉起普通子 Actor')
+}
+runner.eq(actor-node.count(), 0, 'addr 为空: 没有对等链路')
+runner.eq(actor.my-node(), 0, 'addr 为空: 本进程仍不是节点（安全默认）')
+
+; ── ② addr 非空 ⇒ 这个 Actor 独占地址、自己成节点 ──
+h1 ?actor[counter] = actor.spawn(counter{
+    n: 0
+}, actor.opts{
+    addr: ADDR
+})
+runner.eq(actor-node.count(), 1, '子节点: 一条对等链路接回来了')
+nid = actor-node.link-for-addr(ADDR)
+runner.is-true(nid > 0, '子节点: 地址表里能查回节点号')
+
+; 本进程也成了节点：它不是被 `actor.node` 显式配置的，而是 connect 时
+; 按需生成的 —— 没有这个号，子进程的回执就没有 src-node 可写。
+runner.is-true(actor.my-node() > 0, '子节点: 父进程也成了节点（回执要回得来）')
+runner.ne(actor.my-node(), nid, '子节点: 父子节点号必须不同')
+
+pf, fok = actor-node.fd-for(nid)
+runner.is-true(fok, '子节点: 按节点号查到对等链路')
+runner.is-true(actor-node.is-node-fd(pf), '子节点: 那条链路被认成对等链路')
+
+; ── ③ 调用真的跨节点（句柄 node 字段非 0 ⇒ route-to 走对等链路）──
+h1: {
+    ok -> {
+        hx = it
+        ra = hx.inc(2)
+        av, aok = some64(ra)
+        runner.is-true(aok, '调用: inc(2) 有回执')
+        runner.eq(av, 2, '调用: inc(2) = 2')
+
+        rb = hx.inc(5)
+        bv, bok = some64(rb)
+        runner.is-true(bok, '调用: inc(5) 有回执')
+        runner.eq(bv, 7, '调用: 状态留在子进程里（2 + 5 = 7）')
+
+        ; ── ④ 它真的在监听：陌生节点号拨进去拿 ACK ──
+        op = PROBE-NODE
+        op == nid -> {
+            op = PROBE-NODE + 1: {
+                ok -> it
+
+                -> PROBE-NODE
+            }
+        }
+        peer, pok2 = dial-probe(ADDR, op)
+        runner.is-true(pok2, '对等: 陌生节点号能完成握手')
+        runner.eq(peer, nid, '对等: ACK 里的节点号 = 父进程指定的号')
+
+        ; ── ⑤ 同一地址第二次 spawn ⇒ nil（不许悄悄抢走路径）──
+        ;
+        ; net.unix-listen 会先 unlink 再 bind，所以第二个节点**不会**报
+        ; EADDRINUSE —— 它会把路径从第一个手里抢走，让第一个变得不可达。
+        ; 这条守门就是为了不让自己踩自己。
+        h2 ?actor[counter] = actor.spawn(counter{
+            n: 0
+        }, actor.opts{
+            addr: ADDR
+        })
+        h2: {
+            ok -> runner.is-true(false, '重复地址: 第二次 spawn 必须失败')
+
+            nil || err -> runner.is-true(true, '重复地址: 第二次 spawn 返回 nil')
+        }
+        runner.eq(actor-node.count(), 1, '重复地址: 没有多出链路')
+
+        ; ── ⑥ stop ⇒ 子进程退出 ⇒ 对等链路 EOF ⇒ 网关摘表 ──
+        ck, sk = actor.stop(hx)
+        runner.is-true(sk, 'stop: STOP 写出去了')
+        runner.eq(ck, 0, 'stop: 子进程以 0 退出')
+        drain(20)
+        runner.eq(actor-node.count(), 0, 'stop: 对等链路已从表里摘掉')
+        nd2 = actor-node.link-for-addr(ADDR)
+        runner.eq(nd2, 0, 'stop: 地址表也空了')
+    }
+
+    nil || err -> runner.is-true(false, '子节点: spawn 应成功')
+}
+
+runner.summary()
+runner.failed-count() > 0 -> exit(1)

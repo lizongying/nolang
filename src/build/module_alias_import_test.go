@@ -60,8 +60,8 @@ func TestModuleAliasImportLLVM(t *testing.T) {
 		t.Fatalf("compile error: %v", err)
 	}
 
-	if !irHasFunc(llvmIR, "h-fn") {
-		t.Errorf("LLVM IR does not contain @h-fn — aliased module member was dropped")
+	if !irHasFunc(llvmIR, "hx.h-fn") {
+		t.Errorf("LLVM IR does not contain @hx.h-fn — aliased module member was dropped")
 	}
 }
 

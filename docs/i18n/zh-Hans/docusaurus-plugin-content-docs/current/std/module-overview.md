@@ -80,7 +80,7 @@ sidebar_position: 4.3
 | map/tree-set        | 子模组 | AVL 有序集合     |
 | collection/queue    | 子模组 | 泛型伫列         |
 | collection/arr-stack| 子模组 | 泛型堆叠         |
-| collection/link     | 子模组 | 泛型双向链结串列 |
+| collection/linked-list     | 子模组 | 泛型双向链结串列 |
 | collection/map      | 子模组 | 泛型动态哈希映射 |
 | collection/static-hashmap | 子模组 | 泛型固定容量哈希映射 |
 | database/sql        | 子模组 | 资料库存取介面   |

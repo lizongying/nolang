@@ -21,7 +21,7 @@ func parseGlobalCase(t *testing.T, src string) *parser.Program {
 	return parseForModuleCheck(t, src, nil)
 }
 
-// 語言規範：頂層（全局/常量）綁定必須大寫開頭，即使同模組跨函式存取也
+// 語言規範：頂層（全局/常量）綁定必須全大寫（SCREAMING），即使同模組跨函式存取也
 // 不允許。函式/方法/結構體名可小寫，main 內局部變量完全合法。
 // 以下測試針對 checkLowercaseGlobals —— 它在 merged program 上執行，
 // 因此同時覆蓋入口檔與 # 導入模組。
@@ -41,7 +41,7 @@ print(bump().to-str())
 		t.Fatal("lowercase top-level binding accessed from a function was accepted; expected a diagnostic")
 	}
 	msg := strings.Join(errs, "\n")
-	for _, want := range []string{"count", "uppercase", "Count", "function"} {
+	for _, want := range []string{"count", "uppercase", "COUNT", "function"} {
 		if !strings.Contains(msg, want) {
 			t.Fatalf("diagnostic missing %q: %s", want, msg)
 		}
@@ -182,7 +182,7 @@ print(_cache.to-str())
 		t.Fatal("private local (_lower) was accepted; expected an unconditional diagnostic")
 	}
 	msg := strings.Join(errs, "\n")
-	for _, want := range []string{"_cache", "private locals are not allowed", "Cache"} {
+	for _, want := range []string{"_cache", "private locals are not allowed", "_CACHE"} {
 		if !strings.Contains(msg, want) {
 			t.Fatalf("diagnostic missing %q: %s", want, msg)
 		}

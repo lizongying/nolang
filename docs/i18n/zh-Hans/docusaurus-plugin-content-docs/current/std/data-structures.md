@@ -239,7 +239,7 @@ yes = s.full()
 s.clear()
 ```
 
-### collection/link — 泛型双向链结串列
+### collection/linked-list — 泛型双向链结串列
 
 基于定长阵列节点池的双向链结串列，值由 `[n]t` 接收者提供：
 
@@ -247,13 +247,13 @@ s.clear()
 buf [128]i64
 nxt [128]i64
 prv [128]i64
-l = buf.link-init(nxt, prv)
-ok = buf.link-push-front(l, val); 插入头部
-ok = buf.link-push-back(l, val); 插入尾部
-val = buf.link-pop-front(l); 弹出头部（?t）
-val = buf.link-pop-back(l); 弹出尾部（?t）
-val = buf.link-peek-front(l); 查看头部（?t）
-val = buf.link-peek-back(l); 查看尾部（?t）
+l = buf.linked-list-init(nxt, prv)
+ok = buf.linked-list-push-front(l, val); 插入头部
+ok = buf.linked-list-push-back(l, val); 插入尾部
+val = buf.linked-list-pop-front(l); 弹出头部（?t）
+val = buf.linked-list-pop-back(l); 弹出尾部（?t）
+val = buf.linked-list-peek-front(l); 查看头部（?t）
+val = buf.linked-list-peek-back(l); 查看尾部（?t）
 sz = l.size()
 yes = l.empty()
 yes = l.full()

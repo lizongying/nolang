@@ -1,0 +1,121 @@
+; match-unannotated-subject.no — 值位 match 的「未歸一化主語」
+;
+; 运行：no test tests/match-unannotated-subject.no
+;
+; 值位 match `x = expr: { ok -> it }` 的 HIR 由 parser 歸一化成
+;   `if 1 { let __match_subj ?T = <expr>; ... }` + `let it T`
+; 但歸一化要求 parser 能推出主語型別（parser.returnTypeFromCallExpr）。主語是
+; 「無型別註解區域變數上的方法呼叫」時查表落空 —— `raw = b.buf` 這種欄位讀取
+; 不帶型別，`raw.to-str()` 的接收者型別因此拿不到 —— HIR 保持原始形狀
+; `if (subject == ok) { it } else { ... }`，臂內只有裸 `it`。
+;
+; 修復前 MIR 沒有綁定 `it`，ok 臂靜默得到零值：6 字節緩衝的 `to-str()`
+; 返回空串。帶型別註解的同一段程式碼（`raw []byte = b.buf`）卻正常，因為
+; 註解讓 parser 走歸一化路徑。這組測試釘住兩條路徑都必須拿到同樣的結果。
+
+# test/runner
+
+; 只放一個 []byte，用來製造「欄位讀取 + 無註解」的主語。
+holder {
+    buf []byte
+}
+
+; 主語是未歸一化形態：`raw = h.buf` 沒有型別註解。
+t-field-subject = () {
+    h = holder{}
+    h.buf.push(65)
+    h.buf.push(66)
+    h.buf.push(67)
+    raw = h.buf
+    s = raw.to-str(): {
+        ok -> it
+
+        nil || err -> ''
+    }
+    runner.eq(s.len-bytes(), 3, 'unnormalized: 主語長度 3')
+    runner.str-eq(s, 'ABC', 'unnormalized: 載荷原樣')
+}
+
+; 同一段程式碼帶註解 ⇒ parser 歸一化，結果必須一致（防回歸）。
+t-annotated-subject = () {
+    h = holder{}
+    h.buf.push(65)
+    h.buf.push(66)
+    h.buf.push(67)
+    raw []byte = h.buf
+    s = raw.to-str(): {
+        ok -> it
+
+        nil || err -> ''
+    }
+    runner.eq(s.len-bytes(), 3, 'annotated: 主語長度 3')
+    runner.str-eq(s, 'ABC', 'annotated: 載荷原樣')
+}
+
+; 主語是普通函數呼叫（原本就能歸一化）——三條路徑必須同結果。
+mk = () (out []byte) {
+    b []byte = with-cap(4)
+    b.push(120)
+    b.push(121)
+    out = b
+}
+
+t-call-subject = () {
+    raw = mk()
+    s = raw.to-str(): {
+        ok -> it
+
+        nil || err -> ''
+    }
+    runner.eq(s.len-bytes(), 2, 'call: 主語長度 2')
+    runner.str-eq(s, 'xy', 'call: 載荷原樣')
+}
+
+; 未歸一化形態下 `it` 必須是 arm 作用域：match 之後再讀 `it` 不該拿到
+; 上一臂的殘留（這裡 `it` 在函數裡本來就不存在，讀它應該是編譯錯誤；
+; 所以改成驗證「第二個 match 的 it 屬於第二個 match」）。
+t-two-matches = () {
+    h1 = holder{}
+    h1.buf.push(49)
+    a = h1.buf
+    s1 = a.to-str(): {
+        ok -> it
+
+        nil || err -> ''
+    }
+
+    h2 = holder{}
+    h2.buf.push(50)
+    b = h2.buf
+    s2 = b.to-str(): {
+        ok -> it
+
+        nil || err -> ''
+    }
+    runner.str-eq(s1, '1', 'two: 第一個 match')
+    runner.str-eq(s2, '2', 'two: 第二個 match')
+}
+
+; 未歸一化 + 非 ok 分支：空緩衝的 to-str 仍走 ok（1:1 拷貝不失敗），
+; 這裡驗證「不是靠猜 ok」——空緩衝得到長度 0 的 str，不是崩潰或殘留。
+t-empty = () {
+    h = holder{}
+    raw = h.buf
+    s = raw.to-str(): {
+        ok -> it
+
+        nil || err -> 'ERR'
+    }
+    runner.eq(s.len-bytes(), 0, 'empty: 空緩衝得到空串')
+}
+
+t-field-subject()
+t-annotated-subject()
+t-call-subject()
+t-two-matches()
+t-empty()
+
+runner.summary()
+fails = runner.failed-count()
+fails > 0 -> exit(1)
+exit(0)

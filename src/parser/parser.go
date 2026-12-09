@@ -19,7 +19,7 @@ type Parser struct {
 	prevToken    lexer.Token
 
 	// entityTemplates 是 LowerSurface 期间由 applyEntityTemplates 填的顶层
-	// 模板表（`feed = coroutine(...)` / `pool = actor(...)`）。只活到
+	// 模板表（`pool = actor(...)`；`coroutine` 已改为普通绑定）。只活到
 	// ParseProgram 结束：模板是编译期概念，不进 Program，也不进 AST cache。
 	entityTemplates map[string]*EntityDeclStatement
 

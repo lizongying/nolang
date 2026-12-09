@@ -1,4 +1,4 @@
-; link — 泛型雙向鏈結串列（基於定長陣列節點池）
+; linked-list — 泛型雙向鏈結串列（基於定長陣列節點池）
 ;
 ; 雙向鏈結串列（Doubly Linked List），以 [n]t 定長陣列作為值儲存，
 ; 搭配 []i64 索引陣列實現 next/prev 鏈結。
@@ -6,46 +6,46 @@
 ;
 ; 泛型設計：值操作方法定義在 [n]t 上，
 ; 泛型參數 n（陣列大小）和 t（元素型別）由編譯器自動推斷。
-; 鏈結狀態（head/tail/free-head/size）獨立儲存在 link 結構體中。
+; 鏈結狀態（head/tail/free-head/size）獨立儲存在 linked-list 結構體中。
 ;
 ; 與 queue/arr-stack 的差異：
-; - link 支援任意位置插入/刪除（O(n) 定位 + O(1) 修改）
-; - link 支援雙端 push/pop，且 pop-back 為 O(1)
+; - linked-list 支援任意位置插入/刪除（O(n) 定位 + O(1) 修改）
+; - linked-list 支援雙端 push/pop，且 pop-back 為 O(1)
 ; - queue 僅 FIFO，arr-stack 僅 LIFO
-; - link 需要額外的 next/prev 索引陣列
+; - linked-list 需要額外的 next/prev 索引陣列
 ;
 ; 用法：
 ;   buf [128]i64
 ;   nxt [128]i64
 ;   prv [128]i64
-;   l = buf.link-init(nxt, prv)
-;   ok = buf.link-push-back(l, 10)
-;   ok = buf.link-push-back(l, 20)
-;   ok = buf.link-push-front(l, 5)
+;   l = buf.linked-list-init(nxt, prv)
+;   ok = buf.linked-list-push-back(l, 10)
+;   ok = buf.linked-list-push-back(l, 20)
+;   ok = buf.linked-list-push-front(l, 5)
 ;   // 串列: 5 → 10 → 20
-;   val = buf.link-pop-front(l)   // val = ok
-;   val = buf.link-pop-back(l)    // val = ok
+;   val = buf.linked-list-pop-front(l)   // val = ok
+;   val = buf.linked-list-pop-back(l)    // val = ok
 ;   // 串列: 10
 ;   sz = l.size()
 ;   yes = l.empty()
 ;
 ;   // option 解包
-;   val = buf.link-pop-front(l)
+;   val = buf.linked-list-pop-front(l)
 ;   val: {
 ;       nil -> print('empty')
 ;       -> print(it)
 ;   }
-; [link](#link)
+; [linked-list](#linked-list)
 
-; link: 鏈結串列狀態（不含值緩衝區，值由 [n]t receiver 提供）
+; linked-list: 鏈結串列狀態（不含值緩衝區，值由 [n]t receiver 提供）
 ; head: 頭節點索引，-1=空串列
 ; tail: 尾節點索引，-1=空串列
 ; free-head: 空閒鏈結串列頭索引，-1=節點池已滿
 ; size: 當前元素數量
 ; next: 下一節點索引陣列（由呼叫者提供）
 ; prev: 前一節點索引陣列（由呼叫者提供）
-; [link](#link.link)
-link {
+; [linked-list](#linked-list.linked-list)
+linked-list {
     head i64
     tail i64
     free-head i64
@@ -57,12 +57,12 @@ link {
 ; 泛型方法（定義在 [n]t 上，由編譯器單態化）
 ...
 
-; [n]t.link-init: 初始化鏈結串列
+; [n]t.linked-list-init: 初始化鏈結串列
 ; nxt: 下一節點索引陣列（由呼叫者提供，大小 ≥ n）
 ; prv: 前一節點索引陣列（由呼叫者提供，大小 ≥ n）
 ; 返回 l: 初始化後的鏈結串列
-; [link-init](#arr.link-init)
-[n]t.link-init = (nxt []i64, prv []i64) (l link) {
+; [linked-list-init](#arr.linked-list-init)
+[n]t.linked-list-init = (nxt []i64, prv []i64) (l linked-list) {
     l.head = -1
     l.tail = -1
     l.free-head = 0
@@ -81,12 +81,12 @@ link {
     l.next[n - 1] = -1
 }
 
-; [n]t.link-push-front: 插入元素到鏈結串列頭部
+; [n]t.linked-list-push-front: 插入元素到鏈結串列頭部
 ; l: 鏈結串列狀態
 ; val: 要插入的值
 ; 返回 ok: true=成功, false=節點池已滿
-; [link-push-front](#arr.link-push-front)
-[n]t.link-push-front = (l link, val t) (ok bool) {
+; [linked-list-push-front](#arr.linked-list-push-front)
+[n]t.linked-list-push-front = (l linked-list, val t) (ok bool) {
     ok = false
 
     ; 從空閒鏈結串列分配節點
@@ -119,12 +119,12 @@ link {
     }
 }
 
-; [n]t.link-push-back: 插入元素到鏈結串列尾部
+; [n]t.linked-list-push-back: 插入元素到鏈結串列尾部
 ; l: 鏈結串列狀態
 ; val: 要插入的值
 ; 返回 ok: true=成功, false=節點池已滿
-; [link-push-back](#arr.link-push-back)
-[n]t.link-push-back = (l link, val t) (ok bool) {
+; [linked-list-push-back](#arr.linked-list-push-back)
+[n]t.linked-list-push-back = (l linked-list, val t) (ok bool) {
     ok = false
     idx = l.free-head
     idx < 0 -> return
@@ -152,11 +152,11 @@ link {
     }
 }
 
-; [n]t.link-pop-front: 從鏈結串列頭部彈出元素
+; [n]t.linked-list-pop-front: 從鏈結串列頭部彈出元素
 ; l: 鏈結串列狀態
 ; 返回 val: ok=彈出值, nil=串列為空
-; [link-pop-front](#arr.link-pop-front)
-[n]t.link-pop-front = (l link) (val ?t) {
+; [linked-list-pop-front](#arr.linked-list-pop-front)
+[n]t.linked-list-pop-front = (l linked-list) (val ?t) {
     l.head < 0 -> {
         val = nil
         return
@@ -187,11 +187,11 @@ link {
     }
 }
 
-; [n]t.link-pop-back: 從鏈結串列尾部彈出元素
+; [n]t.linked-list-pop-back: 從鏈結串列尾部彈出元素
 ; l: 鏈結串列狀態
 ; 返回 val: ok=彈出值, nil=串列為空
-; [link-pop-back](#arr.link-pop-back)
-[n]t.link-pop-back = (l link) (val ?t) {
+; [linked-list-pop-back](#arr.linked-list-pop-back)
+[n]t.linked-list-pop-back = (l linked-list) (val ?t) {
     l.tail < 0 -> {
         val = nil
         return
@@ -221,11 +221,11 @@ link {
     }
 }
 
-; [n]t.link-peek-front: 查看頭部元素（不移除）
+; [n]t.linked-list-peek-front: 查看頭部元素（不移除）
 ; l: 鏈結串列狀態
 ; 返回 val: ok=頭部值, nil=串列為空
-; [link-peek-front](#arr.link-peek-front)
-[n]t.link-peek-front = (l link) (val ?t) {
+; [linked-list-peek-front](#arr.linked-list-peek-front)
+[n]t.linked-list-peek-front = (l linked-list) (val ?t) {
     l.head < 0 -> {
         val = nil
         return
@@ -233,11 +233,11 @@ link {
     val = .[l.head]
 }
 
-; [n]t.link-peek-back: 查看尾部元素（不移除）
+; [n]t.linked-list-peek-back: 查看尾部元素（不移除）
 ; l: 鏈結串列狀態
 ; 返回 val: ok=尾部值, nil=串列為空
-; [link-peek-back](#arr.link-peek-back)
-[n]t.link-peek-back = (l link) (val ?t) {
+; [linked-list-peek-back](#arr.linked-list-peek-back)
+[n]t.linked-list-peek-back = (l linked-list) (val ?t) {
     l.tail < 0 -> {
         val = nil
         return
@@ -245,13 +245,13 @@ link {
     val = .[l.tail]
 }
 
-; [n]t.link-insert-at: 在指定位置插入元素
+; [n]t.linked-list-insert-at: 在指定位置插入元素
 ; l: 鏈結串列狀態
 ; pos: 插入位置（0=頭部, size=尾部）
 ; val: 要插入的值
 ; 返回 ok: true=成功, false=位置越界或節點池已滿
-; [link-insert-at](#arr.link-insert-at)
-[n]t.link-insert-at = (l link, pos i64, val t) (ok bool) {
+; [linked-list-insert-at](#arr.linked-list-insert-at)
+[n]t.linked-list-insert-at = (l linked-list, pos i64, val t) (ok bool) {
     ok = false
 
     {
@@ -341,12 +341,12 @@ link {
     }
 }
 
-; [n]t.link-remove-at: 移除指定位置的元素
+; [n]t.linked-list-remove-at: 移除指定位置的元素
 ; l: 鏈結串列狀態
 ; pos: 移除位置
 ; 返回 val: ok=移除的值, nil=位置越界
-; [link-remove-at](#arr.link-remove-at)
-[n]t.link-remove-at = (l link, pos i64) (val ?t) {
+; [linked-list-remove-at](#arr.linked-list-remove-at)
+[n]t.linked-list-remove-at = (l linked-list, pos i64) (val ?t) {
     {
         {
             pos < 0 || pos >= l.size -> {
@@ -429,12 +429,12 @@ link {
     }
 }
 
-; [n]t.link-get-at: 取得指定位置的元素
+; [n]t.linked-list-get-at: 取得指定位置的元素
 ; l: 鏈結串列狀態
 ; pos: 位置
 ; 返回 val: ok=元素值, nil=位置越界
-; [link-get-at](#arr.link-get-at)
-[n]t.link-get-at = (l link, pos i64) (val ?t) {
+; [linked-list-get-at](#arr.linked-list-get-at)
+[n]t.linked-list-get-at = (l linked-list, pos i64) (val ?t) {
     pos < 0 || pos >= l.size -> {
         val = nil
         return
@@ -446,13 +446,13 @@ link {
     val = .[idx]
 }
 
-; [n]t.link-set-at: 設定指定位置的元素
+; [n]t.linked-list-set-at: 設定指定位置的元素
 ; l: 鏈結串列狀態
 ; pos: 位置
 ; val: 新值
 ; 返回 ok: true=成功, false=位置越界
-; [link-set-at](#arr.link-set-at)
-[n]t.link-set-at = (l link, pos i64, val t) (ok bool) {
+; [linked-list-set-at](#arr.linked-list-set-at)
+[n]t.linked-list-set-at = (l linked-list, pos i64, val t) (ok bool) {
     ok = false
     pos < 0 || pos >= l.size -> return
     idx = l.head
@@ -463,12 +463,12 @@ link {
     ok = true
 }
 
-; [n]t.link-find: 查找值的位置
+; [n]t.linked-list-find: 查找值的位置
 ; l: 鏈結串列狀態
 ; val: 要查找的值
 ; 返回 pos: 位置索引, -1=未找到
-; [link-find](#arr.link-find)
-[n]t.link-find = (l link, val t) (pos i64) {
+; [linked-list-find](#arr.linked-list-find)
+[n]t.linked-list-find = (l linked-list, val t) (pos i64) {
     pos = -1
     idx = l.head
     i <- [0..l.size): {
@@ -484,11 +484,11 @@ link {
     }
 }
 
-; [n]t.link-reverse: 反轉鏈結串列
+; [n]t.linked-list-reverse: 反轉鏈結串列
 ; 交換所有節點的 next/prev，然後交換 head/tail
 ; l: 鏈結串列狀態
-; [link-reverse](#arr.link-reverse)
-[n]t.link-reverse = (l link) {
+; [linked-list-reverse](#arr.linked-list-reverse)
+[n]t.linked-list-reverse = (l linked-list) {
     {
         idx = l.head
         (idx >= 0) {
@@ -509,10 +509,10 @@ link {
     }
 }
 
-; [n]t.link-clear: 清空鏈結串列，回收所有節點
+; [n]t.linked-list-clear: 清空鏈結串列，回收所有節點
 ; l: 鏈結串列狀態
-; [link-clear](#arr.link-clear)
-[n]t.link-clear = (l link) {
+; [linked-list-clear](#arr.linked-list-clear)
+[n]t.linked-list-clear = (l linked-list) {
     {
         idx = l.head
         (idx >= 0) {
@@ -532,29 +532,29 @@ link {
     }
 }
 
-; 狀態查詢方法（定義在 link 上，不涉及元素型別）
+; 狀態查詢方法（定義在 linked-list 上，不涉及元素型別）
 ...
 
 ; 返回鏈結串列中元素數量
 ; 返回 sz: 元素數量
 ; sz: 目前有效節點個數（尚未加入任何節點時為 0）
-; [size](#link.link.size)
-link.size = () (sz i64) {
+; [size](#linked-list.linked-list.size)
+linked-list.size = () (sz i64) {
     sz = .size
 }
 
 ; 判斷鏈結串列是否為空
 ; 返回 yes: true=空, false=非空
 ; yes: true=size <= 0（頭尾指標均為 -1）
-; [empty](#link.link.empty)
-link.empty = () (yes bool) {
+; [empty](#linked-list.linked-list.empty)
+linked-list.empty = () (yes bool) {
     yes = .size <= 0
 }
 
 ; 判斷節點池是否已滿
 ; 返回 yes: true=已滿, false=未滿
 ; yes: true=free-head < 0（空閒鏈已耗盡，後續 insert 拿不到新節點）
-; [full](#link.link.full)
-link.full = () (yes bool) {
+; [full](#linked-list.linked-list.full)
+linked-list.full = () (yes bool) {
     yes = .free-head < 0
 }

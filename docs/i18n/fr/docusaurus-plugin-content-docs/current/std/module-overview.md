@@ -80,7 +80,7 @@ sidebar_position: 4.3
 | map/tree-set | Sous-module | Ensemble ordonné AVL |
 | collection/queue | Sous-module | File générique |
 | collection/arr-stack | Sous-module | Pile générique |
-| collection/link | Sous-module | Liste doublement chaînée générique |
+| collection/linked-list | Sous-module | Liste doublement chaînée générique |
 | collection/map | Sous-module | Table de hachage dynamique générique |
 | collection/static-hashmap | Sous-module | Table de hachage générique à capacité fixe |
 | database/sql | Sous-module | Interface d'accès à la base de données |

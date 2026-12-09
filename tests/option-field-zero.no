@@ -1,0 +1,133 @@
+; option-field-zero.no —— 「option 的零值是 nil」在四条初始化路径上的回归网
+;
+; 语言正典（docs/docs/lang/code-style.md）：没被赋值的 option 是 nil。
+; 2026-12-08 之前只有「函数返回时补零值」这条路径守规矩 —— struct 字面量、
+; 模块级 struct 常量、以及无初始化的本地声明全都走全零初始化，而全零是
+; tag 0 = some(零载荷)。对 `?i64` 那只是看着无害的 some(0)；对 `?actor[T]`
+; 载荷 0 就是根进程的句柄，缺省的 kid 于是变成「活着但指错」的能力
+; （设计 §7.17 缺陷 2）。
+;
+; 四条路径各一条断言，全都落到同一个判据：归一化结果必须是 1（nil）。
+;   mk-literal —— 函数内 `st{}`（lowerStructLit 补 nil）
+;   mk-const   —— 模块级 struct 常量（foldStructLitConst 补 nil）
+;   mk-nested  —— 无初始化的本地声明，且 option 埋在嵌套 struct 里
+;                 （emitConst 的 struct 零值常量要能递归穿透）
+;   mk-actor   —— `?actor[T]` 句柄字段，真正踩坑的那种
+
+# test/runner
+# std/actor
+
+; op-kind: 把 `?i64` 归一成 1 = nil、10 = some、2 = err。
+; v: 被测的 option
+; k: 归一结果
+; [op-kind](#op-kind)
+op-kind = (v ?i64) (k i64) {
+    k = 2
+    v: {
+        ok -> k = 10
+
+        nil -> k = 1
+
+        err -> k = 2
+    }
+}
+
+st {
+    a ?i64
+}
+
+; mk-literal: 函数内字面量。
+; k: 归一结果
+; [mk-literal](#mk-literal)
+mk-literal = () (k i64) {
+    s = st{}
+    v = s.a
+    k = op-kind(v)
+}
+
+; 模块级 struct 常量：缺省字段不能因此变成 some(0)。
+G = st{}
+
+; mk-const: 读模块级常量。
+; k: 归一结果
+; [mk-const](#mk-const)
+mk-const = () (k i64) {
+    v = G.a
+    k = op-kind(v)
+}
+
+nd {
+    inner st
+}
+
+; mk-nested: 无初始化的本地声明 + 嵌套 struct。
+; k: 归一结果
+; [mk-nested](#mk-nested)
+mk-nested = () (k i64) {
+    x nd
+    v = x.inner.a
+    k = op-kind(v)
+}
+
+#{actor}
+bb {
+    pad i64
+}
+
+#{actor}
+aa {
+    kid ?actor[bb]
+}
+
+; aa.probe: 把 `.kid` 归一成 1 = nil、10 = some、2 = err。
+; k: 归一结果
+; [aa.probe](#aa.probe)
+aa.probe = () (k i64) {
+    k = 0
+    h ?actor[bb] = .kid
+    h: {
+        ok -> k = 10
+
+        nil -> k = 1
+
+        err -> k = 2
+    }
+}
+
+; mk-actor: spawn 一个只写了空字面量的 aa，问它 `.kid` 是什么。
+; 负数是故障码（-2 = probe 失败、-3 = spawn 失败）。
+; k: 归一结果
+; [mk-actor](#mk-actor)
+mk-actor = () (k i64) {
+    k = -1
+    hd ?actor[aa] = actor.spawn(aa{})
+    hd: {
+        ok -> {
+            h = it
+            r = h.probe()
+            r: {
+                ok -> k = it
+
+                nil || err -> k = -2
+            }
+            _ = actor.stop(h)
+        }
+
+        nil || err -> k = -3
+    }
+}
+
+a = mk-literal()
+runner.eq(a, 1, '函数内字面量：缺省的 ?i64 字段是 nil')
+
+b = mk-const()
+runner.eq(b, 1, '模块级 struct 常量：缺省的 ?i64 字段是 nil')
+
+c = mk-nested()
+runner.eq(c, 1, '无初始化声明 + 嵌套：?i64 字段是 nil')
+
+d = mk-actor()
+runner.eq(d, 1, '?actor[T] 字段缺省是 nil（不是 some(零句柄)）')
+
+runner.summary()
+runner.failed-count() > 0 -> exit(1)

@@ -268,7 +268,7 @@ cond -> {
 Variable names, function names, struct names, etc. can start with an underscore, followed by hyphens, letters, and digits; cannot start with a digit, cannot end with a hyphen, and cannot have consecutive hyphens.
 
 **Case rules (mandatory):**
-- **Global constants/variables**: **MUST** start with an uppercase letter (e.g. `NO-LANG`, `MAX-SIZE`, `HEX-CHARS`). Private globals use underscore prefix followed by uppercase (e.g. `_NO-LANG`, `_PRIVATE-CONST`). This is a mandatory rule, not a convention. Lowercase top-level variables will be treated as locals by the compiler, causing undefined reference errors.
+- **Global constants/variables**: **MUST** be **ALL uppercase (SCREAMING)** — not merely start with an uppercase letter (e.g. `NO-LANG`, `MAX-SIZE`, `HEX-CHARS`; `Max-Size` and `max-size` are both wrong). The test is "the whole name contains no lowercase letter". Private globals use underscore prefix followed by an all-uppercase name (e.g. `_NO-LANG`, `_PRIVATE-CONST`; `_Private-Const` is rejected). This is a mandatory rule, not a convention. Lowercase top-level variables will be treated as locals by the compiler, causing undefined reference errors.
 - **Local variables, function parameters**: lowercase (e.g. `hex-chars`, `data-len`). Do **NOT** use the `_` prefix for local variables — they are inherently private to their scope and do not need a visibility marker. The `_` prefix is reserved for private globals and FFI private declarations only.
 - **Function names, struct names**: lowercase (e.g. `sha1-block`, `db-mysql`)
 

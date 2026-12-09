@@ -1,0 +1,416 @@
+; actor-relay.no — 多点中转（A → B → C）：网关只认识邻居，不认识 Actor
+;
+; 设计 §3.7 的判定表有第三条分支 —— `dst-node` 不是本节点 ⇒ 我是中转，出网关
+; （`actor-node.deliver` 的末行）。这条分支此前只有代码、没有测试（§7.18
+; 「还没做」第 4 条），而它恰好是最容易坏、坏了最难查的一条：本地全绿、单跳
+; 全绿，只有拓扑里真的出现一个「既不是发起方也不是目标」的中间节点时才走到。
+;
+; 单进程怎么测：本档自己当中间节点 B（`actor.node` 起监听），再拨**两条**裸 fd
+; 进来，分别扮演邻居 A 与邻居 C（节点号不同）。于是 B 的节点表里只有两行，
+; 没有第三个 Actor、没有任何远端对象 —— 这正是中转现场：B 手里只有两个 fd。
+; 除「A / C 在别的机器上」这个物理事实之外，跑的全是产品代码：
+;   accept-one / parse-hello / adopt / fd-for       （两条邻居链路进来）
+;   deliver / send-to-node / with-hop / next-hop    （第三条分支：出网关）
+;   node-step                                       （网关驱动）
+;
+; 三条断言的主语：
+;   ① 「帧头除 hop 之外一个字不改」。中转是唯一会重新编码帧头的地方
+;      （`with-hop` 整份复制 12 个字段），漏一个的症状是「过了中转那个字段
+;      归零」—— 只在多跳时出现。所以这里逐字段比，不抽查。
+;   ② 「中转不需要路由表」。帧的 `dst` 故意取一个**本节点树里真的存在**的 id。
+;      若哪天有人把网关挪到树路由之后，这帧会被静静地投给本地那个同号 Actor，
+;      而 A 永远等不到回执、也不报错 —— §7.18 记的就是这条症状。所以判据是
+;      「C 侧收到帧 **且** 本地那个 Actor 一步没动」，不只是「C 侧收到帧」。
+;   ③ 「不猜路」。`dst-node` 是第三个陌生号时静默不写，也不改走别的链路。
+;      中转不持有拓扑，能到达的只有直连邻居；猜一次就是把帧往环里送。
+;
+; 为什么地址用固定字面量：`no test` 的 cwd 是仓库根，`tmp/` 不保证存在；用
+; /tmp 下一个固定名字（与 tests/actor-node.no 同一做法）。路径存一份单独的字
+; 符串，因为 `fs.remove` 收的是路径不是 URL。
+
+# test/runner
+# std/actor
+# std/actor-node
+
+; 监听地址（URL 给 std，路径给 fs）。
+ADDR = 'unix:///tmp/no-actor-relay-p5.sock'
+PATHSTR = '/tmp/no-actor-relay-p5.sock'
+
+; 两个邻居的节点号。必须互不相同，也必须与 B 的不同 —— adopt 拒绝「连自己」，
+; 撞上会让整段静默失败（驳回的连接连 ACK 都拿不到）。留 77 万起的号段，与
+; 随机节点号不会撞。
+ANODE = 771001
+CNODE = 771002
+
+; OPSTR: 段 ⑦ 用的「第三个陌生节点号」—— B 没有这条链路。
+OPSTR = 991999
+
+; 端到端标识全部取非平凡值。取 0 / 1 这类默认值时，「漏填」与「原样」在读
+; 出来的帧上无法区分，于是断言永远绿。
+ESRC u64 = 85
+EOTHER u64 = 136
+ESEQ u64 = 777
+ESEQ2 u64 = 901
+EMID = 1
+EGEN = 424242
+
+; echoer: 中转帧的 `dst` 要指向的那个**本地** Actor。只有一个方法，mid = 1
+; （方法号按名字字典序，从 1 起）。
+; [echoer](#echoer)
+#{actor}
+echoer {
+    n i64
+}
+
+; inc: 加上 by 并返回新值。回绕而不是报错：这里测的是路由，不是溢出语义。
+; by: 增量
+; r: 新值
+; [echoer.inc](#echoer.inc)
+echoer.inc = (by i64) (self, r i64) {
+
+    #{overflow=wrap}
+    nv = .n + by: {
+        ok -> it
+
+        -> 0
+    }
+    .n = nv
+    r = nv
+}
+
+; some64: ?i64 → (值, 是否有值)。
+; [some64](#some64)
+some64 = (o ?i64) (v i64, ok bool) {
+    v = 0
+    ok = false
+    o: {
+        ok -> {
+            v = it
+            ok = true
+        }
+
+        nil || err -> {
+        }
+    }
+}
+
+; join-peer: 把一个邻居接到本节点的网关上。
+;
+; 三件事，顺序是死的：dial → 写 HELLO → accept-one。反过来（先 accept 再
+; dial）在同进程里不会有问题，但走到真机上就成了「谁先醒谁等」的赌博。
+;
+; 🔴 ACK 必须读掉。留在客户端缓冲里的 ACK 会让后面「A 侧不该再收到东西」的
+; 断言读到它 —— 判据从「没有转发」悄悄变成「转发了一个 ACK」，而它照样绿。
+; node: 扮演者的节点号
+; c: 客户端侧 fd（测试这一头）
+; ok: 握手是否完成（收到 ACK 且帧类型对）
+; [join-peer](#join-peer)
+join-peer = (node i64) (c fd, ok bool) {
+    c = -1
+    ok = false
+
+    ; 🔴 dial 收的是**路径**，`actor.node-opts{addr}` 收的才是 URL。这两个
+    ; 不是同一个字符串：传 URL 进来 dial 会直接失败（c < 0），而失败在这里
+    ; 只表现为「握手没完成」，看起来像网关不接客。
+    c = net.unix-dial(PATHSTR)
+    c < 0 -> return
+    hf = actor-wire.frame{}
+    hf.kind = actor-wire.KIND-NODE-HELLO
+    hf.src-node = node
+    hb = actor-node.hello-body(node)
+    wok = actor-wire.write-frame(c, hf, hb)
+    ! wok -> return
+    aok = actor-node.accept-one()
+    ! aok -> return
+    af, _, rk = actor-wire.read-frame(c)
+    rk -> {
+        ok = af.kind == actor-wire.KIND-NODE-ACK
+    }
+}
+
+; pump: 驱动 B 的网关，直到 want 那条链路可读（或 300 轮后放弃）。
+;
+; 每轮只推进一步：node-step 一次只处理一个事件（accept / 一条链路可读），
+; 所以「A 写 → B 读 → B 转发」至少要两轮，不能只调一次就断言。
+; want: 期望可读的那条 fd（客户端侧，不是节点表里那一头）
+; got: 是否可读
+; [pump](#pump)
+pump = (want fd) (got bool) {
+    got = false
+    k = 0
+    (k < 300) {
+        ! got -> {
+            bz = actor.node-step(20)
+            got = actor-send.wait-readable(want, 0)
+
+            #{overflow=wrap}
+            k = k + 1: {
+                ok -> it
+
+                -> 300
+            }
+        }
+
+        got -> k = 300
+    }
+}
+
+; drain: 空转网关若干轮（没有期望，只让事件都落地）。
+;
+; 为什么包成函数：顶层 `(cond) { i = i + 1 }` 的重赋值在模块级会被当成重复
+; 声明（sm7rjfcm）；函数内才是普通的局部变量重赋值。
+; rounds: 轮数（每轮一个 20 ms 的 poll）
+; [drain](#drain)
+drain = (rounds i64) {
+    i = 0
+    (i < rounds) {
+        bz = actor.node-step(20)
+
+        #{overflow=wrap}
+        i = i + 1: {
+            ok -> it
+
+            -> rounds
+        }
+    }
+}
+
+; handle-id: 从 `?actor[echoer]` 句柄里取 Actor id（0 = 没拿到）。
+;
+; 🔴 为什么不直接在臂里 `HID = it.id`：**match 臂内的赋值是臂局部**，与同名
+; 模块级变量毫无关系（`hir2mir` 的写回闸门带 `matchDepth == 0`，锁这条的是
+; src/mir/arm_shadow_global_test.go）。在臂里给 HID 赋值既不报错、也不生效 ——
+; 它建一个臂内阴影，出了臂就没了，全局仍是初值。所以取 id 必须经一个普通
+; 函数的结果参数（结果参数不是全局，不受这条约束）。
+; h: 句柄
+; v: Actor id
+; [handle-id](#handle-id)
+handle-id = (h ?actor[echoer]) (v u64) {
+    v = 0
+    h: {
+        ok -> {
+            hh = it
+            v = hh.id
+        }
+
+        nil || err -> {
+        }
+    }
+}
+
+; mk-frame: 造一条跨节点帧的**骨架**：帧类型、两个节点号、进来时的跳数。
+;
+; 端到端字段（src/dst/seq/mid/gen/type-id/flags）留给调用点逐个显式填 ——
+; 它们正是「原样」的断言对象，藏在构造器默认值里就失去了意义。
+; kind: 帧类型
+; snode: 源节点号
+; dnode: 目标节点号
+; hop: 进本节点时的跳数
+; [mk-frame](#mk-frame)
+mk-frame = (kind i64, snode i64, dnode i64, hop i64) (f actor-wire.frame) {
+    f = actor-wire.frame{}
+    f.kind = kind
+    f.flags = actor-wire.FLAG-CROSS-NODE
+    f.hop = hop
+    f.src-node = snode
+    f.dst-node = dnode
+}
+
+; ── ① 本进程成为中间节点 B ──
+ROK0 = fs.remove(PATHSTR)
+NODEV = actor.node(actor.node-opts{
+    addr: ADDR
+})
+BN, BNOK = some64(NODEV)
+runner.is-true(BNOK, '节点 B: 起监听成功')
+runner.is-true(BN > 0, '节点 B: 节点号是正数（0 是纯单机哨兵）')
+runner.ne(BN, ANODE, '节点 B: 与邻居 A 的号不同（adopt 拒绝连自己）')
+runner.ne(BN, CNODE, '节点 B: 与邻居 C 的号不同')
+
+; ── ② 两条邻居链路 ──
+PA, POK = join-peer(ANODE)
+runner.is-true(POK, '邻居 A: HELLO → ACK 握手完成')
+PC, COK = join-peer(CNODE)
+runner.is-true(COK, '邻居 C: HELLO → ACK 握手完成')
+runner.eq(actor-node.count(), 2, '节点表: 两条对等链路')
+
+FAF, FAOK = actor-node.fd-for(ANODE)
+runner.is-true(FAOK, '节点表: 按 A 的号查到链路')
+FCF, CFOK = actor-node.fd-for(CNODE)
+runner.is-true(CFOK, '节点表: 按 C 的号查到链路')
+runner.ne(FAF, FCF, '节点表: 两条链路是两个不同的 fd')
+
+; ── ③ 树里放一个与中转帧 dst 同号的 Actor ──
+;
+; 这是判据 ② 的配对项：帧的 dst 就取它的 id。于是「网关在树路由之前」这个
+; 顺序若被改反，帧会安安静静地投给本地这个 Actor，C 侧一个字都收不到。
+EH ?actor[echoer] = actor.spawn(echoer{
+    n: 0
+})
+HID = handle-id(EH)
+HIDI i64 = HID
+runner.is-true(HID > 0, '树路由: 本地同号 Actor 已经起来了')
+
+; ── ④ A → B → C：一条 CALL 走完第三条分支 ──
+;
+; 载荷是 CALL 的正常形态（等待链前缀 + 参数 7）。B 不解它 —— 中转只搬字节，
+; 这条断言顺带证明「中转不看载荷」。
+ARG = actor-wire.writer{}
+ARG.u64(7)
+CBODY = actor-chain.payload(ARG.buf, ESEQ)
+CBLEN = CBODY.len()
+
+FWD = mk-frame(actor-wire.KIND-CALL, ANODE, CNODE, 0)
+FWD.flags = actor-wire.FLAG-CHAIN | actor-wire.FLAG-CROSS-NODE
+FWD.type-id = 1
+FWD.src = ESRC
+FWD.dst = HID
+FWD.seq = ESEQ
+FWD.mid = EMID
+FWD.gen = EGEN
+
+S0 = actor.stats()
+W1 = actor-wire.write-frame(PA, FWD, CBODY)
+runner.is-true(W1, '中转: A 侧写出 CALL')
+G1 = pump(PC)
+runner.is-true(G1, '中转: 帧从 C 侧出来（A → B → C 走通）')
+S1 = actor.stats()
+runner.eq(S1.fwd - S0.fwd, 1, '中转: 记一次 forwarded')
+
+G1 -> {
+    rf, rb, rok = actor-wire.read-frame(PC)
+    runner.is-true(rok, '中转: C 侧读到完整帧')
+
+    rok -> {
+        runner.eq(rf.kind, actor-wire.KIND-CALL, '中转: kind 原样')
+        runner.eq(rf.flags, actor-wire.FLAG-CHAIN | actor-wire.FLAG-CROSS-NODE, '中转: flags 原样')
+        runner.eq(rf.mid, EMID, '中转: mid 原样')
+        runner.eq(rf.type-id, 1, '中转: type-id 原样')
+        runner.eq(rf.gen, EGEN, '中转: gen 原样')
+        runner.eq(rf.src-node, ANODE, '中转: src-node 原样')
+        runner.eq(rf.dst-node, CNODE, '中转: dst-node 原样')
+
+        ; hop 是唯一允许改的字段：进来 0，出去 1。改这一条之外的任何一条，
+        ; 都意味着中转在「替发起方说话」而不是搬运。
+        runner.eq(rf.hop, 1, '中转: hop 0 → 1（唯一的逐跳字段）')
+
+        rd u64 = rf.dst
+        rdi i64 = rd
+        runner.eq(rdi, HIDI, '中转: dst 原样（就是本地那个同号 Actor 的 id）')
+
+        rs u64 = rf.src
+        rsi i64 = rs
+        runner.eq(rsi, 85, '中转: src 原样')
+
+        rq u64 = rf.seq
+        rqi i64 = rq
+        runner.eq(rqi, 777, '中转: seq 原样')
+
+        runner.eq(rf.plen, CBLEN, '中转: plen = 载荷长度')
+        runner.eq(rb.bytes().len(), CBLEN, '中转: 载荷字节数不变（只搬不改）')
+    }
+}
+
+; ── ⑤ 本地那个同号 Actor 一步没动 ──
+;
+; 若网关被挪到树路由之后，这条 CALL 会在这里落地：n 变成 7。判据取「n 仍是
+; 0」而不是「C 侧收到了帧」—— 后者在错误实现下也成立（真投给本地时，本地
+; 回执会顺着 src-node 回 A，C 那边同样什么也没有，两个方向的症状一模一样，
+; 只有本地状态能分辨）。
+EH: {
+    ok -> {
+        eh = it
+        r0 = eh.inc(0)
+        v0, v0ok = some64(r0)
+        runner.is-true(v0ok, '树路由: 本地同号 Actor 仍在（没被关掉）')
+        runner.eq(v0, 0, '树路由: 本地同号 Actor 没执行过（n 仍是 0）')
+        _ = actor.stop(eh)
+    }
+
+    nil || err -> {
+    }
+}
+
+; ── ⑥ 回程 C → B → A：同一条 make-way 反过来 ──
+;
+; 回程的 hop 从 0 起算，不接着 A 那条帧的 1 —— hop 记的是「这条帧走了几跳」，
+; 不是「这个请求走了几跳」。REPLY 是 C 新造的一帧，方向也反了。
+RR = actor-wire.writer{}
+RR.u64(7)
+RBODY = actor-chain.payload(RR.buf, ESEQ)
+
+FBCK = mk-frame(actor-wire.KIND-REPLY, CNODE, ANODE, 0)
+FBCK.flags = actor-wire.FLAG-CHAIN | actor-wire.FLAG-CROSS-NODE
+FBCK.type-id = 1
+FBCK.src = HID
+FBCK.dst = ESRC
+FBCK.seq = ESEQ
+FBCK.mid = EMID
+FBCK.gen = EGEN
+
+W2 = actor-wire.write-frame(PC, FBCK, RBODY)
+runner.is-true(W2, '回程: C 侧写出 REPLY')
+G2 = pump(PA)
+runner.is-true(G2, '回程: 帧从 A 侧出来（C → B → A 走通）')
+
+G2 -> {
+    bf, _, bok = actor-wire.read-frame(PA)
+    runner.is-true(bok, '回程: A 侧读到完整帧')
+
+    bok -> {
+        runner.eq(bf.kind, actor-wire.KIND-REPLY, '回程: kind 原样')
+        runner.eq(bf.hop, 1, '回程: hop 0 → 1')
+        runner.eq(bf.src-node, CNODE, '回程: src-node 原样')
+        runner.eq(bf.dst-node, ANODE, '回程: dst-node 原样')
+
+        bd u64 = bf.dst
+        bdi i64 = bd
+        runner.eq(bdi, 85, '回程: dst 原样')
+
+        bs u64 = bf.src
+        bsi i64 = bs
+        runner.eq(bsi, HIDI, '回程: src 原样')
+    }
+}
+
+; ── ⑦ 陌生节点号 ⇒ 静默不写，也不改走别的链路 ──
+;
+; 「不猜路」是小节里唯一一条带安全含义的断言：中转不持有拓扑（§3.7），
+; 它连「除了这两个邻居还有谁」都不知道。若实现退化成「往第一条链路写」或
+; 「往 src-node 回」，这一帧就会进环 / 回给发起方，而两边都不报错。
+FDROP = mk-frame(actor-wire.KIND-CAST, ANODE, OPSTR, 0)
+FDROP.type-id = 1
+FDROP.src = EOTHER
+FDROP.dst = EOTHER
+FDROP.seq = ESEQ2
+FDROP.mid = 2
+FDROP.gen = 0
+
+EMPTY []byte = with-cap(0)
+W3 = actor-wire.write-frame(PA, FDROP, EMPTY)
+runner.is-true(W3, '不猜路: A 侧写出指向陌生节点号的 CAST')
+
+drain(5)
+runner.is-false(actor-send.wait-readable(PC, 0), '不猜路: C 侧什么也没收到（没有改道）')
+runner.is-false(actor-send.wait-readable(PA, 0), '不猜路: A 侧也没收到（没有回写给自己）')
+runner.eq(actor-node.count(), 2, '不猜路: 两条邻居链路都还在（不掐线、不改道）')
+
+; ── ⑧ 收尾：摘链路、关 fd、删 socket ──
+;
+; 摘的是**节点侧**那一头（fd-for 拿到的），不是手里这两个客户端 fd；
+; 客户端 fd 自己 fs.close。两头都关掉之后内核才会回收这条 UDS。
+DN1, D1OK = actor-node.drop-fd(FAF)
+runner.is-true(D1OK, '收尾: 摘掉 A 的链路')
+runner.eq(DN1, ANODE, '收尾: 回报被摘掉的节点号是 A')
+DN2, D2OK = actor-node.drop-fd(FCF)
+runner.is-true(D2OK, '收尾: 摘掉 C 的链路')
+runner.eq(DN2, CNODE, '收尾: 回报被摘掉的节点号是 C')
+runner.eq(actor-node.count(), 0, '收尾: 节点表回到 0 条')
+
+fs.close(PA)
+fs.close(PC)
+RMR = fs.remove(PATHSTR)
+runner.is-true(RMR, '收尾: socket 文件已删')
+
+runner.summary()
+runner.failed-count() > 0 -> exit(1)

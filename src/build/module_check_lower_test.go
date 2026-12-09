@@ -45,7 +45,7 @@ print(x.to-str())
 		t.Fatal("cross-module access to lowercase binding was accepted; expected a diagnostic")
 	}
 	msg := err.Error()
-	for _, want := range []string{"lowercase binding", "mylib.foo", "Foo", "uppercase"} {
+	for _, want := range []string{"lowercase binding", "mylib.foo", "FOO", "uppercase"} {
 		if !strings.Contains(msg, want) {
 			t.Fatalf("diagnostic missing %q: %s", want, msg)
 		}

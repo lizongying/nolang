@@ -1,0 +1,220 @@
+; actor-basic.no — 方法派发端到端（P1-e）：cast / 顺序 / 停止
+;
+; 与 tests/actor-codec.no 的分工：那一档证明「状态能编能解」（codec），
+; 这一档证明「消息能落到方法上」（派发）。两者都跑真子进程，都走编译器
+; 生成的 actor-worker-main。
+;
+; 协议（见 src/build/actor_codec.go 的 buildActorLoopSource）：
+;
+;   mid == 0    状态探针：把当前状态编码回给父进程（只读，不改状态）
+;   mid >= 1    方法派发：按 mid 找到方法、解参数、调 st.<m>(...)
+;   KIND-STOP   退出循环
+;
+; **mid 按方法名排序编号，从 1 起**（与 type-id 同一套确定性规则）。
+; 本档的两个方法按字典序是 inc=1、reset=2 —— 改方法名就要改这里的常量。
+; 之所以不按源码顺序：那样「方法挪个位置」会悄悄改号，而号变了父子两端
+; 对同一条消息的理解就错位，这种 bug 没有任何编译期或运行期报错。
+;
+; 覆盖：
+;   1. 无参方法（reset）与带参方法（inc）都能派发
+;   2. cast 是「投递即返回」：连发 3 条再探针，状态是 3 条都执行完的结果
+;   3. FIFO 顺序：inc(5) → reset → inc(2) 之后 n 必须是 2（乱序会得到 7 或 0）
+;   4. 未知 mid 被丢弃，不会误改状态
+;   5. STOP 后子进程以 0 退出（不留僵尸）
+
+# test/runner
+# std/os
+# std/fs
+# std/net
+# std/process
+# std/actor-wire
+# std/actor-proc
+
+; 让这个编译单元算「含 #{actor} 类型」——守卫、codec、派发表都靠它触发。
+; 状态只有一个 i64：线格式就是 8 字节小端。
+#{actor}
+counter {
+    n i64
+}
+
+; cast 用的方法：加 by。整数算术恒为 ?i64，写字段前必须显式消费。
+; by: 增量
+; [counter.inc](#counter.inc)
+counter.inc = (by i64) (self) {
+    t = .n + by: {
+        ok -> it
+
+        -> .n
+    }
+    .n = t
+}
+
+; 记录一个字符串的字节长度。用来跑通「str 参数」那条解码路径
+; （u32 长度 + 原始字节，写进解码函数的 str 出参）。
+; s: 任意字符串
+; [counter.note](#counter.note)
+counter.note = (s str) (self) {
+    .n = s.len-bytes()
+}
+
+; 归零。无参方法走「不解载荷」那条分支。
+; [counter.reset](#counter.reset)
+counter.reset = () (self) {
+    .n = 0
+}
+
+; ── 顶层语句（守卫失效时的探针）──
+_, boot-is-worker = actor-proc.worker-type-id()
+boot-is-worker -> exit(42)
+
+; ── 父进程分支 ──
+
+; mid 按**方法名排序**编号（见 buildActorLoopSource）：inc=1、note=2、reset=3。
+; 新增/改名方法会让编号平移 —— 这是 P1-e 的已知代价（跨版本稳定 mid 留 P2）。
+MID-INC = 1
+MID-NOTE = 2
+MID-RESET = 3
+
+; 空载荷（STOP / 无参方法 / 探针帧都用它）
+empty = () (out []byte) {
+    out = with-cap(0)
+}
+
+; counter 的 state-blob：只有 n（8 字节小端）。
+; n: 初始计数值
+; out: 编码后的字节
+state-of = (n i64) (out []byte) {
+    w = actor-wire.writer{}
+    w.u64(n)
+    out = w.buf
+}
+
+; inc 的载荷：一个 i64。
+; by: 增量
+; out: 编码后的字节
+inc-payload = (by i64) (out []byte) {
+    w = actor-wire.writer{}
+    w.u64(by)
+    out = w.buf
+}
+
+; note 的载荷：u32 字节长度 + 原始字节（与生成代码的 str 线格式一致）。
+; s: 字符串
+; out: 编码后的字节
+str-payload = (s str) (out []byte) {
+    w = actor-wire.writer{}
+    w.wire-str(s)
+    out = w.buf
+}
+
+; 发一条 CAST。
+; link: 子进程链路
+; mid: 方法号（0 = 状态探针）
+; payload: 载荷
+; ok: 是否写成功
+cast = (link fd, mid i64, payload []byte) (ok bool) {
+    f = actor-wire.frame{}
+    f.dst = 1
+    f.kind = actor-wire.KIND-CAST
+    f.mid = mid
+    ok = actor-wire.write-frame(link, f, payload)
+}
+
+; 状态探针：发 mid 0，读回帧，解出 n。
+;
+; 回帧的 kind 也是 CAST（探针不是 call，没有 REPLY 语义），mid 原样带回。
+; link: 子进程链路
+; n: 当前计数值（失败为 -1）
+; ok: 是否拿到回帧并解出
+probe = (link fd) (n i64, ok bool) {
+    n = -1
+    ok = false
+    wok = cast(link, 0, empty())
+    ! wok -> return
+    rf, body, rok = actor-wire.read-frame(link)
+    ! rok -> return
+    raw = body.bytes()
+    raw.len() < 8 -> return
+    n = raw.load-le-u64(0)
+    ok = true
+}
+
+t-dispatch = () {
+    blob = state-of(0)
+    sb = blob.to-str(): {
+        ok -> it
+
+        nil || err -> ''
+    }
+    pid, link, sok = actor-proc.spawn(1, 'counter', sb, 0, 1, '')
+    runner.is-true(sok, 'basic: 握手成功')
+    link < 0 -> return
+
+    ; 1. 初始状态
+    n0, p0 = probe(link)
+    runner.is-true(p0, 'basic: 探针可用')
+    runner.eq(n0, 0, 'basic: 初始 n = 0')
+
+    ; 2. 带参方法：inc(5)
+    cast(link, MID-INC, inc-payload(5))
+    n1, p1 = probe(link)
+    runner.is-true(p1, 'basic: inc 之后探针可用')
+    runner.eq(n1, 5, 'basic: inc(5) 派发成功')
+
+    ; 3. 连发 3 条 cast，再一次性看结果（cast 不等回执）
+    cast(link, MID-INC, inc-payload(1))
+    cast(link, MID-INC, inc-payload(1))
+    cast(link, MID-INC, inc-payload(1))
+    n2, p2 = probe(link)
+    runner.is-true(p2, 'basic: 连发之后探针可用')
+    runner.eq(n2, 8, 'basic: 三条 cast 都执行了（5+1+1+1）')
+
+    ; 4. 无参方法：reset()
+    cast(link, MID-RESET, empty())
+    n3, p3 = probe(link)
+    runner.is-true(p3, 'basic: reset 之后探针可用')
+    runner.eq(n3, 0, 'basic: reset() 派发成功')
+
+    ; 5. FIFO 顺序：inc(5) → reset → inc(2) 的终值必须是 2。
+    ;    乱序会得到 7（reset 在 inc 之前）或 0（reset 在最后）。
+    cast(link, MID-INC, inc-payload(5))
+    cast(link, MID-RESET, empty())
+    cast(link, MID-INC, inc-payload(2))
+    n4, p4 = probe(link)
+    runner.is-true(p4, 'basic: 顺序用例探针可用')
+    runner.eq(n4, 2, 'basic: 消息按发送顺序执行')
+
+    ; 6. 未知 mid 被丢弃：状态不变
+    cast(link, 999, empty())
+    n5, p5 = probe(link)
+    runner.is-true(p5, 'basic: 未知 mid 之后链路仍然可用')
+    runner.eq(n5, 2, 'basic: 未知 mid 不改变状态')
+
+    ; 6b. str 参数：note('hello') 把 n 设成字节长度 5
+    cast(link, MID-NOTE, str-payload('hello'))
+    n6, p6 = probe(link)
+    runner.is-true(p6, 'basic: note 之后探针可用')
+    runner.eq(n6, 5, 'basic: str 参数按字节长度解出并传给方法')
+
+    ; 6c. 多字节 str：'计数' 是 6 字节（不是 2 个码点）
+    cast(link, MID-NOTE, str-payload('计数'))
+    n7, p7 = probe(link)
+    runner.is-true(p7, 'basic: 多字节 note 之后探针可用')
+    runner.eq(n7, 6, 'basic: 多字节 str 参数按**字节**长度解出')
+
+    ; 7. 优雅停止
+    sf = actor-wire.frame{}
+    sf.dst = 1
+    sf.kind = actor-wire.KIND-STOP
+    actor-wire.write-frame(link, sf, empty())
+    fs.close(link)
+    code = process.process-waitpid(pid, 0)
+    runner.eq(code, 0, 'basic: 子进程以 0 退出（不留僵尸）')
+}
+
+t-dispatch()
+
+runner.summary()
+fails = runner.failed-count()
+fails > 0 -> exit(1)
+exit(0)

@@ -115,6 +115,10 @@ type compileAssembly struct {
 	globalVarTypes  map[string]string // 僅頂層變數的型別表（供單態化方法解析）
 	importedModules []string          // UseStatement ShortName + 已知 std 模組
 	mainVarNames    map[string]bool   // 主程序頂層 let + 函式名（衝突判定）
+	// qualifyModuleFns 記錄「整模組導入」的模組短名：這些模組的頂層自由函式
+	// 必須以 module.fn 定義，裸名不再解析。`# path.fn` 的函式級導入不進此表，
+	// 因此仍可裸名呼叫；std 模組走原有的 stdFuncModule 規則，也不進此表。
+	qualifyModuleFns map[string]bool
 	// 合併產物
 	merged             *parser.Program        // 主程式 + 各模組語句的合併程式
 	typeOwner          map[string]string      // bareName → moduleShortName（型別歸屬）
@@ -232,6 +236,7 @@ func newCompileAssembly(t *Transpiler, program *parser.Program, varTypes, global
 		globalVarTypes:     globalVarTypes,
 		importedModules:    importedModules,
 		mainVarNames:       mainVarNames,
+		qualifyModuleFns:   make(map[string]bool),
 		merged:             merged,
 		typeOwner:          typeOwner,
 		mergedGlobalConsts: mergedGlobalConsts,
@@ -389,6 +394,12 @@ func (a *compileAssembly) mergeASTPackageModules(use *parser.UseStatement, tool 
 // （普通模組為模組短名 / 別名，包別名導入為 <pkg>.<module>）。
 func (a *compileAssembly) mergeLoadedModule(use *parser.UseStatement, modProg *parser.Program, useModShort, modFile string, forcePrefix bool) error {
 	t := a.t
+	// 整模組導入（`# pkg/path`，無函式名）只綁定模組名：其頂層自由函式在
+	// 合併後必須以 module.fn 存在，裸名呼叫不得解析。`# path.fn` 綁定的是
+	// 函式本身，保持裸名；std / js / npm 模組沿用各自的既有規則。
+	if use.Function == "" && useModShort != "" && !isQualifyExemptUse(use.Path) {
+		a.qualifyModuleFns[useModShort] = true
+	}
 	// S5 stage 6：模組解析輸出同樣不可變——取工作副本後綴續（原樹留在
 	// fileCache / audit root 中保持乾淨）。
 	modProg = parser.CloneProgram(modProg)
@@ -571,6 +582,21 @@ func (a *compileAssembly) mergeModules() error {
 	return nil
 }
 
+// prefixImportedFunctions 依序跑「整模組導入強制前綴」與「同名衝突前綴」，
+// 並累積兩者的 prefixedFns。第二階段會再跑一次；若像從前那樣直接指派，
+// 第二輪回傳的空集合會把第一輪改過的名字沖掉，module.fn 呼叫就解析不到。
+func (a *compileAssembly) prefixImportedFunctions() {
+	if a.prefixedFns == nil {
+		a.prefixedFns = make(map[string]bool)
+	}
+	for name := range prefixWholeModuleFunctions(a.merged, a.qualifyModuleFns) {
+		a.prefixedFns[name] = true
+	}
+	for name := range prefixCollidingFunctions(a.merged) {
+		a.prefixedFns[name] = true
+	}
+}
+
 // prefixMethodsAndTypes 前綴 + 型別參考改寫 + 模組呼叫解析（裝配第一階段，
 // 在原 CompileTarget 中位於 std 按需載入之後、頂層語句加入之前）。依序：
 //
@@ -633,7 +659,7 @@ func (a *compileAssembly) prefixMethodsAndTypes() {
 	// 函數衝突前綴：多模組同名頂層函數（connect×4、get×5 …）改名為
 	// module.fn 並改寫模組內裸呼叫。必須在 prefixMethodNames 之後執行，
 	// 否則 path.join 之類的新名字會被誤認成 struct path 的方法。
-	a.prefixedFns = prefixCollidingFunctions(a.merged)
+	a.prefixImportedFunctions()
 	// 掃描合併後的程序，找出被重新賦值的全局變量（Type==nil 的 LetStatement），
 	// 從常量標記中移除可變全局變量，避免被常量傳播替換為字面量。
 	// 這些可變全局變量在 codegen 中應從 @VAR 載入實際值，而非使用初始常量。
@@ -731,7 +757,7 @@ func (a *compileAssembly) secondStageResolution() error {
 	// 必須保持指向本地定義（與 prefixMethodNames 的本地優先語義一致）。
 	// 待處理佇列收斂、所有 std 模組就位後，在「完整程式」上重跑一次名稱修飾
 	// （僅此一次，不在迴圈內每輪重跑，避免對已處理函數的非冪等破壞）。
-	a.prefixedFns = prefixCollidingFunctions(a.merged)
+	a.prefixImportedFunctions()
 	rewriteTypeRefs(a.merged.Statements, a.mainLocalOwner)
 	// 解析頂層代碼中的 module.fn() 呼叫
 	checker.ResolveModuleCalls(a.merged, a.importedModules, a.prefixedFns)
@@ -754,7 +780,10 @@ func (a *compileAssembly) secondStageResolution() error {
 	if err := checkUnresolvedModuleCalls(a.merged, a.importedModules); err != nil {
 		return i18n.Errorf("trdj5rp8", "check error: %v", err)
 	}
-	// 語言規範診斷：頂層（全局/常量）綁定必須大寫開頭，即使同模組跨函式
+	if err := checkBareWholeModuleCalls(a.merged, a.prefixedFns, a.qualifyModuleFns); err != nil {
+		return i18n.Errorf("trdj5rp8", "check error: %v", err)
+	}
+	// 語言規範診斷：頂層（全局/常量）綁定必須全大寫（SCREAMING），即使同模組跨函式
 	// 存取也一樣；函式/方法/結構體名與 main 局部變量不受限。
 	if errs := checkLowercaseGlobals(a.merged); len(errs) > 0 {
 		return i18n.Errorf("trdj5rp8", "check error: %v", strings.Join(errs, "\n"))

@@ -1,0 +1,193 @@
+; actor-tree.no — 两层树：跨层调用 + 路由转发（P2）
+;
+; 拓扑（id 每层 8 位，见设计 §3.2）：
+;
+;   main（id 0）
+;     └── relay（id 1）
+;           └── leaf（id 0x0101 = 257）
+;
+; 覆盖的四条路径（每条都必须在**真进程**之间跑，单进程模拟测不到）：
+;   1. main  → relay    下行（根的第 1 个子）
+;   2. relay → leaf     下行（relay 的第 1 个子）
+;   3. leaf  → relay    上行（回执，dst = 1）
+;   4. relay → main     上行（回执，dst = 0）
+;
+; 断言的重点是**值真的穿过了进程边界**，而不是「函数返回了」：
+;   - grow(5) 得 10、grow(7) 得 14 —— 累计值由孙进程算，且第二次是新进程
+;     （若 leaf 被复用，第二次会是 24）
+;   - tick 三次得 1/2/3 —— relay 的状态活在它自己的进程里
+;
+; 本档刻意**不**测「A 阻塞在 call 里时替别人转发」——那是设计 §3.4 的转发泵
+; （P3）。这里 relay 等 leaf 回执期间不处理其它帧，别的链路上的帧留在内核
+; 缓冲里，既不丢也不乱序。
+
+# test/runner
+# std/os
+# std/fs
+# std/net
+# std/process
+# std/actor-wire
+# std/actor-proc
+# std/actor-route
+
+; 叶子：只有一个累加器。它被 spawn 出来的唯一目的就是「活在另一个进程里」。
+#{actor}
+leaf {
+    total i64
+}
+
+; add: 累加（cast，不回执）。
+;
+; 为什么不是「累加并返回」：`(self)` 与结果位**不能同时**用 —— `(self, out i64)`
+; 会让函数真的返回两个值，而 codec 按「self 不是消息结果」只解一个，于是派发
+; 处对不上（`branch condition is void`）。所以读值走独立的 sum()，靠同一条
+; 链路上的 FIFO 保证「两条 add 之后再 sum 一定看得见它们」。
+; n: 增量
+; [leaf.add](#leaf.add)
+leaf.add = (n i64) (self) {
+
+    #{overflow=wrap}
+    v = .total + n
+    t = v: {
+        ok -> it
+
+        -> 0
+    }
+    .total = t
+}
+
+; sum: 读累计值。只读，所以不需要 `(self)`。
+; out: 累计值
+; [leaf.sum](#leaf.sum)
+leaf.sum = () (out i64) {
+    out = .total
+}
+
+; 中间节点：既是 main 的子，又是 leaf 的父。
+#{actor}
+relay {
+    seen i64
+}
+
+; grow: 在自己的 handler 里 spawn 一个孙进程，连调两次，再优雅停掉。
+;
+; 这一个方法同时证明三件事：
+;   1. worker 进程能 fork（exec 自己，带新的层级 id）
+;   2. worker 进程能当路由的**中间节点**（它给 leaf 发的帧走自己的子链路）
+;   3. 跨两跳的 CALL/REPLY 能往返（leaf 的回执经 relay 回到 main）
+; n: 增量
+; out: 两次 add 之后的累计值
+; [relay.grow](#relay.grow)
+relay.grow = (n i64) (out i64) {
+    out = -1
+    l ?actor[leaf] = actor.spawn(leaf{})
+    l: {
+        ok -> {
+            c = it
+            c.add(n)
+            c.add(n)
+            r = c.sum()
+            r: {
+                ok -> out = it
+
+                nil || err -> out = -2
+            }
+            code, _ = actor.stop(c)
+        }
+
+        nil || err -> out = -4
+    }
+}
+
+; tick: 每次 +1。证明状态在 relay 自己的进程里（cast，不回执）。
+; [relay.tick](#relay.tick)
+relay.tick = () (self) {
+
+    #{overflow=wrap}
+    v = .seen + 1
+    t = v: {
+        ok -> it
+
+        -> 0
+    }
+    .seen = t
+}
+
+; seen-count: 读累计次数。与 tick 分开的原因同 leaf.sum。
+; out: 累计次数
+; [relay.seen-count](#relay.seen-count)
+relay.seen-count = () (out i64) {
+    out = .seen
+}
+
+; echo: str 参数与 str 结果跨两跳往返。
+; s: 任意字符串
+; out: 前缀 + 原串
+; [relay.echo](#relay.echo)
+relay.echo = (s str) (out str) {
+    out = 'relay:' - s
+}
+
+t-tree = () {
+    H ?actor[relay] = actor.spawn(relay{})
+    H: {
+        ok -> {
+            c = it
+
+            ; 1. 两跳下行 + 两跳上行，值来自孙进程
+            g1 = c.grow(5)
+            g1: {
+                ok -> runner.eq(it, 10, 'tree: 孙进程的累计值跨两跳回来（5+5）')
+
+                nil -> runner.is-true(false, 'tree: grow 不应 nil')
+
+                err -> runner.is-true(false, 'tree: grow 不应 err')
+            }
+
+            ; 2. 第二次 grow 是**新的** leaf 进程：14 而不是 24
+            g2 = c.grow(7)
+            g2: {
+                ok -> runner.eq(it, 14, 'tree: 第二次 grow 用的是新 leaf 进程')
+
+                nil -> runner.is-true(false, 'tree: 第二次 grow 不应 nil')
+
+                err -> runner.is-true(false, 'tree: 第二次 grow 不应 err')
+            }
+
+            ; 3. relay 的状态活在它自己进程里：三次 cast 之后读出来是 3
+            c.tick()
+            c.tick()
+            c.tick()
+            s3 = c.seen-count()
+            s3: {
+                ok -> runner.eq(it, 3, 'tree: relay 状态在它自己的进程里累计')
+
+                nil || err -> runner.is-true(false, 'tree: seen-count 失败')
+            }
+
+            ; 4. str 参数与结果跨两跳
+            e = c.echo('hi')
+            e: {
+                ok -> runner.str-eq(it, 'relay:hi', 'tree: str 参数与结果跨两跳')
+
+                nil || err -> runner.is-true(false, 'tree: echo 失败')
+            }
+
+            ; 5. 优雅停止：relay 以 0 退出（它的子 leaf 此时已全部停掉）
+            code, sok = actor.stop(c)
+            runner.is-true(sok, 'tree: stop 发出')
+            runner.eq(code, 0, 'tree: relay 以 0 退出')
+        }
+
+        nil -> runner.is-true(false, 'tree: spawn 不应返回 nil')
+
+        err -> runner.is-true(false, 'tree: spawn 不应返回 err')
+    }
+}
+
+t-tree()
+
+runner.summary()
+fails = runner.failed-count()
+fails > 0 -> exit(1)
+exit(0)

@@ -1,0 +1,143 @@
+; 顶层重复赋值：`GN = 0` 建立模块存储，`GN = 100` 是写回同一个槽
+;
+; Nolang 的首次赋值即定义。顶层两次 `GN = ...` 不是「声明了两个 GN」，而是对同一个
+; 模块级变量的两次写入 —— 与函数体内的 `GN = v` 完全同义。前端（no vet 与 LSP）
+; 一度把它当重复声明（sm7rjfcm），于是最自然的「先给默认值、再算真值」写法被拒。
+;
+; 本档锁六件事：
+;   1. 顶层 i64 / f64 / str 三种存储都能重复赋值，最终值以最后一次为准；
+;   2. 被函数引用的顶层**数组字面量**全局同理，且**长度可以变**（死存储消除让
+;      全局只按最后一条折叠，前面那条整条丢掉 —— 见 deadTopLevelLets）；
+;   3. 两次赋值之间出现引用 ⇒ 第一条是真正的赋值，必须保留它的效果；
+;   4. 函数读到的就是顶层最后一次写入的值（同一个槽，不是分裂的两份存储）；
+;   5. 块内（`-> { }`）与循环体内的顶层重赋值同样写回。
+;   6. 初值是**调用**（不可折叠）时，注册点仍是第一条 let：不能因为第二条可折叠
+;      就把它当成模块存储的初值 —— 否则 `@G = i64 <第二条>` 与第一条的运行时调用
+;      互相打架，读出来是调用写进去的值（见寄存器 firstTopLet）。
+
+# test/runner
+# std/fs
+
+GN = 0
+GN = 100
+
+GF64 = 1.5
+GF64 = 2.5
+
+GSTR = 'a'
+GSTR = 'bc'
+
+; 连续覆盖：两条之间没有任何引用，前一条是死存储
+GLIST = [1, 2]
+GLIST = [3, 4]
+
+; 长度也可以变：全局按最后一条折叠
+GROW = [1, 2]
+GROW = [3, 4, 5]
+
+; 中间有引用：第一条必须真正执行，后面的才是二次赋值
+GREF = [1, 2]
+GREF-N = GREF.len()
+GREF = [7, 8, 9]
+
+; 首次出现的初值：写入之前其它读者看到的仍是它（在写入之前捕获）
+GORDER = 1
+read-order = () (r i64) {
+    r = GORDER
+}
+GORDER-BEFORE = read-order()
+GORDER = 2
+
+set-gn = (v i64) {
+    GN = v
+}
+
+set-str = (v str) {
+    GSTR = v
+}
+
+; 初值不可折叠（调用）+ 后续字面量。第一条是声明，第二条才是赋值：
+; 最终值必须是 9，而不是调用返回的 3。
+GCALL-CNT = 0
+tally = () (r i64) {
+    GCALL-CNT = GCALL-CNT + 1 #{overflow=wrap}
+    r = 3
+}
+
+; 没有任何函数读 GCALL ⇒ 它是 main 的局部，两条语句都必须真的执行。
+; 断言也刻意写在**顶层**（main 里）而不是测试函数里：函数一读，GCALL 就变成
+; 「被函数引用的模块存储」，走的是另一条注册路径，这个形状就没被测到了。
+GCALL = tally()
+GCALL = 9
+
+; 同一形状，但有函数读 GREF-CALL ⇒ 它确实是模块存储，且注册点是第一条 let，
+; 两条语句都真的执行
+GREF-CALL = tally()
+GREF-CALL = 9
+read-gref-call = () (r i64) {
+    r = GREF-CALL
+}
+GREF-CALL-SEEN = read-gref-call()
+
+; 带型别标注的声明不参与死存储消除：`GBYTE byte = 0` 是窄化声明，`GBYTE = 65` 是
+; 重新赋值。若把声明当死存储丢掉，@GBYTE 会按字面量重声明成 i64，`to-i64()` 就编不过。
+GBYTE byte = 0
+GBYTE = 65
+
+t-call-init = () {
+    runner.eq(GREF-CALL-SEEN, 9, '同一形状（被函数读）也以最后一条为准')
+    runner.eq(GCALL-CNT, 2, '两条调用各执行一次（没有被当成同一条）')
+    runner.eq(GBYTE.to-i64(), 65, '带型别标注的窄化声明不被当作死存储丢掉')
+}
+
+; 顶层读：这条才是「调用初值 + 后续字面量」的直接判据
+runner.eq(GCALL, 9, '调用初值 + 后续字面量：最后一条生效')
+
+t-top-level-scalar = () {
+    runner.eq(GN, 100, '顶层 i64 两次赋值：最后一次生效')
+    runner.eq(GF64, 2.5, '顶层 f64 两次赋值：最后一次生效')
+}
+
+t-top-level-owned = () {
+    runner.str-eq(GSTR, 'bc', '顶层 str 两次赋值：最后一次生效')
+    runner.eq(GLIST.len(), 2, '顶层 []i64 连续覆盖：前一条是死存储，只按最后一条折叠')
+    runner.eq(GROW.len(), 3, '连续覆盖时长度可以变：全局按最后一条折叠')
+    runner.eq(GREF-N, 2, '中间有引用：第一条真正执行（不是死存储）')
+}
+
+t-helpers-write-back = () {
+    set-gn(7)
+    runner.eq(GN, 7, '函数写回顶层重复赋值过的名字')
+    set-str('zz')
+    runner.str-eq(GSTR, 'zz', '函数写回顶层重复赋值过的 str')
+}
+
+t-first-value-then-overwrite = () {
+    runner.eq(GORDER-BEFORE, 1, '顶层写入之前，函数读到的是首次出现的初值')
+    runner.eq(GORDER, 2, '顶层写入之后读到新值')
+}
+
+t-block-reassign = () {
+    true -> {
+        GN = 41
+    }
+    runner.eq(GN, 41, '块内的顶层重赋值写回同一个槽')
+}
+
+t-loop-reassign = () {
+    3 * {
+        GN = GN + 1 #{overflow=wrap}
+    }
+    runner.eq(GN, 44, '循环体内连续三次写回')
+}
+
+t-top-level-scalar()
+t-top-level-owned()
+t-call-init()
+t-helpers-write-back()
+t-first-value-then-overwrite()
+t-block-reassign()
+t-loop-reassign()
+
+runner.summary()
+runner.failed-count() > 0 -> exit(1)

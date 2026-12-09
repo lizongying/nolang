@@ -1,0 +1,128 @@
+; 模块级整数写回：判准不能是「右值型别恰好相等」
+;
+; `Name = expr` 在函数体内先被解析器当作声明（KLet），MIR 再决定是「写回模块级
+; 全域」还是「新建一个遮蔽的局部」。写回门曾经要求 vt == gvt，于是**同一条语句
+; 的语义取决于右值型别**：i64 写回、u64 或 fd（std 纯量别名）就静默变成新局部
+; ——函数内读得到新值、别处读到初值，而 checker / vet 全程零诊断（checker 早已
+; 把这句话当成新声明，没有型别失配可报）。
+;
+; 本档锁三件事：
+;   1. 整数车道上的任何 raw（u64、i32、fd 别名）都能写回 global-style 名字；
+;   2. 同型别的写回没有被顺手改坏（对照）；
+;   3. 小写名字 + 型别不等仍取「新局部」——tests/number.no 的 test-clamp
+;      （`x = 5` 对顶层 `x u32 = 100`）依赖这条，放宽到「全部函数」会打翻它。
+;
+; 不覆盖：owned 全域（`str` / `[]T` / `vec`）走的是另一道门（isOwnedLocal），
+; 它的写回还要做旧内容的 drop 与借读 clone 记账，单独锁在
+; tests/global-owned-assign.no。
+
+# test/runner
+# std/fs
+
+GI64 = 1
+GN = 0
+GFD = -1
+glow = 5
+U0 u64 = 42
+I0 i32 = 33
+
+set-i64 = (v i64) {
+    GI64 = v
+}
+
+set-i32 = (v i32) {
+    GI64 = v
+}
+
+set-u64 = (v u64) {
+    GI64 = v
+}
+
+set-fd = (link fd) {
+    GFD = link
+}
+
+; 小写名字 + 型别不等：仍然是「新局部」，外面看不到
+low-shadow = (v u64) (r i64) {
+    glow = v
+    r = 5
+}
+
+; 同一函数连续两句写同一个全局：曾被 checker 判重复声明（sm7rjfcm）
+set-twice = (a i64, b i64) {
+    GI64 = a
+    GI64 = b
+}
+
+; 读-写-读-写：同一函数里基于当前值两次推进同一个全局
+acc = (v i64) {
+    a = GN
+    n1 = a + v: {
+        ok -> it
+
+        -> a
+    }
+    GN = n1
+    b = GN
+    n2 = b + 1: {
+        ok -> it
+
+        -> b
+    }
+    GN = n2
+}
+
+; 块内一句 + 块外一句：递归进 BlockStatement 后也不能当成新声明
+set-block = (v i64) (r i64) {
+    v > 0 -> {
+        GI64 = v
+    }
+    r = GI64
+    GI64 = 70
+}
+
+t-integer-lane-writes-back = () {
+
+    ; 对照：同型别
+    set-i64(11)
+    runner.eq(GI64, 11, 'i64←i64 写回')
+
+    ; 对照：i32 靠 i32.to-i64 转换后写回
+    set-i32(I0)
+    runner.eq(GI64, 33, 'i32→i64 经 i32.to-i64 写回')
+
+    ; 无 u64.to-i64 这个方法，曾经静默落局部
+    set-u64(U0)
+    runner.eq(GI64, 42, 'u64→i64 无转换方法也必须写回')
+
+    ; fd 被 intern 成 KindStruct 的纯量别名，曾经在门后原样失败
+    set-fd(7)
+    runner.eq(GFD, 7, 'fd 别名→i64 也必须写回')
+}
+
+t-lowercase-stays-local = () {
+    r1 = low-shadow(U0)
+    runner.eq(r1, 5, '小写名的写回门不影响函数自身读到 5')
+}
+
+t-double-assign = () {
+    GN = 100
+    acc(5)
+    runner.eq(GN, 106, '读-写-读-写：两步都基于最新的全局值（100+5+1）')
+
+    set-twice(51, 52)
+    runner.eq(GI64, 52, '同一函数连续两句写回：后者生效（不再判重复声明）')
+
+    rb = set-block(60)
+    runner.eq(rb, 60, '块内那句确实写回（递归进块后仍是同一模块存储）')
+    runner.eq(GI64, 70, '块外那句覆盖块内')
+}
+
+t-integer-lane-writes-back()
+t-lowercase-stays-local()
+t-double-assign()
+
+; 顶层读那个小写全局（函数内读会撞 trdj5rp8）
+runner.eq(glow, 5, '小写名 + 型别不等仍取新局部，全域不变')
+runner.summary()
+runner.failed-count() > 0 -> exit(1)

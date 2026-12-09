@@ -1,0 +1,256 @@
+; actor-handle-wire.no — 句柄跨进程传递（P2）
+;
+; 这是 P2 里「句柄是可传递的能力」那一半的验收档（设计 §2.4）：
+;
+;   main（id 0）
+;     ├── leaf（id 1）         main 自己 spawn 的
+;     └── relay（id 2）
+;           └── leaf（id 0x0201 = 513）  relay 在自己的 handler 里 spawn 的
+;
+; 覆盖四条路径，每条都要求句柄真的穿过进程边界：
+;
+;   1. **参数方向**：main 把自己的 leaf 句柄 cast 给 relay，relay 存进状态，
+;      main 再读回来 —— id 必须还是 1。
+;   2. **结果方向**：relay 把状态里的句柄当结果交回 main，main 解出来的 id
+;      必须与它交出去的一致。
+;   3. **孙进程句柄**：relay 在 handler 里 spawn 出 513，把这个句柄交给 main；
+;      main **直接调用一个自己从未 spawn 过的进程**，值必须真的从那里回来。
+;      这条是 P2 的核心理由：没有句柄传递，跨层通信只能靠父进程当中转站。
+;   4. **nil 臂**：`?actor[T]` 的 nil 编码成 1 个 tag 字节、不带载荷；解出来
+;      仍是 nil，句柄字段被清零（id = 0）。
+;
+; 为什么不用「relay 拿到 main 的句柄后直接调它」来测第 1 条：那条路径要求
+; relay 阻塞在 call 里时 root 还能替它转发 —— 那是设计 §3.4 的转发泵（P3）。
+; 本档只测**不依赖转发泵**的部分，P3 落地后再补 actor-pump.no。
+;
+; 线格式（设计 §5.3）：`actor[T]` = u64 id + u32 gen + u32 node = 16 字节。
+; pid / tmo 不进线格式：pid 是「谁 fork 谁回收」的本地记账，tmo 是本地策略。
+
+# test/runner
+# std/os
+# std/fs
+# std/net
+# std/process
+# std/actor-wire
+# std/actor-proc
+# std/actor-route
+
+; 叶子：一个累加器。被 main 和 relay 各 spawn 一次，两个进程互不相干。
+#{actor}
+leaf {
+    total i64
+}
+
+; as-i64: 把 u64 层级 id 收窄成 i64，供 runner.eq 断言用。
+;
+; `u64` 没有 `.to-i64()`（只有 f64 有），收窄只有「声明一个 i64 再赋值」这一条
+; 路，而且该转换是**位保留**的 —— 层级 id 最大 7 层 × 8 位 = 56 位，最高位
+; 恒 0，所以这里不会翻符号。
+; v: u64 值
+; out: 同值的 i64
+as-i64 = (v u64) (out i64) {
+    out = v
+}
+
+; add: 累加（cast，不回执）。
+;
+; `(self)` 与结果位不能同时用（`(self, out i64)` 会让函数真返回两个值，而
+; codec 按「self 不是消息结果」只解一个）。读值走独立的 sum()。
+; n: 增量
+; [leaf.add](#leaf.add)
+leaf.add = (n i64) (self) {
+
+    #{overflow=wrap}
+    v = .total + n
+    t = v: {
+        ok -> it
+
+        -> 0
+    }
+    .total = t
+}
+
+; sum: 读累计值。
+; out: 累计值
+; [leaf.sum](#leaf.sum)
+leaf.sum = () (out i64) {
+    out = .total
+}
+
+; 中间节点：状态里存一个**句柄**，这是 §2.4 的核心形状。
+;
+; 状态字段用 `?actor[leaf]` 而不是 `actor[leaf]`：句柄一开始没有（spawn 时
+; 还没有子进程），「没有」必须能被表达。裸 `actor[T]` 的零值 id = 0 虽然也
+; 能当哨兵，但那要靠约定；`?T` 是语言里已有的、会被 codec 显式编码的 nil。
+#{actor}
+relay {
+    kid ?actor[leaf]
+}
+
+; adopt: 收下一个句柄存进状态（**参数方向**的验收点）。
+;
+; `?actor[leaf]` 的载荷是 16 字节定长，解码时按 id/gen/node 三个标量读出来
+; 再交给生成函数造句柄 —— `actor[T]` 没有任何字面量语法，只能这么造。
+; h: 对端给的句柄（nil 表示「没有」）
+; [relay.adopt](#relay.adopt)
+relay.adopt = (h ?actor[leaf]) (self) {
+    .kid = h
+}
+
+; make: 在自己的 handler 里 spawn 一个子进程，把它的句柄存进状态。
+;
+; 这一步同时证明「worker 能 fork」与「句柄能进状态字段」：状态下一次被编码
+; （探针 / 交回 main）时，这个句柄必须完整地走完 16 字节。
+; [relay.make](#relay.make)
+relay.make = () (self) {
+    l ?actor[leaf] = actor.spawn(leaf{})
+    .kid = l
+}
+
+; kid-add: 用**状态里的**句柄发一条 cast。目标是本进程的子链路，直连。
+; n: 增量
+; [relay.kid-add](#relay.kid-add)
+relay.kid-add = (n i64) (self) {
+    k = .kid
+    k: {
+        ok -> it.add(n)
+
+        nil || err -> {
+        }
+    }
+}
+
+; kid-sum: 用状态里的句柄同步取一次值（回执走直连链路）。
+; out: 累计值（-2 = call 失败，-3 = 没有句柄）
+; [relay.kid-sum](#relay.kid-sum)
+relay.kid-sum = () (out i64) {
+    out = -1
+    k = .kid
+    k: {
+        ok -> {
+            r = it.sum()
+            r: {
+                ok -> out = it
+
+                nil || err -> out = -2
+            }
+        }
+
+        nil || err -> out = -3
+    }
+}
+
+; kid-id: 读状态里句柄的层级 id（**结果方向**的验收点：id 必须原样回来）。
+; out: 层级 id（0 = 没有句柄）
+; [relay.kid-id](#relay.kid-id)
+relay.kid-id = () (out i64) {
+    out = 0
+    k = .kid
+    k: {
+        ok -> {
+            i i64 = it.id
+            out = i
+        }
+
+        nil || err -> out = 0
+    }
+}
+
+; kid-hand: 把状态里的句柄当结果交出去（结果方向，载荷 16 字节）。
+; h: 句柄（nil = 没有）
+; [relay.kid-hand](#relay.kid-hand)
+relay.kid-hand = () (h ?actor[leaf]) {
+    h = .kid
+}
+
+t-handle = () {
+    lh ?actor[leaf] = actor.spawn(leaf{})
+    rh ?actor[relay] = actor.spawn(relay{})
+    lh: {
+        ok -> {
+            lf = it
+            rh: {
+                ok -> {
+                    rl = it
+
+                    ; 1. 参数方向：把 leaf 的句柄 cast 给 relay
+                    rl.adopt(lh)
+                    got = rl.kid-id()
+                    got: {
+                        ok -> runner.eq(it, as-i64(lf.id), 'handle: 参数方向的句柄 id 原样到达')
+
+                        nil || err -> runner.is-true(false, 'handle: kid-id 失败')
+                    }
+
+                    ; 2. 结果方向：relay 把同一个句柄交回来
+                    back = rl.kid-hand()
+                    back: {
+                        ok -> {
+                            bh = it
+                            runner.eq(as-i64(bh.id), as-i64(lf.id), 'handle: 结果方向的句柄 id 原样回来')
+                            runner.eq(as-i64(bh.gen), as-i64(lf.gen), 'handle: 结果方向的 gen 原样回来')
+                        }
+
+                        nil || err -> runner.is-true(false, 'handle: kid-hand 失败')
+                    }
+
+                    ; 3. 孙进程句柄：relay spawn 自己的子，把句柄交给 main
+                    rl.make()
+                    kid = rl.kid-id()
+                    kid: {
+                        ok -> runner.eq(it, 513, 'handle: relay 的子进程 id 是 0x0201')
+
+                        nil || err -> runner.is-true(false, 'handle: kid-id 失败（make 之后）')
+                    }
+                    kh = rl.kid-hand()
+                    kh: {
+                        ok -> {
+                            gk = it
+
+                            ; main 从未 spawn 过这个进程，却直接调用它 —— 这就是
+                            ; 「句柄是可传递的能力」的实证。
+                            gk.add(4)
+                            gk.add(6)
+                            gs = gk.sum()
+                            gs: {
+                                ok -> runner.eq(it, 10, 'handle: 孙进程的累计值经交来的句柄取回')
+
+                                nil || err -> runner.is-true(false, 'handle: 孙进程 sum 失败')
+                            }
+                        }
+
+                        nil || err -> runner.is-true(false, 'handle: 孙进程句柄解码失败')
+                    }
+
+                    ; 4. nil 臂：`?actor[T]` 的 nil 只占 1 个 tag 字节，解出来仍是 nil
+                    rl.adopt(nil)
+                    zv = rl.kid-id()
+                    zv: {
+                        ok -> runner.eq(it, 0, 'handle: nil 句柄解出来仍是「没有」')
+
+                        nil || err -> runner.is-true(false, 'handle: kid-id 失败（nil 之后）')
+                    }
+
+                    ; 5. 优雅停止：relay 带着它的子进程一起退出
+                    c1, s1 = actor.stop(rl)
+                    runner.is-true(s1, 'handle: relay stop 发出')
+                    runner.eq(c1, 0, 'handle: relay 以 0 退出')
+                }
+
+                nil || err -> runner.is-true(false, 'handle: relay spawn 失败')
+            }
+            c2, s2 = actor.stop(lf)
+            runner.is-true(s2, 'handle: leaf stop 发出')
+            runner.eq(c2, 0, 'handle: leaf 以 0 退出')
+        }
+
+        nil || err -> runner.is-true(false, 'handle: leaf spawn 失败')
+    }
+}
+
+t-handle()
+
+runner.summary()
+fails = runner.failed-count()
+fails > 0 -> exit(1)
+exit(0)

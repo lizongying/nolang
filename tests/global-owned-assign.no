@@ -1,0 +1,159 @@
+; owned 模块级全域的写回（str / []T / vec）
+;
+; `G = v` 在函数体内先被解析器当声明（KLet），MIR 再决定「写回模块存储」还是
+; 「新建遮蔽局部」。owned 型别原本被 isOwnedLocal 门一律挡在外面（只有
+; main + call 初值的 ownedGlobalInit 例外），于是 `GSTR = s` 落在函数局部：
+; 函数内读得到新值、别处读到初值。
+;
+; 写回 owned 全域不只是「store 进去」一件事，本档锁四条不变量：
+;   1. 新值确实到模块存储（跨函数可见）；
+;   2. 旧内容只释放一次（反复覆写不得线性泄漏）；
+;   3. 函数退出**不得**释放全域 —— 全域的生命周期是整个程序；这条踩过：
+;      `G = f()` 的调用直接借全域槽作结果位，若按局部规则补 exit drop，
+;      函数一返回全域就被 free 掉，外面读到空串；
+;   4. 读全域是**借用**：`t = GSTR` 必须 clone，否则 t 退出时 free 掉的正是
+;      全域的缓冲区（复现见 tmp/glob-owned/probe-read.no：读到回收内存、
+;      trace/BPT trap）。
+;
+; 不覆盖：小写名 + owned 型别在函数内仍取「新局部」（与 tests/number.no 的
+; test-clamp 同一条约定）；owned 全域的「程序结束时最终内容」不释放（与标量
+; 全域同一条生命周期规则：由下一次覆写释放，或永不）。
+
+# test/runner
+
+GBUF = mkvec(0)
+GSTR = mkstr(0)
+GA = 'A'
+GB = 'B'
+
+mkvec = (n i64) (v []i64) {
+    v = with-cap(4)
+    v.push(n)
+    v.push(n + 1)
+}
+
+mkstr = (n i64) (s str) {
+    s = n.to-str()
+}
+
+rd = (v []i64, i i64) (out i64) {
+    out = -1
+    v[i]: {
+        ok -> out = it
+
+        -> _
+    }
+}
+
+set-str = (s str) {
+    GSTR = s
+}
+
+fill = () {
+    GBUF = mkvec(7)
+}
+
+; 先借读、再覆写：局部拿到的必须是覆写前的独立副本
+peek-then-write = () (r str) {
+    t = GSTR
+    GSTR = mkstr(99)
+    r = t
+}
+
+; 只借读、不覆写：函数退出时 t 的 drop 不得碰到全域的缓冲区
+pure-read = () (n i64) {
+    t = GSTR
+    n = t.len-bytes()
+}
+
+t-pure-read = () {
+    n = pure-read()
+    runner.eq(n, 1, '纯借读：局部读到的是全域的长度')
+    runner.str-eq(GSTR, '4', '纯借读后全域内容不得被释放（读是借用，不是移走）')
+}
+
+copy-glob = () {
+    GA = GB
+}
+
+self-assign = () {
+    GSTR = GSTR
+}
+
+churn = (k i64) {
+    i <- [0..k]: {
+        GSTR = mkstr(i)
+    }
+}
+
+; 同一函数连续两句覆写同一个 owned 全局：曾被 checker 判重复声明（sm7rjfcm）。
+; 这一句是「先算再覆写」最自然的写法，放行后由 MIR 负责释放旧内容。
+double-write = (a str, b str) {
+    GSTR = a
+    GSTR = b
+}
+
+; 块内一句 + 块外一句：递归进 BlockStatement 后仍是同一模块存储
+block-write = (s str) (r str) {
+    1 * {
+        GSTR = s
+    }
+    r = GSTR
+    GSTR = 'TAIL'
+}
+
+t-str-from-param = () {
+    set-str('NEWVALUE')
+    runner.str-eq(GSTR, 'NEWVALUE', 'str 全域：形参赋值写回，函数退出后仍在')
+}
+
+t-borrow-then-overwrite = () {
+    r = peek-then-write()
+    runner.str-eq(r, 'NEWVALUE', '借读的局部拿到覆写前的值（读是借用，不是移走）')
+    runner.str-eq(GSTR, '99', '覆写后外部读到新值')
+}
+
+t-self-assign = () {
+    self-assign()
+    runner.str-eq(GSTR, '99', '自赋值不得释放内容')
+}
+
+t-loop-overwrite = () {
+    churn(4)
+    runner.str-eq(GSTR, '4', '循环内反复覆写：最终值对外可见')
+}
+
+t-double-write = () {
+    double-write('X1', 'X2')
+    runner.str-eq(GSTR, 'X2', '同一函数连续两句覆写：后者生效（不再判重复声明）')
+
+    rb = block-write('INBLOCK')
+    runner.str-eq(rb, 'INBLOCK', '块内那句确实写回（递归进块后仍是同一模块存储）')
+    runner.str-eq(GSTR, 'TAIL', '块外那句覆盖块内')
+}
+
+t-slice-from-call = () {
+    fill()
+    runner.eq(GBUF.len(), 2, '切片全域：调用结果写回，长度对外可见')
+    runner.eq(rd(GBUF, 0), 7, '切片全域：元素 0')
+    runner.eq(rd(GBUF, 1), 8, '切片全域：元素 1')
+}
+
+t-global-to-global = () {
+    copy-glob()
+    runner.str-eq(GA, 'B', '全域→全域取副本')
+}
+
+t-str-from-param()
+t-borrow-then-overwrite()
+t-self-assign()
+t-loop-overwrite()
+t-pure-read()
+t-slice-from-call()
+t-global-to-global()
+
+; 放最后：它会改 GSTR，前面有用例断言具体内容
+t-double-write()
+
+runner.summary()
+runner.failed-count() > 0 -> exit(1)

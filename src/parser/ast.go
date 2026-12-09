@@ -1747,29 +1747,35 @@ func (ie *InfixExpression) EndPos() lexer.Position {
 // compiler-internal detail over stackless coroutines. The monomorphization
 // pass (src/hir) generates `worker-async` from `worker` when it does not
 // already exist, and propagates the async coloring transitively upward.
-// Name 是 `co <name> ...` 的可选名字（`co j work(ch)` / `co k { ... }`）。
+// Name 是 `co <name> ...` 的可选名字（`co feed work(ch)` / `co feed { ... }`）。
 //
-// 🔴 这个名字**不对用户代码可见**：它不给 checker 的变量表添加绑定，组内写
-// `cancel(j)` 会报「未定义标识符」。它的两个用途都在编译器侧：
-//   1. 降糖时作为 `KLet` 的绑定名（而不是合成的 `__agN`），出问题时的 IR /
-//      调试输出里能直接认出是哪个 spawn；
-//   2. 把 `coroutine` 模板的配置（`cancel-on-leave`）关联到这个 spawn。
+// 🔴 2026-12-09 起 `Name` 是**用户可见的值引用**：它必须解析到一条
+// `feed = coroutine({ timeout: 5000 })` 绑定（std/async.no 的 `coroutine` struct）。
+// 旧的「纯标签」语义已废：那时它不进 checker 的变量表，`co j work(ch)` 里的
+// `j` 写什么都没人管，配置靠 `coroutine(...)` 模板表按名字碰。现在名字就是
+// 配置的来源，未定义即编译错误 —— 拼错一个字母不会再静默丢掉策略。
 //
-// 为什么不让用户引用：让 `j` 可见就要给 checker 建绑定、赋予 task 句柄类型，
-// 并处理「组内任何非 co 语句都是 barrier，所以 cancel(j) 一定先 await 再取消」
-// 这个必然失效的组合。收益与代价不成比例 —— 要取消就写模板配置。
+// 它仍然不进 spawn 的句柄绑定：句柄由降糖另起合成名（`__agN`），所以
+// `feed` 这个用户变量不会被句柄覆盖，组内也依然拿不到 task 句柄。
 type CoExpression struct {
 	Token lexer.Token
-	Name  *Identifier // nil = 匿名（`co f(...)` / `co { ... }`）
-	Call  Expression  // *CallExpression, or *FunctionLiteral for `co { ... }`
-	// CancelOnLeave 由 LowerSurface 的 applyCoroutineTemplates 写入：当 Name
-	// 命中一个 `cancel-on-leave = true` 的 coroutine 模板时为 true，降糖会在
-	// 组尾的 await **之前**插一条 `cancel(h)`。
+	// Name 是 `co <name> ...` 的可选名字（`co feed work(ch)` / `co feed { ... }`）。
 	//
-	// 为什么必须由编译器插而不是让用户写 `cancel(j)`：组内任何非 `co` 语句
-	// 都是 barrier，barrier 会先 await 所有在飞任务 —— 用户写出 `cancel(j)`
-	// 时任务已经跑完，取消永远观察不到。只有组尾（最后一刻）才是有效位置。
-	CancelOnLeave bool
+	// 2026-12-09 起它**是一个值引用**：`feed` 必须是用户写下的
+	// `feed = coroutine({ timeout: 5000 })` 绑定（std/async.no 的
+	// `coroutine` struct）。它既是任务名，也是策略来源 —— 不再是「纯标签」。
+	// 因此这个名字不进 spawn 的句柄绑定（句柄由降糖另起合成名），也不会与
+	// 用户变量冲突。
+	Name *Identifier
+	Call Expression // *CallExpression, or *FunctionLiteral for `co { ... }`
+	// TimeoutMs 由 LowerSurface 的 foldCoroutineConfig 写入：它把 `Name` 指向的
+	// 顶层绑定按**字面量**折叠成策略。
+	//
+	//   TimeoutMs  毫秒；0 = 不限 ⇒ spawn 点写 deadline，`cancelled()` 到期返回 true
+	//
+	// 为什么必须由编译器插而不是让用户写：deadline 要在 spawn 那一刻起算，而
+	// 用户能写语句的地方（组内）都是 barrier，等写到那里任务可能已经跑完。
+	TimeoutMs int64
 }
 
 func (ge *CoExpression) expressionNode()     {}
@@ -1816,8 +1822,8 @@ func (ge *CoExpression) EndPos() lexer.Position {
 //	    __ac0c, __ac0k = actor.stop(__ac0a)      ; 组尾
 type ActorSpawnStatement struct {
 	Token    lexer.Token
-	Name     *Identifier      // nil = 无名（只起不收句柄）
-	Template *Identifier      // nil = 无模板，块内必须给 it.meta
+	Name     *Identifier // nil = 无名（只起不收句柄）
+	Template *Identifier // nil = 无模板，块内必须给 it.meta
 	Config   []*ActorConfigItem
 	// 所有 statement 都嵌 CommentedNode：setDoc 的白名单 switch 靠它把
 	// 语句上方的注释挂回去，`no fmt` 才不会把说明整段删掉。
@@ -1861,15 +1867,16 @@ func (s *ActorSpawnStatement) EndPos() lexer.Position {
 
 // EntityDeclStatement — 顶层实体模板声明：
 //
-//	feed = coroutine(cancel-on-leave = true)
 //	pool = actor(meta = ctr{n: 0}, register = 'pool')
 //
-// `coroutine` / `actor` 都是**上下文判定**的构造器，不是词法关键字：`actor`
-// 已是 std 模块名（`actor.spawn`），`coroutine` 暂时没占用但走同一条规则。
-// 判定条件：语句开头 `IDENT '=' ('coroutine'|'actor') '('`。
+// 只剩 `actor` 一种：`coroutine` 自 2026-12-09 起是 std/async.no 里的真 struct
+// + 位置构造器，`feed = coroutine(coroutine-opts{ ... })` 是一条普通绑定。
+//
+// `actor` 是**上下文判定**的构造器，不是词法关键字（`actor` 已是 std 模块名，
+// `actor.spawn` 必须照常解析）。判定条件：语句开头 `IDENT '=' 'actor' '('`。
 //
 // 声明是**编译期**的：它不产生运行期代码，只把键值登记到
-// Program.EntityTemplates，供 `co <name>` / `ac <name> <template>` 读取。
+// Program.EntityTemplates，供 `ac <name> <template>` 读取。
 // 配置项全部是常量（它们决定生成什么代码），做成运行期值没有意义。
 type EntityDeclStatement struct {
 	Token  lexer.Token

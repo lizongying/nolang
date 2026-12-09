@@ -1,0 +1,560 @@
+; actor-link — 一条 Actor 链路：非阻塞写队列 + 增量拆帧
+;
+; 这一层管「一条链路」的全部 I/O 状态：入站字节缓冲、出站队列、帧边界。
+; 它不认识方法号、不认识路由、不认识派发表——那些是上面两层的事。
+;
+; 三条不变量（每一条都对应一个具体的死法）：
+;
+;   1. 写永不阻塞。用 net.send-nb（MSG_DONTWAIT），写不出去就把字节留在队列里。
+;      阻塞写会在对端不读时卡死整个事件循环；而卡住的进程可能正是对端等着
+;      转发回执的那一个，一次卡顿就升级成环内死锁。
+;
+;   2. 出站队列有上限（OUT-MAX）。对端不读时本端内存不能无限涨，满了就返回
+;      false（背压），由调用方决定是等还是报错。绝不静默丢帧——丢帧等于悄悄
+;      改变消息序列，比失败更难查。
+;
+;   3. 入站长度全部来自对端，一律先卡上限再切片。声明 4 GiB 的帧不能触发
+;      一次 4 GiB 分配。
+;
+; 为什么链路状态里既有 `str` 又有 head 偏移：Nolang 没有「切片视图」，每次
+; 切出来都是一份新分配。若每处理一帧就重切一次剩余字节，N 帧就是 O(N²) 拷贝。
+; 所以缓冲只增不减，用一个已消费前缀 in-head 表示「前面的都处理完了」，等到
+; 前缀足够大（或刚好耗尽）才真正压缩一次。
+
+; 每次读入的字节上限。
+;
+; 取 64 KiB：既比任何一帧的常见尺寸大（小帧一次读完，不反复进 poll），又不会
+; 让单次 recv 在大帧场景里多拷贝太多。它只影响「一次读多少」，不影响「一帧多大」。
+IN-CAP = 65536
+
+; 出站队列上限（字节）。
+;
+; 1 MiB 是「一个 Actor 能替对端缓冲多少」的硬边界。超过就是背压：要么对端
+; 不读了，要么对端死了——两种情况都不该让本端继续吃内存。
+OUT-MAX = 1048576
+
+; 已消费前缀达到这个值才压缩入站缓冲（避免每帧一次整段拷贝）
+COMPACT-AT = 8192
+
+; add-wrap: 回绕加法。
+;
+; 链路上的偏移与计数永远远小于 i64 上限，回绕只是把「不可能溢出」写明，
+; 免得每条累加都留一个未声明的溢出行为。Nolang 的整数运算一律返回 ?T，
+; 必须显式消费——所以封装在这里，调用点才不必每处写一遍解包。
+; a: 加数
+; b: 加数
+; r: 和（溢出回绕）
+; [add-wrap](#actor-link.add-wrap)
+add-wrap = (a i64, b i64) (r i64) {
+
+    #{overflow=wrap}
+    r = a + b: {
+        ok -> it
+
+        ; wrap 模式下 err 臂不可达；写 0 只为不留空分支
+        -> 0
+    }
+}
+
+; sub-wrap: 回绕减法（用途同 add-wrap）。
+; a: 被减数
+; b: 减数
+; r: 差（溢出回绕）
+; [sub-wrap](#actor-link.sub-wrap)
+sub-wrap = (a i64, b i64) (r i64) {
+
+    #{overflow=wrap}
+    r = a - b: {
+        ok -> it
+
+        -> 0
+    }
+}
+
+; link: 一条链路的全部 I/O 状态。
+;
+; 字段顺序即语义顺序：fd/peer 标识链路，in-* 是入站，out-* 是出站，closed 是
+; 终态。零值 `link{}` **不可用**（fd 会是 0，也就是 stdin），必须先走 open。
+;
+; fd: 链路描述符（-1 = 已关闭）
+; peer: 对端 Actor id（0 = 未绑定，纯 socketpair 测试用）
+; in-str: 入站字节（含已消费前缀）
+; in-head: 入站已消费前缀长度
+; out-str: 出站字节（已编码帧的拼接）
+; out-head: 出站已写出前缀长度
+; closed: 是否已关闭（EOF / 硬错误 / 主动关闭）
+; seq: 已分配的最大请求序号（0 = 还没发过 call）
+; [link](#actor-link.link)
+link {
+    fd fd
+    peer u64
+    in-str str
+    in-head i64
+    out-str str
+    out-head i64
+    closed bool
+    seq u64
+}
+
+; open: 把一条裸 fd 变成链路。缓冲区全部清空，closed 由 fd 是否有效决定。
+; fd: 链路描述符（<0 视为已关闭）
+; peer: 对端 Actor id
+; [link.start](#actor-link.link.start)
+link.start = (fd fd, peer u64) (self) {
+    .fd = fd
+    .peer = peer
+    .in-str = ''
+    .in-head = 0
+    .out-str = ''
+    .out-head = 0
+    .closed = fd < 0
+    .seq = 0
+}
+
+; close: 关闭链路并释放缓冲。幂等——重复调用不会二次 close。
+; [link.shut](#actor-link.link.shut)
+link.shut = () (self) {
+    .closed -> return
+    .closed = true
+    .fd >= 0 -> fs.close(.fd)
+    .fd = -1
+    .in-str = ''
+    .in-head = 0
+    .out-str = ''
+    .out-head = 0
+    .seq = 0
+}
+
+; pending-in: 入站还有多少字节没被消费（含未成帧的尾部）。
+; n: 未消费字节数
+; [link.pending-in](#actor-link.link.pending-in)
+link.pending-in = () (n i64) {
+    n = sub-wrap(.in-str.len-bytes(), .in-head)
+}
+
+; pending-out: 出站还有多少字节没写出去。
+; n: 未写出字节数
+; [link.pending-out](#actor-link.link.pending-out)
+link.pending-out = () (n i64) {
+    n = sub-wrap(.out-str.len-bytes(), .out-head)
+}
+
+; want-write: 出站队列是否非空（非空才需要向 poll 请求 POLLOUT）。
+; on: true = 还有字节要写
+; [link.want-write](#actor-link.link.want-write)
+link.want-write = () (on bool) {
+    on = .pending-out() > 0
+}
+
+; want-events: 这条链路这次要向 poll 请求的事件位。
+;
+; 空闲链路只请求 POLLIN。给空闲链路挂 POLLOUT 会让 poll 立刻返回（可写恒真），
+; 事件循环空转打满一个核。
+; ev: 事件位（POLLIN，或有积压时 POLLIN|POLLOUT）
+; [link.want-events](#actor-link.link.want-events)
+link.want-events = () (ev i64) {
+    ev = net.POLLIN
+    .want-write() -> ev = add-wrap(net.POLLIN, net.POLLOUT)
+}
+
+; queue: 把一帧编码后追加到出站队列。
+;
+; 超限返回 false，**不**部分写入：要么整帧进队列，要么一点都不进。半帧进队列
+; 会让队列里出现一个永远写不完整的前缀，之后所有帧都排在它后面。
+; f: 帧头字段
+; body: 载荷
+; ok: 是否入队成功（false = 队列已满或链路已关闭）
+; [link.enqueue](#actor-link.link.enqueue)
+link.enqueue = (f actor-wire.frame, body []byte) (self, ok bool) {
+    ok = false
+    .closed -> return
+    raw = actor-wire.encode-frame(f, body)
+    n = raw.len()
+    add-wrap(.pending-out(), n) > OUT-MAX -> return
+    s = raw.to-str(): {
+        ok -> it
+
+        nil || err -> ''
+    }
+    .out-str.push-str(s)
+    ok = true
+}
+
+; flush: 尽力把出站队列写出去，写不动就停（非阻塞）。
+;
+; 循环到「队列空」或「内核满（-2）」为止，一次调用就把能写的都写掉。这条
+; 很重要：poll 一次只报一个就绪下标，如果 flush 只写一帧，一条恒可写的链路
+; 会一直占着 poll 的返回值，可读链路永远轮不到。
+; ok: false = 链路已关闭（EOF / 硬错误）
+; [link.flush-out](#actor-link.link.flush-out)
+link.flush-out = () (self, ok bool) {
+    ok = false
+    .closed -> return
+    (1) {
+        n = .pending-out()
+        n <= 0 -> break
+        part = actor-wire.slice-bytes-str(.out-str, .out-head, .out-str.len-bytes())
+        w = net.send-nb(.fd, part, n)
+        w == -2 -> break
+        w <= 0 -> {
+            .closed = true
+            return
+        }
+        .out-head = add-wrap(.out-head, w)
+    }
+    .compact-out()
+    ok = true
+}
+
+; fill: 从链路读一批字节进入站缓冲。
+;
+; 只在 poll 报 POLLIN 之后调用，所以 recv 不会阻塞（至少有一个字节可读）。
+; 返回 0 表示对端关闭，负数表示硬错误——两者都置 closed，因为这条链路上
+; 再也不会出现有意义的字节了。
+; ok: false = 链路已关闭或本次读失败
+; [link.fill-in](#actor-link.link.fill-in)
+link.fill-in = () (self, ok bool) {
+    ok = false
+    .closed -> return
+    tmp str = with-len(IN-CAP)
+    k = net.net-recv(.fd, tmp, IN-CAP)
+    k <= 0 -> {
+        .closed = true
+        return
+    }
+    .in-str.push-str(actor-wire.slice-bytes-str(tmp, 0, k))
+    ok = true
+}
+
+; next: 从入站缓冲取下一帧（增量拆帧）。
+;
+; state 有三个值，调用方必须区分：
+;   1  = 取到一帧（body 有效）
+;   0  = 字节还不够，等下一次 fill
+;  -1  = 协议违规（头解不出 / 载荷超限），链路必须关闭
+;
+; 载荷超限返回 -1 而不是 0：若返回 0，调用方会一直等更多字节，而对端声明的
+; 是一个永远不会合法的大帧——连接就此永久挂住，正是「不可信长度」的经典死法。
+; f: 解出的帧头
+; body: 载荷（拥有所有权）
+; state: 1 = 取到 / 0 = 需更多字节 / -1 = 协议违规
+; [link.take-frame](#actor-link.link.take-frame)
+link.take-frame = () (self, f actor-wire.frame, body str, state i64) {
+    f = actor-wire.frame{}
+    body = ''
+    state = 0
+    n = .pending-in()
+    n < actor-wire.FRAME-HEADER -> return
+
+    head = actor-wire.slice-bytes-str(.in-str, .in-head, add-wrap(.in-head, actor-wire.FRAME-HEADER))
+
+    ; 解出来的头先落**局部**再赋给结果参数：把多返回值直接接到结果参数
+    ; （`f, hok = ...`）之后读 `f.plen` 会读到调用前的旧值——出参借用槽在
+    ; 调用后没被失效重读，实测 `f.plen` 仍是 0。局部中转是当前唯一可靠的写法。
+    pf, hok = actor-wire.parse-frame(head.bytes())
+    f = pf
+    ! hok -> {
+        state = -1
+        return
+    }
+    f.plen < 0 -> {
+        state = -1
+        return
+    }
+    f.plen > actor-wire.FRAME-MAX -> {
+        state = -1
+        return
+    }
+
+    need = add-wrap(actor-wire.FRAME-HEADER, f.plen)
+    n < need -> return
+
+    body = actor-wire.slice-bytes-str(.in-str, add-wrap(.in-head, actor-wire.FRAME-HEADER), add-wrap(.in-head, need))
+    .in-head = add-wrap(.in-head, need)
+    .compact-in()
+    state = 1
+}
+
+; compact-in: 压缩入站缓冲（丢弃已消费前缀）。
+;
+; 只在「前缀够大」或「正好耗尽」时压缩：每帧一次整段拷贝会把 O(N) 的拆帧
+; 变成 O(N²)。
+; [link.compact-in](#actor-link.link.compact-in)
+link.compact-in = () (self) {
+    .in-head <= 0 -> return
+    .in-head >= .in-str.len-bytes() -> {
+        .in-str = ''
+        .in-head = 0
+        return
+    }
+    .in-head < COMPACT-AT -> return
+    .in-str = actor-wire.slice-bytes-str(.in-str, .in-head, .in-str.len-bytes())
+    .in-head = 0
+}
+
+; compact-out: 压缩出站缓冲（丢弃已写出前缀）。规则同 compact-in。
+; [link.compact-out](#actor-link.link.compact-out)
+link.compact-out = () (self) {
+    .out-head <= 0 -> return
+    .out-head >= .out-str.len-bytes() -> {
+        .out-str = ''
+        .out-head = 0
+        return
+    }
+    .out-head < COMPACT-AT -> return
+    .out-str = actor-wire.slice-bytes-str(.out-str, .out-head, .out-str.len-bytes())
+    .out-head = 0
+}
+
+; loop: 一组链路 + poll 驱动的单步事件循环。
+;
+; 这里刻意**不**提供回调：Nolang 没有函数指针，硬做回调只能靠全局函数表。
+; 所以 step 只把「哪条链路就绪、什么事件」交回给调用方，分派逻辑留在上层。
+; 好处是这一层可以脱离派发表单独测（tests/actor-link.no 就是这么做的）。
+;
+; links: 链路表（顺序即 step 返回的下标）
+; [loop](#actor-link.loop)
+loop {
+    links []link
+}
+
+; add: 追加一条链路，返回它的下标。
+; fd: 链路描述符
+; peer: 对端 Actor id
+; idx: 新链路的下标
+; [loop.attach](#actor-link.loop.attach)
+loop.attach = (fd fd, peer u64) (self, idx i64) {
+    l = link{}
+    l.start(fd, peer)
+    .links.push(l)
+    idx = sub-wrap(.links.len(), 1)
+}
+
+; step: 等一条链路就绪（poll 一次）。
+;
+; 调用前**必须**摘掉已关闭的链路（用 prune）：poll 一个 fd=-1 的项会立刻
+; 报 POLLNVAL，事件循环会空转。检测到关闭的链路时返回 -2 而不是静默跳过，
+; 因为静默跳过会让下标与调用方的表错位。
+; timeout-ms: 逾时毫秒（-1 = 永久等待，0 = 只轮询）
+; which: 就绪链路的下标（-1 = 逾时，-2 = poll 出错或表里有已关闭链路）
+; revents: 该链路的 revents 位
+; ok: true = 有链路就绪
+; [loop.wait-once](#actor-link.loop.wait-once)
+loop.wait-once = (timeout-ms i64) (self, which i64, revents i64, ok bool) {
+    which = -2
+    revents = 0
+    ok = false
+    n = .links.len()
+    fds []i64 = with-cap(n)
+    evs []i64 = with-cap(n)
+    i <- [0..n): {
+        .links[i]: {
+            ok -> {
+                it.closed -> return
+                fds.push(it.fd)
+                evs.push(it.want-events())
+            }
+
+            nil || err -> return
+        }
+    }
+
+    ; 同样先落局部：直接把 poll 的多返回值接到结果参数，随后读 `which` 拿到
+    ; 的是 -2（调用前的值），ok 会永远是 false。
+    w, rv = net.poll(fds, evs, timeout-ms)
+    which = w
+    revents = rv
+    ok = w >= 0
+}
+
+; flush-all: 把每条链路的出站队列都尽力写一遍。
+;
+; 每条都写（而不是只写就绪的那条）：step 只报一个下标，积压可能同时存在于
+; 多条链路上；全写一遍是 O(链路数) 的系统调用，比等 poll 逐个唤醒便宜。
+; ok: false = 至少一条链路已关闭
+; [loop.flush-all](#actor-link.loop.flush-all)
+loop.flush-all = () (self, ok bool) {
+    ok = true
+    i <- [0..self.links.len()): {
+        .links[i]: {
+            ok -> {
+                it.want-write() -> {
+
+                    ; 回写必须走 place-match 的 `it = l`：`self.links[i] = l` 会被
+                    ; idxwrite 判成「穿过下标直接写」（下标读是 option，越界会
+                    ; 变成未检查的越界写）。`it = l` 先读完再写，越界走 nil 臂。
+                    l = it
+                    l.flush-out() -> {}
+                    l.closed -> ok = false
+                    it = l
+                }
+            }
+
+            nil || err -> {
+            }
+        }
+    }
+}
+
+; prune: 摘掉已关闭的链路（关闭 fd 并压实表）。
+;
+; 必须在 step 之前调用：poll 里出现 fd=-1 会让循环空转。
+; removed: 摘掉的链路数
+; [loop.prune](#actor-link.loop.prune)
+loop.prune = () (self, removed i64) {
+    removed = 0
+    keep []link = with-cap(.links.len())
+    i <- [0..self.links.len()): {
+        .links[i]: {
+            ok -> {
+
+                ; 注意：这里不能用 `(it.closed) { ... }`——圆括号是**条件循环**
+                ; （while），不是 if；`it` 在循环体里不变，会死循环。分支用
+                ; `{ cond -> ... -> ... }`。
+                {
+                    it.closed -> {
+                        l = it
+                        l.shut()
+                        removed = add-wrap(removed, 1)
+                    }
+
+                    -> keep.push(it)
+                }
+            }
+
+            nil || err -> {
+            }
+        }
+    }
+    removed > 0 -> .links = keep
+}
+
+; ── call / 回执（P1-f） ──
+;
+; cast 与 call 走**同一条**派发路径，区别只在帧类型：
+;
+;   KIND-CAST   → 派发，不回执（结果丢弃）
+;   KIND-CALL   → 派发，回 KIND-REPLY（seq 原样带回）
+;
+; 所以发送侧的差别也只有一件事：call 要等一条 seq 匹配的 REPLY。下面两个
+; 函数就是这半个往返的两端——begin-call 发出去，await-reply 等回来。
+
+; begin-call: 发一条 CALL 并分配请求序号（不等回执）。
+;
+; 序号从 1 起：0 保留给「无请求」（回执帧的 seq 为 0 表示不是回执，或者
+; 是探针帧）。序号回绕不考虑——u64 在任何一个进程生命周期里都发不完。
+; mid: 方法号（0 = 状态探针）
+; body: 载荷
+; seq: 本条请求的序号
+; ok: 是否已入队并写出
+; [link.begin-call](#actor-link.link.begin-call)
+link.begin-call = (mid i64, body []byte) (self, seq u64, ok bool) {
+    seq = 0
+    ok = false
+    .closed -> return
+
+    #{overflow=wrap}
+    ns = .seq + 1: {
+        ok -> it
+
+        ; wrap 模式下 err 不可达；写回原值只为不留空分支
+        -> .seq
+    }
+
+    f = actor-wire.frame{}
+    f.kind = actor-wire.KIND-CALL
+    f.mid = mid
+    f.seq = ns
+
+    ; dst 必须是**对端 id**：worker 的事件循环按 dst 判定「是不是给我的」，
+    ; 缺省的 0 表示根进程，于是这条 CALL 会被当成「要转发给根」而丢弃。
+    f.dst = .peer
+    f.src = actor-route.me-id()
+    eok = .enqueue(f, body)
+    ! eok -> return
+    fok = .flush-out()
+    ! fok -> return
+    .seq = ns
+    seq = ns
+    ok = true
+}
+
+; wait-readable: 等这条链路可读（poll 一个 fd）。
+;
+; 单独封一层而不是内联到 await-reply：await-reply 的循环体里有两处要判
+; 「超时还是可读」，而 poll 的参数是切片——每轮重建两个 1 元素切片比在
+; 调用点展开要干净得多。
+; timeout-ms: 逾时毫秒（-1 = 永久等待，0 = 只轮询）
+; ok: true = 可读（或已出错，调用方随后会在 fill-in 里看到 EOF）
+; [link.wait-readable](#actor-link.link.wait-readable)
+link.wait-readable = (timeout-ms i64) (self, ok bool) {
+    ok = false
+    .closed -> return
+    fds []i64 = with-cap(1)
+    fds.push(.fd)
+    evs []i64 = with-cap(1)
+    evs.push(net.POLLIN)
+    w, _ = net.poll(fds, evs, timeout-ms)
+    ok = w >= 0
+}
+
+; await-reply: 等 seq 匹配的回执，返回它的载荷。
+;
+; 语义与判据：
+;   - 拿到匹配的 REPLY      → ok = true，body 是载荷
+;   - 逾时                  → ok = false（链路仍然可用，只是这次没等到）
+;   - 链路关闭 / 协议违规   → ok = false（链路已置 closed）
+;
+; **不匹配的帧直接丢弃**。P1 是父子直连，链路上只可能有两种帧：回执，或者
+; 子进程主动推的 CAST（探针回显）。后者不是本次请求的答案，留着它没有意义；
+; 等 P5 加路由时这里要换成「入队待派发」，那时代码形状会变，但判据不变。
+;
+; 为什么不缓存「已读到的非匹配帧」：缓存意味着调用方要处理乱序回执，而
+; P1 的链路是 FIFO、一次只有一个在飞的请求。为不存在的并发付代价，不如
+; 等它真出现时再加（那时也该由路由层统一排队，不是链路层）。
+; seq: 要等的请求序号
+; timeout-ms: 逾时毫秒（-1 = 不限，0 = 只轮询一次）
+; body: 回执载荷
+; ok: true = 拿到了这条回执
+; [link.await-reply](#actor-link.link.await-reply)
+link.await-reply = (seq u64, timeout-ms i64) (self, body str, ok bool) {
+    body = ''
+    ok = false
+    .closed -> return
+
+    inf = timeout-ms < 0
+    deadline = 0
+    ! inf -> deadline = add-wrap(time.now-ms(), timeout-ms)
+
+    (1) {
+        f, bd, st = .take-frame()
+        st == 1 -> {
+            {
+                f.kind == actor-wire.KIND-REPLY && f.seq == seq -> {
+                    body = bd
+                    ok = true
+                    return
+                }
+
+                ; 非本次请求的帧：丢弃（见上面的「不匹配的帧直接丢弃」）
+                -> {
+                }
+            }
+        }
+        st == -1 -> {
+            .closed = true
+            return
+        }
+
+        ; st == 0：字节还不够，等下一次可读
+        rem = -1
+        ! inf -> {
+            rem = sub-wrap(deadline, time.now-ms())
+            rem <= 0 -> return
+        }
+        rok = .wait-readable(rem)
+        ! rok -> return
+        .fill-in() -> {}
+        .closed -> return
+    }
+}

@@ -1,0 +1,406 @@
+; actor-pump — 阻塞调用期间的转发泵信箱
+;
+; 问题：`h.get()` 会阻塞当前进程。如果阻塞期间不读链路，**整棵子树的流量都会
+; 卡住** —— 父进程可能正等着一条要经过我转发的回执（设计 §3.4）。
+;
+; 所以 call 的等待循环要 poll **所有**链路，而不只是自己那条：
+;
+;   帧是给我的回执   → 返回
+;   帧不是给我的     → 路由转发（只搬帧，不执行用户代码）
+;   帧是给我的其它消息 → 压进本模块的信箱，回外层事件循环再处理
+;
+; 为什么必须入队而不是「就地执行」：一次 handler 是原子的（设计 §3.3/§3.4
+; 「不重入」）。阻塞期间跑别人的 handler，会把「用户方法体执行期间状态不变」
+; 这条前提打破，而调用方此时正拿着半截状态等回执。
+;
+; 为什么必须入队而不是「留着不读」：帧一旦 read 出来就已经从内核缓冲消失，
+; 不存下来就是丢消息。而「先窥探再决定读不读」需要 MSG_PEEK，等于给每一帧
+; 加一次系统调用，且仍解决不了「读出来之后放哪」。
+;
+; 🔴 两个函数叫 put / take 而不是 push / pop：`push`/`pop` 是容器的内建方法名，
+; 即使写成 `actor-pump.pop(...)` 限定形式，checker 也会先命中内建（实测
+; `f, b, lk, ok = actor-pump.pop()` 报「function returns 1 value(s) but 4
+; target(s) provided」）—— 而内建 pop 返回 `?t`，于是取帧永远拿到 nil。
+;
+; 队列是**进程内单例**（每个进程一份，与 actor-route 的链路表同构）：
+; 事件循环只有一个，阻塞点只有一个，所以不需要按链路分队列。
+;
+; 背压（设计 §5.5）：队列有字节上限。超限时 call 退回「只等自己那条链路」，
+; 别的链路上的帧留在内核缓冲里 —— 压力沿树反向传播到源头，**不丢消息**。
+; 超限的粒度是帧：一帧进来之前不知道它多大，所以允许超出上限一帧。
+
+; 队列容量（帧）。上限同时由字节预算约束，这个数字只是「数组不越界」。
+QCAP = 256
+
+; 信箱字节上限。设计 §5.5 的默认值 64 MiB。
+;
+; ⚠️ 这里用的是**默认值**，不是 actor.opts{mailbox-bytes}：opts 在 spawn 侧，
+; worker 只收到 state-blob，看不到自己的 opts。按 actor 配置需要把 opts 也
+; 编进 HELLO（P3 后续），现在先用统一默认值 —— 一个不准的上限远好过没有上限。
+MAILBOX-BYTES = 67108864
+
+; 队首下标（环形）。Q-N = 0 时无意义，下一次 push 会重算。
+Q-HEAD = 0
+
+; 队列里现有帧数。
+Q-N = 0
+
+; 队列占用的字节数（帧头 + 载荷）。只统计**入队时**的大小；pop 之后不回落
+; 到「实际内存」——见 pop 的注释。
+Q-BYTES = 0
+
+; 三条平行数组：链路、48 字节帧头、载荷。
+;
+; 存帧头而不是整个 frame 结构：parse-frame 是唯一解帧入口，存结构就要多一套
+; 「结构 → 数组」的字段搬运，而搬运一旦漏一个字段就是静默错帧。
+Q-LINK [256]fd
+Q-HEADB [256]str
+Q-BODY [256]str
+
+; inc1: x + 1，溢出回绕。
+;
+; 单独封一层是因为本模块的 push/pop 里还有 place-match，而**内联**
+; `expr: { ok -> it }` 会让同一函数里后续的 place-match 把 `it` 判成 `?T`
+; （见 actor-route.dec1 的注释）。把带 `it` 的块挪进独立函数就切断了污染。
+; x: 原值
+; y: x + 1
+; [actor-pump.inc1](#actor-pump.inc1)
+inc1 = (x i64) (y i64) {
+
+    #{overflow=wrap}
+    y = x + 1: {
+        ok -> it
+
+        -> x
+    }
+}
+
+; add2: a + b，溢出回绕。
+; a: 左操作数
+; b: 右操作数
+; s: 和
+; [actor-pump.add2](#actor-pump.add2)
+add2 = (a i64, b i64) (s i64) {
+
+    #{overflow=wrap}
+    s = a + b: {
+        ok -> it
+
+        -> a
+    }
+}
+
+; sub2: a - b，溢出回绕。
+; a: 左操作数
+; b: 右操作数
+; d: 差
+; [actor-pump.sub2](#actor-pump.sub2)
+sub2 = (a i64, b i64) (d i64) {
+
+    #{overflow=wrap}
+    d = a - b: {
+        ok -> it
+
+        -> 0
+    }
+}
+
+; depth: 信箱里现有帧数。
+;
+; 事件循环用它判断「有没有暂存的帧要优先派发」——有就绝不去 poll，否则
+; 暂存的帧会被新到的帧插队，跨链路的到达顺序就乱了。
+; n: 帧数
+; [actor-pump.depth](#actor-pump.depth)
+depth = () (n i64) {
+    n = Q-N
+}
+
+; full: 信箱是否已达字节上限（背压判据）。
+; v: true = 已满，call 应退回「只等自己那条链路」
+; [actor-pump.full](#actor-pump.full)
+full = () (v bool) {
+    v = Q-BYTES >= MAILBOX-BYTES
+}
+
+; set-limit: 改信箱字节上限。
+;
+; 只给测试用。正常上限是 64 MiB —— 要把它填满需要几十万帧，验收档付不起；
+; 把上限调到 1 字节，一帧入队就满，退化分支立刻可测。
+;
+; 🔴 传 0 无效：模块级变量写**字面量 0**会被当成死存储消掉（见 actor-chain
+; 的 clear-wait）。要「无上限」请传 1 以上的值，本函数不提供 0 语义。
+; n: 新的字节上限
+; [actor-pump.set-limit](#actor-pump.set-limit)
+set-limit = (n i64) {
+    MAILBOX-BYTES = n
+}
+
+; note-overflow: 记一次背压退化（计数在 actor-stats）。
+;
+; 单独封一层而不是就地 `actor-stats.bump-degraded()`：调用点在 next-link 的
+; 条件块里，而条件块里只该调「自己会写全局」的函数 —— 这一层是那个约定
+; 的落点，将来加 trace 也改这里一处。
+; [actor-pump.note-overflow](#actor-pump.note-overflow)
+note-overflow = () {
+    actor-stats.bump-degraded()
+}
+
+; overflows: 读累计退化次数（0 = 一次都没退化过）。
+;
+; 转发到 actor-stats：计数的唯一所有者是那里，这里不留第二份，免得两处
+; 计数在重构后悄悄背道而驰。
+; n: 次数
+; [actor-pump.overflows](#actor-pump.overflows)
+overflows = () (n i64) {
+    n = actor-stats.degraded()
+}
+
+; bytes: 信箱当前占用字节数。
+; n: 字节数
+; [actor-pump.bytes](#actor-pump.bytes)
+bytes = () (n i64) {
+    n = Q-BYTES
+}
+
+; put: 把一帧放进信箱（FIFO）。
+;
+; 只接受「已经读出来、但不该现在执行」的帧。写满时返回 false，调用方
+; （call）在写满之前就会因为 full() 退回单链路等待，所以这里的 false 是
+; 「竞态兜底」，不是正常路径。
+; lk: 这帧来自哪条链路（回执要沿它回去）
+; fr: 帧头
+; body: 载荷（会被复制进队列）
+; ok: 是否入队
+; [actor-pump.put](#actor-pump.put)
+put = (lk fd, fr actor-wire.frame, body str) (ok bool) {
+    ok = false
+    Q-N >= QCAP -> return
+    empty []byte = with-cap(0)
+    hb = actor-wire.encode-frame(fr, empty).to-str()
+
+    ; 🔴 先把「能不能写」算成一个局部 bool，再在**函数顶层**写全局。
+    ; 实测把 `Q-N = inc1(Q-N)` 放在 `hb: { ok -> { ... } }` 这个嵌套块里，
+    ; 赋值不生效（函数返回 true，但 depth() 仍是 0，下一帧就被当成「队列空」）。
+    ; 模块级变量在条件块里的写入会落到临时槽 —— 这是 MIR 槽分配的老问题，
+    ; 不是语义问题。条件块里只许读、只许写局部。
+    good = false
+    hb: {
+        ok -> good = true
+
+        nil || err -> {
+        }
+    }
+    ! good -> return
+
+    ; 环形的尾部下标：HEAD + N 最多 511，减一次 QCAP 就够，不用取模
+    j = add2(Q-HEAD, Q-N)
+    j >= QCAP -> j = sub2(j, QCAP)
+    Q-LINK[j]: {
+        ok -> it = lk
+
+        -> _
+    }
+    Q-HEADB[j]: {
+        ok -> it = hb
+
+        -> _
+    }
+    Q-BODY[j]: {
+        ok -> it = body
+
+        -> _
+    }
+    Q-N = inc1(Q-N)
+    Q-BYTES = add2(Q-BYTES, add2(hb.len-bytes(), body.len-bytes()))
+    actor-stats.bump-queued()
+    actor-trace.frame('queue', fr.kind, fr.src, fr.dst, fr.mid, fr.seq, lk, body.len-bytes())
+    ok = true
+}
+
+; take: 取出队首一帧。
+;
+; 🔴 取完**不清空**槽位：`hb = it` / `bd = it` 已经把值搬出来，再写 `it = ''`
+; 会撞上「使用已移动的值」。代价是槽位保留上一轮的 str 直到被覆盖 —— 上限
+; 就是队列本身（≤ QCAP 帧、≤ MAILBOX-BYTES），不是泄漏。
+; fr: 帧头
+; body: 载荷（拥有所有权）
+; lk: 来自哪条链路（-1 = 队列为空）
+; ok: 是否取到
+; [actor-pump.take](#actor-pump.take)
+take = () (fr actor-wire.frame, body str, lk fd, ok bool) {
+    fr = actor-wire.frame{}
+    body = ''
+    lk = -1
+    ok = false
+    Q-N <= 0 -> return
+    i = Q-HEAD
+
+    ; 🔴 直接写进 lk，不要经 `lv = -1` 中转：`lv` 会被推断成 i64，而 `lk` 是 fd，
+    ; `lk = lv` 报「cannot assign i64 value to fd variable」。`fd` 只接受 `-1`
+    ; 这个**字面量**哨兵，不接受「装着 -1 的 i64 变量」。
+    Q-LINK[i]: {
+        ok -> lk = it
+
+        -> _
+    }
+    hb = ''
+    Q-HEADB[i]: {
+        ok -> hb = it
+
+        -> _
+    }
+    bd = ''
+    Q-BODY[i]: {
+        ok -> bd = it
+
+        -> _
+    }
+    Q-BYTES = sub2(Q-BYTES, add2(hb.len-bytes(), bd.len-bytes()))
+    Q-HEAD = inc1(Q-HEAD)
+    Q-HEAD >= QCAP -> Q-HEAD = 0
+    Q-N = sub2(Q-N, 1)
+    body = bd
+    fr, ok = actor-wire.parse-frame(hb.bytes())
+}
+
+; wait-own: 等这一条链路可读。
+;
+; 与 actor-send.wait-readable 同形，但放在本模块是为了不让 actor-send 与
+; actor-pump 互相引用（模块图必须无环）。
+; f: 链路
+; timeout-ms: 逾时毫秒（-1 = 永久，0 = 只轮询）
+; ok: true = 可读（或已出错，调用方随后会在 read-frame 里看到 EOF）
+; [actor-pump.wait-own](#actor-pump.wait-own)
+wait-own = (f fd, timeout-ms i64) (ok bool) {
+    ok = false
+    fds []i64 = with-cap(1)
+    fds.push(f)
+    evs []i64 = with-cap(1)
+    evs.push(net.POLLIN)
+    w, _ = net.poll(fds, evs, timeout-ms)
+    ok = w >= 0
+}
+
+; next-link: 从链路取一帧（**不看信箱**）。
+;
+; 这是 call 的唯一取帧入口。为什么 call 不能走信箱：
+;
+;   call 阻塞期间读到「给我但不是回执」的帧，正确处置是入队等外层处理。
+;   如果取帧入口本身先弹信箱，它会把刚 push 进去的那一帧再弹出来 ——
+;   弹、推、弹、推，永远读不到自己的回执。这个自旋不报错、不超时（每轮
+;   都「有帧可读」），只会把 CPU 烧满，是最难查的一类。
+;
+; 所以判据是**方向**：信箱只给事件循环（它是「延后执行」的队列），
+; call 只读链路（它是「正在等的东西」）。
+;
+; own: 正在等回执的链路（0 = 无偏好，全部链路都读）
+; timeout-ms: 逾时毫秒（-1 = 永久）
+; fr: 帧头
+; body: 载荷
+; lk: 帧来自哪条链路（-1 = poll 失败）
+; ok: 是否取到完整一帧
+; [actor-pump.next-link](#actor-pump.next-link)
+next-link = (own fd, timeout-ms i64) (fr actor-wire.frame, body str, lk fd, ok bool) {
+    fr = actor-wire.frame{}
+    body = ''
+    lk = -1
+    ok = false
+
+    ; 背压：信箱满了就不再读别的链路，让压力回到发送方（设计 §5.5）
+    degrade = false
+    own != 0 -> degrade = full()
+    degrade -> {
+        note-overflow()
+        rok = wait-own(own, timeout-ms)
+        ! rok -> return
+        lk = own
+        fr, body, ok = actor-wire.read-frame(own)
+        return
+    }
+
+    ; 逾时按**绝对截止时刻**算，不按「每轮重给一份 timeout」。
+    ;
+    ; 为什么要有循环：节点事件（accept / 中转一帧）处理完就必须继续等，
+    ; 但它们**不是**调用方要的帧。若每轮都把 timeout-ms 原样传回去，一次
+    ; 「对端不停发跨节点帧」的调用就会把逾时无限延长 —— 逾时是调用方唯一
+    ; 的兜底，被悄悄延长等于没有。
+    inf = timeout-ms < 0
+    deadline = 0
+    ! inf -> {
+
+        #{overflow=wrap}
+        deadline = time.now-ms() + timeout-ms
+    }
+
+    (1) {
+        rem = -1
+        ! inf -> {
+
+            #{overflow=wrap}
+            rem = deadline - time.now-ms()
+            rem <= 0 -> return
+        }
+        idx, wok = actor-route.wait(rem)
+        ! wok -> return
+        f = actor-route.link-at(idx)
+
+        ; 监听端点：接受一条入站对等链路，然后继续等业务帧。
+        isl = actor-node.is-listen-fd(f)
+        isl -> {
+            actor-node.accept-one()
+            continue
+        }
+
+        ; 对等节点链路：读一帧并**就地**决定去路。
+        ;
+        ; 只有「dst 就是我」的帧才交给调用方；其余（给子树、给别的节点）
+        ; 由 actor-node.deliver 内部转发掉。这条纪律让上层永远看不到节点
+        ; 的存在 —— 主循环照旧只处理「给我的帧」，不必认识 dst-node。
+        isn = actor-node.is-node-fd(f)
+        isn -> {
+            g, bd, to-me, live = actor-node.deliver(f)
+            ! live -> {
+                _, dropped = actor-node.drop-fd(f)
+                continue
+            }
+            to-me -> {
+                fr = g
+                body = bd
+                lk = f
+                ok = true
+                return
+            }
+            continue
+        }
+
+        lk = f
+        fr, body, ok = actor-wire.read-frame(lk)
+        return
+    }
+}
+
+; recv: 事件循环的取帧入口 —— 先信箱，空了才读链路。
+;
+; 信箱非空就必须先派发它：那些帧比新到的帧**先到**，先读链路等于让新帧
+; 插队，跨链路的到达顺序就乱了。
+;
+; lk < 0 表示 poll 本身失败（不是链路断）；lk >= 0 且 ok=false 表示那条链路
+; 断了 —— 两者语义完全不同，调用方必须分开处理（上行断 = 孤儿，子链路断 =
+; 回收子进程）。
+; timeout-ms: 逾时毫秒（-1 = 永久）
+; fr: 帧头
+; body: 载荷
+; lk: 帧来自哪条链路（-1 = poll 失败）
+; ok: 是否取到完整一帧
+; [actor-pump.recv](#actor-pump.recv)
+recv = (timeout-ms i64) (fr actor-wire.frame, body str, lk fd, ok bool) {
+    fr = actor-wire.frame{}
+    body = ''
+    lk = -1
+    ok = false
+    Q-N > 0 -> {
+        fr, body, lk, ok = take()
+        return
+    }
+    fr, body, lk, ok = next-link(0, timeout-ms)
+}

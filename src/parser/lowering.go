@@ -230,55 +230,72 @@ func (p *Parser) lowerProgram(prog *Program) {
 	l.walk(reflect.ValueOf(prog))
 }
 
-// applyEntityTemplates 收集顶层模板（`coroutine(...)` / `actor(...)`）并把
-// `coroutine` 的配置贴到用到它的每个 `co` 上。
+// applyEntityTemplates 收集顶层 `actor(...)` 模板，并把 `coroutine` 绑定折叠成
+// spawn 策略贴到用到它的每个 `co` 上。
 //
-// 为什么不在解析时做：模板可能声明在 `co` 之后（Nolang 不要求声明先于使用），
-// 而 `co` 是表达式、解析时就已定形。放到 LowerSurface 里做两遍 —— 先扫顶层
-// 收集模板，再走一遍整棵树给 CoExpression 打标记 —— 顺序就无关了。
+// 为什么不在解析时做：配置可能声明在 `co` 之后（Nolang 不要求声明先于使用），
+// 而 `co` 是表达式、解析时就已定形。放到 LowerSurface 里做两遍 —— 先按作用域
+// 收集，再走一遍整棵树给 CoExpression 打标记 —— 顺序就无关了。
 //
-// 目前只消费 `cancel-on-leave` 一项：它是唯一会改变**代码形状**的配置（组尾
-// 多插一条 cancel）。其余键（`name` / `stack-bytes`）是诊断与保留项，不产生
-// 节点。actor 模板本身不在这里消费，它由 expandActorGroup 读取。
+// 配置可以写在顶层，也可以写在 `awy { ... }` / 函数体等任意块里。后者是组内
+// 局部绑定，名字可以小写。解析时按**就近作用域**查：同层有就取同层的，没有
+// 再向外回退。两个组各写一个同名 `feed` 不会互相串台（旧实现是一张全局
+// map[string]config，后者会覆盖前者）。
+//
+// `coroutine` 自 2026-12-09 起不再是 parser 特例（没有 EntityDeclStatement），
+// 它就是 std/async.no 里的一个 struct + 构造器，`feed = coroutine({ timeout: 5000 })`
+// 是一条普通绑定。这里额外做的是**按字面量折叠**：读实参、写策略、零运行期开销。
+// actor 模板本身不在这里消费，它由 expandActorGroup 读取。
 func (p *Parser) applyEntityTemplates(prog *Program) {
 	if prog == nil {
 		return
 	}
-	cancelOnLeave := map[string]bool{}
 	p.entityTemplates = map[string]*EntityDeclStatement{}
 	for _, st := range prog.Statements {
-		ed, ok := st.(*EntityDeclStatement)
-		if !ok || ed.Name == nil {
+		s, ok := st.(*EntityDeclStatement)
+		if !ok || s.Name == nil {
 			continue
 		}
-		if prev, dup := p.entityTemplates[ed.Name.Value]; dup {
-			p.errorf(ed.Token, "entdup01", "E_ENTITY_DUP",
-				"'%s' is already declared as a %s template", ed.Name.Value, prev.Kind)
+		if prev, dup := p.entityTemplates[s.Name.Value]; dup {
+			p.errorf(s.Token, "entdup01", "E_ENTITY_DUP",
+				"'%s' is already declared as a %s template", s.Name.Value, prev.Kind)
 			continue
 		}
-		p.entityTemplates[ed.Name.Value] = ed
-		if ed.Kind != "coroutine" {
-			continue
-		}
-		for _, it := range ed.Config {
-			if it.Key != "cancel-on-leave" {
-				continue
-			}
-			bl, isBool := it.Value.(*BooleanLiteral)
-			if !isBool {
-				p.errorf(it.Token, "entcfg1d", "E_ENTITY_UNKNOWN_CONFIG",
-					"'cancel-on-leave' takes true or false")
-				continue
-			}
-			if bl.Value {
-				cancelOnLeave[ed.Name.Value] = true
-			}
-		}
+		p.entityTemplates[s.Name.Value] = s
 	}
-	if len(cancelOnLeave) == 0 {
-		return
-	}
+	p.resolveCoroutineConfigs(prog)
+}
+
+// coroutineConfigScope 是一层作用域里的配置表（名字 → 折叠后的策略）。
+type coroutineConfigScope map[string]coroutineConfig
+
+// resolveCoroutineConfigs 带作用域栈地走整棵 AST：进入 Program / BlockStatement
+// 时先把**该层直接语句**里的 coroutine 配置全部折好（所以声明写在 `co` 后面也
+// 能生效），离开时出栈；遇到 `co <name>` 从栈顶往外查第一个同名配置。
+func (p *Parser) resolveCoroutineConfigs(prog *Program) {
 	visited := map[uintptr]bool{}
+	var scopes []coroutineConfigScope
+
+	collect := func(stmts []Statement, scope coroutineConfigScope) {
+		for _, st := range stmts {
+			s, ok := st.(*LetStatement)
+			if !ok || s.Name == nil {
+				continue
+			}
+			if cfg, ok := p.foldCoroutineConfig(s); ok {
+				scope[s.Name.Value] = cfg
+			}
+		}
+	}
+	lookup := func(name string) (coroutineConfig, bool) {
+		for i := len(scopes) - 1; i >= 0; i-- {
+			if cfg, hit := scopes[i][name]; hit {
+				return cfg, true
+			}
+		}
+		return coroutineConfig{}, false
+	}
+
 	var walk func(v reflect.Value)
 	walk = func(v reflect.Value) {
 		if !v.IsValid() {
@@ -294,12 +311,27 @@ func (p *Parser) applyEntityTemplates(prog *Program) {
 				return
 			}
 			visited[ptr] = true
-			if co, ok := v.Interface().(*CoExpression); ok && co.Name != nil {
-				if cancelOnLeave[co.Name.Value] {
-					co.CancelOnLeave = true
+			scopeNode := false
+			switch n := v.Interface().(type) {
+			case *Program:
+				scopes = append(scopes, coroutineConfigScope{})
+				collect(n.Statements, scopes[len(scopes)-1])
+				scopeNode = true
+			case *BlockStatement:
+				scopes = append(scopes, coroutineConfigScope{})
+				collect(n.Statements, scopes[len(scopes)-1])
+				scopeNode = true
+			case *CoExpression:
+				if n.Name != nil {
+					if cfg, hit := lookup(n.Name.Value); hit {
+						n.TimeoutMs = cfg.timeoutMs
+					}
 				}
 			}
 			walk(v.Elem())
+			if scopeNode {
+				scopes = scopes[:len(scopes)-1]
+			}
 		case reflect.Interface:
 			if v.IsNil() {
 				return
@@ -320,6 +352,117 @@ func (p *Parser) applyEntityTemplates(prog *Program) {
 		}
 	}
 	walk(reflect.ValueOf(prog))
+}
+
+// coroutineConfig 是 `coroutine({ timeout: ... })` 折叠出来的策略。
+type coroutineConfig struct {
+	timeoutMs int64
+}
+
+// IsCoroutineConfigCall reports whether an expression is a call to the
+// `coroutine` config constructor, in either spelling:
+//
+//	coroutine(<struct literal>)       ; 裸名，靠 global.no 的 @ std/async.coroutine 别名
+//	async.coroutine(<struct literal>) ; 模块限定
+//
+// Exported because the checker has to agree with the folding below: `co <name>`
+// is only meaningful when `name` is one of these bindings, and the two sides
+// drifting apart would either reject valid code or accept a silent no-op.
+func IsCoroutineConfigCall(e Expression) bool {
+	call, ok := e.(*CallExpression)
+	if !ok {
+		return false
+	}
+	switch fn := call.Function.(type) {
+	case *Identifier:
+		return fn.Value == "coroutine"
+	case *DotExpression:
+		recv, ok := fn.Receiver.(*Identifier)
+		return ok && recv.Value == "async" && fn.Property == "coroutine"
+	}
+	return false
+}
+
+// foldCoroutineConfig 把 `feed = coroutine({ timeout: <int> })` 折叠成 spawn 策略。
+//
+// 实参**必须**是字面量：策略决定生成什么代码（spawn 点写不写 deadline），
+// 运行期再算就等于白付一次取值加一次分支。这也让 `feed` 在编译期就完全确定，
+// 不占用运行期存储。
+//
+// 形参是一个 struct（`{ timeout: ... }`），字段具名 —— 以后加选项时调用点不会
+// 错位，折叠端按字段名取值，与字段顺序无关。裸花括号的型别由构造器形参推出。
+//
+// 返回值 ok=false 表示「这条绑定不是 coroutine 配置」，调用方静默跳过；实参
+// 形态不对则报错 —— 那是用户想写配置却写错了，不能静默丢。
+func (p *Parser) foldCoroutineConfig(s *LetStatement) (coroutineConfig, bool) {
+	var cfg coroutineConfig
+	if s == nil || s.Name == nil {
+		return cfg, false
+	}
+	call, ok := s.Value.(*CallExpression)
+	if !ok || !IsCoroutineConfigCall(s.Value) {
+		return cfg, false
+	}
+	if len(call.Arguments) != 1 {
+		p.errorf(call.Token, "c0cfg1a1", "E_COROUTINE_CONFIG",
+			"'coroutine' takes 1 argument: coroutine({ timeout: ... })")
+		return cfg, false
+	}
+	sl, ok := call.Arguments[0].(*StructLiteral)
+	if !ok {
+		p.errorf(call.Token, "c0cfg1a2", "E_COROUTINE_CONFIG",
+			"'coroutine' argument must be a literal struct shape '{ timeout: ... }'")
+		return cfg, false
+	}
+	// 「自動適應形狀」：裸 `{ timeout: 30 }` 解析成 Type 为空的 StructLiteral。
+	// 这里按构造器的形参类型补上 `async.coroutine-opts`（用模块限定名，避免
+	// 用户模块里没有同名 type 时 checker 报未定义）。补完再让下游照常走，
+	// checker / HIR / codegen 看到的都是带完整型別的 StructLiteral。
+	// 显式写 `coroutine-opts{...}` / `async.coroutine-opts{...}` 也接受。
+	if sl.Type == "" {
+		sl.Type = "async.coroutine-opts"
+	} else if !isCoroutineOptsType(sl.Type) {
+		p.errorf(sl.Token, "c0cfg1a6", "E_COROUTINE_CONFIG",
+			"'coroutine' argument must be a literal struct shape with only a 'timeout' field")
+		return cfg, false
+	}
+	// 空字面量 `{}` 合法：等价于 timeout = 0（不限时）。
+	for _, f := range sl.Fields {
+		if f == nil {
+			continue
+		}
+		if f.Name != "timeout" {
+			p.errorf(f.Token, "c0cfg1a5", "E_COROUTINE_CONFIG",
+				"unknown coroutine config field '%s' (only 'timeout' exists)", f.Name)
+			return cfg, false
+		}
+		// `-1` 到达这里是 PrefixExpression（词法器从不产出负字面量），所以先单独
+		// 认一次，否则用户看到的是「必须是整数字面量」——而它确实是字面量，问题
+		// 只在于不能为负。
+		if px, ok := f.Value.(*PrefixExpression); ok {
+			if _, isInt := px.Right.(*IntegerLiteral); isInt && px.Operator == "-" {
+				p.errorf(f.Token, "c0cfg1a4", "E_COROUTINE_CONFIG",
+					"'coroutine timeout' must not be negative (0 = no timeout)")
+				return cfg, false
+			}
+		}
+		il, ok := f.Value.(*IntegerLiteral)
+		if !ok {
+			p.errorf(f.Token, "c0cfg1a3", "E_COROUTINE_CONFIG",
+				"'coroutine timeout' must be an integer literal")
+			return cfg, false
+		}
+		cfg.timeoutMs = il.Value
+	}
+	return cfg, true
+}
+
+// isCoroutineOptsType 认 `coroutine-opts{ ... }` 的两种拼写：
+//
+//	coroutine-opts        ; 裸名，靠 global.no 的 @ std/async.coroutine-opts 别名
+//	async.coroutine-opts  ; 模块限定
+func isCoroutineOptsType(t string) bool {
+	return t == "coroutine-opts" || t == "async.coroutine-opts"
 }
 
 // renameGroupBindings 实现设计文档 §6 的「组内绑定不外泄」：
@@ -401,8 +544,10 @@ func (p *Parser) collectGroupNames(root interface{}, record func(*Identifier)) {
 				record(n.Name)
 				return
 			case *CoExpression:
-				record(n.Name)
-				// 块形式 `co j { ... }` 里可能还有嵌套的 co：继续走。
+				// `co <name>` 的名字自 2026-12-09 起是**组外的用户绑定**
+				// （`feed = coroutine(...)` 的 coroutine 配置），不是组内
+				// 句柄名：它不参与 alpha 重命名，否则配置折叠会对不上名字，
+				// 而且会把组外的变量引用改坏。块形式里仍可能有 `ac`，继续走。
 				walk(v.Elem())
 				return
 			case *BlockStatement:
@@ -677,6 +822,10 @@ func (p *Parser) expandActorGroup(bs *BlockStatement) {
 				p.errorf(as.Template.Token, "entmiss1", "E_ENTITY_UNKNOWN_TEMPLATE",
 					"unknown entity template '%s'", as.Template.Value)
 			} else if tmpl.Kind != "actor" {
+				// 2026-12-09 起 entityTemplates 只可能装 actor 声明（coroutine
+				// 已是 std 的 struct + 编译期折叠），所以这一支当前不可达。
+				// 保留它是给「以后再引入第三种实体模板」留一道闸：那时候
+				// `ac` 拿到非 actor 的模板必须报错，而不是静默摊平。
 				p.errorf(as.Template.Token, "entkind1", "E_ENTITY_UNKNOWN_TEMPLATE",
 					"'%s' is a %s template; 'ac' needs an 'actor' template",
 					as.Template.Value, tmpl.Kind)

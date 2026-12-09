@@ -676,12 +676,35 @@ func isCharOrUntypedValue(expr parser.Expression, varTypes map[string]string) bo
 // validateDuplicates checks for duplicate variable declarations
 func validateDuplicates(program *parser.Program) error {
 	seen := make(map[string]bool)
+	moduleVals := collectModuleValueBindings(program)
 	for _, stmt := range program.Statements {
-		if err := validateStmtDuplicates(program.Sem, stmt, seen); err != nil {
+		if err := validateStmtDuplicates(program.Sem, stmt, seen, moduleVals); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// collectModuleValueBindings 收集頂層**值綁定**的名字（排除函數字面量）。
+//
+// 頂層 `G = v` 是「對模組存儲 G 的賦值」，不是宣告：首次出現即定義，後續出現
+// 一律是重新賦值（與函式體內的 `g = v` 完全同義）。MIR 的全局回寫門
+// （docs/design/NOLANG-OWNERSHIP-MODEL.md §1.3.2）把這些寫進 @G。若本檢查把它
+// 當宣告，同一份源碼裡連寫兩句 `GSTR = a` / `GSTR = b` 就報 duplicate variable
+// （sm7rjfcm）——語法合法、MIR 也處理得了，屬誤報。頂層與函式體內同口徑放行。
+func collectModuleValueBindings(program *parser.Program) map[string]bool {
+	names := make(map[string]bool)
+	for _, stmt := range program.Statements {
+		ls, ok := stmt.(*parser.LetStatement)
+		if !ok || ls.Name == nil {
+			continue
+		}
+		if _, isFunc := ls.Value.(*parser.FunctionLiteral); isFunc {
+			continue
+		}
+		names[ls.Name.Value] = true
+	}
+	return names
 }
 
 // dupGlobalDecl 記錄一個頂層可變綁定的首次出現位置，供跨模塊重名診斷定位。
@@ -753,13 +776,15 @@ func validateCrossModuleDuplicateGlobals(merged *parser.Program) []checker.Valid
 	return results
 }
 
-func validateStmtDuplicates(sem *parser.SemanticContext, stmt parser.Statement, seen map[string]bool) error {
+func validateStmtDuplicates(sem *parser.SemanticContext, stmt parser.Statement, seen map[string]bool, moduleVals map[string]bool) error {
 	switch s := stmt.(type) {
 	case *parser.LetStatement:
 		// In nolang, first assignment is definition, subsequent are reassignments
 		// Check for duplicates when:
 		//   1. There's an explicit type annotation in source (e.g., `i i64 = 0`), OR
 		//   2. The name follows uppercase constant convention (e.g., `A = 0`, `SBOX = 1`)
+		// — UNLESS the name is an existing module-level value binding (see below):
+		// re-assigning it is a store into the single module slot, not a new variable.
 		// Parser-inferred types (Type.Token position == Name.Token position) are treated as
 		// "no explicit annotation" — but uppercase constants still trigger duplicate detection.
 		hasExplicitType := s.Type != nil
@@ -804,6 +829,20 @@ func validateStmtDuplicates(sem *parser.SemanticContext, stmt parser.Statement, 
 		if !hasExplicitType && !isConst {
 			return nil
 		}
+		// 模組值綁定的重新賦值不是宣告。名字已在頂層宣告為值綁定 ⇒ 這句是對那個
+		// 模組存儲的**重新賦值**（首次賦值即定義，後續即寫回），不是又宣告了一個
+		// 同名變數（模組存儲只有一份，MIR 的全局回寫門按 global-style 名字 / main
+		// 判定）。缺少這一條時，連寫兩句 `GSTR = a` / `GSTR = b` 會報 duplicate
+		// variable（sm7rjfcm），而它正是「先算再覆寫」最自然的寫法。頂層同理：
+		// `GN = 0` 之後 `GN = 100` 是對同一個全域槽的兩次賦值。
+		//
+		// 兩處刻意收窄：
+		//   - 只認無顯式型別的寫法：`GSTR str = 'x'` 使用者明確寫了型別，兩遍仍報
+		//     （顯式型別重複算「重複宣告」，duplicates_test.go 釘住）；
+		//   - 只認頂層真的宣告過的名字：函式內首次出現的 `SBOX = 1` 不在此列。
+		if !hasExplicitType && moduleVals[s.Name.Value] {
+			return nil
+		}
 		// 使用複合 key：name + "\x00" + platformKey（無平台註解則 suffix 為空）
 		// 同名 + 同平台才算衝突；不同平台或通用 vs 平台特定不衝突
 		sPlatformKeys := sem.PlatformKeysOf(s)
@@ -843,21 +882,21 @@ func validateStmtDuplicates(sem *parser.SemanticContext, stmt parser.Statement, 
 		if s.Body != nil {
 			bodySeen := make(map[string]bool)
 			for _, bStmt := range s.Body.Statements {
-				if err := validateStmtDuplicates(sem, bStmt, bodySeen); err != nil {
+				if err := validateStmtDuplicates(sem, bStmt, bodySeen, moduleVals); err != nil {
 					return err
 				}
 			}
 		}
 	case *parser.BlockStatement:
 		for _, bStmt := range s.Statements {
-			if err := validateStmtDuplicates(sem, bStmt, seen); err != nil {
+			if err := validateStmtDuplicates(sem, bStmt, seen, moduleVals); err != nil {
 				return err
 			}
 		}
 	case *parser.ForStatement:
 		if s.Body != nil {
 			for _, bStmt := range s.Body.Statements {
-				if err := validateStmtDuplicates(sem, bStmt, seen); err != nil {
+				if err := validateStmtDuplicates(sem, bStmt, seen, moduleVals); err != nil {
 					return err
 				}
 			}
@@ -871,6 +910,7 @@ func validateStmtDuplicates(sem *parser.SemanticContext, stmt parser.Statement, 
 // execute zero iterations, such variables would be undef at the point of use,
 // leading to undefined behavior (e.g. infinite loops after LLVM optimization).
 func validateLoopScopedVars(program *parser.Program) error {
+	moduleVals := collectModuleValueBindings(program)
 	for _, stmt := range program.Statements {
 		if fd, ok := stmt.(*parser.FunctionDefinition); ok && fd.Body != nil {
 			// Pre-populate definedBeforeLoop with all function parameters and
@@ -884,6 +924,13 @@ func validateLoopScopedVars(program *parser.Program) error {
 				if r.Name != "" {
 					preDefined[r.Name] = true
 				}
+			}
+			// 頂層值綁定在函式進入前就有初值：迴圈裏的 `G = v` 是給模塊存儲
+			// 重新賦值（MIR 的全局回寫門），不是「在迴圈內宣告」——它有初值，
+			// 循環 0 次也讀得到。少了這一條，`1 * { GSTR = s }` 後面讀 GSTR
+			// 會誤報 sjuueqqo。
+			for name := range moduleVals {
+				preDefined[name] = true
 			}
 			if err := validateLoopScopedStmts(fd.Body.Statements, preDefined); err != nil {
 				return err

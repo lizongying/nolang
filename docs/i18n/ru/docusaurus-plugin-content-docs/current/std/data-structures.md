@@ -239,7 +239,7 @@ yes = s.full()
 s.clear()
 ```
 
-### collection/link — универсальный двусвязный список
+### collection/linked-list — универсальный двусвязный список
 
 Двусвязный список на основе пула узлов массива фиксированной длины; значения предоставляются получателем `[n]t`:
 
@@ -247,13 +247,13 @@ s.clear()
 buf [128]i64
 nxt [128]i64
 prv [128]i64
-l = buf.link-init(nxt, prv)
-ok = buf.link-push-front(l, val); вставить в начало
-ok = buf.link-push-back(l, val); вставить в конец
-val = buf.link-pop-front(l); взять из начала (?t)
-val = buf.link-pop-back(l); взять из конца (?t)
-val = buf.link-peek-front(l); просмотреть начало (?t)
-val = buf.link-peek-back(l); просмотреть конец (?t)
+l = buf.linked-list-init(nxt, prv)
+ok = buf.linked-list-push-front(l, val); вставить в начало
+ok = buf.linked-list-push-back(l, val); вставить в конец
+val = buf.linked-list-pop-front(l); взять из начала (?t)
+val = buf.linked-list-pop-back(l); взять из конца (?t)
+val = buf.linked-list-peek-front(l); просмотреть начало (?t)
+val = buf.linked-list-peek-back(l); просмотреть конец (?t)
 sz = l.size()
 yes = l.empty()
 yes = l.full()

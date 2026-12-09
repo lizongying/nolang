@@ -68,7 +68,7 @@ func TestVetCrossModulePositionReliability(t *testing.T) {
 	// 正是會觸發 std 內部診斷洩漏的場景。主檔自身乾淨（無自帶 lint）。
 	mainContent := "# /drv/src/dep\n\n" +
 		"entry = () {\n" +
-		"    y = dep-fn(3)\n" +
+		"    y = dep.dep-fn(3)\n" +
 		"    print(y)\n" +
 		"}\n"
 	mainPath := write("main.no", mainContent)

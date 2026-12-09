@@ -461,6 +461,22 @@ type lowerer struct {
 	// constant initializer can be folded on first reference.
 	globalNodes map[string]int32
 
+	// deadTopLets marks top-level `let`s that a LATER top-level assignment of the
+	// same name overwrites before anything can observe the value. They are
+	// dropped entirely (no global registration, no synthetic-main statement), so
+	// `A = [1, 2]` / `A = [3, 4]` behaves exactly like the single `A = [3, 4]` —
+	// see deadTopLevelLets.
+	deadTopLets map[int32]bool
+
+	// globalVals is the reverse index of globals (value -> true). A module
+	// binding outlives every function, so READING one hands out a borrow: a copy
+	// out of it must deep-clone (transferForMove -> TransferAlias), never move
+	// its buffer away. Without this, `t = GSTR` in a helper moved the global's
+	// heap string into `t` and freed it at that function's exit, leaving @GSTR
+	// dangling — tmp/glob-owned/probe-read.no printed a recycled buffer and died
+	// with trace/BPT on the next read.
+	globalVals map[ValueID]bool
+
 	// globalOwners records, for each registered module binding, the short name
 	// of the module that DECLARES it ("" = the main program), taken from
 	// hir.Package.Owners. Together with curOwner it scopes global resolution:
@@ -1299,6 +1315,114 @@ func topLevelWriteCounts(pkg *hir.Package) map[string]int {
 	return counts
 }
 
+// deadTopLevelLets finds top-level `let`s that the IMMEDIATELY FOLLOWING top-level
+// assignment of the same name overwrites before anything can observe the value.
+//
+// A script often states a binding twice to mean "placeholder, then real value":
+//
+//	GLIST = [1, 2]
+//	GLIST = [3, 4]
+//
+// Nothing can run between two adjacent statements, so the first value is never
+// observed and the module storage ends up holding only the second. Dropping the
+// first `let` makes the program identical to the one-statement spelling, which is
+// both the intended meaning and what lets the constant fold describe the REAL
+// value — without it the global kept `[1, 2]` (folded to a fixed array) while the
+// reassignment could not fit that type and silently landed in a fresh local.
+//
+// Anything between the two assignments makes it a real second assignment:
+//
+//	GLIST = [1, 2]
+//	n = GLIST.len()     ; observes the first value
+//	GLIST = [3, 4]
+//
+// hence "adjacent" is the whole test, and it is deliberately the ONLY test. A
+// name-based reference scan cannot answer this: `pending = read-order()` between
+// the two assignments reads the binding only INDIRECTLY, through a function whose
+// body may be declared anywhere in the file (and is not even reachable from the
+// statement tree here). Adjacency needs no such reasoning — two statements with
+// nothing between them cannot observe anything.
+//
+// Three further restrictions, all load-bearing:
+//   - SCRIPT MODE ONLY (no explicit `fn main`): a module's top-level `let` is its
+//     exported state; dataflow over it is not this pass's business.
+//   - Every dropped `let` AND the surviving one must have a compile-time foldable
+//     initializer. Otherwise `A = side-effect()` would lose the call, and a
+//     non-constant survivor would change which node the global folds from.
+//   - Every statement in the chain must declare the SAME type. `q byte = 0` /
+//     `q = 65` is a narrowing declaration followed by a reassignment: dropping
+//     the declaration re-declared @q from the literal (`i64`) and killed
+//     `q.to-i64()` (TestDeclaredScalarGlobalKeepsItsTypeOnReassign).
+func (l *lowerer) deadTopLevelLets(pkg *hir.Package) map[int32]bool {
+	dead := map[int32]bool{}
+	type decl struct {
+		pos int
+		id  int32
+	}
+	byName := map[string][]decl{}
+	for i, id := range pkg.Top {
+		n := pkg.Node(id)
+		if n == nil || n.Kind != hir.KLet || !nodeMatchesPlatform(pkg, id) {
+			continue
+		}
+		if name := pkg.Str(n.S); name != "" {
+			byName[name] = append(byName[name], decl{pos: i, id: id})
+		}
+	}
+	for _, list := range byName {
+		if len(list) < 2 {
+			continue
+		}
+		// Advance only through ADJACENT pairs; the first gap ends the overwrite
+		// chain, so that declaration is the survivor.
+		live := 0
+		for i := 0; i+1 < len(list); i++ {
+			if list[i+1].pos != list[i].pos+1 {
+				break
+			}
+			live = i + 1
+		}
+		if live == 0 {
+			continue // the first declaration is already the survivor
+		}
+		ok := true
+		// The chain may only collapse when every statement in it declares the
+		// SAME storage type. An explicit annotation is the declaration's
+		// information, and the surviving statement is an untyped recomputation
+		// whose inferred type is wider, which changes what later method
+		// resolution sees:
+		//
+		//	q byte = 0      ; killed here -> @q was declared i64 65
+		//	q = 65
+		//	print('q={q.to-i64()}')   ; unknown callee i64.to-i64
+		//
+		// Comparing the declared raws catches exactly that (`byte` vs `i64`)
+		// without a syntactic test for "annotated": the parser writes the
+		// inferred type back into Node.Type, so `pkg.Type(n.Type) != ""` is
+		// true for unannotated lets too (it would also have stopped
+		// `GLIST = [1,2]` / `GLIST = [3,4,5]` from collapsing).
+		survRaw := l.letTypeRaw(pkg.Node(list[live].id))
+		for i := 0; i <= live; i++ {
+			nd := pkg.Node(list[i].id)
+			if nd == nil || l.foldConstText(nd, l.letTypeRaw(nd)) == "" {
+				ok = false
+				break
+			}
+			if l.letTypeRaw(nd) != survRaw {
+				ok = false
+				break
+			}
+		}
+		if !ok {
+			continue
+		}
+		for i := 0; i < live; i++ {
+			dead[list[i].id] = true
+		}
+	}
+	return dead
+}
+
 func (l *lowerer) synthesizeMainForTopLevel(pkg *hir.Package) {
 	if _, ok := l.funcNames["main"]; ok {
 		return // explicit fn main already present; nothing to synthesize
@@ -1330,6 +1454,11 @@ func (l *lowerer) synthesizeMainForTopLevel(pkg *hir.Package) {
 		// mac-arm64 constants happen to hold equal values (std/fs.no O-CREAT
 		// 512/512, O-TRUNC 1024/1024).
 		if !nodeMatchesPlatform(pkg, id) {
+			continue
+		}
+		// Overwritten before it can be observed (deadTopLevelLets): the
+		// registration loop already ignored it, so drop the statement here too.
+		if l.deadTopLets[id] {
 			continue
 		}
 		// Tagged-enum definitions were collected and laid out before synthetic
@@ -1575,6 +1704,13 @@ func LowerHIR(pkg *hir.Package, enumVariants map[string][]string) (*Module, *Rep
 		globalTypes:  map[string]string{},
 		globalNodes:  map[string]int32{},
 		globalOwners: map[string]string{},
+		// Value-id reverse index of `globals`. It must live on the LOWERER, not
+		// in the per-function reset block (lowerFunc clears locals /
+		// movedSlots / borrowValues for every function): a global created while
+		// lowering `main` is read by helpers later, and losing the index there
+		// made every such read look like a fresh owned value — see
+		// transferForMove.
+		globalVals: map[ValueID]bool{},
 		// Copy the caller's table: it is the SHARED std cache
 		// (checker.stdEnumVariantsCache), and collectLocalEnumVariants adds the
 		// program's own enum definitions to it. Writing into the shared map
@@ -1650,6 +1786,58 @@ func LowerHIR(pkg *hir.Package, enumVariants map[string][]string) (*Module, *Rep
 	// is lost (tests/byte-overflow.no). See topLevelWriteCounts.
 	topWrites := topLevelWriteCounts(pkg)
 	hasExplicitMain := false
+	// Script mode decides whether top-level `let`s may be dropped as dead stores
+	// (deadTopLevelLets). Pre-scanned because the registration loop below
+	// discovers `hasExplicitMain` only when it reaches the definition, which may
+	// come after the `let`s this pass cares about.
+	scriptMode := true
+	for _, id := range pkg.Top {
+		if n := pkg.Node(id); n != nil && (n.Kind == hir.KFuncDef || n.Kind == hir.KExtern) &&
+			pkg.Str(n.S) == "main" {
+			scriptMode = false
+			break
+		}
+	}
+	l.deadTopLets = map[int32]bool{}
+	if scriptMode {
+		l.deadTopLets = l.deadTopLevelLets(pkg)
+	}
+	// firstTopLet maps a name to the node id of its FIRST surviving top-level
+	// `let` — the declaration. Every later one is a reassignment
+	// (docs/design/NOLANG-OWNERSHIP-MODEL.md §1.3.2).
+	//
+	// The registration loop below must anchor module storage on that first
+	// `let` and only on it. It used to take "the first one the rules accept",
+	// which silently drifted to a LATER statement whenever the declaration's
+	// initializer was not foldable:
+	//
+	//	S = bump()      ; not foldable, nothing outside main reads S -> skipped
+	//	S = 9           ; foldable -> THIS one registered @S = i64 9
+	//
+	// The global's LLVM initializer then came from the second statement while
+	// the first statement still ran, and it ran with @S as its writable
+	// result slot (borrowTargetByName saw a visible global), so bump's `r = 0`
+	// overwrote the 9. The "reassignment" itself lowered to a self-move of the
+	// already-clobbered slot (`%mv = load @S` / `store %mv, @S`), and the
+	// program printed 0. Anchoring registration at the declaration makes the
+	// whole name stay a synthetic-main local in that case — bump's result is
+	// the live value, and `S = 9` really stores 9.
+	//
+	// A name whose declaration IS registered is unaffected: the `already
+	// registered` guard below keeps a later `let` from overwriting its slot,
+	// and synthesizeMainForTopLevel inlines the later statement as a store.
+	firstTopLet := map[string]int32{}
+	for _, id := range pkg.Top {
+		n := pkg.Node(id)
+		if n == nil || n.Kind != hir.KLet || l.deadTopLets[id] || !nodeMatchesPlatform(pkg, id) {
+			continue
+		}
+		if name := pkg.Str(n.S); name != "" {
+			if _, seen := firstTopLet[name]; !seen {
+				firstTopLet[name] = id
+			}
+		}
+	}
 	for _, id := range pkg.Top {
 		n := pkg.Node(id)
 		if n == nil {
@@ -1713,6 +1901,13 @@ func LowerHIR(pkg *hir.Package, enumVariants map[string][]string) (*Module, *Rep
 			}
 		case hir.KLet:
 			if !nodeMatchesPlatform(pkg, id) {
+				continue
+			}
+			// A later top-level assignment of the same name overwrites this one
+			// before anything can observe it (deadTopLevelLets). Treat the
+			// statement as absent: no global registration here, no synthetic-main
+			// statement later.
+			if l.deadTopLets[id] {
 				continue
 			}
 			// A top-level `let` is registered as a lazily-materialized module
@@ -1779,6 +1974,18 @@ func LowerHIR(pkg *hir.Package, enumVariants map[string][]string) (*Module, *Rep
 				// need the initializer statement to write into the global plus
 				// owned-value move/clone bookkeeping this path does not have.
 				referencedByFunc := gname != "" && l.nameUsedInFuncBodies(gname)
+				// A helper that ASSIGNS the binding is just as much evidence as one
+				// that reads it: `GSTR = mkstr(i)` inside a function needs the
+				// binding registered, or the store lands in a function-local and
+				// every other reader sees the (lazily created, zero) module slot.
+				// The read-only scan missed it because a `let` stores its target
+				// name in the node's string field, not as a KIdent child.
+				// Restricted to GLOBAL-STYLE names: for a lowercase name an
+				// in-function assignment may legitimately mean "shadow it with a
+				// local" (tests/number.no's `test-clamp`), so it is not evidence.
+				if !referencedByFunc && gname != "" && isGlobalStyleName(gname) {
+					referencedByFunc = l.nameAssignedInFuncBodies(gname)
+				}
 				declOnly := n.First == hir.NoID && raw != "" && raw != "void"
 				constArr := false
 				if referencedByFunc && l.isUnsafeInlineType(raw) {
@@ -2007,15 +2214,24 @@ func LowerHIR(pkg *hir.Package, enumVariants map[string][]string) (*Module, *Rep
 				// so reassignments never overwrite the declaration's slot.
 				// A GLOBAL-STYLE name is documented module data
 				// (docs/docs/lang/syntax.md: 全局變量必須大寫), so it is registered
-				// even when it is also assigned inside a nested block. Block-only
-				// assignment is the ONLY way to reassign a top-level binding (a
-				// second top-level `let` of the same name is a duplicate-variable
-				// error), and refusing to register turned the binding into a local
-				// of the synthetic main: a helper function then read `undef`/the
-				// stale initializer. `ED = 0` + `ED = cmp-editor()` inside the init
-				// guard is exactly main-editor.no's shape. The nested store is
-				// emitted into the global by lowerAssignNode, so both frames agree.
-				if _, exists := l.globals[gname]; !exists &&
+				// even when it is also assigned inside a nested block. A later
+				// top-level `let` of the same name is a REASSIGNMENT, not a fresh
+				// declaration: since 2026-12-09 the front end no longer reports it
+				// as a duplicate variable (duplicate assignment ≠ duplicate
+				// declaration, docs/design/NOLANG-OWNERSHIP-MODEL.md §1.3.2), so
+				// registration must keep the FIRST binding's slot and let
+				// synthesizeMainForTopLevel emit the later store. Refusing to
+				// register turned the binding into a local of the synthetic main:
+				// a helper function then read `undef`/the stale initializer.
+				// `ED = 0` + `ED = cmp-editor()` inside the init guard is exactly
+				// main-editor.no's shape. The nested store is emitted into the
+				// global by lowerAssignNode, so both frames agree.
+				// ONLY the name's DECLARATION may become module storage. A later
+				// top-level `let` of the same name is a reassignment, and letting
+				// it be the registration point bakes ITS constant into the
+				// global's LLVM initializer while the declaration's runtime
+				// statement (which runs FIRST) overwrites it — see firstTopLet.
+				if _, exists := l.globals[gname]; !exists && firstTopLet[gname] == id &&
 					(topWrites[gname] == 0 || isGlobalStyleName(gname)) {
 					// A fixed-array override wins: the binding's own type is a
 					// slice, which cannot describe the fixed-array constant its
@@ -3272,6 +3488,8 @@ func (l *lowerer) lowerFunction(name string, hirID int32) {
 	l.shadowAssigned = map[string]ValueID{}
 	l.movedSlots = map[ValueID]bool{}
 	l.paramVals = map[ValueID]bool{}
+	// l.globalVals is deliberately NOT reset here: it indexes module bindings,
+	// which outlive every function (initialised once on the lowerer).
 	// Build l.locals: each KParam/KResult name maps to its value. The params
 	// slice is built in HIR children order (interleaving KParam and KResult),
 	// so a simple index loop over paramNames is wrong when KResult (self)
@@ -3728,6 +3946,92 @@ func intBitsOfRaw(raw string) int {
 		return 128
 	}
 	return 0
+}
+
+// isIntLaneRaw reports whether `raw` is a value living on MIR's INTEGER lane:
+// either a built-in integer, or a scalar newtype alias that expands to one
+// (`fd = i64`).
+//
+// The alias needs the extra step because it is interned as its OWN type — a
+// std alias arrives module-qualified (`fs.fd`) with Kind == KindStruct — yet
+// in the emitted IR it is a bare i64: every integer raw lowers to the same
+// i64 slot (see llvmTypeOf's KindInt branch), so a whole-lane move is
+// well-typed regardless of which integer raw the value was declared with.
+//
+// Used by the module-global write-back gate, which must not let a value that
+// is materially an integer fall into the "new local" path merely because its
+// declared raw differs from the global's.
+func (l *lowerer) isIntLaneRaw(raw string) bool {
+	if intBitsOfRaw(raw) != 0 {
+		return true
+	}
+	if u := l.expandTypeAlias(raw); u != raw {
+		return intBitsOfRaw(u) != 0
+	}
+	return false
+}
+
+// ownedGlobalRebind reports whether `name` = `val` is an unambiguous rebind of
+// the heap-owning module binding `gv`.
+//
+// "Unambiguous" is the whole point: inside a user function the same spelling can
+// mean "declare a local and shadow the global" (tests/number.no's `test-clamp`
+// writes `x = 5` while the script has `x u32 = 100`). Two shapes remove that
+// ambiguity and nothing else does:
+//
+//   - a GLOBAL-STYLE name (uppercase / `_X`): the syntax itself says "module
+//     binding", so read and write cannot target different storage;
+//   - the entry (`main`, explicit or synthesised): a top-level `G = v` is the
+//     script rebinding its own binding, there is no enclosing scope to shadow.
+//
+// The RHS type must match exactly. Unlike integers, owned types have no
+// `<src>.to-<dst>` contract (no `str.to-txt`, no `[]i64.to-[]u8`), so a mismatch
+// has no defined answer here and is left to the fresh-slot path.
+func (l *lowerer) ownedGlobalRebind(name string, gv, val ValueID) bool {
+	if name == "" || gv <= NoVal || val <= NoVal || !l.globalVisible(name) {
+		return false
+	}
+	if l.curFuncName() != "main" && !isGlobalStyleName(name) {
+		return false
+	}
+	gvt := l.valueTypeOf(gv)
+	return gvt != NoType && gvt != l.voidType && gvt == l.valueTypeOf(val)
+}
+
+// storeOwnedGlobal overwrites an OWNED module binding, returning false when `gv`
+// holds no heap and the caller should fall back to the plain move.
+//
+// Three things happen, and each has a failure mode it prevents:
+//
+//  1. release the OLD content exactly once. @str_free / @vec_free already skip
+//     cap==0 and null, which is precisely the spelling a constant-initialised
+//     global carries (foldStrLitConst writes cap=0 over a .rodata backing array),
+//     so the drop is a no-op for `VERSION = '...'` and a real free otherwise. No
+//     flag is needed to tell the two apart.
+//  2. hand the new value over with the SAME clone-vs-move decision used for
+//     locals (transferForMoveInto): a borrow read clones, an owned local moves.
+//  3. record a moved owned source in movedSlots so a later rebind of that local
+//     does not free the buffer the global now owns (that would leave @G dangling
+//     and free a live buffer twice, at exit).
+//
+// A global has no scope-exit drop of its own (insertDrops keys on inst.Dst, and a
+// module binding is not the Dst of any instruction), so the final content is
+// released by the NEXT overwrite or never — the same lifetime rule the scalar
+// globals already follow.
+func (l *lowerer) storeOwnedGlobal(gv, val ValueID) bool {
+	if gv <= NoVal || val <= NoVal || val == gv || !l.isOwnedLocal(gv) {
+		return false
+	}
+	if !l.movedSlots[gv] {
+		l.b.EmitVoid(OpDrop, []ValueID{gv}, "")
+	}
+	tr := l.transferForMoveInto(gv, val)
+	l.b.EmitMoveIntoTransfer(gv, val, tr)
+	l.carryAsyncResType(gv, val)
+	if tr == TransferAuto && l.isOwnedLocal(val) {
+		l.movedSlots[val] = true
+	}
+	return true
 }
 
 // intConvCallee returns the name of the conventional conversion method
@@ -5031,8 +5335,19 @@ func (l *lowerer) lowerStmtInner(id int32) {
 			if !armScoped && !hasExisting && name != "" && l.matchDepth > 0 && l.globalVisible(name) {
 				l.armScoped = append(l.armScoped, armScopedBind{name: name, absent: true})
 			}
+			// OWNED GLOBAL REBIND. A str / []T / vec global holds a heap buffer, so
+			// the plain scalar gate above (`!isOwnedLocal(gv)`) refuses it and the
+			// write falls into "new binding": the name gets a fresh local slot
+			// while @G keeps the old content — the same split-storage defect the
+			// integer lane had (`GSTR = s` in a helper, readers elsewhere see the
+			// initializer). ownedGlobalRebind admits the unambiguous shapes only:
+			// GLOBAL-STYLE name (uppercase / `_X`) or the entry (`main`), plus an
+			// identical RHS type — owned types have no `<a>.to-<b>` conversion, so
+			// there is nothing to fall back on. Lowercase names inside user
+			// functions keep the "new local" reading (tests/number.no's shadow).
 			if l.globalVisible(name) && !armScoped && l.matchDepth == 0 {
-				if gv := l.lowerGlobalRef(name); gv != NoVal && (ownedGlobalInit || !l.isOwnedLocal(gv)) {
+				if gv := l.lowerGlobalRef(name); gv != NoVal &&
+					(ownedGlobalInit || !l.isOwnedLocal(gv) || l.ownedGlobalRebind(name, gv, val)) {
 					if gvt := l.valueTypeOf(gv); gvt != NoType && gvt != l.voidType {
 						// 目標型別已寫明（全域宣告處）⇒ 先按 `<src>.to-<目標>`
 						// 契約轉換，再談寫回。少了這一步，`x i32 = big` 之後的
@@ -5079,22 +5394,41 @@ func (l *lowerer) lowerStmtInner(id int32) {
 						// 初值，宣告型別也一起丟失，之後的 `q.to-i64()` 解析成不
 						// 存在的 `i64.to-i64`（`q byte` / `q = 65` 的頂層腳本）。
 						//
-						// 只給 ENTRY（`main`，顯式或合成）：那裡的 `q = 65` 是對
-						// 腳本頂層那個模組變數的重新賦值，名字就是全域本身，沒有
-						// 「建立新局部」這層歧義。使用者函數裡同一形狀有歧義並且
-						// 現行語義取「新局部」：tests/number.no 的 `test-clamp` 寫
-						// `x = 5`，而頂層另有 `x u32 = 100`；若在這裡也寫回，`x`
-						// 會變成 u32 全域，下一行 `x.clamp(1, 10)` 解析成不存在的
-						// `u32.clamp__i64`。放寬到全部函數會直接打翻那條。
-						if !writeback && l.curFuncName() == "main" {
+						// 誰有資格吃這道逃生口：兩個條件取並集。
+						//   (a) ENTRY（`main`，顯式或合成）。那裡的 `q = 65` 是對
+						//       腳本頂層那個模組變數的重新賦值，名字就是全域本身，
+						//       沒有「建立新局部」這層歧義。
+						//   (b) GLOBAL-STYLE 名字（大寫 / `_X`，見
+						//       docs/docs/lang/syntax.md「全局變量必須大寫」）。
+						//       語法本身已經宣告了意圖，讀寫兩側不可能各指一份
+						//       存儲。缺了 (b) 的後果是：同一句 `GI64 = v` 的語義
+						//       取決於右值型別 —— `v` 是 i64 就寫回全域，是 u64 /
+						//       fd（std 別名）就靜默變成新局部，函式內讀得到新值、
+						//       別處讀到初值，且零診斷。復現見 tmp/glob-shadow/。
+						// 型別判準用 isIntLaneRaw 而不是 KindInt：`fs.fd` 這種
+						// 純量 newtype 別名被 intern 成 KindStruct，但它在 IR 裡
+						// 就是一个裸 i64（所有整數 raw 都落在同一個 i64 槽）。
+						// 使用者函數裡的小寫名字仍取「新局部」：tests/number.no 的
+						// `test-clamp` 寫 `x = 5`，而頂層另有 `x u32 = 100`；若在
+						// 這裡也寫回，`x` 會變成 u32 全域，下一行 `x.clamp(1, 10)`
+						// 解析成不存在的 `u32.clamp__i64`。所以放寬只認 global-style
+						// 名字，不能放寬到「全部函數」。
+						if !writeback && (l.curFuncName() == "main" || isGlobalStyleName(name)) {
 							if vty, gty := l.mod.Type(vt), l.mod.Type(gvt); vty != nil && gty != nil &&
-								vty.Kind == KindInt && gty.Kind == KindInt {
+								l.isIntLaneRaw(vty.Raw) && l.isIntLaneRaw(gty.Raw) {
 								writeback = true
 							}
 						}
 						if writeback {
-							l.b.EmitMoveInto(gv, val)
-							l.carryAsyncResType(gv, val)
+							// An OWNED global owns its heap buffer: overwriting it
+							// must release the old content exactly once and hand
+							// the new buffer over. storeOwnedGlobal does that and
+							// reports whether it took the write; scalars keep the
+							// plain move (their slots hold no heap).
+							if !l.storeOwnedGlobal(gv, val) {
+								l.b.EmitMoveInto(gv, val)
+								l.carryAsyncResType(gv, val)
+							}
 							l.locals[name] = gv
 							break
 						}
@@ -6012,7 +6346,10 @@ func (l *lowerer) lowerTypeMatch(n *hir.Node) ValueID {
 // ownership hand-off: the container still owns its buffer, so the move has to
 // deep-copy (see Inst.Transfer).
 func (l *lowerer) transferForMove(src ValueID) TransferKind {
-	if l.borrowValues[src] {
+	if l.borrowValues[src] || l.globalVals[src] {
+		// A module global is read-only borrowed for the same reason a container
+		// element is: the owner (the program) outlives the reader, so the reader
+		// cannot take the buffer with it.
 		return TransferAlias
 	}
 	return TransferAuto
@@ -8020,6 +8357,57 @@ func (l *lowerer) nameDeclaredAsLocalInAnyFunc(name string) bool {
 	return false
 }
 
+// nameAssignedInFuncBodies reports whether some real function ASSIGNS the
+// module binding `name` (`name = ...`, lowered as a KLet whose target is stored
+// in the node's string field rather than as a KIdent child).
+//
+// The read-only scan (nameUsedInFuncBodies) cannot see that shape, so a
+// global-style binding with a runtime initializer that only helpers WRITE was
+// left unregistered: the top-level declaration became a local of the synthetic
+// main, a helper's `GSTR = f()` created its own local, and every read resolved
+// the name to a lazily created zero `@GSTR` — three storages, no diagnostic
+// (measured in tmp/glob-owned/loop-probe.no: `GSTR` stayed 0 outside the
+// helper).
+//
+// Same shadow rule as nameUsedInFuncBodies: a function that declares the name as
+// a parameter / named result / loop variable cannot be evidence.
+func (l *lowerer) nameAssignedInFuncBodies(name string) bool {
+	if name == "" {
+		return false
+	}
+	for _, id := range l.pkg.Top {
+		n := l.pkg.Node(id)
+		if n == nil || (n.Kind != hir.KFuncDef && n.Kind != hir.KExtern) {
+			continue
+		}
+		if !nodeMatchesPlatform(l.pkg, id) || l.funcDeclaresName(n, name) {
+			continue
+		}
+		if l.subtreeAssignsName(n, name) {
+			return true
+		}
+	}
+	return false
+}
+
+// subtreeAssignsName reports whether any node under n is a `let` binding `name`.
+func (l *lowerer) subtreeAssignsName(n *hir.Node, name string) bool {
+	for c := n.First; c != hir.NoID; {
+		cn := l.pkg.Node(c)
+		if cn == nil {
+			break
+		}
+		if cn.Kind == hir.KLet && l.pkg.Str(cn.S) == name {
+			return true
+		}
+		if l.subtreeAssignsName(cn, name) {
+			return true
+		}
+		c = cn.Next
+	}
+	return false
+}
+
 // subtreeHasIdent walks n's First/Next subtree looking for a KIdent interned to
 // name. Used by nameUsedInFuncBodies.
 func (l *lowerer) subtreeHasIdent(n *hir.Node, name string) bool {
@@ -8164,6 +8552,7 @@ func (l *lowerer) lowerGlobalRef(name string) ValueID {
 		}
 	}
 	l.globals[name] = gv
+	l.globalVals[gv] = true
 	return gv
 }
 
@@ -18513,7 +18902,12 @@ func (l *lowerer) lowerAssignNode(assignID int32) ValueID {
 					l.unsupported(l.curFuncName(), "assign", "assignment to void-typed global "+nm)
 					return NoVal
 				}
-				l.b.EmitMoveInto(gv, v)
+				// Owned globals need the drop/transfer bookkeeping; the scalar
+				// spelling below would leak the old buffer and let the source
+				// slot drop what the global now owns.
+				if !l.storeOwnedGlobal(gv, v) {
+					l.b.EmitMoveInto(gv, v)
+				}
 				return v
 			}
 			l.unsupported(l.curFuncName(), "assign", "assignment to unresolved identifier "+nm)

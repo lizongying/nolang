@@ -1,0 +1,209 @@
+; actor-opts.no — spawn 选项（P1-h）
+;
+; 与相邻档的分工：
+;   actor-send.no  句柄路径的 cast / call / sync / stop（默认逾时）
+;   **这一档**     `actor.opts` 如何影响句柄：逾时可配 + 逾时后链路仍可用
+;
+; 为什么单独一档：逾时是唯一「需要真的等」的行为，混在 actor-send.no 里会让
+; 那一档从 0.2 秒变成 1 秒，而且失败时看不出是「逾时没生效」还是「前面某条
+; 断言坏了」。单独一档，跑慢的那部分只影响它自己。
+;
+; 覆盖：
+;   1. opts 零值 → 句柄 tmo = 30000（设计 §2.3 的默认值）
+;   2. call-timeout-ms: 5000 → 句柄 tmo = 5000（原样透传）
+;   3. call-timeout-ms: -1 → 句柄 tmo = 0（「不限」在句柄里的编码）
+;   4. 短逾时下慢方法返回 nil，且**真的等到逾时**（不是立刻失败）
+;   5. 逾时后链路仍可用：遗留的那条回执被 seq 匹配识别并丢弃，
+;      下一次 call 拿到的是**自己的**答案（不是上一个请求的）
+;
+; 第 5 条是本档的核心。没有它，「逾时链路仍可用」只是注释里的一句话：
+; 实现上逾时返回时请求还在飞，它的 REPLY 迟早会到；若靠「下一条 REPLY 就是
+; 答案」，下一次 call 就会把上一个请求的答案当成自己的 —— 静默的错误返回值。
+; 所以慢方法故意返回 `n + 100` 而 get 返回 `n`，两个值不同，一旦误认立刻可见。
+;
+; 不覆盖：
+;   - mailbox-bytes / env / dir：写了直接报 aopt1a1a（checker 的 ValidateActorOpts）。
+;     这三项是「已承诺语义、运行时从不读」—— 信箱上限恒取 actor-pump 的模块常量，
+;     子进程继承父进程的环境与工作目录，静默忽略看不出来。
+;   - name / addr / at / register：P5/P6 的预留位，现在写不报错、也不生效
+;     （ac 的配置块要能一次写全，见 tests/actor-ac.no 对 it.register 的承诺）。
+;
+; 句柄布局（%actor-handle = { i64, i32, i32, i32, i32 }，仍 24 字节）：
+;   id   链路描述符（P1 单跳：id 就是 fd）
+;   pid  子进程 pid（0 = 不是本进程 fork 的）—— stop 靠它 waitpid
+;   gen  世代（spawn 时分配的随机非 0 值；只写不判）
+;   node 节点号（P1 恒 0，多节点是 P5）
+;   tmo  call 逾时毫秒（0 = 不限，非 0 = 毫秒）—— opts 的唯一落点
+;
+; 为什么 pid 从 i64 收窄成 i32 才能塞进 tmo：pid_t 本来就是 i32；句柄 24 字节
+; 的预算只够 1 个 i64 + 4 个 i32，`{i64,i32,i32,i32,i32}` 正好 24 字节无填充。
+
+# test/runner
+# std/os
+# std/time
+# std/actor
+
+; 触发守卫 / codec / 派发表 / 发送函数的生成。
+#{actor}
+ticker {
+    n i64
+}
+
+; 慢方法：睡 ms 毫秒后返回 n + 100。
+;
+; 为什么返回 n + 100 而不是 n：它要与 get 的 n 区分开。逾时之后这条回执会
+; 留在链路缓冲里，如果下一次 call 误认了它，get 会拿到 n + 100 —— 一个看起来
+; 完全正常的 i64，只有断言里的具体数值能揭穿。
+; ms: 睡多久
+; v: n + 100
+; [ticker.slow](#ticker.slow)
+ticker.slow = (ms i64) (v i64) {
+    time.sleep-ms(ms)
+    t = .n + 100: {
+        ok -> it
+
+        -> .n
+    }
+    v = t
+}
+
+; 读当前值。与 slow 的返回值刻意不同（见上）。
+; v: 当前值
+; [ticker.get](#ticker.get)
+ticker.get = () (v i64) {
+    v = .n
+}
+
+; ── 1. 零值 opts = 默认逾时 ──
+t-default = () {
+    h ?actor[ticker] = actor.spawn(ticker{
+        n: 0
+    })
+    h: {
+        ok -> {
+            tk = it
+            runner.eq(tk.tmo, 30000, 'opts: 零值 → tmo = 30000（默认）')
+            _, _ = actor.stop(tk)
+        }
+
+        nil -> runner.is-true(false, 'opts: 默认 spawn（返回 nil）')
+
+        err -> runner.is-true(false, 'opts: 默认 spawn（返回 err）')
+    }
+}
+
+; ── 2~3. 显式 opts 的两个边界 ──
+t-values = () {
+    o1 = actor.opts{
+        call-timeout-ms: 5000
+    }
+    h1 ?actor[ticker] = actor.spawn(ticker{
+        n: 0
+    }, o1)
+    h1: {
+        ok -> {
+            tk = it
+            runner.eq(tk.tmo, 5000, 'opts: call-timeout-ms 原样透传到句柄')
+            _, _ = actor.stop(tk)
+        }
+
+        nil -> runner.is-true(false, 'opts: 5000ms spawn（返回 nil）')
+
+        err -> runner.is-true(false, 'opts: 5000ms spawn（返回 err）')
+    }
+
+    o2 = actor.opts{
+        call-timeout-ms: -1
+    }
+    h2 ?actor[ticker] = actor.spawn(ticker{
+        n: 0
+    }, o2)
+    h2: {
+        ok -> {
+            tk = it
+            runner.eq(tk.tmo, 0, 'opts: -1 → tmo = 0（不限，u32 装不下负数）')
+            _, _ = actor.stop(tk)
+        }
+
+        nil -> runner.is-true(false, 'opts: -1 spawn（返回 nil）')
+
+        err -> runner.is-true(false, 'opts: -1 spawn（返回 err）')
+    }
+}
+
+; ── 4~5. 逾时生效 + 逾时后链路仍可用 ──
+;
+; 时间预算：慢方法 300ms，逾时 80ms，随后等 400ms 让 worker 跑完。
+; 断言只卡「等到了逾时」的下界（>= 60ms）和「没等满慢方法」的上界（< 250ms），
+; 不卡精确值 —— poll 的唤醒精度受调度影响，卡死数字会在慢 CI 上偶发红。
+t-timeout = () {
+    o = actor.opts{
+        call-timeout-ms: 80
+    }
+    h ?actor[ticker] = actor.spawn(ticker{
+        n: 5
+    }, o)
+    h: {
+        ok -> {
+            tk = it
+            runner.eq(tk.tmo, 80, 'opts: 80ms 逾时进入句柄')
+
+            t0 = time.now-ms()
+            r = tk.slow(300)
+            t1 = time.now-ms()
+            el = t1 - t0
+
+            r: {
+                ok -> runner.is-true(false, 'timeout: 短逾时下慢方法不该拿到结果')
+
+                nil -> runner.is-true(true, 'timeout: 逾时返回 nil（不是 err）')
+
+                err -> runner.is-true(false, 'timeout: 逾时不该报 err')
+            }
+            runner.is-true(el >= 60, 'timeout: 确实等到了逾时（>= 60ms）')
+            runner.is-true(el < 250, 'timeout: 没有等满慢方法的 300ms')
+
+            ; worker 此刻还在睡。等它跑完，那条回执就躺在链路缓冲里了。
+            time.sleep-ms(400)
+
+            ; 关键断言：get 必须拿到自己的 5，而不是遗留回执的 105。
+            ; 若 seq 匹配失效，这里会读到 105 —— 一个不报错、不逾时、
+            ; 只是**错了**的值，正是这一层最该防的失败形态。
+            g = tk.get()
+            g: {
+                ok -> runner.eq(it, 5, 'timeout: 逾时后链路仍可用，遗留回执被 seq 丢弃')
+
+                nil -> runner.is-true(false, 'timeout: 逾时后 get 仍能拿到回执（nil）')
+
+                err -> runner.is-true(false, 'timeout: 逾时后 get 仍能拿到回执（err）')
+            }
+
+            ; 再确认一次：链路没有因为逾时变成「一次性可用」。
+            g2 = tk.get()
+            g2: {
+                ok -> runner.eq(it, 5, 'timeout: 链路可继续复用')
+
+                nil -> runner.is-true(false, 'timeout: 第二次 get（nil）')
+
+                err -> runner.is-true(false, 'timeout: 第二次 get（err）')
+            }
+
+            code, sok = actor.stop(tk)
+            runner.is-true(sok, 'timeout: 发出 STOP')
+            runner.eq(code, 0, 'timeout: 子进程以 0 退出')
+        }
+
+        nil -> runner.is-true(false, 'timeout: spawn（返回 nil）')
+
+        err -> runner.is-true(false, 'timeout: spawn（返回 err）')
+    }
+}
+
+t-default()
+t-values()
+t-timeout()
+
+runner.summary()
+fails = runner.failed-count()
+fails > 0 -> exit(1)
+exit(0)

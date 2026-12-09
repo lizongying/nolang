@@ -1,0 +1,127 @@
+; actor-unit.no — Actor 的**本地**语义基线（P0，不起进程）
+;
+; 运行：no test tests/actor-unit.no
+;
+; 本档只钉「Actor 类型就是普通结构体」这一条：`#{actor}` 注解、方法即消息的
+; 两种形态（无结果 = cast 形、有结果 = call 形）、句柄型别 `actor[T]` 出现在
+; 参数 / 字段 / `?actor[T]` 位置时的解析与检查。**不涉及运行时**，所以本档在
+; P0 阶段就应当全绿；一旦它红了，说明是语言表面被改坏了，而不是进程那边的问题。
+;
+; 注意：句柄目前没有任何「可构造的值」——只有 `actor.spawn` 能产出句柄（P1），
+; 所以本档一律用 `?actor[T]` + `nil` 来覆盖句柄的位置与布局，不去伪造一个句柄。
+;
+; 设计正典：docs/design/nolang-actor.md §2.1 / §2.2 / §2.4。
+
+# test/runner
+
+; 状态就是普通结构体，注解只把它标记为「可被 spawn 的 Actor」
+#{actor}
+counter {
+    n i64
+    step i64
+    peer ?actor[counter] #{local}
+}
+
+; 无结果 ⇒ 跨进程时是 cast；本地调用就是普通方法。
+; 写 self 字段的方法必须在**结果位**声明 `(self)`（Nolang 的接收者可写标记），
+; 这不是返回值，所以不影响 cast/call 判据。
+counter.bump = (by i64) (self) {
+    k = .n + by: {
+        ok -> it
+
+        -> 0
+    }
+    .n = k
+}
+
+; 有结果 ⇒ 跨进程时是 call（结果包 ?T）；本地调用直接给值
+counter.get = () (v i64) {
+    v = .n
+}
+
+; 句柄可作参数型别
+;
+; `#{local}`：`?actor[counter]` 的线格式 P1-e 还没做，这个方法是**只在本进程
+; 调用**的单元测试用例（本档全程不起子进程）。标了它才不会进消息派发表 ——
+; 不标就编译期报错，避免「cast 出去永远没人处理」这种静默失败。
+#{local}
+counter.step-of = (h ?actor[counter]) (v i64) {
+    v = .step
+}
+
+; ---- 本地调用：不起进程 ----
+
+t-local-method = () {
+    c = counter{
+        n: 0
+        step: 2
+        peer: nil
+    }
+    c.bump(3)
+    c.bump(4)
+    runner.eq(c.get(), 7, 'actor: 本地方法调用与普通结构体一致（3 + 4）')
+}
+
+t-local-field = () {
+    c = counter{
+        n: 5
+        step: 1
+        peer: nil
+    }
+    runner.eq(c.n, 5, 'actor: 字段可直读')
+    c.n = 9
+    runner.eq(c.n, 9, 'actor: 字段可直写')
+}
+
+; ---- 句柄型别 ----
+
+t-handle-param = () {
+    c = counter{
+        n: 0
+        step: 42
+        peer: nil
+    }
+    runner.eq(c.step-of(nil), 42, 'actor[T]: 句柄可作参数型别（?actor[T] 传 nil）')
+}
+
+t-handle-field = () {
+    c = counter{
+        n: 0
+        step: 1
+        peer: nil
+    }
+    p = c.peer
+    got = 0
+    p: {
+        nil -> got = 1
+
+        err -> got = 2
+
+        ok -> got = 3
+    }
+    runner.eq(got, 1, 'actor[T]: 句柄可作字段，零值为 nil')
+}
+
+t-handle-option = () {
+    h ?actor[counter] = nil
+    got = 0
+    h: {
+        nil -> got = 1
+
+        err -> got = 2
+
+        ok -> got = 3
+    }
+    runner.eq(got, 1, '?actor[T]: 可空句柄的 option 布局与三态匹配')
+}
+
+t-local-method()
+t-local-field()
+t-handle-param()
+t-handle-field()
+t-handle-option()
+
+runner.summary()
+fails = runner.failed-count()
+fails > 0 -> exit(1)
+exit(0)

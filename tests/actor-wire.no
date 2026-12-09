@@ -1,0 +1,455 @@
+; actor-wire.no — Actor 线协议帧编解码（56 字节定长头 + 变长载荷）
+;
+; 运行：no test tests/actor-wire.no
+;
+; 这一档完全不起进程：只用 socketpair 当链路，把「编码 → 字节 → 解码」
+; 和「写帧 → 读帧」两条路径都钉住。任何一条红了都是协议层坏了，
+; 不是进程模型坏了——这是分层的意义。
+
+# test/runner
+# std/net
+# std/fs
+# std/actor-wire
+
+; 取第 i 字节，越界返回 -1（测试专用）。
+; 裸 `bs[i]` 返回 ?byte，不能直接当值用（idxbruse），这里用块匹配消费掉。
+at = (bs []byte, i i64) (v i64) {
+    v = -1
+    bs[i]: {
+        ok -> v = it.to-i64()
+
+        nil || err -> v = -1
+    }
+}
+
+; u64 → i64 位保留收窄（测试断言用；u64 没有 .to-i64()）
+seq-of = (f actor-wire.frame) (v i64) {
+    v = f.seq
+}
+
+; 造 n 个 0 字节的载荷
+zeros = (n i64) (out []byte) {
+    out = with-cap(n)
+    i <- [0..n): {
+        out.push(0)
+    }
+}
+
+; []byte → str（只在本档内用，测试专用）
+as-str = (bs []byte) (out str) {
+    cs []char = with-cap(bs.len())
+    i <- [0..bs.len()): {
+        cs.push(at(bs, i) & 0xff)
+    }
+    out = str.from-chars(cs)
+}
+
+; 用 n 当 plen 重造一个帧头（构造恶意帧头用）。
+; 注意 put-u32 是**追加**，不能原地改偏移 0，所以只能重造：
+; 先写新的 plen，再把原头的第 4..FRAME-HEADER-1 字节原样搬过来。
+; plen: 头里声明的载荷长度
+; out: FRAME-HEADER 字节的头
+forge-head = (raw []byte, n i64) (head []byte) {
+    w = actor-wire.writer{}
+    w.u32(n)
+    i <- [4..actor-wire.FRAME-HEADER): {
+        w.buf.push(at(raw, i))
+    }
+    head = w.buf
+}
+
+; 字节布局：每个字段落在协议规定的偏移上。
+;
+; 不验证这一条，编解码「自洽地错」也能通过往返测试——两边都按同一个
+; 错误顺序读写，往返照样一致。所以必须拿绝对偏移钉一次。
+;
+; 这一档的断言**故意写死数字**（而不是从 FRAME-HEADER 推导）：它就是「布局
+; 本身」的判据，一旦有人挪了字段顺序，这里必须红。v2（56 字节）的布局见
+; src/std/actor-wire.no 顶部的表。
+t-layout = () {
+    runner.eq(actor-wire.FRAME-HEADER, 56, 'layout: 头长 56（v2）')
+
+    f = actor-wire.frame{}
+    f.kind = actor-wire.KIND-CALL
+    f.flags = 3
+    f.mid = 0x11223344
+    f.type-id = 7
+    f.src = 0x0102030405060708
+    f.dst = 0x1112131415161718
+    f.seq = 0x2122232425262728
+    f.gen = 0x31323334
+    f.hop = 2
+    f.src-node = 5
+    f.dst-node = 6
+
+    payload []byte = with-cap(2)
+    payload.push(0xaa)
+    payload.push(0xbb)
+
+    raw = actor-wire.encode-frame(f, payload)
+    runner.eq(raw.len(), 58, 'layout: 头 56 + 载荷 2 = 58 字节')
+
+    ; len 在偏移 0，小端
+    runner.eq(at(raw, 0), 2, 'layout: [0] len 低字节 = 2')
+    runner.eq(at(raw, 1), 0, 'layout: [1] len = 0')
+    runner.eq(at(raw, 2), 0, 'layout: [2] len = 0')
+    runner.eq(at(raw, 3), 0, 'layout: [3] len = 0')
+
+    ; kind(2) 在偏移 4，flags(2) 在偏移 6
+    runner.eq(at(raw, 4), 4, 'layout: [4] kind = KIND-CALL(4)')
+    runner.eq(at(raw, 5), 0, 'layout: [5] kind 高字节 = 0')
+    runner.eq(at(raw, 6), 3, 'layout: [6] flags = 3')
+    runner.eq(at(raw, 7), 0, 'layout: [7] flags 高字节 = 0')
+
+    ; mid 在偏移 8
+    runner.eq(at(raw, 8), 0x44, 'layout: [8] mid 最低字节')
+    runner.eq(at(raw, 11), 0x11, 'layout: [11] mid 最高字节')
+
+    ; type-id 在偏移 12
+    runner.eq(at(raw, 12), 7, 'layout: [12] type-id = 7')
+
+    ; src 在偏移 16
+    runner.eq(at(raw, 16), 0x08, 'layout: [16] src 最低字节')
+    runner.eq(at(raw, 23), 0x01, 'layout: [23] src 最高字节')
+
+    ; dst 在偏移 24
+    runner.eq(at(raw, 24), 0x18, 'layout: [24] dst 最低字节')
+    runner.eq(at(raw, 31), 0x11, 'layout: [31] dst 最高字节')
+
+    ; seq 在偏移 32
+    runner.eq(at(raw, 32), 0x28, 'layout: [32] seq 最低字节')
+    runner.eq(at(raw, 39), 0x21, 'layout: [39] seq 最高字节')
+
+    ; gen 在偏移 40，hop 在偏移 44（v2 新增的两个字段）
+    runner.eq(at(raw, 40), 0x34, 'layout: [40] gen 最低字节')
+    runner.eq(at(raw, 43), 0x31, 'layout: [43] gen 最高字节')
+    runner.eq(at(raw, 44), 2, 'layout: [44] hop = 2')
+    runner.eq(at(raw, 47), 0, 'layout: [47] hop 高字节 = 0')
+
+    ; src-node 在偏移 48，dst-node 在偏移 52（v2 后移）
+    runner.eq(at(raw, 48), 5, 'layout: [48] src-node = 5')
+    runner.eq(at(raw, 52), 6, 'layout: [52] dst-node = 6')
+
+    ; 载荷紧跟头
+    runner.eq(at(raw, 56), 0xaa, 'layout: [56] 载荷首字节')
+    runner.eq(at(raw, 57), 0xbb, 'layout: [57] 载荷次字节')
+}
+
+; 往返：编出来再解回去，十二个字段一个都不能丢。
+t-roundtrip = () {
+    f = actor-wire.frame{}
+    f.kind = actor-wire.KIND-REPLY
+    f.flags = actor-wire.FLAG-CHAIN | actor-wire.FLAG-CROSS-NODE
+    f.mid = 424242
+    f.type-id = 19
+    f.src = 0xffffffffffffffff
+    f.dst = 0x8000000000000001
+    f.seq = 1
+    f.gen = 0xdeadbeef
+    f.hop = 7
+    f.src-node = 4294967295
+    f.dst-node = 1234567890
+
+    payload []byte = with-cap(0)
+    raw = actor-wire.encode-frame(f, payload)
+    runner.eq(raw.len(), actor-wire.FRAME-HEADER, 'roundtrip: 空载荷帧正好一个头')
+
+    g, ok = actor-wire.parse-frame(raw)
+    runner.is-true(ok, 'roundtrip: 解析成功')
+    runner.eq(g.plen, 0, 'roundtrip: plen = 0')
+    runner.eq(g.kind, actor-wire.KIND-REPLY, 'roundtrip: kind')
+    runner.eq(g.flags, 3, 'roundtrip: flags 两个位都在')
+    runner.eq(g.mid, 424242, 'roundtrip: mid')
+    runner.eq(g.type-id, 19, 'roundtrip: type-id')
+
+    ; u64 没有 .to-i64()，用声明为 i64 的局部变量隐式收窄（位保留）
+    gs i64 = g.src
+    fs1 i64 = f.src
+    gd i64 = g.dst
+    fd i64 = f.dst
+    gq i64 = g.seq
+    runner.eq(gs, fs1, 'roundtrip: src 全 1 位不丢')
+    runner.eq(gd, fd, 'roundtrip: dst 最高位不丢')
+    runner.eq(gq, 1, 'roundtrip: seq')
+    runner.eq(g.gen, 0xdeadbeef, 'roundtrip: gen 满 32 位')
+    runner.eq(g.hop, 7, 'roundtrip: hop')
+    runner.eq(g.src-node, 4294967295, 'roundtrip: src-node 满 32 位')
+    runner.eq(g.dst-node, 1234567890, 'roundtrip: dst-node')
+}
+
+; with-hop：中转复制帧头时只能改 hop，其它字段一个都不许动。
+;
+; 这条测试守的是 with-hop 里那十二行手工复制：将来给帧头加字段、忘了同步
+; 复制，症状是「中转之后某个字段归零」，而它只在跨节点路径上出现 —— 本地
+; 全绿、跨机关掉，是最难查的一类。
+t-with-hop = () {
+    f = actor-wire.frame{}
+    f.kind = actor-wire.KIND-CAST
+    f.flags = actor-wire.FLAG-CROSS-NODE
+    f.mid = 77
+    f.type-id = 3
+    f.src = 0x0102030405060708
+    f.dst = 0x1112131415161718
+    f.seq = 0x2122232425262728
+    f.gen = 0x0a0b0c0d
+    f.hop = 1
+    f.src-node = 11
+    f.dst-node = 12
+
+    g = actor-wire.with-hop(f, 2)
+    runner.eq(g.hop, 2, 'with-hop: hop 被换成新值')
+    runner.eq(g.kind, actor-wire.KIND-CAST, 'with-hop: kind 不变')
+    runner.eq(g.flags, actor-wire.FLAG-CROSS-NODE, 'with-hop: flags 不变')
+    runner.eq(g.mid, 77, 'with-hop: mid 不变')
+    runner.eq(g.type-id, 3, 'with-hop: type-id 不变')
+    gs i64 = g.src
+    fs1 i64 = f.src
+    runner.eq(gs, fs1, 'with-hop: src 不变')
+    gd i64 = g.dst
+    fd i64 = f.dst
+    runner.eq(gd, fd, 'with-hop: dst 不变')
+    gq i64 = g.seq
+    fq i64 = f.seq
+    runner.eq(gq, fq, 'with-hop: seq 不变')
+    runner.eq(g.gen, 0x0a0b0c0d, 'with-hop: gen 不变')
+    runner.eq(g.src-node, 11, 'with-hop: src-node 不变')
+    runner.eq(g.dst-node, 12, 'with-hop: dst-node 不变')
+
+    ; 原件不许被改（它是只读借用，这条顺手钉住「复制」而不是「就地改」）
+    runner.eq(f.hop, 1, 'with-hop: 原帧的 hop 保持 1')
+}
+
+; 短头：比头长少一个字节必须判失败，而不是读到越界垃圾。
+t-short-head = () {
+    n = actor-wire.FRAME-HEADER - 1
+    short []byte = with-cap(n)
+    i <- [0..n): {
+        short.push(0)
+    }
+    g, ok = actor-wire.parse-frame(short)
+    runner.is-false(ok, 'short: 头少一个字节判失败')
+    runner.eq(g.plen, 0, 'short: 失败时 plen 为零值')
+}
+
+; 载荷往返：非空载荷要原样回来。
+t-payload = () {
+    f = actor-wire.frame{}
+    f.kind = actor-wire.KIND-CAST
+    payload []byte = with-cap(5)
+    payload.push(0)
+    payload.push(1)
+    payload.push(0x7f)
+    payload.push(0x80)
+    payload.push(0xff)
+    raw = actor-wire.encode-frame(f, payload)
+    runner.eq(raw.len(), actor-wire.FRAME-HEADER + 5, 'payload: 头 + 5')
+    g, ok = actor-wire.parse-frame(raw)
+    runner.is-true(ok, 'payload: 解析成功')
+    runner.eq(g.plen, 5, 'payload: plen = 5')
+    runner.eq(at(raw, actor-wire.FRAME-HEADER), 0, 'payload: 首字节 0 不丢')
+    runner.eq(at(raw, actor-wire.FRAME-HEADER + 3), 0x80, 'payload: 0x80 不被 UTF-8 编码成两字节')
+    runner.eq(at(raw, actor-wire.FRAME-HEADER + 4), 0xff, 'payload: 0xff 原样落盘')
+}
+
+; 链路：写一帧、读一帧，头与载荷都要对。
+t-link = () {
+    a, b = net.socketpair()
+    a < 0 -> return
+
+    f = actor-wire.frame{}
+    f.kind = actor-wire.KIND-CALL
+    f.mid = 9
+    f.src = 1
+    f.dst = 2
+    f.seq = 100
+    payload []byte = with-cap(3)
+    payload.push(0x41)
+    payload.push(0x42)
+    payload.push(0x43)
+
+    wok = actor-wire.write-frame(a, f, payload)
+    runner.is-true(wok, 'link: 写帧成功')
+
+    g, body, rok = actor-wire.read-frame(b)
+    runner.is-true(rok, 'link: 读帧成功')
+    runner.eq(g.plen, 3, 'link: 载荷长度')
+    runner.eq(g.kind, actor-wire.KIND-CALL, 'link: kind')
+    runner.eq(g.mid, 9, 'link: mid')
+    runner.eq(seq-of(g), 100, 'link: seq')
+    runner.str-eq(body, 'ABC', 'link: 载荷内容')
+
+    fs.close(a)
+    fs.close(b)
+}
+
+; 二进制载荷：>= 0x80 的字节必须原样穿过链路。
+;
+; 🔴 这条测试的存在理由：`str.slice(a, b)` 是**码点**偏移，用它切二进制帧
+; 会在第一个 >= 0x80 的字节处错位。ASCII 载荷永远发现不了，所以必须用
+; 高位字节 + 多字节字符把 read-full / write-all 的切片路径压出来。
+t-link-binary = () {
+    a, b = net.socketpair()
+    a < 0 -> return
+
+    f = actor-wire.frame{}
+    f.kind = actor-wire.KIND-CAST
+
+    ; 0x80 0xff 0x00 + 一个三字节 UTF-8 字符（计 = E8 AE A1）
+    payload []byte = with-cap(6)
+    payload.push(0x80)
+    payload.push(0xff)
+    payload.push(0)
+    payload.push(0xe8)
+    payload.push(0xae)
+    payload.push(0xa1)
+
+    wok = actor-wire.write-frame(a, f, payload)
+    runner.is-true(wok, 'binary: 写帧成功')
+
+    g, body, rok = actor-wire.read-frame(b)
+    runner.is-true(rok, 'binary: 读帧成功')
+    runner.eq(g.plen, 6, 'binary: 载荷 6 字节')
+    runner.eq(body.len-bytes(), 6, 'binary: 字节数不变（没有被码点切片吃掉）')
+    runner.eq(at(body.bytes(), 0), 0x80, 'binary: 首字节 0x80')
+    runner.eq(at(body.bytes(), 1), 0xff, 'binary: 第二字节 0xff')
+    runner.eq(at(body.bytes(), 2), 0, 'binary: 第三字节 0x00（NUL 不被截断）')
+    runner.eq(at(body.bytes(), 5), 0xa1, 'binary: 末字节 0xa1')
+
+    fs.close(a)
+    fs.close(b)
+}
+
+; 连续两帧：一次读到一帧，第二帧留在流里等下一次。
+; 这是「拆帧不吞字节」的唯一判据——若 read-frame 多读了一个字节，
+; 第二帧的头就会错位，这里必红。
+t-two-frames = () {
+    a, b = net.socketpair()
+    a < 0 -> return
+
+    f1 = actor-wire.frame{}
+    f1.kind = actor-wire.KIND-CAST
+    f1.seq = 1
+    p1 []byte = with-cap(1)
+    p1.push(0x10)
+    actor-wire.write-frame(a, f1, p1)
+
+    f2 = actor-wire.frame{}
+    f2.kind = actor-wire.KIND-CAST
+    f2.seq = 2
+    p2 []byte = with-cap(4)
+    p2.push(0x20)
+    p2.push(0x21)
+    p2.push(0x22)
+    p2.push(0x23)
+    actor-wire.write-frame(a, f2, p2)
+
+    g1, b1, ok1 = actor-wire.read-frame(b)
+    runner.is-true(ok1, 'two: 第一帧读到')
+    runner.eq(seq-of(g1), 1, 'two: 第一帧 seq=1')
+    runner.eq(b1.len-bytes(), 1, 'two: 第一帧载荷 1 字节')
+
+    g2, b2, ok2 = actor-wire.read-frame(b)
+    runner.is-true(ok2, 'two: 第二帧读到')
+    runner.eq(seq-of(g2), 2, 'two: 第二帧 seq=2（头没错位）')
+    runner.eq(b2.len-bytes(), 4, 'two: 第二帧载荷 4 字节')
+    b2.byte(0): {
+        ok -> runner.eq(it.to-i64(), 0x20, 'two: 第二帧首字节')
+
+        nil || err -> runner.is-true(false, 'two: 第二帧首字节读不到')
+    }
+
+    fs.close(a)
+    fs.close(b)
+}
+
+; EOF：对端关闭后 read-frame 返回 false，而不是阻塞或读垃圾。
+t-eof = () {
+    a, b = net.socketpair()
+    a < 0 -> return
+    fs.close(a)
+    g, body, ok = actor-wire.read-frame(b)
+    runner.is-false(ok, 'eof: 对端关闭后读帧失败')
+    runner.eq(g.plen, 0, 'eof: 帧头为零值')
+    runner.eq(body.len-bytes(), 0, 'eof: 载荷为空')
+    fs.close(b)
+}
+
+; 截断：头声明 100 字节，实际只给 10 字节就关，必须判失败。
+; 若这里通过，说明读取把「短读」当成了完整帧——载荷会是垃圾。
+t-truncated = () {
+    a, b = net.socketpair()
+    a < 0 -> return
+
+    f = actor-wire.frame{}
+    f.kind = actor-wire.KIND-CAST
+    raw = actor-wire.encode-frame(f, zeros(0))
+    head = forge-head(raw, 100)
+
+    actor-wire.write-all(a, as-str(head))
+    net.net-send(a, '0123456789', 10)
+    fs.close(a)
+
+    g, body, ok = actor-wire.read-frame(b)
+    runner.is-false(ok, 'truncated: 载荷不足时读帧失败')
+
+    fs.close(b)
+}
+
+; 超限：头声明 1 GiB，必须在分配前就拒绝。
+; 判据只能是 ok=false——如果实现先分配再检查，这条测试会 OOM 而不是变红。
+t-too-large = () {
+    a, b = net.socketpair()
+    a < 0 -> return
+
+    f = actor-wire.frame{}
+    f.kind = actor-wire.KIND-CAST
+    raw = actor-wire.encode-frame(f, zeros(0))
+
+    ; 0x40000000 = 1 GiB
+    head = forge-head(raw, 1073741824)
+    actor-wire.write-all(a, as-str(head))
+
+    g, body, ok = actor-wire.read-frame(b)
+    runner.is-false(ok, 'too-large: 声明 1 GiB 被拒绝')
+    runner.eq(body.len-bytes(), 0, 'too-large: 没有为它分配载荷')
+
+    fs.close(a)
+    fs.close(b)
+}
+
+; hop 的阈值契约：第 8 跳是最后一跳，第 9 跳必须被拒。
+;
+; 这里只钉**判据**（next-hop 的边界），不钉「超限之后掐了哪条链路」—— 那需要
+; 三个节点连成环，而多点中转还没有验收档。判据错了比没做还糟：off-by-one 会
+; 让一条合法的 8 跳路径被掐掉，或者让第 9 跳溜过去。
+t-hop-limit = () {
+    runner.eq(actor-wire.MAX-HOP, 8, 'hop: 上限是 8（与树深对齐）')
+    runner.eq(actor-wire.next-hop(0), 1, 'hop: 发起方的帧从 0 起步，第一次中转变 1')
+
+    ; 7 → 8 仍允许；8 → 9 超限（send-to-node 的判据是 `nh > MAX-HOP`）
+    last = actor-wire.next-hop(actor-wire.MAX-HOP - 1)
+    runner.eq(last, actor-wire.MAX-HOP, 'hop: 第 8 跳是最后一跳')
+    runner.is-false(last > actor-wire.MAX-HOP, 'hop: 第 8 跳不被拒')
+
+    over = actor-wire.next-hop(actor-wire.MAX-HOP)
+    runner.eq(over, actor-wire.MAX-HOP + 1, 'hop: 第 9 跳')
+    runner.is-true(over > actor-wire.MAX-HOP, 'hop: 第 9 跳被拒')
+}
+
+t-layout()
+t-roundtrip()
+t-with-hop()
+t-hop-limit()
+t-short-head()
+t-payload()
+t-link()
+t-link-binary()
+t-two-frames()
+t-eof()
+t-truncated()
+t-too-large()
+
+runner.summary()
+fails = runner.failed-count()
+fails > 0 -> exit(1)
+exit(0)

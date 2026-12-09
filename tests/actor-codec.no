@@ -1,0 +1,176 @@
+; actor-codec.no — 编译器生成的 codec 端到端（P1-d）
+;
+; 子进程是同一个二进制，走**编译器生成**的 actor-worker-main：
+;   握手 → 按 type-id 找到 counter 的 decode → 解码 state → 事件循环。
+; 事件循环收到任意帧就把当前状态重新 encode 回来。
+;
+; 父进程刻意**不调**生成函数：codec 注入发生在 validateEntryProgram 之后
+; （那时才知道合并后有哪些 #{actor} 类型），测试代码里直接引用
+; `actor-codec-encode-counter` 会在入口验证阶段报「未定义」。所以父进程
+; 手拼字节、手解字节——这也顺带把「生成代码与手写实现是否一致」变成了
+; 一条独立的断言，而不是两边共用同一份生成物自证。
+;
+; 覆盖：
+;   1. i64 / str / bool 三种字段的编码顺序与宽度
+;   2. 多字节 str 按**字节**长度传（不是码点数）
+;   3. 子进程 decode 出来的值与原值逐字段相等
+;   4. STOP 后正常退出
+
+# test/runner
+# std/os
+# std/fs
+# std/net
+# std/process
+# std/actor-wire
+# std/actor-proc
+
+; 让这个编译单元算「含 #{actor} 类型」——守卫与 codec 都靠它触发。
+; 字段顺序就是线格式顺序：n(8) + name(u32 len + bytes) + on(1)。
+#{actor}
+counter {
+    n i64
+    name str
+    on bool
+}
+
+; ── 顶层语句（守卫失效时的探针）──
+_, boot-is-worker = actor-proc.worker-type-id()
+boot-is-worker -> exit(42)
+
+; ── 父进程分支 ──
+
+; 回绕加法：偏移累加用，语义与 actor-wire 内部一致。
+; 分两步写（先落 s 再解包）：`r = a + b: {...}` 在顶层代码里会被解析成
+; `a + (b: {...})`——`:` 绑定比 `+` 紧——于是 match 落进表达式位置直接报错。
+add = (a i64, b i64) (r i64) {
+
+    #{overflow=wrap}
+    s = a + b
+    r = s: {
+        ok -> it
+
+        -> 0
+    }
+}
+
+; 空载荷（STOP 帧用）
+empty = () (out []byte) {
+    out = with-cap(0)
+}
+
+; 手拼 counter 的 state-blob。字段顺序必须与 struct 声明一致。
+; n: 计数值
+; name: 名字
+; on: 开关
+; out: 编码后的字节
+state-of = (n i64, name str, on bool) (out []byte) {
+    w = actor-wire.writer{}
+    w.u64(n)
+    w.wire-str(name)
+    on -> w.u8(1)
+    ! on -> w.u8(0)
+    out = w.buf
+}
+
+; 从回帧里按字节位置解出三个字段，与 state-of 严格对称。
+; body: 回帧载荷
+; n: 解出的计数值（失败为 -1）
+; name: 解出的名字（失败为空串）
+; on: 解出的开关
+; ok: 是否完整解出
+decode-back = (body str) (n i64, name str, on bool, ok bool) {
+    n = -1
+    name = ''
+    on = false
+    ok = false
+    raw = body.bytes()
+    total = raw.len()
+    total < 8 -> return
+    n = raw.load-le-u64(0)
+    total < 12 -> return
+    slen = raw.load-le-u32(8)
+    slen < 0 -> return
+    off = add(12, slen)
+    off > total -> return
+
+    ; 用 slice-bytes-str 而不是 body.slice(...)：后者返回 ?[]byte，而
+    ; `?[]byte` 的 match 目前是坏的（subject 槽被当成 %vec 与 tag 比较，
+    ; LLVM 报 "defined with type %vec but expected i1"）。生成代码里也有
+    ; 同样的绕法，见 actor_codec.go。
+    name = actor-wire.slice-bytes-str(body, 12, off)
+    off >= total -> return
+    raw[off]: {
+        ok -> on = it != 0
+
+        nil || err -> return
+    }
+    ok = true
+}
+
+; 完整往返：spawn → 发一帧 → 子进程回显状态 → 逐字段比对 → STOP。
+t-roundtrip = () {
+    want-n = 4242424242
+    want-name = '计数-α'
+    blob = state-of(want-n, want-name, true)
+    sb = blob.to-str(): {
+        ok -> it
+
+        nil || err -> ''
+    }
+
+    pid, link, ok = actor-proc.spawn(1, 'counter', sb, 0, 1, '')
+    runner.is-true(ok, 'codec: 握手成功')
+    link < 0 -> return
+
+    ; 发一帧 mid 0（状态探针），子进程把当前状态编码回来。
+    ; mid 0 是保留号：mid >= 1 是方法派发（见 tests/actor-basic.no）。
+    f = actor-wire.frame{}
+    f.dst = 1
+    f.kind = actor-wire.KIND-CAST
+    f.mid = 0
+    actor-wire.write-frame(link, f, empty())
+
+    rf, body, rok = actor-wire.read-frame(link)
+    runner.is-true(rok, 'codec: 收到回帧')
+    runner.eq(rf.kind, actor-wire.KIND-CAST, 'codec: 回帧 kind = CAST')
+
+    gn, gname, gon, dok = decode-back(body)
+    runner.is-true(dok, 'codec: 回帧可解')
+    runner.eq(gn, want-n, 'codec: i64 字段往返一致')
+    runner.str-eq(gname, want-name, 'codec: str 字段往返一致（多字节按字节长度）')
+    runner.eq(gname.len-bytes(), want-name.len-bytes(), 'codec: str 字节数一致')
+    runner.is-true(gon, 'codec: bool 字段往返一致')
+
+    ; 优雅停止
+    sf = actor-wire.frame{}
+    sf.dst = 1
+    sf.kind = actor-wire.KIND-STOP
+    actor-wire.write-frame(link, sf, empty())
+    fs.close(link)
+    code = process.process-waitpid(pid, 0)
+    runner.eq(code, 0, 'codec: 子进程以 0 退出（不留僵尸）')
+}
+
+; 关闭链路即 EOF：子进程读到 EOF 就退出，不需要 STOP。
+t-eof = () {
+    blob = state-of(0, '', false)
+    sb = blob.to-str(): {
+        ok -> it
+
+        nil || err -> ''
+    }
+    pid, link, ok = actor-proc.spawn(1, 'counter', sb, 0, 1, '')
+    runner.is-true(ok, 'eof: 握手成功')
+    link < 0 -> return
+    fs.close(link)
+    code = process.process-waitpid(pid, 0)
+    runner.eq(code, 0, 'eof: 上游关闭后子进程自己退出')
+}
+
+t-roundtrip()
+t-eof()
+
+runner.summary()
+fails = runner.failed-count()
+fails > 0 -> exit(1)
+exit(0)

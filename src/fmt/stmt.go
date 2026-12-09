@@ -219,7 +219,7 @@ func (f *formatter) formatStatement(stmt parser.Statement) bool {
 		f.newline()
 		f.write("}")
 	case *parser.EntityDeclStatement:
-		// `feed = coroutine(cancel-on-leave = true,)`。恒多行：键值一项一行
+		// `pool = actor(meta = ..., register = ...)`。恒多行：键值一项一行
 		// 是这类声明的常态，单行版本在长参数时不可读，且会让 `no fmt`
 		// 的幂等性依赖行宽（这个项目没有行宽概念）。
 		f.write(s.Name.Value)

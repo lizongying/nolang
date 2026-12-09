@@ -972,6 +972,37 @@ var (
 //
 // 第一遍（簽名預收集 CollectStdModuleSignatures）已全量解析所有 std ——
 // 因為 nolang 標準庫隱式可用（無需顯式 use 即可呼叫 module.fn()），parser
+// dropUserShadowedStdRefs removes std references whose short name is already
+// owned by a user-imported module. prefixModuleStatements renames a module's
+// types to `module.type`; collectReferencedStdModules then takes only the
+// prefix of such a qualified type and can mistake it for a std module. When a
+// local module and a std module share the short name (e.g. a local `link`
+// module and std `collection/link`), the std body is auto-loaded and registers
+// its struct under the SAME key (`link.link`), overwriting the user's field
+// table during HIR collection — `x.h` then reports `field "h" not found`.
+// This extends the existing top-level-variable collision guard in
+// loadStdModuleBodyForce: a user-owned name wins. Only the whole-program ref
+// sets collected by the two callers are filtered; std-internal transitive deps
+// are left untouched.
+func (a *compileAssembly) dropUserShadowedStdRefs(refs map[string]bool) {
+	shadow := make(map[string]bool)
+	for key := range a.loadedUserModules {
+		key = strings.TrimPrefix(key, "@/")
+		if key == "std" || strings.HasPrefix(key, "std/") {
+			continue
+		}
+		if short := moduleShortSegment(key); short != "" {
+			shadow[short] = true
+		}
+	}
+	for ref := range refs {
+		if shadow[ref] || shadow[moduleShortSegment(ref)] {
+			delete(refs, ref)
+		}
+	}
+}
+
+// loadStdModulesOnDemand loads only the std modules the program actually uses.
 // 做 let 型別推斷需要全部 std 簽名，故第一遍必須全量、無法跳過。
 // 但 codegen 只需程式「實際引用到」的 std 模組。此處掃描 merged（含主程式
 // 與本地 use 模組）和原始 program（含頂層語句）中的 module.fn()/module.CONST/
@@ -995,6 +1026,7 @@ func (a *compileAssembly) loadStdModulesOnDemand() error {
 	for sp := range t.collectReferencedStdModules(a.program) {
 		refs[sp] = true
 	}
+	a.dropUserShadowedStdRefs(refs)
 	for sp := range refs {
 		if !loadedStd[sp] {
 			loadedStd[sp] = true

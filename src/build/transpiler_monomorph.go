@@ -3137,6 +3137,7 @@ func (a *compileAssembly) runMonomorphizationLoop() error {
 		checker.DebugCountHashFns("after-filter-generic", a.merged)
 		// 掃描合併後程式，找出泛型實例化新引入的 std 模組引用
 		pendingRefs := t.collectReferencedStdModules(a.merged)
+		a.dropUserShadowedStdRefs(pendingRefs)
 		if t.programUsesPrint(a.merged) || t.programUsesPrint(a.program) || pendingRefs["io"] {
 			for _, name := range []string{"fmt", "io", "str", "byte"} {
 				if _, ok := stdModuleLookup()[name]; ok {

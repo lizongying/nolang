@@ -1,0 +1,247 @@
+; actor-backpressure.no — 信箱满时的帧级背压（P3，设计 §5.5）
+;
+; 要证的一件事：
+;
+;   **信箱写满之后，call 退回「只等自己那条链路」，而剩下的帧一条都没丢。**
+;
+; 为什么这条必须单独测：`actor-pump.next-link` 的退化分支（`full()` 为真 ⇒
+; 只 wait own）从 P3-a 落地起就写在代码里，但**从没有断言过**。没有验收档的
+; 分支在后续重构里会静默腐坏 —— 而它腐坏的症状恰好是「消息丢了」，最难查。
+;
+; 拓扑：
+;
+;   main（id 0）
+;     └── relay（id 1）
+;           ├── busy（id 0x0101 = 257）   relay 阻塞时等的那一个
+;           └── spam（id 0x0102 = 258）   给 relay 灌 6 条 cast
+;
+; 时序：
+;
+;   t=0    main cast `spam.arm(relay, 100, 6)`     —— 无结果 ⇒ cast，不等回执
+;   t=0    main call `relay.slow(400)`             —— relay 阻塞在 busy.work 里
+;   t=100  spam 醒来，连发 6 条 `relay.note(i)`
+;            ├── 第 1 条：信箱还空 ⇒ put 进去（此时上限已调到 1 字节）
+;            └── 第 2..6 条：`full()` 为真 ⇒ 退化，只等 busy 那条链路，
+;                            这 4 条留在内核缓冲里
+;   t=400  busy 回执到达 ⇒ slow 返回
+;   t=400+ 事件循环先弹信箱（第 1 条），再读链路（第 2..6 条）
+;
+; 🔴 「上限调到 1 字节」不是作弊，是必须：正常上限 64 MiB，要把它填满得几十万
+; 帧，验收档付不起这个时间。退化分支的**触发条件**与上限大小无关，所以调小上限
+; 测到的代码路径和生产路径是同一条。
+;
+; 🔴 期望的观测是 `overflows > 0`，不是「耗时」或「顺序」：只有计数器能区分
+; 「退化分支走过」和「帧恰好都被正常路径收下」。顺序（1..6）是附带判据 ——
+; 信箱先于链路这条规则如果破了，顺序会乱。
+;
+; 🔴 set-limit 必须在 **relay 进程**里调（在 `relay.make` 里），main 调无效：
+; 信箱队列是进程内单例，每个进程各有一份。
+
+# test/runner
+# std/os
+# std/time
+# std/actor
+# std/actor-pump
+
+; add1: x + 1，溢出回绕。
+;
+; 单独封一层有两个原因：i64 算术默认返回 `?i64`（溢出是 err），内联 unwrap
+; `x + 1: { ok -> it }` 会污染同一函数里后续的 place-match（`m: { ok -> ... }`
+; 里的 `it` 被判成 `?T`）。挪进独立函数就切断了污染。
+; x: 原值
+; y: x + 1
+; [add1](#add1)
+add1 = (x i64) (y i64) {
+
+    #{overflow=wrap}
+    y = x + 1: {
+        ok -> it
+
+        -> x
+    }
+}
+
+; 干活的那个：睡一会儿，返回睡醒的时刻。
+#{actor}
+busy {
+    done i64
+}
+
+; work: 睡 ms 毫秒（call：让调用方真的阻塞）。
+; ms: 睡多久
+; done: 睡醒的时刻（毫秒）
+; [busy.work](#busy.work)
+busy.work = (ms i64) (done i64) {
+    time.sleep-ms(ms)
+    done = time.now-ms()
+}
+
+; 灌帧的那个：睡够之后连发 n 条 cast。
+#{actor}
+spam {
+    fired i64
+}
+
+; arm: 睡 delay-ms 后连发 n 条 `relay.note(i)`（i = 1..n）。
+;
+; `(self)` 是必须的：没有它且无结果时，这条 cast 到对端一次都不执行
+; （见 actor-pump.no 里 sender.arm 的注释）。
+; m: relay 的句柄
+; delay-ms: 延迟
+; n: 发几条
+; [spam.arm](#spam.arm)
+spam.arm = (m ?actor[relay], delay-ms i64, n i64) (self) {
+    time.sleep-ms(delay-ms)
+    .fired = n
+    i = 1
+    (1) {
+        i > n -> return
+        m: {
+            ok -> it.note(i)
+
+            nil || err -> {
+            }
+        }
+        i = add1(i)
+    }
+}
+
+; 中间节点：两个子进程 + 收帧计数。
+#{actor}
+relay {
+    w ?actor[busy]
+    s ?actor[spam]
+    count i64
+    last i64
+}
+
+; make: spawn 两个子进程，并**在本进程**把信箱上限调到 1 字节。
+; [relay.make](#relay.make)
+relay.make = () (self) {
+    w ?actor[busy] = actor.spawn(busy{})
+    s ?actor[spam] = actor.spawn(spam{})
+    .w = w
+    .s = s
+
+    ; 1 字节：一帧入队即满。传 0 无效（模块级写 0 会被当死存储消掉）。
+    actor-pump.set-limit(1)
+}
+
+; spam-hand: 把 spam 的句柄交出去（main 要拿它设定时器）。
+; h: 句柄（nil = 没有）
+; [relay.spam-hand](#relay.spam-hand)
+relay.spam-hand = () (h ?actor[spam]) {
+    h = .s
+}
+
+; slow: 阻塞 ms 毫秒 —— 通过调 busy.work 实现。
+;
+; 不用 `time.sleep-ms`：那样本进程不进入 call，泵与背压都不触发。
+; ms: 阻塞多久
+; done: busy 睡醒的时刻（负数 = 失败）
+; [relay.slow](#relay.slow)
+relay.slow = (ms i64) (done i64) {
+    done = -1
+    k = .w
+    k: {
+        ok -> {
+            r = it.work(ms)
+            r: {
+                ok -> done = it
+
+                nil || err -> done = -2
+            }
+        }
+
+        nil || err -> done = -3
+    }
+}
+
+; note: 收一条。count 与 last 都改写 —— 丢帧会让 count 小，乱序会让 last 不符。
+; v: 收到的值
+; [relay.note](#relay.note)
+relay.note = (v i64) (self) {
+    .count = add1(.count)
+    .last = v
+}
+
+; stats: 读收帧计数与最后一个值。
+; c: 收到几条
+; l: 最后一个值
+; [relay.stats](#relay.stats)
+relay.stats = () (c i64, l i64) {
+    c = .count
+    l = .last
+}
+
+; pump-overflows: 读本进程信箱的累计退化次数。
+; n: 次数（0 = 一次都没退化，说明背压分支没被测到）
+; [relay.pump-overflows](#relay.pump-overflows)
+relay.pump-overflows = () (n i64) {
+    n = actor-pump.overflows()
+}
+
+; ── 主验收 ──
+t-backpressure = () {
+    m ?actor[relay] = actor.spawn(relay{})
+    m: {
+        ok -> {
+            mm = it
+            mm.make()
+            h ?actor[spam] = mm.spam-hand()
+            h: {
+                ok -> {
+                    sh = it
+
+                    ; 定时器先设好，再让自己阻塞 —— 顺序反了就永远等不到
+                    sh.arm(m, 100, 6)
+                    t0 = time.now-ms()
+                    done = mm.slow(400)
+                    t1 = time.now-ms()
+
+                    runner.gt(done, 0, 'backpressure: slow 拿到了 busy 的返回')
+                    runner.is-true(t1 - t0 >= 350, 'backpressure: slow 真的阻塞了约 400ms')
+
+                    ; 1. 退化分支确实走过（上限 1 字节，第 2 帧起必然退化）
+                    ov = mm.pump-overflows()
+                    runner.gt(ov, 0, 'backpressure: 信箱满后退化到单链路等待')
+
+                    ; 2. 一条都没丢：退化时那些帧留在内核缓冲里，回落后照读
+                    ;
+                    ; 🔴 这里必须先轮询，不能 slow 一返回就读 stats（2026-12-08
+                    ; 实测：10 次里 2 次读到 c=5 而报红）。`slow` 返回只代表 busy
+                    ; 的回执到了；spam 的第 2..6 条还在**内核缓冲**里，relay 的事件
+                    ; 循环要在下一轮 poll 才把它们读出来 —— 而这一次 poll 什么时候
+                    ; 轮到、先处理 main 的调用还是先读链路，由内核决定。帧级背压本来
+                    ; 就不承诺「回执一到就全处理完」，把它写成断言就变成了对 poll
+                    ; 顺序的断言，快机器/低负载下会抢跑。
+                    ;
+                    ; 上限 2s（400 × 5ms）：真丢帧时仍然报红，只是多等 2 秒；
+                    ; 等待期间每 5ms 读一次 stats，不影响被测语义（读计数是只读的）。
+                    c, l = mm.stats()
+                    waited = 0
+                    (c < 6 && waited < 400) {
+                        time.sleep-ms(5)
+                        c, l = mm.stats()
+                        waited = add1(waited)
+                    }
+                    runner.eq(c, 6, 'backpressure: 6 条帧全部执行（没有丢消息）')
+
+                    ; 3. 顺序保持：信箱里的第 1 条先于链路上的第 2..6 条
+                    runner.eq(l, 6, 'backpressure: 到达顺序保持（最后一条是 6）')
+                }
+
+                nil || err -> runner.is-true(false, 'backpressure: 取 spam 句柄失败')
+            }
+        }
+
+        nil || err -> runner.is-true(false, 'backpressure: spawn relay 失败')
+    }
+}
+
+t-backpressure()
+
+runner.summary()
+fails = runner.failed-count()
+fails > 0 -> exit(1)
+exit(0)

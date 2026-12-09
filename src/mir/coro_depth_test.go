@@ -18,7 +18,7 @@ func TestTaskDepthGuard(t *testing.T) {
 		t.Fatalf("EmitLLVM failed: %v", err)
 	}
 	for _, want := range []string{
-		"%task = type { void (i8*)*, i64, i1, i1, i8*, i8*, i8*, i8*, i32, i32, i8* }",
+		"%task = type { void (i8*)*, i64, i1, i1, i8*, i8*, i8*, i8*, i32, i32, i8*, i64 }",
 		"@nolang_current_task = global i8* null",
 		"load i8*, i8** @nolang_current_task",
 		"icmp sgt i32",

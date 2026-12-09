@@ -3666,15 +3666,40 @@ func checkRedundantTypeInStmt(sem *parser.SemanticContext, stmt parser.Statement
 func ValidateDuplicateVars(program *parser.Program) []ValidateResult {
 	var results []ValidateResult
 	seen := make(map[string]struct{})
+	moduleVals := moduleValueBindingNames(program)
 	for _, stmt := range program.Statements {
-		results = append(results, checkStmtDuplicateVars(program.Sem, stmt, program.Sem.SourceFileOf(stmt), seen)...)
+		results = append(results, checkStmtDuplicateVars(program.Sem, stmt, program.Sem.SourceFileOf(stmt), seen, moduleVals)...)
 	}
 	return results
 }
 
+// moduleValueBindingNames 收集頂層值綁定的名字（排除函數字面量）。
+//
+// 與 build.collectModuleValueBindings 同口徑：頂層 `G = v` 是對模組存儲的賦值，
+// 不是宣告，`G` 的重複出現是重新賦值（docs/design/NOLANG-OWNERSHIP-MODEL.md
+// §1.3.2）。LSP 與 no vet 兩條路徑必須給出同一結論，否則編輯器會對一段能編譯
+// 的程式碼持續報 "already declared"。
+func moduleValueBindingNames(program *parser.Program) map[string]struct{} {
+	names := make(map[string]struct{})
+	if program == nil {
+		return names
+	}
+	for _, stmt := range program.Statements {
+		ls, ok := stmt.(*parser.LetStatement)
+		if !ok || ls.Name == nil {
+			continue
+		}
+		if _, isFunc := ls.Value.(*parser.FunctionLiteral); isFunc {
+			continue
+		}
+		names[ls.Name.Value] = struct{}{}
+	}
+	return names
+}
+
 // checkStmtDuplicateVars 遞迴走訪語句。file 為外層頂層語句的來源檔（合併模式只有頂層
 // 語句被 SetSourceFile 標記），供診斷歸屬使用。
-func checkStmtDuplicateVars(sem *parser.SemanticContext, stmt parser.Statement, file string, seen map[string]struct{}) []ValidateResult {
+func checkStmtDuplicateVars(sem *parser.SemanticContext, stmt parser.Statement, file string, seen map[string]struct{}, moduleVals map[string]struct{}) []ValidateResult {
 	if f := sem.SourceFileOf(stmt); f != "" {
 		file = f
 	}
@@ -3712,6 +3737,14 @@ func checkStmtDuplicateVars(sem *parser.SemanticContext, stmt parser.Statement, 
 		//   2. Uppercase constant name (e.g., `A = 0`, `SBOX = 1`) — even without type annotation
 		hasRealTypeAnnotation := s.Type != nil && s.Type.String() != s.Name.Value && !isInferred
 		isConst := isConstantName(s.Name.Value)
+		// 模組值綁定的重新賦值不是宣告：`GN = 0` 之後 `GN = 100`（或函式體內連寫
+		// 兩句 `GSTR = a` / `GSTR = b`）是對同一個模組槽的兩次寫入。顯式型別
+		// （`G i64 = 1` 再來一次）仍算重複宣告。
+		if !hasRealTypeAnnotation && moduleVals != nil {
+			if _, isModuleVal := moduleVals[s.Name.Value]; isModuleVal {
+				return nil
+			}
+		}
 		if hasRealTypeAnnotation || isConst {
 			for _, k := range compositeKeys {
 				if _, exists := seen[k]; exists {
@@ -3751,7 +3784,7 @@ func checkStmtDuplicateVars(sem *parser.SemanticContext, stmt parser.Statement, 
 		if s.Body != nil {
 			bodySeen := make(map[string]struct{})
 			for _, bStmt := range s.Body.Statements {
-				results := checkStmtDuplicateVars(sem, bStmt, file, bodySeen)
+				results := checkStmtDuplicateVars(sem, bStmt, file, bodySeen, moduleVals)
 				if len(results) > 0 {
 					return results
 				}
@@ -3759,7 +3792,7 @@ func checkStmtDuplicateVars(sem *parser.SemanticContext, stmt parser.Statement, 
 		}
 	case *parser.BlockStatement:
 		for _, bStmt := range s.Statements {
-			results := checkStmtDuplicateVars(sem, bStmt, file, seen)
+			results := checkStmtDuplicateVars(sem, bStmt, file, seen, moduleVals)
 			if len(results) > 0 {
 				return results
 			}
@@ -3767,7 +3800,7 @@ func checkStmtDuplicateVars(sem *parser.SemanticContext, stmt parser.Statement, 
 	case *parser.BlockMatchStatement:
 		// 塊 match 的主體 / 臂體與一般區塊同口徑下鑽。
 		for _, bStmt := range blockMatchChildStatements(s) {
-			results := checkStmtDuplicateVars(sem, bStmt, file, seen)
+			results := checkStmtDuplicateVars(sem, bStmt, file, seen, moduleVals)
 			if len(results) > 0 {
 				return results
 			}

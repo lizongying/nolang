@@ -239,7 +239,7 @@ yes = s.full()
 s.clear()
 ```
 
-### collection/link — 범용 양방향 연결 리스트
+### collection/linked-list — 범용 양방향 연결 리스트
 
 고정 길이 배열 노드 풀 기반 양방향 연결 리스트이며, 값은 `[n]t` 수신자가 제공합니다:
 
@@ -247,13 +247,13 @@ s.clear()
 buf [128]i64
 nxt [128]i64
 prv [128]i64
-l = buf.link-init(nxt, prv)
-ok = buf.link-push-front(l, val); 插入頭部
-ok = buf.link-push-back(l, val); 插入尾部
-val = buf.link-pop-front(l); 彈出頭部（?t）
-val = buf.link-pop-back(l); 彈出尾部（?t）
-val = buf.link-peek-front(l); 查看頭部（?t）
-val = buf.link-peek-back(l); 查看尾部（?t）
+l = buf.linked-list-init(nxt, prv)
+ok = buf.linked-list-push-front(l, val); 插入頭部
+ok = buf.linked-list-push-back(l, val); 插入尾部
+val = buf.linked-list-pop-front(l); 彈出頭部（?t）
+val = buf.linked-list-pop-back(l); 彈出尾部（?t）
+val = buf.linked-list-peek-front(l); 查看頭部（?t）
+val = buf.linked-list-peek-back(l); 查看尾部（?t）
 sz = l.size()
 yes = l.empty()
 yes = l.full()

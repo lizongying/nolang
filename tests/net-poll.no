@@ -1,0 +1,159 @@
+; net-poll.no — `net.poll()` 原语
+;
+; 运行：no test tests/net-poll.no
+;
+; Actor 事件循环的全部时序都建立在这个原语上，所以这里钉的是它的**边界**：
+; 超时返回 -1、就绪返回下标（不是 fd）、对端关闭返回 POLLHUP 而不是无限等待、
+; events 是逐 fd 的（可读 / 可写 / 两者同时）而不是一个全局掩码。
+
+# test/runner
+# std/net
+# std/fs
+
+; 建一对 socketpair，并按给定事件位造出两个等长数组。
+; a: 本端 fd
+; b: 对端 fd
+; ev-a: a 请求的事件位
+; ev-b: b 请求的事件位
+; fds: fd 数组
+; evs: 事件数组
+mk = (a fd, b fd, ev-a i64, ev-b i64) (fds []i64, evs []i64) {
+    fds = with-cap(2)
+    evs = with-cap(2)
+    fds.push(a)
+    fds.push(b)
+    evs.push(ev-a)
+    evs.push(ev-b)
+}
+
+; 无数据 ⇒ 超时，idx = -1，revents = 0
+t-timeout = () {
+    a, b = net.socketpair()
+    a < 0 -> return
+
+    fds, evs = mk(a, b, net.POLLIN, net.POLLIN)
+
+    idx, rev = net.poll(fds, evs, 50)
+    runner.eq(idx, -1, 'poll: 无数据时超时返回 -1')
+    runner.eq(rev, 0, 'poll: 超时 revents 为 0')
+
+    fs.close(a)
+    fs.close(b)
+}
+
+; 只有 b 可读 ⇒ 返回 b 的下标 1（不是 fd）
+;
+; socketpair 是双向的：往 a 写，数据落在 b 的接收缓冲，所以「b 可读」要
+; 由 a 发送来制造。反过来写会得到 idx 0 —— 那不是 bug，是方向搞反了。
+t-ready-index = () {
+    a, b = net.socketpair()
+    a < 0 -> return
+
+    net.net-send(a, 'x', 1)
+
+    fds, evs = mk(a, b, net.POLLIN, net.POLLIN)
+
+    idx, rev = net.poll(fds, evs, 1000)
+    runner.eq(idx, 1, 'poll: 就绪的是第二项（下标 1）')
+    runner.eq(rev, 1, 'poll: revents 是 POLLIN(1)')
+
+    fs.close(a)
+    fs.close(b)
+}
+
+; 只关心可写 ⇒ 立即就绪，revents 含 POLLOUT(4)
+;
+; 这条钉的是「逐 fd events 真的生效」：若 events 被忽略、恒填 POLLIN，这里
+; 会超时返回 -1（没有数据可读）。而空 socket 缓冲区有空间，所以 POLLOUT 恒真。
+t-writable = () {
+    a, b = net.socketpair()
+    a < 0 -> return
+
+    fds, evs = mk(a, b, net.POLLOUT, net.POLLOUT)
+
+    idx, rev = net.poll(fds, evs, 1000)
+    runner.eq(idx, 0, 'poll: 只等 POLLOUT 时立即就绪（下标 0）')
+    runner.is-true((rev & 4) != 0, 'poll: revents 含 POLLOUT(4)')
+
+    fs.close(a)
+    fs.close(b)
+}
+
+; 两项同时就绪 ⇒ 返回**第一个**就绪项（下标 0）
+;
+; 这条性质是事件循环的前提：poll 一次只报一个下标，所以循环必须把被报的那条
+; 处理到「不再就绪」为止（把出站队列写空 ⇒ 不再请求 POLLOUT），否则一条恒可写
+; 的链路会一直占着返回值，可读链路永远轮不到。混合掩码下两项都就绪，正适合钉
+; 「返回首个」而不是「返回可读的那个」。
+t-first-ready-wins = () {
+    a, b = net.socketpair()
+    a < 0 -> return
+
+    net.net-send(a, 'y', 1)
+
+    fds, evs = mk(a, b, net.POLLOUT, net.POLLIN)
+
+    idx, rev = net.poll(fds, evs, 1000)
+    runner.eq(idx, 0, 'poll: 两项同时就绪时返回下标 0')
+    runner.is-true((rev & 4) != 0, 'poll: revents 含 POLLOUT(4)')
+
+    fs.close(a)
+    fs.close(b)
+}
+
+; 两数组不等长 ⇒ 错误 -2，绝不按较短的那个读
+t-len-mismatch = () {
+    a, b = net.socketpair()
+    a < 0 -> return
+
+    fds, evs = mk(a, b, net.POLLIN, net.POLLIN)
+    evs.pop()
+
+    idx, rev = net.poll(fds, evs, 0)
+    runner.eq(idx, -2, 'poll: fds/events 不等长返回 -2')
+    runner.eq(rev, 0, 'poll: 不等长时 revents 为 0')
+
+    fs.close(a)
+    fs.close(b)
+}
+
+; 对端关闭 ⇒ 该项立即就绪，revents 含 POLLHUP(16)
+t-hangup = () {
+    a, b = net.socketpair()
+    a < 0 -> return
+
+    fs.close(a)
+
+    fds []i64 = with-cap(1)
+    fds.push(b)
+    evs []i64 = with-cap(1)
+    evs.push(net.POLLIN)
+
+    idx, rev = net.poll(fds, evs, 1000)
+    runner.eq(idx, 0, 'poll: 关闭的 fd 立即就绪')
+    runner.is-true((rev & 16) != 0, 'poll: revents 含 POLLHUP(16)')
+
+    fs.close(b)
+}
+
+; 空集合 + 0 超时 ⇒ 立即超时，不崩
+t-empty = () {
+    fds []i64 = with-cap(1)
+    evs []i64 = with-cap(1)
+    idx, rev = net.poll(fds, evs, 0)
+    runner.eq(idx, -1, 'poll: 空集合立即超时')
+    runner.eq(rev, 0, 'poll: 空集合 revents 为 0')
+}
+
+t-timeout()
+t-ready-index()
+t-writable()
+t-first-ready-wins()
+t-len-mismatch()
+t-hangup()
+t-empty()
+
+runner.summary()
+fails = runner.failed-count()
+fails > 0 -> exit(1)
+exit(0)

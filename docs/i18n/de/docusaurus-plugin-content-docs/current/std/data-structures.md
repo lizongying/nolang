@@ -239,7 +239,7 @@ yes = s.full()
 s.clear()
 ```
 
-### collection/link — Generische doppelt verkettete Liste
+### collection/linked-list — Generische doppelt verkettete Liste
 
 Doppelt verkettete Liste auf Basis eines Knotenpools mit Array fester Länge; die Werte werden vom `[n]t`-Empfänger bereitgestellt:
 
@@ -247,13 +247,13 @@ Doppelt verkettete Liste auf Basis eines Knotenpools mit Array fester Länge; di
 buf [128]i64
 nxt [128]i64
 prv [128]i64
-l = buf.link-init(nxt, prv)
-ok = buf.link-push-front(l, val); 插入頭部
-ok = buf.link-push-back(l, val); 插入尾部
-val = buf.link-pop-front(l); 彈出頭部（?t）
-val = buf.link-pop-back(l); 彈出尾部（?t）
-val = buf.link-peek-front(l); 查看頭部（?t）
-val = buf.link-peek-back(l); 查看尾部（?t）
+l = buf.linked-list-init(nxt, prv)
+ok = buf.linked-list-push-front(l, val); 插入頭部
+ok = buf.linked-list-push-back(l, val); 插入尾部
+val = buf.linked-list-pop-front(l); 彈出頭部（?t）
+val = buf.linked-list-pop-back(l); 彈出尾部（?t）
+val = buf.linked-list-peek-front(l); 查看頭部（?t）
+val = buf.linked-list-peek-back(l); 查看尾部（?t）
 sz = l.size()
 yes = l.empty()
 yes = l.full()

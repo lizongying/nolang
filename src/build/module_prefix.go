@@ -380,6 +380,85 @@ var cExternNames = map[string]bool{
 	"sincos": true,
 }
 
+// isQualifyExemptUse 判斷這個導入是否沿用既有命名規則，不參與「整模組導入
+// 強制 module.fn」：std 由 checker 的 stdFuncModule 管，js / npm 走 JS 後端。
+func isQualifyExemptUse(path string) bool {
+	return path == "std" || strings.HasPrefix(path, "std/") ||
+		strings.HasPrefix(path, "js/") || strings.HasPrefix(path, "npm/")
+}
+
+// prefixWholeModuleFunctions 把「整模組導入」帶進來的頂層自由函式從裸名
+// `fn` 改名為 `module.fn`，並把該模組自己對這些函式的裸名呼叫一併改寫。
+// 函式級導入（`# path.fn`）與 std 模組保持裸名，主程序永不改名。
+//
+// 這讓語言規則真正生效：整模組導入綁定的是模組名，跨模組裸呼叫不再解析；
+// `module.fn(...)` 仍由 ResolveModuleCalls 憑回傳的 prefixedFns 改寫到同一
+// 帶點識別字，與 prefixCollidingFunctions 的結果共用一條通道。
+func prefixWholeModuleFunctions(merged *parser.Program, qualify map[string]bool) map[string]bool {
+	if len(qualify) == 0 {
+		return nil
+	}
+	type fnDef struct {
+		stmt  parser.Statement
+		bare  string
+		owner string
+	}
+	var defs []fnDef
+	for _, stmt := range merged.Statements {
+		owner := merged.Sem.ModuleOwnerOf(stmt)
+		if owner == "" || !qualify[owner] {
+			continue
+		}
+		switch s := stmt.(type) {
+		case *parser.FunctionDefinition:
+			if s.IsMethodDef || strings.Contains(s.Name, ".") {
+				continue
+			}
+			defs = append(defs, fnDef{stmt, s.Name, owner})
+		case *parser.LetStatement:
+			if s.Name == nil || strings.Contains(s.Name.Value, ".") {
+				continue
+			}
+			if _, isFn := s.Value.(*parser.FunctionLiteral); !isFn {
+				continue
+			}
+			defs = append(defs, fnDef{stmt, s.Name.Value, owner})
+		}
+	}
+	if len(defs) == 0 {
+		return nil
+	}
+	prefixed := make(map[string]bool, len(defs))
+	renameByModule := make(map[string]map[string]string)
+	for _, d := range defs {
+		full := d.owner + "." + d.bare
+		switch s := d.stmt.(type) {
+		case *parser.FunctionDefinition:
+			s.Name = full
+		case *parser.LetStatement:
+			s.Name.Value = full
+		}
+		prefixed[full] = true
+		if renameByModule[d.owner] == nil {
+			renameByModule[d.owner] = make(map[string]string)
+		}
+		renameByModule[d.owner][d.bare] = full
+	}
+	// 模組內對自己函式的裸呼叫合法，改寫成 module.fn，與定義端對齊。
+	for _, stmt := range merged.Statements {
+		owner := merged.Sem.ModuleOwnerOf(stmt)
+		if owner == "" {
+			continue
+		}
+		rename := renameByModule[owner]
+		if len(rename) == 0 {
+			continue
+		}
+		renameBareFnRefsInStmt(stmt, rename)
+	}
+	return prefixed
+}
+
 // prefixCollidingFunctions renames module-level top-level functions whose
 // bare name collides with another module's (or the main program's) top-level
 // function, giving them a module prefix: `connect` → `proxy.connect`.

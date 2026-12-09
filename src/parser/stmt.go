@@ -76,15 +76,20 @@ func (p *Parser) parseStatement() Statement {
 			(p.peekToken.Type == lexer.IDENT || p.peekToken.Type == lexer.LBRACE) {
 			return p.parseActorSpawnStatement()
 		}
-		// 实体模板声明：`feed = coroutine(...)` / `pool = actor(...)`。
+		// 实体模板声明：`pool = actor(...)`。
 		//
-		// 两者都是**上下文判定**，不是词法关键字：`actor` 已是 std 模块名
+		// 是**上下文判定**，不是词法关键字：`actor` 已是 std 模块名
 		// （`actor.spawn` / `actor.boot`），一旦变成关键字，整个 std 的 actor
-		// 模块立刻坏死。判定收窄到「语句开头 `IDENT = (coroutine|actor) (`」，
-		// 四者同时成立才走声明；`x = actor` 这种普通右值不受影响。
+		// 模块立刻坏死。判定收窄到「语句开头 `IDENT = actor (`」，三者同时成立
+		// 才走声明；`x = actor` 这种普通右值不受影响。
+		//
+		// `coroutine` **不再走这条路**（2026-12-09）：它是 std/async.no 里的真
+		// struct + 构造器，`feed = coroutine({ timeout: 5000 })`
+		// 是一条普通绑定，
+		// 由 LowerSurface 的 foldCoroutineConfig 按字面量折叠成 spawn 策略。
 		if p.currentToken.Type == lexer.IDENT && p.peekToken.Type == lexer.ASSIGN {
 			if k := p.look(0); k.Type == lexer.IDENT &&
-				(k.Literal == "coroutine" || k.Literal == "actor") &&
+				k.Literal == "actor" &&
 				p.look(1).Type == lexer.LPAREN {
 				return p.parseEntityDeclStatement()
 			}
@@ -2800,11 +2805,12 @@ func (p *Parser) parseActorConfigBlock() []*ActorConfigItem {
 
 // parseEntityDeclStatement 解析顶层实体模板：
 //
-//	feed = coroutine(cancel-on-leave = true, name = 'feed')
 //	pool = actor(meta = ctr{ n: 0 }, register = 'pool')
 //
+// 只剩 `actor` 一种实体模板：`coroutine` 自 2026-12-09 起是普通绑定。
+//
 // 调用前提（parseStatement 判过）：current=IDENT、peek='='、look(1) 是
-// `coroutine`/`actor`、look(2) 是 `(`。所以这里可以放心按固定形状推进。
+// `actor`、look(2) 是 `(`。所以这里可以放心按固定形状推进。
 func (p *Parser) parseEntityDeclStatement() Statement {
 	tok := p.currentToken
 	stmt := &EntityDeclStatement{

@@ -86,4 +86,24 @@ func init() {
 		Doc:          "internal: drain + retire all handles in the current join-set frame",
 		ForwardFunc:  "join-leave",
 	})
+
+	// __set-timeout(h, ms): compiler-internal. DesugarAsyncGroups emits it right
+	// after a spawn whose `co <name>` carried a `coroutine(_, ms)` policy, so the
+	// deadline is measured from the SPAWN rather than from the group tail.
+	//
+	// It stores one field on the task: deadline_ns = now + ms*1e6 (0 when ms <= 0).
+	// `cancelled()` compares the clock against that field, which keeps the timeout
+	// cooperative — no timer queue, no preemption. A task that never checks
+	// `cancelled()` (a pure CPU loop, or one parked forever on a channel) cannot
+	// be interrupted, exactly like `cancel(h)`.
+	BuiltinMethodList = append(BuiltinMethodList, BuiltinMethod{
+		ReceiverType: ReceiverGlobal,
+		MethodName:   "__set-timeout",
+		Params: []parser.Type{
+			&parser.PointerType{Type: parser.TypeI8},
+			parser.TypeI64,
+		},
+		Doc:         "internal: set the spawn's deadline (ms from now) for cooperative cancellation",
+		ForwardFunc: "set-timeout",
+	})
 }

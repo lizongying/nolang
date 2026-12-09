@@ -80,7 +80,7 @@ sidebar_position: 4.3
 | map/tree-set        | Untermodul | AVL-geordnete Menge     |
 | collection/queue    | Untermodul | Generische Warteschlange         |
 | collection/arr-stack| Untermodul | Generischer Stapel         |
-| collection/link     | Untermodul | Generische doppelt verkettete Liste |
+| collection/linked-list     | Untermodul | Generische doppelt verkettete Liste |
 | collection/map      | Untermodul | Generische dynamische Hash-Map |
 | collection/static-hashmap | Untermodul | Generische Hash-Map fester Kapazität |
 | database/sql        | Untermodul | Schnittstelle für Datenbankzugriff   |

@@ -570,7 +570,7 @@ func (d *dumper) node(node parser.Node, depth int) {
 		}
 
 	case *parser.EntityDeclStatement:
-		// `feed = coroutine(cancel-on-leave = true)` / `pool = actor(meta = ctr{n: 0})`：
+		// `pool = actor(meta = ctr{n: 0})`（`coroutine` 已不是实体模板）：
 		// 编译期声明，不产生运行期代码，但仍是 AST（`no ast` 与 L2 oracle 都要看见）。
 		name := ""
 		if n.Name != nil {

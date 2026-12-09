@@ -38,7 +38,7 @@ probe.run = () (self) {
 	mainPath := filepath.Join(dir, "main.no")
 	write("main.no", `#/mod-probe
 
-DB = new-probe()
+DB = mod-probe.new-probe()
 
 run = () {
     DB.run()
@@ -64,7 +64,7 @@ run()
 	if !strings.Contains(ir, "mod_probe_probe_run") {
 		t.Fatalf("global receiver method definition was not emitted:\n%s", ir)
 	}
-	if !strings.Contains(ir, "@new_probe") {
+	if !strings.Contains(ir, "@mod_probe_new_probe") {
 		t.Fatalf("imported global constructor was not executed at startup:\n%s", ir)
 	}
 }
@@ -102,7 +102,7 @@ probe.run = () (self) {
 	write("main.no", `#/mod-probe
 #/mod-extension
 
-DB = new-probe()
+DB = mod-probe.new-probe()
 
 run = () {
     DB.run()
@@ -182,7 +182,7 @@ api.run()
 			if err != nil {
 				t.Fatalf("exported API lost its private dependency: %v", err)
 			}
-			if !strings.Contains(ir, "@answer(") || !strings.Contains(ir, "@run(") {
+			if !strings.Contains(ir, "@helper_answer(") || !strings.Contains(ir, "@api_run(") {
 				t.Fatalf("exported API or private helper was not emitted:\n%s", ir)
 			}
 		})

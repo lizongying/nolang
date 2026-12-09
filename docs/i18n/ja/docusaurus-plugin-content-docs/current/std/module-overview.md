@@ -80,7 +80,7 @@ sidebar_position: 4.3
 | map/tree-set        | サブモジュール | AVL 順序付き集合    |
 | collection/queue    | サブモジュール | ジェネリックキュー  |
 | collection/arr-stack| サブモジュール | ジェネリックスタック |
-| collection/link     | サブモジュール | ジェネリック雙方向連結リスト |
+| collection/linked-list     | サブモジュール | ジェネリック雙方向連結リスト |
 | collection/map      | サブモジュール | ジェネリック動的ハッシュマップ |
 | collection/static-hashmap | サブモジュール | ジェネリック固定容量ハッシュマップ |
 | database/sql        | サブモジュール | データベースアクセスインターフェース |

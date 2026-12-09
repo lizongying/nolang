@@ -33,6 +33,16 @@ func ValidateCoSpawn(program *parser.Program) []ValidateResult {
 	}
 	byName := map[string][]*parser.FunctionDefinition{}
 	byBase := map[string][]*parser.FunctionDefinition{}
+	// coroCfg: bindings that fold to a coroutine policy, i.e.
+	// `feed = coroutine({ timeout: <int lit> })`. `co feed f(...)` reads its
+	// policy from here, so a name that is not in this set has nothing to
+	// contribute — it is either a typo or a non-literal binding, and both used
+	// to be a SILENT loss of the policy.
+	//
+	// 配置可以写在顶层，也可以写在 `awy { ... }` / 函数体里（此时是局部绑定，
+	// 名字可以小写）；这里只判「这个名字在某个作用域里确实是配置」，实际的
+	// 就近取值由 parser 的折叠完成。两个作用域同名不会互相串台。
+	coroCfg := map[string]bool{}
 	add := func(fd *parser.FunctionDefinition) {
 		byName[fd.Name] = append(byName[fd.Name], fd)
 		if i := strings.LastIndex(fd.Name, "."); i >= 0 {
@@ -50,10 +60,18 @@ func ValidateCoSpawn(program *parser.Program) []ValidateResult {
 			// index or `co f(1)` would slip through unchecked.
 			if fl, ok := s.Value.(*parser.FunctionLiteral); ok && s.Name != nil {
 				add(&parser.FunctionDefinition{Name: s.Name.Value, FuncSignature: fl.FuncSignature})
+				continue
 			}
 		}
 	}
-	if len(byName) == 0 {
+	// 递归收集所有作用域里的配置绑定（顶层扫不到 awy / 函数体内部的声明）。
+	parser.WalkProgramNodes(program, func(n parser.Node) {
+		s, ok := n.(*parser.LetStatement)
+		if ok && s.Name != nil && parser.IsCoroutineConfigCall(s.Value) {
+			coroCfg[s.Name.Value] = true
+		}
+	})
+	if len(byName) == 0 && len(coroCfg) == 0 {
 		return nil
 	}
 
@@ -61,6 +79,22 @@ func ValidateCoSpawn(program *parser.Program) []ValidateResult {
 	parser.WalkProgramNodes(program, func(n parser.Node) {
 		co, ok := n.(*parser.CoExpression)
 		if !ok {
+			return
+		}
+		// `co <name> ...`: the name is the POLICY SOURCE, not a label. It has to
+		// be a top-level `coroutine(...)` binding, otherwise the policy it was
+		// supposed to carry is silently lost — a typo would look exactly like
+		// "no policy requested". Local bindings do not qualify either: the
+		// folding happens at parse time, before any scope exists.
+		if co.Name != nil && !coroCfg[co.Name.Value] {
+			results = append(results, ValidateResult{
+				TraceID: "c0name1x",
+				Line:    co.Name.Pos().Line,
+				Column:  co.Name.Pos().Column,
+				Message: i18n.T("c0name1x",
+					"'%s' is not a coroutine config; declare it as '%s = coroutine({ timeout: 5000 })' at top level or inside the awy group, or drop the name",
+					co.Name.Value, co.Name.Value),
+			})
 			return
 		}
 		// `co { ... }` is lowered from an anonymous block; there is no callee

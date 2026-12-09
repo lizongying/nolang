@@ -1198,6 +1198,8 @@ func (c *codegen) emitBuiltinForward(f *Function, inst *Inst, bm *builtin.Builti
 		return c.emitBuiltinAsyncCancel(inst)
 	case "cancelled":
 		return c.emitBuiltinAsyncCancelled(inst)
+	case "set-timeout":
+		return c.emitBuiltinAsyncSetTimeout(inst)
 	case "async-yield":
 		return c.emitBuiltinAsyncYield(inst)
 	case "join-enter":
@@ -1372,6 +1374,53 @@ func (c *codegen) emitBuiltinAsyncCancel(inst *Inst) error {
 	return nil
 }
 
+// emitBuiltinAsyncSetTimeout lowers `__set-timeout(h, ms)`, the compiler-internal
+// hook DesugarAsyncGroups emits right after a spawn whose `co <name>` carried a
+// `coroutine(_, ms)` policy (folded at compile time).
+//
+// It writes ONE field: %task.deadline_ms = now_ms + ms (0 when ms <= 0, i.e.
+// "no deadline"). Absolute milliseconds rather than a duration, so every later
+// check is a single compare and the deadline survives an arbitrary number of
+// parks without accumulating rounding error.
+//
+// The timeout is COOPERATIVE by construction: nothing wakes a parked task, and
+// no preemption exists. `cancelled()` compares the clock against this field, so
+// a task observes the timeout at its next check point — the same contract as
+// `cancel(h)`. A task that never checks, or that is parked forever on a channel,
+// cannot be interrupted; that is the model's documented limit, not a bug here.
+func (c *codegen) emitBuiltinAsyncSetTimeout(inst *Inst) error {
+	if len(inst.Args) < 2 {
+		return i18n.Errorf("st1t0o0a", "set-timeout: missing task handle or milliseconds")
+	}
+	lt, hreg := c.loadVal(inst.Args[0])
+	taskT := hreg
+	switch lt {
+	case "i64":
+		taskT = c.treg("asto.t")
+		c.sb.WriteString(fmt.Sprintf("  %s = inttoptr i64 %s to %%task*\n", taskT, hreg))
+	case "i8*":
+		taskT = c.treg("asto.t")
+		c.sb.WriteString(fmt.Sprintf("  %s = bitcast i8* %s to %%task*\n", taskT, hreg))
+	}
+	msLT, msReg := c.loadVal(inst.Args[1])
+	ms64 := c.coerce(msLT, msReg, "i64")
+	if ms64 == "" {
+		return i18n.Errorf("st1t0o0b", "set-timeout: milliseconds lowered to %s, want an integer", msLT)
+	}
+	now := c.treg("asto.now")
+	c.sb.WriteString(fmt.Sprintf("  %s = call i64 @nolang.now_ms()\n", now))
+	sum := c.treg("asto.sum")
+	c.sb.WriteString(fmt.Sprintf("  %s = add i64 %s, %s\n", sum, now, ms64))
+	pos := c.treg("asto.pos")
+	c.sb.WriteString(fmt.Sprintf("  %s = icmp sgt i64 %s, 0\n", pos, ms64))
+	dl := c.treg("asto.dl")
+	c.sb.WriteString(fmt.Sprintf("  %s = select i1 %s, i64 %s, i64 0\n", dl, pos, sum))
+	gep := c.treg("asto.gep")
+	c.sb.WriteString(fmt.Sprintf("  %s = getelementptr inbounds %%task, %%task* %s, i32 0, i32 11\n", gep, taskT))
+	c.sb.WriteString(fmt.Sprintf("  store i64 %s, i64* %s\n", dl, gep))
+	return nil
+}
+
 // emitBuiltinAsyncCancelled lowers `cancelled()`: cooperative
 // self-cancellation check. It reads @nolang_current_task (the task the
 // scheduler is currently running) and returns its cancelled flag (field 3).
@@ -1406,10 +1455,29 @@ func (c *codegen) emitBuiltinAsyncCancelled(inst *Inst) error {
 	c.sb.WriteString(fmt.Sprintf("  %s = getelementptr inbounds %%task, %%task* %s, i32 0, i32 3\n", gep, cast))
 	loaded := c.treg("acur.can")
 	c.sb.WriteString(fmt.Sprintf("  %s = load i1, i1* %s\n", loaded, gep))
+	// Deadline arm: a `coroutine(_, ms)` spawn wrote %task.deadline_ms at the
+	// spawn site. Expired counts as cancelled — that is the whole implementation
+	// of `timeout`: no timer queue, no wakeup, the task sees it at its next
+	// check point. deadline_ms == 0 means "no deadline", so the compare is
+	// guarded by a non-zero test rather than by a magic timestamp.
+	dgep := c.treg("acur.dgep")
+	c.sb.WriteString(fmt.Sprintf("  %s = getelementptr inbounds %%task, %%task* %s, i32 0, i32 11\n", dgep, cast))
+	dl := c.treg("acur.dl")
+	c.sb.WriteString(fmt.Sprintf("  %s = load i64, i64* %s\n", dl, dgep))
+	hasDL := c.treg("acur.hasdl")
+	c.sb.WriteString(fmt.Sprintf("  %s = icmp ne i64 %s, 0\n", hasDL, dl))
+	now := c.treg("acur.now")
+	c.sb.WriteString(fmt.Sprintf("  %s = call i64 @nolang.now_ms()\n", now))
+	expired := c.treg("acur.exp")
+	c.sb.WriteString(fmt.Sprintf("  %s = icmp sge i64 %s, %s\n", expired, now, dl))
+	timed := c.treg("acur.timed")
+	c.sb.WriteString(fmt.Sprintf("  %s = and i1 %s, %s\n", timed, hasDL, expired))
+	canNow := c.treg("acur.now2")
+	c.sb.WriteString(fmt.Sprintf("  %s = or i1 %s, %s\n", canNow, loaded, timed))
 	c.sb.WriteString(fmt.Sprintf("  br label %%%s\n", doneDef))
 	c.sb.WriteString(doneDef + ":\n")
 	phi := c.treg("acur.phi")
-	c.sb.WriteString(fmt.Sprintf("  %s = phi i1 [ %s, %%%s ], [ false, %%%s ]\n", phi, loaded, loadDef, nullDef))
+	c.sb.WriteString(fmt.Sprintf("  %s = phi i1 [ %s, %%%s ], [ false, %%%s ]\n", phi, canNow, loadDef, nullDef))
 	v := c.coerce("i1", phi, dstLT)
 	if v == "" {
 		return i18n.Errorf("p215kqvl", "cancelled: cannot store i1 into %s", dstLT)

@@ -65,8 +65,44 @@
 ;   }
 ;
 ; [async](#async)
-; 內建函數（底層實作）
+; 協程配置與內建函數
 ...
+
+; 協程任務配置：`co <名字> <呼叫>` 的策略載體。
+;
+; 只做**編譯期**折疊：`coroutine(...)` 的實參必須是字面量，編譯器讀出來後把
+; 策略直接寫進 IR，不產生任何運行期開銷。`feed` 既是任務名也是配置。
+;
+;   ; 配置与具名 co 的内部实现保留，但语法暂时禁用：请用匿名 co + 通道交互
+;   awy {
+;       co work(ch)            ; 任务结果经 ch 传回
+;   }
+;
+; timeout: 逾時毫秒，0 = 不限；到期後 cancelled() 回 true，任務需自行檢查並退出
+; [coroutine](#async.coroutine)
+coroutine {
+    timeout i64
+}
+
+; `coroutine(...)` 的構造入參：一個 struct，欄位具名。
+;
+; 用 struct 而不是位置參數，是為了以後加選項時呼叫點不會錯位；折疊端讀的
+; 是欄位名，所以欄位順序不影響語義。
+; timeout: 逾時毫秒，0 = 不限
+coroutine-opts {
+    timeout i64
+}
+
+; 構造器：`coroutine({ timeout: 5000 })`。形參是 struct，呼叫點可以只寫 Shape
+; `{ ... }` —— 編譯器按形參自動補出 `async.coroutine-opts` 型別。實參必須是
+; 字面量（編譯期折疊）。與上面的 struct 同名（型別與函式分屬兩個命名空間），
+; 文檔合併到那一條。
+; o: 配置選項
+coroutine = (o coroutine-opts) (c coroutine) {
+    c = coroutine{
+        timeout: o.timeout
+    }
+}
 
 ; ⚠️ 底层参考接口：新语法不暴露 task 句柄，应用代码不用此函数。
 ; 取消一个后台任务：将 %task.cancelled 置位，返回 void。

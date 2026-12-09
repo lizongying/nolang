@@ -1,0 +1,104 @@
+; actor-trace — NOLANG_ACTOR_TRACE=1 时的帧级日志（P3 观测面）
+;
+; 用法：
+;
+;   NOLANG_ACTOR_TRACE=1 ./prog
+;
+; 每搬一帧向 stderr 打一行，格式固定为「空格分隔的 key=value」：
+;
+;   nolang-actor <dir> kind=2 src=1 dst=2 mid=3 seq=7 lk=5 bytes=16
+;
+;   dir  ∈ {sent, recv, fwd, queue}
+;
+; 为什么是 stderr 而不是 stdout：trace 是诊断，不能污染程序的正常输出 ——
+; 验收档与用户程序都在读 stdout。
+;
+; 为什么 key=value 而不是给人看的散文：trace 的读者是 `grep`/`awk`，不是人。
+; 散文格式每加一个字段就要改所有下游的切分规则。
+;
+; 🔴 为什么默认关闭且**惰性**读环境变量：`getenv` 是系统调用，每帧一次会把
+; 转发路径的性能打下来。首次调用读一次、之后只读一个模块级 i64。关闭时
+; 这条路径的全部代价是一次 `ON > 0` 比较。
+;
+; 🔴 为什么开启后也只打**帧头**，不打载荷：载荷是用户数据（可能几 MB，也可能
+; 含敏感内容），把它写进日志既毁性能又毁隐私。要定位「内容不对」请用业务侧
+; 的计数器（actor.stats）而不是 trace。
+
+# std/env
+
+; -1 = 还没读环境变量；0 = 关闭；1 = 开启。
+ON = -1
+
+; set-on: 写缓存（经参数写，因为调用点在条件块里 —— 条件块里写模块级变量
+; 不生效，见 actor-pump.put 的注释）。
+; r: 0 或 1
+; [actor-trace.set-on](#actor-trace.set-on)
+set-on = (r i64) {
+    ON = r
+}
+
+; enabled: 本次进程是否打 trace。
+; v: true = 打
+; [actor-trace.enabled](#actor-trace.enabled)
+enabled = () (v bool) {
+    v = false
+    ON < 0 -> {
+        s = env.get-with-default('NOLANG_ACTOR_TRACE', '')
+        r = 0
+        s == '1' -> r = 1
+        set-on(r)
+    }
+    ON > 0 -> v = true
+}
+
+; kind-name: 帧类型号 → 名字。
+;
+; 日志里给人看的是名字，不是数字：`kind=4` 要对照协议表才能读，而 trace 的
+; 场景恰恰是「手忙脚乱翻日志」。未知号返回 other 而不是报错 —— 旧二进制遇到
+; 新 kind 时也该打出一行，而不是崩掉。
+; k: 帧类型号
+; s: 名字
+; [actor-trace.kind-name](#actor-trace.kind-name)
+kind-name = (k i64) (s str) {
+    s = 'other'
+    k == 1 -> s = 'hello'
+    k == 2 -> s = 'hello-ack'
+    k == 3 -> s = 'cast'
+    k == 4 -> s = 'call'
+    k == 5 -> s = 'reply'
+    k == 6 -> s = 'stop'
+    k == 7 -> s = 'ping'
+    k == 8 -> s = 'node-ready'
+    k == 9 -> s = 'spawn'
+    k == 10 -> s = 'deadlock'
+}
+
+; frame: 打一行帧日志（未开启时立即返回）。
+;
+; 参数是「已经取出来的字段」而不是 frame 结构：eprint 的具名模板对
+; `{fr.kind}` 这种字段访问不一定支持，而拆成局部变量是确定能用的写法。
+; 多一个参数的代价远小于一次「模板取值拿到垃圾」的排查。
+; dir: sent / recv / fwd / queue
+; kind: 帧类型
+; src: 来源 id
+; dst: 目标 id
+; mid: 方法号
+; seq: 请求序号
+; lk: 走的链路 fd（**以 i64 传**：具名模板不认 `fd` 类型，实测会打成占位
+;     符 `<fs.fd>`；而 `fd → i64` 在实参位置是允许的）
+; n: 载荷字节数
+; [actor-trace.frame](#actor-trace.frame)
+frame = (dir str, kind i64, src u64, dst u64, mid i64, seq i64, lk i64, n i64) {
+    ! enabled() -> return
+    kn = kind-name(kind)
+
+    ; 🔴 整行**一次 write**，不用 eprint：eprint 是先 write 正文、再单独
+    ; write 一个换行（@eprint_nl），两步之间别的进程插一行就把日志撕成
+    ; 「nolang-actor recvnolang-actor sent ...」。trace 天生多进程并发写，
+    ; 所以必须自己拼出带换行的整行，再 fs.write 一次 —— 小于 PIPE_BUF 的
+    ; 单次 write 对 pipe/tty 是原子的。
+    body = format('nolang-actor {dir} kind={kn} src={src} dst={dst} mid={mid} seq={seq} lk={lk} bytes={n}')
+    body.push-str('\n')
+    b = body.to-bytes()
+    fs.write(fs.STDERR-FD, b, b.len())
+}

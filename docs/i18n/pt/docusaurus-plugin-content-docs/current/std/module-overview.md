@@ -80,7 +80,7 @@ sidebar_position: 4.3
 | map/tree-set        | Submódulo | Conjunto ordenado AVL |
 | collection/queue    | Submódulo | Fila genérica         |
 | collection/arr-stack| Submódulo | Pilha genérica        |
-| collection/link     | Submódulo | Lista duplamente ligada genérica |
+| collection/linked-list     | Submódulo | Lista duplamente ligada genérica |
 | collection/map      | Submódulo | Mapa hash dinâmico genérico |
 | collection/static-hashmap | Submódulo | Mapa hash de capacidade fixa genérico |
 | database/sql        | Submódulo | Interface de acesso a base de dados |

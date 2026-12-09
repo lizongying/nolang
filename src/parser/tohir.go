@@ -688,15 +688,16 @@ func (c *hirConv) stmtNode(s Statement) int32 {
 		if co, ok := s.Expression.(*CoExpression); ok && co.Name != nil {
 			callID := c.expr(s.Expression) // 已登记 goSpawns / 已合成 closure
 			flags := overflowModeFlags(s.OverflowMode)
-			if co.CancelOnLeave {
-				flags |= hir.FlagCancelOnLeave
-			}
+			// S 留空：`co <name>` 的名字现在是**组外的 coroutine 绑定**，不是
+			// 句柄名。句柄由 DesugarAsyncGroups 另起合成名（__agN），这样
+			// `feed` 这个用户变量不会被句柄覆盖。
+			// Val 携带 timeout（毫秒，0 = 不限），降糖在 spawn 点写 deadline。
 			return c.b.Add(hir.Node{
 				Kind:  hir.KLet,
-				S:     c.b.Intern(co.Name.Value),
 				First: callID,
 				Line:  line, Col: col,
 				Flags: flags,
+				Val:   co.TimeoutMs,
 			})
 		}
 		return c.b.Add(hir.Node{Kind: hir.KExprStmt, First: c.expr(s.Expression), Line: line, Col: col, Flags: overflowModeFlags(s.OverflowMode)})
@@ -738,7 +739,7 @@ func (c *hirConv) stmtNode(s Statement) int32 {
 		return hir.NoID
 
 	case *EntityDeclStatement:
-		// `feed = coroutine(...)` / `pool = actor(...)` 是**编译期**声明：
+		// `pool = actor(...)` 是**编译期**声明（coroutine 已是普通绑定）：
 		// 它不产生运行期代码，配置在 parser 期就被消费（模板表）。与 `ac`
 		// 同一条理由丢弃，而不是降成空操作。
 		return hir.NoID

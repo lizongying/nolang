@@ -38,7 +38,7 @@ func TestVetValueMatchPositionAttributedToImportedModule(t *testing.T) {
 	mainPath := filepath.Join(tmpDir, "main.no")
 	write("main.no", "# /vmcheck/mod\n\n"+
 		"a = [1, 2, 3]\n"+
-		"print(bad(a).to-str())\n")
+		"print(mod.bad(a).to-str())\n")
 
 	lints, err := VetFileWithLints(mainPath, BuildOptions{})
 	if err != nil {

@@ -239,7 +239,7 @@ yes = s.full()
 s.clear()
 ```
 
-### collection/link — lista duplamente ligada genérica
+### collection/linked-list — lista duplamente ligada genérica
 
 Lista duplamente ligada baseada num pool de nós de array de comprimento fixo; os valores são fornecidos pelo recetor `[n]t`:
 
@@ -247,13 +247,13 @@ Lista duplamente ligada baseada num pool de nós de array de comprimento fixo; o
 buf [128]i64
 nxt [128]i64
 prv [128]i64
-l = buf.link-init(nxt, prv)
-ok = buf.link-push-front(l, val); inserir na cabeça
-ok = buf.link-push-back(l, val); inserir na cauda
-val = buf.link-pop-front(l); retirar da cabeça（?t）
-val = buf.link-pop-back(l); retirar da cauda（?t）
-val = buf.link-peek-front(l); ver a cabeça（?t）
-val = buf.link-peek-back(l); ver a cauda（?t）
+l = buf.linked-list-init(nxt, prv)
+ok = buf.linked-list-push-front(l, val); inserir na cabeça
+ok = buf.linked-list-push-back(l, val); inserir na cauda
+val = buf.linked-list-pop-front(l); retirar da cabeça（?t）
+val = buf.linked-list-pop-back(l); retirar da cauda（?t）
+val = buf.linked-list-peek-front(l); ver a cabeça（?t）
+val = buf.linked-list-peek-back(l); ver a cauda（?t）
 sz = l.size()
 yes = l.empty()
 yes = l.full()

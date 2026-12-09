@@ -1,0 +1,40 @@
+; os-exe-path.no — `os.exe-path()`
+;
+; 运行：no test tests/os-exe-path.no
+;
+; Actor 的 spawn 要 fork+exec 自己，所以「我是谁」必须是可解析的绝对路径。
+; 本档钉的是可解析性，不是具体路径（`no test` 会把它编译到临时目录）。
+
+# test/runner
+# std/os
+# std/fs
+
+t-absolute = () {
+    p = os.exe-path()
+    runner.is-true(p.len-bytes() > 0, 'exe-path: 非空（no test 的临时二进制可被解析）')
+    p.len-bytes() == 0 -> return
+
+    first = p.slice(0, 1)
+    runner.str-eq(first, '/', 'exe-path: 是绝对路径')
+    runner.is-true(fs.exists(p), 'exe-path: 指向的文件真实存在')
+}
+
+t-arg0-matches = () {
+    p = os.exe-path()
+    a = os.arg(0)
+    a: {
+        nil -> runner.is-true(false, 'exe-path: os.arg(0) 不应为空')
+
+        err -> runner.is-true(false, 'exe-path: os.arg(0) 不应出错')
+
+        ok -> runner.is-true(it.len-bytes() > 0, 'exe-path: argv[0] 非空')
+    }
+}
+
+t-absolute()
+t-arg0-matches()
+
+runner.summary()
+fails = runner.failed-count()
+fails > 0 -> exit(1)
+exit(0)

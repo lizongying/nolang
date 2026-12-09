@@ -239,7 +239,7 @@ yes = s.full()
 s.clear()
 ```
 
-### collection/link — Lista doblemente enlazada genérica
+### collection/linked-list — Lista doblemente enlazada genérica
 
 Lista doblemente enlazada basada en un pool de nodos de array de longitud fija; los valores los proporciona el receptor `[n]t`:
 
@@ -247,13 +247,13 @@ Lista doblemente enlazada basada en un pool de nodos de array de longitud fija; 
 buf [128]i64
 nxt [128]i64
 prv [128]i64
-l = buf.link-init(nxt, prv)
-ok = buf.link-push-front(l, val); Insertar en la cabeza
-ok = buf.link-push-back(l, val); Insertar en la cola
-val = buf.link-pop-front(l); Extraer de la cabeza (?t)
-val = buf.link-pop-back(l); Extraer de la cola (?t)
-val = buf.link-peek-front(l); Ver la cabeza (?t)
-val = buf.link-peek-back(l); Ver la cola (?t)
+l = buf.linked-list-init(nxt, prv)
+ok = buf.linked-list-push-front(l, val); Insertar en la cabeza
+ok = buf.linked-list-push-back(l, val); Insertar en la cola
+val = buf.linked-list-pop-front(l); Extraer de la cabeza (?t)
+val = buf.linked-list-pop-back(l); Extraer de la cola (?t)
+val = buf.linked-list-peek-front(l); Ver la cabeza (?t)
+val = buf.linked-list-peek-back(l); Ver la cola (?t)
 sz = l.size()
 yes = l.empty()
 yes = l.full()

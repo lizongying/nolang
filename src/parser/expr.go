@@ -366,6 +366,13 @@ func (p *Parser) parseExpression(precedence int) Expression {
 			if p.currentToken.Type == lexer.IDENT &&
 				(p.peekToken.Type == lexer.LBRACE || p.peekToken.Type == lexer.IDENT) {
 				coName = &Identifier{Token: p.currentToken, Value: p.currentToken.Literal}
+				// 2026-12-09 起暂时只开放匿名形态 `co f(...)` / `co { ... }`。
+				// 内部（配置折叠、deadline、按名字取策略）全部保留，只是不再
+				// 对用户开放：任务间通信走通道。这里**不清掉** coName —— AST
+				// 形状保持原样，parser 层测试仍能钉住内部折叠，编译期则因
+				// 这条诊断直接失败。
+				p.errorf(coName.Token, "c0nm1a1a", "E_CO_NAMED_DISABLED",
+					"'co <name> ...' is disabled for now; use 'co f(...)' or 'co { ... }' and pass results through a channel")
 				p.nextToken() // currentToken = '{' 或 调用目标
 			}
 			if p.currentToken.Type == lexer.LBRACE {
