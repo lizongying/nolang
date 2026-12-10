@@ -291,6 +291,9 @@ Parser ASTVersion: %s
   '8jsgdrcw': 'JS 產生錯誤: %w'
   '8ndov8z0': 'net-dial: 需要 (host, port)'
   '8o5wqxi2': '預期左括號，實際得到 %s'
+  '8patkcyi': `
+import %q: 不再允許以 '/' 開頭的本機路徑；請改用 workspace.noml 中註冊的套件名稱（例如 'nosql/src/ast'）
+`
   '8r4nnper': '  no add nogit@lizongying/notools                   主機預設為 github.com'
   '8r9be4h9': `
 已建置：%s
@@ -341,23 +344,12 @@ Parser ASTVersion: %s
   'a5247dgy': 'LLVM C API: 為 IR 建立記憶體緩衝區失敗'
   'a7ee394w': 'win-find-first-file: 需要 path 參數'
   'aazb9b1n': '把 option（?T）酬載內聯進 option 結構的位元組門檻，按整個 option 結構計（預設 264 = 1 位元組標籤 + 7 位元組填充 + 256 位元組酬載；最小 16）；超過門檻的酬載改為堆積裝箱'
-  'accfg01a': '“ac” 區塊只放設定（“it.meta = ...” / “it.register(...)”）；陳述要寫在區塊之後'
-  'accfg01b': '“ac%s” 需要設定區塊裡的 “it.meta = T{...}”，或一個提供它的 actor 模板'
-  'accfg01c': '“it.meta” 接受狀態字面量（“it.meta = ctr{ n: 0 }”），不接受呼叫'
-  'accfg01d': '“it.meta” 必須是 “ctr{n: 0}” 這樣的狀態字面量'
-  'accfg01e': '“ac” 設定區塊裡 “it” 之後應為 “.”'
-  'accfg01f': '“it.” 之後應為一個設定鍵'
-  'accfg01g': '應為 “it.%s(...)” 的引數'
-  'accfg01h': '“it.%s” 之後應為 “=” 或 “(”'
-  'accfg01i': '同一個 “ac” 區塊裡 “it.meta” 被設定了多次'
-  'accfg01j': '“ac” 區塊裡的 “it.%s(...)” 恰好接受一個引數'
-  'accfg01k': '“ac %s %s” 缺少設定區塊：寫成 “ac %s %s { ... }”'
-  'accfg01l': '“ac %s” 缺少設定區塊或狀態字面量'
+  'acform01': '「ac」會拉起一個行程，只接受一次呼叫或一個區塊：寫「ac worker(ep)」或「ac { ... }」'
+  'acfrzn01': '「%s」被捕獲於「ac { ... }」，在區塊內唯讀：fork 凍結的是快照，在這裡寫只會在子行程結束時丟掉'
+  'acglb001': '「%s」是可寫的模組級變數，不能用在「ac { ... }」裡：fork 之後每個行程各持一份，子行程的寫入父行程看不見（改成常數，或透過捕獲傳值）'
   'acgrp01a': '“ac” 會拉起 actor，只允許寫在 “awy { ... }” 協程組內'
-  'aclit01a': '“ac ... = %s” 缺少狀態字面量的花括號'
-  'acname01': '“ac” 必須給要拉起的 actor 起名：寫成 “ac h { ... }” 或 “ac h = ctr{...}”'
-  'actclsbr': 'actor 型別缺少收尾的 \']\'，實際為 %s'
-  'actopnbr': 'actor 型別的 \'actor\' 後缺少 \'[\'，實際為 %s'
+  'acsnap01': '「%s」的型別是「%s」，不能凍結成快照：「ac { ... }」在獨立行程裡跑，只有值語意型別（int、float、byte、bool、str、[]T、[N]T、struct、option、ipc.ep）可以被捕獲'
+  'actgone1': '\'actor[T]\' 已隨 Actor 模型刪除：端點透過 \'ipc\' 傳遞，任務用 \'ac\' / \'co\' 啟動'
   'aih7e3j0': '不能將 nil 賦給非 option 變數 “%s”'
   'al7nsvgl': 'vec.insert: 需要 receiver、index、element'
   'aljknpjz': 'builtin %s: 未知的位元運算操作'
@@ -366,9 +358,6 @@ Parser ASTVersion: %s
 解析最新發行版出錯：%v
 
 `
-  'aopt1a1a': 'actor.opts 欄位 %q 已宣告但執行階段尚未消費：設定它沒有任何效果（%s）'
-  'aopt2b2b': 'actor.opts 不能同時設定 at 與 addr：一個 Actor 要嘛在遠端節點上拉起（at），要嘛自己獨立成節點（addr）'
-  'aopt3c3c': 'actor.opts 不能讓 restart 與 at 或 addr 同時出現：監督與重拉都長在建立者的行程裡，而它不持有遠端節點鏈路'
   'ap403a8m': 'net-recv: 無法取得第 1 個參數的資料指標'
   'appz8ry7': 'builtin %s: %v'
   'aqrceaf2': '  no ast -annotations main.no       同時包含 #{...} 註解'
@@ -390,6 +379,7 @@ Parser ASTVersion: %s
   'bbv2nbtt': '%q 後應為欄位型別，實際得到 %s'
   'beppq99h': 'builtin %s: 沒有結果槽位'
   'bikq8xen': '輸出格式：file:line:col: [SEVERITY] source: message'
+  'blnkvref': '`_ = %s` 沒有任何效果：`%s` 是本作用域擁有的區域變數，作用域結束時會自動釋放，顯式丟棄既不釋放也不消費任何東西。刪除這條敘述。要丟棄呼叫結果請寫 `_ = f(...)`；要消費 option 請用 `?=` 或 match。'
   'bp7m5374': 'arr.zero: 沒有接收者槽位'
   'bsaaq6j7': 'utime: 無法將 path 編組為 C 字串'
   'bsnjql1o': '寫入 HTML 輸出 %s 失敗: %w'
@@ -400,15 +390,8 @@ Parser ASTVersion: %s
   'btb1a1ae': 'builtin %s: 接收者沒有槽位'
   'btb1a1af': 'builtin %s: 範圍運算元必須是 i64'
   'bvxzv6u0': 'net-udp-recvfrom: 沒有結果槽位'
-  'c0cfg1a1': '\'coroutine\' 接受 1 個參數：coroutine({ timeout: ... })'
-  'c0cfg1a2': '\'coroutine\' 的參數必須是字面量 struct 形狀 \'{ timeout: ... }\''
-  'c0cfg1a3': '\'coroutine timeout\' 必須是整数字面量'
-  'c0cfg1a4': '\'coroutine timeout\' 不得為負（0 = 不限時）'
-  'c0cfg1a5': '未知的 coroutine 設定欄位 \'%s\'（只有 \'timeout\'）'
-  'c0cfg1a6': '\'coroutine\' 的參數必須是只含 \'timeout\' 欄位的字面量 struct 形狀'
   'c0grp1aa': 'co <call> 只能在 \'awy { ... }\' 協程組內使用'
   'c0grp1ab': '\'awy\' 後需要 \'{\' 才能開始協程組'
-  'c0name1x': '\'%s\' is not a coroutine config; declare it as \'%s = coroutine({ timeout: 5000 })\' at top level or inside the awy group, or drop the name'
   'c0nm1a1a': '\'co <name> ...\' 暫時禁用；請用 \'co f(...)\' 或 \'co { ... }\'，結果透過通道傳遞'
   'c0nostmt': '\'co\' 會啟動一個過程、不產生值；它必須獨立成為一個語句'
   'c0notcal': '\'co\' 後面必須是呼叫（\'co f(...)\'）或區塊（\'co { ... }\'）'
@@ -512,11 +495,7 @@ Parser ASTVersion: %s
   'em4a9wv2': '區間上界以隱式 self 的 `.%s` 開頭，緊接在 `..` 運算子之後，讀起來像 `...%s`（三點的寫法是語法錯誤：它是無作用的佔位陳述）。請顯式寫出接收者，改寫為 `..self.%s`（例：`[a..self.%s)`）。'
   'emlptf1e': '  no build --wasm-direct -o out.wasm main.no        Direct WASM 後端並指定輸出'
   'en9zq76f': '迴圈預設寫法：\'prefix\' -> \'(cond) { }\'、\'N * { }\'、\'!! { }\'、\'! { }\'；\'suffix\' -> \'{ } (cond)\'、\'{ } * N\'、\'{ } (true)\'、\'{ } ()\''
-  'entcfg1b': '“%s(...)” 裡應為一個設定鍵'
-  'entcfg1c': '“%s(...)” 裡 “%s” 之後應為 “=”'
-  'entdup01': '“%s” 已宣告為 %s 模板'
-  'entkind1': '“%s” 是 %s 模板；“ac” 需要 “actor” 模板'
-  'entmiss1': '未知的實體模板 “%s”'
+  'entgone1': 'actor 範本已退場：「ac」現在只接呼叫或區塊，沒有範本'
   'eqsalj72': '  no build -unsafe main.no  不做越界檢查地建置（最高效能）'
   'es55egn6': '格式化 Nolang 原始檔。'
   'eu5v0rj9': '  2. 已存在的目錄           -> 執行其 main.no'
@@ -558,6 +537,10 @@ Parser ASTVersion: %s
   'g3dsu5vf': '格式符 \'%c\' 要求浮點型別，實際得到 \'%s\'（格式: %q）'
   'g6aool5a': 'net-recv: 沒有結果槽位'
   'g6phjqek': '  no test tests/my-test.no'
+  'g78j0ljm': `
+workspace.noml 的值必須指向合法的套件（含 package.noml 的目錄）；無效條目：
+  %s
+`
   'g9elmost': '正在取得 %s（狀態碼 %d）'
   'gaewcwmo': '預期逗號或右括號，實際得到 %s'
   'gazt89uv': '區間表達式中應為 \']\' 或 \')\'，實際得到 %s'
@@ -827,6 +810,19 @@ and left unchanged. -fix does not apply to them.
   'nmxs8sop': 'syslog: %v'
   'nmxsz1go': '  no build -target wasm32-wasi main.no'
   'nnqq67ko': '無法推斷 “%s” 的型別: %s() 要求左側有顯式型別標註（例如 `name []byte = %s(n)`）'
+  'noenv001': '用法:'
+  'noenv002': '  no env                    print all variables and their values'
+  'noenv003': '  no env KEY                print the value of one variable'
+  'noenv004': '  no env -w KEY=VALUE       write a value to ~/no/env'
+  'noenv005': '  no env -u KEY             remove a value from ~/no/env'
+  'noenv006': '  no env -l                 list all known variable names'
+  'noenv007': '設定檔: ~/no/env（$NOENV 覆蓋）'
+  'noenv008': '未知選項'
+  'noenv009': 'no env -w 需要 KEY=VALUE'
+  'noenv010': '應為 KEY=VALUE，實際為'
+  'noenv011': 'no env -u 需要 KEY'
+  'noenv012': '未知變數'
+  'noenv013': 'no env KEY 只接受一個變數名稱'
   'nu59u6hp': '結構體字面量欄位 \'%s\' 沒有值；請寫 \'name: value\' 或刪除這一行（\'field: []\' 後另起一行的型別名不是型別標註 —— 空 vec 的元素型別來自結構體欄位宣告）'
   'nwtpvei9': 'embed: fs.embed 需要一個目錄，得到的是檔案: %s（解析為: %s）'
   'nx1476j3': '  no pack nogit.no                 打包單一原始檔'
@@ -948,7 +944,6 @@ and left unchanged. -fix does not apply to them.
   'raqvyltn': '私有 std 符號 “%s” 屬於模組 %s，只能在其內部使用，不能從 %s 使用；請改用公共 API'
   'rclf258h': '瀏覽器中不可用原生 bind=ffi（import %q）；請使用 bind=wasm 或省略 bind'
   'rdl2c2x2': '  no build -target x86_64-linux-gnu main.no'
-  'blnkvref': '`_ = %s` 沒有任何效果：`%s` 是本作用域擁有的區域變數，作用域結束時會自動釋放，顯式丟棄既不釋放也不消費任何東西。刪除這條敘述。要丟棄呼叫結果請寫 `_ = f(...)`；要消費 option 請用 `?=` 或 match。'
   'rfzrw1nh': '函式返回 %d 個值，但提供了 %d 個目標'
   'rgrslt01': '結果組必須有名稱；裸型別 `%s` 讓函式體沒有可寫的輸出參數，呼叫端會靜默讀到 0；請寫成 `) (r %s) {` 並在函式體內指派 `r = ...`'
   'rhajr9l9': '已廢棄: str.len 屬性已移除；位元組長度請使用 s.len-bytes()，碼點數量請使用 s.len()'
@@ -1224,24 +1219,4 @@ Check successful: %s
 
 `
   'zzcfoc04': '建立 dist 目錄失敗: %w'
-  '8patkcyi': `
-import %q: 不再允許以 '/' 開頭的本機路徑；請改用 workspace.noml 中註冊的套件名稱（例如 'nosql/src/ast'）
-`
-  'g78j0ljm': `
-workspace.noml 的值必須指向合法的套件（含 package.noml 的目錄）；無效條目：
-  %s
-`
-  'noenv001': '用法:'
-  'noenv002': '  no env                    print all variables and their values'
-  'noenv003': '  no env KEY                print the value of one variable'
-  'noenv004': '  no env -w KEY=VALUE       write a value to ~/no/env'
-  'noenv005': '  no env -u KEY             remove a value from ~/no/env'
-  'noenv006': '  no env -l                 list all known variable names'
-  'noenv007': '設定檔: ~/no/env（$NOENV 覆蓋）'
-  'noenv008': '未知選項'
-  'noenv009': 'no env -w 需要 KEY=VALUE'
-  'noenv010': '應為 KEY=VALUE，實際為'
-  'noenv011': 'no env -u 需要 KEY'
-  'noenv012': '未知變數'
-  'noenv013': 'no env KEY 只接受一個變數名稱'
 }

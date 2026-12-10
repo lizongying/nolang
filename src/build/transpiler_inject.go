@@ -216,8 +216,12 @@ func injectEnterLeave(program *parser.Program) {
 	// scopeTypes，塊尾倒序插入 leave 時直接查它。舊版靠 findTypeForVar 回頭掃
 	// block 裡的 LetStatement，而該函式在「宣告沒有 Type」時會落到「集合裡隨便挑
 	// 一個 lifecycle 型別」的保底分支——那正是下面 declTypeName 要修的根源。
-	var walkBlock func(funcName string, block *parser.BlockStatement, inScope []string, inScopeTypes []string)
-	walkBlock = func(funcName string, block *parser.BlockStatement, inScope []string, inScopeTypes []string) {
+	// loopDepth 是**最近一層循環體塊**在 scopeVars 裡的基線下標；-1 表示當前
+	// 不在任何循環體內。`break` / `continue` 只能跳到這一層之外，補 leave 的
+	// 範圍也只到這裡（見下面的 case）—— 循環外的變數在循環結束後仍然活著，
+	// 提前給它們 leave 會把還在用的資源關掉，比漏關更糟。
+	var walkBlock func(funcName string, block *parser.BlockStatement, inScope []string, inScopeTypes []string, loopDepth int)
+	walkBlock = func(funcName string, block *parser.BlockStatement, inScope []string, inScopeTypes []string, loopDepth int) {
 		var newStmts []parser.Statement
 		scopeVars := make([]string, len(inScope))
 		copy(scopeVars, inScope)
@@ -225,6 +229,47 @@ func injectEnterLeave(program *parser.Program) {
 		copy(scopeTypes, inScopeTypes)
 		depth := len(inScope)
 		for _, stmt := range block.Statements {
+			// `return` 会在 append 之前先补上整條作用域鏈的 leave（见下面 case）。
+			// 必须前置：leave 要排在 return **之前**执行。
+			if _, isRet := stmt.(*parser.ReturnStatement); isRet {
+				// `return` 跳出会**跳过所有层的块尾 leave**（含函數最外層區塊），
+				// 所以要在 return 之前按逆序补上整条作用域链，而不只是当前层。
+				//
+				// 2026-11-12 曾删除这段，理由是「塊尾的 leave 在 return 跳出時照樣
+				// 會被執行」。那句话当时确实成立 —— 但成立的原因是一个缺陷：运行时的
+				// `return` 根本不终止后续同级语句（MIR 把它们降进同一块，codegen 先
+				// 输出块内指令、最后输出终结指令，于是它们排在 `ret` 之前执行）。
+				// 2026-12-10 修好那个缺陷后，「照样执行」不再成立，本节必须恢复；
+				// 否则 return 路径上的 leave 一个都不会跑 —— 资源不释放、fd 不关闭，
+				// 而且是静默的。
+				//
+				// 恢复后不会重复：块尾插入的那些现在真的排在 return 之后（不可达）。
+				// 2026-11-12 观察到的 LhLh / LiLoLiLo 正是「两处都执行」的产物。
+				for i := len(scopeVars) - 1; i >= 0; i-- {
+					if hasLeave[scopeTypes[i]] {
+						newStmts = append(newStmts, makeMethodCall(scopeVars[i], "leave"))
+					}
+				}
+			}
+			// `break` / `continue` 提前離開**最近一層循環體**，同樣會跳過塊尾
+			// leave（塊尾那些現在排在 break 之後，而 break 終止同級序列 ⇒ 不可達）。
+			// 所以要在它之前按逆序把「當前塊到循環體塊」這段補齊。
+			//
+			// 只補到 loopDepth 為止，不像 return 那樣補整條鏈：`break` 只跳出
+			// 循環，循環外宣告的資源還在用，提前 leave 是關掉活著的東西。
+			//
+			// 只認 Break/Continue 語句本身。`return` 已在上面處理；兩者互斥，
+			// 不會重複插入。
+			switch stmt.(type) {
+			case *parser.BreakStatement, *parser.ContinueStatement:
+				if loopDepth >= 0 {
+					for i := len(scopeVars) - 1; i >= loopDepth; i-- {
+						if hasLeave[scopeTypes[i]] {
+							newStmts = append(newStmts, makeMethodCall(scopeVars[i], "leave"))
+						}
+					}
+				}
+			}
 			newStmts = append(newStmts, stmt)
 			switch s := stmt.(type) {
 			case *parser.LetStatement:
@@ -245,17 +290,15 @@ func injectEnterLeave(program *parser.Program) {
 					scopeTypes = append(scopeTypes, typeName)
 				}
 			case *parser.ReturnStatement:
-				// 不在 return 前插 leave()：本語言的作用域退出清理由各層區塊尾部的
-				// leave() 承擔，`return` 跳出時它們照樣會被執行（含函式最外層區塊）。
-				// 原本這裡再插一遍，實測造成同一變數 leave 兩次、甚至三次：
-				//   普通 return            ⇒ LhLh
-				//   巢狀區塊裡 return      ⇒ LiLoLiLo（全部兩遍）
-				//   迴圈體內 return        ⇒ LiLoLi
-				// 對 `fs.close()` 這類 leave 來說，重複關閉就是真 bug。
-				// 2026-11-12 移除；迴歸：test-std/src/leave.no 的 'leave before return'。
+				// 已在上面（append 之前）插入整條作用域鏈的 leave，這裡無事可做。
+				// 歷史見上：2026-11-12 因「重複」刪掉、2026-12-10 因「不執行」恢復，
+				// 两次都是同一个根因的两面（return 到底終不終止後續語句）。
+				_ = s
 			case *parser.ForStatement:
 				if s.Body != nil {
-					walkBlock(funcName, s.Body, scopeVars, scopeTypes)
+					// 循環體塊的基線就是當下的 len(scopeVars)：循環前宣告的變數
+					// 不屬於這一輪迭代，break/continue 不該 leave 它們。
+					walkBlock(funcName, s.Body, scopeVars, scopeTypes, len(scopeVars))
 				}
 			case *parser.BlockStatement:
 				// 裸塊 `{ ... }` 是本語言最常用的「顯式作用域」寫法
@@ -264,19 +307,19 @@ func injectEnterLeave(program *parser.Program) {
 				// 也就是說「用 `{ }` 圈起來的資源不會自動關閉」——
 				// 症狀完全靜默（編譯通過、行為錯誤），2026-11-12 修。
 				// 迴歸：test-std/src/enter.no 的 'enter nested blocks'。
-				walkBlock(funcName, s, scopeVars, scopeTypes)
+				walkBlock(funcName, s, scopeVars, scopeTypes, loopDepth)
 			case *parser.BlockMatchStatement:
 				// `{ body }: { arms }` 的 body 同樣是一個作用域。
 				if s.Body != nil {
-					walkBlock(funcName, s.Body, scopeVars, scopeTypes)
+					walkBlock(funcName, s.Body, scopeVars, scopeTypes, loopDepth)
 				}
 			case *parser.ExpressionStatement:
 				if ifExpr, ok := s.Expression.(*parser.IfExpression); ok {
 					if ifExpr.Consequence != nil {
-						walkBlock(funcName, ifExpr.Consequence, scopeVars, scopeTypes)
+						walkBlock(funcName, ifExpr.Consequence, scopeVars, scopeTypes, loopDepth)
 					}
 					if ifExpr.Alternative != nil {
-						walkBlock(funcName, ifExpr.Alternative, scopeVars, scopeTypes)
+						walkBlock(funcName, ifExpr.Alternative, scopeVars, scopeTypes, loopDepth)
 					}
 				}
 			}
@@ -296,7 +339,7 @@ func injectEnterLeave(program *parser.Program) {
 		switch s := stmt.(type) {
 		case *parser.FunctionDefinition:
 			if s.Body != nil {
-				walkBlock(s.Name, s.Body, nil, nil)
+				walkBlock(s.Name, s.Body, nil, nil, -1) // -1：函數體不在循環內
 			}
 		}
 	}

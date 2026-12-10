@@ -55,7 +55,7 @@ endif
 # same IDs.
 TRACE_ID_FILES = src/checker/checker.go src/checker/funcargs.go src/checker/unresolved.go src/checker/option_compare.go src/checker/unknown_field.go src/checker/builtin_struct_decl.go src/lsp/vet.go
 
-.PHONY: all no force lsp package clean help FORCE no-wasm lsp-wasm wasm-imports-check wasm-runtime-smoke playground playground-smoke playground-demos gen stamp-traceid install test bench-actor
+.PHONY: all no force lsp package clean help FORCE no-wasm lsp-wasm wasm-imports-check wasm-runtime-smoke playground playground-smoke playground-demos gen stamp-traceid install test
 
 # ── FORCE REBUILD ─────────────────────────────────
 # GNU make (3.81 and 4.x) has NO `--force` long option: `make no --force` dies
@@ -172,47 +172,7 @@ gen: $(STDSIG_GEN)
 # `go test ./tools/...` would hard-exit on it).
 .PHONY: test
 test: $(STDSIG_GEN) verify-ty
-	cd src && $(GO) test -count=1 $(LD_FLAGS_WITH_SIG) ./...
-
-# ── ACTOR BENCH ───────────────────────────────────
-# Not a gate: the numbers are machine-bound (see bench/actor/BENCHMARK-actor.md),
-# so this target only builds and runs 5 rounds, then prints the median table.
-# `make bench-actor` must never be wired into CI as a pass/fail check.
-.PHONY: bench-actor
-bench-actor: $(NO_BIN)
-	mkdir -p tmp/p4
-	./bin/no build -o tmp/p4/bench bench/actor/actor-bench.no
-	python3 bench/actor/collect.py 5
-
-# Tree-depth sweep (1..7 hops). Same rule as bench-actor: numbers are
-# machine-bound, never a CI gate. Separate binary because it rebuilds a whole
-# chain per depth (≈2 s/round) and prints nothing actor-bench cares about.
-.PHONY: bench-actor-depth
-bench-actor-depth: $(NO_BIN)
-	mkdir -p tmp/p4
-	./bin/no build -o tmp/p4/depth-bench bench/actor/depth-bench.no
-	BENCH_BIN=tmp/p4/depth-bench python3 bench/actor/collect.py 5
-
-# ── ACTOR TEST SUITE ──────────────────────────────
-# `no test <多个文件>` 只跑第一个（实测），所以这里必须逐个跑 —— 传目录会把
-# 整个 tests/ 拖进来（几分钟），而不是只跑 actor 相关的那几档。
-# 判据是每一档自己印 ALL TESTS PASSED；有一档红就整体失败，且只打它的尾部
-# （失败的档通常会刷一屏断言输出，打全部反而把真正的失败淹掉）。
-.PHONY: test-actor
-test-actor: $(NO_BIN)
-	@pass=0; fail=0; asserts=0; \
-	for f in tests/actor-*.no; do \
-	  out=$$(./bin/no test "$$f" 2>&1); \
-	  if echo "$$out" | grep -q "ALL TESTS PASSED"; then \
-	    pass=$$((pass+1)); \
-	    n=$$(echo "$$out" | sed -n 's/^total: //p' | tail -1); \
-	    asserts=$$((asserts + $${n:-0})); \
-	  else \
-	    fail=$$((fail+1)); echo "FAIL: $$f"; echo "$$out" | tail -20; \
-	  fi; \
-	done; \
-	echo "actor suite: $$pass files passed, $$fail failed, $$asserts assertions"; \
-	test $$fail -eq 0
+	cd src && $(GO) test -count=1 -timeout 30m $(LD_FLAGS_WITH_SIG) ./...
 
 # ── OWNERSHIP GATE ────────────────────────────────
 # Every selected ownership test is compiled and run twice: with the default

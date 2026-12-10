@@ -143,40 +143,6 @@ func inferExprType(expr parser.Expression, varTypes map[string]string, funcTypes
 		if t := inferBigintCallType(e, varTypes); t != "" {
 			return t
 		}
-		// `actor.spawn(T{...})` / `actor.self()` 的结果型别不能查签名表——
-		// 它们的实现由编译器按类型生成（见 actor.go 的 actorNamespaceArity），
-		// std 里根本没有这两个函数。
-		//
-		// `spawn`：结果型别由**实参的类型**决定，`T{...}` → `?actor[T]`。
-		// 这是 `ac h = T{...}` 展开成 `h = actor.spawn(T{...})` 之后唯一的
-		// 推断点；推不出来就没有 h 的型别，后续 `h.m()` 找不到方法号。
-		//
-		// `self`：结果型别是当前方法的接收者，`actor[当前类型]`。`awy` 组内
-		// `ac {}` / `co {}` 块里的 `it` 就绑到这个调用上。
-		if dot, ok := e.Function.(*parser.DotExpression); ok {
-			if recv, ok2 := dot.Receiver.(*parser.Identifier); ok2 && recv.Value == "actor" {
-				if _, isVar := varTypes["actor"]; !isVar {
-					switch dot.Property {
-					case "spawn":
-						if len(e.Arguments) > 0 {
-							if sl, ok3 := e.Arguments[0].(*parser.StructLiteral); ok3 && sl.Type != "" {
-								// 不带 `?`：生成的 actor-spawn-T 签名是
-								// (v T, o opts) (h actor[T], ok bool)，单目标
-								// `h = actor.spawn(...)` 拿到的是**句柄本身**，
-								// ok 是第二结果。登记成 ?actor[T] 会让
-								// `actor.stop(h)` 走 option 解包路径，实测
-								// stop 静默返回 ok=false（STOP 帧发不出去）。
-								return "actor[" + sl.Type + "]"
-							}
-						}
-					case "self":
-						if selfType != "" {
-							return "actor[" + selfType + "]"
-						}
-					}
-				}
-			}
-		}
 		// 1. 檢查內建函數
 		if ident, ok := e.Function.(*parser.Identifier); ok {
 			for _, m := range builtin.BuiltinMethodList {
@@ -270,20 +236,8 @@ func inferExprType(expr parser.Expression, varTypes map[string]string, funcTypes
 						return "f32"
 					}
 				}
-				// `h.m()`：接收者是 `actor[T]` 句柄 ⇒ 方法定義在 T 上，
-				// 且跨進程呼叫的結果必然可失敗，推斷出的型別要包一層 option。
-				// 與 resolveMethodSig 的 actor 分支逐字對稱（actor.go 頂註解）。
-				methodRecv := typeName
-				actorCall := false
-				if elem, ok := actorHandleElem(typeName); ok {
-					methodRecv = elem
-					actorCall = true
-				}
-				methodName := methodRecv + "." + dot.Property
+				methodName := typeName + "." + dot.Property
 				if retType, exists := funcTypes[methodName]; exists {
-					if actorCall && retType != "" {
-						return "?" + retType
-					}
 					return retType
 				}
 				// 查詢內建方法（如 i64.to-str, str.to-i64, str.to-bool 等）
@@ -1209,10 +1163,14 @@ func runTypesCore(program *parser.Program, view *THIRView) []ValidateResult {
 	for i, stmt := range program.Statements {
 		// 判斷是否為 struct 方法
 		selfType := ""
+		// 型別參數集合逐語句重置：只有真的在泛型模板裡才非 nil，
+		// 避免上一個函式的參數名洩漏到後面的普通函式（見 typeMentionsGenericParam）。
+		validationGenericParams = nil
 		if fd, ok := stmt.(*parser.FunctionDefinition); ok {
 			if len(fd.Results) > 0 && fd.Results[0].Name == "self" {
 				selfType = declTypeOfRaw(view, fd.Results[0], fd.Results[0].Type.String())
 			}
+			validationGenericParams = genericParamSetOf(fd)
 			// 跳過單態化生成的函式（函式名含 '__'），因為這些函式
 			// 由編譯器自動生成，其型別檢查應在泛型模板層面完成。
 			// 單態化後的函式體中 i64 字面量賦值給特化類型（如 f64、u8）
@@ -1220,12 +1178,19 @@ func runTypesCore(program *parser.Program, view *THIRView) []ValidateResult {
 			if strings.Contains(fd.Name, "__") {
 				continue
 			}
-			// 跳過泛型模板函式：有 GenericParams 或函式名以 '[' 開頭
-			// （如 []t.to-str），這些函式體中使用了泛型型別參數（如 t），
-			// 在特化前無法精確檢查型別相容性（如 t 傳給期望 i64 的參數）。
-			if len(fd.GenericParams) > 0 || strings.HasPrefix(fd.Name, "[") {
-				continue
-			}
+			// 泛型模板函式（GenericParams 非空，或方法名以 '[' 開頭如 `[]t.to-str`）
+			// 也照常檢查函式體。型別參數 t 讓「t 傳給期望 i64 的參數」這類判斷在
+			// 特化前無法完成，但各驗證器對「型別查不到」一律向寬鬆方向失敗，因此
+			// 只有確實判得出來的規則才會開火 —— 這正是要的結果：
+			// `n i64 = 0` 之後 `n = n + 1` 的型別是明文 i64 與 `+`，與 t 無關。
+			//
+			// 2026-12-10 收緊：此前這裡整段 `continue` 跳過，代價是 std 有 54 處
+			// 同類硬錯誤（plain 目標接 ?T 算術）從未被檢查過，只在被實例化後以
+			// 裸 payload 靜默回繞。逐處改寫成顯式解包後才開這個閘
+			// （見 src/std 各檔的 `x = x + 1: { ok -> it  -> <原值> }`）。
+			//
+			// 仍然跳過的只有上面那支：單態化生成的 `__` 前綴函式是特化後的產物，
+			// 型別已被替換掉，重複檢查只會誤報。
 		}
 		// 使用預填的頂層變數型別，避免跨語句型別推斷失敗
 		errs := validateStmtTypes(stmt, funcNames, funcTypes, selfType, topLevelVarTypes, i == len(program.Statements)-1, program.Sem, "", view)
@@ -1274,11 +1239,6 @@ func runTypesCore(program *parser.Program, view *THIRView) []ValidateResult {
 	// `no` 是無居民的型別：它只能作為 `?` 的載荷（`?no` = nil / err），
 	// 不能當變數 / 參數 / 回傳 / 欄位的值型別；`?no` 也只能賦 nil 與 err。
 	results = append(results, ValidateNoType(program)...)
-
-	// `actor.opts` 里已声明、但运行时从不读的字段：写了不生效且无输出。
-	// 只报「会让人误判行为已生效」的三项（mailbox-bytes / env / dir），
-	// P5/P6 的预留位保持沉默（见 actor_opts.go 顶注）。
-	results = append(results, ValidateActorOpts(program)...)
 
 	return results
 }
@@ -11709,7 +11669,11 @@ func validateStmtTypesIn(stmt parser.Statement, funcNames map[string]bool, funcT
 					// 但 `?node → node` 仍是明確的隱式解包，必須同樣被 15w45dqk 拒絕。
 					// optionImplicitUnwrapRejected 自身已精確判定「值是 option、目標
 					// 是 plain」，可獨立作為放行條件，不必等 isConcreteType 認得該型別。
-					if inferredType != "" && !typeNamesEquivalent(inferredType, existingType) &&
+					// 泛型模板裡「來源或目標型別含型別參數」時，特化前無法判定相容性
+					// （`(v t) (k i64) { k = v + v }` 是合法的：t 可能就是 i64）。
+					// 向寬鬆方向失敗，交給特化後的 `__` 實例處理。
+					if inferredType != "" && !typeMentionsGenericParam(inferredType) && !typeMentionsGenericParam(existingType) &&
+						!typeNamesEquivalent(inferredType, existingType) &&
 						(isConcreteType(existingType) || optionUnwrapRejectedBeyondConcrete(existingType, inferredType, s.Value)) &&
 						!isArrayAssign && !isOptionCtor &&
 						// 隱式解包禁令：isArgTypeCompatible 的 `?T → T` 豁免會把這類賦值
@@ -11968,7 +11932,9 @@ func validateStmtTypesIn(stmt parser.Statement, funcNames map[string]bool, funcT
 								}
 							}
 						}
-						if valType != "" && !typeNamesEquivalent(valType, existingType) && isConcreteType(existingType) && !isOptionCtor &&
+						// 泛型模板：型別參數參與時無法在特化前判定（同 LetStatement 口徑）。
+						if valType != "" && !typeMentionsGenericParam(valType) && !typeMentionsGenericParam(existingType) &&
+							!typeNamesEquivalent(valType, existingType) && isConcreteType(existingType) && !isOptionCtor &&
 							// 隱式解包禁令：覆寫 isArgTypeCompatible 的 `?T → T` 豁免。
 							(!isArgTypeCompatible(existingType, valType, assign.Value) || optionImplicitUnwrapRejected(existingType, valType)) &&
 							!optionTypesCompatible(valType, existingType) &&
@@ -12083,7 +12049,8 @@ func validateStmtTypesIn(stmt parser.Statement, funcNames map[string]bool, funcT
 								valType = "?" + p
 							}
 						}
-						if valType != "" && optionImplicitUnwrapRejected(targetType, valType) {
+						// 泛型模板：型別參數參與時無法判定（同識別符賦值口徑）。
+						if valType != "" && !typeMentionsGenericParam(valType) && !typeMentionsGenericParam(targetType) && optionImplicitUnwrapRejected(targetType, valType) {
 							valPos := assign.Value.Pos()
 							msg := fmt.Sprintf("cannot assign %s value to %s field target", valType, targetType)
 							msg += optionUnwrapAssignHint(valType)
@@ -14481,7 +14448,81 @@ type funcSig struct {
 	TrackCaller bool
 }
 
+// genericParamSetOf 返回函式的型別參數集合（nil 表示不是泛型模板）。
+//
+// 兩條來源：
+//   - fd.GenericParams：顯式 `#{generic=[K,V]}` 或 parser 的 detectImplicitGeneric
+//     從參數型別（`xs []t`）推出來的隱式參數；
+//   - 方法名以 '[' 開頭的形式（`[]t.pop`、`[n]t.count`）：`]` 之後、「.」之前的
+//     那一段就是元素型別，通常是單字母型別參數。
+//
+// 只收單字母名：`[]i64.push` 這種具體型別的 `i64` 不是參數，收進來會讓
+// `i64` 被判成「未知」，反而放過真正的錯誤。
+func genericParamSetOf(fd *parser.FunctionDefinition) map[string]bool {
+	m := make(map[string]bool, 2)
+	for _, gp := range fd.GenericParams {
+		if gp != nil && gp.Value != "" {
+			m[gp.Value] = true
+		}
+	}
+	if len(m) == 0 && strings.HasPrefix(fd.Name, "[") {
+		if j := strings.IndexByte(fd.Name, ']'); j > 0 {
+			rest := fd.Name[j+1:]
+			if k := strings.IndexByte(rest, '.'); k > 0 {
+				rest = rest[:k]
+			}
+			if len(rest) == 1 {
+				m[rest] = true
+			}
+		}
+	}
+	if len(m) == 0 {
+		return nil
+	}
+	return m
+}
+
 var validationStructFields map[string]map[string]string
+
+// validationGenericParams 是「當前正在檢查的函式」的型別參數名集合（如 `t`、
+// `K`、`V`）。由 runTypesCore 在進入每個函式前設定，非泛型函式設 nil。
+//
+// 用途只有一個：泛型模板函式體現在也照常接受型別檢查（見 runTypesCore 的
+// 說明），而檢查器在特化前無法知道 `t` 與 `i64` 是否相容。凡是「來源或目標
+// 型別裡出現了型別參數」的相容性判定，一律向寬鬆方向失敗 —— 否則
+// `(v t) (k i64) { k = v + v }` 這種完全合法的泛型寫法會被誤報成
+// 「cannot assign t value to i64 variable」。
+//
+// 受 validationMu 保護（與 validationStructFields 同一個臨界區）。
+var validationGenericParams map[string]bool
+
+// typeMentionsGenericParam 報告型別串 t 是否含當前函式的型別參數。
+//
+// 逐段切出「連續 ASCII 字母」的 token 再比對：型別可能寫成 `[]t`、`?t`、
+// `[n]t`、`map[K]V`，也有 `mod.t` 這種模組限定拼法（那段 `t` 若真是模組名
+// 就會誤判，但型別參數名是單字母、模組名不會 —— 這是可接受的極小代價）。
+func typeMentionsGenericParam(t string) bool {
+	if len(validationGenericParams) == 0 || t == "" {
+		return false
+	}
+	start := -1
+	for i := 0; i <= len(t); i++ {
+		isAlpha := i < len(t) && ((t[i] >= 'a' && t[i] <= 'z') || (t[i] >= 'A' && t[i] <= 'Z'))
+		if isAlpha {
+			if start < 0 {
+				start = i
+			}
+			continue
+		}
+		if start >= 0 {
+			if validationGenericParams[t[start:i]] {
+				return true
+			}
+			start = -1
+		}
+	}
+	return false
+}
 
 // validationMu protects validationStructFields, validationConcreteTypeAliases,
 // validationFuncTypes, and validationStructNames from concurrent writes during

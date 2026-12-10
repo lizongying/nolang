@@ -2235,6 +2235,14 @@ func (p *Parser) parseStructLiteral(typeExpr Expression) Expression {
 		if p.currentToken.Type == lexer.RBRACE {
 			break
 		}
+		if p.currentToken.Type == lexer.IDENT && p.currentToken.Literal == "actor" &&
+			p.peekToken.Type == lexer.LBRACKET {
+			// `h actor[T]`：`h` 已作为字段名被吃掉，这里 token 落在**型别位**。
+			// 不吞配对括号就会把 `[` 报成「expected field name in struct literal」
+			// （f5ikdmuc），与真正的成因（句柄型别已退场）毫无关系。
+			p.actorTypeGone(p.currentToken)
+			continue
+		}
 		if p.currentToken.Type != lexer.IDENT {
 			p.saveErrorf("f5ikdmuc", "line %d, column %d: expected field name in struct literal, got %s instead",
 				p.currentToken.Line, p.currentToken.Column, p.currentToken.Type.String())

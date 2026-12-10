@@ -1157,7 +1157,9 @@ func (c *codegen) emitBuiltinForward(f *Function, inst *Inst, bm *builtin.Builti
 	case "net-recv":
 		return c.emitBuiltinNetRecv(inst)
 	case "net-socketpair":
-		return c.emitBuiltinNetSocketPair(inst)
+		return c.emitBuiltinNetSocketPair(inst, 1)
+	case "net-socketpair-dgram":
+		return c.emitBuiltinNetSocketPair(inst, 2)
 	case "net-poll":
 		return c.emitBuiltinNetPoll(inst)
 	case "net-set-recv-timeout":
@@ -1200,6 +1202,8 @@ func (c *codegen) emitBuiltinForward(f *Function, inst *Inst, bm *builtin.Builti
 		return c.emitBuiltinAsyncCancelled(inst)
 	case "set-timeout":
 		return c.emitBuiltinAsyncSetTimeout(inst)
+	case "set-current-timeout":
+		return c.emitBuiltinAsyncSetCurrentTimeout(inst)
 	case "async-yield":
 		return c.emitBuiltinAsyncYield(inst)
 	case "join-enter":
@@ -1375,8 +1379,8 @@ func (c *codegen) emitBuiltinAsyncCancel(inst *Inst) error {
 }
 
 // emitBuiltinAsyncSetTimeout lowers `__set-timeout(h, ms)`, the compiler-internal
-// hook DesugarAsyncGroups emits right after a spawn whose `co <name>` carried a
-// `coroutine(_, ms)` policy (folded at compile time).
+// hook DesugarAsyncGroups emits right after a `co` spawn whose statement carried
+// `#{timeout = <ms>}`.
 //
 // It writes ONE field: %task.deadline_ms = now_ms + ms (0 when ms <= 0, i.e.
 // "no deadline"). Absolute milliseconds rather than a duration, so every later
@@ -1421,6 +1425,35 @@ func (c *codegen) emitBuiltinAsyncSetTimeout(inst *Inst) error {
 	return nil
 }
 
+// emitBuiltinAsyncSetCurrentTimeout lowers `__set-current-timeout(ms)`, emitted
+// inside the forked CHILD branch of an `ac` with `#{timeout = <ms>}`.
+//
+// There is no task handle on that side: `ac` returns a pid, and the inherited
+// @nolang_current_task may be null. The deadline therefore lives in a global
+// owned by this process image. fork gives the child a private copy, so the
+// parent and sibling processes never see each other's deadline. cancelled()
+// reads this global in both its null-task and live-task arms.
+func (c *codegen) emitBuiltinAsyncSetCurrentTimeout(inst *Inst) error {
+	if len(inst.Args) < 1 {
+		return nil
+	}
+	lt, reg := c.loadVal(inst.Args[0])
+	ms64 := c.coerce(lt, reg, "i64")
+	if ms64 == "" {
+		return nil
+	}
+	now := c.treg("asct.now")
+	c.sb.WriteString(fmt.Sprintf("  %s = call i64 @nolang.now_ms()\n", now))
+	sum := c.treg("asct.sum")
+	c.sb.WriteString(fmt.Sprintf("  %s = add i64 %s, %s\n", sum, now, ms64))
+	pos := c.treg("asct.pos")
+	c.sb.WriteString(fmt.Sprintf("  %s = icmp sgt i64 %s, 0\n", pos, ms64))
+	dl := c.treg("asct.dl")
+	c.sb.WriteString(fmt.Sprintf("  %s = select i1 %s, i64 %s, i64 0\n", dl, pos, sum))
+	c.sb.WriteString(fmt.Sprintf("  store i64 %s, i64* @nolang_process_deadline_ms\n", dl))
+	return nil
+}
+
 // emitBuiltinAsyncCancelled lowers `cancelled()`: cooperative
 // self-cancellation check. It reads @nolang_current_task (the task the
 // scheduler is currently running) and returns its cancelled flag (field 3).
@@ -1438,6 +1471,20 @@ func (c *codegen) emitBuiltinAsyncCancelled(inst *Inst) error {
 	if dstSlot == "" {
 		return i18n.Errorf("7t8ke5g1", "cancelled: no result slot")
 	}
+	// Process deadline: written by the CHILD side of `ac { ... }` / `ac f(...)`
+	// with __set-current-timeout(ms). It must be checked before the null-task
+	// branch too — a forked child runs a plain call, so @nolang_current_task
+	// is usually null there and would otherwise mask the timeout entirely.
+	pdl := c.treg("acur.pdl")
+	c.sb.WriteString(fmt.Sprintf("  %s = load i64, i64* @nolang_process_deadline_ms\n", pdl))
+	pnow := c.treg("acur.pnow")
+	c.sb.WriteString(fmt.Sprintf("  %s = call i64 @nolang.now_ms()\n", pnow))
+	phas := c.treg("acur.phas")
+	c.sb.WriteString(fmt.Sprintf("  %s = icmp ne i64 %s, 0\n", phas, pdl))
+	pexp := c.treg("acur.pexp")
+	c.sb.WriteString(fmt.Sprintf("  %s = icmp sge i64 %s, %s\n", pexp, pnow, pdl))
+	ptime := c.treg("acur.ptime")
+	c.sb.WriteString(fmt.Sprintf("  %s = and i1 %s, %s\n", ptime, phas, pexp))
 	cur := c.treg("acur.cur")
 	c.sb.WriteString(fmt.Sprintf("  %s = load i8*, i8** @nolang_current_task\n", cur))
 	isNull := c.treg("acur.isnull")
@@ -1459,25 +1506,27 @@ func (c *codegen) emitBuiltinAsyncCancelled(inst *Inst) error {
 	// spawn site. Expired counts as cancelled — that is the whole implementation
 	// of `timeout`: no timer queue, no wakeup, the task sees it at its next
 	// check point. deadline_ms == 0 means "no deadline", so the compare is
-	// guarded by a non-zero test rather than by a magic timestamp.
+	// guarded by a non-zero test rather than by a magic timestamp. `ac` uses the
+	// process-level deadline computed above instead of %task.deadline_ms.
 	dgep := c.treg("acur.dgep")
 	c.sb.WriteString(fmt.Sprintf("  %s = getelementptr inbounds %%task, %%task* %s, i32 0, i32 11\n", dgep, cast))
 	dl := c.treg("acur.dl")
 	c.sb.WriteString(fmt.Sprintf("  %s = load i64, i64* %s\n", dl, dgep))
 	hasDL := c.treg("acur.hasdl")
 	c.sb.WriteString(fmt.Sprintf("  %s = icmp ne i64 %s, 0\n", hasDL, dl))
-	now := c.treg("acur.now")
-	c.sb.WriteString(fmt.Sprintf("  %s = call i64 @nolang.now_ms()\n", now))
+	// Reuse pnow from above; it dominates both arms after the branch split.
 	expired := c.treg("acur.exp")
-	c.sb.WriteString(fmt.Sprintf("  %s = icmp sge i64 %s, %s\n", expired, now, dl))
+	c.sb.WriteString(fmt.Sprintf("  %s = icmp sge i64 %s, %s\n", expired, pnow, dl))
 	timed := c.treg("acur.timed")
 	c.sb.WriteString(fmt.Sprintf("  %s = and i1 %s, %s\n", timed, hasDL, expired))
+	taskNow := c.treg("acur.tasknow")
+	c.sb.WriteString(fmt.Sprintf("  %s = or i1 %s, %s\n", taskNow, loaded, timed))
 	canNow := c.treg("acur.now2")
-	c.sb.WriteString(fmt.Sprintf("  %s = or i1 %s, %s\n", canNow, loaded, timed))
+	c.sb.WriteString(fmt.Sprintf("  %s = or i1 %s, %s\n", canNow, taskNow, ptime))
 	c.sb.WriteString(fmt.Sprintf("  br label %%%s\n", doneDef))
 	c.sb.WriteString(doneDef + ":\n")
 	phi := c.treg("acur.phi")
-	c.sb.WriteString(fmt.Sprintf("  %s = phi i1 [ %s, %%%s ], [ false, %%%s ]\n", phi, canNow, loadDef, nullDef))
+	c.sb.WriteString(fmt.Sprintf("  %s = phi i1 [ %s, %%%s ], [ %s, %%%s ]\n", phi, canNow, loadDef, ptime, nullDef))
 	v := c.coerce("i1", phi, dstLT)
 	if v == "" {
 		return i18n.Errorf("p215kqvl", "cancelled: cannot store i1 into %s", dstLT)
@@ -3860,7 +3909,12 @@ func fcntlSetfdCallLine(fd string) string {
 	return fmt.Sprintf("  call %s @fcntl(i32 %s, i32 2, i32 1)\n", typ, fd)
 }
 
-func (c *codegen) emitBuiltinNetSocketPair(inst *Inst) error {
+// emitBuiltinNetSocketPair emits `net.socketpair` (sockType 1 = SOCK_STREAM) and
+// `net.socketpair-dgram` (sockType 2 = SOCK_DGRAM). Everything else is identical,
+// including the FD_CLOEXEC flag — a socket the callee did not hand to a child must
+// not leak into one, and `ac` inheriting a descriptor is an explicit act, not a
+// side effect of fork(2).
+func (c *codegen) emitBuiltinNetSocketPair(inst *Inst, sockType int) error {
 	if len(inst.Results) < 2 {
 		return c.failAbort(inst, codegenTraceID, "net-socketpair: needs two result slots")
 	}
@@ -3870,9 +3924,11 @@ func (c *codegen) emitBuiltinNetSocketPair(inst *Inst) error {
 	c.sb.WriteString(fmt.Sprintf("  %s = getelementptr inbounds [2 x i32], [2 x i32]* %s, i64 0, i64 0\n", sv0, sv))
 	c.decl("declare i32 @socketpair(i32, i32, i32, i32*)")
 	c.decl("declare i32 @fcntl(i32, i32, i32)")
-	// AF_UNIX=1, SOCK_STREAM=1, protocol=0 —— 这三个常量 darwin 与 linux 相同。
+	// AF_UNIX=1, protocol=0 —— 这三个常量 darwin 与 linux 相同；SOCK_STREAM=1，
+	// SOCK_DGRAM=2 亦然（区别只在 Linux 的 SOCK_CLOEXEC 位不在这里拼，由下面
+	// 的 fcntl 统一设）。
 	ret := c.treg("spr")
-	c.sb.WriteString(fmt.Sprintf("  %s = call i32 @socketpair(i32 1, i32 1, i32 0, i32* %s)\n", ret, sv0))
+	c.sb.WriteString(fmt.Sprintf("  %s = call i32 @socketpair(i32 1, i32 %d, i32 0, i32* %s)\n", ret, sockType, sv0))
 	ok := c.treg("spok")
 	c.sb.WriteString(fmt.Sprintf("  %s = icmp sge i32 %s, 0\n", ok, ret))
 	a := c.treg("spa")

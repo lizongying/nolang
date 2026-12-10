@@ -2659,7 +2659,11 @@ str.split = (sep str) (out []str) {
                 buf[pos] = sep.byte(j)
 
                 #{overflow=wrap}
-                pos = pos + 1
+                pos = pos + 1: {
+                    ok -> it
+
+                    -> _
+                }
             }
         }
         s = .[i]
@@ -2667,7 +2671,11 @@ str.split = (sep str) (out []str) {
             buf[pos] = s.byte(j)
 
             #{overflow=wrap}
-            pos = pos + 1
+            pos = pos + 1: {
+                ok -> it
+
+                -> _
+            }
         }
     }
     out-opt = buf.to-str()

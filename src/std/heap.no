@@ -58,7 +58,11 @@ heap.push = (val t) (self) {
         .data[.n] ?= val
 
         #{overflow=wrap}
-        .n = .n + 1
+        .n = .n + 1: {
+            ok -> it
+
+            -> _
+        }
 
         ; sift-up：向上調整維持最小堆性質
         #{overflow=wrap}
@@ -95,7 +99,11 @@ heap.pop = () (self, val ?t) {
     val ?= .data[0]
 
     #{overflow=wrap}
-    .n = .n - 1
+    .n = .n - 1: {
+        ok -> it
+
+        -> _
+    }
     .data[0] ?= .data[.n]
 
     ; sift-down：向下調整維持最小堆性質
@@ -105,11 +113,18 @@ heap.pop = () (self, val ?t) {
     !! {
         smallest = i
 
-        #{overflow=wrap}
-        left = 2 * i + 1
+        ; 索引運算是 ?i64：顯式解包，溢位時視為「沒有這個子節點」（.n）。
+        left = 2 * i + 1: {
+            ok -> it
 
-        #{overflow=wrap}
-        right = 2 * i + 2
+            -> .n
+        }
+
+        right = 2 * i + 2: {
+            ok -> it
+
+            -> .n
+        }
         left < .n -> {
             s-left ?= .data[smallest]
             v-left ?= .data[left]

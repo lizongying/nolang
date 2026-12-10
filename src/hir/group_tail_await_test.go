@@ -59,6 +59,10 @@ func TestGroupTailAwaitsWithoutCancel(t *testing.T) {
 				out = append(out, "run")
 				continue
 			}
+			// 獨立註解行在 HIR 裡也留一個节点；它不是協程語句，形狀比對時略過。
+			if st.Kind.String() == "annotation" {
+				continue
+			}
 			if st.Kind == hir.KExprStmt {
 				inner := pkg.Node(st.First)
 				if inner == nil {
@@ -79,26 +83,10 @@ func TestGroupTailAwaitsWithoutCancel(t *testing.T) {
 		return out
 	}
 
-	// ① 只开放匿名形态 `co f(...)`：即便源码里有 coroutine 配置绑定，
-	// 组尾也不能因此冒出 cancel 或别的东西。
-	withConfig := `FEED = coroutine({ timeout: 5000 })
-
-spin = () {
-}
-
-g = () {
-    awy {
-        co spin()
-    }
-}
-`
-	got := groupShape(t, withConfig)
-	want := "run|awy"
-	if strings.Join(got, "|") != want {
-		t.Fatalf("group with unused config = %v, want %s", got, want)
-	}
-
-	// ② 对照组：没有配置绑定，形状必须与 ① 一致。
+	// ① 匿名形态 `co f(...)`：组尾只有 run + await。
+	//
+	// （配置绑定 `coroutine(...)` 已整体删除；timeout 改由 `#{timeout=...}`
+	// 行注解携带，只在 spawn 点写 deadline，不改变组尾形状。）
 	plain := `spin = () {
 }
 
@@ -108,13 +96,13 @@ g = () {
     }
 }
 `
-	got = groupShape(t, plain)
-	want = "run|awy"
+	got := groupShape(t, plain)
+	want := "run|awy"
 	if strings.Join(got, "|") != want {
 		t.Fatalf("plain group = %v, want %s", got, want)
 	}
 
-	// ③ 匿名块形态 `co { ... }` 同样是 run + await，没有 cancel。
+	// ② 匿名块形态 `co { ... }` 同样是 run + await，没有 cancel。
 	block := `g = () {
     awy {
         co {
@@ -126,6 +114,24 @@ g = () {
 	want = "run|awy"
 	if strings.Join(got, "|") != want {
 		t.Fatalf("block group = %v, want %s", got, want)
+	}
+
+	// ③ `#{timeout = <ms>}` 行注解挂在 co 上：spawn 点写一次 deadline，
+	// 组尾仍然只有 await（注解不改变组尾形状）。
+	timed := `spin = () {
+}
+
+g = () {
+    awy {
+        #{timeout=5000}
+        co spin()
+    }
+}
+`
+	got = groupShape(t, timed)
+	want = "run|call:__set-timeout|awy"
+	if strings.Join(got, "|") != want {
+		t.Fatalf("timeout-annotation group = %v, want %s", got, want)
 	}
 }
 

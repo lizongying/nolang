@@ -1014,11 +1014,6 @@ const (
 	// block. The payload type only determines the element stride and the `?T`
 	// shape a receive produces.
 	KindChan
-	// KindActor is `actor[T]`: a 24-byte inline handle `{id i64, pid i64,
-	// gen i32, node i32}` (`%actor-handle`). T never appears in the layout — it
-	// only selects which type's methods the handle dispatches to, so every actor
-	// type has the SAME LLVM type.
-	KindActor
 )
 
 // String returns a readable name for a TypeKind, used by diagnostics, the MIR
@@ -1057,8 +1052,6 @@ func (k TypeKind) String() string {
 		return "enum"
 	case KindChan:
 		return "chan"
-	case KindActor:
-		return "actor"
 	}
 	return "TypeKind?"
 }
@@ -1400,8 +1393,6 @@ func kindOfTy(t *ty.Type) TypeKind {
 		return KindStruct
 	case ty.Chan:
 		return KindChan
-	case ty.Actor:
-		return KindActor
 	case ty.No:
 		// `no` has no values, so it never carries a payload a program can
 		// observe. The checker rejects a BARE `no` in every value position

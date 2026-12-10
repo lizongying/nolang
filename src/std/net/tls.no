@@ -805,7 +805,7 @@ conn.append-hs = (data []byte) (self) {
     hs-l = .hs-buf.len()
     (hs-l < hs-need) {
         .hs-buf.push(0)
-        hs-l = hs-l + 1
+        hs-l = .hs-buf.len(); `hs-l = hs-l + 1` 的結果是 ?i64（不能隱式解包）；push 後真實長度即 hs-l + 1
     }
     i <- [0..n): {
 
@@ -842,7 +842,7 @@ conn.append-hs-from = (buf []byte, offset i64, n i64) (self) {
     hs-l = .hs-buf.len()
     (hs-l < hs-need) {
         .hs-buf.push(0)
-        hs-l = hs-l + 1
+        hs-l = .hs-buf.len(); `hs-l = hs-l + 1` 的結果是 ?i64（不能隱式解包）；push 後真實長度即 hs-l + 1
     }
     i <- [0..n): {
 
@@ -5653,7 +5653,7 @@ server-conn.append-hs = (data []byte) (self) {
     hs-l = .hs-buf.len()
     (hs-l < hs-need) {
         .hs-buf.push(0)
-        hs-l = hs-l + 1
+        hs-l = .hs-buf.len(); `hs-l = hs-l + 1` 的結果是 ?i64（不能隱式解包）；push 後真實長度即 hs-l + 1
     }
     i <- [0..n): {
 
@@ -5690,7 +5690,7 @@ server-conn.append-hs-from = (buf []byte, offset i64, n i64) (self) {
     hs-l = .hs-buf.len()
     (hs-l < hs-need) {
         .hs-buf.push(0)
-        hs-l = hs-l + 1
+        hs-l = .hs-buf.len(); `hs-l = hs-l + 1` 的結果是 ?i64（不能隱式解包）；push 後真實長度即 hs-l + 1
     }
     i <- [0..n): {
 

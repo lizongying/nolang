@@ -1,0 +1,136 @@
+; ac-block.no — 新语法 `ac f(...)` / `ac { ... }` 的端到端验收
+;
+; 运行：no test tests/ac-block.no
+;
+; 这一档测的是「语法 → 降糖 → 运行」整条通路：`ac` 展开成 fork 序列之后，
+; 子进程真的拿着端点跑起来了、父侧真的把端点交出去了、组尾真的收回了退出码。
+; 三条义务（child-reset / 就地 exit / waitpid）各自的细节由 ac-basic.no 钉，
+; 这里只钉「用户写下 ac 这两个形状就能跑」。
+;
+; 为什么每例都把断言写在 awy 组**内部**：组尾的 wait-all 是降糖追加的最后
+; 一条语句，父侧必须在等子进程退出之前完成收发 —— 反过来的话双方互相等。
+
+# test/runner
+# std/ipc
+# std/str
+
+; 调用形态的被子进程：收一条、回一条。
+; ep: 父侧交过来的端点
+; [answer](#answer)
+answer = (ep ipc.ep) {
+    body, st = ipc.recv(ep, 3000)
+    st == ipc.OK -> {
+        s = str.from-bytes(body)
+        s == 'ping' -> ipc.send(ep, 'pong')
+    }
+}
+
+; ① `ac f(...)`：新进程跑一次调用。
+; [t-call](#t-call)
+t-call = () {
+    a, b = ipc.pair()
+
+    awy {
+        ac answer(b)
+
+        snd = ipc.send(a, 'ping')
+        runner.is-true(snd, 'call: 父侧发出去了')
+
+        body, st = ipc.recv(a, 3000)
+        runner.eq(st, ipc.OK, 'call: 收到子进程的回话')
+        runner.str-eq(str.from-bytes(body), 'pong', 'call: 回话载荷完整')
+    }
+
+    a.close()
+}
+
+; ② `ac { ... }`：新进程跑这个块。
+;
+; 块里的 `b` 是**捕获**：它进 keep 表（子侧保留），父侧随后 parent-drop。
+; 块内能直接读父侧局部，这正是 fork 不 exec 换来的东西。
+; [t-block](#t-block)
+t-block = () {
+    a, b = ipc.pair()
+
+    awy {
+        ac {
+            body, st = ipc.recv(b, 3000)
+            st == ipc.OK -> {
+                s = str.from-bytes(body)
+                s == 'ping' -> ipc.send(b, 'pong')
+            }
+        }
+
+        ipc.send(a, 'ping')
+
+        body, st = ipc.recv(a, 3000)
+        runner.eq(st, ipc.OK, 'block: 收到子进程的回话')
+        runner.str-eq(str.from-bytes(body), 'pong', 'block: 回话载荷完整')
+    }
+
+    a.close()
+}
+
+; ③ 交接必须成对：子进程退出后父侧要看到 CLOSED，而不是 TIMEOUT。
+;
+; 这条是 `parent-drop` 存在的唯一理由。块里用了 `b`，于是父侧把它交出去；
+; 不交的话父侧自己还攥着一份 b，子进程退出后 a 端仍然「有人」，recv 会
+; 一直等到超时 —— 把「子进程已死」读成「子进程没说话」。
+;
+; 超时给 3000ms：真交接了会立刻拿到 CLOSED，没交接就必然吃满超时，
+; 两个状态的耗时差一个数量级。
+; [t-closed](#t-closed)
+t-closed = () {
+    a, b = ipc.pair()
+
+    awy {
+        ac {
+            ipc.send(b, 'bye')
+        }
+
+        body, st = ipc.recv(a, 3000)
+        runner.eq(st, ipc.OK, 'closed: 子进程的告别消息收到了')
+        runner.str-eq(str.from-bytes(body), 'bye', 'closed: 告别载荷完整')
+
+        body2, st2 = ipc.recv(a, 3000)
+        runner.eq(st2, ipc.CLOSED, 'closed: 子进程退出后父侧看到 CLOSED，不是 TIMEOUT')
+    }
+
+    a.close()
+}
+
+; ④ 捕获是**启动那一刻的快照**：父侧之后改 `tag`，子进程送出去的仍是旧值。
+;
+; fork 的 CoW 就是快照本体，不需要任何序列化；这条断言钉的是「用户能观察到
+; 的语义」—— 子进程不会跟着父侧继续变。
+; [t-capture](#t-capture)
+t-capture = () {
+    tag = 'ok'
+    a, b = ipc.pair()
+
+    awy {
+        ac {
+            ipc.send(b, tag)
+        }
+
+        ; 父侧改在自己 fork 之后：子进程看到的还是 'ok'
+        tag = 'changed'
+
+        body, st = ipc.recv(a, 3000)
+        runner.eq(st, ipc.OK, 'capture: 子进程送出了快照')
+        runner.str-eq(str.from-bytes(body), 'ok', 'capture: 子进程看到的是启动那一刻的值')
+        runner.str-eq(tag, 'changed', 'capture: 父侧自己的值照常变')
+    }
+
+    a.close()
+}
+
+t-call()
+t-block()
+t-closed()
+t-capture()
+
+runner.summary()
+fails = runner.failed-count()
+fails > 0 -> exit(1)
+exit(0)

@@ -72,14 +72,24 @@ queue {
     idx = q.tail
 
     {
-        idx >= 0 -> idx = idx % q.cap
+        idx >= 0 -> {
+            idx = idx % q.cap: {
+                ok -> it
+
+                -> _
+            }
+        }
 
         -> idx = q.cap - ((-idx) % q.cap)
     }
     .[idx] = val
 
     #{overflow=wrap}
-    q.tail = q.tail + 1
+    q.tail = q.tail + 1: {
+        ok -> it
+
+        -> _
+    }
     ok = true
 }
 
@@ -98,14 +108,24 @@ queue {
     idx = q.head
 
     {
-        idx >= 0 -> idx = idx % q.cap
+        idx >= 0 -> {
+            idx = idx % q.cap: {
+                ok -> it
+
+                -> _
+            }
+        }
 
         -> idx = q.cap - ((-idx) % q.cap)
     }
     val = .[idx]
 
     #{overflow=wrap}
-    q.head = q.head + 1
+    q.head = q.head + 1: {
+        ok -> it
+
+        -> _
+    }
 }
 
 ; [n]t.queue-peek: 查看隊首元素（不移除）
@@ -123,7 +143,13 @@ queue {
     idx = q.head
 
     {
-        idx >= 0 -> idx = idx % q.cap
+        idx >= 0 -> {
+            idx = idx % q.cap: {
+                ok -> it
+
+                -> _
+            }
+        }
 
         -> idx = q.cap - ((-idx) % q.cap)
     }

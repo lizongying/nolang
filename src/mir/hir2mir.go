@@ -3846,6 +3846,34 @@ func (l *lowerer) lowerBlock(blockID int32) ValueID {
 		l.stmtVal = NoVal
 		l.lowerStmt(c)
 		last = l.stmtVal
+		// `return` / `break` / `continue` 结束这条语句序列：它们之后的同级语句
+		// 不可达，必须丢弃，不能继续降到同一个 MIR 块里。
+		//
+		// WHY THIS IS A CORRECTNESS FIX, NOT TIDYING. `Builder.Terminate` only
+		// writes `blk.Term`; it does not open a new block, and `emitBlock` emits
+		// a block's instructions FIRST and its terminator LAST. So a statement
+		// after the return landed in that same block, ahead of the `ret`, and
+		// executed anyway:
+		//
+		//     d = 0
+		//     return        ; ← ret written, but the next store still ran
+		//     d = 1
+		//
+		// Comptime folding hid it: evalConst already stops at KReturn, so pure
+		// constant functions folded to the right answer. Only unfoldable ones —
+		// those with loops — showed it: `a = () (d i64) { d = 0; return; d = 1 }`
+		// answered 0 with folding on and 1 with NOLANG_COMPTIME=0.
+		//
+		// The check is on the STATEMENT KIND, deliberately not on "does the
+		// current block already have a terminator": structured statements
+		// (if/match/loops) legitimately end with a terminated block and then
+		// continue in a join block, so a block-state check discarded live code.
+		if n := l.pkg.Node(c); n != nil {
+			switch n.Kind {
+			case hir.KReturn, hir.KBreak, hir.KContinue:
+				return last
+			}
+		}
 	}
 	return last
 }
@@ -13414,161 +13442,10 @@ func (l *lowerer) lowerDotRead(n *hir.Node) ValueID {
 	return v
 }
 
-// splitActorCallee 把被调者名 `actor[T].m` 拆成 (T, m)。
-//
-// 只在**整串**以 `actor[` 开头、且 `].` 之后还有内容时成立：`actor.spawn`
-// 这类模块调用走的是另一条路（`actor` 是模块名，不是句柄型别）。
-func splitActorCallee(name string) (elem, method string, ok bool) {
-	const prefix = "actor["
-	if !strings.HasPrefix(name, prefix) {
-		return "", "", false
-	}
-	i := strings.Index(name, "].")
-	if i <= len(prefix)-1 || i+2 >= len(name) {
-		return "", "", false
-	}
-	return strings.TrimSpace(name[len(prefix):i]), name[i+2:], true
-}
-
 // hasFunc 报告 funcNames 里是否有这个函数（生成物在合并后才进表）。
 func (l *lowerer) hasFunc(name string) bool {
 	_, ok := l.funcNames[name]
 	return ok
-}
-
-// actorElemOfRaw 解出 `actor[T]` 里的 T（保留原拼写）。不是句柄型别返回 ""。
-//
-// 与 checker 的 actorElemRaw 同一规则，但 MIR 侧只拿得到拼写（ty.Raw），
-// 所以就地剥前后缀，不建 ty.Type。
-func actorElemOfRaw(raw string) string {
-	raw = strings.TrimSpace(raw)
-	const prefix = "actor["
-	if !strings.HasPrefix(raw, prefix) || !strings.HasSuffix(raw, "]") {
-		return ""
-	}
-	return strings.TrimSpace(raw[len(prefix) : len(raw)-1])
-}
-
-// actorSendFuncName 与 src/build/actor_codec.go 的同名函数**必须逐字一致**：
-// 那边生成函数，这边拼调用目标。只做「点换短横线」一种规范化。
-func actorSendFuncName(elemRaw, method string) string {
-	return "actor-send-" + strings.ReplaceAll(elemRaw, ".", "-") + "-" + method
-}
-
-// actorSpawnTarget 把 `actor.spawn(v)` / `actor.spawn(v, o)` 落成
-// `actor-spawn-<T>` / `actor-spawn-<T>-opts`。
-//
-// T 只能从**第一个实参**的静态型别解出来（`spawn(counter{n:0})`），std 写不出
-// 泛型，所以生成端按类型各生成一份（见 build/actor_codec.go 的
-// actorSpawnFuncName / actorSpawnOptsFuncName）。
-//
-// 为什么用实参个数而不是「第二实参是不是 actor.opts」来选目标：型别判据要
-// 解 option / 别名 / 字面量的静态型别，而个数是语法层面确定的事实。用户写了
-// 第二个实参就必须是 opts —— 写成别的型别时 checker 会在参数型别上报错，
-// 不需要这里再猜一次。
-func (l *lowerer) actorSpawnTarget(callID int32) (string, bool) {
-	args := l.slotArgs(callID, "arg")
-	// 1 或 2 个实参；0 个（`actor.spawn()`）和 3 个以上都落回常规路径报
-	// unknown callee —— 静默取前两个实参比报错更难查。
-	if len(args) == 0 || len(args) > 2 {
-		return "", false
-	}
-	an := l.pkg.Node(args[0])
-	if an == nil {
-		return "", false
-	}
-	t := l.mod.Type(l.typeOfNode(an))
-	if t == nil || t.Raw == "" {
-		return "", false
-	}
-	name := "actor-spawn-" + strings.ReplaceAll(t.Raw, ".", "-")
-	if len(args) == 2 {
-		name += "-opts"
-	}
-	if !l.hasFunc(name) {
-		return "", false
-	}
-	return name, true
-}
-
-// actorLifecycleTarget 把 `actor.<op>(h)` 落成 `actor-<op>-<T>`。
-//
-// T 只能从**实参**的静态型别解出来（`actor.stop(c)` 里 `c` 是 `actor[counter]`），
-// std 写不出泛型，所以生成端按类型各生成一份（见 build/actor_codec.go 的
-// buildActorStopSource / buildActorSyncSource）。
-//
-// 为什么生命周期入口一律走 `actor.*` 命名空间而不是 `h.stop()`：`stop` /
-// `sync` / `wait` 都是用户可能自己定义的方法名，句柄上的方法分派 100% 属于
-// 用户（设计 §2.3）。这条约束在这里体现为「只认 `actor.` 前缀」。
-func (l *lowerer) actorLifecycleTarget(callID int32, op string) (string, bool) {
-	args := l.slotArgs(callID, "arg")
-	if len(args) == 0 {
-		return "", false
-	}
-	an := l.pkg.Node(args[0])
-	if an == nil {
-		return "", false
-	}
-	t := l.mod.Type(l.typeOfNode(an))
-	if t == nil {
-		return "", false
-	}
-	elem := actorElemOfRaw(t.Raw)
-	if elem == "" {
-		return "", false
-	}
-	name := "actor-" + op + "-" + strings.ReplaceAll(elem, ".", "-")
-	if !l.hasFunc(name) {
-		return "", false
-	}
-	return name, true
-}
-
-// ensureActorHandleFields 给 `actor[T]` 在 StructFields 里注册固定布局。
-//
-// 一个具名 LLVM 结构 `%actor-handle = { i64, i32, i32, i32, i32 }` 服务所有 T，但
-// StructFields 是按**拼写**索引的，所以每个 T 的拼写各注册一条。字段顺序
-// 必须与 emitStructTypes 的 %actor-handle 一致：id = 0, pid = 1, gen = 2,
-// node = 3, tmo = 4。
-func (l *lowerer) ensureActorHandleFields(raw string) {
-	if _, ok := l.mod.StructFields[raw]; ok {
-		return
-	}
-	l.mod.StructFields[raw] = []FieldInfo{
-		// id 是**层级 id**（u64，每层 8 位，见设计 §3.2），不是链路描述符。
-		// P1 曾把它声明成 `fd`（单跳没有路由，「发给谁」与「写哪条 fd」是
-		// 同一件事），P2 换成多跳后必须分开：id 描述「最终目标」，写哪条
-		// fd 由 actor-route.fd-for 按树形算出。
-		//
-		// 顺带解掉的另一个死结：`fd = i64` 是封闭 newtype，与 i64/u64 之间
-		// 没有隐式赋值，所以 id 是 fd 时 `actor[T]` 根本无法进线格式
-		// （句柄传递因此卡住）。id 改成 u64 之后这条路径就通了。
-		{Name: "id", TypeRaw: "u64", Tag: FieldTagInline},
-		// pid 是**本地子进程**的 pid，只有「本进程 fork 出来的」才有值：
-		// 远端节点上的 Actor、或从别处转来的句柄，pid 恒 0。它不进线格式
-		// （句柄本身在线格式里是 P1 之后的事），只服务 `actor.stop` /
-		// `actor.kill` / `actor.wait` —— 谁 fork 谁回收，pid 不留在本地就
-		// 只能靠 init 兜底，那等于长期漏僵尸。
-		// 声明成 u32 而不是 i64：pid_t 本来就是 i32，声明成 i64 只是把符号位
-		// 铺满高 32 位。收窄换来的 4 字节正好给 tmo，句柄因此**没有变大**
-		// （见 codegen.go 的 actorHandleFieldIndex）。
-		{Name: "pid", TypeRaw: "u32", Tag: FieldTagInline},
-		// gen：句柄来自哪个世代（P1 恒 1，restart 落地后每次重启 +1）。
-		{Name: "gen", TypeRaw: "u32", Tag: FieldTagInline},
-		// node：0 = 本节点（P1 只有 0，P5 多节点）。
-		{Name: "node", TypeRaw: "u32", Tag: FieldTagInline},
-		// tmo：call 逾时毫秒。0 = 不限，非 0 = 毫秒数。
-		//
-		// 为什么放在句柄里而不是每条 call 传参：逾时是 spawn 时由
-		// `actor.opts{call-timeout-ms}` 决定的**Actor 属性**，而 `h.m(args)`
-		// 的调用点看不到 opts（opts 只活在 spawn 那一行）。放句柄里是唯一
-		// 能让属性跟着句柄走的位置 —— 句柄转手给别的 Actor 时逾时也跟着走。
-		//
-		// 为什么 0 表示「不限」而不是 -1：字段是 u32，装不下 -1。把 -1 的
-		// 语义压成 0 之后，spawn 侧负责「opts 的 0（默认）→ 30000」与
-		// 「opts 的 -1 → 0」两次映射，发送侧只需要一次 `tmo == 0 -> 不限`。
-		{Name: "tmo", TypeRaw: "u32", Tag: FieldTagInline},
-	}
 }
 
 // lowerFieldReadOn reads `fieldName` off the value recvV.
@@ -13652,18 +13529,6 @@ func (l *lowerer) lowerFieldReadOn(recvV ValueID, fieldName string) (ValueID, bo
 		if ei := l.mod.TaggedEnums[q]; ei != nil {
 			return l.lowerEnumPayloadFieldRead(recvV, ei, fieldName)
 		}
-	}
-	// `actor[T]` 句柄：布局固定 `{id u64, gen u32, node u32}`（与 T 无关，
-	// 见 codegen 的 %actor-handle），但字段读/写是按「型别名 → 字段表」查的，
-	// 所以每个拼写（`actor[counter]` / `actor[db]`）都要有一条。注册之后
-	// `h.id` / `h.id = x` 直接走既有 struct 路径（GEP + load/store），不需要
-	// 为句柄单开一条指令。
-	//
-	// 为什么允许用户碰这三个字段：运行时自己要用（发消息前取链路、诊断时取 id），
-	// 而「生成代码」就是编译期注入的源码，没有「只给生成代码看」的可见性机制。
-	// 字段名与 `actor.id(h)` / `actor.node-of(h)` 一一对应，语义一致。
-	if ty.IsActorRaw(recvRaw) {
-		l.ensureActorHandleFields(recvRaw)
 	}
 	fields, ok := l.mod.StructFields[recvRaw]
 	if !ok {
@@ -13925,40 +13790,6 @@ func (l *lowerer) resolveCallee(n *hir.Node) (callee string, recvV ValueID) {
 	switch fnn.Kind {
 	case hir.KIdent:
 		name := l.pkg.Str(fnn.S)
-		// `actor[T]` 句柄上的方法 = 跨进程消息（设计 §2.2）。
-		//
-		// checker 已经做过两件事：把接收者解包成 T 去查签名（于是 `h.get()`
-		// 的型别是 `?i64` 而不是 `i64`），并把 HIR 里的被调者**扁平**成
-		// `actor[T].m`，句柄本身已经是第一个实参（见 a2.hir 的
-		// `ident s=actor[counter].inc` + `arg ident s=h`）。所以这里只做一件事：
-		// 把被调者换成编译期生成的发送函数，实参一个都不动。
-		//
-		// 判据只有「被调者是句柄方法」这一条 —— 有结果还是有参数、参数能不能
-		// 编码，全由生成端决定：有结果的方法生成 call 形，没结果的生成 cast 形。
-		// `#{local}` 方法不生成发送函数，于是落到下面的常规路径，由
-		// 「unknown callee actor[T].m」报错：本地方法本来就不该在句柄上调用。
-		if elem, method, ok := splitActorCallee(name); ok {
-			if send := actorSendFuncName(elem, method); l.hasFunc(send) {
-				return send, NoVal
-			}
-		}
-		// `actor.spawn(state)` / `actor.spawn(state, opts)`：T 只能从**实参**
-		// 推出来（`spawn(counter{n:0})`），std 写不出泛型，所以按类型生成
-		// `actor-spawn-<T>` / `actor-spawn-<T>-opts`（见 build/actor_codec.go
-		// 的 buildActorSpawnSource）。不是 `#{actor}` 结构体时落回常规路径，
-		// 由「unknown callee actor.spawn」报错。
-		if name == "actor.spawn" {
-			if spawn, ok := l.actorSpawnTarget(n.Id); ok {
-				return spawn, NoVal
-			}
-		}
-		// `actor.stop(h)` / `actor.sync(h)`：生命周期入口，T 同样只能从实参
-		// 的静态型别解出来（见 actorLifecycleTarget）。
-		if op, cut := strings.CutPrefix(name, "actor."); cut && (op == "stop" || op == "sync") {
-			if target, ok := l.actorLifecycleTarget(n.Id, op); ok {
-				return target, NoVal
-			}
-		}
 		// Callable alias (`@ <path>.<fn> <alias>`, global.no's
 		// `@ std/err.new err`): a BARE name that declares another module's
 		// function IS that function, so the call below becomes an ordinary call
@@ -14162,31 +13993,6 @@ func (l *lowerer) resolveCallee(n *hir.Node) (callee string, recvV ValueID) {
 			recvID = c
 			break
 		}
-		// `actor.spawn(state)` / `actor.spawn(state, opts)`：T 只能从**实参**
-		// 推出来（`spawn(counter{n:0})`），std 写不出泛型，所以按类型生成
-		// `actor-spawn-<T>` / `actor-spawn-<T>-opts`（见 build/actor_codec.go
-		// 的 buildActorSpawnSource）。放在模块命名空间解析之前：`actor` 在这里
-		// 是模块名，不先拦就会被解析成 `actor.spawn` 这个不存在的函数。
-		if method == "spawn" {
-			if rn := l.pkg.Node(recvID); rn != nil && rn.Kind == hir.KIdent && l.pkg.Str(rn.S) == "actor" {
-				if _, bound := l.locals["actor"]; !bound {
-					if spawn, ok := l.actorSpawnTarget(n.Id); ok {
-						return spawn, NoVal
-					}
-				}
-			}
-		}
-		// `actor.stop(h)` / `actor.sync(h)`：生命周期入口。与上面两条同一个
-		// 判据（`actor` 在这里是模块名，不先拦就会被解析成不存在的函数）。
-		if method == "stop" || method == "sync" {
-			if rn := l.pkg.Node(recvID); rn != nil && rn.Kind == hir.KIdent && l.pkg.Str(rn.S) == "actor" {
-				if _, bound := l.locals["actor"]; !bound {
-					if target, ok := l.actorLifecycleTarget(n.Id, method); ok {
-						return target, NoVal
-					}
-				}
-			}
-		}
 		// Implicit receiver `.method()` used OUTSIDE a method body. The parser
 		// lowers a bare `.method(args)` to `self.method(args)` (see
 		// parser/expr.go, lexer.DOT), but `self` is only bound inside a method
@@ -14373,18 +14179,6 @@ func (l *lowerer) resolveCallee(n *hir.Node) (callee string, recvV ValueID) {
 		// view, which is already `T*` and is passed to `self` unchanged by
 		// emitCallBody's view branch.
 		recvTypeName = ty.StripViewRaw(recvTypeName)
-		// `actor[T]` 句柄上的方法 = 跨进程消息（设计 §2.2）。
-		//
-		// 这一条与 KIdent 分支里的同名逻辑是**同一件事的两条入口**：句柄来自
-		// 一个「parser 推不出型别」的绑定（如 match 臂里的 `c = it`）时，HIR
-		// 不会把 `c.inc(3)` 扁平成 `actor[T].inc`，仍是 DotExpression，接收者
-		// 型别到 MIR 才由 rv 定下来。两条入口必须同时存在 —— 只有一条时，
-		// 一半写法能编、另一半报 "unknown callee actor[T].m"。
-		if elem := actorElemOfRaw(recvTypeName); elem != "" {
-			if send := actorSendFuncName(elem, method); l.hasFunc(send) {
-				return send, rv
-			}
-		}
 		// A slice/array method that the builtin table supplies for a vec/array
 		// receiver must be emitted as that BUILTIN, not as a call to the generic
 		// stub (see sliceMethodBuiltin). Otherwise `v.len()` lowers to

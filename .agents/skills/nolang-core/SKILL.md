@@ -83,7 +83,7 @@ Nolang 是**无 GC、内存安全、语法极简**的系统语言：deferred mov
 | [`40-structs-enums.md`](modules/syntax/40-structs-enums.md) | `struct`、`enum`、`接口`、`interface`、`泛型`、`slice`、`索引`、`方法` | 822 行 |
 | [`50-modules-imports.md`](modules/syntax/50-modules-imports.md) | `import`、`use`、`模块`、`package.noml`、`导出`、`export` | 525 行 |
 | [`60-annotations-ffi.md`](modules/syntax/60-annotations-ffi.md) | `#{`、`注解`、`FFI`、`#{c}`、`overflow`、`embed`、`运算符` | 461 行 |
-| [`70-runtime-async.md`](modules/syntax/70-runtime-async.md) | `async`、`co`、`协程`、`并发`、`JS`、`wasm`、`browser` | 164 行 |
+| [`70-runtime-async.md`](modules/syntax/70-runtime-async.md) | `async`、`awy`、匿名 `co`、`协程`、`并发`、`JS`、`wasm`、`browser`（具名 `co` 已禁，结果走通道） | — |
 | [`10-base.md`](modules/std/10-base.md) | `types`、`option`、`布局` | 52 行 |
 | [`20-core.md`](modules/std/20-core.md) | `fmt`、`math`、`str`、`number`、`num`、`int`、`float`、`byte` | 336 行 |
 | [`30-os-io.md`](modules/std/30-os-io.md) | `os`、`fs`、`file`、`env`、`args`、`path`、`bufio`、`io` | 483 行 |

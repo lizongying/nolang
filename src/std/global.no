@@ -220,19 +220,5 @@ option.pretty = () (out str) {
 ; 宣告，讀者可能誤以為 err 是個值。等實際使用一段時間後再定。
 @ std/err.new err
 
-; coroutine: 協程配置（別名 → std/async.coroutine）
-;
-; `coroutine({ timeout: 5000 })` 與 `async.coroutine({ timeout: 5000 })` 同義。
-; 裸名靠這條別名成立，而不是編譯器另寫的特殊規則 —— 與 `err` 同一個機制。
-; 實參必須是字面量：策略在編譯期折疊成 IR（spawn 點寫不寫 deadline），
-; 運行期再算就白付一次取值加一次分支。裸 `{ ... }` 的型別由構造器形參補出。
-;
-; ⚠️ 2026-12-09 起具名 `co <name>` 語法暫時禁用（c0nm1a1a），因此這套配置
-; 目前沒有呼叫點；struct / 折疊 / deadline 實作保留，任務間通信走通道。
-@ std/async.coroutine coroutine
-
-; coroutine-opts: coroutine 构造器的 struct 形参（显式写法用；裸 `{ ... }` 不需要）
-@ std/async.coroutine-opts coroutine-opts
-
 ; err = err.new
 ...

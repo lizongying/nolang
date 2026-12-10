@@ -1,0 +1,278 @@
+; ipc-basic.no — 本地端点：字节边界、抢单、广播、状态码
+;
+; 运行：no test tests/ipc-basic.no
+;
+; 这一档只测**本机**（`ipc.pair`）。它要钉住三件容易静默坏掉的事：
+;
+;   ① 消息边界。`SOCK_DGRAM` 的整个价值就是「一次 write = 一条消息」；一旦
+;      实现被换成 `SOCK_STREAM`，连发三条会粘成一条 —— 而任何只发一条的测试
+;      都发现不了。
+;   ② 抢单（race）。这不是「谁先读」，是内核保证**每条消息恰好一个读者**。
+;      所以要有**真的多个读者**：本档用 `process-fork` 直接开两个子进程，都从
+;      同一个 fd 抢。只在一个进程里轮流读三次证明不了任何事。
+;   ③ 状态码的三个分支。TIMEOUT / CLOSED 必须分开：只测「收到了」的档，会让
+;      「对端已经走了」被当成「还没来」这种挂死写法全绿通过。
+
+# test/runner
+# std/ipc
+# std/process
+# std/str
+
+; 子进程抢一条消息，把「抢到了哪条」编成退出码。
+;
+; 不用 print 汇报：子进程的标准输出与父进程共用，多一个字节都会让下面「输出
+; 干净」的假设失效；退出码是 waitpid 唯一可靠的携带方式。
+;
+; b: 与其它读者共享的端点
+; code: 11='m1' 22='m2' 9=没抢到或状态不对
+; [take-one](#take-one)
+take-one = (b ipc.ep) (code i64) {
+    code = 9
+    bd, st = ipc.recv(b, -1)
+    st == ipc.OK -> {
+        s = str.from-bytes(bd)
+        {
+            s == 'm1' -> code = 11
+
+            s == 'm2' -> code = 22
+        }
+    }
+}
+
+; 攒一个端点清单
+;
+; 为什么不用 `eps []ipc.ep = with-cap(2)`：宣言语句的型别解析目前只认简单名字，
+; `[]模块.类型` 在**局部声明**位置会报 yh8904fm（参数与结果位置是好的）。所以
+; 清单在结果位置建、从外面传进来 —— 这个缺口本身记在设计稿「未决」里。
+;
+; a: 第一个端点
+; b: 第二个端点
+; eps: 两项清单
+; [bunch2](#bunch2)
+bunch2 = (a ipc.ep, b ipc.ep) (eps []ipc.ep) {
+    eps = with-cap(2)
+    eps.push(a)
+    eps.push(b)
+}
+
+; 一问一答 + 消息边界
+; [t-pair](#t-pair)
+t-pair = () {
+    a, b = ipc.pair()
+    runner.is-true(a.f >= 0, 'pair: 本端有描述符')
+    runner.is-true(b.f >= 0, 'pair: 对端有描述符')
+    runner.ne(a.f, b.f, 'pair: 两端不是同一个 fd')
+
+    sok = ipc.send(a, 'ping')
+    runner.is-true(sok, 'pair: 发出去一条')
+    bd, st = ipc.recv(b, 100)
+    runner.eq(st, ipc.OK, 'pair: 收端状态 OK')
+    runner.str-eq(str.from-bytes(bd), 'ping', 'pair: 载荷原样到达')
+
+    sok = ipc.send(b, 'pong')
+    runner.is-true(sok, 'pair: 反方向发出去了')
+    bd, st = ipc.recv(a, 100)
+    runner.eq(st, ipc.OK, 'pair: 反向状态 OK')
+    runner.str-eq(str.from-bytes(bd), 'pong', 'pair: 反向载荷原样')
+
+    a.close()
+    b.close()
+}
+
+; 连发三条，收端必须三条三次收到 —— 不是拼接成一条
+; [t-boundary](#t-boundary)
+t-boundary = () {
+    a, b = ipc.pair()
+    ok1 = ipc.send(a, 'one')
+    ok2 = ipc.send(a, 'two')
+    ok3 = ipc.send(a, 'three')
+    runner.is-true(ok1 && ok2 && ok3, 'boundary: 三条都发出去了')
+
+    b1, s1 = ipc.recv(b, 100)
+    b2, s2 = ipc.recv(b, 100)
+    b3, s3 = ipc.recv(b, 100)
+    runner.eq(s1, ipc.OK, 'boundary: 第一条状态 OK')
+    runner.eq(s2, ipc.OK, 'boundary: 第二条状态 OK')
+    runner.eq(s3, ipc.OK, 'boundary: 第三条状态 OK')
+    runner.str-eq(str.from-bytes(b1), 'one', 'boundary: 第一条是 one')
+    runner.str-eq(str.from-bytes(b2), 'two', 'boundary: 第二条是 two')
+    runner.str-eq(str.from-bytes(b3), 'three', 'boundary: 第三条是 three')
+    runner.eq(b1.len(), 3, 'boundary: 长度就是 3，没有粘上后面的消息')
+    a.close()
+    b.close()
+}
+
+; 状态码：TIMEOUT / CLOSED / ERR
+; [t-status](#t-status)
+t-status = () {
+    a, b = ipc.pair()
+    bd, st = ipc.recv(b, 0)
+    runner.eq(st, ipc.TIMEOUT, 'status: 空端点 0ms 轮询是 TIMEOUT')
+
+    bd, st = ipc.recv(a, 0)
+    runner.eq(st, ipc.TIMEOUT, 'status: 另一端也空')
+
+    a.close()
+    bd, st = ipc.recv(b, 200)
+    runner.eq(st, ipc.CLOSED, 'status: 对端关闭后是 CLOSED 而不是 TIMEOUT')
+
+    y2 = a.close()
+    runner.is-false(y2, 'status: 二次关闭是空操作')
+    runner.is-true(a.f < 0, 'status: close 把 f 写回成 -1')
+
+    ; 失效端点：所有动词都安全失败
+    runner.is-false(ipc.send(a, 'x'), 'status: 失效端点发不出去')
+    bd, st = ipc.recv(a, 0)
+    runner.eq(st, ipc.ERR, 'status: 失效端点 recv 是 ERR')
+    b.close()
+}
+
+; 广播：两条链路各收到一条
+; [t-broadcast](#t-broadcast)
+t-broadcast = () {
+    a1, b1 = ipc.pair()
+    a2, b2 = ipc.pair()
+    eps = bunch2(a1, a2)
+
+    n = ipc.all(eps, 'hello')
+    runner.eq(n, 2, 'all: 两条都写出去了')
+
+    x1, s1 = ipc.recv(b1, 100)
+    x2, s2 = ipc.recv(b2, 100)
+    runner.eq(s1, ipc.OK, 'all: 第一条链路收到')
+    runner.eq(s2, ipc.OK, 'all: 第二条链路收到')
+    runner.str-eq(str.from-bytes(x1), 'hello', 'all: 第一条载荷')
+    runner.str-eq(str.from-bytes(x2), 'hello', 'all: 第二条载荷')
+
+    ; 混一个失效端点：成功的照发，返回条数只数成功的
+    dead = ipc.listen('nope://x')
+    eps2 = bunch2(a1, dead)
+    n2 = ipc.all(eps2, 'partial')
+    runner.eq(n2, 1, 'all: 失效端点跳过，只数成功的那条')
+    x3, s3 = ipc.recv(b1, 100)
+    runner.eq(s3, ipc.OK, 'all: 有效的那条真的到了')
+
+    a1.close()
+    b1.close()
+    a2.close()
+    b2.close()
+}
+
+; 超限与坏地址
+; [t-limits](#t-limits)
+t-limits = () {
+    a, b = ipc.pair()
+    big []byte = with-cap-len(ipc.MAX-MSG + 1, ipc.MAX-MSG + 1)
+    runner.is-false(ipc.send(a, big), 'limits: 超过 MAX-MSG 拒发')
+    empty []byte = with-cap(0)
+    runner.is-false(ipc.send(a, empty), 'limits: 本地端点拒发空载荷（0 字节与「对端关闭」撞车）')
+
+    bad = ipc.listen('nope://x')
+    runner.is-true(bad.f < 0, 'limits: 认不出的地址 scheme 失败')
+    bad2 = ipc.dial('tcp://no-port')
+    runner.is-true(bad2.f < 0, 'limits: tcp 地址缺端口失败')
+    bad3 = ipc.dial('tcp://h:99999')
+    runner.is-true(bad3.f < 0, 'limits: 端口越界失败')
+    a.close()
+    b.close()
+}
+
+; 抢单：两个子进程从同一个端点抢两条消息
+;
+; 判据是「两个退出码互不相同，且合起来正好是 {11, 22}」—— 只断言「都拿到了」
+; 会让「同一条消息被复制给两个人」这个错误实现通过。
+; [t-race](#t-race)
+t-race = () {
+    a, b = ipc.pair()
+    c1 = process.process-fork()
+    c1 == 0 -> {
+        exit(take-one(b))
+    }
+
+    c2 = process.process-fork()
+    c2 == 0 -> {
+        exit(take-one(b))
+    }
+
+    sok1 = ipc.send(a, 'm1')
+    sok2 = ipc.send(a, 'm2')
+    runner.is-true(sok1 && sok2, 'race: 两条都发出去了')
+
+    w1 = process.process-waitpid(c1, 0)
+    w2 = process.process-waitpid(c2, 0)
+    runner.is-true(w1 != w2, 'race: 两个孩子拿到的是不同的消息')
+    runner.is-true((w1 == 11 && w2 == 22) || (w1 == 22 && w2 == 11), 'race: 两条消息各被一个孩子取走——不重复、不丢失')
+    a.close()
+    b.close()
+}
+
+; 字节流端点：长度前缀帧、跨缓冲区的大载荷、对端关闭
+; [t-stream](#t-stream)
+t-stream = () {
+    p = 'unix://tmp/ipc-basic.sock'
+    l = ipc.listen(p)
+    runner.is-true(l.f >= 0, 'stream: unix 监听绑上了')
+    runner.eq(l.kind, ipc.K-LISTEN, 'stream: 监听端点 kind 正确')
+
+    runner.is-false(ipc.send(l, 'x'), 'stream: 监听端点不能直接发')
+
+    c = ipc.dial(p)
+    runner.is-true(c.f >= 0, 'stream: dial 连上了')
+    s = ipc.accept(l, 2000)
+    runner.is-true(s.f >= 0, 'stream: accept 接到一条链路')
+    runner.eq(s.kind, ipc.K-STREAM, 'stream: 接到的端点 kind 正确')
+
+    ipc.send(c, 'over-stream')
+    bd, st = ipc.recv(s, 2000)
+    runner.eq(st, ipc.OK, 'stream: 状态 OK')
+    runner.str-eq(str.from-bytes(bd), 'over-stream', 'stream: 帧走对了')
+
+    ; 空载荷也要能过（长度前缀 0 是一条合法的空消息）
+    empty []byte = with-cap(0)
+    ipc.send(c, empty)
+    bd, st = ipc.recv(s, 2000)
+    runner.eq(st, ipc.OK, 'stream: 空载荷也是一条消息')
+    runner.eq(bd.len(), 0, 'stream: 空载荷长度为 0')
+
+    ; 40 KB：既装不进一次 recv（`_read-n` 必须循环读满），也装不进内核缓冲。
+    ; 所以必须有一个**真的在同时读**的读者 —— 单线程里 `send` 会等缓冲腾空，
+    ; 而腾空要等接收方跑，接收方在同一根线程上等发送方，自锁。
+    ; 这既是 `_read-n` 循环的验收，也是「同步 API + 大载荷 = 必须有并发读者」
+    ; 这条事实的证据。
+    big []byte = with-cap-len(40000, 40000)
+    cpid = process.process-fork()
+    cpid == 0 -> {
+        bd, st = ipc.recv(s, 5000)
+        ok = st == ipc.OK && bd.len() == 40000
+        {
+            ok -> exit(0)
+
+            -> exit(1)
+        }
+    }
+
+    snd = ipc.send(c, big)
+    runner.is-true(snd, 'stream: 40KB 发出去了')
+    wcode = process.process-waitpid(cpid, 0)
+    runner.eq(wcode, 0, 'stream: 40KB 一个字节不少（对端校验长度后退出 0）')
+
+    c.close()
+    bd, st = ipc.recv(s, 1000)
+    runner.eq(st, ipc.CLOSED, 'stream: 对端关闭后是 CLOSED')
+
+    s.close()
+    l.close()
+}
+
+t-pair()
+t-boundary()
+t-status()
+t-broadcast()
+t-limits()
+t-race()
+t-stream()
+
+runner.summary()
+fails = runner.failed-count()
+fails > 0 -> exit(1)
+exit(0)

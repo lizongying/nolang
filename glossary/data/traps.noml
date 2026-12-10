@@ -152,7 +152,10 @@ bare '->' else arm outside an if-group，而且它会把上面那条 cond 臂判
 expected right parenthesis, got NEWLINE（位置完全误导）。
 
 2026-11-17 起 run 已不是关键字：co 只在 awy { ... } 協程組內合法，
-舊的 run / awy <handle> 手寫語法已移除。
+舊的 run / awy <handle> 手寫語法已移除。2026-12-10 起 co 只剩匿名 co f(ch) / co { ... }：沒有結果位，
+具名 co <name> 報 c0nm1a1a，任務結果一律走通道；coroutine(...) 配置已退場
+，coroutine 配置 struct 已整體刪除；timeout 改寫成 co 上方的行注解
+#{timeout = 毫秒}，spawn 點寫 deadline、任務在 cancelled() 檢查點自行收尾。
 
 同类行为会出现在其他保留字上：报错位置与真实原因无关，看到指向 EOF 的括号错误，
 先怀疑标识符撞了保留字。

@@ -334,19 +334,19 @@ test-kind-table = () {
     ; IntegerLiteral 42 → 47、SurfaceMatch 67 → 72（各 +5）。
     ; ⚠️ 这几个值是「台账形状」的哨兵，台账合法增长时必须同步；Go 侧
     ; `TestSpecKindCount`（生成文件，同一份 spec）已是 79。
-    runner.eq(asp.KIND-COUNT, 79, 'KIND-COUNT = 79')
-    runner.eq(kprog, 61, 'Program is kind 61')
+    runner.eq(asp.KIND-COUNT, 75, 'KIND-COUNT = 75')
+    runner.eq(kprog, 57, 'Program is kind 57')
 
     ; SurfaceMatch 是 2026-10-16 新增的種類（dump.go 的 SurfaceMatch case）。
     ; ⚠️ 如果不釘它，KIND-COUNT 就算寫錯也只會被數字比對抓到，
     ;    而 kind-name / kind-id 兩張表對這個種類的條目會是**死條目**——
     ;    沒有任何人呼叫它，位移錯了也沒人報警。
     ksrf = asp.K-SURFACE-MATCH
-    runner.eq(ksrf, 72, 'SurfaceMatch is kind 72')
+    runner.eq(ksrf, 68, 'SurfaceMatch is kind 68')
     runner.eq(asp.kind-id('SurfaceMatch'), ksrf, 'kind-id(SurfaceMatch) round-trips')
     runner.is-true(asp.kind-name(ksrf).eq-full('SurfaceMatch'), 'kind-name(72) = SurfaceMatch')
-    runner.eq(asp.K-IDENTIFIER, 43, 'Identifier is kind 43')
-    runner.eq(asp.K-INTEGER-LITERAL, 47, 'IntegerLiteral is kind 47')
+    runner.eq(asp.K-IDENTIFIER, 39, 'Identifier is kind 39')
+    runner.eq(asp.K-INTEGER-LITERAL, 43, 'IntegerLiteral is kind 43')
     runner.eq(asp.kind-id('Program'), kprog, 'kind-id(Program) round-trips')
     runner.is-true(asp.kind-name(kprog).eq-full('Program'), 'kind-name(61) = Program')
     runner.eq(asp.kind-id('NoSuchNode'), 0, 'kind-id of an unknown name is 0')

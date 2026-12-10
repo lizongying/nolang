@@ -1,0 +1,147 @@
+; return-early.no — 终结语句之后的同级代码不可达
+;
+; 运行：no test tests/return-early.no
+;
+; 为什么值得单独一档：这是**静默错误**的教科书形态。运行时裸 `return` 曾经
+; 完全不终止它后面的同级语句 —— MIR 把后续语句降进同一个块（`Terminate`
+; 只写 `blk.Term`，不切块），而 codegen 先输出块内指令、最后输出终结指令，
+; 于是那些语句排到了 `ret` **之前**执行：
+;
+;     d = 0
+;     return          ; 写了 ret，但下面那条照样先跑
+;     d = 1
+;
+; comptime 折叠把这个缺陷遮住了：`evalConst` 对 KReturn 已经「返回即停」，
+; 纯常量函数折叠出来的答案是对的。只有折叠不了的那些（含循环）才暴露 ——
+; 所以下面每条用例都**带循环**，并且断言落在「副作用有没有发生」上。
+;
+; 另一半是反向保护：修复不能过冲。`if cond { return }` 只终止那条分支，
+; 条件不成立时外层后续语句必须照跑（r6）。
+;
+; 这些用例同时是 `break` / `continue` 的守卫 —— 它们与 `return` 走同一条
+; 降级路径（同一个 `Terminate` + 同一块），缺陷形态完全一样。
+
+# test/runner
+
+; 副作用探针：任何「return 之后还执行了」都会把它改掉
+SIDE = 0
+
+; r1: 顶层 return（无循环）。折叠能掩盖它，留着锁「修复后不过冲」。
+; d: 结果参数
+; [r1](#r1)
+r1 = () (d i64) {
+    d = 0
+    return
+    SIDE = 1
+    d = 1
+}
+
+; r2: 顶层 return + 循环 —— 缺陷真正暴露的形态
+; d: 结果参数
+; [r2](#r2)
+r2 = () (d i64) {
+    d = 0
+
+    ; 循环本身没有任何作用，只是让这个函数折叠不了
+    i <- [0..3): {
+    }
+    return
+    SIDE = 2
+    d = 2
+}
+
+; r3: 循环体内 return 立刻跳出，不再跑这一轮剩下的语句
+; d: 结果参数
+; [r3](#r3)
+r3 = () (d i64) {
+    d = 0
+    i <- [0..5): {
+        d = 1
+        return
+        d = 9
+    }
+
+    d = 100
+}
+
+; r4: break 之后的同级语句
+; d: 结果参数
+; [r4](#r4)
+r4 = () (d i64) {
+    d = 0
+    i <- [0..5): {
+        d = 1
+        break
+        d = 9
+    }
+}
+
+; r5: continue 之后的同级语句
+; d: 结果参数
+; [r5](#r5)
+r5 = () (d i64) {
+    d = 0
+    i <- [0..3): {
+        d = 1
+        continue
+        d = 9
+    }
+}
+
+; r6: 反向保护 —— if 里的 return 只终止那条分支
+; x: 是否走 return 分支
+; d: 结果参数
+; [r6](#r6)
+r6 = (x i64) (d i64) {
+    d = 0
+    x > 0 -> {
+        d = 1
+        return
+    }
+
+    d = 2
+    i <- [0..2): {
+        d = 3
+    }
+
+    d = 4
+}
+
+t-top = () {
+    runner.eq(r1(), 0, 'return: 顶层 return 之后的赋值不执行')
+    runner.eq(SIDE, 0, 'return: 顶层 return 之后的副作用不发生')
+}
+
+t-top-loop = () {
+    runner.eq(r2(), 0, 'return: 含循环时顶层 return 一样终止序列')
+    runner.eq(SIDE, 0, 'return: 含循环时 return 之后的副作用不发生')
+}
+
+t-in-loop = () {
+    runner.eq(r3(), 1, 'return: 循环体内 return 立刻跳出（不走完这一轮）')
+}
+
+t-break = () {
+    runner.eq(r4(), 1, 'break: break 之后的同级语句不执行')
+}
+
+t-continue = () {
+    runner.eq(r5(), 1, 'continue: continue 之后的同级语句不执行（否则最后一轮留下 9）')
+}
+
+t-branch-only = () {
+    runner.eq(r6(0), 4, 'if+return: 条件不成立时外层后续语句照跑')
+    runner.eq(r6(1), 1, 'if+return: 条件成立时只走 return 分支')
+}
+
+t-top()
+t-top-loop()
+t-in-loop()
+t-break()
+t-continue()
+t-branch-only()
+
+runner.summary()
+fails = runner.failed-count()
+fails > 0 -> exit(1)
+exit(0)

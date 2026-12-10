@@ -357,7 +357,7 @@ awy {
     }
     ac w pool { }                ; 用模板，块内只写覆盖项
     ac { it.meta = ctr{n: 7} }   ; 无名形式
-    co feed { ... }              ; 与 co 共存（见下）
+    co { ch <- 7 }               ; 与匿名 co 共存，结果走通道
     h.add(3)
 }
 ```
@@ -380,8 +380,10 @@ ac h { it.meta = ctr{n: 0}; it.register('pool') }
 复用槽，实测 stop 拿到的是 id=0 的零句柄（`actor-send.stop` 回 false），而组内
 `h.m()` 仍然正常 —— 典型的槽覆盖形状。
 
-**完整语法、配置白名单、`co` 侧的对称设计（`coroutine({ timeout: ... })` 配置）
-见 `docs/design/nolang-coroutine-actor.md`。**
+> 🔴 本节是**历史实现**（2026-12-10 退场）。`ac` 的配置块 / 模板、`actor(...)`、
+> `co <name>` 与 `coroutine({...})` 都已由 parser 报错关闭。当前正典是
+> `docs/design/nolang-ipc-task.md`：`ac f(...)` / `ac { ... }` / `co f(...)` / `co { ... }`
+> 四个形状 + 一条 `ipc` 通道，任务间结果走通道。
 
 #### 落地状态（2026-12-07）
 
@@ -391,7 +393,7 @@ ac h { it.meta = ctr{n: 0}; it.register('pool') }
 | 组尾 `stop` + `waitpid` | ✅ 子进程退出码 0，不留僵尸 |
 | `no fmt` 幂等 | ✅ 走 `SkipLowering` 拿糖 AST，`ac` 与注释原样输出 |
 | `co` 具名 | ⏸ 暂时禁用（`c0nm1a1a`，内部实现保留）；只开放 `co f(...)` / `co { ... }`，结果走通道 |
-| `coroutine(...)` 配置折叠 + timeout | ✅ `src/hir/group_tail_await_test.go`（组尾只 await，无 cancel） |
+| `coroutine(...)` 配置折叠 + timeout | ⏸ 配置 struct 已删；timeout 改 `#{timeout = <ms>}` 行注解挂在 `co` 上（spawn 点写 deadline）。组尾只 await 由 `src/hir/group_tail_await_test.go` 钉住 |
 | **编译期「组外引用 h」报错** | ⬜ 未做（alpha 重命名方案见新文档 §6） |
 | `it` 在 `co` 块内可见 | ⬜ 未做（需 HIR 注入） |
 

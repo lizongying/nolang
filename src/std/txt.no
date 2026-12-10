@@ -1894,7 +1894,11 @@ txt.split-n = (sep txt, maxsplit i64) (out []txt) {
                     out._set-byte(pos, sep.byte(sj))
 
                     #{overflow=wrap}
-                    pos = pos + 1
+                    pos = pos + 1: {
+                        ok -> it
+
+                        -> _
+                    }
                 }
             }
         }
@@ -1913,7 +1917,11 @@ txt.split-n = (sep txt, maxsplit i64) (out []txt) {
                 out._set-byte(pos, s.byte(sj))
 
                 #{overflow=wrap}
-                pos = pos + 1
+                pos = pos + 1: {
+                    ok -> it
+
+                    -> _
+                }
             }
         }
     }

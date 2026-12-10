@@ -180,14 +180,6 @@ func (p *Pool) build(raw string, depth int) *Type {
 		}
 	}
 
-	// `actor[T]` — handle to an actor whose state is T. Same bracket rule as
-	// chan: the content is a TYPE. The handle's own layout is T-independent.
-	if strings.HasPrefix(s, "actor[") {
-		if end := matchBracket(s, 5); end == len(s)-1 && end > 6 {
-			return &Type{Kind: Actor, Elem: p.parse(trimSpace(s[6:end]), depth+1)}
-		}
-	}
-
 	// `fn(p0,p1)(r0,r1)?` — the spelling produced by parser.FunctionType.String().
 	// Bare `fn` (no signature) is the generic "any function" type and denotes
 	// the same KindFunc shape as `fn()`; without this it fell through to the

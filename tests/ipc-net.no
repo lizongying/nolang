@@ -1,0 +1,142 @@
+; ipc-net.no — 跨机器端点：unix 与 tcp 两种地址、两个真进程
+;
+; 运行：no test tests/ipc-net.no
+;
+; `ipc-basic.no` 测的是本地数据报（一次 write = 一条消息，内核仲裁）。这一档测
+; **字节流**端点：`SOCK_STREAM` 没有边界，所以帧是 `[u32 小端长度][载荷]`，
+; 收侧按长度读满。这两件事一旦错位，症状全是「载荷少一截」或「粘成一条」——
+; 只在本进程里自问自答（listen 完自己 dial）测不出来，因为写与读都在同一根
+; 线程上，正好绕开了真实的并发。所以两档都用 `process-fork` 开真进程：
+; 父侧听、子侧拨；子侧答，父侧收。
+;
+; 地址解析只认 `tcp://host:port` 与 `unix:///path`（ASCII 的 IPv4/主机名，
+; 不支持 IPv6 字面量）。这条也在下面顺手验：坏 scheme 必须失败而不是猜。
+
+# test/runner
+# std/ipc
+# std/process
+# std/time
+
+; 子进程一侧：拨号、发一句、收一句、校验后退出
+;
+; 用退出码而不是 print 汇报 —— 子进程与父进程共用标准输出，多一个字节都会让
+; 「输出干净」的假设失效；退出码是 waitpid 唯一可靠的携带方式。
+;
+; addr: 要拨的地址
+; want: 期望收回来的那句
+; [child-roundtrip](#child-roundtrip)
+child-roundtrip = (addr str, want str) (code i64) {
+    code = 1
+    c = ipc.dial(addr)
+    c.f < 0 -> return
+
+    code = 2
+    sok = ipc.send(c, 'ping')
+    ! sok -> return
+
+    code = 3
+    bd, st = ipc.recv(c, 5000)
+    st != ipc.OK -> return
+
+    code = 4
+    got = str.from-bytes(bd)
+    got == want -> code = 0
+    c.close()
+}
+
+; unix 路径上的一个来回
+; [t-unix](#t-unix)
+t-unix = () {
+    p = 'unix://tmp/ipc-net.sock'
+    l = ipc.listen(p)
+    runner.is-true(l.f >= 0, 'unix: 监听绑上了')
+    runner.eq(l.kind, ipc.K-LISTEN, 'unix: 监听端点 kind')
+
+    pid = process.process-fork()
+    pid == 0 -> {
+        exit(child-roundtrip(p, 'pong'))
+    }
+
+    c = ipc.accept(l, 5000)
+    runner.is-true(c.f >= 0, 'unix: accept 接到链路')
+    runner.eq(c.kind, ipc.K-STREAM, 'unix: 链路 kind 是 STREAM')
+
+    bd, st = ipc.recv(c, 5000)
+    runner.eq(st, ipc.OK, 'unix: 父侧收到 ping')
+    runner.str-eq(str.from-bytes(bd), 'ping', 'unix: 载荷原样')
+
+    sok = ipc.send(c, 'pong')
+    runner.is-true(sok, 'unix: 父侧回 pong')
+
+    w = process.process-waitpid(pid, 0)
+    runner.eq(w, 0, 'unix: 子进程拨号—发送—收回—校验，全部通过')
+
+    c.close()
+    l.close()
+}
+
+; tcp 回环：地址里的 host 与 port 都要真的被解析出来
+; [t-tcp](#t-tcp)
+t-tcp = () {
+
+    ; 端口从时钟取：固定端口会在并行跑测试时撞车，而 bind 失败的表现（f < 0）
+    ; 与「地址解析错」一模一样，分不清就白测了。
+    port = time.now-ns() % 8000 + 30000
+    p = 'tcp://127.0.0.1:' - (port.to-str())
+    l = ipc.listen(p)
+    runner.is-true(l.f >= 0, 'tcp: 监听绑上了回环地址')
+
+    pid = process.process-fork()
+    pid == 0 -> {
+        exit(child-roundtrip(p, 'pong-tcp'))
+    }
+
+    c = ipc.accept(l, 5000)
+    runner.is-true(c.f >= 0, 'tcp: accept 接到链路')
+
+    bd, st = ipc.recv(c, 5000)
+    runner.eq(st, ipc.OK, 'tcp: 父侧收到 ping')
+    runner.str-eq(str.from-bytes(bd), 'ping', 'tcp: 载荷原样')
+
+    ipc.send(c, 'pong-tcp')
+    w = process.process-waitpid(pid, 0)
+    runner.eq(w, 0, 'tcp: 子进程全链路通过')
+
+    c.close()
+    l.close()
+}
+
+; accept 的超时：没有人连就必须返回失效端点，而不是永久阻塞
+; [t-accept-timeout](#t-accept-timeout)
+t-accept-timeout = () {
+    p = 'unix://tmp/ipc-net-idle.sock'
+    l = ipc.listen(p)
+    runner.is-true(l.f >= 0, 'idle: 监听绑上了')
+
+    c = ipc.accept(l, 150)
+    runner.is-true(c.f < 0, 'idle: 150ms 内没人连，accept 返回失效端点')
+    l.close()
+}
+
+; 坏地址：不猜、不兜底
+; [t-bad-addr](#t-bad-addr)
+t-bad-addr = () {
+    a = ipc.listen('http://127.0.0.1:1')
+    runner.is-true(a.f < 0, 'bad: 不认识的 scheme 失败')
+    b = ipc.listen('tcp://127.0.0.1')
+    runner.is-true(b.f < 0, 'bad: tcp 缺端口失败')
+    c = ipc.listen('tcp://127.0.0.1:0')
+    runner.is-true(c.f < 0, 'bad: 端口 0 失败（不接受「随便给我一个」）')
+    d = ipc.dial('unix://')
+    runner.is-true(d.f < 0, 'bad: unix 无路径失败')
+}
+
+t-unix()
+t-tcp()
+t-accept-timeout()
+t-bad-addr()
+
+runner.summary()
+fails = runner.failed-count()
+fails > 0 -> exit(1)
+exit(0)

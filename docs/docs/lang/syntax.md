@@ -2114,98 +2114,81 @@ r = 0
 print(r.to-str())          ; => 33
 ```
 
-#### 協程與 Actor 的實體聲明：`coroutine(...)` / `actor(...)`
+#### 協程與任務：`co` / `ac`（只保留匿名形狀）
 
-`co` 和 `ac` 都可以先**聲明一個可配置的實體**，再在組裡實例化。聲明是**編譯期**
-的：它不產生執行期程式碼，配置項決定生成什麼形狀的程式碼。
+目前**只開放兩種匿名形狀**，任務間交換結果或控制權一律走通道：
 
 ```no
-; ⚠️ 具名 co（`co <名字> ...`）目前暫時禁用（c0nm1a1a）。
-; 只開放匿名 co，任務結果經通道交互：
-;    co work(ch)
-;    co { ... }
-; coroutine 的 struct / 折疊 / deadline 實作保留但暫無呼叫點。
-FEED = coroutine({ timeout: 5000 })
-
-; 也可以寫在 awy 組內：此時 feed 是組內局部綁定，可以小寫。
-; 折疊按就近作用域取值，同層沒有才回退到頂層。
 awy {
-    feed = coroutine({ timeout: 5000 })
-    co feed work(ch)
+    co work(ch)        ; 同進程協程：結果寫進通道
+    co { ch <- 7 }     ; 就地協程
 }
-
-; Actor 模板：這一類 actor 的預設狀態與選項
-pool = actor(
-    meta = ctr{n: 0},
-    register = 'pool',
-)
-
-awy {
-    co feed { ... }        ; 用模板 feed；名字兼作任務名
-    co j work(ch)          ; 具名調用：j 是任務名
-    co k { ... }           ; 具名塊
-
-    ac h {                 ; 就地聲明 Actor：塊內給狀態與選項
-        it.meta = ctr{n: 0}
-        it.register('pool2')
-    }
-    ac w pool { }          ; 用模板，塊裡只寫覆蓋項
-    ac { it.meta = ctr{n: 7} }   ; 無名：只起一個、組尾收掉
-}
+r = 0
+<- ch: { ok -> r = it }
 ```
 
 | 寫法 | 意義 |
 |---|---|
-| `co f(...)` / `co { ... }` | 匿名協程（原有語法） |
-| `co j f(...)` / `co k { ... }` | 具名協程。`j`/`k` **不對使用者程式碼可見**，只供 IR 與模板關聯 |
-| `ac h { it.meta = ... }` | 拉起 `h`，狀態與選項寫在塊裡 |
-| `ac h pool { ... }` | 用 `actor(...)` 模板，塊內逐項覆蓋 |
-| `ac h = ctr{ n: 0 }` / `ac ctr{ n: 0 }` | 預設配置簡寫：只給狀態，其餘全預設 |
-| `ac { it.meta = ... }` | 不產生使用者可見的名字 |
+| `co f(...)` | 匿名協程，呼叫既有函式 |
+| `co { ... }` | 匿名協程，就地寫一段程式碼 |
+| `ac f(...)` / `ac { ... }` | 獨立進程，跨進程位元組走 `ipc` 通道 |
 
-**預設配置簡寫仍然合法**：`co { }`（空塊）和 `ac h = ctr{ n: 0 }` 都是既有寫法，
-語法升級後照常可用。唯一要留意的是 `ac 名字 { }`（空塊）：它和舊無名形態
-`ac ctr{ }` 同形，一律按**配置塊**解釋 —— 所以沒有模板時會報 `E_AC_NO_META`
-（`accfg01b`），而不是靜默拉起一個空狀態 actor。要起空狀態的無名 actor，寫
-`ac { it.meta = ctr{ } }`。
+- 🔴 `co <名字> ...` **已禁用**（`c0nm1a1a`）；`coroutine(...)` 配置 struct **已刪除**
+  （舊寫法現在是未定義標識符）。結果和句柄都透過通道傳遞。
+- **`#{timeout = <毫秒>}`**：寫在 `co` 或 `ac` 語句上一行的**行注解**，給這一條任務設期限
+  （per-spawn，從它自己的 spawn 時刻起算；0 / 不寫 = 不限時）。到期後任務在自己的
+  `it.cancelled()` 檢查點看到 `true`，需自行收尾退出 —— **協作式**，不搶占、不喚醒
+  已 park 在通道上的任務。
 
-`ac` 的配置塊**只允許** `it.<key> = <值>` 與 `it.<key>(<參數>)`。塊不是作用域，
-而是 `actor.spawn(狀態, opts)` 兩個實參的鍵值寫法；出現其它陳述句即
-`E_AC_CONFIG_ONLY`（`accfg01a`）。`it.meta` 給的是**狀態字面量**，也決定 Actor
-型別；沒有模板時它必須存在（`E_AC_NO_META`，`accfg01b`）。
+  ```no
+  awy {
+      #{timeout = 5000}
+      co work(ch)
 
-**組內綁定的名字活不過組**：`ac h` 的 `h` 與 `co j` 的 `j` 只在那個 `awy` 組裡
-有效。組外再寫 `h` 會得到 `'h' is not defined` —— 這是「Actor 不逃逸」在語法層的
-落點：句柄不是值，不能存進欄位、傳給別的函式、或留到組結束之後（那時 Actor 已被
-`actor.stop` 收掉）。同理，組外寫 `k = h`（普通標識符形態）報的是未定義；寫
-`h.add(1)`（點號形態）目前報 `unknown callee h.add`，兩者都編譯失敗。
+      #{timeout = 500}
+      ac work-in-process(ep)
+  }
+  ```
+
+  任務在執行體內用 **`it.cancelled()`** 檢查（`it` 是組內任務上下文，與 `it.id()`
+  同一層），等價於 `async.cancelled()`；到期時回 `true`，任務自行收尾退出。
+  編譯器不主動取消、不喚醒已 park 的任務。`co` 的 deadline 寫在 task handle，
+  `ac` 寫在子進程自己的進程級槽（fork 後父側只拿得到 pid）；兩者語義一致。
+- 🔴 `ac` 的配置塊 / 模板（`pool = actor(...)`、`ac h { it.meta = ... }`、`ac w pool { }`）
+  與 `#{actor}` 方法即訊息一併退場（`entgone1` / `acform01`）；`actor[T]` 句柄型別本身也已刪除
+  解析（`actgone1`）。目前 `ac` 只剩上面兩種形狀。完整正典見 `docs/design/nolang-ipc-task.md`。
+- `co` 必須在 `awy { ... }` 組內，組外非法（`E_CO_OUTSIDE_GROUP`）；`awy` 是唯一
+  引入協程組的語法，函式體、`if` 臂、迴圈體都不是組。
 
 協程組的**組尾只等候，不取消**（2026-12-09 起）：
 
 ```no
-co FEED { ... }
+awy {
+    co work(ch)
+}
 ⇒ __ag0 = run __co0-async()
-   __set-timeout(__ag0, 5000)   ; 僅 timeout > 0 時在 spawn 點寫 deadline
+   __set-timeout(__ag0, 5000)   ; 僅 `#{timeout=5000}` 時在 spawn 點寫 deadline
    awy __ag0                    ; 等到任務真正結束
 ```
 
-先前的 `cancel-on-leave` 已在組尾 await **之前**插入 `cancel`，會把還沒輪到執行的
-任務直接丟掉（通過編譯但結果通道為空），已移除。超時改由 deadline 加上任務內部的
-協作式 `cancelled()` 檢查處理。
+先前的 `cancel-on-leave` 會在組尾 await **之前**插入 `cancel`，把還沒輪到執行的
+任務直接丟掉（通過編譯但通道為空），已移除。timeout 現在由 `#{timeout=...}` 行注解
+在 spawn 點寫 deadline，任務內以 `cancelled()` 做協作式自我檢查。
 
-**為什麼不能用 `actor.spawn` 代替 `ac`**：`actor.spawn` 是**表達式**，結果是一個
-句柄值，可以存進變數、結構體欄位、發給別的 Actor —— 也就是能活過建立它的那
-段程式碼，回收責任落到使用者身上。`ac` 是**陳述句**：沒有結果位，句柄只能綁
-到一個組內局部名（或根本不可見），組尾由降糖插入的 `actor.stop(h)` + `waitpid`
-統一收掉。
+`ac` 的 deadline 不能寫在父側（那裡只有 pid，且 fork 後記憶體已分開）：降糖會在
+子進程分支的 `ipc.child-reset` 之後插入 `__set-current-timeout(ms)`，由該進程自己的
+`it.cancelled()` 讀取。
+
+**`ac` 是語句，不是表達式**：它沒有結果位，只能出現在 `awy { ... }` 組內；子進程
+由組尾的降糖統一 `waitpid` 回收，句柄不逃出組。跨進程通訊走 `ipc` 端點，不再有
+`actor.spawn` 那種可存進欄位的句柄值。
 
 **為什麼 `ac` 不是詞法關鍵字**：`ac` 在既有程式碼裡是常見的局部變數名（`ac = ...`）。
 它和 `match` 一樣是**語句位置的上下文關鍵字**：只有「陳述句開頭、`ac` 後緊跟
-識別符或 `{`」時才按 Actor spawn 解析，其餘位置仍是普通識別符。同理，
-`actor(...)` / `coroutine(...)` 只在「陳述句開頭 `名字 = (actor|coroutine) (`」
-時才當模板聲明 —— `actor` 本身是 std 模組名（`actor.spawn`），不能做關鍵字。
+識別符或 `{`」時才按進程 spawn 解析，其餘位置仍是普通識別符。
 
-完整設計（配置白名單、降糖、階段）見 `docs/design/nolang-coroutine-actor.md`。
+完整設計（四個語法形狀、`ipc` 通道、退場清單）見
+`docs/design/nolang-ipc-task.md`。
 
 #### `co` 不是值：只能獨立成句
 
@@ -3285,9 +3268,9 @@ option {
 區域宣告一視同仁：`T{}` 裡沒提到的 `?T` 欄位讀出來是 `nil`，`x T` 不帶初始化也是 `nil`。
 
 「全零位元組」**不等於** nil —— tag 0 是 `ok`。所以編譯器在每個零初始化點都顯式寫
-tag 1，而不是把整塊記憶體清成 0。為什麼要點名這一條：對 `?actor[K]` 這類「載荷零值
-本身是個合法值」的型別，搞錯會得到一個**看起來有效、其實指錯**的值 —— 零句柄就是根
-行程的句柄。
+tag 1，而不是把整塊記憶體清成 0。為什麼要點名這一條：對 `?txt` 這類「載荷是一整塊
+緩衝」的型別，搞錯會得到一個**看起來有效、其實全零**的值 —— 缺省欄位讀成 `ok(零緩衝)`
+而不是 `nil`。回歸網：`tests/option-field-zero.no`。
 
 #### 內存佈局
 

@@ -40,7 +40,9 @@ Ordinary application changes do not require rebuilding the compiler or vetting `
 - Empty `str` has null data; assert emptiness with length `0`, never `eq(x, n)` for `n > 0`.
 - String/text indexing returns an option on out-of-range access; consume the tag instead of assuming `-1`.
 - Never call `free`; use deferred move and scope-exit destruction.
-- Coroutines require `awy { result = co call() }`; `co` is invalid outside the group.
+- Coroutines are anonymous only: `awy { co call(ch) }` or `co { ... }`; there is no result
+  binding, `co <name>` is rejected (`c0nm1a1a`), and results travel through channels.
+  `co` is invalid outside an `awy { ... }` group.
 - Prefer implicit `it` for option payloads; never reuse the same bound name across incompatible match arms.
 - `#{overflow=...}` applies only to the next statement, not a function or block header.
 - Use one statement per line, four-space indentation, and exactly one trailing newline.

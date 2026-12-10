@@ -139,6 +139,25 @@ close = (fd fd) (ok i64) {
 socketpair = () (a fd, b fd) {
 }
 
+; 建立一對**資料報**（`SOCK_DGRAM`）的 Unix socket
+;
+; 與 `socketpair` 的差別只有 socket 類型，後果卻很大：
+;   - `SOCK_STREAM`：沒有訊息邊界，一條訊息是兩端**約定**出來的（所以線格式
+;     要有長度前綴）；多個讀者共用同一端時，一次 write 會被兩個讀者各讀走一半。
+;   - `SOCK_DGRAM`：**一次 write 就是一條訊息**，內核保邊界；多個讀者共用同一端
+;     時，內核保證每條資料報只交給**恰好一個**讀者。
+;
+; 後者就是「工作佇列搶單」（race）的全部實現 —— `ipc` 用它，不需要任何仲裁者。
+;
+; 兩個 fd 都帶 FD_CLOEXEC。
+;
+; a: 本端 fd（-1=失敗）
+; b: 對端 fd（-1=失敗）
+; [socketpair-dgram](#net.socketpair-dgram)
+#{buildin}
+socketpair-dgram = () (a fd, b fd) {
+}
+
 ; 等待一組 fd 中至少一個對其請求的事件就緒
 ;
 ; 這是 Actor 事件循環的核心：每個 Actor 要同時等父鏈路、所有子鏈路、以及

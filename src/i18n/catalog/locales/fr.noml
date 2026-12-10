@@ -295,6 +295,9 @@ le chemin du fichier source n’est pas un nom valide : %s
   '8jsgdrcw': 'erreur de génération JS : %w'
   '8ndov8z0': 'net-dial : (host, port) requis'
   '8o5wqxi2': 'parenthèse ouvrante attendue, %s obtenu'
+  '8patkcyi': `
+import %q: les chemins locaux commençant par '/' ne sont plus autorisés ; utilisez un nom de paquet enregistré dans workspace.noml (p. ex. 'nosql/src/ast')
+`
   '8r4nnper': '  no add nogit@lizongying/notools                   l\'hôte vaut github.com par défaut'
   '8r9be4h9': `
 Compilé : %s
@@ -345,23 +348,12 @@ Erreur de synchronisation des dépendances : %v
   'a5247dgy': 'API C LLVM : échec de création du tampon mémoire pour l’IR'
   'a7ee394w': 'win-find-first-file : un argument de chemin est requis'
   'aazb9b1n': 'Seuil en octets pour intégrer une charge option (?T) dans la structure option, mesuré sur la structure entière (défaut 264 = 1 octet d’étiquette + 7 de remplissage + 256 de charge ; minimum 16) ; au-delà, la charge est mise en boîte sur le tas'
-  'accfg01a': 'Un bloc \'ac\' ne contient que de la configuration (\'it.meta = ...\' / \'it.register(...)\') ; placez les instructions après le bloc'
-  'accfg01b': '\'ac%s\' a besoin de \'it.meta = T{...}\' dans son bloc de configuration, ou d\'un modèle actor qui le fournit'
-  'accfg01c': '\'it.meta\' attend un littéral d\'état (\'it.meta = ctr{ n: 0 }\'), pas un appel'
-  'accfg01d': '\'it.meta\' doit être un littéral d\'état comme \'ctr{n: 0}\''
-  'accfg01e': '\'.\' attendu après \'it\' dans un bloc de configuration \'ac\''
-  'accfg01f': 'clé de configuration attendue après \'it.\''
-  'accfg01g': 'arguments de \'it.%s(...)\' attendus'
-  'accfg01h': '\'=\' ou \'(\' attendu après \'it.%s\''
-  'accfg01i': '\'it.meta\' est défini plus d\'une fois dans un même bloc \'ac\''
-  'accfg01j': '\'it.%s(...)\' prend exactement un argument dans un bloc \'ac\''
-  'accfg01k': '\'ac %s %s\' n\'a pas de bloc de configuration : écrivez \'ac %s %s { ... }\''
-  'accfg01l': '\'ac %s\' n\'a ni bloc de configuration ni littéral d\'état'
+  'acform01': '\'ac\' démarre un processus et attend un appel ou un bloc : écrivez \'ac worker(ep)\' ou \'ac { ... }\''
+  'acfrzn01': '\'%s\' est capturé par \'ac { ... }\' et est en lecture seule dans le bloc : fork fige un instantané, une écriture ici serait perdue à la sortie du fils'
+  'acglb001': '\'%s\' est une variable de module modifiable et ne peut pas être utilisée dans \'ac { ... }\' : après fork chaque processus en a sa propre copie, les écritures du fils sont invisibles pour le père (déclarez-la constante, ou passez la valeur par la capture)'
   'acgrp01a': '\'ac\' démarre un actor et n\'est autorisé que dans un groupe de coroutines \'awy { ... }\''
-  'aclit01a': '\'ac ... = %s\' n\'a pas les accolades du littéral d\'état'
-  'acname01': '\'ac\' doit nommer l\'actor qu\'il démarre : écrivez \'ac h { ... }\' ou \'ac h = ctr{...}\''
-  'actclsbr': 'attendu \']\' pour fermer le type actor, obtenu %s'
-  'actopnbr': 'attendu \'[\' après \'actor\' dans le type actor, obtenu %s'
+  'acsnap01': '\'%s\' est de type \'%s\' et ne peut pas être figé dans un instantané : \'ac { ... }\' s\'exécute dans un processus séparé, seuls les types valeur (int, float, byte, bool, str, []T, [N]T, struct, option, ipc.ep) sont capturables'
+  'actgone1': '\'actor[T]\' a été supprimé avec le modèle Actor : les points de terminaison passent par \'ipc\', les tâches démarrent avec \'ac\' / \'co\''
   'aih7e3j0': 'impossible d’affecter nil à la variable non-option “%s”'
   'al7nsvgl': 'vec.insert : récepteur, index et élément requis'
   'aljknpjz': 'builtin %s : opération binaire inconnue'
@@ -370,9 +362,6 @@ Erreur de synchronisation des dépendances : %v
 Erreur de résolution de la dernière version : %v
 
 `
-  'aopt1a1a': 'champ %q de actor.opts déclaré mais non encore consommé par le runtime : le définir reste sans effet (%s)'
-  'aopt2b2b': 'actor.opts ne peut pas définir at et addr en même temps : un Actor démarre soit sur un nœud distant (at), soit devient son propre nœud (addr)'
-  'aopt3c3c': 'actor.opts ne peut pas combiner restart avec at ou addr : la supervision et le redémarrage vivent dans le processus créateur, qui ne possède pas la liaison au nœud distant'
   'ap403a8m': 'net-recv : impossible de prendre le pointeur de données de l’argument 1'
   'appz8ry7': 'builtin %s : %v'
   'aqrceaf2': '  no ast -annotations main.no       y compris les annotations #{...}'
@@ -394,6 +383,7 @@ Dernière version de %s/%s : %s
   'bbv2nbtt': 'type de champ attendu après %q, %s obtenu'
   'beppq99h': 'builtin %s : aucun emplacement de résultat'
   'bikq8xen': 'Format de sortie : file:line:col: [SEVERITY] source: message'
+  'blnkvref': '`_ = %s` n\'a aucun effet : `%s` est une variable locale de cette portée, libérée automatiquement à sa sortie ; un rejet explicite ne libère ni ne consomme rien. Supprimez cette instruction. Pour rejeter le résultat d\'un appel, écrivez `_ = f(...)` ; pour consommer une option, utilisez `?=` ou un match.'
   'bp7m5374': 'arr.zero : aucun emplacement de récepteur'
   'bsaaq6j7': 'utime : impossible de convertir le chemin en chaîne C'
   'bsnjql1o': 'écriture de la sortie HTML %s : %w'
@@ -404,15 +394,8 @@ Dernière version de %s/%s : %s
   'btb1a1ae': 'builtin %s : le récepteur n\'a pas d\'emplacement'
   'btb1a1af': 'builtin %s : les opérandes de plage doivent être i64'
   'bvxzv6u0': 'net-udp-recvfrom : aucun emplacement de résultat'
-  'c0cfg1a1': '\'coroutine\' attend 1 argument : coroutine({ timeout: ... })'
-  'c0cfg1a2': 'l\'argument de \'coroutine\' doit être une forme struct littérale \'{ timeout: ... }\''
-  'c0cfg1a3': '\'coroutine timeout\' doit être un littéral entier'
-  'c0cfg1a4': '\'coroutine timeout\' ne doit pas être négatif (0 = pas de délai)'
-  'c0cfg1a5': 'champ de configuration coroutine inconnu \'%s\' (seul \'timeout\' existe)'
-  'c0cfg1a6': 'l\'argument de \'coroutine\' doit être une forme struct littérale avec seulement le champ \'timeout\''
   'c0grp1aa': 'co <call> n\'est autorisé qu\'à l\'intérieur d\'un groupe de coroutines \'awy { ... }\''
   'c0grp1ab': 'expected \'{\' after \'awy\' to start a coroutine group'
-  'c0name1x': '\'%s\' is not a coroutine config; declare it as \'%s = coroutine({ timeout: 5000 })\' at top level or inside the awy group, or drop the name'
   'c0nm1a1a': '\'co <name> ...\' est désactivé pour l\'instant ; utilisez \'co f(...)\' ou \'co { ... }\' et transmettez les résultats via un canal'
   'c0nostmt': '\'co\' lance une procédure et ne produit aucune valeur ; il doit constituer une instruction à lui seul'
   'c0notcal': '\'co\' doit être suivi d\'un appel (\'co f(...)\') ou d\'un bloc (\'co { ... }\')'
@@ -516,11 +499,7 @@ Erreur de synchronisation de la dépendance AST %s : %v
   'em4a9wv2': 'La borne supérieure de la plage commence par `.%s` sur le self implicite : elle se retrouve juste après l’opérateur `..` et se lit comme `...%s` (la forme à trois points est une erreur de syntaxe : `...` est l’instruction de remplissage sans effet). Nommez le récepteur explicitement et écrivez `..self.%s` (par ex. `[a..self.%s)`).'
   'emlptf1e': '  no build --wasm-direct -o out.wasm main.no        backend Direct WASM avec sortie explicite'
   'en9zq76f': 'Orthographe de boucle par défaut : \'prefix\' -> \'(cond) { }\', \'N * { }\', \'!! { }\', \'! { }\' ; \'suffix\' -> \'{ } (cond)\', \'{ } * N\', \'{ } (true)\', \'{ } ()\''
-  'entcfg1b': 'clé de configuration attendue dans \'%s(...)\''
-  'entcfg1c': '\'=\' attendu après \'%s\' dans \'%s(...)\''
-  'entdup01': '\'%s\' est déjà déclaré comme modèle %s'
-  'entkind1': '\'%s\' est un modèle %s ; \'ac\' a besoin d\'un modèle \'actor\''
-  'entmiss1': 'modèle d\'entité inconnu \'%s\''
+  'entgone1': 'les modèles d\'acteur ont disparu : \'ac\' prend désormais un appel ou un bloc, sans modèle'
   'eqsalj72': '  no build -unsafe main.no  compiler sans vérification des bornes (performance max)'
   'es55egn6': 'Formater des fichiers source Nolang.'
   'eu5v0rj9': '  2. un répertoire existant     -> exécuter son main.no'
@@ -562,6 +541,10 @@ Paquet créé : %s
   'g3dsu5vf': 'le spécificateur de format « %c » exige un type float, « %s » obtenu (spec : %q)'
   'g6aool5a': 'net-recv : aucun emplacement de résultat'
   'g6phjqek': '  no test tests/my-test.no'
+  'g78j0ljm': `
+les valeurs de workspace.noml doivent pointer vers des paquets valides (répertoires contenant package.noml) ; entrées invalides :
+  %s
+`
   'g9elmost': 'récupération de %s (statut %d)'
   'gaewcwmo': 'virgule ou parenthèse fermante attendue, %s obtenu'
   'gazt89uv': '« ] » ou « ) » attendu dans l’expression de plage, %s obtenu'
@@ -832,6 +815,19 @@ and left unchanged. -fix does not apply to them.
   'nmxs8sop': 'syslog : %v'
   'nmxsz1go': '  no build -target wasm32-wasi main.no'
   'nnqq67ko': 'impossible de déduire le type de « %s » : %s() exige une annotation de type explicite à gauche (par ex. `name []byte = %s(n)`)'
+  'noenv001': 'Utilisation:'
+  'noenv002': '  no env                    print all variables and their values'
+  'noenv003': '  no env KEY                print the value of one variable'
+  'noenv004': '  no env -w KEY=VALUE       write a value to ~/no/env'
+  'noenv005': '  no env -u KEY             remove a value from ~/no/env'
+  'noenv006': '  no env -l                 list all known variable names'
+  'noenv007': 'Fichier de configuration : ~/no/env ($NOENV le remplace)'
+  'noenv008': 'option inconnue'
+  'noenv009': 'no env -w nécessite KEY=VALUE'
+  'noenv010': 'attendu KEY=VALUE, obtenu'
+  'noenv011': 'no env -u nécessite KEY'
+  'noenv012': 'variable inconnue'
+  'noenv013': 'no env KEY prend exactement un nom de variable'
   'nu59u6hp': 'le champ \'%s\' du littéral de structure n\'a pas de valeur ; écrivez \'name: value\' ou supprimez cette ligne (un nom de type nu après \'field: []\' n\'est pas une annotation de type - le type des éléments d\'un vec vide vient de la déclaration du champ)'
   'nwtpvei9': 'embed : fs.embed exige un répertoire, fichier obtenu : %s (résolu : %s)'
   'nx1476j3': '  no pack nogit.no                 empaqueter un seul fichier source'
@@ -954,7 +950,6 @@ Erreur d'écriture de lib.no : %v
   'raqvyltn': 'le symbole std privé “%s” appartient au module %s et ne peut être utilisé qu’à l’intérieur de celui-ci, pas depuis %s ; utilisez l’API publique'
   'rclf258h': 'native bind=ffi n’est pas disponible dans le navigateur (import %q) ; utilisez bind=wasm ou omettez bind'
   'rdl2c2x2': '  no build -target x86_64-linux-gnu main.no'
-  'blnkvref': '`_ = %s` n\'a aucun effet : `%s` est une variable locale de cette portée, libérée automatiquement à sa sortie ; un rejet explicite ne libère ni ne consomme rien. Supprimez cette instruction. Pour rejeter le résultat d\'un appel, écrivez `_ = f(...)` ; pour consommer une option, utilisez `?=` ou un match.'
   'rfzrw1nh': 'la fonction renvoie %d valeur(s) mais %d cible(s) ont été fournies'
   'rgrslt01': 'a result group needs a name; the bare result type `%s` gives the body no writable output parameter, so calls would silently read 0; write `) (r %s) {` and assign `r = ...` inside the body'
   'rhajr9l9': 'obsolète : la propriété str.len est supprimée ; utilisez s.len-bytes() pour la longueur en octets ou s.len() pour le nombre de points de code'
@@ -1232,24 +1227,4 @@ Erreur de synchronisation de la dépendance AST %s : module vide
 
 `
   'zzcfoc04': 'création du répertoire dist : %w'
-  '8patkcyi': `
-import %q: les chemins locaux commençant par '/' ne sont plus autorisés ; utilisez un nom de paquet enregistré dans workspace.noml (p. ex. 'nosql/src/ast')
-`
-  'g78j0ljm': `
-les valeurs de workspace.noml doivent pointer vers des paquets valides (répertoires contenant package.noml) ; entrées invalides :
-  %s
-`
-  'noenv001': 'Utilisation:'
-  'noenv002': '  no env                    print all variables and their values'
-  'noenv003': '  no env KEY                print the value of one variable'
-  'noenv004': '  no env -w KEY=VALUE       write a value to ~/no/env'
-  'noenv005': '  no env -u KEY             remove a value from ~/no/env'
-  'noenv006': '  no env -l                 list all known variable names'
-  'noenv007': 'Fichier de configuration : ~/no/env ($NOENV le remplace)'
-  'noenv008': 'option inconnue'
-  'noenv009': 'no env -w nécessite KEY=VALUE'
-  'noenv010': 'attendu KEY=VALUE, obtenu'
-  'noenv011': 'no env -u nécessite KEY'
-  'noenv012': 'variable inconnue'
-  'noenv013': 'no env KEY prend exactement un nom de variable'
 }

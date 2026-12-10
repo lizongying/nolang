@@ -421,19 +421,6 @@ func (c *codegen) llvmSizeAlign(lt string, seen map[string]bool) (SizeAlign, boo
 		return SizeAlign{Size: 16, Align: 8}, true // { i32 len, i32 cap, i64 data }
 	case "%txt":
 		return SizeAlign{Size: 256, Align: 1}, true
-	case "%actor-handle":
-		// `actor[T]` 的句柄：`{ i64 id, i32 pid, i32 gen, i32 node, i32 tmo }`，
-		// 24 字节、8 对齐（prelude 的 `%actor-handle = type`，见 codegen.go）。
-		//
-		// 少了这一条，`?actor[T]` 的载荷型别 `%actor-handle` 就「尺寸未知」，
-		// optLayoutOfPayload 只能保守地**装箱** —— 而装箱路径按未知尺寸申请
-		// 堆块、再按结构体尺寸写入，实测直接踩坏堆（macOS 在下一个 free 报
-		// "BUG IN LIBMALLOC: malloc assertion main_address failed"，
-		// `no run` 表现为 signal: trace/BPT trap）。
-		//
-		// 报成 24/8 之后 `?actor[T]` 是内联的 `{ i8, [3 x i64] }`，既没有
-		// malloc 也没有 free，句柄传递（设计 §2.4）不再经过堆。
-		return SizeAlign{Size: 24, Align: 8}, true
 	}
 	// Fixed array: [N x T].
 	if strings.HasPrefix(lt, "[") {

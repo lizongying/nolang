@@ -350,6 +350,18 @@ func (p *Parser) attachAnnotations(stmt Statement, entries []*AnnotationEntry) {
 	if mode := p.overflowModeString(entries); mode != "" {
 		setStmtOverflowMode(stmt, mode)
 	}
+	// #{timeout = <int>} 是 per-spawn 語義：`co` 落到 ExpressionStatement
+	//（tohir 寫進 KLet.Val → spawn 點 __set-timeout）；`ac` 落到
+	// ActorSpawnStatement（lowering 在子進程分支寫 __set-current-timeout）。
+	// 與 overflow 一樣落在節點欄位而非 side-table（HIR 重建時 g.sem 為 nil）。
+	if ms := timeoutMsFromEntries(entries); ms > 0 {
+		switch n := stmt.(type) {
+		case *ExpressionStatement:
+			n.TimeoutMs = ms
+		case *ActorSpawnStatement:
+			n.TimeoutMs = ms
+		}
+	}
 	// 同步將 #{overflow = wrap|clamp0} 攜帶到 FunctionDefinition 節點欄位，
 	// 使單態化複本能繼承（HIR 模式下 side-table 拷貝無效）。
 	if fd, ok := stmt.(*FunctionDefinition); ok {
@@ -466,6 +478,56 @@ func (p *Parser) applyLineOverflowAnnotations(block *BlockStatement) {
 	// 巢狀：ForStatement 體 / 直接子區塊各自處理（遞迴由 parseBlockStatement
 	// 對每個區塊自身呼叫本函式完成，此處僅覆蓋解析時未經 parseBlockStatement
 	// 的內聯體，如單陳述迴圈體）。
+	for _, s := range block.Statements {
+		switch v := s.(type) {
+		case *ForStatement:
+			if v.Body != nil {
+				apply(v.Body.Statements)
+			}
+		}
+	}
+}
+
+// applyLineTimeoutAnnotations 實作 `#{timeout = <ms>}` 的「行注解」語意：
+// 一個獨立的 AnnotationStatement 只把 timeout 套用到**緊跟其後的第一條 co/ac 語句**
+// （`#{}` 无法直接附加到 `co`/`ac` 起始的语句时退化为独立注解，与 overflow 同理）。
+// 不向區塊其餘語句傳播；每個任務各自從自己的 spawn 時刻起算 deadline。
+func (p *Parser) applyLineTimeoutAnnotations(block *BlockStatement) {
+	if block == nil {
+		return
+	}
+	apply := func(stmts []Statement) {
+		for i, s := range stmts {
+			as, ok := s.(*AnnotationStatement)
+			if !ok {
+				continue
+			}
+			ms := timeoutMsFromEntries(as.Entries)
+			if ms == 0 {
+				continue
+			}
+			for j := i + 1; j < len(stmts); j++ {
+				next := stmts[j]
+				if next == nil {
+					continue
+				}
+				// 連續的其他註解行不中斷（#{timeout} + #{overflow} 組合常見）。
+				if _, isAnn := next.(*AnnotationStatement); isAnn {
+					continue
+				}
+				switch n := next.(type) {
+				case *ExpressionStatement:
+					if _, isCo := n.Expression.(*CoExpression); isCo {
+						n.TimeoutMs = ms
+					}
+				case *ActorSpawnStatement:
+					n.TimeoutMs = ms
+				}
+				break
+			}
+		}
+	}
+	apply(block.Statements)
 	for _, s := range block.Statements {
 		switch v := s.(type) {
 		case *ForStatement:
@@ -645,6 +707,21 @@ func (p *Parser) blockLevelOverflowMode(stmts []Statement) []*AnnotationEntry {
 }
 
 // overflowModeString 從一組 overflow 註解條目取出正規化模式字串（"wrap"/"clamp0"/...）。
+// timeoutMsFromEntries 從註解條目讀 `#{timeout = <int>}`（毫秒）。
+// 只認整数字面量；0 / 負數 / 缺失都當「不限時」，不報錯 —— timeout 是可選
+// 策略，寫錯類型的情況由 annotation 解析器本身的診斷覆蓋。
+func timeoutMsFromEntries(entries []*AnnotationEntry) int64 {
+	for _, e := range entries {
+		if e.Key != "timeout" || e.Value == nil {
+			continue
+		}
+		if v, ok := e.Value.(*AnnotationIntValue); ok && v.Value > 0 {
+			return v.Value
+		}
+	}
+	return 0
+}
+
 func (p *Parser) overflowModeString(entries []*AnnotationEntry) string {
 	for _, e := range entries {
 		if e.Key != "overflow" || e.Value == nil {

@@ -57,7 +57,12 @@ jq = (s str) (out str) {
             err -> _
         }
     }
-    out = buf.to-str()
+    raw = buf.to-str()
+    raw: {
+        ok -> out = it
+
+        nil || err -> out = ''
+    }
 }
 
 ; 带引号的 JSON 字符串字面量

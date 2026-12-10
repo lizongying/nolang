@@ -653,7 +653,9 @@ builder.ensure = (n i64) (self) {
     l = .buf.len()
     (l < need) {
         .buf.push(0)
-        l = l + 1
+        ; 直接取回真實長度：`l = l + 1` 的加法結果是 ?i64（溢位即 nil），
+        ; 不能隱式解包成 i64；push 之後 .buf.len() 就是 l + 1，語意等價。
+        l = .buf.len()
     }
 }
 

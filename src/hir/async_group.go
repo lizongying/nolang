@@ -115,7 +115,7 @@ type groupRewriter struct {
 	taken map[string]bool
 	seq   int
 	// timeout records the per-spawn deadline (milliseconds, 0 = none) read off
-	// the `co <name>` KLet's Val — i.e. folded from `coroutine({ timeout: 5000 })`.
+	// the `co` statement's `#{timeout = <ms>}` annotation (KLet.Val).
 	// Keyed by the spawn's handle-binding node so the three insertion sites
 	// (direct child, nested bare block, control-flow arm) can emit
 	// `__set-timeout(<handle>, ms)` right after the binding.
@@ -524,7 +524,7 @@ func (g *groupRewriter) spawn(stmtID, call int32, name string) int32 {
 	// The binding holds an opaque handle, never a result: `co` produces no
 	// value, so no result type is carried anywhere.
 	handle := g.p.add(Node{Kind: KLet, S: g.p.intern(name), First: run, Line: s.Line, Col: s.Col})
-	// timeout 来自 `coroutine({ timeout: ms })` 的编译期折叠
+	// timeout 来自 `co` 语句上的 `#{timeout = ms}` 行注解（KLet.Val）
 	// （tohir 放在 KLet 的 Val 上）。记在 handle 上，由插入点紧跟绑定发射
 	// `__set-timeout`。
 	if s.Val > 0 {

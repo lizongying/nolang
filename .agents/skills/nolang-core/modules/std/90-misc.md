@@ -140,20 +140,31 @@ leave {
 
 ### async — Async Coroutine and Cancellation Primitives
 
-Nolang provides a cooperative, single-threaded, stackless async coroutine model:
+Nolang provides a cooperative, single-threaded, stackless async coroutine model.
+A group only accepts **anonymous** `co`; results travel through channels, never
+through a result binding or a task handle:
 
 ```no
-; Spawn coroutines in a group; results are values, not task handles
+ch chan[i64] = with-cap(2)
 awy {
-    r = co worker(args)
+    co worker(ch, args)   ; existing function
+    co { ch <- 7 }        ; inline block
 }
+; read results from ch
 
 ; Cooperative self-cancellation check (call inside a coroutine body)
-yes = async.cancelled(); Returns true if current task has been cancelled
+yes = it.cancelled()      ; in-group form; async.cancelled() is equivalent
 ```
 
-The old hand-written handle form (`run` / `awy <handle>` / `async.cancel(h)`) has
-been removed: `run` is no longer a keyword and no surface handle is exposed.
+`co <name> ...` is disabled (`c0nm1a1a`); the `coroutine(...)` config struct was
+deleted. Per-task timeout is now `#{timeout = <ms>}`, a line annotation above a
+`co` or `ac` statement; the deadline is written at that spawn and observed
+cooperatively via `it.cancelled()` / `async.cancelled()`. `co` writes a task
+field; `ac` writes the forked child's process-local deadline (the parent only
+holds a pid). The old hand-written handle form (`run` / `awy <handle>` /
+`async.cancel(h)`) was removed too: `run` is no longer a keyword and no surface
+handle is exposed. The group tail only awaits — the old `cancel-on-leave`
+config was removed because it dropped tasks that had not been scheduled yet.
 
 > **Note:** Cancellation is cooperative, not preemptive. Long blocking calls (e.g. network requests) cannot be force-interrupted. The task stops at the next cooperative checkpoint (`cancelled()` call or next event loop scheduling).
 

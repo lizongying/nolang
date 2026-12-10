@@ -1,0 +1,166 @@
+; ac-capture.no — `ac { ... }` 的捕获语义与 `it.id()` 的端到端验收
+;
+; 运行：no test tests/ac-capture.no
+;
+; 三条捕获诊断（acsnap01 / acfrzn01 / acglb001）是编译期的，正反例在
+; src/parser/actor_capture_test.go。这一档测**能编过的那一半**：
+;
+;   ① 值语义捕获真的按启动那一刻冻结进子进程（str / []T / struct / 常量）
+;   ② 块内首次绑定的局部不污染父侧（也不被当成写捕获）
+;   ③ `it.id()` 是组内序号，`ac` 与 `co` 共用同一个从 1 起的计数器
+;
+; ③ 为什么值得钉：它是**编译期绑定**（折叠成字面量），不是运行期发号。
+; 折叠之后同一组内的 id 唯一且稳定，不受调度顺序影响。
+
+# test/runner
+# std/ipc
+# std/str
+
+; 只声明过一次的模块级绑定就是常量，可以被块读取（可写的不行 —— acglb001）
+LIMIT = 8
+
+holder {
+    s str
+    n i64
+}
+
+; ① 值语义快照：str / []T / struct / 模块常量。
+; [t-values](#t-values)
+t-values = (s str, h holder) {
+
+    ; 用推断而不是显式 `[]i64` 标注：顶层 / 参数位置的容器拼写会被
+    ; 2dhoris2 当成非法类型名（既有 lint 口径），与本节要证的东西无关。
+    v = s.to-bytes()
+
+    a, b = ipc.pair()
+
+    awy {
+        ac {
+
+            ; 全部是捕获：s / v / o / h 是父侧局部，LIMIT 是模块常量
+            n = 0
+            n = n + v.len()
+            n = n + h.n
+            n = n + LIMIT
+
+            payload = s - '/' - h.s
+            ipc.send(b, payload)
+            ipc.send(b, n.to-str())
+        }
+
+        body, st = ipc.recv(a, 3000)
+        runner.eq(st, ipc.OK, 'values: 子进程送出了载荷')
+        runner.str-eq(str.from-bytes(body), 'hi/holder', 'values: str 与 struct 字段都进了快照')
+
+        body2, st2 = ipc.recv(a, 3000)
+        runner.eq(st2, ipc.OK, 'values: 第二帧到了')
+        runner.str-eq(str.from-bytes(body2), '17', 'values: []T 长度 / struct 字段 / 模块常量都在快照里')
+    }
+
+    runner.eq(LIMIT, 8, 'values: 模块常量在块外照常可读')
+
+    a.close()
+}
+
+; ② 块内首次绑定的局部：不捕获、不误判成「写父侧」。
+;
+; `payload` 在块内第一次出现，父侧同名局部出现在 ac **之后**。两者的位置
+; 关系正是 eacfrzn01 的判据边界 —— 如果按「名字集合」判，这条会被误报成
+; 「写捕获」（D 阶段第一版就在 tests/ac-block.no 上撞了 2 红）。
+; [t-local](#t-local)
+t-local = () {
+    a, b = ipc.pair()
+
+    awy {
+        ac {
+            payload = 'inner'
+            ipc.send(b, payload)
+        }
+
+        payload = 'outer'
+
+        body, st = ipc.recv(a, 3000)
+        runner.eq(st, ipc.OK, 'local: 收到')
+        runner.str-eq(str.from-bytes(body), 'inner', 'local: 块内局部被子进程用上了')
+        runner.str-eq(payload, 'outer', 'local: 父侧同名局部毫发无损')
+    }
+
+    a.close()
+}
+
+; ③ it.id()：组内序号从 1 起。
+; [t-id](#t-id)
+t-id = () {
+    a1, b1 = ipc.pair()
+    a2, b2 = ipc.pair()
+
+    awy {
+        ac {
+            ipc.send(b1, (it.id() + 0).to-str())
+        }
+        ac {
+            ipc.send(b2, (it.id() + 0).to-str())
+        }
+
+        r1, s1 = ipc.recv(a1, 3000)
+        r2, s2 = ipc.recv(a2, 3000)
+        runner.eq(s1, ipc.OK, 'id: 第一支收到')
+        runner.eq(s2, ipc.OK, 'id: 第二支收到')
+        runner.str-eq(str.from-bytes(r1), '1', 'id: 第一个任务拿到 1')
+        runner.str-eq(str.from-bytes(r2), '2', 'id: 第二个任务拿到 2')
+    }
+
+    a1.close()
+    a2.close()
+}
+
+; ③′ `ac` 与 `co` 共用同一个计数器：co 在前拿 1，ac 在后拿 2。
+;
+; co 的结果走 chan（同进程），ac 的结果走 ipc（跨进程）—— 这一条同时说明
+; 两个执行体的 id 来自同一本账。
+; [t-id-mixed](#t-id-mixed)
+t-id-mixed = () {
+    a, b = ipc.pair()
+    out chan[i64] = with-cap(1)
+
+    awy {
+        co {
+            out <- it.id()
+            out.close()
+        }
+
+        ac {
+            ipc.send(b, (it.id() + 0).to-str())
+        }
+
+        body, st = ipc.recv(a, 3000)
+        runner.eq(st, ipc.OK, 'id-mixed: 收到 ac 的回话')
+        runner.str-eq(str.from-bytes(body), '2', 'id-mixed: ac 是组内第 2 个任务')
+    }
+
+    n = 0
+    <- out: {
+        ok -> n = it
+
+        -> {
+        }
+    }
+    runner.eq(n, 1, 'id-mixed: co 是组内第 1 个任务')
+
+    a.close()
+}
+
+h = holder{
+    s: 'holder'
+    n: 7
+}
+
+t-values('hi', h)
+t-local()
+t-id()
+t-id-mixed()
+
+runner.summary()
+fails = runner.failed-count()
+fails > 0 -> exit(1)
+exit(0)

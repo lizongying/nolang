@@ -76,7 +76,7 @@
 - 索引写 `s[i] = v` / `t[i] = c` 全域禁用 → 改 `push` 家族 / `fill` / place-match / `[]byte` 构造。
 - 空 `str` 的 `data == NULL` → 空串断言用长度 `0`，不对 `n > 0` 调 `eq`。
 - `t[i]` / `s[i]` 越界读返回 `err` → 断言 tag，不假设 `-1`。
-- 不写 `free`；协程用 `awy { r = co f() }`（`co` 组外非法）；match 臂绑定不同名；`?t` 解包优先 `it`。
+- 不写 `free`；协程只有匿名 `awy { co f(ch) }` / `co { ... }`（无结果位，`co` 组外非法，`co <name>` 报 `c0nm1a1a`，结果走通道）；match 臂绑定不同名；`?t` 解包优先 `it`。
 - `(cond) { }` 是 while、`(cond) -> { }` 才是一次性 guard；模块内避免可变全局状态。
 - 循环变量用不到时写 `_ <- [lo..hi): { }`（丢弃式遍历，无需声明 `i`）；带标签形式 `#1 _ <- ...` 同样合法。
   旧编译器会因 `_` 不是 IDENT 而报 `o0p7ixno` / `chnrcvex`，审查前先看 `./bin/no version`。

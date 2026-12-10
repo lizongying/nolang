@@ -110,7 +110,11 @@ linked-list {
         l.tail < 0 -> l.tail = idx
 
         #{overflow=wrap}
-        l.size = l.size + 1
+        l.size = l.size + 1: {
+            ok -> it
+
+            -> _
+        }
         ok = true
     }: {
         err -> _
@@ -143,7 +147,11 @@ linked-list {
         l.head < 0 -> l.head = idx
 
         #{overflow=wrap}
-        l.size = l.size + 1
+        l.size = l.size + 1: {
+            ok -> it
+
+            -> _
+        }
         ok = true
     }: {
         err -> _
@@ -179,7 +187,11 @@ linked-list {
         l.free-head = idx
 
         #{overflow=wrap}
-        l.size = l.size - 1
+        l.size = l.size - 1: {
+            ok -> it
+
+            -> _
+        }
     }: {
         err -> _
 
@@ -213,7 +225,11 @@ linked-list {
         l.free-head = idx
 
         #{overflow=wrap}
-        l.size = l.size - 1
+        l.size = l.size - 1: {
+            ok -> it
+
+            -> _
+        }
     }: {
         err -> _
 
@@ -277,7 +293,11 @@ linked-list {
                 l.tail < 0 -> l.tail = idx
 
                 #{overflow=wrap}
-                l.size = l.size + 1
+                l.size = l.size + 1: {
+                    ok -> it
+
+                    -> _
+                }
                 ok = true
                 return
             }
@@ -301,7 +321,11 @@ linked-list {
                 l.head < 0 -> l.head = idx
 
                 #{overflow=wrap}
-                l.size = l.size + 1
+                l.size = l.size + 1: {
+                    ok -> it
+
+                    -> _
+                }
                 ok = true
                 return
             }
@@ -310,7 +334,11 @@ linked-list {
         ; 插入中間：定位到 pos 的節點
         idx = l.head
         i <- [0..pos): {
-            idx = l.next[idx]
+            idx = l.next[idx]: {
+                ok -> it
+
+                -> -1
+            }
         }
 
         ; 分配新節點
@@ -332,7 +360,11 @@ linked-list {
         l.prev[idx] ?= new
 
         #{overflow=wrap}
-        l.size = l.size + 1
+        l.size = l.size + 1: {
+            ok -> it
+
+            -> _
+        }
         ok = true
     }: {
         err -> _
@@ -373,7 +405,11 @@ linked-list {
                 l.free-head = idx
 
                 #{overflow=wrap}
-                l.size = l.size - 1
+                l.size = l.size - 1: {
+                    ok -> it
+
+                    -> _
+                }
                 return
             }
 
@@ -396,7 +432,11 @@ linked-list {
                 l.free-head = idx
 
                 #{overflow=wrap}
-                l.size = l.size - 1
+                l.size = l.size - 1: {
+                    ok -> it
+
+                    -> _
+                }
                 return
             }
         }
@@ -404,7 +444,11 @@ linked-list {
         ; 移除中間：定位到 pos 的節點
         idx = l.head
         i <- [0..pos): {
-            idx = l.next[idx]
+            idx = l.next[idx]: {
+                ok -> it
+
+                -> -1
+            }
         }
         val = .[idx]
 
@@ -421,7 +465,11 @@ linked-list {
         l.free-head = idx
 
         #{overflow=wrap}
-        l.size = l.size - 1
+        l.size = l.size - 1: {
+            ok -> it
+
+            -> _
+        }
     }: {
         err -> _
 
@@ -441,7 +489,11 @@ linked-list {
     }
     idx = l.head
     i <- [0..pos): {
-        idx = l.next[idx]
+        idx = l.next[idx]: {
+            ok -> it
+
+            -> -1
+        }
     }
     val = .[idx]
 }
@@ -457,7 +509,11 @@ linked-list {
     pos < 0 || pos >= l.size -> return
     idx = l.head
     i <- [0..pos): {
-        idx = l.next[idx]
+        idx = l.next[idx]: {
+            ok -> it
+
+            -> -1
+        }
     }
     .[idx] = val
     ok = true
@@ -480,7 +536,11 @@ linked-list {
             return
         }
 
-        idx = l.next[idx]
+        idx = l.next[idx]: {
+            ok -> it
+
+            -> -1
+        }
     }
 }
 
@@ -492,7 +552,11 @@ linked-list {
     {
         idx = l.head
         (idx >= 0) {
-            nx = l.next[idx]
+            nx = l.next[idx]: {
+                ok -> it
+
+                -> -1
+            }
 
             l.next[idx] ?= l.prev[idx]
 
@@ -516,7 +580,11 @@ linked-list {
     {
         idx = l.head
         (idx >= 0) {
-            nx = l.next[idx]
+            nx = l.next[idx]: {
+                ok -> it
+
+                -> -1
+            }
 
             l.next[idx] ?= l.free-head
             l.free-head = idx

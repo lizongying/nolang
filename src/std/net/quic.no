@@ -937,20 +937,20 @@ conn.build-initial-packet = (crypto-data []byte) (self, out ?[]byte) {
     ; 要求 Fixed Bit 恆為 1，任何合規伺服器都會直接丟棄這種 Initial 封包 ——
     ; 也就是說客戶端握手在第一個位元組就注定失敗（本檔 t-build-initial-packet
     ; 逐位元組斷言 (first & 0xc0) == 0xc0 即為此回歸門檻）。
-    packet[0] = QUIC-LONG-HEADER-FIXED-BIT | QUIC-FIXED-BIT | QUIC-PACKET-INITIAL | (pn-len - 1)
+    packet[0] ?= QUIC-LONG-HEADER-FIXED-BIT | QUIC-FIXED-BIT | QUIC-PACKET-INITIAL | (pn-len - 1)
     pos = 1
 
     ; 2. Version (4 bytes, big-endian)
-    packet[pos] = 0
+    packet[pos] ?= 0
 
     #{overflow=wrap}
-    packet[pos + 1] = 0
+    packet[pos + 1] ?= 0
 
     #{overflow=wrap}
-    packet[pos + 2] = 0
+    packet[pos + 2] ?= 0
 
     #{overflow=wrap}
-    packet[pos + 3] = 1
+    packet[pos + 3] ?= 1
 
     #{overflow=wrap}
     pos ?= pos + 4
@@ -958,14 +958,14 @@ conn.build-initial-packet = (crypto-data []byte) (self, out ?[]byte) {
     ; 3. Destination CID length + CID
     dcid-len = .remote-cid.len()
 
-    packet[pos] = dcid-len & 255
+    packet[pos] ?= dcid-len & 255
 
     #{overflow=wrap}
     pos ?= pos + 1
     i <- [0..dcid-len): {
 
         #{overflow=wrap}
-        packet[pos + i] = .remote-cid[i]
+        packet[pos + i] ?= .remote-cid[i]
     }
 
     #{overflow=wrap}
@@ -974,21 +974,21 @@ conn.build-initial-packet = (crypto-data []byte) (self, out ?[]byte) {
     ; 4. Source CID length + CID
     scid-len = .local-cid.len()
 
-    packet[pos] = scid-len & 255
+    packet[pos] ?= scid-len & 255
 
     #{overflow=wrap}
     pos ?= pos + 1
     i <- [0..scid-len): {
 
         #{overflow=wrap}
-        packet[pos + i] = .local-cid[i]
+        packet[pos + i] ?= .local-cid[i]
     }
 
     #{overflow=wrap}
     pos ?= pos + scid-len
 
     ; 5. Token length (0 for client Initial)
-    packet[pos] = 0
+    packet[pos] ?= 0
 
     #{overflow=wrap}
     pos ?= pos + 1
@@ -1008,16 +1008,16 @@ conn.build-initial-packet = (crypto-data []byte) (self, out ?[]byte) {
     ; 7. Packet Number (4 bytes, big-endian)
     pn-offset = pos
 
-    packet[pos] = (pn >> 24) & 255
+    packet[pos] ?= (pn >> 24) & 255
 
     #{overflow=wrap}
-    packet[pos + 1] = (pn >> 16) & 255
+    packet[pos + 1] ?= (pn >> 16) & 255
 
     #{overflow=wrap}
-    packet[pos + 2] = (pn >> 8) & 255
+    packet[pos + 2] ?= (pn >> 8) & 255
 
     #{overflow=wrap}
-    packet[pos + 3] = pn & 255
+    packet[pos + 3] ?= pn & 255
 
     #{overflow=wrap}
     pos ?= pos + pn-len
@@ -1076,7 +1076,7 @@ conn.build-initial-packet = (crypto-data []byte) (self, out ?[]byte) {
 
     ; PADDING to reach 1200 bytes
     (pos < QUIC-MAX-PACKET-SIZE - 16) {
-        packet[pos] = 0
+        packet[pos] ?= 0
 
         #{overflow=wrap}
         pos ?= pos + 1

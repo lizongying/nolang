@@ -450,7 +450,11 @@ encode-frame = (frame-type i64, payload []byte) (buf []byte, n i64) {
     }
 
     #{overflow=wrap}
-    pos = pos + ft-n
+    pos = pos + ft-n: {
+        ok -> it
+
+        -> pos
+    }
 
     i <- [0..len-n): {
         {
@@ -465,7 +469,11 @@ encode-frame = (frame-type i64, payload []byte) (buf []byte, n i64) {
     }
 
     #{overflow=wrap}
-    pos = pos + len-n
+    pos = pos + len-n: {
+        ok -> it
+
+        -> pos
+    }
 
     ; 影格資料
     i <- [0..payload.len()): {

@@ -47,6 +47,19 @@ func TestFindBuiltinMethod(t *testing.T) {
 	}
 }
 
+func TestSetCurrentTimeoutBuiltinRegistered(t *testing.T) {
+	m := FindBuiltinMethod("__set-current-timeout")
+	if m == nil {
+		t.Fatal("__set-current-timeout builtin not registered")
+	}
+	if m.ForwardFunc != "set-current-timeout" {
+		t.Errorf("ForwardFunc = %q, want set-current-timeout", m.ForwardFunc)
+	}
+	if len(m.Params) != 1 || m.Params[0].String() != "i64" {
+		t.Errorf("params = %v, want [i64]", m.Params)
+	}
+}
+
 func TestLLVMIntrinsicMethods(t *testing.T) {
 	intrinsicMethods := []struct {
 		name      string
@@ -108,7 +121,7 @@ func TestOSCLibCallMethods(t *testing.T) {
 		{"remove", "unlink"},
 		{"rename", "rename"},
 		{"get-pid", "getpid"},
-		{"now", "nolang.now_s"}, // @time replaced by internal @nolang.now_s (gettimeofday)
+		{"now", "nolang.now_s"},     // @time replaced by internal @nolang.now_s (gettimeofday)
 		{"sleep", "nolang.sleep_s"}, // @sleep replaced by internal @nolang.sleep_s (nanosleep)
 		{"open-read", "open"},
 		{"open-write", "open"},

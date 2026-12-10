@@ -459,18 +459,6 @@ func (t *Transpiler) CompileTarget(source string, _ Target) (string, error) {
 	if err := asm.mergeModules(); err != nil {
 		return "", err
 	}
-	// Actor 入口守衛（設計文檔 §4.2）：必須早於 std 按需載入——守衛裡的
-	// `actor.boot()` 是 std/actor 被掃到並載入的唯一線索。無 #{actor} 時
-	// 整段不注入（見 actor_guard.go）。
-	if err := asm.injectActorBootGuard(); err != nil {
-		return "", err
-	}
-	// Actor codec（設計文檔 §5.3 / §7.4）：為每個 #{actor} 類型生成
-	// `__wire-encode/decode-<T>`。同樣必須早於 std 按需載入（生成體引用
-	// actor-wire）。無 #{actor} 時不生成任何東西。
-	if err := asm.injectActorCodecs(); err != nil {
-		return "", err
-	}
 	// 第二遍按需載入 std 模組體（可達閉包，避免為未使用的 std 付出解析成本）
 	if err := asm.loadStdModulesOnDemand(); err != nil {
 		return "", err

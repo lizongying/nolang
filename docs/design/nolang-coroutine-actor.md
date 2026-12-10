@@ -1,40 +1,47 @@
 # 协程与 Actor：声明式实体（`coroutine` / `actor`）
 
-> 🔴 **2026-12-09 用户裁定：协程侧暂时只开放匿名形态 `co work(ch)` / `co { ... }`。**
-> 具名 `co <name>` 由 parser 报 `c0nm1a1a` 拒绝编译；结果/句柄交互一律走通道。
-> `coroutine({ timeout: ... })` 的 struct + 编译期折叠 + deadline 实现**全部保留**
-> 在代码里（只是没有可用调用点），日后要恢复只需放开这一条语法诊断。本文下文
-> 描述的是该内部实现与原始设计，读的时候记住「具名 co 当前不可用」。
+> 🔴 **本文已整体退场（2026-12-10）。** `#{actor}`、方法即消息、`actor.*`、实体模板
+> （`pool = actor(...)`）、`coroutine({ ... })` 配置折叠、`ac h { it.meta = ... }` 四个
+> 旧形状全部由 parser 报错关闭；`ac` 只剩 `ac worker(ep)` / `ac { ... }`。当前正典是
+> **`docs/design/nolang-ipc-task.md`**（任务 = 协程 / 进程 + 一条 `ipc` 字节通道）。
+> 本文只作为**历史实现**保留：读 §3–§7 之前先记住，那些语法现在一个都写不出来。
 >
-> 状态：设计已定，按 §8 的阶段落地。本文是 `ac` / `co` 的**唯一正典**；
-> 与 `nolang-actor.md`（运行时与进程链路）互补，不重复。
+> 🔴 **2026-12-10 C 阶段：协程侧只开放匿名形态 `co work(ch)` / `co { ... }`。**
+> 具名 `co <name>` 由 parser 报 `c0nm1a1a`；`coroutine(...)` 配置**整个退场**，报
+> 配置 struct / 构造器 / 别名一并删除（旧写法现在是未定义标识符）；timeout 改由
+> **`#{timeout = <毫秒>}` 行注解**挂在 `co` 语句上表达，per-spawn 写 deadline，
+> 由 `cancelled()` 协作式观察。本文下文描述的是已退场设计与原始提案，读的时候
+> 记住「这里写的 coroutine(...) 语法现在一个都用不了」。
 >
-> 🔴 **2026-12-09 最终形态（协程侧，覆盖 §1/§2 的原始提案）**：`coroutine` 不再是
-> parser 的实体模板特例（`EntityDeclStatement` + 具名键值），改成 `src/std/async.no`
-> 里的**真 struct + 构造器**，配置由编译器按**字面量**折叠：
+> 状态：**历史实现记录**（§1–§7 的语法现在一个都写不出来）。当前正典是
+> `docs/design/nolang-ipc-task.md`：四个语法形状 + 一条 `ipc` 通道。
+>
+> 🔴 **2026-12-09 协程配置形态（历史，C 阶段已整体删除）**：`coroutine` 不再是 parser
+> 的实体模板特例，一度改成 `src/std/async.no` 里的真 struct + 构造器，配置按字面量
+> 折叠。具名 `co` 退场后配置失去附着点，折叠代码也已删除：
 >
 > ```no
-> FEED = coroutine({ timeout: 5000 })   ; 花括号裸 Shape，必须字面量
+> ; 以下写法现在报 c0nm1a1a，仅作历史形状存档
+> FEED = coroutine({ timeout: 5000 })   ; 花括号裸 Shape，编译期按形参补类型
 > awy {
 >     co FEED work(ch)                  ; FEED 既是任务名也是策略来源
 > }
 > ```
 >
 > - 构造器的**唯一形参是一个 struct**。`{ timeout: 5000 }` 是裸 Shape，编译器按
->   形参自动补出 `async.coroutine-opts` 类型（显式写 `async.coroutine-opts{...}`
->   也接受）。以后加选项不会让调用点错位。
+>   形参补出 `async.coroutine-opts` 类型（显式写 `async.coroutine-opts{...}` 也接受）。
 > - 去掉 `name`（名字就是绑定名）；新增 `timeout`（毫秒，0 = 不限，协作式）。
 > - **`cancel-on-leave` 已移除**：实测它会在组尾 await **之前** `cancel`，把还没轮到
 >   的任务直接丢掉（编译/vet 零诊断、通道静默为空）。现在组尾只 await。
 > - 配置可写在**顶层或任意块内**（含 `awy { ... }`、函数体）。写在组内时
 >   `feed` 是组内局部绑定，按四档规则**可以小写**。折叠按**就近作用域**取：
 >   同层有同名配置取同层的，没有再回退顶层；两个组各写一个 `feed` 不串台
->   （回归 `src/parser/coro_config_scope_test.go`、`tests/co-named.no` 的
->   `t-local-config`）。
-> - `co <name>` 的 name 必须解析到某个作用域里的 `coroutine(...)` 绑定，
->   否则 `c0name1x`；也不再参与组内 alpha 重命名。
-> - `actor(...)` 仍是本文 §2 的模板特例（配置由 `build/actor_codec.go` 编译期消费），
->   待阶段 2 迁移。细节见 `.agents/plans/coroutine-struct-config.md`。
+>   （回归 `src/parser/coro_config_scope_test.go`）。相关运行期测试档随语法
+>   禁用一并移除，内部实现仍由 parser 层测试钉住。
+> - `co <name>` 的 name 曾必须解析到某个作用域里的 `coroutine(...)` 绑定，否则
+>   `c0name1x`；这条路径已随配置折叠删除，`c0name1x` 仍在 i18n 目录里但无调用点。
+> - `actor(...)` 模板同样已退场（`entgone1`）；阶段 2 不再迁移。细节见
+>   `.agents/plans/coroutine-struct-config.md`（已标注为历史）。
 
 ## 0. 一句话
 
@@ -112,7 +119,7 @@ awy {
 
 - `src/parser/actor_legacy_test.go` —— 旧形态解析 + 只生成一个实参；
 - `src/parser/actor_config_errors_test.go` —— 每条配置诊断各一条，外加「简写零诊断」对照组；
-- `tests/co-named.no` `t-empty-block` —— `co { }` / `co k { }` + 同组其它任务；
+- `tests/actor-ac.no` `t-ac-co` —— `co { }` + 同组 `ac`，通道值到达；
 - `tests/actor-ac.no` `t-ac-template-empty` / `t-ac-legacy` / `t-ac-legacy-anon`。
 
 ## 3. `it` 的语义
@@ -284,11 +291,11 @@ checker 的 `checkUndefinedVarsInExpr` 对 `*DotExpression` 整支跳过（接�
 
 | 阶段 | 内容 | 验收 |
 |---|---|---|
-| P0 | AST + parser：`co <name>` 两形态、`ac <name> [<template>] { ... }`、`IDENT = coroutine(...)` / `IDENT = actor(...)`、默认配置简写（`co { }`、`ac h = T{...}`） | ✅ `no ast` 形状正确、`no fmt` 幂等、`src/parser/actor_legacy_test.go` + `actor_config_errors_test.go` |
-| P1 | `co` 具名降糖（HIR `spawnable` 认 `KLet`，`spawn` 复用名字） | ✅ `tests/co-named.no` 5/5 |
-| P2 | `coroutine` 配置折叠 + timeout deadline；组尾只 await | ✅ `src/hir/group_tail_await_test.go`（断言 run→__set-timeout→awy，无 cancel）+ `tests/co-timeout.no` 2/2 |
-| P3 | `ac` 配置块降糖（`it.*` → `opts` 字面量） | ✅ `tests/actor-ac.no` 14/14 |
-| P4 | `actor` 模板表 + 逐项覆盖 + 空块（零覆盖） | ✅ 同档 `t-ac-template` / `t-ac-template-empty` |
+| P0 | AST + parser：`co <name>` 两形态、`ac <name> [<template>] { ... }`、`IDENT = coroutine(...)` / `IDENT = actor(...)`、默认配置简写（历史形态） | ⏸ 语法已禁；AST 节点与 parser 测试仍在，见 `src/parser/coro_config_scope_test.go` |
+| P1 | `co` 具名降糖（HIR `spawnable` 认 `KLet`，`spawn` 复用名字） | ⏸ 语法禁用（`c0nm1a1a`）；AST 形状保留便于内部测试 |
+| P2 | timeout deadline；组尾只 await | ✅ `#{timeout = <ms>}` 行注解挂 `co` 上 → spawn 点 `__set-timeout`；组尾只 await 由 `src/hir/group_tail_await_test.go` 钉住（含注解变体） |
+| P3 | `ac` 配置块降糖（`it.*` → `opts` 字面量） | ⏸ 配置块已退场（`acform01`）；现行 `ac` 两形态见 `tests/ac-basic.no` / `ac-block.no` / `ac-capture.no` |
+| P4 | `actor` 模板表 + 逐项覆盖 + 空块（零覆盖） | ⏸ 模板已退场（`entgone1`） |
 | P5 | `it` 绑定（`co` 块内句柄） | ⬜ 需 HIR 注入 |
 | P6 | alpha 重命名（组外不可见） | ✅ `src/parser/group_binding_scope_test.go` + `src/checker/group_binding_escape_test.go` |
 | P7 | `stack-bytes`、P5/P6 的运行时项 | ⬜ 跟随 actor 文档阶段 |
@@ -309,7 +316,8 @@ checker 的 `checkUndefinedVarsInExpr` 对 `*DotExpression` 整支跳过（接�
 | `E_COROUTINE_CONFIG` | `c0cfg1a1`–`c0cfg1a6` | `coroutine(...)` 参数个数 / Shape 形态 / 未知字段 / timeout 非整数字面量 / 负数 |
 | `E_ENTITY_UNKNOWN_TEMPLATE` | `entmiss1` | 模板名不存在，或把 `coroutine` 模板给了 `ac`（`entkind1`） |
 | `E_ENTITY_DUP` | `entdup01` | 同一声明位置重复声明同名模板 |
-| `E_CO_NAME_CONFLICT` | `c0name1a` | `co <name>` 与组内已有绑定同名 |
+| `E_CO_NAME_CONFLICT` | `c0name1a` | `co <name>` 与组内已有绑定同名（内部路径） |
+| `E_CO_NAMED_DISABLED` | `c0nm1a1a` | 🔴 具名 `co <name> ...` 已禁用；用 `co f(...)` / `co { ... }`，结果走通道 |
 
 `E_AC_NO_CONFIG` 原先与 `E_AC_META_NOT_LITERAL` 共用 `accfg01d`，两套文案撞在一个 i18n 键上，
 2026-12-07 拆开；2026-12-08 又拆一次：`ac w pool`（模板后缺块）与 `ac h 5`（缺块或无字面量）

@@ -146,26 +146,36 @@ def probe_bare_ok(universe):
         r = subprocess.run([oracle, "vet", path],
                            capture_output=True, text=True, timeout=600)
         out = r.stdout
+        # 解析/语法期诊断会让 vet 直接停下，后面的行一条都不查 —— 这时
+        # err_names 只反映前几行，整批判 silent 会静默把「门控名」全放行
+        # （2026-12-10 实测：`coroutine()` 命中 cfgone01，1833 名全判 silent）。
+        # 判据必须涵盖所有非「not defined」的 nolang-compile 诊断，不只是
+        # `expected`；命中的那一批交给折半降级。
         parse_bad = any(
-            "nolang-compile: expected" in l for l in out.splitlines())
+            "[ERROR] nolang-compile:" in l and "is not defined" not in l
+            for l in out.splitlines())
         err_names = set(re.findall(r"'([^']+)' is not defined", out))
         return parse_bad, err_names
 
-    verdict = {}
-    parse_bad, err_names = batch_run(universe, "batch")
-    if not parse_bad:
-        for n in universe:
-            verdict[n] = "error" if n in err_names else "silent"
-        return verdict
-    # 降级：批量文件有 parse 错（关键字撞名等）⇒ 逐名单测
-    print(f"gen_ck_sig: 批量探测命中 parse 错，逐名降级 {len(universe)} 次…")
-    for n in universe:
+    def probe(names):
+        """递归折半：只有触发解析期诊断的那一半继续分，直到单名。"""
         try:
-            _, e1 = batch_run([n], "one")
-            verdict[n] = "error" if n in e1 else "silent"
+            bad, errs = batch_run(names, "batch")
         except subprocess.TimeoutExpired:
-            verdict[n] = "silent"  # 超时保守按沉默（FN 安全侧）
-    return verdict
+            return {n: "silent" for n in names}  # 超时保守按沉默（FN 安全侧）
+        if not bad:
+            return {n: ("error" if n in errs else "silent") for n in names}
+        if len(names) == 1:
+            # 单名仍触发解析期诊断 ⇒ 该裸形态本身被拒（如 cfgone01）⇒ 门控。
+            return {names[0]: "error"}
+        mid = len(names) // 2
+        out = probe(names[:mid])
+        out.update(probe(names[mid:]))
+        return out
+
+    if len(universe) > 1:
+        print(f"gen_ck_sig: 批量探测 {len(universe)} 名（解析期诊断折半降级）…")
+    return probe(universe)
 
 
 def chunked_fill(name, pairs, idx, label, chunk=None):

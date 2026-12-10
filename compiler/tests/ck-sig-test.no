@@ -21,28 +21,28 @@
 ; 期望值從哪來
 ...
 
-CK-SIG-N-FUNC = 1100
-CK-SIG-N-METHOD = 2746
-CK-SIG-N-SFIELD = 814
+CK-SIG-N-FUNC = 964
+CK-SIG-N-METHOD = 2694
+CK-SIG-N-SFIELD = 773
 CK-SIG-N-ALIAS = 1
-CK-SIG-N-STRUCTMOD = 110
-CK-SIG-N-ENUM = 5
-CK-SIG-N-MODULE = 131
+CK-SIG-N-STRUCTMOD = 106
+CK-SIG-N-ENUM = 3
+CK-SIG-N-MODULE = 122
 
 ; ck-sig-lt — 逐字節字典序（鍵全 ASCII）
 ...
 
 ; 測試 lt
 test-lt = () {
-    runner.eq(ck-sig-lt('a', 'b'), 1, 'a<b')
-    runner.eq(ck-sig-lt('b', 'a'), 0, 'b<a false')
-    runner.eq(ck-sig-lt('abc', 'abd'), 1, 'abc<abd')
-    runner.eq(ck-sig-lt('abc', 'abcd'), 1, 'prefix shorter is less')
-    runner.eq(ck-sig-lt('abcd', 'abc'), 0, 'longer prefix is not less')
-    runner.eq(ck-sig-lt('', 'a'), 1, 'empty is less')
-    runner.eq(ck-sig-lt('a', 'a'), 0, 'equal is not less')
-    runner.eq(ck-sig-lt('', ''), 0, 'both empty')
-    runner.eq(ck-sig-lt('[]t.at', 'arr-stack.clear'), 1, 'bracket sorts before letter')
+    runner.eq(ck-sig.ck-sig-lt('a', 'b'), 1, 'a<b')
+    runner.eq(ck-sig.ck-sig-lt('b', 'a'), 0, 'b<a false')
+    runner.eq(ck-sig.ck-sig-lt('abc', 'abd'), 1, 'abc<abd')
+    runner.eq(ck-sig.ck-sig-lt('abc', 'abcd'), 1, 'prefix shorter is less')
+    runner.eq(ck-sig.ck-sig-lt('abcd', 'abc'), 0, 'longer prefix is not less')
+    runner.eq(ck-sig.ck-sig-lt('', 'a'), 1, 'empty is less')
+    runner.eq(ck-sig.ck-sig-lt('a', 'a'), 0, 'equal is not less')
+    runner.eq(ck-sig.ck-sig-lt('', ''), 0, 'both empty')
+    runner.eq(ck-sig.ck-sig-lt('[]t.at', 'arr-stack.clear'), 1, 'bracket sorts before letter')
 }
 
 ; 表規模（盤點氣閂）
@@ -68,24 +68,26 @@ test-sizes = (t ck-sig) {
 ; 測試 find-func
 ; t: 輸入
 test-find-func = (t ck-sig) {
-    i = ck-sig-find-func(t, '[]byte.index')
+    i = ck-sig.ck-sig-find-func(t, '[]byte.index')
     runner.eq(i, 0, 'first key hit at 0')
 
     ; ⚠️ 欄位取值一律走 ck-sig-str-at：外掛 receiver 的 []str.at() 單態化會報
     ;    'EmitLLVM: unknown callee []t.at'（實測），索引讀 x=v[i] 回 ?str 亦不可直接使用。
-    runner.str-eq(ck-sig-str-at(t.fp, i), 'str', '[]byte.index params=str')
-    runner.str-eq(ck-sig-str-at(t.fr, i), 'i64', '[]byte.index results=i64')
+    runner.str-eq(ck-sig.ck-sig-str-at(t.fp, i), 'str', '[]byte.index params=str')
+    runner.str-eq(ck-sig.ck-sig-str-at(t.fr, i), 'i64', '[]byte.index results=i64')
 
-    runner.eq(ck-sig-find-func(t, 'zstd.decompress'), 887, 'last key hit at 887')
-    j = ck-sig-find-func(t, 'fs.read-bytes')
+    ; ⚠️ 末鍵索引 = 表規模 - 1，兩者必須同步（CK-SIG-N-FUNC / N-METHOD 一變，
+    ;    這兩條就要跟著改，否則紅在「查找錯」的假象上）。887 / 2621 是舊表殘留值。
+    runner.eq(ck-sig.ck-sig-find-func(t, 'zstd.decompress'), CK-SIG-N-FUNC - 1, 'last key hit')
+    j = ck-sig.ck-sig-find-func(t, 'fs.read-bytes')
     runner.eq(j >= 0, 1, 'fs.read-bytes hit')
-    runner.str-eq(ck-sig-str-at(t.fr, j), '?[]byte', 'fs.read-bytes results=?[]byte')
+    runner.str-eq(ck-sig.ck-sig-str-at(t.fr, j), '?[]byte', 'fs.read-bytes results=?[]byte')
 
     ; fmt.print 不存在（只有 printf/println 族）——miss 必回 -1
-    runner.eq(ck-sig-find-func(t, 'fmt.print'), -1, 'fmt.print is not a std func')
-    runner.eq(ck-sig-find-func(t, ''), -1, 'empty miss')
-    runner.eq(ck-sig-find-func(t, 'zzz-nope'), -1, 'tail miss')
-    runner.eq(ck-sig-find-func(t, 'AAA'), -1, 'head miss')
+    runner.eq(ck-sig.ck-sig-find-func(t, 'fmt.print'), -1, 'fmt.print is not a std func')
+    runner.eq(ck-sig.ck-sig-find-func(t, ''), -1, 'empty miss')
+    runner.eq(ck-sig.ck-sig-find-func(t, 'zzz-nope'), -1, 'tail miss')
+    runner.eq(ck-sig.ck-sig-find-func(t, 'AAA'), -1, 'head miss')
 }
 
 ; method 表查找
@@ -97,16 +99,16 @@ test-find-method = (t ck-sig) {
 
     ; ⚠️ 容器方法（[]t.at 等 [ ]/n 前綴 receiver）在 authority 裡落在【funcSigs】表，
     ; methodSigs 只收具名 receiver（str.*、zstd.* 等）——兩張表的分界以此為準。
-    m = ck-sig-find-func(t, '[]t.at')
+    m = ck-sig.ck-sig-find-func(t, '[]t.at')
     runner.eq(m, 16, '[]t.at in func table at 16')
-    runner.str-eq(ck-sig-str-at(t.fp, m), 'i64', '[]t.at params=i64')
-    runner.str-eq(ck-sig-str-at(t.fr, m), '?t', '[]t.at results=?t')
+    runner.str-eq(ck-sig.ck-sig-str-at(t.fp, m), 'i64', '[]t.at params=i64')
+    runner.str-eq(ck-sig.ck-sig-str-at(t.fr, m), '?t', '[]t.at results=?t')
 
-    runner.eq(ck-sig-find-method(t, 'zstd.zs-huffman.decode'), 2621, 'last method key')
-    u = ck-sig-find-method(t, 'str.to-upper')
+    runner.eq(ck-sig.ck-sig-find-method(t, 'zstd.zs-huffman.decode'), CK-SIG-N-METHOD - 1, 'last method key')
+    u = ck-sig.ck-sig-find-method(t, 'str.to-upper')
     runner.eq(u >= 0, 1, 'str.to-upper hit')
-    runner.str-eq(ck-sig-str-at(t.mp, u), '', 'str.to-upper params empty')
-    runner.eq(ck-sig-find-method(t, 'nope.nope'), -1, 'method miss')
+    runner.str-eq(ck-sig.ck-sig-str-at(t.mp, u), '', 'str.to-upper params empty')
+    runner.eq(ck-sig.ck-sig-find-method(t, 'nope.nope'), -1, 'method miss')
 }
 
 ; struct-fields / aliases / struct-mod / enums / modules
@@ -115,26 +117,26 @@ test-find-method = (t ck-sig) {
 ; 測試 find-others
 ; t: 輸入
 test-find-others = (t ck-sig) {
-    s = ck-sig-find-struct-field(t, 'arp-info.mac')
+    s = ck-sig.ck-sig-find-struct-field(t, 'arp-info.mac')
     runner.eq(s >= 0, 1, 'arp-info.mac hit')
-    runner.str-eq(ck-sig-str-at(t.sft, s), 'str', 'arp-info.mac type=str')
-    runner.eq(ck-sig-find-struct-field(t, 'arp-info.nope'), -1, 'struct-field miss')
+    runner.str-eq(ck-sig.ck-sig-str-at(t.sft, s), 'str', 'arp-info.mac type=str')
+    runner.eq(ck-sig.ck-sig-find-struct-field(t, 'arp-info.nope'), -1, 'struct-field miss')
 
-    a = ck-sig-find-alias(t, 'fd')
+    a = ck-sig.ck-sig-find-alias(t, 'fd')
     runner.eq(a, 0, 'fd alias at 0')
-    runner.str-eq(ck-sig-str-at(t.alt, a), 'i64', 'fd -> i64')
+    runner.str-eq(ck-sig.ck-sig-str-at(t.alt, a), 'i64', 'fd -> i64')
 
-    sm = ck-sig-find-struct-mod(t, 'arp-info')
+    sm = ck-sig.ck-sig-find-struct-mod(t, 'arp-info')
     runner.eq(sm >= 0, 1, 'arp-info module hit')
-    runner.str-eq(ck-sig-str-at(t.smt, sm), 'net', 'arp-info -> net')
+    runner.str-eq(ck-sig.ck-sig-str-at(t.smt, sm), 'net', 'arp-info -> net')
 
-    e = ck-sig-find-enum(t, 'code')
+    e = ck-sig.ck-sig-find-enum(t, 'code')
     runner.eq(e >= 0, 1, 'code enum hit')
-    runner.str-eq(ck-sig-str-at(t.evt, e), 'ok,not-found,permission,io,timeout,parse,invalid,overflow,index-out,unknown', 'code variants')
+    runner.str-eq(ck-sig.ck-sig-str-at(t.evt, e), 'ok,not-found,permission,io,timeout,parse,invalid,overflow,index-out,unknown', 'code variants')
 
-    mo = ck-sig-find-module(t, 'aes')
+    mo = ck-sig.ck-sig-find-module(t, 'aes')
     runner.eq(mo >= 0, 1, 'aes module hit')
-    runner.str-eq(ck-sig-str-at(t.moo, mo), 'crypto/aes', 'aes -> crypto/aes')
+    runner.str-eq(ck-sig.ck-sig-str-at(t.moo, mo), 'crypto/aes', 'aes -> crypto/aes')
 }
 
 ; ck-sig-types — 逗號串 ⇒ 型串 vec
@@ -142,13 +144,13 @@ test-find-others = (t ck-sig) {
 
 ; 測試 types
 test-types = () {
-    r = ck-sig-types('')
+    r = ck-sig.ck-sig-types('')
     runner.eq(r.len(), 0, 'empty types -> 0')
-    r1 = ck-sig-types('str')
+    r1 = ck-sig.ck-sig-types('str')
     runner.eq(r1.len(), 1, 'single type')
-    r2 = ck-sig-types('i64,i64')
+    r2 = ck-sig.ck-sig-types('i64,i64')
     runner.eq(r2.len(), 2, 'two types')
-    r3 = ck-sig-types('?[]byte')
+    r3 = ck-sig.ck-sig-types('?[]byte')
     runner.eq(r3.len(), 1, 'option-slice is one type')
 }
 

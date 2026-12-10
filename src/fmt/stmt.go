@@ -183,60 +183,18 @@ func (f *formatter) formatStatement(stmt parser.Statement) bool {
 	case *parser.BlockStatement:
 		f.formatBlockStatement(s)
 	case *parser.ActorSpawnStatement:
-		// `ac <name> [<template>] { it.<key> = ... }`。空格是语法必需：
-		// `ac h{...}` 会拼成一个 IDENT（`ach`），而 `ac h pool{...}` 少了空格
-		// 会让 `pool{` 被读成结构体字面量。
+		// 两种形状，都带空格：`ac{...}` 会拼成一个 IDENT（`ac`），
+		// `acf(x)` 同理 —— `ac` 是上下文关键字，靠空格断开。
 		f.write("ac")
-		if s.Name != nil {
+		if s.Body != nil {
 			f.write(" ")
-			f.write(s.Name.Value)
+			f.formatBlockStatement(s.Body)
+			return true
 		}
-		if s.Template != nil {
+		if s.Call != nil {
 			f.write(" ")
-			f.write(s.Template.Value)
+			f.formatExpression(s.Call)
 		}
-		f.write(" {")
-		f.indent++
-		for _, it := range s.Config {
-			f.newline()
-			f.write("it.")
-			f.write(it.Key)
-			if it.IsCall {
-				f.write("(")
-				for i, a := range it.Args {
-					if i > 0 {
-						f.write(", ")
-					}
-					f.formatExpression(a)
-				}
-				f.write(")")
-				continue
-			}
-			f.write(" = ")
-			f.formatExpression(it.Value)
-		}
-		f.indent--
-		f.newline()
-		f.write("}")
-	case *parser.EntityDeclStatement:
-		// `pool = actor(meta = ..., register = ...)`。恒多行：键值一项一行
-		// 是这类声明的常态，单行版本在长参数时不可读，且会让 `no fmt`
-		// 的幂等性依赖行宽（这个项目没有行宽概念）。
-		f.write(s.Name.Value)
-		f.write(" = ")
-		f.write(s.Kind)
-		f.write("(")
-		f.indent++
-		for _, it := range s.Config {
-			f.newline()
-			f.write(it.Key)
-			f.write(" = ")
-			f.formatExpression(it.Value)
-			f.write(",")
-		}
-		f.indent--
-		f.newline()
-		f.write(")")
 	case *parser.BlockMatchStatement:
 		f.formatBlockMatchStatement(s)
 	case *parser.EnumDefinition:

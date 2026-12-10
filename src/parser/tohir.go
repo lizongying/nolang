@@ -417,8 +417,19 @@ func (c *hirConv) closureCaptures(body *BlockStatement) []*Parameter {
 	}
 	local := map[string]bool{}
 	walkValue(reflect.ValueOf(body), func(n Node) {
-		if ls, ok := n.(*LetStatement); ok && ls.Name != nil {
-			local[ls.Name.Value] = true
+		// 块内自己声明的不算捕获。`a, b = f()` 与 `x = ...` 都是声明形状，
+		// 只收 LetStatement 会把块内的多值绑定当成父侧局部传进来。
+		switch s := n.(type) {
+		case *LetStatement:
+			if s.Name != nil {
+				local[s.Name.Value] = true
+			}
+		case *MultiAssignStatement:
+			for _, t := range s.Targets {
+				if id, ok := t.(*Identifier); ok && id.Value != "" {
+					local[id.Value] = true
+				}
+			}
 		}
 	}, map[Node]bool{})
 	var out []*Parameter
@@ -676,28 +687,24 @@ func (c *hirConv) stmtNode(s Statement) int32 {
 		return c.b.Add(hir.Node{Kind: hir.KReturn, First: c.expr(s.ReturnValue), Line: line, Col: col})
 
 	case *ExpressionStatement:
-		// 具名 `co`：`co j work(ch)` / `co k { ... }`。
+		// `co` 語句。timeout 來自語句級註解 `#{timeout = <ms>}`（見
+		// s.TimeoutMs），寫進 KLet.Val，由 DesugarAsyncGroups 在 spawn 點
+		// 發 __set-timeout。KLet 形狀與一般 co 降糖完全相同（合成名 __agN）。
 		//
-		// 名字在这里落成 KLet 的绑定名，而不是由协程组降糖另起一个合成名。
-		// 这与匿名 `co` 的降糖形状**完全相同**（`__agN = run ...`），只差
-		// 名字来源，所以 DesugarAsyncGroups 不需要为具名形态另写一条路径：
-		// 它只要认得出「KLet 包 KCall」也是可 spawn 的语句即可。
-		//
-		// 为什么不给 checker 建绑定：见 CoExpression.Name 的注释 —— 这个名字
-		// 不对用户代码可见，只是给 IR / 调试输出与模板配置用的标签。
-		if co, ok := s.Expression.(*CoExpression); ok && co.Name != nil {
-			callID := c.expr(s.Expression) // 已登记 goSpawns / 已合成 closure
-			flags := overflowModeFlags(s.OverflowMode)
-			// S 留空：`co <name>` 的名字现在是**组外的 coroutine 绑定**，不是
-			// 句柄名。句柄由 DesugarAsyncGroups 另起合成名（__agN），这样
-			// `feed` 这个用户变量不会被句柄覆盖。
-			// Val 携带 timeout（毫秒，0 = 不限），降糖在 spawn 点写 deadline。
+		// 具名 `co <name>` 已由 parser 拒絕（c0nm1a1a）；保留 co.Name 分支
+		// 只為內部測試能繼續構造該 AST 形狀並驗證死路徑。
+		if co, ok := s.Expression.(*CoExpression); ok && (co.Name != nil || s.TimeoutMs > 0) {
+			callID := c.expr(s.Expression) // 已登記 goSpawns / 已合成 closure
+			ms := s.TimeoutMs
+			if ms == 0 && co.Name != nil {
+				ms = co.TimeoutMs // 內部測試用的舊路徑
+			}
 			return c.b.Add(hir.Node{
 				Kind:  hir.KLet,
 				First: callID,
 				Line:  line, Col: col,
-				Flags: flags,
-				Val:   co.TimeoutMs,
+				Flags: overflowModeFlags(s.OverflowMode),
+				Val:   ms,
 			})
 		}
 		return c.b.Add(hir.Node{Kind: hir.KExprStmt, First: c.expr(s.Expression), Line: line, Col: col, Flags: overflowModeFlags(s.OverflowMode)})
@@ -731,17 +738,11 @@ func (c *hirConv) stmtNode(s Statement) int32 {
 
 	case *ActorSpawnStatement:
 		// 正常管线里走不到：LowerSurface 的 expandActorSpawns 已经把每个
-		// `ac` 展开成 `h = actor.spawn(T{...}, actor.opts{...})` + 组尾
-		// `actor.stop(h)`。走到这里只有 SkipLowering 的路径（LSP / 纯分析），
-		// 此时**丢弃**这条语句，而不是降成 KUnknown —— KUnknown 会让「一行
-		// 没被翻译」伪装成「一个能跑的空操作」，恰恰是这类糖最容易被误判的
-		// 失效方式。
-		return hir.NoID
-
-	case *EntityDeclStatement:
-		// `pool = actor(...)` 是**编译期**声明（coroutine 已是普通绑定）：
-		// 它不产生运行期代码，配置在 parser 期就被消费（模板表）。与 `ac`
-		// 同一条理由丢弃，而不是降成空操作。
+		// `ac` 展开成 fork 序列（`process-fork` + `child-reset` +
+		// `parent-drop` + 组尾 `wait-all`）。走到这里只有 SkipLowering 的
+		// 路径（LSP / 纯分析），此时**丢弃**这条语句，而不是降成 KUnknown ——
+		// KUnknown 会让「一行没被翻译」伪装成「一个能跑的空操作」，恰恰是
+		// 这类糖最容易被误判的失效方式。
 		return hir.NoID
 
 	case *BlockMatchStatement:

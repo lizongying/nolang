@@ -82,7 +82,11 @@ arr {
         .[j] = tmp
 
         #{overflow=wrap}
-        i = i + 1
+        i = i + 1: {
+            ok -> it
+
+            -> _
+        }
 
         #{overflow=wrap}
         j = j - 1
@@ -227,9 +231,15 @@ arr {
 [n]t.count = (val t) (cnt i64) {
     cnt = 0
     i <- [0..n): {
+        .[i] == val -> {
 
-        #{overflow=wrap}
-        .[i] == val -> cnt = cnt + 1
+            #{overflow=wrap}
+            cnt = cnt + 1: {
+                ok -> it
+
+                -> _
+            }
+        }
     }
 }
 

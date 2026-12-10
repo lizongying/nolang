@@ -135,7 +135,7 @@ cg-emit-func = (name str, nargs i64, ops []i64, dsts []i64, xa []i64, bs []i64, 
 ; t: 數值
 ; s: 結果字串
 cg-ty-name = (t i64) (s str) {
-    s = cg-runtime-ty-name(t)
+    s = cg-runtime.cg-runtime-ty-name(t)
 }
 
 ; 型别码 → 值命名空间前缀（%v / %sv / %vc / %op / %st）。

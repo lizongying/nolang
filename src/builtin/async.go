@@ -88,10 +88,10 @@ func init() {
 	})
 
 	// __set-timeout(h, ms): compiler-internal. DesugarAsyncGroups emits it right
-	// after a spawn whose `co <name>` carried a `coroutine(_, ms)` policy, so the
+	// after a `co` spawn whose statement carried `#{timeout = <ms>}`, so the
 	// deadline is measured from the SPAWN rather than from the group tail.
 	//
-	// It stores one field on the task: deadline_ns = now + ms*1e6 (0 when ms <= 0).
+	// It stores one field on the task: deadline_ms = now + ms (0 when ms <= 0).
 	// `cancelled()` compares the clock against that field, which keeps the timeout
 	// cooperative — no timer queue, no preemption. A task that never checks
 	// `cancelled()` (a pure CPU loop, or one parked forever on a channel) cannot
@@ -103,7 +103,21 @@ func init() {
 			&parser.PointerType{Type: parser.TypeI8},
 			parser.TypeI64,
 		},
-		Doc:         "internal: set the spawn's deadline (ms from now) for cooperative cancellation",
+		Doc:         "internal: set the co spawn's deadline (ms from now) for cooperative cancellation",
 		ForwardFunc: "set-timeout",
+	})
+
+	// __set-current-timeout(ms): the `ac` counterpart. `ac` forks a process and
+	// LowerSurface emits this inside the CHILD branch right after child-reset.
+	// A forked child has no task handle (the parent only holds a pid), and the
+	// inherited @nolang_current_task may be null, so the deadline goes into a
+	// process-local global that `cancelled()` reads in both the null and live
+	// task arms. Semantics stay per-spawn and cooperative, exactly like `co`.
+	BuiltinMethodList = append(BuiltinMethodList, BuiltinMethod{
+		ReceiverType: ReceiverGlobal,
+		MethodName:   "__set-current-timeout",
+		Params:       []parser.Type{parser.TypeI64},
+		Doc:          "internal: set the forked process deadline (ms from now) for cooperative cancellation",
+		ForwardFunc:  "set-current-timeout",
 	})
 }

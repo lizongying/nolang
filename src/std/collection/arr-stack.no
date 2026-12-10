@@ -63,7 +63,11 @@ arr-stack {
     .[s.top] = val
 
     #{overflow=wrap}
-    s.top = s.top + 1
+    s.top = s.top + 1: {
+        ok -> it
+
+        -> _
+    }
     ok = true
 }
 
@@ -78,7 +82,11 @@ arr-stack {
     }
 
     #{overflow=wrap}
-    s.top = s.top - 1
+    s.top = s.top - 1: {
+        ok -> it
+
+        -> _
+    }
     val = .[s.top]
 }
 

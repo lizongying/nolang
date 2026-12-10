@@ -160,7 +160,7 @@
 | rand                | Random number generator |
 | rand-str            | Random string generation |
 | x509                | X.509 DER parsing |
-| async               | Async coroutine/cancellation |
+| async               | Cooperative cancellation (`cancelled()`); anonymous `co` in `awy` groups, results via channels |
 | global              | Global built-in functions |
 | magic               | File type detection |
 

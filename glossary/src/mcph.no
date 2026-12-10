@@ -292,7 +292,17 @@ read-req = (c conn) (ok bool) {
     ready = have2 >= need
     ready: {
         true -> {
-            HR.body = acc.slice(HR.head-end, need).to-str()
+
+            ; 先落位元組視圖再兩步解包：直接把 slice 方法結果喂給值位 match
+            ; 在這個位置推不出回傳型別（與 src/std/net/http3.no 同一個坑）。
+            body-raw = acc.slice(HR.head-end, need)
+            body-opt = body-raw.to-str()
+            body = body-opt: {
+                ok -> it
+
+                nil || err -> ''
+            }
+            HR.body = body
             ok = true
         }
 

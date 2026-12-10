@@ -1,0 +1,279 @@
+; ac-basic.no — `ac` 的运行时原语：fork 之后的清场、交接与回收
+;
+; 运行：no test tests/ac-basic.no
+;
+; 语法层的 `ac f(...)` / `ac { }` 还没落地（那是 C 阶段），所以本档手写
+; **降糖后的形状**：`process-fork` + `ipc.child-reset` + `ipc.parent-drop`
+; + `task-group.wait-all`。它测的是这三条原语能不能把「一条链路只有一份」
+; 这件事做对 —— 语法只是把它们拼起来。
+;
+; 为什么这件事值得单独一档：`fork` 之后子进程攥着父侧的**全部**描述符。
+; 漏掉清场不会报错、不会崩，只会让「对端已关闭」永远等不到，以及抢单的
+; 读者数偏多 —— 两种症状都长得像「应用偶发挂住」，事后极难归因。
+
+# test/runner
+# std/ipc
+# std/process
+# std/str
+# std/task-group
+
+; 从共享端点抢一条消息，编成退出码。
+;
+; 用退出码而不是 print 汇报：子进程与父进程共用标准输出，多写一个字节都会
+; 让「输出干净」的假设失效；退出码是 waitpid 唯一可靠的携带方式。
+;
+; b: 与其它读者共享的端点
+; code: 11='m1' 22='m2' 9=没抢到 / 状态不对 / 不是这两条
+; [take-one](#take-one)
+take-one = (b ipc.ep) (code i64) {
+    code = 9
+    body, st = ipc.recv(b, 3000)
+    st == ipc.OK -> {
+        s = str.from-bytes(body)
+        {
+            s == 'm1' -> code = 11
+
+            s == 'm2' -> code = 22
+
+            -> {
+            }
+        }
+    }
+}
+
+; 一问一答：父侧发、子侧收，再反过来，退出码 0。
+;
+; 这一条只证明「链路通」；清场是否做对由后面三条证明。
+; [t-handshake](#t-handshake)
+t-handshake = () {
+    a, b = ipc.pair()
+    keep []ipc.ep = with-cap(1)
+    keep.push(b)
+
+    pid = process.process-fork()
+    pid < 0 -> {
+        runner.is-true(false, 'handshake: fork 成功')
+        return
+    }
+
+    pid == 0 -> {
+        ipc.child-reset(keep)
+        body, st = ipc.recv(b, 3000)
+        st == ipc.OK && str.from-bytes(body) == 'ping' -> {
+            ipc.send(b, 'pong')
+            exit(0)
+        }
+
+        exit(1)
+    }
+
+    dropped = ipc.parent-drop(keep)
+    runner.eq(dropped, 1, 'handshake: 父侧交出一个端点')
+
+    snd = ipc.send(a, 'ping')
+    runner.is-true(snd, 'handshake: 父侧发出去了')
+
+    body, st = ipc.recv(a, 3000)
+    runner.eq(st, ipc.OK, 'handshake: 收到子进程的回话')
+    runner.str-eq(str.from-bytes(body), 'pong', 'handshake: 回话载荷完整')
+
+    code = process.process-waitpid(pid, 0)
+    runner.eq(code, 0, 'handshake: 子进程退出码 0')
+
+    a.close()
+}
+
+; 交接的一半：父侧交出端点后，子进程走了必须能看见 CLOSED。
+;
+; 这条是 `parent-drop` 存在的**唯一**理由。不做交接时父侧自己手里还攥着
+; 一份 `b`，于是子进程退出后 `a` 端依然「有人」，`recv` 一直等到超时 ——
+; 症状是把「子进程已死」读成「子进程没说话」。
+;
+; 判据里 TIMEOUT 与 CLOSED 必须分开，所以超时给 3000ms：真交接了会立刻
+; 拿到 CLOSED，没交接就必然吃满这个超时。
+; [t-drop-closed](#t-drop-closed)
+t-drop-closed = () {
+    a, b = ipc.pair()
+    keep []ipc.ep = with-cap(1)
+    keep.push(b)
+
+    pid = process.process-fork()
+    pid == 0 -> {
+        ipc.child-reset(keep)
+        exit(0)
+    }
+
+    dropped = ipc.parent-drop(keep)
+    runner.eq(dropped, 1, 'drop: 父侧交出一个端点')
+
+    body, st = ipc.recv(a, 3000)
+    runner.eq(st, ipc.CLOSED, 'drop: 子进程退出后父侧看到 CLOSED，不是 TIMEOUT')
+
+    process.process-waitpid(pid, 0)
+    a.close()
+}
+
+; 清场的另一半：子进程关掉父侧留下的端点，只留自己那几个。
+;
+; 计数用退出码带回来（这里 6 远小于 255）。注册表里此刻应当是 4 对端点
+; = 8 个 fd，保留 2 个 ⇒ 关掉 6 个。**这个数字同时钉住了注册表的维护**：
+; 少登记一个（比如 `accept` 忘了 track）会让它变成 5，多登记一个会变成 7。
+;
+; 前半句「保留的端点仍然可用」不能省：只断言关掉 6 个的话，一个把所有 fd
+; 都关掉的实现同样能过 —— 然后子进程根本没法和父进程说话。
+; [t-reset-count](#t-reset-count)
+t-reset-count = () {
+    a1, b1 = ipc.pair()
+    a2, b2 = ipc.pair()
+    a3, b3 = ipc.pair()
+    ra, rb = ipc.pair()
+
+    keep []ipc.ep = with-cap(2)
+    keep.push(b1)
+    keep.push(rb)
+
+    pid = process.process-fork()
+    pid < 0 -> {
+        runner.is-true(false, 'reset: fork 成功')
+        return
+    }
+
+    pid == 0 -> {
+        closed = ipc.child-reset(keep)
+        ipc.send(rb, 'kept')
+        exit(closed)
+    }
+
+    dropped = ipc.parent-drop(keep)
+    runner.eq(dropped, 2, 'reset: 父侧交出 2 个端点')
+
+    body, st = ipc.recv(ra, 3000)
+    runner.eq(st, ipc.OK, 'reset: 保留的端点仍然可用')
+    runner.str-eq(str.from-bytes(body), 'kept', 'reset: 保留端点的载荷完整')
+
+    code = process.process-waitpid(pid, 0)
+    runner.eq(code, 6, 'reset: 子进程关掉了其余 6 个端点')
+
+    a1.close()
+    b2.close()
+    b3.close()
+    a2.close()
+    a3.close()
+    ra.close()
+}
+
+; 抢单：两个 `ac` 子进程守着同一个端点，父侧发两条，恰好一人一条。
+;
+; 这是 `SOCK_DGRAM` 存在的理由，也是「把同一个 `b` 交给三个孩子」这个
+; 用法的验收。用两个**真进程**：在同一根线程上轮流读两次证明不了仲裁。
+;
+; 「恰好一人一条」不能只看「两条都收到了」—— 一个把消息复制给双方的实现
+; 同样能过。所以断言两个退出码**互不相同**且合起来正好是 {11, 22}。
+; [t-race](#t-race)
+t-race = () {
+    a, b = ipc.pair()
+    keep []ipc.ep = with-cap(1)
+    keep.push(b)
+
+    p1 = process.process-fork()
+    p1 < 0 -> {
+        runner.is-true(false, 'race: 第一个 fork 成功')
+        return
+    }
+
+    p1 == 0 -> {
+        ipc.child-reset(keep)
+        exit(take-one(b))
+    }
+
+    p2 = process.process-fork()
+    p2 == 0 -> {
+        ipc.child-reset(keep)
+        exit(take-one(b))
+    }
+
+    dropped = ipc.parent-drop(keep)
+    runner.eq(dropped, 1, 'race: 父侧交出一个端点（重复副本只关一次）')
+
+    ipc.send(a, 'm1')
+    ipc.send(a, 'm2')
+
+    c1 = process.process-waitpid(p1, 0)
+    c2 = process.process-waitpid(p2, 0)
+
+    runner.ne(c1, c2, 'race: 两个子进程拿到的是不同消息（不是都拿一条）')
+    runner.is-true(c1 == 11 || c1 == 22, 'race: 第一个子进程拿到了 m1 或 m2')
+    runner.is-true(c2 == 11 || c2 == 22, 'race: 第二个子进程拿到了 m1 或 m2')
+
+    ; 合起来必须是 {11, 22}：上面已断言互不相同且各自合法，两条各取一个
+    ; 就穷尽了 —— 不需要再排序（排序会引入一个与判据无关的依赖）。
+    a.close()
+}
+
+; 任务 id：进程级单调、不复用、0 保留。
+; [t-ids](#t-ids)
+t-ids = () {
+    i1 = task-group.next-id()
+    i2 = task-group.next-id()
+    i3 = task-group.next-id()
+    runner.is-true(i1 > 0, 'ids: 从正数开始（0 保留给「没有任务」）')
+    runner.is-true(i2 > i1, 'ids: 单调递增')
+    runner.is-true(i3 > i2, 'ids: 连续分配不重复')
+}
+
+; 组尾回收：拿到正确退出码，并且取「最坏」而不是「最后一个」。
+;
+; 顺序反过来（先 5 再 3）才是真正的判据 —— 只测 (3, 5) 的话，一个直接
+; 返回最后一次结果的实现也能过。
+; [t-worst](#t-worst)
+t-worst = () {
+    p1 = process.process-fork()
+    p1 == 0 -> {
+        exit(5)
+    }
+
+    p2 = process.process-fork()
+    p2 == 0 -> {
+        exit(3)
+    }
+
+    pids []i64 = with-cap(2)
+    pids.push(p1)
+    pids.push(p2)
+
+    worst = task-group.wait-all(pids)
+    runner.eq(worst, 5, 'worst: 取最大的非 0 退出码，不是最后一个')
+
+    q = process.process-fork()
+    q == 0 -> {
+        exit(0)
+    }
+
+    ok-pids []i64 = with-cap(1)
+    ok-pids.push(q)
+    w2 = task-group.wait-all(ok-pids)
+    runner.eq(w2, 0, 'worst: 全部 0 退出时汇总为 0')
+}
+
+; 一个失效端点混进组表时跳过，不是把整个组尾拖崩。
+; [t-dead](#t-dead)
+t-dead = () {
+    pids []i64 = with-cap(2)
+    pids.push(0)
+    pids.push(-1)
+    w = task-group.wait-all(pids)
+    runner.eq(w, 0, 'dead: 非正数的 pid 跳过')
+}
+
+t-handshake()
+t-drop-closed()
+t-reset-count()
+t-race()
+t-ids()
+t-worst()
+t-dead()
+
+runner.summary()
+fails = runner.failed-count()
+fails > 0 -> exit(1)
+exit(0)

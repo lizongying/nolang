@@ -117,3 +117,21 @@ func TestCalleeStdMethodKeysMapNotSlice(t *testing.T) {
 		t.Fatalf("slice keys = %v, want []byte.push + []t.push", keys)
 	}
 }
+
+// 本地 struct 的方法調用不受任何「接收者解包」路徑影響：結果型別就是方法
+// 宣告的結果，不加 option。原屬 actor_test.go 的對照組，actor 句柄退場後
+// 保留這一條，避免「解包」邏輯被移除時連帶改變本地路徑（2026-12-10）。
+func TestLocalStructCallTypeUnchanged(t *testing.T) {
+	sigs := map[string]*funcSig{
+		"counter.get": &funcSig{ResultTypes: []paramInfo{{Name: "v", Type: "i64"}}},
+	}
+	call := testCallMethod("c", "get")
+	got := inferExprType(call, map[string]string{"c": "counter"}, map[string]string{"counter.get": "i64"}, "")
+	if got != "i64" {
+		t.Fatalf("inferExprType = %q, want i64", got)
+	}
+	sig := resolveCalleeSig(call, sigs, map[string]string{"c": "counter"}, nil, "")
+	if len(sig.Results) != 1 || sig.Results[0] != "i64" {
+		t.Fatalf("local results = %v, want [i64]", sig.Results)
+	}
+}

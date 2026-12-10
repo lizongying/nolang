@@ -226,6 +226,28 @@ func init() {
 		ForwardFunc:  "net-socketpair",
 	})
 
+	// net-socketpair-dgram: the SOCK_DGRAM variant of the above.
+	// Performs: socketpair(AF_UNIX, SOCK_DGRAM, 0, sv)
+	//
+	// Why a second name instead of a flag on the first: the socket TYPE is not a
+	// tuning knob, it decides whether message boundaries exist at all. On a
+	// stream pair a message is a convention the two ends must agree on (the wire
+	// format's length prefix exists precisely because of that); on a datagram
+	// pair one write IS one message, and — the reason this exists — when several
+	// processes read the SAME fd, the kernel hands each datagram to exactly one
+	// of them. That is the whole implementation of a work-queue race.
+	//
+	// A stream pair shared by several readers cannot do that: two readers may
+	// each take half of one write.
+	BuiltinMethodList = append(BuiltinMethodList, BuiltinMethod{
+		ReceiverType: ReceiverGlobal,
+		MethodName:   "socketpair-dgram",
+		Params:       []parser.Type{},
+		Return:       []parser.Type{parser.TypeFd, parser.TypeFd},
+		Doc:          "Create a connected pair of AF_UNIX datagram sockets (one write = one message, exactly-one-reader delivery). Returns (a, b); both -1 on error",
+		ForwardFunc:  "net-socketpair-dgram",
+	})
+
 	// net-poll: wait until at least one fd is ready for its requested events
 	// Performs: poll(pollfd[], nfds, timeout)
 	// Args: fds []i64, events []i64, timeout-ms i64

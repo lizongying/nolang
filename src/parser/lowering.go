@@ -108,14 +108,17 @@ func (p *Parser) LowerSurface(program *Program) {
 		p.prog = program
 	}
 
-	// `ac` 必须在 match 降糖之前展开：它自己的状态字面量与块体里可能含
-	// SurfaceMatch，展开后那些子节点仍要经过本轮 lowerProgram。
-	// 顺序有依赖：ac 的配置块可以从 actor 模板继承 meta / opts，所以模板
-	// 必须在展开之前收集完毕。
-	p.applyEntityTemplates(program)
-	p.expandActorSpawns(program)
-
+	// `ac` 的展开依赖解析期的局部型别表：块形态的捕获要判断「这个名字是不是
+	// `ipc.ep`」、要不要进 keep 表。那张表（sem.FuncVarTypes）在 lowerProgram
+	// **期间**才补齐 `a, b = ipc.pair()` 这类多值绑定的目标名 —— 放在
+	// lowerProgram 之前跑，捕获端点的型别一个都查不到，块里的 `b` 会变成
+	// 「未定义标识符」。
+	//
+	// 放在它之后是安全的：lowerProgram 不动 `awy` 组本身，而块体里的糖
+	// （SurfaceMatch / `?=`）现在都保留到 H0 处理（S1 flip），不需要「先展开
+	// 再让本轮 lowerProgram 看见」。
 	p.lowerProgram(program)
+	p.expandActorSpawns(program)
 	// S1 flip (2026-10-17): the default pipeline now KEEPS *SurfaceMatch nodes
 	// intact. The match is no longer expanded here — instead:
 	//   - the native / H0 path desugars it directly at ASTToHIR
@@ -230,241 +233,6 @@ func (p *Parser) lowerProgram(prog *Program) {
 	l.walk(reflect.ValueOf(prog))
 }
 
-// applyEntityTemplates 收集顶层 `actor(...)` 模板，并把 `coroutine` 绑定折叠成
-// spawn 策略贴到用到它的每个 `co` 上。
-//
-// 为什么不在解析时做：配置可能声明在 `co` 之后（Nolang 不要求声明先于使用），
-// 而 `co` 是表达式、解析时就已定形。放到 LowerSurface 里做两遍 —— 先按作用域
-// 收集，再走一遍整棵树给 CoExpression 打标记 —— 顺序就无关了。
-//
-// 配置可以写在顶层，也可以写在 `awy { ... }` / 函数体等任意块里。后者是组内
-// 局部绑定，名字可以小写。解析时按**就近作用域**查：同层有就取同层的，没有
-// 再向外回退。两个组各写一个同名 `feed` 不会互相串台（旧实现是一张全局
-// map[string]config，后者会覆盖前者）。
-//
-// `coroutine` 自 2026-12-09 起不再是 parser 特例（没有 EntityDeclStatement），
-// 它就是 std/async.no 里的一个 struct + 构造器，`feed = coroutine({ timeout: 5000 })`
-// 是一条普通绑定。这里额外做的是**按字面量折叠**：读实参、写策略、零运行期开销。
-// actor 模板本身不在这里消费，它由 expandActorGroup 读取。
-func (p *Parser) applyEntityTemplates(prog *Program) {
-	if prog == nil {
-		return
-	}
-	p.entityTemplates = map[string]*EntityDeclStatement{}
-	for _, st := range prog.Statements {
-		s, ok := st.(*EntityDeclStatement)
-		if !ok || s.Name == nil {
-			continue
-		}
-		if prev, dup := p.entityTemplates[s.Name.Value]; dup {
-			p.errorf(s.Token, "entdup01", "E_ENTITY_DUP",
-				"'%s' is already declared as a %s template", s.Name.Value, prev.Kind)
-			continue
-		}
-		p.entityTemplates[s.Name.Value] = s
-	}
-	p.resolveCoroutineConfigs(prog)
-}
-
-// coroutineConfigScope 是一层作用域里的配置表（名字 → 折叠后的策略）。
-type coroutineConfigScope map[string]coroutineConfig
-
-// resolveCoroutineConfigs 带作用域栈地走整棵 AST：进入 Program / BlockStatement
-// 时先把**该层直接语句**里的 coroutine 配置全部折好（所以声明写在 `co` 后面也
-// 能生效），离开时出栈；遇到 `co <name>` 从栈顶往外查第一个同名配置。
-func (p *Parser) resolveCoroutineConfigs(prog *Program) {
-	visited := map[uintptr]bool{}
-	var scopes []coroutineConfigScope
-
-	collect := func(stmts []Statement, scope coroutineConfigScope) {
-		for _, st := range stmts {
-			s, ok := st.(*LetStatement)
-			if !ok || s.Name == nil {
-				continue
-			}
-			if cfg, ok := p.foldCoroutineConfig(s); ok {
-				scope[s.Name.Value] = cfg
-			}
-		}
-	}
-	lookup := func(name string) (coroutineConfig, bool) {
-		for i := len(scopes) - 1; i >= 0; i-- {
-			if cfg, hit := scopes[i][name]; hit {
-				return cfg, true
-			}
-		}
-		return coroutineConfig{}, false
-	}
-
-	var walk func(v reflect.Value)
-	walk = func(v reflect.Value) {
-		if !v.IsValid() {
-			return
-		}
-		switch v.Kind() {
-		case reflect.Ptr:
-			if v.IsNil() || !v.CanInterface() {
-				return
-			}
-			ptr := v.Pointer()
-			if visited[ptr] {
-				return
-			}
-			visited[ptr] = true
-			scopeNode := false
-			switch n := v.Interface().(type) {
-			case *Program:
-				scopes = append(scopes, coroutineConfigScope{})
-				collect(n.Statements, scopes[len(scopes)-1])
-				scopeNode = true
-			case *BlockStatement:
-				scopes = append(scopes, coroutineConfigScope{})
-				collect(n.Statements, scopes[len(scopes)-1])
-				scopeNode = true
-			case *CoExpression:
-				if n.Name != nil {
-					if cfg, hit := lookup(n.Name.Value); hit {
-						n.TimeoutMs = cfg.timeoutMs
-					}
-				}
-			}
-			walk(v.Elem())
-			if scopeNode {
-				scopes = scopes[:len(scopes)-1]
-			}
-		case reflect.Interface:
-			if v.IsNil() {
-				return
-			}
-			walk(v.Elem())
-		case reflect.Struct:
-			for i := 0; i < v.NumField(); i++ {
-				if f := v.Field(i); f.CanInterface() {
-					walk(f)
-				}
-			}
-		case reflect.Slice:
-			for i := 0; i < v.Len(); i++ {
-				if e := v.Index(i); e.CanInterface() {
-					walk(e)
-				}
-			}
-		}
-	}
-	walk(reflect.ValueOf(prog))
-}
-
-// coroutineConfig 是 `coroutine({ timeout: ... })` 折叠出来的策略。
-type coroutineConfig struct {
-	timeoutMs int64
-}
-
-// IsCoroutineConfigCall reports whether an expression is a call to the
-// `coroutine` config constructor, in either spelling:
-//
-//	coroutine(<struct literal>)       ; 裸名，靠 global.no 的 @ std/async.coroutine 别名
-//	async.coroutine(<struct literal>) ; 模块限定
-//
-// Exported because the checker has to agree with the folding below: `co <name>`
-// is only meaningful when `name` is one of these bindings, and the two sides
-// drifting apart would either reject valid code or accept a silent no-op.
-func IsCoroutineConfigCall(e Expression) bool {
-	call, ok := e.(*CallExpression)
-	if !ok {
-		return false
-	}
-	switch fn := call.Function.(type) {
-	case *Identifier:
-		return fn.Value == "coroutine"
-	case *DotExpression:
-		recv, ok := fn.Receiver.(*Identifier)
-		return ok && recv.Value == "async" && fn.Property == "coroutine"
-	}
-	return false
-}
-
-// foldCoroutineConfig 把 `feed = coroutine({ timeout: <int> })` 折叠成 spawn 策略。
-//
-// 实参**必须**是字面量：策略决定生成什么代码（spawn 点写不写 deadline），
-// 运行期再算就等于白付一次取值加一次分支。这也让 `feed` 在编译期就完全确定，
-// 不占用运行期存储。
-//
-// 形参是一个 struct（`{ timeout: ... }`），字段具名 —— 以后加选项时调用点不会
-// 错位，折叠端按字段名取值，与字段顺序无关。裸花括号的型别由构造器形参推出。
-//
-// 返回值 ok=false 表示「这条绑定不是 coroutine 配置」，调用方静默跳过；实参
-// 形态不对则报错 —— 那是用户想写配置却写错了，不能静默丢。
-func (p *Parser) foldCoroutineConfig(s *LetStatement) (coroutineConfig, bool) {
-	var cfg coroutineConfig
-	if s == nil || s.Name == nil {
-		return cfg, false
-	}
-	call, ok := s.Value.(*CallExpression)
-	if !ok || !IsCoroutineConfigCall(s.Value) {
-		return cfg, false
-	}
-	if len(call.Arguments) != 1 {
-		p.errorf(call.Token, "c0cfg1a1", "E_COROUTINE_CONFIG",
-			"'coroutine' takes 1 argument: coroutine({ timeout: ... })")
-		return cfg, false
-	}
-	sl, ok := call.Arguments[0].(*StructLiteral)
-	if !ok {
-		p.errorf(call.Token, "c0cfg1a2", "E_COROUTINE_CONFIG",
-			"'coroutine' argument must be a literal struct shape '{ timeout: ... }'")
-		return cfg, false
-	}
-	// 「自動適應形狀」：裸 `{ timeout: 30 }` 解析成 Type 为空的 StructLiteral。
-	// 这里按构造器的形参类型补上 `async.coroutine-opts`（用模块限定名，避免
-	// 用户模块里没有同名 type 时 checker 报未定义）。补完再让下游照常走，
-	// checker / HIR / codegen 看到的都是带完整型別的 StructLiteral。
-	// 显式写 `coroutine-opts{...}` / `async.coroutine-opts{...}` 也接受。
-	if sl.Type == "" {
-		sl.Type = "async.coroutine-opts"
-	} else if !isCoroutineOptsType(sl.Type) {
-		p.errorf(sl.Token, "c0cfg1a6", "E_COROUTINE_CONFIG",
-			"'coroutine' argument must be a literal struct shape with only a 'timeout' field")
-		return cfg, false
-	}
-	// 空字面量 `{}` 合法：等价于 timeout = 0（不限时）。
-	for _, f := range sl.Fields {
-		if f == nil {
-			continue
-		}
-		if f.Name != "timeout" {
-			p.errorf(f.Token, "c0cfg1a5", "E_COROUTINE_CONFIG",
-				"unknown coroutine config field '%s' (only 'timeout' exists)", f.Name)
-			return cfg, false
-		}
-		// `-1` 到达这里是 PrefixExpression（词法器从不产出负字面量），所以先单独
-		// 认一次，否则用户看到的是「必须是整数字面量」——而它确实是字面量，问题
-		// 只在于不能为负。
-		if px, ok := f.Value.(*PrefixExpression); ok {
-			if _, isInt := px.Right.(*IntegerLiteral); isInt && px.Operator == "-" {
-				p.errorf(f.Token, "c0cfg1a4", "E_COROUTINE_CONFIG",
-					"'coroutine timeout' must not be negative (0 = no timeout)")
-				return cfg, false
-			}
-		}
-		il, ok := f.Value.(*IntegerLiteral)
-		if !ok {
-			p.errorf(f.Token, "c0cfg1a3", "E_COROUTINE_CONFIG",
-				"'coroutine timeout' must be an integer literal")
-			return cfg, false
-		}
-		cfg.timeoutMs = il.Value
-	}
-	return cfg, true
-}
-
-// isCoroutineOptsType 认 `coroutine-opts{ ... }` 的两种拼写：
-//
-//	coroutine-opts        ; 裸名，靠 global.no 的 @ std/async.coroutine-opts 别名
-//	async.coroutine-opts  ; 模块限定
-func isCoroutineOptsType(t string) bool {
-	return t == "coroutine-opts" || t == "async.coroutine-opts"
-}
-
 // renameGroupBindings 实现设计文档 §6 的「组内绑定不外泄」：
 // 把 `awy` 组里用户命名的绑定（`ac h ...` 的 `h`、`co j ...` 的 `j`）alpha
 // 重命名成 `__ag<N>_<原名>`，并把**组内**对该名字的引用同步改写。
@@ -541,13 +309,14 @@ func (p *Parser) collectGroupNames(root interface{}, record func(*Identifier)) {
 			visited[ptr] = true
 			switch n := v.Interface().(type) {
 			case *ActorSpawnStatement:
-				record(n.Name)
+				// 2026-12-10 起 `ac` 没有名字（只有调用或块），它自己不是绑定；
+				// 块体里可能还有嵌套的 `awy`/`co`，继续往里走。
+				walk(v.Elem())
 				return
 			case *CoExpression:
-				// `co <name>` 的名字自 2026-12-09 起是**组外的用户绑定**
-				// （`feed = coroutine(...)` 的 coroutine 配置），不是组内
-				// 句柄名：它不参与 alpha 重命名，否则配置折叠会对不上名字，
-				// 而且会把组外的变量引用改坏。块形式里仍可能有 `ac`，继续走。
+				// `co <name>` 已由 parser 拒绝（c0nm1a1a）；保留此分支让内部
+				// 测试构造的具名 AST 不参与 alpha 重命名。匿名 co 无名字，
+				// timeout 走语句级 #{timeout=...} 注解。块形式里仍可能有 ac。
 				walk(v.Elem())
 				return
 			case *BlockStatement:
@@ -676,13 +445,6 @@ func declaredNames(bs *BlockStatement) map[string]bool {
 			if s.Name != "" {
 				out[s.Name] = true
 			}
-		case *ActorSpawnStatement:
-			// 嵌套 awy 组自己的 `ac h`：对外层是**遮蔽**，不是引用。这条
-			// 不加上去会出双重前缀（`__ag2___ag1_h`）—— 外层先把嵌套组的
-			// 绑定名当引用改了一遍，内层再包一层。
-			if s.Name != nil && s.Name.Value != "" {
-				out[s.Name.Value] = true
-			}
 		case *ExpressionStatement:
 			if co, ok := s.Expression.(*CoExpression); ok && co.Name != nil && co.Name.Value != "" {
 				out[co.Name.Value] = true
@@ -695,28 +457,36 @@ func declaredNames(bs *BlockStatement) map[string]bool {
 	return out
 }
 
-// expandActorSpawns 把 `awy { ... }` 组里的 `ac` 语句展开成
-// `h = actor.spawn(T{...})` + 组尾 `actor.stop(h)`。
+// expandActorSpawns 把 `awy { ... }` 组里的 `ac` 展开成 fork 序列。
 //
-// 为什么在 LowerSurface 里而不是解析期：`no fmt` 走 `SkipLowering`，拿的是
-// 糖 AST，必须看到 `ac` 本身；只有 build / checker 这条路径需要展开后的
-// 形状。把它放在解析期会让 `no fmt` 把用户的 `ac` 永久改写成 spawn。
+// 为什么在 LowerSurface 里而不是解析期：`no fmt` 走 SkipLowering，拿的是糖
+// AST，必须看到 `ac` 本身；只有 build / checker 这条路径需要展开后的形状。
+// 把它放在解析期会让 `no fmt` 把用户的 `ac` 永久改写成 fork 序列。
 //
-// 为什么按「整组」而不是「逐语句」处理：组尾的 stop 必须追加到组的
-// Statements 末尾，单语句替换够不到那个位置；而 `ac` 的合法性本身就以
+// 为什么按「整组」而不是「逐语句」处理：组尾的 `task-group.wait-all` 必须追加
+// 到组的 Statements 末尾，单语句替换够不到那个位置；而 `ac` 的合法性本身就以
 // 「位于 awy 组内」为前提，所以组就是天然的展开单位。
 //
-// 这里自己走一遍 reflect，而不是复用 lowerer：lowerer 的 walk 是按节点
-// 类型手写分支的（match / 中缀 / unwrap …），它的 interface 分支只会替换
-// 「当前节点」，没有“往父 slice 尾部追加”的能力。这个 pass 只需要找到
-// BlockStatement，逻辑独立且更短。
+// 这里自己走一遍 reflect，而不是复用 lowerer：lowerer 的 walk 是按节点类型
+// 手写分支的（match / 中缀 / unwrap …），它的 interface 分支只会替换「当前
+// 节点」，没有「往父 slice 尾部追加」的能力。这个 pass 只需要找 BlockStatement
+// 与 FunctionDefinition，逻辑独立且更短。
+//
+// 函数上下文必须跟着走：块形态的捕获型别要从 sem.FuncVarTypes[<当前函数>] 查。
+// 用错函数名就等于查不到捕获，块里的父侧局部一个都传不进提升函数 —— 症状是
+// 提升函数体里报「未定义标识符」，位置在用户没写过的那行。
 func (p *Parser) expandActorSpawns(prog *Program) {
 	if prog == nil {
 		return
 	}
 	visited := map[uintptr]bool{}
-	var walk func(v reflect.Value)
-	walk = func(v reflect.Value) {
+	var defs []Statement
+	// fn 是「当前所在的函数定义」，跟着递归走。捕获检查需要它做两件事：
+	// 取参数名（参数也是父侧绑定），以及按源码位置区分「ac 之前已声明的
+	// 名字」与「块内自己声明的同名局部」—— FuncVarTypes 是函数级全集，
+	// 分不出先后，只有 AST 上的位置能分。
+	var walk func(v reflect.Value, curFunc string, fn *FunctionDefinition)
+	walk = func(v reflect.Value, curFunc string, fn *FunctionDefinition) {
 		if !v.IsValid() {
 			return
 		}
@@ -730,222 +500,381 @@ func (p *Parser) expandActorSpawns(prog *Program) {
 				return
 			}
 			visited[ptr] = true
-			if bs, ok := v.Interface().(*BlockStatement); ok && bs.IsAwaitGroup {
-				// P6（组内绑定不外泄）必须在展开**之前**：展开会按
-				// `as.Name` 生成 `h = actor.spawn(...)`，先把名字改掉，
-				// 生成的绑定与改写后的引用才是同一个标识符。反序的话
-				// 改名只改了引用、绑定还叫原名，等于什么都没做。
-				p.renameGroupBindings(bs)
-				p.expandActorGroup(bs)
+			switch n := v.Interface().(type) {
+			case *FunctionDefinition:
+				// 函数体里的组要用**这个函数**的型别表。函数名与 lowerer /
+				// tohir 的 curFunc 是同一个键（sem.FuncVarTypes 的第一层）。
+				//
+				// 注意嵌套的 `f = () { ... }`（LetStatement + FunctionLiteral）
+				// 走的不是这里：它们的函数体继承外层的 curFunc。这是既有行为，
+				// 本次不改 —— 改了会让 co 的捕获一起变，超出 D 阶段范围。
+				if n.Body != nil {
+					walk(reflect.ValueOf(n.Body), n.Name, n)
+				}
+				return
+			case *BlockStatement:
+				if n.IsAwaitGroup {
+					// P6（组内绑定不外泄）必须在展开**之前**：展开会追加新的
+					// 绑定，先改名，生成的绑定与改写后的引用才是同一个标识符。
+					p.renameGroupBindings(n)
+					p.expandActorGroup(n, curFunc, fn, &defs)
+				}
 			}
-			walk(v.Elem())
+			walk(v.Elem(), curFunc, fn)
 		case reflect.Interface:
 			if v.IsNil() {
 				return
 			}
-			walk(v.Elem())
+			walk(v.Elem(), curFunc, fn)
 		case reflect.Struct:
 			for i := 0; i < v.NumField(); i++ {
 				if f := v.Field(i); f.CanInterface() {
-					walk(f)
+					walk(f, curFunc, fn)
 				}
 			}
 		case reflect.Slice:
 			for i := 0; i < v.Len(); i++ {
 				if e := v.Index(i); e.CanInterface() {
-					walk(e)
+					walk(e, curFunc, fn)
 				}
 			}
 		}
 	}
-	walk(reflect.ValueOf(prog))
+	// 捕获检查要用「可写的模块级变量」集合（eacglb01）。它在整棵树上统计
+	// 写点，所以必须在任何展开之前算一次 —— 展开会往树里塞合成语句，那些
+	// 语句的赋值目标全是 `__ac*` 之类的小写名，不会污染结果，但顺序仍然以
+	// 「先看用户写的树」为准更可读。
+	p.collectWritableModules(prog)
+	walk(reflect.ValueOf(prog), "", nil)
+
+	// 提升函数统一追加在模块末尾。必须先走一遍刚生成的函数体：里面可能还有
+	// 嵌套的 `awy`（因而还有 `ac`），而它们从组的 Statements 里被搬走了，
+	// 上面的 walk 已经够不到。defs 在循环里可能继续变长，所以用动态长度。
+	for i := 0; i < len(defs); i++ {
+		walk(reflect.ValueOf(defs[i]), "", defs[i].(*FunctionDefinition))
+	}
+	// 遍历结束后再入表：途中往 Statements 里 append 会让本轮 reflect 的
+	// slice 视图失效（长度被快照，新元素不会出现在这一轮）。
+	if len(defs) > 0 {
+		prog.Statements = append(prog.Statements, defs...)
+	}
 }
 
-// expandActorGroup 展开一个 `awy` 组内的全部 `ac`。
+// foldGroupItIDs 把组内每个任务的块体里的 `it.id()` 折叠成「组内序号」
+// （从 1 起，`ac` 与 `co` 共用同一个计数器 —— 设计稿 §7.2）。
 //
-// 展开形状（对每条 ac）：
+// 为什么是编译期常量而不是运行期取号：组内第几个任务在编译期完全确定，
+// 序号就是它的身份。折叠之后子进程里一个字都不用算，同组的 id 也天然唯一
+// 且不受调度顺序影响（运行期自增会按实际启动顺序发号，`co` 的启动时机本身
+// 就不确定）。
 //
-//	h = actor.spawn(T{...}, actor.opts{...})   ; opts 只在有配置项时出现
+// 两种块形态都要管：`ac { ... }`（ActorSpawnStatement.Body）与
+// `co { ... }`（CoExpression.Call 是 FunctionLiteral）。调用形态
+// （`ac f(x)` / `co f(x)`）照样占一个序号，但体内没有块，无处可折。
+func foldGroupItIDs(stmts []Statement) {
+	taskID := int64(0)
+	for _, st := range stmts {
+		switch n := st.(type) {
+		case *ActorSpawnStatement:
+			taskID++
+			if n.Body != nil {
+				foldItIDCalls(reflect.ValueOf(n.Body), taskID)
+			}
+		case *ExpressionStatement:
+			co, ok := n.Expression.(*CoExpression)
+			if !ok {
+				continue
+			}
+			taskID++
+			if fl, ok := co.Call.(*FunctionLiteral); ok && fl.Body != nil {
+				foldItIDCalls(reflect.ValueOf(fl.Body), taskID)
+			}
+		}
+	}
+}
+
+// expandActorGroup 展开一个 `awy` 组内的全部 `ac`，并在组尾追加回收。
+//
+// 展开形状（每条 ac；G = 组号、K = 组内序号）：
+//
+//	__ackeepG_K []ipc.ep = with-cap(m)          ; 被捕获/传入的端点
+//	__ackeepG_K.push(EP)                        ; m 条
+//	__acpidG_K = process.process-fork()
+//	__acpidG_K == 0 -> {                        ; 子进程
+//	    ipc.child-reset(__ackeepG_K)            ; 义务 ①：关掉父侧端点
+//	    __set-current-timeout(ms)               ; 可选：#{timeout} 在子进程写 deadline
+//	    __acN(caps)  /  f(args)                 ; 跑执行体
+//	    exit(0)                                 ; 义务 ②：就地退出
+//	}
+//	ipc.parent-drop(__ackeepG_K)                ; 父侧交出（义务 ①的另一半）
+//	__acpidsG.push(__acpidG_K)
 //	…组内其它语句…
-//	__ac0a = h
-//	__ac0c, __ac0k = actor.stop(__ac0a)        ; 组尾
+//	task-group.wait-all(__acpidsG)              ; 义务 ③：组尾回收
 //
-// 配置块的每条 `it.<key>` 都被翻成 spawn 的一个实参：`it.meta` 是**状态**
-// （也是 Actor 类型的来源），其余键进 `actor.opts{...}` 的同名字段。块本身
-// 在降糖后不再存在 —— 它不是运行时容器，只是两个实参的键值写法。
+// 三条义务少一条都会坏，而且都不报错：漏 ① 时兄弟进程互相持有对方的管道，
+// 「对端关闭」永远等不到、race 的读者数也不对；漏 ② 时子进程跑完会顺着父侧
+// 的组尾替父进程 waitpid；漏 ③ 留一堆僵尸。
 //
-// 句柄用局部名承载，用户拿不到它（无名形式）或只拿到组内局部名（命名形式），
-// 两条路径都**没有**把句柄变成函数结果的机会：`ac` 不是表达式，这就是
-// 「不逃逸」在语法层的落点。
-//
-// 组尾用 `actor.stop` 而不是 `kill`：stop 是排空信箱 → 发 STOP 帧 → 阻塞
-// waitpid 的完整优雅路径，组结束时就该等它真正退出，否则「组内 spawn 的
-// actor 还在跑」会泄漏到组外。
-func (p *Parser) expandActorGroup(bs *BlockStatement) {
+// fork 失败（pid < 0）不单独分支：父侧照常 drop + 登记，`wait-all` 会跳过
+// 非正数 pid（`tests/ac-basic.no` 的 t-dead 锁住了这条）。少一条分支就少一处
+// 「子进程里误执行父侧语句」的机会。
+func (p *Parser) expandActorGroup(bs *BlockStatement, curFunc string, fn *FunctionDefinition, defs *[]Statement) {
 	if bs == nil || len(bs.Statements) == 0 {
 		return
 	}
-	kept := make([]Statement, 0, len(bs.Statements)+2)
-	var stops []Statement
-	n := 0
+	// it.id() 的折叠先做，而且与「有没有 ac」无关：计数器是组内共用的，
+	// `co` 恰恰是最常见的那一侧（纯 co 组一个 ac 都没有）。
+	foldGroupItIDs(bs.Statements)
+	count := 0
 	for _, st := range bs.Statements {
-		as, ok := st.(*ActorSpawnStatement)
-		if !ok {
-			kept = append(kept, st)
-			continue
+		if _, ok := st.(*ActorSpawnStatement); ok {
+			count++
 		}
-		tok := as.Token
-		name := as.Name
-		// 诊断里用的名字：无名形态不能把合成的内部名（acspawn0）印给用户看，
-		// 具名形态也不能印 alpha 重命名后的 `__ag3_h` —— 两者都取用户写法。
-		shown := ""
-		if name != nil {
-			d := name.Value
-			if orig, ok := p.entityOrigName[name]; ok {
-				d = orig
-			}
-			shown = " " + d
-		}
-		if name == nil {
-			name = &Identifier{Token: tok, Value: fmt.Sprintf("acspawn%d", n)}
-		}
-
-		// ── 把配置块摊平成 spawn 的实参 ──
-		//
-		// 三个来源按优先级叠：actor 模板 < 配置块。模板给「这一类 actor 的
-		// 默认值」，块给「这一个实例的覆盖」。同名键后者胜，未提及的沿用前者。
-		var state Expression
-		var optFields []*StructField
-		if as.Template != nil {
-			tmpl := p.entityTemplates[as.Template.Value]
-			if tmpl == nil {
-				p.errorf(as.Template.Token, "entmiss1", "E_ENTITY_UNKNOWN_TEMPLATE",
-					"unknown entity template '%s'", as.Template.Value)
-			} else if tmpl.Kind != "actor" {
-				// 2026-12-09 起 entityTemplates 只可能装 actor 声明（coroutine
-				// 已是 std 的 struct + 编译期折叠），所以这一支当前不可达。
-				// 保留它是给「以后再引入第三种实体模板」留一道闸：那时候
-				// `ac` 拿到非 actor 的模板必须报错，而不是静默摊平。
-				p.errorf(as.Template.Token, "entkind1", "E_ENTITY_UNKNOWN_TEMPLATE",
-					"'%s' is a %s template; 'ac' needs an 'actor' template",
-					as.Template.Value, tmpl.Kind)
-			} else {
-				for _, it := range tmpl.Config {
-					if it.Key == "meta" {
-						state = it.Value
-						continue
-					}
-					optFields = append(optFields, &StructField{Token: it.Token, Name: it.Key, Value: it.Value})
-				}
-			}
-		}
-		metaSeen := false
-		for _, it := range as.Config {
-			if it.Key == "meta" {
-				if it.IsCall {
-					p.errorf(it.Token, "accfg01c", "E_AC_META_NOT_LITERAL",
-						"'it.meta' takes a state literal ('it.meta = ctr{ n: 0 }'), not a call")
-					continue
-				}
-				if metaSeen {
-					p.errorf(it.Token, "accfg01i", "E_AC_NO_META",
-						"'it.meta' is set more than once in one 'ac' block")
-					continue
-				}
-				metaSeen = true
-				state = it.Value
-				continue
-			}
-			var val Expression
-			if it.IsCall {
-				// `it.register('pool')` = `register: 'pool'`。call 形式只接受一个
-				// 实参：opts 的字段全是单值，多参数只会让人以为在调方法。
-				if len(it.Args) != 1 {
-					p.errorf(it.Token, "accfg01j", "E_AC_CONFIG_ONLY",
-						"'it.%s(...)' takes exactly one argument in an 'ac' block", it.Key)
-					continue
-				}
-				val = it.Args[0]
-			} else {
-				val = it.Value
-			}
-			replaced := false
-			for i, f := range optFields {
-				if f.Name == it.Key {
-					optFields[i] = &StructField{Token: it.Token, Name: it.Key, Value: val}
-					replaced = true
-					break
-				}
-			}
-			if !replaced {
-				optFields = append(optFields, &StructField{Token: it.Token, Name: it.Key, Value: val})
-			}
-		}
-		if state == nil {
-			p.errorf(tok, "accfg01b", "E_AC_NO_META",
-				"'ac%s' needs 'it.meta = T{...}' in its config block, or an actor template that supplies it", shown)
-			n++
-			continue
-		}
-		if _, literal := state.(*StructLiteral); !literal {
-			p.errorf(tok, "accfg01d", "E_AC_META_NOT_LITERAL",
-				"'it.meta' must be a state literal like 'ctr{n: 0}'")
-			n++
-			continue
-		}
-
-		args := []Expression{state}
-		if len(optFields) > 0 {
-			// 必须写全 `actor.opts`：`opts` 是 std/actor.no 的顶层类型，
-			// 用户文件里没有裸名 `opts` 这个绑定。
-			args = append(args, &StructLiteral{Token: tok, Type: "actor.opts", Fields: optFields})
-		}
-		kept = append(kept, &LetStatement{
-			Token: tok,
-			Name:  name,
-			Value: &CallExpression{
-				Token: tok,
-				Function: &DotExpression{
-					Token:    tok,
-					Receiver: &Identifier{Token: tok, Value: "actor"},
-					Property: "spawn",
-				},
-				Arguments: args,
-			},
-		})
-		// 句柄先落到一个独立临时名再传进 stop：`actor.stop(h)` 里 h 是
-		// 直接实参时，MIR 会在组尾这个位置复用某个槽，实测 stop 拿到的是
-		// 一个 id=0 的零句柄（`actor-send.stop` 回 false，STOP 帧发不出去，
-		// 而组内的 `h.m()` 仍然正常 —— 典型的槽覆盖形状）。
-		tmpName := fmt.Sprintf("acstoparg%d", n)
-		kept = append(kept, &LetStatement{
-			Token: tok,
-			Name:  &Identifier{Token: tok, Value: tmpName},
-			Value: &Identifier{Token: tok, Value: name.Value},
-		})
-		handle := &Identifier{Token: tok, Value: tmpName}
-		stops = append(stops, &MultiAssignStatement{
-			Token: tok,
-			Targets: []Expression{
-				&Identifier{Token: tok, Value: fmt.Sprintf("acstop%d", n)},
-				&Identifier{Token: tok, Value: fmt.Sprintf("acstopok%d", n)},
-			},
-			Value: &CallExpression{
-				Token: tok,
-				Function: &DotExpression{
-					Token:    tok,
-					Receiver: &Identifier{Token: tok, Value: "actor"},
-					Property: "stop",
-				},
-				Arguments: []Expression{handle},
-			},
-		})
-		n++
 	}
-	if n == 0 {
+	if count == 0 {
 		return
 	}
-	bs.Statements = append(kept, stops...)
+	g := p.acGroupSeq
+	p.acGroupSeq++
+	pidsName := fmt.Sprintf("__acpids%d", g)
+
+	kept := make([]Statement, 0, len(bs.Statements)+count*5+2)
+	// pid 表是**组局部**的：组结束就回收，不需要跨组共用一张。
+	kept = append(kept, p.synthSliceCapLet(bs.Token, pidsName, "i64", count))
+	k := 0
+	for _, st := range bs.Statements {
+		if as, ok := st.(*ActorSpawnStatement); ok {
+			kept = append(kept, p.expandOneActor(as, curFunc, fn, g, k, pidsName, defs)...)
+			k++
+			continue
+		}
+		kept = append(kept, st)
+	}
+	kept = append(kept, &ExpressionStatement{
+		Token: bs.Token,
+		Expression: p.synthCall(bs.Token,
+			p.synthDot(bs.Token, "task-group", "wait-all"),
+			[]Expression{&Identifier{Token: bs.Token, Value: pidsName}}),
+	})
+	bs.Statements = kept
+}
+
+// expandOneActor 把一条 `ac` 展开成 fork 序列（形状见 expandActorGroup）。
+func (p *Parser) expandOneActor(as *ActorSpawnStatement, curFunc string, fn *FunctionDefinition, g, k int, pidsName string, defs *[]Statement) []Statement {
+	tok := as.Token
+	out := make([]Statement, 0, 6)
+
+	// ① 执行体。块形态先提升成顶层函数，捕获规则与 `co { ... }` 完全一致
+	//   （tohir 的 coClosure 是同一套判据）；调用形态直接调。
+	var callExp Expression
+	var caps []*Parameter
+	if as.Body != nil {
+		caps = p.checkActorCaptureBlock(as.Body, curFunc, fn, as.Token)
+		fname := fmt.Sprintf("__ac%d", p.acFuncSeq)
+		p.acFuncSeq++
+		*defs = append(*defs, &FunctionDefinition{
+			Token:             tok,
+			Name:              fname,
+			FuncSignature:     FuncSignature{Parameters: caps},
+			Body:              as.Body,
+			IsSkipNamingCheck: true,
+		})
+		args := make([]Expression, 0, len(caps))
+		for _, c := range caps {
+			args = append(args, &Identifier{Token: c.Token, Value: c.Name})
+		}
+		callExp = p.synthCall(tok, &Identifier{Token: tok, Value: fname}, args)
+	} else {
+		callExp = as.Call
+	}
+
+	// ② 端点交接。这些是 `ipc.ep`：子侧保留、父侧交出，两边都做完一条链路的
+	//   引用计数才回到 1。块形态从捕获里筛，调用形态从实参里筛 —— 判定都看
+	//   解析期的型别表，不看拼写。
+	var eps []Expression
+	if as.Body != nil {
+		for _, c := range caps {
+			if c.Type != nil && c.Type.String() == "ipc.ep" {
+				eps = append(eps, &Identifier{Token: c.Token, Value: c.Name})
+			}
+		}
+	} else {
+		ce, ok := as.Call.(*CallExpression)
+		if !ok {
+			// parser 已保证 Call 是调用；走到这里只可能是 AST 被别处改写，
+			// 与其静默生成一个空分支，不如让展开退回「无端点」。
+			ce = nil
+		}
+		if ce != nil {
+			for _, a := range ce.Arguments {
+				id, ok := a.(*Identifier)
+				if !ok || id.Value == "" {
+					continue
+				}
+				if t, hit := p.funcVarType(curFunc, id.Value); hit && t == "ipc.ep" {
+					eps = append(eps, id)
+				}
+			}
+		}
+	}
+
+	keepName := fmt.Sprintf("__ackeep%d_%d", g, k)
+	pidName := fmt.Sprintf("__acpid%d_%d", g, k)
+
+	// ③ keep 表。空表也建：`child-reset` 要靠它表达「一个都不留」，
+	//   缺了这一步子进程会攥着父侧全部端点。
+	out = append(out, p.synthSliceCapLet(tok, keepName, "ipc.ep", len(eps)))
+	for _, e := range eps {
+		out = append(out, &ExpressionStatement{
+			Token:      tok,
+			Expression: p.synthCall(tok, p.synthDot(tok, keepName, "push"), []Expression{e}),
+		})
+	}
+
+	// ④ fork
+	out = append(out, &LetStatement{
+		Token:       tok,
+		Name:        &Identifier{Token: tok, Value: pidName},
+		Value:       p.synthCall(tok, p.synthDot(tok, "process", "process-fork"), nil),
+		IsSynthetic: true,
+	})
+
+	// ⑤ 子进程分支：清场 → 写 deadline（可选）→ 跑执行体 → 就地退出。
+	//
+	// timeout 必须写在 fork 之后：父侧拿到的是 pid，不是 task handle；而且 fork
+	// 之后的进程内存已分叉，父侧写 deadline 子进程根本看不到。这里写的进程级
+	// 槽由 it.cancelled() / async.cancelled() 读取，与 co 的 task deadline 等价。
+	childStmts := []Statement{
+		&ExpressionStatement{
+			Token: tok,
+			Expression: p.synthCall(tok, p.synthDot(tok, "ipc", "child-reset"),
+				[]Expression{&Identifier{Token: tok, Value: keepName}}),
+		},
+	}
+	if as.TimeoutMs > 0 {
+		childStmts = append(childStmts, &ExpressionStatement{
+			Token: tok,
+			Expression: p.synthCall(tok,
+				&Identifier{Token: tok, Value: "__set-current-timeout"},
+				[]Expression{&IntegerLiteral{Token: tok, Value: as.TimeoutMs}}),
+		})
+	}
+	childStmts = append(childStmts,
+		&ExpressionStatement{Token: tok, Expression: callExp},
+		&ExpressionStatement{
+			Token: tok,
+			Expression: p.synthCall(tok, &Identifier{Token: tok, Value: "exit"},
+				[]Expression{&IntegerLiteral{Token: tok, Value: 0}}),
+		},
+	)
+	out = append(out, &ExpressionStatement{
+		Token: tok,
+		Expression: &SurfaceMatch{
+			Token: tok,
+			Arms: []MatchArm{{
+				Condition: &InfixExpression{
+					Token:    tok,
+					Left:     &Identifier{Token: tok, Value: pidName},
+					Operator: "==",
+					Right:    &IntegerLiteral{Token: tok, Value: 0},
+				},
+				Body:        &BlockStatement{Token: tok, Statements: childStmts},
+				IsBlockBody: true,
+				Pos:         posFromToken(tok),
+			}},
+		},
+	})
+
+	// ⑥ 父侧：交出端点 + 登记 pid（组尾 wait-all 用）。
+	out = append(out, &ExpressionStatement{
+		Token: tok,
+		Expression: p.synthCall(tok, p.synthDot(tok, "ipc", "parent-drop"),
+			[]Expression{&Identifier{Token: tok, Value: keepName}}),
+	})
+	out = append(out, &ExpressionStatement{
+		Token: tok,
+		Expression: p.synthCall(tok, p.synthDot(tok, pidsName, "push"),
+			[]Expression{&Identifier{Token: tok, Value: pidName}}),
+	})
+	return out
+}
+
+// synthCall 造 `fn(args...)`。
+func (p *Parser) synthCall(tok lexer.Token, fn Expression, args []Expression) *CallExpression {
+	return &CallExpression{Token: tok, Function: fn, Arguments: args}
+}
+
+// synthDot 造 `recv.prop`。
+func (p *Parser) synthDot(tok lexer.Token, recv, prop string) *DotExpression {
+	return &DotExpression{
+		Token:    tok,
+		Receiver: &Identifier{Token: tok, Value: recv},
+		Property: prop,
+	}
+}
+
+// synthSliceCapLet 造 `name []T = with-cap(n)`。型别必须显式写出：
+// `with-cap` 是内建，结果型别由赋值左侧推断，没有左侧就没有型别。
+func (p *Parser) synthSliceCapLet(tok lexer.Token, name, elem string, cap int) *LetStatement {
+	return &LetStatement{
+		Token: tok,
+		Name:  &Identifier{Token: tok, Value: name},
+		Type:  &SliceType{Token: tok, Elem: &NamedType{Value: elem}},
+		Value: p.synthCall(tok, &Identifier{Token: tok, Value: "with-cap"},
+			[]Expression{&IntegerLiteral{Token: tok, Value: int64(cap)}}),
+		IsSynthetic: true,
+	}
+}
+
+// closureCaptures 返回 `ac { ... }` 块引用的、**当前函数**的局部名，按源序，
+// 型别取自解析期的 sem.FuncVarTypes。
+//
+// 判据与 tohir 的 coClosure 一致：块内自己声明的名字遮蔽外层，不算捕获；
+// 型别查不到的名字直接丢掉 —— 它们多半是函数名 / 模块名 / 全局，由后续按
+// 顶层解析（`ipc` 模块、`exit` 这类正走这条路）。
+func (p *Parser) closureCaptures(body *BlockStatement, curFunc string) []*Parameter {
+	if body == nil || p.sem == nil {
+		return nil
+	}
+	local := map[string]bool{}
+	walkValue(reflect.ValueOf(body), func(n Node) {
+		// 块内**自己声明**的名字不是捕获。两种声明形状都要收：`x = ...`
+		//（LetStatement）与 `a, b = f()`（MultiAssignStatement）。漏了后者会
+		// 把块内的多值绑定当成父侧变量传进来 —— 于是 `__acN(body, st, b)`
+		// 的参数里出现两个在调用点根本不存在的名字，报「未定义标识符」，
+		// 位置还落在用户没写过的合成语句上。
+		switch s := n.(type) {
+		case *LetStatement:
+			if s.Name != nil {
+				local[s.Name.Value] = true
+			}
+		case *MultiAssignStatement:
+			for _, t := range s.Targets {
+				if id, ok := t.(*Identifier); ok && id.Value != "" {
+					local[id.Value] = true
+				}
+			}
+		}
+	}, map[Node]bool{})
+	var out []*Parameter
+	seen := map[string]bool{}
+	walkValue(reflect.ValueOf(body), func(n Node) {
+		id, ok := n.(*Identifier)
+		if !ok || id.Value == "" || local[id.Value] || seen[id.Value] {
+			return
+		}
+		ts, found := p.sem.FuncVarType(curFunc, id.Value)
+		if !found || ts == "" {
+			return
+		}
+		t := typeFromInferredString(ts)
+		if t == nil {
+			return
+		}
+		seen[id.Value] = true
+		out = append(out, &Parameter{Token: id.Token, Name: id.Value, Type: t})
+	}, map[Node]bool{})
+	return out
 }
 
 // DesugarSurfaceMatchesPlain is the js/wasm re-home entry point (design doc §5
@@ -8157,7 +8086,15 @@ func (l *lowerer) optionInnerOfVar(name string) string {
 
 // exprOptionInnerType 若表達式 e 為 option 值（option 變數、option 回傳呼叫、
 // 安全索引），回傳其元素型別（?T 的 T）；否則回傳 ""。
-// 算術 Infix 一律視為 option 值（溢位回傳 ?i64），以相容既有溢位傳播語意。
+//
+// 算術 Infix（`+ - * / %`）視為 option 值（溢位回傳 ?i64），以相容既有溢位傳播語意。
+// ⚠️ 但**位元運算與比較/邏輯運算不是 option**：`& | ^ << >>` 不受溢位檢查約束
+// （見 docs/docs/lang/syntax.md「位元運算安全窄化」），`== != < > <= >= && ||`
+// 回 bool。把它們一併當 `?i64` 會在 `?=` 下標寫入時多造一層 `__place_val_`
+// 解包暫存，於是寫回變成 `it = __place_val`（純 i64）—— 元素是 byte 時
+// 窄化放行規則（isSafeBitwiseNarrowing）就再也看不到原本的位元運算形狀，
+// 報 `1mf3x79l cannot assign i64 value to byte variable 'it'`。
+// 2026-12-10 實測 `pkt[pos] ?= (pn >> 24) & 255`（src/std/net/quic.no）。
 func (l *lowerer) exprOptionInnerType(e Expression) string {
 	switch v := e.(type) {
 	case *Identifier:
@@ -8173,9 +8110,22 @@ func (l *lowerer) exprOptionInnerType(e Expression) string {
 		}
 		return ""
 	case *InfixExpression:
-		return "i64" // 算術溢位 → ?i64
+		if !infixMayOverflow(v.Operator) {
+			return ""
+		}
+		return "i64"
 	}
 	return ""
+}
+
+// infixMayOverflow 回報運算子是否屬於「算術、結果為 ?T」的一族。
+// 其餘（位元、比較、邏輯）都不可能回傳 nil。
+func infixMayOverflow(op string) bool {
+	switch op {
+	case "+", "-", "*", "/", "%":
+		return true
+	}
+	return false
 }
 
 // isDefinitelyNonOptionVar 回報變數 name 是否「確定為非 option」：僅當其型別在

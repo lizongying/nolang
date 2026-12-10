@@ -6,7 +6,8 @@
 >
 > ⚠️ **語法現行（2026-11-17）**：歸檔文檔 §5.3.4 等歷史增量記錄中出現的 `run` / `awy <expr>` /
 > `RunExpression` / `AwaitExpression` 都是**已移除語法的歷史證據**，不是現行寫法。
-> 現行協程語法只有 `awy { r = co f() }`；`co` 組外非法，`run` 已是普通識別符。
+> 🔴 現行協程語法只有 `awy { co f(ch) }` / `co { ... }`（匿名、無結果位；結果走通道）；
+> `co` 組外非法，具名 `co <name>` 報 `c0nm1a1a`，`run` 已是普通識別符。
 >
 > **命名**：`noc` = **No**lang **C**ompiler它是 `compiler/` 包構建出的可執行檔，與 Go 實作的 `no` **並存**互不干擾`no` 在本文中一律指 **S0（當前 Go 實作）**，`noc-s1/s2/s3` 指自舉的三個階段產物
 
@@ -957,7 +958,7 @@ $ ./scripts/selfhost_diff.sh --sut /tmp/noc-l1c --levels L1 \
 | `<unknown *parser.X>` | 行數      | 意義                      |
 | --------------------- | ------- | ----------------------- |
 | `MultiAssignStatement` | 154     | 多重賦值 `a, b = f()`       |
-| `CoExpression`         | 47      | `co <call>`             |
+| `CoExpression`         | 47      | `co <call>` / `co { ... }`（匿名；具名已禁，AST 形狀仍保留） |
 | （舊 `AwaitExpression` / `RunExpression`） | — | 2026-11-17 移除：改由 `awy { ... }` 協程組表示 |
 | `MapLiteral`           | 29      | map 字面量 `[K]V{…}`       |
 | `TypeAlias`            | 6       | `type x = y`            |

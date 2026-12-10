@@ -18,11 +18,6 @@ type Parser struct {
 	peekToken    lexer.Token
 	prevToken    lexer.Token
 
-	// entityTemplates 是 LowerSurface 期间由 applyEntityTemplates 填的顶层
-	// 模板表（`pool = actor(...)`；`coroutine` 已改为普通绑定）。只活到
-	// ParseProgram 结束：模板是编译期概念，不进 Program，也不进 AST cache。
-	entityTemplates map[string]*EntityDeclStatement
-
 	// entityBindSeq 给「组内绑定 alpha 重命名」发号（renameGroupBindings）。
 	// 单调递增保证不同组的 `__ag<N>_x` 不撞名；它只在 LowerSurface 期间使用，
 	// 不进任何序列化产物。
@@ -33,6 +28,21 @@ type Parser struct {
 	// `ac __ag3_h` —— 内部前缀泄进错误信息是实打实的可用性缺陷
 	// （与 acspawn0 那次同类）。只活到 LowerSurface 结束。
 	entityOrigName map[*Identifier]string
+
+	// acGroupSeq 给 `awy` 组编号（`__acpids<G>`）；acFuncSeq 给 `ac { ... }`
+	// 提升出来的顶层函数编号（`__ac<N>`）。两者都只在 LowerSurface 期间使用，
+	// 不进 Program、不进 AST cache。
+	acGroupSeq int
+	acFuncSeq  int
+
+	// acWritableGlobals 是「可写的模块级名字」集合，由 collectWritableModules
+	// 在 LowerSurface 期间扫一遍程序得出，只给 `ac { ... }` 的 eacglb01 用。
+	//
+	// 为什么必须扫全文而不是查某张表：语言里没有 `const` 关键字，模块级绑定
+	// 的「常量性」不是声明属性而是**使用事实** —— 顶层 `LIMIT = 8` 只有一条
+	// 声明就是常量；一旦某处再写 `LIMIT = 9`，它就成了可写状态。查表查不到
+	// 这件事，只能扫。
+	acWritableGlobals map[string]bool
 
 	tk       []lexer.Token // 定长 ring buffer（注释包含）：最近从 lexer 拉取的 token
 	tkFilled int           // 已从 lexer 拉取的 token 总数（注释包含，单调递增）
@@ -560,43 +570,6 @@ func (p *Parser) classifyBlock() blockType {
 		}
 		t := p.look(i)
 		if t.Type != lexer.IDENT && t.Type != lexer.PTR {
-			return blockMatch
-		}
-		// `?actor[T]` / `&actor[T]`：前缀之后是一个**带方括号**的类型，不是裸名，
-		// 所以下面「类型名后面紧跟字段终止符」的判据对它不成立（下一个 token 是
-		// `[`）。跳过配对的 `[...]` 再看终止符即可。
-		//
-		// 不加这段的后果不是报「类型写错了」，而是整个 `{ ... }` 被判成 match
-		// 臂、当语句块解析，结构体从未注册 —— 用户看到的是
-		// `'rr' is not defined`，指向结构体声明那一行，与真正的成因毫无关系。
-		if t.Literal == "actor" && p.look(i+1).Type == lexer.LBRACKET {
-			j := i + 1
-			depth := 0
-			closed := false
-			for k := j; k < i+20; k++ {
-				switch p.look(k).Type {
-				case lexer.LBRACKET:
-					depth++
-				case lexer.RBRACKET:
-					depth--
-					if depth == 0 {
-						j = k + 1
-						closed = true
-					}
-				case lexer.NEWLINE, lexer.EOF:
-					return blockMatch
-				}
-				if closed {
-					break
-				}
-			}
-			if !closed {
-				return blockMatch
-			}
-			switch p.look(j).Type {
-			case lexer.NEWLINE, lexer.RBRACE, lexer.COMMA, lexer.HASH_LBRACE:
-				return blockStruct
-			}
 			return blockMatch
 		}
 		switch p.look(i + 1).Type {
@@ -1744,13 +1717,9 @@ func setDoc(stmt Statement, doc *CommentGroup) {
 			fmt.Fprintf(os.Stderr, "[DBG setDoc] AnnotationStatement got doc=%q\n", doc.List[0].Text)
 		}
 	case *ActorSpawnStatement:
-		// `ac h { ... }` 上方的註釋同樣要留住：`no fmt` 走 SkipLowering，
-		// 拿到的正是带 `ac` 的糖 AST，丢了 Doc 就等于把用户的说明整段删掉。
-		s.Doc = doc
-	case *EntityDeclStatement:
-		// `feed = coroutine(...)` 上方的註釋。这条漏过一次：setDoc 是白名单
-		// switch，新语句类型不加进来就静默丢注释（实测 `no fmt` 直接把声明
-		// 上方的两行说明删掉，且不报错）。
+		// `ac worker(ep)` / `ac { ... }` 上方的註釋同樣要留住：`no fmt` 走
+		// SkipLowering，拿到的正是带 `ac` 的糖 AST，丢了 Doc 就等于把用户的
+		// 说明整段删掉。
 		s.Doc = doc
 	case *ExternStatement:
 		// FFI 宣告（`#{c}` 前綴）由 parseAnnotationFFIDeclaration 直接產出

@@ -1,0 +1,74 @@
+; ac-timeout.no — `ac` 的 #{timeout} 与 it.cancelled() 端到端验收
+;
+; 运行：no test tests/ac-timeout.no
+;
+; `ac` 是 fork 出来的独立进程，没有 task handle，所以 deadline 写在子进程的
+; 进程级槽上。这里让子进程每 10ms 调一次 it.cancelled()：写了 #{timeout} 的那条
+; 会在 ~50ms 后看到 true；没写的跑完整段循环仍是 false。两种结果都通过 ipc
+; 送回父侧断言，避免把「没写 deadline」和「写了但没生效」混为一谈。
+
+# test/runner
+# std/ipc
+# std/str
+# std/time
+
+; 最多自旋 40 次（约 400ms），把第一次看到 cancelled 的时刻编码成消息送回。
+; ep: 父侧交过来的端点
+; [probe](#probe)
+probe = (ep ipc.ep) {
+    seen = false
+    i <- [0..40): {
+        it.cancelled() -> {
+            seen = true
+        }
+
+        ! seen -> time.sleep-ms(10)
+    }
+    {
+        seen -> ipc.send(ep, 'late')
+
+        -> ipc.send(ep, 'none')
+    }
+}
+
+; ① #{timeout = 50} 让子进程在循环途中看到 cancelled。
+; [t-timeout](#t-timeout)
+t-timeout = () {
+    a, b = ipc.pair()
+
+    awy {
+
+        #{timeout=50}
+        ac probe(b)
+
+        body, st = ipc.recv(a, 3000)
+        runner.eq(st, ipc.OK, 'timeout: 收到子进程的回话')
+        runner.str-eq(str.from-bytes(body), 'late', 'timeout: it.cancelled() 到期后为 true')
+    }
+
+    a.close()
+}
+
+; ② 没有注解时不能凭空变 true（防假阳性：只测 ① 的话，一个恒 true 的实现也能过）。
+; [t-no-timeout](#t-no-timeout)
+t-no-timeout = () {
+    a, b = ipc.pair()
+
+    awy {
+        ac probe(b)
+
+        body, st = ipc.recv(a, 3000)
+        runner.eq(st, ipc.OK, 'no-timeout: 收到子进程的回话')
+        runner.str-eq(str.from-bytes(body), 'none', 'no-timeout: it.cancelled() 全程为 false')
+    }
+
+    a.close()
+}
+
+t-timeout()
+t-no-timeout()
+
+runner.summary()
+fails = runner.failed-count()
+fails > 0 -> exit(1)
+exit(0)

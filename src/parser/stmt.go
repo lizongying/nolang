@@ -68,30 +68,26 @@ func (p *Parser) parseStatement() Statement {
 		// `<- ch: { ok -> ... }` — 接收迴圈並丟棄迴圈變數（body 直接是 match 臂）
 		return p.parseChanRecvSugar()
 	case lexer.IDENT, lexer.TRUE, lexer.FALSE, lexer.NIL, lexer.MATCH, lexer.UNDERSCORE:
-		// `ac` 是**上下文关键字**：只有在语句开头、且后面紧跟标识符时才按
-		// Actor spawn 解析（`ac h { ... }` / `ac h pool { ... }`）。其余位置的
-		// `ac`（`ac = 0`、`x * ac`、`ac.to-str()`）仍是普通变量 —— std 里就有
-		// 十几处这么用的。判定放在这里而不是 lexer，正是为了保住它们。
+		// `ac` 是**上下文关键字**：只有在语句开头、且后面紧跟标识符或块时才按
+		// 进程启动解析（`ac worker(ep)` / `ac { ... }`）。其余位置的 `ac`
+		//（`ac = 0`、`x * ac`、`ac.to-str()`）仍是普通变量 —— std 里就有十几处
+		// 这么用的。判定放在这里而不是 lexer，正是为了保住它们。
 		if p.currentToken.Type == lexer.IDENT && p.currentToken.Literal == "ac" &&
 			(p.peekToken.Type == lexer.IDENT || p.peekToken.Type == lexer.LBRACE) {
 			return p.parseActorSpawnStatement()
 		}
-		// 实体模板声明：`pool = actor(...)`。
-		//
-		// 是**上下文判定**，不是词法关键字：`actor` 已是 std 模块名
-		// （`actor.spawn` / `actor.boot`），一旦变成关键字，整个 std 的 actor
-		// 模块立刻坏死。判定收窄到「语句开头 `IDENT = actor (`」，三者同时成立
-		// 才走声明；`x = actor` 这种普通右值不受影响。
-		//
-		// `coroutine` **不再走这条路**（2026-12-09）：它是 std/async.no 里的真
-		// struct + 构造器，`feed = coroutine({ timeout: 5000 })`
-		// 是一条普通绑定，
-		// 由 LowerSurface 的 foldCoroutineConfig 按字面量折叠成 spawn 策略。
+		// `pool = actor(...)` 实体模板随 Actor 模型退场（2026-12-10）：模板存在
+		// 的唯一目的是给 `ac h pool { ... }` 提供默认值，而那个形状已经报错。
+		// 这里显式拒绝而不是留给通用赋值 —— `actor(...)` 会解析成对 std 模块
+		// `actor` 的调用，得到一个「类型不对」的错误，离用户写的东西太远。
 		if p.currentToken.Type == lexer.IDENT && p.peekToken.Type == lexer.ASSIGN {
 			if k := p.look(0); k.Type == lexer.IDENT &&
 				k.Literal == "actor" &&
 				p.look(1).Type == lexer.LPAREN {
-				return p.parseEntityDeclStatement()
+				p.errorf(p.currentToken, "entgone1", "E_ENTITY_GONE",
+					"actor templates are gone: 'ac' now takes a call or a block, with no template")
+				p.skipToStatementEnd()
+				return nil
 			}
 		}
 		// 布林字面量循環：`true { }` 恆真（無限循環）、`false { }` 恆假（不執行）。
@@ -1258,15 +1254,21 @@ func (p *Parser) parseLetStatement() Statement {
 			if p.currentToken.Type == lexer.RBRACKET {
 				p.nextToken()
 				// 可選元素型別: [3]u16 或 []u8
+				//
+				// 走 parseTypeExpression 而不是手搓 NamedType：元素型別同樣可以是
+				// **模組限定名**（`[]ipc.ep`、`[4]net.conn`）。舊寫法只吃單個 IDENT，
+				// 於是 `eps []ipc.ep = with-cap(2)` 在 `ipc` 之後撞上 `.`，被推到
+				// 「expected assignment operator」（yh8904fm）—— 症狀看起來像少了
+				// `=`，与实际原因无关。參數與結果位置的型別本來就走這個函式，所以
+				// 只有宣言語句這一處壞掉，長期沒被發現。
 				if p.currentToken.Type == lexer.IDENT {
-					elemType := p.currentToken.Literal
-					elem := &NamedType{Token: p.currentToken, Value: elemType}
-					if hasSize {
-						stmt.Type = &ArrayType{Token: bracketToken, Size: sizeExpr, Elem: elem}
-					} else {
-						stmt.Type = &SliceType{Token: bracketToken, Elem: elem}
+					if elem, ok := p.parseTypeExpression(); ok {
+						if hasSize {
+							stmt.Type = &ArrayType{Token: bracketToken, Size: sizeExpr, Elem: elem}
+						} else {
+							stmt.Type = &SliceType{Token: bracketToken, Elem: elem}
+						}
 					}
-					p.nextToken()
 				} else if p.currentToken.Type == lexer.LBRACKET {
 					// Nested array type: [N][M]T — recursively parse element type
 					elemType, ok := p.parseTypeExpression()
@@ -1394,26 +1396,17 @@ func (p *Parser) parseLetStatement() Statement {
 			}
 		}
 		if typeName == "actor" && p.currentToken.Type == lexer.LBRACKET {
-			// 句柄型別：宣告語句先累積型別名，遇到 `[` 才回頭解析括號段。
-			at, ok := p.parseActorTypeFrom(typeToken)
-			if !ok {
-				return nil
-			}
-			var ft Type = at
-			if letIsOption {
-				tok := optToken
-				if tok.Type != lexer.QUESTION {
-					tok = typeToken
-				}
-				ft = &NullableType{Token: tok, Type: at}
-			}
-			stmt.Type = ft
-		} else {
-			if letIsOption {
-				typeName = "?" + typeName
-			}
-			stmt.Type = buildType(typeName, typeToken)
+			// `actor[T]` 随 Actor 模型删除（2026-12-10）：宣告语句先累積型別名，
+			// 這裡 currentToken 已在 `[` 上，吞掉整段并给专属诊断。
+			p.errorf(typeToken, "actgone1", "E_ACTOR_TYPE_GONE",
+				"'actor[T]' is gone with the Actor model: endpoints travel through 'ipc', tasks are started with 'ac' / 'co'")
+			p.skipBracketedTail()
+			return nil
 		}
+		if letIsOption {
+			typeName = "?" + typeName
+		}
+		stmt.Type = buildType(typeName, typeToken)
 	}
 
 	// 解析赋值运算符
@@ -2569,296 +2562,58 @@ func (p *Parser) parseBlockMatchTail(body *BlockStatement) Statement {
 	}
 }
 
-// parseActorSpawnStatement 解析 `ac <name> [<template>] { <config> }`。
+// parseActorSpawnStatement 解析 `ac f(args...)` / `ac { ... }`。
 //
-// 与 parseAwaitGroupStatement 的关系：`ac` 只在 `awy { ... }` 组内合法，
-// 判据是 awaitGroupDepth（parser 在解析 awy 块体时 +1），与 `co` 用同一个
-// 计数器 —— 这样「组外写 co 报 E_CO_OUTSIDE_GROUP」与「组外写 ac 报
-// E_AC_OUTSIDE_GROUP」在同一个状态下判定，不会出现两条不一致的作用域规则。
+// 只有这两个形状（docs/design/nolang-ipc-task.md §2）：`ac` 起一个**独立进程**，
+// 能带过去的只有「启动那一刻的快照」和 ipc 端点。名字、模板、配置块属于已退场
+// 的 Actor 模型 —— 它们在这里一律报 `acform01`，不是静默降级。
 //
-// 为什么配置块是**手工按 token 解析**而不是复用 parseBlockStatement：
-// `it.meta = ctr{ n: 0 }` 在通用语句解析里会变成一个普通赋值节点，但这里
-// 它的语义不是「给 it.meta 赋值」——`it` 在编译期根本不存在，整条语句只是
-// `actor.spawn(state, opts)` 的一个实参的键值写法。手工解析让「块内只允许
-// 配置语句」这条约束落在语法层，其余形状一进来就报 E_AC_CONFIG_ONLY，
-// 而不是等到降糖才发现一个看不懂的节点。
+// 与 parseAwaitGroupStatement 的关系：`ac` 只在 `awy { ... }` 组内合法，判据是
+// awaitGroupDepth（parser 在解析 awy 块体时 +1），与 `co` 用同一个计数器 ——
+// 这样「组外写 co」与「组外写 ac」在同一个状态下判定，不会出现两条不一致的
+// 作用域规则。
 //
-// `ac` 是**上下文关键字**：由 parseStatement 在「语句开头 + `ac` + IDENT」时
-// 分流到这里，其余位置的 `ac` 仍是普通变量（std 里有十几处 `ac = ...`）。
+// `ac` 是**上下文关键字**：由 parseStatement 在「语句开头 + `ac` + IDENT/LBRACE」
+// 时分流到这里，其余位置的 `ac` 仍是普通变量（std 里有十几处 `ac = ...`）。
 func (p *Parser) parseActorSpawnStatement() Statement {
 	tok := p.currentToken // the `ac` token
 	if p.awaitGroupDepth == 0 {
 		p.errorf(tok, "acgrp01a", "E_AC_OUTSIDE_GROUP",
-			"'ac' spawns an actor and is only allowed inside an 'awy { ... }' coroutine group")
+			"'ac' starts a process and is only allowed inside an 'awy { ... }' group")
 	}
-	p.nextToken() // currentToken = 名字 / '{'（无名）/ 状态类型名（旧无名形态）
+	p.nextToken() // currentToken = '{' 或调用起点
 
-	stmt := &ActorSpawnStatement{Token: tok}
-
-	// ① 无名 + 配置块：`ac { it.meta = ctr{n: 7} }`
+	// ① `ac { ... }`：块正文是一个独立函数体，组深度归零（与 `co { ... }` 一致）。
+	//    parseBlockStatement 停在 `}` 上不消费，这里补一次 nextToken，位置约定
+	//    与 co 闭包、parseFunctionLiteral 相同。
 	if p.currentToken.Type == lexer.LBRACE {
-		stmt.Config = p.parseActorConfigBlock()
-		return stmt
-	}
-	if p.currentToken.Type != lexer.IDENT {
-		p.errorf(tok, "acname01", "E_AC_NO_NAME",
-			"'ac' must name the actor it starts: write 'ac h { ... }' or 'ac h = ctr{...}'")
-		p.skipToStatementEnd()
-		return stmt
-	}
-
-	first := p.currentToken
-	p.nextToken()
-
-	// ② 旧命名形态（默认配置简写）：`ac h = ctr{n: 0}`
-	//    等价于 `ac h { it.meta = ctr{n: 0} }` —— 只给状态、其余全默认。
-	if p.currentToken.Type == lexer.ASSIGN {
-		stmt.Name = &Identifier{Token: first, Value: first.Literal}
-		p.nextToken() // 状态类型名
-		if lit := p.parseActorStateLiteral(); lit != nil {
-			stmt.Config = []*ActorConfigItem{{Token: first, Key: "meta", Value: lit}}
+		savedGroupDepth := p.awaitGroupDepth
+		p.awaitGroupDepth = 0
+		body := p.parseBlockStatement()
+		p.awaitGroupDepth = savedGroupDepth
+		if p.currentToken.Type == lexer.RBRACE {
+			p.nextToken()
 		}
-		return stmt
+		return &ActorSpawnStatement{Token: tok, Body: body}
 	}
 
-	// ③ 名 + 模板：`ac h pool { ... }`
-	if p.currentToken.Type == lexer.IDENT {
-		stmt.Name = &Identifier{Token: first, Value: first.Literal}
-		stmt.Template = &Identifier{Token: p.currentToken, Value: p.currentToken.Literal}
-		p.nextToken()
-		if p.currentToken.Type != lexer.LBRACE {
-			p.errorf(p.currentToken, "accfg01k", "E_AC_NO_CONFIG",
-				"'ac %s %s' is missing its config block: write 'ac %s %s { ... }'",
-				first.Literal, stmt.Template.Value, first.Literal, stmt.Template.Value)
-			p.skipToStatementEnd()
-			return stmt
+	// ② `ac f(args...)`：必须是一条调用。先用两个 token 判定形状，把旧形态
+	//    （`ac h { ... }` / `ac h = ctr{}` / `ac w pool { ... }`）挡在
+	//    parseExpression 之前 —— 否则 `ac h { it.meta = ... }` 会被通用表达式
+	//    解析当成一个结构体字面量，报出「expected field name」这种离题很远的
+	//    错误，用户看不出自己写的是已退场的语法。
+	callShape := p.currentToken.Type == lexer.IDENT &&
+		(p.peekToken.Type == lexer.LPAREN || p.peekToken.Type == lexer.DOT)
+	if callShape {
+		call := p.parseExpression(LOWEST)
+		if ce, ok := call.(*CallExpression); ok {
+			return &ActorSpawnStatement{Token: tok, Call: ce}
 		}
-		stmt.Config = p.parseActorConfigBlock()
-		return stmt
 	}
-
-	// ④ `ac X { ... }`：可能是配置块（`ac h { it.meta = ... }`），也可能是
-	//    旧无名形态（`ac ctr{n: 0}`）。两者都「IDENT + 块」开头，区别在块内
-	//    第一个 token：配置块恒为 `it` 后跟 `.`，状态字面量恒为 `字段名 :`。
-	//
-	//    判定必须看块内，这也是唯一需要 lookahead 的地方：`ac ctr{ it: 1 }`
-	//    （字段恰好叫 it）仍然是状态字面量，因为 `it` 后面是 `:` 不是 `.`。
-	if p.currentToken.Type == lexer.LBRACE {
-		if p.looksLikeActorConfig() {
-			stmt.Name = &Identifier{Token: first, Value: first.Literal}
-			stmt.Config = p.parseActorConfigBlock()
-			return stmt
-		}
-		// 旧无名形态：`ac ctr{n: 0}`（默认配置简写）。
-		if lit := p.parseStructLiteral(&Identifier{Token: first, Value: first.Literal}); lit != nil {
-			stmt.Config = []*ActorConfigItem{{Token: first, Key: "meta", Value: lit}}
-		}
-		return stmt
-	}
-
-	// 与上一条（模板后缺块）必须用**不同**的 message ID：两者文案不同，
-	// 共用一个 ID 会让 msgscan 报 "maps to two different texts"。
-	p.errorf(p.currentToken, "accfg01l", "E_AC_NO_CONFIG",
-		"'ac %s' is missing its config block or state literal", first.Literal)
+	p.errorf(tok, "acform01", "E_AC_FORM",
+		"'ac' starts a process and takes a call or a block: write 'ac worker(ep)' or 'ac { ... }'")
 	p.skipToStatementEnd()
-	return stmt
-}
-
-// looksLikeActorConfig 判断 currentToken（`{`）之后是不是配置块。
-// 判据：块内第一个**非换行** token 是 `it`、紧接着是 `.`（配置块的固定形状）。
-//
-// 🔴 必须自己跳过 NEWLINE：`look(k)` 只跳注释不跳换行，而块几乎总是
-// `{` 后立刻换行 —— 用 peekToken/look 直接比会读到 NEWLINE，把每一个配置块
-// 都误判成状态字面量（实测报错「expected field name in struct literal,
-// got DOT」）。这里直接走 tokAt 的只读前瞻，不消耗流。
-func (p *Parser) looksLikeActorConfig() bool {
-	idx := p.cur
-	var seq [2]lexer.Token
-	n := 0
-	for n < 2 {
-		idx++
-		t := p.tokAt(idx)
-		if t.Type == lexer.COMMENT || t.Type == lexer.NEWLINE {
-			continue
-		}
-		if t.Type == lexer.EOF {
-			return false
-		}
-		seq[n] = t
-		n++
-	}
-	if seq[0].Type == lexer.RBRACE {
-		// 空块：`ac h { }` 与旧无名形态 `ac ctr{ }` 在 token 层完全同形
-		//（都是 `ac IDENT { }`），没有第三种信息能区分，必须二选一。
-		// 选「配置块」，理由：
-		//   · 配置块是本轮的主语法，旧无名形态是兼容垫片；
-		//   · 按旧形态解释会**静默** spawn 一个空状态 actor（`ctr{}` 本身合法），
-		//     用户写错也拿不到任何提示；按配置块解释则报 accfg01b
-		//     「缺 it.meta」，错得响亮、改法明确。
-		// 空状态的无名 spawn 依然有写法：`ac { it.meta = ctr{} }`。
-		return true
-	}
-	return seq[0].Type == lexer.IDENT && seq[0].Literal == "it" && seq[1].Type == lexer.DOT
-}
-
-// parseActorStateLiteral 解析旧形态的状态字面量：currentToken 停在类型名上
-// （`ctr` 或 `mod.ctr`），解析成一个 StructLiteral。
-//
-// 🔴 类型名必须取自 currentToken，不能由调用方传「上一个 token」：`ac h = ctr{...}`
-// 里前一个 token 是名字 `h`，传进来就会生成 `h{n: 3}` —— 一个对 `h` 的字段
-// 赋值，出错位置远在 codegen（`setfield: field "n" not found on "h"`）。
-func (p *Parser) parseActorStateLiteral() Expression {
-	typeTok := p.currentToken
-	var typeExpr Expression = &Identifier{Token: typeTok, Value: typeTok.Literal}
-	p.nextToken()
-	for p.currentToken.Type == lexer.DOT && p.peekToken.Type == lexer.IDENT {
-		dotTok := p.currentToken
-		p.nextToken() // property
-		typeExpr = &DotExpression{Token: dotTok, Receiver: typeExpr, Property: p.currentToken.Literal}
-		p.nextToken()
-	}
-	if p.currentToken.Type != lexer.LBRACE {
-		p.errorf(typeTok, "aclit01a", "E_AC_NOT_LITERAL",
-			"'ac ... = %s' is missing its state literal braces", typeTok.Literal)
-		p.skipToStatementEnd()
-		return nil
-	}
-	return p.parseStructLiteral(typeExpr)
-}
-
-// parseActorConfigBlock 解析 `{ it.<key> = <值> | it.<key>(<参数>) ... }`。
-//
-// 只认两种形状（见 ActorConfigItem）。允许每条之间用换行分隔，也允许同一行
-// 用 `;` 分隔 —— 两种写法在语料里都会出现，语法层统一接受，`no fmt` 统一
-// 输出换行版本。
-func (p *Parser) parseActorConfigBlock() []*ActorConfigItem {
-	items := []*ActorConfigItem{}
-	openTok := p.currentToken // '{'
-	p.nextToken()
-	for p.currentToken.Type == lexer.NEWLINE || p.currentToken.Type == lexer.SEMICOLON {
-		p.nextToken()
-	}
-	for p.currentToken.Type != lexer.RBRACE && p.currentToken.Type != lexer.EOF {
-		if p.currentToken.Type != lexer.IDENT || p.currentToken.Literal != "it" {
-			// 文案必须是**单一字面量**：msgscan 的 stringLit 只认 *ast.BasicLit，
-			// 任何 `a + b` 拼接都会让 `make test` 的 i18n 门禁报
-			// "default text must be a string literal"。
-			p.errorf(p.currentToken, "accfg01a", "E_AC_CONFIG_ONLY",
-				"an 'ac' block only holds configuration ('it.meta = ...' / 'it.register(...)'); put statements after the block")
-			p.skipToStatementEnd()
-			break
-		}
-		itemTok := p.currentToken
-		p.nextToken() // 期望 '.'
-		if p.currentToken.Type != lexer.DOT {
-			p.errorf(p.currentToken, "accfg01e", "E_AC_CONFIG_ONLY",
-				"expected '.' after 'it' in an 'ac' config block")
-			p.skipToStatementEnd()
-			break
-		}
-		p.nextToken() // key
-		if p.currentToken.Type != lexer.IDENT {
-			p.errorf(p.currentToken, "accfg01f", "E_AC_CONFIG_ONLY",
-				"expected a config key after 'it.'")
-			p.skipToStatementEnd()
-			break
-		}
-		item := &ActorConfigItem{Token: itemTok, Key: p.currentToken.Literal}
-		p.nextToken()
-		switch p.currentToken.Type {
-		case lexer.ASSIGN:
-			p.nextToken()
-			p.ctx.push(CTX_EXPR)
-			item.Value = p.parseExpression(LOWEST)
-			p.ctx.pop()
-		case lexer.LPAREN:
-			// `it.register('pool')`：把 call 形式的实参直接搬进 opts 字面量，
-			// 所以这里只需要实参列表，不需要 Function 本身。
-			callTok := p.currentToken
-			p.ctx.push(CTX_EXPR)
-			call := p.parseCallExpression(&Identifier{Token: itemTok, Value: item.Key})
-			p.ctx.pop()
-			if ce, ok := call.(*CallExpression); ok {
-				item.Args = ce.Arguments
-			} else {
-				p.errorf(callTok, "accfg01g", "E_AC_CONFIG_ONLY",
-					"expected 'it.%s(...)' arguments", item.Key)
-			}
-			item.IsCall = true
-		default:
-			p.errorf(p.currentToken, "accfg01h", "E_AC_CONFIG_ONLY",
-				"expected '=' or '(' after 'it.%s'", item.Key)
-			p.skipToStatementEnd()
-			return append(items, item)
-		}
-		items = append(items, item)
-		for p.currentToken.Type == lexer.NEWLINE || p.currentToken.Type == lexer.SEMICOLON {
-			p.nextToken()
-		}
-	}
-	if p.currentToken.Type == lexer.RBRACE {
-		p.nextToken()
-	}
-	_ = openTok
-	return items
-}
-
-// parseEntityDeclStatement 解析顶层实体模板：
-//
-//	pool = actor(meta = ctr{ n: 0 }, register = 'pool')
-//
-// 只剩 `actor` 一种实体模板：`coroutine` 自 2026-12-09 起是普通绑定。
-//
-// 调用前提（parseStatement 判过）：current=IDENT、peek='='、look(1) 是
-// `actor`、look(2) 是 `(`。所以这里可以放心按固定形状推进。
-func (p *Parser) parseEntityDeclStatement() Statement {
-	tok := p.currentToken
-	stmt := &EntityDeclStatement{
-		Token: tok,
-		Name:  &Identifier{Token: tok, Value: tok.Literal},
-	}
-	p.nextToken() // '='
-	p.nextToken() // kind
-	stmt.Kind = p.currentToken.Literal
-	p.nextToken() // '('
-	p.nextToken() // 第一个键（或 ')' / 换行）
-	for p.currentToken.Type == lexer.NEWLINE {
-		p.nextToken()
-	}
-	for p.currentToken.Type != lexer.RPAREN && p.currentToken.Type != lexer.EOF {
-		if p.currentToken.Type != lexer.IDENT {
-			p.errorf(p.currentToken, "entcfg1b", "E_ENTITY_UNKNOWN_CONFIG",
-				"expected a config key in '%s(...)'", stmt.Kind)
-			p.skipToStatementEnd()
-			return stmt
-		}
-		item := &EntityConfigItem{Token: p.currentToken, Key: p.currentToken.Literal}
-		p.nextToken()
-		if p.currentToken.Type != lexer.ASSIGN {
-			p.errorf(p.currentToken, "entcfg1c", "E_ENTITY_UNKNOWN_CONFIG",
-				"expected '=' after '%s' in '%s(...)'", item.Key, stmt.Kind)
-			p.skipToStatementEnd()
-			return stmt
-		}
-		p.nextToken()
-		p.ctx.push(CTX_EXPR)
-		item.Value = p.parseExpression(LOWEST)
-		p.ctx.pop()
-		stmt.Config = append(stmt.Config, item)
-		for p.currentToken.Type == lexer.NEWLINE {
-			p.nextToken()
-		}
-		if p.currentToken.Type == lexer.COMMA {
-			p.nextToken()
-			for p.currentToken.Type == lexer.NEWLINE {
-				p.nextToken()
-			}
-		}
-	}
-	if p.currentToken.Type == lexer.RPAREN {
-		p.nextToken()
-	}
-	return stmt
+	return nil
 }
 
 // parseAwaitGroupStatement 解析 `awy { ... }` 协程组（新语法）。
@@ -3162,6 +2917,8 @@ func (p *Parser) parseBlockStatement() *BlockStatement {
 	// propagateBlockScopedOverflow）。
 	// 行注解語意：獨立的 `#{overflow=...}` 只作用於其緊跟的下一條陳述。
 	p.applyLineOverflowAnnotations(block)
+	// #{timeout = <ms>} 行注解：緊跟其後的 co 語句拿到 per-spawn deadline。
+	p.applyLineTimeoutAnnotations(block)
 
 	// 遺留的區塊級傳播（僅遷移/校驗工具啟用）。
 	if p.LegacyBlockOverflowPropagation {

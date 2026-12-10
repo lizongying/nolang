@@ -155,11 +155,93 @@ t-leave-nested = () {
     runner.is-true(fs.read-file('/tmp/no-life-leave.txt').to-str() == 'LiLo', 'leave: 內層先於外層（Li Lo）')
 }
 
+; 7. break 提前跳出循環：塊尾 leave 排在 break 之後、已不可達，
+;    必須在 break 之前補 —— 少了這段，資源在跳出路徑上靜默不關閉
+...
+
+t-leave-break = () {
+    fs.write-file('/tmp/no-life-leave.txt', ''.to-bytes())
+
+    !! {
+        a = fin{
+            tag: 'B'
+        }
+        break
+    }
+
+    runner.is-true(fs.read-file('/tmp/no-life-leave.txt').to-str() == 'LB', 'leave: break 前觸發')
+}
+
+; 8. continue：每一輪都要 leave（不是只在循環結束時補一次）
+...
+
+t-leave-continue = () {
+    fs.write-file('/tmp/no-life-leave.txt', ''.to-bytes())
+
+    k <- [0..2): {
+        a = fin{
+            tag: 'c'
+        }
+        continue
+    }
+
+    runner.is-true(fs.read-file('/tmp/no-life-leave.txt').to-str() == 'LcLc', 'leave: continue 每輪觸發（Lc Lc）')
+}
+
+; 9. 反向保護：break 只跳出循環，循環**外**宣告的資源還在用，
+;    不得被提前 leave（那比漏關更糟）
+...
+
+t-leave-break-outer-alive = () {
+    fs.write-file('/tmp/no-life-leave.txt', ''.to-bytes())
+
+    o = fin{
+        tag: 'o'
+    }
+
+    !! {
+        a = fin{
+            tag: 'i'
+        }
+        break
+    }
+
+    ; 此刻只有內層跑過 leave；o 仍在作用域內（函式結尾才會 LiLo）
+    runner.is-true(fs.read-file('/tmp/no-life-leave.txt').to-str() == 'Li', 'leave: break 不提前 leave 循環外資源')
+}
+
+; 10. 嵌套循環：內層 break 只 leave 到內層循環體，不得波及外層
+...
+
+t-leave-break-inner-only = () {
+    fs.write-file('/tmp/no-life-leave.txt', ''.to-bytes())
+
+    !! {
+        outer = fin{
+            tag: 'O'
+        }
+        !! {
+            inner = fin{
+                tag: 'I'
+            }
+            break
+        }
+
+        ; 內層 break 只關 inner；outer 還活著
+        runner.is-true(fs.read-file('/tmp/no-life-leave.txt').to-str() == 'LI', 'leave: 嵌套 break 只 leave 內層')
+        break
+    }
+}
+
 runner.test('leave at block end', t-leave-block-end)
 runner.test('leave reverse order', t-leave-reverse)
 runner.test('leave before return', t-leave-before-return)
 runner.test('leave-only type', t-leave-only)
 runner.test('leave injected for inferred', t-leave-inferred)
 runner.test('leave nested blocks', t-leave-nested)
+runner.test('leave before break', t-leave-break)
+runner.test('leave on continue', t-leave-continue)
+runner.test('leave not early on break', t-leave-break-outer-alive)
+runner.test('leave inner loop only', t-leave-break-inner-only)
 
 total = runner.summary()

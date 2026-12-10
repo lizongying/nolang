@@ -1,0 +1,870 @@
+; ipc — 进程间字节通道（任务模型的唯一通信载体）
+;
+; 这里只有一种对象：**端点**（一条可读可写的字节队列的一端），以及围绕它的
+; 几个动词。没有句柄、没有类型参数、没有 schema、没有版本协商 —— 载荷就是
+; `[]byte`，编解码是调用方的事。
+;
+; 为什么收得这么狠：上一代（`#{actor}` + 方法即消息）为了让「跨进程调用看起来
+; 像本地调用」，建了帧头、类型化状态、世代号、节点路由、hop 计数一整套机器，
+; 代价是任何一次协议演进都要同时改两端。字节通道不做这个承诺，于是也不欠这笔债。
+; 要结构化数据就用 `json` / `noml`，要在上面做 RPC 就自己写一层 —— 那一层是
+; 应用的事，不是语言的事。
+;
+; 两种端点，两套帧，各一条实现：
+;
+;   `ipc.pair()`      本地 `SOCK_DGRAM` socketpair。**一次 write = 一条消息**，
+;                     内核保边界。多个读者共用同一端时，内核保证每条消息只交给
+;                     恰好一个读者 —— 这就是「抢单」（race）的全部实现，不需要
+;                     任何仲裁者。上限 `MAX-MSG`。
+;
+;   `ipc.listen/dial` TCP 或 Unix stream。**没有消息边界**，所以自己带 4 字节
+;                     小端长度前缀。一条链路只允许一个发送方：两条 write 之间
+;                     插进别人的 write，帧就拼错了。
+;
+; 状态码而不是 bool：超时与对端关闭必须分开。轮询循环里把两者都当「还没有」
+; 是最典型的挂死写法 —— 对端已经走了，循环却永远等下去。
+
+# std/net
+# std/os
+
+; 收到一条消息，正常结束
+OK = 0
+
+; 超时时间内没有任何消息
+TIMEOUT = 1
+
+; 对端已关闭（读到 EOF）
+CLOSED = 2
+
+; 参数错、描述符坏、帧损坏
+ERR = 3
+
+; 单条消息的字节上限
+;
+; 本地数据报的上限由内核定（Linux 约 208 KB），这里取 64 KB 是**发送侧**的
+; 自我约束：接收侧必须按这个上限备好缓冲区，而 `SOCK_DGRAM` 的读取一旦缓冲区
+; 不够就会**静默截断**（剩下的字节丢掉，调用方无从察觉）。所以两边用同一个
+; 上限，宁可拒发也不让消息悄悄少一截。
+;
+; stream 端点也用同一个上限：长度前缀是**不可信输入**，先卡上限再决定要不要
+; 为它分配内存。
+MAX-MSG = 65536
+
+; 端点种类：本地数据报对（`ipc.pair`）
+K-PAIR = 0
+
+; 端点种类：已连接的字节流（`ipc.accept` / `ipc.dial`）
+K-STREAM = 1
+
+; 端点种类：监听中的端点（`ipc.listen`），只能 `accept`，不能收发
+K-LISTEN = 2
+
+; 地址种类：`tcp://host:port`
+A-TCP = 1
+
+; 地址种类：`unix:///abs/path`
+A-UNIX = 2
+
+; ep: 一个端点
+;
+; 失败与「已关闭」用同一个表示：`f < 0`。所以没有 `?ipc.ep` 要解包 —— `listen`
+; 绑不上端口时给你的就是一个失效端点，对它做任何事都安全地失败。这比 `nil`
+; 好用一个量级：调用方不必在每个动词前写一次 match。
+;
+; 值语义的小结构体：赋值会复制结构体，但复制出来的两个 `ep` 指向**同一个** fd。
+; 想给子进程一条新链路，用 `ipc.pair()` 取一对，不要把同一个端点发两遍。
+;
+; f: 底层描述符（负数表示失效或已关闭）
+; kind: K-PAIR / K-STREAM / K-LISTEN
+; [ep](#ipc.ep)
+ep {
+    f fd
+    kind i64
+}
+
+; _dead: 一个失效端点（内部）
+; e: f = -1 的端点
+; [ipc._dead](#ipc._dead)
+_dead = () (e ipc.ep) {
+    e = ep{}
+    e.f = -1
+}
+
+; _from-fd: 用现有描述符包一个端点（内部）
+; f: 描述符
+; kind: 端点种类
+; e: 包好的端点
+; [ipc._from-fd](#ipc._from-fd)
+_from-fd = (f fd, kind i64) (e ipc.ep) {
+    e = ep{}
+    e.f = f
+    e.kind = kind
+}
+
+; 打开端点的注册表
+;
+; 存在的唯一理由是 `fork` 继承：子进程起来时手里攥着父侧的**全部**描述符。
+; 不清理的话，父侧关掉的端点仍被兄弟进程持有一份，「对端已关闭」永远等不到；
+; race 的读者数也会偏多（每个孩子手里还多攥着别人的端点）。
+;
+; 所以 `ac` 的降糖是「子侧 `child-reset` + 父侧 `parent-drop`」一对：子侧关掉
+; 自己不用的，父侧关掉自己交出去的。两边都做完，一条链路的引用计数才回到 1。
+;
+; 注册表是模块级 owned 数组：`fork` 之后它随 CoW 复制一份，子进程读到的正好是
+; fork 那一刻的集合 —— 需要的就是这个视图，不需要任何序列化。
+;
+; 只登记 `ipc` 自己开出来的端点。用户自己的文件描述符关不掉也不该关。
+; [ipc._OPEN](#ipc._OPEN)
+_OPEN []fd
+
+; _track: 登记一个描述符（内部）
+; f: 描述符（负数忽略）
+; [ipc._track](#ipc._track)
+_track = (f fd) {
+    f >= 0 -> {
+        _OPEN.push(f)
+    }
+}
+
+; _remove: 从注册表移除一个描述符（内部）
+;
+; 必须真的移除而不是「留着等 close 失败就算数」：fd 号会被内核复用，父侧关掉
+; 5 之后新开的文件可能又拿到 5 —— 表里留着旧的 5，`child-reset` 就会去关一个
+; 无辜的文件。
+;
+; 重建整张表而不是原位删（`t[i] = v` 在全语言被禁用）；表只有几个元素。
+;
+; f: 描述符
+; was: 移除前它确实在表里（false = 早就不在了，调用方不要再 close）
+; [ipc._remove](#ipc._remove)
+_remove = (f fd) (was bool) {
+    was = false
+    n = _OPEN.len()
+    keep []fd = with-cap(n)
+    i <- [0..n): {
+        _OPEN[i]: {
+            ok -> {
+                g = it
+                {
+                    g == f -> {
+                        was = true
+                    }
+
+                    -> {
+                        keep.push(g)
+                    }
+                }
+            }
+
+            nil || err -> {
+            }
+        }
+    }
+
+    _OPEN = keep
+}
+
+; _keep-has: keep 集合里有没有这个描述符（内部）
+;
+; 按 `f` 比而不是按 `ep` 比：`ep` 是值语义结构体，同一个 fd 可以有多个副本
+; （`e2 = e1` 之后两份都指向同一个内核对象）。
+;
+; eps: 保留集
+; f: 描述符（负数直接 false —— 失效端点不该「匹配」别的失效端点）
+; yes: 在集合里
+; [ipc._keep-has](#ipc._keep-has)
+_keep-has = (eps []ipc.ep, f fd) (yes bool) {
+    yes = false
+    f < 0 -> return
+    n = eps.len()
+    i <- [0..n): {
+        one = _dead()
+        eps[i]: {
+            ok -> one = it
+
+            nil || err -> {
+            }
+        }
+
+        one.f == f -> {
+            yes = true
+        }
+    }
+}
+
+; child-reset: **子进程**起来第一件事（义务 ①）
+;
+; 关掉注册表里所有不在 keep 里的端点，然后把注册表本身重建成保留集。
+;
+; 在 fork 之后、跑提升函数之前调用，且只在子进程里调用。父进程调它等于
+; 自杀：父侧还等着这些端点收消息。
+;
+; keep: 这个子进程要用的端点（就是 `ac` 块捕获到的那些）
+; closed: 真的关掉了几个
+; [ipc.child-reset](#ipc.child-reset)
+child-reset = (keep []ipc.ep) (closed i64) {
+    closed = 0
+    n = _OPEN.len()
+    kept []fd = with-cap(n)
+    i <- [0..n): {
+        _OPEN[i]: {
+            ok -> {
+                f = it
+                f >= 0 -> {
+                    {
+                        _keep-has(keep, f) -> {
+                            kept.push(f)
+                        }
+
+                        -> {
+                            r = net.close(f)
+                            r == 0 -> closed = _inc(closed)
+                        }
+                    }
+                }
+            }
+
+            nil || err -> {
+            }
+        }
+    }
+
+    _OPEN = kept
+}
+
+; parent-drop: **父进程** fork 之后交出端点（义务 ①的另一半）
+;
+; 子进程拿到的 fd 是它在 fork 那一刻的副本；父侧手里这份已经没有用了，留着
+; 只会让「对端关闭」永远检测不到 —— 一条链路的引用计数本该是 1。
+;
+; 关掉之后父侧那个 `ep` 副本就悬空了（`f` 还是旧值，内核已经收回）。所以
+; `ac` 的降糖把被捕获的端点当**移动**语义用：交出去之后不该再碰。
+; 手写代码里要自己记住这一点。
+;
+; keep: 交出去的端点
+; dropped: 真的关掉了几个（重复的 `ep` 副本只关一次）
+; [ipc.parent-drop](#ipc.parent-drop)
+parent-drop = (keep []ipc.ep) (dropped i64) {
+    dropped = 0
+    n = keep.len()
+    i <- [0..n): {
+        one = _dead()
+        keep[i]: {
+            ok -> one = it
+
+            nil || err -> {
+            }
+        }
+
+        f = one.f
+        f >= 0 -> {
+            was = _remove(f)
+            was -> {
+                r = net.close(f)
+                r == 0 -> dropped = _inc(dropped)
+            }
+        }
+    }
+}
+
+; pair: 建一对**本地**端点
+;
+; 两端都能读能写。典型用法：父侧留 `a`，把 `b` 交给 `ac` 起来的孩子；
+; 想开一个 3 个 worker 的抢单队列，就把**同一个** `b` 交给三个孩子 ——
+; 内核保证每条消息只到一个。
+;
+; 失败时两端都是失效端点（不是一死一活：拿到半对端点没有意义）。
+;
+; a: 本端（失效时 f < 0）
+; b: 对端（失效时 f < 0）
+; [ipc.pair](#ipc.pair)
+pair = () (a ipc.ep, b ipc.ep) {
+    a = _dead()
+    b = _dead()
+    fa, fb = net.socketpair-dgram()
+    fa < 0 -> return
+    a = _from-fd(fa, K-PAIR)
+    b = _from-fd(fb, K-PAIR)
+    _track(fa)
+    _track(fb)
+}
+
+; listen: 在本机开一个监听端点
+;
+; 地址：`tcp://0.0.0.0:7000`、`tcp://127.0.0.1:7000`、`unix:///abs/path`。
+; 只支持 ASCII 的 IPv4 / 主机名 —— IPv6 字面量（`[::1]:7000`）暂不支持。
+;
+; 不做认证、不做加密、不自动重连。明文 TCP 只该用在可信网络；要加密就套
+; `net/tls`，要重连就在 `dial` 外面自己循环。
+;
+; addr: 监听地址
+; e: 监听端点（只能 `accept`；绑定失败时 f < 0）
+; [ipc.listen](#ipc.listen)
+listen = (addr str) (e ipc.ep) {
+    e = _dead()
+    k2, h2, p2, pa2, pok = _parse-addr(addr)
+    ! pok -> return
+    {
+        k2 == A-TCP -> {
+            f = net.net-listen(h2, p2)
+            f < 0 -> return
+            e = _from-fd(f, K-LISTEN)
+            _track(f)
+        }
+
+        k2 == A-UNIX -> {
+            f = net.unix-listen(pa2)
+            f < 0 -> return
+            e = _from-fd(f, K-LISTEN)
+            _track(f)
+        }
+    }
+}
+
+; accept: 接一条连上来的链路
+;
+; `timeout-ms`：-1 永久等，0 只轮询。不在这里读超时 —— 对监听 fd 设 SO_RCVTIMEO
+; 只影响 `recv(2)`，**不会**让 `accept(2)` 超时（macOS 实测照旧阻塞），所以先
+; poll 再 accept。
+;
+; l: 监听端点
+; timeout-ms: 等待毫秒（-1 永久，0 只轮询）
+; c: 新链路（K-STREAM；超时或失败时 f < 0）
+; [ipc.accept](#ipc.accept)
+accept = (l ipc.ep, timeout-ms i64) (c ipc.ep) {
+    c = _dead()
+    l.f < 0 -> return
+    l.kind != K-LISTEN -> return
+    r = _wait(l.f, timeout-ms)
+    r != 1 -> return
+    f = net.net-accept(l.f)
+    f < 0 -> return
+    c = _from-fd(f, K-STREAM)
+    _track(f)
+}
+
+; dial: 连到一个监听端点
+;
+; connect(2) 是阻塞的：目标不可达时要等到内核超时。第一批不做非阻塞 connect
+; 的时限控制 —— 需要时限就在 `dial` 外面用进程级超时兜住。
+;
+; addr: 目标地址（`tcp://host:port` 或 `unix:///abs/path`）
+; c: 已连接的链路（K-STREAM；失败时 f < 0）
+; [ipc.dial](#ipc.dial)
+dial = (addr str) (c ipc.ep) {
+    c = _dead()
+    k2, h2, p2, pa2, pok = _parse-addr(addr)
+    ! pok -> return
+    {
+        k2 == A-TCP -> {
+            f = net.net-dial(h2, p2)
+            f < 0 -> return
+            c = _from-fd(f, K-STREAM)
+            _track(f)
+        }
+
+        k2 == A-UNIX -> {
+            f = net.unix-dial(pa2)
+            f < 0 -> return
+            c = _from-fd(f, K-STREAM)
+            _track(f)
+        }
+    }
+}
+
+; send: 往这一端写一条消息
+;
+; 语义由**对端的读者数**决定，不由这次调用决定：
+;   - 对端只有 1 个读者：点对点。
+;   - 对端被 N 个读者继承（N 个 `ac` 孩子抓到同一个端点）：恰好一个拿到。
+;
+; 所以没有 `to` / `any` 两个动词 —— 它们是同一个 write，区别在布线，不在调用。
+;
+; 本地端点**不接受空载荷**：`SOCK_DGRAM` 的读取用 0 字节表示「对端关闭」，
+; 一条合法的空消息会让这两个事件撞在一起，CLOSED 就永远判不出来。stream 端点
+; 有长度前缀，空消息（长度 0）是合法的，照发。
+;
+; 这是**阻塞**调用，没有背压、没有队列 API：一次写超过内核缓冲时，发送方会一直
+; 等到接收方腾出空间。单线程程序里「自己发、自己随后收」的大载荷因此会自锁 ——
+; 发送方等缓冲、接收方在同一根线程上等发送方。要写大载荷就得有真并发的读者
+; （另一个进程，或一个不会被发送方挡住的线程）。这不是 ipc 的缺陷，是同步
+; 字节通道的必然：想让发送方永不阻塞，就得在中间放一个队列，那就是再来一套
+; 泵与背压。
+;
+; e: 端点
+; body: 载荷（`str` 隐转）
+; yes: true=整条写出去了
+; [ipc.send](#ipc.send)
+send = (e ipc.ep, body []byte) (yes bool) {
+    yes = false
+    f = e.f
+    k = e.kind
+    f < 0 -> return
+    k == K-LISTEN -> return
+    n = body.len()
+    n > MAX-MSG -> return
+    k == K-PAIR && n <= 0 -> return
+    {
+        k == K-PAIR -> {
+            s = str.from-bytes(body)
+            w = net.net-send(f, s, n)
+            yes = w == n
+        }
+
+        -> {
+            yes = _send-frame(f, body)
+        }
+    }
+}
+
+; recv: 收一条消息
+;
+; 返回 `[]byte` 而不是 `str`：消息可能不是文本，转成 `str` 会在第一次遇到
+; 非法 UTF-8 时误导调用方。
+;
+; e: 端点
+; timeout-ms: 等待毫秒（-1 永久，0 只轮询）
+; body: 收到的载荷（`st != OK` 时为空）
+; st: OK / TIMEOUT / CLOSED / ERR
+; [ipc.recv](#ipc.recv)
+recv = (e ipc.ep, timeout-ms i64) (body []byte, st i64) {
+    body = []
+    st = ERR
+    f = e.f
+    k = e.kind
+    f < 0 -> return
+    k == K-LISTEN -> return
+    r = _wait(f, timeout-ms)
+    r == 0 -> {
+        st = TIMEOUT
+        return
+    }
+
+    r < 0 -> return
+    {
+        k == K-PAIR -> {
+            b2, s2 = _recv-dgram(f)
+            body = b2
+            st = s2
+        }
+
+        -> {
+            b2, s2 = _recv-frame(f)
+            body = b2
+            st = s2
+        }
+    }
+}
+
+; all: 广播 —— 对一组端点各写一条
+;
+; 等价于用户自己 `for` 一遍，收在这里是为了给「一条失败算不算整体失败」一个
+; 统一答案：**继续发剩下的，返回成功条数**。调用方自己比 `sent` 与长度。
+;
+; 本地与跨机器都适用：它就是 N 次 `send`，不是某种组播。
+;
+; eps: 目标端点
+; body: 载荷
+; sent: 成功写出的条数
+; [ipc.all](#ipc.all)
+all = (eps []ipc.ep, body []byte) (sent i64) {
+    sent = 0
+    i <- [0..eps.len()): {
+        one = _dead()
+        eps[i]: {
+            ok -> one = it
+
+            nil || err -> {
+            }
+        }
+
+        sok = send(one, body)
+        sok -> {
+            sent = _inc(sent)
+        }
+    }
+}
+
+; ep.close: 关掉这一端
+;
+; 是**方法**而不是 `ipc.close(e)`：关闭要改调用方手里那个副本的 `f`，否则
+; 第二次关闭会去关一个已经还给内核的描述符号 —— 那个号码可能已经属于别人。
+; 方法把 `self` 当出参写回，`e.close()` 之后 `e.f` 就是 -1，重复调用是空操作。
+;
+; `unix://` 监听端点关闭后 socket 文件留在原地；下次 `listen` 同一个路径会先
+; unlink 再 bind，所以残留文件不影响复用。
+;
+; yes: true=真的关掉了一个打开的描述符
+; [ep.close](#ipc.ep.close)
+ep.close = () (self, yes bool) {
+    yes = false
+    f = .f
+    f < 0 -> return
+    _ = _remove(f)
+    r = net.close(f)
+    r == 0 -> {
+        .f = -1
+        yes = true
+    }
+}
+
+; _inc: x + 1，溢出回绕（内部）
+;
+; 单独封一层是为了绕开 vet 的 `15w45dqk`：`#{overflow=wrap}` 只改溢出时取的值，
+; **结果型别仍是 `?i64`**，写进已声明 i64 的结果位就会被 vet 指出来（build 不报）。
+; 在函数里显式解包一次，调用点就干净了 —— 与 `actor-stats.inc` 同一手法。
+;
+; x: 原值
+; y: x + 1
+; [ipc._inc](#ipc._inc)
+_inc = (x i64) (y i64) {
+
+    #{overflow=wrap}
+    y = x + 1: {
+        ok -> it
+
+        -> x
+    }
+}
+
+; _parse-addr: 把地址拆成种类 + 主机/端口或路径（内部）
+;
+; 主机与端口都在**字节**层面切（`find-byte-from` / `slice`）：地址是 ASCII，
+; 两种下标一致；路径按码点算，非 ASCII 路径也能用。
+;
+; addr: 地址串
+; ak: A-TCP / A-UNIX（失败为 0）
+; host: TCP 主机部分
+; port: TCP 端口
+; path: Unix 路径
+; yes: 解析成功
+; [ipc._parse-addr](#ipc._parse-addr)
+_parse-addr = (addr str) (ak i64, host str, port i64, path str, yes bool) {
+    ak = 0
+    host = ''
+    port = 0
+    path = ''
+    yes = false
+    addr.starts-with('tcp://') -> {
+        rest = addr.slice(6, addr.len())
+        pos = rest.find-byte-from(':', 0)
+        pos <= 0 -> return
+        host = rest.slice(0, pos)
+        ps = rest.slice(pos + 1, rest.len())
+        pv = ps.to-i64()
+        pv: {
+            ok -> {
+                p = it
+                p > 0 -> {
+                    p <= 65535 -> {
+                        port = p
+                        ak = A-TCP
+                        yes = true
+                    }
+                }
+            }
+
+            nil || err -> {
+            }
+        }
+    }
+
+    addr.starts-with('unix://') -> {
+        path = addr.slice(7, addr.len())
+        path.len-bytes() > 0 -> {
+            ak = A-UNIX
+            yes = true
+        }
+    }
+}
+
+; 分段等待的粒度（毫秒）
+;
+; 为什么不能一次 `poll` 到底：darwin 上 `AF_UNIX` + `SOCK_DGRAM` 的
+; **「对端退出」不是可唤醒事件** —— 进程调用 `poll` 进入等待之后，对端那几秒
+; 里才退出，`poll` 照样睡满超时；只有**下一次**进入 `poll` 才看得见。
+;
+; 实测（`tmp/b-probe4`，两个真进程）：
+;   A. 先等子进程退出、再 poll ⇒ 立即就绪（0）
+;   B. poll 已经睡着、子进程 200ms 后退出 ⇒ 睡满 2000ms 才超时（-1）
+;
+; 差别不是「谁先谁后」，而是**等待是不是已经进去了**。于是一个阻塞的
+; `recv(-1)` 会永久挂在一条早已没人写的端点上 —— 症状是「应用挂住」，不是
+; 报错，最难归因的那一类。
+;
+; 所以阻塞等待一律分段醒来重查。代价是空闲的 `recv` 每 50ms 醒一次（一次
+; `poll` 系统调用，不做任何事）；换来的是「对端走了」最迟一个段就能看见。
+;
+; stream 端点理论上 EOF 会让 poll 立即就绪，但同一段等待代码没有理由分两套，
+; 而且跨机器链路的断开同样可能只在下次重查时可见。
+POLL-SLICE = 50
+
+; _wait: 等一个描述符可读（内部）
+;
+; 分段轮询，判据见 `POLL-SLICE` 的注释。`timeout-ms` 仍是**总时限**：
+; 负数永久、0 只探一次、正数最多等这么久。
+;
+; f: 描述符
+; timeout-ms: 总等待毫秒（<0 永久）
+; r: 1=可读, 0=超时, -1=错误
+; [ipc._wait](#ipc._wait)
+_wait = (f fd, timeout-ms i64) (r i64) {
+    r = -1
+    fds []i64 = with-cap(1)
+    fds.push(f)
+    evs []i64 = with-cap(1)
+    evs.push(net.POLLIN)
+
+    left = timeout-ms
+    going = true
+    (going) {
+        step = POLL-SLICE
+        left >= 0 && left < POLL-SLICE -> {
+            step = left
+        }
+
+        idx, _ = net.poll(fds, evs, step)
+        {
+            idx >= 0 -> {
+                r = 1
+                going = false
+            }
+
+            idx == -1 -> {
+                left < 0 -> {
+                    ; 永久等待：这一段睡完接着等
+                }
+
+                -> {
+                    left = _sub(left, step)
+                    left <= 0 -> {
+                        r = 0
+                        going = false
+                    }
+                }
+            }
+
+            -> {
+                r = -1
+                going = false
+            }
+        }
+    }
+}
+
+; _sub: a - b，溢出回绕（内部）
+;
+; 与 `_inc` 同一手法：`#{overflow=wrap}` 只改溢出时的取值，结果型别仍是
+; `?i64`，写进已声明 i64 会被 vet 指出来（`15w45dqk`）。
+;
+; a: 被减数
+; b: 减数
+; d: 差
+; [ipc._sub](#ipc._sub)
+_sub = (a i64, b i64) (d i64) {
+
+    #{overflow=wrap}
+    d = a - b: {
+        ok -> it
+
+        -> 0
+    }
+}
+
+; _take: 取 str 的前 k 个**字节**（内部）
+;
+; 不能用 `slice(a, b)`：那是码点偏移，二进制载荷里一旦出现 >= 0x80 的字节就会
+; 切错位置 —— ASCII 测试永远发现不了。
+;
+; s: 源
+; k: 字节数
+; out: 取出的字节（越界或 k <= 0 时为空）
+; [ipc._take](#ipc._take)
+_take = (s str, k i64) (out []byte) {
+    out = []
+    s.slice-bytes(0, k): {
+        ok -> out = it
+
+        nil || err -> {
+        }
+    }
+}
+
+; _send-frame: 长度前缀 + 载荷，一次 write（内部）
+;
+; 必须一次 write：两条 write 之间有别的写者插进来，帧就拼错了。所以先在内存里
+; 拼好整条，而不是「先写头再写体」。
+;
+; f: 描述符
+; body: 载荷
+; yes: 是否全部写出
+; [ipc._send-frame](#ipc._send-frame)
+_send-frame = (f fd, body []byte) (yes bool) {
+    yes = false
+    n = body.len()
+
+    #{overflow=wrap}
+    raw []byte = with-cap(n + 4)
+    raw.push(n & 0xff)
+    raw.push((n >> 8) & 0xff)
+    raw.push((n >> 16) & 0xff)
+    raw.push((n >> 24) & 0xff)
+    raw.extend(body)
+    s = ''
+    raw.to-str(): {
+        ok -> s = it
+
+        nil || err -> return
+    }
+    yes = _write-all(f, s)
+}
+
+; _write-all: 把 s 全部写到 f（内部）
+;
+; 部分写是 socket 的常态，不是错误；只有 0 或负数才算断了。
+;
+; f: 描述符
+; s: 要写出的字节
+; yes: 是否全部写出
+; [ipc._write-all](#ipc._write-all)
+_write-all = (f fd, s str) (yes bool) {
+    yes = false
+    n = s.len-bytes()
+    n <= 0 -> {
+        yes = true
+        return
+    }
+    sent = 0
+    (sent < n) {
+        piece str = ''
+        s.slice-bytes(sent, n): {
+            ok -> piece = str.from-bytes(it)
+
+            nil || err -> return
+        }
+        w = net.net-send(f, piece, piece.len-bytes())
+        w <= 0 -> return
+
+        #{overflow=wrap}
+        sent = sent + w
+    }
+    yes = true
+}
+
+; _read-n: 读满 n 字节（内部）
+;
+; 短读不是错误：一次 `recv` 只给 3 字节很正常。只有 k <= 0（EOF / 错误）才终止，
+; 此时 `got < n`，调用方必须自己判断这是「半帧」还是「还没来」。
+;
+; f: 描述符
+; n: 期望字节数
+; out: 读到的字节（可能短于 n）
+; got: 实到字节数
+; [ipc._read-n](#ipc._read-n)
+_read-n = (f fd, n i64) (out []byte, got i64) {
+    out = []
+    got = 0
+    n <= 0 -> return
+    out = with-cap(n)
+    tmp str = with-len(n)
+    remaining = n
+    (remaining > 0) {
+        k = net.net-recv(f, tmp, remaining)
+        k <= 0 -> return
+        out.extend(_take(tmp, k))
+
+        #{overflow=wrap}
+        remaining = remaining - k
+        got = got + k
+    }
+}
+
+; _recv-dgram: 收一条数据报（内部）
+;
+; 一次 `recv`，不循环 —— 循环会把下一条消息当成本条的后半截。
+;
+; f: 描述符
+; body: 载荷
+; st: OK / CLOSED / ERR
+; [ipc._recv-dgram](#ipc._recv-dgram)
+_recv-dgram = (f fd) (body []byte, st i64) {
+    body = []
+    st = ERR
+    tmp str = with-len(MAX-MSG)
+    k = net.net-recv(f, tmp, MAX-MSG)
+    {
+        k == 0 -> st = CLOSED
+
+        k < 0 -> st = _read-errno()
+
+        k > 0 -> {
+            body = _take(tmp, k)
+            st = OK
+        }
+    }
+}
+
+; _read-errno: 把一次失败的读归到 CLOSED 还是 ERR（内部）
+;
+; 数据报 socketpair 上「读失败」几乎只有一个成因：对端关了（内核给
+; ECONNRESET / ENOTCONN / EPIPE，三者的编号在 darwin 与 linux 上不同，
+; 所以这里列全部六个值）。其余 errno 当真的错。
+;
+; 实测（macOS，12-09）：关掉一端之后对端 `poll` 仍报可读，`recv` 返回 -1。
+; 所以「对端走了」在本地端点上表现为**读失败**，不是 EOF —— 这一点与 stream
+; 端点（读到 0 字节）不同，两边都要能报 CLOSED 就必须各写各的判据。
+;
+; st: CLOSED / ERR
+; [ipc._read-errno](#ipc._read-errno)
+_read-errno = () (st i64) {
+    st = ERR
+    e = os.get-errno()
+    {
+        e == 32 -> st = CLOSED
+
+        e == 54 -> st = CLOSED
+
+        e == 104 -> st = CLOSED
+
+        e == 57 -> st = CLOSED
+
+        e == 107 -> st = CLOSED
+    }
+}
+
+; _recv-frame: 收一帧（长度前缀 + 载荷）（内部）
+;
+; 长度前缀是**不可信输入**：先卡 `MAX-MSG` 再分配。半帧（对端在载荷中途退出）
+; 按 CLOSED 报，不按 ERR —— 「对面走了」和「帧本身坏了」是不同的故障。
+;
+; f: 描述符
+; body: 载荷
+; st: OK / CLOSED / ERR
+; [ipc._recv-frame](#ipc._recv-frame)
+_recv-frame = (f fd) (body []byte, st i64) {
+    body = []
+    st = ERR
+    h, hgot = _read-n(f, 4)
+    hgot == 0 -> {
+        st = CLOSED
+        return
+    }
+
+    hgot < 4 -> return
+    ln = h.load-le-u32(0)
+    ln < 0 -> return
+    ln > MAX-MSG -> return
+    ln == 0 -> {
+        st = OK
+        return
+    }
+
+    b2, got = _read-n(f, ln)
+    got < ln -> {
+        st = CLOSED
+        return
+    }
+
+    body = b2
+    st = OK
+}

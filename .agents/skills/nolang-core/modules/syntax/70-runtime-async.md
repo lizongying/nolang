@@ -2,54 +2,65 @@
 
 > 视图切分自原 `nolang-syntax/SKILL.md`，正文未改写；索引与加载判据见 [`../m10-syntax.md`](../m10-syntax.md)。
 
-### Coroutine groups: `awy { ... }` + `co`
+### Coroutine groups: `awy { ... }` + anonymous `co`
 
-Nolang has **one** surface form for concurrency: a coroutine group introduced by
-`awy`, containing `co <call>` statements. `run` is no longer a keyword (it is a
-plain identifier), `awy <handle>` is gone, and a bare `{ ... }` block is no
-longer a coroutine group. `co` **outside** an `awy { ... }` group is a compile
-error (`E_CO_OUTSIDE_GROUP`).
+`awy { ... }` is the only construct that opens a coroutine group. Inside it,
+**exactly two anonymous shapes are allowed** (2026-12-10):
 
 ```no
-worker = (n i64) (r i64) {
-    #{overflow=wrap}
-    r = n + 1
-}
-
-awy {
-    r1 = co worker(1)
-    r2 = co worker(2)
-}
-print(r1.to-str() + ' ' + r2.to-str())
+co worker(ch, 1)     ; spawn an existing function
+co { ch <- 7 }       ; spawn an inline block
 ```
 
-The group awaits every `co` at its end, so `r1`/`r2` are result values inside the
-enclosing scope — never opaque task handles. Under the hood the compiler still
-uses `KRun`/`KAwait` and `OpRun`/`OpAwait`, but those are lowering artifacts and
-must not appear in source.
+`co` has **no result value** and **no user-visible name**. Tasks exchange results
+or control through channels (`chan[T]` / `ipc` for cross-process):
 
-Rules:
+```no
+worker = (out chan[i64], n i64) {
+    out <- n + 1
+}
 
-- **`co` is colorless.** You write the uncolored name `worker`; the compiler
-  synthesizes a `worker-async` variant and retargets the spawn at it. There is
-  no `go` keyword, and no `-async` suffix in application code.
-- **Transitivity.** If a function calls an async function internally (e.g.
-  `worker` contains `awy { c = co child(n) }`), then `worker` is itself
-  monomorphized into `worker-async`; async coloring propagates up the call chain.
-- **Degradation.** If a later `co` in the group reads a variable bound by an
-  earlier one, that earlier task is awaited right there and the rest of the
-  group becomes sequential. Dependencies are transitive.
-- **Barriers.** Any statement in the group that is not a `co` binding (plain
-  assignment, `print`, loop, `if`, …) is a barrier: every task still in flight
-  is awaited before it runs.
-- **A function body is NOT a group.** Only `awy { ... }` introduces one;
-  function bodies, `if` arms and loop bodies do not. A `co` there is rejected.
-- **A discarded result is still awaited.** `awy { co side(5) }` spawns *and*
-  awaits, so no task is left running at scope exit.
+t = () {
+    ch chan[i64] = with-cap(2)
+    awy {
+        co worker(ch, 1)
+        co { ch <- 7 }
+    }
+    ; read both values from ch here
+}
+```
+
+- 🔴 `co <name> ...` is **disabled** (`c0nm1a1a`). Do not bind a task to a
+  config by name; pass the result through a channel. The `coroutine(...)` config
+  struct was **deleted** (the old spelling is now an undefined identifier).
+- **Per-task timeout**: `#{timeout = <ms>}` is a line annotation placed directly
+  above a `co` or `ac` statement. It writes a deadline at that spawn only; the
+  task observes expiry at its own `it.cancelled()` check point (`it` is the
+  in-group task context, same layer as `it.id()`; equivalent to
+  `async.cancelled()`). Cooperative, not preemptive — the compiler never
+  force-cancels or wakes a parked task. Omitting it (or `0`) means no deadline.
+  `co` stores the deadline on the task handle; `ac` forks a process and stores it
+  in the child's process-local global (the parent only has a pid). Same surface
+  semantics, different storage.
+- `run` is no longer a keyword; `awy <handle>` is gone; a bare `{ ... }` block is
+  not a group. `co` outside an `awy { ... }` group is `E_CO_OUTSIDE_GROUP`.
+- **Colorless.** Write `worker`; the compiler synthesizes `worker-async` and
+  retargets the spawn. No `go` keyword, no `-async` suffix in application code.
+- **Transitivity.** If a function itself spawns (e.g. `worker` contains
+  `awy { co child(...) }`), it is monomorphized into `worker-async` too.
+- **Barriers.** Any statement in the group that is not a `co` (plain assignment,
+  `print`, loop, `if`, …) awaits all in-flight tasks before it runs.
+- **A function body is NOT a group.** Only `awy { ... }` introduces one.
+- **Every `co` is awaited** at group end, including discarded spawns, so no task
+  outlives the group. Under the hood this is `KRun`/`KAwait` → `OpRun`/`OpAwait`;
+  those are lowering artifacts and must not appear in source.
 
 Cancellation: `cancelled()` remains usable **inside** a coroutine body as a
-cooperative self-check. `cancel(h)` is a low-level handle operation with no
-surface handle to pass under the new syntax; application code does not use it.
+cooperative self-check. The old `cancel-on-leave` config inserted `cancel` before
+the group-tail await and could silently drop tasks that had not been scheduled
+yet; it was removed. The group tail now only awaits. `cancel(h)` is a low-level
+handle operation with no surface handle; application code does not use it.
+
 ### JS Backend
 
 Nolang supports compiling `.no` source directly to JavaScript via the `--js` flag, bypassing the LLVM toolchain entirely. The JS backend uses **type erasure** — all Nolang type annotations (`int`/`str`/`bool`/`vec[T]`/`[N]T`/`?T`) are dropped in JS output; only runtime behavior is generated.

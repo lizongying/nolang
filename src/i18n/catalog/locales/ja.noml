@@ -294,6 +294,9 @@ tests ディレクトリ作成エラー: %v
   '8jsgdrcw': 'JS 生成エラー: %w'
   '8ndov8z0': 'net-dial: (host, port) が必要です'
   '8o5wqxi2': '左括弧を期待しましたが %s でした'
+  '8patkcyi': `
+import %q: '/' で始まるローカルパスは使用できません。workspace.noml に登録されたパッケージ名（例: 'nosql/src/ast'）を使用してください
+`
   '8r4nnper': '  no add nogit@lizongying/notools                   ホストは既定で github.com'
   '8r9be4h9': `
 ビルド済み: %s
@@ -344,23 +347,12 @@ tests ディレクトリ作成エラー: %v
   'a5247dgy': 'LLVM C API: IR 用のメモリバッファ作成に失敗しました'
   'a7ee394w': 'win-find-first-file: パス引数が必要です'
   'aazb9b1n': 'option（?T）ペイロードを option 構造体にインライン化するバイト閾値。option 構造体の全体サイズで判定（既定 264 = 1 バイトのタグ + 7 バイトのパディング + 256 バイトのペイロード、最小 16）。超えるペイロードはヒープにボックス化'
-  'accfg01a': '“ac” ブロックには設定だけを書けます（“it.meta = ...” / “it.register(...)”）。文はブロックの後に置いてください'
-  'accfg01b': '“ac%s” には設定ブロックの “it.meta = T{...}” か、それを与える actor テンプレートが必要です'
-  'accfg01c': '“it.meta” は状態リテラル（“it.meta = ctr{ n: 0 }”）を受け取ります。呼び出しは使えません'
-  'accfg01d': '“it.meta” は “ctr{n: 0}” のような状態リテラルでなければなりません'
-  'accfg01e': '“ac” 設定ブロックの “it” の後に “.” が必要です'
-  'accfg01f': '“it.” の後に設定キーが必要です'
-  'accfg01g': '“it.%s(...)” の引数が必要です'
-  'accfg01h': '“it.%s” の後に “=” または “(” が必要です'
-  'accfg01i': '1 つの “ac” ブロック内で “it.meta” が複数回設定されています'
-  'accfg01j': '“ac” ブロック内の “it.%s(...)” は引数を 1 つだけ取ります'
-  'accfg01k': '“ac %s %s” に設定ブロックがありません。“ac %s %s { ... }” と書いてください'
-  'accfg01l': '“ac %s” に設定ブロックまたは状態リテラルがありません'
+  'acform01': '\'ac\' はプロセスを起動します。呼び出しかブロックを書いてください：\'ac worker(ep)\' または \'ac { ... }\''
+  'acfrzn01': '\'%s\' は \'ac { ... }\' に捕捉されており、ブロック内では読み取り専用です：fork が凍結するのはスナップショットなので、ここでの書き込みは子プロセスの終了時に失われます'
+  'acglb001': '\'%s\' は書き込み可能なモジュール変数なので \'ac { ... }\' 内では使えません：fork 後は各プロセスが独自のコピーを持ち、子の書き込みは親から見えません（定数にするか、捕捉で値を渡してください）'
   'acgrp01a': '“ac” は actor を起動するため、“awy { ... }” コルーチングループ内でのみ使えます'
-  'aclit01a': '“ac ... = %s” に状態リテラルの波括弧がありません'
-  'acname01': '“ac” は起動する actor の名前が必要です。“ac h { ... }” または “ac h = ctr{...}” と書いてください'
-  'actclsbr': 'アクター型を閉じる \']\' が必要ですが、%s でした'
-  'actopnbr': 'アクター型の \'actor\' の後に \'[\' が必要ですが、%s でした'
+  'acsnap01': '\'%s\' の型は \'%s\' で、スナップショットに凍結できません：\'ac { ... }\' は別プロセスで動くため、値型（int、float、byte、bool、str、[]T、[N]T、struct、option、ipc.ep）だけが捕捉できます'
+  'actgone1': '\'actor[T]\' は Actor モデルとともに削除されました。端点は \'ipc\' で渡し、タスクは \'ac\' / \'co\' で起動します'
   'aih7e3j0': 'nil を非 option 変数 “%s” に代入できません'
   'al7nsvgl': 'vec.insert: レシーバ、インデックス、要素が必要です'
   'aljknpjz': 'builtin %s: 不明なビット演算です'
@@ -369,9 +361,6 @@ tests ディレクトリ作成エラー: %v
 最新リリースの解決エラー: %v
 
 `
-  'aopt1a1a': 'actor.opts のフィールド %q は宣言済みですが実行時にはまだ消費されません: 設定しても効果はありません（%s）'
-  'aopt2b2b': 'actor.opts で at と addr を同時に指定できません: Actor はリモートノードで起動する（at）か、自身がノードになる（addr）かのどちらかです'
-  'aopt3c3c': 'actor.opts では restart と at / addr を併用できません: 監督と再起動は作成側プロセスにあり、遠隔ノードのリンクを保持していません'
   'ap403a8m': 'net-recv: 第 1 引数のデータポインタを取得できません'
   'appz8ry7': 'builtin %s: %v'
   'aqrceaf2': '  no ast -annotations main.no       #{...} 注釈も含める'
@@ -393,6 +382,7 @@ tests ディレクトリ作成エラー: %v
   'bbv2nbtt': '%q の後にフィールド型を期待しましたが %s でした'
   'beppq99h': 'builtin %s: 結果スロットがありません'
   'bikq8xen': '出力形式: file:line:col: [SEVERITY] source: message'
+  'blnkvref': '`_ = %s` は何の効果もありません：`%s` はこのスコープが所有するローカル変数で、スコープ終了時に自動的に解放されるため、明示的に捨てても解放も消費も行いません。この文を削除してください。呼び出し結果を捨てるには `_ = f(...)` と書き、option を消費するには `?=` か match を使ってください。'
   'bp7m5374': 'arr.zero: レシーバスロットがありません'
   'bsaaq6j7': 'utime: パスを C 文字列にマーシャルできません'
   'bsnjql1o': 'HTML 出力 %s の書き込み: %w'
@@ -403,15 +393,8 @@ tests ディレクトリ作成エラー: %v
   'btb1a1ae': 'builtin %s: レシーバーにスロットがありません'
   'btb1a1af': 'builtin %s: 範囲のオペランドは i64 でなければなりません'
   'bvxzv6u0': 'net-udp-recvfrom: 結果スロットがありません'
-  'c0cfg1a1': '\'coroutine\' は 1 個の引数を取ります: coroutine({ timeout: ... })'
-  'c0cfg1a2': '\'coroutine\' の引数はリテラルな struct 形状 \'{ timeout: ... }\' でなければなりません'
-  'c0cfg1a3': '\'coroutine timeout\' は整数リテラルでなければなりません'
-  'c0cfg1a4': '\'coroutine timeout\' は負にできません (0 = タイムアウトなし)'
-  'c0cfg1a5': '不明な coroutine 設定フィールド \'%s\' (\'timeout\' のみ存在します)'
-  'c0cfg1a6': '\'coroutine\' の引数は \'timeout\' フィールドだけを持つリテラルな struct 形状でなければなりません'
   'c0grp1aa': 'co <call> は \'awy { ... }\' コルーチングループ内でのみ使用できます'
   'c0grp1ab': 'コルーチングループを開始するには \'awy\' の後に \'{\' が必要です'
-  'c0name1x': '\'%s\' is not a coroutine config; declare it as \'%s = coroutine({ timeout: 5000 })\' at top level or inside the awy group, or drop the name'
   'c0nm1a1a': '\'co <name> ...\' は現在無効です。\'co f(...)\' または \'co { ... }\' を使い、結果はチャネルで渡してください'
   'c0nostmt': '\'co\' は手続きを起動するだけで値を返しません。単独の文として書く必要があります'
   'c0notcal': '\'co\' の後ろには呼び出し (\'co f(...)\') かブロック (\'co { ... }\') が必要です'
@@ -515,11 +498,7 @@ AST 依存 %s の同期エラー: %v
   'em4a9wv2': '範囲の上限が暗黙の self の `.%s` で始まるため、`..` 演算子の直後に置かれて `...%s` のように読めます（三点の書き方は構文エラーです: `...` は何もしないプレースホルダ文です）。レシーバーを明示して `..self.%s` と書いてください（例: `[a..self.%s)`）。'
   'emlptf1e': '  no build --wasm-direct -o out.wasm main.no        Direct WASM バックエンドで出力先を指定'
   'en9zq76f': 'ループの既定表記: \'prefix\' -> \'(cond) { }\'、\'N * { }\'、\'!! { }\'、\'! { }\'; \'suffix\' -> \'{ } (cond)\'、\'{ } * N\'、\'{ } (true)\'、\'{ } ()\''
-  'entcfg1b': '“%s(...)” に設定キーが必要です'
-  'entcfg1c': '“%s(...)” の “%s” の後に “=” が必要です'
-  'entdup01': '“%s” は既に %s テンプレートとして宣言されています'
-  'entkind1': '“%s” は %s テンプレートです。“ac” には “actor” テンプレートが必要です'
-  'entmiss1': '未知のエンティティテンプレート “%s”'
+  'entgone1': 'actor テンプレートは廃止されました：\'ac\' はテンプレートなしで呼び出しかブロックを取ります'
   'eqsalj72': '  no build -unsafe main.no  境界チェックなしでビルド（最高性能）'
   'es55egn6': 'Nolang のソースファイルを整形します。'
   'eu5v0rj9': '  2. 既存のディレクトリ         -> その main.no を実行'
@@ -561,6 +540,10 @@ AST 依存 %s の同期エラー: %v
   'g3dsu5vf': 'フォーマット指定子 \'%c\' は浮動小数点型を必要としますが \'%s\' でした（指定子: %q）'
   'g6aool5a': 'net-recv: 結果スロットがありません'
   'g6phjqek': '  no test tests/my-test.no'
+  'g78j0ljm': `
+workspace.noml の値は有効なパッケージ（package.noml を含むディレクトリ）を指す必要があります。無効なエントリ:
+  %s
+`
   'g9elmost': '%s を取得中（ステータス %d）'
   'gaewcwmo': 'カンマまたは右括弧を期待しましたが %s でした'
   'gazt89uv': '範囲式内に \']\' または \')\' を期待しましたが %s でした'
@@ -831,6 +814,19 @@ and left unchanged. -fix does not apply to them.
   'nmxs8sop': 'syslog: %v'
   'nmxsz1go': '  no build -target wasm32-wasi main.no'
   'nnqq67ko': '\'%s\' の型を推論できません: %s() には左辺の明示的な型注釈が必要です（例: `name []byte = %s(n)`）'
+  'noenv001': '使い方:'
+  'noenv002': '  no env                    print all variables and their values'
+  'noenv003': '  no env KEY                print the value of one variable'
+  'noenv004': '  no env -w KEY=VALUE       write a value to ~/no/env'
+  'noenv005': '  no env -u KEY             remove a value from ~/no/env'
+  'noenv006': '  no env -l                 list all known variable names'
+  'noenv007': '設定ファイル: ~/no/env ($NOENV で上書き)'
+  'noenv008': '不明なフラグ'
+  'noenv009': 'no env -w には KEY=VALUE が必要です'
+  'noenv010': 'KEY=VALUE が必要ですが、実際は'
+  'noenv011': 'no env -u には KEY が必要です'
+  'noenv012': '不明な変数'
+  'noenv013': 'no env KEY には変数名を 1 つだけ指定してください'
   'nu59u6hp': '構造体リテラルのフィールド \'%s\' に値がありません。\'name: value\' と書くか、この行を削除してください（\'field: []\' の次の行に書いた型名は型注釈ではありません。空 vec の要素型は構造体フィールドの宣言から決まります）'
   'nwtpvei9': 'embed: fs.embed にはディレクトリが必要ですがファイルでした: %s（解決後: %s）'
   'nx1476j3': '  no pack nogit.no                 単一のソースファイルを梱包'
@@ -953,7 +949,6 @@ lib.no の書き込みエラー: %v
   'raqvyltn': 'プライベート std シンボル “%s” はモジュール %s に属し、その内部でのみ使用できます（%s からは不可）。公開 API を使用してください'
   'rclf258h': 'native bind=ffi はブラウザでは利用できません（import %q）。bind=wasm を使用するか bind を省略してください'
   'rdl2c2x2': '  no build -target x86_64-linux-gnu main.no'
-  'blnkvref': '`_ = %s` は何の効果もありません：`%s` はこのスコープが所有するローカル変数で、スコープ終了時に自動的に解放されるため、明示的に捨てても解放も消費も行いません。この文を削除してください。呼び出し結果を捨てるには `_ = f(...)` と書き、option を消費するには `?=` か match を使ってください。'
   'rfzrw1nh': '関数は %d 個の値を返しますが、%d 個のターゲットが指定されました'
   'rgrslt01': 'a result group needs a name; the bare result type `%s` gives the body no writable output parameter, so calls would silently read 0; write `) (r %s) {` and assign `r = ...` inside the body'
   'rhajr9l9': '非推奨: str.len プロパティは削除されました。バイト長には s.len-bytes()、コードポイント数には s.len() を使用してください'
@@ -1231,24 +1226,4 @@ AST 依存 %s の同期エラー: モジュールが空です
 
 `
   'zzcfoc04': 'dist ディレクトリの作成: %w'
-  '8patkcyi': `
-import %q: '/' で始まるローカルパスは使用できません。workspace.noml に登録されたパッケージ名（例: 'nosql/src/ast'）を使用してください
-`
-  'g78j0ljm': `
-workspace.noml の値は有効なパッケージ（package.noml を含むディレクトリ）を指す必要があります。無効なエントリ:
-  %s
-`
-  'noenv001': '使い方:'
-  'noenv002': '  no env                    print all variables and their values'
-  'noenv003': '  no env KEY                print the value of one variable'
-  'noenv004': '  no env -w KEY=VALUE       write a value to ~/no/env'
-  'noenv005': '  no env -u KEY             remove a value from ~/no/env'
-  'noenv006': '  no env -l                 list all known variable names'
-  'noenv007': '設定ファイル: ~/no/env ($NOENV で上書き)'
-  'noenv008': '不明なフラグ'
-  'noenv009': 'no env -w には KEY=VALUE が必要です'
-  'noenv010': 'KEY=VALUE が必要ですが、実際は'
-  'noenv011': 'no env -u には KEY が必要です'
-  'noenv012': '不明な変数'
-  'noenv013': 'no env KEY には変数名を 1 つだけ指定してください'
 }

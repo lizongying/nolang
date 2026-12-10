@@ -1363,12 +1363,6 @@ func (c *codegen) llvmTypeOf(t *Type) string {
 		// supportedLLVM about a bare pointer type. The ptr<->int conversion
 		// happens at the runtime call boundary in codegen_chan.go.
 		return "i64"
-	case KindActor:
-		// `actor[T]` is an inline 24-byte handle `{ i64 id, i64 pid, i32 gen, i32 node }`.
-		// Deliberately a NAMED struct (not [2 x i64]): the wire codec and the
-		// runtime index its fields by name, and T is irrelevant to the layout,
-		// so one declaration serves every actor type.
-		return "%actor-handle"
 	case KindOption:
 		// A `?T` lowers to its OWN `%option_<key>`, sized from the payload
 		// (layout.go). The element survives in the nolang type and is what
@@ -1866,11 +1860,6 @@ func (c *codegen) optionPayloadLLVMType(elemRaw string) string {
 	}
 	if strings.HasPrefix(elemRaw, "[]") {
 		return "%vec"
-	}
-	// `?actor[T]` — the handle is a fixed 24-byte struct regardless of T, so the
-	// payload shape never needs the inner type resolved.
-	if strings.HasPrefix(elemRaw, "actor[") {
-		return "%actor-handle"
 	}
 	if ty.IsViewRaw(elemRaw) {
 		// `?&T` — an optional view. The payload is the view pointer itself
@@ -4227,7 +4216,6 @@ func (c *codegen) emitPrelude() {
 	}
 	c.sb.WriteString(`%str-long = type { i32, i32, i8* }   ; u32 len, u32 cap, data (16B); external API stays i64
 %vec = type { i32, i32, i8* }   ; u32 len, u32 cap, data (REAL pointer, 16B); external API stays i64
-%actor-handle = type { i64, i32, i32, i32, i32 }   ; id, pid, gen, node, tmo (24B, no padding); T never enters the layout
 %pollfd = type { i32, i16, i16 }   ; struct pollfd: fd, events, revents (8B, matches libc on darwin+linux)
 `)
 	// One option type per payload. `%option_<key> = { i8 tag, [K x i64] }`:
@@ -4242,8 +4230,9 @@ func (c *codegen) emitPrelude() {
 ; async task runtime (mirrors legacy build/llvm cooperative scheduler).
 ; %task = { resume_fn, data(i64 ptr), done, cancelled, waiters, frame, next,
 ;           waitnext, depth, pad, join_top, deadline_ms };
-; 80 bytes. deadline_ms = absolute ms (0 = none), set by __set-timeout and read
-; by cancelled(); it is the whole implementation of coroutine(_, ms) timeouts.
+; 80 bytes. deadline_ms = absolute ms (0 = none), set by __set-timeout for co
+; and read by cancelled(); ac uses @nolang_process_deadline_ms instead because
+; a forked child has no task handle. Both are cooperative, check-point timeouts.
 ;
 ; field 4 (waiters) is the HEAD of the chain of tasks blocked on THIS task (set
 ; by @nolang_async_wait, drained by @nolang_async_done); field 7 (waitnext)
@@ -13033,14 +13022,6 @@ func (c *codegen) lvalueAddrOf(v ValueID, use *Inst) (string, TypeID, bool) {
 		if !ok {
 			return slot, tid, false
 		}
-		// `%actor-handle` 的窄字段（pid / gen / node / tmo 都是 i32）**不能**
-		// 转发地址。值域是机器字（i64），被调者拿到字段地址后按 i64 读那
-		// 4 字节就是越界 4 字节：`h.node` 实测读到 0x1_0000_0000，而
-		// `h.node.to-str()` 走的正是这条「把字段地址直传」的优化。退回值槽
-		// 即可 —— emitGetField 已经按真实宽度 load 并 zext 好了。
-		if baseLT == "%actor-handle" {
-			return slot, tid, false
-		}
 		g := c.treg("lvg")
 		fmt.Fprintf(c.sb, "  %s = getelementptr inbounds %s, %s* %s, i32 0, i32 %d\n", g, baseLT, baseLT, basePtr, idx)
 		// POINTER FIELD (Phase 1 layout flip): the field slot holds a `%T*`, so
@@ -13522,61 +13503,6 @@ func (c *codegen) emitPos(f *Function, inst *Inst) (emitPosition, bool) {
 	return emitPosition{}, false
 }
 
-// actorHandleFieldIndex 把 `actor[T]` 句柄的字段名映射到 `%actor-handle` 的
-// 成员下标。顺序必须与 prelude 的 `%actor-handle = type { i64, i32, i32, i32, i32 }`
-// 一致（id, pid, gen, node, tmo）。返回 -1 表示不是句柄字段。
-//
-// 为什么用名字而不是让 StructFields 的 FieldIndex 兜底：StructFields 里注册的
-// 每个 `actor[T]` 拼写都带同样的五条字段，索引一致，但 emitGetField/emitSetField
-// 走到这个分支时手里只有 LLVM 类型 —— 用一张固定的表比再查一次 map 更直白，
-// 也让「句柄布局只有一处定义」这件事在代码里看得见。
-//
-// 为什么 pid 是 i32 而不是 i64：句柄要同时装 pid 和 call 逾时，而 24 字节
-// 只够 1 个 i64 + 4 个 i32。pid_t 本身就是 i32（posix_spawn / fork 的返回值），
-// 声明成 i64 只是把符号位铺满高 32 位。收窄回 i32 换来 tmo 的 4 字节，
-// 不增加任何布局填充——`{i64,i32,i32,i32,i32}` 正好 24 字节，与 `{i64,i64,i32,i32}`
-// 一样大。这是句柄从「{id,pid,gen,node}」变成「{id,pid,gen,node,tmo}」却**没有
-// 变大**的原因。
-func actorHandleFieldIndex(name string) int {
-	switch name {
-	case "id":
-		return 0
-	case "pid":
-		return 1
-	case "gen":
-		return 2
-	case "node":
-		return 3
-	case "tmo":
-		return 4
-	}
-	return -1
-}
-
-// actorHandleFieldLoadType splits "storage width" from "value-domain width" for
-// `%actor-handle` fields.
-//
-// MIR values are always a machine word, so emitGetField derives `fieldLT` from
-// the DESTINATION slot and gets i64 for every field. For the handle that is
-// wrong for pid/gen/node/tmo: the struct really is
-// `{ i64, i32, i32, i32, i32 }`, so `load i64` reaches 4 bytes past the end of
-// the 24-byte struct and the neighbouring memory becomes the high half of the
-// value. Measured: `h.tmo` came back as `(neighbour << 32) | 5000` instead of
-// 5000, and under `opt -O2` it sometimes looked correct simply because the
-// neighbour happened to be zero — the exact "flaky, layout-sensitive" signature.
-//
-// Two call sites need it: the dedicated `%actor-handle` branch below (receiver
-// typed as the bare handle) and the `?actor[T]` option-peel branch, which
-// rewrites the type to the payload while already past that branch. Returning
-// narrow=true means "load i32, then zext to i64" — the caller must do the zext
-// and restore fieldLT to i64 before storing into the (machine-word) dst slot.
-func actorHandleFieldLoadType(structLT, fieldName, fieldLT string) (string, bool) {
-	if structLT != "%actor-handle" || actorHandleFieldIndex(fieldName) <= 0 {
-		return fieldLT, false
-	}
-	return "i32", true
-}
-
 // emitGetField lowers `recv.field`: compute the field address via GEP into the
 // receiver's struct slot, load the field, and store it in the result slot. The
 // field index comes from the module's StructFields layout (keyed by the
@@ -13656,44 +13582,6 @@ func (c *codegen) emitGetField(inst *Inst) error {
 		fmt.Fprintf(c.sb, "  store %s %s, %s* %s\n", dstLT, v, dstLT, c.valSlot[inst.Dst])
 		return nil
 	}
-	// `actor[T]` 是**唯一**保持紧凑布局的结构体：`%actor-handle = { i64, i32, i32, i32, i32 }`。
-	// 用户结构体的窄字段在 LLVM 里一律加宽成 i64（`trip{a u64, b u32, c u32}`
-	// 生成的是 `{i64,i64,i64}`），句柄却不能加宽 —— 24 字节是设计契约
-	// （docs/design/nolang-actor.md §2.4：句柄可放进消息，`?actor[T]` 的载荷也是
-	// 它）。所以字段读必须按**真实宽度** load 再 zext 到值域（MIR 的值域一律是
-	// 机器字）。走通用路径的后果实测过：`h.node` 变成 `load i64` 越界 4 字节，
-	// 读到 4294967296（0x1_0000_0000）—— 结构体后面的内存被当成了高 32 位。
-	//
-	// 只有 idx 0（id）是 i64：pid / gen / node / tmo 全是 i32。判据必须是
-	// `idx == 0` 而不是「前两个是 i64」—— pid 收窄到 i32 是为了腾出 tmo 的
-	// 4 字节（见 actorHandleFieldIndex 的注释），漏改这里会让 `h.pid` 读越界。
-	if recvLT == "%actor-handle" {
-		idx := actorHandleFieldIndex(inst.Str)
-		if idx < 0 {
-			return c.failAbort(inst, codegenTraceID, "getfield: field %q not found on %q in func %d", inst.Str, recvRaw, c.cf)
-		}
-		gep := c.treg("sfh")
-		fmt.Fprintf(c.sb, "  %s = getelementptr inbounds %s, %s* %s, i32 0, i32 %d\n", gep, recvLT, recvLT, recvSlot, idx)
-		var v string
-		if idx == 0 {
-			v = c.treg("sfv")
-			fmt.Fprintf(c.sb, "  %s = load i64, i64* %s\n", v, gep)
-		} else {
-			w := c.treg("sfv")
-			fmt.Fprintf(c.sb, "  %s = load i32, i32* %s\n", w, gep)
-			v = c.treg("sfz")
-			fmt.Fprintf(c.sb, "  %s = zext i32 %s to i64\n", v, w)
-		}
-		dstLT, _ := c.ptype(inst.Dst)
-		if dstLT == "" {
-			dstLT = "i64"
-		}
-		if cv := c.coerce("i64", v, dstLT); cv != "" {
-			v = cv
-		}
-		fmt.Fprintf(c.sb, "  store %s %s, %s* %s\n", dstLT, v, dstLT, c.valSlot[inst.Dst])
-		return nil
-	}
 	if isOptionType(recvLT) {
 		// `?T.field`: peel the option (field 1 holds the inline payload of type
 		// payloadLT), then GEP into the inner struct's field.
@@ -13721,7 +13609,6 @@ func (c *codegen) emitGetField(inst *Inst) error {
 		if fieldLT == "" {
 			fieldLT = "i64"
 		}
-		fieldLT, narrowHandle := actorHandleFieldLoadType(payloadLT, inst.Str, fieldLT)
 		// optPayloadTypedAddr, not `getelementptr %option_<key> ... , 1`: a payload
 		// larger than the payload area is BOXED, and word 0 then holds the box
 		// POINTER rather than the struct (tests/opt-struct-field.no).
@@ -13747,13 +13634,6 @@ func (c *codegen) emitGetField(inst *Inst) error {
 		c.loadSeq++
 		lv := fmt.Sprintf("%%lx.%d", c.loadSeq)
 		fmt.Fprintf(c.sb, "  %s = load %s, %s* %s\n", lv, fieldLT, fieldLT, gp)
-		if narrowHandle {
-			c.loadSeq++
-			zv := fmt.Sprintf("%%lz.%d", c.loadSeq)
-			fmt.Fprintf(c.sb, "  %s = zext i32 %s to i64\n", zv, lv)
-			lv = zv
-			fieldLT = "i64"
-		}
 		// Clone exactly the owned leaf types opted in by the declaring struct.
 		// Keep this gate synchronized with isBorrowRead and projectionWasCloned:
 		// otherwise the analysis either drops an alias of the field (double free)
@@ -13785,7 +13665,6 @@ func (c *codegen) emitGetField(inst *Inst) error {
 	if fieldLT == "" {
 		fieldLT = "i64"
 	}
-	fieldLT, narrowHandle := actorHandleFieldLoadType(structLT, inst.Str, fieldLT)
 	c.loadSeq++
 	gep := fmt.Sprintf("%%gp.%d", c.loadSeq)
 	fmt.Fprintf(c.sb, "  %s = getelementptr inbounds %s, %s* %s, i32 0, i32 %d\n", gep, structLT, structLT, recvSlot, idx)
@@ -13817,13 +13696,6 @@ func (c *codegen) emitGetField(inst *Inst) error {
 	c.loadSeq++
 	lv := fmt.Sprintf("%%lx.%d", c.loadSeq)
 	fmt.Fprintf(c.sb, "  %s = load %s, %s* %s\n", lv, fieldLT, fieldLT, gep)
-	if narrowHandle {
-		c.loadSeq++
-		zv := fmt.Sprintf("%%lz.%d", c.loadSeq)
-		fmt.Fprintf(c.sb, "  %s = zext i32 %s to i64\n", zv, lv)
-		lv = zv
-		fieldLT = "i64"
-	}
 	// Owned leaves are read by value, so the clone dispatcher gives the result
 	// an independent allocation before insertDrops releases it.
 	if owned && c.mod.StructFieldIsOwnedLeaf(structKey, idx) && !c.mod.ownedVecBorrowReadField(structKey, idx) {
@@ -14147,36 +14019,6 @@ func (c *codegen) emitSetField(inst *Inst) error {
 		gep := fmt.Sprintf("%%tlp.%d", c.loadSeq)
 		fmt.Fprintf(c.sb, "  %s = getelementptr inbounds %%txt, %%txt* %s, i32 0, i32 1\n", gep, recvSlot)
 		fmt.Fprintf(c.sb, "  store i8 %s, i8* %s\n", v, gep)
-		return nil
-	}
-	// `actor[T]` 句柄的字段写：紧凑布局，窄字段按真实宽度 store（见 emitGetField
-	// 的同名分支）。通用路径会按 RHS 的宽度写 8 字节，`h.gen = 3` 于是把
-	// node 一起覆盖掉。
-	if recvLT == "%actor-handle" {
-		idx := actorHandleFieldIndex(inst.Str)
-		if idx < 0 {
-			return c.failAbort(inst, codegenTraceID, "setfield: field %q not found on %q in func %d", inst.Str, recvRaw, c.cf)
-		}
-		_, valV := c.loadVal(inst.Args[1])
-		valLT, _ := c.ptype(inst.Args[1])
-		if valLT == "" {
-			valLT = "i64"
-		}
-		v := valV
-		storeLT := "i64"
-		if idx != 0 {
-			storeLT = "i32"
-			if valLT != "i32" {
-				c.loadSeq++
-				t := fmt.Sprintf("%%tlx.%d", c.loadSeq)
-				fmt.Fprintf(c.sb, "  %s = trunc %s %s to i32\n", t, valLT, v)
-				v = t
-			}
-		}
-		c.loadSeq++
-		gep := fmt.Sprintf("%%tlp.%d", c.loadSeq)
-		fmt.Fprintf(c.sb, "  %s = getelementptr inbounds %s, %s* %s, i32 0, i32 %d\n", gep, recvLT, recvLT, recvSlot, idx)
-		fmt.Fprintf(c.sb, "  store %s %s, %s* %s\n", storeLT, v, storeLT, gep)
 		return nil
 	}
 	if isOptionType(recvLT) {
@@ -18131,6 +17973,11 @@ func (c *codegen) emitAsyncScheduler() {
 	b.WriteString("@nolang_ready_head = global i32 0\n")
 	b.WriteString("@nolang_ready_tail = global i32 0\n")
 	b.WriteString("@nolang_current_task = global i8* null\n")
+	// Process-level deadline for `ac` tasks. fork() gives each child a private
+	// copy of this global, so __set-current-timeout in a child is invisible to
+	// its parent and siblings. cancelled() reads it even when current_task is
+	// null, which is the normal state inside a forked ac child.
+	b.WriteString("@nolang_process_deadline_ms = global i64 0\n")
 	// join-set runtime (compiler-internal, used by the `awy` group pass for
 	// `co` spawns in control-flow arms). A fixed stack of frames; each frame is
 	// a fixed array of task handles. sp is the current depth; nsp[i] is how many

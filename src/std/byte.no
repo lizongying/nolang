@@ -140,7 +140,11 @@ byte.pretty = () (out str) {
         }
 
         #{overflow=wrap}
-        i = i + 1
+        i = i + 1: {
+            ok -> it
+
+            -> _
+        }
     }
 }
 
@@ -180,7 +184,11 @@ byte.pretty = () (out str) {
         }
 
         #{overflow=wrap}
-        i = i + 1
+        i = i + 1: {
+            ok -> it
+
+            -> _
+        }
     }
 }
 

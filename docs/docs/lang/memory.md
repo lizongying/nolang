@@ -460,7 +460,8 @@ arr = [9, 8, 7]; 釋放舊 arr.data → view 懸空
 
 ### async 共享數據（2026-09-30 已修）
 
-`awy { r = co f(x) }` 的 spawn 邊界現在會**深拷貝**擁有堆的引數，任務不再與呼叫方共享 buffer。
+`awy { co f(ch, x) }` 的 spawn 邊界現在會**深拷貝**擁有堆的引數，任務不再與呼叫方共享 buffer
+（結果由過程寫進通道 `ch`，`co` 本身沒有結果位）。
 
 協程是協作式、單執行緒的，所以「跨協程共享可變堆數據」在語言層不成立；唯一會共享的
 是**呼叫方在 spawn 之後仍然持有**的那份值。修復前 argbuf 只是引數描述符的**位元複製**，
@@ -548,18 +549,22 @@ handle 別名 / RC 的 `.no` 與 Go 測試已隨 `run` 移除；MIR 層的 `OpTa
 那次拷貝是多餘的：所有權直接**轉移**進任務。
 
 ```no
+; s 之後不再被讀 -> 零拷貝轉移（結果仍由通道帶回）
 s str = 'hello'
+ch chan[str] = with-cap(1)
 awy {
-    v = co echo(s)      ; s 之後不再被讀 -> 零拷貝轉移
+    co echo(ch, s)
 }
-print(v)                ; hello
+print(<- ch)            ; hello
 
-s str = 'hello'
+; s 仍被讀 -> 維持深拷貝（兩邊各自擁有）
+s2 str = 'hello'
+ch2 chan[str] = with-cap(1)
 awy {
-    v = co echo(s)
+    co echo(ch2, s2)
 }
-print(s)                ; s 仍被讀 -> 維持深拷貝（兩邊各自擁有）
-print(v)                ; hello
+print(s2)               ; s2 仍被讀 -> 深拷貝
+print(<- ch2)           ; hello
 ```
 
 判準三個，全部必要：
