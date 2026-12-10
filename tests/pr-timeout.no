@@ -1,8 +1,8 @@
-; ac-timeout.no — `ac` 的 #{timeout} 与 it.cancelled() 端到端验收
+; pr-timeout.no — `pr` 的 #{timeout} 与 it.cancelled() 端到端验收
 ;
-; 运行：no test tests/ac-timeout.no
+; 运行：no test tests/pr-timeout.no
 ;
-; `ac` 是 fork 出来的独立进程，没有 task handle，所以 deadline 写在子进程的
+; `pr` 是 fork 出来的独立进程，没有 task handle，所以 deadline 写在子进程的
 ; 进程级槽上。这里让子进程每 10ms 调一次 it.cancelled()：写了 #{timeout} 的那条
 ; 会在 ~50ms 后看到 true；没写的跑完整段循环仍是 false。两种结果都通过 ipc
 ; 送回父侧断言，避免把「没写 deadline」和「写了但没生效」混为一谈。
@@ -39,7 +39,7 @@ t-timeout = () {
     awy {
 
         #{timeout=50}
-        ac probe(b)
+        pr probe(b)
 
         body, st = ipc.recv(a, 3000)
         runner.eq(st, ipc.OK, 'timeout: 收到子进程的回话')
@@ -55,7 +55,7 @@ t-no-timeout = () {
     a, b = ipc.pair()
 
     awy {
-        ac probe(b)
+        pr probe(b)
 
         body, st = ipc.recv(a, 3000)
         runner.eq(st, ipc.OK, 'no-timeout: 收到子进程的回话')

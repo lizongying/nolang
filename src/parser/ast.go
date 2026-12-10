@@ -895,7 +895,7 @@ type ExpressionStatement struct {
 	// 貫穿 HIR 重建；HIR 模式下 g.sem 為 nil，若無此欄位臂體整數運算會退回預設 option 模式。
 	OverflowMode string
 	// TimeoutMs 攜帶語句級 #{timeout = <int>}（毫秒，0 = 不限），只對 co 語句有意義。
-	// `ac` 的 timeout 存在 ActorSpawnStatement.TimeoutMs（它不是 ExpressionStatement）。
+	// `pr` 的 timeout 存在 ProcessSpawnStatement.TimeoutMs（它不是 ExpressionStatement）。
 	// 與 OverflowMode 同一理由落在節點欄位而非 side-table：HIR 重建時 g.sem 為 nil。
 	TimeoutMs int64
 	CommentedNode
@@ -1753,20 +1753,20 @@ func (ge *CoExpression) EndPos() lexer.Position {
 	return ge.Call.EndPos()
 }
 
-// ActorSpawnStatement — `ac f(args...)` / `ac { ... }`，只在 `awy { ... }` 组内合法。
+// ProcessSpawnStatement — `pr f(args...)` / `pr { ... }`，只在 `awy { ... }` 组内合法。
 //
-// 2026-12-10 收窄（docs/design/nolang-ipc-task.md §2）：`ac` 起一个**独立进程**
+// 2026-12-10 收窄（docs/design/nolang-ipc-task.md §2）：`pr` 起一个**独立进程**
 // （`fork`，不 `exec`），与外界的共享状态只有两样 —— 启动那一刻的快照、以及
 // `ipc` 端点。语法因此只剩两个形状，没有名字、没有模板、没有配置块：
 //
-//	ac worker(EP)        ; 新进程跑这一次调用
-//	ac { ... }           ; 新进程跑这个块
+//	pr worker(EP)        ; 新进程跑这一次调用
+//	pr { ... }           ; 新进程跑这个块
 //
-// 旧形态（`ac h { it.meta = ctr{} }` / `ac h pool { ... }` / `ac h = ctr{}`）
+// 旧形态（`pr h { it.meta = ctr{} }` / `pr h pool { ... }` / `pr h = ctr{}`）
 // 随 Actor 模型一并退场，parser 直接报 `acform01` —— 不是静默降级。
 //
-// 与 `co` 的唯一区别是执行边界：`co` 是同进程协程，`ac` 是独立进程。两者共用
-// 同一条块提升路径（`parser/lowering.go` 的 `expandActorSpawns`），区别只在
+// 与 `co` 的唯一区别是执行边界：`co` 是同进程协程，`pr` 是独立进程。两者共用
+// 同一条块提升路径（`parser/lowering.go` 的 `expandProcessSpawns`），区别只在
 // 展开出来的调用落在 fork 的哪一侧。
 //
 // 降糖（见 lowering.go）：
@@ -1777,13 +1777,13 @@ func (ge *CoExpression) EndPos() lexer.Position {
 //	__acpidK == 0 -> { ipc.child-reset(__ackeepK); <call>; exit(0) }
 //	ipc.parent-drop(__ackeepK)
 //	__acpids0.push(__acpidK)              ; 组尾 task-group.wait-all
-type ActorSpawnStatement struct {
+type ProcessSpawnStatement struct {
 	Token lexer.Token
-	// Call: `ac f(args...)`。与 Body 二选一。
+	// Call: `pr f(args...)`。与 Body 二选一。
 	Call Expression
-	// Body: `ac { ... }`。与 Call 二选一。
+	// Body: `pr { ... }`。与 Call 二选一。
 	Body *BlockStatement
-	// TimeoutMs 来自语句级 `#{timeout = <ms>}`（0 = 不限）。`ac` 不是
+	// TimeoutMs 来自语句级 `#{timeout = <ms>}`（0 = 不限）。`pr` 不是
 	// ExpressionStatement，字段必须独立挂在节点上，理由同 ExpressionStatement.TimeoutMs：
 	// HIR 重建时 g.sem 为 nil，side-table 不可靠。
 	//
@@ -1795,9 +1795,9 @@ type ActorSpawnStatement struct {
 	CommentedNode
 }
 
-func (s *ActorSpawnStatement) statementNode()      {}
-func (s *ActorSpawnStatement) Pos() lexer.Position { return posFromToken(s.Token) }
-func (s *ActorSpawnStatement) EndPos() lexer.Position {
+func (s *ProcessSpawnStatement) statementNode()      {}
+func (s *ProcessSpawnStatement) Pos() lexer.Position { return posFromToken(s.Token) }
+func (s *ProcessSpawnStatement) EndPos() lexer.Position {
 	if s.Body != nil {
 		return s.Body.EndPos()
 	}

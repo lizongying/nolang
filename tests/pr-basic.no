@@ -1,8 +1,8 @@
-; ac-basic.no — `ac` 的运行时原语：fork 之后的清场、交接与回收
+; pr-basic.no — `pr` 的运行时原语：fork 之后的清场、交接与回收
 ;
-; 运行：no test tests/ac-basic.no
+; 运行：no test tests/pr-basic.no
 ;
-; 语法层的 `ac f(...)` / `ac { }` 还没落地（那是 C 阶段），所以本档手写
+; 语法层的 `pr f(...)` / `pr { }` 还没落地（那是 C 阶段），所以本档手写
 ; **降糖后的形状**：`process-fork` + `ipc.child-reset` + `ipc.parent-drop`
 ; + `task-group.wait-all`。它测的是这三条原语能不能把「一条链路只有一份」
 ; 这件事做对 —— 语法只是把它们拼起来。
@@ -162,7 +162,7 @@ t-reset-count = () {
     ra.close()
 }
 
-; 抢单：两个 `ac` 子进程守着同一个端点，父侧发两条，恰好一人一条。
+; 抢单：两个 `pr` 子进程守着同一个端点，父侧发两条，恰好一人一条。
 ;
 ; 这是 `SOCK_DGRAM` 存在的理由，也是「把同一个 `b` 交给三个孩子」这个
 ; 用法的验收。用两个**真进程**：在同一根线程上轮流读两次证明不了仲裁。

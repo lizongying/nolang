@@ -736,9 +736,9 @@ func (c *hirConv) stmtNode(s Statement) int32 {
 			Line:  line, Col: col,
 		})
 
-	case *ActorSpawnStatement:
-		// 正常管线里走不到：LowerSurface 的 expandActorSpawns 已经把每个
-		// `ac` 展开成 fork 序列（`process-fork` + `child-reset` +
+	case *ProcessSpawnStatement:
+		// 正常管线里走不到：LowerSurface 的 expandProcessSpawns 已经把每个
+		// `pr` 展开成 fork 序列（`process-fork` + `child-reset` +
 		// `parent-drop` + 组尾 `wait-all`）。走到这里只有 SkipLowering 的
 		// 路径（LSP / 纯分析），此时**丢弃**这条语句，而不是降成 KUnknown ——
 		// KUnknown 会让「一行没被翻译」伪装成「一个能跑的空操作」，恰恰是

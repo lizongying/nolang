@@ -272,7 +272,7 @@ func (f *formatter) attachedAnnotations(stmt parser.Statement) []*parser.Annotat
 	case *parser.LetStatement, *parser.FunctionDefinition, *parser.StructDefinition, *parser.ExpressionStatement,
 		*parser.ForStatement, *parser.MultiAssignStatement, *parser.ReturnStatement,
 		*parser.TaggedEnumDefinition, *parser.EnumDefinition, *parser.InterfaceDefinition,
-		*parser.UseStatement, *parser.UnwrapAssignStatement, *parser.ActorSpawnStatement:
+		*parser.UseStatement, *parser.UnwrapAssignStatement, *parser.ProcessSpawnStatement:
 		return f.sem.AnnotationsOf(stmt)
 	}
 	return nil

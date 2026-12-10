@@ -110,12 +110,15 @@ const (
 	QUESTION   // ?
 	TILDE      // ~
 
-	// AC —— 占位常量，lexer **不产出**（`ac` 是语句位置的上下文关键字，
+	// PR —— 占位常量，lexer **不产出**（`pr` 是语句位置的上下文关键字，
 	// 见 keyword() 里 "co" 之后那段说明）。
 	//
 	// 为什么保留而不删：与 RUN 同一个理由（iota 数值锚点）。真要删，就得
 	// 同步改自举 tok.no 的硬编码编号并重跑 L1 差分，成本远大于收益。
-	AC
+	//
+	// 2026-12-10：常量名随语言关键字由 `ac` 改 `pr`（`ac` 时代它叫 AC）。
+	// 名字只是锚点的标签，编号不变；自举侧 `tok.no` 的 `PR = 93` 同此意。
+	PR
 )
 
 func (t TokenType) String() string {
@@ -220,7 +223,7 @@ var tokenNames = map[TokenType]string{
 	RUN:             "RUN", // 保留占位（数值锚点）；run 关键字已移除，永不产出
 	AWY:             "AWY",
 	CO:              "CO",
-	AC:              "AC",
+	PR:              "PR",
 }
 
 // lookupKeyword 以 switch 實現關鍵字查找，替代原 map[string]TokenType。
@@ -282,12 +285,12 @@ func lookupKeyword(s string) TokenType {
 		return AWY
 	case "co":
 		return CO
-	// 🔴 `ac` 刻意**不**在这里当关键字：std 与 tests 里已有大量名为 `ac`
-	// 的局部变量（`ac = ...`、`ac.to-str()`），把 `ac` 变成词法关键字会让
-	// 它们全部编译失败（实测 `no fmt` 的 roundtrip 语料 5 个文件直接坏掉）。
-	// 它是**语句位置的上下文关键字**：parser 只在「语句开头、`ac` 后紧跟
-	// 标识符」时按 Actor spawn 解析（见 stmt.go 的 isActorSpawnStart），
-	// 其余位置仍是普通 IDENT。这与 `match` 作为变量名的先例是同一条规则。
+		// 🔴 `pr` 刻意**不**在这里当关键字：std 与 tests 里已有大量名为 `pr`
+		// 的局部变量（`pr = ...`、`pr.to-str()`），把 `pr` 变成词法关键字会让
+		// 它们全部编译失败（实测 `no fmt` 的 roundtrip 语料 5 个文件直接坏掉）。
+		// 它是**语句位置的上下文关键字**：parser 只在「语句开头、`pr` 后紧跟
+		// 调用/块形状」时按进程 spawn 解析（见 stmt.go 的 isProcessSpawnStart），
+		// 其余位置仍是普通 IDENT。这与 `match` 作为变量名的先例是同一条规则。
 	}
 	return 0
 }

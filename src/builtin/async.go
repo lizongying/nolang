@@ -107,7 +107,7 @@ func init() {
 		ForwardFunc: "set-timeout",
 	})
 
-	// __set-current-timeout(ms): the `ac` counterpart. `ac` forks a process and
+	// __set-current-timeout(ms): the `pr` counterpart. `pr` forks a process and
 	// LowerSurface emits this inside the CHILD branch right after child-reset.
 	// A forked child has no task handle (the parent only holds a pid), and the
 	// inherited @nolang_current_task may be null, so the deadline goes into a

@@ -158,9 +158,9 @@ yes = it.cancelled()      ; in-group form; async.cancelled() is equivalent
 
 `co <name> ...` is disabled (`c0nm1a1a`); the `coroutine(...)` config struct was
 deleted. Per-task timeout is now `#{timeout = <ms>}`, a line annotation above a
-`co` or `ac` statement; the deadline is written at that spawn and observed
+`co` or `pr` statement; the deadline is written at that spawn and observed
 cooperatively via `it.cancelled()` / `async.cancelled()`. `co` writes a task
-field; `ac` writes the forked child's process-local deadline (the parent only
+field; `pr` writes the forked child's process-local deadline (the parent only
 holds a pid). The old hand-written handle form (`run` / `awy <handle>` /
 `async.cancel(h)`) was removed too: `run` is no longer a keyword and no surface
 handle is exposed. The group tail only awaits — the old `cancel-on-leave`

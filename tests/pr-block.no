@@ -1,11 +1,11 @@
-; ac-block.no — 新语法 `ac f(...)` / `ac { ... }` 的端到端验收
+; pr-block.no — 新语法 `pr f(...)` / `pr { ... }` 的端到端验收
 ;
-; 运行：no test tests/ac-block.no
+; 运行：no test tests/pr-block.no
 ;
-; 这一档测的是「语法 → 降糖 → 运行」整条通路：`ac` 展开成 fork 序列之后，
+; 这一档测的是「语法 → 降糖 → 运行」整条通路：`pr` 展开成 fork 序列之后，
 ; 子进程真的拿着端点跑起来了、父侧真的把端点交出去了、组尾真的收回了退出码。
-; 三条义务（child-reset / 就地 exit / waitpid）各自的细节由 ac-basic.no 钉，
-; 这里只钉「用户写下 ac 这两个形状就能跑」。
+; 三条义务（child-reset / 就地 exit / waitpid）各自的细节由 pr-basic.no 钉，
+; 这里只钉「用户写下 pr 这两个形状就能跑」。
 ;
 ; 为什么每例都把断言写在 awy 组**内部**：组尾的 wait-all 是降糖追加的最后
 ; 一条语句，父侧必须在等子进程退出之前完成收发 —— 反过来的话双方互相等。
@@ -25,13 +25,13 @@ answer = (ep ipc.ep) {
     }
 }
 
-; ① `ac f(...)`：新进程跑一次调用。
+; ① `pr f(...)`：新进程跑一次调用。
 ; [t-call](#t-call)
 t-call = () {
     a, b = ipc.pair()
 
     awy {
-        ac answer(b)
+        pr answer(b)
 
         snd = ipc.send(a, 'ping')
         runner.is-true(snd, 'call: 父侧发出去了')
@@ -44,7 +44,7 @@ t-call = () {
     a.close()
 }
 
-; ② `ac { ... }`：新进程跑这个块。
+; ② `pr { ... }`：新进程跑这个块。
 ;
 ; 块里的 `b` 是**捕获**：它进 keep 表（子侧保留），父侧随后 parent-drop。
 ; 块内能直接读父侧局部，这正是 fork 不 exec 换来的东西。
@@ -53,7 +53,7 @@ t-block = () {
     a, b = ipc.pair()
 
     awy {
-        ac {
+        pr {
             body, st = ipc.recv(b, 3000)
             st == ipc.OK -> {
                 s = str.from-bytes(body)
@@ -84,7 +84,7 @@ t-closed = () {
     a, b = ipc.pair()
 
     awy {
-        ac {
+        pr {
             ipc.send(b, 'bye')
         }
 
@@ -109,7 +109,7 @@ t-capture = () {
     a, b = ipc.pair()
 
     awy {
-        ac {
+        pr {
             ipc.send(b, tag)
         }
 

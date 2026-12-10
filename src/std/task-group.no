@@ -1,9 +1,9 @@
-; task-group — `ac` 的运行时：任务 id 分配与组尾回收
+; task-group — `pr` 的运行时：任务 id 分配与组尾回收
 ;
-; `ac` 的降糖只需要这里的两个函数，其余全在 `ipc`（端点）与 `process`（fork）：
+; `pr` 的降糖只需要这里的两个函数，其余全在 `ipc`（端点）与 `process`（fork）：
 ;
 ;   awy {
-;       ac worker(EP)
+;       pr worker(EP)
 ;   }
 ;   ⇒ __acpid0 = process.process-fork()
 ;     __acpid0 == 0 -> { ipc.child-reset(KEEP); __ac0(EP); exit(0) }
@@ -14,7 +14,7 @@
 ;     ...
 ;     awy task-group.wait-all(__acpids0)
 ;
-; 组的 pid 表是**组的局部变量**而不是模块级的：嵌套 `awy { ac ... }` 时内层
+; 组的 pid 表是**组的局部变量**而不是模块级的：嵌套 `awy { pr ... }` 时内层
 ; 组尾不该去等外层的孩子（那会把外层还没结束的子进程也阻塞收掉）。
 ;
 ; 为什么没有 `push` / `open` 之类的「组对象」：切片的长度在切片头里，是值语义，
@@ -38,9 +38,9 @@ next-id = () (id i64) {
     NEXT-ID = _inc(NEXT-ID)
 }
 
-; wait-all: 组尾回收所有 `ac` 子进程
+; wait-all: 组尾回收所有 `pr` 子进程
 ;
-; 与 `co` 的组尾分开：`co` 是协程，组尾等它们跑完（`awy` 自己的机制）；`ac`
+; 与 `co` 的组尾分开：`co` 是协程，组尾等它们跑完（`awy` 自己的机制）；`pr`
 ; 是进程，只能 `waitpid`。顺序是先等协程、再收进程 —— 反过来的话协程可能正
 ; 在读一个已经被回收掉的子进程写过的端点。
 ;
@@ -63,7 +63,7 @@ wait-all = (pids []i64) (worst i64) {
             code = process.process-waitpid(pid, 0)
             {
                 code < 0 -> {
-                    eprint('nolang: ac group: waitpid failed for pid {pid}')
+                    eprint('nolang: pr group: waitpid failed for pid {pid}')
                 }
 
                 code > 0 -> {

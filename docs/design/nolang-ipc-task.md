@@ -1,21 +1,21 @@
-# 任务模型重构：`co` / `ac` 收窄 + `ipc` 上位（设计稿 v2）
+# 任务模型重构：`co` / `pr` 收窄 + `ipc` 上位（设计稿 v2）
 
 > 状态：**定稿**。2026-12-09 晚，用户定调：
-> 1. `ac` 就是独立进程、`#{actor}` 与方法即消息**一并退场**、`it.id()` 是 u64 任务 id
->    （`co` / `ac` 都有）、std 新增 `ipc`。
+> 1. `pr` 就是独立进程、`#{actor}` 与方法即消息**一并退场**、`it.id()` 是 u64 任务 id
+>    （`co` / `pr` 都有）、std 新增 `ipc`。
 > 2. **捕获即冻结快照**：能拷贝的值按启动当刻冻结进子进程；不能拷贝的报编译错误；
 >    块内**不允许修改**捕获名。
 > 3. **跨机器这次就做**，不是「以后再说」。
 > 4. **先加后删**：新原语先落地并验证，再逐块拆旧系统。
 >
-> v1 里「`ac` 块不能读父侧局部变量」与「跨机器不做」两条已被上面 2、3 推翻，
+> v1 里「`pr` 块不能读父侧局部变量」与「跨机器不做」两条已被上面 2、3 推翻，
 > 本文是推翻后的版本。
 
 ## 0. 一句话
 
 把「实体声明 + 配置 + 类型化消息」换成「**四个语法形状 + 一条 ipc 通道**」：
-`co` 起协程、`ac` 起进程，两者都拿 ipc 端点当通信载体，管理靠发消息自己处理。
-`ac` 与外界的唯一共享状态是**启动那一刻的快照**和**端点**，没有第三种。
+`co` 起协程、`pr` 起进程，两者都拿 ipc 端点当通信载体，管理靠发消息自己处理。
+`pr` 与外界的唯一共享状态是**启动那一刻的快照**和**端点**，没有第三种。
 
 ## 1. 变更摘要
 
@@ -23,13 +23,13 @@
 |---|---|
 | **新增** | `src/std/ipc.no`：本地端点对、跨机器监听/拨号、点对点 / race / broadcast、带超时的收 |
 | **新增** | `net.socketpair-dgram` 内建（现有 `socketpair` 是 `SOCK_STREAM`，无消息边界，做不了 race） |
-| **新增** | `ac fn(args...)` / `ac { ... }` 两种语法形状 |
-| **新增** | `ac` 块的**冻结快照**捕获 + 三条捕获诊断 + 只读检查 |
-| **新增** | `it.id()` —— 块内可读的 u64 任务 id（`co` / `ac` 都有） |
+| **新增** | `pr fn(args...)` / `pr { ... }` 两种语法形状 |
+| **新增** | `pr` 块的**冻结快照**捕获 + 三条捕获诊断 + 只读检查 |
+| **新增** | `it.id()` —— 块内可读的 u64 任务 id（`co` / `pr` 都有） |
 | **保留** | `co f(...)` / `co { ... }`、`awy { ... }`、组尾回收 |
 | **退场** | `#{actor}`、方法即消息（`h.m(...)`）、`actor.*` 公共 API、`actor.opts`、`at` / `addr` / `restart`、句柄 `?actor[T]` |
-| **退场** | 具名 `co NAME ...`（`c0nm1a1a`）；`ac` 的配置块、模板、旧形态；`coroutine(...)` 配置 struct 整体删除（旧写法 = 未定义标识符） |
-| **新增** | `#{timeout = <ms>}` 行注解挂在 `co` / `ac` 上，per-spawn 写 deadline，`it.cancelled()` 协作式观察 |
+| **退场** | 具名 `co NAME ...`（`c0nm1a1a`）；`pr` 的配置块、模板、旧形态；`coroutine(...)` 配置 struct 整体删除（旧写法 = 未定义标识符） |
+| **新增** | `#{timeout = <ms>}` 行注解挂在 `co` / `pr` 上，per-spawn 写 deadline，`it.cancelled()` 协作式观察 |
 | **退场** | 节点层 10 个模块 + `build/actor_codec.go` + `checker/actor*.go` |
 
 **这不是收窄语法糖**：P5 的节点层（跨节点路由、hop、gen、远程 spawn）随之失去语法入口。
@@ -39,8 +39,8 @@
 
 ```no
 awy {
-    ac worker(EP)              ; ① 新进程跑 worker(EP)
-    ac { ... }                 ; ② 新进程跑这个块
+    pr worker(EP)              ; ① 新进程跑 worker(EP)
+    pr { ... }                 ; ② 新进程跑这个块
     co task(EP)                ; ③ 同进程协程跑 task(EP)
     co { ... }                 ; ④ 同进程协程跑这个块
 }
@@ -50,34 +50,45 @@ awy {
 就走通道，不要靠名字把「这个任务」和「一份配置」绑在一起。
 
 没有第五种。以下写法全部变成**解析错误**（不是静默降级）：`co j task(EP)`、
-`co k { ... }`、`ac h = ctr{}`、`ac h { }`、`ac w pool { }`、`it.meta = ...` 出现在
-`ac` 块首、`coroutine({...})`。
+`co k { ... }`、`pr h = ctr{}`、`pr h { }`、`pr w pool { }`、`it.meta = ...` 出现在
+`pr` 块首、`coroutine({...})`。
 
-### 2.1 `ac` 与 `co` 的唯一区别是执行边界
+> 命名（2026-12-10 晚）：Go 侧内部标识随语义改名 —— `ActorSpawnStatement` →
+> `ProcessSpawnStatement`、`expandActorSpawns` → `expandProcessSpawns`、
+> `src/parser/actor_capture.go` → `process_capture.go`、测试
+> `TestActorSpawnsLowerToFork` → `TestProcessSpawnsLowerToFork`；`lexer.AC` →
+> `lexer.PR`（编号锚点不变）。**本文 §7 的历史落地记录里出现的旧名，一律读作新名。**
+> 改动只在内核，源码表面一个字符都没变（关键字仍是 `pr`），但 gob 注册名跟着类型名
+> 走，故 `ASTVersion` 升到 2026-12-10.6；`compiler/src/asp.no` 由
+> `scripts/gen_ast_spec.py` 重生成，字母序使 1..55 号 kind 各 −1（Program / SurfaceMatch
+> 恰好回到原值），`compiler/tests/ast-test.no` 的哨兵同步为 Identifier 38 /
+> IntegerLiteral 42。
+
+### 2.1 `pr` 与 `co` 的唯一区别是执行边界
 
 | | 执行体 | 父侧局部变量 | 通信载体 | `it.id()` |
 |---|---|---|---|---|
 | `co` | 同进程协程 | 按值捕获（堆上深拷贝，现有语义） | `chan`（进程内） | 组分配的 u64 |
-| `ac` | **独立进程**（`fork`，不 `exec`） | **冻结快照**（可拷贝才允许，只读） | **只能 ipc** | 父侧分配的 u64 |
+| `pr` | **独立进程**（`fork`，不 `exec`） | **冻结快照**（可拷贝才允许，只读） | **只能 ipc** | 父侧分配的 u64 |
 
 `co` 现在就把块提升成 `__coN(cap1, cap2, ...)`，捕获按值传参（`tohir.go` `coClosure`）——
-`ac` 走**同一条提升路径**，区别只在「提升出来的函数在哪个进程里跑」。
+`pr` 走**同一条提升路径**，区别只在「提升出来的函数在哪个进程里跑」。
 
 ### 2.2 `it` 的语义（只剩一个）
 
 | 位置 | `it` 是什么 | 能做什么 |
 |---|---|---|
-| `ac` / `co` 块内 | 本任务的标识 | `it.id()` → u64，只读 |
+| `pr` / `co` 块内 | 本任务的标识 | `it.id()` → u64，只读 |
 | 方法体 | 接收者（既有语义，与本次无关） | 不变 |
 
-`it` 不再是「建造器」。id 由**发起方**分配（`co`：组内计数器；`ac`：父进程计数器，
+`it` 不再是「建造器」。id 由**发起方**分配（`co`：组内计数器；`pr`：父进程计数器，
 作为提升函数的隐藏参数传下去）——子任务自己不可能知道一个没人分配过的号。
 
 ### 2.3 降糖
 
 ```no
 awy {
-    ac worker(EP)
+    pr worker(EP)
 }
 ⇒  __ackeep0 []ipc.ep = with-cap(2)           ; 被捕获的端点
    __ackeep0.push(EP)
@@ -92,12 +103,12 @@ awy {
    awy task-group.wait-all(__acpids0)            ; 组尾：waitpid 全部 + 汇总（义务 ③）
 
 awy {
-    ac { ipc.send(EP, 'hi') }
+    pr { ipc.send(EP, 'hi') }
 }
 ⇒  __ac1() 的提升形参就是块里引用的父侧局部（与 `co { }` 同一套 `closureCaptures`）
 ```
 
-`ac` 不产生任何**用户可见的值** —— 没有句柄、没有句柄类型。`__acpid0` 只在 HIR 内部存在。
+`pr` 不产生任何**用户可见的值** —— 没有句柄、没有句柄类型。`__acpid0` 只在 HIR 内部存在。
 
 `co` 的降糖完全不变（`run` + 组尾 `awy <handle>`）。
 
@@ -128,7 +139,7 @@ awy {
 而且是**页面级**的：父侧之后释放、复用、重写那块内存，子进程看到的仍是旧内容
 （写的是父侧那份私有副本）。`str` / `[]byte` / 嵌套结构全都不需要序列化。
 
-代价是三条**显式义务**，写在 `ipc` / `ac` 的运行时里，一条都不能漏：
+代价是三条**显式义务**，写在 `ipc` / `pr` 的运行时里，一条都不能漏：
 
 | 义务 | 内容 | 漏了会怎样 |
 |---|---|---|
@@ -150,7 +161,7 @@ awy {
 退路是「捕获值序列化 + `__acN` 派发表 + argv 传 id」，语法与语义都不变，只换传输。
 这是 A/B 阶段可测的，不需要重新设计。
 
-**已知限制**：`fork` 是 POSIX。Windows 与 `wasip1`（playground）上 `ac` 不可用，
+**已知限制**：`fork` 是 POSIX。Windows 与 `wasip1`（playground）上 `pr` 不可用，
 要么编译报错，要么在 `ipc` 上按地上爬。第一批**只在 POSIX 上开**，与今天的
 `actor-proc` 同一条边界。
 
@@ -213,7 +224,7 @@ v1 那两个名字是给同一个系统调用起了两个名字，写错了编�
 `fork` 不 `exec`，所以 fd **天然继承**，不需要 `dup2` 到约定编号，也不需要 fd 3 协议
 （`child-boot` 那套随 `actor-proc` 退场）：
 
-- `ipc.pair()` 返回两端：父侧留一端，另一端被 `ac` 块捕获 ⇒ 子进程拿到它。
+- `ipc.pair()` 返回两端：父侧留一端，另一端被 `pr` 块捕获 ⇒ 子进程拿到它。
 - 子进程的 `__child-reset(捕获集)` 关掉其余全部端点 fd（义务 ①）。
 - 本地端点、TCP 端点在这一点上**没有区别** —— 都是 fd。
 
@@ -237,8 +248,8 @@ ipc.send(c, 'ping')
 - **不做**：认证、加密、重连、心跳、连接池。明文 TCP，只在可信网络用。
   要加密就套 `net/tls`（已有），要重连就在 `dial` 外面自己循环 —— 这是
   「想管理就自己发消息」的同一条原则。
-- **不做远程 `ac`**：`ac` 是本机 `fork`。要让别的机器干活，就在那台机器上跑一个
-  `ipc.listen` 的程序，本机 `ipc.dial` 过去。`ac` 与「跨机器」是两件正交的事。
+- **不做远程 `pr`**：`pr` 是本机 `fork`。要让别的机器干活，就在那台机器上跑一个
+  `ipc.listen` 的程序，本机 `ipc.dial` 过去。`pr` 与「跨机器」是两件正交的事。
 
 ### 3.5 语义边界（诚实清单）
 
@@ -281,9 +292,9 @@ fd 3 协议），但也让**每一个**孩子攥着父侧的**全部**描述符�
 去重靠 `_remove(f)` 的返回值（「这个 fd 还在表里吗」），而不是「close 成功了吗」：fd 号
 会被内核复用，同一个 `ep` 的多个值语义副本会 close 两次，第二次关的是一个**无辜的文件**。
 
-**交接之后父侧那个 `ep` 副本悬空**（`f` 还是旧值，内核已经收回）。所以 `ac` 把被捕获的
+**交接之后父侧那个 `ep` 副本悬空**（`f` 还是旧值，内核已经收回）。所以 `pr` 把被捕获的
 端点当**移动**语义用：交出去之后不该再碰。编译器在 D 阶段负责让父侧变量失效；手写代码
-（包括 `tests/ac-basic.no`）要自己记住这一点。
+（包括 `tests/pr-basic.no`）要自己记住这一点。
 
 ### 3.7 等待必须分段（darwin 的不可唤醒事件）
 
@@ -302,7 +313,7 @@ fd 3 协议），但也让**每一个**孩子攥着父侧的**全部**描述符�
 走了」最迟一个段就能看见。stream 端点理论上 EOF 会让 `poll` 立即就绪，但同一段等待代码
 没有理由分两套 —— 跨机器链路的断开同样可能只在下次重查时可见。
 
-回归：`tests/ac-basic.no` 的 `t-drop-closed`。变异（`POLL-SLICE` 放大到 100 秒）会红。
+回归：`tests/pr-basic.no` 的 `t-drop-closed`。变异（`POLL-SLICE` 放大到 100 秒）会红。
 
 ### 3.8 `task-group`：为什么组表是局部变量
 
@@ -310,20 +321,20 @@ fd 3 协议），但也让**每一个**孩子攥着父侧的**全部**描述符�
 
 - **id** 是进程级单调计数器（`task-group.NEXT-ID`），0 保留给「没有任务」。子进程的 id 是
   作为提升函数的隐藏参数传下去的 —— 一个没人登记过的号对子进程没有意义，所以它不分配。
-- **pid 表是组的局部变量**。模块级的表会让嵌套 `awy { ac ... }` 串台：内层组尾会把外层
+- **pid 表是组的局部变量**。模块级的表会让嵌套 `awy { pr ... }` 串台：内层组尾会把外层
   还没结束的孩子也阻塞收掉。切片的长度在切片头里（值语义），所以也没法做成
   `task-group.push(table, pid)` —— 传进去的副本 push 完调用方看不到。于是表由降糖代码
   直接持有，`task-group` 只提供消费端 `wait-all(pids)`。
 
-组尾顺序：先等 `co` 结束，再 `waitpid` `ac` 的孩子。反过来的话协程可能正在读一个已经被
+组尾顺序：先等 `co` 结束，再 `waitpid` `pr` 的孩子。反过来的话协程可能正在读一个已经被
 回收掉的子进程写过的端点。
 
 ## 4. 生命周期
 
 | 事件 | 行为 |
 |---|---|
-| `awy` 组尾 | 先等所有 `co` 结束，再 `waitpid` 所有 `ac` 子进程，最后读退出码 |
-| `ac` 子进程自行退出 | 组尾照常回收；**不重启**（`restart` 已退场）。要重启就在父侧循环 |
+| `awy` 组尾 | 先等所有 `co` 结束，再 `waitpid` 所有 `pr` 子进程，最后读退出码 |
+| `pr` 子进程自行退出 | 组尾照常回收；**不重启**（`restart` 已退场）。要重启就在父侧循环 |
 | 父进程退出 | 子进程继续跑到自己的块结束（`fork` 的语义），然后 `exit` |
 | 子进程崩 | 组尾拿到非 0 退出码；`eprint` 一行，**不让档变红**（§7） |
 
@@ -359,9 +370,9 @@ fd 3 协议），但也让**每一个**孩子攥着父侧的**全部**描述符�
 
 | 现有档 | 能力 | 新档 |
 |---|---|---|
-| `actor-basic` / `actor-call` / `actor-unit` | spawn + 调用 | `ac-basic`（起进程 + ipc 一问一答） |
+| `actor-basic` / `actor-call` / `actor-unit` | spawn + 调用 | `pr-basic`（起进程 + ipc 一问一答） |
 | `actor-codec` / `actor-wire*` / `actor-handle-wire` | 线格式 | **删除**（不再有 wire 协议） |
-| `actor-ac` | `ac` 配置块 | `ac-block`（`ac { }` + 快照 + `it.id()` + ipc） |
+| `actor-pr` | `pr` 配置块 | `pr-block`（`pr { }` + 快照 + `it.id()` + ipc） |
 | `actor-opts` | opts 校验 | **删除** |
 | `actor-tree` / `actor-depth` / `actor-orphan` / `actor-down` / `actor-restart` | 监督树 | **删除**；重启由用户在父侧循环重写 |
 | `actor-node*` / `actor-remote-spawn` / `actor-link` / `actor-relay` | 节点层 / 中转 | **删除**；跨机器由 `ipc.listen/dial` 承接 |
@@ -376,14 +387,14 @@ fd 3 协议），但也让**每一个**孩子攥着父侧的**全部**描述符�
 ## 7. 未决（剩下的）
 
 1. ~~`ipc.open` 名字唯一性~~ —— 已消解：`ipc.pair()` 无名，`listen` 用真实地址。
-2. ~~`it.id()` 分配~~ —— 每组一个从 1 起的计数器，`co` / `ac` 共用同一个组的计数。
+2. ~~`it.id()` 分配~~ —— 每组一个从 1 起的计数器，`co` / `pr` 共用同一个组的计数。
 3. ~~子进程崩了，组尾怎么报~~ ✅ 已定：`eprint` 一行 + 组尾不失败（`wait-all` 只返回
    最坏退出码，降糖丢弃它）。要断言退出码就自己调 `task-group.wait-all`。
 4. ~~`co` 是否改用 ipc~~ —— 不改：进程内数据流用 `chan`，跨进程字节用 `ipc`。
 5. ~~`recv` 超时可选性~~ —— 必须传。
 6. ~~删的节奏~~ —— 先加后删（§9）。
 7. **`ipc.all` 要不要**？它只是 N 次 `send`。留着的理由是「失败怎么算」有个统一说法。
-8. **`ac` 在 Windows / wasip1**：编译报错（`eacposix01`）还是运行期报错？推荐前者。
+8. **`pr` 在 Windows / wasip1**：编译报错（`eacposix01`）还是运行期报错？推荐前者。
 9. ~~宣言语句不认 `[]模块.类型`~~ ✅（B 阶段顺手修了）：`[]` 分支手搓 `NamedType`，
    只吃单个 IDENT，于是 `eps []ipc.ep` 在 `ipc` 之后撞上 `.` 被推成「expected
    assignment operator」（yh8904fm）—— 症状看起来像少了 `=`，与真实原因无关。
@@ -409,11 +420,11 @@ fd 3 协议），但也让**每一个**孩子攥着父侧的**全部**描述符�
 
 ### 7.1 C 阶段（parser 收窄）落地记录
 
-- `ac` 只剩 `ac f(args...)` / `ac { ... }`；名字、模板、配置块、状态字面量四种旧形态
+- `pr` 只剩 `pr f(args...)` / `pr { ... }`；名字、模板、配置块、状态字面量四种旧形态
   统一报 `acform01`（`E_AC_FORM`）。`pool = actor(...)` 报 `entgone1`。
   `coroutine(...)` 配置 struct 已整体删除（旧写法报未定义标识符）；timeout 改由
-  `#{timeout = <ms>}` 行注解挂在 `co` / `ac` 上表达：
-  `co` 写 `%task.deadline_ms`，`ac` 在 fork 的子进程分支写进程级 deadline
+  `#{timeout = <ms>}` 行注解挂在 `co` / `pr` 上表达：
+  `co` 写 `%task.deadline_ms`，`pr` 在 fork 的子进程分支写进程级 deadline
   （`__set-current-timeout`），两者都由 `it.cancelled()` 协作式观察。
 - 展开从「`actor.spawn` + 组尾 `stop`」换成 §2.3 的 fork 序列，落在
   `parser/lowering.go` 的 `expandActorGroup` / `expandOneActor`。**顺序**：必须放在
@@ -430,7 +441,7 @@ fd 3 协议），但也让**每一个**孩子攥着父侧的**全部**描述符�
 - `ASTVersion` 2026-12-09.2 → 2026-12-10.1（`ActorSpawnStatement` 字段收窄、
   `EntityDeclStatement` / `ActorConfigItem` / `EntityConfigItem` 三个节点删除 ⇒ gob
   形状变了）。
-- 验收：`tests/ac-block.no` 11 断言（调用形态、块形态、交接成对 → CLOSED、冻结快照）。
+- 验收：`tests/pr-block.no` 11 断言（调用形态、块形态、交接成对 → CLOSED、冻结快照）。
   Go 侧 `TestActorSpawnsLowerToFork` 钉降糖形状，`TestActorLegacyFormsRejected` /
   `TestActorFormsAccepted` 钉七条诊断与五条零诊断。
 
@@ -446,23 +457,23 @@ fd 3 协议），但也让**每一个**孩子攥着父侧的**全部**描述符�
 
 - 🔴 **`eacfrzn01` 的判据必须按位置，不能按名字集合**。`x = 1` 首次声明与重复赋值在
   AST 上**都是 `LetStatement`**（重复赋值与重复声明的区分在 build 层），`sem.FuncVarTypes`
-  又是函数级全集、分不出先后。拿名字集合判会把 `ac { body, st = ipc.recv(...) }` 误报成
+  又是函数级全集、分不出先后。拿名字集合判会把 `pr { body, st = ipc.recv(...) }` 误报成
   写父侧的 `body`/`st`（父函数后半段确实有同名局部，但那时子进程早就退出了）——
-  实测 `tests/ac-block.no` 当场 2 红。修法：`outerBindingsBefore(fn, at)` 只收
-  `Pos() < ac 的位置`的声明 + 函数参数/结果参数。
-- 🔴 **捕获检查只挂在 `ac` 上，不碰 `co`**。`co` 捕获 `chan` 是它的正常用法，块内写也只
+  实测 `tests/pr-block.no` 当场 2 红。修法：`outerBindingsBefore(fn, at)` 只收
+  `Pos() < pr 的位置`的声明 + 函数参数/结果参数。
+- 🔴 **捕获检查只挂在 `pr` 上，不碰 `co`**。`co` 捕获 `chan` 是它的正常用法，块内写也只
   落在协程自己的副本上；把检查挂上去会让整个 async 用法当场坏死。三条诊断的文案也都
-  写着 `'ac { ... }'`，别复用。
+  写着 `'pr { ... }'`，别复用。
 - **`it.id()` 是编译期常量**，不是运行期取号：组内第几个任务在展开时已经确定，折叠成
   整数字面量之后子进程里一个字都不用算，同组 id 也唯一且不受调度顺序影响（`co` 的
-  启动时机本来就不确定）。计数器 `ac` / `co` 共用，从 1 起。
+  启动时机本来就不确定）。计数器 `pr` / `co` 共用，从 1 起。
   实现在 `foldGroupItIDs` + `foldItIDCalls`（反射原地 `Set` 接口槽，不改 AST 形状）。
-  **纯 `co` 组也要折叠** —— `expandActorGroup` 曾经在「组内没有 ac」时直接 return，
+  **纯 `co` 组也要折叠** —— `expandActorGroup` 曾经在「组内没有 pr」时直接 return，
   于是最需要它的那侧没跑到；折叠已提到这个早退之前。
 - `ASTVersion` 2026-12-10.1 → 2026-12-10.2（gob 形状没变，但旧 blob 存的是未折叠的糖树，
   解出来不会重跑展开 ⇒ `it` 会留成未定义标识符）。
-- 验收：`tests/ac-capture.no` 15 断言 + `no vet` 干净（值语义快照 / 块内局部不污染父侧 / `ac` 序号 1、2 /
-  `ac`+`co` 共用计数器）；`src/parser/actor_capture_test.go` 四条反例 + 四条正例 + 折叠单测。
+- 验收：`tests/pr-capture.no` 15 断言 + `no vet` 干净（值语义快照 / 块内局部不污染父侧 / `pr` 序号 1、2 /
+  `pr`+`co` 共用计数器）；`src/parser/actor_capture_test.go` 四条反例 + 四条正例 + 折叠单测。
 
 ## 8. 为什么连 P5 一起退
 
@@ -479,12 +490,12 @@ P5（节点、路由、hop、gen、远程 spawn）的全部价值是「让跨进
 
 | 阶段 | 内容 | 判据 |
 |---|---|---|
-| A ✅ | `net.socketpair-dgram` 内建 + `ipc.pair/send/recv/all/close`（本机，无 `ac`） | `tests/ipc-basic.no` **52 断言全绿**：边界、状态码、广播、两进程抢单、unix stream 40 KB |
+| A ✅ | `net.socketpair-dgram` 内建 + `ipc.pair/send/recv/all/close`（本机，无 `pr`） | `tests/ipc-basic.no` **52 断言全绿**：边界、状态码、广播、两进程抢单、unix stream 40 KB |
 | A2 ✅ | `ipc.listen/accept/dial` + 两种帧 + 超时（跨机器） | `tests/ipc-net.no` **19 断言全绿**：`unix://` 与 `tcp://` 各一条真两进程链路；变异（帧长度写反成大端）被抓 6 红 |
-| B ✅ | `ac` 启动原语：`fork` + fd 交接（子侧 `child-reset` / 父侧 `parent-drop`）+ 组尾 `waitpid` | `tests/ac-basic.no` **21 断言全绿**：一问一答、CLOSED 交接、清场计数、两进程抢单、退出码最坏值；变异（`parent-drop` 空操作）被抓 6 红 |
-| C ✅ | parser：`ac f(...)` / `ac {}` 落地，四种旧形态报错 | `src/parser/*_test.go` 全绿 + `tests/ac-block.no` **11 断言全绿** |
-| D ✅ | 捕获检查（`acsnap01` / `acfrzn01` / `acglb001`）+ `it.id()` 折叠 | `src/parser/actor_capture_test.go` 4 反例 + 4 正例 + 折叠单测；`tests/ac-capture.no` **15 断言全绿** |
-| D2 ✅ | `ac` 的 `#{timeout}` + `it.cancelled()`（与 `co` 同语义） | parser / fmt / mir 回归全绿；`tests/ac-timeout.no` **4 断言全绿** |
+| B ✅ | `pr` 启动原语：`fork` + fd 交接（子侧 `child-reset` / 父侧 `parent-drop`）+ 组尾 `waitpid` | `tests/pr-basic.no` **21 断言全绿**：一问一答、CLOSED 交接、清场计数、两进程抢单、退出码最坏值；变异（`parent-drop` 空操作）被抓 6 红 |
+| C ✅ | parser：`pr f(...)` / `pr {}` 落地，四种旧形态报错 | `src/parser/*_test.go` 全绿 + `tests/pr-block.no` **11 断言全绿** |
+| D ✅ | 捕获检查（`acsnap01` / `acfrzn01` / `acglb001`）+ `it.id()` 折叠 | `src/parser/actor_capture_test.go` 4 反例 + 4 正例 + 折叠单测；`tests/pr-capture.no` **15 断言全绿** |
+| D2 ✅ | `pr` 的 `#{timeout}` + `it.cancelled()`（与 `co` 同语义） | parser / fmt / mir 回归全绿；`tests/pr-timeout.no` **4 断言全绿** |
 | E | 退场：std 11 档、checker、build codegen、27 档、自举编译器 509 处 | `no test test-std/src` 回到 0 红；`make gen no` 通过 |
 | F | 文档：`nolang-actor.md` 归档，本文转正典 | — |
 

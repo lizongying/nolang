@@ -8,8 +8,8 @@ import (
 	"github.com/lizongying/nolang/parser"
 )
 
-// `ac f(args)` / `ac { ... }` 在 LowerSurface 里展开成 fork 序列，形状见
-// parser/lowering.go 的 expandActorGroup：
+// `pr f(args)` / `pr { ... }` 在 LowerSurface 里展开成 fork 序列，形状见
+// parser/lowering.go 的 expandProcessGroup：
 //
 //	__ackeepG_K []ipc.ep = with-cap(m)
 //	__acpidG_K = process.process-fork()
@@ -20,15 +20,15 @@ import (
 //
 // 为什么用 Go 单测而不是 tests/*.no：这份断言要检查**降糖后的 AST**（内部
 // 名字、调用链、插入位置）。`.no` 档只能跑运行期行为，看不到这些；而运行
-// 期行为另有一份 `tests/ac-block.no` 端到端覆盖。
-func TestActorSpawnsLowerToFork(t *testing.T) {
+// 期行为另有一份 `tests/pr-block.no` 端到端覆盖。
+func TestProcessSpawnsLowerToFork(t *testing.T) {
 	src := `w = (ep i64) {
 }
 
 t = () {
     awy {
-        ac w(1)
-        ac {
+        pr w(1)
+        pr {
             x = 2
         }
     }
@@ -57,8 +57,8 @@ t = () {
 		t.Fatalf("pid table type = %v, want []i64", first.Type)
 	}
 
-	// 每条 ac 展开出：keep 表 + fork + 子进程分支 + parent-drop + pid 登记。
-	// 两条 ac ⇒ 两个 fork 调用。
+	// 每条 pr 展开出：keep 表 + fork + 子进程分支 + parent-drop + pid 登记。
+	// 两条 pr ⇒ 两个 fork 调用。
 	var forks []*parser.LetStatement
 	for _, st := range group.Statements {
 		let, ok := st.(*parser.LetStatement)
@@ -75,7 +75,7 @@ t = () {
 		}
 	}
 	if len(forks) != 2 {
-		t.Fatalf("got %d process-fork calls, want 2 (one per ac form)", len(forks))
+		t.Fatalf("got %d process-fork calls, want 2 (one per pr form)", len(forks))
 	}
 	for i, f := range forks {
 		if f.Name == nil || f.Name.Value == "" {
@@ -119,10 +119,10 @@ t = () {
 	}
 }
 
-// #{timeout} 必须挂在 `ac` 语句本身，且在降糖后变成子进程分支里的第一件事
+// #{timeout} 必须挂在 `pr` 语句本身，且在降糖后变成子进程分支里的第一件事
 // （在 child-reset 之后、执行体之前）。父侧不能写 deadline：fork 之后进程内存
 // 已经分叉，只有子进程自己写下的 deadline 才会被它自己的 it.cancelled() 看到。
-func TestActorSpawnTimeoutAnnotation(t *testing.T) {
+func TestProcessSpawnTimeoutAnnotation(t *testing.T) {
 	t.Run("surface", func(t *testing.T) {
 		src := `w = (ep i64) {
 }
@@ -130,8 +130,8 @@ func TestActorSpawnTimeoutAnnotation(t *testing.T) {
 t = () {
     awy {
         #{timeout = 50}
-        ac w(1)
-        ac {
+        pr w(1)
+        pr {
             x = 2
         } #{timeout = 70}
     }
@@ -149,12 +149,12 @@ t = () {
 		}
 		var got []int64
 		for _, st := range group.Statements {
-			if as, ok := st.(*parser.ActorSpawnStatement); ok {
+			if as, ok := st.(*parser.ProcessSpawnStatement); ok {
 				got = append(got, as.TimeoutMs)
 			}
 		}
 		if len(got) != 2 || got[0] != 50 || got[1] != 70 {
-			t.Fatalf("ac TimeoutMs = %v, want [50 70]", got)
+			t.Fatalf("pr TimeoutMs = %v, want [50 70]", got)
 		}
 	})
 
@@ -165,7 +165,7 @@ t = () {
 t = () {
     awy {
         #{timeout = 50}
-        ac w(1)
+        pr w(1)
     }
 }
 `

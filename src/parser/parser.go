@@ -24,19 +24,19 @@ type Parser struct {
 	entityBindSeq int
 
 	// entityOrigName 记录「重命名前的用户写法」，键是**被改名的那个
-	// Identifier 指针**。诊断必须印用户写下的名字（`ac h`），不能印
-	// `ac __ag3_h` —— 内部前缀泄进错误信息是实打实的可用性缺陷
+	// Identifier 指针**。诊断必须印用户写下的名字（`pr h`），不能印
+	// `pr __ag3_h` —— 内部前缀泄进错误信息是实打实的可用性缺陷
 	// （与 acspawn0 那次同类）。只活到 LowerSurface 结束。
 	entityOrigName map[*Identifier]string
 
-	// acGroupSeq 给 `awy` 组编号（`__acpids<G>`）；acFuncSeq 给 `ac { ... }`
+	// acGroupSeq 给 `awy` 组编号（`__acpids<G>`）；acFuncSeq 给 `pr { ... }`
 	// 提升出来的顶层函数编号（`__ac<N>`）。两者都只在 LowerSurface 期间使用，
 	// 不进 Program、不进 AST cache。
 	acGroupSeq int
 	acFuncSeq  int
 
 	// acWritableGlobals 是「可写的模块级名字」集合，由 collectWritableModules
-	// 在 LowerSurface 期间扫一遍程序得出，只给 `ac { ... }` 的 eacglb01 用。
+	// 在 LowerSurface 期间扫一遍程序得出，只给 `pr { ... }` 的 eacglb01 用。
 	//
 	// 为什么必须扫全文而不是查某张表：语言里没有 `const` 关键字，模块级绑定
 	// 的「常量性」不是声明属性而是**使用事实** —— 顶层 `LIMIT = 8` 只有一条
@@ -1716,9 +1716,9 @@ func setDoc(stmt Statement, doc *CommentGroup) {
 		if os.Getenv("NOLANG_FMTDBG") != "" && doc != nil {
 			fmt.Fprintf(os.Stderr, "[DBG setDoc] AnnotationStatement got doc=%q\n", doc.List[0].Text)
 		}
-	case *ActorSpawnStatement:
-		// `ac worker(ep)` / `ac { ... }` 上方的註釋同樣要留住：`no fmt` 走
-		// SkipLowering，拿到的正是带 `ac` 的糖 AST，丢了 Doc 就等于把用户的
+	case *ProcessSpawnStatement:
+		// `pr worker(ep)` / `pr { ... }` 上方的註釋同樣要留住：`no fmt` 走
+		// SkipLowering，拿到的正是带 `pr` 的糖 AST，丢了 Doc 就等于把用户的
 		// 说明整段删掉。
 		s.Doc = doc
 	case *ExternStatement:

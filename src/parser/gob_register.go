@@ -58,7 +58,7 @@ var gobNodeTypes = []any{
 	&PrefixExpression{},
 	&InfixExpression{},
 	&CoExpression{},
-	&ActorSpawnStatement{},
+	&ProcessSpawnStatement{},
 	&IfExpression{},
 	&RangeExpression{},
 	&SliceExpression{},

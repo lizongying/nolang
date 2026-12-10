@@ -4231,7 +4231,7 @@ func (c *codegen) emitPrelude() {
 ; %task = { resume_fn, data(i64 ptr), done, cancelled, waiters, frame, next,
 ;           waitnext, depth, pad, join_top, deadline_ms };
 ; 80 bytes. deadline_ms = absolute ms (0 = none), set by __set-timeout for co
-; and read by cancelled(); ac uses @nolang_process_deadline_ms instead because
+; and read by cancelled(); pr uses @nolang_process_deadline_ms instead because
 ; a forked child has no task handle. Both are cooperative, check-point timeouts.
 ;
 ; field 4 (waiters) is the HEAD of the chain of tasks blocked on THIS task (set
@@ -17973,10 +17973,10 @@ func (c *codegen) emitAsyncScheduler() {
 	b.WriteString("@nolang_ready_head = global i32 0\n")
 	b.WriteString("@nolang_ready_tail = global i32 0\n")
 	b.WriteString("@nolang_current_task = global i8* null\n")
-	// Process-level deadline for `ac` tasks. fork() gives each child a private
+	// Process-level deadline for `pr` tasks. fork() gives each child a private
 	// copy of this global, so __set-current-timeout in a child is invisible to
 	// its parent and siblings. cancelled() reads it even when current_task is
-	// null, which is the normal state inside a forked ac child.
+	// null, which is the normal state inside a forked pr child.
 	b.WriteString("@nolang_process_deadline_ms = global i64 0\n")
 	// join-set runtime (compiler-internal, used by the `awy` group pass for
 	// `co` spawns in control-flow arms). A fixed stack of frames; each frame is

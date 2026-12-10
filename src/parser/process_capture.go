@@ -1,7 +1,7 @@
-// actor_capture.go — D 阶段：`ac { ... }` 的捕获检查 + `it.id()` 的编译期折叠。
+// actor_capture.go — D 阶段：`pr { ... }` 的捕获检查 + `it.id()` 的编译期折叠。
 //
-// 为什么这些事全在 parser 的 LowerSurface 里：`ac` 本身就是 parser 期糖
-// （expandActorSpawns 把它展开成 fork 序列），块体在那一刻才被提升成顶层
+// 为什么这些事全在 parser 的 LowerSurface 里：`pr` 本身就是 parser 期糖
+// （expandProcessSpawns 把它展开成 fork 序列），块体在那一刻才被提升成顶层
 // 函数。捕获集合、捕获名、块内对捕获名的写入，都是「展开」这一步的输入 ——
 // 挪到 checker 就得把糖 AST 再重建一遍，而 checker 拿到的已经是展开后的树。
 //
@@ -44,7 +44,7 @@ func isItIDCall(ce *CallExpression) bool {
 //
 // 为什么是「替换成字面量」而不是运行期取号：任务 id 是**组内序号**，组内
 // 第几个任务在编译期就完全确定（设计稿 §7.2「每组一个从 1 起的计数器，
-// co / ac 共用同一个组的计数」）。折叠成常量还有两个额外好处：子进程里
+// co / pr 共用同一个组的计数」）。折叠成常量还有两个额外好处：子进程里
 // 一个字都不用算；同一组内的 id 天然唯一且稳定，不受调度顺序影响。
 //
 // 走反射而不是手写递归：`it.id()` 可以出现在任何表达式位置（赋值右值、
@@ -188,7 +188,7 @@ func posBefore(a, b lexer.Position) bool {
 // 声明与重复赋值同一个节点），所以「这次写的是父侧 x 还是块内新 x」只能靠
 // 位置分。FuncVarTypes 是函数级全集，分不出先后 —— 拿它判会把 t-block 里
 // `body, st = ipc.recv(...)` 误报成写父侧的 body/st（父函数后半段确实有同名
-// 局部，但那时 ac 早就跑完了）。
+// 局部，但那时 pr 早就跑完了）。
 func outerBindingsBefore(fn *FunctionDefinition, at lexer.Position) map[string]bool {
 	out := map[string]bool{}
 	if fn == nil {
@@ -244,15 +244,15 @@ func leftMostIdent(e Expression) *Identifier {
 
 // ---- 捕获检查 ----
 
-// checkActorCaptureBlock 收集 `ac { ... }` 的捕获并跑三条检查，返回可用的
+// checkProcessCaptureBlock 收集 `pr { ... }` 的捕获并跑三条检查，返回可用的
 // 捕获参数表（调用方拿它生成 `__acN(caps)`）。
 //
-// fn 是包住这个块的函数定义，at 是 `ac` token 的位置。两者一起用来算
+// fn 是包住这个块的函数定义，at 是 `pr` token 的位置。两者一起用来算
 // 「块开始之前父侧已经有哪些绑定」：那张表的用途是区分「块内写的是父侧
 // 变量」与「块内自己新声明了一个同名局部」——后者在 t-block 那种写法里
 // 到处都是（`body, st = ipc.recv(...)`），而且父函数后半段可能也有同名的
 // 局部，只看名字集合必然误报。
-func (p *Parser) checkActorCaptureBlock(body *BlockStatement, curFunc string, fn *FunctionDefinition, at lexer.Token) []*Parameter {
+func (p *Parser) checkProcessCaptureBlock(body *BlockStatement, curFunc string, fn *FunctionDefinition, at lexer.Token) []*Parameter {
 	caps := p.closureCaptures(body, curFunc)
 	if p.sem == nil {
 		return caps
@@ -266,19 +266,19 @@ func (p *Parser) checkActorCaptureBlock(body *BlockStatement, curFunc string, fn
 			continue
 		}
 		p.errorf(c.Token, "acsnap01", "E_AC_CAPTURE_SNAPSHOT",
-			"'%s' has type '%s' and cannot be frozen into a snapshot: 'ac { ... }' runs in a separate process, so only value types (int, float, byte, bool, str, []T, [N]T, struct, option, ipc.ep) may be captured",
+			"'%s' has type '%s' and cannot be frozen into a snapshot: 'pr { ... }' runs in a separate process, so only value types (int, float, byte, bool, str, []T, [N]T, struct, option, ipc.ep) may be captured",
 			c.Name, t.Raw())
 	}
 
 	// ② eacfrzn01：块内对捕获名的写入。
 	//
-	// 判据要精确到「这条语句是**写**，不是块内新声明」，否则 `ac { body, st =
+	// 判据要精确到「这条语句是**写**，不是块内新声明」，否则 `pr { body, st =
 	// ipc.recv(b, 3000) }` 会被当成写父侧的 body/st —— 它俩在块内是首次绑定，
-	// 父函数里同名局部出现在 ac **之后**，两者毫无关系。
+	// 父函数里同名局部出现在 pr **之后**，两者毫无关系。
 	//
 	// 现在这套判据建立在一条语言事实上：`x = ...` 无论首次还是重复，AST 上
 	// 都是 LetStatement（重复赋值与重复声明的区分在 build 层）。所以「写」与
-	// 「声明」在这里只能靠**位置**分：目标名在 ac 之前就有父侧绑定 ⇒ 这次
+	// 「声明」在这里只能靠**位置**分：目标名在 pr 之前就有父侧绑定 ⇒ 这次
 	// 赋值写的是父侧那个变量 ⇒ 违规；否则它是块内新局部 ⇒ 放行。
 	//
 	// 覆盖四种写入形态：`x = ...`（LetStatement / 单目标 MultiAssign）、
@@ -291,7 +291,7 @@ func (p *Parser) checkActorCaptureBlock(body *BlockStatement, curFunc string, fn
 		}
 		reportedWrite[id.Value] = true
 		p.errorf(id.Token, "acfrzn01", "E_AC_CAPTURE_READONLY",
-			"'%s' is captured by 'ac { ... }' and is read-only inside the block: fork freezes a snapshot, so a write here would be lost when the child exits",
+			"'%s' is captured by 'pr { ... }' and is read-only inside the block: fork freezes a snapshot, so a write here would be lost when the child exits",
 			id.Value)
 	}
 	walkNodes(body, func(n interface{}) {
@@ -325,7 +325,7 @@ func (p *Parser) checkActorCaptureBlock(body *BlockStatement, curFunc string, fn
 		}
 		reportedGlobal[id.Value] = true
 		p.errorf(id.Token, "acglb001", "E_AC_CAPTURE_GLOBAL",
-			"'%s' is a writable module-level variable and cannot be used inside 'ac { ... }': after fork each process holds its own copy, so writes in the child are invisible to the parent (declare it as a constant, or pass the value through the capture)",
+			"'%s' is a writable module-level variable and cannot be used inside 'pr { ... }': after fork each process holds its own copy, so writes in the child are invisible to the parent (declare it as a constant, or pass the value through the capture)",
 			id.Value)
 	})
 	return caps

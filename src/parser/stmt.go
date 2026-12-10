@@ -68,16 +68,23 @@ func (p *Parser) parseStatement() Statement {
 		// `<- ch: { ok -> ... }` — 接收迴圈並丟棄迴圈變數（body 直接是 match 臂）
 		return p.parseChanRecvSugar()
 	case lexer.IDENT, lexer.TRUE, lexer.FALSE, lexer.NIL, lexer.MATCH, lexer.UNDERSCORE:
-		// `ac` 是**上下文关键字**：只有在语句开头、且后面紧跟标识符或块时才按
-		// 进程启动解析（`ac worker(ep)` / `ac { ... }`）。其余位置的 `ac`
-		//（`ac = 0`、`x * ac`、`ac.to-str()`）仍是普通变量 —— std 里就有十几处
-		// 这么用的。判定放在这里而不是 lexer，正是为了保住它们。
-		if p.currentToken.Type == lexer.IDENT && p.currentToken.Literal == "ac" &&
-			(p.peekToken.Type == lexer.IDENT || p.peekToken.Type == lexer.LBRACE) {
-			return p.parseActorSpawnStatement()
+		// `pr` 是**上下文关键字**：只有在语句开头、且形状是「调用」或「块」时才
+		// 按子进程启动解析（`pr worker(ep)` / `pr { ... }`）。其余位置的 `pr`
+		//（`pr = 0`、`x * pr`、`pr.to-str()`）仍是普通变量 —— std/tests 里就有
+		// 这么多用法。判定放在这里而不是 lexer，正是为了保住它们。
+		//
+		// 门限比旧 `pr` 更紧：还要求 `pr` 后面的标识符再后面是 `(` / `.` / `{`。
+		// 这样「带型别前缀的声明」`pr i64 = 0` 不会被误判成进程启动（旧写法
+		// `pr h = ctr{}` 已随 Actor 退场，与声明同形，只能二选一保住声明）。
+		if p.currentToken.Type == lexer.IDENT && p.currentToken.Literal == "pr" &&
+			(p.peekToken.Type == lexer.LBRACE ||
+				(p.peekToken.Type == lexer.IDENT &&
+					(p.look(0).Type == lexer.LPAREN || p.look(0).Type == lexer.DOT ||
+						p.look(0).Type == lexer.LBRACE))) {
+			return p.parseProcessSpawnStatement()
 		}
 		// `pool = actor(...)` 实体模板随 Actor 模型退场（2026-12-10）：模板存在
-		// 的唯一目的是给 `ac h pool { ... }` 提供默认值，而那个形状已经报错。
+		// 的唯一目的是给 `pr h pool { ... }` 提供默认值，而那个形状已经报错。
 		// 这里显式拒绝而不是留给通用赋值 —— `actor(...)` 会解析成对 std 模块
 		// `actor` 的调用，得到一个「类型不对」的错误，离用户写的东西太远。
 		if p.currentToken.Type == lexer.IDENT && p.peekToken.Type == lexer.ASSIGN {
@@ -85,7 +92,7 @@ func (p *Parser) parseStatement() Statement {
 				k.Literal == "actor" &&
 				p.look(1).Type == lexer.LPAREN {
 				p.errorf(p.currentToken, "entgone1", "E_ENTITY_GONE",
-					"actor templates are gone: 'ac' now takes a call or a block, with no template")
+					"actor templates are gone: 'pr' now takes a call or a block, with no template")
 				p.skipToStatementEnd()
 				return nil
 			}
@@ -1399,7 +1406,7 @@ func (p *Parser) parseLetStatement() Statement {
 			// `actor[T]` 随 Actor 模型删除（2026-12-10）：宣告语句先累積型別名，
 			// 這裡 currentToken 已在 `[` 上，吞掉整段并给专属诊断。
 			p.errorf(typeToken, "actgone1", "E_ACTOR_TYPE_GONE",
-				"'actor[T]' is gone with the Actor model: endpoints travel through 'ipc', tasks are started with 'ac' / 'co'")
+				"'actor[T]' is gone with the Actor model: endpoints travel through 'ipc', tasks are started with 'pr' / 'co'")
 			p.skipBracketedTail()
 			return nil
 		}
@@ -2562,28 +2569,29 @@ func (p *Parser) parseBlockMatchTail(body *BlockStatement) Statement {
 	}
 }
 
-// parseActorSpawnStatement 解析 `ac f(args...)` / `ac { ... }`。
+// parseProcessSpawnStatement 解析 `pr f(args...)` / `pr { ... }`。
 //
-// 只有这两个形状（docs/design/nolang-ipc-task.md §2）：`ac` 起一个**独立进程**，
+// 只有这两个形状（docs/design/nolang-ipc-task.md §2）：`pr` 起一个**独立进程**，
 // 能带过去的只有「启动那一刻的快照」和 ipc 端点。名字、模板、配置块属于已退场
 // 的 Actor 模型 —— 它们在这里一律报 `acform01`，不是静默降级。
 //
-// 与 parseAwaitGroupStatement 的关系：`ac` 只在 `awy { ... }` 组内合法，判据是
+// 与 parseAwaitGroupStatement 的关系：`pr` 只在 `awy { ... }` 组内合法，判据是
 // awaitGroupDepth（parser 在解析 awy 块体时 +1），与 `co` 用同一个计数器 ——
-// 这样「组外写 co」与「组外写 ac」在同一个状态下判定，不会出现两条不一致的
+// 这样「组外写 co」与「组外写 pr」在同一个状态下判定，不会出现两条不一致的
 // 作用域规则。
 //
-// `ac` 是**上下文关键字**：由 parseStatement 在「语句开头 + `ac` + IDENT/LBRACE」
-// 时分流到这里，其余位置的 `ac` 仍是普通变量（std 里有十几处 `ac = ...`）。
-func (p *Parser) parseActorSpawnStatement() Statement {
-	tok := p.currentToken // the `ac` token
+// `pr` 是**上下文关键字**：由 parseStatement 在「语句开头 + `pr` + 调用/块形状」
+// 时分流到这里，其余位置的 `pr` 仍是普通变量（std/tests 里有 `pr = ...`、
+// `pr []i64 = ...` 这类用法）。
+func (p *Parser) parseProcessSpawnStatement() Statement {
+	tok := p.currentToken // the `pr` token
 	if p.awaitGroupDepth == 0 {
 		p.errorf(tok, "acgrp01a", "E_AC_OUTSIDE_GROUP",
-			"'ac' starts a process and is only allowed inside an 'awy { ... }' group")
+			"'pr' starts a process and is only allowed inside an 'awy { ... }' group")
 	}
 	p.nextToken() // currentToken = '{' 或调用起点
 
-	// ① `ac { ... }`：块正文是一个独立函数体，组深度归零（与 `co { ... }` 一致）。
+	// ① `pr { ... }`：块正文是一个独立函数体，组深度归零（与 `co { ... }` 一致）。
 	//    parseBlockStatement 停在 `}` 上不消费，这里补一次 nextToken，位置约定
 	//    与 co 闭包、parseFunctionLiteral 相同。
 	if p.currentToken.Type == lexer.LBRACE {
@@ -2594,12 +2602,12 @@ func (p *Parser) parseActorSpawnStatement() Statement {
 		if p.currentToken.Type == lexer.RBRACE {
 			p.nextToken()
 		}
-		return &ActorSpawnStatement{Token: tok, Body: body}
+		return &ProcessSpawnStatement{Token: tok, Body: body}
 	}
 
-	// ② `ac f(args...)`：必须是一条调用。先用两个 token 判定形状，把旧形态
-	//    （`ac h { ... }` / `ac h = ctr{}` / `ac w pool { ... }`）挡在
-	//    parseExpression 之前 —— 否则 `ac h { it.meta = ... }` 会被通用表达式
+	// ② `pr f(args...)`：必须是一条调用。先用两个 token 判定形状，把旧形态
+	//    （`pr h { ... }` / `pr h = ctr{}` / `pr w pool { ... }`）挡在
+	//    parseExpression 之前 —— 否则 `pr h { it.meta = ... }` 会被通用表达式
 	//    解析当成一个结构体字面量，报出「expected field name」这种离题很远的
 	//    错误，用户看不出自己写的是已退场的语法。
 	callShape := p.currentToken.Type == lexer.IDENT &&
@@ -2607,11 +2615,11 @@ func (p *Parser) parseActorSpawnStatement() Statement {
 	if callShape {
 		call := p.parseExpression(LOWEST)
 		if ce, ok := call.(*CallExpression); ok {
-			return &ActorSpawnStatement{Token: tok, Call: ce}
+			return &ProcessSpawnStatement{Token: tok, Call: ce}
 		}
 	}
 	p.errorf(tok, "acform01", "E_AC_FORM",
-		"'ac' starts a process and takes a call or a block: write 'ac worker(ep)' or 'ac { ... }'")
+		"'pr' starts a process and takes a call or a block: write 'pr worker(ep)' or 'pr { ... }'")
 	p.skipToStatementEnd()
 	return nil
 }

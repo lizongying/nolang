@@ -66,7 +66,7 @@ var sugarASTTypes = map[string]string{
 	"GroupedExpression": "§5 rules KGrouped SUGAR (pure parentheses, no semantics), " +
 		"so H0 must erase it — §10.2's first non-vacuous instance; erased at tohir " +
 		"since 2026-10-21 (G3 gate pins the count at 0)",
-	"ActorSpawnStatement": "`ac worker(ep)` / `ac { ... }` — 展开成 fork 序列 " +
+	"ProcessSpawnStatement": "`pr worker(ep)` / `pr { ... }` — 展开成 fork 序列 " +
 		"（process-fork + child-reset + parent-drop + 组尾 wait-all）；never reaches HIR",
 }
 

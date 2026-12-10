@@ -182,10 +182,10 @@ func (f *formatter) formatStatement(stmt parser.Statement) bool {
 		f.formatContinueStatement(s)
 	case *parser.BlockStatement:
 		f.formatBlockStatement(s)
-	case *parser.ActorSpawnStatement:
-		// 两种形状，都带空格：`ac{...}` 会拼成一个 IDENT（`ac`），
-		// `acf(x)` 同理 —— `ac` 是上下文关键字，靠空格断开。
-		f.write("ac")
+	case *parser.ProcessSpawnStatement:
+		// 两种形状，都带空格：`pr{...}` 会拼成一个 IDENT（`pr`），
+		// `acf(x)` 同理 —— `pr` 是上下文关键字，靠空格断开。
+		f.write("pr")
 		if s.Body != nil {
 			f.write(" ")
 			f.formatBlockStatement(s.Body)

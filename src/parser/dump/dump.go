@@ -538,14 +538,14 @@ func (d *dumper) node(node parser.Node, depth int) {
 			d.node(n.Value, depth+1)
 		}
 
-	case *parser.ActorSpawnStatement:
-		// `ac f(args)` 进头部（form=call），`ac { ... }` 的块作为子节点
+	case *parser.ProcessSpawnStatement:
+		// `pr f(args)` 进头部（form=call），`pr { ... }` 的块作为子节点
 		// （form=body）。两种形状互斥，由 parser 保证只有一个非空。
 		form := "body"
 		if n.Call != nil {
 			form = "call"
 		}
-		fmt.Fprintf(&d.buf, "%sActorSpawnStatement{%s}\n", indent(depth), kv("form", form))
+		fmt.Fprintf(&d.buf, "%sProcessSpawnStatement{%s}\n", indent(depth), kv("form", form))
 		d.comments(n, depth+1)
 		if n.Call != nil {
 			d.node(n.Call, depth+1)

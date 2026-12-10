@@ -1836,6 +1836,20 @@ func validateMergedProgram(merged *parser.Program, sourcePath string) error {
 		}
 		return &DiagnosticError{Lints: lints}
 	}
+	// 声明位上写了不存在的型别名（`x zz = 1` / `p { d zz }`）。
+	//
+	// 只能在这里跑：本语言允许跨模组裸名引用型别（`# std/database/sql` 之后写
+	// `d db`），合并阶段 prefixTypeName 才把裸名改写成 `sql.db`。单档检查看不到
+	// 被导入模组的型别定义，会把 `db` / `rows` / `stmt` 全判成未知（实测
+	// tests/database-sql.no 21 条假错误）。合并后的树里，定义（带模块前缀）与
+	// 引用同处一份，判据才完备。见 checker/unknown_type_refs.go。
+	if unkTypeErrs := checker.ValidateUnknownTypeRefs(merged); len(unkTypeErrs) > 0 {
+		var lints []checker.LintResult
+		for _, e := range unkTypeErrs {
+			lints = append(lints, validateResultToLint(e))
+		}
+		return &DiagnosticError{Lints: lints, Prefix: "unknown type references"}
+	}
 	// value-match 只能是赋值右值顶层。validateEntryProgram 只看入口文件的 AST，
 	// import 模块的错误写法此前一路流到 codegen 才以 NoVal 暴露；merged 阶段
 	// 已经包含全部模块函数体，在这里按同一 TraceID 再跑一次即可提前报准位置。

@@ -1,13 +1,13 @@
-; ac-capture.no — `ac { ... }` 的捕获语义与 `it.id()` 的端到端验收
+; pr-capture.no — `pr { ... }` 的捕获语义与 `it.id()` 的端到端验收
 ;
-; 运行：no test tests/ac-capture.no
+; 运行：no test tests/pr-capture.no
 ;
 ; 三条捕获诊断（acsnap01 / acfrzn01 / acglb001）是编译期的，正反例在
 ; src/parser/actor_capture_test.go。这一档测**能编过的那一半**：
 ;
 ;   ① 值语义捕获真的按启动那一刻冻结进子进程（str / []T / struct / 常量）
 ;   ② 块内首次绑定的局部不污染父侧（也不被当成写捕获）
-;   ③ `it.id()` 是组内序号，`ac` 与 `co` 共用同一个从 1 起的计数器
+;   ③ `it.id()` 是组内序号，`pr` 与 `co` 共用同一个从 1 起的计数器
 ;
 ; ③ 为什么值得钉：它是**编译期绑定**（折叠成字面量），不是运行期发号。
 ; 折叠之后同一组内的 id 唯一且稳定，不受调度顺序影响。
@@ -35,7 +35,7 @@ t-values = (s str, h holder) {
     a, b = ipc.pair()
 
     awy {
-        ac {
+        pr {
 
             ; 全部是捕获：s / v / o / h 是父侧局部，LIMIT 是模块常量
             n = 0
@@ -64,15 +64,15 @@ t-values = (s str, h holder) {
 
 ; ② 块内首次绑定的局部：不捕获、不误判成「写父侧」。
 ;
-; `payload` 在块内第一次出现，父侧同名局部出现在 ac **之后**。两者的位置
+; `payload` 在块内第一次出现，父侧同名局部出现在 pr **之后**。两者的位置
 ; 关系正是 eacfrzn01 的判据边界 —— 如果按「名字集合」判，这条会被误报成
-; 「写捕获」（D 阶段第一版就在 tests/ac-block.no 上撞了 2 红）。
+; 「写捕获」（D 阶段第一版就在 tests/pr-block.no 上撞了 2 红）。
 ; [t-local](#t-local)
 t-local = () {
     a, b = ipc.pair()
 
     awy {
-        ac {
+        pr {
             payload = 'inner'
             ipc.send(b, payload)
         }
@@ -95,10 +95,10 @@ t-id = () {
     a2, b2 = ipc.pair()
 
     awy {
-        ac {
+        pr {
             ipc.send(b1, (it.id() + 0).to-str())
         }
-        ac {
+        pr {
             ipc.send(b2, (it.id() + 0).to-str())
         }
 
@@ -114,9 +114,9 @@ t-id = () {
     a2.close()
 }
 
-; ③′ `ac` 与 `co` 共用同一个计数器：co 在前拿 1，ac 在后拿 2。
+; ③′ `pr` 与 `co` 共用同一个计数器：co 在前拿 1，pr 在后拿 2。
 ;
-; co 的结果走 chan（同进程），ac 的结果走 ipc（跨进程）—— 这一条同时说明
+; co 的结果走 chan（同进程），pr 的结果走 ipc（跨进程）—— 这一条同时说明
 ; 两个执行体的 id 来自同一本账。
 ; [t-id-mixed](#t-id-mixed)
 t-id-mixed = () {
@@ -129,13 +129,13 @@ t-id-mixed = () {
             out.close()
         }
 
-        ac {
+        pr {
             ipc.send(b, (it.id() + 0).to-str())
         }
 
         body, st = ipc.recv(a, 3000)
-        runner.eq(st, ipc.OK, 'id-mixed: 收到 ac 的回话')
-        runner.str-eq(str.from-bytes(body), '2', 'id-mixed: ac 是组内第 2 个任务')
+        runner.eq(st, ipc.OK, 'id-mixed: 收到 pr 的回话')
+        runner.str-eq(str.from-bytes(body), '2', 'id-mixed: pr 是组内第 2 个任务')
     }
 
     n = 0

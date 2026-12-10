@@ -1426,9 +1426,9 @@ func (c *codegen) emitBuiltinAsyncSetTimeout(inst *Inst) error {
 }
 
 // emitBuiltinAsyncSetCurrentTimeout lowers `__set-current-timeout(ms)`, emitted
-// inside the forked CHILD branch of an `ac` with `#{timeout = <ms>}`.
+// inside the forked CHILD branch of an `pr` with `#{timeout = <ms>}`.
 //
-// There is no task handle on that side: `ac` returns a pid, and the inherited
+// There is no task handle on that side: `pr` returns a pid, and the inherited
 // @nolang_current_task may be null. The deadline therefore lives in a global
 // owned by this process image. fork gives the child a private copy, so the
 // parent and sibling processes never see each other's deadline. cancelled()
@@ -1471,7 +1471,7 @@ func (c *codegen) emitBuiltinAsyncCancelled(inst *Inst) error {
 	if dstSlot == "" {
 		return i18n.Errorf("7t8ke5g1", "cancelled: no result slot")
 	}
-	// Process deadline: written by the CHILD side of `ac { ... }` / `ac f(...)`
+	// Process deadline: written by the CHILD side of `pr { ... }` / `pr f(...)`
 	// with __set-current-timeout(ms). It must be checked before the null-task
 	// branch too — a forked child runs a plain call, so @nolang_current_task
 	// is usually null there and would otherwise mask the timeout entirely.
@@ -1506,7 +1506,7 @@ func (c *codegen) emitBuiltinAsyncCancelled(inst *Inst) error {
 	// spawn site. Expired counts as cancelled — that is the whole implementation
 	// of `timeout`: no timer queue, no wakeup, the task sees it at its next
 	// check point. deadline_ms == 0 means "no deadline", so the compare is
-	// guarded by a non-zero test rather than by a magic timestamp. `ac` uses the
+	// guarded by a non-zero test rather than by a magic timestamp. `pr` uses the
 	// process-level deadline computed above instead of %task.deadline_ms.
 	dgep := c.treg("acur.dgep")
 	c.sb.WriteString(fmt.Sprintf("  %s = getelementptr inbounds %%task, %%task* %s, i32 0, i32 11\n", dgep, cast))
@@ -3912,7 +3912,7 @@ func fcntlSetfdCallLine(fd string) string {
 // emitBuiltinNetSocketPair emits `net.socketpair` (sockType 1 = SOCK_STREAM) and
 // `net.socketpair-dgram` (sockType 2 = SOCK_DGRAM). Everything else is identical,
 // including the FD_CLOEXEC flag — a socket the callee did not hand to a child must
-// not leak into one, and `ac` inheriting a descriptor is an explicit act, not a
+// not leak into one, and `pr` inheriting a descriptor is an explicit act, not a
 // side effect of fork(2).
 func (c *codegen) emitBuiltinNetSocketPair(inst *Inst, sockType int) error {
 	if len(inst.Results) < 2 {

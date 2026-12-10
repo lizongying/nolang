@@ -351,14 +351,14 @@ func (p *Parser) attachAnnotations(stmt Statement, entries []*AnnotationEntry) {
 		setStmtOverflowMode(stmt, mode)
 	}
 	// #{timeout = <int>} 是 per-spawn 語義：`co` 落到 ExpressionStatement
-	//（tohir 寫進 KLet.Val → spawn 點 __set-timeout）；`ac` 落到
-	// ActorSpawnStatement（lowering 在子進程分支寫 __set-current-timeout）。
+	//（tohir 寫進 KLet.Val → spawn 點 __set-timeout）；`pr` 落到
+	// ProcessSpawnStatement（lowering 在子進程分支寫 __set-current-timeout）。
 	// 與 overflow 一樣落在節點欄位而非 side-table（HIR 重建時 g.sem 為 nil）。
 	if ms := timeoutMsFromEntries(entries); ms > 0 {
 		switch n := stmt.(type) {
 		case *ExpressionStatement:
 			n.TimeoutMs = ms
-		case *ActorSpawnStatement:
+		case *ProcessSpawnStatement:
 			n.TimeoutMs = ms
 		}
 	}
@@ -489,8 +489,8 @@ func (p *Parser) applyLineOverflowAnnotations(block *BlockStatement) {
 }
 
 // applyLineTimeoutAnnotations 實作 `#{timeout = <ms>}` 的「行注解」語意：
-// 一個獨立的 AnnotationStatement 只把 timeout 套用到**緊跟其後的第一條 co/ac 語句**
-// （`#{}` 无法直接附加到 `co`/`ac` 起始的语句时退化为独立注解，与 overflow 同理）。
+// 一個獨立的 AnnotationStatement 只把 timeout 套用到**緊跟其後的第一條 co/pr 語句**
+// （`#{}` 无法直接附加到 `co`/`pr` 起始的语句时退化为独立注解，与 overflow 同理）。
 // 不向區塊其餘語句傳播；每個任務各自從自己的 spawn 時刻起算 deadline。
 func (p *Parser) applyLineTimeoutAnnotations(block *BlockStatement) {
 	if block == nil {
@@ -520,7 +520,7 @@ func (p *Parser) applyLineTimeoutAnnotations(block *BlockStatement) {
 					if _, isCo := n.Expression.(*CoExpression); isCo {
 						n.TimeoutMs = ms
 					}
-				case *ActorSpawnStatement:
+				case *ProcessSpawnStatement:
 					n.TimeoutMs = ms
 				}
 				break

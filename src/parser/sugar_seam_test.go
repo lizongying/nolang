@@ -76,11 +76,11 @@ var sugarTiers = map[string]sugarTier{
 	"BlockMatchStatement":  removedByH0,
 	"GroupedExpression":    removedByH0,
 	"MultiAssignStatement": removedByH0,
-	// `ac worker(ep)` / `ac { ... }`：**刻意**在 parser 侧展开（V1），因为展开
+	// `pr worker(ep)` / `pr { ... }`：**刻意**在 parser 侧展开（V1），因为展开
 	// 要往「组的 Statements 尾部」追加 wait-all，H0 的逐语句转换够不到那个
 	// 位置。代价是 ParseProgram 返回的 AST 不再镜像源码；补偿手段是 `no fmt`
-	// 走 SkipLowering（fmt/api.go），拿到的仍是带 `ac` 的糖 AST。
-	"ActorSpawnStatement": removedByParser,
+	// 走 SkipLowering（fmt/api.go），拿到的仍是带 `pr` 的糖 AST。
+	"ProcessSpawnStatement": removedByParser,
 }
 
 // TestSugarTierClassificationIsComplete keeps sugarTiers and sugarASTTypes in

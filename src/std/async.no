@@ -84,7 +84,7 @@ cancel = (task *i8) {
 ; （`it` 是組內任務上下文，與 `it.id()` 同一層；後者走同一條 builtin 路徑）。
 ; 到期判定由 `#{timeout = <ms>}` 行注解在 spawn 點寫 deadline，這裡只讀取，
 ; 不主動取消、不喚醒 park 中的任務 —— 協作式，任務自行檢查並收尾。
-; `co` 的 deadline 寫在 task handle，`ac` 寫在子進程自己的進程級槽
+; `co` 的 deadline 寫在 task handle，`pr` 寫在子進程自己的進程級槽
 ; （fork 後父側只有 pid）；兩者都由這裡讀取，語義一致。
 ; cancelled: true=當前任務已被請求取消，應盡快釋放資源並返回；false=未被取消
 ; [cancelled](#async.cancelled)

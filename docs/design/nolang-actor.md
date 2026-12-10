@@ -6,6 +6,10 @@ status: draft
 relates: nolang-coro.md（协程 = 进程内的并发单位）、NOLANG-OWNERSHIP-MODEL.md（跨进程不共享内存）
 ---
 
+> 🔴 **已整体退场（2026-12-10）**：Actor 模型（`actor.spawn`、方法即消息、节点路由、
+> 实体模板）全部删除，入口改为协程/进程 + `ipc`，正典见 `docs/design/nolang-ipc-task.md`。
+> 本文保留为历史设计记录；其中的 `ac` 关键字现已改名 `pr`，读作 `pr` 即可。
+
 # Nolang Actor 模型 — 设计
 
 > **一句话目标**：用户写 Actor 业务，只写 `actor.spawn(状态)` 和 `h.方法(参数)`；

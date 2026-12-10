@@ -325,15 +325,14 @@ test-kind-table = () {
     ; 下面仍先落到區域變數，只是為了讓失敗訊息看得懂，不再有繞路作用。
     kprog = asp.K-PROGRAM
 
-    ; 2026-12-08 校正：74 → 79。kind id 由 `sorted(spec.keys())` 的**字母序**决定，
-    ; 于是新增的种类会把名字排在自己后面的所有种类整体后移，跟 case 在 switch 里
-    ; 的位置无关（编号 = 字母序索引 + 1，0 号保留）。本批新增 5 个：`ActorConfigItem`(1)、
-    ; `ActorSpawnStatement`(2)、`ActorType`(3)、`EntityConfigItem`(30)、
-    ; `EntityDeclStatement`(31)。
-    ; 名字都在 `Program` 之前，故 Program 56 → 61、Identifier 38 → 43、
-    ; IntegerLiteral 42 → 47、SurfaceMatch 67 → 72（各 +5）。
-    ; ⚠️ 这几个值是「台账形状」的哨兵，台账合法增长时必须同步；Go 侧
-    ; `TestSpecKindCount`（生成文件，同一份 spec）已是 79。
+    ; kind id 由 `sorted(spec.keys())` 的**字母序**决定（编号 = 字母序索引 + 1，
+    ; 0 号保留），跟 case 在 switch 里的位置无关。所以**改名也会挪编号**：
+    ; 2026-12-10 `ActorSpawnStatement` → `ProcessSpawnStatement`，名字从字母序
+    ; 最前（1）挪到 `Program` 之前（56），于是 1..55 全部 −1、56 起回填 +1。
+    ; 净效果：Identifier 39 → 38、IntegerLiteral 43 → 42，而 Program(57)、
+    ; SurfaceMatch(68) 恰好回到原值 —— 这是巧合，不是不变量。
+    ; ⚠️ 这几个值是「台账形状」的哨兵，台账合法增长/改名时必须同步；Go 侧
+    ; `TestSpecKindCount`（生成文件，同一份 spec）钉着计数。
     runner.eq(asp.KIND-COUNT, 75, 'KIND-COUNT = 75')
     runner.eq(kprog, 57, 'Program is kind 57')
 
@@ -344,11 +343,11 @@ test-kind-table = () {
     ksrf = asp.K-SURFACE-MATCH
     runner.eq(ksrf, 68, 'SurfaceMatch is kind 68')
     runner.eq(asp.kind-id('SurfaceMatch'), ksrf, 'kind-id(SurfaceMatch) round-trips')
-    runner.is-true(asp.kind-name(ksrf).eq-full('SurfaceMatch'), 'kind-name(72) = SurfaceMatch')
-    runner.eq(asp.K-IDENTIFIER, 39, 'Identifier is kind 39')
-    runner.eq(asp.K-INTEGER-LITERAL, 43, 'IntegerLiteral is kind 43')
+    runner.is-true(asp.kind-name(ksrf).eq-full('SurfaceMatch'), 'kind-name(68) = SurfaceMatch')
+    runner.eq(asp.K-IDENTIFIER, 38, 'Identifier is kind 38')
+    runner.eq(asp.K-INTEGER-LITERAL, 42, 'IntegerLiteral is kind 42')
     runner.eq(asp.kind-id('Program'), kprog, 'kind-id(Program) round-trips')
-    runner.is-true(asp.kind-name(kprog).eq-full('Program'), 'kind-name(61) = Program')
+    runner.is-true(asp.kind-name(kprog).eq-full('Program'), 'kind-name(57) = Program')
     runner.eq(asp.kind-id('NoSuchNode'), 0, 'kind-id of an unknown name is 0')
 }
 

@@ -463,23 +463,26 @@ import (
 // 會繼續提供「結構體被當成語句塊」的 AST，故必 bump。
 // 2026-12-09.2：CoExpression 去掉 CancelOnLeave（cancel-on-leave 配置移除），
 // coroutine 配置改成一个 struct 实参；gob 形状变了，旧快取必须失效。
-// 2026-12-10.1：ActorSpawnStatement 收窄成 `ac f(...)` / `ac { ... }` 两个形状，
+// 2026-12-10.1：ProcessSpawnStatement 收窄成 `pr f(...)` / `pr { ... }` 两个形状，
 // 旧的 Name/Template/Config 字段与 ActorConfigItem 节点删除 —— gob 形状变了，
 // 旧 blob 解不出来，必 bump。
-// 2026-12-10.2：`it.id()` 在 LowerSurface 里折叠成组内序号字面量，`ac { ... }`
+// 2026-12-10.2：`it.id()` 在 LowerSurface 里折叠成组内序号字面量，`pr { ... }`
 // 的捕获检查（acsnap01 / acfrzn01 / acglb001）也挂在同一步。gob 形状没变，
-// 但旧 blob 存的是**未折叠**的糖树，解出来之后 Rebuild 不会重跑 expandActorSpawns
+// 但旧 blob 存的是**未折叠**的糖树，解出来之后 Rebuild 不会重跑 expandProcessSpawns
 // ⇒ `it` 会留成未定义标识符。故必 bump。
 // 2026-12-10.3：`actor[T]` 句柄型別隨 Actor 模型退場：ActorType 節點与
 // `?actor[T]` / `&actor[T]` 的欄位判別一並刪除，gob 配置改變，舊 blob 解不出
 // （且舊 blob 里的 ActorType 節點在新代碼里已無 visitor），故必 bump。
-// 2026-12-10.4：ActorSpawnStatement 新增 TimeoutMs（#{timeout} 落到 ac），
-// gob 形狀改變，舊 blob 解出的 ac 語句會丟掉 deadline，故必 bump。
+// 2026-12-10.4：ProcessSpawnStatement 新增 TimeoutMs（#{timeout} 落到 pr），
+// gob 形狀改變，舊 blob 解出的 pr 語句會丟掉 deadline，故必 bump。
 // 2026-12-10.5：`exprOptionInnerType` 不再把位元/比較/邏輯 Infix 當 `?i64`，
 // 於是 `a[i] ?= (x >> 24) & 255` 這類寫入不再多繞一層 `__place_val_` 解包暫存
 // （`it = __place_val` 會丟失位元運算形狀，byte 元素窄化被誤報 1mf3x79l）。
 // 降糖形狀改變 ⇒ 舊 blob 解出的仍是帶暫存的糖樹，故必 bump。
-const ASTVersion = "2026-12-10.5"
+// 2026-12-10.6：`ActorSpawnStatement` 改名 `ProcessSpawnStatement`（语言关键字
+// 早已是 `pr`，内部命名跟上）。gob 用**型别名**注册，注册名随类型名变，
+// 旧 blob 里的 `parser.ActorSpawnStatement` 解不回来，故必 bump。
+const ASTVersion = "2026-12-10.6"
 
 // UserASTCache is Tier 1 of the incremental-build AST cache: an on-disk,
 // content-addressed store of parsed user-module Programs. It is independent

@@ -108,7 +108,7 @@ func (p *Parser) LowerSurface(program *Program) {
 		p.prog = program
 	}
 
-	// `ac` 的展开依赖解析期的局部型别表：块形态的捕获要判断「这个名字是不是
+	// `pr` 的展开依赖解析期的局部型别表：块形态的捕获要判断「这个名字是不是
 	// `ipc.ep`」、要不要进 keep 表。那张表（sem.FuncVarTypes）在 lowerProgram
 	// **期间**才补齐 `a, b = ipc.pair()` 这类多值绑定的目标名 —— 放在
 	// lowerProgram 之前跑，捕获端点的型别一个都查不到，块里的 `b` 会变成
@@ -118,7 +118,7 @@ func (p *Parser) LowerSurface(program *Program) {
 	// （SurfaceMatch / `?=`）现在都保留到 H0 处理（S1 flip），不需要「先展开
 	// 再让本轮 lowerProgram 看见」。
 	p.lowerProgram(program)
-	p.expandActorSpawns(program)
+	p.expandProcessSpawns(program)
 	// S1 flip (2026-10-17): the default pipeline now KEEPS *SurfaceMatch nodes
 	// intact. The match is no longer expanded here — instead:
 	//   - the native / H0 path desugars it directly at ASTToHIR
@@ -234,7 +234,7 @@ func (p *Parser) lowerProgram(prog *Program) {
 }
 
 // renameGroupBindings 实现设计文档 §6 的「组内绑定不外泄」：
-// 把 `awy` 组里用户命名的绑定（`ac h ...` 的 `h`、`co j ...` 的 `j`）alpha
+// 把 `awy` 组里用户命名的绑定（`pr h ...` 的 `h`、`co j ...` 的 `j`）alpha
 // 重命名成 `__ag<N>_<原名>`，并把**组内**对该名字的引用同步改写。
 //
 // 为什么这么做而不是在 checker 里加「块作用域」：
@@ -262,7 +262,7 @@ func (p *Parser) renameGroupBindings(bs *BlockStatement) {
 			return
 		}
 		if _, dup := renames[name.Value]; dup {
-			// 同名二次绑定：`co` 有 E_CO_NAME_CONFLICT 把关，`ac` 同名在
+			// 同名二次绑定：`co` 有 E_CO_NAME_CONFLICT 把关，`pr` 同名在
 			// 组里本来就会被后一条覆盖。保持首个映射即可，别把一个名字
 			// 拆成两个新名字 —— 那会让组内引用只认得后者。
 			return
@@ -276,7 +276,7 @@ func (p *Parser) renameGroupBindings(bs *BlockStatement) {
 		}
 		p.entityOrigName[name] = orig
 	}
-	// 收集阶段：只看本组自己的 `ac` / `co`，**不进嵌套 awy 组** —— 嵌套组有
+	// 收集阶段：只看本组自己的 `pr` / `co`，**不进嵌套 awy 组** —— 嵌套组有
 	// 自己的作用域，由外层 walk 单独处理（否则同一名字会被包两层前缀）。
 	p.collectGroupNames(bs.Statements, record)
 	if len(renames) == 0 {
@@ -308,15 +308,15 @@ func (p *Parser) collectGroupNames(root interface{}, record func(*Identifier)) {
 			}
 			visited[ptr] = true
 			switch n := v.Interface().(type) {
-			case *ActorSpawnStatement:
-				// 2026-12-10 起 `ac` 没有名字（只有调用或块），它自己不是绑定；
+			case *ProcessSpawnStatement:
+				// 2026-12-10 起 `pr` 没有名字（只有调用或块），它自己不是绑定；
 				// 块体里可能还有嵌套的 `awy`/`co`，继续往里走。
 				walk(v.Elem())
 				return
 			case *CoExpression:
 				// `co <name>` 已由 parser 拒绝（c0nm1a1a）；保留此分支让内部
 				// 测试构造的具名 AST 不参与 alpha 重命名。匿名 co 无名字，
-				// timeout 走语句级 #{timeout=...} 注解。块形式里仍可能有 ac。
+				// timeout 走语句级 #{timeout=...} 注解。块形式里仍可能有 pr。
 				walk(v.Elem())
 				return
 			case *BlockStatement:
@@ -457,14 +457,14 @@ func declaredNames(bs *BlockStatement) map[string]bool {
 	return out
 }
 
-// expandActorSpawns 把 `awy { ... }` 组里的 `ac` 展开成 fork 序列。
+// expandProcessSpawns 把 `awy { ... }` 组里的 `pr` 展开成 fork 序列。
 //
 // 为什么在 LowerSurface 里而不是解析期：`no fmt` 走 SkipLowering，拿的是糖
-// AST，必须看到 `ac` 本身；只有 build / checker 这条路径需要展开后的形状。
-// 把它放在解析期会让 `no fmt` 把用户的 `ac` 永久改写成 fork 序列。
+// AST，必须看到 `pr` 本身；只有 build / checker 这条路径需要展开后的形状。
+// 把它放在解析期会让 `no fmt` 把用户的 `pr` 永久改写成 fork 序列。
 //
 // 为什么按「整组」而不是「逐语句」处理：组尾的 `task-group.wait-all` 必须追加
-// 到组的 Statements 末尾，单语句替换够不到那个位置；而 `ac` 的合法性本身就以
+// 到组的 Statements 末尾，单语句替换够不到那个位置；而 `pr` 的合法性本身就以
 // 「位于 awy 组内」为前提，所以组就是天然的展开单位。
 //
 // 这里自己走一遍 reflect，而不是复用 lowerer：lowerer 的 walk 是按节点类型
@@ -475,14 +475,14 @@ func declaredNames(bs *BlockStatement) map[string]bool {
 // 函数上下文必须跟着走：块形态的捕获型别要从 sem.FuncVarTypes[<当前函数>] 查。
 // 用错函数名就等于查不到捕获，块里的父侧局部一个都传不进提升函数 —— 症状是
 // 提升函数体里报「未定义标识符」，位置在用户没写过的那行。
-func (p *Parser) expandActorSpawns(prog *Program) {
+func (p *Parser) expandProcessSpawns(prog *Program) {
 	if prog == nil {
 		return
 	}
 	visited := map[uintptr]bool{}
 	var defs []Statement
 	// fn 是「当前所在的函数定义」，跟着递归走。捕获检查需要它做两件事：
-	// 取参数名（参数也是父侧绑定），以及按源码位置区分「ac 之前已声明的
+	// 取参数名（参数也是父侧绑定），以及按源码位置区分「pr 之前已声明的
 	// 名字」与「块内自己声明的同名局部」—— FuncVarTypes 是函数级全集，
 	// 分不出先后，只有 AST 上的位置能分。
 	var walk func(v reflect.Value, curFunc string, fn *FunctionDefinition)
@@ -517,7 +517,7 @@ func (p *Parser) expandActorSpawns(prog *Program) {
 					// P6（组内绑定不外泄）必须在展开**之前**：展开会追加新的
 					// 绑定，先改名，生成的绑定与改写后的引用才是同一个标识符。
 					p.renameGroupBindings(n)
-					p.expandActorGroup(n, curFunc, fn, &defs)
+					p.expandProcessGroup(n, curFunc, fn, &defs)
 				}
 			}
 			walk(v.Elem(), curFunc, fn)
@@ -548,7 +548,7 @@ func (p *Parser) expandActorSpawns(prog *Program) {
 	walk(reflect.ValueOf(prog), "", nil)
 
 	// 提升函数统一追加在模块末尾。必须先走一遍刚生成的函数体：里面可能还有
-	// 嵌套的 `awy`（因而还有 `ac`），而它们从组的 Statements 里被搬走了，
+	// 嵌套的 `awy`（因而还有 `pr`），而它们从组的 Statements 里被搬走了，
 	// 上面的 walk 已经够不到。defs 在循环里可能继续变长，所以用动态长度。
 	for i := 0; i < len(defs); i++ {
 		walk(reflect.ValueOf(defs[i]), "", defs[i].(*FunctionDefinition))
@@ -561,21 +561,21 @@ func (p *Parser) expandActorSpawns(prog *Program) {
 }
 
 // foldGroupItIDs 把组内每个任务的块体里的 `it.id()` 折叠成「组内序号」
-// （从 1 起，`ac` 与 `co` 共用同一个计数器 —— 设计稿 §7.2）。
+// （从 1 起，`pr` 与 `co` 共用同一个计数器 —— 设计稿 §7.2）。
 //
 // 为什么是编译期常量而不是运行期取号：组内第几个任务在编译期完全确定，
 // 序号就是它的身份。折叠之后子进程里一个字都不用算，同组的 id 也天然唯一
 // 且不受调度顺序影响（运行期自增会按实际启动顺序发号，`co` 的启动时机本身
 // 就不确定）。
 //
-// 两种块形态都要管：`ac { ... }`（ActorSpawnStatement.Body）与
+// 两种块形态都要管：`pr { ... }`（ProcessSpawnStatement.Body）与
 // `co { ... }`（CoExpression.Call 是 FunctionLiteral）。调用形态
-// （`ac f(x)` / `co f(x)`）照样占一个序号，但体内没有块，无处可折。
+// （`pr f(x)` / `co f(x)`）照样占一个序号，但体内没有块，无处可折。
 func foldGroupItIDs(stmts []Statement) {
 	taskID := int64(0)
 	for _, st := range stmts {
 		switch n := st.(type) {
-		case *ActorSpawnStatement:
+		case *ProcessSpawnStatement:
 			taskID++
 			if n.Body != nil {
 				foldItIDCalls(reflect.ValueOf(n.Body), taskID)
@@ -593,9 +593,9 @@ func foldGroupItIDs(stmts []Statement) {
 	}
 }
 
-// expandActorGroup 展开一个 `awy` 组内的全部 `ac`，并在组尾追加回收。
+// expandProcessGroup 展开一个 `awy` 组内的全部 `pr`，并在组尾追加回收。
 //
-// 展开形状（每条 ac；G = 组号、K = 组内序号）：
+// 展开形状（每条 pr；G = 组号、K = 组内序号）：
 //
 //	__ackeepG_K []ipc.ep = with-cap(m)          ; 被捕获/传入的端点
 //	__ackeepG_K.push(EP)                        ; m 条
@@ -616,18 +616,18 @@ func foldGroupItIDs(stmts []Statement) {
 // 的组尾替父进程 waitpid；漏 ③ 留一堆僵尸。
 //
 // fork 失败（pid < 0）不单独分支：父侧照常 drop + 登记，`wait-all` 会跳过
-// 非正数 pid（`tests/ac-basic.no` 的 t-dead 锁住了这条）。少一条分支就少一处
+// 非正数 pid（`tests/pr-basic.no` 的 t-dead 锁住了这条）。少一条分支就少一处
 // 「子进程里误执行父侧语句」的机会。
-func (p *Parser) expandActorGroup(bs *BlockStatement, curFunc string, fn *FunctionDefinition, defs *[]Statement) {
+func (p *Parser) expandProcessGroup(bs *BlockStatement, curFunc string, fn *FunctionDefinition, defs *[]Statement) {
 	if bs == nil || len(bs.Statements) == 0 {
 		return
 	}
-	// it.id() 的折叠先做，而且与「有没有 ac」无关：计数器是组内共用的，
-	// `co` 恰恰是最常见的那一侧（纯 co 组一个 ac 都没有）。
+	// it.id() 的折叠先做，而且与「有没有 pr」无关：计数器是组内共用的，
+	// `co` 恰恰是最常见的那一侧（纯 co 组一个 pr 都没有）。
 	foldGroupItIDs(bs.Statements)
 	count := 0
 	for _, st := range bs.Statements {
-		if _, ok := st.(*ActorSpawnStatement); ok {
+		if _, ok := st.(*ProcessSpawnStatement); ok {
 			count++
 		}
 	}
@@ -643,8 +643,8 @@ func (p *Parser) expandActorGroup(bs *BlockStatement, curFunc string, fn *Functi
 	kept = append(kept, p.synthSliceCapLet(bs.Token, pidsName, "i64", count))
 	k := 0
 	for _, st := range bs.Statements {
-		if as, ok := st.(*ActorSpawnStatement); ok {
-			kept = append(kept, p.expandOneActor(as, curFunc, fn, g, k, pidsName, defs)...)
+		if as, ok := st.(*ProcessSpawnStatement); ok {
+			kept = append(kept, p.expandOneProcess(as, curFunc, fn, g, k, pidsName, defs)...)
 			k++
 			continue
 		}
@@ -659,8 +659,8 @@ func (p *Parser) expandActorGroup(bs *BlockStatement, curFunc string, fn *Functi
 	bs.Statements = kept
 }
 
-// expandOneActor 把一条 `ac` 展开成 fork 序列（形状见 expandActorGroup）。
-func (p *Parser) expandOneActor(as *ActorSpawnStatement, curFunc string, fn *FunctionDefinition, g, k int, pidsName string, defs *[]Statement) []Statement {
+// expandOneProcess 把一条 `pr` 展开成 fork 序列（形状见 expandProcessGroup）。
+func (p *Parser) expandOneProcess(as *ProcessSpawnStatement, curFunc string, fn *FunctionDefinition, g, k int, pidsName string, defs *[]Statement) []Statement {
 	tok := as.Token
 	out := make([]Statement, 0, 6)
 
@@ -669,7 +669,7 @@ func (p *Parser) expandOneActor(as *ActorSpawnStatement, curFunc string, fn *Fun
 	var callExp Expression
 	var caps []*Parameter
 	if as.Body != nil {
-		caps = p.checkActorCaptureBlock(as.Body, curFunc, fn, as.Token)
+		caps = p.checkProcessCaptureBlock(as.Body, curFunc, fn, as.Token)
 		fname := fmt.Sprintf("__ac%d", p.acFuncSeq)
 		p.acFuncSeq++
 		*defs = append(*defs, &FunctionDefinition{
@@ -826,7 +826,7 @@ func (p *Parser) synthSliceCapLet(tok lexer.Token, name, elem string, cap int) *
 	}
 }
 
-// closureCaptures 返回 `ac { ... }` 块引用的、**当前函数**的局部名，按源序，
+// closureCaptures 返回 `pr { ... }` 块引用的、**当前函数**的局部名，按源序，
 // 型别取自解析期的 sem.FuncVarTypes。
 //
 // 判据与 tohir 的 coClosure 一致：块内自己声明的名字遮蔽外层，不算捕获；

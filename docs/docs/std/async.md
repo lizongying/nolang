@@ -58,7 +58,7 @@ awy {
 
 ### 任務期限：`#{timeout = <毫秒>}`
 
-行注解，寫在 `co` 或 `ac` 語句上方（或同一行尾隨），只作用於這一條任務，從它自己的
+行注解，寫在 `co` 或 `pr` 語句上方（或同一行尾隨），只作用於這一條任務，從它自己的
 spawn 時刻起算。到期後任務在 `it.cancelled()` 檢查點看到 `true`，需自行收尾；
 這是協作式期限 —— 不搶占、不喚醒 park 中的任務。
 
@@ -68,12 +68,12 @@ awy {
     co worker(ch)
 
     #{timeout = 500}
-    ac worker-in-process(ep)
+    pr worker-in-process(ep)
 }
 ```
 
 不寫 / `0` = 不限時。`co` 的底層是 `%task.deadline_ms`，spawn 點由 `__set-timeout`
-寫入；`ac` 是 fork 出來的獨立進程，父側只有 pid，因此 deadline 寫在子進程分支的
+寫入；`pr` 是 fork 出來的獨立進程，父側只有 pid，因此 deadline 寫在子進程分支的
 進程級槽（降糖發 `__set-current-timeout(ms)`），兩者都由 `cancelled()` 讀取。
 
 規則：
@@ -86,7 +86,7 @@ awy {
 
 `cancelled()` 可在協程函式內作協作式自我檢查；**組內推薦寫 `it.cancelled()`**
 （`it` 是任務上下文，與 `it.id()` 同一層），與 `async.cancelled()` 完全等價 ——
-`co` 讀 `%task` 的取消標誌與 deadline，`ac` 讀子進程自己的進程級 deadline。
+`co` 讀 `%task` 的取消標誌與 deadline，`pr` 讀子進程自己的進程級 deadline。
 `cancel(h)` 是底層句柄操作，
 新語法不暴露 task 句柄，應用碼不使用。
 

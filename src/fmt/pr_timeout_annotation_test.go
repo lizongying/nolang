@@ -5,21 +5,21 @@ import (
 	"testing"
 )
 
-// ActorSpawnStatement 曾不在 attachedAnnotations 的白名单里：`#{timeout = 50}`
-// 独立行注解被 parser 附加到 `ac` 语句后，formatter 查不到它，于是每次 no fmt
+// ProcessSpawnStatement 曾不在 attachedAnnotations 的白名单里：`#{timeout = 50}`
+// 独立行注解被 parser 附加到 `pr` 语句后，formatter 查不到它，于是每次 no fmt
 // 都把 timeout 注解静默删掉 —— 语义直接从「50ms 后 cancelled」变成「永不超时」。
 // 这条回归同时钉住独立行与尾随两种写法，以及二次格式化幂等。
-func TestFormatPreservesTimeoutAnnotationOnActorSpawn(t *testing.T) {
+func TestFormatPreservesTimeoutAnnotationOnProcessSpawn(t *testing.T) {
 	cases := map[string]string{
 		"standalone": "g = () {\n" +
 			"    awy {\n" +
 			"        #{timeout = 50}\n" +
-			"        ac work(1)\n" +
+			"        pr work(1)\n" +
 			"    }\n" +
 			"}\n",
 		"trailing": "g = () {\n" +
 			"    awy {\n" +
-			"        ac work(1) #{timeout = 50}\n" +
+			"        pr work(1) #{timeout = 50}\n" +
 			"    }\n" +
 			"}\n",
 	}

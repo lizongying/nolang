@@ -1417,7 +1417,7 @@ func (p *Parser) actorTypeGone(tok lexer.Token) bool {
 		return false
 	}
 	p.errorf(tok, "actgone1", "E_ACTOR_TYPE_GONE",
-		"'actor[T]' is gone with the Actor model: endpoints travel through 'ipc', tasks are started with 'ac' / 'co'")
+		"'actor[T]' is gone with the Actor model: endpoints travel through 'ipc', tasks are started with 'pr' / 'co'")
 	p.nextToken() // skip `actor`
 	p.skipBracketedTail()
 	return true

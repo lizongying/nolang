@@ -120,9 +120,10 @@ TILDE = 91
 ;   混用會讓 `[0...count)` 這種誤寫靜默變成合法範圍（Go 側刻意收成單 token 就是為了擋它）。
 ELLIPSIS3 = 92
 
-; `ac` —— Actor spawn 語句關鍵字（`awy { ac h = ctr{n: 0} }`）。
+; `pr` —— 子進程啟動語句的上下文關鍵字（`awy { pr worker(ep) }` / `pr { ... }`）。
+; lexer **不產出**它（Go 側同款），常數只是編號錨點，不得挪位。
 ; 排在最後：已有編號一個都不動，自舉編譯器與 Go 側的差分靠這條紀律。
-AC = 93
+PR = 93
 
 ; str-eq：逐位元組比較
 ...
@@ -242,7 +243,7 @@ name = (c i64) (r str) {
 
         CO -> 'CO'
 
-        AC -> 'AC'
+        PR -> 'PR'
 
         ASSIGN -> 'ASSIGN'
 
@@ -419,7 +420,7 @@ keyword = (s str) (r i64) {
 
         'co' -> CO
 
-        ; `ac` 刻意不做詞法關鍵字（見 Go 側 lexer/token.go 同段說明）：
+        ; `pr` 刻意不做詞法關鍵字（見 Go 側 lexer/token.go 同段說明）：
         ; 它是語句位置的上下文關鍵字，其餘位置仍是普通識別符。
 
         -> ILLEGAL

@@ -34,12 +34,12 @@ t = () {
   config by name; pass the result through a channel. The `coroutine(...)` config
   struct was **deleted** (the old spelling is now an undefined identifier).
 - **Per-task timeout**: `#{timeout = <ms>}` is a line annotation placed directly
-  above a `co` or `ac` statement. It writes a deadline at that spawn only; the
+  above a `co` or `pr` statement. It writes a deadline at that spawn only; the
   task observes expiry at its own `it.cancelled()` check point (`it` is the
   in-group task context, same layer as `it.id()`; equivalent to
   `async.cancelled()`). Cooperative, not preemptive — the compiler never
   force-cancels or wakes a parked task. Omitting it (or `0`) means no deadline.
-  `co` stores the deadline on the task handle; `ac` forks a process and stores it
+  `co` stores the deadline on the task handle; `pr` forks a process and stores it
   in the child's process-local global (the parent only has a pid). Same surface
   semantics, different storage.
 - `run` is no longer a keyword; `awy <handle>` is gone; a bare `{ ... }` block is
