@@ -8517,10 +8517,10 @@ status: der Roh-Wartestatus von C system() (kein Exit-Code; braucht >>8)
 `
   'process.process-waitpid': `
 wartet auf einen Kindprozess
-gibt den Exit-Code (WEXITSTATUS) zurück
+gibt den Exit-Code (WEXITSTATUS; 128+signo bei Tod durch Signal) zurück
 pid: die Kindprozess-ID, auf die gewartet und die abgeräumt werden soll
 options: waitpid-Optionen (0=blockierend, WNOHANG=nicht-blockierend)
-code: der Exit-Code nach Dekodierung (WEXITSTATUS)
+code: der Exit-Code nach Dekodierung (WEXITSTATUS; 128+signo bei Tod durch Signal)
 `
   'process.process-waitpid-nohang': `
 nicht-blockierendes Warten auf einen Kindprozess (WNOHANG)
@@ -8623,13 +8623,13 @@ ok: ob SIG-TERM erfolgreich gesendet wurde
 `
   'process.wait': `
 wartet auf den Abschluss des Kindprozesses
-gibt status = den Exit-Status (WEXITSTATUS) zurück
+gibt status = den Exit-Status (WEXITSTATUS; 128+signo bei Tod durch Signal) zurück
 status: der Exit-Code des Kindes (aus der Aufzeichnung zurückgegeben, wenn es bereits beendet ist)
 `
   'process.wait-2': `
 wartet auf den Abschluss des angegebenen Kindprozesses
 pid: die Kindprozess-ID
-gibt status = den Exit-Status (WEXITSTATUS) zurück
+gibt status = den Exit-Status (WEXITSTATUS; 128+signo bei Tod durch Signal) zurück
 status: der Exit-Code dieser PID
 `
   'process.wait-3': `

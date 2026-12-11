@@ -51,6 +51,8 @@ awy {
 
 - `co f(args)` — 過程 spawn，`f` 不得宣告回傳值（方法隱式 `self` 除外）。
 - `co { ... }` — 閉包 spawn，區塊內的自由變數按值捕獲（spawn 當刻的快照）。
+  方法體裡的 `.field` / `.method()` 也算自由變數：接收者 `self` 按值傳一份進去，
+  塊內讀到的是 spawn 那一刻的欄位值（`co { ch <- .n }` 直接能寫）；寫入落在副本上。`pr { ... }` 同理，只是寫入被禁（`acfrzn01`）。
 
 `co` 不是值，必須獨立成句：`r = co f()`、`print(co f())` 都報 `c0nostmt`。
 第三種「具名」形態 `co <名字> ...` 已禁用（`c0nm1a1a`）；`coroutine(...)` 配置 struct

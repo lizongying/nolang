@@ -8531,10 +8531,10 @@ status: el estado wait crudo de C system() (no es un código de salida; necesita
 `
   'process.process-waitpid': `
 espera a un proceso hijo
-devuelve el código de salida (WEXITSTATUS)
+devuelve el código de salida (WEXITSTATUS; 128+signo si murió por señal)
 pid: el ID del proceso hijo a esperar y recoger
 options: opciones de waitpid (0=bloqueante, WNOHANG=no bloqueante)
-code: código de salida decodificado (WEXITSTATUS)
+code: código de salida decodificado (WEXITSTATUS; 128+signo si murió por señal)
 `
   'process.process-waitpid-nohang': `
 espera no bloqueante de un proceso hijo (WNOHANG)
@@ -8637,13 +8637,13 @@ ok: si SIG-TERM se envió con éxito
 `
   'process.wait': `
 espera a que el proceso hijo termine
-devuelve status = el estado de salida (WEXITSTATUS)
+devuelve status = el estado de salida (WEXITSTATUS; 128+signo si murió por señal)
 status: código de salida del hijo (si ya terminó, devuelve el valor registrado)
 `
   'process.wait-2': `
 espera a que termine el proceso hijo indicado
 pid: el ID del proceso hijo
-devuelve status = el estado de salida (WEXITSTATUS)
+devuelve status = el estado de salida (WEXITSTATUS; 128+signo si murió por señal)
 status: el código de salida de ese PID
 `
   'process.wait-3': `

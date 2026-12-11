@@ -479,7 +479,7 @@ func (t *Transpiler) CompileTarget(source string, _ Target) (string, error) {
 	asm.finalizeMonomorphization()
 	// 合併後驗證（D16 邊界 / loop-scoped / LHS-inferred / arg-count / div-zero /
 	// self-mutation）
-	if err := validateMergedProgram(asm.merged, t.sourcePath); err != nil {
+	if err := validateMergedProgram(asm.merged, t.sourcePath, t.targetGoos); err != nil {
 		return "", err
 	}
 	// vet 模式：前端驗證（語法+型別+模組合併+單態化）已全部完成，

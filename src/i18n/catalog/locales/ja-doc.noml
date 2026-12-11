@@ -8497,10 +8497,10 @@ status: C system() の生の wait 状態（終了コードではない、>>8 が
 `
   'process.process-waitpid': `
 子プロセスを待つ
-戻り値 終了コード（WEXITSTATUS）
+戻り値 終了コード（WEXITSTATUS。シグナルによる死亡は 128+signo）
 pid: 回収を待つ子プロセス ID
 options: waitpid オプション（0=ブロッキング, WNOHANG=非ブロッキング）
-code: デコード後の終了コード（WEXITSTATUS）
+code: デコード後の終了コード（WEXITSTATUS。シグナルによる死亡は 128+signo）
 `
   'process.process-waitpid-nohang': `
 子プロセスの非ブロッキング待機（WNOHANG）
@@ -8603,13 +8603,13 @@ ok: SIG-TERM の送信が成功したか
 `
   'process.wait': `
 子プロセスの終了を待つ
-戻り値 status=終了状態（WEXITSTATUS）
+戻り値 status=終了状態（WEXITSTATUS。シグナルによる死亡は 128+signo）
 status: 子プロセスの終了コード（既に終了済みなら記録値をそのまま返す）
 `
   'process.wait-2': `
 指定した子プロセスの終了を待つ
 pid: 子プロセスの識別子
-戻り値 status=終了状態（WEXITSTATUS）
+戻り値 status=終了状態（WEXITSTATUS。シグナルによる死亡は 128+signo）
 status: 当該 PID の終了コード
 `
   'process.wait-3': `

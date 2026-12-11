@@ -6789,7 +6789,7 @@ status = process.wait(pid)                                      ; 返回正确�
   'process.process-system': '执行 shell 命令'
   'process.process-waitpid': `
 等待子进程
-返回退出码 (WEXITSTATUS)
+返回退出码 （WEXITSTATUS；被信号杀死为 128+signo）
 `
   'process.process-waitpid-nohang': `
 非阻塞等待子进程 (WNOHANG)
@@ -6877,12 +6877,12 @@ merge-err : true = 将 stderr 合并到 stdout
 `
   'process.wait': `
 等待子进程结束
-返回 status=退出状态码（WEXITSTATUS）
+返回 status=退出状态码（WEXITSTATUS；被信号杀死为 128+signo）
 `
   'process.wait-2': `
 等待指定子进程结束
 pid: 子进程 ID
-返回 status=退出状态码（WEXITSTATUS）
+返回 status=退出状态码（WEXITSTATUS；被信号杀死为 128+signo）
 `
   'process.wait-3': `
 Windows 变体：未实现，恒返回 -1

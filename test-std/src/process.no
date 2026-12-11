@@ -22,8 +22,9 @@
 ;   2. process.cmd 的 timeout 看門狗排在**阻塞式讀完 stdout 之後**，因此「持續持有
 ;      stdout 的長命令」不受 timeout 約束（要真修需非阻塞讀 + poll/select）。
 ;      本檔用 `exec 1>&- 2>&-` 關掉子進程標準流的形態驗證 -2 路徑確實可達。
-;   3. 被信號殺死的子進程經 process-waitpid 只取 WEXITSTATUS ⇒ 回 0，不能據此判斷
-;      「正常結束」（本檔把這條語義寫成斷言，避免日後誤改）。
+;   3. 被信號殺死的子進程經 process-waitpid 回 128+signo（shell 的 $? 慣例），不再
+;      是 0。本檔把這條語義寫成斷言（SIG-KILL ⇒ 137、SIG-TERM ⇒ 143），避免日後
+;      退回「殺死也算正常結束」的舊行為。
 ;
 ; 子進程一律在 fork 後**立刻** exit/exec，絕不回到父進程的斷言序列。
 
@@ -320,7 +321,7 @@ t-kill-terminate = () {
     runner.is-true(p.terminate(), 'terminate 發送 SIG-TERM 成功')
     code = p.wait()
     p.close()
-    runner.eq(code, 0, '信號致死只取 WEXITSTATUS ⇒ 回 0')
+    runner.eq(code, 143, 'SIG-TERM 致死 ⇒ 128+15=143（非 0）')
 }
 
 ; force-kill 發 SIG-KILL
@@ -334,7 +335,7 @@ t-force-kill = () {
     runner.is-true(p.force-kill(), 'force-kill 發送 SIG-KILL 成功')
     p.wait()
     p.close()
-    runner.eq(p.exit-code-of(), 0, 'force-kill 後 exit-code-of 有記錄')
+    runner.eq(p.exit-code-of(), 137, 'force-kill 後記錄 128+SIG-KILL=137')
 }
 
 ; 標準流操作
@@ -559,7 +560,7 @@ t-low-kill = () {
     runner.gt(pid, 0, 'fork 出待殺子進程')
     runner.eq(process.process-waitpid-nohang(pid), -1, '執行中 waitpid-nohang 回 -1')
     runner.is-true(process.process-kill(pid, 9), 'process-kill SIG-KILL 成功')
-    runner.eq(process.process-waitpid(pid, 0), 0, '被殺子進程 WEXITSTATUS 為 0')
+    runner.eq(process.process-waitpid(pid, 0), 137, '被殺子進程回 128+SIG-KILL=137')
 }
 
 ; process-exec：在子進程內以 true 替換自身（成功即永不返回）

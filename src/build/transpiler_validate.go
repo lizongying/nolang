@@ -3,9 +3,11 @@ package build
 import (
 	"fmt"
 	"path/filepath"
+	"reflect"
 	"strings"
 
 	"github.com/lizongying/nolang/checker"
+	"github.com/lizongying/nolang/lexer"
 	"github.com/lizongying/nolang/parser"
 
 	"github.com/lizongying/nolang/i18n"
@@ -1807,9 +1809,16 @@ func validateEntryProgram(program *parser.Program, sourcePath string, varTypes m
 //     避免標準庫內部複雜型別推斷產生的誤報）
 //  5. 字面零除數檢查（整數 / 與 % 的除數為字面常數 0 會觸發 LLVM UB）
 //  6. 方法未宣告 `(self)` 卻修改接收者（build 路徑不跑 lint，見 self_mut.go）
+//  7. `pr` 落在沒有 fork(2) 的目標上（windows / wasi，`eacpsx01`）
 //
 // sourcePath 只供第 6 項過濾 std 歸屬用（與 `no vet` 的 finalize 同口徑）。
-func validateMergedProgram(merged *parser.Program, sourcePath string) error {
+// targetGOOS 是本次编译的目标平台（"" = 未指定，不判平台）：只有第 7 项需要它。
+func validateMergedProgram(merged *parser.Program, sourcePath, targetGOOS string) error {
+	// `pr` 在没有 fork(2) 的目标上必须编译期就停（§7.8）。放在所有 AST 级检查
+	// 之前：它是纯粹的「这个目标没有这个能力」，与程序其它部分的对错无关。
+	if err := validateProcessForkTarget(merged, targetGOOS); err != nil {
+		return err
+	}
 	// D16: 模組合併後重新執行 validateArrayBounds。
 	// 原本僅在主程式合併前執行，導入模組內的錯誤（如 out.len = 1
 	// 違反 str.len 只讀約束）被靜默吞掉，直到連結期才以 undefined symbol 報錯。
@@ -2004,4 +2013,99 @@ func (t *Transpiler) appendImportDiagnostic(e checker.ValidateResult, modFile st
 	lint := validateResultToLint(e)
 	lint.File = file
 	t.importHardLints = append(t.importHardLints, lint)
+}
+
+// validateProcessForkTarget 在**没有 fork(2)** 的目标上拒绝 `pr`（§7.8，`eacpsx01`）。
+//
+// 为什么需要这道关卡：`pr` 的降糖产物第一句就是 `process.process-fork()`。机器
+// 层面这件事只有两种下场：
+//
+//   - windows：mingw 的头文件与导入库里都没有 `fork`，一路走到 `lld-link:
+//     undefined symbol: fork`。mangling 之后这个名字与用户写的 `pr worker(ep)`
+//     几乎没有可辨认的关系，用户看不出是自己哪一行引起的。
+//   - wasi：`wasi-libc` 没有 fork / waitpid，同样在链接期才炸（而且 playground
+//     里表现为运行时实例化失败，比链接错误更难读）。
+//
+// 判据落在**降糖产物**上而不是 `ProcessSpawnStatement` 上：本函数拿到的树已经过
+// `LowerSurface`，`pr` 本身不在了。好在 `expandOneProcess` 给每条合成语句用的
+// 都是**原 `pr` 的 token**，所以诊断位置正好落在用户写的那一行。
+//
+// 只认 `process.process-fork` 这个**限定名调用**，不认裸名 `process-fork`：
+// `std/process` 内部（`spawn` 的 POSIX 变体）就是裸名调用，而那份定义在合并后
+// 的树里与非 POSIX 变体并存（平台变体到 MIR 才筛）。把裸名也算进来，windows
+// 目标会连「只用 Win32 后端」的程序一起误杀。
+//
+// 手写的 `process.process-fork()` 同样命中 —— 那是对的：这个目标上它就是不可用，
+// 报在这里远比报在链接器友好。
+func validateProcessForkTarget(program *parser.Program, goos string) error {
+	if goos != "windows" && goos != "wasi" {
+		return nil
+	}
+	sites := collectProcessForkCalls(program)
+	if len(sites) == 0 {
+		return nil
+	}
+	// 文案对两个目标通用：事实（这个平台没有 fork(2)）+ 出路（为该目标构建时
+	// 去掉这个组）。「windows 可以用 process.spawn（有 Win32 后端）、wasi 连
+	// spawn 都没有」这层差异写进 docs/design/nolang-ipc-task.md §7.8 —— 塞进
+	// 诊断正文会变成一句对两个目标都只对一半的话，而一个 message id 只能有
+	// 一种文案（genen 会拒）。
+	msg := i18n.T("eacpsx01",
+		"'pr' starts a child process through fork(2), and the '%s' target provides no fork(2): drop this 'pr' group when building for it",
+		goos)
+	lints := make([]checker.LintResult, 0, len(sites))
+	for _, tok := range sites {
+		lints = append(lints, checker.LintResult{
+			Line:     tok.Line,
+			Column:   tok.Column,
+			Severity: checker.LintError,
+			Source:   "nolang-compile",
+			Message:  msg,
+			TraceID:  "eacpsx01",
+		})
+	}
+	return &DiagnosticError{Lints: lints, Prefix: "process spawn target errors"}
+}
+
+// collectProcessForkCalls 找出树里每一处 `process.process-fork()`，返回它们的 token。
+//
+// 走反射而不是逐类型手写分支：AST 有 70 多种节点，手写会随节点增删慢慢漏；这里
+// 只关心一种形状，反射的成本（几个毫秒）只在 windows / wasi 目标上付。
+func collectProcessForkCalls(program *parser.Program) []lexer.Token {
+	var out []lexer.Token
+	var walk func(v reflect.Value)
+	walk = func(v reflect.Value) {
+		if !v.IsValid() {
+			return
+		}
+		switch v.Kind() {
+		case reflect.Ptr, reflect.Interface:
+			if v.IsNil() {
+				return
+			}
+			walk(v.Elem())
+		case reflect.Struct:
+			// 判据先看结构体本身：`(*parser.CallExpression)` 只有取到具体值
+			// 之后才认得出来。
+			if ce, ok := v.Addr().Interface().(*parser.CallExpression); ok {
+				if de, ok := ce.Function.(*parser.DotExpression); ok &&
+					de.Property == "process-fork" {
+					if id, ok := de.Receiver.(*parser.Identifier); ok && id.Value == "process" {
+						out = append(out, ce.Token)
+					}
+				}
+			}
+			for i := 0; i < v.NumField(); i++ {
+				if f := v.Field(i); f.CanInterface() {
+					walk(f)
+				}
+			}
+		case reflect.Slice:
+			for i := 0; i < v.Len(); i++ {
+				walk(v.Index(i))
+			}
+		}
+	}
+	walk(reflect.ValueOf(program))
+	return out
 }

@@ -471,6 +471,7 @@ $ /tmp/notok/notok tokens /tmp/empty.no
 | 模組（`# /path.mod.sym`）                           | 全局可變狀態（模組級 `let` 有特殊釋放語義）                      | 見 §5.1.4                |
 | `#{overflow=wrap}`                              | `#{}` 位置前綴（parse error）                        | 語言規則                    |
 | `awy { ... }` + 組內 `co`（**僅在驅動層並行調用 clang 時**）       | 舊 `run` / `awy <handle>` 手寫                     | 2026-11-17 移除手寫語法          |
+| 組內 `pr f(...)` / `pr { ... }` + `#{timeout}` + `it.cancelled()`（**捕獲 `ipc.ep` 不算**，見下） | 捕獲 `ipc.ep` 端點（自行交接 / 快照型別檢查）            | s171／s178（2026-12-11）：fork / waitpid / `_exit` 三原語 + 進程 deadline 已補進自舉鏈 |
 
 **SHS 命名硬規則**（`shs-check.no` 強制）：
 
@@ -479,6 +480,34 @@ $ /tmp/notok/notok tokens /tmp/empty.no
 | 結構體 / 枚舉 / 介面名 **≥ 2 字元**                                                           | §2.2.5 實測 |
 | 型別名**不得**用 `t` / `n` / `v` / `k` / `s`                                              | 與泛型型別變數衝突 |
 | 每個 `get` / `read-*` / `write-*` 的 `?T` 結果**必須顯式 match**，且三臂（`ok`/`nil`/`err`）**齊全** | §2.2.6 實測 |
+
+**`pr` 在自舉鏈上的邊界（s171，2026-12-11；v1 同日續；v2 補 `#{timeout}`）**：底座是三個 libc 級原語
+（`@nolang_process_fork` / `-waitpid` / `-exit` ⇒ MIR `OP-PROCFORK=130` /
+`OP-PROCWAITPID=131` / `OP-PROCEXIT=132`），由 `h2m.no` 的 host builtin 路認領
+`process.process-fork` / `-waitpid` / `-exit`，降糖在 `h2m-lower-process-spawn`。
+**兩種形態都收**：調用形態 `pr f(args)` 展開成 `fork()` → `pid == 0` 分支 → 執行體 →
+`process-exit(0)`；塊形態 `pr { ... }` 走**就地降級**（body 直接降進子進程分支，
+不提升、不算捕獲清單 —— 自舉沒有型別表，而 fork 後的 CoW 副本讓「讀父側局部量」
+天然就是快照）。塊末逐個 `waitpid`（跳過 `<= 0` 的 pid —— 對 -1 調 waitpid 等於
+`waitpid(-1)`，會收走別的組的子進程），最壞碼用 SSA 鏈取 max，非 0 時 eprint 一行
+（與 Go 同字）。`it.id()` 在降級期折成常量（`ctx.tid`，組內 1 起）。
+`process-waitpid` 的 options 收**執行期值**（WNOHANG 可用）。
+塊體的語義閘：塊內 `return` 與「指向塊體之外」的 `break` / `continue` 記 unsup（就地降級
+下它們會從外層函數/循環生效，子進程順著跑父側代碼）；塊體自開循環裡的 `break` 放行。
+
+**`#{timeout = <ms>}` 與 `cancelled()`（s178，2026-12-11）**：三層各一處 ——
+① `ps.no` 把 `#{timeout}` 的值落進 `ProcessSpawnStatement` 第 2 個純量槽（只認 INT 且 > 0；
+無注解也寫 `'0'`，否則 P-NON-ZERO 會印出空值）；② `dump.go` 用 `kvn` 印出（0 不印）並重生成
+`asp.no` / `spec_gen_test.go` —— 這是自舉 parser 唯一可用來對拍的 oracle；③ 執行期
+`@nolang_process_deadline_ms`（**進程全域**，fork 給子進程私有副本）+ `@nolang_now_ms` +
+`@nolang_process_set_deadline` / `@nolang_process_cancelled`，MIR `OP-PROCSETDL=133` /
+`OP-PROCCANCEL=134`。deadline 寫在 fork 子分支裡、**被調體之前**（順序即語義：寫晚了
+自旋等 `cancelled()` 的被調函數永遠等不到）。`it.cancelled()` / `async.cancelled()` 同源，
+只發「進程 deadline」一臂 —— 對 `pr` 子進程（`current_task` 為 null）而言這正是 Go 走的那一臂；
+`co` 的 `%task.cancelled` 一臂不存在，因為自舉鏈沒有 `co`。
+**仍不做**：端點交接（`ipc.child-reset` / `ipc.parent-drop`）—— 自舉鏈沒有 `ipc`，
+`ipc.ep` 型別根本不存在；逐 pid 歸因（與 Go 同口徑，只報最壞碼）。
+其餘缺口一律走 `agg.unsup` 誠實門禁，不靜默產碼。
 
 ---
 

@@ -1,0 +1,62 @@
+; pr-report.no — 组尾必须把子进程的非 0 退出**报出来**，但不能把档判红
+;
+; 运行：no test tests/pr-report.no
+;
+; 为什么单独一档：组尾曾经只发一条 `task-group.wait-all(pids)` 调用、把返回值
+; 丢掉 —— 子进程崩了完全静默（进程没起和崩掉长得一样，档还是绿的）。反过来也
+; 不能让它失败：一次失败的 worker 不该把整档拉黑，用户要看的是断言。所以这里
+; 同时钉两头：**本档 stderr 必须正好一行**（那是被测对象，不是噪音），而断言
+; 全过、退出码为 0。
+;
+; 设计口径：docs/design/nolang-ipc-task.md §4 / §7.3。
+;
+; 汇报只按**组**打一行、报最坏码（顺序 5 再 3 ⇒ 报 5），按 pid 逐条打会在并发
+; 组里淹掉真正的输出；要知道是哪个 pid 崩了就自己调 `task-group.wait-all`。
+
+# test/runner
+
+; 以给定码退出，什么都不做
+; code: 退出码
+boom = (code i64) {
+    exit(code)
+}
+
+; 组内两个子进程分别以 5 和 3 退出：组尾该报 5，且程序照常往下跑。
+; [t-worst-reported](#t-worst-reported)
+t-worst-reported = () {
+    awy {
+        pr boom(5)
+        pr boom(3)
+    }
+    runner.is-true(true, '组尾后仍在本进程：子进程崩了不中断父侧')
+}
+
+; 对照：全部 0 退出时组尾一个字都不该打（多一行就等于每次正常收尾都在抗议）。
+; [t-clean-silent](#t-clean-silent)
+t-clean-silent = () {
+    awy {
+        pr boom(0)
+    }
+    runner.is-true(true, '正常退出：组尾静默')
+}
+
+; 纯 co 组没有 pr，组尾不该有 wait-all（也就没有汇报）。这条与上一条合看：
+; 一条该报、一条不该报，一起才说明 eprint 是跟着「有 pr 的组」走的。
+; [t-co-only](#t-co-only)
+t-co-only = () {
+    awy {
+        co {
+            print('co-ran')
+        }
+    }
+    runner.is-true(true, '纯 co 组：组尾不碰进程回收')
+}
+
+t-clean-silent()
+t-co-only()
+t-worst-reported()
+
+runner.summary()
+fails = runner.failed-count()
+fails > 0 -> exit(1)
+exit(0)

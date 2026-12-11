@@ -8,14 +8,26 @@ sidebar_position: 2
 
 ### Установка CLI
 
-Скачайте исполняемый файл для своей платформы с [GitHub Releases](https://github.com/lizongying/nolang/releases/latest) или установите одним из следующих способов:
+Установка одной командой (macOS / Linux / Windows Git Bash) загружает последнюю версию `no` в `$HOME/.local/bin`:
 
 ```bash
-# macOS / Linux
-# 1. скачать бинарный файл
-# 2. поместить в PATH
-sudo mv nolang /usr/local/bin/no
+curl -fsSL https://lizongying.github.io/nolang/install.sh | sh
 ```
+
+По умолчанию устанавливается сборка со встроенным LLVM (отдельные LLVM / opt / llc не нужны). Для компактной сборки на чистом Go используйте `NO_FLAVOR=plain` вместе с `no build -cc zig`:
+
+```bash
+curl -fsSL https://lizongying.github.io/nolang/install.sh | NO_FLAVOR=plain sh
+```
+
+Чтобы зафиксировать версию или каталог установки (переменные окружения нужно передать `sh`, поэтому сначала сохраните скрипт):
+
+```bash
+curl -fsSL https://lizongying.github.io/nolang/install.sh -o install.sh
+NO_VERSION=0.4.28 NO_INSTALL_DIR="$HOME/bin" sh install.sh
+```
+
+Также можно вручную скачать исполняемый файл с [GitHub Releases](https://github.com/lizongying/nolang/releases/latest).
 
 ### Установка расширения VS Code
 

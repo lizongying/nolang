@@ -8,14 +8,26 @@ sidebar_position: 2
 
 ### CLI installieren
 
-Laden Sie die ausführbare Datei für Ihre Plattform von [GitHub Releases](https://github.com/lizongying/nolang/releases/latest) herunter oder installieren Sie auf folgende Weise:
+Die Ein-Zeilen-Installation (macOS / Linux / Windows Git Bash) lädt die neueste `no` nach `$HOME/.local/bin`:
 
 ```bash
-# macOS / Linux
-# 1. 下載二進制文件
-# 2. 放到 PATH 中
-sudo mv nolang /usr/local/bin/no
+curl -fsSL https://lizongying.github.io/nolang/install.sh | sh
 ```
+
+Standardmäßig wird die Version mit integriertem LLVM installiert (kein separates LLVM / opt / llc nötig). Für die kleinere Pure-Go-Version verwenden Sie `NO_FLAVOR=plain` zusammen mit `no build -cc zig`:
+
+```bash
+curl -fsSL https://lizongying.github.io/nolang/install.sh | NO_FLAVOR=plain sh
+```
+
+Um eine Version oder ein benutzerdefiniertes Installationsverzeichnis festzulegen (Umgebungsvariablen müssen an `sh` übergeben werden, daher zuerst das Script speichern):
+
+```bash
+curl -fsSL https://lizongying.github.io/nolang/install.sh -o install.sh
+NO_VERSION=0.4.28 NO_INSTALL_DIR="$HOME/bin" sh install.sh
+```
+
+Sie können die ausführbare Datei auch manuell von [GitHub Releases](https://github.com/lizongying/nolang/releases/latest) herunterladen.
 
 ### VS Code-Erweiterung installieren
 

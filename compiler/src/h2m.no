@@ -190,6 +190,45 @@ h2m-ctx {
     ;   （h2m-ty-of 讀它，不再恆 I64）。由 h2m-smv-ty / h2m-scan-arms 在掃臂前 save-set、
     ;   掃完 restore；默認 TY-I64 = s65 舊口徑（靜態推不出的主體，如 option 裸標識符）。
     it-pty i64
+    ; s171：當前 `pr` 塊的**組內任務序號**（1 起，0 = 不在任何 pr 塊內）。
+    ;   唯一消費者是 `it.id()` 的編譯期折疊（h2m-lower-expr 的 recv-is-itid 臂）：
+    ;   自舉側不做 Go 的 AST 改寫（foldItIDCalls 走 reflect Set），改在降級時把
+    ;   `it.id()` 直接發成 OP-CONST —— 兩者結果同一（組內第幾個任務是編譯期常量）。
+    ;   ⚠️ 必須是 ctx 欄位而非 h2m-lower-block 的局部量：塊體降級會遞歸到
+    ;      h2m-lower-expr → 方法分派，那條路只拿得到 c。
+    tid i64
+    ; s171：塊形態 `pr { ... }` 的**語義閘**計數（就地降級的真分岔）。
+    ;   Go 把塊體提升成獨立函數 ⇒ 塊內 `return` 只是「提前結束這個任務」，
+    ;   子進程照樣在 `_exit` 退出；而就地降級下同一條 `return` 會從**外層函數**
+    ;   返回、子進程順著回到調用方繼續跑父側代碼。
+    ;   nterm 只在「目標在本塊體之外」時自增：
+    ;     · return 恆增（它永遠是函數級退出）；
+    ;     · break / continue 只在目標塊 id < pblk 時增（pblk = 塊體降級開始時的
+    ;       c.bnext —— 塊體內部自己開的循環，其目標塊 id 必 >= pblk，屬合法用法）。
+    ;   降級 body 前後比這個計數，變了就 mark（誠實拒收，不產出錯碼）。
+    nterm i64
+    ; s171：塊體降級起點的下一個塊 id（見 nterm）。0 = 不在 pr 塊體降級中。
+    pblk i64
+    ; s179：`co` 塊體就地降級的**寫穿閘**（0 = 不在 co 塊體內）。
+    ;   為什麼需要它：Go 把 `co { ... }` 的自由量**按值快照**，塊內寫入只寫副本；
+    ;   就地降級下同一個名字直接指向外層變量，寫入會漏出去（實測 Go 打 `after 1`，
+    ;   就地降級打 `after 9`）。無法在自舉側做快照（沒有型別表 ⇒ 不知道要複製什麼），
+    ;   故改成**誠實門禁**：塊內寫到「塊外已登記」的名字即計 unsup，整函數不產碼。
+    coguard i64
+    ; s179：co 塊體降級起點時 c.names 的長度 —— 下標 < cobase 的名字即「塊外」。
+    ;   c.names 是 last-wins 的平坦表（不隨塊退出彈棧），新名字只會追加 ⇒
+    ;   下標比較就是「是不是塊外宣告的」這一事實，不需要另存名字集合。
+    ;   ⚠️ mem == 1 時掃描階段就先把**全函數**的局部量鋪進 c.names（包括塊體內的）
+    ;      ⇒ 光看下標會把塊內宣告誤判成塊外（實測 `co { seen = 0 … }` 被誤殺 4 條）。
+    ;      故真正的判據是「下標 < cobase **且** 塊體內沒有同名 let」。
+    cobase i64
+    ; s179：當前 co 塊體的 Body 節點 id（0 = 不在 co 塊體內）。寫穿閘用它判斷
+    ;   「這個名字是不是塊體內自己宣告的」。
+    ;   ⚠️ 為什麼不能靠 c.names 的下標 / 綁定值 id：mem == 1 的掃描階段把**整函數**的
+    ;      局部量（含塊體內的）先鋪進 c.names 並分配值 id ⇒ 兩種「先後」判據都會把
+    ;      塊內宣告誤判成塊外（實測 `co { seen = 0 … }` 被誤殺 4 條 LetStatement）。
+    ;      唯一可靠的事實來自 AST：塊體內有沒有同名 let。
+    cobody i64
     aln []str
     alv []i64
     alidx []i64
@@ -318,6 +357,9 @@ h2m-new = () (c h2m-ctx) {
         itv: []
         itv-n: 0
         it-pty: TY-I64
+        tid: 0
+        nterm: 0
+        pblk: 0
         aln: []
         alv: []
         alidx: []
@@ -3260,6 +3302,47 @@ h2m-ty-of = (t ast, sg h2m-sigs, l h2m-lst, agg h2m-ctx, n i64) (code i64) {
                             ho0 == 'get-pid' -> code = TY-I64
                         }
 
+                        ; s171：`pr` 底座（process.process-fork / process.process-waitpid）——
+                        ;   回 TY-I64（與 Go 的 RetExt i64Type 同口徑）。
+                        ;   🔴 缺這一支的實測症狀：含控制流（mem==1）的函數裡
+                        ;      `pid = process.process-fork()` 的槽寬在 h2m-scan 階段推不出（留 -1）
+                        ;      ⇒ h2m-slot-decl 計 unsup，連帶後續每次讀 pid 都記 ID 失敗。
+                        ;      直線式（mem==0）不鋪槽，同一份碼正常產碼——兩模式分岔，
+                        ;      只有帶分支的 pr 才暴露（探針 c1 過、c2 掛 5 條就是這個）。
+                        bn == 'process' && h2m-lst-find(l, bn) < 0 -> {
+                            hp0 = ast.str-at(t, cd.s0)
+                            hp0 == 'process-fork' -> code = TY-I64
+                            hp0 == 'process-waitpid' -> code = TY-I64
+
+                            ; process-exit 無結果值（發 OP-PROCEXIT 後 v = 0）⇒ 不給型別，
+                            ; 留 -1：它只能作語句，作 let 右值時槽綁不上、如實 unsup。
+                        }
+
+                        ; s171：塊形態 pr 裡的 `it.id()` ⇒ TY-I64（與降級側 recv-is-itid 同守衛：
+                        ;   it 未被局部遮蔽、不在值位 match 臂、確在 pr 塊內 tid > 0）。
+                        ;   🔴 缺這一支的症狀與 process 那支同族：含控制流（mem==1）的函數裡
+                        ;      `n = it.id()` 的槽寬推不出 ⇒ h2m-slot-decl 計 unsup，連坐後續讀取。
+                        bn == 'it' && h2m-lst-find(l, bn) < 0 && agg.itv-n == 0 && agg.tid > 0 -> {
+                            hi0 = ast.str-at(t, cd.s0)
+                            hi0 == 'id' -> code = TY-I64
+                        }
+
+                        ; s178：`it.cancelled()` / `async.cancelled()` ⇒ TY-I64（0/1）。
+                        ;   ⚠️ 與降級側同守衛，但有兩處刻意的差：
+                        ;     · `it` 這一支**不要** tid > 0 —— 塊外呼叫也必須能綁槽
+                        ;       （Go 允許，回 false），否則含控制流的函數會因槽寬 -1 連坐；
+                        ;     · `async` 是模組名，只需未被子局遮蔽。
+                        ;   🔴 缺這兩支的症狀同 process 那支：mem==1 的函數裡
+                        ;      `c = it.cancelled()` 的槽寬推不出 ⇒ h2m-slot-decl 計 unsup。
+                        bn == 'it' && h2m-lst-find(l, bn) < 0 && agg.itv-n == 0 -> {
+                            hi1 = ast.str-at(t, cd.s0)
+                            hi1 == 'cancelled' -> code = TY-I64
+                        }
+                        bn == 'async' && h2m-lst-find(l, bn) < 0 -> {
+                            hi2 = ast.str-at(t, cd.s0)
+                            hi2 == 'cancelled' -> code = TY-I64
+                        }
+
                         ; s168：未命中 args 才走模組查表（原路徑逐字保留）。
                         bn != 'args' || h2m-lst-find(l, bn) >= 0 -> {
                             fn = ast.str-at(t, cd.s0)
@@ -4504,6 +4587,19 @@ h2m-lower-expr = (t ast, c h2m-ctx, sg h2m-sigs, n i64) (v i64) {
                 recv-is-host = 0
                 host-mod = ''
 
+                ; s171：`it.id()` —— 塊形態 `pr { ... }` 內的組內序號（編譯期常量）。
+                ;   與 host/args 同類：接收者頭是**特殊名**而非值，不降接收者。
+                recv-is-itid = 0
+
+                ; s178：`it.cancelled()` / `async.cancelled()` —— 協作式自我取消檢查。
+                ;   Go 兩形都落到同一個 builtin（src/builtin/async.go:31，
+                ;   ForwardFunc cancelled），自舉鏈沒有 task 調度器，故只發
+                ;   **進程 deadline** 那一支（pr 子進程在 Go 走的也正是那一支，
+                ;   見 cg-runtime-proc-deadline 的註釋）。
+                ;   不另開旗標：沿用 recv-is-host + host-mod = 'it' / 'async' ——
+                ;   共同點正是「接收者頭是名字而非值、且不查簽名表」，多開一個旗標
+                ;   就要在守衛與 h2m-ty-of 兩處再對齊一遍，多一處漂移風險。
+
                 ; 沿点号链走到最左端标识符，判断它是否是个已绑定值（局部 / 形参）；
                 ;   agg.stn.len() → 头是形参 agg ⇒ 值；drv.build-out → 头是模块 drv ⇒ 跨模組；
                 ;   args.get() → 头是全局 args（非局部）⇒ 跨模組（全局变量支援另议）。
@@ -4535,10 +4631,51 @@ h2m-lower-expr = (t ast, c h2m-ctx, sg h2m-sigs, n i64) (v i64) {
                         host-mod = 'os'
                     }
 
+                    ; s171：`pr` 底座 —— process.process-fork / process.process-waitpid /
+                    ;   process.process-exit（就地的 `_exit`）。
+                    ;   這三條是 libc 級 builtin（Go 側 ReceiverGlobal + CLibCall，見
+                    ;   src/builtin/process.go），自舉沒有 std 簽名表，故與 fs/os 同路：
+                    ;   在 h2m 單點認領、直接發 op，不查簽名表。
+                    ;   ⚠️ 只認這三個名字。process.spawn / process-kill / exec 這些仍是
+                    ;      跨模組調用，維持原口徑（誠實 unsup，絕不猜）。
+                    rn == 'process' && h2m-name-find(c, rn) < 0 && (mname == 'process-fork' || mname == 'process-waitpid' || mname == 'process-exit') -> {
+                        recv-is-value = 1
+                        recv-is-host = 1
+                        host-mod = 'process'
+                    }
+
+                    ; s178：`it.cancelled()` / `async.cancelled()` —— 只看進程 deadline。
+                    ;   守衛與 `it.id()` 同族（未被局部遮蔽、不在值位臂內），但**不**
+                    ;   要求 tid > 0：`async.cancelled()` 在 pr 塊外也合法（Go 回 false）。
+                    ;   `it.cancelled()` 在塊外則與 `it.id()` 同屬孤兒用法，Go 側
+                    ;   另有診斷；自舉側照發（deadline 恒 0 ⇒ 恒 false），不猜不報。
+                    rn == 'it' && h2m-name-find(c, rn) < 0 && c.itv-n == 0 && mname == 'cancelled' && na == 0 -> {
+                        recv-is-value = 1
+                        recv-is-host = 1
+                        host-mod = 'it'
+                    }
+                    rn == 'async' && h2m-name-find(c, rn) < 0 && mname == 'cancelled' && na == 0 -> {
+                        recv-is-value = 1
+                        recv-is-host = 1
+                        host-mod = 'async'
+                    }
+
                     ; s134：`it` 不進 names/槽表（值走 c.itv 棧，見 h2m-var-read）⇒ 上面的查表必落空，
                     ;   落跨模組路把 `it.len-bytes()` 拼成 `it.len-bytes` 查簽名表 ⇒ 必然 unsup。
                     ;   故單獨認領：棧非空（= 確在某臂內）才當值接收者，Method 名隨 payload 型別分派。
                     rn == 'it' && c.itv-n > 0 -> recv-is-value = 1
+
+                    ; s171：塊形態 `pr { ... }` 裡的 `it.id()` —— 組內任務序號，**編譯期常量**。
+                    ;   Go 走 AST 改寫（foldGroupItIDs → foldItIDCalls，reflect Set 換成
+                    ;   IntegerLiteral）；自舉側不改 AST，改在降級時直接發 OP-CONST，
+                    ;   結果同一條 MIR（少一趟 AST 走訪）。
+                    ;   三條守衛缺一不可：`it` 未被局部遮蔽（上面的 h2m-name-find 已落空）、
+                    ;   不在值位 match 臂內（itv-n == 0 —— 那裡的 `it` 是載荷，`id` 可能是
+                    ;   用戶自訂方法）、確在某個 pr 塊內（tid > 0；組外是孤兒，Go 報 acitid01）。
+                    rn == 'it' && c.itv-n == 0 && c.tid > 0 && mname == 'id' && na == 0 -> {
+                        recv-is-value = 1
+                        recv-is-itid = 1
+                    }
 
                     ; s168：ok(v)/nil(n)/err(e) 臂局部名同 `it`——住 c.alidx/c.alv，不在 names/槽表。
                     ;   不認領則落跨模組路、查表必失敗 ⇒ 白記 CallExpression。
@@ -4562,12 +4699,23 @@ h2m-lower-expr = (t ast, c h2m-ctx, sg h2m-sigs, n i64) (v i64) {
                     ;   交由下方 TY-VECSTR 方法臂（count／get）認領。
                     ; s170：宿主 builtin 不降接收者（頭是裸名 fs/os，非局部值）——
                     ;   降了會因名字未綁定而白記 Identifier unsup（實測 MARKX hb4|38|fs）。
-                    recv-is-args == 0 && recv-is-host == 0 -> rv = h2m-lower-expr(t, c, sg, recv-id)
+                    recv-is-args == 0 && recv-is-host == 0 && recv-is-itid == 0 -> rv = h2m-lower-expr(t, c, sg, recv-id)
                     recv-is-args == 1 -> {
                         av0 = h2m-alloc(c, TY-VECSTR)
                         h2m-emit(c, OP-ARGSLIST, av0, 0, 0, '', TY-VECSTR)
                         h2m-rel-add(c, av0, TY-VECSTR, 0)
                         rv = av0
+                    }
+
+                    ; s171：`it.id()` → OP-CONST（組內序號）。值 id 照常分配，
+                    ;   下游（let / 實參 / 拼接）拿到的就是 i64 常量，與 Go 折進
+                    ;   IntegerLiteral 後的樹逐義相同。
+                    recv-is-itid == 1 -> {
+                        iv = h2m-alloc(c, TY-I64)
+                        h2m-emit(c, OP-CONST, iv, c.tid, 0, '', TY-I64)
+                        v = iv
+                        ok-method = 1
+                        ok-call = 0
                     }
 
                     ; s170：宿主全域 builtin —— fs.is-file(p)/fs.is-dir(p)（stat + S_IFREG/S_IFDIR
@@ -4602,6 +4750,65 @@ h2m-lower-expr = (t ast, c h2m-ctx, sg h2m-sigs, n i64) (v i64) {
                             hv = h2m-alloc(c, TY-I64)
                             h2m-emit(c, OP-GETPID, hv, 0, 0, '', TY-I64)
                             v = hv
+                            ok-method = 1
+                            ok-call = 0
+                        }
+
+                        ; s171：process.process-fork() —— 無參數，i64 結果（子 0 / 父 pid / -1）。
+                        host-mod == 'process' && mname == 'process-fork' && na == 0 -> {
+                            hv = h2m-alloc(c, TY-I64)
+                            h2m-emit(c, OP-PROCFORK, hv, 0, 0, '', TY-I64)
+                            v = hv
+                            ok-method = 1
+                            ok-call = 0
+                        }
+
+                        ; s171：process.process-waitpid(pid, options) —— 回收並解碼。
+                        ;   options 是**執行期值**：0 = 阻塞、1 = WNOHANG（-1 表示仍在跑）。
+                        ;   ⚠️ 不要求字面量 0：WNOHANG 的呼叫方常寫成具名常量或函數呼叫；
+                        ;      只驗「是 i64」就發，與 helper 的 options 契約對齊。
+                        host-mod == 'process' && mname == 'process-waitpid' && na == 2 -> {
+                            pk = ast.kid-at(t, argbase)
+                            okk = ast.kid-at(t, argbase + 1)
+                            pv = h2m-lower-expr(t, c, sg, pk)
+                            pv > 0 && h2m-vty-at(c, pv) == TY-I64 -> {
+                                ov = h2m-lower-expr(t, c, sg, okk)
+                                ov > 0 && h2m-vty-at(c, ov) == TY-I64 -> {
+                                    hv = h2m-alloc(c, TY-I64)
+                                    h2m-emit(c, OP-PROCWAITPID, hv, pv, ov, '', TY-I64)
+                                    v = hv
+                                    ok-method = 1
+                                    ok-call = 0
+                                }
+                            }
+                        }
+
+                        ; s171：process.process-exit(code) —— 子進程**就地**退出（`_exit`，非 exit(3)）。
+                        ;   ⚠️ 無結果值：v 保持 0。語句位（K-CALL-EXPRESSION 直接降）會丟棄返回值，
+                        ;      所以這裡不需要偽造一個值 id；但**不能**當 let 右值用（v=0 ⇒ 綁定失敗，
+                        ;      與「這條調用本來就不返回值」的語義一致）。
+                        ;   🔴 為什麼必須有它：子進程沒有就地退出時會順著跑到父側的後續陳述
+                        ;      （實測 `pid == 0 -> { print('child') }` 之後父側那行 print 會被
+                        ;      子進程也執行 ⇒ 輸出 3 行而不是 2 行）。這是 Go 側「義務 ②」。
+                        host-mod == 'process' && mname == 'process-exit' && na == 1 -> {
+                            ek = ast.kid-at(t, argbase)
+                            ev = h2m-lower-expr(t, c, sg, ek)
+                            ev > 0 && h2m-vty-at(c, ev) == TY-I64 -> {
+                                h2m-emit(c, OP-PROCEXIT, 0, ev, 0, '', 0)
+                                v = 0
+                                ok-method = 1
+                                ok-call = 0
+                            }
+                        }
+
+                        ; s178：`it.cancelled()` / `async.cancelled()` —— 無參數，i64 結果
+                        ;   （0/1）。只看本進程的 deadline（見 cg-runtime-proc-deadline）：
+                        ;   自舉鏈沒有 %task，故 Go 的「任務已被 cancel」那一臂不存在，
+                        ;   pr 子進程在 Go 走的本就是這條 deadline 路。
+                        (host-mod == 'it' || host-mod == 'async') && mname == 'cancelled' && na == 0 -> {
+                            qv = h2m-alloc(c, TY-I64)
+                            h2m-emit(c, OP-PROCCANCEL, qv, 0, 0, '', TY-I64)
+                            v = qv
                             ok-method = 1
                             ok-call = 0
                         }
@@ -5971,6 +6178,48 @@ h2m-lower-expr = (t ast, c h2m-ctx, sg h2m-sigs, n i64) (v i64) {
 ; c: 上下文
 ; sg: 模块级签名表
 ; n: 语句节点 id
+; s179：這次寫入是不是「寫穿 co 的快照」（1 = 是）。
+;
+;   Go 的 `co { ... }` 把自由量按值快照 ⇒ 塊內寫入只寫副本；就地降級沒有快照，
+;   寫到塊外的量就是語義漂移（實測 Go `after 1` / 就地 `after 9`）。
+;   判據兩段：名字**已綁定**（塊外宣告的量在降級期必已登記）且**塊體內沒有同名 let**。
+;   ⚠️ 殘留風險（已知、寫在 docs/design）：塊內對被捕獲的 owned 值做方法變更
+;      （`v.push(x)`）不是 let 陳述，這道閘看不到。
+; c: 上下文
+; t: 輸入（判據要看 AST）
+; nm: 寫入目標名
+; hit: 1 = 寫穿
+h2m-co-writes-out = (t ast, c h2m-ctx, nm str) (hit i64) {
+    hit = 0
+    h2m-name-find(c, nm) >= 0 && h2m-co-declares(t, c.cobody, nm) == 0 -> hit = 1
+}
+
+; s179：`nm` 是否由 co 塊體**自己**宣告（遞迴找 let 陳述）。
+;   只為寫穿閘服務（見上）。跳過嵌套的 FunctionDefinition / FunctionLiteral：
+;   它們自成一域，與本塊的快照無關。
+; t: 輸入
+; n: 起點節點（塊體）
+; nm: 名字
+; hit: 1 = 塊體內宣告過
+h2m-co-declares = (t ast, n i64, nm str) (hit i64) {
+    hit = 0
+    n > 0 -> {
+        d = ast.nd-at(t, n)
+        d.kind == asp.K-LET-STATEMENT && ast.str-at(t, d.s0).eq-full(nm) -> hit = 1
+        d.kind != asp.K-FUNCTION-DEFINITION && d.kind != asp.K-FUNCTION-LITERAL && d.kind != asp.K-LET-STATEMENT -> {
+            i = 0
+            (hit == 0 && i < d.nkid) {
+                p = d.kid0
+                #{overflow=wrap}
+                p = p + i
+                k2 = ast.kid-at(t, p)
+                h2m-co-declares(t, k2, nm) == 1 -> hit = 1
+                i = h2m-inc(i)
+            }
+        }
+    }
+}
+
 h2m-lower-let = (t ast, c h2m-ctx, sg h2m-sigs, n i64) {
     h2m-set-cur-k(c, t, n)
     d = ast.nd-at(t, n)
@@ -5980,6 +6229,14 @@ h2m-lower-let = (t ast, c h2m-ctx, sg h2m-sigs, n i64) {
     }
     d.nkid > 0 -> {
         nm = ast.str-at(t, d.s0)
+
+        ; s179：co 塊體就地降級的**寫穿閘**。
+        ;   Go 的 `co { ... }` 把自由量按值快照 ⇒ 塊內寫入不外漏；就地降級沒有快照，
+        ;   寫到「塊外已登記」的名字就是語義漂移（實測 Go `after 1` / 就地 `after 9`）。
+        ;   判定用 c.names 的下標：平坦表 last-wins、新名字只追加 ⇒
+        ;   `0 <= 下標 < cobase` 恰好等於「這次寫的是塊外宣告的量」。
+        c.coguard == 1 && h2m-co-writes-out(t, c, nm) == 1 -> h2m-dbg(c, 'co-write-out')
+        c.coguard == 1 && h2m-co-writes-out(t, c, nm) == 1 -> h2m-mark(c)
         vp = d.kid0
         vc = d.nkid
 
@@ -6172,6 +6429,21 @@ h2m-lower-block = (t ast, c h2m-ctx, sg h2m-sigs, n i64) {
     h2m-bk-push(c, asp.K-BLOCK-STATEMENT, n)
     d = ast.nd-at(t, n)
     i = 0
+
+    ; s171：本块（= 一个 `awy { ... }` 组）内 fork 出来的 pid 值 id。
+    ;   数量编译期已知，**不需要**运行时 vec：组尾按这个表逐个 waitpid 即可。
+    ;   ⚠️ 只在组块上非空；普通块恒空（裸 `pr` 已由 parser 的 acgrp01a 拒掉）。
+    pids []i64 = []
+
+    ; 组内任务序号（`it.id()` 的编译期常量来源）。与 pids 同域：普通块恒 0，组块从 1 起。
+    tid = 0
+
+    ; 组尾的最大退出码（SSA 链，不用槽）：全好为 0。
+    ;   为什么不用 alloca 槽：h2m 离开 entry 就回不去，半路 OP-ALLOC 在
+    ;   循环体内的组上就是每次迭代新摊一份栈（同 h2m-smv-name 记录的理由）。
+    ;   纯算术版 max(a,b) = a + (b - a) * (b > a) —— 只用 ADD/SUB/MUL/CMPGT，无槽、无块。
+    wor = 0
+
     (i < d.nkid) {
         p = d.kid0
 
@@ -6220,6 +6492,20 @@ h2m-lower-block = (t ast, c h2m-ctx, sg h2m-sigs, n i64) {
             hd = 1
         }
 
+        ; s171：`pr f(...)` —— 自舉鏈的 fork 序列（見 h2m-lower-process-spawn 的四義務）。
+        ;   pid 值 id 記進本塊的 pids，組尾統一回收。
+        kk.kind == asp.K-PROCESS-SPAWN-STATEMENT -> {
+            h2m-dbg(c, 'blk-pr')
+
+            ; 組內序號：`it.id()` 的編譯期常量（1 起；Go 的 foldGroupItIDs 同口徑、
+            ;   與 `co` 共用同一計數器）。自舉側 `co` 整體不支援，故這裡只有 pr 佔號。
+            tid = h2m-inc(tid)
+            c.tid = tid
+            pvr = h2m-lower-process-spawn(t, c, sg, kid)
+            pvr > 0 -> pids.push(pvr)
+            hd = 1
+        }
+
         ; s101：`...` 占位陈述——什么都不做（镜像 Go ASTToHIR 对 EmptyStatement 的整条丢弃）。
         ;   hd = 1 表示「本陈述已被消费」，避免落进下方 hd == 0 的诚实门禁。
         kk.kind == asp.K-EMPTY-STATEMENT -> hd = 1
@@ -6247,6 +6533,10 @@ h2m-lower-block = (t ast, c h2m-ctx, sg h2m-sigs, n i64) {
                 sd = ast.nd-at(t, sub)
                 sd.kind == asp.K-IF-EXPRESSION -> {
                     h2m-lower-if(t, c, sg, sub)
+                    hd = 1
+                }
+                sd.kind == asp.K-CO-EXPRESSION -> {
+                    h2m-lower-co(t, c, sg, kid, sub)
                     hd = 1
                 }
                 sd.kind == asp.K-SURFACE-MATCH -> {
@@ -6375,13 +6665,334 @@ h2m-lower-block = (t ast, c h2m-ctx, sg h2m-sigs, n i64) {
         kk.kind == 67 -> h2m-dbg(c, 'k67-surface')
         hd == 0 -> {
             h2m-dbg(c, 'blk-unhandled')
+
+            ; s177 归因修正：此处 cur-k 还停在本块入口留下的 K-BLOCK-STATEMENT，
+            ;   叶子通道因此把**每条**未消费陈述都记成 BlockStatement —— 报表里看不出
+            ;   失败构造到底是 `pr`、裸字面量还是别的（实测 `awy { pr f() }` 与
+            ;   `co` 的报表一字不差，缺口因此无从追）。未消费的陈述自己就是失败构造：
+            ;   ExpressionStatement 取内层表达式（裸字面量 / `co` 都在这一层），其余取语句自身。
+            ;   ⚠️ 只改叶子通道的归因（cur-k），块通道（h2m-mark-here 用 bk）口径不变。
+            c.cur-k = kk.kind
+            kk.kind == asp.K-EXPRESSION-STATEMENT -> {
+                si = h2m-kid-i(t, kid, 0)
+                si > 0 -> c.cur-k = ast.kind-at(t, si)
+            }
             h2m-mark(c)
         }
 
         i = h2m-inc(i)
     }
+
+    ; s171：組尾（義務 ③ + ④）—— 本組 fork 出來的子進程逐個阻塞回收；
+    ;   非 0 退出碼打到 stderr（v0 只打碼，不带文字：合成字符串常量要额外的
+    ;   OP-STRCONST 路徑，見 §7 的 v0 限制）。
+    ;   ⚠️ 跳過 <= 0 的 pid：fork 失敗留下 -1，對它調 waitpid 等於 waitpid(-1)
+    ;      —— 那會把**別的組**的子進程也收走（父側再 wait 就 ECHILD）。
+    ; 義務 ③：組尾回收。逐個 waitpid 並取**最大**退出碼（SSA 鏈，無槽）。
+    ;   ⚠️ pid <= 0 必須跳過：fork 失敗留 -1，對它 waitpid 等於 `waitpid(-1)`，
+    ;      —— 那會把**別的組**的子進程也收走（父側再 wait 就 ECHILD）。
+    ;   ⚠️ options 恆傳 0（阻塞）：組尾的語義就是「等全部子進程結束」。
+    np = pids.len()
+
+    ; wor 是**值 id**，不能用「0」當運算元（%v0 不存在）。有 pid 才落一條 CONST 0 起頭。
+    np > 0 -> {
+        z0q = h2m-alloc(c, TY-I64)
+        h2m-emit(c, OP-CONST, z0q, 0, 0, '', TY-I64)
+        wor = z0q
+    }
+    q = 0
+    (q < np) {
+        pvq = pids[q]
+        pvq > 0 -> {
+            wv = h2m-alloc(c, TY-I64)
+            zo = h2m-alloc(c, TY-I64)
+            h2m-emit(c, OP-CONST, zo, 0, 0, '', TY-I64)
+            h2m-emit(c, OP-PROCWAITPID, wv, pvq, zo, '', TY-I64)
+
+            ; wor = max(wor, wv)：wor + (wv - wor) * (wv > wor)
+            gtq = h2m-alloc(c, TY-I64)
+            h2m-emit(c, OP-CMPGT, gtq, wv, wor, '', TY-I64)
+            dfq = h2m-alloc(c, TY-I64)
+            h2m-emit(c, OP-SUB, dfq, wv, wor, '', TY-I64)
+            muq = h2m-alloc(c, TY-I64)
+            h2m-emit(c, OP-MUL, muq, dfq, gtq, '', TY-I64)
+            nwq = h2m-alloc(c, TY-I64)
+            h2m-emit(c, OP-ADD, nwq, wor, muq, '', TY-I64)
+            wor = nwq
+        }
+        q = ix.inc(q)
+    }
+
+    ; 義務 ④：匯報。最壞退出碼非 0 ⇒ eprint 一行（文案與 Go 的 expandProcessGroup 同字），
+    ;   **不讓檔變紅**：只打印、不 exit、不改返回值 —— 用戶要看的是斷言。
+    ;   與 Go 的唯一差別在拼法：Go 用 fmt.Sprintf 把整句塞進一個 StringLiteral（AST 可寫），
+    ;   自舉側不能改寫 AST，故拆成「字面段 + i64 + 換行」三條 OP-PRINT。
+    ;   ⚠️ 編譯期短路 `wor > 0`：wor 是**值 id**（無 pid 時恆 0），空組不發任何匯報碼。
+    wor > 0 -> {
+        zzq = h2m-alloc(c, TY-I64)
+        h2m-emit(c, OP-CONST, zzq, 0, 0, '', TY-I64)
+        nzq = h2m-alloc(c, TY-I64)
+        h2m-emit(c, OP-CMPNE, nzq, wor, zzq, '', TY-I64)
+        rt = h2m-block-new(c)
+        rm = h2m-block-new(c)
+        h2m-emit(c, OP-CONDBR, rm, nzq, rt, '', 0)
+        h2m-set-block(c, rt)
+        h2m-print-lit(c, 'nolang: pr group: a child process exited with a non-zero code ', 4)
+        h2m-emit(c, OP-PRINT, 0, wor, 4, '', 0)
+        h2m-emit(c, OP-PRINT, 0, 0, 6, '', 0)
+        h2m-emit(c, OP-BR, 0, rm, 0, '', 0)
+        h2m-set-block(c, rm)
+    }
+
     h2m-bk-pop(c)
     h2m-dbg(c, 'blk-done')
+}
+
+; s171：`pr` 降糖 —— 自舉鏈的 fork 序列。**兩種形態都收**。
+;   產物形狀對齊 Go 的 expandOneProcess（src/parser/lowering.go）：
+;     pid = process.process-fork()
+;     pid == 0 -> { 執行體; process.process-exit(0) }
+;   組尾（waitpid + 匯報）由 h2m-lower-block 在塊末統一發。
+;
+;   · 調用形態（`pr f(args)`）：執行體 = 那條調用，直接 h2m-lower-expr。
+;   · 塊形態（`pr { ... }`）：執行體 = body **就地降級**（見下方分支的長註釋：
+;     不提升成函數、不算捕獲清單 —— 自舉沒有型別表，而 fork 後的 CoW 副本讓
+;     「讀父側局部量」天然就是快照）。
+;   ⚠️ 端點交接（ipc.child-reset / ipc.parent-drop，義務 ①）不做 ——
+;      自舉鏈沒有 ipc，捕獲 ipc.ep 的 pr 在自舉側本來就編不過。
+; t: AST arena
+; c: 上下文
+; sg: 模塊級簽名表
+; n: ProcessSpawnStatement 節點 id
+; pv: fork 出來的 pid 值 id（0 = 未展開，已 mark）
+; 讀 `pr` 節點上的 `#{timeout = <ms>}`（s178；ps.no 解析期已存成第 2 個純量槽）。
+;   槽裡是**已校驗過的十進位字串**（ps-ann-ms：非整數 / 非正 ⇒ 0/空），故這裡
+;   只需 parse 回來，不必再判範圍。空槽（無注解）= 0 = 不限時。
+;   ⚠️ 槽序 1 是 spec 的幾何（`form` 佔 0），由 scripts/gen_ast_spec.py 按
+;      dump.go 的 pure-scalar 順序產生 —— 動 dump 的字段序就要同步這裡。
+; t: AST arena
+; n: ProcessSpawnStatement 節點 id
+; ms: 毫秒（0 = 不限）
+h2m-pr-tmo = (t ast, n i64) (ms i64) {
+    ms = 0
+    n > 0 -> {
+        d = ast.nd-at(t, n)
+        s = ast.str-at(t, d.s1)
+        v = s.to-i64()
+        ms = v: {
+            ok -> it
+
+            -> 0
+        }
+    }
+}
+
+; s179：`co f(...)` / `co { ... }` —— 自举链的协作式任务（**无 park 点的子集**）。
+;
+; 等价性论证（不是近似，前提写死在这里）：
+;   Go 的合作式调度器在 spawn 点 **run-until-park** 地推进新任务（实测
+;   `awy { co { print('CO') } print('BODY') }` 输出 CO → BODY），而自举链没有
+;   `ipc` ⇒ 体内不可能出现通道收发/park 点 ⇒ 任务在 spawn 点**就地跑完**。
+;   于是：
+;     · `co f(args)` 直接发调用（参数在 spawn 点求值；写输出参数在 Go 里同样
+;       写穿 —— 同一进程同一地址空间，不存在快照）；
+;     · `co { body }` 就地降级块体，**但** Go 对自由量做**按值快照**：块内写
+;       块外的局部量在 Go 里只写副本，就地降级会写穿。自举侧没有型别表、做不了
+;       快照 ⇒ 诚实门禁（`c.coguard`/`c.cobase`，见 h2m-lower-let 的写穿闸）。
+;   两种形态都带**任务级 deadline**：`#{timeout = <ms>}` 落 ExpressionStatement
+;   槽 0（ps.no 写入），这里用 begin/end 把作用域收干净（嵌套 co 各自隔离）。
+;   语义闸另一条：块内 `return` / 指向块外的 `break|continue` —— 与 pr 块同款
+;   （就地降级下它们会从外层函数/循环生效），复用 `nterm` + `pblk`。
+; t: 输入
+; c: 上下文
+; sg: 签名表
+; stmt: ExpressionStatement 节点 id（读 timeout 槽）
+; cx: CoExpression 节点 id（不能叫 `co` —— 那是关键字，参数位解析不了）
+h2m-lower-co = (t ast, c h2m-ctx, sg h2m-sigs, stmt i64, cx i64) {
+    h2m-set-cur-k(c, t, cx)
+    ms = 0
+    stmt > 0 -> {
+        sid = ast.slot-at(t, stmt, 0)
+        sid > 0 -> {
+            s = ast.str-at(t, sid)
+            v = s.to-i64()
+            ms = v: {
+                ok -> it
+
+                -> 0
+            }
+        }
+    }
+
+    ; 任務 deadline 進入：即使 ms == 0 也要 begin（把嵌套外層的 deadline 遮掉 ——
+    ; Go 的新任務 deadline 是 0，不是繼承）。
+    mv = h2m-alloc(c, TY-I64)
+    h2m-emit(c, OP-CONST, mv, ms, 0, '', TY-I64)
+    sv = h2m-alloc(c, TY-I64)
+    h2m-emit(c, OP-TASKBEGIN, sv, mv, 0, '', TY-I64)
+
+    ck = h2m-kid-i(t, cx, 0)
+    ck > 0 -> {
+        ckd = ast.nd-at(t, ck)
+        ckd.kind == asp.K-FUNCTION-LITERAL -> {
+            body = h2m-kid-i(t, ck, 0)
+            body > 0 -> {
+                ; 寫穿閘 + 語義閘的狀態存檔（嵌套 co 各自隔離）
+                g-save = c.coguard
+                b-save = c.cobase
+                d-save = c.cobody
+                p-save = c.pblk
+                n-save = c.nterm
+                c.coguard = 1
+                c.cobase = c.names.len()
+                c.cobody = body
+                c.pblk = c.bnext
+                h2m-lower-block(t, c, sg, body)
+                c.nterm == n-save -> {}
+                c.nterm != n-save -> h2m-mark(c)
+                c.coguard = g-save
+                c.cobase = b-save
+                c.cobody = d-save
+                c.pblk = p-save
+            }
+        }
+        ckd.kind != asp.K-FUNCTION-LITERAL -> h2m-lower-expr(t, c, sg, ck)
+    }
+
+    h2m-emit(c, OP-TASKEND, 0, sv, 0, '', 0)
+}
+
+; 把 `#{timeout = <ms>}` 落成 OP-PROCSETDL（ms > 0 才發；0 = 無注解 ⇒ 什麼都不做）。
+;   為什麼用 CONST + SETDL 兩條而不是讓 op 自己帶立即數：cg 的 op 只認值 id
+;   （與 OP-PROCEXIT 同形），而 ms 在語法是編譯期常量、在此處也只是 i64 值。
+; c: 上下文
+; ms: 毫秒
+h2m-emit-pr-tmo = (c h2m-ctx, ms i64) {
+    ms > 0 -> {
+        mv = h2m-alloc(c, TY-I64)
+        h2m-emit(c, OP-CONST, mv, ms, 0, '', TY-I64)
+        h2m-emit(c, OP-PROCSETDL, 0, mv, 0, '', 0)
+    }
+}
+
+h2m-lower-process-spawn = (t ast, c h2m-ctx, sg h2m-sigs, n i64) (pv i64) {
+    h2m-set-cur-k(c, t, n)
+    pv = 0
+    tmo = h2m-pr-tmo(t, n)
+    ck = h2m-kid-i(t, n, 0)
+    bk = h2m-kid-i(t, n, 1)
+    ck > 0 && bk == 0 -> {
+        pidv = h2m-alloc(c, TY-I64)
+        h2m-emit(c, OP-PROCFORK, pidv, 0, 0, '', TY-I64)
+
+        zv = h2m-alloc(c, TY-I64)
+        h2m-emit(c, OP-CONST, zv, 0, 0, '', TY-I64)
+        cv = h2m-alloc(c, TY-I64)
+        h2m-emit(c, OP-CMPEQ, cv, pidv, zv, '', TY-I64)
+
+        then-id = h2m-block-new(c)
+        merge-id = h2m-block-new(c)
+        h2m-emit(c, OP-CONDBR, merge-id, cv, then-id, '', 0)
+
+        h2m-set-block(c, then-id)
+
+        ; s178：`#{timeout = <ms>}` —— deadline 必须写在实际工作**之前**、且仍在
+        ;   子進程分支裡（fork 已把地址空間分開，父側寫的那份子進程看不到）。
+        ;   ⚠️ 顺序是语义，不是风格：写在被调函数之后，被调函数若自旋等 cancelled()
+        ;      就永远等不到 deadline（实测：调用形态 `pr w()` 里的循环不退出，
+        ;      5 秒后被 timeout(1) 杀掉 —— 而「fork 之后 / exit 之前」的粗断言照样绿）。
+        h2m-emit-pr-tmo(c, tmo)
+
+        ; s179：子進程**沒有「當前任務」** ⇒ 把從父側繼承來的任務 deadline 清掉
+        ;   （Go 的 pr 子進程 current_task 恒 null，cancelled() 只看進程 deadline）。
+        ;   只在 co 塊體內才可能非 0，故只在 coguard 下發，避免給既有 pr 加碼。
+        c.coguard == 1 -> {
+            tz = h2m-alloc(c, TY-I64)
+            h2m-emit(c, OP-CONST, tz, 0, 0, '', TY-I64)
+            tdv = h2m-alloc(c, TY-I64)
+            h2m-emit(c, OP-TASKBEGIN, tdv, tz, 0, '', TY-I64)
+        }
+        h2m-lower-expr(t, c, sg, ck)
+
+        ; 義務 ②：子進程就地在 fork 點退出。少了這條，子進程會順著跑完
+        ;   父側的組尾和後續語句（實測輸出多一行）。
+        ez = h2m-alloc(c, TY-I64)
+        h2m-emit(c, OP-CONST, ez, 0, 0, '', TY-I64)
+        h2m-emit(c, OP-PROCEXIT, 0, ez, 0, '', 0)
+
+        ; _exit 之後不可達，但 LLVM 每個基本塊仍需終結指令。
+        h2m-emit(c, OP-BR, 0, merge-id, 0, '', 0)
+        h2m-set-block(c, merge-id)
+        pv = pidv
+    }
+
+    ; 塊形態 `pr { ... }`：body **就地降級**到子進程分支裡。
+    ;   ⚠️ 為什麼不照 Go 做成「提升成 __acN(caps)」：提升要先算捕獲清單的**型別**，
+    ;      而自舉側沒有型別表（Go 側靠 sem.FuncVarTypes 的 FuncVarTypeRef）。
+    ;      就地降級在語義上等價：fork 之後子進程是 CoW 副本，讀父側局部量拿到的
+    ;      就是 fork 那一刻的快照；塊內新声明的名字落同一個扁平名字表（h2m 沒有
+    ;      作用域出棧），但子進程寫的是**自己**的地址空間 ⇒ 父側後續讀到的仍是
+    ;      fork 時的值，與 Go 的「快照只讀」同效。
+    ;   已知取捨（誠實記錄，不掩蓋）：
+    ;      · 塊內**重新宣告**父側同名的局部量（Go 以 acfrzn01 拒收）：自舉側照做，
+    ;        且該名字的槽型別改以塊內宣告為準 —— 屬於 Go 已禁的寫法，不在支援面；
+    ;      · 快照型別檢查（acsnap01 拒 chan/map/ptr）不做：那些型別在自舉鏈裡本來
+    ;        就編不出來（沒有 std/ipc），先到先攔；
+    ;      · `ipc.child-reset` / `ipc.parent-drop`（義務 ①）不做：自舉鏈沒有 ipc，
+    ;        端點型別根本不存在，「兄弟進程互持管道」的問題也無從發生；
+    ;      · 塊內 `return`（以及**指向塊體之外**循環的 `break` / `continue`）**記 unsup**：
+    ;        Go 的塊體是獨立函數（`return` = 提前結束任務、跨塊體的 break 根本編不過），
+    ;        就地降級會讓它們從外層函數／外層循環裡生效、子進程順著跑父側代碼 ——
+    ;        真分岔，故拒收（`c.nterm` 前後計數，判定見該欄位註釋）。
+    ck == 0 && bk > 0 -> {
+        bkd = ast.nd-at(t, bk)
+        bkd.kind == asp.K-BLOCK-STATEMENT -> {
+            h2m-dbg(c, 'pr-block')
+
+            pidv = h2m-alloc(c, TY-I64)
+            h2m-emit(c, OP-PROCFORK, pidv, 0, 0, '', TY-I64)
+
+            zv = h2m-alloc(c, TY-I64)
+            h2m-emit(c, OP-CONST, zv, 0, 0, '', TY-I64)
+            cv = h2m-alloc(c, TY-I64)
+            h2m-emit(c, OP-CMPEQ, cv, pidv, zv, '', TY-I64)
+
+            then-id = h2m-block-new(c)
+            merge-id = h2m-block-new(c)
+            h2m-emit(c, OP-CONDBR, merge-id, cv, then-id, '', 0)
+
+            h2m-set-block(c, then-id)
+
+            ; s178：`#{timeout = <ms>}` 對塊形態同義 —— 寫在 body 之前、仍在
+            ;   子進程分支內（見調用形態的同段註釋）。
+            h2m-emit-pr-tmo(c, tmo)
+
+            ; body 就地降級。⚠️ tid（`it.id()` 的序號）由呼叫方
+            ;   h2m-lower-block 設定；這裡不動它，塊內的 pr（嵌套組）會自己再設。
+            ;   終結語句的語義閘：Go 的塊體是獨立函數，`return` 只結束任務；
+            ;   就地降級下它會從外層函數返回、子進程順著跑父側代碼 ⇒ 記 unsup。
+            pre-term = c.nterm
+            pre-pblk = c.pblk
+            c.pblk = c.bnext
+            h2m-lower-block(t, c, sg, bk)
+            c.pblk = pre-pblk
+            c.nterm != pre-term -> h2m-mark(c)
+
+            ; 義務 ②：子進程就地在 fork 點退出（同調用形態）。
+            ez = h2m-alloc(c, TY-I64)
+            h2m-emit(c, OP-CONST, ez, 0, 0, '', TY-I64)
+            h2m-emit(c, OP-PROCEXIT, 0, ez, 0, '', 0)
+
+            ; _exit 之後不可達，但 LLVM 每個基本塊仍需終結指令。
+            h2m-emit(c, OP-BR, 0, merge-id, 0, '', 0)
+            h2m-set-block(c, merge-id)
+            pv = pidv
+        }
+        bkd.kind != asp.K-BLOCK-STATEMENT -> h2m-mark(c)
+    }
+
+    ; 兩槽皆空 ⇒ 誠實 unsup（parser 不會產這種節點，留作防禦）
+    pv == 0 -> h2m-mark(c)
 }
 
 ; 分支体降级：Block 走 h2m-lower-block；嵌套 IfExpression 走 h2m-lower-if（elif 链就靠这一路）；
@@ -7756,6 +8367,11 @@ h2m-lower-term = (t ast, c h2m-ctx, n i64, k i64) {
             }
         }
         k == asp.K-RETURN-STATEMENT && tgt > 0 -> h2m-emit(c, OP-BR, 0, tgt, 0, '', 0)
+
+        ; s171：块形态 pr 的语义闸（见 h2m-ctx.nterm）。return 恒算；
+        ;   break / continue 只算「目标在块体之外」的（块体内自开循环的目标块 id >= pblk）。
+        k == asp.K-RETURN-STATEMENT -> c.nterm = h2m-inc(c.nterm)
+        (k == asp.K-BREAK-STATEMENT || k == asp.K-CONTINUE-STATEMENT) && c.pblk > 0 && tgt < c.pblk -> c.nterm = h2m-inc(c.nterm)
     }
 }
 

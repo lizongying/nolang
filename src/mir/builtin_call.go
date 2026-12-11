@@ -5731,9 +5731,55 @@ func (c *codegen) storeRawStr(inst *Inst, i int, lenReg, capReg, dataReg string)
 	return nil
 }
 
+// decodeWaitStatus emits the IR that turns a libc wait status word into the
+// value `process.waitpid` reports, and returns the register holding it (i32,
+// 0..255 range):
+//
+//	WIFSIGNALED(status) -> 128 + (status & 0x7f)   ; the shell's $? convention
+//	otherwise           -> (status >> 8) & 0xFF    ; WEXITSTATUS
+//
+// Why the signal arm exists: without it a child killed by SIGKILL (status word
+// 0x0009) decoded to (0x0009 >> 8) & 0xFF == 0, i.e. "exited cleanly". That
+// made `process.wait`, `p.force-kill()` followed by `p.wait()`, and
+// `task-group.wait-all` all report a killed child as a success — the tests
+// used to assert exactly that wrong value, which is where it was noticed.
+//
+// 128+signo is the POSIX shell convention, so `code == 0` still means "clean
+// exit" and `code > 128` means "died on a signal". The usual caveat applies: a
+// child may itself exit with 128+signo, so the two remain indistinguishable —
+// the alternative (a negative encoding) collides with the -1 that already means
+// "waitpid itself failed".
+//
+// WIFSTOPPED (low 7 bits == 0x7f) is excluded: a stopped child has not died,
+// and plain waitpid without WUNTRACED never reports it anyway.
+//
+// The alloca must already hold the status word; the caller zeroes it before the
+// libc call so a failed wait cannot decode garbage (see emitBuiltinWaitpid).
+func (c *codegen) decodeWaitStatus(st, tag string) string {
+	ld := c.treg(tag + ".st")
+	c.sb.WriteString(fmt.Sprintf("  %s = load i32, i32* %s\n", ld, st))
+	sig := c.treg(tag + ".sig")
+	c.sb.WriteString(fmt.Sprintf("  %s = and i32 %s, 127\n", sig, ld))
+	sh := c.treg(tag + ".sh")
+	c.sb.WriteString(fmt.Sprintf("  %s = lshr i32 %s, 8\n", sh, ld))
+	ex := c.treg(tag + ".ex")
+	c.sb.WriteString(fmt.Sprintf("  %s = and i32 %s, 255\n", ex, sh))
+	nz := c.treg(tag + ".sig-nz")
+	c.sb.WriteString(fmt.Sprintf("  %s = icmp ne i32 %s, 0\n", nz, sig))
+	ns := c.treg(tag + ".sig-nstop")
+	c.sb.WriteString(fmt.Sprintf("  %s = icmp ne i32 %s, 127\n", ns, sig))
+	killed := c.treg(tag + ".killed")
+	c.sb.WriteString(fmt.Sprintf("  %s = and i1 %s, %s\n", killed, nz, ns))
+	sc := c.treg(tag + ".sig-code")
+	c.sb.WriteString(fmt.Sprintf("  %s = add i32 %s, 128\n", sc, sig))
+	code := c.treg(tag + ".code")
+	c.sb.WriteString(fmt.Sprintf("  %s = select i1 %s, i32 %s, i32 %s\n", code, killed, sc, ex))
+	return code
+}
+
 // emitBuiltinWaitpid lowers `process.waitpid(pid, options)` -> status i64.
-// Returns WEXITSTATUS: (status >> 8) & 0xFF, where status is the i32 written by
-// libc waitpid into an out-parameter. Mirrors call_stdlib.go process-waitpid.
+// The status word is decoded by decodeWaitStatus (signal deaths become
+// 128+signo); a failed waitpid reports -1.
 func (c *codegen) emitBuiltinWaitpid(inst *Inst) error {
 	if targetGOOS() == "windows" {
 		return c.failAbort(inst, codegenTraceID, "waitpid: unsupported on windows in func %s", c.curFuncNameForFail())
@@ -5767,12 +5813,7 @@ func (c *codegen) emitBuiltinWaitpid(inst *Inst) error {
 	c.sb.WriteString(fmt.Sprintf("  %s = sext i32 %s to i64\n", rext, ret))
 	fail := c.treg("wp.fail")
 	c.sb.WriteString(fmt.Sprintf("  %s = icmp slt i64 %s, 0\n", fail, rext))
-	ld := c.treg("wp.ld")
-	c.sb.WriteString(fmt.Sprintf("  %s = load i32, i32* %s\n", ld, st))
-	sh := c.treg("wp.sh")
-	c.sb.WriteString(fmt.Sprintf("  %s = lshr i32 %s, 8\n", sh, ld))
-	code := c.treg("wp.code")
-	c.sb.WriteString(fmt.Sprintf("  %s = and i32 %s, 255\n", code, sh))
+	code := c.decodeWaitStatus(st, "wp")
 	ext := c.treg("wp.ext")
 	c.sb.WriteString(fmt.Sprintf("  %s = sext i32 %s to i64\n", ext, code))
 	res := c.treg("wp.result")
@@ -5845,12 +5886,7 @@ func (c *codegen) emitBuiltinWaitpidNohang(inst *Inst) error {
 	c.sb.WriteString(fmt.Sprintf("  %s = sext i32 %s to i64\n", rext, ret))
 	still := c.treg("wn.still")
 	c.sb.WriteString(fmt.Sprintf("  %s = icmp sle i64 %s, 0\n", still, rext))
-	ld := c.treg("wn.ld")
-	c.sb.WriteString(fmt.Sprintf("  %s = load i32, i32* %s\n", ld, st))
-	sh := c.treg("wn.sh")
-	c.sb.WriteString(fmt.Sprintf("  %s = lshr i32 %s, 8\n", sh, ld))
-	code := c.treg("wn.code")
-	c.sb.WriteString(fmt.Sprintf("  %s = and i32 %s, 255\n", code, sh))
+	code := c.decodeWaitStatus(st, "wn")
 	cext := c.treg("wn.codeext")
 	c.sb.WriteString(fmt.Sprintf("  %s = sext i32 %s to i64\n", cext, code))
 	res := c.treg("wn.result")

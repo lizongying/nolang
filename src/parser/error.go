@@ -228,6 +228,21 @@ func (p *Parser) addDiagnostic(d Diagnostic) {
 	p.diags = append(p.diags, d)
 }
 
+// hasDiagAt 报告该位置是否已经有同 ID 的诊断。
+//
+// 用途是「同一个根因被两处发现」：先报的那条更贴近用户，后发现的通用规则
+// 应当让位。典型是 `pr` 的位置检查 —— 组外的 `pr` 在解析期就报 acgrp01a
+// （那是作用域问题），降糖期的残留检查只该管「在组内、却不在组的直接语句
+// 位置」的那些；同一行刷两条不同解释只会把人引向错误的方向。
+func (p *Parser) hasDiagAt(line, col int, id string) bool {
+	for i := range p.diags {
+		if d := &p.diags[i]; d.ID == id && d.Pos.Line == line && d.Pos.Column == col {
+			return true
+		}
+	}
+	return false
+}
+
 // rejectDefaultParam reports the removed `name type = expr` parameter syntax.
 //
 // It calls emit with an EMPTY ID ON PURPOSE: this is a programmatic rule code

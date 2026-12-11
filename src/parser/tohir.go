@@ -434,9 +434,24 @@ func (c *hirConv) closureCaptures(body *BlockStatement) []*Parameter {
 	}, map[Node]bool{})
 	var out []*Parameter
 	seen := map[string]bool{}
+	selfSeen := false
 	walkValue(reflect.ValueOf(body), func(n Node) {
 		id, ok := n.(*Identifier)
 		if !ok || id.Value == "" || local[id.Value] || seen[id.Value] {
+			return
+		}
+		// 方法体里的 `.field` / `.method()` 会被 parser 折成 `self.<...>`
+		// （expr.go 的 DOT 分支），所以「块引用了接收者」在 AST 上就是一个名叫
+		// `self` 的标识符。它不是局部变量，FuncVarTypes 里也没有它，于是捕获
+		// 集合缺这一项 —— 提升出来的 `__coN` 里 `self` 无绑定，`.n` 一路滑到
+		// MIR 的 `[m1rcg000] NoVal`（父侧写 `v i64 = .n` 能过，是因为那只是把
+		// 字段读成局部变量，不需要 `self` 这个名字活到块里）。
+		//
+		// 接收者按值传一份进去：与其它捕获同构（值语义拷贝、写落在副本上），
+		// 而且接收者本来就在 ABI 第一位。非方法体（curSelfType 为空）不处理，
+		// 那里的 `self` 是 match 臂的 `it` 或未绑定名，由 MIR 的既有回退负责。
+		if id.Value == "self" && c.curSelfType != "" {
+			selfSeen = true
 			return
 		}
 		ts, found := c.sem.FuncVarType(c.curFunc, id.Value)
@@ -450,6 +465,11 @@ func (c *hirConv) closureCaptures(body *BlockStatement) []*Parameter {
 		seen[id.Value] = true
 		out = append(out, &Parameter{Token: id.Token, Name: id.Value, Type: t})
 	}, map[Node]bool{})
+	if selfSeen {
+		if t := typeFromInferredString(c.curSelfType); t != nil {
+			out = append([]*Parameter{{Token: body.Token, Name: "self", Type: t}}, out...)
+		}
+	}
 	return out
 }
 

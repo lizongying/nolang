@@ -14420,7 +14420,7 @@ func funcSigFromDef(fd *parser.FunctionDefinition) *funcSig {
 		}
 		results[i] = paramInfo{Name: r.Name, Type: t}
 	}
-	return &funcSig{ParamTypes: params, ResultTypes: results, Variadic: fd.IsVariadic, TrackCaller: fd.TrackCaller}
+	return &funcSig{ParamTypes: params, ResultTypes: results, IsMethod: fd.IsMethodDef, Variadic: fd.IsVariadic, TrackCaller: fd.TrackCaller}
 }
 func funcSigFirstReturnType(sig *funcSig) string {
 	if sig == nil || len(sig.ResultTypes) == 0 {
@@ -14431,6 +14431,14 @@ func funcSigFirstReturnType(sig *funcSig) string {
 
 type funcSig struct {
 	ParamTypes []paramInfo
+	// IsMethod marks a callee declared as a method (`T.name = (...)`, i.e. the
+	// AST's IsMethodDef / HIR's FlagMethod). The arity checks subtract one for
+	// the implicit `self` receiver — but ONLY for methods. A plain function may
+	// perfectly well have a first parameter named `self` (the `pr { ... }` /
+	// `co { ... }` closure lift names its captured receiver exactly that), and
+	// subtracting there would declare the callee zero-arity and reject the one
+	// real argument (`uea62he5`).
+	IsMethod bool
 	// Variadic marks a `f (a ..T)` callee: its LAST parameter is a spread that
 	// absorbs any number of trailing arguments, so the parameter count puts no
 	// upper bound on the argument count and the arguments past the spread are

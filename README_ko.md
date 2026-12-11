@@ -17,19 +17,19 @@ Nolang은 메모리 안전성, 강력한 성능, 극도로 간결한 문법을 �
 원 커맨드로 설치합니다（macOS / Linux / Windows Git Bash）. 최신 `no` 를 `$HOME/.local/bin` 에 내려받습니다:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/lizongying/nolang/main/install.sh | sh
+curl -fsSL https://lizongying.github.io/nolang/install.sh | sh
 ```
 
 기본값은 **LLVM 내장** 빌드입니다（`no-llvm-*`, LLVM / opt / llc 를 따로 설치할 필요 없음）. 크기가 작은 순수 Go 빌드를 원한다면 `NO_FLAVOR=plain` 을 지정하고 `no build -cc zig` 와 함께 사용하세요:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/lizongying/nolang/main/install.sh | NO_FLAVOR=plain sh
+curl -fsSL https://lizongying.github.io/nolang/install.sh | NO_FLAVOR=plain sh
 ```
 
 버전이나 설치 디렉터리를 고정하려면（환경 변수를 `sh` 에 전달해야 하므로 먼저 파일로 저장한 뒤 실행）:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/lizongying/nolang/main/install.sh -o install.sh
+curl -fsSL https://lizongying.github.io/nolang/install.sh -o install.sh
 NO_VERSION=0.4.28 NO_INSTALL_DIR="$HOME/bin" sh install.sh
 ```
 

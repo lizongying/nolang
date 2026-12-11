@@ -7069,7 +7069,7 @@ status = process.wait(pid)                                      ; 回傳正確�
   'process.process-system': '執行 shell 命令'
   'process.process-waitpid': `
 等待子行程
-回傳結束碼 (WEXITSTATUS)
+回傳結束碼 （WEXITSTATUS；被信號殺死為 128+signo）
 
 `
   'process.process-waitpid-nohang': `
@@ -7168,13 +7168,13 @@ merge-err : true = 將 stderr 合併到 stdout
 `
   'process.wait': `
 等待子行程結束
-回傳 status=結束狀態碼（WEXITSTATUS）
+回傳 status=結束狀態碼（WEXITSTATUS；被信號殺死為 128+signo）
 
 `
   'process.wait-2': `
 等待指定子行程結束
 pid: 子行程 ID
-回傳 status=結束狀態碼（WEXITSTATUS）
+回傳 status=結束狀態碼（WEXITSTATUS；被信號殺死為 128+signo）
 
 `
   'process.wait-3': `

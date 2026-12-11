@@ -8,14 +8,26 @@ sidebar_position: 2
 
 ### CLI 설치
 
-[GitHub Releases](https://github.com/lizongying/nolang/releases/latest)에서 해당 플랫폼의 실행 파일을 다운로드하거나, 다음 방법으로 설치할 수 있습니다:
+원라인 설치(macOS / Linux / Windows Git Bash)로 최신 `no`를 `$HOME/.local/bin`에 내려받습니다:
 
 ```bash
-# macOS / Linux
-# 1. 下載二進制文件
-# 2. 放到 PATH 中
-sudo mv nolang /usr/local/bin/no
+curl -fsSL https://lizongying.github.io/nolang/install.sh | sh
 ```
+
+기본값은 LLVM 내장 버전입니다(별도의 LLVM / opt / llc 불필요). 크기가 작은 순수 Go 버전은 `no build -cc zig`와 함께 `NO_FLAVOR=plain`을 사용하세요:
+
+```bash
+curl -fsSL https://lizongying.github.io/nolang/install.sh | NO_FLAVOR=plain sh
+```
+
+버전이나 설치 디렉터리를 고정하려면(환경 변수를 `sh`에 전달해야 하므로 먼저 파일로 저장한 뒤 실행):
+
+```bash
+curl -fsSL https://lizongying.github.io/nolang/install.sh -o install.sh
+NO_VERSION=0.4.28 NO_INSTALL_DIR="$HOME/bin" sh install.sh
+```
+
+[GitHub Releases](https://github.com/lizongying/nolang/releases/latest)에서 실행 파일을 수동으로 다운로드할 수도 있습니다.
 
 ### VS Code 확장 설치
 

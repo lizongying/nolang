@@ -247,6 +247,18 @@ def go_type_renderer(t):
 
 
 def classify_scalar(call, ftype, owner, locals_):
+    # A bare `d.nodeString(n.X)` used as a `fields(...)` item: the node summary
+    # with **no label** (it renders as the bare kind name).  This is the way to
+    # mix a node summary with other scalars in one header (e.g.
+    # `fields(d.nodeString(n.Expression), kvn("timeout", n.TimeoutMs))`).
+    # The label-less form is rendered by OF-NODE-STRING with an empty label,
+    # which ast.no prints without the ": " separator.
+    nsm = re.match(
+        r"^d\.nodeString\(\s*n\.([A-Za-z][A-Za-z0-9_]*)\s*\)$", call)
+    if nsm:
+        return {"label": "", "policy": "always", "src": nsm.group(1),
+                "render": "nodeString", "of": "nodeString",
+                "gotype": "nodeString"}
     m = re.match(
         r'^(kv|kvs|kvb|kvn|kvc)\(\s*"([^"]*)"\s*,\s*(.*)\)\s*$', call, re.S)
     if not m:

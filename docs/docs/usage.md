@@ -8,14 +8,26 @@ sidebar_position: 2
 
 ### 安裝 CLI
 
-從 [GitHub Releases](https://github.com/lizongying/nolang/releases/latest) 下載對應平台的可執行文件，或使用以下方式安裝：
+一鍵安裝（macOS / Linux / Windows Git Bash），會自動下載最新的 `no` 到 `$HOME/.local/bin`：
 
 ```bash
-# macOS / Linux
-# 1. 下載二進制文件
-# 2. 放到 PATH 中
-sudo mv nolang /usr/local/bin/no
+curl -fsSL https://lizongying.github.io/nolang/install.sh | sh
 ```
+
+默認安裝內置 LLVM 的版本（不必另裝 LLVM / opt / llc）。想要體積較小的純 Go 版時，搭配 `no build -cc zig` 並用 `NO_FLAVOR=plain`：
+
+```bash
+curl -fsSL https://lizongying.github.io/nolang/install.sh | NO_FLAVOR=plain sh
+```
+
+需要固定版本或自訂目錄時（環境變數要傳給 `sh`，所以先存檔再執行）：
+
+```bash
+curl -fsSL https://lizongying.github.io/nolang/install.sh -o install.sh
+NO_VERSION=0.4.28 NO_INSTALL_DIR="$HOME/bin" sh install.sh
+```
+
+也可從 [GitHub Releases](https://github.com/lizongying/nolang/releases/latest) 手動下載對應平台的可執行文件。
 
 ### 安裝 VS Code 插件
 

@@ -1,7 +1,7 @@
 #!/bin/sh
 # Nolang (no CLI) 一鍵安裝
 #
-#   curl -fsSL https://raw.githubusercontent.com/lizongying/nolang/main/install.sh | sh
+#   curl -fsSL https://lizongying.github.io/nolang/install.sh | sh
 #
 # 可選環境變數：
 #   NO_VERSION      版本，例如 0.4.28 / v0.4.28；預設 latest

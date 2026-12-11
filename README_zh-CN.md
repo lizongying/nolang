@@ -17,19 +17,19 @@ Nolang 是一种内存安全、性能强劲、语法极简的系统编程语言�
 一键安装（macOS / Linux / Windows Git Bash），会自动下载最新的 `no` 到 `$HOME/.local/bin`：
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/lizongying/nolang/main/install.sh | sh
+curl -fsSL https://lizongying.github.io/nolang/install.sh | sh
 ```
 
 默认装**内置 LLVM** 的版本（`no-llvm-*`，不必另装 LLVM / opt / llc）。若想要体积较小的纯 Go 版，用 `NO_FLAVOR=plain` 并搭配 `no build -cc zig`：
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/lizongying/nolang/main/install.sh | NO_FLAVOR=plain sh
+curl -fsSL https://lizongying.github.io/nolang/install.sh | NO_FLAVOR=plain sh
 ```
 
 需要固定版本或自定义目录时（环境变量要传给 `sh`，所以先存档再执行）：
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/lizongying/nolang/main/install.sh -o install.sh
+curl -fsSL https://lizongying.github.io/nolang/install.sh -o install.sh
 NO_VERSION=0.4.28 NO_INSTALL_DIR="$HOME/bin" sh install.sh
 ```
 

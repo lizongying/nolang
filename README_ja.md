@@ -17,19 +17,19 @@ Nolang は、メモリセーフで高い性能、極めて簡潔な構文を備�
 ワンコマンドでインストール（macOS / Linux / Windows Git Bash）。最新の `no` を `$HOME/.local/bin` にダウンロードします：
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/lizongying/nolang/main/install.sh | sh
+curl -fsSL https://lizongying.github.io/nolang/install.sh | sh
 ```
 
 デフォルトは**LLVM 内蔵**版（`no-llvm-*`、LLVM / opt / llc の別途インストール不要）です。サイズの小さい純 Go 版を使う場合は `NO_FLAVOR=plain` を指定し、`no build -cc zig` と組み合わせてください：
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/lizongying/nolang/main/install.sh | NO_FLAVOR=plain sh
+curl -fsSL https://lizongying.github.io/nolang/install.sh | NO_FLAVOR=plain sh
 ```
 
 バージョンやインストール先を固定する場合（環境変数を `sh` に渡すため、一度ファイルに保存してから実行します）：
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/lizongying/nolang/main/install.sh -o install.sh
+curl -fsSL https://lizongying.github.io/nolang/install.sh -o install.sh
 NO_VERSION=0.4.28 NO_INSTALL_DIR="$HOME/bin" sh install.sh
 ```
 

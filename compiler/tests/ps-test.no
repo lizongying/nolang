@@ -763,6 +763,67 @@ test-for-cond-not-match = () {
     runner.is-true(got.eq-full(want), 'for n: {} -> ForStatement{條件 Identifier{n}, 本體 BlockStatement}')
 }
 
+; s174：`pr` 的兩個語法形狀（Go stmt.go:2586 parseProcessSpawnStatement）。
+;
+;   ⚠️ 這裡的 want **不是** `./bin/no ast` 的輸出，而是 Go 側 `SkipLowering` 的
+;   輸出 —— 全檔唯一的例外，理由是實測出來的：`no ast` 走 ParseProgram 的降糖
+;   收尾（LowerSurface），`pr` 在那裡被展開成 fork 序列，`ProcessSpawnStatement`
+;   節點根本不會出現在 dump 裡。自舉前端還沒有降糖層（ps 只做 Surface），所以
+;   拿 `no ast` 對拍等於「拿降糖結果要求解析器」。真 oracle 是
+;   `parser.New(...); p.SkipLowering = true; p.ParseProgram()` 的 dump；
+;   另一個證據是 asp 規格表本身（src/parser/dump/spec_gen_test.go 的
+;   528 檔全語料對拍用的也是實際 dump 結果）。
+;
+;   為什麼這兩條值得釘：修之前 `pr worker(1)` 會被撕成
+;   `ExpressionStatement{pr}` + `ExpressionStatement{CallExpression}` 兩條
+;   幽靈陳述（見 ps.no 的 s174 註解），整棵樹錯位且沒有診斷。
+test-pr-call-form = () {
+    got = parse-dump('t = () {\n    awy {\n        pr worker(1)\n    }\n}')
+    want = 'Program{}\n    FunctionDefinition{name: t}\n        BlockStatement{}\n            BlockStatement{}\n                ProcessSpawnStatement{form: call}\n                    CallExpression{fn: worker, args: 1}\n                        Identifier{name: worker}\n                        IntegerLiteral{value: 1, raw: 1}'
+    runner.is-true(got.eq-full(want), 'pr worker(1) -> ProcessSpawnStatement{form: call} + CallExpression')
+}
+
+test-pr-body-form = () {
+    got = parse-dump('t = () {\n    awy {\n        pr {\n            print(1)\n        }\n    }\n}')
+    want = 'Program{}\n    FunctionDefinition{name: t}\n        BlockStatement{}\n            BlockStatement{}\n                ProcessSpawnStatement{form: body}\n                    BlockStatement{}\n                        ExpressionStatement{CallExpression}\n                            CallExpression{fn: print, args: 1}\n                                Identifier{name: print}\n                                IntegerLiteral{value: 1, raw: 1}'
+    runner.is-true(got.eq-full(want), 'pr { ... } -> ProcessSpawnStatement{form: body} + BlockStatement')
+}
+
+; 對照組：`pr` 當普通變數名（語料裡真有 `pr = 0` 這類寫法）不能被語句位門限吃掉。
+;   門限要求 `pr` 後是 `{`，或 IDENT 再接 `(` / `.` / `{` —— `pr = 1` 兩條都不成立。
+test-pr-as-identifier = () {
+    got = parse-dump('pr = 1')
+    want = 'Program{}\n    LetStatement{name: pr, type: i64, value: 1}\n        NamedType{name: i64, inferred: true}\n        IntegerLiteral{value: 1, raw: 1}'
+    runner.is-true(got.eq-full(want), 'pr = 1 -> LetStatement（pr 仍是普通識別元）')
+}
+
+; s178：`#{timeout = <ms>}` —— 行注解只作用于紧后的 `pr`，落到节点第 2 个纯量槽
+;   （槽序 1；`form` 占 0）。dump 侧由 kvn 渲染 ⇒ 0 不印、正数印 `timeout: N`。
+;   oracle 与上两条同源：`p.SkipLowering = true` 的 dump（`no ast` 给的是降糖树）。
+;   ⚠️ 无注解时必须写 '0' 而不是留空槽 —— 留空会让 P-NON-ZERO 判成「非零」
+;      印出 `timeout: `（本文件两条既有 pr 用例当场变红的根因）。
+test-pr-timeout = () {
+    got = parse-dump('t = () {\n    awy {\n        #{timeout = 50}\n        pr {\n            print(1)\n        }\n    }\n}')
+    want = 'Program{}\n    FunctionDefinition{name: t}\n        BlockStatement{}\n            BlockStatement{}\n                ProcessSpawnStatement{form: body, timeout: 50}\n                    BlockStatement{}\n                        ExpressionStatement{CallExpression}\n                            CallExpression{fn: print, args: 1}\n                                Identifier{name: print}\n                                IntegerLiteral{value: 1, raw: 1}'
+    runner.is-true(got.eq-full(want), 'pr + #{timeout = 50} -> ProcessSpawnStatement{form: body, timeout: 50}')
+}
+
+; 连续两个注解群（timeout + overflow）合并扫描：timeout 照样落到 pr，
+;   overflow 不落 pr（它只认 Let/For/MultiAssign/Func/Expr/Return）。
+test-pr-timeout-chain = () {
+    got = parse-dump('t = () {\n    awy {\n        #{timeout = 50}\n        #{overflow = wrap}\n        pr {\n            print(1)\n        }\n    }\n}')
+    want = 'Program{}\n    FunctionDefinition{name: t}\n        BlockStatement{}\n            BlockStatement{}\n                ProcessSpawnStatement{form: body, timeout: 50}\n                    BlockStatement{}\n                        ExpressionStatement{CallExpression}\n                            CallExpression{fn: print, args: 1}\n                                Identifier{name: print}\n                                IntegerLiteral{value: 1, raw: 1}'
+    runner.is-true(got.eq-full(want), 'timeout + overflow chain -> timeout still lands on pr')
+}
+
+; 反向：`#{timeout}` 打在 let 上必须**丢弃**（Go 的 applyLineTimeoutAnnotations
+;   只认 pr / co 两条语句）。若这里冒出 timeout 字段，说明注解传播面被放宽了。
+test-pr-timeout-not-on-pr = () {
+    got = parse-dump('t = () {\n    #{timeout = 50}\n    x = 1\n}')
+    want = 'Program{}\n    FunctionDefinition{name: t}\n        BlockStatement{}\n            LetStatement{name: x, type: i64, value: 1}\n                NamedType{name: i64, inferred: true}\n                IntegerLiteral{value: 1, raw: 1}'
+    runner.is-true(got.eq-full(want), 'timeout on a let is dropped')
+}
+
 test-use-fn-symbol()
 test-use-path-only()
 test-use-as-alias()
@@ -771,6 +832,12 @@ test-use-bare-alias-std()
 test-expr-subj-infix()
 test-expr-subj-grouped()
 test-for-cond-not-match()
+test-pr-call-form()
+test-pr-body-form()
+test-pr-as-identifier()
+test-pr-timeout()
+test-pr-timeout-chain()
+test-pr-timeout-not-on-pr()
 
 runner.summary()
 f = runner.failed-count()

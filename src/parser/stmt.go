@@ -2602,7 +2602,7 @@ func (p *Parser) parseProcessSpawnStatement() Statement {
 		if p.currentToken.Type == lexer.RBRACE {
 			p.nextToken()
 		}
-		return &ProcessSpawnStatement{Token: tok, Body: body}
+		return &ProcessSpawnStatement{Token: tok, Form: "body", Body: body}
 	}
 
 	// ② `pr f(args...)`：必须是一条调用。先用两个 token 判定形状，把旧形态
@@ -2615,7 +2615,7 @@ func (p *Parser) parseProcessSpawnStatement() Statement {
 	if callShape {
 		call := p.parseExpression(LOWEST)
 		if ce, ok := call.(*CallExpression); ok {
-			return &ProcessSpawnStatement{Token: tok, Call: ce}
+			return &ProcessSpawnStatement{Token: tok, Form: "call", Call: ce}
 		}
 	}
 	p.errorf(tok, "acform01", "E_AC_FORM",

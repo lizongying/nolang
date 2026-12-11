@@ -1,4 +1,4 @@
-// actor_capture.go — D 阶段：`pr { ... }` 的捕获检查 + `it.id()` 的编译期折叠。
+// process_capture.go — `pr { ... }` 的捕获检查 + `it.id()` 的编译期折叠。
 //
 // 为什么这些事全在 parser 的 LowerSurface 里：`pr` 本身就是 parser 期糖
 // （expandProcessSpawns 把它展开成 fork 序列），块体在那一刻才被提升成顶层
@@ -88,6 +88,119 @@ func foldItIDCalls(v reflect.Value, id int64) {
 		}
 	}
 }
+
+// ---- it.id() 的孤儿检查 ----
+
+// checkOrphanItIDs 报告降糖结束后仍然活着的 `it.id()`。
+//
+// 折叠（foldGroupItIDs）只走「组的直接子语句里的块体」，块体之外的
+// `it.id()` 一个都折不到，会一路活到 codegen 变成
+//
+//	print-task:4:16: [ERROR] nolang-codegen: unknown callee it.id in func print-task
+//
+// 那条错误既不说 `it` 是什么，也不说它为什么不能在这儿 —— 用户手里只有
+// 「我明明在别处写过 it.id()」。`it.id()` 是**组内序号**（设计稿 §7.2），
+// 序号由「第几个任务」决定；一个普通函数不知道自己会被哪个位置调用，
+// 也就不可能有序号。所以在降糖期把它换成一句能看懂的话。
+//
+// 两处刻意不报（宁可漏报，也不误报别人的 `it`）：
+//
+//   - 函数自己绑定了 `it`：`it = box{...}` 之后 `it.id()` 就是这个值的
+//     正常方法调用（`it` 不是保留字，实测 `it = 5` 可编译）；
+//   - 长在 match 臂体里：`ok -> { ... }` 的 `it` 是匹配到的值，同理。
+func (p *Parser) checkOrphanItIDs(program *Program) {
+	if program == nil {
+		return
+	}
+	for _, st := range program.Statements {
+		fn, ok := st.(*FunctionDefinition)
+		if !ok || fn.Body == nil {
+			continue
+		}
+		// 先找调用点：绝大多数函数一个都没有，一次反射遍历就结束（绑定扫描
+		// 是第二次遍历，只在真的有 `it.id()` 时才付）。`no build` 会对每个
+		// 函数都走这里，顺序反过来等于给整棵 AST 加了一趟白跑。
+		var calls []*CallExpression
+		walkItIDCalls(reflect.ValueOf(fn.Body), func(ce *CallExpression) {
+			calls = append(calls, ce)
+		})
+		if len(calls) == 0 {
+			continue
+		}
+		if functionBindsIt(fn) {
+			continue
+		}
+		for _, ce := range calls {
+			p.errorf(ce.Token, "acitid01", "E_AC_ORPHAN_IT_ID",
+				"'it.id()' is only a task id inside a 'pr { ... }' / 'co { ... }' block: the id is the task's position in its group and is fixed at compile time, so a plain function has no position of its own — pass the id in as a parameter")
+		}
+	}
+}
+
+// functionBindsIt 判断函数自己有没有一个叫 `it` 的绑定。
+//
+// 只看形参 / 结果参数 / 局部 let：这三处出现了 `it`，这个名字就是用户的东西，
+// 检查必须放手。找不到就说明函数里的 `it` 只可能来自任务上下文（块体），
+// 而块体早已折叠 —— 剩下的 `it.id()` 就是孤儿。
+func functionBindsIt(fn *FunctionDefinition) bool {
+	for _, ps := range [][]*Parameter{fn.Parameters, fn.Results} {
+		for _, pr := range ps {
+			if pr != nil && pr.Name == "it" {
+				return true
+			}
+		}
+	}
+	found := false
+	walkValue(reflect.ValueOf(fn.Body), func(n Node) {
+		if ls, ok := n.(*LetStatement); ok && ls.Name != nil && ls.Name.Value == "it" {
+			found = true
+		}
+	}, map[Node]bool{})
+	return found
+}
+
+// walkItIDCalls 遍历 v 子树，把每个 `it.id()` 交给 visit。
+//
+// 与 foldItIDCalls 一样走反射：`it.id()` 能出现在任何表达式位置，手写分支
+// 等于把 AST 形状抄一遍。两处刻意不同：
+//
+//   - 不 Set，只报告，所以不需要可寻址性；
+//   - 遇到 MatchArm 整个跳过 —— 臂体的 `it` 是匹配值，`it.id()` 在那儿是
+//     正常方法调用（见 checkOrphanItIDs 的说明）。跳过发生在**类型**上，
+//     与臂内写了几层块无关。
+func walkItIDCalls(v reflect.Value, visit func(*CallExpression)) {
+	if !v.IsValid() {
+		return
+	}
+	switch v.Kind() {
+	case reflect.Ptr, reflect.Interface:
+		if v.IsNil() {
+			return
+		}
+		if v.Kind() == reflect.Interface {
+			if ce, ok := v.Interface().(*CallExpression); ok && isItIDCall(ce) {
+				visit(ce)
+				return
+			}
+		}
+		walkItIDCalls(v.Elem(), visit)
+	case reflect.Struct:
+		if v.Type() == matchArmType {
+			return
+		}
+		for i := 0; i < v.NumField(); i++ {
+			if f := v.Field(i); f.CanInterface() {
+				walkItIDCalls(f, visit)
+			}
+		}
+	case reflect.Slice:
+		for i := 0; i < v.Len(); i++ {
+			walkItIDCalls(v.Index(i), visit)
+		}
+	}
+}
+
+var matchArmType = reflect.TypeOf(MatchArm{})
 
 // ---- 模块级可写名 ----
 
@@ -244,6 +357,20 @@ func leftMostIdent(e Expression) *Identifier {
 
 // ---- 捕获检查 ----
 
+// selfTypeOfFunc 返回方法定义的接收者型别；非方法、或接收者槽没有型别时返回空。
+//
+// 接收者槽是 `Results[0]` 那个名为 `self` 的参数（decl.go 的
+// finalizeMethodSelf 统一建出来的，显式/隐式两种写法都在这一位）。
+func selfTypeOfFunc(fn *FunctionDefinition) string {
+	if fn == nil || !fn.IsMethodDef || len(fn.Results) == 0 {
+		return ""
+	}
+	if r := fn.Results[0]; r != nil && r.Name == "self" && r.Type != nil {
+		return r.Type.String()
+	}
+	return ""
+}
+
 // checkProcessCaptureBlock 收集 `pr { ... }` 的捕获并跑三条检查，返回可用的
 // 捕获参数表（调用方拿它生成 `__acN(caps)`）。
 //
@@ -253,11 +380,14 @@ func leftMostIdent(e Expression) *Identifier {
 // 到处都是（`body, st = ipc.recv(...)`），而且父函数后半段可能也有同名的
 // 局部，只看名字集合必然误报。
 func (p *Parser) checkProcessCaptureBlock(body *BlockStatement, curFunc string, fn *FunctionDefinition, at lexer.Token) []*Parameter {
-	caps := p.closureCaptures(body, curFunc)
+	caps := p.closureCaptures(body, curFunc, selfTypeOfFunc(fn))
 	if p.sem == nil {
 		return caps
 	}
 	outer := outerBindingsBefore(fn, posFromToken(at))
+	// 接收者（方法体的 `self`）不用在这里补：方法定义的 Results[0] 恒为 `self`，
+	// outerBindingsBefore 已经把 Results 收进 outer，所以块里 `.n = ...` 照旧
+	// 命中 acfrzn01（写进要消失的副本）。
 
 	// ① eacsnap01：只有值语义型别能进快照。
 	for _, c := range caps {

@@ -8493,10 +8493,10 @@ status: C system()의 원시 wait 상태(종료 코드가 아님, >>8 필요)
 `
   'process.process-waitpid': `
 자식 프로세스를 기다린다
-반환 종료 코드(WEXITSTATUS)
+반환 종료 코드（WEXITSTATUS；시그널로 사망하면 128+signo）
 pid: 회수를 기다릴 자식 프로세스 ID
 options: waitpid 옵션(0=블로킹, WNOHANG=비블로킹)
-code: 디코딩 후 종료 코드（WEXITSTATUS）
+code: 디코딩 후 종료 코드（WEXITSTATUS；시그널로 사망하면 128+signo）
 `
   'process.process-waitpid-nohang': `
 자식 프로세스를 비블로킹으로 기다린다(WNOHANG)
@@ -8599,13 +8599,13 @@ ok: SIG-TERM 전송 성공 여부
 `
   'process.wait': `
 자식 프로세스가 끝날 때까지 기다린다
-반환 status = 종료 상태(WEXITSTATUS)
+반환 status = 종료 상태（WEXITSTATUS；시그널로 사망하면 128+signo）
 status: 자식 프로세스 종료 코드(이미 종료됐으면 기록값을 바로 반환)
 `
   'process.wait-2': `
 주어진 자식 프로세스가 끝날 때까지 기다린다
 pid: 자식 프로세스 ID
-반환 status = 종료 상태(WEXITSTATUS)
+반환 status = 종료 상태（WEXITSTATUS；시그널로 사망하면 128+signo）
 status: 해당 PID의 종료 코드
 `
   'process.wait-3': `

@@ -239,7 +239,7 @@ func checkArgCountInExpr(expr parser.Expression, sigs map[string]*funcSig) []Val
 				// Method calls (e.g. ec.init(c, key) rewritten to net.enc-conn.init(c, key))
 				// have an implicit self receiver as the first parameter in the signature,
 				// but it is NOT in expr.Arguments. Subtract 1 for the implicit self.
-				if len(sig.ParamTypes) > 0 && sig.ParamTypes[0].Name == "self" {
+				if sig.IsMethod && len(sig.ParamTypes) > 0 && sig.ParamTypes[0].Name == "self" {
 					minArgs--
 				}
 				if sig.TrackCaller && minArgs > 0 {
@@ -2660,7 +2660,7 @@ func checkCallArgsInExpr(expr parser.Expression, sigs map[string]*funcSig, varTy
 				// Method calls (e.g. ec.init(c, key) rewritten to net.enc-conn.init(c, key))
 				// have an implicit self receiver as the first parameter in the signature,
 				// but it is NOT in expr.Arguments. Subtract 1 for the implicit self.
-				if len(sig.ParamTypes) > 0 && sig.ParamTypes[0].Name == "self" {
+				if sig.IsMethod && len(sig.ParamTypes) > 0 && sig.ParamTypes[0].Name == "self" {
 					minArgs--
 				}
 				if sig.TrackCaller && minArgs > 0 {
@@ -2668,7 +2668,7 @@ func checkCallArgsInExpr(expr parser.Expression, sigs map[string]*funcSig, varTy
 				}
 				// Method calls have implicit self in signature but not in expr.Arguments
 				maxArgs := len(sig.ParamTypes)
-				if len(sig.ParamTypes) > 0 && sig.ParamTypes[0].Name == "self" {
+				if sig.IsMethod && len(sig.ParamTypes) > 0 && sig.ParamTypes[0].Name == "self" {
 					maxArgs--
 				}
 				// A `f (a ..T)` spread parameter absorbs any number of trailing

@@ -604,11 +604,69 @@ drv.pack-merge = (a str, b str) (r str) {
     }
 }
 
+; 診斷：把 unsupported 逐條記錄歸併成「KindName xN」多行文字（按 K 碼升序）。
+;
+; 為什麼要這一層：單檔路徑（drv.build-ll）的門禁只印一個總數（如 9），而總數
+; 完全看不出**是哪個構造**沒被 SHS 覆蓋 —— 實測 `awy { pr f(...) }` 的探針
+; 印「9」、`co` 印「9」、連不含組的純 `ipc` 也印「6」，三者的缺口根本不是同一
+; 件事。把 K 碼經 `asp.kind-name` 換成可讀名並按碼歸併後，`ProcessSpawnStatement`
+; 或 `CoExpression` 會自己出現在報表裡，缺口就不再需要靠猜。
+;
+; 只讀 (unsf, unsk)，不改任何狀態；O(種數 × 條數)，只在診斷路徑跑。
+; 排序照 h2m-cov-join 的做法用數值升序分組：host 降級路徑缺 @str_cmp，
+;   `lines.asc()` 會報 undefined value '@str_cmp'。
+; unsf: 函式名陣列（與 unsk 同序；本報表只按 K 歸併，保留參數以對齊記錄表）
+; unsk: 構造 K 碼陣列
+; r: 每行 "  KindName xN\n" 拼接；空 ⇒ ''
+drv.unsup-summary = (unsf []str, unsk []i64) (r str) {
+    r = ''
+    maxk = 0
+    i = 0
+    (i < unsk.len()) {
+        kv = unsk[i]: {
+            ok -> it
+
+            -> 0
+        }
+        kv > maxk -> {
+            maxk = kv
+        }
+        i = ix.inc(i)
+    }
+    k = 1
+    (k <= maxk) {
+        cnt = 0
+        i = 0
+        (i < unsk.len()) {
+            kv = unsk[i]: {
+                ok -> it
+
+                -> 0
+            }
+            kv == k -> {
+
+                ; 計數寫回目標位：`cnt + 1` 是 `?i64`，值位 match 的 `-> _` 表示
+                ; 溢出時**不寫回**、保留原值（本報表只做診斷，計數少 1 無所謂）。
+                cnt = cnt + 1: {
+                    ok -> it
+
+                    -> _
+                }
+            }
+            i = ix.inc(i)
+        }
+        cnt > 0 -> {
+            r = r - '  ' - asp.kind-name(k) - ' x' - cnt.to-str() - '\n'
+        }
+        k = ix.inc(k)
+    }
+}
+
 ; M4-d（2026-11-12，§11 後 ⑧）：build / run 接線
 ...
 
 ; 鏈路：read-bytes → ast.make/ps.new/ps.parse → h2m-lower-module（合成 @main）
-;       → cg-runtime-prelude-full() + body = 完整 .ll → link.compile（clang -x ir）
+;       → cg-runtime.cg-runtime-prelude-full() + body = 完整 .ll → link.compile（clang -x ir）
 ; ⚠️ 與 §5.7 M5 的界線：本件**不做** workspace / package / `#` 導入合併／target 解析／快取；
 ;    只處理「單一 .no 檔、SHS 子集」。頂層內建呼叫（print 等）、模組導入、
 ;    跨函式讀頂層 let 全局都計 unsup ⇒ 誠實 rc=1，不靜默產出錯碼。
@@ -622,10 +680,19 @@ drv.build-ll = (src []byte) (r str) {
     t = ast.make()
     p = ps.new(src)
     root = ps.parse(t, p)
-    agg = h2m-new()
-    body = h2m-lower-module(t, agg, root)
+    agg = h2m.h2m-new()
+    body = h2m.h2m-lower-module(t, agg, root)
     agg.unsup > 0 -> {
         eprint(NOC-NAME - ': unsupported constructs: ' - agg.unsup.to-str() - ' (M4-d SHS subset)')
+
+        ; 先印【失败构造】那条通道（叶子级：`pr` 就是 ProcessSpawnStatement、`co`
+        ;   是 CoExpression）：只知道「有几个」看不出该补哪一块。叶子级为空
+        ;   （极旧路径／模块级 mark）时退回块级归因，总比只有总数好。
+        sl = drv.unsup-summary(agg.lfsf, agg.lfsk)
+        sl == '' -> sl = drv.unsup-summary(agg.unsf, agg.unsk)
+
+        ; 每行末尾已自帶 '\n'；整段一次输出，避免逐行 eprint 的缓冲抖动。
+        sl != '' -> eprint(sl)
         return
     }
     body == '' -> {
@@ -633,7 +700,7 @@ drv.build-ll = (src []byte) (r str) {
         return
     }
     b = sb.init(32768)
-    b.push(cg-runtime-prelude-full())
+    b.push(cg-runtime.cg-runtime-prelude-full())
     b.push('\n')
     b.push(body)
     b.push('\n')
@@ -1010,8 +1077,8 @@ drv.sig-consts-add = (sg h2m-sigs, t ast, nk i64, base i64, mod str) {
 ;   path: 入口檔（相對 cwd = workspace 根）
 ;   sg: 全域簽名表；空表（len 0）＝失敗（已 eprint）
 drv.pkg-sigs = (path str) (sg h2m-sigs) {
-    sg = h2m-sigs-new()
-    agg = h2m-new()
+    sg = h2m.h2m-sigs-new()
+    agg = h2m.h2m-new()
     pkg = drv.build-package(path)
     v_body = pkg.slice-bytes(1, pkg.len-bytes()).to-str()
     body = ''
@@ -1131,7 +1198,7 @@ drv.pkg-sigs = (path str) (sg h2m-sigs) {
 ;      新接入的 drv.build-pkg-to 傳 true。
 drv.pkg-ll = (path str, emit-cov bool, strict bool) (r str) {
     r = ''
-    agg h2m-ctx = h2m-new()
+    agg h2m-ctx = h2m.h2m-new()
     pkg = drv.build-package(path)
     v_body0 = pkg.slice-bytes(1, pkg.len-bytes()).to-str()
     body0 = ''
@@ -1183,7 +1250,7 @@ drv.pkg-ll = (path str, emit-cov bool, strict bool) (r str) {
 
     ; 全域 sg（切片 5 跨模組呼叫查表用）：先逐模組把所有函式簽名收進【同一份】sg，
     ;   再逐模組 emit 時用這份全域表解析 `mod.fn` 點號呼叫（不再逐模組隔離）。
-    sg = h2m-sigs-new()
+    sg = h2m.h2m-sigs-new()
     k = 0
     (k < nfiles) {
         f = files[k]
@@ -1248,11 +1315,11 @@ drv.pkg-ll = (path str, emit-cov bool, strict bool) (r str) {
 
     ; 全域結構體宣告一次（§11 B10 唯一裝配點，多模組不可分散 emit 否則 redefinition）；
     ;   ⚠️ 必須排在上列 sg 前置 pass 之後——合成聚合結構體是在該 pass 內才登記的。
-    decls = h2m-struct-decls(agg)
+    decls = h2m.h2m-struct-decls(agg)
 
     ; s175：[]結構體索引讀的 per-sid 助手（必須排在高域結構體宣告之後——helper 內部
     ;   引用 %struct.s<sid> 作 getelementptr 的型別）。
-    decls = decls - cg-runtime-vec-get-st-ptrs(agg.stfc)
+    decls = decls - cg-runtime.cg-runtime-vec-get-st-ptrs(agg.stfc)
     body = body - decls
 
     ; 逐模組 emit 各函式（入口額外合成 main），body 串接，用全域 sg 解析跨模組呼叫
@@ -1360,7 +1427,7 @@ drv.pkg-ll = (path str, emit-cov bool, strict bool) (r str) {
 
         ji = ix.inc(ji)
     }
-    r = cg-runtime-prelude-full() - '\n' - body - '\n'
+    r = cg-runtime.cg-runtime-prelude-full() - '\n' - body - '\n'
     agg.unsup > 0 -> {
         eprint(NOC-NAME - ': unsupported constructs: ' - agg.unsup.to-str() - ' (pkg-ll)')
 

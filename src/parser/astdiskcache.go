@@ -482,7 +482,17 @@ import (
 // 2026-12-10.6：`ActorSpawnStatement` 改名 `ProcessSpawnStatement`（语言关键字
 // 早已是 `pr`，内部命名跟上）。gob 用**型别名**注册，注册名随类型名变，
 // 旧 blob 里的 `parser.ActorSpawnStatement` 解不回来，故必 bump。
-const ASTVersion = "2026-12-10.6"
+// 2026-12-11.1：组尾从「一条丢弃返回值的 wait-all 调用」变成
+// `__acworstG = task-group.wait-all(pids)` + `!= 0 -> { eprint(...) }`，
+// 同时新增 `acnest01`（深层 `pr`）与 `acitid01`（孤儿 `it.id()`）两条降糖期
+// 诊断。gob 形状没变，但旧 blob 存的是**旧组尾**，解出来不会重跑
+// expandProcessSpawns ⇒ 子进程崩溃又变静默、新诊断也不报。故必 bump。
+// 2026-12-11.2：`ProcessSpawnStatement` 新增 `Form`（"call" / "body"）。它是
+// dump 的形态标签，取值恒等于 `Call != nil`，加字段的唯一理由是让
+// `scripts/gen_ast_spec.py` 能从 `kv("form", n.Form)` 机械抽出那一条 SCALAR ——
+// 局部变量形态会被抽取器记成 unclassified 丢掉，于是自举侧印不出 `{form: ...}`。
+// 旧 blob 解出的 Form 是空串，`no ast` 会印成 `ProcessSpawnStatement{form: }`，故必 bump。
+const ASTVersion = "2026-12-11.2"
 
 // UserASTCache is Tier 1 of the incremental-build AST cache: an on-disk,
 // content-addressed store of parsed user-module Programs. It is independent

@@ -119,6 +119,9 @@ func (p *Parser) LowerSurface(program *Program) {
 	// 再让本轮 lowerProgram 看见」。
 	p.lowerProgram(program)
 	p.expandProcessSpawns(program)
+	// 折叠之后还活着的 `it.id()` 没有任何组能兑现它（见 checkOrphanItIDs）：
+	// 不拦在这里，它会一路走到 codegen 报 `unknown callee it.id`。
+	p.checkOrphanItIDs(program)
 	// S1 flip (2026-10-17): the default pipeline now KEEPS *SurfaceMatch nodes
 	// intact. The match is no longer expanded here — instead:
 	//   - the native / H0 path desugars it directly at ASTToHIR
@@ -519,6 +522,24 @@ func (p *Parser) expandProcessSpawns(prog *Program) {
 					p.renameGroupBindings(n)
 					p.expandProcessGroup(n, curFunc, fn, &defs)
 				}
+			case *ProcessSpawnStatement:
+				// 走到这里 ⇒ 没有任何 `awy` 组吃掉它：展开是按组的**直接**
+				// 子语句做的，pid 表与组尾 `task-group.wait-all` 都挂在组上，
+				// 深处的 `pr` 没有落点。
+				//
+				// 组外的那些已经在解析期报过 acgrp01a（作用域问题：放进组里
+				// 就好），这里让位不重复。真正需要这一条的是「在组内、却嵌在
+				// 条件块/循环体/嵌套块里」的写法 —— 它过去被**静默丢弃**：
+				// 进程根本没起，程序照跑，退出码 0。这是最难事后归因的失效
+				// 方式，所以必须硬报，并且给出可走的出路（自己开一层组）。
+				//
+				// 不往 body 里走：这条语句在 tohir 里本来就是丢弃的，它体内
+				// 的组也永远不会执行；再展开只会多出一堆用户看不懂的产物。
+				if !p.hasDiagAt(n.Token.Line, n.Token.Column, "acgrp01a") {
+					p.errorf(n.Token, "acnest01", "E_AC_NESTED",
+						"'pr' must be a direct statement of its 'awy { ... }' group: inside a conditional or a loop, open its own 'awy { ... }' group")
+				}
+				return
 			}
 			walk(v.Elem(), curFunc, fn)
 		case reflect.Interface:
@@ -609,11 +630,13 @@ func foldGroupItIDs(stmts []Statement) {
 //	ipc.parent-drop(__ackeepG_K)                ; 父侧交出（义务 ①的另一半）
 //	__acpidsG.push(__acpidG_K)
 //	…组内其它语句…
-//	task-group.wait-all(__acpidsG)              ; 义务 ③：组尾回收
+//	__acworstG = task-group.wait-all(__acpidsG) ; 义务 ③：组尾回收 + 取最坏退出码
+//	__acworstG != 0 -> { eprint(…) }            ; 义务 ④：子进程崩了要留一行痕迹
 //
-// 三条义务少一条都会坏，而且都不报错：漏 ① 时兄弟进程互相持有对方的管道，
+// 四条义务少一条都会坏，而且都不报错：漏 ① 时兄弟进程互相持有对方的管道，
 // 「对端关闭」永远等不到、race 的读者数也不对；漏 ② 时子进程跑完会顺着父侧
-// 的组尾替父进程 waitpid；漏 ③ 留一堆僵尸。
+// 的组尾替父进程 waitpid；漏 ③ 留一堆僵尸；漏 ④ 时子进程崩溃完全静默（pid
+// 非 0 退出没人报，档还是绿的）。
 //
 // fork 失败（pid < 0）不单独分支：父侧照常 drop + 登记，`wait-all` 会跳过
 // 非正数 pid（`tests/pr-basic.no` 的 t-dead 锁住了这条）。少一条分支就少一处
@@ -650,11 +673,46 @@ func (p *Parser) expandProcessGroup(bs *BlockStatement, curFunc string, fn *Func
 		}
 		kept = append(kept, st)
 	}
+	// 组尾：回收 + 汇报。`wait-all` 返回「最坏退出码」（全好为 0），这里必须
+	// **接住**它：只发一条丢弃返回值的调用，子进程崩了就一点痕迹都没有 ——
+	// 设计稿 §4「组尾拿到非 0 退出码；eprint 一行，不让档变红」。
+	//
+	// 不让档变红是刻意的：一次失败的用例不该因为某个 worker 崩了就把整档判红，
+	// 用户要看的是断言。汇报也只一行（最坏码），按 pid 逐条打会在并发组里淹掉
+	// 真正的输出；要知道哪个 pid 崩了就自己调 `task-group.wait-all`。
+	worstName := fmt.Sprintf("__acworst%d", g)
+	kept = append(kept, &LetStatement{
+		Token:       bs.Token,
+		Name:        &Identifier{Token: bs.Token, Value: worstName},
+		Value:       p.synthCall(bs.Token, p.synthDot(bs.Token, "task-group", "wait-all"), []Expression{&Identifier{Token: bs.Token, Value: pidsName}}),
+		IsSynthetic: true,
+	})
 	kept = append(kept, &ExpressionStatement{
 		Token: bs.Token,
-		Expression: p.synthCall(bs.Token,
-			p.synthDot(bs.Token, "task-group", "wait-all"),
-			[]Expression{&Identifier{Token: bs.Token, Value: pidsName}}),
+		Expression: &SurfaceMatch{
+			Token: bs.Token,
+			Arms: []MatchArm{{
+				Condition: &InfixExpression{
+					Token:    bs.Token,
+					Left:     &Identifier{Token: bs.Token, Value: worstName},
+					Operator: "!=",
+					Right:    &IntegerLiteral{Token: bs.Token, Value: 0},
+				},
+				Body: &BlockStatement{Token: bs.Token, Statements: []Statement{
+					&ExpressionStatement{
+						Token: bs.Token,
+						Expression: p.synthCall(bs.Token,
+							&Identifier{Token: bs.Token, Value: "eprint"},
+							[]Expression{&StringLiteral{
+								Token: bs.Token,
+								Value: fmt.Sprintf("nolang: pr group: a child process exited with a non-zero code {%s}", worstName),
+							}}),
+					},
+				}},
+				IsBlockBody: true,
+				Pos:         posFromToken(bs.Token),
+			}},
+		},
 	})
 	bs.Statements = kept
 }
@@ -832,7 +890,12 @@ func (p *Parser) synthSliceCapLet(tok lexer.Token, name, elem string, cap int) *
 // 判据与 tohir 的 coClosure 一致：块内自己声明的名字遮蔽外层，不算捕获；
 // 型别查不到的名字直接丢掉 —— 它们多半是函数名 / 模块名 / 全局，由后续按
 // 顶层解析（`ipc` 模块、`exit` 这类正走这条路）。
-func (p *Parser) closureCaptures(body *BlockStatement, curFunc string) []*Parameter {
+//
+// selfType 是「当前函数若是方法，其接收者型别」，否则为空。方法体里的
+// `.field` / `.method()` 在 AST 上是 `self.<...>`（expr.go 的 DOT 分支），而
+// `self` 不是局部变量、FuncVarTypes 里没有它 —— 不单独补一项，块里的 `.n`
+// 在提升函数里就找不到接收者，MIR 报 `[m1rcg000] NoVal`。
+func (p *Parser) closureCaptures(body *BlockStatement, curFunc, selfType string) []*Parameter {
 	if body == nil || p.sem == nil {
 		return nil
 	}
@@ -858,9 +921,17 @@ func (p *Parser) closureCaptures(body *BlockStatement, curFunc string) []*Parame
 	}, map[Node]bool{})
 	var out []*Parameter
 	seen := map[string]bool{}
+	selfSeen := false
 	walkValue(reflect.ValueOf(body), func(n Node) {
 		id, ok := n.(*Identifier)
 		if !ok || id.Value == "" || local[id.Value] || seen[id.Value] {
+			return
+		}
+		// 接收者：见函数头注释。`self` 本来就是块体里的写法（`.n` 折出来的
+		// 就是 `self.n`），形参沿用同一个名字即可 —— 调用点在父函数里也正是
+		// 这个名字。**不要**改成内部名：AST 是共享的，改名会漏进 `no fmt`。
+		if id.Value == "self" && selfType != "" {
+			selfSeen = true
 			return
 		}
 		ts, found := p.sem.FuncVarType(curFunc, id.Value)
@@ -874,6 +945,12 @@ func (p *Parser) closureCaptures(body *BlockStatement, curFunc string) []*Parame
 		seen[id.Value] = true
 		out = append(out, &Parameter{Token: id.Token, Name: id.Value, Type: t})
 	}, map[Node]bool{})
+	if selfSeen {
+		if t := typeFromInferredString(selfType); t != nil {
+			// 接收者排第一：与 ABI 的 `self` 位置一致，读生成代码时不用来回找。
+			out = append([]*Parameter{{Token: body.Token, Name: "self", Type: t}}, out...)
+		}
+	}
 	return out
 }
 

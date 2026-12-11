@@ -2241,13 +2241,27 @@ func (m *Module) internType(raw string) TypeID {
 	// KindStruct that the bare-identifier fallback would produce. Without this
 	// an enum-typed local was materialized as a struct with no fields, and its
 	// variant constructors resolved to nothing ("unknown callee full").
-	if _, isEnum := m.TaggedEnums[raw]; isEnum {
+	isEnum := false
+	if _, ok := m.TaggedEnums[raw]; ok {
+		isEnum = true
 		kind = KindEnum
 	} else if q := m.uniqueQualifiedTaggedEnum(raw); q != "" {
 		// Imported payload projection and safe-index unwrapping can retain the
 		// enum's bare spelling after module merging qualified its definition.
 		// Canonicalize before the scalar-newtype fallback below.
 		return m.internType(q)
+	}
+	// A source-declared struct shadows builtin scalar/union aliases. `tyOf`
+	// classifies `num` as ty.Union (`num = int | float` in std/num.no), so a
+	// user struct named `num` used to be interned as KindInt: its slot became
+	// `i64` while emitSetField still emitted a field GEP against it, producing
+	// LLVM "invalid getelementptr indices". StructNames/OwnedStructs are
+	// definition-site registries and are authoritative for layout here.
+	if !isEnum {
+		_, declared := m.StructNames[raw]
+		if declared || m.OwnedStructs[raw] {
+			kind = KindStruct
+		}
 	}
 	if kind == KindStruct && m.OwnedStructs[raw] {
 		owned = true

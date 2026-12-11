@@ -30,28 +30,32 @@ func init() {
 	})
 
 	// process-waitpid: wait for child process
-	// Returns exit code (0-255), or -1 when waitpid itself fails (ECHILD, EINTR,
-	// bad pid). The -1 case must be distinguishable from a clean exit: before
-	// this contract existed the failure path read an uninitialised status slot
-	// and reported 0, so "wait failed" looked exactly like "child exited fine".
+	// Returns 0..255: WEXITSTATUS for a normal exit, 128+signo when the child
+	// died on a signal (the shell's $? convention — without this arm a child
+	// killed by SIGKILL decoded to 0, i.e. "exited cleanly"). Returns -1 when
+	// waitpid itself fails (ECHILD, EINTR, bad pid). The -1 case must be
+	// distinguishable from a clean exit: before this contract existed the
+	// failure path read an uninitialised status slot and reported 0, so "wait
+	// failed" looked exactly like "child exited fine".
 	BuiltinMethodList = append(BuiltinMethodList, BuiltinMethod{
 		ReceiverType: ReceiverGlobal,
 		MethodName:   "process-waitpid",
 		Params:       []parser.Type{parser.TypeI64, parser.TypeI64},
 		Return:       []parser.Type{parser.TypeI64},
-		Doc:          "Wait for child process. Returns exit code (WEXITSTATUS), or -1 if the wait itself failed",
+		Doc:          "Wait for child process. Returns the exit code (WEXITSTATUS) or 128+signo when the child died on a signal; -1 if the wait itself failed",
 		ForwardFunc:  "process-waitpid",
 	})
 
 	// process-waitpid-nohang: non-blocking waitpid (WNOHANG).
-	// Returns -1 if the child is still running, else its exit code (WEXITSTATUS).
+	// Returns -1 if the child is still running, else its exit code
+	// (WEXITSTATUS, or 128+signo for a signal death).
 	// Used to implement process.cmd timeout (poll + kill on deadline).
 	BuiltinMethodList = append(BuiltinMethodList, BuiltinMethod{
 		ReceiverType: ReceiverGlobal,
 		MethodName:   "process-waitpid-nohang",
 		Params:       []parser.Type{parser.TypeI64},
 		Return:       []parser.Type{parser.TypeI64},
-		Doc:          "Non-blocking waitpid (WNOHANG). Returns -1 if still running, else exit code",
+		Doc:          "Non-blocking waitpid (WNOHANG). Returns -1 if still running, else the exit code (128+signo for a signal death)",
 		ForwardFunc:  "process-waitpid-nohang",
 	})
 

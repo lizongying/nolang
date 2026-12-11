@@ -252,6 +252,42 @@ t-closure = () {
     runner.eq(r, 33, 'closure: co { } 捕获的外层局部按值进入过程')
 }
 
+; ⑨ 方法体里的 `.field`：接收者必须跟着块一起进任务
+;
+; `co { .n }` 里的 `.n` 在 AST 上是 `self.n`，而 `self` 不是局部变量 ——
+; 捕获集若漏掉它，提升出来的 `__coN` 里就没有接收者，MIR 报
+; `[m1rcg000] NoVal`（父侧先写 `v i64 = .n` 能绕过，因为那只是把字段读成
+; 局部变量，不需要 `self` 这个名字活到块里）。这里钉的就是「块里直接用
+; `.n`」这条路。
+coro-box {
+    n i64
+}
+
+coro-box.send-n = (ch chan[i64]) {
+    awy {
+        co {
+            ch <- .n
+            ch.close()
+        }
+    }
+}
+
+t-self-capture = () {
+    ch chan[i64] = with-cap(1)
+    b = coro-box{
+        n: 44
+    }
+    b.send-n(ch)
+    r = 0
+    <- ch: {
+        ok -> r = it
+
+        -> {
+        }
+    }
+    runner.eq(r, 44, 'self: co { } 里的 .field 读到的是接收者')
+}
+
 t-await()
 t-yield-resume()
 t-local-across-await()
@@ -260,6 +296,7 @@ t-two-groups()
 t-after-await-call()
 t-cancelled-after-resume()
 t-closure()
+t-self-capture()
 
 runner.summary()
 fails = runner.failed-count()

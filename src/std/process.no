@@ -54,10 +54,11 @@ process-pipe = () (fds i64) {
 }
 
 ; 等待子進程
-; 返回退出碼 (WEXITSTATUS)，等待本身失敗時返回 -1
+; 返回 0..255：正常結束取 WEXITSTATUS；被信號殺死取 128+signo（shell 的 $? 慣例）。
+; 等待本身失敗（ECHILD / EINTR / pid 非法）返回 -1。
 ; pid: 要等待回收的子進程 ID
 ; options: waitpid 選項（0=阻塞, WNOHANG=非阻塞）
-; code: 解碼後的退出碼（WEXITSTATUS）；waitpid 失敗（ECHILD / EINTR / pid 非法）為 -1
+; code: 解碼後的退出碼；信號致死為 128+signo；waitpid 失敗為 -1
 ; [process-waitpid](#process.process-waitpid)
 #{buildin}
 process-waitpid = (pid i64, options i64) (code i64) {
@@ -67,7 +68,7 @@ process-waitpid = (pid i64, options i64) (code i64) {
 ; 子進程仍在執行時返回 -1；已退出時返回其退出碼；錯誤時返回 -1。
 ; 用於 timeout 看門狗輪詢。
 ; pid: 待輪詢的子進程 ID
-; code: 退出碼（-1=仍在執行或錯誤）
+; code: 退出碼（-1=仍在執行或錯誤；信號致死為 128+signo）
 ; [process-waitpid-nohang](#process.process-waitpid-nohang)
 #{buildin}
 process-waitpid-nohang = (pid i64) (code i64) {
@@ -502,7 +503,7 @@ process.start = (program str, arg str) (self, ok bool) {
 ...
 
 ; 等待子進程結束
-; 返回 status=退出狀態碼（WEXITSTATUS）
+; 返回 status=退出狀態碼：正常結束為 WEXITSTATUS，被信號殺死為 128+signo
 ; status: 子進程退出碼（已結束過則直接返回記錄值）
 ; [wait](#process.wait)
 #{mac-amd64, mac-arm64, linux-amd64, linux-arm64, wasi-wasm32}
@@ -537,10 +538,11 @@ process.wait-nohang = () (self, status ?i64) {
         return
     }
 
-    ; 用 waitpid-nohang：-1=子進程仍在執行，否則=退出碼(WEXITSTATUS)。
+    ; 用 waitpid-nohang：-1=子進程仍在執行，否則=退出碼。
     ; 不可用 process-waitpid(.pid, WNOHANG)——它回傳「已解碼退出碼」，
     ; 子進程仍在執行時回傳 0，與「正常退出碼 0」無法區分，會把 rc=0
     ; 的進程誤判為仍在執行，直到超時才返回。
+    ; 信號致死的子進程回 128+signo（非 -1），所以不會被誤判成仍在執行。
     code = process-waitpid-nohang(.pid)
     code == -1 -> return
     .exit-code = code
@@ -1591,7 +1593,7 @@ spawn = (cmd str) (pid i64) {
 
 ; 等待指定子進程結束
 ; pid: 子進程 ID
-; 返回 status=退出狀態碼（WEXITSTATUS）
+; 返回 status=退出狀態碼：正常結束為 WEXITSTATUS，被信號殺死為 128+signo
 ; status: 該 PID 的退出碼
 ; [wait](#process.wait-2)
 #{mac-amd64, mac-arm64, linux-amd64, linux-arm64, wasi-wasm32}

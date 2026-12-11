@@ -1,6 +1,6 @@
-; task-group — `pr` 的运行时：任务 id 分配与组尾回收
+; task-group — `pr` 的运行时：组尾回收
 ;
-; `pr` 的降糖只需要这里的两个函数，其余全在 `ipc`（端点）与 `process`（fork）：
+; `pr` 的降糖只需要这一个函数，其余全在 `ipc`（端点）与 `process`（fork）：
 ;
 ;   awy {
 ;       pr worker(EP)
@@ -8,11 +8,15 @@
 ;   ⇒ __acpid0 = process.process-fork()
 ;     __acpid0 == 0 -> { ipc.child-reset(KEEP); __ac0(EP); exit(0) }
 ;     ipc.parent-drop(KEEP)
-;     __acids0 = next-id()
 ;     __acpids0 []i64 = with-cap(4)
 ;     __acpids0.push(__acpid0)
 ;     ...
-;     awy task-group.wait-all(__acpids0)
+;     __acworst0 = task-group.wait-all(__acpids0)      ; 回收 + 取最坏退出码
+;     __acworst0 != 0 -> { eprint(...) }               ; 崩了留一行痕迹，档不变红
+;
+; **任务 id（`it.id()`）不在这里分配**：它是「组内第几个任务」，编译期就折成整数字面量
+; （`foldGroupItIDs`），运行期没有「发号」这回事 —— 本模块曾经有一个 `next-id()` 计数器，
+; 那是 `it` 还会被当成用户可见句柄时的遗留，随编译期折叠一起删掉了。
 ;
 ; 组的 pid 表是**组的局部变量**而不是模块级的：嵌套 `awy { pr ... }` 时内层
 ; 组尾不该去等外层的孩子（那会把外层还没结束的子进程也阻塞收掉）。
@@ -23,33 +27,24 @@
 
 # std/process
 
-; 下一个要分配的任务 id
-;
-; 进程级单调，跨组连续。0 保留给「没有任务」（失效端点同一套约定）。
-; 只在**父侧**推进：子进程拿到自己的 id 是作为提升函数的隐藏参数传下去的，
-; 它不需要也不应该再分配 —— 一个没人登记过的号没有意义。
-NEXT-ID = 1
-
-; next-id: 分配一个任务 id
-; id: 新 id（从 1 开始，单调递增，不复用）
-; [task-group.next-id](#task-group.next-id)
-next-id = () (id i64) {
-    id = NEXT-ID
-    NEXT-ID = _inc(NEXT-ID)
-}
-
 ; wait-all: 组尾回收所有 `pr` 子进程
 ;
 ; 与 `co` 的组尾分开：`co` 是协程，组尾等它们跑完（`awy` 自己的机制）；`pr`
 ; 是进程，只能 `waitpid`。顺序是先等协程、再收进程 —— 反过来的话协程可能正
 ; 在读一个已经被回收掉的子进程写过的端点。
 ;
-; 子进程非 0 退出**只打印，不改变调用方的退出码**：一次失败的测试用例不该因为
-; 某个 worker 崩了就把整档判红（用户要看的是那些断言）。要断言退出码就直接
-; 调本函数、看返回值。
+; 子进程非 0 退出**只汇总成返回值，本函数既不打印、也不改变调用方的退出码**：一次
+; 失败的测试用例不该因为某个 worker 崩了就把整档判红（用户要看的是那些断言）。
+; 汇报由 `pr` 的组尾降糖负责：它接住这个返回值，非 0 时 `eprint` 一行（每组建一行，
+; 报最坏码），组尾本身不失败（docs/design/nolang-ipc-task.md §4 / §7.3）。要知道是
+; 哪个 pid 崩了、要在程序里断言退出码，就直接调本函数。
 ;
 ; 回收失败（ECHILD / 已被别人收走）同样只打印 —— 僵尸进程是「漏了回收」的
 ; 症状，不是「回收出错」的症状；能在这里打印说明已经晚了，硬失败没有帮助。
+;
+; 被信号杀死的子进程算「非 0 退出」：`process.process-waitpid` 回 128+signo
+; （SIG-KILL ⇒ 137），所以它会成为 worst 上报 —— 一个被 kill 掉的 worker 不会被
+; 当成正常收尾。反过来，`code < 0` 仍然是「回收本身失败」，与信号无关。
 ;
 ; pids: 本组登记的子进程 id（<= 0 跳过）
 ; worst: 非 0 退出码里最大的那个；全好为 0
@@ -76,24 +71,5 @@ wait-all = (pids []i64) (worst i64) {
                 }
             }
         }
-    }
-}
-
-; _inc: x + 1，溢出回绕（内部）
-;
-; 与 `ipc._inc` 同一手法、两个模块各一份：跨模块调用私有函数是硬错误
-; （下划线前缀 = 私有局部），而这两处都是「不想让 `#{overflow=wrap}` 的 `?i64`
-; 结果写到已声明 i64 上被 vet 挑出来」。
-;
-; x: 原值
-; y: x + 1
-; [task-group._inc](#task-group._inc)
-_inc = (x i64) (y i64) {
-
-    #{overflow=wrap}
-    y = x + 1: {
-        ok -> it
-
-        -> x
     }
 }

@@ -8488,10 +8488,10 @@ status: the raw wait status from C system() (not an exit code; needs >>8)
 `
   'process.process-waitpid': `
 waits for a child process
-returns the exit code (WEXITSTATUS)
+returns the exit code (WEXITSTATUS; 128+signo when the child died on a signal)
 pid: the child process ID to wait for and reap
 options: waitpid options (0=blocking, WNOHANG=non-blocking)
-code: the decoded exit code (WEXITSTATUS)
+code: the decoded exit code (WEXITSTATUS; 128+signo when the child died on a signal)
 `
   'process.process-waitpid-nohang': `
 non-blocking wait for a child process (WNOHANG)
@@ -8594,13 +8594,13 @@ ok: whether SIG-TERM was sent successfully
 `
   'process.wait': `
 waits for the child process to finish
-returns status = the exit status (WEXITSTATUS)
+returns status = the exit status (WEXITSTATUS; 128+signo when the child died on a signal)
 status: the child's exit code (returned from the record if it already exited)
 `
   'process.wait-2': `
 waits for the given child process to finish
 pid: the child process ID
-returns status = the exit status (WEXITSTATUS)
+returns status = the exit status (WEXITSTATUS; 128+signo when the child died on a signal)
 status: the exit code of that PID
 `
   'process.wait-3': `

@@ -258,7 +258,12 @@ func (d *dumper) node(node parser.Node, depth int) {
 
 	case *parser.ExpressionStatement:
 		if n.Expression != nil {
-			fmt.Fprintf(&d.buf, "%sExpressionStatement{%s}\n", indent(depth), d.nodeString(n.Expression))
+			// `timeout` 只有 `co` 会带（`#{timeout = <ms>}` 行注解挂在
+			// ExpressionStatement 上，见 parser/annotation.go 的
+			// applyLineTimeoutAnnotations）；其余表达式语句恒 0 ⇒ kvn 不印，
+			// dump 形状与既有期望逐字节一致。
+			fmt.Fprintf(&d.buf, "%sExpressionStatement{%s}\n", indent(depth),
+				fields(d.nodeString(n.Expression), kvn("timeout", n.TimeoutMs)))
 			d.node(n.Expression, depth+1)
 		} else {
 			fmt.Fprintf(&d.buf, "%sExpressionStatement{nil}\n", indent(depth))
@@ -539,13 +544,17 @@ func (d *dumper) node(node parser.Node, depth int) {
 		}
 
 	case *parser.ProcessSpawnStatement:
-		// `pr f(args)` 进头部（form=call），`pr { ... }` 的块作为子节点
-		// （form=body）。两种形状互斥，由 parser 保证只有一个非空。
-		form := "body"
-		if n.Call != nil {
-			form = "call"
-		}
-		fmt.Fprintf(&d.buf, "%sProcessSpawnStatement{%s}\n", indent(depth), kv("form", form))
+		// `form` 必须是**字段**而不是这里的局部变量：这份 switch 是
+		// `compiler/src/asp.no` 的机械抽取源（scripts/gen_ast_spec.py 只认
+		// `kv("label", n.Field)`），局部变量会被记成 unclassified 并静默丢弃 ——
+		// 自举侧于是印不出 `{form: call}`（详见 ProcessSpawnStatement.Form 的注释）。
+		//
+		// `timeout` 用 kvn（0 = 无行注解，不印）：它来自 `#{timeout = <ms>}`，
+		// 是**语义**字段（子进程 deadline），不是解析期内部状态；自举链要能
+		// 从同一棵树里把它降成 `__set-current-timeout` 的等价物，就必须让
+		// `no ast` 把它印出来 —— 这也是 asp 表唯一的机读来源。
+		fmt.Fprintf(&d.buf, "%sProcessSpawnStatement{%s}\n", indent(depth),
+			fields(kv("form", n.Form), kvn("timeout", n.TimeoutMs)))
 		d.comments(n, depth+1)
 		if n.Call != nil {
 			d.node(n.Call, depth+1)

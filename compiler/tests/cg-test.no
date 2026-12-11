@@ -2797,6 +2797,80 @@ test-vec = () {
     runner.eq(s.contains('ret i64 %v11'), 1, 'ret sum')
 }
 
+; s171：`pr` 底座三原語的指令文本（fork / waitpid / _exit）。
+;   形狀取自 Go authority（src/mir/builtin_call.go 的 decodeWaitStatus 契約 +
+;   cg-runtime-proc-* 的 helper）。這裡只釘「cg 發哪一條 call」——helper 內部的
+;   declare/sext/狀態解碼不歸 cg-test（那是 cg-runtime-test 的面）。
+test-proc-primitives = () {
+    ops []i64 = []
+    dsts []i64 = []
+    xa []i64 = []
+    bs []i64 = []
+    syms []str = []
+
+    ; k0: CONST v1 = 12345（pid 佔位）
+    ops.push(OP-CONST)
+    dsts.push(1)
+    xa.push(12345)
+    bs.push(0)
+    syms.push('')
+
+    ; k1: CONST v4 = 0（waitpid options 佔位 —— 0 = 阻塞 / 1 = WNOHANG）
+    ops.push(OP-CONST)
+    dsts.push(2)
+    xa.push(0)
+    bs.push(0)
+    syms.push('')
+
+    ; k2: PROCFORK v3（無運算元）
+    ops.push(OP-PROCFORK)
+    dsts.push(3)
+    xa.push(0)
+    bs.push(0)
+    syms.push('')
+
+    ; k3: PROCWAITPID v4 = waitpid(v1, v2) —— x = pid、y = options
+    ops.push(OP-PROCWAITPID)
+    dsts.push(4)
+    xa.push(1)
+    bs.push(2)
+    syms.push('')
+
+    ; k4: PROCEXIT v1（無結果值 ⇒ dst 恒 0）
+    ops.push(OP-PROCEXIT)
+    dsts.push(0)
+    xa.push(1)
+    bs.push(0)
+    syms.push('')
+
+    ; k5: RET v4
+    ops.push(OP-RET)
+    dsts.push(0)
+    xa.push(4)
+    bs.push(0)
+    syms.push('')
+
+    ptyps []i64 = []
+    vty []i64 = []
+    4 * {
+        vty.push(TY-I64)
+    }
+    cty []i64 = []
+    blks []i64 = []
+    n = ops.len()
+    i <- [0..n): {
+        cty.push(TY-I64)
+        blks.push(0)
+    }
+    s = cg.cg-emit-cfg-t('proc', TY-I64, 0, ptyps, vty, cty, blks, ops, dsts, xa, bs, syms, [])
+    runner.eq(s.contains('%v3 = call i64 @nolang_process_fork()'), 1, 'fork call')
+    runner.eq(s.contains('%v4 = call i64 @nolang_process_waitpid(i64 %v1, i64 %v2)'), 1, 'waitpid call')
+    runner.eq(s.contains('call void @nolang_process_exit(i64 %v1)'), 1, 'exit call')
+
+    ; ⚠️ 反向：PROCEXIT 無結果值，絕不能發成 `%v0 = call void …`（dst 恒 0 ⇒ 前綴省略）
+    runner.eq(s.contains('%v0 = call void @nolang_process_exit'), 0, 'exit no result')
+}
+
 ; func veclen() { v=[9]; return v.len }
 ...
 test-vec-len = () {
@@ -4305,6 +4379,86 @@ test-opt-f64()
 test-opt-eq-f64()
 test-vec()
 test-vec-len()
+test-proc-primitives()
+
+; s178：`#{timeout = <ms>}` / `cancelled()` 的指令文本 + helper 形狀。
+;   兩件事一起釘：
+;     ① cg 對 OP-PROCSETDL / OP-PROCCANCEL 只發「一條 call」（無前綴 / 有前綴）；
+;     ② helper 本体（cg-runtime-proc-deadline）住在**進程全域**，不是 %task。
+;   ⚠️ helper 形狀放在本檔而非 cg-runtime-test.no：後者仍是 trdj5rp8 之前的
+;      裸名寫法（`cg-runtime-prelude()` 直呼），在整模組導入規則下**本來就編不過**，
+;      不在自舉閘的清單裡；cg-test 是活的，且能經由 cg 傳遞解析 cg-runtime.
+test-proc-deadline = () {
+
+    ; ── ① cg 的兩條發射臂 ──
+    d = cg-runtime.cg-runtime-proc-deadline()
+    runner.eq(d.contains('@nolang_process_deadline_ms = global i64 0'), 1, 'deadline is a process global')
+    runner.eq(d.contains('define i64 @nolang_now_ms()'), 1, 'now_ms defined')
+    runner.eq(d.contains('define void @nolang_process_set_deadline(i64 %ms)'), 1, 'set_deadline defined')
+    runner.eq(d.contains('define i64 @nolang_process_cancelled()'), 1, 'cancelled defined')
+
+    ; tv_usec 必须按 i32 取（Darwin suseconds_t 是 32 位；按 i64 读会吞 padding）
+    runner.eq(d.contains('%up = getelementptr i32, i32* %u32p, i64 2'), 1, 'tv_usec at i32 index 2')
+    runner.eq(d.contains('%uraw = load i32, i32* %up'), 1, 'tv_usec loaded as i32')
+
+    ; 写：now + ms，ms <= 0 清零；读：非 0 且到期（省掉 %nz 会让 deadline=0 恒“到期”）
+    runner.eq(d.contains('%dl = select i1 %pos, i64 %sum, i64 0'), 1, 'non-positive ms ⇒ 0')
+    runner.eq(d.contains('%nz = icmp ne i64 %dl, 0'), 1, 'zero deadline means no deadline')
+    runner.eq(d.contains('%r0 = and i1 %nz, %hit'), 1, 'expiry gated by nz')
+
+    pf = cg-runtime.cg-runtime-prelude-full()
+    runner.eq(pf.contains('define void @nolang_process_set_deadline(i64 %ms)'), 1, 'prelude-full has set_deadline')
+    runner.eq(pf.contains('define i64 @nolang_process_cancelled()'), 1, 'prelude-full has cancelled')
+    j0 = pf.index('define i64 @nolang_now_ms()')
+    j1 = pf.index('define void @nolang_process_set_deadline(i64 %ms)')
+    runner.eq(j0 >= 0, 1, 'now_ms in prelude-full')
+    runner.eq(j1 > j0, 1, 'set_deadline after now_ms')
+
+    ; ── ② OP-PROCSETDL：无结果值（dst 恒 0），发 call void @…(i64 %v1) ──
+    ops []i64 = []
+    dsts []i64 = []
+    xa []i64 = []
+    bs []i64 = []
+    syms []str = []
+    ops.push(OP-CONST)
+    dsts.push(1)
+    xa.push(50)
+    bs.push(0)
+    syms.push('')
+    ops.push(OP-PROCSETDL)
+    dsts.push(0)
+    xa.push(1)
+    bs.push(0)
+    syms.push('')
+    ops.push(OP-PROCCANCEL)
+    dsts.push(2)
+    xa.push(0)
+    bs.push(0)
+    syms.push('')
+    ops.push(OP-RET)
+    dsts.push(0)
+    xa.push(2)
+    bs.push(0)
+    syms.push('')
+    ptyps []i64 = []
+    vty []i64 = []
+    3 * {
+        vty.push(TY-I64)
+    }
+    cty []i64 = []
+    blks []i64 = []
+    n = ops.len()
+    i <- [0..n): {
+        cty.push(TY-I64)
+        blks.push(0)
+    }
+    s = cg.cg-emit-cfg-t('dl', TY-I64, 0, ptyps, vty, cty, blks, ops, dsts, xa, bs, syms, [])
+    runner.eq(s.contains('call void @nolang_process_set_deadline(i64 %v1)'), 1, 'set_deadline call')
+    runner.eq(s.contains('%v2 = call i64 @nolang_process_cancelled()'), 1, 'cancelled call')
+
+    ; ⚠️ 反向：SETDL 无结果值，绝不能发成 `%v0 = call void …`
+    runner.eq(s.contains('%v0 = call void @nolang_process_set_deadline'), 0, 'set_deadline no result')
+}
 test-vec-free()
 test-strvec-ops()
 test-sig-str()
@@ -4313,6 +4467,7 @@ test-sig-vec()
 test-sig-call()
 test-option()
 test-option-read()
+test-proc-deadline()
 
 runner.summary()
 f = runner.failed-count()

@@ -17,19 +17,19 @@ Nolang ist eine speichersichere, leistungsstarke Systemprogrammiersprache mit mi
 Installation mit einem Befehl (macOS / Linux / Windows Git Bash): lädt automatisch die neueste `no` nach `$HOME/.local/bin` herunter:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/lizongying/nolang/main/install.sh | sh
+curl -fsSL https://lizongying.github.io/nolang/install.sh | sh
 ```
 
 Standardmäßig wird die Version mit **eingebettetem LLVM** installiert (`no-llvm-*`, kein separates LLVM / opt / llc nötig). Für die kleinere Pure-Go-Version verwenden Sie `NO_FLAVOR=plain` zusammen mit `no build -cc zig`:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/lizongying/nolang/main/install.sh | NO_FLAVOR=plain sh
+curl -fsSL https://lizongying.github.io/nolang/install.sh | NO_FLAVOR=plain sh
 ```
 
 Um eine Version oder ein benutzerdefiniertes Verzeichnis festzulegen (die Variablen müssen `sh` erreichen, daher zuerst das Skript speichern):
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/lizongying/nolang/main/install.sh -o install.sh
+curl -fsSL https://lizongying.github.io/nolang/install.sh -o install.sh
 NO_VERSION=0.4.28 NO_INSTALL_DIR="$HOME/bin" sh install.sh
 ```
 

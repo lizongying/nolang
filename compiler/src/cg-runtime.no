@@ -56,9 +56,13 @@ cg-runtime-str-type = () (r str) {
 }
 
 ; decls：libc 外部声明。
+;   s171：加 fork(2) / waitpid(2) / _exit(2) —— `pr` 的降糖产物要用的三个原语
+;   （见 cg-runtime-proc-fork / -waitpid / -exit 的注释）。
+;   ⚠️ `@_exit` 不是 `@exit`：理由写在 cg-runtime-proc-exit 上（atexit/stdio 冲刷
+;      会让子进程走完父侧的收尾路径）。
 ; r: 結果字串
 cg-runtime-decls = () (r str) {
-    r = 'declare i8* @malloc(i64)\ndeclare void @free(i8*)\ndeclare i64 @write(i32, i8*, i64)\ndeclare i64 @strlen(i8*)\ndeclare i32 @stat(i8*, i8*)\ndeclare i32 @getpid()\n'
+    r = 'declare i8* @malloc(i64)\ndeclare void @free(i8*)\ndeclare i64 @write(i32, i8*, i64)\ndeclare i64 @strlen(i8*)\ndeclare i32 @stat(i8*, i8*)\ndeclare i32 @getpid()\ndeclare i32 @fork()\ndeclare i32 @waitpid(i32, i32*, i32)\ndeclare void @_exit(i32)\ndeclare i32 @gettimeofday(i8*, i8*)\n'
 }
 
 ; memcpy-decl：llvm.memcpy 声明（Go codegen.go:2987 同形）。
@@ -1320,6 +1324,154 @@ cg-runtime-getpid = () (r str) {
     r = 'define i64 @nolang_getpid() {\nentry:\n\t%r = call i32 @getpid()\n\t%e = sext i32 %r to i64\n\tret i64 %e\n}\n'
 }
 
+; proc 三原語（s171，2026-12-11）：fork / waitpid / _exit —— `pr` 在自舉鏈上的底座。
+;   自舉鏈此前**完全沒有**進程創建能力：h2m 的 builtin 白名單只有 print / eprint /
+;   with-cap / args / fs.stat / os.getpid，於是 `pr` 的降糖產物（全是 process.* 與
+;   task-group.* 調用）必然落 unsup。這三個助手把 libc 面收在一個地方：h2m 只發 OP、
+;   cg 只發 call，形狀與 @nolang_getpid 同構（declare 在 cg-runtime-decls）。
+;
+;   ⚠️ 為什麼是 `_exit` 而不是 `exit`：`exit(3)` 會跑 atexit 處理器並沖刷 stdio，
+;      而 Go 側「義務 ②」要求子進程**就地在 fork 點退出** —— 子進程若順著返回落到
+;      父側的組尾 waitpid，會把父進程的子進程全部收走（waitpid(-1) 語義），父側隨後
+;      對已回收的 pid 再 wait 拿 ECHILD。`_exit(2)` 是唯一正確的原語。
+; r: 結果字串
+cg-runtime-proc-fork = () (r str) {
+    r = 'define i64 @nolang_process_fork() {\nentry:\n\t%r = call i32 @fork()\n\t%e = sext i32 %r to i64\n\tret i64 %e\n}\n'
+}
+
+; proc-waitpid：回收一個子進程並解出狀態碼（options 由呼叫方給，0 = 阻塞 / 1 = WNOHANG）。
+;   契約與 Go 的 emitBuiltinWaitpid / emitBuiltinWaitpidNohang 逐義相同
+;   （src/mir/builtin_call.go）：
+;     sig = status & 127；WIFSIGNALED = sig != 0 && sig != 0x7f（0x7f = WIFSTOPPED，沒死）
+;     code = WIFSIGNALED ? 128 + sig : (status >> 8) & 255
+;   失敗 / 尚未退出回 -1：
+;     · waitpid 本身失敗（rc < 0：ECHILD / EINTR / 非法 pid）⇒ -1；
+;     · WNOHANG 且子進程仍在跑（rc == 0 且 options != 0）⇒ -1（同 Go 的 `ret <= 0` 口徑，
+;       阻塞模式下 rc 恆 > 0，故兩個條件合起來與 Go 逐字等價）。
+;   兩個 -1 都與「乾淨退出 0」可區分。
+;   ⚠️ status 槽不預先清零：兩條 -1 路徑都在 load 之前 return，不存在讀未初始化值的路。
+; r: 結果字串
+cg-runtime-proc-waitpid = () (r str) {
+    b = sb.init(1024)
+    b.push('define i64 @nolang_process_waitpid(i64 %pid, i64 %opt) {\n')
+    b.push('entry:\n')
+    b.push('\t%st = alloca i32, align 4\n')
+    b.push('\t%p32 = trunc i64 %pid to i32\n')
+    b.push('\t%o32 = trunc i64 %opt to i32\n')
+    b.push('\t%rc = call i32 @waitpid(i32 %p32, i32* %st, i32 %o32)\n')
+    b.push('\t%bad = icmp slt i32 %rc, 0\n')
+    b.push('\t%zero = icmp eq i32 %rc, 0\n')
+    b.push('\t%onon = icmp ne i32 %o32, 0\n')
+    b.push('\t%still = and i1 %zero, %onon\n')
+    b.push('\t%fail0 = or i1 %bad, %still\n')
+    b.push('\tbr i1 %fail0, label %fail, label %ok\n')
+    b.push('fail:\n')
+    b.push('\tret i64 -1\n')
+    b.push('ok:\n')
+    b.push('\t%s = load i32, i32* %st\n')
+    b.push('\t%sig = and i32 %s, 127\n')
+    b.push('\t%nz = icmp ne i32 %sig, 0\n')
+    b.push('\t%ns = icmp ne i32 %sig, 127\n')
+    b.push('\t%kill = and i1 %nz, %ns\n')
+    b.push('\t%sh = lshr i32 %s, 8\n')
+    b.push('\t%ec = and i32 %sh, 255\n')
+    b.push('\t%k128 = add i32 %sig, 128\n')
+    b.push('\t%v = select i1 %kill, i32 %k128, i32 %ec\n')
+    b.push('\t%ve = sext i32 %v to i64\n')
+    b.push('\tret i64 %ve\n')
+    b.push('}\n')
+    r = b.str()
+}
+
+; proc-exit：子進程就地退出（見上頭 `_exit` 的理由）。
+;   `unreachable` 不是裝飾：_exit 在 LLVM 裡仍是普通 void 調用（沒標 noreturn），
+;   少了它，後續若真被接到任何指令上，優化器會把它們當可達路徑保留下來。
+; r: 結果字串
+cg-runtime-proc-exit = () (r str) {
+    r = 'define void @nolang_process_exit(i64 %code) {\nentry:\n\t%c32 = trunc i64 %code to i32\n\tcall void @_exit(i32 %c32)\n\tunreachable\n}\n'
+}
+
+; proc-deadline（s178，2026-12-11）：`#{timeout = <ms>}` 的进程级 deadline。
+;   三件东西一起发（全局 + 三个 define），因为它们互相引用：
+;     · @nolang_process_deadline_ms —— 本進程的絕對到期毫秒（0 = 無）。
+;       寫在**進程**全域而非 %task：pr 回的是 pid，子進程根本沒有 task 句柄；
+;       fork 給子進程一份私有副本，故父子、兄弟互不可見（與 Go codegen.go:17977
+;       的 @nolang_process_deadline_ms 同設計）。
+;     · @nolang_now_ms —— gettimeofday 取毫秒（逐字鏡像 Go src/mir/codegen.go:5779）。
+;       ⚠️ tv_usec 只取低 32 位：Darwin 的 suseconds_t 是 32 位，按 i64 讀會把
+;          尾端 padding 的棧垃圾吞進高位（Go 檔內有完整實測記錄）。
+;     · @nolang_process_set_deadline(ms) / @nolang_process_cancelled() —— 寫 / 讀。
+;       前者對應 Go emitBuiltinAsyncSetCurrentTimeout（now+ms，ms<=0 清零），
+;       後者對應 cancelled() 的「current_task 為 null」那一臂（deadline 非 0 且到期）。
+;   ⚠️ 自舉鏈沒有 co/調度器 ⇒ 沒有 %task.cancelled 那一臂。對 pr 子進程而言
+;      Go 走的也正是這一臂，並非降級近似。
+; r: 結果字串
+cg-runtime-proc-deadline = () (r str) {
+    b = sb.init(2048)
+    b.push('@nolang_process_deadline_ms = global i64 0\n')
+    b.push('@nolang_task_deadline_ms = global i64 0\n')
+    b.push('define i64 @nolang_now_ms() {\n')
+    b.push('entry:\n')
+    b.push('\t%tv = alloca [16 x i8]\n')
+    b.push('\t%tvp = bitcast [16 x i8]* %tv to i8*\n')
+    b.push('\t%gt = call i32 @gettimeofday(i8* %tvp, i8* null)\n')
+    b.push('\t%secp = bitcast [16 x i8]* %tv to i64*\n')
+    b.push('\t%sec = load i64, i64* %secp\n')
+    b.push('\t%u32p = bitcast [16 x i8]* %tv to i32*\n')
+    b.push('\t%up = getelementptr i32, i32* %u32p, i64 2\n')
+    b.push('\t%uraw = load i32, i32* %up\n')
+    b.push('\t%usec = zext i32 %uraw to i64\n')
+    b.push('\t%sms = mul i64 %sec, 1000\n')
+    b.push('\t%ums = sdiv i64 %usec, 1000\n')
+    b.push('\t%ms = add i64 %sms, %ums\n')
+    b.push('\tret i64 %ms\n')
+    b.push('}\n')
+    b.push('define void @nolang_process_set_deadline(i64 %ms) {\n')
+    b.push('entry:\n')
+    b.push('\t%now = call i64 @nolang_now_ms()\n')
+    b.push('\t%sum = add i64 %now, %ms\n')
+    b.push('\t%pos = icmp sgt i64 %ms, 0\n')
+    b.push('\t%dl = select i1 %pos, i64 %sum, i64 0\n')
+    b.push('\tstore i64 %dl, i64* @nolang_process_deadline_ms\n')
+    b.push('\tret void\n')
+    b.push('}\n')
+    ; s179：`co` 的**任务级** deadline —— `#{timeout}` 在 Go 侧落 %task.deadline_ms，
+    ;   与进程序 deadline 是两个源。自举链没有任务对象，用一枚「当前任务」全局代表
+    ;   （就地降级的 co 在 spawn 点即进即出，同一时刻只有一个「当前任务」）。
+    ;   begin 返回**旧值**（绝对毫秒），end 原样写回 —— 嵌套 co 各自隔离。
+    b.push('define i64 @nolang_task_begin(i64 %ms) {\n')
+    b.push('entry:\n')
+    b.push('\t%old = load i64, i64* @nolang_task_deadline_ms\n')
+    b.push('\t%now = call i64 @nolang_now_ms()\n')
+    b.push('\t%sum = add i64 %now, %ms\n')
+    b.push('\t%pos = icmp sgt i64 %ms, 0\n')
+    b.push('\t%dl = select i1 %pos, i64 %sum, i64 0\n')
+    b.push('\tstore i64 %dl, i64* @nolang_task_deadline_ms\n')
+    b.push('\tret i64 %old\n')
+    b.push('}\n')
+    b.push('define void @nolang_task_end(i64 %prev) {\n')
+    b.push('entry:\n')
+    b.push('\tstore i64 %prev, i64* @nolang_task_deadline_ms\n')
+    b.push('\tret void\n')
+    b.push('}\n')
+    b.push('define i64 @nolang_process_cancelled() {\n')
+    b.push('entry:\n')
+    b.push('\t%td = load i64, i64* @nolang_task_deadline_ms\n')
+    b.push('\t%pd = load i64, i64* @nolang_process_deadline_ms\n')
+    b.push('\t%now = call i64 @nolang_now_ms()\n')
+    b.push('\t%tz = icmp ne i64 %td, 0\n')
+    b.push('\t%th = icmp sge i64 %now, %td\n')
+    b.push('\t%tr = and i1 %tz, %th\n')
+    b.push('\t%pz = icmp ne i64 %pd, 0\n')
+    b.push('\t%ph = icmp sge i64 %now, %pd\n')
+    b.push('\t%pr = and i1 %pz, %ph\n')
+    b.push('\t%r0 = or i1 %tr, %pr\n')
+    b.push('\t%r = zext i1 %r0 to i64\n')
+    b.push('\tret i64 %r\n')
+    b.push('}\n')
+    r = b.str()
+}
+
 ; entry-main（s168）：C 入口包装 —— 捕獲 argc/argv 到 @__nolang_argc/@__nolang_argv，
 ;   再轉調降級側合成入口 @__nolang_main（原 `@main` 更名，見 h2m-synth-main）。
 ;   ⚠️ 每模組僅一次（drv.pkg-ll／link.compile 皆只前插一份 prelude）。
@@ -1630,6 +1782,12 @@ cg-runtime-prelude-full = () (r str) {
     b.push(cg-runtime-stat-kind(0))
     b.push(cg-runtime-stat-kind(1))
     b.push(cg-runtime-getpid())
+    ; s171：`pr` 底座 —— fork / waitpid / _exit（見 cg-runtime-proc-* 的注釋）。
+    b.push(cg-runtime-proc-fork())
+    b.push(cg-runtime-proc-waitpid())
+    b.push(cg-runtime-proc-exit())
+    ; s178：`#{timeout = <ms>}` 的進程級 deadline（全域 + now_ms + 寫/讀三件）。
+    b.push(cg-runtime-proc-deadline())
     b.push(cg-runtime-vec-bytes-to-str())
     b.push(cg-runtime-vec-eq())
     b.push(cg-runtime-print-helpers())

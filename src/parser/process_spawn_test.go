@@ -83,15 +83,18 @@ t = () {
 		}
 	}
 
-	// 组尾必须是 wait-all，且实参就是组首那张 pid 表。
-	last := group.Statements[len(group.Statements)-1]
-	es, ok := last.(*parser.ExpressionStatement)
-	if !ok {
-		t.Fatalf("last group statement is %T, want *parser.ExpressionStatement (wait-all)", last)
+	// 组尾是「接住 wait-all 的最坏退出码 + 非 0 汇报」一条对：实参必须是组首
+	// 那张 pid 表（见 process_worst_report_test.go 对汇报臂的详细断言）。
+	if len(group.Statements) < 2 {
+		t.Fatalf("group has %d statements, want the tail pair", len(group.Statements))
 	}
-	wait, ok := es.Expression.(*parser.CallExpression)
+	let, ok := group.Statements[len(group.Statements)-2].(*parser.LetStatement)
 	if !ok {
-		t.Fatalf("group tail is not a call: %T", es.Expression)
+		t.Fatalf("second-to-last group statement is %T, want *parser.LetStatement (wait-all)", group.Statements[len(group.Statements)-2])
+	}
+	wait, ok := let.Value.(*parser.CallExpression)
+	if !ok {
+		t.Fatalf("group tail is not a call: %T", let.Value)
 	}
 	wdot, ok := wait.Function.(*parser.DotExpression)
 	if !ok || wdot.Property != "wait-all" {

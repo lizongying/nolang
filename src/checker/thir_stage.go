@@ -319,6 +319,7 @@ func (v *THIRView) FuncSigs() map[string]*funcSig {
 			continue
 		}
 		sig := &funcSig{
+			IsMethod:    n.Has(hir.FlagMethod),
 			Variadic:    n.Has(hir.FlagVariadic),
 			TrackCaller: n.Has(hir.FlagTrackCaller),
 			ParamTypes:  make([]paramInfo, 0),

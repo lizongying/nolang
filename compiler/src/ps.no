@@ -109,6 +109,13 @@ psst {
     ht-ty []str
     ht-n i64
     ao-ovf str
+    ; s178：跨陳述傳遞的 `#{timeout = <ms>}`（毫秒；0 = 無）。
+    ;   與 ao-ovf 同形同因：獨立 AnnotationStatement 與目標 `pr` 是**兄弟**
+    ;   （`pr` 首 token 不可附著，Go 也只走 applyLineTimeoutAnnotations 的
+    ;   「緊後第一條 pr」路），故值必須跨一次 ps-parse-stmt 呼叫存活。
+    ;   Go 的對口是 AnnotationStatement.Entries 上的 re-scan；自舉側直接存
+    ;   已解析的整數，省一趟 entries 走訪。
+    ao-tmo i64
     cur-res str
     bm-body i64
     d9-tok i64
@@ -276,7 +283,9 @@ ps-enum-row = (p psst, en str, v str) (r i64) {
             tail = ''
             v_tail: {
                 ok -> tail = it
+
                 err -> tail = ''
+
                 nil -> tail = ''
             }
             k = 0
@@ -320,7 +329,9 @@ ps-enum-has = (p psst, en str) (r i64) {
             tail = ''
             v_tail: {
                 ok -> tail = it
+
                 err -> tail = ''
+
                 nil -> tail = ''
             }
             k = 0
@@ -682,6 +693,7 @@ ps-skip-trivia-doc = (t ast, p psst, prev-idx i64, stmt-start i64) (doc-id i64) 
                 is-trailing = saw-n-l == 0 && prev-idx > 0
                 is-trailing -> {
                     cmt-taken == 0 -> {
+
                         ; s173：對齊 Go nextToken/advanceCollect 的「提前收集」時序。
                         ;   單 token 陳述（return/break/continue/裸 `x`/`1`/…）的行尾註解，
                         ;   在【上一個迭代】推進 peek 時就已收入緩衝，因此由本陳述的
@@ -843,14 +855,21 @@ ps-doc-link-anchor = (s str) (anchor str, ok i64) {
     (i < a.len-bytes()) {
         c = a.byte(i)
         {
-            c >= 97 && c <= 122 -> {}
-            c >= 65 && c <= 90 -> {}
-            c >= 48 && c <= 57 -> {}
-            c == 46 || c == 95 || c == 45 -> {}
+            c >= 97 && c <= 122 -> {
+            }
+
+            c >= 65 && c <= 90 -> {
+            }
+
+            c >= 48 && c <= 57 -> {
+            }
+
+            c == 46 || c == 95 || c == 45 -> {
+            }
+
             -> good = 0
         }
 
-        #{overflow=wrap}
         i = ix.inc(i)
     }
     good == 0 -> return
@@ -887,7 +906,6 @@ ps-take-module-doc = (t ast, p psst, lines []i64) (found i64) {
                     lines.push(ast.put-str(t, lit))
                     anchor, ok = ps-doc-link-anchor(lit)
                     ok == 1 && anchor.contains('.') == false -> {
-
                         p.pos = i0 + 1: {
                             ok -> it
 
@@ -923,7 +941,6 @@ ps-attach-module-doc = (t ast, idx i64, lines []i64) {
         (k < lines.len()) {
             ast.aux-add(t, ix.at-i(lines, k))
 
-            #{overflow=wrap}
             k = ix.inc(k)
         }
         ast.set-mod(t, idx, lines.len())
@@ -950,7 +967,6 @@ ps-premerge-trailing = (t ast, blk i64, head []i64) {
             (k < head.len()) {
                 ast.aux-add(t, ix.at-i(head, k))
 
-                #{overflow=wrap}
                 k = ix.inc(k)
             }
 
@@ -958,7 +974,6 @@ ps-premerge-trailing = (t ast, blk i64, head []i64) {
             (j < nt) {
                 ast.aux-add(t, ast.aux-at(t, c0 + j))
 
-                #{overflow=wrap}
                 j = ix.inc(j)
             }
             ast.set-aux-counts(t, blk, nt + head.len(), d.nclos, d.nimp)
@@ -1100,6 +1115,7 @@ ps-at-stmt-start = (p psst) (r i64) {
                 t == tok.COMMENT -> {
                     i = ix.dec(i)
                 }
+
                 -> {
                     go = false
                 }
@@ -1212,6 +1228,7 @@ parse = (t ast, p psst) (root i64) {
     mod-lines []i64 = with-cap(8)
     prev = 0
     doc-id = 0
+
     ; s139：模組 doc 必須在任何陳述解析前取走（只認檔案開頭那段）。
     ;   失敗（無無點錨點）時 Go 會把掃到的註解丟回既有流程，lines 不可殘留。
     mod-found = ps-take-module-doc(t, p, mod-lines)
@@ -1251,6 +1268,7 @@ parse = (t ast, p psst) (root i64) {
         ps-trail-region(p) == 0 -> doc-id = ps-skip-trivia-doc(t, p, prev, pos0)
     }
     root = ast.add(t, asp.K-PROGRAM)
+
     ; s139：先定位 aux 區段起點，讓 trailing（可能沒有）與 module-doc（尾段）
     ;   共用同一 ct0；module-doc 由 ct0 + 前三段長度推算起點。
     ast.aux-begin(t, root)
@@ -1293,7 +1311,27 @@ ps-normalize-overflow = (s str) (r str) {
     r
 }
 
-; ps-parse-annotation 已【內聯】進 ps-parse-stmt 的前置註解迴圈（增量 V）：
+; 注解整數值 `#{timeout = <ms>}` → i64（失敗 / 非正回 0）。
+;   逐義鏡像 Go annotation.go:713 timeoutMsFromEntries + :1091 parseAnnotationValue：
+;     · 只認 INT 字面量 ⇒ 這裡收到的是 token 的 lit 文本；
+;     · ParseInt(lit, 10, 64) 失敗即 0（`0x32` 這種 16 進位字面量 Go 也回 0，
+;       不是拿 lit 原樣當十進位拼接 —— 否則兩側 dump 會在 `timeout:` 上分岔）；
+;     · 值必須 > 0 才生效（0 / 負數 = 無注解 ⇒ 欄位留 0 ⇒ dump 不印）。
+;   `str.to-i64()`（OP-STRTOI64，s169）的失敗態是 err / nil，兩者都回 0。
+; s: 字串
+; r: 結果數值
+ps-ann-ms = (s str) (r i64) {
+    r = 0
+    v = s.to-i64()
+    v: {
+        ok -> r = it
+
+        err -> r = 0
+
+        nil -> r = 0
+    }
+}
+
 ;   原实装只回傳 overflow 並吞掉整段 `#{...}`，但 oracle 對「不可附著」的語句級註解
 ;   會保留独立 AnnotationStatement{entries: N} 節點，需在同段掃描中累計【去重頂層鍵名】數，
 ;   故改於 ps-parse-stmt 內聯完成（同時產出 ovf 與 keys）。ps-normalize-overflow 仍復用。
@@ -1560,6 +1598,7 @@ ps-parse-export = (t ast, p psst) (idx i64) {
                 after = ps-peek-at(p, 2)
                 is-fn-sep = 0
                 ps-path-ident-type(nf) == 1 -> {
+
                     ; Go isFn 前視（stmt.go:797-803）：跳過 . 與函數名後，目前 token
                     ; 須為終止符（NEWLINE/EOF/AS/RBRACE）或 path-ident（即裸別名）。
                     is-term = 0
@@ -1585,6 +1624,7 @@ ps-parse-export = (t ast, p psst) (idx i64) {
                         ps-bump(p)
                     }
                 }
+
                 ; 非函數分隔 ⇒ DOT 為路徑分隔（如 github.com）。
                 ; ⚠️ 這裡必須是【arm】而非裸敘述：fn-sep 分支走完後执行力會掉到本塊末的
                 ;    `→ break`（外層 plain block），若此處理成裸敘述會先把 '.' 累加進 path
@@ -1636,6 +1676,7 @@ ps-parse-export = (t ast, p psst) (idx i64) {
 ps-is-multi-assign-start = (p psst) (r i64) {
     r = 0
     t0 = ps-peek-at(p, 0)
+
     ; s155：`_` 開頭的多重指派（`_, x = f()`）——Go 的 parseStatement 把
     ;   UNDERSCORE 與 IDENT 放在同一 case（stmt.go:70），peek==COMMA 即分派。
     t0 == tok.UNDERSCORE && ps-peek-at(p, 1) == tok.COMMA -> r = 1
@@ -1674,14 +1715,15 @@ ps-parse-multi-assign = (t ast, p psst) (r i64) {
     ma-targets []i64 = with-cap(4)
     ma-t0 = 0
     {
-    ps-peek(p) == tok.UNDERSCORE -> {
-        tk0 = ps-peek-token(p)
-        ps-bump(p); 消費底線佔位符
-        ma-t0 = ps-mk-ident(t, tk0.lit)
-    }
-    -> {
-        ma-t0 = ps-parse-expr-prec(t, p, 0)
-    }
+        ps-peek(p) == tok.UNDERSCORE -> {
+            tk0 = ps-peek-token(p)
+            ps-bump(p); 消費底線佔位符
+            ma-t0 = ps-mk-ident(t, tk0.lit)
+        }
+
+        -> {
+            ma-t0 = ps-parse-expr-prec(t, p, 0)
+        }
     }
     ma-t0 > 0 -> ma-targets.push(ma-t0)
     more = 1
@@ -1818,7 +1860,9 @@ ps-is-op-overload-name = (nm str) (r i64) {
         base = ''
         v_base: {
             ok -> base = it
+
             err -> base = ''
+
             nil -> base = ''
         }
     }
@@ -1892,6 +1936,15 @@ ps-parse-stmt = (t ast, p psst) (idx i64) {
         ovf = p.ao-ovf
         p.ao-ovf = ''
     }
+
+    ; s178：同法攜帶 `#{timeout = <ms>}`。繼承先於下面的掃描：本群若自己也寫了
+    ;   timeout，掃描會覆寫成**更近**的那個（Go 的 applyLineTimeoutAnnotations
+    ;   逐條 AnnotationStatement 套給緊後同一條 pr，後者覆寫前者 ⇒ 最近者勝）。
+    tmo = 0
+    p.ao-tmo > 0 -> {
+        tmo = p.ao-tmo
+        p.ao-tmo = 0
+    }
     st-ln = 0; 緊後陳述首 token 行（尾隨注解同行判定用，取 LHS 識別元位置）
     keys []str = with-cap(4)
     (ps-peek(p) == tok.HASH-LBRACE) {
@@ -1937,6 +1990,11 @@ ps-parse-stmt = (t ast, p psst) (idx i64) {
                         vt = ps-peek-token(p)
                         kn == 'overflow' && (vt.typ == tok.IDENT || vt.typ == tok.STRING) -> ovf = ps-normalize-overflow(vt.lit)
                         kn == 'buildin' && (vt.typ == tok.IDENT || vt.typ == tok.STRING) -> bn = vt.lit
+
+                        ; s178：`#{timeout = <ms>}` —— 只認整數字面量（Go 側 AnnotationIntValue）。
+                        ;   ⚠️ 不可把 FLOAT / STRING / RANGE 的值也塞進來：`#{timeout = '50'}` 在
+                        ;   Go 是 AnnotationStringValue ⇒ timeoutMsFromEntries 不認 ⇒ 無 timeout。
+                        kn == 'timeout' && vt.typ == tok.INT -> tmo = ps-ann-ms(vt.lit)
                     }
                 }
 
@@ -1964,6 +2022,9 @@ ps-parse-stmt = (t ast, p psst) (idx i64) {
         idx = ast.add(t, asp.K-ANNOTATION-STATEMENT)
         ast.set-slot(t, idx, 0, ast.put-str(t, keys.len().to-str()))
         p.ao-ovf = ovf
+
+        ; s178：timeout 也跨到下一輪 —— 目標 `pr` 是兄弟節點（見 ao-tmo 欄位註釋）。
+        p.ao-tmo = tmo
 
         ; s8b：回傳前把 `#}` 之後的 trivia（註釋／換行）**退回**給外層 Doc 收集器。
         ;   Go 的 parseAnnotationStatement 在「不可附著」時有 restoreBetween 把註解
@@ -2015,6 +2076,7 @@ ps-parse-stmt = (t ast, p psst) (idx i64) {
             ps-peek(p) == tok.NEWLINE -> ps-bump(p); Go 容许 awy 與 { 之間換行
             ps-peek(p) == tok.LBRACE -> {
                 ps-bump(p); 消費 {
+
                 ; s161：awy 組深度（Go stmt.go:2505 awaitGroupDepth++），組內才准 co。
                 p.awy-depth = ix.inc(p.awy-depth)
                 idx = ps-parse-block(t, p)
@@ -2128,6 +2190,7 @@ ps-parse-stmt = (t ast, p psst) (idx i64) {
         tk.typ == tok.LBRACKET && (ps-peek-at(p, 1) == tok.IDENT || ps-peek-at(p, 1) == tok.INT) && ps-peek-at(p, 2) == tok.RBRACKET && ps-peek-at(p, 3) == tok.IDENT && ps-peek-at(p, 4) == tok.DOT && ps-peek-at(p, 5) == tok.IDENT && ps-peek-at(p, 6) == tok.ASSIGN && ps-peek-at(p, 7) == tok.LPAREN -> {
             ps-bump(p); 消費 [
             sz-lit = ps-lit-at(p, 0); 尺寸 token 文字（供接收者型別字串用）
+
             ; s140：泛型陣列接收者同走 Go parseArrayTypeMethodDefinition 的
             ;   buildType(arrayType,…)（decl.go:560）⇒ 數字尺寸無 raw。
             svc-recv = p.str-type
@@ -2192,6 +2255,16 @@ ps-parse-stmt = (t ast, p psst) (idx i64) {
         tk.typ == tok.UNDERSCORE && ps-is-multi-assign-start(p) == 1 -> {
             idx = ps-parse-multi-assign(t, p)
         }
+
+        ; s174：`pr worker(ep)` / `pr { ... }` 語句位進程啟動（Go stmt.go:73-80 →
+        ;   parseProcessSpawnStatement 2586）。
+        ;   ⚠️ 必須排在下方 IDENT 臂群**之前**：否則 `pr` 被當普通識別元挑走、
+        ;   緊後的 `worker(1)` 另起一句 ⇒ 一條語句被撕成兩條幽靈陳述，且
+        ;   `awy` 組的結構不對（改前實測 `awy { pr w(1) }` 的 dump 就是這樣）。
+        ;   門限與 Go 逐字一致：`pr` 後是 `{`，或是 IDENT 再接 `(` / `.` / `{`。
+        ;   正因如此 `pr i64 = 0` 這種帶型別前綴的宣告仍是普通宣告 —— `pr` 在
+        ;   語料裡真的被當變數名用（`pr = 0`、`pr []i64 = ...`）。
+        tk.typ == tok.IDENT && tk.lit == 'pr' && (ps-peek-at(p, 1) == tok.LBRACE || (ps-peek-at(p, 1) == tok.IDENT && (ps-peek-at(p, 2) == tok.LPAREN || ps-peek-at(p, 2) == tok.DOT || ps-peek-at(p, 2) == tok.LBRACE))) -> idx = ps-parse-process-spawn(t, p)
 
         tk.typ == tok.IDENT || tk.typ == tok.MATCH -> {
             name = tk.lit
@@ -2272,9 +2345,11 @@ ps-parse-stmt = (t ast, p psst) (idx i64) {
             nxt-typ == tok.QUESTION-ASSIGN -> {
                 ps-bump(p); 消費 IDENT（name）
                 qa-pos = p.pos
+
                 ; s173：記下 `?=` token 座標（Go uas.Token），供 5l952ztl 定位
                 qa-tk = ps-peek-token(p)
                 p.d9-tok = qa-tk.ln * 16777216 + qa-tk.cl
+
                 ; s165：Go lowering.go:7076-7085——函式若無 option 型結果參數，`?=` 的
                 ;   失敗傳播無處可去 ⇒ 解析期即報 l86f91me（tok 為 `?=` token）。
                 ;   p.cur-res 由 ps-parse-func／方法解析以 ps-d9-find-result 設定，
@@ -2678,6 +2753,7 @@ ps-parse-stmt = (t ast, p psst) (idx i64) {
                 ps-reg-let(t, p, name, la-ty, idx, ni9); 鏡裸分支：setVarType+declaredLocals；early-return 跳過 SetFuncDeclared ⇒ 不 ps-mark-ifd
                 handled = 1
             }
+
             ; s160：棄用 `match expr { … }`（Go stmt.go:82-84）——MATCH 在識別字位置
             ;   且下一 token 為 IDENT ⇒ 跳過 match 關鍵字、交 parseExpressionStatement
             ;   （其 primary MATCH 走 Identifier，後綴由 s160 裸 `{` 臂收成 match）。
@@ -2822,6 +2898,36 @@ ps-parse-stmt = (t ast, p psst) (idx i64) {
 
     ; s52：`#{buildin}` 標記僅對 FunctionDefinition/TaggedEnumDefinition 生效（其餘 kind 由 helper 忽略）
     bs == 1 -> ps-apply-builtin(t, idx, bs, bn)
+
+    ; s178：`#{timeout = <ms>}` 行注解 —— 只作用于**紧后**的 `pr`（Go
+    ;   applyLineTimeoutAnnotations：AnnotationStatement 只把 timeout 套给紧随的
+    ;   第一条 pr/co，遇到其他陈诉即丢弃）。
+    ;   落到别处一律丢弃：timeout 是 per-spawn 语义，套在 let / 普通调用上
+    ;   没有任何可写的位置（Go 的 switch 也只认 ExpressionStatement(co) /
+    ;   ProcessSpawnStatement 两种），硬塞会让 dump 凭空多一个字段。
+    ;   ⚠️ 槽序 1 = spec 里本 kind 的第二个纯量（`form` 占 0）；改 dump 字段序
+    ;      就得同步这里（与 ps-apply-overflow 的槽序注释同款风险）。
+    ;   ⚠️ 无注解时也要**写** `'0'`，不能留空槽：interpret 的 `wanted` 对
+    ;      「未设的空串」判为**非** '0' ⇒ P-NON-ZERO 会印出 `timeout: `
+    ;      （实测 ps-test 两条既有 pr 用例当场变红）。Go 的 kvn 以 0 为「无」，
+    ;      这里的 '0' 才是同一个零值表示。
+    akk = 0
+    idx > 0 -> akk = ast.kind-at(t, idx)
+    akk == asp.K-PROCESS-SPAWN-STATEMENT -> ast.set-slot(t, idx, 1, ast.put-str(t, tmo.to-str()))
+
+    ; s179：`co` 的 timeout 落 **ExpressionStatement 槽 0**（Go 的
+    ;   applyLineTimeoutAnnotations 对 ExpressionStatement 只在包着 CoExpression
+    ;   时套值，其余表达式语句丢弃注解）。
+    ;   ⚠️ 同样必须给**每一条**表达式语句写值：ExpressionStatement 是本 kind 里
+    ;      唯一有 timeout 纯量的节点，留空槽会被 P-NON-ZERO 判成「非零」⇒
+    ;      全语料的表达式语句 dump 都会多一个 `timeout:`，ps-test 整片变红。
+    akk == asp.K-EXPRESSION-STATEMENT -> {
+        cet = 0
+        ck0 = ast.kid-at(t, idx)
+        ck0 > 0 -> cet = ast.kind-at(t, ck0)
+        cet == asp.K-CO-EXPRESSION -> ast.set-slot(t, idx, 0, ast.put-str(t, tmo.to-str()))
+        cet != asp.K-CO-EXPRESSION -> ast.set-slot(t, idx, 0, ast.put-str(t, '0'))
+    }
     idx
 }
 
@@ -2858,6 +2964,7 @@ ps-parse-expr-stmt = (t ast, p psst) (idx i64) {
         ast.kid-add(t, idx, ie)
         return
     }
+
     ; s169：記下陳述起首 token。Go parseStatement 對 RBRACE 有獨立臂（stmt.go:514-515）
     ;   直接回 nil，其餘非 NEWLINE/EOF 起首都走 parseExpressionStatement 並在
     ;   parseExpression 回 nil 時仍回傳 ExpressionStatement{Expression:nil}
@@ -2984,23 +3091,41 @@ ps-is-cast-type = (lit str) (r i64) {
     r = 0
     {
         lit == 'i8' -> r = 1
+
         lit == 'i16' -> r = 1
+
         lit == 'i32' -> r = 1
+
         lit == 'i64' -> r = 1
+
         lit == 'i128' -> r = 1
+
         lit == 'u8' -> r = 1
+
         lit == 'u16' -> r = 1
+
         lit == 'u32' -> r = 1
+
         lit == 'u64' -> r = 1
+
         lit == 'u128' -> r = 1
+
         lit == 'f32' -> r = 1
+
         lit == 'f64' -> r = 1
+
         lit == 'byte' -> r = 1
+
         lit == 'bool' -> r = 1
+
         lit == 'str' -> r = 1
+
         lit == 'txt' -> r = 1
+
         lit == 'char' -> r = 1
+
         lit == 'usize' -> r = 1
+
         -> {
         }
     }
@@ -3235,6 +3360,7 @@ ps-is-func-lit = (p psst) (r i64) {
             }
             return
         }
+
         t0 != tok.IDENT -> return
 
         -> {
@@ -3246,7 +3372,8 @@ ps-is-func-lit = (p psst) (r i64) {
                     return
                 }
 
-                -> {}
+                -> {
+                }
             }
             go = true
             (go) {
@@ -3290,7 +3417,8 @@ ps-tok-str-go = (c i64, lit str) (r str) {
 
         c == tok.TILDE -> r = r - '(' - lit - ')'
 
-        -> {}
+        -> {
+        }
     }
 }
 
@@ -3310,6 +3438,7 @@ ps-parse-fl-param = (t ast, p psst) (idx i64) {
     ps-bump(p); 消費參數名
     typ = 0
     nxt = ps-peek-token(p)
+
     ; ⚠️ Go 的型別分支是【手動窄式】（expr.go:2362-2394）：只有 CHAN、IDENT、
     ;   MUL、STAR-STAR 開頭；且 IDENT 分支不吞 `.` 綴（`a i64.b` 會在 DOT 撞
     ;   i0q22lpt）。此處用形狀前檢再交 ps-parse-type，使 `[]T`／`?T` 等
@@ -3328,6 +3457,7 @@ ps-parse-fl-param = (t ast, p psst) (idx i64) {
             return
         }
     }
+
     ; ⚠️ 子樹（型別）必須先建、Parameter 後建（ast.add 的 kid0 記錄當下 kids 尾端）。
     idx = ast.add(t, asp.K-PARAMETER)
     ast.set-slot(t, idx, 0, ast.put-str(t, pname))
@@ -3388,6 +3518,7 @@ ps-parse-fn-literal = (t ast, p psst) (idx i64) {
 }
 
 ps-parse-expr-prec = (t ast, p psst, prec i64) (idx i64) {
+
     ; 運算式開頭跳過 trivia（Go 只跳 NEWLINE；本實作連 COMMENT 一齊跳，
     ; 與 Go 的差異僅在「運算子後紧跟行內註解」的罕見排版，L2 差分可偵測）
     ps-skip-trivia(p)
@@ -3505,30 +3636,30 @@ ps-parse-expr-prec = (t ast, p psst, prec i64) (idx i64) {
             }
             is-fl == 0 -> {
 
-            ; (expr) → GroupedExpression{ expr }（dump 無標頭欄位，僅一個子節點）
-            ps-bump(p)
-            inner = ps-parse-expr-prec(t, p, 0)
+                ; (expr) → GroupedExpression{ expr }（dump 無標頭欄位，僅一個子節點）
+                ps-bump(p)
+                inner = ps-parse-expr-prec(t, p, 0)
 
-            ; s11：此處【不跳】trivia——Go parseGroupedExpression 在 parseExpression 返回後
-            ;   直接查 currentToken != RPAREN（expr.go:956），游標自然停在換行 ⇒ 報錯坐標
-            ;   落在 NEWLINE token（oracle 實測 `x = (1 + 2\n` ⇒ 2:0 got NEWLINE）。
-            ;   舊 s10 形先 ps-skip-trivia 再查，游標越位到下一 token（2:1 got EOF）。
-            ;   容錯消費仍由 ps-expect 照舊（僅報錯不改消費路徑，L2 觀測面不受影響）。
-            ;   「跳前導換行」的形（`x = (\n1 + 2\n)`）亦已實測對齊：入口 skip 只吞
-            ;   【前導】換行，尾換行由中綴循環停在原處 ⇒ 報 3:0 NEWLINE（探針 c6）。
-            ps-peek(p) != tok.RPAREN -> {
-                grp-nt = ps-peek-token(p)
-                ps-error(p, 'expected right parenthesis, got ' + ps-tok-str-go(grp-nt.typ, grp-nt.lit) + ' instead', '5qjs01mp')
-            }
+                ; s11：此處【不跳】trivia——Go parseGroupedExpression 在 parseExpression 返回後
+                ;   直接查 currentToken != RPAREN（expr.go:956），游標自然停在換行 ⇒ 報錯坐標
+                ;   落在 NEWLINE token（oracle 實測 `x = (1 + 2\n` ⇒ 2:0 got NEWLINE）。
+                ;   舊 s10 形先 ps-skip-trivia 再查，游標越位到下一 token（2:1 got EOF）。
+                ;   容錯消費仍由 ps-expect 照舊（僅報錯不改消費路徑，L2 觀測面不受影響）。
+                ;   「跳前導換行」的形（`x = (\n1 + 2\n)`）亦已實測對齊：入口 skip 只吞
+                ;   【前導】換行，尾換行由中綴循環停在原處 ⇒ 報 3:0 NEWLINE（探針 c6）。
+                ps-peek(p) != tok.RPAREN -> {
+                    grp-nt = ps-peek-token(p)
+                    ps-error(p, 'expected right parenthesis, got ' + ps-tok-str-go(grp-nt.typ, grp-nt.lit) + ' instead', '5qjs01mp')
+                }
 
-            ; s12：報錯路徑【不建節點、不消費】——Go :956-960 saveError 後直接 return nil，
-            ;   表達式以 nil 傳到 let 站點觸發同位級聯報文（§5.3.4.ap 缺口①）。
-            ;   正常路徑才 expect+建點。兩臂互斥且中途無消費，peek 重取安全。
-            ps-peek(p) == tok.RPAREN -> {
-                ps-expect(p, tok.RPAREN)
-                idx = ast.add(t, asp.K-GROUPED-EXPRESSION)
-                inner > 0 -> ast.kid-add(t, idx, inner)
-            }
+                ; s12：報錯路徑【不建節點、不消費】——Go :956-960 saveError 後直接 return nil，
+                ;   表達式以 nil 傳到 let 站點觸發同位級聯報文（§5.3.4.ap 缺口①）。
+                ;   正常路徑才 expect+建點。兩臂互斥且中途無消費，peek 重取安全。
+                ps-peek(p) == tok.RPAREN -> {
+                    ps-expect(p, tok.RPAREN)
+                    idx = ast.add(t, asp.K-GROUPED-EXPRESSION)
+                    inner > 0 -> ast.kid-add(t, idx, inner)
+                }
             }
         }
 
@@ -3586,6 +3717,7 @@ ps-parse-expr-prec = (t ast, p psst, prec i64) (idx i64) {
             idx = ast.add(t, asp.K-PREFIX-EXPRESSION)
             ast.set-slot(t, idx, 0, ast.put-str(t, tk.lit))
             right > 0 -> ast.kid-add(t, idx, right)
+
             ; s170：Right 缺席仍以 0 佔位（Go PrefixExpression{Right:nil}；dump 印 <nil>）。
             ;   舊版跳過 kid-add ⇒ nkid=0 但 spec 的 CHILD 仍讀 kids[kid0]，
             ;   拿到鄰節點索引 ⇒ 裸 `-`／`~` 在陳述位 SIGSEGV（rc=139）。
@@ -3637,6 +3769,7 @@ ps-parse-expr-prec = (t ast, p psst, prec i64) (idx i64) {
                 ps-bump(p); 消費 co（停在 DOT）
             }
             dot-after == 0 -> {
+
                 ; s161：co 的三條語法檢查（Go expr.go:345-390）。
                 ;   ① awaitGroupDepth==0 ⇒ c0grp1aa（E_CO_OUTSIDE_GROUP）；
                 ;   ② !atStatementStart() ⇒ c0nostmt（E_CO_NOT_STATEMENT）；
@@ -3694,6 +3827,7 @@ ps-parse-expr-prec = (t ast, p psst, prec i64) (idx i64) {
             ps-bump(p); 消費 awy
             is-group == 1 -> {
                 ps-bump(p); 消費 {
+
                 ; s161：表達式位 awy 組同樣計深度（與陳述臂一致）。
                 p.awy-depth = ix.inc(p.awy-depth)
                 idx = ps-parse-block(t, p)
@@ -3849,12 +3983,14 @@ ps-parse-expr-prec = (t ast, p psst, prec i64) (idx i64) {
             ;   nextToken）：`x = )` 的 nil 級聯因而落在換行位（2:0）而非 `)`
             ;   位（1:5）；`x = (@)` 則與 Go 同化為 GroupedExpression{nil}、零診斷。
             ps-is-binary-op(tk.typ) == 1 -> ps-error(p, 'unexpected \'' + tk.lit + '\' at start of expression', 'm0db1nfx')
+
             ; Go nextToken 在 EOF 上是 no-op（游標停在 EOF）⇒ 此時不得前進，
             ;   否則 p.pos 越過尾哨兵、坐標讀成 0:0（q5／q6／t1 實測）。
             ps-peek(p) != tok.EOF -> ps-bump(p)
             return
         }
     }
+
     ; Go 在 parseExpression 的主循環中將 LPAREN 歸為 CALL(10)
     ; 優先級最高 ⇒ 只要能看见就必須绑定（outer prec 永远 < 10）。
     ; DOT 不在 precedences 表中，Go 在链式呼叫/成员访问中直接处理
@@ -4070,7 +4206,9 @@ ps-parse-expr-prec = (t ast, p psst, prec i64) (idx i64) {
                     ri = 'true'
                     ps-bump(p); 消費閉合 ]
                 }
+
                 cl == tok.RPAREN -> ps-bump(p); 消費閉合 )
+
                 -> {
                 }
             }
@@ -4145,6 +4283,7 @@ ps-parse-expr-prec = (t ast, p psst, prec i64) (idx i64) {
                 ; arena 順序：左右子樹均已完成 → 先 add 父，再依序 kid-add
                 node = ast.add(t, asp.K-INFIX-EXPRESSION)
                 ast.set-slot(t, node, 0, ast.put-str(t, otk.lit))
+
                 ; s176：slot1 存運算子座標 (ln*16777216+col)。InfixExpression 的
                 ;   dump/h2m 都不讀 slot1（s0=算子字面、kid0/kid1=左右），借存供
                 ;   xmicjezl 提示定位（對齊 checker.go 以運算子 token 行號報告）。
@@ -4198,6 +4337,7 @@ ps-parse-expr-prec = (t ast, p psst, prec i64) (idx i64) {
     ps-peek(p) == tok.QUESTION && prec <= 2 -> {
         ps-bump(p); 消費 ?
         cons = ps-parse-expr-prec(t, p, 2); consequence（CONDITIONAL=2，允許巢狀三元右結合）
+
         ; s167：缺少 `:`——鏡像 Go parseConditionalExpression（expr.go:1036-1040）：
         ;   於目前 token 報 oswu0as1 後**回 nil**（整個上拋，不再建 ConditionalExpression）。
         ;   舊片靜默略過 ⇒ g5（`(a ?i64)`）把 `?i64` 吞成三元、續推 `{` 成 j1onng8y。
@@ -4231,15 +4371,18 @@ ps-parse-expr-prec = (t ast, p psst, prec i64) (idx i64) {
         k0 == asp.K-INDEX-EXPRESSION -> is-lval = 1
         is-lval == 1 -> {
             is-q = ps-peek(p) == tok.QUESTION-ASSIGN
+
             ; s165：Target 形 `a.b ?=`／`a[i] ?=` 同一條 l86f91me（Go lowering.go:7076-7085
             ;   對所有 DeprecatedOp=="" 的 UAS 生效，不限 Identifier LHS）。位置取 `?=` token。
             ;   ⚠️ p.bm-body==1（塊 match 主體／臂內）同 Identifier 形抑制。
             is-q == 1 && p.cur-res == '' && p.bm-body == 0 -> ps-error-at(p, p.pos, '`?=` can only be used inside a function with an option-typed result param', 'l86f91me')
+
             ; s151（D9）：記下 `?=` token 座標，供 Target 形降糖合成名後綴
             ;   （__idx_<ln>_<cl>／__match_subj_<ln>_<cl>／__unwrap_val_…／__place_val_…）。
             q-tk = ps-peek-token(p)
             p.d9-tok = q-tk.ln * 16777216 + q-tk.cl
             ps-bump(p); 消費 = 或 ?=
+
             ; s143：對齊 Go parseAssignValueExpr（expr.go:803-817）——欄位／索引目標賦值的
             ;   右值是**值位置**，須推 CTX_EXPR（= p.val-ctx=1），否則該 RHS 的 SurfaceMatch
             ;   臂拿不到 valueCtx（實測 tmp/s143-probe.no：ctl 8 臂、sut 4 臂）。
@@ -4253,6 +4396,7 @@ ps-parse-expr-prec = (t ast, p psst, prec i64) (idx i64) {
                 ast.kid-add(t, ae, val)
                 idx = ae
             }
+
             ; s144：`?=` 解箱賦值——Target 非 nil、Name 為 nil（dump 印 `name: ` 空）。
             ;   renderer（asp kind 72）已有 HDR+SCALAR(name)+COMMENTS+CHILD(Target)+CHILD(Value)。
             is-q == 1 -> {
@@ -4355,6 +4499,7 @@ ps-ht-put = (p psst, key str, val i64) {
 
                             -> _
                         }
+
                         ; s142：ix.at-i 本身已解包回傳 i64；再套 : { ok -> it; -> 0 }
                         ;   會在非 option 上恆走失敗臂（實測回 0），把重哈希的值全寫成 0。
                         cv = ix.at-i(old-v, hi)
@@ -4367,6 +4512,7 @@ ps-ht-put = (p psst, key str, val i64) {
                         j = m
                     }
                     kk == k -> {
+
                         ; s142：ix.at-i 本身已解包回傳 i64；再套 : { ok -> it; -> 0 }
                         ;   會在非 option 上恆走失敗臂（實測回 0），把重哈希的值全寫成 0。
                         cv = ix.at-i(old-v, hi)
@@ -4481,7 +4627,9 @@ ps-sig-find = (p psst, fname str) (pos i64) {
                 pre = ''
                 v_pre: {
                     ok -> pre = it
+
                     err -> pre = ''
+
                     nil -> pre = ''
                 }
                 pre == suf -> {
@@ -4498,12 +4646,14 @@ ps-sig-find = (p psst, fname str) (pos i64) {
                 nl = nm.len-bytes()
                 nl > sl -> {
                     v_pre = nm.slice-bytes(nl - sl, nl).to-str()
-                pre = ''
-                v_pre: {
-                    ok -> pre = it
-                    err -> pre = ''
-                    nil -> pre = ''
-                }
+                    pre = ''
+                    v_pre: {
+                        ok -> pre = it
+
+                        err -> pre = ''
+
+                        nil -> pre = ''
+                    }
                     pre == suf -> {
                         pos = ix.at-i(p.sig-p, j)
                         j = p.sig-n.len()
@@ -4540,21 +4690,27 @@ ps-san-llvm-type-name = (s str) (r str) {
             pre = ''
             v_pre: {
                 ok -> pre = it
+
                 err -> pre = ''
+
                 nil -> pre = ''
             }
             v_mid = r.slice-bytes(i + 1, j).to-str()
             mid = ''
             v_mid: {
                 ok -> mid = it
+
                 err -> mid = ''
+
                 nil -> mid = ''
             }
             v_post = r.slice-bytes(j + 1, r.len-bytes()).to-str()
             post = ''
             v_post: {
                 ok -> post = it
+
                 err -> post = ''
+
                 nil -> post = ''
             }
             r = pre - 'arr' - mid - '_' - post
@@ -4580,7 +4736,9 @@ ps-receiver-lookup-type = (rty0 str) (out str) {
         tt = ''
         v_t: {
             ok -> tt = it
+
             err -> tt = ''
+
             nil -> tt = ''
         }
         rty = tt
@@ -4593,14 +4751,18 @@ ps-receiver-lookup-type = (rty0 str) (out str) {
             kp = ''
             v_kp: {
                 ok -> kp = it
+
                 err -> kp = ''
+
                 nil -> kp = ''
             }
             v_vp = rty.slice-bytes(j + 1, rty.len-bytes()).to-str()
             vp = ''
             v_vp: {
                 ok -> vp = it
+
                 err -> vp = ''
+
                 nil -> vp = ''
             }
             out = 'hashmap-' - kp - '-' - ps-san-llvm-type-name(vp)
@@ -4650,6 +4812,7 @@ ps-resolve-recv-ty = (t ast, p psst, rc i64) (r str) {
         ast.kind-at(t, rc) == asp.K-IDENTIFIER -> {
             rd = ast.nd-at(t, rc)
             r = ps-var-type(p, ast.str-at(t, rd.s0))
+
             ; s154：arm 綁定（含隱式 `it`）在 Go 解析期查不到型別
             ;   （type.go:124-218 走 FuncVarType／astLocalVarType，皆不含臂綁定），
             ;   故【不得】用暫登的 vt: 去解桶返回型別；否則 `it.pool.get-key(...)`
@@ -4788,6 +4951,7 @@ ps-mk-with-cap0 = (t ast) (idx i64) {
     n0 = ast.add(t, asp.K-INTEGER-LITERAL)
     ast.set-slot(t, n0, 0, ast.put-str(t, '0')); value
     ast.set-slot(t, n0, 1, ast.put-str(t, '0')); raw
+
     ; s156 註記：本 helper 構造順序本身正確（父先建、子在後、連續 push），但在
     ;   ps-parse-typedecl 中於【已 kid-add(idx, ty) 之後】呼叫時，其子樹的 push 會
     ;   落進 idx 的靜態區段 ⇒ dump Value 槽讀到 Identifier(fn)（chan 4 行殘留根因）。
@@ -4997,6 +5161,7 @@ ps-reg-let = (t ast, p psst, name str, tn i64, idx i64, ti i64) {
         ps-set-var-type(p, name, ast.type-string(t, tn))
     }
     idx > 0 && ti >= 0 -> {
+
         #{overflow=wrap}
         pk = ps-tok-ln(p, ti) * 16777216 + ps-tok-cl(p, ti)
         ast.set-slot(t, idx, 7, ast.put-str(t, pk.to-str()))
@@ -5273,7 +5438,7 @@ ps-ft-scan-brackets = (p psst, i i64) (r i64) {
 ; i: 指向型別起頭；r: 越過型別後的索引（失敗 0）
 ps-ft-ptype = (p psst, i i64) (r i64) {
     r = 0
-    ps-peek-at(p, i) == tok.LPAREN -> return  ; 匿名函式型別語法（停用）
+    ps-peek-at(p, i) == tok.LPAREN -> return; 匿名函式型別語法（停用）
 
     consumed = 0
     go = 1
@@ -5347,7 +5512,9 @@ ps-ft-ptype = (p psst, i i64) (r i64) {
             }
         }
 
-        -> { consumed == 0 -> return }
+        -> {
+            consumed == 0 -> return
+        }
     }
 
     go = 1
@@ -5694,7 +5861,9 @@ ps-lower-signed-int-name = (typ str) (r str) {
         part = ''
         v_part: {
             ok -> part = it
+
             err -> part = ''
+
             nil -> part = ''
         }
         r = ps-lower-signed-int-name(part)
@@ -5883,6 +6052,7 @@ ps-parse-let = (t ast, p psst, name str, ntok i64) (idx i64) {
         {
             d.kind == asp.K-SLICE-LITERAL -> {
                 elem = ps-elem-type-of(t, val)
+
                 ; s154：元素型別可為衍生串（`[[1,2],[3,4]]` ⇒ elem=`[]i64`）⇒
                 ;   內層必須建【巢狀】SliceType，外層再包一層；扁平名維持原
                 ;   NamedType 行為（test-let-slice-infer 既有 SAME 不得回歸）。
@@ -5955,7 +6125,9 @@ ps-parse-let = (t ast, p psst, name str, ntok i64) (idx i64) {
                             part = ''
                             v_part: {
                                 ok -> part = it
+
                                 err -> part = ''
+
                                 nil -> part = ''
                             }
                             ast.set-slot(t, ex-inner, 0, ast.put-str(t, part))
@@ -5972,7 +6144,9 @@ ps-parse-let = (t ast, p psst, name str, ntok i64) (idx i64) {
                             part = ''
                             v_part: {
                                 ok -> part = it
+
                                 err -> part = ''
+
                                 nil -> part = ''
                             }
                             ast.set-slot(t, ex-inner, 0, ast.put-str(t, part))
@@ -6034,6 +6208,7 @@ ps-parse-let = (t ast, p psst, name str, ntok i64) (idx i64) {
                 ;   傳播（級聯）。noc 為了解析 `.field` 而在 ps-parse-method-func 預登記
                 ;   self（ps.no:4195），少了這個例外 `n = .` 會被推成 `int`（int.no 實測）。
                 ivt = ''
+
                 ; s153：臂綁定名的型別不在 Go FuncVarType 內 ⇒ 不得傳播給
                 ;   `x = binding`（p8 實測：仅 i64 會因性別的「有號整數」閘門
                 ;   而外溢）。查 p.ab-n（arm body 作用域棧）後跳過。
@@ -6058,7 +6233,9 @@ ps-parse-let = (t ast, p psst, name str, ntok i64) (idx i64) {
                         ivb = ''
                         v_ivb: {
                             ok -> ivb = it
+
                             err -> ivb = ''
+
                             nil -> ivb = ''
                         }
                     }
@@ -6116,6 +6293,7 @@ ps-parse-let = (t ast, p psst, name str, ntok i64) (idx i64) {
                 tp >= 0 -> {
                     oldpos = p.pos
                     p.pos = tp
+
                     ; s140：克隆回傳值型別──Go returnTypeFromCallExpr 回字串後
                     ;   markInferred(buildType(...)) ⇒ 數字陣列尺寸無 raw。
                     svc-r = p.str-type
@@ -6172,10 +6350,12 @@ ps-parse-let = (t ast, p psst, name str, ntok i64) (idx i64) {
                     rd = ast.nd-at(t, rc)
                     rblk = ps-ab-has(p, ast.str-at(t, rd.s0))
                     rty = ps-var-type(p, ast.str-at(t, rd.s0))
+
                     ; s154：接收者若是臂綁定（含隱式 it）⇒ Go 解析期查不到型別，
                     ;   不得據 vt: 暫登值推回傳型別（yaml 8 處多標的同根源）。
                     rblk == 1 -> rty = ''
                     rty != '' -> {
+
                         ; s148：查表鍵先過 ps-receiver-lookup-type（Go type.go:338-344）——
                         ;   []byte／[N]T／[K]V 接收者改寫成 hashmap- 形⇒原生鍵查不到。
                         lkt = ps-receiver-lookup-type(rty)
@@ -6287,6 +6467,7 @@ ps-parse-let = (t ast, p psst, name str, ntok i64) (idx i64) {
                 ast.kind-at(t, rc) == asp.K-DOT-EXPRESSION -> {
                     fty-g = ps-resolve-recv-ty(t, p, rc)
                     fty-g != '' -> {
+
                         ; s148：同受 Go type.go:338-344 換算管轄（field 型別若為 []T／[N]T／[K]V）。
                         lkg = ps-receiver-lookup-type(fty-g)
                         mkeyg = lkg + '.' + ast.str-at(t, fd.s0)
@@ -6381,6 +6562,7 @@ ps-parse-let = (t ast, p psst, name str, ntok i64) (idx i64) {
     idx = ast.add(t, asp.K-LET-STATEMENT)
     ast.set-slot(t, idx, 0, ast.put-str(t, name))
     ntok >= 0 -> {
+
         #{overflow=wrap}
         pk9 = ps-tok-ln(p, ntok) * 16777216 + ps-tok-cl(p, ntok)
         ast.set-slot(t, idx, 7, ast.put-str(t, pk9.to-str()))
@@ -6806,40 +6988,46 @@ ps-elem-type-of = (t ast, sl i64) (r str) {
 ps-mk-infer-slice-node = (t ast, elem str) (r i64) {
     r = 0
     en = elem.len-bytes()
+
     ; ⚠️ 卸包必須用【多行】臂：實測單行 `x: { ok -> it  -> 0 }` 在 ctl 不綁 it
     ;   （回 catch-all），這會讓 c0/c1 恆 0、條件永假（s154 教訓）。
     c0 = elem.byte(0): {
         ok -> it
+
         -> 0
     }
     c1 = elem.byte(1): {
         ok -> it
+
         -> 0
     }
     {
-    c0 == 91 && c1 == 93 -> {
-        part = ''
-        v = elem.slice-bytes(2, en).to-str()
-        v: {
-            ok -> part = it
-            err -> part = ''
-            nil -> part = ''
+        c0 == 91 && c1 == 93 -> {
+            part = ''
+            v = elem.slice-bytes(2, en).to-str()
+            v: {
+                ok -> part = it
+
+                err -> part = ''
+
+                nil -> part = ''
+            }
+            inner = ps-mk-infer-slice-node(t, part)
+            inner <= 0 -> {
+                inner = ast.add(t, asp.K-NAMED-TYPE)
+                ast.set-slot(t, inner, 0, ast.put-str(t, part))
+                ast.set-slot(t, inner, 1, ast.put-str(t, 'true'))
+            }
+            r = ast.add(t, asp.K-SLICE-TYPE)
+            ast.set-slot(t, r, 0, ast.put-str(t, 'true'))
+            ast.kid-add(t, r, inner)
         }
-        inner = ps-mk-infer-slice-node(t, part)
-        inner <= 0 -> {
-            inner = ast.add(t, asp.K-NAMED-TYPE)
-            ast.set-slot(t, inner, 0, ast.put-str(t, part))
-            ast.set-slot(t, inner, 1, ast.put-str(t, 'true'))
+
+        -> {
+            r = ast.add(t, asp.K-NAMED-TYPE)
+            ast.set-slot(t, r, 0, ast.put-str(t, elem))
+            ast.set-slot(t, r, 1, ast.put-str(t, 'true'))
         }
-        r = ast.add(t, asp.K-SLICE-TYPE)
-        ast.set-slot(t, r, 0, ast.put-str(t, 'true'))
-        ast.kid-add(t, r, inner)
-    }
-    -> {
-        r = ast.add(t, asp.K-NAMED-TYPE)
-        ast.set-slot(t, r, 0, ast.put-str(t, elem))
-        ast.set-slot(t, r, 1, ast.put-str(t, 'true'))
-    }
     }
 }
 
@@ -6901,7 +7089,9 @@ ps-idx-elem-of = (ty str) (r str) {
             r = ''
             v_r: {
                 ok -> r = it
+
                 err -> r = ''
+
                 nil -> r = ''
             }
         }
@@ -6924,7 +7114,9 @@ ps-idx-elem-of = (ty str) (r str) {
                     r = ''
                     v_r: {
                         ok -> r = it
+
                         err -> r = ''
+
                         nil -> r = ''
                     }
                     go = false
@@ -6998,7 +7190,9 @@ ps-elem-arr-size = (e str) (r str) {
             r = ''
             v_r: {
                 ok -> r = it
+
                 err -> r = ''
+
                 nil -> r = ''
             }
             go = false
@@ -7030,7 +7224,9 @@ ps-elem-arr-elem = (e str) (r str) {
             r = ''
             v_r: {
                 ok -> r = it
+
                 err -> r = ''
+
                 nil -> r = ''
             }
             go = false
@@ -7276,6 +7472,7 @@ ps-parse-func = (t ast, p psst, name str) (idx i64) {
     ocr = p.cur-res
     p.cur-res = ps-d9-find-result(t, outs)
     ps-expect(p, tok.LBRACE); 進入 body
+
     ; s161：函式體不是外層協程組的直接語句（Go decl.go:528-531 awaitGroupDepth 歸零）。
     awy-d-save = p.awy-depth
     p.awy-depth = 0
@@ -7492,6 +7689,7 @@ ps-parse-method-func = (t ast, p psst, full-name str, recv-type str, recv-node i
     ocr = p.cur-res
     p.cur-res = ps-d9-find-result(t, outs)
     ps-expect(p, tok.LBRACE); 進入 body
+
     ; s161：方法體同函式體——協程組深度歸零（Go decl.go:528-531）。
     awy-d-save = p.awy-depth
     p.awy-depth = 0
@@ -7569,7 +7767,9 @@ ps-parse-method-func = (t ast, p psst, full-name str, recv-type str, recv-node i
     suffix = ''
     v_suffix: {
         ok -> suffix = it
+
         err -> suffix = ''
+
         nil -> suffix = ''
     }
     tl >= 5 && suffix == '-tmpl' && gnames.len() > 0 -> {
@@ -7821,6 +8021,94 @@ ps-chan-loop-body = (t ast, p psst, vname str, ie i64) (idx i64) {
     ast.kid-add(t, body, es)
     ast.set-count(t, body, 0, 1)
     idx = body
+}
+
+; s174：`pr worker(ep)` / `pr { ... }`（鏡像 Go stmt.go:2586 parseProcessSpawnStatement）。
+;
+; 語義只有兩個形狀：起一個**獨立進程**，能帶過去的只有「啟動那一刻的捕獲」與 ipc 端點。
+; 名字 / 模板 / 配置塊隨 Actor 模型退場，這裡不認識它們（Go 側報 acform01）。
+;
+; ⚠️ 本函式只做出 **Surface 節點**（`ProcessSpawnStatement{form: call|body}`），
+;   **不**做降糖 —— 降糖（pid 表、fork 序列、組尾 wait-all）屬於 Go 側
+;   LowerSurface 的工作，自舉前端的降糖層還沒建。這件事有兩個直接後果，
+;   都寫在 compiler/tests/ps-test.no 的對應用例旁：`no ast` 對含 `pr` 的檔
+;   輸出的是**降糖後**的樹，故該檔不能拿它當 oracle；h2m 側遇到這個 kind
+;   走顯式 unsup（見 h2m.no 的 K-PROCESS-SPAWN-STATEMENT 臂），所以自舉鏈
+;   在 `pr` 上是**誠實地不支持**，而不是過去那種「幽靈陳述 + unsup=0」。
+;
+; 兩個形狀互斥，所以節點的兩個 kid 槽位**都要填**：缺的那個填 0。asp 的
+;   CHILD 指令是無條件兩條（Call / Body），guard=1 表示「缺就跳過」，而
+;   `ast.kid-at` 對 0 回 0 ⇒ 填 0 正好讓它跳過。只 push 一個 kid 會讓第二條
+;   CHILD 讀到**下一個節點的第一個 kid** —— 整棵樹從這裡起錯位。
+; t: 輸入
+; p: 輸入
+; idx: 節點索引
+ps-parse-process-spawn = (t ast, p psst) (idx i64) {
+    pr-pos = p.pos
+
+    ; 組外一條（Go 同文案同碼 acgrp01a）。自舉側不中斷解析：Go 也是
+    ;   saveError 後照常建節點，形狀要保住才能讓 dump 對得上。
+    p.awy-depth == 0 -> ps-error-at(p, pr-pos, '\'pr\' starts a process and is only allowed inside an \'awy { ... }\' group', 'acgrp01a')
+    ps-bump(p); 消費 pr
+
+    ; 形狀先擷取再分支：`ps-parse-block` / `ps-parse-expr-prec` 都會推進 p.pos，
+    ;   分支條件若現場再讀，就會問到**已經被吃掉的** token（co 的 is-blk 同此教訓）。
+    ;   三個分支互斥：`{ cond -> … }` 不帶裸 `->` 兜底臂時是若干独立 if，不是
+    ;   if/else 鏈 —— 條件寫成重疊的，兩個臂都會跑。
+    is-blk = ps-peek(p) == tok.LBRACE
+    is-call = ps-peek(p) == tok.IDENT && (ps-peek-at(p, 1) == tok.LPAREN || ps-peek-at(p, 1) == tok.DOT)
+
+    ; ① `pr { ... }`：塊正文是一個獨立函數體，組深度歸零（與 `co { ... }` 一致）。
+    is-blk == 1 -> {
+        ps-bump(p); 消費 {
+        save-depth = p.awy-depth
+        p.awy-depth = 0
+        body = ps-parse-block(t, p)
+        p.awy-depth = save-depth
+        ps-peek(p) == tok.RBRACE -> ps-bump(p); 吃 }
+
+        ; 父節點必須**最後** add：`ast.add` 記下的 kid0 是當下 kids[] 的長度，
+        ;   先 add 父再建子，kid0 就指向別人的孩子（co 那段 §156 的同一條教訓）。
+        idx = ast.add(t, asp.K-PROCESS-SPAWN-STATEMENT)
+        ast.set-slot(t, idx, 0, ast.put-str(t, 'body'))
+        ast.kid-add(t, idx, 0); Call 槽缺席
+        ast.kid-add(t, idx, body)
+    }
+
+    ; ② `pr f(args...)`：必須是一條呼叫。先用兩個 token 判形狀，把舊形態
+    ;   （`pr h { ... }` / `pr w pool { ... }`）擋在表達式解析之前 —— 否則
+    ;   `pr h { it.meta = ... }` 會被當結構體字面量，報出「expected field name」
+    ;   這種離題很遠的錯誤。
+    is-blk == 0 && is-call == 1 -> {
+        call = ps-parse-expr-prec(t, p, 0); 內層呼叫運算式（LOWEST）
+        idx = ast.add(t, asp.K-PROCESS-SPAWN-STATEMENT)
+        ast.set-slot(t, idx, 0, ast.put-str(t, 'call'))
+
+        ; 兩個 CHILD 槽位**都要填**：asp 對 ProcessSpawnStatement 固定兩條
+        ;   CHILD 指令（Call / Body），`ast.kid-at` 對 0 回 0 ⇒ guard=1 讓它
+        ;   跳過。少填一個，第二條 CHILD 就會讀到下一個節點的第一個 kid。
+        ast.kid-add(t, idx, call); CHILD=Call
+        ast.kid-add(t, idx, 0); CHILD=Body 缺席
+
+        ; 形狀對不上（`pr x`、`pr x[0]`）：節點留下、槽位已填，只補一條診斷。
+        ;   與 Go 的「報 acform01 + 回 nil」不同 —— 自舉側回 0 會讓整條陳述
+        ;   消失，dump 的行數就對不上了。
+        call <= 0 || ast.kind-at(t, call) != asp.K-CALL-EXPRESSION -> ps-error-at(p, pr-pos, '\'pr\' starts a process and takes a call or a block: write \'pr worker(ep)\' or \'pr { ... }\'', 'acform01')
+    }
+
+    ; ③ 其餘形狀（`pr h { ... }` / `pr w pool { ... }` 這些隨 Actor 退場的舊形態）：
+    ;   兩個形狀都不成立 ⇒ 只報形狀錯，並把整行殘餘吃掉。
+    is-blk == 0 && is-call == 0 -> {
+        idx = ast.add(t, asp.K-PROCESS-SPAWN-STATEMENT)
+        ast.set-slot(t, idx, 0, ast.put-str(t, 'call'))
+        ast.kid-add(t, idx, 0)
+        ast.kid-add(t, idx, 0)
+        ps-error-at(p, pr-pos, '\'pr\' starts a process and takes a call or a block: write \'pr worker(ep)\' or \'pr { ... }\'', 'acform01')
+
+        ; 防呆前進：形狀不認識時至少把 `pr` 之後的殘餘吃掉一格，避免
+        ;   ps-parse-stmt 之外的外層進度守則把整行再拆一遍。
+        ps-peek(p) != tok.NEWLINE && ps-peek(p) != tok.RBRACE && ps-peek(p) != tok.EOF -> ps-bump(p)
+    }
 }
 
 ; s149：`<- ch: { arms }` 接收迴圈脫糖（鏡像 Go parseChanRecvSugar，chan.go:91-131）。
@@ -8606,18 +8894,15 @@ ps-mk-standalone-if = (t ast, p psst, cond i64) (idx i64) {
             k = ix.inc(k)
         }
         ps-peek-at(p, k) == tok.RARROW -> {
+
             ; s173（d6）：對齊 Go parseBlockStatement 迴圈開頭的裸 else 收緊規則
             ;   （stmt.go:2584-2620）——換行 `->` 續接仍然摺疊，但必須記一條 ERROR：
             ;   單臂用 k3r7mbqd；上游還有兄弟裸 if（臂只綁最近一條、其餘靜默被忽略）
             ;   用 m7vq3xrt 並點名被忽略的臂數。位置取【該 `->` token】。
             arms-before = p.bare-run
             arrow-pos = p.pos + k
-            arms-before > 0 -> ps-error-at(p, arrow-pos,
-                'bare \'->\' else arm outside an if-group binds only the nearest \'cond ->\' arm; the ' + arms-before.to-str() + ' \'cond ->\' arm(s) above are ignored — wrap all of them in an if-group { ... } so the \'->\' is a real fallback arm',
-                'm7vq3xrt')
-            arms-before == 0 -> ps-error-at(p, arrow-pos,
-                'an else arm (\'->\' on its own line) must live inside an if-group; wrap the \'cond ->\' arm and this \'->\' in { ... } (a lone \'cond ->\' without else may stay ungrouped)',
-                'k3r7mbqd')
+            arms-before > 0 -> ps-error-at(p, arrow-pos, 'bare \'->\' else arm outside an if-group binds only the nearest \'cond ->\' arm; the ' + arms-before.to-str() + ' \'cond ->\' arm(s) above are ignored — wrap all of them in an if-group { ... } so the \'->\' is a real fallback arm', 'm7vq3xrt')
+            arms-before == 0 -> ps-error-at(p, arrow-pos, 'an else arm (\'->\' on its own line) must live inside an if-group; wrap the \'cond ->\' arm and this \'->\' in { ... } (a lone \'cond ->\' without else may stay ungrouped)', 'k3r7mbqd')
             m = 0
             (m < k) {
                 ps-bump(p); 跳過 NEWLINE/SEMI trivia
@@ -8913,6 +9198,7 @@ ps-direct-double = (p psst) (yes i64) {
     yes = 0
     i = p.pos
     done = false
+
     ; s156：Go 的 p.look 會【完全跳過】COMMENT（buffer.go:49-63 的 continue 不計數），
     ;   故 match.go:454-466 的 seenComment 分支在 token 流上是死碼——註釋（含同行
     ;   `-> {; 確保` 與獨立一行）不影響直接雙層判定。舊碼把 COMMENT 并入 seen-cmt
@@ -8983,6 +9269,7 @@ ps-arm-blk-match = (p psst) (yes i64) {
             i + 2 < p.toks.len() -> {
                 t2 = ps-tok-typ(p, i + 2)
             }
+
             ; s155：DOT 起首臂體——鏡像 Go classifyBlockAtCurrent（parser.go:834-879）：
             ;   `.f =` 賦值 ⇒ 普通區塊；`.m(` 呼叫 ⇒ 自 LPAREN 起平衡掃描 38 token，
             ;   其間出現 depth-0 `->` 才是 match 臂；RPAREN/RBRACE/NEWLINE/EOF 先觸則排除。
@@ -8997,30 +9284,35 @@ ps-arm-blk-match = (p psst) (yes i64) {
                     (m < p.toks.len() && m < i + 40 && ! stop) {
                         tt = ps-tok-typ(p, m)
                         {
-                        tt == tok.LPAREN || tt == tok.LBRACE || tt == tok.LBRACKET -> depth = ix.inc(depth)
-                        tt == tok.RPAREN || tt == tok.RBRACKET -> {
-                            depth == 0 -> {
-                                excl = 1
+                            tt == tok.LPAREN || tt == tok.LBRACE || tt == tok.LBRACKET -> depth = ix.inc(depth)
+
+                            tt == tok.RPAREN || tt == tok.RBRACKET -> {
+                                depth == 0 -> {
+                                    excl = 1
+                                    stop = true
+                                }
+
+                                depth > 0 -> depth = ix.dec(depth)
+                            }
+
+                            tt == tok.RBRACE -> {
+                                depth == 0 -> {
+                                    excl = 1
+                                    stop = true
+                                }
+                            }
+
+                            tt == tok.RARROW && depth == 0 -> {
+                                excl = 0
                                 stop = true
                             }
-                            depth > 0 -> depth = ix.dec(depth)
-                        }
-                        tt == tok.RBRACE -> {
-                            depth == 0 -> {
-                                excl = 1
-                                stop = true
+
+                            tt == tok.NEWLINE || tt == tok.EOF -> {
+                                depth == 0 -> {
+                                    excl = 1
+                                    stop = true
+                                }
                             }
-                        }
-                        tt == tok.RARROW && depth == 0 -> {
-                            excl = 0
-                            stop = true
-                        }
-                        tt == tok.NEWLINE || tt == tok.EOF -> {
-                            depth == 0 -> {
-                                excl = 1
-                                stop = true
-                            }
-                        }
                         }
                         m = ix.inc(m)
                     }
@@ -9140,9 +9432,13 @@ t3 == tok.FLOAT || t3 == tok.CHAR || t3 == tok.REGEX || t3 == tok.LBRACKET || t3
 
             t2 == tok.IDENT || t2 == tok.NIL -> {
                 t3 == tok.RARROW -> yes = 1
+
                 t3 == tok.NEWLINE || t3 == tok.RBRACE || t3 == tok.HASH-LBRACE -> yes = 0
+
                 t3 == tok.ASSIGN -> yes = 0
+
                 t3 == tok.COMMA -> yes = 0
+
                 t3 != tok.RARROW && t3 != tok.NEWLINE && t3 != tok.RBRACE && t3 != tok.HASH-LBRACE &&
 t3 != tok.ASSIGN && t3 != tok.COMMA -> {
                     j = i + 3
@@ -9168,7 +9464,7 @@ t3 != tok.ASSIGN && t3 != tok.COMMA -> {
                             yes = 0
                             decided = true
                         }
-                        decided == false -> j = ix.inc(j)
+                        ! decided -> j = ix.inc(j)
                     }
                 }
             }
@@ -9268,6 +9564,7 @@ ps-parse-bare-match = (t ast, p psst) (res i64) {
                 ps-bump(p)
                 wild = 1
             }
+
             ; s173（b2）：對齊 Go parseExpression 的 default 分支——臂條件位的
             ;   ELSE／ELIF 等未識別關鍵字被【靜默跳過】（nextToken 後回 nil），
             ;   不報錯、也【不】繼續解析其後運算式。故 `{ n == 1 -> 10 else -> 0 }`
@@ -9641,6 +9938,7 @@ ps-empty-brace-block = (p psst) (r i64) {
     r = 0
 
     ps-tok-typ(p, p.pos) == tok.LBRACE -> {
+
         #{overflow=wrap}
         i = p.pos + 1
         go = true
@@ -9686,6 +9984,7 @@ ps-parse-brace-stmt = (t ast, p psst) (idx i64) {
     ;   isCountedLoopBlockFirst 先測）。閘門為純前視、不消費 token ⇒ 不過則零副作用落原路徑。
     s57-count-blockfirst-p(p) == 1 -> idx = s57-parse-count-loop-blockfirst(t, p)
     idx == 0 -> ps-bm-scan(p) == 1 -> {
+
         ; s165：本支為【推測性】裸 match 嘗試——失败時整段還原、改由普通 block
         ;   重解析（下支）。猜測期間若遇到缺 option 結果的 `?=`（l86f91me）而
         ;   最終還原，該訊息必須一併丟棄：實體可能是 BlockMatchStatement（主體
@@ -9704,6 +10003,7 @@ ps-parse-brace-stmt = (t ast, p psst) (idx i64) {
         }
     }
     idx == 0 -> {
+
         ; s151（D9）：`{ subject }: { arms }` 的主體 block 屬 BlockMatchStatement 子樹，
         ;   skipSugarExpand 的 walk 不 descend（lowering.go:373-376）⇒ 主體內的 Target 形
         ;   ?= 不降糖。以 ps-bm-tail-p 前視（與下方活判同口徑）短期置 p.bm-body。
@@ -9776,7 +10076,9 @@ ps-d9-opt-inner = (ty str) (r str) {
             r = ''
             v: {
                 ok -> r = it
+
                 err -> r = ''
+
                 nil -> r = ''
             }
         }
@@ -9815,7 +10117,9 @@ ps-d9-elem = (ty str) (r str) {
                     r = ''
                     v: {
                         ok -> r = it
+
                         err -> r = ''
+
                         nil -> r = ''
                     }
                 }
@@ -9833,7 +10137,9 @@ ps-d9-elem = (ty str) (r str) {
                             r = ''
                             v: {
                                 ok -> r = it
+
                                 err -> r = ''
+
                                 nil -> r = ''
                             }
                             go = false
@@ -9849,7 +10155,9 @@ ps-d9-elem = (ty str) (r str) {
             s4 = ''
             v4: {
                 ok -> s4 = it
+
                 err -> s4 = ''
+
                 nil -> s4 = ''
             }
             s4 == 'vec[' -> {
@@ -9857,7 +10165,9 @@ ps-d9-elem = (ty str) (r str) {
                 se = ''
                 ve: {
                     ok -> se = it
+
                     err -> se = ''
+
                     nil -> se = ''
                 }
                 se == ']' -> {
@@ -9865,7 +10175,9 @@ ps-d9-elem = (ty str) (r str) {
                     r = ''
                     v: {
                         ok -> r = it
+
                         err -> r = ''
+
                         nil -> r = ''
                     }
                 }
@@ -10003,7 +10315,9 @@ ps-d9-str-int = (s str) (r i64) {
     v = s.to-i64()
     v: {
         ok -> r = it
+
         err -> r = -1
+
         nil -> r = -1
     }
 }
@@ -10042,19 +10356,24 @@ ps-d9-composite-zero = (t ast, ty str) (idx i64) {
         v = ty.slice-bytes(1, end).to-str()
         v: {
             ok -> inner = it
+
             err -> inner = ''
+
             nil -> inner = ''
         }
         v2 = ty.slice-bytes(end + 1, n).to-str()
         v2: {
             ok -> rest = it
+
             err -> rest = ''
+
             nil -> rest = ''
         }
     }
 
     {
         inner == '' -> {
+
             ; []T ⇒ 空 ArrayLiteral（WasSliceLiteral）
             idx = ast.add(t, asp.K-ARRAY-LITERAL)
             ast.set-slot(t, idx, 0, ast.put-str(t, '0'))
@@ -10090,6 +10409,7 @@ ps-d9-composite-zero = (t ast, ty str) (idx i64) {
         }
 
         -> {
+
             ; [K]V ⇒ 空 MapLiteral（MapType 缺席）
             idx = ast.add(t, asp.K-MAP-LITERAL)
             ast.set-slot(t, idx, 0, ast.put-str(t, '0'))
@@ -10190,7 +10510,9 @@ ps-d9-map-base = (ty str) (r i64) {
                 inner = ''
                 v: {
                     ok -> inner = it
+
                     err -> inner = ''
+
                     nil -> inner = ''
                 }
                 inner != '' && ps-d9-str-int(inner) < 0 -> r = 1
@@ -10622,6 +10944,7 @@ ps-bm-tail-p = (p psst) (yes i64) {
     (done == false && i < p.toks.len() && i - p.pos < 200000) {
         tt = ps-tok-typ(p, i)
         tt == tok.EOF -> done = true
+
         ; s151：`#{…}` 註解群組的開頭是 HASH-LBRACE（非 LBRACE），但其結尾仍是
         ;   RBRACE；漏算會使深度失衡、提早撞 0 而誤判無 `: {` 尾（link.no 實測）。
         tt == tok.LBRACE || tt == tok.HASH-LBRACE -> depth = ix.inc(depth)
@@ -10752,8 +11075,10 @@ ps-d9-generic = (t ast, p psst, ua i64, ovf str) (res i64) {
     d = ast.nd-at(t, ua)
     target = ast.kid-at(t, d.kid0)
     value = ast.kid-at(t, d.kid0 + 1)
+
     ; __unwrap_<line>（行號取 `?=` token，Go fmt.Sprintf("__unwrap_%d", tok.Line)）
     nm = '__unwrap_' - (p.d9-tok / 16777216).to-str()
+
     ; s172：tmpType／elemType 推斷（lowering.go:6856-6955）。ps-d9-rhs-inner 已
     ;   鏡像 Go 的 Infix→i64、Index→StripOptionRaw(elem)、Identifier→option 內層；
     ;   CallExpression 回 ''（SUT 無函式回傳型別表），留 residual。
@@ -10929,6 +11254,7 @@ ps-parse-type = (t ast, p psst) (idx i64) {
             handled = 1
             ps-bump(p); 消費 [
             sz = ps-parse-expr(t, p); 尺寸 IntegerLiteral / Identifier（泛型 n）
+
             ; s140：str-type（參數／回傳值型別走 Go buildType 字串路徑）時，Go 的
             ;   tyPool.Parse 對數字尺寸不填 LenText ⇒ type.go:1773 的 Raw 為空 ⇒
             ;   印 {value: N} 而【無 raw】；let 明示型別走 token 解析（stmt.go:1214
@@ -11005,6 +11331,7 @@ ps-parse-typedecl = (t ast, p psst, name str) (idx i64) {
 
         ; 裸形：型別後為陳述邊界 ⇒ LetStatement{name, type, value:0 佔位}
         (hd == tok.NEWLINE || hd == tok.RBRACE || hd == tok.EOF || hd == tok.SEMICOLON || hd == tok.COMMENT) -> {
+
             ; s149：裸通道宣告合成 `= with-cap(0)`（Go synthesizeChanInit，stmt.go:1542）——
             ;   零值通道句柄為 null，随後的 `ch <- v` 會中止行程。
             ; s156：【先建 Value 子樹，再建立 LetStatement 並連續附加 ty／value】。
@@ -12080,6 +12407,7 @@ ps-parse-enum-def = (t ast, p psst, name str, kind i64) (idx i64) {
                         ps-bump(p); 消費欄位名（或裸型別名）
                         tyi = 0
                         nt = ps-peek(p)
+
                         ; s149：型別起點補 CHAN（标签列舉的 `name chan[T]` 欄）
                         nt == tok.IDENT || nt == tok.QUESTION || nt == tok.LBRACKET || nt == tok.CHAN -> tyi = ps-parse-type(t, p)
                         fns.push(fname)
@@ -12265,6 +12593,7 @@ ps-parse-param = (t ast, p psst) (idx i64) {
     ; s149：再補 CHAN——`ch chan[T]` 的型別起點（Go type.go:1484/1559 同列）。
     nxt.typ == tok.IDENT || nxt.typ == tok.QUESTION || nxt.typ == tok.LBRACKET || nxt.typ == tok.MUL || nxt.typ == tok.STAR-STAR || nxt.typ == tok.AND || nxt.typ == tok.CHAN -> {
         p.last-tp = p.pos; s51：记下型別起始 token，供回传值签名克隆重解析
+
         ; s140：參數／回傳值型別对应 Go buildType（decl.go:352／1853）——數字陣列尺寸
         ;   的 IntegerLiteral 不印 raw；let 明示型別（stmt.go:1214）不在此模式。
         sv-str-ty = p.str-type
@@ -12320,6 +12649,7 @@ ps-parse-block = (t ast, p psst) (idx i64) {
     old-mat = p.in-match
     p.in-blk = 1
     p.in-match = 0
+
     ; s173（d6）：巢狀區塊各算自己的裸 if 游程——保存／還原外層，避免內層汙染。
     old-bare-run = p.bare-run
     old-sif-node = p.sif-node
@@ -12348,6 +12678,7 @@ ps-parse-block = (t ast, p psst) (idx i64) {
             p.rw-doc = 0; ⚠️ 用後即清（同上）
             stmts.push(s)
             prev = s
+
             ; s173（d6）：更新裸 if 游程（Go bareIfRunStart）——僅「ExpressionStatement
             ;   首子 == 最近宣言層裸 if」計入；其餘（含 let/賦值 RHS 的 IfExpression）
             ;   一律截斷游程。換行 `-> else` 續接時讀此值決定 k3r7mbqd／m7vq3xrt。
@@ -12683,7 +13014,9 @@ ps-tv-recv-elem = (ty str) (r str) {
             part = ''
             v_part: {
                 ok -> part = it
+
                 err -> part = ''
+
                 nil -> part = ''
             }
             r = ps-idx-elem-d(part)
@@ -12964,6 +13297,7 @@ tk0.lit != 'ok' && tk0.lit != 'err' && tk0.lit != 'nil' && ps-enum-row(p, st0, t
                         pat = ps-parse-expr-prec(t, p, 0)
                         ps-expect(p, tok.RPAREN)
                     }
+
                     ; s145：mo-s 命中時不再走通用 expr 解析（型樣已由 helper 消費）
                     case-a == 0 && case-b == 0 && rawc == 0 && typ-arm == 0 && mo-s == '' -> pat = ps-parse-expr-prec(t, p, 0)
                 }
@@ -12991,7 +13325,9 @@ tk0.lit != 'ok' && tk0.lit != 'err' && tk0.lit != 'nil' && ps-enum-row(p, st0, t
                 elem = ''
                 v_elem: {
                     ok -> elem = it
+
                     err -> elem = ''
+
                     nil -> elem = ''
                 }
             }
@@ -13164,6 +13500,7 @@ tk0.lit != 'ok' && tk0.lit != 'err' && tk0.lit != 'nil' && ps-enum-row(p, st0, t
             ;   暫登進 vt: 而多推。出臂體時 truncate 回推入前長度。
             ab-save = p.ab-n.len()
             bname != '' -> p.ab-n.push(bname)
+
             ; s154：隱式 `it`（bname=='' 且本臂有 payload 型別 bt）同屬臂綁定，
             ;   一併壓入——其 vt: 暫登值不得用於接收器型別解析（同 Go 解析期
             ;   查不到 arm binding 的口徑）。
@@ -13631,6 +13968,7 @@ tk0.lit != 'ok' && tk0.lit != 'err' && tk0.lit != 'nil' && ps-enum-row(p, st0, t
 ; s: 輸入
 ; r: 結果字串
 ps-ovf-unopt = (s str) (r str) {
+
     ; 非 option 必須原式回傳（舊版 r='' 使 bigint 家族永不命中 ps-ovf-cls）。
     r = s
     s.len-bytes() == 0 -> return
@@ -13762,6 +14100,7 @@ ps-ovf-put = (p psst, fn str, nm str, ty str) {
 ;   0=非 option（如 `%` / 呼叫回傳），1=已因溢出捕获成 ?T。
 ; 用於判斷 ctl 的 ovf-int-default 抑制是否延續到後繼再賦值。
 ps-ovf-seen-get = (p psst, fn str, nm str) (r i64) {
+
     ; s176e：ps-ht-get 本身就是「取值、缺鍵回 -1」；存的值只有 0/1，
     ;   直接採用即可（s176d 曾誤把回傳值當 slot 索引再 at-i，導致
     ;   set(1) 後 get 读到别的槽而回 0，二次賦值不再抑制）。
@@ -13779,6 +14118,7 @@ ps-ovf-seen-set = (p psst, fn str, nm str, v i64) {
 ps-ovf-og-get = (p psst, fn str, nm str) (r i64) {
     r = ps-ht-get(p, 'og:' - fn - ' ' - nm)
 }
+
 ps-ovf-og-set = (p psst, fn str, nm str, v i64) {
     ps-ht-put(p, 'og:' - fn - ' ' - nm, v)
 }
@@ -13863,18 +14203,25 @@ ps-ovf-val-type = (t ast, p psst, fn str, e i64) (r str) {
     d = ast.nd-at(t, u)
     {
         d.kind == asp.K-INTEGER-LITERAL -> r = 'i64'
+
         d.kind == asp.K-FLOAT-LITERAL -> r = 'f64'
+
         d.kind == asp.K-STRING-LITERAL -> r = 'str'
+
         d.kind == asp.K-CHAR-LITERAL -> r = 'char'
+
         d.kind == asp.K-BOOLEAN-LITERAL -> r = 'bool'
+
         d.kind == asp.K-IDENTIFIER -> {
             r = ps-ovf-get(p, fn, ast.str-at(t, d.s0))
         }
+
         d.kind == asp.K-PREFIX-EXPRESSION -> {
             op = ast.str-at(t, d.s0)
             op == '!' -> r = 'bool'
             op != '!' -> r = ps-ovf-val-type(t, p, fn, ast.kid-at(t, d.kid0))
         }
+
         d.kind == asp.K-INFIX-EXPRESSION -> {
             op = ast.str-at(t, d.s0)
             op == '==' -> r = 'bool'
@@ -13910,8 +14257,11 @@ ps-ovf-val-type = (t ast, p psst, fn str, e i64) (r str) {
                 ps-ovf-bits(lt) == 1 -> r = lt
             }
         }
+
         d.kind == asp.K-DOT-EXPRESSION -> r = ps-ovf-dot-ty(t, p, fn, u)
+
         d.kind == asp.K-CALL-EXPRESSION -> {
+
             ; s176e：內建／跨模組字串回傳函式補斷（mirror inferExprType 的
             ;   BuiltinMethodList 與 char-to-str… 清單）。無這層時
             ;   `s = format(...)` 推斷落空 ⇒ s 被當成有號整數 ⇒ 後續
@@ -13945,9 +14295,11 @@ ps-ovf-val-type = (t ast, p psst, fn str, e i64) (r str) {
                     return
                 }
             }
+
             ; 呼叫回傳型別＝Function 節點的型別（`.sin()` 等原型方法靠 dot-ty 映射）。
             r = ps-ovf-val-type(t, p, fn, ast.kid-at(t, d.kid0))
         }
+
         -> r = ps-infer-type(t, u)
     }
 }
@@ -13963,6 +14315,7 @@ ps-ovf-val-type = (t ast, p psst, fn str, e i64) (r str) {
 ps-ovf-infer-let = (t ast, p psst, fn str, nm str, val i64) {
     val <= 0 -> return
     d = ast.nd-at(t, val)
+
     ; s176g：标记「點呼叫來源」供 `-` 拼接保守判定使用（見 ps-ovf-og-*）。
     d.kind == asp.K-CALL-EXPRESSION -> {
         cfq = ast.kid-at(t, d.kid0)
@@ -13974,6 +14327,7 @@ ps-ovf-infer-let = (t ast, p psst, fn str, nm str, val i64) {
         ty.len-bytes() > 0 -> ps-ovf-put(p, fn, nm, ty)
         return
     }
+
     ; bigint 家族呼叫（mirror inferBigintCallType 的 bigint.* 前綴路徑）：
     ;   `acc = bigint.zero()` 未標註時推斷落空會保守當整數 ⇒ `acc * radix`
     ;   被誤報（src/std/txt.no:2240/2242 實例）。
@@ -13989,6 +14343,7 @@ ps-ovf-infer-let = (t ast, p psst, fn str, nm str, val i64) {
             }
         }
         cd.kind == asp.K-DOT-EXPRESSION -> {
+
             ; bigint.zero()／bigint.from-i64() 等（Function 為 dot 形式）
             rc = ast.kid-at(t, cd.kid0)
             rd = ast.nd-at(t, rc)
@@ -14007,6 +14362,7 @@ ps-ovf-infer-let = (t ast, p psst, fn str, nm str, val i64) {
                 }
             }
         }
+
         ; 非 bigint 呼叫（如 `.sin()`）續走 ps-ovf-val-type，才有型別可登。
         bghit == 1 -> return
     }
@@ -14029,6 +14385,7 @@ ps-ovf-infer-let = (t ast, p psst, fn str, nm str, val i64) {
 
         -> 0
     }
+
     ; 確定非整數家族才登記（nonInt 表／bigint／f32-f64／陣列切片前綴），
     ;   與 Go registerInferredNonIntLet 的最終登錄閘門同口徑。
     cls = ps-ovf-cls(inf)
@@ -14054,6 +14411,7 @@ ps-ovf-decl-iter = (t ast, p psst, fn str, ie i64) {
     re = ast.kid-at(t, d.kid0 + 1)
     et = ''
     ast.str-at(t, d.s2) == 'true' -> {
+
         ; 通道接收迴圈
         rd = ast.nd-at(t, re)
         re > 0 -> {
@@ -14084,6 +14442,7 @@ ps-ovf-decl-iter = (t ast, p psst, fn str, ie i64) {
         }
         return
     }
+
     ; 非 chan：str 字面或 str 識別字 ⇒ char
     re > 0 -> {
         rd = ast.nd-at(t, re)
@@ -14135,6 +14494,7 @@ ps-ovf-decl = (t ast, p psst, fn str, s i64) {
         }
 
         d.kind == asp.K-FUNCTION-DEFINITION -> {
+
             ; 巢狀函式本體的 let 併入【外層】表（Go 污染行為，刻意沿用）
             b = ps-ovf-fd-body(t, s)
             b > 0 -> ps-ovf-decl-blk(t, p, fn, b)
@@ -14172,21 +14532,27 @@ ps-ovf-annotated = (t ast, s i64) (r i64) {
         d.kind == asp.K-LET-STATEMENT -> {
             ast.str-at(t, d.s6).len-bytes() > 0 -> r = 1
         }
+
         d.kind == asp.K-FOR-STATEMENT -> {
             ast.str-at(t, d.s2).len-bytes() > 0 -> r = 1
         }
+
         d.kind == asp.K-MULTI-ASSIGN-STATEMENT -> {
             ast.str-at(t, d.s1).len-bytes() > 0 -> r = 1
         }
+
         d.kind == asp.K-FUNCTION-DEFINITION -> {
             ast.str-at(t, d.s4).len-bytes() > 0 -> r = 1
         }
+
         d.kind == asp.K-EXPRESSION-STATEMENT -> {
             ast.str-at(t, d.s0).len-bytes() > 0 -> r = 1
         }
+
         d.kind == asp.K-RETURN-STATEMENT -> {
             ast.str-at(t, d.s0).len-bytes() > 0 -> r = 1
         }
+
         -> _
     }
 }
@@ -14277,10 +14643,12 @@ ps-ovf-dot-base = (t ast, p psst, fn str, rc i64) (r str) {
             nm == 'self' -> r = ps-ovf-get(p, fn, 'self')
             nm != 'self' -> r = ps-ovf-get(p, fn, nm)
         }
+
         rd.kind == asp.K-DOT-EXPRESSION -> {
             bt = ps-ovf-dot-base(t, p, fn, ast.kid-at(t, rd.kid0))
             bt.len-bytes() > 0 -> r = ps-struct-field-type(p, bt, ast.str-at(t, rd.s0))
         }
+
         -> _
     }
 }
@@ -14394,11 +14762,17 @@ ps-ovf-operand = (t ast, p psst, fn str, e i64) (r i64) {
     d = ast.nd-at(t, u)
     {
         d.kind == asp.K-INTEGER-LITERAL -> r = 1
+
         d.kind == asp.K-FLOAT-LITERAL -> r = 0
+
         d.kind == asp.K-STRING-LITERAL -> r = 0
+
         d.kind == asp.K-CHAR-LITERAL -> r = 0
+
         d.kind == asp.K-BOOLEAN-LITERAL -> r = 0
+
         d.kind == asp.K-REGEX-LITERAL -> r = 0
+
         d.kind == asp.K-PREFIX-EXPRESSION -> {
             r = 0
             op = ast.str-at(t, d.s0)
@@ -14409,6 +14783,7 @@ ps-ovf-operand = (t ast, p psst, fn str, e i64) (r i64) {
                 }
             }
         }
+
         d.kind == asp.K-INFIX-EXPRESSION -> {
             r = 1
             lk = ps-ovf-operand(t, p, fn, ast.kid-at(t, d.kid0))
@@ -14416,12 +14791,15 @@ ps-ovf-operand = (t ast, p psst, fn str, e i64) (r i64) {
             lk == 0 -> r = 0
             rk == 0 -> r = 0
         }
+
         d.kind == asp.K-IDENTIFIER -> {
             r = ps-ovf-cls(ps-ovf-get(p, fn, ast.str-at(t, d.s0)))
         }
+
         d.kind == asp.K-DOT-EXPRESSION -> {
             r = ps-ovf-cls(ps-ovf-dot-ty(t, p, fn, u))
         }
+
         -> r = 1
     }
 }
@@ -14448,6 +14826,7 @@ ps-ovf-expr = (t ast, p psst, fn str, e i64, ln i64, out []str) {
             hit > 0 -> {
                 lk = ps-ovf-operand(t, p, fn, ast.kid-at(t, d.kid0))
                 rk = ps-ovf-operand(t, p, fn, ast.kid-at(t, d.kid0 + 1))
+
                 ; s176g：`ident - ident` 且兩側皆無型別、至少一側來自點呼叫
                 ;   ⇒ 保守當字串拼接（見 ps-ovf-og-*）。
                 amb = 0
@@ -14610,6 +14989,7 @@ ps-ovf-stmt = (t ast, p psst, fn str, s i64, ln i64, out []str) {
     d = ast.nd-at(t, s)
     dk = d.kind
     dk == asp.K-FUNCTION-DEFINITION -> {
+
         ; s176b：未特化泛型模板不報（ctl 走訪前已移除）
         ps-ovf-tmpl-skip(p, ast.str-at(t, d.s0)) == 1 -> return
 
@@ -14633,6 +15013,7 @@ ps-ovf-stmt = (t ast, p psst, fn str, s i64, ln i64, out []str) {
             tn > 0 -> ty = ast.type-string(t, tn)
             ty.len-bytes() > 0 -> {
                 ty.starts-with('?') -> return
+
                 ; s176e：帶容器型別（[]T／[N]T）的陣列字面值——ctl 走查
                 ;   後的程序已被 lowering 把元素內的溢出算術捕獲成 __cap_N
                 ;   暫存（元素無法持有 option），原陳述因宣告表被補成 ?T 而
@@ -14652,37 +15033,38 @@ ps-ovf-stmt = (t ast, p psst, fn str, s i64, ln i64, out []str) {
                     dt.starts-with('?') -> return
                 }
                 dt.len-bytes() == 0 -> {
-                ; s176b：推斷綁定——右值含未標註溢出運算時 lowering 把它捕獲為
-                ;   option（?T）⇒ ctl 的 ovf-int-default 對該語句不提示
-                ;   （同一處由 ovfhndld 另行處理，本輪未實作）。以 dry-run
-                ;   復用同一走查條件，避免 predicate 與 walker 漂移。
-                ;   但 `x = expr: { … }` 糖形態的右值本身是 SurfaceMatch，
-                ;   lowering 不會將該值捕获成 option（match 已就地解包），ctl
-                ;   仍會報（見 time.no rem、tests/match.no add1 臂、xz chunk-size）。
-                v0 = ast.kid-at(t, d.kid0 + 1)
-                v0 > 0 -> {
-                    v0k = ast.nd-at(t, v0).kind
-                    pv = ps-ovf-seen-get(p, fn, nm)
-                    suppress = 0
-                    pv == 0 -> suppress = 0
-                    pv == 1 -> suppress = 1
-                    pv < 0 -> {
-                        v0k == asp.K-SURFACE-MATCH -> suppress = 0
-                        v0k != asp.K-SURFACE-MATCH -> {
-                            lv = ln
-                            lsc0 = ast.slot-at(t, s, 7)
-                            lsc0 > 0 -> lv = lsc0 / 16777216
-                            scratch []str = []
-                            ps-ovf-expr(t, p, fn, v0, lv, scratch)
-                            scratch.len() > 0 -> suppress = 1
+
+                    ; s176b：推斷綁定——右值含未標註溢出運算時 lowering 把它捕獲為
+                    ;   option（?T）⇒ ctl 的 ovf-int-default 對該語句不提示
+                    ;   （同一處由 ovfhndld 另行處理，本輪未實作）。以 dry-run
+                    ;   復用同一走查條件，避免 predicate 與 walker 漂移。
+                    ;   但 `x = expr: { … }` 糖形態的右值本身是 SurfaceMatch，
+                    ;   lowering 不會將該值捕获成 option（match 已就地解包），ctl
+                    ;   仍會報（見 time.no rem、tests/match.no add1 臂、xz chunk-size）。
+                    v0 = ast.kid-at(t, d.kid0 + 1)
+                    v0 > 0 -> {
+                        v0k = ast.nd-at(t, v0).kind
+                        pv = ps-ovf-seen-get(p, fn, nm)
+                        suppress = 0
+                        pv == 0 -> suppress = 0
+                        pv == 1 -> suppress = 1
+                        pv < 0 -> {
+                            v0k == asp.K-SURFACE-MATCH -> suppress = 0
+                            v0k != asp.K-SURFACE-MATCH -> {
+                                lv = ln
+                                lsc0 = ast.slot-at(t, s, 7)
+                                lsc0 > 0 -> lv = lsc0 / 16777216
+                                scratch []str = []
+                                ps-ovf-expr(t, p, fn, v0, lv, scratch)
+                                scratch.len() > 0 -> suppress = 1
+                            }
                         }
+                        suppress == 1 -> {
+                            ps-ovf-seen-set(p, fn, nm, 1)
+                            return
+                        }
+                        ps-ovf-seen-set(p, fn, nm, 0)
                     }
-                    suppress == 1 -> {
-                        ps-ovf-seen-set(p, fn, nm, 1)
-                        return
-                    }
-                    ps-ovf-seen-set(p, fn, nm, 0)
-                }
                 }
             }
             nm == '_' -> return
@@ -14780,30 +15162,30 @@ ps-ovf-tmpl-scan = (t ast, p psst, root i64) {
             sd = ast.nd-at(t, s)
             {
                 sd.kind == asp.K-STRUCT-DEFINITION -> {
-                nm = ast.str-at(t, sd.s0)
-                gen = 0
-                nm.ends-with('-tmpl') -> gen = 1
+                    nm = ast.str-at(t, sd.s0)
+                    gen = 0
+                    nm.ends-with('-tmpl') -> gen = 1
 
-                gen == 0 -> {
-                    k = 0
-                    (k < sd.nkid && gen == 0) {
-                        f = ast.kid-at(t, sd.kid0 + k)
-                        f > 0 -> {
-                            fd = ast.nd-at(t, f)
-                            g []str = []
-                            ps-detect-generic(t, ast.kid-at(t, fd.kid0), g)
-                            g.len() > 0 -> gen = 1
+                    gen == 0 -> {
+                        k = 0
+                        (k < sd.nkid && gen == 0) {
+                            f = ast.kid-at(t, sd.kid0 + k)
+                            f > 0 -> {
+                                fd = ast.nd-at(t, f)
+                                g []str = []
+                                ps-detect-generic(t, ast.kid-at(t, fd.kid0), g)
+                                g.len() > 0 -> gen = 1
+                            }
+
+                            k = ix.inc(k)
                         }
+                    }
+                    gen == 1 -> {
+                        acc.len-bytes() > 0 -> acc = acc - '\n'
 
-                        k = ix.inc(k)
+                        acc = acc - nm
                     }
                 }
-                gen == 1 -> {
-                    acc.len-bytes() > 0 -> acc = acc - '\n'
-
-                    acc = acc - nm
-                }
-            }
 
                 -> _
             }
@@ -14825,10 +15207,10 @@ ps-ovf-tmpl-skip = (p psst, nm str) (r i64) {
     nm.len-bytes() == 0 -> return
 
     b0 = 0
-    nm.byte(0): {
-        ok -> b0 = it
+    b0 = nm.byte(0): {
+        ok -> it
 
-        -> b0 = 0
+        -> 0
     }
     b0 == 91 -> {
         r = 1
@@ -14847,16 +15229,16 @@ ps-ovf-tmpl-skip = (p psst, nm str) (r i64) {
             }
             nl >= 0 -> {
                 v-a = rest.slice-bytes(0, nl).to-str()
-                v-a: {
-                    ok -> seg = it
+                seg = v-a: {
+                    ok -> it
 
-                    -> seg = ''
+                    -> ''
                 }
                 v-b = rest.slice-bytes(nl + 1, rest.len-bytes()).to-str()
-                v-b: {
-                    ok -> rest = it
+                rest = v-b: {
+                    ok -> it
 
-                    -> rest = ''
+                    -> ''
                 }
             }
             pf = seg - '.'

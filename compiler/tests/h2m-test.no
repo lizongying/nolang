@@ -7837,6 +7837,206 @@ test-s164-vec-reassign-gate = () {
     runner.gt(agg.unsup, 0, 's164 first-seen unannotated still gated')
 }
 
+test-s171-pr-call = () {
+    ; `pr g()` —— 調用形態：fork → 子進程分支跑 g() 再就地退出。
+    ;   ⚠️ 這裡不走降糖後的樹（自舉 parser 保留 ProcessSpawnStatement），
+    ;      正是要驗 h2m 自己把這條陳述展開。
+    src = 'g = () (r i64) {\n    r = 1\n}\nf = () (r i64) {\n    awy {\n        pr g()\n    }\n    r = 0\n}\n'
+    t = ast.make()
+    p = ps.new(src.to-bytes())
+    root = ps.parse(t, p)
+    agg = h2m.h2m-new()
+    h2m.h2m-lower-program(t, agg, root)
+    runner.eq(agg.unsup, 0, 's171 pr call form lowers clean')
+}
+
+test-s171-pr-body = () {
+    ; `pr { ... }` —— 塊形態**就地降級**到子進程分支（不提升、不算捕獲清單）。
+    ;   ⚠️ 與 Go 的差異是刻意的：Go 提升成 `__acN(caps)`，因為它要對清單做型別檢查
+    ;      （acsnap01/acfrzn01/acglb01）；自舉側沒有型別表，就地降級在語義上等價
+    ;      （fork 後子進程是 CoW 副本，讀父側局部量拿到的就是快照）。
+    ;   本用例釘兩件：乾淨產碼（unsup == 0）+ 子進程分支裡真有 PROCEXIT
+    ;   （義務 ②：沒有它就順著跑父側語句）。
+    src = 'f = () (r i64) {\n    awy {\n        pr {\n            print(1)\n        }\n    }\n    r = 0\n}\n'
+    t = ast.make()
+    p = ps.new(src.to-bytes())
+    root = ps.parse(t, p)
+    agg = h2m.h2m-new()
+    ir = h2m.h2m-lower-program(t, agg, root)
+    runner.eq(agg.unsup, 0, 's171 pr body form lowers clean')
+    runner.eq(ir.contains('@nolang_process_fork()'), 1, 's171 pr body forks')
+    runner.eq(ir.contains('@nolang_process_exit('), 1, 's171 pr body exits in place')
+}
+
+test-s171-pr-body-itid = () {
+    ; `it.id()` —— 塊形態 pr 內的**組內序號**（編譯期常量）。
+    ;   Go 走 AST 改寫（foldGroupItIDs）；自舉側在降級時直接發 OP-CONST(tid)。
+    ;   這裡驗：塊內兩個 pr 各拿到 1 / 2，且整個函數零 unsup。
+    src = 'f = () (r i64) {\n    awy {\n        pr {\n            n = it.id()\n            print(n)\n        }\n        pr {\n            n = it.id()\n            print(n)\n        }\n    }\n    r = 0\n}\n'
+    t = ast.make()
+    p = ps.new(src.to-bytes())
+    root = ps.parse(t, p)
+    agg = h2m.h2m-new()
+    ir = h2m.h2m-lower-program(t, agg, root)
+
+    ; 关键判据是 unsup == 0：修之前 `it.id()` 的接收者 `it` 既不在 names 也不在
+    ;   值位 match 栈（itv-n == 0），会落跨模组路拼成 `it.id` 查签名表 ⇒ 必然 unsup。
+    ;   零 unsup 即证明两条 pr 的块体（含 it.id）都被认领。
+    runner.eq(agg.unsup, 0, 's171 it.id in pr body lowers clean')
+    runner.eq(ir.contains('@nolang_process_waitpid('), 1, 's171 group tail reaps children')
+}
+
+test-s171-pr-body-term-gate = () {
+    ; 塊內 `return` / `break` / `continue` 必須拒收。
+    ;   Go 的塊體是**獨立函數**（`return` = 提前結束這個任務，子進程照樣在 `_exit` 退出）；
+    ;   自舉就地降級下，同一條 `return` 會從**外層函數**返回 ⇒ 子進程順著回到調用方
+    ;   繼續跑父側代碼。這是真語義分岔，寧可誠實 unsup 也不產錯碼（`ctx.nterm` 前後比對）。
+    src = 'f = () (r i64) {\n    awy {\n        pr {\n            return\n        }\n    }\n    r = 0\n}\n'
+    t = ast.make()
+    p = ps.new(src.to-bytes())
+    root = ps.parse(t, p)
+    agg = h2m.h2m-new()
+    h2m.h2m-lower-program(t, agg, root)
+    runner.gt(agg.unsup, 0, 's171 terminator in pr body gated')
+}
+
+test-s171-pr-body-own-loop = () {
+    ; 反面對照：塊體**自己開的**循環裡的 `break` 是合法用法（目標塊 id >= pblk），
+    ;   語義閘不得誤殺。這條與 term-gate 成對：一個必須拒、一個必須過。
+    src = 'f = () (r i64) {\n    awy {\n        pr {\n            k <- [0..3) {\n                k == 1 -> break\n            }\n        }\n    }\n    r = 0\n}\n'
+    t = ast.make()
+    p = ps.new(src.to-bytes())
+    root = ps.parse(t, p)
+    agg = h2m.h2m-new()
+    h2m.h2m-lower-program(t, agg, root)
+    runner.eq(agg.unsup, 0, 's171 break inside body-local loop is allowed')
+}
+
+test-s171-waitpid-nohang = () {
+    ; `process.process-waitpid(pid, options)` 的 options 是**執行期值**：
+    ;   0 = 阻塞、1 = WNOHANG（仍在跑 ⇒ -1）。舊版只收字面量 0，這裡釘住放寬後仍乾淨。
+    src = 'f = (pid i64) (r i64) {\n    r = process.process-waitpid(pid, 1)\n}\n'
+    t = ast.make()
+    p = ps.new(src.to-bytes())
+    root = ps.parse(t, p)
+    agg = h2m.h2m-new()
+    h2m.h2m-lower-program(t, agg, root)
+    runner.eq(agg.unsup, 0, 's171 waitpid accepts runtime options')
+}
+
+test-s171-proc-builtin-gate = () {
+    ; process.spawn / process-kill 這些**沒**認領的名字必須仍落跨模組路（誠實 unsup）——
+    ;   認領面一旦放寬，就會拿一個猜來的簽名發 call（錯碼）。
+    src = 'f = () (r i64) {\n    x = process.process-kill(1, 9)\n    r = x\n}\n'
+    t = ast.make()
+    p = ps.new(src.to-bytes())
+    root = ps.parse(t, p)
+    agg = h2m.h2m-new()
+    h2m.h2m-lower-program(t, agg, root)
+    runner.gt(agg.unsup, 0, 's171 unclaimed process builtin still gated')
+}
+
+test-s178-pr-timeout = () {
+
+    ; `#{timeout = <ms>}` —— deadline 落在**子進程分支**（fork 之後地址空間已分叉）。
+    ;   位置本身就是語意：寫在 fork 之前，子進程拿到的是**父側那一份**全域副本，
+    ;   父側那份在 fork 之後的修改子進程永遠看不到（反過來也一樣）。
+    ;   故三條順序斷言：fork 之後、body/exit 之前。
+    src = 'f = () (r i64) {\n    awy {\n        #{timeout = 50}\n        pr {\n            print(1)\n        }\n    }\n    r = 0\n}\n'
+    t = ast.make()
+    p = ps.new(src.to-bytes())
+    root = ps.parse(t, p)
+    agg = h2m.h2m-new()
+    ir = h2m.h2m-lower-program(t, agg, root)
+    runner.eq(agg.unsup, 0, 's178 pr timeout lowers clean')
+    runner.eq(ir.contains('call void @nolang_process_set_deadline(i64 %v'), 1, 's178 pr timeout writes deadline')
+    jf = ir.index('@nolang_process_fork()')
+    jd = ir.index('@nolang_process_set_deadline(')
+    je = ir.index('@nolang_process_exit(')
+    runner.eq(jf >= 0, 1, 's178 fork present')
+    runner.eq(jd > jf, 1, 's178 deadline written after fork')
+    runner.eq(je > jd, 1, 's178 deadline written before child exits')
+}
+
+test-s178-pr-timeout-call = () {
+
+    ; 调用形态的 deadline 必须在**被调函数之前**写下 —— 否则被调函数若自旋等
+    ;   `cancelled()`，它等的那份 deadline 还没写，永远等不到。
+    ;   🔴 本轮真踩过：先发 call 再发 set_deadline，h2m-test 里「fork 之后 /
+    ;      exit 之前」的粗断言照样绿，只有跑真程序才暴露（子进程 5 秒未退出）。
+    ;      故这里钉的是与 callee 的相对顺序。
+    src = 'w = () () {\n    print(1)\n}\nf = () (r i64) {\n    awy {\n        #{timeout = 50}\n        pr w()\n    }\n    r = 0\n}\n'
+    t = ast.make()
+    p = ps.new(src.to-bytes())
+    root = ps.parse(t, p)
+    agg = h2m.h2m-new()
+    ir = h2m.h2m-lower-program(t, agg, root)
+    runner.eq(agg.unsup, 0, 's178 pr timeout (call form) lowers clean')
+    runner.eq(ir.contains('= call i64 @w()'), 1, 's178 callee invoked')
+    jd = ir.index('@nolang_process_set_deadline(')
+    jc = ir.index('= call i64 @w()')
+    runner.eq(jd >= 0, 1, 's178 deadline written (call form)')
+    runner.eq(jc > jd, 1, 's178 deadline written before callee runs')
+}
+
+test-s178-pr-no-timeout = () {
+
+    ; 反向：没有 `#{timeout}` 时**不得**发 deadline —— 少这一条，上面那条会因为
+    ;   「无条件发」而假绿。
+    src = 'f = () (r i64) {\n    awy {\n        pr {\n            print(1)\n        }\n    }\n    r = 0\n}\n'
+    t = ast.make()
+    p = ps.new(src.to-bytes())
+    root = ps.parse(t, p)
+    agg = h2m.h2m-new()
+    ir = h2m.h2m-lower-program(t, agg, root)
+    runner.eq(agg.unsup, 0, 's178 pr without timeout lowers clean')
+    runner.eq(ir.contains('@nolang_process_set_deadline('), 0, 's178 no timeout ⇒ no deadline write')
+}
+
+test-s178-timeout-not-on-pr = () {
+
+    ; `#{timeout}` 只作用于紧后的 `pr`；落在 let 上必须**丢弃**（Go 的
+    ;   applyLineTimeoutAnnotations 只认 pr / co 两条语句）。
+    ;   若这里冒出 deadline，说明 ps 把 timeout 传播到了非 spawn 语句上。
+    src = 'f = () (r i64) {\n    #{timeout = 50}\n    x = 1\n    r = x\n}\n'
+    t = ast.make()
+    p = ps.new(src.to-bytes())
+    root = ps.parse(t, p)
+    agg = h2m.h2m-new()
+    ir = h2m.h2m-lower-program(t, agg, root)
+    runner.eq(agg.unsup, 0, 's178 timeout on non-pr lowers clean')
+    runner.eq(ir.contains('@nolang_process_set_deadline('), 0, 's178 timeout not on pr is dropped')
+}
+
+test-s178-cancelled-it = () {
+
+    ; `it.cancelled()` —— 协作式自我取消检查（自举侧只看**进程 deadline**）。
+    ;   Go 的 cancelled() 在没有 current_task 时走的就是这一臂，而 pr 子进程
+    ;   常态就是没有 task（回的是 pid）⇒ 对 pr 而言这不是降级近似。
+    src = 'f = () (r i64) {\n    awy {\n        pr {\n            c = it.cancelled()\n            print(c)\n        }\n    }\n    r = 0\n}\n'
+    t = ast.make()
+    p = ps.new(src.to-bytes())
+    root = ps.parse(t, p)
+    agg = h2m.h2m-new()
+    ir = h2m.h2m-lower-program(t, agg, root)
+    runner.eq(agg.unsup, 0, 's178 it.cancelled in pr body lowers clean')
+    runner.eq(ir.contains('= call i64 @nolang_process_cancelled()'), 1, 's178 it.cancelled emits probe')
+}
+
+test-s178-cancelled-async = () {
+
+    ; 模組限定形與 `it.` 形是**同一個** builtin（src/builtin/async.go:31），
+    ;   兩邊都得认领，否则含控制流的函数会因槽宽推不出而连坐 unsup。
+    src = 'f = () (r i64) {\n    awy {\n        pr {\n            c = async.cancelled()\n            print(c)\n        }\n    }\n    r = 0\n}\n'
+    t = ast.make()
+    p = ps.new(src.to-bytes())
+    root = ps.parse(t, p)
+    agg = h2m.h2m-new()
+    ir = h2m.h2m-lower-program(t, agg, root)
+    runner.eq(agg.unsup, 0, 's178 async.cancelled lowers clean')
+    runner.eq(ir.contains('= call i64 @nolang_process_cancelled()'), 1, 's178 async.cancelled emits probe')
+}
+
 test-s158-strpref()
 test-s158-strsuff()
 test-s158-strctns()
@@ -7863,6 +8063,19 @@ test-s163-mempush-release()
 test-s164-vec-reassign-mem()
 test-s164-vec-reassign-straight()
 test-s164-vec-reassign-gate()
+test-s171-pr-call()
+test-s171-pr-body()
+test-s171-pr-body-itid()
+test-s171-pr-body-term-gate()
+test-s171-pr-body-own-loop()
+test-s171-waitpid-nohang()
+test-s171-proc-builtin-gate()
+test-s178-pr-timeout()
+test-s178-pr-timeout-call()
+test-s178-pr-no-timeout()
+test-s178-timeout-not-on-pr()
+test-s178-cancelled-it()
+test-s178-cancelled-async()
 
 runner.summary()
 f = runner.failed-count()

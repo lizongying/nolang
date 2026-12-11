@@ -210,16 +210,9 @@ t-race = () {
     a.close()
 }
 
-; 任务 id：进程级单调、不复用、0 保留。
-; [t-ids](#t-ids)
-t-ids = () {
-    i1 = task-group.next-id()
-    i2 = task-group.next-id()
-    i3 = task-group.next-id()
-    runner.is-true(i1 > 0, 'ids: 从正数开始（0 保留给「没有任务」）')
-    runner.is-true(i2 > i1, 'ids: 单调递增')
-    runner.is-true(i3 > i2, 'ids: 连续分配不重复')
-}
+; 任务 id 是**编译期**的组内序号（`it.id()` 折叠成整数字面量），运行期没有发号器 ——
+; 曾经在这里测的 `task-group.next-id()` 随那个计数器一起删掉了。序号本身由
+; `tests/pr-block.no` 的 `it.id()` 断言钉住（每组从 1 起、`co`/`pr` 共用计数）。
 
 ; 组尾回收：拿到正确退出码，并且取「最坏」而不是「最后一个」。
 ;
@@ -269,7 +262,6 @@ t-handshake()
 t-drop-closed()
 t-reset-count()
 t-race()
-t-ids()
 t-worst()
 t-dead()
 

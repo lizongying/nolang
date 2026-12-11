@@ -1779,6 +1779,19 @@ func (ge *CoExpression) EndPos() lexer.Position {
 //	__acpids0.push(__acpidK)              ; 组尾 task-group.wait-all
 type ProcessSpawnStatement struct {
 	Token lexer.Token
+	// Form 是 dump 的形态标签（"call" / "body"），**派生字段**：由 parser 在
+	// 建节点时按 Call / Body 哪个非空填一次，此后只被 `no ast` 读。
+	//
+	// 为什么它必须是一个真字段，而不是 dump 里现算的局部变量：`no ast` 的输出
+	// 是自举 parser 的逐字节规范，而这份规范的机读形态（`compiler/src/asp.no`）
+	// 由 `scripts/gen_ast_spec.py` 从 dump.go **机械抽取** —— 抽取器只认
+	// `kv("label", n.Field)` 这种「字段路径」，`kv("label", <局部变量>)` 会被
+	// 记成 unclassified 并**静默丢弃**（实测：kind 56 的指令表里只有
+	// name/braces/comments/2×CHILD，没有 form 那一条，于是自举 dump 出
+	// `ProcessSpawnStatement{}`，与 oracle 的 `{form: call}` 差一个字段）。
+	// 让 form 变成字段，两侧就都能表达 —— 这是把「一个局部变量」换成
+	// 「一个可反射的派生字段」，不是新增语义：它恒等于 `Call != nil`。
+	Form string
 	// Call: `pr f(args...)`。与 Body 二选一。
 	Call Expression
 	// Body: `pr { ... }`。与 Call 二选一。

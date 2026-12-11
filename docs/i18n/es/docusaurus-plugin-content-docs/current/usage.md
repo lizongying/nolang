@@ -8,14 +8,26 @@ sidebar_position: 2
 
 ### Instalar la CLI
 
-Descargue el ejecutable para su plataforma desde [GitHub Releases](https://github.com/lizongying/nolang/releases/latest), o instálelo con el siguiente método:
+La instalación en una sola línea (macOS / Linux / Windows Git Bash) descarga la última versión de `no` en `$HOME/.local/bin`:
 
 ```bash
-# macOS / Linux
-# 1. 下載二進制文件
-# 2. 放到 PATH 中
-sudo mv nolang /usr/local/bin/no
+curl -fsSL https://lizongying.github.io/nolang/install.sh | sh
 ```
+
+Por defecto se instala la versión con LLVM integrado (sin necesidad de LLVM / opt / llc por separado). Para la versión pura de Go, más ligera, use `NO_FLAVOR=plain` junto con `no build -cc zig`:
+
+```bash
+curl -fsSL https://lizongying.github.io/nolang/install.sh | NO_FLAVOR=plain sh
+```
+
+Para fijar una versión o un directorio personalizado (las variables de entorno deben pasarse a `sh`, por lo que guarde el script antes de ejecutarlo):
+
+```bash
+curl -fsSL https://lizongying.github.io/nolang/install.sh -o install.sh
+NO_VERSION=0.4.28 NO_INSTALL_DIR="$HOME/bin" sh install.sh
+```
+
+También puede descargar el ejecutable manualmente desde [GitHub Releases](https://github.com/lizongying/nolang/releases/latest).
 
 ### Instalar la extensión de VS Code
 

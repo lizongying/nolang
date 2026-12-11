@@ -2157,6 +2157,20 @@ r = 0
 - 🔴 `pr` 的配置塊 / 模板（`pool = actor(...)`、`pr h { it.meta = ... }`、`pr w pool { }`）
   與 `#{actor}` 方法即訊息一併退場（`entgone1` / `acform01`）；`actor[T]` 句柄型別本身也已刪除
   解析（`actgone1`）。目前 `pr` 只剩上面兩種形狀。完整正典見 `docs/design/nolang-ipc-task.md`。
+- **`it.id()` 只在塊形態裡可用**：它是「組內第幾個任務」，編譯期折成整數字面量
+  （`pr` / `co` 共用同一個從 1 起的計數器），所以只能寫在 `pr { ... }` / `co { ... }`
+  的塊體裡。抽成普通函式、或在組裡但不屬於任何塊的 `it.id()` 報 `acitid01` ——
+  函式不知道自己會被哪個位置呼叫，也就沒有序號。要把序號帶進函式就當參數傳：
+
+  ```no
+  print-task = (id i64) { print(id) }
+  awy {
+      co { print-task(1) }        ; ✓ 序號在呼叫點確定
+  }
+  ```
+
+  `it` 不是保留字（`it = 5` 合法），match 臂裡的 `it` 是匹配到的值 —— 這兩處的
+  `it.id()` 是普通的方法呼叫，不受此限。
 - `co` 必須在 `awy { ... }` 組內，組外非法（`E_CO_OUTSIDE_GROUP`）；`awy` 是唯一
   引入協程組的語法，函式體、`if` 臂、迴圈體都不是組。
 
@@ -2182,6 +2196,40 @@ awy {
 **`pr` 是語句，不是表達式**：它沒有結果位，只能出現在 `awy { ... }` 組內；子進程
 由組尾的降糖統一 `waitpid` 回收，句柄不逃出組。跨進程通訊走 `ipc` 端點，不再有
 `actor.spawn` 那種可存進欄位的句柄值。
+
+**`pr` 還必須是組的直接語句**：組的 pid 表與組尾 `wait-all` 都掛在組上，展開的
+單位就是組。寫在條件塊或迴圈體裡的 `pr` 報 `acnest01` —— 它過去會被**靜默丟棄**
+（進程沒起、程式照跑、退出碼仍是 0）。要按條件或迴圈起進程，把 `awy { ... }`
+放進那個條件 / 迴圈裡：
+
+```no
+ready -> { awy { pr worker(ep) } }   ; ✓ 內層組自帶 pid 表與回收
+
+awy { ready -> { pr worker(ep) } }   ; ✗ acnest01：不是組的直接語句
+```
+
+**`pr` 只在有 `fork(2)` 的目標上成立**：降糖產物的第一句就是 `process.process-fork()`，
+而 Windows 與 wasi 都沒有 `fork(2)`。為這兩個目標建置時，`pr` 在**編譯期**報
+`eacpsx01`（位置指在你寫的那行 `pr` 上），不會拖到連結器才以 `undefined symbol: fork`
+的形式出現。Windows 有 Win32 後端可用 `process.spawn` 代替；wasi 沒有任何進程創建能力，
+只能去掉這個組。
+
+**要 pid、退出碼或單點 kill，走 `std/process`**：`pr` 的 pid 表是**組的區域變數**，
+使用者程式裡沒有它的名字（所以 `task-group.wait-all` 對 `pr` 使用者是拿不到的）。
+句柄級操作一律自己起：
+
+```no
+pid = process.spawn('sh -c "exit 3"')   ; 拿 pid（Windows 變體目前恆 -1）
+code = process.wait(pid)                ; 退出碼
+ok = process.process-kill(pid, 15)      ; 單點 kill（POSIX kill(2)）
+```
+
+兩條軌的分工：`pr` 起的是「一群 Nolang 子進程」，組尾統一回收並彙總最壞退出碼；
+`process.spawn` 起的是「一個外部命令」，句柄自己拿、但也得自己 `wait`，否則留殭屍。
+被信號殺掉的子進程 `wait` 回 `128+signo`（shell 的 `$?` 慣例：`SIG-KILL` ⇒ 137、
+`SIG-TERM` ⇒ 143），所以 `code == 0` 只表示「乾淨退出」；要確認 kill 本身有沒有送達，
+仍看 `process-kill` 的回傳值。
+
 
 **為什麼 `pr` 不是詞法關鍵字**：`pr` 在既有程式碼裡也是會被用作區域變數的名字
 （`pr = ...`、`pr []i64 = ...`）—— 變成詞法關鍵字會讓它們整批編不過。它和 `match`

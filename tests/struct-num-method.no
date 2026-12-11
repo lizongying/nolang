@@ -1,0 +1,42 @@
+; 回歸：使用者 struct 與內建 union 型別 `num`（std/num.no 的 `int | float`）同名。
+;
+; tyOf('num') 原本被当成 ty.Union -> KindInt，struct literal 的槽位因此配置成
+; i64，但欄位寫入仍舊對它下 field GEP，LLVM 直接以
+; "invalid getelementptr indices" 拒收整個模組。修法是讓定義點的
+; StructNames / OwnedStructs 在 internType 中優先於語法分類。
+
+# test/runner
+
+num {
+    n i64
+}
+
+num.twice = () (r i64) {
+    r = .n
+}
+
+num.set = (x i64) (self) {
+    .n = x
+}
+
+via-method = (n i64) (r i64) {
+    c = num {
+        n: n
+    }
+    c.set(42)
+    r = c.twice()
+}
+
+t-method-call = () {
+    runner.eq(via-method(7), 42, 'struct num method call + self field write')
+}
+
+p1, f1 = runner.test('struct shadows builtin union num', t-method-call)
+
+runner.summary()
+f = runner.failed-count()
+{
+    f > 0 -> exit(1)
+
+    -> exit(0)
+}

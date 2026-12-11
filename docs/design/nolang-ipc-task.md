@@ -84,6 +84,23 @@ awy {
 `it` 不再是「建造器」。id 由**发起方**分配（`co`：组内计数器；`pr`：父进程计数器，
 作为提升函数的隐藏参数传下去）——子任务自己不可能知道一个没人分配过的号。
 
+**`it.id()` 只活在块形态里（2026-12-10 补齐）**。id 是「组内第几个任务」，
+折叠成整数字面量（§7.2），所以它必须**在块体里直接写**：把一个打日志的
+helper 抽成普通函数、在函数体里写 `it.id()`，等于要求这个函数知道自己会被
+哪个位置调用 —— 编译期答不出来。降糖结束后仍然活着的 `it.id()` 一律报
+`acitid01`：
+
+```
+print-task = () { print(it.id()) }     ; [acitid01] 普通函数没有自己的位置
+awy { v = it.id() }                    ; [acitid01] 组里，但不在任何块里
+co { print(it.id()) }                  ; ✓ 折叠成组内序号
+```
+
+出路是把序号当参数传进去（调用点写 `co { print-task(1) }`）。注意这条不能
+按名字一刀切：`it` 不是保留字（`it = 5` 可编译），match 臂里 `it` 是匹配到的
+值、`it.id()` 在那一处是正常的方法调用 —— 实现里这两处都放手
+（`checkOrphanItIDs`）。
+
 ### 2.3 降糖
 
 ```no
@@ -100,7 +117,10 @@ awy {
    ipc.parent-drop(__ackeep0)                    ; 父进程：交出去的端点不再持有
    __acpids0 []i64 = with-cap(4)                 ; 本组的 pid 表（**组局部**）
    __acpids0.push(__acpid0)
-   awy task-group.wait-all(__acpids0)            ; 组尾：waitpid 全部 + 汇总（义务 ③）
+   awy __acworst0 = task-group.wait-all(__acpids0) ; 组尾：waitpid 全部 + 取最坏退出码（义务 ③）
+   __acworst0 != 0 -> {                            ; 义务 ④：崩了要留痕，但不判红（§4）
+       eprint('nolang: pr group: a child process exited with a non-zero code {__acworst0}')
+   }
 
 awy {
     pr { ipc.send(EP, 'hi') }
@@ -110,7 +130,34 @@ awy {
 
 `pr` 不产生任何**用户可见的值** —— 没有句柄、没有句柄类型。`__acpid0` 只在 HIR 内部存在。
 
+**要 pid / 退出码 / 单点控制，走 `process` 这条轨（2026-12-11 补）**：`pr` 的 pid 表
+（`__acpidsG`）是**组的局部变量**，用户代码里没有它的名字 —— 所以「自己调
+`task-group.wait-all` 去按 pid 断言」对 `pr` 用户是关着的（那句措辞此前散在 §4 / §7.3，
+读起来像给出了路，实际给不出）。句柄级操作一律走 `std/process`：
+
+| 想要 | 用 |
+|---|---|
+| 拿到 pid | `pid = process.spawn(cmd)`（走 `sh -c`；Windows 变体目前是恒 -1 的桩） |
+| 退出码 | `code = process.wait(pid)` |
+| 单点 kill | `process.process-kill(pid, sig)`（builtin，POSIX `kill(2)`） |
+| 非阻塞探测 | `process.process-waitpid-nohang(pid)` |
+
+两条轨的分工：`pr` 是「起一群 **Nolang 子进程**、组尾统一回收 + 汇总最坏值」，不给单点
+寻址；`process.spawn` 是「起一个**外部命令**、句柄自己拿」，没有组尾、也没有自动回收 ——
+叫了 `spawn` 就必须自己 `wait`，否则留僵尸。**被信号杀掉的子进程 `wait` 返回 128+signo**
+（shell 的 `$?` 惯例：`SIG-KILL` ⇒ 137、`SIG-TERM` ⇒ 143）：`process-waitpid` 同时解
+`WIFEXITED` 与 `WIFSIGNALED` 两档，`code == 0` 因此只表示「干净退出」，`code > 128` 表示
+「死于信号」（唯一的模糊地带是子进程自己 `exit 137`，与 `$?` 同样的取舍）。实测
+`spawn('sleep 30')` + `process-kill(pid, 15)` ⇒ `killed: true`，随后 `wait` ⇒ `143`。
+
 `co` 的降糖完全不变（`run` + 组尾 `awy <handle>`）。
+
+**位置规则（2026-12-10 补齐）**：`pr` 必须是 `awy` 组的**直接**语句，判据不是
+「在不在组里」，而是「在不在组的语句列表里」。展开的单位是组 —— pid 表、组尾
+`task-group.wait-all` 都挂在组上，深处的 `pr` 没有落点。嵌在条件块 / 循环体里
+的写法报 `acnest01`；此前它是**静默丢弃**：进程根本没起，程序照常跑完，退出码
+还是 0。要「按条件或循环起进程」，把 `awy { ... }` 放进那个条件 / 循环里 ——
+内层组自带 pid 表与回收，与外层组互不干扰。
 
 ### 2.4 捕获：冻结快照
 
@@ -128,6 +175,13 @@ awy {
 
 `ipc.ep` 是唯一例外，而且它**不进快照**：它是 fd，`fork` 之后子进程自然持有同一个内核对象。
 所以「捕获一个端点」= 「把这个 fd 交给子进程」，语义与显式传参完全一致（§3.3）。
+
+**接收者 `self` 也是一个捕获（2026-12-10 补齐）**：方法体里的 `.field` / `.method()`
+在 AST 上是 `self.<...>`（parser 的 DOT 分支折出来的），而 `self` 不是局部变量、
+`FuncVarTypes` 里也没有它。捕获集若只按「局部名」收集就会漏掉它，提升出来的
+`__acN` / `__coN` 里 `self` 无绑定 —— MIR 报 `[m1rcg000] NoVal`，父侧先写
+`v i64 = .n` 反而能过（那只是把字段读成局部变量）。现在按值把接收者传一份进去：
+与其它捕获同构（写落在副本上），`pr` 侧仍受规则 3 约束（`acfrzn01`）。
 
 **为什么规则 3 必须是错误而不是「静默丢弃」**：`co { }` 的现有语义是「写落在副本上」，
 对协程是说得通的（值就在手边）；对进程就是**写进了一个马上要消失的副本**，编译器不该
@@ -336,7 +390,7 @@ fd 3 协议），但也让**每一个**孩子攥着父侧的**全部**描述符�
 | `awy` 组尾 | 先等所有 `co` 结束，再 `waitpid` 所有 `pr` 子进程，最后读退出码 |
 | `pr` 子进程自行退出 | 组尾照常回收；**不重启**（`restart` 已退场）。要重启就在父侧循环 |
 | 父进程退出 | 子进程继续跑到自己的块结束（`fork` 的语义），然后 `exit` |
-| 子进程崩 | 组尾拿到非 0 退出码；`eprint` 一行，**不让档变红**（§7） |
+| 子进程崩 | 组尾 `waitpid` 拿到非 0 退出码并汇总成「最坏值」，**接住**它：非 0 时 `eprint` 一行（每**组**一行、报最坏码），**不让档变红**。pid 表是组的局部变量，用户拿不到；要按 pid 断言或单点控制就走 `process.spawn` / `process.wait` / `process-kill`（§2.2） |
 
 没有「优雅停止协议」（`KIND-STOP` 随 `actor-send` 退场）。要停一个子进程，就在 ipc 上
 发一条消息让它自己 `return` —— 这就是「想管理就自己发消息」的字面意思。
@@ -388,13 +442,165 @@ fd 3 协议），但也让**每一个**孩子攥着父侧的**全部**描述符�
 
 1. ~~`ipc.open` 名字唯一性~~ —— 已消解：`ipc.pair()` 无名，`listen` 用真实地址。
 2. ~~`it.id()` 分配~~ —— 每组一个从 1 起的计数器，`co` / `pr` 共用同一个组的计数。
-3. ~~子进程崩了，组尾怎么报~~ ✅ 已定：`eprint` 一行 + 组尾不失败（`wait-all` 只返回
-   最坏退出码，降糖丢弃它）。要断言退出码就自己调 `task-group.wait-all`。
+3. ~~子进程崩了，组尾怎么报~~ ✅ 已定（2026-12-11 定为 §4 口径，此前本节写成「降糖丢弃」，
+   与 §4 打架）：组尾把 `task-group.wait-all` 的返回值接进 `__acworstG`，非 0 时 `eprint`
+   一行（`nolang: pr group: a child process exited with a non-zero code {worst}`）——
+   **每组建一行**，报最坏码，组尾本身不失败、档不变红。`wait-all` 自身仍不打印子进程
+   非 0（只汇总；回收失败才打印）。**那句「要知道是哪个 pid、要断言退出码就自己调它」是
+   不可兑现的**：`wait-all` 的实参是组的局部 pid 表，用户写不出那个名字。要单点寻址
+   就用 `process.spawn` 自己起进程（§2.2 的对照表）。
 4. ~~`co` 是否改用 ipc~~ —— 不改：进程内数据流用 `chan`，跨进程字节用 `ipc`。
 5. ~~`recv` 超时可选性~~ —— 必须传。
 6. ~~删的节奏~~ —— 先加后删（§9）。
 7. **`ipc.all` 要不要**？它只是 N 次 `send`。留着的理由是「失败怎么算」有个统一说法。
-8. **`pr` 在 Windows / wasip1**：编译报错（`eacposix01`）还是运行期报错？推荐前者。
+8. ~~`pr` 在 Windows / wasip1~~ ✅ 已定并落地（2026-12-11）：**编译期报错**。诊断 id 记为
+   `eacpsx01`（本节原先记的 `eacposix01` 有 10 个字符，撞上仓库「message id 必须是 8 位
+   base36」的硬规则，`i18n/catalog` 的 `TestEveryIDWellFormed` 直接拒；缩写后 8 位且不撞名）。
+   实现位置 `build.validateProcessForkTarget`：判据是**降糖产物**里的 `process.process-fork()`
+   （`process` 限定名，不认裸名 —— `std/process` 的 `spawn` 内部就用裸名，而 POSIX / Win32
+   两份变体在合并后的树里并存，认裸名会把只用 Win32 后端的程序误杀），所以诊断位置正好
+   落在用户写的那行 `pr` 上。两目标的处境不同，写进本节而不是诊断文案（一个 id 只能有
+   一种文案）：**windows** 有 Win32 后端，出路是 `process.spawn`；**wasi** 完全没有进程
+   创建能力，只能去掉这个 `pr` 组。POSIX 目标零成本（判据前置为 `goos ∈ {windows, wasi}`，
+   其余目标整个函数直接 return）。
+   自举侧同步（2026-12-11）：`compiler/src/ps.no` 现在能解析 `pr` 的两个形状并产出
+   `ProcessSpawnStatement{form: call|body}` —— 此前它把 `pr worker(1)` 撕成
+   `ExpressionStatement{pr}` + `ExpressionStatement{CallExpression}` 两条幽灵陈述
+   （无诊断、整棵树错位）。**但自举前端只做到 Surface**：降糖（pid 表 / fork 序列 /
+   组尾 wait-all）仍只在 Go 的 `LowerSurface` 里，所以 `h2m.no` 遇到这个 kind 会落进
+   `hd == 0` 的 honest 门禁（`agg.unsup` 递增），自举链在 `pr` 上是**明确不支持**而不是
+   静默产出错误代码。同一件事也解释了为什么 `ps-test.no` 里的 `pr` 用例不能拿
+   `./bin/no ast` 当 oracle：那个命令跑降糖收尾，`ProcessSpawnStatement` 根本不会出现在
+   输出里；真 oracle 是 `SkipLowering` 的 dump。
+   顺带修掉一个表缺口：`scripts/gen_ast_spec.py` 只认 `kv("label", n.Field)`，而 dump 里
+   原本写的是局部变量 `form`，于是 `compiler/src/asp.no` 的 kind 56 少一条 SCALAR，
+   自举 dump 出 `ProcessSpawnStatement{}`。给节点加派生字段 `Form` 后表才完整
+   （`ProcessSpawnStatement.Form` 的注释记了这条因果）。
+   **自举降糖：v0 已落地（2026-12-11，s171）**，但地基比预期低一层，先把地基补了。
+   上一版这里写的是「先补 `pr` 降糖会产出一棵同样 unsup 的树」——**这句只对带 `ipc`
+   载荷的 `pr` 成立**。本轮用不含 `ipc` 的探针把结论修正了：`pr { }` / `pr { print('x') }` /
+   `pr p()` 三者的缺口**恰好只有 `ProcessSpawnStatement x1`**（自举链对 `process.*` 一无所知），
+   与 `ipc` 无关。真正的分层是：
+
+   - 自举链**没有任何进程原语**，也没有 std 签名表（`str.len` / `math.abs` / `str.to-bytes`
+     全部 unsup ⇒ 任何 std 调用都编不出来）。所以 `pr` 的产物不能靠 std，只能靠 libc 级
+     builtin —— 与 `os.get-pid` 同路。
+   - 于是 v0 落地成三层：
+     ① **原语**：`cg-runtime.no` 加 `@nolang_process_fork` / `@nolang_process_waitpid` /
+        `@nolang_process_exit` 三个助手（`declare` 在 `cg-runtime-decls`），MIR 加
+        `OP-PROCFORK=130` / `OP-PROCWAITPID=131` / `OP-PROCEXIT=132`，`cg.no` 三条发射臂。
+        waitpid 的解码与 Go 的 `decodeWaitStatus` 逐义相同（`sig = st & 127`；
+        `WIFSIGNALED = sig != 0 && sig != 0x7f` ⇒ `128 + sig`；否则 `(st >> 8) & 255`；
+        waitpid 本身失败回 -1）。退出用 `_exit(2)` 而**不是** `exit(3)`：后者跑 atexit、
+        冲刷 stdio，子进程会顺着落到父侧收尾路径。
+     ② **认领**：`h2m.no` 的 host builtin 路（与 `fs` / `os` 同形）只认
+        `process.process-fork` / `-waitpid` / `-exit` 三个名字；`h2m-ty-of` 同步补一支 ——
+        **缺这一支的实测症状**：含控制流（`mem==1`）的函数里 `pid = process.process-fork()`
+        的槽宽在 `h2m-scan` 阶段推不出（留 -1）⇒ `h2m-slot-decl` 计 unsup，连带走 pid 的
+        每次读都记 ID 失败；直線式（`mem==0`）不铺槽所以同一份码正常 —— 两模式分岔，
+        只有带分支的 `pr` 才暴露（探针 `c1` 过、`c2` 挂 5 条即此）。
+     ③ **降糖**：`h2m-lower-process-spawn` 展开调用形态（`fork()` → `pid == 0` 分支 →
+        执行体 → `process-exit(0)`），`h2m-lower-block` 在块末逐个 `waitpid` 回收。
+        ⚠️ 组尾必须**跳过 `<= 0` 的 pid**：fork 失败留 -1，对它调 waitpid 等于
+        `waitpid(-1)`，会把**别的组**的子进程也收走（父侧再 wait 就 ECHILD）。
+
+   **实测**：`pr p()` 输出 `child-run` + `parent-after` 两行（子进程就地退出，父侧继续）；
+   组内两个 `pr` ⇒ `a` / `b` / `after`，无僵尸。cg-test 363 → **367**（三条指令文本 +
+   一条「exit 无结果值」反向断言），h2m-test 1437 → **1440**。
+
+   **自举降糖 v1（2026-12-11 续，s171）—— 三种形态都通了**：
+   v0 只认调用形态，块形态 / 汇报文字 / WNOHANG 都记 unsup。v1 把这三项补上，
+   并把「为什么不能照 Go 做」写成了代码里的注释：
+
+   - **块形态 `pr { ... }`：就地降级，不提升成函数**。Go 提升成 `__acN(caps)` 是因为它要对
+     捕获清单跑三条型别检查（`acsnap01` / `acfrzn01` / `acglb01`），而清单一律来自
+     `sem.FuncVarTypes` —— 自举侧没有型别表。就地降级的语义是等价的：fork 之后子进程是
+     CoW 副本，块体读父侧局部量拿到的就是 fork 那一刻的快照；块内新声明的名字落同一个
+     扁平名字表（h2m 没有作用域出栈），但子进程写的是**自己**的地址空间，父侧后续读到的
+     仍是 fork 时的值 —— 与「快照只读」同效。代价（写进 `h2m-lower-process-spawn` 的注释）：
+     块内重新声明父侧同名局部（Go 以 `acfrzn01` 拒收）在自举侧照做且槽型别以块内为准，
+     属于 Go 已禁的写法；快照型别检查不做（chan/map/ptr 在自举链本来就编不出来）；
+     **块内 `return` 以及指向块体之外的 `break` / `continue` 一律记 unsup** —— 它们在 Go 里
+     落在提升函数的局部作用域（`return` = 提前结束任务、跨函数的 break 根本编不过），
+     就地降级却会从外层函数/循环生效、子进程顺着跑父侧代码，这是真语义分岔，
+     判据是 `ctx.nterm` 前后计数（块体自开循环里的 break 目标块 id >= `ctx.pblk`，放行）。
+   - **`it.id()`：降级期折成 `OP-CONST`**。Go 走 AST 改写在 `foldGroupItIDs` →
+     `foldItIDCalls`（reflect `Set` 换成 `IntegerLiteral`）；自举侧不改 AST，在
+     `h2m-lower-expr` 认领 `it.id()` 并**直接发常量**（组内序号由 `h2m-lower-block` 的
+     计数器写进 `ctx.tid`，1 起）。两条守卫缺一不可：`it` 未被局部遮蔽、且不在值位 match
+     臂内（`itv-n == 0` —— 那儿的 `it` 是载荷，`id` 可能是用户自定方法）。`h2m-ty-of`
+     同步补一支，否则含控制流的函数里 `n = it.id()` 的槽宽推不出（与本轮 `process` 那支
+     同一个坑，实测分别连坐 5 条 unsup）。
+   - **组尾汇报：一行文字，与 Go 同字**（`nolang: pr group: a child process exited with a
+     non-zero code N`）。Go 用 `fmt.Sprintf` 把整句塞进一个 `StringLiteral`（AST 可写），
+     自举侧不能改写 AST，故拆成「字面段 + i64 + 换行」三条 `OP-PRINT`（`h2m-print-lit` 走
+     stderr 流）。**最坏码是 SSA 链算的，不用 alloca 槽**：`max(a,b) = a + (b-a)*(b>a)`，
+     只用 `ADD/SUB/MUL/CMPGT` —— 半路 `OP-ALLOC` 在「循环体内的组」上就是每次迭代新摊
+     一份栈（同 `h2m-smv-name` 记录的理由）。
+   - **WNOHANG：`process-waitpid` 的 options 改成执行期值**（`OP-PROCWAITPID` 的 `y` 槽）。
+     helper 的判据是 `rc < 0 || (rc == 0 && options != 0) ⇒ -1`；阻塞模式 `rc` 恒 > 0，
+     故与 Go 的 `ret <= 0` 逐字等价。实测：`waitpid(pid, 1)` 先回 `-1`（子进程还在跑），
+     随后 `waitpid(pid, 0)` 回 `5`（子进程 `_exit(5)`）。
+
+   **仍然不做（诚实记录，不是静默）**：① **端点交接**（`ipc.child-reset` /
+   `ipc.parent-drop`，义务 ①）—— 自举链没有 `ipc`，`ipc.ep` 型别根本不存在，
+   「兄弟进程互持管道」的问题也无从发生；等 ipc 进自举链再补这一半。
+   ② **逐 pid 归因**：汇报只报最坏码（与 Go 同口径），
+   想知道哪个 pid 崩了，Go 侧也没有 API（§7.3 已记）。
+   （原先列在这里的 `#{timeout}` 已在 v2 落地，见下。）
+
+   **自举降糖 v2（2026-12-11 收尾，s178）—— `#{timeout}` + `cancelled()` 补齐**：
+   v1 结束时这里写的是「deadline 写了没人读，等于死值」。v2 把「谁读」也补上了，
+   三层各一处，缺一层整条链就是死值：
+
+   - **① parser（`ps.no`）**：`#{timeout = <ms>}` 的值落到 `ProcessSpawnStatement`
+     的**第 2 个纯量槽**（槽 1；`form` 占 0）。两条容易踩空的细节：
+     · 值解析走 `str.to-i64()`，**只认 INT 字面量**且必须 > 0 —— Go 的
+       `parseAnnotationValue` 用 `strconv.ParseInt(lit, 10, 64)`，所以 `#{timeout = 0x32}`
+       在两侧都是「无 timeout」（若照抄字面量文本，dump 会在 `timeout: 0x32` vs 不印 上分岔）；
+     · **无注解时也必须写 `'0'`**，不能留空槽：interpret 的 `wanted` 对空串判成「非 '0'」
+       ⇒ P-NON-ZERO 会印出 `timeout: `（实测：本文件两条既有 `pr` 用例当场变红）。
+     跨陈述传递用 `p.ao-tmo`（与 `p.ao-ovf` 同形）：独立 AnnotationStatement 与目标
+     `pr` 是**兄弟**节点，值必须跨一次 `ps-parse-stmt` 存活。
+   - **② `no ast` / asp 表（`dump.go` + 生成物）**：`dump.go` 用 `kvn("timeout", n.TimeoutMs)`
+     印（0 不印），`scripts/gen_ast_spec.py` 机械抽成 `{1, pNonZero, …}` 一条 SCALAR，
+     `compiler/src/asp.no` / `spec_gen_test.go` 重生成（`problems == 0`）。这一层是
+     **自举 parser 的 oracle**：没有它，上面那条槽在自举侧没有任何对拍依据。
+   - **③ 运行时（`cg-runtime.no` + `h2m.no`）**：`@nolang_process_deadline_ms` 是本进程
+     的**全局**（fork 给子进程私有副本，父侧写不到子侧），配 `@nolang_now_ms`
+     （gettimeofday；`tv_usec` 只取低 32 位 —— Darwin 的 `suseconds_t` 是 32 位）、
+     `@nolang_process_set_deadline(ms)`（now+ms，ms<=0 清零）与
+     `@nolang_process_cancelled()`（deadline 非 0 且到期）。MIR 加
+     `OP-PROCSETDL=133` / `OP-PROCCANCEL=134`。`h2m` 在 fork 的**子进程分支**里、
+     **被调体之前**发 SETDL —— 顺序是语义：写在被调函数之后，被调函数若自旋等
+     `cancelled()` 就永远等不到 deadline（本轮真踩：h2m-test 里「fork 之后 / exit 之前」
+     的粗断言照样绿，跑真程序才暴露，子进程 5 秒未退出）。
+     `it.cancelled()` / `async.cancelled()` 两形同源（同一个 builtin），都走 host 通道。
+   - **与 Go 的刻意差异**：自举链没有 `%task` / 调度器，`cancelled()` 只有「进程 deadline」
+     一臂 —— 对 `pr` 子进程（`current_task` 为 null）而言，Go 走的正是这一臂，不是近似。
+     `co` 的 `%task.cancelled` 那一臂不存在，因为自举链根本没有 `co`。另：布尔在自举侧
+     以 i64 承载，故 `print(it.cancelled())` 打 `0`/`1` 而 Go 打 `false`/`true`（与
+     `fs.is-file` 同款口径）。
+
+   **实测（v2）**：`#{timeout = 30}` + 子进程自旋 `(it.cancelled()) -> { seen = 1 }` ⇒
+   子进程在 ~30 ms 后看到 `seen = 1`（约 1.8M 次迭代）、父侧照跑；`#{timeout = 5000}` +
+   立即取值的子进程 ⇒ `early cancelled 0`（未到期）；调用形态 `pr w()`（被调函数里自旋）
+   同样按 30 ms 收口 —— 这三条在 Go 编译器上逐条对照过（除 bool 打印形）。
+   ps-test 55 → **58**（timeout 落槽 / 两注解群连写 / 打在 let 上丢弃），
+   cg-test 367 → **383**（helper 形文本 + SETDL/CANCEL 两条发射臂 + 「SETDL 无结果值」反向），
+   h2m-test 1447 → **1464**（块形态与调用形态的 deadline、无 timeout 不发、非 pr 丢弃、
+   两形 cancelled，以及**与 callee 的相对顺序**）。
+
+   **v0 的历史记录（保留，便于对照）**：v0 只认调用形态，块形态记 unsup（理由：提升要算
+   捕获清单的型别）；汇报只把非 0 退出码打成裸 i64；`process-waitpid` 只收字面量 `0`。
+
+   **同一件事的两个连带发现**：`build/forward_call.go` 的 `windowsUnavailable` 里本来就有
+   `"process-fork": "no fork(2) on Windows"` —— 那条只管 **builtin 直调**
+   （`process.process-fork()`），报的是 builtin 名；`eacpsx01` 在 AST 阶段、报的是用户
+   `pr` 那行，两条互补不重复。另：上一轮那两件（`drv.no` 的 6 处裸名、unsup 报表指名构造）
+   仍然有效，记在这里备查。
+
+   块通道（`agg.unsf/unsk`）口径不动，`h2m-test` 全过。
 9. ~~宣言语句不认 `[]模块.类型`~~ ✅（B 阶段顺手修了）：`[]` 分支手搓 `NamedType`，
    只吃单个 IDENT，于是 `eps []ipc.ep` 在 `ipc` 之后撞上 `.` 被推成「expected
    assignment operator」（yh8904fm）—— 症状看起来像少了 `=`，与真实原因无关。

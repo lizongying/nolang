@@ -2431,6 +2431,73 @@ cg-emit-cfg-t = (name str, retty i64, nargs i64, ptyps []i64, vty []i64, cty []i
             b.push(d.to-str())
             b.push(' = call i64 @nolang_getpid()\n')
         }
+        op == OP-PROCFORK -> {
+
+            ; s171：`pr` 的 fork 原語 —— dst = i64；無運算元。helper 內 declare i32 @fork()
+            ;   + sext（與 @nolang_getpid 同形）。三態：子進程 0 / 父側子 pid / -1 錯誤。
+            b.push('\t%v')
+            b.push(d.to-str())
+            b.push(' = call i64 @nolang_process_fork()\n')
+        }
+        op == OP-PROCWAITPID -> {
+
+            ; s171：`pr` 的回收原語 —— dst = 解碼後狀態碼；x = 子進程 pid 的 i64 值 id、
+            ;   y = waitpid options 的 i64 值 id（0 = 阻塞 / 1 = WNOHANG）。
+            ;   解碼（WIFSIGNALED ⇒ 128+signo）與 -1 判據全在 helper 內，與 Go 的
+            ;   decodeWaitStatus / emitBuiltinWaitpid(Nohang) 同義。
+            b.push('\t%v')
+            b.push(d.to-str())
+            b.push(' = call i64 @nolang_process_waitpid(i64 %v')
+            b.push(x.to-str())
+            b.push(', i64 %v')
+            b.push(y.to-str())
+            b.push(')\n')
+        }
+        op == OP-PROCEXIT -> {
+
+            ; s171：子進程就地的 _exit —— 無結果值（dst 恒 0）；x = 退出碼 i64 值 id。
+            b.push('\tcall void @nolang_process_exit(i64 %v')
+            b.push(x.to-str())
+            b.push(')\n')
+        }
+        op == OP-PROCSETDL -> {
+
+            ; s178：`#{timeout = <ms>}` —— 寫本進程的 deadline（無結果值，dst 恒 0）；
+            ;   x = ms 的 i64 值 id。helper 內做 now_ms() + ms 的加總與 `ms > 0` 的
+            ;   清零 select（鏡像 Go emitBuiltinAsyncSetCurrentTimeout）。
+            ;   ⚠️ 這條必須發在 **fork 之後的子進程分支**裡：deadline 住進程全域，
+            ;      寫在父側子進程看不到（fork 給的是當時的私有副本）。
+            b.push('\tcall void @nolang_process_set_deadline(i64 %v')
+            b.push(x.to-str())
+            b.push(')\n')
+        }
+        op == OP-PROCCANCEL -> {
+
+            ; s178：`it.cancelled()` / `async.cancelled()` —— dst = i64（0/1）；
+            ;   無運算元。helper 把任务 deadline 与进程序 deadline 两臂取 or。
+            b.push('\t%v')
+            b.push(d.to-str())
+            b.push(' = call i64 @nolang_process_cancelled()\n')
+        }
+        op == OP-TASKBEGIN -> {
+
+            ; s179：`co` 的 `#{timeout = <ms>}` —— dst = **旧** deadline 的绝对毫秒
+            ;   （end 用它还原），x = 相对毫秒。helper 内做 now+ms 与 ms<=0 清零的 select。
+            ;   与 PROCSETDL 的区别：那是进程级（fork 私有副本），这是任务级
+            ;   （就地降级的 co 作用域），两臂由 cancelled() 取 or。
+            b.push('\t%v')
+            b.push(d.to-str())
+            b.push(' = call i64 @nolang_task_begin(i64 %v')
+            b.push(x.to-str())
+            b.push(')\n')
+        }
+        op == OP-TASKEND -> {
+
+            ; s179：还原任务 deadline —— 无结果值（dst 恒 0）；x = begin 回的旧值。
+            b.push('\tcall void @nolang_task_end(i64 %v')
+            b.push(x.to-str())
+            b.push(')\n')
+        }
         op == OP-FSISFILE -> {
 
             ; s170：fs.is-file(p) —— dst = i64 布林；x = 路徑 str 值 id。

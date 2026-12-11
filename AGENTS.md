@@ -47,6 +47,14 @@ Nolang 是一门**内存安全、无 GC、语法极简**的系统编程语言。
 
 ### 1.3 构建 / 测试 / 格式化工作流
 
+需要现成的 `no` CLI（非从源码构建）时用一键安装，脚本托管在 GitHub Pages 站点：
+
+```bash
+curl -fsSL https://lizongying.github.io/nolang/install.sh | sh
+```
+
+（脚本源在 `install.sh`，发布副本在 `docs/static/install.sh`；默认装内置 LLVM 版，设 `NO_FLAVOR=plain` 取纯 Go 版。）
+
 ```bash
 make            # 构建所有目标（bin/no、LSP server 等）
 make no         # 构建 bin/no（会先 make gen 重生成 std 签名表）

@@ -72,6 +72,65 @@ func TestProcessLegacyFormsRejected(t *testing.T) {
 	}
 }
 
+// `pr` 必须是 `awy` 组的**直接**子语句：展开（expandProcessGroup）按组走，
+// pid 表与组尾 `task-group.wait-all` 都挂在组上，深层的 `pr` 没有落点。
+//
+// 这条曾经是**静默丢弃**：`pr` 在组内任何位置都能通过解析（awaitGroupDepth
+// 只认「在不在组里」），但只有组的直接子语句会被展开，嵌在条件块/循环体里
+// 的那条直接消失 —— 进程根本没起，程序照常跑完，退出码还是 0。整个仓库最
+// 难查的失败方式就是这种「什么都没发生」。所以这里钉两件事：一是必须报错，
+// 二是报错要给得出出路（把自己的 `awy { ... }` 组放进条件/循环里）。
+//
+// 与组外 `pr`（acgrp01a）分开：那一条是作用域问题（放组里就好），这一条是
+// 位置问题（组里还不够，得是组的直接子语句）。
+func TestProcessSpawnMustBeDirectGroupStatement(t *testing.T) {
+	cases := []struct {
+		name string
+		src  string
+		code string
+	}{
+		{
+			name: "inside-conditional",
+			src:  "w = (v i64) {\n}\nt = () {\n    awy {\n        1 == 1 -> {\n            pr w(1)\n        }\n    }\n}\n",
+			code: "[acnest01]",
+		},
+		{
+			name: "inside-loop",
+			src:  "w = (v i64) {\n}\nt = () {\n    awy {\n        n = 2\n        i <- [0..n): {\n            pr w(i)\n        }\n    }\n}\n",
+			code: "[acnest01]",
+		},
+		{
+			// 同一组里「直接的一条 + 嵌在条件里的一条」：直接的那条照旧展开，
+			// 只有深层那条报错。诊断不能因为整组有错就把合法的也一起否掉。
+			name: "mixed-direct-and-nested",
+			src:  "w = (v i64) {\n}\nt = () {\n    awy {\n        pr w(0)\n        1 == 1 -> {\n            pr w(1)\n        }\n    }\n}\n",
+			code: "[acnest01]",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := parseErrors(t, tc.src)
+			if !strings.Contains(got, tc.code) {
+				t.Fatalf("want %s, got: %q", tc.code, got)
+			}
+			// 组外诊断不应同时出现在这里：这条 `pr` 明明在组内，报「不在组里」
+			// 只会把人引到错误的方向。
+			if strings.Contains(got, "[acgrp01a]") {
+				t.Fatalf("must not report the out-of-group code for an in-group pr: %q", got)
+			}
+		})
+	}
+}
+
+// 出路必须真的能走：条件/循环里再开一层 `awy` 就是另一组合法的直接子语句。
+// 它自己带 pid 表与 wait-all，与外层组互不干扰。
+func TestProcessSpawnInNestedGroupAccepted(t *testing.T) {
+	src := "w = (v i64) {\n}\nt = () {\n    awy {\n        1 == 1 -> {\n            awy {\n                pr w(1)\n            }\n        }\n    }\n}\n"
+	if got := parseErrors(t, src); got != "" {
+		t.Fatalf("nested awy must be accepted, got: %q", got)
+	}
+}
+
 // 对照组：两个新形状必须**零诊断**通过。
 //
 // `co` 一起放在这里：它与 `pr` 共用 awaitGroupDepth，改一个很容易把另一个

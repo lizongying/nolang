@@ -839,3 +839,55 @@ OP-VECGETSTP = 128
 ; s175：option 載荷是【結構體借用指標】時的取獲——dst = 結構體值（%st<d>，vty = TY-STRUCT-BASE+sid）；
 ;   x = option 值 id。從 slot[0] 取指標 → inttoptr → bitcast %struct.s<sid>* → load（淺別名，無 RC）。
 OP-OPTGETST = 129
+
+; ── s171（2026-12-11）：`pr` 底座三原語 ───────────────────────────────────────
+;   h2m 只發 op、cg 只發 call，libc 面收在 cg-runtime 的三個 helper 裡
+;   （cg-runtime-proc-fork / -waitpid / -exit，declare 在 cg-runtime-decls）。
+;   ⚠️ 全部接在既有最大碼 OP-OPTGETST=129 之後，不重排既有碼。
+;
+; OP-PROCFORK：dst = i64 值 id（子進程 0 / 父側子 pid / -1 錯誤）。無運算元。
+;   發 %v<dst> = call i64 @nolang_process_fork()。
+OP-PROCFORK = 130
+
+; OP-PROCWAITPID：dst = i64 值 id（解碼後狀態碼；waitpid 失敗 / WNOHANG 未退出為 -1）；
+;   x = 子進程 pid 的 i64 值 id；y = waitpid options 的 i64 值 id（0 = 阻塞，1 = WNOHANG）。
+;   發 %v<dst> = call i64 @nolang_process_waitpid(i64 %v<x>, i64 %v<y>)。
+;   ⚠️ options 是**執行期值**而非字面量：WNOHANG 的呼叫方常把它寫成
+;      `process.process-waitpid(pid, want-no-hang())` 這類形式。helper 內按
+;      「rc < 0 || (rc == 0 && options != 0)」回 -1 —— 阻塞模式下 rc 恆 > 0，
+;      故該判據與 Go 的 `ret <= 0` 逐字等價（見 cg-runtime-proc-waitpid）。
+OP-PROCWAITPID = 131
+
+; OP-PROCEXIT：無結果（dst 恒 0）。x = 退出碼 i64 值 id。
+;   發 call void @nolang_process_exit(i64 %v<x>)。helper 給 `_exit`：
+;   子進程必須**就地**死在 fork 點，走 exit(3) 會沖刷 stdio 並落到父側收尾路徑。
+;   ⚠️ 這是**進程**退出，不是函數返回 —— 與 `exit(E)`（h2m-synth-main 特判為
+;      「綁 __noc_r 再 return」）語義完全不同，兩者不可互換。
+OP-PROCEXIT = 132
+
+; ── s178（2026-12-11）：`#{timeout = <ms>}` 的进程级 deadline ──────────────────
+;   語義鏡像 Go 的 `__set-current-timeout(ms)`（src/mir/builtin_call.go:1428）：
+;   寫**本進程**的 @nolang_process_deadline_ms = now_ms + ms（ms <= 0 ⇒ 0）。
+;   fork 之後每個進程拿到的是私有副本，故父側寫不到子側，反之亦然 —— 這正是
+;   h2m 必須把這條 op 放進**子進程分支**（fork 之後）而不是父側的原因。
+;
+; OP-PROCSETDL：無結果（dst 恒 0）。x = ms 的 i64 值 id。
+;   發 call void @nolang_process_set_deadline(i64 %v<x>)。
+OP-PROCSETDL = 133
+
+; OP-PROCCANCEL：協作式自我取消檢查 —— dst = i64 值 id（0/1，布林以 i64 承載）。
+;   無運算元。發 %v<dst> = call i64 @nolang_process_cancelled()：任務或進程的
+;   deadline 非 0 且 now_ms() >= 該 deadline ⇒ 1（兩臂取 or，見 s179）。
+OP-PROCCANCEL = 134
+
+; OP-TASKBEGIN：任務級 deadline 的**進入**（s179，`co` 的 `#{timeout}`）——
+;   dst = 舊 deadline 的絕對毫秒（必須接住，ops 結束時用它還原）；x = 相對毫秒。
+;   發 %v<dst> = call i64 @nolang_task_begin(i64 %v<x>)：ms <= 0 ⇒ 寫 0（= 無 deadline），
+;   回傳**寫入前**的值。對應 Go 的 %task.deadline_ms —— 自舉鏈沒有任務對象，
+;   用一枚「當前任務」全域代表；就地降級的 co 用 begin/end 把作用域收乾淨
+;   （嵌套時各自隔離）。
+OP-TASKBEGIN = 135
+
+; OP-TASKEND：任務級 deadline 的**還原** —— 無結果（dst 恒 0），x = begin 回的舊值 id。
+;   發 call void @nolang_task_end(i64 %v<x>)。
+OP-TASKEND = 136
