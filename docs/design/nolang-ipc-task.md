@@ -347,8 +347,13 @@ fd 3 协议），但也让**每一个**孩子攥着父侧的**全部**描述符�
 会被内核复用，同一个 `ep` 的多个值语义副本会 close 两次，第二次关的是一个**无辜的文件**。
 
 **交接之后父侧那个 `ep` 副本悬空**（`f` 还是旧值，内核已经收回）。所以 `pr` 把被捕获的
-端点当**移动**语义用：交出去之后不该再碰。编译器在 D 阶段负责让父侧变量失效；手写代码
-（包括 `tests/pr-basic.no`）要自己记住这一点。
+端点当**移动**语义用：交出去之后不该再碰。✅ 已落地（2026-12-12）：编译器现在会报
+**父侧 use-after-move 诊断 `acmved01`** —— `pr` 交出的 `ipc.ep` 在交出后到重新赋值前
+被父侧读取即报错（`src/parser/process_move.go`，10 locale 全覆盖）；`tests/pr-basic.no`
+等档的手写 `parent-drop` 纪律仍在，但不再依赖人记住。判据：交出口径与降糖
+`expandOneProcess` 逐字一致（只有 `ipc.ep` 算端点，str 等快照交出后父侧仍有效），块体
+里的 `ipc.send(b, ...)` 是子进程用法跳过，每个名字每函数只报一次；抢单（同一 ep 交多个
+pr）的交出点不误报。
 
 ### 3.7 等待必须分段（darwin 的不可唤醒事件）
 
@@ -452,7 +457,8 @@ fd 3 协议），但也让**每一个**孩子攥着父侧的**全部**描述符�
 4. ~~`co` 是否改用 ipc~~ —— 不改：进程内数据流用 `chan`，跨进程字节用 `ipc`。
 5. ~~`recv` 超时可选性~~ —— 必须传。
 6. ~~删的节奏~~ —— 先加后删（§9）。
-7. **`ipc.all` 要不要**？它只是 N 次 `send`。留着的理由是「失败怎么算」有个统一说法。
+7. ~~`ipc.all` 要不要~~ ✅ 已定并落地：`ipc.all(EPS, body)` 广播，返回成功条数（§3）。
+   `tests/ipc-basic.no` 覆盖（52 断言，含广播）。「失败怎么算」统一为「返回成功条数」。
 8. ~~`pr` 在 Windows / wasip1~~ ✅ 已定并落地（2026-12-11）：**编译期报错**。诊断 id 记为
    `eacpsx01`（本节原先记的 `eacposix01` 有 10 个字符，撞上仓库「message id 必须是 8 位
    base36」的硬规则，`i18n/catalog` 的 `TestEveryIDWellFormed` 直接拒；缩写后 8 位且不撞名）。
@@ -702,8 +708,45 @@ P5（节点、路由、hop、gen、远程 spawn）的全部价值是「让跨进
 | C ✅ | parser：`pr f(...)` / `pr {}` 落地，四种旧形态报错 | `src/parser/*_test.go` 全绿 + `tests/pr-block.no` **11 断言全绿** |
 | D ✅ | 捕获检查（`acsnap01` / `acfrzn01` / `acglb001`）+ `it.id()` 折叠 | `src/parser/actor_capture_test.go` 4 反例 + 4 正例 + 折叠单测；`tests/pr-capture.no` **15 断言全绿** |
 | D2 ✅ | `pr` 的 `#{timeout}` + `it.cancelled()`（与 `co` 同语义） | parser / fmt / mir 回归全绿；`tests/pr-timeout.no` **4 断言全绿** |
-| E | 退场：std 11 档、checker、build codegen、27 档、自举编译器 509 处 | `no test test-std/src` 回到 0 红；`make gen no` 通过 |
-| F | 文档：`nolang-actor.md` 归档，本文转正典 | — |
+| E ✅ | 退场：std 11 档、checker、build codegen、27 档、自举编译器 509 处 | 2026-12-12 实测 `no test test-std/src` rc=0 / 131 档 `ALL TESTS PASSED` / 0 红 / 0 timeout；`make gen no` 通过 |
+| F ✅ | 文档：`nolang-actor.md` 归档，本文转正典 | `nolang-actor.md` 已加归档横幅；`ipc.all` 定稿（§7 第 7 条）；父侧 use-after-move `acmved01` 落地（§3.6）；标签跳转修复（§6.11 续）|
 
 A / A2 不碰任何现有代码（纯新增 + 一个内建），今天就能开始。B 起开始碰 std 的进程
 原语，C 起才开始动 parser 与 `ASTVersion`。
+
+---
+
+## §6.11 续：break / continue 标签跳转（2026-12-12）
+
+**先纠正 §6.11 第 11 条的状态**：那条写「`break` / `continue` 未修」已**过时**。
+`src/build/transpiler_inject.go:254-272` 早在 `6789ec8a`（12-10）就补全了
+break/continue 的块尾 leave 注入（含 `loopDepth` 基线、嵌套只 leave 内层），
+并由 `test-std/src/leave.no` 的 4 个用例护航（实测 11/11 全绿）。
+本轮没有再动这块。
+
+**真正剩下的是标签跳转**：HIR 的 `KBreak.S` / `KContinue.S` 从
+`BreakStatement.Label`（`c.b.Intern`）一路带上了标签，但 MIR 降糖
+（`src/mir/hir2mir.go` 的 `case hir.KBreak` / `KContinue`）**完全忽略 `n.S`**，
+永远取 `loopStack` 栈顶 ⇒ `break #1` 在内层发出只跳内层，标签形同虚设，
+连带让 §6.11 的 leave 注入按最近层而非标签层补。
+
+**修法**（Go 侧 MIR）：
+- `loopCtx` 加 `label int32`（HIR interned string，无标签为 `hir.NoID=0`）；
+  8 个压栈点中 6 个用户循环各自传标签（`n.S`；`lowerChanRangeFor` /
+  `lowerStrRangeFor` 由 `lowerRangeFor` 传入 `n.S`），2 个内部生成循环
+  （`sliceToStr` / `mapFieldsToStr`）保持零值 `NoID`。
+- 新增 `findLoopByLabel(label)`：`NoID` 取栈顶（保持无标签语义），
+  否则从栈顶向下找最近同名标签；找不到报 `break/continue to undefined
+  loop label`（此前是静默跳最近层，等於无视图签）。
+- 回归：`tests/loop-label-break.no`（6 断言）—— break/continue 到外层、
+  无标签 break 反保护。实测修复前 4 红 2 绿，修复后 6/6 绿。
+
+**两个独立缺口（本轮发现，未修）**：
+1. **文本标签不受支持**：`#outer` 在词法层被当成注释吞掉，AST 的
+   `ForStatement.label` / `BreakStatement.label` 都是空、`kind: none`；
+   只有数字标签 `#1` 真正进 AST。所以 `tests/loop-label-break.no` 只用数字标签。
+   要做文本标签得动 lexer 的 `#` 歧义（标签 vs 注释），属独立议题。
+2. **selfhost 链不支持带标签 break/continue**：`compiler/src/h2m.no:9281/9286/9304-9308`
+   明确把 `kind != 'none'` 计 unsupported，只覆盖最内层无标签循环。
+   Go 侧修好后不回灌自举链——这不是回归，是既有能力边界；要在自举链上跑
+   带标签跳转需改 Nolang 写的 h2m 降糖器（见本文件前面 SHS 受限子集清单）。

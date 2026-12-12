@@ -1,0 +1,78 @@
+; loop-label-break.no — break / continue 帶標籤時必須跳到「標籤指定的循環」，
+; 而不是最近的循環。
+;
+; 歷史（2026-12-12）：HIR 的 KBreak / KContinue 節點在以 c.b.Intern(s.Label)
+; 帶上標籤之後，MIR 降糖（src/mir/hir2mir.go lowerStmt 的 case hir.KBreak /
+; KContinue）完全忽略 n.S，永遠取 loopStack 棧頂 ⇒ `break #1` 在內層
+; 發出時只跳內層，標籤形同虛設。迴歸：
+;   - 外層 #1 跑 3 輪，內層 break #1 ⇒ 外層只跑一輪（outer-runs=1）
+;   - 外層 #1 跑 3 輪，內層 continue #1 ⇒ 每次都跳過外層尾部計數
+;     （outer-tails=0，inner-runs=3）
+; 注意：目前只有數字標籤（#1）真正進 AST；文本標籤（#outer）會被詞法層
+; 當成註解吞掉，ForStatement.label / BreakStatement.label 皆為空，故本檔
+; 只用數字標籤。文本標籤是另一個獨立缺口。
+
+# test/runner
+
+; 自增 helper：+ 在 src 裏是 ?i64，必須 match 解包才能賦回 i64
+inc = (x i64) (out i64) {
+    #{overflow=wrap}
+    y = x + 1
+    y: {
+        ok -> out = it
+
+        -> out = x
+    }
+}
+
+; 1) break #1：內層的 break 必須直接跳出外層
+t-break-outer = () {
+    outer-runs = 0
+    inner-runs = 0
+    #1 3 * {
+        outer-runs = inc(outer-runs)
+        #2 3 * {
+            inner-runs = inc(inner-runs)
+            break #1
+        }
+    }
+    runner.eq(outer-runs, 1, 'break #1 只跳出外層一輪')
+    runner.eq(inner-runs, 1, 'break #1 前內層執行一次')
+}
+
+; 2) continue #1：內層 continue 必須回到外層下一輪，
+;    外層迴圈體尾部的計數（在內層之後）不得執行
+t-continue-outer = () {
+    outer-runs = 0
+    inner-runs = 0
+    outer-tails = 0
+    #1 3 * {
+        outer-runs = inc(outer-runs)
+        #2 3 * {
+            inner-runs = inc(inner-runs)
+            continue #1
+        }
+        outer-tails = inc(outer-tails)
+    }
+    runner.eq(outer-runs, 3, 'continue #1 外層跑滿三輪')
+    runner.eq(inner-runs, 3, 'continue #1 內層每輪一次')
+    runner.eq(outer-tails, 0, 'continue #1 跳過外層尾部')
+}
+
+; 3) 無標籤 break 仍只跳最近層（反保護：不能被標籤查找改壞）
+t-break-nearest = () {
+    outer-runs = 0
+    #1 2 * {
+        outer-runs = inc(outer-runs)
+        #2 3 * {
+            break
+        }
+    }
+    runner.eq(outer-runs, 2, '無標籤 break 只跳內層')
+}
+
+runner.test('break to outer label', t-break-outer)
+runner.test('continue to outer label', t-continue-outer)
+runner.test('break without label stays nearest', t-break-nearest)
+
+total = runner.summary()

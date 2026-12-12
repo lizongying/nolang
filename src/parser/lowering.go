@@ -511,6 +511,9 @@ func (p *Parser) expandProcessSpawns(prog *Program) {
 				// 注意嵌套的 `f = () { ... }`（LetStatement + FunctionLiteral）
 				// 走的不是这里：它们的函数体继承外层的 curFunc。这是既有行为，
 				// 本次不改 —— 改了会让 co 的捕获一起变，超出 D 阶段范围。
+				// `pr` 交出端点后的 use-after-move 必须在这里查、且在 walk
+				// 展开组之前：展开后 pr 节点被 fork 序列替换，交出点无从辨认。
+				p.checkMovedEndpointUses(n)
 				if n.Body != nil {
 					walk(reflect.ValueOf(n.Body), n.Name, n)
 				}

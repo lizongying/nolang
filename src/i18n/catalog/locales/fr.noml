@@ -353,6 +353,7 @@ Erreur de synchronisation des dépendances : %v
   'acglb001': '\'%s\' est une variable de module modifiable et ne peut pas être utilisée dans \'pr { ... }\' : après fork chaque processus en a sa propre copie, les écritures du fils sont invisibles pour le père (déclarez-la constante, ou passez la valeur par la capture)'
   'acgrp01a': '\'pr\' démarre un processus et n\'est autorisé que dans un groupe de coroutines \'awy { ... }\''
   'acitid01': '\'it.id()\' n\'est un id de tâche que dans un bloc \'pr { ... }\' / \'co { ... }\' : l\'id est la position de la tâche dans son groupe et est fixé à la compilation, donc une fonction ordinaire n\'a pas de position propre — passez-le en paramètre'
+  'acmved01': '\'%s\' a été transmis à un processus enfant par \'pr\' et n\'est plus valide dans le parent : fork ferme la copie du parent, donc le lire ici utilise un descripteur périmé ; gardez l\'autre extrémité pour le parent ou réaffectez \'%s\' à une nouvelle extrémité avant de le lire'
   'acnest01': '\'pr\' doit être une instruction directe de son groupe \'awy { ... }\' : dans un conditionnel ou une boucle, ouvrez son propre groupe \'awy { ... }\''
   'acsnap01': '\'%s\' est de type \'%s\' et ne peut pas être figé dans un instantané : \'pr { ... }\' s\'exécute dans un processus séparé, seuls les types valeur (int, float, byte, bool, str, []T, [N]T, struct, option, ipc.ep) sont capturables'
   'actgone1': '\'actor[T]\' a été supprimé avec le modèle Actor : les points de terminaison passent par \'ipc\', les tâches démarrent avec \'pr\' / \'co\''

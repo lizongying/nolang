@@ -6,6 +6,21 @@ sidebar_position: 2
 
 This page collects Nolang release records for each version, kept consistent with the root `HISTORY.md`.
 
+## v0.4.57
+
+- feat(type): add the uninhabited `no` type and allow it as an option payload
+- fix(checker): reject bare `ok()`/`err()` assigned to non-option targets
+- fix(mir): stop double-dropping a borrowed global `str` result slot, and make `-unsafe` real with pinned failure reporting
+- fix(mir): make subscript writes address an existing element instead of inventing length or capacity, carrying the in-bounds proof onto the store
+- perf(mir): keep capacity growth and cold error blocks off the write path, stop `%vec` header aliasing its buffer, and cut the per-`?=` option drop
+- perf(parser): honour early-return guards and prove loop subscripts in bounds so `[1..n)` and `while` loops drop their bound checks
+- perf(tools): add a cross-program corpus harness widened to 24 programs for compiler A/B measurements
+- refactor(core): enforce uppercase global constants and remove actor benchmark targets
+- docs(install): point the installation script at GitHub Pages and clarify async task syntax
+- feat(checker): report use-after-move on a parent-side `ipc.ep` handed to a `pr` child, so reading the stale descriptor after handover is rejected at compile time (`acmved01`)
+- fix(mir): make labelled `break` / `continue` jump to the nearest loop with the matching numeric label and diagnose an undefined label instead of silently targeting the innermost loop
+- docs(ipc): mark the `pr` design doc current, finalise `ipc.all`, and record the endpoint-invalidation, label-jump and self-hosted-compiler decisions
+
 ## v0.4.55
 
 - fix(mir): release owned-struct fields and their backing vectors at scope exit — `ownedVecBorrowReadTiers`, `vecDeepFree` and `emitSetField` stop nodb-style types leaking per call (~58 MB per 5000 `DB.query` calls on `[]ast.sql-node`, and one buffer per loop iteration for `.result = ok-result()`) while keeping field reads as borrows, so `.peek()` does not clone whole token vectors

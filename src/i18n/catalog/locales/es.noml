@@ -350,6 +350,7 @@ Error al sincronizar las dependencias: %v
   'acglb001': '\'%s\' es una variable de módulo escribible y no se puede usar dentro de \'pr { ... }\': tras fork cada proceso tiene su propia copia, así que las escrituras del hijo son invisibles para el padre (declárala como constante o pasa el valor por la captura)'
   'acgrp01a': '\'pr\' arranca un proceso y solo se permite dentro de un grupo de corrutinas \'awy { ... }\''
   'acitid01': '\'it.id()\' solo es un id de tarea dentro de un bloque \'pr { ... }\' / \'co { ... }\': el id es la posición de la tarea en su grupo y se fija en tiempo de compilación, así que una función normal no tiene posición propia — pásalo como parámetro'
+  'acmved01': '\'%s\' fue entregado a un proceso hijo mediante \'pr\' y ya no es válido en el padre: fork cierra la copia del padre, así que leerlo aquí usa un descriptor obsoleto; conserva el otro extremo para el padre o vuelve a enlazar \'%s\' con un extremo nuevo antes de leerlo'
   'acnest01': '\'pr\' debe ser una sentencia directa de su grupo \'awy { ... }\': dentro de un condicional o un bucle, abre su propio grupo \'awy { ... }\''
   'acsnap01': '\'%s\' tiene el tipo \'%s\' y no se puede congelar en una instantánea: \'pr { ... }\' se ejecuta en un proceso aparte, así que solo se pueden capturar tipos de valor (int, float, byte, bool, str, []T, [N]T, struct, option, ipc.ep)'
   'actgone1': '\'actor[T]\' se eliminó con el modelo Actor: los extremos viajan por \'ipc\', las tareas se inician con \'pr\' / \'co\''

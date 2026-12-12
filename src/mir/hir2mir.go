@@ -82,6 +82,25 @@ func overflowModeFromFlags(flags uint32) string {
 type loopCtx struct {
 	exit   BlockID
 	update BlockID
+	// label 是這個循環的標籤（HIR interned string，無標籤為 hir.NoID）。
+	// break/continue 帶標籤時必須跳到「最近的同名標籤循環」，而非棧頂；
+	// 忽略它會讓 `break #outer` 在內層只跳內層（見 lowerStmt 的 KBreak）。
+	label int32
+}
+
+// findLoopByLabel 從棧頂向下找最近一個標籤等於 label 的循環，回傳其在
+// loopStack 中的下標；找不到回 -1。label == hir.NoID（無標籤 break/continue）
+// 直接取棧頂——保持既有「跳最近循環」語義。
+func (l *lowerer) findLoopByLabel(label int32) int {
+	if label == hir.NoID {
+		return len(l.loopStack) - 1
+	}
+	for i := len(l.loopStack) - 1; i >= 0; i-- {
+		if l.loopStack[i].label == label {
+			return i
+		}
+	}
+	return -1
 }
 
 type lowerer struct {
@@ -5771,18 +5790,30 @@ func (l *lowerer) lowerStmtInner(id int32) {
 	case hir.KFor:
 		l.lowerFor(n)
 	case hir.KBreak:
-		if len(l.loopStack) == 0 {
-			l.unsupported(l.curFuncName(), "break", "break outside loop")
+		idx := l.findLoopByLabel(n.S)
+		if idx < 0 {
+			// 棧為空（無標籤）或找不到同名標籤循環：後者從前是靜默跳最近層，
+			// 等於無視標籤——現在明確診斷，避免寫錯標籤還順利編譯。
+			what := "break outside loop"
+			if n.S != hir.NoID {
+				what = "break to undefined loop label"
+			}
+			l.unsupported(l.curFuncName(), "break", what)
 			return
 		}
-		top := l.loopStack[len(l.loopStack)-1]
+		top := l.loopStack[idx]
 		l.b.Terminate(OpBr, nil, []BlockID{top.exit}, "")
 	case hir.KContinue:
-		if len(l.loopStack) == 0 {
-			l.unsupported(l.curFuncName(), "continue", "continue outside loop")
+		idx := l.findLoopByLabel(n.S)
+		if idx < 0 {
+			what := "continue outside loop"
+			if n.S != hir.NoID {
+				what = "continue to undefined loop label"
+			}
+			l.unsupported(l.curFuncName(), "continue", what)
 			return
 		}
-		top := l.loopStack[len(l.loopStack)-1]
+		top := l.loopStack[idx]
 		l.b.Terminate(OpBr, nil, []BlockID{top.update}, "")
 	case hir.KBlock:
 		l.lowerBlock(id)
@@ -7086,7 +7117,7 @@ func (l *lowerer) lowerFor(n *hir.Node) {
 	update := l.b.NewBlock("for.update")
 	exit := l.b.NewBlock("for.exit")
 
-	l.loopStack = append(l.loopStack, loopCtx{exit: exit, update: update})
+	l.loopStack = append(l.loopStack, loopCtx{exit: exit, update: update, label: n.S})
 	defer func() { l.loopStack = l.loopStack[:len(l.loopStack)-1] }()
 
 	// Register the loop continuation (the increment/update block) as the
@@ -7195,7 +7226,7 @@ func (l *lowerer) resultOutParamFor(name string) ValueID {
 //	body:   v = opt (or its payload) ; <body> ; br cont
 //	cont:   br ok ? header : exit
 //	exit:   -> enclosing continuation
-func (l *lowerer) lowerChanRangeFor(chV ValueID, varName string, elemForm bool, bodyID int32, pre BlockID, enclosingCont BlockID) {
+func (l *lowerer) lowerChanRangeFor(chV ValueID, varName string, elemForm bool, bodyID int32, pre BlockID, enclosingCont BlockID, label int32) {
 	chanRaw := ""
 	if t := l.valueTypeOf(chV); t != NoType {
 		if mt := l.mod.Type(t); mt != nil {
@@ -7221,7 +7252,7 @@ func (l *lowerer) lowerChanRangeFor(chV ValueID, varName string, elemForm bool, 
 
 	// `break` / `continue` inside the receive body target EXIT / cont: a
 	// continue must re-run the back-edge test, not jump straight to header.
-	l.loopStack = append(l.loopStack, loopCtx{exit: exit, update: cont})
+	l.loopStack = append(l.loopStack, loopCtx{exit: exit, update: cont, label: label})
 	defer func() { l.loopStack = l.loopStack[:len(l.loopStack)-1] }()
 	l.contStack = append(l.contStack, cont)
 	defer func() { l.contStack = l.contStack[:len(l.contStack)-1] }()
@@ -7327,7 +7358,7 @@ func (l *lowerer) lowerRangeFor(n *hir.Node, iterID int32, bodyID int32, pre Blo
 		if chV == NoVal {
 			return
 		}
-		l.lowerChanRangeFor(chV, varName, iterNode.Has(hir.FlagChanElem), bodyID, pre, enclosingCont)
+		l.lowerChanRangeFor(chV, varName, iterNode.Has(hir.FlagChanElem), bodyID, pre, enclosingCont, n.S)
 		return
 	}
 	// --- integer range form: for v in lo..hi ---
@@ -7404,7 +7435,7 @@ func (l *lowerer) lowerRangeFor(n *hir.Node, iterID int32, bodyID int32, pre Blo
 		body := l.b.NewBlock("for.body")
 		update := l.b.NewBlock("for.update")
 		exit := l.b.NewBlock("for.exit")
-		l.loopStack = append(l.loopStack, loopCtx{exit: exit, update: update})
+		l.loopStack = append(l.loopStack, loopCtx{exit: exit, update: update, label: n.S})
 		defer func() { l.loopStack = l.loopStack[:len(l.loopStack)-1] }()
 		// Register the loop continuation as the enclosing continuation so an
 		// empty if-merge inside the body redirects here (see lowerFor).
@@ -7476,7 +7507,7 @@ func (l *lowerer) lowerRangeFor(n *hir.Node, iterID int32, bodyID int32, pre Blo
 	// advanced by the decoded code point's UTF-8 width.
 	if ty := l.valueTypeOf(arrV); ty != NoType {
 		if sty := l.mod.Type(ty); sty != nil && sty.Raw == "str" {
-			l.lowerStrRangeFor(arrV, varName, bodyID, pre, enclosingCont)
+			l.lowerStrRangeFor(arrV, varName, bodyID, pre, enclosingCont, n.S)
 			return
 		}
 	}
@@ -7513,7 +7544,7 @@ func (l *lowerer) lowerRangeFor(n *hir.Node, iterID int32, bodyID int32, pre Blo
 	body := l.b.NewBlock("for.body")
 	update := l.b.NewBlock("for.update")
 	exit := l.b.NewBlock("for.exit")
-	l.loopStack = append(l.loopStack, loopCtx{exit: exit, update: update})
+	l.loopStack = append(l.loopStack, loopCtx{exit: exit, update: update, label: n.S})
 	defer func() { l.loopStack = l.loopStack[:len(l.loopStack)-1] }()
 	// Register the loop continuation as the enclosing continuation so an empty
 	// if-merge inside the body redirects here (see lowerFor).
@@ -7602,7 +7633,7 @@ func (l *lowerer) lowerRangeFor(n *hir.Node, iterID int32, bodyID int32, pre Blo
 // The width is computed and parked in its own slot BEFORE the body runs, so a
 // body that reassigns the loop variable cannot shift the cursor. `c` is bound
 // to a private slot seeded from the decoded value; the body sees a copy.
-func (l *lowerer) lowerStrRangeFor(arrV ValueID, varName string, bodyID int32, pre BlockID, enclosingCont BlockID) {
+func (l *lowerer) lowerStrRangeFor(arrV ValueID, varName string, bodyID int32, pre BlockID, enclosingCont BlockID, label int32) {
 	idxT := l.b.Type("i64")
 	charT := l.b.Type("char")
 	boolT := l.b.Type("bool")
@@ -7623,7 +7654,7 @@ func (l *lowerer) lowerStrRangeFor(arrV ValueID, varName string, bodyID int32, p
 	body := l.b.NewBlock("for.body")
 	update := l.b.NewBlock("for.update")
 	exit := l.b.NewBlock("for.exit")
-	l.loopStack = append(l.loopStack, loopCtx{exit: exit, update: update})
+	l.loopStack = append(l.loopStack, loopCtx{exit: exit, update: update, label: label})
 	defer func() { l.loopStack = l.loopStack[:len(l.loopStack)-1] }()
 	// Register the loop continuation as the enclosing continuation so an empty
 	// if-merge inside the body redirects here (see lowerFor / lowerRangeFor).
@@ -7716,7 +7747,7 @@ func (l *lowerer) lowerCountFor(n *hir.Node, countID int32, bodyID int32) {
 	body := l.b.NewBlock("for.body")
 	update := l.b.NewBlock("for.update")
 	exit := l.b.NewBlock("for.exit")
-	l.loopStack = append(l.loopStack, loopCtx{exit: exit, update: update})
+	l.loopStack = append(l.loopStack, loopCtx{exit: exit, update: update, label: n.S})
 	defer func() { l.loopStack = l.loopStack[:len(l.loopStack)-1] }()
 	// Register the loop continuation as the enclosing continuation so an empty
 	// if-merge inside the body redirects here (see lowerFor / lowerRangeFor).

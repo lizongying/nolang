@@ -1,5 +1,20 @@
 # 更新日誌
 
+## v0.4.57
+
+- feat(type): add the uninhabited `no` type and allow it as an option payload
+- fix(checker): reject bare `ok()`/`err()` assigned to non-option targets
+- fix(mir): stop double-dropping a borrowed global `str` result slot, and make `-unsafe` real with pinned failure reporting
+- fix(mir): make subscript writes address an existing element instead of inventing length or capacity, carrying the in-bounds proof onto the store
+- perf(mir): keep capacity growth and cold error blocks off the write path, stop `%vec` header aliasing its buffer, and cut the per-`?=` option drop
+- perf(parser): honour early-return guards and prove loop subscripts in bounds so `[1..n)` and `while` loops drop their bound checks
+- perf(tools): add a cross-program corpus harness widened to 24 programs for compiler A/B measurements
+- refactor(core): enforce uppercase global constants and remove actor benchmark targets
+- docs(install): point the installation script at GitHub Pages and clarify async task syntax
+- feat(checker): report use-after-move on a parent-side `ipc.ep` handed to a `pr` child, so reading the stale descriptor after handover is rejected at compile time (`acmved01`)
+- fix(mir): make labelled `break` / `continue` jump to the nearest loop with the matching numeric label and diagnose an undefined label instead of silently targeting the innermost loop
+- docs(ipc): mark the `pr` design doc current, finalise `ipc.all`, and record the endpoint-invalidation, label-jump and self-hosted-compiler decisions
+
 ## v0.4.56
 
 - fix(mir): keep an option result parameter's payload when the result is assigned before `?=` — the propagation temporary was lowered as a whole-option write, which cancelled the in-place payload slot that the enclosing arm had already bound, so `m = () (v ?i64) { v = 1; q ?= nextr() }` published `ok(nil)` on the success path with no diagnostic; the cancellation is now arm-scoped and only happens when the arm exits

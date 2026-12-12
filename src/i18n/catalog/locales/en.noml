@@ -347,6 +347,7 @@ Error syncing dependencies: %v
   'acglb001': '\'%s\' is a writable module-level variable and cannot be used inside \'pr { ... }\': after fork each process holds its own copy, so writes in the child are invisible to the parent (declare it as a constant, or pass the value through the capture)'
   'acgrp01a': '\'pr\' starts a process and is only allowed inside an \'awy { ... }\' group'
   'acitid01': '\'it.id()\' is only a task id inside a \'pr { ... }\' / \'co { ... }\' block: the id is the task\'s position in its group and is fixed at compile time, so a plain function has no position of its own — pass the id in as a parameter'
+  'acmved01': '\'%s\' was handed to a child process by \'pr\' and is no longer valid in the parent: fork closes the parent\'s copy, so reading it here uses a stale descriptor; keep the other endpoint for the parent, or rebind \'%s\' to a fresh endpoint before reading it'
   'acnest01': '\'pr\' must be a direct statement of its \'awy { ... }\' group: inside a conditional or a loop, open its own \'awy { ... }\' group'
   'acsnap01': '\'%s\' has type \'%s\' and cannot be frozen into a snapshot: \'pr { ... }\' runs in a separate process, so only value types (int, float, byte, bool, str, []T, [N]T, struct, option, ipc.ep) may be captured'
   'actgone1': '\'actor[T]\' is gone with the Actor model: endpoints travel through \'ipc\', tasks are started with \'pr\' / \'co\''
