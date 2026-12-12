@@ -108,7 +108,7 @@ backing store of `os.args()`, and global string constants spelled `{ i32 len, i3
 **`[]T`'s u32 header**: `%vec = type { i32, i32, i8* }` (16 bytes). `len` / `cap` mirror `str`
 (u32 inside, `i64` in every public API); and the data field is a **real `i8*`** too (before 2026-12-07 it
 held a `ptrtoint`-encoded `i64`, paying a `load i64` + `inttoptr` per element access). The
-u32 <-> i64 boundary lives in `vecLenI64` / `vecCapI64` /
+`u32 <-> i64` boundary lives in `vecLenI64` / `vecCapI64` /
 `vecHeaderLoadI64` / `vecHeaderStoreI64` / `vecFromParts` (plus the generic `hdrFieldI64` /
 `hdrTrunc` / `hdrWiden`), and `emitLenCap` / `emitGetField` / `emitSetField` /
 `ensureVecBuffer` all go through them. The same prohibition as `str` applies: **never** emit a
