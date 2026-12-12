@@ -10176,7 +10176,7 @@ dropped (calls unsupported) × 140               # 閉包剔除（計入 unsup�
 **定性：此為宿主後端對「未宣告 overflow 行為」程式的未定義行為，非 S1 回歸。** 證據：
 (a) S0 的輸出**逐次執行非確定**（同一二進位 `c4-s0` 亦印 4348910320），等於讀未初始化／
 poison 記憶體，無任何編譯器可與之逐字匹配；(b) S0 `no vet c4.no` 給的是 **HINT**
-（`ovfhndld`／`xmicjezl`：「int `a OP b` has no `#{overflow = ...}` annotation」），
+（`ovfhndld`／`xmicjezl`：「int `a OP b` has no `#{overflow=...}` annotation」），
 `no build`／`no run` 皆 **rc=0**——即宿主「接受但語意未定義」，與 SHS 子集契約
 （非字面量算術必須標註）不同；(c) 套用 `#{overflow=wrap}` 後 S0 與 S1 **逐字相同**。
 ⇒ **12 站移植未引入此分歧**（S0 自己的輸出就不可重現），且 L5 的 ① 行為定點只比較

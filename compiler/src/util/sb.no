@@ -58,7 +58,9 @@ sb.str = () (r str) {
     r = ''
     o: {
         ok -> r = it
+
         err -> r = ''
+
         nil -> r = ''
     }
 }

@@ -29,7 +29,7 @@ Todas as APIs numéricas do std em "forma de função" estão concentradas no m�
 
 **Comparação (funções variádicas genéricas num):** `math.max`, `math.min`（`a ..num`, inteiros e ponto flutuante seguem o mesmo percurso de monomorfização）
 
-**Potência/raiz (funções):** `math.pow` (a^b em f64, implementação pura em .no: `exp(y*ln|x|)` + tratamento do sinal da base negativa (expediente ímpar → negativo, par → positivo; expoente não inteiro → NaN), **sem depender de libm**), `math.hypot` (sqrt(x*x+y*y))
+**Potência/raiz (funções):** `math.pow` (a^b em f64, implementação pura em .no: `exp(y*ln|x|)` + tratamento do sinal da base negativa (expediente ímpar → negativo, par → positivo; expoente não inteiro → nan), **sem depender de libm**), `math.hypot` (sqrt(x*x+y*y))
 
 **Outras funções:** `math.atan2`, `math.fmod` (resto de ponto flutuante), `math.clamp` (limitação saturada de i64)
 

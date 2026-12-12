@@ -26,7 +26,7 @@ type FmtConfig struct {
 	Rewrite bool
 	// RedundantTypes 移除「標註型別 == 推斷型別」的顯式標註（`x str = ''` → `x = ''`）。
 	RedundantTypes bool
-	// IneffectiveOverflow 移除管轄陳述不含整數運算的 #{overflow = ...} 註解。
+	// IneffectiveOverflow 移除管轄陳述不含整數運算的 #{overflow=...} 註解。
 	IneffectiveOverflow bool
 	// StringConcat 把字串拼接的 `+` 就地翻轉為 Nolang 的 `-`（formatter 重渲染時生效）。
 	StringConcat bool

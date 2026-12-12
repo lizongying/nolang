@@ -34,7 +34,7 @@ greet = () {
 **Écrire l'annotation sur la même ligne, avant la cible, est une erreur de compilation** ; il n'existe pas de chemin « préfixe s'appliquant à ce qui suit » :
 
 ```no
-#{overflow = wrap} x i8 = a + b   ; ✗ préfixe → erreur
+#{overflow=wrap} x i8 = a + b   ; ✗ préfixe → erreur
 ```
 
 La décision se prend en trois étapes, chacune avec une seule réponse :

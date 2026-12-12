@@ -70,7 +70,7 @@ print(v.to-str())
 	}
 }
 
-// TestFloatOverflowInfSilencesHint：`#{overflow = inf}` 是顯式接受 IEEE 的聲明，
+// TestFloatOverflowInfSilencesHint：`#{overflow=inf}` 是顯式接受 IEEE 的聲明，
 // 語義與未標註相同，但診斷必須消失（否則「明示意圖」毫無回報）。
 func TestFloatOverflowInfSilencesHint(t *testing.T) {
 	src := `sq = (x f64) (r f64) {
@@ -85,7 +85,7 @@ print(sq(3.0).to-str())
 	}
 }
 
-// TestFloatOverflowErrorRunsCheck：`#{overflow = error}` 讓該運算的結果成為
+// TestFloatOverflowErrorRunsCheck：`#{overflow=error}` 讓該運算的結果成為
 // `?f64`，codegen 必須發出非有限檢查（x - x 與 0.0 的 fcmp uno），而不是裸 fdiv。
 // 這裡用 IR 斷言：有 `fcmp uno` 才算運行期兌現；只有 ?f64 型別而沒有檢查會讓
 // `1.0 / 0.0` 靜默變成 `ok +Inf`。

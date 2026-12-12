@@ -7490,6 +7490,7 @@ test-s159-strtobytes = () {
     ir = h2m.h2m-lower-program(t, agg, root)
     runner.eq(agg.unsup, 0, 's159 to-bytes no unsup')
     runner.eq(ir.contains('call %vec @str_to_bytes(%str-long'), 1, 's159 to-bytes OP-STRTOBYTES')
+
     ; 結果必須登记釋放：作用域結束應發 OP-VEC-FREE（rc=1 自擁有緩衝）
     runner.eq(ir.contains('@str_to_bytes'), 1, 's159 to-bytes helper wired')
 }
@@ -7528,6 +7529,7 @@ test-s159-strtobytes-ty = () {
     ast.set-slot(t, d2, 0, ast.put-str(t, 'slice-bytes'))
     c2 = ast.add(t, asp.K-CALL-EXPRESSION)
     ast.kid-add(t, c2, d2)
+
     ; ⚠️ s160 起 slice-bytes 已認領（回 TY-STR）——本條【原】斷言為 -1，是 s159 當時的
     ;    誠實邊界（見 §79 ④）；改由 test-s160-strsliceb-ty 以 TY-STR 釘住现行語意。
     runner.eq(h2m.h2m-ty-of(t, sg, ls, agg, c2), TY-STR, 's159 slice-bytes ty (s160 起放行)')
@@ -7544,6 +7546,7 @@ test-s160-strsliceb = () {
     ir = h2m.h2m-lower-program(t, agg, root)
     runner.eq(agg.unsup, 0, 's160 slice-bytes no unsup')
     runner.eq(ir.contains('call %str-long @str_slice_bytes('), 1, 's160 slice-bytes OP-STRSLICEB')
+
     ; 接收者走型別反查（%sv），兩個引數是 i64 ⇒ Side-pool 三運算元都出现在呼叫裡
     runner.eq(ir.contains('@str_slice_bytes(%str-long %sv'), 1, 's160 slice-bytes receiver is str value')
     runner.eq(ir.contains(', i64 %v2, i64 %v3)'), 1, 's160 slice-bytes two i64 operands')
@@ -7617,6 +7620,7 @@ test-s160-strsliceb-ty = () {
 ;   TY-I64 碼／%v 槽（mir.no s136 口徑），故本臂不發任何指令（同 s152 的 str.copy 形）。
 ;   語料真值路徑：compiler/src/ps.no:2287 `c = cb.to-i64()`（cb 為 byte）。
 test-s161-byte-toi64 = () {
+
     ; 連叫兩次：恆等臂必須【非破壞】且可重放（不移動、不消費接收者值）
     src = 'cj-s161a = (s str) (r i64) {\n    cb = s.byte(0): {\n        ok -> it\n\n        -> 0\n    }\n    c = cb.to-i64()\n    d = cb.to-i64()\n    r = c + d - 65\n}\n'
     t = ast.make()
@@ -7626,8 +7630,10 @@ test-s161-byte-toi64 = () {
     ir = h2m.h2m-lower-program(t, agg, root)
 
     runner.eq(agg.unsup, 0, 's161 byte to-i64 unsup')
+
     ; 恆等 ⇒ 不得引入任何執行期轉換helper（Go 側走 zext i8→i64，noc 不發指令）
     runner.eq(ir.contains('to_i64'), 0, 's161 byte to-i64 no helper symbol')
+
     ; c/d 已綁名 ⇒ 後續每次讀取值不再記 ID 失敗（ps-int-lit-value:c ×6 的消除）
     runner.eq(ir.contains('ID:'), 0, 's161 byte to-i64 no ID failure')
 }
@@ -7685,10 +7691,13 @@ test-s162-vecstruct-len = () {
     ir = h2m.h2m-lower-program(t, agg, root)
 
     runner.eq(agg.unsup, 0, 's162 vecstruct .len() unsup')
+
     ; 描述符計數走 @vec_len(%vec %vc<…>)——與元素型別無關的同一助手
     runner.eq(ir.contains('call i64 @vec_len'), 1, 's162 vecstruct len emits vec_len')
+
     ; 欄位型別必須真的解析成 TY-VECSTRUCT（7），而不是回落 -1
     runner.eq(ir.contains('%struct.s1 = type { %vec, i64 }'), 1, 's162 struct decl has %vec field')
+
     ; 接收者 h 已綁名 ⇒ 不得有 ID 失敗
     runner.eq(ir.contains('ID:'), 0, 's162 vecstruct len no ID failure')
 }
@@ -7744,12 +7753,14 @@ test-s163-mempush-if = () {
     ir = h2m.h2m-lower-program(t, agg, root)
 
     runner.eq(agg.unsup, 0, 's163 mem-mode if-block push unsup')
+
     ; 槽三件套齊備：entry 鋪 alloca %vec、push 結果 store 回槽、塊外 load 回來讀 len
     runner.eq(ir.contains('%vs'), 1, 's163 mempush has %vs slot namespace')
     runner.eq(ir.contains('alloca %vec'), 1, 's163 mempush emits alloca %vec')
     runner.eq(ir.contains('store %vec'), 1, 's163 mempush stores pushed vec')
     runner.eq(ir.contains('load %vec'), 1, 's163 mempush loads vec after block')
     runner.eq(ir.contains('call %vec @vec_push_i64'), 1, 's163 mempush still uses vec_push_i64')
+
     ; 不得有 ID 失敗（接收者必须查得到名）
     runner.eq(ir.contains('ID:'), 0, 's163 mempush no ID failure')
 }
@@ -7845,6 +7856,7 @@ test-s164-vec-reassign-gate = () {
 }
 
 test-s171-pr-call = () {
+
     ; `pr g()` —— 調用形態：fork → 子進程分支跑 g() 再就地退出。
     ;   ⚠️ 這裡不走降糖後的樹（自舉 parser 保留 ProcessSpawnStatement），
     ;      正是要驗 h2m 自己把這條陳述展開。
@@ -7858,6 +7870,7 @@ test-s171-pr-call = () {
 }
 
 test-s171-pr-body = () {
+
     ; `pr { ... }` —— 塊形態**就地降級**到子進程分支（不提升、不算捕獲清單）。
     ;   ⚠️ 與 Go 的差異是刻意的：Go 提升成 `__acN(caps)`，因為它要對清單做型別檢查
     ;      （acsnap01/acfrzn01/acglb01）；自舉側沒有型別表，就地降級在語義上等價
@@ -7876,6 +7889,7 @@ test-s171-pr-body = () {
 }
 
 test-s171-pr-body-itid = () {
+
     ; `it.id()` —— 塊形態 pr 內的**組內序號**（編譯期常量）。
     ;   Go 走 AST 改寫（foldGroupItIDs）；自舉側在降級時直接發 OP-CONST(tid)。
     ;   這裡驗：塊內兩個 pr 各拿到 1 / 2，且整個函數零 unsup。
@@ -7894,6 +7908,7 @@ test-s171-pr-body-itid = () {
 }
 
 test-s171-pr-body-term-gate = () {
+
     ; 塊內 `return` / `break` / `continue` 必須拒收。
     ;   Go 的塊體是**獨立函數**（`return` = 提前結束這個任務，子進程照樣在 `_exit` 退出）；
     ;   自舉就地降級下，同一條 `return` 會從**外層函數**返回 ⇒ 子進程順著回到調用方
@@ -7908,6 +7923,7 @@ test-s171-pr-body-term-gate = () {
 }
 
 test-s171-pr-body-own-loop = () {
+
     ; 反面對照：塊體**自己開的**循環裡的 `break` 是合法用法（目標塊 id >= pblk），
     ;   語義閘不得誤殺。這條與 term-gate 成對：一個必須拒、一個必須過。
     src = 'f = () (r i64) {\n    awy {\n        pr {\n            k <- [0..3) {\n                k == 1 -> break\n            }\n        }\n    }\n    r = 0\n}\n'
@@ -7920,6 +7936,7 @@ test-s171-pr-body-own-loop = () {
 }
 
 test-s171-waitpid-nohang = () {
+
     ; `process.process-waitpid(pid, options)` 的 options 是**執行期值**：
     ;   0 = 阻塞、1 = WNOHANG（仍在跑 ⇒ -1）。舊版只收字面量 0，這裡釘住放寬後仍乾淨。
     src = 'f = (pid i64) (r i64) {\n    r = process.process-waitpid(pid, 1)\n}\n'
@@ -7932,6 +7949,7 @@ test-s171-waitpid-nohang = () {
 }
 
 test-s171-proc-builtin-gate = () {
+
     ; process.spawn / process-kill 這些**沒**認領的名字必須仍落跨模組路（誠實 unsup）——
     ;   認領面一旦放寬，就會拿一個猜來的簽名發 call（錯碼）。
     src = 'f = () (r i64) {\n    x = process.process-kill(1, 9)\n    r = x\n}\n'

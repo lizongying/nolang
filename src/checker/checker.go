@@ -3968,13 +3968,13 @@ func ValidateStringConcat(program *parser.Program, view *THIRView) []ValidateRes
 // emitOverflowDivOption）。本 lint 在 LSP / no vet 路徑對「未標註 #{overflow} 的整數
 // 運算」發出 Hint，提示使用者可加：
 //
-//	#{overflow = wrap}    無聲 2's complement 回繞，回傳普通 int
-//	#{overflow = clamp0}  下溢歸零，回傳普通 int
-//	#{overflow = min}     飽和箝位到型別最小值
-//	#{overflow = max}     飽和箝位到型別最大值
-//	#{overflow = saturate} 飽和箝位到型別區間（min/max 取決於方向）
+//	#{overflow=wrap}    無聲 2's complement 回繞，回傳普通 int
+//	#{overflow=clamp0}  下溢歸零，回傳普通 int
+//	#{overflow=min}     飽和箝位到型別最小值
+//	#{overflow=max}     飽和箝位到型別最大值
+//	#{overflow=saturate} 飽和箝位到型別區間（min/max 取決於方向）
 //
-// 亦可用型別前綴形式指定具體型別，如 `#{overflow = u8-max}`、`#{overflow = i8-min}`，
+// 亦可用型別前綴形式指定具體型別，如 `#{overflow=u8-max}`、`#{overflow=i8-min}`，
 // 精確控制某個窄型別的飽和界限。LSP 據此 Hint 的 Code（"overflow-wrap"）提供對應
 // quickfix 插入註解。
 //
@@ -4028,7 +4028,7 @@ func isBigintTypeName(t string) bool {
 	return t == "bigint" || t == "bigint.bigint"
 }
 
-// overflowAnnotatedNode 報告節點是否攜帶 #{overflow = ...} 註解。
+// overflowAnnotatedNode 報告節點是否攜帶 #{overflow=...} 註解。
 //
 // 與編譯期檢查 stmtOverflowAnnotated（ValidateUnhandledOverflow 使用）嚴格一致：
 // 同時查詢 AnnotationsOf（ResolveProgram 後）與 RawAnnotationsOf（解析期 side-table），
@@ -4182,7 +4182,7 @@ var overflowArithOps = map[string]bool{
 
 // 整數算術在**任何**位置都可能溢出：值根（`x = a + b`）、呼叫實參（`f(a + 1)`）、
 // match 臂、索引運算元（`arr[a + b]`）都一樣。所以 ovf-int-default 只發**一條**
-// 訊息：給擁有它的那條陳述加 `#{overflow = …}` 註解，指定溢出時的取值。
+// 訊息：給擁有它的那條陳述加 `#{overflow=...}` 註解，指定溢出時的取值。
 // option 的疊加 / 短路 / 解包是另一條軸，不該由這條 hint 教；按語法位置切成
 // 「值根版三選一 / 索引版只教註解」是錯的口徑（2026-11-11 已統一）。
 //
@@ -4282,8 +4282,8 @@ func walkExprForIntOverflow(e parser.Expression, file string, line int, sem *par
 		}
 		// 主體照常走查：`seed[8 + i]` 裡的 `8 + i` 仍然要報。下標算術即使被
 		// lowering 提升成 `__idx ?T`、由 match 的失敗臂消費，也**不代表**使用者
-		// 聲明了溢出行為——沒寫 `#{overflow = …}` 時溢位就落進失敗臂（`-> _` 靜默
-		// 丟棄），這正是本 lint 要提示的點。`#{overflow = …}` 是逐語句生效的，
+		// 聲明了溢出行為——沒寫 `#{overflow=...}` 時溢位就落進失敗臂（`-> _` 靜默
+		// 丟棄），這正是本 lint 要提示的點。`#{overflow=...}` 是逐語句生效的，
 		// 上一行 `sb2 = handshake[pos + i]` 上的註解管不到 `8 + i`。
 		walkSurfaceMatchChildren(x, nil, exprFn, stmtFn)
 	}
@@ -4826,7 +4826,7 @@ func collectTopLevelLets(program *parser.Program, funcTypes map[string]string, v
 }
 
 // ValidateIntOverflow 對未標註 #{overflow} 的整數四則運算（有號與無號的 + - *，
-// 以及有號 /）發出 Hint，提示可加 #{overflow = wrap|clamp0|min|max|saturate} 註解
+// 以及有號 /）發出 Hint，提示可加 #{overflow=wrap|clamp0|min|max|saturate} 註解
 // （亦支援型別前綴形式如 u8-max / i8-min）。
 func ValidateIntOverflow(program *parser.Program) []ValidateResult {
 	return runIntOverflowCore(program, nil)
@@ -4857,10 +4857,10 @@ func runIntOverflowCore(program *parser.Program, view *THIRView) []ValidateResul
 	mergeMultiAssignTargetTypes(topLevelDeclared, sem, "", program.Statements)
 	var results []ValidateResult
 	emit := func(file string, line, col int) {
-		// 所有站點共用同一條訊息：整數算術缺 `#{overflow = …}` 註解就報，
+		// 所有站點共用同一條訊息：整數算術缺 `#{overflow=...}` 註解就報，
 		// 只教「加註解指定溢位取值」。option 的接收 / 上拋 / match 解包是
 		// 另一條軸，即便該站點已被 option match 消費也不影響這條 hint。
-		msg := i18n.T("xmicjezl", "integer `a OP b` has no `#{overflow = ...}` annotation, so its overflow behaviour is undeclared. Annotate the statement that owns it to state the value taken on overflow: `#{overflow = wrap}` (silent wraparound) / `clamp0` (underflow to zero) / `min` / `max` / `saturate` (saturating clamp), or a type-prefixed form such as `#{overflow = u8-max}`. The annotation is per statement, so one written on a neighbouring statement does not cover this one.")
+		msg := i18n.T("xmicjezl", "integer `a OP b` has no `#{overflow=...}` annotation, so its overflow behaviour is undeclared. Annotate the statement that owns it to state the value taken on overflow: `#{overflow=wrap}` (silent wraparound) / `clamp0` (underflow to zero) / `min` / `max` / `saturate` (saturating clamp), or a type-prefixed form such as `#{overflow=u8-max}`. The annotation is per statement, so one written on a neighbouring statement does not cover this one.")
 		results = append(results, ValidateResult{
 			File:    file,
 			Line:    line,
@@ -4905,7 +4905,7 @@ func runIntOverflowCore(program *parser.Program, view *THIRView) []ValidateResul
 // StatementsWithIntOverflow 回傳「包含至少一個會溢出的整數運算」的陳述集合
 // （含巢狀 for / 區塊 / 函式體內的葉陳述，以及包容它們的容器陳述）。
 //
-// 用途：判斷某條 #{overflow = ...} 註解是否「實際生效」。若被標註的陳述不在本集合
+// 用途：判斷某條 #{overflow=...} 註解是否「實際生效」。若被標註的陳述不在本集合
 // 中，該註解對整數溢出毫無作用（例如整行只是字串拼接，中劃線 `-` 是拼接而非減法），
 // 應提示刪除、並在 `no fmt` 時移除。
 //
@@ -5197,11 +5197,11 @@ func StatementsWithIntOverflowWithExtern(program *parser.Program, ext ExternSigT
 }
 
 // OverflowAnnotationRelevance 回傳兩組資訊，供 `no fmt` 與 LSP 判斷並移除「無效」的
-// #{overflow = ...} 註解：
+// #{overflow=...} 註解：
 //
 //   - relevant：與 StatementsWithIntOverflow 相同，是「含整數溢出運算」的陳述集合
 //     （超集性質：落在集合中的陳述未必真的需要註解，但不在其中的註解必定無效）。
-//   - governed：把「獨立成行」的 #{overflow = ...} 註解節點（*parser.AnnotationStatement）
+//   - governed：把「獨立成行」的 #{overflow=...} 註解節點（*parser.AnnotationStatement）
 //     對應到它「行注解」語意下所管轄的下一條陳述（*parser.Statement；若後方沒有任何
 //     被管轄的陳述則為 nil）。語意與 parser.applyLineOverflowAnnotations 完全一致：
 //     連續的非 overflow 註解（如緊跟的 #{index-out=zero}）會被略過，直到遇到第一條非
@@ -5659,12 +5659,12 @@ func isLiteralZeroDivisor(e parser.Expression) bool {
 // ─────────────────────────────────────────────────────────────
 // 未處理的溢出 option（編譯硬錯誤）
 //
-// 背景：未標註 #{overflow = ...} 的整數運算（+ - * /，有號/無號）在溢出時預設回傳
+// 背景：未標註 #{overflow=...} 的整數運算（+ - * /，有號/無號）在溢出時預設回傳
 // option<int>（永不 panic）。這個 option 若不被處理，就會「沉默泄漏」：變數被推斷為
 // option 但程式其實把它當普通 int 用，運行期語意漂移（且 codegen 的 option 是
 // {tag,data} 結構，直接當 int 解引用會錯）。本規則在編譯期攔截這種「產生 option 卻
 // 沒處理」的寫法，迫使程式設計師顯式二選一：
-//   1. 加 #{overflow = wrap|clamp0|min|max|saturate} 註解 → 回普通 int；
+//   1. 加 #{overflow=wrap|clamp0|min|max|saturate} 註解 → 回普通 int；
 //   2. 用 `x ?= a + b` 上拋（錯誤傳給呼叫者），或 match 解構，或顯式宣告 `x ?i64 = ...`。
 //
 // 與 overflowModeFromNode（codegen）保持一致：一個陳述的溢出模式若被 codegen 視為
@@ -5673,7 +5673,7 @@ func isLiteralZeroDivisor(e parser.Expression) bool {
 
 const unhandledOverflowTraceID = "ovfhndld"
 
-// stmtOverflowAnnotated 報告陳述是否已被 #{overflow = ...} 註解處理（與 codegen 的
+// stmtOverflowAnnotated 報告陳述是否已被 #{overflow=...} 註解處理（與 codegen 的
 // overflowModeFromNode 判定一致）：函式級註解不再視為作用域，故只看陳述自身。
 // 同時查詢 Annotations（ResolveProgram 後）與 RawAnnotations（解析期），因為某些
 // 校驗路徑（單檔 / 依賴模組 vet）只設定了 RawAnnotations 而未執行 ResolveProgram，
@@ -6720,7 +6720,7 @@ func runUnhandledOverflowCore(program *parser.Program, mainFile string, view *TH
 					// 與 ovf-int-default 同一口徑：缺註解就只教加註解。option 的
 					// 接收 / 上拋 / match 解包屬另一條軸，由 optunuse 負責攔截，
 					// 不在這條 nolang-overflow HINT 裡做解包教學。
-					report(s, i18n.T("8t1jaj02", "integer `a OP b` has no `#{overflow = ...}` annotation, so `%s` is bound to a `?T` with undeclared overflow behaviour. Annotate the statement that owns it to state the value taken on overflow: `#{overflow = wrap}` (silent wraparound) / `clamp0` (underflow to zero) / `min` / `max` / `saturate` (saturating clamp), or a type-prefixed form such as `#{overflow = u8-max}`. The annotation is per statement; consuming the option is a separate concern.", s.Name.Value), curFile)
+					report(s, i18n.T("8t1jaj02", "integer `a OP b` has no `#{overflow=...}` annotation, so `%s` is bound to a `?T` with undeclared overflow behaviour. Annotate the statement that owns it to state the value taken on overflow: `#{overflow=wrap}` (silent wraparound) / `clamp0` (underflow to zero) / `min` / `max` / `saturate` (saturating clamp), or a type-prefixed form such as `#{overflow=u8-max}`. The annotation is per statement; consuming the option is a separate concern.", s.Name.Value), curFile)
 				}
 			}
 			if s.Value != nil {
@@ -6736,7 +6736,7 @@ func runUnhandledOverflowCore(program *parser.Program, mainFile string, view *TH
 			if !effOverflow {
 				// 函式回傳 ?T 時，回傳 option 是合約內預期行為 → 不報。
 				if isDirectOverflowValue(s.ReturnValue, varTypes, selfType) && !fnReturnsOption {
-					report(s, i18n.T("28t42vw9", "the returned integer expression is an option<int> by default, but this function does not return an option type. Add a `#{overflow = wrap}` annotation to get a plain int back, or make the function return ?T and propagate with `result ?= expr` (or capture in place with `result = expr`)."), curFile)
+					report(s, i18n.T("28t42vw9", "the returned integer expression is an option<int> by default, but this function does not return an option type. Add a `#{overflow=wrap}` annotation to get a plain int back, or make the function return ?T and propagate with `result ?= expr` (or capture in place with `result = expr`)."), curFile)
 				}
 			}
 			if s.ReturnValue != nil {
@@ -6745,7 +6745,7 @@ func runUnhandledOverflowCore(program *parser.Program, mainFile string, view *TH
 		case *parser.ExpressionStatement:
 			if !fnReturnsOption && !effOverflow {
 				if isDirectOverflowValue(s.Expression, varTypes, selfType) {
-					report(s, i18n.T("m7egvbv0", "the integer expression is an option<int> by default and is discarded as an expression statement (unhandled). Add a `#{overflow = wrap}` annotation to get a plain int back, or propagate with `?=`, or discard explicitly with `_ = expr`."), curFile)
+					report(s, i18n.T("m7egvbv0", "the integer expression is an option<int> by default and is discarded as an expression statement (unhandled). Add a `#{overflow=wrap}` annotation to get a plain int back, or propagate with `?=`, or discard explicitly with `_ = expr`."), curFile)
 				}
 			}
 			if s.Expression != nil {
@@ -10829,7 +10829,7 @@ func isSignedIntType(t string) bool {
 	return false
 }
 
-// overflowModeFromSem 讀取節點的 #{overflow = wrap|clamp0} 註解，回傳處理模式。
+// overflowModeFromSem 讀取節點的 #{overflow=wrap|clamp0} 註解，回傳處理模式。
 // "" = 未標註（預設有符號相減回傳 option<int>）；"wrap" 靜默回繞；"clamp0" 溢出歸零。
 // sem 為 nil 時安全回傳 ""。
 func overflowModeFromSem(sem *parser.SemanticContext, n parser.Node) string {
@@ -11311,12 +11311,12 @@ func optionUnwrapRecipe(name string) string {
 // optionUnwrapAssignHint 為 optionImplicitUnwrapRejected 命中的診斷補上可行修法，
 // 避免使用者只看到「cannot assign ?i64 value to i64 variable」而不知從何下手。
 //
-// 🔴 2026-10-14：尾句原本推薦「用显式型别 `x i64 = a OP b` 搭配 `#{overflow = wrap`」
+// 🔴 2026-10-14：尾句原本推薦「用显式型别 `x i64 = a OP b` 搭配 `#{overflow=wrap`」
 // 把結果拉回 plain —— 那正是 D1 嚴格模式要禁止的隱含解包，已刪除。`#{overflow=...}`
 // 註解只改變「失敗時怎麼取值」，結果仍是 `?T`。
 func optionUnwrapAssignHint(valueType string) string {
 	inner := ty.StripOptionRaw(valueType)
-	return i18n.T("ldfvpa0x", "; an option cannot be unwrapped implicitly (this is only a copy, so the failure branch is discarded). %s If you meant wraparound or clamping, `#{overflow = wrap` only changes the value taken on overflow; the result is still `?%s` and still has to be unwrapped.",
+	return i18n.T("ldfvpa0x", "; an option cannot be unwrapped implicitly (this is only a copy, so the failure branch is discarded). %s If you meant wraparound or clamping, `#{overflow=wrap` only changes the value taken on overflow; the result is still `?%s` and still has to be unwrapped.",
 		optionUnwrapRecipe("k"), inner)
 }
 
@@ -11430,7 +11430,7 @@ func validateStmtTypesIn(stmt parser.Statement, funcNames map[string]bool, funcT
 			delete(localFuncNames, p.Name)
 		}
 		if s.Body != nil {
-			// 函數級溢出處理模式：#{overflow = ...} 註解優先，否則繼承外層模式。
+			// 函數級溢出處理模式：#{overflow=...} 註解優先，否則繼承外層模式。
 			fdMode := overflowModeFromSem(sem, s)
 			if fdMode == "" {
 				fdMode = overflowMode
@@ -12123,7 +12123,7 @@ func validateStmtTypesIn(stmt parser.Statement, funcNames map[string]bool, funcT
 							} else {
 								msg := fmt.Sprintf("cannot assign %s value to %s variable '%s'", valType, existingType, ident.Value)
 								if subDefaultOpt && !ty.IsOptionRaw(existingType) {
-									msg = fmt.Sprintf("signed subtraction may overflow: result is option<%s> but '%s' is declared %s. Add `#{overflow = wrap}` or `#{overflow = clamp0}` (e.g. above this statement), or declare '%s' as ?%s", ty.StripOptionRaw(valType), ident.Value, existingType, ident.Value, ty.StripOptionRaw(valType))
+									msg = fmt.Sprintf("signed subtraction may overflow: result is option<%s> but '%s' is declared %s. Add `#{overflow=wrap}` or `#{overflow=clamp0}` (e.g. above this statement), or declare '%s' as ?%s", ty.StripOptionRaw(valType), ident.Value, existingType, ident.Value, ty.StripOptionRaw(valType))
 								} else if optionImplicitUnwrapRejected(existingType, valType) {
 									msg += optionUnwrapAssignHint(valType)
 								}

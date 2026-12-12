@@ -55,7 +55,7 @@ bslice = (s str, a i64, b i64) (v str) {
     b > n -> return
     a >= b -> return
     v-opt = s.slice-bytes(a, b).to-str()
-    v str = ''
+    v = ''
     v-opt: {
         ok -> v = it
 
@@ -465,7 +465,7 @@ unescape = (s str) (out str) {
         }
     }
     out-opt = buf.to-str()
-    out str = ''
+    out = ''
     out-opt: {
         ok -> out = it
 

@@ -8,7 +8,7 @@ import (
 	"github.com/lizongying/nolang/parser"
 )
 
-// 迴歸釘：`#{overflow = wrap}` 行註解在「安全索引寫入」被 desugar 之後仍須有效。
+// 迴歸釘：`#{overflow=wrap}` 行註解在「安全索引寫入」被 desugar 之後仍須有效。
 //
 // 缺陷（已修）：安全索引 desugar（`arr[base+i] = v` → `__tmp = arr[...]` + match）
 // 會以全新節點取代原陳述，而行註解綁在原節點上、未被帶到取代節點。於是

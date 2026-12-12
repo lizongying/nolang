@@ -174,7 +174,7 @@ print(x)
 
 ; 3. 整數運算式：直接 print
 ;    `print(1 + 2)` 編譯與執行都正常（編譯器把呼叫引數位置視為「已處理」該
-;    option）。此處的 #{overflow = wrap} 只是為了讓 `no vet` 乾淨：vet 的
+;    option）。此處的 #{overflow=wrap} 只是為了讓 `no vet` 乾淨：vet 的
 ;    ovf-int-default lint 未模型化這個豁免，會對這一行誤報 ERROR
 ;    （實測 `no build` rc=0、`no run` 輸出 3，但 `no vet` 報 1 個 ERROR）。
 ...

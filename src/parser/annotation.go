@@ -107,7 +107,7 @@ func (p *Parser) errPrefixAnnotation(tok lexer.Token) {
 // `if <cond> { ... }` / `else { ... }` 這種「條件與 `{` 之間」的掃描。
 //
 // 這個掃描是寬鬆的：它會把條件與 `{` 之間的任何 token 整段吞掉。`#{...}` 註解
-// 正好落在那裡時（`if x > 0 #{overflow = wrap} {`）會被完全吞掉——註解既不生效
+// 正好落在那裡時（`if x > 0 #{overflow=wrap} {`）會被完全吞掉——註解既不生效
 // 也不報錯，是最難察覺的一種失效。該位置既不在目標上方、也不在目標同一行後方，
 // 屬於「前方同一行」的一種，因此比照其他呼叫點報錯。
 //
@@ -235,7 +235,7 @@ func (p *Parser) parseAnnotationStatement() Statement {
 
 	// 若後續為 IDENT 開頭的宣告，附加註解。
 	// 亦含 IN（`in` 為關鍵字但常被當作參數名，如 `in []byte`）：形如
-	//   #{overflow = wrap}
+	//   #{overflow=wrap}
 	//   in.len() == 0 -> { ... }
 	// 若不把 IN 視為可附加，註解會退化成獨立 AnnotationStatement，後續
 	// `in.len() == 0 -> ...` 的解析走 blockUnknown 分支，`in` 被吞掉，
@@ -259,7 +259,7 @@ func (p *Parser) parseAnnotationStatement() Statement {
 		p.currentToken.Type == lexer.DOT ||
 		(p.currentToken.Type == lexer.LBRACKET && p.isArrayTypeMethodDefinition()) {
 		// RARROW 分支處理 wildcard 裸配對臂（`-> body`）：
-		// 形如 `#{overflow = wrap}\n -> out[pos] = d - 10 + 97` 的註解
+		// 形如 `#{overflow=wrap}\n -> out[pos] = d - 10 + 97` 的註解
 		// 必須附加到後方的 `-> body` 陳述，否則該臂整數運算會退回預設
 		// option 模式，產生 %option 後被 trunc 到窄型別而讓 LLVM 報錯。
 		p.pendingAnnotations = entries
@@ -335,7 +335,7 @@ func (p *Parser) attachAnnotations(stmt Statement, entries []*AnnotationEntry) {
 	// parseStructDefinition、match 臂首），故這裡對同一行的尾隨註解一律放行——
 	// `#{index-out = ...}` 也不例外（尾隨寫法與 LSP 的 quickfix 一致）。
 	p.sem.SetRawAnnotations(stmt, entries)
-	// 同步將 #{overflow = wrap|clamp0} 攜帶到陳述節點的 OverflowMode 欄位（與
+	// 同步將 #{overflow=wrap|clamp0} 攜帶到陳述節點的 OverflowMode 欄位（與
 	// applyLineOverflowAnnotations → setStmtOverflowMode 對「獨立 AnnotationStatement
 	// 下一條陳述」的處理一致）。原因：merged/lowered 路徑下各標準庫模組由不同 Parser
 	// 實例各自解析，註解只寫入「該次解析」的 p.sem side-table；而 ValidateUnhandledOverflow
@@ -362,7 +362,7 @@ func (p *Parser) attachAnnotations(stmt Statement, entries []*AnnotationEntry) {
 			n.TimeoutMs = ms
 		}
 	}
-	// 同步將 #{overflow = wrap|clamp0} 攜帶到 FunctionDefinition 節點欄位，
+	// 同步將 #{overflow=wrap|clamp0} 攜帶到 FunctionDefinition 節點欄位，
 	// 使單態化複本能繼承（HIR 模式下 side-table 拷貝無效）。
 	if fd, ok := stmt.(*FunctionDefinition); ok {
 		for _, e := range entries {
@@ -421,7 +421,7 @@ func (p *Parser) attachAnnotations(stmt Statement, entries []*AnnotationEntry) {
 	}
 }
 
-// applyLineOverflowAnnotations 實作 `#{overflow = ...}` 的「行注解」語意：一個
+// applyLineOverflowAnnotations 實作 `#{overflow=...}` 的「行注解」語意：一個
 // 獨立的 AnnotationStatement 只把其 overflow 模式套用到**緊跟其後的下一條陳述**
 // （若該陳述尚未自帶 overflow 註解），不向區塊其餘陳述或巢狀區塊傳播。
 //
@@ -571,7 +571,7 @@ func InlineAnnotationValue(entries []*AnnotationEntry) (present, value, ok bool)
 }
 
 // overflowEntries 從一組註解條目中挑出 overflow 鍵的條目（std 函式普遍以
-// `#{overflow = wrap}` 一次性涵蓋整個區塊的整數運算）。回傳 nil 表示無 overflow 註解。
+// `#{overflow=wrap}` 一次性涵蓋整個區塊的整數運算）。回傳 nil 表示無 overflow 註解。
 func (p *Parser) overflowEntries(entries []*AnnotationEntry) []*AnnotationEntry {
 	if len(entries) == 0 {
 		return nil
@@ -588,9 +588,9 @@ func (p *Parser) overflowEntries(entries []*AnnotationEntry) []*AnnotationEntry 
 	return out
 }
 
-// propagateBlockScopedOverflow 將區塊內的 #{overflow = ...} 註解沿用到其後、直到
-// 被下一個 #{overflow = ...} 覆寫為止的所有陳述（含巢狀區塊），使溢出模式在區塊
-// 範圍內生效。std 函式普遍以「區塊前置一次 #{overflow = wrap}」涵蓋該區塊內所有
+// propagateBlockScopedOverflow 將區塊內的 #{overflow=...} 註解沿用到其後、直到
+// 被下一個 #{overflow=...} 覆寫為止的所有陳述（含巢狀區塊），使溢出模式在區塊
+// 範圍內生效。std 函式普遍以「區塊前置一次 #{overflow=wrap}」涵蓋該區塊內所有
 // 整數運算（如迴圈索引 self[i + j]、裸配對臂條件 n >= 0 - 128），而非逐條陳述標註。
 // 這讓 codegen 的 generateStatement 逐條陳述讀取溢出模式時仍能正確套用，避免整數
 // 運算退回預設 option 模式產生 %option 後被 trunc 到窄型別而讓 LLVM 報錯。
@@ -602,7 +602,7 @@ func (p *Parser) propagateBlockScopedOverflow(block *BlockStatement) {
 }
 
 func (p *Parser) propagateOverflowInStmts(stmts []Statement, cur []*AnnotationEntry) {
-	// std 慣例：區塊內一次性 `#{overflow = wrap}` 本意涵蓋「整個區塊」的整數運算，
+	// std 慣例：區塊內一次性 `#{overflow=wrap}` 本意涵蓋「整個區塊」的整數運算，
 	// 與註解置於區塊頭/中/尾無關。若本區塊直接陳述中僅出現「單一」溢出模式
 	// （所有獨立 overflow 註解同模式），則雙向作用域：該模式套用到區塊內所有
 	// 未自帶 overflow 註解的陳述（含註解之前的），消除「註解置於運算之後」漏 wrap
@@ -837,16 +837,16 @@ func dedupeAnnotationEntries(entries []*AnnotationEntry) []*AnnotationEntry {
 	return out
 }
 
-// NormalizeOverflowMode 將 #{overflow = ...} 的值正規化為內部模式名：
+// NormalizeOverflowMode 將 #{overflow=...} 的值正規化為內部模式名：
 //   - 整數通用：wrap / clamp0 / min / max / saturate。
 //   - 型別前綴形式（如 i8-min、u8-max、i16-saturate）：擷取方向尾碼
 //     （min/max/saturate），忽略型別前綴——箝位邊界由運算結果的實際型別決定。
 //   - 浮點專用：inf / error。
 //     inf   —— 明示接受 IEEE-754 語義：溢位／零除得 ±inf、0/0 得 NaN，結果
-//              是普通 f64/f32（預設行為，此註解是「我知道，別提示我」）。
+//     是普通 f64/f32（預設行為，此註解是「我知道，別提示我」）。
 //     error —— 該運算的結果改為 `?f64` / `?f32`：求值後檢查是否非有限
-//              （inf / NaN），是則回 err（code.overflow）。呼叫方必須以
-//              `?=` / match / `?T` 綁定消費。
+//     （inf / NaN），是則回 err（code.overflow）。呼叫方必須以
+//     `?=` / match / `?T` 綁定消費。
 //
 // 無法辨識的值回傳空字串（非溢出註解，忽略）。
 func NormalizeOverflowMode(s string) string {

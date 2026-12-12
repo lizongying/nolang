@@ -301,10 +301,11 @@ drv.cmd-vet = () (code i64) {
     ;   診斷順序：ps 錯誤在前、ck 在後（各自內部按構造序），摘要計數合併。
     ;   ck↔drv 介面 = 打包串（每條 'L|C|LEV|SRC|CODE|MSG'，'\n' 分隔）。
     ;   s174：裸 []str 跨模組回傳會遺失元素（drv 只讀到長度）⇒ 改單串。
-    ck-pack str = ''
+    ck-pack = ''
     ps-errs = ps.ps-err-count(p)
     ps-errs == 0 -> {
         ck-pack = ck.check(t, path)
+
         ; s176：xmicjezl 整數溢出提示（ps.no 走查）＋ 依 (line,col) 穩定合併
         ovf-pack = ps-ovf-hints(t, p, root)
         ck-pack = drv.pack-merge(ck-pack, ovf-pack)
@@ -346,6 +347,7 @@ drv.cmd-vet = () (code i64) {
     nhint = 0
     rest9 = ck-pack
     (rest9.len-bytes() > 0) {
+
         ; s174：切出第一條（'\n' 分隔；ck 訊息不含換行）
         raw = ''
         nl9 = rest9.index('\n')
@@ -378,16 +380,16 @@ drv.cmd-vet = () (code i64) {
         r1 = ''
         p1 > 0 -> {
             v_ln = raw.slice-bytes(0, p1).to-str()
-            v_ln: {
-                ok -> ln-part = it
+            ln-part = v_ln: {
+                ok -> it
 
-                -> ln-part = ''
+                -> ''
             }
             v_r1 = raw.slice-bytes(p1 + 1, raw.len-bytes()).to-str()
-            v_r1: {
-                ok -> r1 = it
+            r1 = v_r1: {
+                ok -> it
 
-                -> r1 = ''
+                -> ''
             }
         }
         p2 = r1.index('|')
@@ -395,16 +397,16 @@ drv.cmd-vet = () (code i64) {
         r2 = ''
         p2 > 0 -> {
             v_cl = r1.slice-bytes(0, p2).to-str()
-            v_cl: {
-                ok -> cl-part = it
+            cl-part = v_cl: {
+                ok -> it
 
-                -> cl-part = ''
+                -> ''
             }
             v_r2 = r1.slice-bytes(p2 + 1, r1.len-bytes()).to-str()
-            v_r2: {
-                ok -> r2 = it
+            r2 = v_r2: {
+                ok -> it
 
-                -> r2 = ''
+                -> ''
             }
         }
         p3 = r2.index('|')
@@ -412,16 +414,16 @@ drv.cmd-vet = () (code i64) {
         r3 = ''
         p3 > 0 -> {
             v_lev = r2.slice-bytes(0, p3).to-str()
-            v_lev: {
-                ok -> lev-part = it
+            lev-part = v_lev: {
+                ok -> it
 
-                -> lev-part = ''
+                -> ''
             }
             v_r3 = r2.slice-bytes(p3 + 1, r2.len-bytes()).to-str()
-            v_r3: {
-                ok -> r3 = it
+            r3 = v_r3: {
+                ok -> it
 
-                -> r3 = ''
+                -> ''
             }
         }
         p4 = r3.index('|')
@@ -429,16 +431,16 @@ drv.cmd-vet = () (code i64) {
         r4 = ''
         p4 > 0 -> {
             v_src = r3.slice-bytes(0, p4).to-str()
-            v_src: {
-                ok -> src-part = it
+            src-part = v_src: {
+                ok -> it
 
-                -> src-part = ''
+                -> ''
             }
             v_r4 = r3.slice-bytes(p4 + 1, r3.len-bytes()).to-str()
-            v_r4: {
-                ok -> r4 = it
+            r4 = v_r4: {
+                ok -> it
 
-                -> r4 = ''
+                -> ''
             }
         }
         p5 = r4.index('|')
@@ -446,16 +448,16 @@ drv.cmd-vet = () (code i64) {
         msg-part = ''
         p5 > 0 -> {
             v_code = r4.slice-bytes(0, p5).to-str()
-            v_code: {
-                ok -> code-part = it
+            code-part = v_code: {
+                ok -> it
 
-                -> code-part = ''
+                -> ''
             }
             v_msg = r4.slice-bytes(p5 + 1, r4.len-bytes()).to-str()
-            v_msg: {
-                ok -> msg-part = it
+            msg-part = v_msg: {
+                ok -> it
 
-                -> msg-part = ''
+                -> ''
             }
         }
 
@@ -859,7 +861,9 @@ drv.bp-resolve = (imp str) (file str) {
         file = ''
         v_file: {
             ok -> file = it
+
             err -> file = ''
+
             nil -> file = ''
         }
     }
@@ -869,7 +873,9 @@ drv.bp-resolve = (imp str) (file str) {
         part = ''
         v_part: {
             ok -> part = it
+
             err -> part = ''
+
             nil -> part = ''
         }
         file = part + '.no'
@@ -939,7 +945,9 @@ drv.mod-name = (f str) (r str) {
         c = ''
         v_c: {
             ok -> c = it
+
             err -> c = ''
+
             nil -> c = ''
         }
         c == '/' -> last = k
@@ -950,7 +958,9 @@ drv.mod-name = (f str) (r str) {
     base = ''
     v_base: {
         ok -> base = it
+
         err -> base = ''
+
         nil -> base = ''
     }
     bn = base.len-bytes()
@@ -960,14 +970,18 @@ drv.mod-name = (f str) (r str) {
         suf = ''
         v_suf: {
             ok -> suf = it
+
             err -> suf = ''
+
             nil -> suf = ''
         }
         v_part = base.slice-bytes(0, bn - 3).to-str()
         part = ''
         v_part: {
             ok -> part = it
+
             err -> part = ''
+
             nil -> part = ''
         }
         suf == '.no' -> r = part
@@ -986,7 +1000,9 @@ drv.ast-basename = (f str) (r str) {
         c = ''
         v_c: {
             ok -> c = it
+
             err -> c = ''
+
             nil -> c = ''
         }
         c == '/' -> last = k
@@ -997,7 +1013,9 @@ drv.ast-basename = (f str) (r str) {
     r = ''
     v_r: {
         ok -> r = it
+
         err -> r = ''
+
         nil -> r = ''
     }
 }
@@ -1013,7 +1031,9 @@ drv.pkg-split = (s str) (r []str) {
         c = ''
         v_c: {
             ok -> c = it
+
             err -> c = ''
+
             nil -> c = ''
         }
         c == ':' -> {
@@ -1021,7 +1041,9 @@ drv.pkg-split = (s str) (r []str) {
             seg = ''
             v_seg: {
                 ok -> seg = it
+
                 err -> seg = ''
+
                 nil -> seg = ''
             }
             seg.len-bytes() > 0 -> r.push(seg)
@@ -1035,7 +1057,7 @@ drv.pkg-split = (s str) (r []str) {
         i = ix.inc(i)
     }
     last-op = s.slice-bytes(start, n).to-str()
-    last str = ''
+    last = ''
     last-op: {
         ok -> last = it
 
@@ -1097,7 +1119,9 @@ drv.pkg-sigs = (path str) (sg h2m-sigs) {
     body = ''
     v_body: {
         ok -> body = it
+
         err -> body = ''
+
         nil -> body = ''
     }
     files = drv.pkg-split(body)
@@ -1154,7 +1178,9 @@ drv.pkg-sigs = (path str) (sg h2m-sigs) {
                         short = ''
                         v_short: {
                             ok -> short = it
+
                             err -> short = ''
+
                             nil -> short = ''
                         }
                     }
@@ -1163,7 +1189,9 @@ drv.pkg-sigs = (path str) (sg h2m-sigs) {
                         short = ''
                         v_short: {
                             ok -> short = it
+
                             err -> short = ''
+
                             nil -> short = ''
                         }
                     }
@@ -1263,7 +1291,9 @@ drv.pkg-ll = (path str, emit-cov bool, strict bool) (r str) {
     body0 = ''
     v_body0: {
         ok -> body0 = it
+
         err -> body0 = ''
+
         nil -> body0 = ''
     }
     files = drv.pkg-split(body0)
@@ -1342,7 +1372,9 @@ drv.pkg-ll = (path str, emit-cov bool, strict bool) (r str) {
                         short = ''
                         v_short: {
                             ok -> short = it
+
                             err -> short = ''
+
                             nil -> short = ''
                         }
                     }
@@ -1351,7 +1383,9 @@ drv.pkg-ll = (path str, emit-cov bool, strict bool) (r str) {
                         short = ''
                         v_short: {
                             ok -> short = it
+
                             err -> short = ''
+
                             nil -> short = ''
                         }
                     }
@@ -1779,6 +1813,7 @@ drv.cmd-build = () (code i64) {
         code = EXIT-USAGE
         return
     }
+
     ; s153 層 1：目錄 ⇒ 整包路徑（drv.build-pkg-to：build-package → pkg-ll → link.compile）；
     ;   否則仍是單檔路徑（drv.build-to）。舊行為「目錄直接 eprint 拒絕」由 build-pkg-to 承接。
     fs.is-dir(path) -> ok = drv.build-pkg-to(path, drv.build-out(path))

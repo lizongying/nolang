@@ -6,22 +6,30 @@
 
 #{c}
 _noui-gpu-init = () (ok i32)
+
 #{c}
 _noui-gpu-window-create = (title str, w i32, h i32) (handle i64)
+
 #{c}
-_noui-gpu-draw-rect = (x f64, y f64, w f64, h f64, r i32, g i32, b i32, a i32) ()
+_noui-gpu-draw-rect = (x f64, y f64, w f64, h f64, r i32, g i32, b i32, a i32)
+
 #{c}
-_noui-gpu-frame = () ()
+_noui-gpu-frame = ()
+
 #{c}
 _noui-gpu-should-quit = (yes i32)
-#{c}
-_noui-gpu-delay = (ms i32) ()
-#{c}
-_noui-gpu-quit = () ()
 
-C-BG = 0x1E1E28FF
+#{c}
+_noui-gpu-delay = (ms i32)
+
+#{c}
+_noui-gpu-quit = ()
+
+C-BG = 0x1e1e28ff
 ok = _noui-gpu-init()
-(ok == 0) -> { print('gpu init failed') }
+(ok == 0) -> {
+    print('gpu init failed')
+}
 
 handle = _noui-gpu-window-create('noui / SDL_GPU', 400, 300)
 print('window handle: {handle}')
@@ -36,7 +44,9 @@ looping = 1
 (looping == 1) {
     _noui-gpu-delay(16)
     q = _noui-gpu-should-quit()
-    (q == 1) -> { looping = 0 }
+    (q == 1) -> {
+        looping = 0
+    }
 }
 
 _noui-gpu-quit()

@@ -2829,7 +2829,7 @@ func (p *Parser) parseBlockStatement() *BlockStatement {
 			// parseAnnotationStatement 附加到後續 stmt，此處僅處理尾隨。
 			// 關鍵：只有 #{...} 與 stmt 位於「同一行」才算尾隨；若 #{...} 在
 			// 新行，應視為下一條陳述的前置註解（如 std/str.no 的
-			// `#{overflow = wrap}` 後接裸配對臂），交給 parseAnnotationStatement
+			// `#{overflow=wrap}` 後接裸配對臂），交給 parseAnnotationStatement
 			// 附加到後續 stmt。否則新行 #{...} 會被誤併入上一條 stmt，導致
 			// 溢出註解無法作用於其後的裸配對臂。
 			//
@@ -2919,9 +2919,9 @@ func (p *Parser) parseBlockStatement() *BlockStatement {
 	// line number for blank-line detection in the formatter.
 	block.RBrace = posFromToken(p.currentToken)
 
-	// 區塊級溢出模式沿用：將 #{overflow = ...} 沿用到其後（含巢狀區塊）的所有
-	// 陳述，直到被下一個 #{overflow = ...} 覆寫。使 std 函式「區塊前置一次
-	// #{overflow = wrap}」即可涵蓋整個區塊整數運算的語意成立（見
+	// 區塊級溢出模式沿用：將 #{overflow=...} 沿用到其後（含巢狀區塊）的所有
+	// 陳述，直到被下一個 #{overflow=...} 覆寫。使 std 函式「區塊前置一次
+	// #{overflow=wrap}」即可涵蓋整個區塊整數運算的語意成立（見
 	// propagateBlockScopedOverflow）。
 	// 行注解語意：獨立的 `#{overflow=...}` 只作用於其緊跟的下一條陳述。
 	p.applyLineOverflowAnnotations(block)

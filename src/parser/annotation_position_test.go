@@ -25,16 +25,16 @@ func parseAnnotationErrs(t *testing.T, src string) []string {
 // source of truth for both surfaces.
 func TestAnnotationPrefixRejected(t *testing.T) {
 	cases := map[string]string{
-		"statement":        "#{overflow = wrap} x i8 = a + 100\n",
+		"statement":        "#{overflow=wrap} x i8 = a + 100\n",
 		"value annotation": "#{d11-probe=wrap} res = arr[i]\n",
 		"struct field":     "pt {\n    x i64\n}\ns {\n    #{inline} p pt\n}\n",
-		"match arm":        "f = (n i64) (out i64) {\n    n: {\n        1 -> out = 1\n        #{overflow = wrap} 2 -> out = 2\n    }\n}\n",
+		"match arm":        "f = (n i64) (out i64) {\n    n: {\n        1 -> out = 1\n        #{overflow=wrap} 2 -> out = 2\n    }\n}\n",
 		"ffi decl":         "#{c} puts = (s str) ()\n",
 		// `if <cond> #{...} {` — the annotation sits between the condition and the
 		// body brace. That scan is lenient and used to swallow the group whole
 		// (annotation neither applied nor reported), so it is pinned here.
-		"if condition": "x = 1\nif x > 0 #{overflow = wrap} {\n    print(x)\n}\n",
-		"else body":    "x = 1\nif x > 0 {\n    print(x)\n} else #{overflow = wrap} {\n    print(x)\n}\n",
+		"if condition": "x = 1\nif x > 0 #{overflow=wrap} {\n    print(x)\n}\n",
+		"else body":    "x = 1\nif x > 0 {\n    print(x)\n} else #{overflow=wrap} {\n    print(x)\n}\n",
 	}
 	for name, src := range cases {
 		errs := parseAnnotationErrs(t, src)
@@ -53,15 +53,15 @@ func TestAnnotationPrefixRejected(t *testing.T) {
 // trailing struct-field form `p pt #{inline}` that replaced the prefix spelling.
 func TestAnnotationAboveAndTrailingAccepted(t *testing.T) {
 	cases := map[string]string{
-		"above statement":           "a i8 = 100\n#{overflow = wrap}\nb i8 = a + 100\n",
-		"trailing statement":        "a i8 = 100\nb i8 = a + 100 #{overflow = wrap}\n",
+		"above statement":           "a i8 = 100\n#{overflow=wrap}\nb i8 = a + 100\n",
+		"trailing statement":        "a i8 = 100\nb i8 = a + 100 #{overflow=wrap}\n",
 		"above field":               "pt {\n    x i64\n}\ns {\n    #{inline}\n    p pt\n}\n",
 		"trailing field":            "pt {\n    x i64\n}\ns {\n    p pt #{inline}\n}\n",
 		"trailing value annotation": "arr [3]i64 = [1, 2, 3]\ni = 5\nres = arr[i] #{d11-probe=wrap}\n",
 		// Control for the `if` scan: an own-line annotation above the first
 		// statement *inside* the body is the normal legal spelling and must not
 		// be caught by the new check.
-		"above statement in if body": "x = 1\nif x > 0 {\n    #{overflow = wrap}\n    b i8 = 100\n}\n",
+		"above statement in if body": "x = 1\nif x > 0 {\n    #{overflow=wrap}\n    b i8 = 100\n}\n",
 	}
 	for name, src := range cases {
 		if errs := parseAnnotationErrs(t, src); len(errs) > 0 {
@@ -75,7 +75,7 @@ func TestAnnotationAboveAndTrailingAccepted(t *testing.T) {
 // trails. Attaching it to the *next* statement made a trailing annotation
 // silently apply to the wrong target.
 func TestTrailingAnnotationBindsToPrecedingStatement(t *testing.T) {
-	src := "a i8 = 100\nb i8 = a + 100 #{overflow = wrap}\nprint(b)\n"
+	src := "a i8 = 100\nb i8 = a + 100 #{overflow=wrap}\nprint(b)\n"
 	p := New(lexer.New(src))
 	prog := p.ParseProgram()
 	if errs := p.Errors(); len(errs) > 0 {

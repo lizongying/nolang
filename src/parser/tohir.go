@@ -1027,7 +1027,7 @@ func (c *hirConv) funcLike(
 }
 
 // overflowModeFlags 將 FunctionDefinition.OverflowMode
-// （#{overflow = wrap|clamp0|min|max|saturate}）編碼為 HIR 標誌位，
+// （#{overflow=wrap|clamp0|min|max|saturate}）編碼為 HIR 標誌位，
 // 貫穿 HIR 重建；generateFunctionDefinition 重建時再解碼回字串。
 func overflowModeFlags(mode string) uint32 {
 	switch mode {

@@ -365,6 +365,7 @@ cg-emit-cfg-t = (name str, retty i64, nargs i64, ptyps []i64, vty []i64, cty []i
                 cur-opt = bk
                 cur-opt: {
                     ok -> cur = it
+
                     ->
                 }
             }
@@ -2281,6 +2282,7 @@ cg-emit-cfg-t = (name str, retty i64, nargs i64, ptyps []i64, vty []i64, cty []i
             b.push(x.to-str())
             b.push('\n')
         }
+
         ; s163：vec 槽三件套（%vs<id> 命名空間，型別 %vec*）。语义见 mir.no 的 OP-VECALLOC/STORE/LOAD 注。
         ;   ⚠️ 只發「存取」指令，不做釋放——%vec 無 RC 頭，所有權由 h2m rel-list 按值追踪（同 §11 B5）。
         op == OP-VECALLOC -> {

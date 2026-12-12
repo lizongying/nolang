@@ -45,7 +45,7 @@ you are annotating a whole expression or the statement is long.
 what follows" path:
 
 ```no
-#{overflow = wrap} x i8 = a + b   ; ✗ prefix form → error
+#{overflow=wrap} x i8 = a + b   ; ✗ prefix form → error
 ```
 
 The decision takes three steps, each with exactly one answer:

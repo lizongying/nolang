@@ -213,7 +213,7 @@ func (s *Server) publishDocumentDiagnostics(uri string, parseErrors []string, as
 					}
 				}
 				// 有號整數相減溢出提示帶固定 Code，供 code action 識別並提供
-				// 「插入 #{overflow = wrap|clamp0}」quickfix。
+				// 「插入 #{overflow=wrap|clamp0}」quickfix。
 				if l.Source == "nolang-overflow" {
 					code = "overflow-wrap"
 				}
@@ -1025,7 +1025,7 @@ func (s *Server) Handle(method string, params json.RawMessage) (any, error) {
 }
 
 // handleTextDocumentCodeAction 對「整數運算溢出」提示（Code = "overflow-wrap"）
-// 提供五個 quickfix，插入對應的 #{overflow = <mode>} 註解：
+// 提供五個 quickfix，插入對應的 #{overflow=<mode>} 註解：
 //
 //	wrap   無聲 2's complement 回繞
 //	clamp0 下溢歸零
@@ -1060,7 +1060,7 @@ func (s *Server) handleTextDocumentCodeAction(params CodeActionParams) (any, err
 			for _, mode := range []string{"wrap", "clamp0", "min", "max", "saturate"} {
 				if edit := s.overflowAnnotationEdit(uri, line, mode); edit != nil {
 					actions = append(actions, CodeAction{
-						Title:       "Add #{overflow = " + mode + "}",
+						Title:       "Add #{overflow=" + mode + "}",
 						Kind:        CodeActionKindQuickFix,
 						Diagnostics: []Diagnostic{diag},
 						Edit:        edit,
@@ -1068,7 +1068,7 @@ func (s *Server) handleTextDocumentCodeAction(params CodeActionParams) (any, err
 				}
 			}
 		case "overflow-ineffective":
-			// 無效 overflow 註解的 quickfix：移除該 #{overflow = ...}（交由 formatter
+			// 無效 overflow 註解的 quickfix：移除該 #{overflow=...}（交由 formatter
 			// 依 no fmt 語意移除無效 overflow 並清理因此變空的整行註解）。
 			if edit := s.removeIneffectiveOverflowEdit(uri); edit != nil {
 				actions = append(actions, CodeAction{
@@ -1126,7 +1126,7 @@ func fixEditRange(fix parser.DiagnosticFix, diag Diagnostic) Range {
 	return diag.Range
 }
 
-// overflowAnnotationEdit 在 line 上方插入 `#{overflow = <mode>}` 註解，縮排與該行一致。
+// overflowAnnotationEdit 在 line 上方插入 `#{overflow=<mode>}` 註解，縮排與該行一致。
 func (s *Server) overflowAnnotationEdit(uri string, line uint32, mode string) *WorkspaceEdit {
 	doc, err := s.documents.GetDocument(uri)
 	if err != nil || doc == nil {
@@ -1137,7 +1137,7 @@ func (s *Server) overflowAnnotationEdit(uri string, line uint32, mode string) *W
 	if int(line) < len(lines) {
 		indent = leadingWhitespace(lines[line])
 	}
-	newText := indent + "#{overflow = " + mode + "}\n"
+	newText := indent + "#{overflow=" + mode + "}\n"
 	te := TextEdit{
 		Range: Range{
 			Start: Position{Line: line, Character: 0},
@@ -1159,7 +1159,7 @@ func leadingWhitespace(s string) string {
 	return s[:i]
 }
 
-// removeIneffectiveOverflowEdit 移除文件中所有「無效」的 #{overflow = ...} 註解
+// removeIneffectiveOverflowEdit 移除文件中所有「無效」的 #{overflow=...} 註解
 // （管轄陳述不含整數運算，如整行僅字串拼接），並清理因此變空的整行註解。實作上
 // 直接復用 no fmt 的 overflow 移除語意（FormatProgramWithOverflow），保證 LSP 與
 // 命令列 `no fmt` 行為完全一致。若無任何變更則回傳 nil。

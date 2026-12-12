@@ -118,7 +118,7 @@ mysql-read-exact = (fd fd, n i64) (data str, ok bool) {
         total = total + read-n
     }
     data-opt = data-b.slice(0, total).to-str()
-    data str = ''
+    data = ''
     data-opt: {
         ok -> data = it
 

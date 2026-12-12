@@ -236,7 +236,9 @@ check = (t ast, path str) (packed str) {
             f0 = ''
             v_f0: {
                 ok -> f0 = it
+
                 err -> f0 = ''
+
                 nil -> f0 = ''
             }
         }
@@ -292,14 +294,18 @@ check = (t ast, path str) (packed str) {
                         own = ''
                         v_own: {
                             ok -> own = it
+
                             err -> own = ''
+
                             nil -> own = ''
                         }
                         v_bo = v.slice-bytes(amp + 1, v.len-bytes()).to-str()
                         bo = ''
                         v_bo: {
                             ok -> bo = it
+
                             err -> bo = ''
+
                             nil -> bo = ''
                         }
 
@@ -355,6 +361,7 @@ check = (t ast, path str) (packed str) {
         }
 
         lv.len() > 0 -> {
+
             ; s174：同名頂層 let 只報【最後一次定義】（checker.go:1726-1737 map 覆盖 +
             ;   varOrder 重複經 flattenLints 去重 ⇒ 每名恰一次、座標取最後者）。
             lv2 []i64 = with-cap(8)
@@ -430,13 +437,14 @@ check = (t ast, path str) (packed str) {
                     cvs2 = ck-str-at(lc2, k9)
                     pk9 = 0
                     o9 = cvs2.to-i64()
-                    o9: {
-                        ok -> pk9 = it
+                    pk9 = o9: {
+                        ok -> it
 
-                        -> pk9 = 0
+                        -> 0
                     }
                     pk9 > 0 -> {
                         nm10 = ast.str-at(t, ck-i64-at(lv2, k9))
+
                         ; s175：ctl 在 vet 時合併必然載入的 std 基集，整棵 merged AST
                         ;   的走訪會把同名裸識別字統統標成「已用」（checker.go:1748-1752），
                         ;   單檔 SUT 看不到此污染 ⇒ 命中 ck-sup 表者不報。
@@ -483,6 +491,7 @@ ck-ref-collect = (t ast, n i64, refs []i64) {
     dk == ki9 -> {
         d.s8 > 0 -> refs.push(d.s0)
     }
+
     ; s174：具名格式串 `{name}`／`{expr}` 的引用（checker.go:1973-1996）。
     ;   ⚠️ Go 先 ParseFormatString 全量解析，任何錯誤（空名／非法規格）⇒ 整條
     ;      字面【零標記】；故 ck-fmt-scan 先行收集到暫時表，成功才合併。
@@ -514,6 +523,7 @@ ck-ref-collect = (t ast, n i64, refs []i64) {
         hb9 = d.hbase
         ra = 0
         (ra < hc9) {
+
             #{overflow=wrap}
             ab = hb9 + 13 * ra
             ck-ref-collect(t, ast.aux-at(t, ab + 10), refs)
@@ -629,10 +639,10 @@ ck-fmt-close = (s str, open i64) (e i64) {
 ck-slice-str = (s str, a i64, b i64) (r str) {
     r = ''
     o9 = s.slice-bytes(a, b).to-str()
-    o9: {
-        ok -> r = it
+    r = o9: {
+        ok -> it
 
-        -> r = ''
+        -> ''
     }
 }
 
@@ -644,6 +654,7 @@ ck-ident-start = (c i64) (r i64) {
     c >= 65 && c <= 90 -> r = 1
     c >= 97 && c <= 122 -> r = 1
 }
+
 ck-ident-tail = (c i64) (r i64) {
     r = 0
     ck-ident-start(c) == 1 -> r = 1
@@ -651,6 +662,7 @@ ck-ident-tail = (c i64) (r i64) {
     c == 45 -> r = 1
     c == 46 -> r = 1
 }
+
 ck-is-ident = (s str) (r i64) {
     r = 0
     n = s.len-bytes()
@@ -678,23 +690,30 @@ ck-spec-ok = (sp str) (r i64) {
     r = 1
     n = sp.len-bytes()
     i = 0
+
     ; fill+align（else-if 鏈：先看 spec[1] 是否 align，否則看 spec[0]）
     n >= 2 && ck-is-align(ck-byte-at(sp, 1)) == 1 -> i = 2
     n >= 1 && (n < 2 || ck-is-align(ck-byte-at(sp, 1)) == 0) && ck-is-align(ck-byte-at(sp, 0)) == 1 -> i = 1
+
     ; sign
     i < n && (ck-byte-at(sp, i) == 43 || ck-byte-at(sp, i) == 45 || ck-byte-at(sp, i) == 32) -> i = ix.inc(i)
+
     ; '#'
     i < n && ck-byte-at(sp, i) == 35 -> i = ix.inc(i)
+
     ; '0'
     i < n && ck-byte-at(sp, i) == 48 -> i = ix.inc(i)
+
     ; width
     (i < n && ck-byte-at(sp, i) >= 48 && ck-byte-at(sp, i) <= 57) {
         (i < n && ck-byte-at(sp, i) >= 48 && ck-byte-at(sp, i) <= 57) {
             i = ix.inc(i)
         }
     }
+
     ; grouping
     i < n && (ck-byte-at(sp, i) == 95 || ck-byte-at(sp, i) == 44) -> i = ix.inc(i)
+
     ; .precision（無數字 ⇒ 錯誤）
     i < n && ck-byte-at(sp, i) == 46 -> {
         i = ix.inc(i)
@@ -706,6 +725,7 @@ ck-spec-ok = (sp str) (r i64) {
         }
         i == d0 -> r = 0
     }
+
     ; type（必須恰好剩餘一字且為合法型別字元；s175：補上 i 推進——
     ;   舊版驗證後未推進，凡尾綴型別字元的規格（08x／.2f／.17g…）
     ;   都在末尾 i != n 判Null非法 ⇒ ck-fmt-field 作廢整條字面 ⇒ 引用零標記）
@@ -722,6 +742,7 @@ ck-spec-ok = (sp str) (r i64) {
     }
     r == 1 && i != n -> r = 0
 }
+
 ck-is-type = (c i64) (r i64) {
     r = 0
     c == 98 || c == 99 || c == 100 || c == 101 || c == 69 || c == 102 || c == 70 -> r = 1
@@ -744,6 +765,7 @@ ck-expr-scan = (t ast, s str, a i64, e i64, acc []i64) {
         }
         ck-ident-start(c) == 1 -> {
             j = i
+
             ; s175：expr 字段內的點號為 DotExpression 分隔（checker.go:1884-1887
             ;   只走 Receiver），不得併入識別字run——否則 `loop10.to-str()` 會被
             ;   當成單一名字 "loop10.to-str"，根識別字漏標。
@@ -753,6 +775,7 @@ ck-expr-scan = (t ast, s str, a i64, e i64, acc []i64) {
             nm9 = ck-slice-str(s, i, j)
             nm9.len-bytes() > 0 -> acc.push(ast.put-str(t, nm9))
             i = j
+
             ; 屬性名（點後 run）非變數引用，略過不 push
             ck-byte-at(s, i) == 46 -> {
                 i = ix.inc(i)
@@ -1031,6 +1054,7 @@ ck-is-ignored-src = (path str) (r i64) {
         sg = ck-str-at(segs, q)
         sg != '' && sg != '.' && sg != '..' -> {
             last = q == nseg - 1
+
             ; 末段 .no 檔：底線開頭的【檔名主體】
             last && sg.ends-with('.no') -> {
                 bs = sg.slice-bytes(0, sg.len-bytes() - 3).to-str()
@@ -1038,6 +1062,7 @@ ck-is-ignored-src = (path str) (r i64) {
                     ck-seg-valid(bs.slice-bytes(1, bs.len-bytes()).to-str()) == 1 -> r = 1
                 }
             }
+
             ; 中間段（目錄）：底線開頭即整棵忽略
             last == false -> {
                 sg != '_' && sg.starts-with('_') -> {

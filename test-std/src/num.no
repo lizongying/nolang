@@ -91,7 +91,7 @@ t-sign = () {
     ; NaN：两个比较皆 false，故落入 else 分支得 0
     nan = nz.div(nz)
     s6 f64 = sign(nan)
-    runner.f64-eq(s6, 0.0, 0.000001, 'sign(NaN) == 0.0')
+    runner.f64-eq(s6, 0.0, 0.000001, 'sign(nan) == 0.0')
 }
 
 ; abs：负数取反、非负原样；最小负整数按 wrap 回绕为自身

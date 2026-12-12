@@ -643,10 +643,10 @@ main = () () {
 	}
 }
 
-// TestGetHoverOverflowAnnotationKey 驗證懸浮在 `#{overflow = ...}` 註解行的
+// TestGetHoverOverflowAnnotationKey 驗證懸浮在 `#{overflow=...}` 註解行的
 // `overflow` 鍵上時，會回傳「什麼是整數溢出」的說明。
 func TestGetHoverOverflowAnnotationKey(t *testing.T) {
-	text := `#{overflow = wrap}
+	text := `#{overflow=wrap}
 i = i + 1`
 	doc := createTestDocument(text)
 	program := createTestProgram(text)
@@ -666,16 +666,16 @@ i = i + 1`
 	}
 }
 
-// TestGetHoverOverflowAnnotationWrapMode 驗證懸浮在 `#{overflow = wrap}` 的
+// TestGetHoverOverflowAnnotationWrapMode 驗證懸浮在 `#{overflow=wrap}` 的
 // `wrap` 值上時，會回傳 wrap 模式的詳細說明與示例。
 func TestGetHoverOverflowAnnotationWrapMode(t *testing.T) {
-	text := `#{overflow = wrap}
+	text := `#{overflow=wrap}
 i = i + 1`
 	doc := createTestDocument(text)
 	program := createTestProgram(text)
 	hp := NewHoverProvider(doc, createTestIndex(doc, program))
 
-	// "#{overflow = wrap}"：wrap 從字元 13 開始（#{=0,1 overflow=2..9 space=10 =(11 space=12 wrap=13..16）。
+	// "#{overflow=wrap}"：wrap 從字元 13 開始（#{=0,1 overflow=2..9 space=10 =(11 space=12 wrap=13..16）。
 	hover, found := hp.GetHover(Position{Line: 0, Character: 14})
 	if !found {
 		t.Fatal("expected hover for wrap mode in annotation")
@@ -692,7 +692,7 @@ i = i + 1`
 // TestGetHoverOverflowAnnotationOtherModes 驗證 saturate/min/max/clamp0 也能觸發。
 func TestGetHoverOverflowAnnotationOtherModes(t *testing.T) {
 	for _, mode := range []string{"clamp0", "min", "max", "saturate"} {
-		text := "#{overflow = " + mode + "}\ni = i + 1"
+		text := "#{overflow=" + mode + "}\ni = i + 1"
 		doc := createTestDocument(text)
 		program := createTestProgram(text)
 		hp := NewHoverProvider(doc, createTestIndex(doc, program))
@@ -714,7 +714,7 @@ func TestGetHoverOverflowAnnotationOtherModes(t *testing.T) {
 }
 
 // TestGetHoverOverflowAnnotationNotOnIdentifier 驗證：同名識別符（如變數 wrap）
-// 若不在 `#{overflow = ...}` 註解行內，不應被誤判為 overflow 模式文檔。
+// 若不在 `#{overflow=...}` 註解行內，不應被誤判為 overflow 模式文檔。
 func TestGetHoverOverflowAnnotationNotOnIdentifier(t *testing.T) {
 	text := `wrap = 5
 i = i + 1`

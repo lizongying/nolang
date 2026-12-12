@@ -1066,7 +1066,7 @@ func TestOptIdentityLeavesUnsafeCasesAlone(t *testing.T) {
 }
 
 // TestOptIdentityRejectsFloats pins the deliberate absence of float identities.
-// The integer laws do NOT carry over: `x * 0.0` is not 0 for x = inf or NaN,
+// The integer laws do NOT carry over: `x * 0.0` is not 0 for x = inf or nan,
 // and `x + 0.0` is not x for x = -0.0. The rule must refuse doubles wholesale
 // rather than reason about them.
 func TestOptIdentityRejectsFloats(t *testing.T) {

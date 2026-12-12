@@ -422,7 +422,6 @@ keyword = (s str) (r i64) {
 
         ; `pr` 刻意不做詞法關鍵字（見 Go 側 lexer/token.go 同段說明）：
         ; 它是語句位置的上下文關鍵字，其餘位置仍是普通識別符。
-
         -> ILLEGAL
     }
 }

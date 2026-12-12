@@ -1183,7 +1183,7 @@ func (p *Parser) parseMatchExprFrom(matched Expression) Expression {
 			break
 		}
 
-		// 消费臂首的 #{...} 前置註解（例如臂條件前的 `#{overflow = wrap}`），
+		// 消费臂首的 #{...} 前置註解（例如臂條件前的 `#{overflow=wrap}`），
 		// 與 parseMatchExpression（match.go）保持一致。若不在此消費，
 		// HASH_LBRACE 會落到下面的通用分支被當成臂條件，parseExpression 解析失敗
 		// 後本函式回傳 nil，呼叫端 fallback 成 while 迴圈——把
@@ -1569,9 +1569,9 @@ func (p *Parser) parseMatchExprFrom(matched Expression) Expression {
 		}
 
 		bodyBlock.Statements = bodyStmts
-		// 將臂首前置註解（如 #{overflow = wrap}）附加到臂體區塊與臂體內的每一條
+		// 將臂首前置註解（如 #{overflow=wrap}）附加到臂體區塊與臂體內的每一條
 		// 陳述：codegen 的 overflowModeFromNode 只從「陳述層級」節點讀取
-		// #{overflow = ...}，若只掛在 bodyBlock 上，inline 臂體
+		// #{overflow=...}，若只掛在 bodyBlock 上，inline 臂體
 		// （如 `cond -> out[pos] = d + 48`）的整數運算會退回預設 option 模式，
 		// 產生 %option 後被 trunc 到窄型別而讓 LLVM 報錯。
 		// （與 parseMatchExpression 的 armAnnots 處理完全一致。）

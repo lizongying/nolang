@@ -558,6 +558,7 @@ h2m-rel-add = (c h2m-ctx, vid i64, ty i64, mask i64) {
         c.rls.push(vid)
         c.rlsm.push(mask)
         c.rlst.push(ty)
+
         ; s167：登記定義塊（entry = 0）——非 entry 值不支配函數出口，退出釋放無從引用。
         c.relb.push(c.blk)
     }
@@ -1404,6 +1405,7 @@ h2m-slot-decl = (c h2m-ctx, name str, ty i64) {
             c.tys.push(ty)
         }
     }
+
     ; ⚠️ 修 62d7613fe（2026-11-25，SVEC struct-vector 支援）引入的回歸：該行原為
     ;   `ty != TY-VEC && ty != TY-VECSTR`，該 commit 為排除 SVEC 加成 `&& ty < TY-SVEC-BASE`，
     ;   但 TY-STRUCT-BASE(100) >= TY-SVEC-BASE(8) ⇒【結構體槽】整塊被跳過——不發 OP-STALLOC、
@@ -1778,7 +1780,7 @@ h2m-var-write = (c h2m-ctx, name str, val i64) {
                 ownr > 0 -> h2m-ret-add(c, ownr)
             }
         }
-            ok-w == 0 -> h2m-mark(c)
+        ok-w == 0 -> h2m-mark(c)
     }
 }
 
@@ -2220,6 +2222,7 @@ h2m-struct-resolve = (c h2m-ctx, t ast) {
                     }
                     snm-opt: {
                         ok -> snm = it
+
                         ->
                     }
                 }
@@ -2231,6 +2234,7 @@ h2m-struct-resolve = (c h2m-ctx, t ast) {
                     }
                     fldn-opt: {
                         ok -> fldn = it
+
                         ->
                     }
                 }
@@ -2281,6 +2285,7 @@ h2m-struct-resolve-range = (c h2m-ctx, t ast, from i64, to i64) {
                     }
                     snm-opt2: {
                         ok -> snm = it
+
                         ->
                     }
                 }
@@ -2292,6 +2297,7 @@ h2m-struct-resolve-range = (c h2m-ctx, t ast, from i64, to i64) {
                     }
                     fldn-opt2: {
                         ok -> fldn = it
+
                         ->
                     }
                 }
@@ -3239,7 +3245,9 @@ h2m-sig-const-add = (s h2m-sigs, name str, val i64) {
         short = ''
         v-short: {
             ok -> short = it
+
             err -> short = ''
+
             nil -> short = ''
         }
     }
@@ -3287,7 +3295,9 @@ h2m-sig-strconst-add = (s h2m-sigs, name str, val str) {
         short = ''
         v-short: {
             ok -> short = it
+
             err -> short = ''
+
             nil -> short = ''
         }
     }
@@ -3411,7 +3421,6 @@ h2m-sig-out-ty = (s h2m-sigs, i i64, k i64) (t i64) {
             -> -1
         }
         ob >= 0 -> {
-
             ob = ob + k: {
                 ok -> it
 
@@ -3766,33 +3775,33 @@ h2m-ty-of = (t ast, sg h2m-sigs, l h2m-lst, agg h2m-ctx, n i64) (code i64) {
             }
 
             code < 0 -> {
-            i = h2m-lst-find(l, nm)
-            i >= 0 -> {
-                code = l.lty[i]: {
-                    ok -> it
+                i = h2m-lst-find(l, nm)
+                i >= 0 -> {
+                    code = l.lty[i]: {
+                        ok -> it
 
-                    -> -1
+                        -> -1
+                    }
                 }
-            }
 
-            ; s65：`it` 不进槽表——它的值 = 值匹配臂主体。s128 起型别由【主体载荷型别】推断
-            ;   （agg.it-pty，由 h2m-smv-ty / h2m-scan-arms 在扫臂前设定）；裸链／match 外的 `it`
-            ;   仍取默认 TY-I64，而降级侧 var-read/write 栈空即计 unsup，门禁不放松
-            i < 0 && nm == 'it' -> code = agg.it-pty
+                ; s65：`it` 不进槽表——它的值 = 值匹配臂主体。s128 起型别由【主体载荷型别】推断
+                ;   （agg.it-pty，由 h2m-smv-ty / h2m-scan-arms 在扫臂前设定）；裸链／match 外的 `it`
+                ;   仍取默认 TY-I64，而降级侧 var-read/write 栈空即计 unsup，门禁不放松
+                i < 0 && nm == 'it' -> code = agg.it-pty
 
-            ; s112：裸常量（TY-I64 / OP-ADD / B-LF ...）——模組自己在函式內引用，
-            ;   三表未命中時才查短名旁路；優先級不變（局部名永遠先命中）。
-            i < 0 && nm != 'it' -> {
-                bci = h2m-sig-const-find-short(sg, nm)
-                bci >= 0 -> code = TY-I64
+                ; s112：裸常量（TY-I64 / OP-ADD / B-LF ...）——模組自己在函式內引用，
+                ;   三表未命中時才查短名旁路；優先級不變（局部名永遠先命中）。
+                i < 0 && nm != 'it' -> {
+                    bci = h2m-sig-const-find-short(sg, nm)
+                    bci >= 0 -> code = TY-I64
 
-                ; s123：裸 str 常量（drv 的 NOC-NAME / NOC-VERSION 族）——整數表未命中才查，
-                ;   命中推 TY-STR（與降級側 OP-STRCONST 的 dest 同口徑）。
-                bci < 0 -> {
-                    ssi = h2m-sig-strconst-find-short(sg, nm)
-                    ssi >= 0 -> code = TY-STR
+                    ; s123：裸 str 常量（drv 的 NOC-NAME / NOC-VERSION 族）——整數表未命中才查，
+                    ;   命中推 TY-STR（與降級側 OP-STRCONST 的 dest 同口徑）。
+                    bci < 0 -> {
+                        ssi = h2m-sig-strconst-find-short(sg, nm)
+                        ssi >= 0 -> code = TY-STR
+                    }
                 }
-            }
             }
         }
         d.kind == asp.K-PREFIX-EXPRESSION -> {
@@ -4247,6 +4256,7 @@ h2m-scan-arms = (t ast, sg h2m-sigs, l h2m-lst, agg h2m-ctx, n i64) (flow i64) {
             bvar-j = ast.str-at(t, ast.aux-at(t, hb + 1))
             omode-j == 1 && bidx-j > 0 && bvar-j == 'ok' -> {
                 pty-j = agg.it-pty
+
                 ; ⚠️ TY-I64 == 0（mir.no:26）⇒ 哨兵是【>= 0】，不是 > 0——
                 ;   寫成 > 0 會把默認 i64 載荷（0）全數漏登（c7 實測 pty=0）。
                 pty-j >= 0 -> {
@@ -4255,6 +4265,7 @@ h2m-scan-arms = (t ast, sg h2m-sigs, l h2m-lst, agg h2m-ctx, n i64) (flow i64) {
                     pushed-arm = 1
                 }
             }
+
             ; s169：隱式 `ok -> … it`（dot-val 臂，bvx==0 且 dotv!=0）在前掃期也登記
             ;   （名, 載荷型別）='it'/agg.it-pty。缺這一步時臂體內的 `sn2 = it` 之類
             ;   前掃推不出型別 ⇒ let 槽不鋪 ⇒ 連鎖 unsup（h2m-struct-resolve 的
@@ -4587,7 +4598,6 @@ h2m-lower-expr = (t ast, c h2m-ctx, sg h2m-sigs, n i64) (v i64) {
     h2m-set-cur-k(c, t, n)
     v = 0
     d = ast.nd-at(t, n)
-
 
     {
         d.kind == asp.K-INTEGER-LITERAL -> {
@@ -5122,6 +5132,7 @@ h2m-lower-expr = (t ast, c h2m-ctx, sg h2m-sigs, n i64) (v i64) {
             ok-print = 0
             ok-method = 0
             cn = ''
+
             ; s154：點號【跨模組】路徑的源函式名（bare 呼叫保持 '' ⇒ 回落不啟動）。
             ;   基底名不另存：回落守衛隻用 |fname| == |cfn|（見 h2m-sig-find-full 的長度不變式）。
             cfn = ''
@@ -5516,6 +5527,7 @@ h2m-lower-expr = (t ast, c h2m-ctx, sg h2m-sigs, n i64) (v i64) {
                                     }
                                 }
                             }
+
                             ; s166：vec.pop() —— 移除最後一期（發 OP-VECPOP）後把新值【寫回】接收者。
                             ;   標識符接收者走重綁／%vs 槽；點號接收者走 h2m-push-field-set（內部
                             ;   var-write 支持 mem==1 的 struct 槽寫回）。口徑與 s165 clear 兩臂逐字同構。
@@ -5573,6 +5585,7 @@ h2m-lower-expr = (t ast, c h2m-ctx, sg h2m-sigs, n i64) (v i64) {
                                     }
                                 }
                             }
+
                             ; 切片 B 第三层：i64 vec 的 push(x) — 发 OP-VECPUSH（返回新 vec），
                             ;   重绑接收者变量名模拟原地修改；旧 vec 标记 reldrop 防 double-free。
                             ;   ⚠️ 只认 K-IDENTIFIER 接收者（a[i].push() 无法重绑 ⇒ 门禁）。
@@ -5701,6 +5714,7 @@ h2m-lower-expr = (t ast, c h2m-ctx, sg h2m-sigs, n i64) (v i64) {
                                     ok-call = 0
                                 }
                             }
+
                             ; s163：同 vec 臂——撤除 c.mem == 0 門禁，mem==1 寫回 %vs 槽。
                             mname == 'push' && ok-method == 0 && recv-nd.kind == asp.K-IDENTIFIER -> {
                                 pushk = ast.kid-at(t, argbase)
@@ -6328,6 +6342,7 @@ h2m-lower-expr = (t ast, c h2m-ctx, sg h2m-sigs, n i64) (v i64) {
                 ;   覆盖单输出 in-out（1 颗）与多输出 hybrid/全槽（ns0 颗）。
                 nsn = h2m-sig-slot-n(sg, si)
                 nsn > 0 -> {
+
                     #{overflow=wrap}
                     want-n = want-n - nsn
                 }
@@ -6365,6 +6380,7 @@ h2m-lower-expr = (t ast, c h2m-ctx, sg h2m-sigs, n i64) (v i64) {
 
                 #{overflow=wrap}
                 jlim = jlim - aoff
+
                 ; s165：AST 實參數必須恰好等於「簽名義參數（含接收者）− 接收者前綴」，
                 ;   否則多的實參會被靜默丟棄（错码）——這裡如實落閘門。
                 ; ⚠️ na 已在前段按 pass-recv 加過 1（接收者佔簽名池第 0 位），而 jlim 是
@@ -6536,6 +6552,7 @@ h2m-lower-expr = (t ast, c h2m-ctx, sg h2m-sigs, n i64) (v i64) {
                             c.io-temp.push(tv)
                         }
                         oty < TY-STRUCT-BASE -> {
+
                             ; 标量输出 ⇒ 作回值，不占槽位
                             c.io-temp.push(0)
                         }
@@ -7102,15 +7119,16 @@ h2m-lower-let = (t ast, c h2m-ctx, sg h2m-sigs, n i64) {
                     cap-ok = 1
                 }
                 cap-ok == 0 -> {
-                h2m-dbg(c, 'let-cap')
-                h2m-mark(c)
-            }
+                    h2m-dbg(c, 'let-cap')
+                    h2m-mark(c)
+                }
             }
             cv == 0 -> {
                 h2m-dbg(c, 'let-cv')
                 h2m-mark(c)
             }
         }
+
         ; s173：標注型【空】切片字面量（`xs []str = []`）——空字面量推不出元素型別，唯一來源是
         ;   let 注解；不認注解時 vec-ty 恆 TY-VEC，而注解碼是 TY-VECSTR ⇒ 型别标注核對必然
         ;   失敗（整函數記 unsup）。按注解碼發 OP-VECNEW（[]i64）或 OP-VECNEWCAPSTR(cap=0)
@@ -7168,9 +7186,9 @@ h2m-lower-let = (t ast, c h2m-ctx, sg h2m-sigs, n i64) {
             }
         }
         tc < 0 -> {
-        h2m-dbg(c, 'let-tc')
-        h2m-mark(c)
-    }
+            h2m-dbg(c, 'let-tc')
+            h2m-mark(c)
+        }
     }
 }
 
@@ -8642,6 +8660,7 @@ h2m-lower-safe-index = (t ast, c h2m-ctx, sg h2m-sigs, n i64) (r i64, pty i64) {
                     h2m-emit(c, OP-OPTSOME, wv, ev, 0, '', TY-OPT)
                 }
                 pty >= TY-STRUCT-BASE -> {
+
                     ; s175：[]結構體索引讀——發借用指標（i64）再包成 option。
                     ;   sym 攜結構體 id（cg 用以命名 @vec_get_st_ptr_<sid>）。
                     ev = h2m-alloc(c, TY-I64)
@@ -8703,6 +8722,7 @@ h2m-lower-checked-arith = (t ast, c h2m-ctx, sg h2m-sigs, n i64) (r i64) {
     h2m-vty-at(c, rv) != TY-I64 -> return
     od = h2m-alloc(c, TY-OPT)
     h2m-emit(c, chk, od, lv, rv, '', TY-OPT)
+
     ; 載荷型別標 i64（omode 的 ok 臂 OPTGET 口徑；同 s134 vpty 登記）
     h2m-vpty-set(c, od, TY-I64)
     r = od
@@ -8795,6 +8815,7 @@ h2m-lower-surface = (t ast, c h2m-ctx, sg h2m-sigs, n i64, snm str) (r i64) {
                     }
                 }
                 subj-index == 0 -> {
+
                     ; s167：先預掃臂群——只有存在【變體臂】（ok/nil/err 任一形態）時，
                     ;   算術主體才可能是 Go 口徑的 ?T 主體（純字面量型樣配算術主體屬 checker 錯誤，
                     ;   不可順手改道）。此預掃不改既有門禁語意，只決定是否嘗試新降級。
@@ -8822,6 +8843,7 @@ h2m-lower-surface = (t ast, c h2m-ctx, sg h2m-sigs, n i64, snm str) (r i64) {
                         cov = h2m-lower-checked-arith(t, c, sg, subj)
                     }
                     cov > 0 -> {
+
                         ; s167：算術主體 × 變體臂 ⇒ omode：sv0 即帶溢出檢測的 option 值，
                         ;   既有三態臂機器（tag 比較、ok 載荷 OPTGET）原樣接管，語意閉合。
                         sv0 = cov
@@ -9147,6 +9169,7 @@ h2m-lower-surface = (t ast, c h2m-ctx, sg h2m-sigs, n i64, snm str) (r i64) {
                                 itv-v = sv
                                 et == 0 -> {
                                     subj-pty >= TY-STRUCT-BASE -> {
+
                                         ; s175：結構體載荷（借用指標）→ 載入 %st 值。
                                         itv-v = h2m-alloc(c, subj-pty)
                                         h2m-emit(c, OP-OPTGETST, itv-v, sv, 0, '', subj-pty)
@@ -10428,6 +10451,7 @@ h2m-lower-func = (t ast, agg h2m-ctx, sg h2m-sigs, n i64) (r str) {
         agg.idn.push(idv)
         ii = h2m-inc(ii)
     }
+
     ; s151：诊断标记旁路同口径并回（与 idn 分离，互不污染）
     ii = 0
     (ii < c.dbg.len()) {
@@ -10857,7 +10881,9 @@ h2m-fmt-emit = (t ast, c h2m-ctx, s str, base i64) (r i64) {
                     part = ''
                     v-part: {
                         ok -> part = it
+
                         err -> part = ''
+
                         nil -> part = ''
                     }
                     h2m-print-lit(c, part, base)
@@ -10873,7 +10899,9 @@ h2m-fmt-emit = (t ast, c h2m-ctx, s str, base i64) (r i64) {
                     nm = ''
                     v-nm: {
                         ok -> nm = it
+
                         err -> nm = ''
+
                         nil -> nm = ''
                     }
                     r = h2m-print-field(c, nm, base)
@@ -10889,7 +10917,9 @@ h2m-fmt-emit = (t ast, c h2m-ctx, s str, base i64) (r i64) {
         part = ''
         v-part: {
             ok -> part = it
+
             err -> part = ''
+
             nil -> part = ''
         }
         h2m-print-lit(c, part, base)

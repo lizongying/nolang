@@ -3233,7 +3233,7 @@ val: {
 
 ## Integer-Überlauf (`#{overflow}`-Annotation)
 
-Nolang unterstützt kein panic — jede Operation, die überlaufen könnte, muss über `option` oder eine explizite Annotation behandelt werden, zur Laufzeit wird niemals eine Integer-Überlaufausnahme geworfen. Das Überlaufverhalten der folgenden **ganzzahligen Grundrechenarten** wird durch die Annotation `#{overflow = ...}` gesteuert:
+Nolang unterstützt kein panic — jede Operation, die überlaufen könnte, muss über `option` oder eine explizite Annotation behandelt werden, zur Laufzeit wird niemals eine Integer-Überlaufausnahme geworfen. Das Überlaufverhalten der folgenden **ganzzahligen Grundrechenarten** wird durch die Annotation `#{overflow=...}` gesteuert:
 
 - Vorzeichenbehaftetes und vorzeichenloses **`+` `-` `*`**: gilt jeweils, wenn beide Operanden Integer sind (inkl. `int`-Literale);
 - Vorzeichenbehaftetes **`/`**: nur der Fall `INT_MIN / -1` kann überlaufen (vorzeichenlose Division `a/b ≤ a` läuft nie über, nicht anwendbar).
@@ -3244,7 +3244,7 @@ Nolang unterstützt kein panic — jede Operation, die überlaufen könnte, muss
 
 `byte` und `char` sind **Sonderfälle** der Überlaufsemantik: Ihre Arithmetik **erzeugt kein option** und unterliegt nicht der `#{overflow}`-Annotation.
 
-- **`byte` (u8)**: Bei Überlauf von `+ - *` wird **still 2er-Komplement zurückgewickelt** (`250 + 10` → `4`, `0 - 1` → `255`). `byte` ist für Byte-Puffer, hex-Kodierung/-Dekodierung und ähnliche Fälle gedacht, die „natürlich ein Wrap-around erlauben“, dieselbe Semantik wie `#{overflow = wrap}` für Hash/Counter, nur eingebaut und ohne Annotation.
+- **`byte` (u8)**: Bei Überlauf von `+ - *` wird **still 2er-Komplement zurückgewickelt** (`250 + 10` → `4`, `0 - 1` → `255`). `byte` ist für Byte-Puffer, hex-Kodierung/-Dekodierung und ähnliche Fälle gedacht, die „natürlich ein Wrap-around erlauben“, dieselbe Semantik wie `#{overflow=wrap}` für Hash/Counter, nur eingebaut und ohne Annotation.
 - **`char` (Unicode-Codepoint)**: `+ -` ist **Codepoint-Arithmetik**, liegt das Ergebnis außerhalb des gültigen Codepoint-Bereichs (`< 0` oder `> 0x10FFFF`), ist das Ergebnis **`-1`** (Sentinel für ungültigen Codepoint) — kein `err`, kein Wrap-around.
 
 **Designbegründung**: `i8`–`i128` / `u8`–`u128` werden üblicherweise für **reale Geschäftswerte** verwendet (Beträge, Zähler, Kapazitäten), stilles Wrap-around würde Überlauf-Bugs verstecken, daher standardmäßig `err` und die Pflicht zur expliziten Wahl; die typischen Anwendungen von `byte` / `char` (Byte-Streams, Codepoint-Iteration) erlauben semantisch von Natur aus (sogar erwarten) ein Wrap-around, option würde nur Unpacking-Rauschen erzeugen. Wenn du Überläufe bei `byte` / `char` erkennen willst, konvertiere erst in einen breiteren Typ (wie `b.to-i64()`) und rechne dann.
@@ -3252,21 +3252,21 @@ Nolang unterstützt kein panic — jede Operation, die überlaufen könnte, muss
 | Modus          | Annotation                       | bei Überlauf                          | Ergebnistyp   | Anwendungsfall               
 | ----------- | ------------------------ | --------------------------- | ------ | ------------------ |
 | **Standard (ohne Annotation)** | —                        | Überlauf → `err`, normal → `ok(value)` | `?int` | Operationen, deren Überlauf erkannt werden muss 
-| **Wrap-around**      | `#{overflow = wrap}`     | stilles 2er-Komplement-Wrap-around                  | `?int` | Hash, Kryptografie, Zähler und ähnliche Fälle, die Wrap-around semantisch erlauben 
-| **Nullen**      | `#{overflow = clamp0}`   | Überlauf (oben oder unten) ergibt `0`              | `?int` | Semantiken, bei denen die Differenz nicht negativ werden darf (z. B. Restmenge)    
-| **Minimum-Clamp**   | `#{overflow = min}`      | Überlauf auf Typ-Minimum begrenzt                  | `?int` | Zähler-Untergrenze, Index-Schutz        
-| **Maximum-Clamp**   | `#{overflow = max}`      | Überlauf auf Typ-Maximum begrenzt                  | `?int` | Kapazitätsgrenze, sättigende Akkumulation          
-| **Sättigung**      | `#{overflow = saturate}` | Überlauf → Maximum, Unterlauf → Minimum               | `?int` | Signal-/Farbsättigung usw.           
+| **Wrap-around**      | `#{overflow=wrap}`     | stilles 2er-Komplement-Wrap-around                  | `?int` | Hash, Kryptografie, Zähler und ähnliche Fälle, die Wrap-around semantisch erlauben 
+| **Nullen**      | `#{overflow=clamp0}`   | Überlauf (oben oder unten) ergibt `0`              | `?int` | Semantiken, bei denen die Differenz nicht negativ werden darf (z. B. Restmenge)    
+| **Minimum-Clamp**   | `#{overflow=min}`      | Überlauf auf Typ-Minimum begrenzt                  | `?int` | Zähler-Untergrenze, Index-Schutz        
+| **Maximum-Clamp**   | `#{overflow=max}`      | Überlauf auf Typ-Maximum begrenzt                  | `?int` | Kapazitätsgrenze, sättigende Akkumulation          
+| **Sättigung**      | `#{overflow=saturate}` | Überlauf → Maximum, Unterlauf → Minimum               | `?int` | Signal-/Farbsättigung usw.           
 
-> ⚠️ **Die Annotation entpackt nicht** (D1): `#{overflow = …}` **bestimmt nur „wie bei Fehlschlag ein Wert entsteht“**,
+> ⚠️ **Die Annotation entpackt nicht** (D1): `#{overflow=...}` **bestimmt nur „wie bei Fehlschlag ein Wert entsteht“**,
 > das Ergebnis bleibt immer `?T`. Um das Ergebnis nach plain zurückzuholen, kann man es nur mit match oder `?=` konsumieren; die Unterschiede
 > der beiden Konsumformen (`?=` + Block-match／Wert-Position-match) und die Auswahl stehen in〈Abwägung: Block-match vs. Wert-Position-match〉.
 > Explizit als plain-Typ zu annotieren (`w i64 = a - b  #{overflow=wrap}`) ist **kein** Ausweg —
 > empirisch meldet es weiterhin `15w45dqk` (cannot assign `?i8` value to `i8` variable).
 
-Darüber hinaus unterstützen alle Modi die **Typ-Präfix-Form**, mit der die Sättigungsgrenzen eines bestimmten engen Typs präzise angegeben werden können, z. B. `#{overflow = u8-max}`, `#{overflow = i8-min}`, `#{overflow = u16-saturate}`.
+Darüber hinaus unterstützen alle Modi die **Typ-Präfix-Form**, mit der die Sättigungsgrenzen eines bestimmten engen Typs präzise angegeben werden können, z. B. `#{overflow=u8-max}`, `#{overflow=i8-min}`, `#{overflow=u16-saturate}`.
 
-> **Annotationsgranularität**: `#{overflow = ...}` ist eine **Zeilenannotation** — sie wirkt nur auf die **unmittelbar darauf folgende Anweisung**.
+> **Annotationsgranularität**: `#{overflow=...}` ist eine **Zeilenannotation** — sie wirkt nur auf die **unmittelbar darauf folgende Anweisung**.
 > Das ist die **einzige designmäßig erlaubte** Form (zur Verhinderung von Missbrauch): Die Ausführungssemantik (codegen) und der `ovfhndld`-Hardfehler erkennen nur diese,
 > und sie ändert nur „welchen Wert es bei Überlauf gibt“, nicht den Typ. Eine Ausweitung auf Block- oder Funktions-Ebene würde die Semantik eines ganzen Bereichs von einer
 > weit entfernten Zeile abhängig machen. Die Begründung steht in [〈Scope von Annotationen und Kommentaren〉](annotation-scope.md) §4.1.
@@ -3279,7 +3279,7 @@ Darüber hinaus unterstützen alle Modi die **Typ-Präfix-Form**, mit der die S�
 > Das vollständige Modell (L0 Modul / L1 Deklaration / L2 Block / L3 einzelne Zeile, und welche Schlüssel welche Ebenen unterstützen) steht in
 > [〈Scope von Annotationen und Kommentaren〉](annotation-scope.md); §7 listet Bestand und Schlupflöcher, §8 die Reihenfolge der Verschärfung.
 
-> **LSP-Quickfix**: Der Editor (nolang-lsp) meldet bei nicht annotierten Integer-Operationen einen **Hinweis** (`nolang-overflow`, trace id `ovfhndld`) und bietet fünf Quickfixes — **Add `#{overflow = wrap}`** / **`clamp0`** / **`min`** / **`max`** / **`saturate`** —, die automatisch über der Anweisung der Operation mit derselben Einrückung wie diese Zeile die passende Annotation einfügen und das Überlaufverhalten festlegen (das Ergebnis bleibt `?T`, muss also zusätzlich mit match / `?=` konsumiert werden). Das Kommandozeilen-Äquivalent ist `no fmt --fix=overflow` (siehe unten).
+> **LSP-Quickfix**: Der Editor (nolang-lsp) meldet bei nicht annotierten Integer-Operationen einen **Hinweis** (`nolang-overflow`, trace id `ovfhndld`) und bietet fünf Quickfixes — **Add `#{overflow=wrap}`** / **`clamp0`** / **`min`** / **`max`** / **`saturate`** —, die automatisch über der Anweisung der Operation mit derselben Einrückung wie diese Zeile die passende Annotation einfügen und das Überlaufverhalten festlegen (das Ergebnis bleibt `?T`, muss also zusätzlich mit match / `?=` konsumiert werden). Das Kommandozeilen-Äquivalent ist `no fmt --fix=overflow` (siehe unten).
 
 ### Standard: `option<int>` zurückgeben
 
@@ -3373,7 +3373,7 @@ Nicht annotierte Integer-Operationen geben standardmäßig `option<int>` zurück
 - **`?=`-Hochwerfen** (verlangt, dass die Funktion einen option-Ergebnisparameter hat);
 - **Lokales Abfangen**: Binden an eine **neue** Variable mit `=` (die Variable wird automatisch zu `?T` abgeleitet) oder explizite Deklaration als `?T` (wie `x ?i64 = a + b`);
 - **`_ = expr` explizites Verwerfen** (die Auswertung selbst läuft über den sicheren Pfad, der Fehler wird ebenfalls ignoriert);
-- **Annotation** `#{overflow = wrap}` / `clamp0` / `min` / `max` / `saturate` (oder Typ-Präfix-Form wie `u8-max`, `i8-min`), mit der Wrap-around-/Sättigungssemantik akzeptiert wird.
+- **Annotation** `#{overflow=wrap}` / `clamp0` / `min` / `max` / `saturate` (oder Typ-Präfix-Form wie `u8-max`, `i8-min`), mit der Wrap-around-/Sättigungssemantik akzeptiert wird.
 
 Nur wenn keine der vier zutrifft, gibt es einen Fehler (`ovfhndld`).
 
@@ -3383,7 +3383,7 @@ Nur wenn keine der vier zutrifft, gibt es einen Fehler (`ovfhndld`).
 
 Es gibt zwei weitere Hardfehler, die von den obigen Ausnahmen unberührt bleiben:
 
-- Wird eine nicht annotierte Integer-Operation einer **explizit plain-`int`**-Variable zugewiesen, meldet der Compiler einen Fehler (`cannot assign ?i64 value to i64 variable`) und zwingt dich, `#{overflow = wrap}` / `#{overflow = clamp0}` / `#{overflow = min}` / `#{overflow = max}` / `#{overflow = saturate}` (oder eine Typ-Präfix-Form) hinzuzufügen oder ein benanntes `?T` zu verwenden.
+- Wird eine nicht annotierte Integer-Operation einer **explizit plain-`int`**-Variable zugewiesen, meldet der Compiler einen Fehler (`cannot assign ?i64 value to i64 variable`) und zwingt dich, `#{overflow=wrap}` / `#{overflow=clamp0}` / `#{overflow=min}` / `#{overflow=max}` / `#{overflow=saturate}` (oder eine Typ-Präfix-Form) hinzuzufügen oder ein benanntes `?T` zu verwenden.
 - Wird eine nicht annotierte Integer-Operation einer **bereits existierenden**, nicht-option-Variablen zugewiesen (`d = 0` gefolgt von `d = x - 1`), meldet der Compiler einen Fehler und rät zur Annotation oder zur Deklaration als `?i64`, um ungültiges IR zu vermeiden.
 
 Weitere Regeln:
@@ -3397,13 +3397,13 @@ Weitere Regeln:
 
 Ein Divisor von `0` bei Integer-`/` und `%` ist **undefiniertes Verhalten (UB)** und **eine von Überlauf unabhängige Sache** — keine Annotation kann davon befreien:
 
-- **Zur Kompilierzeit entscheidbar**: Der Divisor ist ein **Literal-Konstant 0** (`10 / 0`, `a % 0`, `x / 0`) ⇒ **Hardfehler** (trace id `div-by-zero`). `#{overflow = wrap}` befreit davon nicht (diese Annotation regelt Überlauf, nicht Division durch null).
+- **Zur Kompilierzeit entscheidbar**: Der Divisor ist ein **Literal-Konstant 0** (`10 / 0`, `a % 0`, `x / 0`) ⇒ **Hardfehler** (trace id `div-by-zero`). `#{overflow=wrap}` befreit davon nicht (diese Annotation regelt Überlauf, nicht Division durch null).
 - **Erst zur Laufzeit bekannt**: Der Divisor stammt aus einer Variable / externer Eingabe ⇒ der Compiler fügt **auf beiden Pfaden** eine Nullprüfung ein, der Unterschied liegt nur in der „Art der Meldung“:
 
 | Ergebnistyp        | Auslösebedingung                    | bei Divisor 0                                                                        
 | ----------- | ----------------------- | ------------------------------------------------------------------------------ |
 | `?int` (Standard)  | Anweisung nicht annotiert                   | option tag = `err`, mit `?=` / match behandeln                                           
-| plain `int` | Anweisung mit `#{overflow = ...}` | Ergebnis wird auf `0` erzwungen und auf **stderr** wird `nolang: integer division or remainder by zero ...` ausgegeben 
+| plain `int` | Anweisung mit `#{overflow=...}` | Ergebnis wird auf `0` erzwungen und auf **stderr** wird `nolang: integer division or remainder by zero ...` ausgegeben 
 
 ```nolang
 safe = (a i64, b i64) (r ?i64) {
@@ -3416,7 +3416,7 @@ fast = (a i64, b i64) (r i64) {
 }
 ```
 
-> **Warum `#{overflow = wrap}` die Null-Divisor-Wache nicht aufheben kann**: Es ändert das **Überlaufverhalten** (der Ergebnistyp bleibt immer `?int`), nicht die Sicherheit des Divisors. Würde man es aufheben, emittierte der Compiler ein nacktes `sdiv`, und der Optimierer dürfte annehmen, der Divisor sei nie 0 (würde `a / 0` zu einem beliebigen Wert falten), während x86-64-`idiv` direkt mit #DE abstürzt — UB und ohne jede Diagnose. Daher existiert die zero-divisor-Wache **unabhängig von Annotationen**; dass der plain-Pfad eine zusätzliche stderr-Zeile ausgibt, liegt genau daran, dass dieser Pfad kein option für den Aufrufer zum Prüfen hat.
+> **Warum `#{overflow=wrap}` die Null-Divisor-Wache nicht aufheben kann**: Es ändert das **Überlaufverhalten** (der Ergebnistyp bleibt immer `?int`), nicht die Sicherheit des Divisors. Würde man es aufheben, emittierte der Compiler ein nacktes `sdiv`, und der Optimierer dürfte annehmen, der Divisor sei nie 0 (würde `a / 0` zu einem beliebigen Wert falten), während x86-64-`idiv` direkt mit #DE abstürzt — UB und ohne jede Diagnose. Daher existiert die zero-divisor-Wache **unabhängig von Annotationen**; dass der plain-Pfad eine zusätzliche stderr-Zeile ausgibt, liegt genau daran, dass dieser Pfad kein option für den Aufrufer zum Prüfen hat.
 >
 > **Dieselbe Wache deckt auch `sdiv (INT_MIN, -1)` ab** (Ergebnis nicht darstellbar, ebenfalls UB; auf x86-64 SIGFPE). Der option-Pfad nimmt es in `err` auf; der plain-Pfad nimmt den 2er-Komplement-Wrap-around-Wert (`INT_MIN / -1 → INT_MIN`, `INT_MIN % -1 → 0`).
 
@@ -3424,7 +3424,7 @@ Gleitkomma-Division ist nicht betroffen: `1.0 / 0.0` ist durch IEEE-754 als `inf
 
 ### Nicht annotierte Operationen als Fehler (`ovf-int-default`)
 
-`no vet` meldet **nicht annotierte** Integer-Operationen als **Hinweis** (trace id `ovfhndld`, HINT). Grund: Das Standard-`?T` ist für den Benutzer unsichtbar, er muss davon erfahren — er kann `#{overflow = ...}` hinzufügen, um das Überlaufverhalten festzulegen, oder `?T` + `?=` / match / expliziten plain-Typ zum Konsumieren verwenden. Was den Build wirklich blockieren sollte, ist `optunuse` (option weder hochgeworfen noch ausgepackt).
+`no vet` meldet **nicht annotierte** Integer-Operationen als **Hinweis** (trace id `ovfhndld`, HINT). Grund: Das Standard-`?T` ist für den Benutzer unsichtbar, er muss davon erfahren — er kann `#{overflow=...}` hinzufügen, um das Überlaufverhalten festzulegen, oder `?T` + `?=` / match / expliziten plain-Typ zum Konsumieren verwenden. Was den Build wirklich blockieren sollte, ist `optunuse` (option weder hochgeworfen noch ausgepackt).
 
 ### Automatische Reparatur: `no fmt --fix=overflow`
 
@@ -3528,7 +3528,7 @@ i <- [0..16): {
 
 Die obige Anweisung braucht gleichzeitig zwei Semantiken: „bei Bereichsüberschreitung einen Standardwert nehmen“ (`index-out`) und „Überlauf-Wrap-around“ (`overflow`). Auf zwei Zeilen geschrieben ist das Parsingergebnis identisch, aber `no fmt --fix=overflow` erzeugt die zusammengefasste einzeilige Form.
 
-> **Gültigkeitsbereich von Zeilenannotationen**: `#{overflow = ...}` wirkt nur auf die **unmittelbar darauf folgende Anweisung**. Dazwischen liegende, unverwandte Annotationen werden trotzdem korrekt auf die Anweisung angewendet. Sichere Index-Schreibzugriffe (`arr[base + i] = v`, `.buf[.pos + i] = v`) werden in eine match-Form desugart, und `#{overflow = wrap}` wird mit auf den Knoten nach dem Desugaring übertragen, daher fällt auch der Indexausdruck unter die Annotation und wird nicht fälschlich als nicht annotiert gemeldet.
+> **Gültigkeitsbereich von Zeilenannotationen**: `#{overflow=...}` wirkt nur auf die **unmittelbar darauf folgende Anweisung**. Dazwischen liegende, unverwandte Annotationen werden trotzdem korrekt auf die Anweisung angewendet. Sichere Index-Schreibzugriffe (`arr[base + i] = v`, `.buf[.pos + i] = v`) werden in eine match-Form desugart, und `#{overflow=wrap}` wird mit auf den Knoten nach dem Desugaring übertragen, daher fällt auch der Indexausdruck unter die Annotation und wird nicht fälschlich als nicht annotiert gemeldet.
 
 ### Fehler hochwerfen (`?=`-Operator)
 
@@ -4111,7 +4111,7 @@ x i8 = a + 100 #{overflow=wrap}
 ```no
 #{fmt-skip}
 ; ✗ davor: Zeilenpräfix → Fehler
-#{overflow = wrap} x i8 = a + 100
+#{overflow=wrap} x i8 = a + 100
 ```
 
 Auch Annotationen auf Strukturfeldern und Enum-Mitgliedern (Werte von C-Style-Enumerationen, Varianten von Tagged Enums) erlauben nur „darüber“ oder „danach“  

@@ -1713,7 +1713,7 @@ func (c *codegen) wrapIntForStore(lt, raw, v string) string {
 }
 
 // overflowStorageRaw picks the declared raw type whose width must normalize an
-// `#{overflow = ...}` result before it is written into an option payload.
+// `#{overflow=...}` result before it is written into an option payload.
 //
 // Option payloads are ALL i64 (optionPayloadLLVMType), so on the option path it
 // is the option's ELEMENT declaration — `?i8` → elemRaw "i8" — and not the
@@ -3891,7 +3891,7 @@ func (c *codegen) emitOverflowIntrinsic(unsigned bool, kind, lt, aV, bV string) 
 }
 
 // overflowIntBounds returns the inclusive [lo, hi] decimal bounds of the
-// integer type an `#{overflow = ...}` annotation applies to, plus whether its
+// integer type an `#{overflow=...}` annotation applies to, plus whether its
 // operands must be ZERO-extended into the wide domain (unsigned types).
 //
 // elemRaw is the option's declared element (the payload is stored as an i64,
@@ -3954,7 +3954,7 @@ func overflowIntBounds(elemRaw, dstRaw, resLT string) (lo, hi string, unsigned, 
 }
 
 // emitAnnotatedOverflowValue implements the value-taking half of
-// `#{overflow = ...}` for add/sub/mul. Before this, OvfAnnotated only skipped
+// `#{overflow=...}` for add/sub/mul. Before this, OvfAnnotated only skipped
 // the runtime check, so every mode produced the bare two's-complement result.
 //
 // The true result is computed in an i256 domain: the widest product we can see
@@ -7638,7 +7638,7 @@ func (c *codegen) emitArith(f *Function, inst *Inst) error {
 	// so every existing (annotated or non-option) program is bit-identical.
 	resVal := fmt.Sprintf("%%c%d", inst.Dst)
 	useIntrinsic := false
-	// An explicit non-wrap `#{overflow = ...}` must actually PICK the value
+	// An explicit non-wrap `#{overflow=...}` must actually PICK the value
 	// taken on overflow. OvfAnnotated alone only suppresses the check below,
 	// which used to leave a bare add/sub/mul and made clamp0/min/max/saturate
 	// indistinguishable from wrap. Decode the mode from MIR and emit the
@@ -7711,7 +7711,7 @@ func (c *codegen) emitArith(f *Function, inst *Inst) error {
 		fmt.Fprintf(c.sb, "  %%c%d = %s %s %s, %s\n", inst.Dst, op, resLT, aV, bV)
 	}
 	// 浮點 option 路徑：目的地是 `?f64` / `?f32` 只可能來自
-	// `#{overflow = error}`（或作者直接把目標標成 option）。浮點算術預設是
+	// `#{overflow=error}`（或作者直接把目標標成 option）。浮點算術預設是
 	// IEEE——inf / NaN 是「值」不是「錯誤」；一旦要求 option，含義就是
 	// 「非有限結果要能被呼叫方檢查」，故在此補上非有限判定：
 	//

@@ -162,6 +162,6 @@ Konstanten für Knotentypen: `YAML-KIND-NULL` / `BOOL` / `INT` / `FLOAT` / `STR`
 >
 > Die einzige Ausnahme ist das äußerste Match: Nach seinem Ende behält `it` den Wert des letzten Arms (es wird nicht zurückgesetzt), daher sollte man sich außerhalb eines Matches nicht auf `it` verlassen. Wenn ein Wert über Ebenen hinweg gebraucht wird, kann er weiterhin explizit in einer benannten Lokalvariablen gespeichert werden (`doc = it`) oder destructuring-Binding `ok(v) -> ...` verwendet werden.
 >
-> **Hinweis drei**: `.nan` wird zu einem echten NaN geparst (`f64()` gibt NaN zurück, `x != x` ist wahr). JSON kennt kein NaN, daher gibt `to-json()` dafür `null` aus; `to-yaml()` gibt `.nan` aus.
+> **Hinweis drei**: `.nan` wird zu einem echten NaN geparst (`f64()` gibt NaN zurück, `x != x` ist wahr). JSON kennt kein nan, daher gibt `to-json()` dafür `null` aus; `to-yaml()` gibt `.nan` aus.
 
 ---

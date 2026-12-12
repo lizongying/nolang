@@ -11,7 +11,7 @@ import (
 
 // REGRESSION GUARD (ineffective #{overflow=...} is removed by `no fmt`).
 //
-// When a `#{overflow = ...}` annotation governs a statement that contains no
+// When a `#{overflow=...}` annotation governs a statement that contains no
 // integer-overflow-prone arithmetic (e.g. a line that is purely string
 // concatenation where the `-` is concat, not subtraction), the annotation does
 // nothing and must be stripped. A whole annotation line that becomes empty after

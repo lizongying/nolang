@@ -19,7 +19,7 @@ float.div = (b float) (q float) {
 
 ; 判斷是否為 NaN
 ; 以 IEEE-754 的「NaN 不等於自身」性質判定，故任何 NaN（含不同 payload）均為 true。
-; yes: true=接收者是 NaN, false=有限數或 ±inf
+; yes: true=接收者是 nan, false=有限數或 ±inf
 ; [is-nan](#float.is-nan)
 float.is-nan = () (yes bool) {
     yes = . != .

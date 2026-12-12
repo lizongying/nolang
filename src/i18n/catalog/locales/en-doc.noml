@@ -2960,7 +2960,7 @@ see the number module for concrete-type operations (range constants, type conver
 `
   'float.div': `
 floating-point division, returns the quotient (a ÷ b)
-follows IEEE-754: dividing by 0.0 yields ±inf (0.0/0.0 yields NaN), no error thrown and no truncation.
+follows IEEE-754: dividing by 0.0 yields ±inf (0.0/0.0 yields nan), no error thrown and no truncation.
 b: divisor; its type must match the receiver (both f32 or both f64)
 q: the quotient, typed like the receiver (f32 in yields f32, f64 in yields f64)
 `
@@ -2968,12 +2968,12 @@ q: the quotient, typed like the receiver (f32 in yields f32, f64 in yields f64)
 Determine whether it is infinite.
 Note: do not write `. + . == .` — it also holds for ±0.0 (0+0==0), which would misjudge zero as infinity.
 Adding the nonzero condition makes it the necessary and sufficient condition for infinity (for finite nonzero x, x+x!=x; NaN comparisons are always false).
-yes: true=the receiver is +inf or -inf; NaN, ±0.0, and finite numbers are all false
+yes: true=the receiver is +inf or -inf; nan, ±0.0, and finite numbers are all false
 `
   'float.is-nan': `
 reports whether the value is NaN
 Judged via the IEEE-754 property "NaN is not equal to itself", so any NaN (including different payloads) yields true.
-yes: true=the receiver is NaN, false=finite number or ±inf
+yes: true=the receiver is nan, false=finite number or ±inf
 `
   'fmt': 'fmt — formatted input/output standard library\n\nprint/eprint/format/sprintf are compiler builtins (ForwardFunc).\n⚠️ printf/eprintf are removed: names remain in the symbol table (calls still resolve, LSP still completes),\nbut any call is a hard compile error [printf-depr], guiding migration to print/io.out and eprint/io.err.\nThis file provides formatting helper functions implemented in pure Nolang, supporting a subset of the Python format spec:\nfmt-parse-spec  — parse the spec string\nfmt-apply-spec  — apply width/alignment/fill\nfmt-uint-base   — convert an unsigned integer to a string in the given base\nfmt-int         — signed integer formatting\nfmt-uint        — unsigned integer formatting\nfmt-f64         — floating-point formatting\nfmt-str         — string formatting\nfmt-bool        — boolean formatting\n\nSpec string syntax (Python format spec subset):\n[[fill]align][sign][#][0][width][grouping][.precision][type]\nalign:  <(left) >(right) =(fill after sign) ^(center)\nsign:   + -(space)\ngrouping: ,(comma) _(underscore)\ntype:   b o d x X p e E f F g G s t v\n\nImplementation notes (compiler limitation workaround):\n1. Assigning a scalar i64 output parameter inside a conditional block has no effect (compiler bug),\nso fmt-parse-spec computes with local -v variables and assigns to output params at the top level.\n2. with-cap() infers vec rather than str by default when there is no type annotation,\nso local buffers must be explicitly type-annotated.\n3. Direct str subscript writes (`s[i] = v`) have been globally disabled since 2026-11-11 (even the with-cap base\nis no longer exempt); byte-by-byte construction always uses `x []byte = with-cap-len(n, n)` +\n`x[i] = b` + `x.to-str()`.'
   'fmt.eprintf': `
@@ -7355,7 +7355,7 @@ res: sinh(x) (result narrowed to f32)
 `
   'number.f32.sqrt': `
 Square root
-res: √x (widened to f64 for the computation then narrowed; negative returns NaN)
+res: √x (widened to f64 for the computation then narrowed; negative returns nan)
 `
   'number.f32.tan': `
 tangent
@@ -7384,7 +7384,7 @@ res: acos(x) (principal range [0, π]; returns NaN when |x|>1)
 `
   'number.f64.asin': `
 Arcsine (asin = atan2(x, √(1-x²)))
-res: asin(x) (principal range [-π/2, π/2]; |x|>1 returns NaN)
+res: asin(x) (principal range [-π/2, π/2]; |x|>1 returns nan)
 `
   'number.f64.atan': `
 Arctangent (atan = atan2(x, 1.0))
@@ -7449,7 +7449,7 @@ res: sinh(x) = (eˣ - e⁻ˣ)/2
 `
   'number.f64.sqrt': `
 Powers and roots (f64/f32 methods)
-res: √x (native libm sqrt; negatives return NaN)
+res: √x (native libm sqrt; negatives return nan)
 `
   'number.f64.tan': `
 tangent (libm tan, equivalent to sin/cos)
@@ -14301,7 +14301,7 @@ x: f64 value to test
 yes: x is positive/negative infinity (nonzero and unchanged after halving)
 `
   'yaml.f-is-nan': `
-Whether a float is NaN (NaN != NaN)
+Whether a float is NaN (NaN != nan)
 Does not use `float.is-nan`: receiver-style calls within the module are not resolved by the MIR backend.
 x: the f64 value to check
 yes: x is NaN (NaN != NaN criterion)
@@ -14476,7 +14476,7 @@ keys   mapping key node indices; kids sequence elements / mapping value node ind
 total number of nodes
 n: total number of nodes in the node pool
 `
-  'yaml.node-is-nan': '`.nan`\'s fval is filled with a real NaN by nan(), so it is judged by value (NaN != NaN).\nNode raw-text check as fallback: paths such as tag rewriting may change only text without recomputing fval.\nnd: node to check\nyes: the node is .nan'
+  'yaml.node-is-nan': '`.nan`\'s fval is filled with a real NaN by nan(), so it is judged by value (NaN != nan).\nNode raw-text check as fallback: paths such as tag rewriting may change only text without recomputing fval.\nnd: node to check\nyes: the node is .nan'
   'yaml.node-pool': 'node-pool: node pool'
   'yaml.parse': `
 parses YAML text and returns the first document

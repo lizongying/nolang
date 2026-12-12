@@ -811,7 +811,7 @@ test-pr-timeout = () {
 ; 连续两个注解群（timeout + overflow）合并扫描：timeout 照样落到 pr，
 ;   overflow 不落 pr（它只认 Let/For/MultiAssign/Func/Expr/Return）。
 test-pr-timeout-chain = () {
-    got = parse-dump('t = () {\n    awy {\n        #{timeout = 50}\n        #{overflow = wrap}\n        pr {\n            print(1)\n        }\n    }\n}')
+    got = parse-dump('t = () {\n    awy {\n        #{timeout = 50}\n        #{overflow=wrap}\n        pr {\n            print(1)\n        }\n    }\n}')
     want = 'Program{}\n    FunctionDefinition{name: t}\n        BlockStatement{}\n            BlockStatement{}\n                ProcessSpawnStatement{form: body, timeout: 50}\n                    BlockStatement{}\n                        ExpressionStatement{CallExpression}\n                            CallExpression{fn: print, args: 1}\n                                Identifier{name: print}\n                                IntegerLiteral{value: 1, raw: 1}'
     runner.is-true(got.eq-full(want), 'timeout + overflow chain -> timeout still lands on pr')
 }

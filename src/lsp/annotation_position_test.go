@@ -100,7 +100,7 @@ func TestParseDocumentReportsPrefixAnnotationInIfCondition(t *testing.T) {
 	uri := "file:///test/ann_if_prefix.no"
 	text := "f = () () {\n" +
 		"    x = 1\n" +
-		"    if x > 0 #{overflow = wrap} {\n" +
+		"    if x > 0 #{overflow=wrap} {\n" +
 		"        print(x)\n" +
 		"    }\n" +
 		"}\n"

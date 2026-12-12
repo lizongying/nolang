@@ -4783,6 +4783,7 @@ test-inout-abi = () {
     bs4.push(0)
     syms4.push('')
     cty4.push(TY-I64)
+
     ; vty：值 id 0..6 普通值，7/8 是槽（结构体码），9 是回值（i64）
     vty4 []i64 = []
     7 * {

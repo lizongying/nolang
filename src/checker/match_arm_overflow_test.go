@@ -2,7 +2,7 @@ package checker
 
 import "testing"
 
-// 本檔釘住「`#{overflow = ...}` 管轄的算術 ⇒ 空兜底臂不報」這條口徑，以及它的
+// 本檔釘住「`#{overflow=...}` 管轄的算術 ⇒ 空兜底臂不報」這條口徑，以及它的
 // 邊界：注解只管**溢位**，管不到除零；`overflow=error` 恰恰是「會 err」，更不能豁免。
 //
 // 為什麼要有這組測試：rust2no（Rust→Nolang 轉譯器）把每個 Rust 算術都發成

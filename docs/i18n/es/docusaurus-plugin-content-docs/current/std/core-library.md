@@ -29,7 +29,7 @@ Todas las API en «forma de función» de la familia numérica de std están en 
 
 **Comparación (función variádica genérica num):** `math.max`, `math.min` (`a ..num`; enteros y flotantes siguen la misma ruta de monomorfización)
 
-**Potenciación / raíz (funciones):** `math.pow` (potenciación f64 a^b, implementada en `.no` puro: `exp(y*ln|x|)` + tratamiento del signo de base negativa (exponente entero impar → negativo, par → positivo; exponente no entero → NaN), **sin depender de libm**), `math.hypot` (sqrt(x*x+y*y))
+**Potenciación / raíz (funciones):** `math.pow` (potenciación f64 a^b, implementada en `.no` puro: `exp(y*ln|x|)` + tratamiento del signo de base negativa (exponente entero impar → negativo, par → positivo; exponente no entero → nan), **sin depender de libm**), `math.hypot` (sqrt(x*x+y*y))
 
 **Otras funciones:** `math.atan2`, `math.fmod` (resto de coma flotante), `math.clamp` (limitación saturada de i64)
 

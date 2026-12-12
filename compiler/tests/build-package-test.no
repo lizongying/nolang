@@ -41,7 +41,7 @@ test-build-package = () {
 
     ; 前置 cycle 旗標應為 '0'（compiler 套件無循環）
     head-opt = pkg.slice-bytes(0, 1).to-str()
-    head str = ''
+    head = ''
     head-opt: {
         ok -> head = it
 

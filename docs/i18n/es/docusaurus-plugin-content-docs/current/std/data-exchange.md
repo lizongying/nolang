@@ -162,6 +162,6 @@ Constantes de tipo de nodo: `YAML-KIND-NULL` / `BOOL` / `INT` / `FLOAT` / `STR` 
 >
 > La única excepción es el match más externo: cuando termina, `it` conserva el valor de la última rama (no se restaura), así que no confíe en `it` fuera de un match. Si necesita usar el valor entre niveles, guárdelo explícitamente en una variable local con nombre (`doc = it`) o use un enlace destructurado `ok(v) -> ...`.
 >
-> **Nota tres**: `.nan` se analiza como un NaN real (`f64()` devuelve NaN y `x != x` es verdadero). JSON no tiene NaN, por lo que `to-json()` emite `null` para él; `to-yaml()` emite `.nan`.
+> **Nota tres**: `.nan` se analiza como un NaN real (`f64()` devuelve NaN y `x != x` es verdadero). JSON no tiene nan, por lo que `to-json()` emite `null` para él; `to-yaml()` emite `.nan`.
 
 ---

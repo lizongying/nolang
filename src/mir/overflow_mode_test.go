@@ -5,7 +5,7 @@ import (
 	"testing"
 )
 
-// 本檔案釘住 `#{overflow = ...}` 的**模式字串**從 HIR 旗標一路到 MIR 指令，
+// 本檔案釘住 `#{overflow=...}` 的**模式字串**從 HIR 旗標一路到 MIR 指令，
 // 以及 codegen 真的依模式取值。
 //
 // 缺陷（2026-11-11 已修）：hir2mir 把五個 hir.FlagOverflow* 位用 ovfFlagMask
@@ -53,14 +53,14 @@ func TestOverflowModeSurvivesHIRToMIR(t *testing.T) {
 		want string
 	}{
 		{"", "<unannotated>"},
-		{"    #{overflow = wrap}\n", "wrap"},
-		{"    #{overflow = clamp0}\n", "clamp0"},
-		{"    #{overflow = min}\n", "min"},
-		{"    #{overflow = max}\n", "max"},
-		{"    #{overflow = saturate}\n", "saturate"},
+		{"    #{overflow=wrap}\n", "wrap"},
+		{"    #{overflow=clamp0}\n", "clamp0"},
+		{"    #{overflow=min}\n", "min"},
+		{"    #{overflow=max}\n", "max"},
+		{"    #{overflow=saturate}\n", "saturate"},
 		// 型別前綴形式由 parser.NormalizeOverflowMode 歸一為方向，邊界按
 		// 運算結果的實際型別決定（見 LSP hover 與 annotation.go 註釋）。
-		{"    #{overflow = u8-max}\n", "max"},
+		{"    #{overflow=u8-max}\n", "max"},
 	}
 	for _, c := range cases {
 		t.Run(strings.TrimSpace(c.ann), func(t *testing.T) {
@@ -95,7 +95,7 @@ func TestOverflowModeCodegenEmitsClamp(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.mode, func(t *testing.T) {
-			mod := mustLower(t, overflowModeFixture("    #{overflow = "+c.mode+"}\n"))
+			mod := mustLower(t, overflowModeFixture("    #{overflow="+c.mode+"}\n"))
 			ir, err := mod.EmitLLVM()
 			if err != nil {
 				t.Fatalf("EmitLLVM: %v", err)
@@ -152,7 +152,7 @@ func TestOverflowModeNegReachesMIR(t *testing.T) {
 		"\n" +
 		"    -> 0\n" +
 		"}\n" +
-		"#{overflow = max}\n" +
+		"#{overflow=max}\n" +
 		"c = -a\n" +
 		"print(c)\n"
 	mod := mustLower(t, src)
@@ -221,7 +221,7 @@ func TestOverflowNarrowSignedWrapDirection(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.mode, func(t *testing.T) {
-			mod := mustLower(t, head+"#{overflow = "+c.mode+"}\nc = x - y\nprint(c)\n")
+			mod := mustLower(t, head+"#{overflow="+c.mode+"}\nc = x - y\nprint(c)\n")
 			ir, err := mod.EmitLLVM()
 			if err != nil {
 				t.Fatalf("EmitLLVM: %v", err)

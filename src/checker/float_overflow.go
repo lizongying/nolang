@@ -8,7 +8,7 @@ import (
 	"github.com/lizongying/nolang/ty"
 )
 
-// 浮點算術的溢出行為（`#{overflow = inf|error}`）。
+// 浮點算術的溢出行為（`#{overflow=inf|error}`）。
 //
 // 背景：整數的 `+ - * / %` 一律產生 `?T`（溢位／零除 → err），缺註解由
 // ovfhndld / xmicjezl 提示。浮點過去完全沒有這條軸——codegen 對 `isFloat`
@@ -22,10 +22,10 @@ import (
 //
 // 現在浮點有兩個模式（NormalizeOverflowMode 認識的值）：
 //
-//	#{overflow = inf}    —— IEEE 語義明示：溢位／零除得 ±inf、0/0 得 NaN，
+//	#{overflow=inf}    —— IEEE 語義明示：溢位／零除得 ±inf、0/0 得 NaN，
 //	                        結果是普通 f64 / f32。這是預設行為，寫出來只是
 //	                        「我知道，別提示我」。
-//	#{overflow = error}  —— 結果改為 `?f64` / `?f32`：求值後若結果非有限
+//	#{overflow=error}  —— 結果改為 `?f64` / `?f32`：求值後若結果非有限
 //	                        （inf 或 NaN）則回 err（code.overflow），呼叫方
 //	                        必須以 `?=` / match / `?T` 綁定消費。
 //	                        lowering 的 inferOptionFloatArith 負責發布 `?T`，
@@ -96,7 +96,7 @@ func floatOperandKind(e parser.Expression, declared, funcTypes map[string]string
 	return ""
 }
 
-// floatStatementMode 取出陳述上的 #{overflow = ...} 模式（side-table 原值優先，
+// floatStatementMode 取出陳述上的 #{overflow=...} 模式（side-table 原值優先，
 // 節點欄位兜底——HIR 重建後 side-table 已不可用，見 parser.setStmtOverflowMode）。
 func floatStatementMode(sem *parser.SemanticContext, stmt parser.Statement) string {
 	readEntries := func(entries []*parser.AnnotationEntry) string {
@@ -180,7 +180,7 @@ func ValidateFloatOverflowTHIR(program *parser.Program, view *THIRView) []Valida
 	//   - 模式 inf / error：已聲明，靜音；
 	//   - 目標本身是 `?f64` / `?f32`：option 就代表「呼叫方會檢查」，
 	//     MIR 會提升成 option 並做非有限檢查，靜音；
-	//   - 其餘：提示可寫 `#{overflow = inf}` 或 `#{overflow = error}`。
+	//   - 其餘：提示可寫 `#{overflow=inf}` 或 `#{overflow=error}`。
 	reportUnchecked := func(stmt parser.Statement, file string, sites [][2]int, declared map[string]string) {
 		if len(sites) == 0 {
 			return
@@ -208,7 +208,7 @@ func ValidateFloatOverflowTHIR(program *parser.Program, view *THIRView) []Valida
 		}
 		for _, s := range sites {
 			report(file, s[0], s[1], "fltovflw", i18n.T("fltovflw",
-				"floating-point `a OP b` has no `#{overflow = ...}` annotation, so overflow silently follows IEEE-754 (the result becomes ±inf or NaN). Annotate the statement to state the intent: `#{overflow = inf}` (accept ±inf / NaN, result stays f64/f32) or `#{overflow = error}` (result becomes `?f64`/`?f32`; a non-finite result is reported as err and must be consumed with `?=` / match / a `?T` binding)."))
+				"floating-point `a OP b` has no `#{overflow=...}` annotation, so overflow silently follows IEEE-754 (the result becomes ±inf or nan). Annotate the statement to state the intent: `#{overflow=inf}` (accept ±inf / nan, result stays f64/f32) or `#{overflow=error}` (result becomes `?f64`/`?f32`; a non-finite result is reported as err and must be consumed with `?=` / match / a `?T` binding)."))
 		}
 	}
 
@@ -220,7 +220,7 @@ func ValidateFloatOverflowTHIR(program *parser.Program, view *THIRView) []Valida
 			return
 		}
 		report(file, stmt.Pos().Line, stmt.Pos().Column, "fltovfms", i18n.T("fltovfms",
-			"`#{overflow = ...}` mode `%s` only applies to floating-point arithmetic, but this statement contains no floating-point arithmetic operation (addition / subtraction / multiplication / division / remainder on f64 or f32). Use one of the integer modes instead (`wrap` / `clamp0` / `min` / `max` / `saturate`), or remove the annotation.", mode))
+			"`#{overflow=...}` mode `%s` only applies to floating-point arithmetic, but this statement contains no floating-point arithmetic operation (addition / subtraction / multiplication / division / remainder on f64 or f32). Use one of the integer modes instead (`wrap` / `clamp0` / `min` / `max` / `saturate`), or remove the annotation.", mode))
 	}
 
 	floatSites = func(e parser.Expression, declared map[string]string, selfType string) [][2]int {
@@ -400,7 +400,7 @@ func fileOfStmt(sem *parser.SemanticContext, stmt parser.Statement) string {
 
 // isDirectFloatArith 報告中綴節點是否是「兩側型別都確定為浮點」的算術。供
 // #{overflow} 註解的「有效性」判定使用：一條只含浮點算術的陳述若被判為
-// 不相關，`no fmt` 會把管它的 `#{overflow = inf|error}` 當冗餘刪掉，而刪掉
+// 不相關，`no fmt` 會把管它的 `#{overflow=inf|error}` 當冗餘刪掉，而刪掉
 // 之後 `error` 的 `?f64` 就沒了（語義靜默改變）。
 func isDirectFloatArith(e *parser.InfixExpression, declared map[string]string) bool {
 	if e == nil {

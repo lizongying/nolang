@@ -1964,7 +1964,7 @@ func (l *lowerer) inferOptionArith(s *LetStatement) bool {
 	if s == nil || s.IsSynthetic || s.Name == nil || s.Value == nil {
 		return false
 	}
-	// 浮點 `#{overflow = error}`：`v = a / b` 的結果型別是 `?f64` / `?f32`
+	// 浮點 `#{overflow=error}`：`v = a / b` 的結果型別是 `?f64` / `?f32`
 	// （求值後檢查是否非有限，inf / NaN → err）。與整數的差別是**有註解才**
 	// 走 option：浮點預設是 IEEE（inf/NaN 是值不是錯誤），只有作者寫了
 	// `error` 才要求呼叫方消費。此處只發布型別，不做整數那套捕獲鏈。
@@ -3444,7 +3444,7 @@ func lowerFloatName(t string) (string, bool) {
 
 // floatOperandType 解析浮點算術運算元的型別（f64 / f32）。與
 // signedIntOperandType 同構，但只認浮點家族：整數、str、未知型別一律
-// ok=false。型別未知時**不**猜——浮點推斷只服務 `#{overflow = error}`，
+// ok=false。型別未知時**不**猜——浮點推斷只服務 `#{overflow=error}`，
 // 猜錯會把整數運算錯誤地包成 `?f64`。
 func (l *lowerer) floatOperandType(e Expression) (string, bool) {
 	switch x := unwrapLowerExpr(e).(type) {
@@ -3519,7 +3519,7 @@ func (l *lowerer) floatOperandType(e Expression) (string, bool) {
 	return "", false
 }
 
-// inferOptionFloatArith 是浮點 `#{overflow = error}` 的型別推斷：把目標登記成
+// inferOptionFloatArith 是浮點 `#{overflow=error}` 的型別推斷：把目標登記成
 // `?f64` / `?f32`，讓下游（checker 的 option 檢查、MIR 的非有限檢查）復用顯式
 // `v ?f64 = ...` 的路徑。推斷不出浮點型別時不改寫——寧可讓註解被判無效，
 // 也不要把整數／字串運算錯誤地包成浮點 option。
@@ -3654,11 +3654,11 @@ func (l *lowerer) unsignedNarrowIntOperand(e Expression) bool {
 	return unsignedNarrowIntType(typ)
 }
 
-// carryOverflowAnnotation 把被安全索引 desugar 取代的原陳述之 `#{overflow = ...}`
+// carryOverflowAnnotation 把被安全索引 desugar 取代的原陳述之 `#{overflow=...}`
 // 條目轉掛到取代節點上。
 //
 // 安全索引 desugar 會以全新的 match/Block 取代原陳述（`arr[idx] = v` →
-// `__tmp = arr[idx]` + match），而 `#{overflow = wrap}` 這類**行註解**是綁在原陳述
+// `__tmp = arr[idx]` + match），而 `#{overflow=wrap}` 這類**行註解**是綁在原陳述
 // 節點上的。若不轉移，取代節點就變成「未標註」：
 //   - lint（checker.ValidateIntOverflow，跑在 lowering 之後的程式上）會把
 //     索引算式 `arr[base + i]` 裡真正的整數運算當成未處理而繼續報告
@@ -7461,7 +7461,7 @@ func (p *Parser) prependStmt(body *BlockStatement, stmt Statement) *BlockStateme
 	if obc := p.fmtTrivia.OpeningBraceCommentOf(body); obc != nil {
 		p.fmtTrivia.SetOpeningBraceComment(nb, obc)
 	}
-	// 保留原 body 區塊的 #{overflow = ...} 等註解：裸配對臂的溢出模式掛在
+	// 保留原 body 區塊的 #{overflow=...} 等註解：裸配對臂的溢出模式掛在
 	// bodyBlock 上，desugar 插入 `it` 綁定時若丟棄註解，generateIfExpression
 	// 便無法從 Consequence/Alternative 區塊讀到模式，導致臂體條件內的整數
 	// 運算（如 `n >= 0 - 128` 的 `0 - 128`）退回預設 option 模式。

@@ -40,7 +40,7 @@ la de arriba se usa cuando se anota toda una expresión o la sentencia es larga.
 **Escribirla en la misma línea *antes* del objetivo es un error de compilación**; no existe la vía de «prefijo que se aplica a lo que sigue»:
 
 ```no
-#{overflow = wrap} x i8 = a + b   ; ✗ prefijo → error
+#{overflow=wrap} x i8 = a + b   ; ✗ prefijo → error
 ```
 
 La decisión se toma en tres pasos, cada uno con una sola respuesta:

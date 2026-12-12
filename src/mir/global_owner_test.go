@@ -266,14 +266,14 @@ print(alg.VALUE)
 // function-shared and `add`'s write became a dead local; the program printed 0
 // instead of 7. See funcDeclaresName.
 //
-// `#{overflow = wrap}` is required: without it `total + n` is `option<i64>` and
+// `#{overflow=wrap}` is required: without it `total + n` is `option<i64>` and
 // the real checker rejects the program ([ovfhndld]). This test lowers HIR
 // directly (bypassing the checker), so the annotation is what keeps the source
 // an actually-compilable program rather than a fixture that only parses.
 func TestMainProgramFunctionBindsMainGlobal(t *testing.T) {
 	mod := lowerHIRWithOwners(t, `total = 0
 add = (n i64) {
-    #{overflow = wrap}
+    #{overflow=wrap}
     total = total + n
 }
 print('total={total}')

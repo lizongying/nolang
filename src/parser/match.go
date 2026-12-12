@@ -350,7 +350,7 @@ func (p *Parser) parseBareMatchExpr() Expression {
 			break
 		}
 
-		// 消费臂首的 #{...} 前置註解（例如臂條件前的 `#{overflow = wrap}`）。
+		// 消费臂首的 #{...} 前置註解（例如臂條件前的 `#{overflow=wrap}`）。
 		// 若在此不消費，parseExpression 會把 HASH_LBRACE 當成臂條件而解析失敗，
 		// 進而讓整個 bare match 錯位，最終使外層區塊的 } 未被消費，造成
 		// "expected '(' after block in loop" 這類下游錯誤。註解條目暫存於
@@ -462,8 +462,15 @@ func (p *Parser) parseBareMatchExpr() Expression {
 				seenComment := false
 				for {
 					t := p.look(skip)
-					if t.Type == lexer.COMMENT { seenComment = true; skip++; continue }
-					if t.Type == lexer.NEWLINE { skip++; continue }
+					if t.Type == lexer.COMMENT {
+						seenComment = true
+						skip++
+						continue
+					}
+					if t.Type == lexer.NEWLINE {
+						skip++
+						continue
+					}
 					return t.Type == lexer.LBRACE && !seenComment
 				}
 			}()
@@ -600,13 +607,13 @@ func (p *Parser) parseBareMatchExpr() Expression {
 		}
 
 		bodyBlock.Statements = bodyStmts
-		// 將臂首前置註解（如 #{overflow = wrap}）附加到 body 區塊，
+		// 將臂首前置註解（如 #{overflow=wrap}）附加到 body 區塊，
 		// 使臂體內的整數運算繼承對應的溢出模式。
 		if len(armAnnots) > 0 {
 			// 同時附加到臂體內的每一條陳述（無論 inline 單句或區塊體），
 			// 因為 codegen 的 overflowModeFromNode 只從「陳述層級」節點
 			// （ExpressionStatement / LetStatement 等，不含 BlockStatement）
-			// 讀取 #{overflow = ...}。若只掛在 bodyBlock 上，inline 臂體
+			// 讀取 #{overflow=...}。若只掛在 bodyBlock 上，inline 臂體
 			// （如 `cond -> out[pos] = d + 48`）的整數運算會退回預設
 			// option 模式，產生 %option 後被 trunc 到 i8 而讓 LLVM 報錯。
 			for _, s := range bodyStmts {

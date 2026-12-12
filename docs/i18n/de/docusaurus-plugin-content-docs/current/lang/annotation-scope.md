@@ -40,7 +40,7 @@ bei einer Anmerkung zu einem ganzen Ausdrucksteil oder bei langen Anweisungen ve
 **Das Schreiben auf derselben Zeile vor dem Ziel ist ein Kompilierungsfehler**; es gibt keinen Weg à la „Präfix wirkt nach hinten":
 
 ```no
-#{overflow = wrap} x i8 = a + b   ; ✗ 前綴 → 報錯
+#{overflow=wrap} x i8 = a + b   ; ✗ 前綴 → 報錯
 ```
 
 Die Entscheidung erfolgt in drei Schritten, wobei jeder Schritt nur eine Antwort zulässt:

@@ -162,6 +162,6 @@ Constantes de tipo de nó: `YAML-KIND-NULL` / `BOOL` / `INT` / `FLOAT` / `STR` /
 >
 > A única exceção é o match mais exterior: depois de terminar, `it` mantém o valor do último braço (não é restaurado), pelo que não deves depender de `it` fora de um match. Para usar o valor através de vários níveis, guarda-o explicitamente numa variável local com nome (`doc = it`) ou usa uma ligação destruturadora `ok(v) -> ...`.
 >
-> **Nota três**: `.nan` é analisado como um NaN real (`f64()` retorna NaN e `x != x` é verdadeiro). O JSON não tem NaN, pelo que `to-json()` emite `null` para ele; `to-yaml()` emite `.nan`.
+> **Nota três**: `.nan` é analisado como um NaN real (`f64()` retorna NaN e `x != x` é verdadeiro). O JSON não tem nan, pelo que `to-json()` emite `null` para ele; `to-yaml()` emite `.nan`.
 
 ---

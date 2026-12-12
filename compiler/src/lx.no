@@ -261,10 +261,12 @@ lx-hex-val = (c i64) (v i64) {
 
         #{overflow=wrap}
         {
+
             #{overflow=wrap}
             v-opt = c - B-DIG0
             v-opt: {
                 ok -> v = it
+
                 ->
             }
         }
@@ -273,10 +275,12 @@ lx-hex-val = (c i64) (v i64) {
 
         #{overflow=wrap}
         {
+
             #{overflow=wrap}
             v-opt2 = (c - B-LO-A) + 10
             v-opt2: {
                 ok -> v = it
+
                 ->
             }
         }
@@ -285,10 +289,12 @@ lx-hex-val = (c i64) (v i64) {
 
         #{overflow=wrap}
         {
+
             #{overflow=wrap}
             v-opt3 = (c - B-UP-A) + 10
             v-opt3: {
                 ok -> v = it
+
                 ->
             }
         }
@@ -346,10 +352,12 @@ lx-hex-digit = (v i64) (c i64) {
 
     #{overflow=wrap}
     {
+
         #{overflow=wrap}
         c-opt = v + B-DIG0
         c-opt: {
             ok -> c = it
+
             ->
         }
     }

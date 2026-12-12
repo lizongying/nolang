@@ -414,7 +414,7 @@ func monomorphizeUnions(program *parser.Program) {
 				continue
 			}
 			concrete := cloneUnionVariant(p.fd, p.unionName, nt.Value, aliases, program.Sem)
-			// 攜帶模板函數的註解（如 #{overflow = wrap}）到單態化複本，
+			// 攜帶模板函數的註解（如 #{overflow=wrap}）到單態化複本，
 			// 否則 generic/union 方法體內的有符號相減會遺失溢出模式而誤用預設 option 路徑。
 			if program.Sem != nil {
 				if ents := program.Sem.AnnotationsOf(p.fd); len(ents) > 0 {
@@ -1273,7 +1273,7 @@ func cloneUnionVariant(fd *parser.FunctionDefinition, unionName, memberType stri
 	// union 標記（VariadicUnion / GenericUnion）在 S5 stage 4 已遷入
 	// SemanticContext side-table：克隆體是新節點、Sem 中無條目即空字串，
 	// 等同舊版「克隆後清空標記」（實例化後該函數就是具體的）。
-	// 繼承模板函數的溢出模式（#{overflow = wrap|clamp0}），使複本方法體內的
+	// 繼承模板函數的溢出模式（#{overflow=wrap|clamp0}），使複本方法體內的
 	// 有符號相減沿用正確模式（HIR 模式下 side-table 註解拷貝無效，必須以欄位攜帶）。
 	clone.OverflowMode = fd.OverflowMode
 	// 深拷貝 Body
@@ -1516,7 +1516,7 @@ func processCallExpression(ce *parser.CallExpression, genericFns map[string]*par
 			}
 			if len(genericArgs) > 0 {
 				concrete := cloneAndSubstitute(program, fd, genericArgs)
-				// 攜帶模板函數的註解（如 #{overflow = wrap}）到單態化複本，
+				// 攜帶模板函數的註解（如 #{overflow=wrap}）到單態化複本，
 				// 否則 generic 方法體內的有符號相減會遺失溢出模式而誤用預設 option 路徑。
 				if program.Sem != nil {
 					if ents := program.Sem.AnnotationsOf(fd); len(ents) > 0 {
@@ -1992,7 +1992,7 @@ func resolveMethodCall(dot *parser.DotExpression, ce *parser.CallExpression,
 		// per call site (with the receiver passed by reference).
 		// Create concrete version and flatten the call.
 		concrete := cloneAndSubstitute(program, fd, genericArgs)
-		// 攜帶模板函數的註解（如 #{overflow = wrap}）到單態化複本，
+		// 攜帶模板函數的註解（如 #{overflow=wrap}）到單態化複本，
 		// 否則 generic 方法體內的有符號相減會遺失溢出模式而誤用預設 option 路徑。
 		if program.Sem != nil {
 			if ents := program.Sem.AnnotationsOf(fd); len(ents) > 0 {

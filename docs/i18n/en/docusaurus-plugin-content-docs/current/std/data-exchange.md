@@ -156,6 +156,6 @@ Kind constants: `YAML-KIND-NULL` / `BOOL` / `INT` / `FLOAT` / `STR` / `SEQ` / `M
 >
 > The one exception is the outermost match: after it ends `it` still holds the last arm's value (it is not restored), so never rely on `it` outside a match. To use the value across levels, still copy it into a named local (`doc = it`) or use a destructuring binding `ok(v) -> ...`.
 >
-> **Caveat 3**: `.nan` parses to a real NaN — `f64()` returns NaN and `x != x` is true. JSON has no NaN, so `to-json()` emits `null` for it; `to-yaml()` emits `.nan`.
+> **Caveat 3**: `.nan` parses to a real NaN — `f64()` returns NaN and `x != x` is true. JSON has no nan, so `to-json()` emits `null` for it; `to-yaml()` emits `.nan`.
 
 ---

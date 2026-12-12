@@ -1,6 +1,7 @@
 add = (v i64) {
-  G.push(v)
+    G.push(v)
 }
+
 ; module-level data must use a SCREAMING name: a lowercase top-level binding is
 ; a local of the synthetic main, so a function referencing it reads a separate
 ; (empty) copy.

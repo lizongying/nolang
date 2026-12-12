@@ -7,7 +7,7 @@
       title: '下标算术的 option 提升与逐语句注解'
       kind: 'trap'
       status: 'stable'
-      summary: '整数算术在任何位置都可能溢出，缺 #{overflow = …} 注解一律只报「加注解」；下标算术另有 option 提升形态。注解逐语句生效，2026-11-11 起在原地与提升两种形态下都真正改变溢位取值。'
+      summary: '整数算术在任何位置都可能溢出，缺 #{overflow=...} 注解一律只报「加注解」；下标算术另有 option 提升形态。注解逐语句生效，2026-11-11 起在原地与提升两种形态下都真正改变溢位取值。'
       aliases: ['下标算术', '索引溢出', 'arr[i + 1]', 'ovf-int-default', 'xmicjezl', '下标 option 叠加', 'OvfMode']
       definition: `
 🔴 口径更正（2026-11-11）：整数算术在**任何**位置都会溢出 —— 值根、呼叫实参、
@@ -27,7 +27,7 @@ add/sub/mul，没有 llvm.*.*.with.overflow ⇒ 溢位静默回绕，不进任�
 （常见的 -> _ 会把这一笔默默丢掉）。等价的手写形态是先自己绑一次：
 idx ?i64 = 8 + i，然后 seed[idx]。
 
-事实三：#{overflow = …} 逐语句生效。写在某条语句上只覆盖那一条；写在上一行
+事实三：#{overflow=...} 逐语句生效。写在某条语句上只覆盖那一条；写在上一行
 sb2 = handshake[pos + i] 上管不到下一行 seed[8 + i]（mysql.no:743 报障形状）。
 2026-11-11 起注解在**两种形态下都真正生效**：Inst.OvfMode 把模式带到 codegen，
 非 wrap 模式在 i256 宽域算真值并按方向 select（见 annotations.noml 的 overflow
@@ -51,8 +51,8 @@ TestOverflowUnhandledHintIsAnnotationFirst。
 
 实测（2026-11-11，k = 2^32、k * k 真积 2^64）：
 - 无注解：原地写 seed[k*k] = 99 回绕到索引 0（读回 99）；提升形态落失败臂（0）。
-- #{overflow = wrap}：两种形态都回绕到索引 0（读回 99 / 65）。
-- #{overflow = max}：真值箝到 i64max ⇒ 索引越界 ⇒ 写入/读取被丢掉（读回 0）。
+- #{overflow=wrap}：两种形态都回绕到索引 0（读回 99 / 65）。
+- #{overflow=max}：真值箝到 i64max ⇒ 索引越界 ⇒ 写入/读取被丢掉（读回 0）。
 `
       syntax: `
 seed[8 + i]: {

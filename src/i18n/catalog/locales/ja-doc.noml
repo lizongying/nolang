@@ -2985,7 +2985,7 @@ yes: true=受信者が +inf または -inf；NaN、±0.0、有限数はすべて
   'float.is-nan': `
 値が NaN かを返す
 IEEE-754 の「NaN は自分と等しくない」性質で判定するため、あらゆる NaN（異なる payload 含む）が true。
-yes: true=受信者が NaN, false=有限数または ±inf
+yes: true=受信者が nan, false=有限数または ±inf
 `
   'fmt': 'fmt — フォーマット付き入出力の標準ライブラリ\n\nprint/eprint/format/sprintf はコンパイラ組み込み（ForwardFunc）です。\n⚠️ printf/eprintf は削除されました：名前はシンボルテーブルに残ります（呼び出しは解決され、LSP も補完します）、\nただしいかなる呼び出しもハードコンパイルエラー [printf-depr] となり、print/io.out と eprint/io.err への移行を促します。\nこのファイルは純粋な Nolang で実装されたフォーマット補助関数を提供し、Python の format spec の部分集合をサポートします：\nfmt-parse-spec  — 指定文字列を解析する\nfmt-apply-spec  — 幅/配置/埋め込みを適用する\nfmt-uint-base   — 符号なし整数を指定された基数の文字列に変換する\nfmt-int         — 符号付き整数のフォーマット\nfmt-uint        — 符号なし整数のフォーマット\nfmt-f64         — 浮動小数点のフォーマット\nfmt-str         — 文字列のフォーマット\nfmt-bool        — ブール値のフォーマット\n\n指定文字列の構文（Python format spec の部分集合）:\n[[fill]align][sign][#][0][width][grouping][.precision][type]\nalign:  <(左) >(右) =(符号の後の埋め込み) ^(中央)\nsign:   + -(空白)\ngrouping: ,(カンマ) _(アンダースコア)\ntype:   b o d x X p e E f F g G s t v\n\n実装上の注意（コンパイラ制限の回避策）:\n1. 条件ブロック内でのスカラー i64 出力パラメータへの代入は無効です（コンパイラのバグ）、\nそのため fmt-parse-spec はローカル -v 変数で計算し、最上位レベルで出力パラメータに代入します。\n2. with-cap() は型注釈がない場合、デフォルトで str ではなく vec を推論するため、\nローカルバッファは明示的に型注釈する必要があります。\n3. str の直接の添字書き込み（`s[i] = v`）は 2026-11-11 以降グローバルに無効化されています（with-cap の基底でさえ\n免除されなくなりました）；バイト単位の構築は常に `x []byte = with-cap-len(n, n)` +\n`x[i] = b` + `x.to-str()` を使用します。'
   'fmt.eprintf': `

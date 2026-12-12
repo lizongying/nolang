@@ -3100,7 +3100,7 @@ val: {
 
 Nolang has no panic — any operation that could overflow must be handled with an `option` or an explicit annotation,
 and an integer overflow is never thrown as a runtime exception. The overflow behaviour of the following **integer
-arithmetic operations** is controlled by the `#{overflow = ...}` annotation:
+arithmetic operations** is controlled by the `#{overflow=...}` annotation:
 
 - Signed and unsigned **`+` `-` `*`**: applies whenever the operands are integers (including `int` literals);
 - Signed **`/`**: only `INT_MIN / -1` can overflow (unsigned division `a/b ≤ a` never overflows and is not affected).
@@ -3112,21 +3112,21 @@ arithmetic operations** is controlled by the `#{overflow = ...}` annotation:
 | Mode | Annotation | On overflow | Result type | Suitable for |
 | --- | --- | --- | --- | --- |
 | **Default (unannotated)** | — | overflow → `err`, otherwise → `ok(value)` | `?int` | operations that need overflow detection |
-| **Wrap** | `#{overflow = wrap}` | silent two's-complement wrap | `?int` | hashing, cryptography, counters — semantics that tolerate wrapping |
-| **Clamp to zero** | `#{overflow = clamp0}` | overflow (above or below) becomes `0` | `?int` | semantics where a difference must not go negative (e.g. a remaining amount) |
-| **Clamp to minimum** | `#{overflow = min}` | overflow clamps to the type's minimum | `?int` | counter lower bounds, index protection |
-| **Clamp to maximum** | `#{overflow = max}` | overflow clamps to the type's maximum | `?int` | capacity limits, saturating accumulation |
-| **Saturate** | `#{overflow = saturate}` | above → maximum, below → minimum | `?int` | signal/colour saturation, etc. |
+| **Wrap** | `#{overflow=wrap}` | silent two's-complement wrap | `?int` | hashing, cryptography, counters — semantics that tolerate wrapping |
+| **Clamp to zero** | `#{overflow=clamp0}` | overflow (above or below) becomes `0` | `?int` | semantics where a difference must not go negative (e.g. a remaining amount) |
+| **Clamp to minimum** | `#{overflow=min}` | overflow clamps to the type's minimum | `?int` | counter lower bounds, index protection |
+| **Clamp to maximum** | `#{overflow=max}` | overflow clamps to the type's maximum | `?int` | capacity limits, saturating accumulation |
+| **Saturate** | `#{overflow=saturate}` | above → maximum, below → minimum | `?int` | signal/colour saturation, etc. |
 
-> ⚠️ **Annotations do not unwrap** (D1): `#{overflow = …}` / `#{index-out = …}` **only decide "what value to take on
+> ⚠️ **Annotations do not unwrap** (D1): `#{overflow=...}` / `#{index-out = …}` **only decide "what value to take on
 > failure"** — the result type is always `?T`. To pull the result back to plain, write an **explicit plain type**
 > (`w i64 = a - b  #{overflow=wrap}`) or consume it with a match / `?=`. Both affect "what happens on overflow"
 > identically; only the type differs.
 
 All modes also support a **type-prefixed form** that pins the saturation bound to a specific narrow type, e.g.
-`#{overflow = u8-max}`, `#{overflow = i8-min}`, `#{overflow = u16-saturate}`.
+`#{overflow=u8-max}`, `#{overflow=i8-min}`, `#{overflow=u16-saturate}`.
 
-> **Annotation granularity**: `#{overflow = ...}` is a **line annotation** — it applies only to the statement
+> **Annotation granularity**: `#{overflow=...}` is a **line annotation** — it applies only to the statement
 > immediately following it. That is the only fully supported form: both the runtime semantics (codegen) and the
 > `ovfhndld` hard error honour it.
 >
@@ -3136,7 +3136,7 @@ All modes also support a **type-prefixed form** that pins the saturation bound t
 > all. Annotate statement by statement; `no fmt --fix=overflow` emits exactly this per-statement form.
 
 > **LSP quick fix**: the editor (nolang-lsp) reports unannotated integer arithmetic as a **hint**
-> (`nolang-overflow`, trace id `ovfhndld`) and offers five quickfixes — **Add `#{overflow = wrap}`** /
+> (`nolang-overflow`, trace id `ovfhndld`) and offers five quickfixes — **Add `#{overflow=wrap}`** /
 > **`clamp0`** / **`min`** / **`max`** / **`saturate`** — which insert the corresponding annotation above the
 > statement holding the operation, using that line's indentation, pinning the overflow behaviour (the result is
 > still `?T`, so it must be consumed separately with a match / `?=` / an explicit plain type). The command-line
@@ -3165,7 +3165,7 @@ d: {
 
 ```no
 #{fmt-skip}
-#{overflow = wrap}
+#{overflow=wrap}
 sub-wrap = (a i64, b i64) (r i64) {
     r = a - b              ; silently wraps (two's complement) on overflow; returns plain i64
 }
@@ -3176,7 +3176,7 @@ Statement level:
 ```no
 #{fmt-skip}
 x i64 = -9223372036854775807
-#{overflow = wrap}
+#{overflow=wrap}
 w i64 = x - 2             ; underflow wraps → 9223372036854775807
 print(w)
 ```
@@ -3186,7 +3186,7 @@ print(w)
 ```no
 #{fmt-skip}
 x i64 = -9223372036854775807
-#{overflow = clamp0}
+#{overflow=clamp0}
 c i64 = x - 2             ; underflow → 0 (overflow also becomes 0)
 print(c)
 ```
@@ -3197,17 +3197,17 @@ These three modes "squeeze" an overflowing result into the type's representable 
 
 ```no
 #{fmt-skip}
-#{overflow = min}
+#{overflow=min}
 floor = (a i64, b i64) (r i64) {
     r = a - b              ; underflow → i64 minimum; overflow → i64 maximum
 }
 
-#{overflow = max}
+#{overflow=max}
 cap = (a i64, b i64) (r i64) {
     r = a * b              ; overflow → i64 maximum; underflow → i64 minimum
 }
 
-#{overflow = saturate}
+#{overflow=saturate}
 sat = (a i64, b i64) (r i64) {
     r = a + b              ; overflow → max, underflow → min
 }
@@ -3218,12 +3218,12 @@ every matching operation in the body):
 
 ```no
 #{fmt-skip}
-#{overflow = u8-max}
+#{overflow=u8-max}
 inc = (x u8) (r u8) {
     r = x + 1              ; x = 255 overflows → 255 (instead of wrapping to 0)
 }
 
-#{overflow = i8-min}
+#{overflow=i8-min}
 dec = (x i8) (r i8) {
     r = x - 1              ; x = -128 underflows → -128 (instead of wrapping to 127)
 }
@@ -3236,7 +3236,7 @@ An unannotated integer operation defaults to returning `option<int>`, so an *unh
 - **`?=` propagation** (requires the function to have an option result param);
 - **In-place capture**: binding with `=` to a **new** variable (the variable is inferred as `?T`), or an explicit `?T` declaration (e.g. `x ?i64 = a + b`);
 - **`_ = expr` explicit discard** (the expression is still evaluated on the safe path; the error is ignored too);
-- **An annotation** — `#{overflow = wrap}` / `clamp0` / `min` / `max` / `saturate` (or a type-prefixed form such as `u8-max`, `i8-min`) — declaring that wrapping / saturating semantics are accepted.
+- **An annotation** — `#{overflow=wrap}` / `clamp0` / `min` / `max` / `saturate` (or a type-prefixed form such as `u8-max`, `i8-min`) — declaring that wrapping / saturating semantics are accepted.
 
 Only when none of the four is present does the compiler report an error (`ovfhndld`).
 
@@ -3247,8 +3247,8 @@ Only when none of the four is present does the compiler report an error (`ovfhnd
 Two hard errors are unaffected by the exemptions above:
 
 - An unannotated integer operation assigned to an **explicitly plain `int`** variable is a compile error
-  (`cannot assign ?i64 value to i64 variable`), forcing you to add `#{overflow = wrap}` / `#{overflow = clamp0}` /
-  `#{overflow = min}` / `#{overflow = max}` / `#{overflow = saturate}` (or a type-prefixed form), or to use a named `?T`.
+  (`cannot assign ?i64 value to i64 variable`), forcing you to add `#{overflow=wrap}` / `#{overflow=clamp0}` /
+  `#{overflow=min}` / `#{overflow=max}` / `#{overflow=saturate}` (or a type-prefixed form), or to use a named `?T`.
 - An unannotated integer operation assigned to an **already-existing** variable whose type is not an option (`d = x - 1`
   after `d = 0`) is a compile error that suggests adding the annotation or declaring `?i64`, so that invalid IR is never
   produced.
@@ -3270,7 +3270,7 @@ A `0` divisor for integer `/` and `%` is **undefined behaviour (UB)**, and it is
 annotation can exempt it:
 
 - **Decidable at compile time:** the divisor is the **literal constant 0** (`10 / 0`, `a % 0`, `x / 0`) ⇒ a **hard
-  error** (trace id `div-by-zero`). `#{overflow = wrap}` does not exempt it (that annotation governs overflow, not
+  error** (trace id `div-by-zero`). `#{overflow=wrap}` does not exempt it (that annotation governs overflow, not
   division by zero).
 - **Known only at run time:** the divisor comes from a variable or external input ⇒ the compiler inserts a zero check
   on **both paths**, and they differ only in how the danger is *reported*:
@@ -3278,7 +3278,7 @@ annotation can exempt it:
 | Result type | Trigger | When the divisor is 0 |
 | --- | --- | --- |
 | `?int` (default) | statement unannotated | option tag = `err`, handled with `?=` / match |
-| plain `int` | statement carries `#{overflow = ...}` | result is forced to `0`, and a diagnostic is written to **stderr**: `nolang: integer division or remainder by zero ...` |
+| plain `int` | statement carries `#{overflow=...}` | result is forced to `0`, and a diagnostic is written to **stderr**: `nolang: integer division or remainder by zero ...` |
 
 ```no
 #{fmt-skip}
@@ -3286,13 +3286,13 @@ safe = (a i64, b i64) (r ?i64) {
     r = a / b                ; b == 0 → err (the caller must handle it)
 }
 
-#{overflow = wrap}
+#{overflow=wrap}
 fast = (a i64, b i64) (r i64) {
     r = a / b                ; b == 0 → 0 plus one stderr diagnostic (no longer a raw sdiv / UB)
 }
 ```
 
-> **Why `#{overflow = wrap}` cannot exempt the zero-divisor guard:** it changes the **result type** (`?int` → plain
+> **Why `#{overflow=wrap}` cannot exempt the zero-divisor guard:** it changes the **result type** (`?int` → plain
 > `int`), not the safety of the divisor. If it exempted the guard, the compiler would emit a raw `sdiv` and the
 > optimizer would be licensed to assume the divisor is never 0 (folding `a / 0` into anything it likes), while `idiv`
 > on x86-64 raises #DE outright — undefined behaviour *and* no diagnostic. The zero-divisor guard therefore exists
@@ -3309,7 +3309,7 @@ Floating-point division is out of scope: IEEE-754 defines `1.0 / 0.0` as `inf` /
 
 `no vet` reports **unannotated** integer arithmetic as an **error** (trace id `ovf-int-default`), not a hint. The
 reason: the default `option<int>` silently drifts in meaning the moment it is used as a plain integer, so the choice
-must be explicit — add a `#{overflow = ...}` annotation, or handle the overflow with `?T` plus `?=` / match.
+must be explicit — add a `#{overflow=...}` annotation, or handle the overflow with `?T` plus `?=` / match.
 
 ### Automatic fix: `no fmt --fix=overflow`
 
@@ -3423,10 +3423,10 @@ This one statement needs two meanings at once: "out-of-range access yields the d
 overflow, wrap" (`overflow`). Writing them on two separate lines parses identically, but
 `no fmt --fix=overflow` produces the merged single-line form.
 
-> **Scope of a line annotation**: `#{overflow = ...}` applies only to the **statement immediately following it**.
+> **Scope of a line annotation**: `#{overflow=...}` applies only to the **statement immediately following it**.
 > An unrelated annotation in between (such as `#{index-out = 0}`) does not stop it from reaching that statement.
 > Safe indexed writes (`arr[base + i] = v`, `.buf[.pos + i] = v`) are desugared into a match form, and
-> `#{overflow = wrap}` is carried over to the desugared node, so the index arithmetic is governed by the
+> `#{overflow=wrap}` is carried over to the desugared node, so the index arithmetic is governed by the
 > annotation too and is not misreported as unannotated.
 
 ### Error Propagation (the `?=` Operator)
@@ -4024,7 +4024,7 @@ x i8 = a + 100 #{overflow=wrap}
 ```no
 #{fmt-skip}
 ; ✗ prefix: same line, in front -> compile error
-#{overflow = wrap} x i8 = a + 100
+#{overflow=wrap} x i8 = a + 100
 ```
 
 Two consequences that are easy to miss:

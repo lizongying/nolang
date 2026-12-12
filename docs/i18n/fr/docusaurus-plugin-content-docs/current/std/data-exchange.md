@@ -162,6 +162,6 @@ Constantes de type de nœud : `YAML-KIND-NULL` / `BOOL` / `INT` / `FLOAT` / `STR
 >
 > La seule exception est le match le plus externe : une fois terminé, `it` conserve la valeur de la dernière branche (il n'est pas restauré). Ne vous fiez donc jamais à `it` hors d'un match. Pour l'utiliser à travers plusieurs niveaux, stockez-le explicitement dans une variable locale nommée (`doc = it`), ou utilisez une liaison par décomposition `ok(v) -> ...`.
 >
-> **Attention 3** : `.nan` est analysé en un vrai NaN (`f64()` retourne NaN et `x != x` est vrai). JSON n'a pas de NaN, donc `to-json()` produit `null` pour lui, tandis que `to-yaml()` produit `.nan`.
+> **Attention 3** : `.nan` est analysé en un vrai NaN (`f64()` retourne NaN et `x != x` est vrai). JSON n'a pas de nan, donc `to-json()` produit `null` pour lui, tandis que `to-yaml()` produit `.nan`.
 
 ---

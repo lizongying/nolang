@@ -57,7 +57,7 @@ type CatchAllArm struct {
 	EndColumn int
 	Body      []parser.Statement // 终端兜底臂的语句体（已知为空）
 	AlwaysOk  bool               // true = 编译器可静态证明主体恒为 ok（死臂，報 arm-unreach）
-	// Declared：主体受 `#{overflow = wrap|clamp0|min|max|saturate}` 管轄 —— 使用者
+	// Declared：主体受 `#{overflow=wrap|clamp0|min|max|saturate}` 管轄 —— 使用者
 	// 已显式声明失败语义（环绕/夹值一定有结果），兜底臂永远不执行。这类臂既不报
 	// arm-should（它不会失败）也不报 arm-unreach（用户早知道，且臂删不掉）。
 	Declared bool
@@ -94,7 +94,7 @@ func ValidateCatchAllArms(program *parser.Program) []ValidateResult {
 	var results []ValidateResult
 	for _, a := range CollectEmptyCatchAllArms(program) {
 		if a.Declared {
-			// 主體受 `#{overflow = ...}` 管轄：失敗語義已被使用者定義掉，兜底臂是
+			// 主體受 `#{overflow=...}` 管轄：失敗語義已被使用者定義掉，兜底臂是
 			// 純粹為滿足 match 窮盡性而存在的樣板 —— 提示它「可能失敗」是錯的，
 			// 提示它「永遠不會執行」也只是複述使用者的宣告，且臂刪不掉。
 			continue
@@ -369,7 +369,7 @@ func isDefaultZeroValueExpr(e parser.Expression) bool {
 // 有兩個**性質不同**的來源，處理方式必須不同：
 //   - 靜態事實（字面量算術可折疊、安全除數、可證明界內的索引）：使用者未必意識到
 //     失敗不可能 → 值得提示（arm-unreach HINT，「你這個臂是死臂」）；
-//   - 使用者自己寫的 `#{overflow = wrap|clamp0|min|max|saturate}`：失敗語義是被他
+//   - 使用者自己寫的 `#{overflow=wrap|clamp0|min|max|saturate}`：失敗語義是被他
 //     **顯式定義掉**的（環繞 / 夾值一定有結果），提示等於複述他的宣告；而兜底臂受
 //     match 窮盡性強制、刪不掉 ⇒ 提示不可操作，故靜默。
 //
@@ -388,7 +388,7 @@ const (
 // 可證明的來源（與 D7-R1 的 bounds.go 同一套静態分析，保持口径一致）：
 //   - 索引讀取 `a[i]`：可证明在界内（定長陣列 / with-len(K) 切片 + 界内下標）；
 //   - 整數算術 `a OP b`：可常量折疊且不失敗；`/` `%` 的除數為非零字面量且不是
-//     (MIN, -1) 這對危險組合；或整條陳述受 `#{overflow = wrap|clamp0|min|max|
+//     (MIN, -1) 這對危險組合；或整條陳述受 `#{overflow=wrap|clamp0|min|max|
 //     saturate}` 管轄（溢出被定義成確定值）；
 //   - 標識符：追蹤到它唯一的初始器（連同那條陳述的溢出模式）後遞迴判斷。
 //
@@ -651,7 +651,7 @@ func foldIntArith(e parser.Expression, depth int) (int64, bool) {
 // localInitializer 描述某個區域變數的唯一初始器，以及**承載該初始器的陳述**所帶的
 // 溢出模式。
 //
-// 為什麼初始器要連著模式一起搬：`#{overflow = wrap}` 管轄的是「整條陳述的整數
+// 為什麼初始器要連著模式一起搬：`#{overflow=wrap}` 管轄的是「整條陳述的整數
 // 算術」，它把溢位定義成環繞值（clamp0/min/max/saturate 同理）——這類算術**沒有
 // 失敗語義**，所以它產出的 `?i64` 其實恆為 ok。判定「兜底臂是不是死臂」時必須把
 // 這條語言事實算進去，否則 rust2no 那種「注解 + 解包」的生成碼會被一律誤報成

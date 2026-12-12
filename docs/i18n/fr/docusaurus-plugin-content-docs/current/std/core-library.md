@@ -29,7 +29,7 @@ Toutes les API numériques de std en « forme de fonction » sont regroupées da
 
 **Comparaison (fonctions génériques variadiques sur num) :** `math.max`, `math.min` (`a ..num`, entiers et flottants empruntent le même chemin de monomorphisation)
 
-**Puissance/racine (fonctions) :** `math.pow` (puissance f64 a^b, implémentée en .no pur : `exp(y*ln|x|)` + un traitement explicite du signe pour les bases négatives — exposant entier impair conserve le signe, pair le supprime, exposant non entier retourne NaN, **sans dépendance à libm**), `math.hypot` (sqrt(x*x+y*y))
+**Puissance/racine (fonctions) :** `math.pow` (puissance f64 a^b, implémentée en .no pur : `exp(y*ln|x|)` + un traitement explicite du signe pour les bases négatives — exposant entier impair conserve le signe, pair le supprime, exposant non entier retourne nan, **sans dépendance à libm**), `math.hypot` (sqrt(x*x+y*y))
 
 **Autres fonctions :** `math.atan2`, `math.fmod` (reste de division flottante), `math.clamp` (bornage saturé i64)
 

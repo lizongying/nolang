@@ -1112,7 +1112,7 @@ func (m *Module) optTryIdentityConst(f *Function, inst *Inst, defs map[ValueID]i
 // the destination's LLVM type plus the two operands.
 //
 // Float is rejected wholesale. The integer laws do NOT carry over: `x * 0.0` is
-// not 0 for x = inf or NaN, and `x + 0.0` is not x for x = -0.0. There is no
+// not 0 for x = inf or nan, and `x + 0.0` is not x for x = -0.0. There is no
 // float identity in this file on purpose.
 func (m *Module) optIdentityOperands(f *Function, inst *Inst) (dstLT string, a, b ValueID, ok bool) {
 	if inst == nil || inst.Dst <= NoVal || len(inst.Args) != 2 {

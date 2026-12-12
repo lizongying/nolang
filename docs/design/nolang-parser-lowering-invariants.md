@@ -537,7 +537,7 @@ switch 列舉**（5 類語句 + 3 類表達式掛載點），沒列舉到的節�
 從不填 File，CLI 上整條靜默。補 File 後 norust 從 0 error 變 **68 error**，由此逼出
 兩處**規則口徑**問題（不是用豁免把規則關掉，而是讓它正確理解語言）：
 
-1. **`#{overflow = wrap|clamp0|min|max|saturate}` 管轄的算術恆 ok**。這些模式把
+1. **`#{overflow=wrap|clamp0|min|max|saturate}` 管轄的算術恆 ok**。這些模式把
    溢位定義成確定值（環繞 / 夾值），`?i64` 其實恆 ok。判定改為三態
    `subjectOkKind`（may-fail / proven / declared）：注解成立 ⇒ **完全不報**
    —— 使用者已顯式聲明失敗語義，而臂受 match 窮盡性強制、刪不掉，「可能失敗」

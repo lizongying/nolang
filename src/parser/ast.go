@@ -704,7 +704,7 @@ type MultiAssignStatement struct {
 	Token   lexer.Token  // the ASSIGN token
 	Targets []Expression // left-side targets: Identifier or IndexExpression
 	Value   Expression
-	// OverflowMode 攜帶 #{overflow = wrap|clamp0|...} 行注解指定的溢出處理模式（見 LetStatement）。
+	// OverflowMode 攜帶 #{overflow=wrap|clamp0|...} 行注解指定的溢出處理模式（見 LetStatement）。
 	OverflowMode string
 	CommentedNode
 }
@@ -744,7 +744,7 @@ type UnwrapAssignStatement struct {
 	// 降糖成 UnwrapAssignStatement（no fmt 因此會輸出重寫後的寫法）。原運算符字面量
 	// 只保留給 checker 發廢棄提示用；lowering / codegen 一律不讀。
 	DeprecatedOp string
-	// OverflowMode 攜帶 #{overflow = wrap|clamp0|...} 行注解指定的溢出處理模式
+	// OverflowMode 攜帶 #{overflow=wrap|clamp0|...} 行注解指定的溢出處理模式
 	// （見 LetStatement）。它管轄的是右式裡那幾個整數運算，而右式在降糖時被搬進
 	// 「`__unwrap_N = <rhs>`」這條合成 let（見 lowerUnwrapAssign），故 lowerUnwrapAssign
 	// 必須把本欄位複製到那條 let 上，否則 HIR 的 KLet 旗標為空 → MIR 不設
@@ -835,7 +835,7 @@ type LetStatement struct {
 	// This is still a checker-only hint: codegen ignores the flag itself and
 	// decides from the two options' payload types.
 	IsPropagation bool
-	// OverflowMode 攜帶 #{overflow = wrap|clamp0|...} 行注解指定的溢出處理模式；
+	// OverflowMode 攜帶 #{overflow=wrap|clamp0|...} 行注解指定的溢出處理模式；
 	// "" 表示未標註（預設回傳 option<int>）。由 applyLineOverflowAnnotations 在
 	// 解析期填入，使本檢查（checker.stmtOverflowAnnotated）與 HIR 重建都能還原模式，
 	// 不依賴語意 side-table（HIR 模式下 g.sem 為 nil）。
@@ -874,7 +874,7 @@ func (i *Identifier) EndPos() lexer.Position { return posFromToken(i.Token) }
 type ReturnStatement struct {
 	Token       lexer.Token
 	ReturnValue Expression
-	// OverflowMode 攜帶 #{overflow = wrap|clamp0|...} 行注解指定的溢出處理模式（見 LetStatement）。
+	// OverflowMode 攜帶 #{overflow=wrap|clamp0|...} 行注解指定的溢出處理模式（見 LetStatement）。
 	OverflowMode string
 	CommentedNode
 }
@@ -891,7 +891,7 @@ func (rs *ReturnStatement) EndPos() lexer.Position {
 type ExpressionStatement struct {
 	Token      lexer.Token
 	Expression Expression
-	// OverflowMode 攜帶區塊級/語句級 #{overflow = ...} 模式（if/match 臂體與臂條件）。
+	// OverflowMode 攜帶區塊級/語句級 #{overflow=...} 模式（if/match 臂體與臂條件）。
 	// 貫穿 HIR 重建；HIR 模式下 g.sem 為 nil，若無此欄位臂體整數運算會退回預設 option 模式。
 	OverflowMode string
 	// TimeoutMs 攜帶語句級 #{timeout = <int>}（毫秒，0 = 不限），只對 co 語句有意義。
@@ -1081,7 +1081,7 @@ type FunctionDefinition struct {
 	// 這些函式名包含下劃線等特殊字元，不受命名規範約束。
 	// 目前先不設定（預設 false），為未來標準庫統一過濾預留。
 	IsSkipNamingCheck bool
-	// OverflowMode 攜帶 #{overflow = wrap|clamp0} 註解指定的「有符號整數相減溢位」
+	// OverflowMode 攜帶 #{overflow=wrap|clamp0} 註解指定的「有符號整數相減溢位」
 	// 處理模式；"" 表示未標註（預設回傳 option<int>）。此欄位由 parser 在解析
 	// 註解時填寫，並由單態化複本（cloneAndSubstitute / cloneUnionVariant）繼承，
 	// 使 generic/union 複本的方法體內相減不遺失模式（HIR 模式下註解只存於
@@ -2018,7 +2018,7 @@ type ForStatement struct {
 	// formatter/transpiler 直接讀取此欄位識別合成包裝，
 	// 避免依賴 `s.Body == ifExpr.Consequence` 指標相等啟發式。
 	IsCondWrapper bool
-	// OverflowMode 攜帶區塊級/語句級 #{overflow = wrap|clamp0|min|max|saturate}
+	// OverflowMode 攜帶區塊級/語句級 #{overflow=wrap|clamp0|min|max|saturate}
 	// 註解指定的「整數算術溢位」處理模式。parser 於 propagateBlockScopedOverflow
 	// 寫入；貫穿 HIR 重建（parser -> hir -> AST），使 HIR codegen 路徑在 g.sem 為 nil
 	// 時仍能解析模式，不依賴語意 side-table。空 = 未標註（預設回傳 option<int>）。

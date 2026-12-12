@@ -160,7 +160,7 @@ func TestNodeMatchesPlatformForEveryKey(t *testing.T) {
 
 // TestNodeMatchesPlatformKeepsUnannotatedNodes: an absent annotation, or an
 // annotation that is NOT a platform key, must never filter a node out. The
-// valued form matters because `#{overflow = wrap}` shares the annotation syntax
+// valued form matters because `#{overflow=wrap}` shares the annotation syntax
 // with the bare platform flags — mistaking one for the other would silently
 // drop half the program.
 func TestNodeMatchesPlatformKeepsUnannotatedNodes(t *testing.T) {
@@ -169,8 +169,8 @@ func TestNodeMatchesPlatformKeepsUnannotatedNodes(t *testing.T) {
 		src  string
 	}{
 		{"no annotation", "V = 1\n"},
-		{"valued annotation", "#{overflow = wrap}\nV = 1\n"},
-		{"valued annotation, other key", "#{overflow = clamp0}\nV = 1\n"},
+		{"valued annotation", "#{overflow=wrap}\nV = 1\n"},
+		{"valued annotation, other key", "#{overflow=clamp0}\nV = 1\n"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

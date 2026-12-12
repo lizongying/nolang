@@ -8,7 +8,7 @@ import (
 	"github.com/lizongying/nolang/parser"
 )
 
-// `#{overflow = wrap}` 是「行注解」，印在陳述上方獨立一行。當它落在 match arm
+// `#{overflow=wrap}` 是「行注解」，印在陳述上方獨立一行。當它落在 match arm
 // 之前時（arm 條件本身含整數運算，或 arm 本體是單一裸 match），內聯守衛必須
 // 阻止 formatter 把 arm 本體內聯成 `cond -> #{overflow=wrap}`。
 //

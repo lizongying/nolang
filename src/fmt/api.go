@@ -69,11 +69,11 @@ type formatter struct {
 	loopStyle LoopStyle // 循環預設寫法（prefix = 條件前置）
 
 	// overflowRelevant 由 checker 計算：標註「含整數溢出運算」的陳述集合。
-	// 當非 nil 時，formatter 會移除「無效」的 #{overflow = ...} 註解——亦即其
+	// 當非 nil 時，formatter 會移除「無效」的 #{overflow=...} 註解——亦即其
 	// 管轄陳述不在集合中的 overflow 註解（例如整行僅字串拼接，中劃線是拼接而非
 	// 減法）。為 nil 時退回「保留所有 overflow 註解」的舊行為（不刪除）。
 	overflowRelevant map[parser.Statement]bool
-	// overflowGoverned 把「獨立成行」的 #{overflow = ...} 註解節點對應到其行注解
+	// overflowGoverned 把「獨立成行」的 #{overflow=...} 註解節點對應到其行注解
 	// 語意下所管轄的陳述（可能為 nil）。與 overflowRelevant 配套使用：對獨立節點
 	// 路徑以 governed 查 relevant。
 	overflowGoverned map[*parser.AnnotationStatement]parser.Statement
@@ -346,7 +346,7 @@ func formatProgramASTWithOverflow(program *parser.Program, code string, style Lo
 	return f.buf.String(), true, nil
 }
 
-// FormatProgramWithOverflow 與 FormatProgram 同，但移除「無效」的 #{overflow = ...}
+// FormatProgramWithOverflow 與 FormatProgram 同，但移除「無效」的 #{overflow=...}
 // 註解（其管轄陳述不含整數運算，如整行僅字串拼接）。relevant 為 nil 時退回舊行為。
 // 循環風格固定為 prefix；需要 -loop-style 的呼叫端改用下面帶 style 的版本。
 func FormatProgramWithOverflow(program *parser.Program, source string, relevant map[parser.Statement]bool, governed map[*parser.AnnotationStatement]parser.Statement) string {

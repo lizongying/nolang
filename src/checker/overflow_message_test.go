@@ -14,7 +14,7 @@ import (
 // 早期把訊息切成「值根版三選一（option 接收 / match 解包 / `_ =` 丟棄）」與
 // 「索引版只教註解」是錯的：option 的疊加 / 短路 / 解包是另一條軸，
 // 不該由這條 hint 教，而且按語法位置判斷「哪幾種補救寫得出來」本身就是誤導。
-// 現在所有站點共用**一條**訊息：給擁有它的陳述加 `#{overflow = …}` 註解，
+// 現在所有站點共用**一條**訊息：給擁有它的陳述加 `#{overflow=...}` 註解，
 // 指定溢位取值。ovfidxop key 已從所有語系移除。
 //
 // 另外兩件仍照報的事實（與 option 無關）：
@@ -69,7 +69,7 @@ func overflowHints(t *testing.T, src string) []ValidateResult {
 // 六種模式標記必須齊全，option 解包教學的標記一個都不能有。
 func TestOverflowHintIsAnnotationOnly(t *testing.T) {
 	set := messageSet(t, "xmicjezl")
-	want := []string{"#{overflow = wrap}", "clamp0", "min", "max", "saturate", "u8-max"}
+	want := []string{"#{overflow=wrap}", "clamp0", "min", "max", "saturate", "u8-max"}
 	ban := []string{"option<T>", "?T", "ok -> it", "?=", "_ = x + y",
 		"三选一", "三選一", "Pick one of three", "receive it as", "two-arm match"}
 	for msg := range set {
@@ -101,7 +101,7 @@ func TestOverflowHintIsAnnotationOnly(t *testing.T) {
 // 在教 option 兩段式解包；option 的消費由 optunuse 這條 ERROR 負責。
 func TestOverflowUnhandledHintIsAnnotationFirst(t *testing.T) {
 	set := messageSet(t, "8t1jaj02")
-	want := []string{"#{overflow = wrap}", "clamp0", "min", "max", "saturate", "u8-max"}
+	want := []string{"#{overflow=wrap}", "clamp0", "min", "max", "saturate", "u8-max"}
 	ban := []string{"option<T>", "ok -> it", "two-step unwrap", "two-arm match",
 		"?= <expr>", "Use the two-step", "两段式", "兩段式", "三选一", "三選一"}
 	for msg := range set {

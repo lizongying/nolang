@@ -2984,7 +2984,7 @@ para operaciones de tipos concretos (constantes de rango, conversión de tipos, 
 `
   'float.div': `
 división en coma flotante, devuelve el cociente (a ÷ b)
-Sigue IEEE-754: dividir entre 0.0 da ±inf (0.0/0.0 da NaN), sin lanzar errores ni truncar.
+Sigue IEEE-754: dividir entre 0.0 da ±inf (0.0/0.0 da nan), sin lanzar errores ni truncar.
 b: divisor; el tipo debe coincidir con el receptor (ambos f32 o ambos f64)
 q: el cociente, con el tipo del receptor (f32 de entrada da f32, f64 de entrada da f64)
 `
@@ -2992,12 +2992,12 @@ q: el cociente, con el tipo del receptor (f32 de entrada da f32, f64 de entrada 
 Determina si es infinito.
 Nota: no escribir `. + . == .` — también se cumple para ±0.0 (0+0==0) y confundiría cero con infinito.
 Solo con la condición de no nulo es el criterio necesario y suficiente de infinito (para x finito no nulo, x+x!=x; las comparaciones con NaN siempre dan false).
-yes: true=el receptor es +inf o -inf; NaN, ±0.0 y finitos son todos false
+yes: true=el receptor es +inf o -inf; nan, ±0.0 y finitos son todos false
 `
   'float.is-nan': `
 indica si el valor es NaN
 Se decide por la propiedad IEEE-754 de "NaN no es igual a sí mismo", así que cualquier NaN (incluso con payloads distintos) da true.
-yes: true=el receptor es NaN, false=número finito o ±inf
+yes: true=el receptor es nan, false=número finito o ±inf
 `
   'fmt': 'fmt — biblioteca estándar de entrada/salida formateada\n\nprint/eprint/format/sprintf son funciones integradas del compilador (ForwardFunc).\n⚠️ printf/eprintf se han eliminado: los nombres permanecen en la tabla de símbolos (las llamadas aún se resuelven, el LSP aún completa),\npero cualquier llamada es un error de compilación estricto [printf-depr], que guía la migración a print/io.out y eprint/io.err.\nEste archivo proporciona funciones auxiliares de formato implementadas en Nolang puro, que admiten un subconjunto de la especificación de formato de Python:\nfmt-parse-spec  — analizar la cadena de especificación\nfmt-apply-spec  — aplicar ancho/alineación/relleno\nfmt-uint-base   — convertir un entero sin signo a una cadena en la base dada\nfmt-int         — formato de entero con signo\nfmt-uint        — formato de entero sin signo\nfmt-f64         — formato de punto flotante\nfmt-str         — formato de cadena\nfmt-bool        — formato booleano\n\nSintaxis de la cadena de especificación (subconjunto de la especificación de formato de Python):\n[[fill]align][sign][#][0][width][grouping][.precision][type]\nalign:  <(izquierda) >(derecha) =(relleno tras el signo) ^(centro)\nsign:   + -(espacio)\ngrouping: ,(coma) _(guion bajo)\ntype:   b o d x X p e E f F g G s t v\n\nNotas de implementación (solución para la limitación del compilador):\n1. Asignar un parámetro de salida escalar i64 dentro de un bloque condicional no tiene efecto (bug del compilador),\npor lo que fmt-parse-spec calcula con variables locales -v y asigna a los parámetros de salida en el nivel superior.\n2. with-cap() infiere vec en lugar de str por defecto cuando no hay anotación de tipo,\npor lo que los búferes locales deben anotarse explícitamente con su tipo.\n3. Las escrituras directas por subíndice en str (`s[i] = v`) se han desactivado globalmente desde 2026-11-11 (incluso la base with-cap\nya no está exenta); la construcción byte a byte siempre usa `x []byte = with-cap-len(n, n)` +\n`x[i] = b` + `x.to-str()`.'
   'fmt.eprintf': `
@@ -7389,7 +7389,7 @@ res: sinh(x) (resultado reducido a f32)
 `
   'number.f32.sqrt': `
 Raíz cuadrada
-res: √x (ampliado a f64 para el cálculo y luego estrechado; negativo devuelve NaN)
+res: √x (ampliado a f64 para el cálculo y luego estrechado; negativo devuelve nan)
 `
   'number.f32.tan': `
 Tangente
@@ -7418,7 +7418,7 @@ res: acos(x) (rango principal [0, π]; devuelve NaN cuando |x|>1)
 `
   'number.f64.asin': `
 Arcoseno (asin = atan2(x, √(1-x²)))
-res: asin(x) (rango principal [-π/2, π/2]; |x|>1 devuelve NaN)
+res: asin(x) (rango principal [-π/2, π/2]; |x|>1 devuelve nan)
 `
   'number.f64.atan': `
 Arcotangente (atan = atan2(x, 1.0))
@@ -7483,7 +7483,7 @@ res: sinh(x) = (eˣ - e⁻ˣ)/2
 `
   'number.f64.sqrt': `
 Potencias y raíces (métodos f64/f32)
-res: √x (sqrt nativo de libm; negativos devuelven NaN)
+res: √x (sqrt nativo de libm; negativos devuelven nan)
 `
   'number.f64.tan': `
 tangent (tan de libm, equivalente a sin/cos)
@@ -14442,10 +14442,10 @@ x: el valor f64 a comprobar
 yes: x es infinito positivo/negativo (no nulo e invariable tras reducirlo a la mitad)
 `
   'yaml.f-is-nan': `
-Si el flotante es NaN (NaN != NaN)
+Si el flotante es NaN (NaN != nan)
 No se usa `float.is-nan`: las llamadas con receptor dentro del módulo no resuelven ese método en el backend MIR.
 x: el valor f64 a comprobar
-yes: x es NaN (el criterio NaN != NaN)
+yes: x es NaN (el criterio NaN != nan)
 `
   'yaml.f64': `
 Obtiene el valor de punto flotante
@@ -14618,7 +14618,7 @@ Número total de nodos
 n: número total de nodos en el pool de nodos
 `
   'yaml.node-is-nan': `
-el fval de `.nan` lo rellena nan() con un NaN real, así que se juzga por valor (NaN != NaN).
+el fval de `.nan` lo rellena nan() con un NaN real, así que se juzga por valor (NaN != nan).
 La comprobación del texto crudo del nodo sirve de respaldo: rutas como la reescritura de etiquetas pueden cambiar solo text sin recalcular fval.
 nd: nodo a inspeccionar
 yes: el nodo es .nan

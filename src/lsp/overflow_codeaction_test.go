@@ -6,7 +6,7 @@ import (
 )
 
 // TestOverflowCodeActionEdit 驗證「整數運算溢出」提示的 code action 能正確
-// 在運算所在行的上方、以與該行一致的縮排插入 #{overflow = <mode>} 註解（5 種模式）。
+// 在運算所在行的上方、以與該行一致的縮排插入 #{overflow=<mode>} 註解（5 種模式）。
 func TestOverflowCodeActionEdit(t *testing.T) {
 	s := NewServer()
 	uri := "file:///tmp/ovf-hint.no"
@@ -39,7 +39,7 @@ func TestOverflowCodeActionEdit(t *testing.T) {
 		t.Fatalf("expected %d actions, got %d", len(wantModes), len(actions))
 	}
 	for i, mode := range wantModes {
-		if actions[i].Title != "Add #{overflow = "+mode+"}" {
+		if actions[i].Title != "Add #{overflow="+mode+"}" {
 			t.Fatalf("unexpected title[%d] %q", i, actions[i].Title)
 		}
 		if actions[i].Kind != CodeActionKindQuickFix {
@@ -53,7 +53,7 @@ func TestOverflowCodeActionEdit(t *testing.T) {
 		if e.Range.Start.Line != 1 || e.Range.Start.Character != 0 {
 			t.Fatalf("unexpected edit range for %q: %+v", mode, e.Range)
 		}
-		want := "    #{overflow = " + mode + "}\n"
+		want := "    #{overflow=" + mode + "}\n"
 		if e.NewText != want {
 			t.Fatalf("unexpected edit text for %q: %q (want %q)", mode, e.NewText, want)
 		}

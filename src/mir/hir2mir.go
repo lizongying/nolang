@@ -42,7 +42,7 @@ type LowerDiag struct {
 	Msg  string
 }
 
-// ovfFlagMask is the union of the five `#{overflow = ...}` HIR flag bits (see
+// ovfFlagMask is the union of the five `#{overflow=...}` HIR flag bits (see
 // hir.FlagOverflowWrap). A node with ANY of these bits carries an explicit
 // overflow annotation. lowerStmt decodes the bits with overflowModeFromFlags
 // into a mode string; arithmetic Emits copy BOTH the resulting OvfAnnotated
@@ -54,7 +54,7 @@ const ovfFlagMask = hir.FlagOverflowWrap | hir.FlagOverflowClamp0 | hir.FlagOver
 	hir.FlagOverflowMax | hir.FlagOverflowSaturate
 
 // overflowModeFromFlags decodes the five mutually exclusive HIR overflow bits
-// back into the normalized `#{overflow = ...}` mode. The flags are the ONLY
+// back into the normalized `#{overflow=...}` mode. The flags are the ONLY
 // representation that survives HIR rebuild / AST disk cache (the mode string
 // itself lives on parser AST nodes, which HIR regeneration reconstructs from
 // flags), so this is the canonical decode point on the way to MIR.
@@ -411,18 +411,18 @@ type lowerer struct {
 	plainVariantPattern map[ValueID]bool
 
 	// funcOvfAnnotated records whether the current function carries a
-	// function-level `#{overflow = ...}` annotation (KFuncDef flags). It is the
+	// function-level `#{overflow=...}` annotation (KFuncDef flags). It is the
 	// BASE mode for every arithmetic instruction lowered inside the function.
 	funcOvfAnnotated bool
 	// stmtOvfAnnotated records whether the statement currently being lowered
 	// (or any enclosing statement, e.g. a for-body let) carries a statement-
-	// level `#{overflow = ...}` annotation. lowerStmt sets it on entry from the
+	// level `#{overflow=...}` annotation. lowerStmt sets it on entry from the
 	// node's own flags OR'd with the saved outer value (so nested statements
 	// inherit) and the function-level default, and restores the outer value on
 	// exit. Arithmetic Emits check it to set Inst.OvfAnnotated, which codegen
 	// consults to SKIP the runtime overflow check on the option-wrapping path.
 	stmtOvfAnnotated bool
-	// stmtOvfMode is the normalized mode of the innermost `#{overflow = ...}`
+	// stmtOvfMode is the normalized mode of the innermost `#{overflow=...}`
 	// annotation in scope. lowerStmt inherits it into nested statements exactly
 	// like stmtOvfAnnotated; arithmetic emits copy it onto Inst.OvfMode so
 	// codegen can pick the value taken on overflow instead of always wrapping.
@@ -2751,7 +2751,7 @@ func interpPreview(s string) string {
 // gated on KindInt, which silently excluded f64/f32: `v ?f64 = a / b` produced a
 // plain `fdiv` and codegen's float option path (the non-finite check) never ran,
 // so `1.0 / 0.0` was stored as `ok +Inf`. Floats take the same path now —
-// promoting a float arithmetic to `?f64` is what makes `#{overflow = error}`
+// promoting a float arithmetic to `?f64` is what makes `#{overflow=error}`
 // (`inferOptionFloatArith`) observable at runtime.
 func (l *lowerer) isNumericValue(v ValueID) bool {
 	raw := l.valueRaw(v)
@@ -3475,7 +3475,7 @@ func (l *lowerer) lowerFunction(name string, hirID int32) {
 	// signedness lookup for unsigned division must not leak across functions).
 	l.localTypes = make(map[string]*ty.Type)
 	l.localEnumTypes = make(map[ValueID]string)
-	// A function-level `#{overflow = ...}` annotation is the default overflow
+	// A function-level `#{overflow=...}` annotation is the default overflow
 	// mode for every arithmetic instruction in this function; per-statement
 	// annotations OR on top of it in lowerStmt.
 	l.funcOvfAnnotated = false
@@ -4346,7 +4346,7 @@ func (l *lowerer) tryUnsignedLitFold(nodeID int32, raw string) (ValueID, bool) {
 }
 
 // lowerStmt lowers one statement node, tracking the statement-level
-// `#{overflow = ...}` annotation scope. A statement carrying an overflow
+// `#{overflow=...}` annotation scope. A statement carrying an overflow
 // annotation — or one nested inside an annotated statement, or any statement
 // of an annotated function — makes every arithmetic instruction it lowers
 // carry Inst.OvfAnnotated, which codegen consults to skip the option-wrapping
@@ -9976,7 +9976,7 @@ func (l *lowerer) evalConst(id int32, env map[string]comptimeVal, stack []string
 	case hir.KStrLit:
 		res, ok = comptimeVal{kind: cvStr, s: l.pkg.Str(n.S)}, true
 	case hir.KPrefix:
-		// A `-` under a non-wrap `#{overflow = ...}` must not be folded by the
+		// A `-` under a non-wrap `#{overflow=...}` must not be folded by the
 		// plain two's-complement rule: -MIN is exactly the case where the
 		// annotation picks a different value. Defer to the runtime path so the
 		// emitted OpNeg carries Inst.OvfMode and codegen applies the clamp.
@@ -12476,7 +12476,7 @@ func (l *lowerer) lowerExpr(id int32) ValueID {
 		if (op == OpEq || op == OpNe) && v != NoVal && (l.bareVariant[lv] || l.bareVariant[rv]) {
 			l.b.Mod.Insts[len(l.b.Mod.Insts)-1].TagOnly = true
 		}
-		// Carry the statement/function-level `#{overflow = ...}` annotation onto
+		// Carry the statement/function-level `#{overflow=...}` annotation onto
 		// the arithmetic instruction so codegen's option-wrapping path skips the
 		// runtime overflow check (the annotation chooses wrap/clamp/... instead).
 		if l.stmtOvfAnnotated && isArithOrBitwiseOp(op) && v != NoVal {

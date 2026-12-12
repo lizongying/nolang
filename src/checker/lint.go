@@ -18,11 +18,12 @@ package checker
 
 import (
 	"fmt"
-	"github.com/lizongying/nolang/i18n"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
+
+	"github.com/lizongying/nolang/i18n"
 
 	"github.com/lizongying/nolang/parser"
 )
@@ -102,7 +103,7 @@ func TraceSuffix(id string) string {
 	return " [" + id + "]"
 }
 
-// LintIneffectiveOverflow 報告「無效」的 #{overflow = ...} 註解：其管轄陳述不含
+// LintIneffectiveOverflow 報告「無效」的 #{overflow=...} 註解：其管轄陳述不含
 // 整數溢出運算（例如整行僅字串拼接，中劃線是拼接而非減法；或運算元是 bigint
 // 任意精度整數，永不溢位），註解對溢出毫無作用，應建議刪除。採 WARNING 層級
 // （不強制），與「未標註整數運算」的 ERROR 區分。
@@ -656,7 +657,7 @@ func runLintIntOverflow(program *parser.Program, opts LintOptions) []LintResult 
 }
 
 // runLintFloatOverflow — 20c-ter. 浮點算術的溢出行為聲明
-// （`#{overflow = inf|error}`）。詳見 float_overflow.go 的檔頭說明。
+// （`#{overflow=inf|error}`）。詳見 float_overflow.go 的檔頭說明。
 //
 // 與整數的差別：浮點預設是 IEEE（inf / NaN 是值，不是錯誤），所以未標註
 // 只是 HINT——提示作者可以寫 `inf` 明示接受，或寫 `error` 取得 `?f64`。
@@ -1240,7 +1241,7 @@ func runLintIneffectiveOverflow(program *parser.Program, opts LintOptions) []Lin
 //     顯式寫 `-> 0` / `-> <空字串>` / `-> false` 的臂表示使用者已決定失敗時的行為，
 //     不再提示 —— 空臂與顯式零值臂的 AST 形狀其實可區分（見
 //     catchAllArmIsUnwritten）。
-//   - 主體受 `#{overflow = wrap|clamp0|min|max|saturate}` 管轄時**完全不報**：
+//   - 主體受 `#{overflow=wrap|clamp0|min|max|saturate}` 管轄時**完全不報**：
 //     溢位被定義成確定值（環繞 / 夾值），失敗語義是使用者顯式聲明的，而臂又受
 //     match 窮盡性強制、刪不掉 ⇒ 「可能失敗」是錯的、「永不執行」也不可操作。
 //     這正是 rust2no 的生成碼形態（`#{overflow=wrap}` + 解包三件套）。

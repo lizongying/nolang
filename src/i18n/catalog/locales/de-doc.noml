@@ -2966,7 +2966,7 @@ Operationen auf konkreten Typen (Bereichskonstanten, Typkonvertierung, f64/f32.t
 `
   'float.div': `
 Gleitkomma-Division, gibt den Quotienten zurück (a ÷ b)
-Folgt IEEE-754: Division durch 0.0 ergibt ±inf (0.0/0.0 ergibt NaN), es wird kein Fehler ausgelöst und nicht gekürzt.
+Folgt IEEE-754: Division durch 0.0 ergibt ±inf (0.0/0.0 ergibt nan), es wird kein Fehler ausgelöst und nicht gekürzt.
 b: Divisor; sein Typ muss zum Empfänger passen (beide f32 oder beide f64)
 q: der Quotient, typgleich mit dem Empfänger (f32 rein ergibt f32, f64 rein ergibt f64)
 `
@@ -2974,12 +2974,12 @@ q: der Quotient, typgleich mit dem Empfänger (f32 rein ergibt f32, f64 rein erg
 Bestimmt, ob es unendlich ist.
 Hinweis: schreibe nicht `. + . == .` — das gilt auch für ±0.0 (0+0==0), was Null fälschlich als unendlich einstufen würde.
 Die Bedingung Ungleich-Null hinzunehmen macht es zum notwendigen und hinreichenden Kriterium für Unendlichkeit (für endliches von Null verschiedenes x gilt x+x!=x; NaN-Vergleiche sind immer falsch).
-yes: true=der Empfänger ist +inf oder -inf; NaN, ±0.0 und endliche Zahlen sind alle false
+yes: true=der Empfänger ist +inf oder -inf; nan, ±0.0 und endliche Zahlen sind alle false
 `
   'float.is-nan': `
 Meldet, ob der Wert NaN ist
 Erkannt über die IEEE-754-Eigenschaft «NaN ist ungleich sich selbst», sodass jedes NaN (einschließlich verschiedener Payloads) true ergibt.
-yes: true=der Empfänger ist NaN, false=endliche Zahl oder ±inf
+yes: true=der Empfänger ist nan, false=endliche Zahl oder ±inf
 `
   'fmt': 'fmt — formatierte Ein-/Ausgabe-Standardbibliothek\n\nprint/eprint/format/sprintf sind Compiler-Builtins (ForwardFunc).\n⚠️ printf/eprintf sind entfernt: die Namen bleiben in der Symboltabelle (Aufrufe werden weiterhin aufgelöst, LSP vervollständigt weiterhin),\naber jeder Aufruf ist ein harter Kompilierfehler [printf-depr], der zur Migration auf print/io.out und eprint/io.err anleitet.\nDiese Datei stellt in reinem Nolang implementierte Formatierungshilfsfunktionen bereit, die eine Untermenge der Python-format-Spec unterstützen:\nfmt-parse-spec  — die Spec-Zeichenkette parsen\nfmt-apply-spec  — Breite/Ausrichtung/Füllung anwenden\nfmt-uint-base   — eine vorzeichenlose Ganzzahl in einer vorgegebenen Basis in eine Zeichenkette umwandeln\nfmt-int         — Vorzeichenbehaftete Ganzzahlformatierung\nfmt-uint        — Vorzeichenlose Ganzzahlformatierung\nfmt-f64         — Gleitkommaformatierung\nfmt-str         — Zeichenkettenformatierung\nfmt-bool        — Boolesche Formatierung\n\nSpec-Zeichenkettensyntax (Python-format-Spec-Untermenge):\n[[fill]align][sign][#][0][width][grouping][.precision][type]\nalign:  <(links) >(rechts) =(Füllung nach Vorzeichen) ^(zentriert)\nsign:   + -(Leerzeichen)\ngrouping: ,(Komma) _(Unterstrich)\ntype:   b o d x X p e E f F g G s t v\n\nImplementierungshinweise (Compiler-Einschränkungs-Umgehung):\n1. Das Zuweisen eines skalaren i64-Ausgabeparameters innerhalb eines bedingten Blocks hat keine Wirkung (Compiler-Bug),\ndaher rechnet fmt-parse-spec mit lokalen -v-Variablen und weist auf der obersten Ebene den Ausgabeparametern zu.\n2. with-cap() schließt ohne Typannotation standardmäßig vec statt str,\ndaher müssen lokale Puffer explizit typannotiert werden.\n3. Direkte str-Indexschreibzugriffe (`s[i] = v`) sind seit 2026-11-11 global deaktiviert (selbst die with-cap-Basis\nist nicht mehr ausgenommen); der byteweise Aufbau verwendet stets `x []byte = with-cap-len(n, n)` +\n`x[i] = b` + `x.to-str()`.'
   'fmt.eprintf': `
@@ -7381,7 +7381,7 @@ res: sinh(x) (Ergebnis auf f32 verengt)
 `
   'number.f32.sqrt': `
 Quadratwurzel
-res: √x (für die Berechnung auf f64 erweitert und dann verengt; negative liefert NaN)
+res: √x (für die Berechnung auf f64 erweitert und dann verengt; negative liefert nan)
 `
   'number.f32.tan': `
 Tangens
@@ -7410,7 +7410,7 @@ res: acos(x) (Hauptwertebereich [0, π]; gibt NaN zurück, wenn |x|>1)
 `
   'number.f64.asin': `
 Arkussinus (asin = atan2(x, √(1-x²)))
-res: asin(x) (Hauptbereich [-π/2, π/2]; |x|>1 liefert NaN)
+res: asin(x) (Hauptbereich [-π/2, π/2]; |x|>1 liefert nan)
 `
   'number.f64.atan': `
 Arkustangens (atan = atan2(x, 1.0))
@@ -14333,10 +14333,10 @@ x: der zu testende f64-Wert
 yes: x ist positiv/negativ unendlich (ungleich Null und unverändert nach Halbierung)
 `
   'yaml.f-is-nan': `
-Ob der Gleitkommawert NaN ist (NaN != NaN)
+Ob der Gleitkommawert NaN ist (NaN != nan)
 Nutzt kein `float.is-nan`: Empfängerartige Aufrufe innerhalb des Moduls können diese Methode im MIR-Backend nicht auflösen.
 x: der zu testende f64-Wert
-yes: x ist NaN (der Test NaN != NaN)
+yes: x ist NaN (der Test NaN != nan)
 `
   'yaml.f64': `
 Holt den Gleitkommawert
@@ -14508,7 +14508,7 @@ keys   Indizes der Mapping-Schlüsselknoten; kids Sequenzelemente / Indizes der 
 Knoten-Gesamtanzahl
 n: Gesamtanzahl der Knoten im Knotenpool
 `
-  'yaml.node-is-nan': '`.nan`\'s fval wird von nan() mit einem echten NaN gefüllt, daher wird es per Wert verglichen (NaN != NaN).\nRohtextprüfung des Knotens als Rückfall: Pfade wie Tag-Umschreibung können nur den Text ändern, ohne fval neu zu berechnen.\nnd: der zu untersuchende Knoten\nyes: der Knoten ist .nan'
+  'yaml.node-is-nan': '`.nan`\'s fval wird von nan() mit einem echten NaN gefüllt, daher wird es per Wert verglichen (NaN != nan).\nRohtextprüfung des Knotens als Rückfall: Pfade wie Tag-Umschreibung können nur den Text ändern, ohne fval neu zu berechnen.\nnd: der zu untersuchende Knoten\nyes: der Knoten ist .nan'
   'yaml.node-pool': 'node-pool: Knotenpool'
   'yaml.parse': `
 parst YAML-Text und gibt das erste Dokument zurück

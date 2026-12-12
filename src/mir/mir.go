@@ -1565,7 +1565,7 @@ type Inst struct {
 	// captures overflow as err; an annotated `a = #{overflow=wrap} x + y`
 	// wraps instead of erroring, per the annotation's chosen semantics).
 	OvfAnnotated bool
-	// OvfMode is the normalized `#{overflow = ...}` mode in scope for this
+	// OvfMode is the normalized `#{overflow=...}` mode in scope for this
 	// instruction: wrap / clamp0 / min / max / saturate. It is the string
 	// counterpart of OvfAnnotated: the bool tells codegen to skip the default
 	// err-on-overflow check, this field tells it WHICH value to take instead.

@@ -38,7 +38,7 @@ quando se pretende anotar uma expressão inteira ou a instrução é longa, usa-
 **Escrevê-la na mesma linha *antes* do alvo é erro de compilação**, não existe o caminho "prefixo aplica-se ao que vem a seguir":
 
 ```no
-#{overflow = wrap} x i8 = a + b   ; ✗ prefixo → erro
+#{overflow=wrap} x i8 = a + b   ; ✗ prefixo → erro
 ```
 
 A decisão dá-se em três passos, cada um com uma única resposta:

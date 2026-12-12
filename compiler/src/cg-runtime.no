@@ -1522,6 +1522,7 @@ cg-runtime-vec-bytes-to-str = () (r str) {
     b.push('  %la.i32 = extractvalue %vec %a, 0\n')
     b.push('  %la = zext i32 %la.i32 to i64\n')
     b.push('  %da = extractvalue %vec %a, 2\n')
+
     ; s165 語義煙測（tmp/s165/sem）抓到的真錯：%vec 的 f2 是【整數】指針（i64），
     ;   LLVM 不能把 i64 直接當 i8* 用 ⇒ 必須 inttoptr（同 cg.no OP-STRFROMVEC 的
     ;   「bitcast 不能指針⇄整數」口徑）。缺這步 clang 報
@@ -1759,8 +1760,10 @@ cg-runtime-prelude-full = () (r str) {
     b.push(cg-runtime-str-endswith())
     b.push(cg-runtime-str-contains())
     b.push(cg-runtime-str-index())
+
     ; s159：@str_to_bytes —— str.to-bytes() 的 O(N) 複製助手（i64 寬槽，自有緩衝）。
     b.push(cg-runtime-str-to-bytes())
+
     ; s160：@str_slice_bytes —— str.slice-bytes(start,end) 的新配置子串副本（走 rc_alloc/OP-RELEASE）。
     b.push(cg-runtime-str-slice-bytes())
     b.push(cg-runtime-vec-new())
@@ -1773,33 +1776,41 @@ cg-runtime-prelude-full = () (r str) {
     b.push(cg-runtime-vec-free-str())
     b.push(cg-runtime-vec-new-cap-i64())
     b.push(cg-runtime-vec-new-cap-str())
+
     ; s165：@vec_clear（就地清 len，保留 cap/data）與 @vec_bytes_to_str（1:1 自有拷貝成 str）。
     b.push(cg-runtime-vec-clear())
     b.push(cg-runtime-vec-pop())
+
     ; s167：帶溢出檢測算術族 @chk_add/sub/mul/div/mod（表面匹配 i64 算術主體的 err 態語意）。
     b.push(cg-runtime-chk-add())
     b.push(cg-runtime-chk-sub())
     b.push(cg-runtime-chk-mul())
     b.push(cg-runtime-chk-div())
     b.push(cg-runtime-chk-mod())
+
     ; s168：args 全域——C 入口包裝（捕獲 argc/argv，轉調 @__nolang_main）、
     ;   @args_list（os.args() 自有拷貝）與 @vec_get_str_opt（args.get 的 option 化讀取）。
     b.push(cg-runtime-entry-main())
     b.push(cg-runtime-args-list())
     b.push(cg-runtime-vec-get-str-opt())
+
     ; s169：@str_to_i64 —— str.to-i64() 的解析助手（空⇒nil、非數字／孤立符號／溢出⇒err）。
     b.push(cg-runtime-str-to-i64())
+
     ; s170：宿主全域 builtin —— @nolang_stat_isfile/@nolang_stat_isdir（fs.is-file/is-dir，
     ;   stat + S_IFREG/S_IFDIR 遮罩）與 @nolang_getpid（os.get-pid，getpid + sext）。
     b.push(cg-runtime-stat-kind(0))
     b.push(cg-runtime-stat-kind(1))
     b.push(cg-runtime-getpid())
+
     ; s171：`pr` 底座 —— fork / waitpid / _exit（見 cg-runtime-proc-* 的注釋）。
     b.push(cg-runtime-proc-fork())
     b.push(cg-runtime-proc-waitpid())
     b.push(cg-runtime-proc-exit())
+
     ; s178：`#{timeout = <ms>}` 的進程級 deadline（全域 + now_ms + 寫/讀三件）。
     b.push(cg-runtime-proc-deadline())
+
     ; s180：`net` 級 builtin 的底座 —— fd 登記表 + socketpair/close/清場（見 cg-runtime-ios）。
     b.push(cg-runtime-ios())
     b.push(cg-runtime-vec-bytes-to-str())

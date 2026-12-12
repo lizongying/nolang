@@ -22,7 +22,7 @@ import (
 // FormatProgramWithRewrites 以給定的 AST 渲染 source，並套用兩類主動改寫：
 //
 //   - redundant：這些 LetStatement 的顯式型別標註不輸出（nil / 空 = 不改寫）；
-//   - relevant / governed：移除無效的 #{overflow = ...} 註解（nil = 不移除）。
+//   - relevant / governed：移除無效的 #{overflow=...} 註解（nil = 不移除）。
 //
 // 呼叫端負責在渲染前跑 checker 判定，並對產物做再次解析回驗；本函式只做
 // 渲染，不改動 program 的任何欄位（見 stmt.go 的還原）。

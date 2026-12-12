@@ -154,6 +154,7 @@ test-prelude-and-main = () {
     runner.eq(ll.contains('%vec = type {'), 1, 'prelude: vec type present')
     runner.eq(ll.contains('%option = type { i64, [3 x i64] }'), 1, 'prelude: 24B option slot')
     runner.eq(ll.contains('define i64 @f(i64 %v1)'), 1, 'user function f lowered')
+
     ; s168：降級側入口更名 @__nolang_main，符號 main 讓給 C 入口包裝
     ;   （捕获 argc/argv，供 args / args.get 讀取）。
     runner.eq(ll.contains('define i64 @__nolang_main()'), 1, 'synthesized i64 @__nolang_main')

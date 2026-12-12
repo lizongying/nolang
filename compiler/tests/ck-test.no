@@ -137,7 +137,7 @@ test-order = () {
     w0 = at(d, 0)
     p0 = w0.index('|')
     p-opt = w0.slice-bytes(0, p0).to-str()
-    p str = ''
+    p = ''
     p-opt: {
         ok -> p = it
 

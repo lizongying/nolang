@@ -2,7 +2,7 @@
 
 ## v0.4.58
 
-- feat(float): add `#{overflow = inf|error}` for float arithmetic — `error` yields `?f64`/`?f32` and reports inf/NaN at runtime via `fcmp uno`, while `inf` keeps IEEE semantics
+- feat(float): add `#{overflow=inf|error}` for float arithmetic — `error` yields `?f64`/`?f32` and reports inf/NaN at runtime via `fcmp uno`, while `inf` keeps IEEE semantics
 - fix(checker): reject non-constant right-hand sides of builtin type constant declarations (`i8.MIN = bump()`), previously dropped silently during lowering
 - refactor(checker): rewrite match-arm reachability over sugar match forms, emitting `arm-unreach` hints and `arm-should` warnings through a shared walk tool
 - feat(checker): add shared program-walk helpers and source-file node facts for sugar match and type-name validation

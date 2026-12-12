@@ -96,7 +96,7 @@ func buildSplitTestPrograms(t *testing.T) []struct {
 		{"str-concat", "f = (a str) {\n\tb = a + \"x\"\n}\n", LintOptions{}},
 		{"str-ordering", "f = (a str) {\n\tif a >= \"x\" { }\n}\n", LintOptions{}},
 		{"index-write", "f = (a [3]i64) {\n\ta[0] = 1\n}\n", LintOptions{}},
-		{"overflow-annot", "#{overflow = wrap}\nf = (a i64) (r i64) {\n\treturn a + 1\n}\n", LintOptions{}},
+		{"overflow-annot", "#{overflow=wrap}\nf = (a i64) (r i64) {\n\treturn a + 1\n}\n", LintOptions{}},
 		{"compound-assign", "f = (a i64) (r i64) {\n\tx = a\n\tx += 1\n\treturn x\n}\n", LintOptions{}},
 		{"catch-all-arm", "f = (a ?i64) (r i64) {\n\ta: {\n\t\t-> return 0\n\t}\n}\n", LintOptions{LightweightMode: true}},
 		{"skip-type", "f = (a i64) (r i64) {\n\treturn a\n}\n", LintOptions{SkipTypeChecks: true, Strict: true}},
