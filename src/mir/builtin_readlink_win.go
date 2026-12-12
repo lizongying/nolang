@@ -168,6 +168,6 @@ func (c *codegen) emitBuiltinReadlinkWindows(inst *Inst) error {
 	okphi := c.treg("rlw.okphi")
 	c.sb.WriteString(fmt.Sprintf("  %s = phi i1 [ true, %%%s ], [ false, %%%s ]\n", okphi, sucL, failL))
 	slen := c.treg("rlw.slen")
-	c.sb.WriteString(fmt.Sprintf("  %s = call i64 @strlen(i8* %s)\n", slen, out))
+	c.sb.WriteString(fmt.Sprintf("  %s = call i64 @%s(i8* %s)\n", slen, libcSizedName("strlen"), out))
 	return c.storeOptionFromPairStr(inst, c.strLongFromBuffer(out, slen), okphi)
 }

@@ -462,16 +462,23 @@ func supportedLLVM(lt string) bool {
 	// (alloca/load/store/arith/field) is handled generically via ptype, and their
 	// drops are implemented in emitDrop (vec_free / option element free).
 	//
-	// ⚠️ `len > 2` 会连**单字符**用户类型名一起拒掉：LLVM 具名类型的拼写是
-	// `%` + 名字，`struct s` 给出 `%s`（长度正好 2），于是整个函数在
-	// emitFunc 里被 abort，而报错文本 `unsupported value type %s in func %s`
-	// 的第一个 %s 又被类型名 `%s` 自己替换掉，看起来像"格式串没填参数"。
+	// 判据是 `len > 1`（`%` + 至少一个名字字符），不是 `len > 2`：LLVM 具名类型的
+	// 拼写是 `%` + 名字，**单字符**用户类型名（`struct p` → `%p`，长度正好 2）也是
+	// 合法具名类型。旧的 `len > 2` 把每一个单字符类型名都拒了，症状有两种拼写：
+	//   - 参数位 → `unsupported param type %p in func f`
+	//   - 结果位 / 调用返回值 → `unsupported value type %p in func main`
+	// 后者的报错文本里 `unsupported value type %s in func %s` 的第一个 %s 会被类型名
+	// `%s` 自己替换，看起来像"格式串没填参数"。
 	//
-	// 判据改成 `len > 1` 能让这一步通过，但**修不完整**：单字符类型名出现在
-	// 函数**签名**（参数/结果）时，该函数不会被降级进 FuncByName，调用点随后
-	// 报 `unknown callee <f>` —— 换个更难查的错法而已。真正的原因在签名解析
-	// 那一侧（与这里的长度判据无关），未查清前不要单独改这一行。
-	if len(lt) > 2 && lt[0] == '%' {
+	// 🔴 这一行**不能单独改**：单字符名字在签名里还会被 parser 的
+	// detectImplicitGeneric 记成隐式泛型参数，函数因此变成泛型模板；结果位的
+	// 类型参数没有实参可推断 ⇒ 永不具现化 ⇒ runMonomorphizationLoop 把它整条删掉，
+	// 调用点报 `unknown callee <f>`（换个更难查的错法）。消歧规则落在 build 侧
+	// （见 build/implicit_generics.go 的 dropShadowedImplicitGenerics：已宣告型别优先），
+	// 两处必须同时在场。单字符 struct 名当作**字段类型**时还有第三处同类判定
+	// （sliceTemplateVarName 会把 `one p` 当成型别变数，把整个 struct 当切片模板删掉），
+	// 由同一个 declared 集合兜住。
+	if len(lt) > 1 && lt[0] == '%' {
 		return true
 	}
 	return false
@@ -2711,7 +2718,7 @@ func (c *codegen) vecDeepEq(elemType TypeID, depth int) string {
 		}
 	}
 	if elemEq == "" {
-		c.decl("declare i32 @memcmp(i8*, i8*, i64)")
+		c.decl(memcmpDecl())
 	}
 
 	b := &strings.Builder{}
@@ -2729,7 +2736,7 @@ func (c *codegen) vecDeepEq(elemType TypeID, depth int) string {
 	if elemEq == "" {
 		fmt.Fprintf(b, "  %%es = ptrtoint ptr getelementptr (%s, ptr null, i64 1) to i64\n", elemLT)
 		b.WriteString("  %bytes = mul i64 %la, %es\n")
-		b.WriteString("  %mr = call i32 @memcmp(ptr %pa, ptr %pb, i64 %bytes)\n")
+		fmt.Fprintf(b, "  %%mr = call i32 @%s(ptr %%pa, ptr %%pb, i64 %%bytes)\n", libcSizedName("memcmp"))
 		b.WriteString("  %same = icmp eq i32 %mr, 0\n")
 		b.WriteString("  ret i1 %same\n")
 	} else {
@@ -4304,14 +4311,21 @@ func (c *codegen) emitPrelude() {
 ; ai_addrlen (i32), ai_addr (i8*), ai_canonname (i8*), ai_next (i8*) }.
 ; Used by emitBuiltinNetDial for hostname DNS resolution.
 %struct.addrinfo = type { i32, i32, i32, i32, i32, i8*, i8*, i8* }
-
-declare i8* @malloc(i64)
-declare void @free(i8*)
-declare i64 @write(i32, i8*, i64)
-declare void @llvm.memcpy.p0i8.p0i8.i64(i8*, i8*, i64, i1)
-declare void @llvm.memmove.p0i8.p0i8.i64(i8*, i8*, i64, i1)
-declare i32 @memcmp(i8*, i8*, i64)
-
+`)
+	// size_t-sized declarations follow the TARGET pointer width (see
+	// mallocDecl / sizeTyText): wasi-libc's are i32, and a mismatch makes
+	// wasm-ld swap the import for an `unreachable` stub.
+	c.sb.WriteString(mallocDecl() + "\n")
+	c.sb.WriteString("declare void @free(i8*)\n")
+	c.sb.WriteString(writeDecl() + "\n")
+	c.sb.WriteString("declare void @llvm.memcpy.p0i8.p0i8.i64(i8*, i8*, i64, i1)\n")
+	c.sb.WriteString("declare void @llvm.memmove.p0i8.p0i8.i64(i8*, i8*, i64, i1)\n")
+	c.sb.WriteString(memcmpDecl() + "\n")
+	c.sb.WriteString(writeWrapperPrelude())
+	if ptr32Target() {
+		c.sb.WriteString(w32LibcShimPrelude)
+	}
+	c.sb.WriteString(`
 define void @str_free(%str-long %s) {
 entry:
   ; Borrowed slice VIEWS carry cap=0: their data pointer aliases another
@@ -4346,8 +4360,9 @@ entry:
 cmpto:
   %da = extractvalue %str-long %a, 2
   %db = extractvalue %str-long %b, 2
-  %cmp = call i32 @memcmp(i8* %da, i8* %db, i64 %la)
-  %same = icmp eq i32 %cmp, 0
+`)
+	fmt.Fprintf(c.sb, "  %%cmp = call i32 @%s(i8* %%da, i8* %%db, i64 %%la)\n", libcSizedName("memcmp"))
+	c.sb.WriteString(`  %same = icmp eq i32 %cmp, 0
   br label %done
 noteq:
   br label %done
@@ -4603,7 +4618,7 @@ entry:
   %len.i32 = extractvalue %str-long %s, 0
   %len = zext i32 %len.i32 to i64
   %data = extractvalue %str-long %s, 2
-  call i64 @write(i32 1, i8* %data, i64 %len)
+  call i64 @nolang_write(i32 1, i8* %data, i64 %len)
   ret void
 }
 
@@ -4635,7 +4650,7 @@ emit:
   %epp = ptrtoint i8* %ep to i64
   %startp = ptrtoint i8* %start to i64
   %len = sub i64 %epp, %startp
-  call i64 @write(i32 1, i8* %start, i64 %len)
+  call i64 @nolang_write(i32 1, i8* %start, i64 %len)
   ret void
 }
 
@@ -4681,7 +4696,7 @@ emit:
   %epp = ptrtoint i8* %end to i64
   %startp = ptrtoint i8* %start to i64
   %len = sub i64 %epp, %startp
-  call i64 @write(i32 1, i8* %start, i64 %len)
+  call i64 @nolang_write(i32 1, i8* %start, i64 %len)
   ret void
 }
 
@@ -4710,7 +4725,7 @@ emit:
   %epp = ptrtoint i8* %end to i64
   %startp = ptrtoint i8* %pp to i64
   %len = sub i64 %epp, %startp
-  call i64 @write(i32 1, i8* %pp, i64 %len)
+  call i64 @nolang_write(i32 1, i8* %pp, i64 %len)
   ret void
 }
 @.dot = private constant [2 x i8] c".\00"
@@ -4933,7 +4948,7 @@ entry:
   %buf = alloca [48 x i8]
   %p = getelementptr [48 x i8], [48 x i8]* %buf, i64 0, i64 0
   %len = call i64 @f64_render(double %v, i8* %p)
-  %w = call i64 @write(i32 1, i8* %p, i64 %len)
+  %w = call i64 @nolang_write(i32 1, i8* %p, i64 %len)
   ret void
 }
 
@@ -4944,7 +4959,7 @@ entry:
   %buf = alloca [48 x i8]
   %p = getelementptr [48 x i8], [48 x i8]* %buf, i64 0, i64 0
   %len = call i64 @f64_render(double %v, i8* %p)
-  %w = call i64 @write(i32 2, i8* %p, i64 %len)
+  %w = call i64 @nolang_write(i32 2, i8* %p, i64 %len)
   ret void
 }
 
@@ -4958,10 +4973,10 @@ define void @print_bool(i1 %v) {
 entry:
   br i1 %v, label %t, label %f
 t:
-  call i64 @write(i32 1, i8* getelementptr inbounds ([5 x i8], [5 x i8]* @.otrue, i64 0, i64 0), i64 4)
+  call i64 @nolang_write(i32 1, i8* getelementptr inbounds ([5 x i8], [5 x i8]* @.otrue, i64 0, i64 0), i64 4)
   ret void
 f:
-  call i64 @write(i32 1, i8* getelementptr inbounds ([6 x i8], [6 x i8]* @.ofalse, i64 0, i64 0), i64 5)
+  call i64 @nolang_write(i32 1, i8* getelementptr inbounds ([6 x i8], [6 x i8]* @.ofalse, i64 0, i64 0), i64 5)
   ret void
 }
 @.nl = private constant [2 x i8] c"\0A\00"
@@ -4970,14 +4985,14 @@ f:
 ; Emit a trailing newline after every MIR print, matching legacy print.
 define void @print_nl() {
 entry:
-  call i64 @write(i32 1, i8* getelementptr inbounds ([2 x i8], [2 x i8]* @.nl, i64 0, i64 0), i64 1)
+  call i64 @nolang_write(i32 1, i8* getelementptr inbounds ([2 x i8], [2 x i8]* @.nl, i64 0, i64 0), i64 1)
   ret void
 }
 
 ; Space separator between print arguments (legacy print(a, b) -> "a b\n").
 define void @print_space() {
 entry:
-  call i64 @write(i32 1, i8* getelementptr inbounds ([2 x i8], [2 x i8]* @.sp, i64 0, i64 0), i64 1)
+  call i64 @nolang_write(i32 1, i8* getelementptr inbounds ([2 x i8], [2 x i8]* @.sp, i64 0, i64 0), i64 1)
   ret void
 }
 
@@ -5021,7 +5036,7 @@ emit:
   %epp = ptrtoint i8* %ep to i64
   %startp = ptrtoint i8* %start to i64
   %len = sub i64 %epp, %startp
-  call i64 @write(i32 2, i8* %start, i64 %len)
+  call i64 @nolang_write(i32 2, i8* %start, i64 %len)
   ret void
 }
 
@@ -5029,7 +5044,7 @@ define void @eprint_byte(i8 %b) {
 entry:
   %buf = alloca [1 x i8]
   store i8 %b, i8* %buf
-  call i64 @write(i32 2, i8* %buf, i64 1)
+  call i64 @nolang_write(i32 2, i8* %buf, i64 1)
   ret void
 }
 
@@ -5039,16 +5054,16 @@ define void @eprint_bool(i1 %v) {
 entry:
   br i1 %v, label %t, label %f
 t:
-  call i64 @write(i32 2, i8* getelementptr inbounds ([5 x i8], [5 x i8]* @.otrue, i64 0, i64 0), i64 4)
+  call i64 @nolang_write(i32 2, i8* getelementptr inbounds ([5 x i8], [5 x i8]* @.otrue, i64 0, i64 0), i64 4)
   ret void
 f:
-  call i64 @write(i32 2, i8* getelementptr inbounds ([6 x i8], [6 x i8]* @.ofalse, i64 0, i64 0), i64 5)
+  call i64 @nolang_write(i32 2, i8* getelementptr inbounds ([6 x i8], [6 x i8]* @.ofalse, i64 0, i64 0), i64 5)
   ret void
 }
 
 define void @eprint_nl() {
 entry:
-  call i64 @write(i32 2, i8* getelementptr inbounds ([2 x i8], [2 x i8]* @.nl, i64 0, i64 0), i64 1)
+  call i64 @nolang_write(i32 2, i8* getelementptr inbounds ([2 x i8], [2 x i8]* @.nl, i64 0, i64 0), i64 1)
   ret void
 }
 
@@ -5056,7 +5071,7 @@ entry:
 ; the stderr twin of @print_space.
 define void @eprint_space() {
 entry:
-  call i64 @write(i32 2, i8* getelementptr inbounds ([2 x i8], [2 x i8]* @.sp, i64 0, i64 0), i64 1)
+  call i64 @nolang_write(i32 2, i8* getelementptr inbounds ([2 x i8], [2 x i8]* @.sp, i64 0, i64 0), i64 1)
   ret void
 }
 
@@ -5068,7 +5083,7 @@ entry:
   %len.i32 = extractvalue %str-long %s, 0
   %len = zext i32 %len.i32 to i64
   %data = extractvalue %str-long %s, 2
-  call i64 @write(i32 2, i8* %data, i64 %len)
+  call i64 @nolang_write(i32 2, i8* %data, i64 %len)
   ret void
 }
 
@@ -5105,9 +5120,14 @@ entry:
 ; Nolang strings are (len, cap, data) triples with NO NUL terminator, and libc
 ; static buffers must never be adopted by a %str-long (it would be freed). These
 ; two helpers are the only places where the two worlds meet.
-
-declare i64 @strlen(i8*)
-
+`)
+	// On wasm32 the width shim (w32LibcShimPrelude, emitted above) already
+	// declares the 32-bit strlen; declaring the 64-bit form as well would be a
+	// second, conflicting definition of the same symbol.
+	if !ptr32Target() {
+		c.sb.WriteString(strlenDecl() + "\n")
+	}
+	c.sb.WriteString(`
 ; str_cstr: NUL-terminated heap copy of a container's bytes, for C functions
 ; that take a char*. The caller frees the result.
 define i8* @str_cstr(%str-long %s) {
@@ -5133,8 +5153,9 @@ nil:
   %z = insertvalue %str-long { i32 0, i32 0, i8* null }, i32 0, 0
   ret %str-long %z
 copy:
-  %len = call i64 @strlen(i8* %p)
-  %sz = add i64 %len, 1
+`)
+	fmt.Fprintf(c.sb, "  %%len = call i64 @%s(i8* %%p)\n", libcSizedName("strlen"))
+	c.sb.WriteString(`  %sz = add i64 %len, 1
   %buf = call i8* @nolang_rc_alloc(i64 %sz)
   call void @llvm.memcpy.p0i8.p0i8.i64(i8* %buf, i8* %p, i64 %len, i1 0)
   %s0.i32 = trunc i64 %len to i32
@@ -6007,7 +6028,7 @@ func (c *codegen) emitEntryGlobals() {
 	if targetGOOS() == "windows" {
 		c.sb.WriteString("@nolang_wsa_data = global [512 x i8] zeroinitializer\n")
 		c.sb.WriteString("declare i32 @WSAStartup(i16, i8*)\n")
-	} else {
+	} else if !ptr32Target() {
 		// SIGPIPE 的忽略（见 emitEntry）需要 libc 的 signal(2)。声明放在
 		// 模块级、与 @main 分开：声明本身没有副作用，未被引用的声明 LLVM
 		// 也不报错，所以不需要判断本模块是否真的发出入口。
@@ -6035,7 +6056,20 @@ func (c *codegen) emitEntry(main *Function) {
 	// garbage/null pointer, which -O3 folds to `unreachable` (SIGTRAP) and the
 	// epilogue (globals free + ret) is deleted — the crash behind
 	// tests/mem-safety/cross-fn-str-return-dfree.no.
-	c.sb.WriteString("define i32 @main(i32 %0, i8** %1) {\nentry:\n")
+	if ptr32Target() {
+		// wasm32 (wasi): clang's CodeGen renames a C `main` to
+		// `__main_argc_argv` because wasi-libc's crt1 reaches the program entry
+		// through a WEAK reference to that name (__main_void → weak
+		// __main_argc_argv). IR handed straight to the backend never passes
+		// through the front end, so the rename has to happen here: defining
+		// `@main` leaves that weak reference unresolved and wasm-ld replaces it
+		// with `undefined_weak:main`, a stub whose only instruction is
+		// `unreachable` — which is what every wasm program was trapping on,
+		// before the first byte of user code ran.
+		c.sb.WriteString("define i32 @__main_argc_argv(i32 %0, i8** %1) {\nentry:\n")
+	} else {
+		c.sb.WriteString("define i32 @main(i32 %0, i8** %1) {\nentry:\n")
+	}
 	c.sb.WriteString("  store i32 %0, i32* @nolang_argc\n")
 	c.sb.WriteString("  store i8** %1, i8*** @nolang_argv\n")
 	// 🔴 SIGPIPE 必须忽略。默认处置是**终止进程**，而 socketpair 的对端退出
@@ -6049,7 +6083,11 @@ func (c *codegen) emitEntry(main *Function) {
 	// SIGPIPE == 13 在 Linux 与 macOS 上一致；SIG_IGN 是 `(void (*)(int))1`，
 	// 这里按 i64 传（与声明一致：整型与指针在 libc ABI 里同寄存器）。
 	// Windows 没有 SIGPIPE，走不到这里。
-	if targetGOOS() != "windows" {
+	// Windows 没有 SIGPIPE，走不到这里。wasm32 也没有：wasi 不提供进程信号，
+	// 且 wasi-libc 的 signal 把 handler 当 32 位指针，按 i64 传会让 wasm 校验器
+	// 拒绝整份模块（"call[1] expected type i32, found i64.const"）。写失败在
+	// wasi 上返回 EPIPE，正是 ignore 之后想要的结果，无需注册。
+	if targetGOOS() != "windows" && !ptr32Target() {
 		c.sb.WriteString("  call i64 @signal(i32 13, i64 1)\n")
 	}
 	if targetGOOS() == "windows" {
@@ -8417,7 +8455,7 @@ func (c *codegen) emitCmp(inst *Inst) error {
 	// through to the icmp path, which will fail LLVM verification (an honest
 	// signal rather than silently wrong output).
 	if strings.HasPrefix(aT, "[") && strings.HasPrefix(bT, "[") && (inst.Op == OpEq || inst.Op == OpNe) {
-		c.decl("declare i32 @memcmp(i8*, i8*, i64)")
+		c.decl(memcmpDecl())
 		// Compute the byte size of the array type via a one-element GEP trick
 		// (end - start), avoiding manual N*sizeof(E) arithmetic.
 		aSlot := c.valSlot[inst.Args[0]]
@@ -8439,7 +8477,7 @@ func (c *codegen) emitCmp(inst *Inst) error {
 		// memcmp(a, b, size) == 0 means equal
 		c.loadSeq++
 		mr := fmt.Sprintf("%%am.%d", c.loadSeq)
-		fmt.Fprintf(c.sb, "  %s = call i32 @memcmp(i8* %s, i8* %s, i64 %s)\n", mr, bcA, bcB, szInt)
+		fmt.Fprintf(c.sb, "  %s = call i32 @%s(i8* %s, i8* %s, i64 %s)\n", mr, libcSizedName("memcmp"), bcA, bcB, szInt)
 		c.loadSeq++
 		eqR := fmt.Sprintf("%%aq.%d", c.loadSeq)
 		fmt.Fprintf(c.sb, "  %s = icmp eq i32 %s, 0\n", eqR, mr)
@@ -11462,7 +11500,7 @@ func unsanitize(s string) string {
 // With opaque pointers the returned `i8*` IS the `%lt*` as far as LLVM is
 // concerned, so callers use it directly as a typed pointer.
 func (c *codegen) emitAllocPointee(lt string) string {
-	c.decl("declare i8* @malloc(i64)")
+	c.decl(mallocDecl())
 	c.decl("declare void @llvm.memset.p0i8.i64(i8*, i8, i64, i1)")
 	sz := c.typeSizeOperand(lt)
 	c.loadSeq++
@@ -11518,7 +11556,7 @@ func (c *codegen) emitPtrFieldGetHelper(pointeeLT string) {
 		return
 	}
 	c.extraFuncs[fn] = true
-	c.decl("declare i8* @malloc(i64)")
+	c.decl(mallocDecl())
 	c.decl("declare void @llvm.memset.p0i8.i64(i8*, i8, i64, i1)")
 	fmt.Fprintf(&c.extraFuncsBody, "define %s* @%s(%s** %%slot) {\n", pointeeLT, fn, pointeeLT)
 	c.extraFuncsBody.WriteString("entry:\n")
@@ -15755,10 +15793,10 @@ func (c *codegen) emitOptionPrintHelper(payloadLT string, asBool bool) {
 		body = "  %ib = trunc i64 %p to i1\n" +
 			"  br i1 %ib, label %otb, label %ofb\n" +
 			"otb:\n" +
-			"  call i64 @write(i32 1, i8* getelementptr inbounds ([5 x i8], [5 x i8]* @.otrue, i64 0, i64 0), i64 4)\n" +
+			"  call i64 @nolang_write(i32 1, i8* getelementptr inbounds ([5 x i8], [5 x i8]* @.otrue, i64 0, i64 0), i64 4)\n" +
 			"  ret void\n" +
 			"ofb:\n" +
-			"  call i64 @write(i32 1, i8* getelementptr inbounds ([6 x i8], [6 x i8]* @.ofalse, i64 0, i64 0), i64 5)\n" +
+			"  call i64 @nolang_write(i32 1, i8* getelementptr inbounds ([6 x i8], [6 x i8]* @.ofalse, i64 0, i64 0), i64 5)\n" +
 			"  ret void\n"
 	} else {
 		switch payloadLT {
@@ -15811,10 +15849,10 @@ func (c *codegen) emitOptionPrintHelper(payloadLT string, asBool bool) {
 	c.sb.WriteString("ochk:\n")
 	c.sb.WriteString("  br i1 %oiserr, label %oerr, label %osome\n")
 	c.sb.WriteString("onil:\n")
-	c.sb.WriteString("  call i64 @write(i32 1, i8* getelementptr inbounds ([3 x i8], [3 x i8]* @.nilstr, i64 0, i64 0), i64 3)\n")
+	c.sb.WriteString("  call i64 @nolang_write(i32 1, i8* getelementptr inbounds ([3 x i8], [3 x i8]* @.nilstr, i64 0, i64 0), i64 3)\n")
 	c.sb.WriteString("  ret void\n")
 	c.sb.WriteString("oerr:\n")
-	c.sb.WriteString("  call i64 @write(i32 1, i8* getelementptr inbounds ([3 x i8], [3 x i8]* @.errstr, i64 0, i64 0), i64 3)\n")
+	c.sb.WriteString("  call i64 @nolang_write(i32 1, i8* getelementptr inbounds ([3 x i8], [3 x i8]* @.errstr, i64 0, i64 0), i64 3)\n")
 	c.sb.WriteString("  ret void\n")
 	c.sb.WriteString("osome:\n")
 	// optPayloadAddr, not a raw GEP to field 1: a BOXED payload (the err
@@ -16073,7 +16111,7 @@ func (c *codegen) txtEqInline(aV, bV, dst string) {
 	bp := c.treg("txqpb")
 	fmt.Fprintf(c.sb, "  %s = getelementptr inbounds %%txt, %%txt* %s, i32 0, i32 0, i64 0\n", bp, sb)
 	d := c.treg("txqd")
-	fmt.Fprintf(c.sb, "  %s = call i32 @memcmp(i8* %s, i8* %s, i64 %s)\n", d, ap, bp, n)
+	fmt.Fprintf(c.sb, "  %s = call i32 @%s(i8* %s, i8* %s, i64 %s)\n", d, libcSizedName("memcmp"), ap, bp, n)
 	beq := c.treg("txqbe")
 	fmt.Fprintf(c.sb, "  %s = icmp eq i32 %s, 0\n", beq, d)
 	fmt.Fprintf(c.sb, "  %s = and i1 %s, %s\n", dst, leq, beq)
@@ -17931,7 +17969,7 @@ func (c *codegen) emitDebugRCRuntime(b *strings.Builder) {
 
 	b.WriteString("define void @nolang_debug_msg(i8* %s, i64 %n) {\n")
 	b.WriteString("entry:\n")
-	b.WriteString("\t%w = call i64 @write(i32 2, i8* %s, i64 %n)\n")
+	b.WriteString("\t%w = call i64 @nolang_write(i32 2, i8* %s, i64 %n)\n")
 	b.WriteString("\tret void\n}\n")
 
 	b.WriteString("define void @nolang_debug_hex(i64 %v) {\n")
@@ -18440,7 +18478,7 @@ func (c *codegen) emitAsyncScheduler() {
 	b.WriteString("define i8* @nolang_rc_alloc(i64 %n) {\n")
 	b.WriteString("entry:\n")
 	fmt.Fprintf(&b, "\t%%tot = add i64 %%n, %d\n", hdrBytes)
-	b.WriteString("\t%base = call i8* @malloc(i64 %tot)\n")
+	fmt.Fprintf(&b, "\t%%base = call i8* @%s(i64 %%tot)\n", libcSizedName("malloc"))
 	b.WriteString("\t%hdr = bitcast i8* %base to %nolang_hdr*\n")
 	b.WriteString("\t%rcp = getelementptr inbounds %nolang_hdr, %nolang_hdr* %hdr, i32 0, i32 0\n")
 	b.WriteString("\tstore i64 1, i64* %rcp\n")
@@ -18632,7 +18670,7 @@ func (c *codegen) emitAsyncScheduler() {
 	b.WriteString("define void @nolang_deadlock_abort() {\n")
 	b.WriteString("entry:\n")
 	b.WriteString(fmt.Sprintf("\t%%p = getelementptr inbounds [%[1]d x i8], [%[1]d x i8]* @nolang_deadlock_msg, i64 0, i64 0\n", deadlockArr))
-	b.WriteString(fmt.Sprintf("\t%%n = call i64 @write(i32 2, i8* %%p, i64 %d)\n", len(deadlockMsg)+1))
+	b.WriteString(fmt.Sprintf("\t%%n = call i64 @nolang_write(i32 2, i8* %%p, i64 %d)\n", len(deadlockMsg)+1))
 	b.WriteString("\tcall void @llvm.trap()\n")
 	b.WriteString("\tunreachable\n}\n")
 
@@ -18646,7 +18684,7 @@ func (c *codegen) emitAsyncScheduler() {
 	b.WriteString("define void @nolang_depth_abort() {\n")
 	b.WriteString("entry:\n")
 	b.WriteString(fmt.Sprintf("\t%%p = getelementptr inbounds [%[1]d x i8], [%[1]d x i8]* @nolang_depth_msg, i64 0, i64 0\n", depthArr))
-	b.WriteString(fmt.Sprintf("\t%%n = call i64 @write(i32 2, i8* %%p, i64 %d)\n", len(depthMsg)+1))
+	b.WriteString(fmt.Sprintf("\t%%n = call i64 @nolang_write(i32 2, i8* %%p, i64 %d)\n", len(depthMsg)+1))
 	b.WriteString("\tcall void @llvm.trap()\n")
 	b.WriteString("\tunreachable\n}\n")
 
@@ -18821,7 +18859,7 @@ func (c *codegen) emitAsyncScheduler() {
 		b.WriteString("define void @nolang_join_abort() {\n")
 		b.WriteString("entry:\n")
 		b.WriteString(fmt.Sprintf("\t%%p = getelementptr inbounds [%[1]d x i8], [%[1]d x i8]* @nolang_join_msg, i64 0, i64 0\n", len(joinMsg)+2))
-		b.WriteString(fmt.Sprintf("\t%%n = call i64 @write(i32 2, i8* %%p, i64 %d)\n", len(joinMsg)+1))
+		b.WriteString(fmt.Sprintf("\t%%n = call i64 @nolang_write(i32 2, i8* %%p, i64 %d)\n", len(joinMsg)+1))
 		b.WriteString("\tcall void @llvm.trap()\n")
 		b.WriteString("\tunreachable\n}\n")
 	}
@@ -19597,7 +19635,7 @@ func (c *codegen) awaitConsumedMsg() string {
 			"@nolang_msg_await_consumed = private unnamed_addr constant [%d x i8] c\"%s\"\n",
 			len(msg), lit.String()))
 	}
-	return fmt.Sprintf("call i64 @write(i32 2, i8* getelementptr inbounds ([%d x i8], [%d x i8]* @nolang_msg_await_consumed, i64 0, i64 0), i64 %d)",
+	return fmt.Sprintf("call i64 @nolang_write(i32 2, i8* getelementptr inbounds ([%d x i8], [%d x i8]* @nolang_msg_await_consumed, i64 0, i64 0), i64 %d)",
 		len(msg), len(msg), len(msg))
 }
 
@@ -19621,7 +19659,7 @@ func (c *codegen) divZeroMsgCall() string {
 			"@nolang_msg_div_zero = private unnamed_addr constant [%d x i8] c\"%s\"\n",
 			len(divZeroMsgText), lit.String()))
 	}
-	return fmt.Sprintf("call i64 @write(i32 2, i8* getelementptr inbounds ([%d x i8], [%d x i8]* @nolang_msg_div_zero, i64 0, i64 0), i64 %d)",
+	return fmt.Sprintf("call i64 @nolang_write(i32 2, i8* getelementptr inbounds ([%d x i8], [%d x i8]* @nolang_msg_div_zero, i64 0, i64 0), i64 %d)",
 		len(divZeroMsgText), len(divZeroMsgText), len(divZeroMsgText))
 }
 
@@ -20637,7 +20675,7 @@ func (c *codegen) emitBuiltinEprint(inst *Inst) error {
 			dReg := fmt.Sprintf("%%be.%d", c.loadSeq)
 			c.loadSeq++
 			fmt.Fprintf(c.sb, "  %s = extractvalue %%str-long %s, 2\n", dReg, v)
-			fmt.Fprintf(c.sb, "  call i64 @write(i32 2, i8* %s, i64 %s)\n", dReg, lReg)
+			fmt.Fprintf(c.sb, "  call i64 @nolang_write(i32 2, i8* %s, i64 %s)\n", dReg, lReg)
 		case "i64":
 			fmt.Fprintf(c.sb, "  call void @eprint_i64(i64 %s)\n", v)
 		case "i8":
@@ -20684,7 +20722,7 @@ func (c *codegen) emitBuiltinEprint(inst *Inst) error {
 			dReg := fmt.Sprintf("%%be.%d", c.loadSeq)
 			c.loadSeq++
 			fmt.Fprintf(c.sb, "  %s = extractvalue %%str-long %s, 2\n", dReg, r2)
-			fmt.Fprintf(c.sb, "  call i64 @write(i32 2, i8* %s, i64 %s)\n", dReg, lReg)
+			fmt.Fprintf(c.sb, "  call i64 @nolang_write(i32 2, i8* %s, i64 %s)\n", dReg, lReg)
 		default:
 			// Source span comes from the MIR call instruction (stamped by
 			// HIR->MIR lowering); the function name stays in the message for

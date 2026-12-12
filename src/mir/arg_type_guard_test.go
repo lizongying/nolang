@@ -63,7 +63,8 @@ func lowerSourceForTest(t *testing.T, src string) *Module {
 // 'str'"), so this test deliberately bypasses it to exercise the codegen guard
 // that must hold even when the checker is out of the picture.
 //
-// Note `''` is a STR in nolang and `""` is a CHAR — the same mistake in real
+// Note an empty-str literal is spelled with two single quotes and a CHAR
+// literal with two double quotes — the same mistake in real
 // code is `s.replace-char('-', '*')` (correct: s.replace-char("-", "*")).
 func TestEmitLLVMRejectsStrIntoCharParam(t *testing.T) {
 	src := `take-char = (c char) (out char) {

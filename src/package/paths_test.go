@@ -13,8 +13,8 @@ func TestValidateSourcePathName(t *testing.T) {
 		"1-test.no", // 数字开头允许
 		".",
 		"example/test1/main.no",
-		"_tmp-vet-test/x.no",   // 領先底線是忽略標記；去掉首 '_' 後 tmp-vet-test 合法 → 通過
-		"_drafts/x.no",         // 領先底線 + drafts 合法 → 通過
+		"_tmp-vet-test/x.no", // 領先底線是忽略標記；去掉首 '_' 後 tmp-vet-test 合法 → 通過
+		"_drafts/x.no",       // 領先底線 + drafts 合法 → 通過
 	}
 	for _, p := range valid {
 		if err := ValidateSourcePathName(p); err != nil {
@@ -68,12 +68,12 @@ func TestIsIgnoredSourcePath(t *testing.T) {
 	}
 
 	notIgnored := []string{
-		"tests/jp7.no",      // 無底線
-		"tests/_.no",        // 檔名主體恰好是 "_"（視為空，不放行）
-		"tests/_/x.no",      // 段恰好是 "_"（視為空，不放行）
-		"_readme.md",        // 非 .no 檔
-		"src/std/vec.no",    // 正常檔名
-		"main.no",           // 正常檔名
+		"tests/jp7.no",       // 無底線
+		"tests/_.no",         // 檔名主體恰好是 "_"（視為空，不放行）
+		"tests/_/x.no",       // 段恰好是 "_"（視為空，不放行）
+		"_readme.md",         // 非 .no 檔
+		"src/std/vec.no",     // 正常檔名
+		"main.no",            // 正常檔名
 		"_tmp_vet_test/x.no", // 領先 '_' 但剩餘 tmp_vet_test 含底線 → 非法名，不忽略
 		"_tmp_vet_test/",     // 同上，目錄情形
 	}

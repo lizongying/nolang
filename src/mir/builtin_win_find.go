@@ -138,7 +138,7 @@ func (c *codegen) emitBuiltinWinFindNextFile(inst *Inst) error {
 	// strlen is already declared globally by codegen.go — re-declaring it here
 	// makes LLVM reject the module with "invalid redefinition of function".
 	slen := c.treg("wfn.slen")
-	c.sb.WriteString(fmt.Sprintf("  %s = call i64 @strlen(i8* %s)\n", slen, safe))
+	c.sb.WriteString(fmt.Sprintf("  %s = call i64 @%s(i8* %s)\n", slen, libcSizedName("strlen"), safe))
 	sreg := c.strLongFromBuffer(safe, slen)
 	if err := c.storeOptionFromPairStr(inst, sreg, okc); err != nil {
 		return err

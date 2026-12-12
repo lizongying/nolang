@@ -4673,7 +4673,7 @@ func (c *codegen) emitBuiltinWriteFile(inst *Inst) error {
 	}
 
 	c.decl("declare i32 @open(i8*, i32, i32)")
-	c.decl("declare i64 @write(i32, i8*, i64)")
+	c.decl(writeDecl())
 	c.decl("declare i32 @close(i32)")
 
 	// open(path, O_WRONLY|O_CREAT|O_TRUNC, 0644=420)
@@ -4695,7 +4695,7 @@ func (c *codegen) emitBuiltinWriteFile(inst *Inst) error {
 
 	// write(fd, data, len)
 	wr := c.treg("wf.wr")
-	c.sb.WriteString(fmt.Sprintf("  %s = call i64 @write(i32 %s, i8* %s, i64 %s)\n", wr, fd, dataPtrCast, wfLen))
+	c.sb.WriteString(fmt.Sprintf("  %s = call i64 @nolang_write(i32 %s, i8* %s, i64 %s)\n", wr, fd, dataPtrCast, wfLen))
 	// If open failed, use -1 for write result
 	wrSel := c.treg("wf.wrs")
 	c.sb.WriteString(fmt.Sprintf("  %s = select i1 %s, i64 %s, i64 -1\n", wrSel, openOk, wr))

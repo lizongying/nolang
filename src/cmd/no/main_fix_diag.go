@@ -13,8 +13,8 @@ import (
 	nbuild "github.com/lizongying/nolang/build"
 	"github.com/lizongying/nolang/checker"
 	"github.com/lizongying/nolang/i18n"
-	"github.com/lizongying/nolang/parser"
 	pkg "github.com/lizongying/nolang/package"
+	"github.com/lizongying/nolang/parser"
 )
 
 // fixEntry 是一條「可套用」修復與其歸屬診斷/檔案的綁定，便於分組與預覽。
@@ -333,8 +333,8 @@ func applyFixesToSource(content string, fixes []parser.DiagnosticFix) (string, e
 	starts := computeLineStarts(content)
 
 	type editKey struct {
-		s, e  int
-		snip  string
+		s, e int
+		snip string
 	}
 	seen := map[editKey]bool{}
 	var edits []fixEdit

@@ -32,16 +32,16 @@ main = () {
 // that ALLOCATES may hand back a value carrying cap == 0.
 //
 // @str_clone used to break that: for any non-null `data` it allocated len+1
-// bytes and returned cap = len, so cloning '' produced
+// bytes and returned cap = len, so cloning the empty string produced
 // `{0, 0, <fresh 16-byte block>}` — a heap block no @str_free would ever
-// release. @str_from_const had the same shape for the '' literal itself:
+// release. @str_from_const had the same shape for the empty-str literal itself:
 // `@nolang_rc_alloc(0)` -> a 16-byte block (32-byte malloc class) that leaked
 // once per evaluation in every program mentioning an empty string.
 //
 // Measured (leaks(1) on a 400k-iteration json parse loop): 25,867,365 leaked
 // blocks, all 32-byte mallocs. The §4.3 tier-2 `json_` rollout turned this from
 // a slow drip into the dominant cost, because every read of an owned `[]str`
-// leaf deep-clones the vec and `json-pool.strs` holds nothing but '' values:
+// leaf deep-clones the vec and `json-pool.strs` holds nothing but empty-str values:
 // json parse went 130.9 MB -> 170.2 MB @50k with the gate open. With the guard
 // in both helpers the same run is 8.6 MB @50k / 14.7 MB @100k.
 //

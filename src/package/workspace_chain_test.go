@@ -2,8 +2,8 @@ package pkg
 
 import (
 	"os"
-	"sort"
 	"path/filepath"
+	"sort"
 	"strings"
 	"testing"
 )

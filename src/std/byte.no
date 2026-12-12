@@ -86,8 +86,16 @@
 ; byte.pretty: 字面量風格的位元組，如 0x0a（小寫十六進制，固定兩位）。
 ; [pretty](#byte.pretty)
 byte.pretty = () (out str) {
-    b = .
-    one = [b]
+
+    ; 兩處型別標註都是必需的，不要依推斷刪掉：
+    ;   · `b = .` 的隱式接收者在前端是 DotExpression（不是 Identifier），
+    ;     registerInferredNonIntLet 的識別字別名分支接不到它，b 的型別不會
+    ;     登記進 varTypes；
+    ;   · 於是 `one = [b]` 的元素型別推成泛型 t，`one.to-hex-lower()` 解析到
+    ;     `[]t.to-hex-lower` 這個不存在的模板，報
+    ;     unknown callee []t.to-hex-lower in func byte.pretty [m1rcg000]。
+    b byte = .
+    one []byte = [b]
     out = '0x' - one.to-hex-lower()
 }
 

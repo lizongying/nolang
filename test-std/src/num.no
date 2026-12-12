@@ -89,7 +89,9 @@ t-sign = () {
     runner.f64-eq(s5, 0.0, 0.000001, 'sign(0.0) == 0.0')
 
     ; NaN：两个比较皆 false，故落入 else 分支得 0
-    nan = nz.div(nz)
+    ; `f64` 標註必需：未標註時 `nan` 的型別（來源是聯集方法 float.div）登記不下來，
+    ; sign(nan) 的聯集分派會落到整數分支，比較的是 double 的位模式，得 1 而非 0。
+    nan f64 = nz.div(nz)
     s6 f64 = sign(nan)
     runner.f64-eq(s6, 0.0, 0.000001, 'sign(nan) == 0.0')
 }

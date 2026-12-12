@@ -65,11 +65,11 @@ func TestNoTypeErrIsAccepted(t *testing.T) {
 // spelling and the message says so.
 func TestNoTypeBareNoRejected(t *testing.T) {
 	cases := map[string]string{
-		"local":       "x no\nprint('x')\n",
-		"parameter":   "f = (x no) () {\n    print('x')\n}\n",
-		"result":      "f = () (out no) {\n    out = nil\n}\n",
+		"local":        "x no\nprint('x')\n",
+		"parameter":    "f = (x no) () {\n    print('x')\n}\n",
+		"result":       "f = () (out no) {\n    out = nil\n}\n",
 		"struct field": "s {\n    f no,\n}\nprint('x')\n",
-		"slice elem":  "v []no\nprint('x')\n",
+		"slice elem":   "v []no\nprint('x')\n",
 	}
 	for name, src := range cases {
 		t.Run(name, func(t *testing.T) {

@@ -149,7 +149,10 @@ main = () () {
 	if helperBody == "" {
 		t.Fatalf("@%s must be defined in a module that divides on the plain-int path:\n%s", helper, ll)
 	}
-	if !strings.Contains(helperBody, "call i64 @write(i32 2,") {
+	// The write goes through @nolang_write: the overflow shims keep every call
+	// site on one symbol so the same body serves wasm32, where libc's size_t is
+	// 32-bit (see libcSizedName in platform.go).
+	if !strings.Contains(helperBody, "call i64 @nolang_write(i32 2,") {
 		t.Errorf("@%s must write its diagnostic to stderr (fd 2):\n%s", helper, helperBody)
 	}
 	if !strings.Contains(ll, "@nolang_msg_div_zero") {

@@ -137,7 +137,12 @@ t-extract = () {
         0x0b, 0x0b, 0x0b, 0x0b, 0x0b, 0x0b,
     ]
     prk = hkdf.hkdf-extract(salt, ikm)
-    pv = [
+
+    ; `[]byte` 標註必需：元素是「呼叫結果的索引讀取」（`prk[0]`，prk 來自
+    ; hkdf.hkdf-extract），未標註時元素型別推斷落回 i64 → bhex 收到 `[]i64`
+    ; 報 6fgg3htw（expected '[]byte', got '[]i64'）。標註讓 typeHint 的
+    ; `[]byte` 決定元素型別。
+    pv []byte = [
         prk[0],
         prk[1],
         prk[2],

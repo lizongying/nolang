@@ -13,7 +13,7 @@ import (
 //
 // 已有的三道門禁分別比對 HIR（parser 包）、MIR（mir 包）、檢查器診斷
 // （parser/dump 包）。這一道補上 codegen：MIR 相同仍不代表 LLVM IR 相同
-//（暫存分配、option wrap/unwrap 的指令選擇、drop 插入點都在這之後）。
+// （暫存分配、option wrap/unwrap 的指令選擇、drop 插入點都在這之後）。
 //
 // 走 `(*Transpiler).Compile`（與 `no build` 同一條管線），不需要外部 LLVM
 // 工具鏈，也不必改任何生產程式碼來暴露開關——開關是 parser 的 package var，

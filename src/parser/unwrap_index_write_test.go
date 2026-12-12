@@ -238,7 +238,8 @@ idx-rhs-field.get = (i i64) (r ?i64) {
 
 // REGRESSION GUARD (2026-11-07): `h ?= .field[i].to-lower()` must propagate
 // the option from the CHAIN ROOT index, then apply the method to `it` — with
-// no `h str = ''` pre-declaration. SplitIndexReceiverChain splits the chain;
+// no pre-declared `h str` holding an empty string. SplitIndexReceiverChain
+// splits the chain;
 // lowerUnwrapAssign uses the root as the option RHS and rebuilds the ok arm as
 // `it.to-lower()`.
 func TestUnwrapAssignIndexReceiverChain(t *testing.T) {

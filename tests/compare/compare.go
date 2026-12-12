@@ -19,28 +19,28 @@ import (
 
 func main() {
 	// ===== 雜湊函數 =====
-	testCRC32("",          `crc32("")`)
-	testCRC32("hello",     `crc32("hello")`)
+	testCRC32("", `crc32("")`)
+	testCRC32("hello", `crc32("hello")`)
 	testCRC32("The quick brown fox jumps over the lazy dog", `crc32("fox")`)
 
-	testFNVa("",           `fnv1a32("")`)
-	testFNVa("hello",      `fnv1a32("hello")`)
+	testFNVa("", `fnv1a32("")`)
+	testFNVa("hello", `fnv1a32("hello")`)
 	testFNVa("The quick brown fox jumps over the lazy dog", `fnv1a32("fox")`)
 
-	testMD5("",            `md5("")`)
-	testMD5("hello",       `md5("hello")`)
+	testMD5("", `md5("")`)
+	testMD5("hello", `md5("hello")`)
 	testMD5("The quick brown fox jumps over the lazy dog", `md5("fox")`)
 
-	testSHA1("",           `sha1("")`)
-	testSHA1("hello",      `sha1("hello")`)
+	testSHA1("", `sha1("")`)
+	testSHA1("hello", `sha1("hello")`)
 	testSHA1("The quick brown fox jumps over the lazy dog", `sha1("fox")`)
 
-	testSHA256("",         `sha256("")`)
-	testSHA256("hello",    `sha256("hello")`)
+	testSHA256("", `sha256("")`)
+	testSHA256("hello", `sha256("hello")`)
 	testSHA256("The quick brown fox jumps over the lazy dog", `sha256("fox")`)
 
-	testSHA512("",         `sha512("")`)
-	testSHA512("hello",    `sha512("hello")`)
+	testSHA512("", `sha512("")`)
+	testSHA512("hello", `sha512("hello")`)
 	testSHA512("The quick brown fox jumps over the lazy dog", `sha512("fox")`)
 
 	// ===== SHA-256 壓縮函數（zero block）=====

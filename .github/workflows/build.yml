@@ -372,11 +372,15 @@ jobs:
         # C API 預設開啟，且連結交給 zig cc（自帶 clang + lld + libc）：
         # 全程不需要系統 LLVM / clang / linker。
         # 跳過 cross-windows：Linux runner 無法執行 .exe（can_run: false）。
+        # 2026-12-12：本组四个步骤原来的目标 tests/heap.no 已于 2026-11-09 合并改名为
+        # tests/memory.no（heap.no 内容整体并入），旧路径不存在，自那天起全部红在
+        # "no such file or directory"。改回现名后语义不变（仍是 std/heap 的
+        # push/pop 校验程序），只是路径对齐。
         if: matrix.can_run != false
         shell: bash
         run: |
           BIN="./bin/no-llvm${{ matrix.ext }}"
-          "$BIN" build -cc zig -o /tmp/embedded-smoke${{ matrix.ext }} tests/heap.no
+          "$BIN" build -cc zig -o /tmp/embedded-smoke${{ matrix.ext }} tests/memory.no
           /tmp/embedded-smoke${{ matrix.ext }}
 
       - name: Verify the fallback switch still works
@@ -384,7 +388,7 @@ jobs:
         shell: bash
         run: |
           BIN="./bin/no-llvm${{ matrix.ext }}"
-          NOLANG_LLVM_CAPI=0 "$BIN" build -cc zig -o /tmp/embedded-fallback${{ matrix.ext }} tests/heap.no
+          NOLANG_LLVM_CAPI=0 "$BIN" build -cc zig -o /tmp/embedded-fallback${{ matrix.ext }} tests/memory.no
           /tmp/embedded-fallback${{ matrix.ext }}
 
       - name: Built-in LLVM skips LLVM/clang toolchain detection
@@ -396,7 +400,7 @@ jobs:
         shell: bash
         run: |
           BIN="./bin/no-llvm${{ matrix.ext }}"
-          "$BIN" build -cc no-such-cc -o /tmp/embedded-nodetect${{ matrix.ext }} tests/heap.no
+          "$BIN" build -cc no-such-cc -o /tmp/embedded-nodetect${{ matrix.ext }} tests/memory.no
           /tmp/embedded-nodetect${{ matrix.ext }}
 
       - name: Cross-compile smoke test (non-host arch)
@@ -411,7 +415,7 @@ jobs:
         run: |
           BIN="./bin/no-llvm${{ matrix.ext }}"
           OUT="/tmp/embedded-cross-aarch64"
-          "$BIN" build -cc zig -target aarch64-linux-gnu -o "$OUT" tests/heap.no
+          "$BIN" build -cc zig -target aarch64-linux-gnu -o "$OUT" tests/memory.no
           [ -s "$OUT" ] || { echo "::error::cross-compiled output is empty"; exit 1; }
           echo "cross-compiled aarch64-linux-gnu: $(wc -c < "$OUT") bytes"
 
@@ -511,12 +515,16 @@ jobs:
       - name: Build & smoke the LLVM C API binary (cgo path)
         # 動態鏈接的 no-capi：確保 cgo / LLVM C API 代碼不會在 PR 裡悄悄編譯不過
         # 或退化。（靜態內置 LLVM 的變體只在 tag 時構建，見 build-llvm-variants。）
+        # 冒烟目标用 tests/memory.no：旧 tests/heap.no 已于 2026-11-09 合并改名。
         run: |
           make no-capi
-          NOLANG_LLVM_CAPI=1 ./bin/no-capi build -cc zig -o /tmp/capi-smoke tests/heap.no
+          NOLANG_LLVM_CAPI=1 ./bin/no-capi build -cc zig -o /tmp/capi-smoke tests/memory.no
           /tmp/capi-smoke
 
       - name: Build and run test-wasi-hello
+        # 2026-12-12：tests/wasi-hello.no 在 2026-11-09 的合并提交里被直接删除（它只有
+        # 一行 print，没有同类文件可并入），路径失效使本步骤红了一个月。文件已按原文
+        # 恢复（仍是 "Hello, WASI!" 的单行验证）。
         run: |
           ./bin/no build -cc zig -target wasm32-wasi -o /tmp/hello.wasm tests/wasi-hello.no
           output=$(wasmtime run /tmp/hello.wasm)
@@ -531,10 +539,13 @@ jobs:
           ./bin/no build -cc zig -target wasm32-wasi -o /tmp/fib.wasm tests/wasi-fib.no
           output=$(wasmtime run /tmp/fib.wasm)
           echo "Output: $output"
-          # Verify fib-loop results (recursion has a known compiler bug, see test file)
+          # 2026-12-12：wasm32 的入口符號 / size_t 寬度 / signal 三處修好後，
+          # 連 fib-rec 也正確（此前檔案註解記錄它輸出 20）。三個值一起斷言，
+          # 這樣任何一層 wasm ABI 回退都會讓本步驟失敗，而不是只抓迴圈版本。
           echo "$output" | grep -q "fib-loop(10) = 55" || (echo "ERROR: fib-loop(10) mismatch" && exit 1)
           echo "$output" | grep -q "fib-loop(30) = 832040" || (echo "ERROR: fib-loop(30) mismatch" && exit 1)
-          echo "All fib-loop checks passed"
+          echo "$output" | grep -q "fib-rec(20) = 6765" || (echo "ERROR: fib-rec(20) mismatch" && exit 1)
+          echo "All fib checks passed"
 
       - name: Setup Node.js
         uses: actions/setup-node@v7
@@ -638,7 +649,16 @@ jobs:
       - name: Corpus build smoke (representative programs)
         # 代表性子集（均已本地验证可编译通过，且不传递依赖会触发 set.no 的 pre-existing 硬错）。
         # 完整语料（tests/ 527 文件）build 冒烟过重，按需后续可拆出 nightly 作业。
+        #
+        # 2026-12-12：下面三个路径在 2026-11-09 的测试合并里被改名/并入
+        #   tests/safe-index-containers.no -> tests/index.no
+        #   tests/heap.no                 -> tests/memory.no
+        #   tests/match-it-scope.no       -> tests/match.no
+        # 列表没跟着更新，本闸自那天起一直红在第一个缺失路径上（子集之外的文件从没被
+        # 检查过）。改法不只是换名字：先逐个查存在性再 build，路径再漂移时一次列出
+        # **所有**失配项，而不是把后面的项掩盖掉。
         run: |
+          missing=0
           for f in \
             example/test1 \
             example/test2 \
@@ -647,13 +667,22 @@ jobs:
             tests/str.no \
             tests/json.no \
             tests/option.no \
-            tests/safe-index-containers.no \
-            tests/heap.no \
-            tests/match-it-scope.no; do
+            tests/index.no \
+            tests/memory.no \
+            tests/match.no; do
+            if [ ! -e "$f" ]; then
+              echo "::error::corpus smoke: '$f' does not exist (stale after a tests/ rename?)"
+              missing=$((missing + 1))
+              continue
+            fi
             echo "::group::build $f"
             ./bin/no build "$f" || exit 1
             echo "::endgroup::"
           done
+          if [ "$missing" -gt 0 ]; then
+            echo "::error::$missing corpus smoke path(s) missing"
+            exit 1
+          fi
 
       - name: Build self-hosted compiler (regression gate)
         # 釘住「no 能編譯 compiler/」本身。2026-10-13 的 762ea045 曾讓 ps.no 構建失敗

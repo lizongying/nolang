@@ -35,14 +35,14 @@ func TestIsPathIgnored(t *testing.T) {
 		isDir bool
 		want  bool
 	}{
-		{mustPath("tmp"), true, true},                         // 暫存目錄本身
-		{mustPath("tmp", "a", "t.no"), false, true},            // tmp 下的檔案
-		{mustPath("dist"), true, true},                         // 目錄專用規則命中目錄
-		{mustPath("app.log"), false, true},                     // *.log glob
-		{mustPath("keep.log"), false, false},                   // !keep.log 重新納入
-		{mustPath("nogit", "tmp-x.no"), false, true},           // 錨定含 / 的規則
-		{mustPath("nogit", "index.no"), false, false},          // 未命中
-		{mustPath("src", "main.no"), false, false},             // 正常源碼
+		{mustPath("tmp"), true, true},                 // 暫存目錄本身
+		{mustPath("tmp", "a", "t.no"), false, true},   // tmp 下的檔案
+		{mustPath("dist"), true, true},                // 目錄專用規則命中目錄
+		{mustPath("app.log"), false, true},            // *.log glob
+		{mustPath("keep.log"), false, false},          // !keep.log 重新納入
+		{mustPath("nogit", "tmp-x.no"), false, true},  // 錨定含 / 的規則
+		{mustPath("nogit", "index.no"), false, false}, // 未命中
+		{mustPath("src", "main.no"), false, false},    // 正常源碼
 	}
 	for _, c := range cases {
 		if got := isPathIgnored(files, c.path, c.isDir); got != c.want {

@@ -41,12 +41,19 @@ func isSingleLowerVar(s string) bool {
 	return c >= 'a' && c <= 'z'
 }
 
-// sliceTemplateVarName 回傳結構體欄位中出現的「單一元素型別變數」名稱。
+// sliceTemplateVarName 回傳結構體欄位中出現的「單一元素型別變數」名稱；是切片欄位
+// 泛型模板時給出該變數名，否則回傳空字串。
 // 判定：某欄位型別為 slice/array/option 包裝的、名稱為單一拉丁小寫字母的
 // NamedType（t/v/k/e）。出現恰好一個不同型別變數時回傳其名；多個則回傳空字串
 // （本 pass 只支援單一元素型別；map 的 K/V 由 monomorphizeGenericStructs 處理）。
 // 名稱以 "-tmpl" 結尾者一律回傳空字串，交還給 map 路徑。
-func sliceTemplateVarName(sd *parser.StructDefinition) string {
+//
+// declared 是程式裡宣告過的型別名集合：單字母欄位型別**本身是已宣告的 struct** 時
+// （`p { x i64 }` + `wrap3 { one p }`）它是具體型別，不是型別變數 —— 否則 wrap3 會被
+// 當成模板，沒有工廠呼叫就被 removeSliceTemplates 整條刪掉，之後對 wrap3 的每個引用
+// 都變成 `unknown type 'wrap3'`。判定尺子與 dropShadowedImplicitGenerics 一致
+// （已宣告型別優先），見 implicit_generics.go。
+func sliceTemplateVarName(sd *parser.StructDefinition, declared map[string]bool) string {
 	if strings.HasSuffix(sd.Name, "-tmpl") {
 		return ""
 	}
@@ -59,7 +66,11 @@ func sliceTemplateVarName(sd *parser.StructDefinition) string {
 		}
 	}
 	for _, f := range sd.Fields {
-		add(typeVarOfSliceElem(f.Type))
+		v := typeVarOfSliceElem(f.Type)
+		if declared[v] {
+			continue
+		}
+		add(v)
 	}
 	if len(order) != 1 {
 		return ""
@@ -108,10 +119,10 @@ func bareStructName(name string) string {
 
 // sliceTemplate 記錄一個待單態化的切片欄位泛型結構體及其方法與工廠呼叫點。
 type sliceTemplate struct {
-	sd      *parser.StructDefinition
-	varName string // 元素型別變數名，如 "t"
-	bare    string // 去掉模組前綴的型別名，如 "heap"
-	methods []*parser.FunctionDefinition
+	sd       *parser.StructDefinition
+	varName  string // 元素型別變數名，如 "t"
+	bare     string // 去掉模組前綴的型別名，如 "heap"
+	methods  []*parser.FunctionDefinition
 	suffixes map[string]bool // 方法最後段名集合（init/push/pop/...）
 }
 
@@ -123,10 +134,11 @@ func monomorphizeSliceStructs(program *parser.Program, varTypes map[string]strin
 	}
 
 	// 1. 收集切片欄位泛型模板（依裸名索引）。
+	declared := declaredTypeNamesOf(program)
 	templates := make(map[string]*sliceTemplate)
 	for _, stmt := range program.Statements {
 		if sd, ok := stmt.(*parser.StructDefinition); ok {
-			vn := sliceTemplateVarName(sd)
+			vn := sliceTemplateVarName(sd, declared)
 			if vn == "" {
 				continue
 			}
@@ -488,10 +500,11 @@ func retypesFactoryLets(stmt parser.Statement, byCall map[*parser.CallExpression
 
 // removeSliceTemplates 從程式中移除所有匹配的切片模板結構體與其模板方法。
 func removeSliceTemplates(program *parser.Program, templates map[string]*sliceTemplate) {
+	declared := declaredTypeNamesOf(program)
 	filtered := make([]parser.Statement, 0, len(program.Statements))
 	for _, stmt := range program.Statements {
 		if sd, ok := stmt.(*parser.StructDefinition); ok {
-			if templates[bareStructName(sd.Name)] != nil && sliceTemplateVarName(sd) != "" {
+			if templates[bareStructName(sd.Name)] != nil && sliceTemplateVarName(sd, declared) != "" {
 				continue
 			}
 		}

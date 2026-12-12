@@ -323,7 +323,7 @@ declare void @llvm.trap()
 define void @nolang_chan_panic() {
 entry:
   %p = getelementptr inbounds [41 x i8], [41 x i8]* @nolang_chan_msg_send, i64 0, i64 0
-  %n = call i64 @write(i32 2, i8* %p, i64 40)
+  %n = call i64 @nolang_write(i32 2, i8* %p, i64 40)
   call void @llvm.trap()
   unreachable
 }

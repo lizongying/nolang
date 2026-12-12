@@ -3444,6 +3444,116 @@ func isFixedArrayAnnotation(t parser.Type) bool {
 	return false
 }
 
+// annotationPinsUnionResult 報告「標註正在把聯集別名的結果釘成具體型別」。
+//
+// 典型形態是 `inf f64 = one.div(zero)`：`float.div` 在 std 宣告的回傳型別是
+// 聯集別名 `float`（`float = f32 | f64`），而 inferExprType 會按**接收者的
+// 具體型別**把結果升級成 `f64`，於是「標註 == 推斷」成立、tcpoxtfd 報冗餘、
+// `no fmt` 把 `f64` 刪掉。但 codegen 側的聯集方法分派一旦拿不到接收者型別，
+// 就退回非單態化的具體名 `f64.is-inf`（std 只定義了聯集方法 `float.is-inf`），
+// 直接 unknown callee f64.is-inf [m1rcg000]；`sign(nan)` 還會落到整數分支，
+// 比較 double 的位模式而得 1（test-std/src/num.no 的 sign(nan) == 0.0 即此）。
+//
+// 判準刻意只看宣告：接收者型別已知時，取「精確鍵的方法簽名」與「接收者所屬
+// union 別名上的方法簽名」兩者之一，只要宣告的回傳型別與標註不同就視為單態化
+// 釘——相等時（如 `m ?i64 = mw._mod-i64(…)`）標註仍是單純重複，照舊報冗餘。
+// 接收者型別未知時一律回 false（寧可漏報，不可誤報），維持既有行為。
+func annotationPinsUnionResult(value parser.Expression, varTypes map[string]string, annotatedType string) bool {
+	if value == nil || annotatedType == "" || varTypes == nil {
+		return false
+	}
+	call, ok := value.(*parser.CallExpression)
+	if !ok || call.Function == nil {
+		return false
+	}
+	dot, ok := call.Function.(*parser.DotExpression)
+	if !ok || dot.Receiver == nil || dot.Property == "" {
+		return false
+	}
+	recv, ok := dot.Receiver.(*parser.Identifier)
+	if !ok {
+		return false
+	}
+	recvType := strings.TrimPrefix(strings.TrimPrefix(varTypes[recv.Value], "?"), "%")
+	if recvType == "" {
+		return false
+	}
+	if rs := stdCallResultTypes(value, varTypes); len(rs) > 0 {
+		return rs[0] != "" && rs[0] != annotatedType
+	}
+	for _, union := range unionAliasesForConcrete(recvType) {
+		if r := stdMethodDeclaredResult(union, dot.Property); r != "" {
+			return r != annotatedType
+		}
+	}
+	return false
+}
+
+// unionMembersIndex 是「具體型別 → 包含它的 std union 別名」的懶建反向索引
+// （`f64 → ["float", "num"]`）。用途見 annotationPinsUnionResult：聯集方法
+// 綁在別名上（float.div），具體型別上的同名鍵（f64.div）並不存在。
+var (
+	unionMembersOnce  sync.Once
+	unionMembersIndex map[string][]string
+)
+
+func unionAliasesForConcrete(concrete string) []string {
+	if concrete == "" {
+		return nil
+	}
+	unionMembersOnce.Do(func() {
+		unionMembersIndex = make(map[string][]string)
+		for name, ta := range CollectStdUnionAliases() {
+			if ta == nil || ta.Union == nil {
+				continue
+			}
+			for _, mt := range ta.Union.Types {
+				if mt == nil {
+					continue
+				}
+				key := mt.String()
+				if key == "" || key == name {
+					continue
+				}
+				unionMembersIndex[key] = append(unionMembersIndex[key], name)
+			}
+		}
+	})
+	return unionMembersIndex[concrete]
+}
+
+// stdMethodDeclaredResult 回傳 `prefix.method` 在 std 方法簽名表裡宣告的第一個
+// 回傳型別；查不到、或該鍵被多個模組的同名結構體方法佔用（不可信）時回 ""。
+//
+// 與 stdCallResultTypes 共用同一批表與同一條「寧可漏報」邊界，差別只在於鎖定
+// 哪個前綴（這裡由呼叫端指定 union 別名，而不是接收者型別）。
+func stdMethodDeclaredResult(prefix, method string) string {
+	if prefix == "" || method == "" || StdSigKey == "" {
+		return ""
+	}
+	if stdSigsCache == nil && stdMethodSigsCache == nil {
+		CollectStdModuleSignatures()
+		if stdSigsCache == nil && stdMethodSigsCache == nil {
+			return ""
+		}
+	}
+	key := prefix + "." + method
+	if structMethodIsAmbiguous(key) {
+		return ""
+	}
+	for _, table := range []map[string]StdSigEntry{stdMethodSigsCache, stdSigsCache} {
+		entry, ok := table[key]
+		if !ok || len(entry.Results) == 0 {
+			continue
+		}
+		if r := entry.Results[0]; r != "" && mentionsTypeVar(r) {
+			return "" // 泛型未綁定：不猜
+		}
+		return entry.Results[0]
+	}
+	return ""
+}
+
 // isMapLiteralValue reports whether e is a map literal (`{ 'k': v, ... }`).
 //
 // Same reasoning as isFixedArrayAnnotation: the annotation is what makes the
@@ -3536,7 +3646,7 @@ func checkRedundantTypeInStmt(sem *parser.SemanticContext, stmt parser.Statement
 			// 欄位讀取右值同理：標註是下游 `i + N` 是否產生 `?T` 的開關（見
 			// isFieldAccessValue），刪掉會把 yaml.parse 改成死循環。
 			if !isFixedArrayAnnotation(s.Type) && !isMapLiteralValue(s.Value) &&
-				!isFieldAccessValue(s.Value) {
+				!isFieldAccessValue(s.Value) && !annotationPinsUnionResult(s.Value, varTypes, annotatedType) {
 				inferredType := inferExprType(s.Value, varTypes, validationFuncTypes, "")
 				if inferredType == "" {
 					// 單檔解析（預設 `no fmt` / 單檔 vet）沒有合併 std 模組：跨模組

@@ -15,7 +15,9 @@ func TestS3Probe(t *testing.T) {
 	la, lb := strings.Split(a, "\n"), strings.Split(b, "\n")
 	fmt.Printf("shipped=%d target=%d\n", len(la), len(lb))
 	n := len(la)
-	if len(lb) < n { n = len(lb) }
+	if len(lb) < n {
+		n = len(lb)
+	}
 	shown := 0
 	for i := 0; i < n && shown < 10; i++ {
 		if la[i] != lb[i] {

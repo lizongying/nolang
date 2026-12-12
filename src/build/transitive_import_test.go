@@ -64,13 +64,13 @@ func TestTransitiveImportLLVM(t *testing.T) {
 	}
 	if err := os.WriteFile(filepath.Join(deepDir, "dep.no"),
 		[]byte("deep-fn = (x i64) (r i64) {\n"+
-		"    #{overflow=wrap}\n"+
-		"    k = x + 100\n"+
-		"    k: {\n"+
-		"        ok -> r = it\n"+
-		"        ->\n"+
-		"    }\n"+
-		"}\n"), 0644); err != nil {
+			"    #{overflow=wrap}\n"+
+			"    k = x + 100\n"+
+			"    k: {\n"+
+			"        ok -> r = it\n"+
+			"        ->\n"+
+			"    }\n"+
+			"}\n"), 0644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -130,13 +130,13 @@ func TestTransitiveImportJS(t *testing.T) {
 	}
 	if err := os.WriteFile(filepath.Join(deepDir, "dep.no"),
 		[]byte("deep-fn = (x i64) (r i64) {\n"+
-		"    #{overflow=wrap}\n"+
-		"    k = x + 100\n"+
-		"    k: {\n"+
-		"        ok -> r = it\n"+
-		"        ->\n"+
-		"    }\n"+
-		"}\n"), 0644); err != nil {
+			"    #{overflow=wrap}\n"+
+			"    k = x + 100\n"+
+			"    k: {\n"+
+			"        ok -> r = it\n"+
+			"        ->\n"+
+			"    }\n"+
+			"}\n"), 0644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -228,13 +228,13 @@ func TestTransitiveImportThreeLevels(t *testing.T) {
 	// c.no — deepest module (3 hops from main)
 	if err := os.WriteFile(filepath.Join(tmpDir, "c.no"),
 		[]byte("level3-fn = (x i64) (r i64) {\n"+
-		"    #{overflow=wrap}\n"+
-		"    k = x + 300\n"+
-		"    k: {\n"+
-		"        ok -> r = it\n"+
-		"        ->\n"+
-		"    }\n"+
-		"}\n"), 0644); err != nil {
+			"    #{overflow=wrap}\n"+
+			"    k = x + 300\n"+
+			"    k: {\n"+
+			"        ok -> r = it\n"+
+			"        ->\n"+
+			"    }\n"+
+			"}\n"), 0644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -278,11 +278,11 @@ func TestTransitiveImportThreeLevels(t *testing.T) {
 
 // TestTransitiveImportDiamond verifies a diamond dependency graph:
 //
-//     main.no
-//    /        \
-//  left.no   right.no
-//    \        /
-//     shared.no
+//	   main.no
+//	  /        \
+//	left.no   right.no
+//	  \        /
+//	   shared.no
 //
 // Both left and right import shared. The shared module must be loaded
 // exactly once (dedup) and its functions must be available.
@@ -387,13 +387,13 @@ func TestTransitiveImportEntryUsesDeepFn(t *testing.T) {
 	// c.no — defines c-fn
 	if err := os.WriteFile(filepath.Join(tmpDir, "c.no"),
 		[]byte("c-fn = (x i64) (r i64) {\n"+
-		"    #{overflow=wrap}\n"+
-		"    k = x + 1\n"+
-		"    k: {\n"+
-		"        ok -> r = it\n"+
-		"        ->\n"+
-		"    }\n"+
-		"}\n"), 0644); err != nil {
+			"    #{overflow=wrap}\n"+
+			"    k = x + 1\n"+
+			"    k: {\n"+
+			"        ok -> r = it\n"+
+			"        ->\n"+
+			"    }\n"+
+			"}\n"), 0644); err != nil {
 		t.Fatal(err)
 	}
 

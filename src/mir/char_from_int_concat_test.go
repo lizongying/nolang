@@ -16,9 +16,9 @@ import (
 // `'ab-' - c` produced "ab-65" instead of "abA".
 func TestCharVarFromIntUsesStrFromCp(t *testing.T) {
 	cases := map[string]string{
-		"i64-var":    "x = 65\n  c char = x",
-		"int-lit":    "c char = 65",
-		"byte-var":   "b byte = 65\n  c char = b",
+		"i64-var":     "x = 65\n  c char = x",
+		"int-lit":     "c char = 65",
+		"byte-var":    "b byte = 65\n  c char = b",
 		"masked-expr": "n = 65\n  c char = n & 255",
 	}
 	for name, decl := range cases {

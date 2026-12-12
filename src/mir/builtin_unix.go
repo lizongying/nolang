@@ -59,7 +59,7 @@ func (c *codegen) emitUnixSockaddr(pathPtr string) (addrp, addrLen, tooLong stri
 	// strlen is already declared globally by codegen.go — re-declaring it here
 	// makes clang reject the module with "invalid redefinition of function".
 	plen := c.treg("ux.plen")
-	c.sb.WriteString(fmt.Sprintf("  %s = call i64 @strlen(i8* %s)\n", plen, pathPtr))
+	c.sb.WriteString(fmt.Sprintf("  %s = call i64 @%s(i8* %s)\n", plen, libcSizedName("strlen"), pathPtr))
 
 	tooLong = c.treg("ux.toolong")
 	c.sb.WriteString(fmt.Sprintf("  %s = icmp ugt i64 %s, %d\n", tooLong, plen, unixMaxPath))

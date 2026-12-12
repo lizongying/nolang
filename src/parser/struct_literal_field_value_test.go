@@ -24,10 +24,10 @@ import (
 //	P { name: 'x'  items: [1] }   ; used to work (first field is a literal)
 func TestStructLiteralFirstFieldValueShapes(t *testing.T) {
 	cases := []struct {
-		name     string
-		fieldTy  string
-		value    string
-		prelude  string
+		name    string
+		fieldTy string
+		value   string
+		prelude string
 	}{
 		{"array_literal", "[]i64", "[1, 2, 3]", ""},
 		{"float", "f64", "1.5", ""},

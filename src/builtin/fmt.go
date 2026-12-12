@@ -82,4 +82,3 @@ func init() {
 		ForwardFunc:  "eprintf",
 	})
 }
-

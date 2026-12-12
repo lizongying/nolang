@@ -33,8 +33,8 @@ func init() {
 	// argument is the offset. Type inference determines the return type
 	// (u16/u32/u64) from the method name.
 	loadSpecs := []struct {
-		name     string
-		retType  parser.Type
+		name      string
+		retType   parser.Type
 		retNolang string
 	}{
 		{"load-le-u16", parser.TypeU16, "u16"},

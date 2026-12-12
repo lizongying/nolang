@@ -35,22 +35,22 @@ func TestFixMatchArmsInFile(t *testing.T) {
 	}{
 		{
 			name: "missing nil and err",
-			src: "main = () {\n    v = get-v()\n    v: {\n        ok -> print(v)\n    }\n}\n" + optSrc,
+			src:  "main = () {\n    v = get-v()\n    v: {\n        ok -> print(v)\n    }\n}\n" + optSrc,
 			want: "main = () {\n    v = get-v()\n    v: {\n        ok -> print(v)\n\n        nil -> print('nil')\n\n        err -> print('err')\n    }\n}\n" + optSrc,
 		},
 		{
 			name: "missing err only",
-			src: "main = () {\n    v = get-v()\n    v: {\n        ok -> print(v)\n\n        nil -> print('nil')\n    }\n}\n" + optSrc,
+			src:  "main = () {\n    v = get-v()\n    v: {\n        ok -> print(v)\n\n        nil -> print('nil')\n    }\n}\n" + optSrc,
 			want: "main = () {\n    v = get-v()\n    v: {\n        ok -> print(v)\n\n        nil -> print('nil')\n\n        err -> print('err')\n    }\n}\n" + optSrc,
 		},
 		{
 			name: "nested match keeps its own indentation",
-			src: "main = () {\n    v = get-v()\n    v: {\n        ok -> {\n            w = get-v()\n            w: {\n                ok -> print(w)\n            }\n        }\n    }\n}\n" + optSrc,
+			src:  "main = () {\n    v = get-v()\n    v: {\n        ok -> {\n            w = get-v()\n            w: {\n                ok -> print(w)\n            }\n        }\n    }\n}\n" + optSrc,
 			want: "main = () {\n    v = get-v()\n    v: {\n        ok -> {\n            w = get-v()\n            w: {\n                ok -> print(w)\n\n                nil -> print('nil')\n\n                err -> print('err')\n            }\n        }\n\n        nil -> print('nil')\n\n        err -> print('err')\n    }\n}\n" + optSrc,
 		},
 		{
 			name: "tab indentation is preserved",
-			src: "main = () {\n\tv = get-v()\n\tv: {\n\t\tok -> print(v)\n\t}\n}\n" + optSrc,
+			src:  "main = () {\n\tv = get-v()\n\tv: {\n\t\tok -> print(v)\n\t}\n}\n" + optSrc,
 			want: "main = () {\n\tv = get-v()\n\tv: {\n\t\tok -> print(v)\n\n\t\tnil -> print('nil')\n\n\t\terr -> print('err')\n\t}\n}\n" + optSrc,
 		},
 	}

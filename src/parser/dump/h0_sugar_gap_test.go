@@ -337,15 +337,15 @@ func TestH0DropsNothingUnknown(t *testing.T) {
 			}
 		}
 
-	if sh.name == "sugar" {
-		t.Logf("%s shape: %d programs, %d KUnknown nodes, drop set %v; "+
-			"the shape contained %d SurfaceMatch nodes, all lowered (non-vacuity: "+
-			"a corpus with 0 matches would make \"0 drops\" meaningless)",
-			sh.name, compared, total, keysOfInt(dropped), sugarNodes)
-	} else {
-		t.Logf("%s shape: %d programs, %d KUnknown nodes, drop set %v",
-			sh.name, compared, total, keysOfInt(dropped))
-	}
+		if sh.name == "sugar" {
+			t.Logf("%s shape: %d programs, %d KUnknown nodes, drop set %v; "+
+				"the shape contained %d SurfaceMatch nodes, all lowered (non-vacuity: "+
+				"a corpus with 0 matches would make \"0 drops\" meaningless)",
+				sh.name, compared, total, keysOfInt(dropped), sugarNodes)
+		} else {
+			t.Logf("%s shape: %d programs, %d KUnknown nodes, drop set %v",
+				sh.name, compared, total, keysOfInt(dropped))
+		}
 	}
 }
 

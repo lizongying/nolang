@@ -16,6 +16,11 @@ import (
 
 // monomorphizeGenerics 對泛型函數進行單態化
 func monomorphizeGenerics(program *parser.Program, varTypes map[string]string, typeOwner map[string]string) {
+	// 先解掉「隱式泛型 vs 同名已宣告型別」的衝突。不做這一步，結果位置寫單字母
+	// 型別名的函式（`mk = (n i64) (out p)`、`p` 是同檔宣告的 struct）會被當成
+	// 泛型模板：結果位沒有實參可推斷 ⇒ 永不具現化 ⇒ 被下面的過濾步整條刪掉，
+	// 呼叫點只剩 `unknown callee mk`。見 implicit_generics.go。
+	dropShadowedImplicitGenerics(program)
 	// 收集所有泛型函數定義
 	genericFns := make(map[string]*parser.FunctionDefinition)
 	for _, stmt := range program.Statements {

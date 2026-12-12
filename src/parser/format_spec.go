@@ -23,15 +23,15 @@ type FormatSegment struct {
 
 // FormatSpec 表示解析后的格式规格
 type FormatSpec struct {
-	Fill      byte  // 填充字符（0 表示未设置）
-	Align     byte  // '<', '>', '=', '^'（0 表示默认）
-	Sign      byte  // '+', '-', ' '（0 表示默认 '-'）
-	AltForm   bool  // '#' 标志
-	ZeroPad   bool  // '0' 标志
-	Width     int   // 最小字段宽度（0 表示无宽度）
-	Grouping  byte  // '_' 或 ','（0 表示无分组）
-	Precision int   // 精度（-1 表示无精度）
-	Type      byte  // 类型字符（0 表示默认）
+	Fill      byte // 填充字符（0 表示未设置）
+	Align     byte // '<', '>', '=', '^'（0 表示默认）
+	Sign      byte // '+', '-', ' '（0 表示默认 '-'）
+	AltForm   bool // '#' 标志
+	ZeroPad   bool // '0' 标志
+	Width     int  // 最小字段宽度（0 表示无宽度）
+	Grouping  byte // '_' 或 ','（0 表示无分组）
+	Precision int  // 精度（-1 表示无精度）
+	Type      byte // 类型字符（0 表示默认）
 }
 
 // ParseFormatString 解析 Python 风格的具名格式字符串。

@@ -66,6 +66,26 @@ func TestRedundantTypeAnnotationSafe(t *testing.T) {
 			src:  "f = () () {\n  h []byte = [0x01, 0x02]\n}\n",
 			want: false,
 		},
+		{
+			name: "all-literal slice annotation is still removable",
+			src:  "f = () () {\n  k []i64 = [1, 2, 3]\n}\n",
+			want: true,
+		},
+		{
+			name: "implicit self alias is load-bearing (element type collapses to t)",
+			src:  "byte.q = () (out str) {\n  b byte = .\n  out = ''\n}\n",
+			want: false,
+		},
+		{
+			name: "slice literal with an identifier element is load-bearing",
+			src:  "f = (mode str, path str) () {\n  args []str = [mode, path]\n}\n",
+			want: false,
+		},
+		{
+			name: "slice literal with an index element is load-bearing",
+			src:  "f = (d []byte) () {\n  pv []byte = [d[0], d[1]]\n}\n",
+			want: false,
+		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

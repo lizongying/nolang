@@ -72,11 +72,11 @@ func lowerToHIRSkipOnly(path, src string) (string, bool) {
 }
 
 type s3Breakdown struct {
-	inBoundsOnly []string
+	inBoundsOnly  []string
 	typeSynthOnly []string
-	structural   []string
-	other        []string
-	okCount      int
+	structural    []string
+	other         []string
+	okCount       int
 }
 
 func (k *s3Breakdown) total() int {

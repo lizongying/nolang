@@ -31,14 +31,19 @@ t-div = () {
 }
 
 ; div 除以 0.0：得 ±inf（不是 err、不是 0）
+; 下面三組 `f64` 標註都是必需的，不要依推斷刪掉：`inf` / `nan` / `ninf` 的來源
+; 是聯集方法呼叫（`float.div`），未標註時接收者型別在前端登記不下來，`inf.is-inf()`
+; 的 codegen 分派就退回非單態化名稱 `f64.is-inf`（std 並未定義該符號），報
+; unknown callee f64.is-inf [m1rcg000]。加了標註後接收者型別確定，走聯集方法
+; 單態化，與 std/float.no 對 union 方法分派的既有註記一致。
 t-div-by-zero = () {
     one = 1.0
     zero = 0.0
-    inf = one.div(zero)
+    inf f64 = one.div(zero)
     yes = inf.is-inf()
     runner.is-true(yes, '1.0/0.0 is +inf')
 
-    nan = zero.div(zero)
+    nan f64 = zero.div(zero)
     flag = nan.is-nan()
     runner.is-true(flag, '0.0/0.0 is NaN')
 }
@@ -46,7 +51,7 @@ t-div-by-zero = () {
 ; is-nan：仅 NaN 为 true；有限数、±inf 均为 false
 t-is-nan = () {
     zero = 0.0
-    nan = zero.div(zero)
+    nan f64 = zero.div(zero)
     a = nan.is-nan()
     runner.is-true(a, 'NaN.is-nan == true')
 
@@ -54,7 +59,7 @@ t-is-nan = () {
     b = one.is-nan()
     runner.is-false(b, '1.0.is-nan == false')
 
-    inf = one.div(zero)
+    inf f64 = one.div(zero)
     c = inf.is-nan()
     runner.is-false(c, 'inf.is-nan == false')
 }
@@ -63,12 +68,12 @@ t-is-nan = () {
 t-is-inf = () {
     zero = 0.0
     one = 1.0
-    inf = one.div(zero)
+    inf f64 = one.div(zero)
     a = inf.is-inf()
     runner.is-true(a, '+inf.is-inf == true')
 
     neg = zero - one
-    ninf = neg.div(zero)
+    ninf f64 = neg.div(zero)
     b = ninf.is-inf()
     runner.is-true(b, '-inf.is-inf == true')
 
@@ -79,7 +84,7 @@ t-is-inf = () {
     d = one.is-inf()
     runner.is-false(d, '1.0.is-inf == false')
 
-    nan = zero.div(zero)
+    nan f64 = zero.div(zero)
     e = nan.is-inf()
     runner.is-false(e, 'NaN.is-inf == false')
 }

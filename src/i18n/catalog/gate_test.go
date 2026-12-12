@@ -278,8 +278,9 @@ func TestAliasEnKeysDerived(t *testing.T) {
 
 // TestAliasCatalogCanonicalAllLocales pins the rendering of every locale, not
 // just en. Without it, a hand edit to one of the nine non-generated files
-// (stray indentation, fields reordered, a column written as '' instead of
-// omitted) passes every gate until someone regenerates and gets a huge diff.
+// (stray indentation, fields reordered, a column written as an empty string
+// instead of omitted) passes every gate until someone regenerates and gets a
+// huge diff.
 func TestAliasCatalogCanonicalAllLocales(t *testing.T) {
 	for _, f := range aliasCatalogFiles(t) {
 		t.Run(f.tag, func(t *testing.T) {

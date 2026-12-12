@@ -29,4 +29,3 @@ func main() {
 }
 
 var GlobalSink int64
-

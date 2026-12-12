@@ -840,7 +840,7 @@ func (c *codegen) emitCCall(inst *Inst, spec *cCallSpec) error {
 			okc := c.treg("sfo")
 			c.sb.WriteString(fmt.Sprintf("  %s = icmp ne %s %s, null\n", okc, callTy, callReg))
 			slen := c.treg("sfl")
-			c.sb.WriteString(fmt.Sprintf("  %s = call i64 @strlen(i8* %s)\n", slen, buf))
+			c.sb.WriteString(fmt.Sprintf("  %s = call i64 @%s(i8* %s)\n", slen, libcSizedName("strlen"), buf))
 			return c.storeOptionFromPairStr(inst, c.strLongFromBuffer(buf, slen), okc)
 		}
 		if err := c.storeBufStrResult(inst, 0, buf); err != nil {
@@ -1241,7 +1241,7 @@ func (c *codegen) storeBufStrResult(inst *Inst, i int, src string) error {
 		return i18n.Errorf("ztlqshll", "builtin %s: result %d has no slot", inst.Sym, i)
 	}
 	lenR := c.treg("bsl")
-	c.sb.WriteString(fmt.Sprintf("  %s = call i64 @strlen(i8* %s)\n", lenR, src))
+	c.sb.WriteString(fmt.Sprintf("  %s = call i64 @%s(i8* %s)\n", lenR, libcSizedName("strlen"), src))
 	return c.copyStrToSlot(slot, src, lenR)
 }
 

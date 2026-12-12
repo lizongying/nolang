@@ -606,9 +606,9 @@ func TestFFIDeclarationSyntax(t *testing.T) {
 				return
 			}
 			if program == nil || len(program.Statements) == 0 {
-			t.Fatalf("no statements parsed")
-		}
-	})
+				t.Fatalf("no statements parsed")
+			}
+		})
 	}
 }
 
