@@ -93,8 +93,8 @@ no docs <pkg>        # 打印包文档地址（docs → homepage → repository�
 
 | 命令                                                         | 说明                                     |
 | ------------------------------------------------------------ | ---------------------------------------- |
-| `no init`                                                    | 定义工作区（生成 workspace.jsonc，不含 package.jsonc） |
-| `no new <name>`                                              | 在工作区内新建包（子目录 + package.jsonc，并注册到 workspace.jsonc） |
+| `no init`                                                    | 定义工作区（生成 workspace.noml，不含 package.noml） |
+| `no new <name>`                                              | 在工作区内新建包（子目录 + package.noml，并注册到 workspace.noml） |
 | `no fmt [-w] [-d] <file\|dir>`                               | 格式化源代码                             |
 | `no build [-o <file>] [-cc <s>] [-target <s>] [<file\|dir>]` | 构建（输出可执行文件）                    |
 | `no run [-cc <s>] [-target <s>] [<package\|dir\|file>]`      | 构建并执行（包名/目录/文件）             |

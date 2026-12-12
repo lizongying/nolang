@@ -507,6 +507,72 @@ blob 体积：2,636,391 → 2,595,880 B（两表移出）。
 
 ---
 
+### 12.15 溯源完备性：`SetSourceFileDeep` 改反射走查（2026-12-12）
+
+**问题**：`SourceFile` 是合併程式的歸因依據。舊 `SetSourceFileDeep` 用**型別
+switch 列舉**（5 類語句 + 3 類表達式掛載點），沒列舉到的節點（`InfixExpression`
+/ `CallExpression` / `AssignExpression` / `IndexExpression` …）來源檔為空。
+
+**後果**：`finalizeLintResults` 在 merged 程式（`singleFile == false`）下丟棄
+`File == ""` 的診斷（跨檔行號無法歸因），於是任何掛在未列舉節點上的規則都
+**靜默消失**——現象是「單檔單測報得出、`no vet` 一條不報」。`type-const-assign`
+（`i8.MIN = bump()`）與 `chbx2waz`（空兜底臂）都吃過這個坑。
+
+**修法**：
+- `nodefacts.SetSourceFileSubtree` 用反射走查（`walkValue`，與 AST disk cache
+  的節點序同口徑：只走 exported 欄位、只在根到葉路徑上防環）把來源檔寫到**每個**
+  節點；`SetSourceFileDeep` / `SetSourceFileDeepOnBlock` 只剩一行委派，
+  新增節點型別不必再改。
+- `checker/lint.go` 的 `runLintXxx` 一律把 `ValidateResult.File` 透傳到
+  `LintResult.File`（此前 6 步漏傳，等於白算）。
+- 迴歸釘子：`parser.TestSetSourceFileDeepMarksEveryNode` 用 `WalkProgramNodes`
+  斷言「每個節點都帶來源檔」，並要求 fixture 真的含有 infix / index / assign
+  三類（否則斷言對空集合恆真）。
+
+**排查口**：`NOLANG_LINT_TRACE_UNATTRIBUTED=1 no vet <file>` 會在 stderr 印出
+被丟棄的診斷（traceID + source + 行號），任何「報不出」的規則一眼定位。
+本輪就是靠它找到 `chbx2waz`（見下）。
+
+**同批修掉的第二個吃坑規則**：`nolang-match-arm`（`chbx2waz` / `fw8rehzu`）此前
+從不填 File，CLI 上整條靜默。補 File 後 norust 從 0 error 變 **68 error**，由此逼出
+兩處**規則口徑**問題（不是用豁免把規則關掉，而是讓它正確理解語言）：
+
+1. **`#{overflow = wrap|clamp0|min|max|saturate}` 管轄的算術恆 ok**。這些模式把
+   溢位定義成確定值（環繞 / 夾值），`?i64` 其實恆 ok。判定改為三態
+   `subjectOkKind`（may-fail / proven / declared）：注解成立 ⇒ **完全不報**
+   —— 使用者已顯式聲明失敗語義，而臂受 match 窮盡性強制、刪不掉，「可能失敗」
+   是錯的、「永不執行」不可操作。轉譯產物（rust2no 的 `#{overflow=wrap}` + 解包
+   三件套）正是這個形態。
+   - **邊界**：注解只管溢位，**管不到除零**。`#{overflow=wrap}` 的 `x / y` 仍可能
+     失敗，只有除數可證明非零（字面量）時才整體恆 ok。`overflow=error` 恰好是
+     「產生 err」，更不能豁免。
+2. **空臂與顯式零值臂的 AST 其實可區分**。實測：`->`（空臂）的臂體是**空切片**，
+   `-> 0` 是一條帶真實位置的 `IntegerLiteral` 陳述。舊實現把兩者都當「默認零值」
+   而一起提示（註釋斷言「D4 下無法區分」）；改為只提示「什麼都沒寫」的臂
+   （`catchAllArmIsUnwritten`）。`-> 0` / `-> ''` / `-> false` 是使用者已經決定
+   失敗時行為的證據。
+3. **追蹤鏈必須共用一份遍歷**。`programWalker`（`checker/program_walk.go`）同時
+   服務「收集 match 根」與「收集變數初始器」：語句可能藏在 BlockStatement /
+   BlockMatchStatement 臂體 / ForStatement 的 Init·Update·Body / IfExpression 兩臂 /
+   SurfaceMatch 臂體裡。兩處各寫一份的後果是清單漂移 —— 迴圈體裡綁定的 `t` 在
+   match 側看得見、在初始器側看不見，於是「`overflow=wrap` 已聲明」的判據靜默
+   失效，規則在迴圈/guard/臂體裡退化成「無法證明」的誤報（norust 的 min-while /
+   min-adapters 一整批）。
+4. **覆用名要聚合而非剔除**。轉譯產物會覆用 `r2no-t0`（同一函式內兩次 `let`），
+   舊實現「綁定多次即剔除」把每個覆用名判成「無法證明」。改為收全部綁定、判定時
+   要求**全部**恆 ok（任一次可能失敗則整體可能失敗）。
+
+**效果**：`no vet --strict norust` 68 error → **0**（No issues found）；
+`no vet src/std` 由「0 error / 597 hint」變「**0 error / 13 warning / 597 hint**」
+—— 13 條全是規則首次在 std 上真正生效後暴露的**真空兜底臂**（`idx % .cap`、
+`data.byte(...)` 等除零/越界未證明），不是誤報，留待 std 逐站表態。
+
+**迴歸釘子**：`checker.TestCatchAllArm*`（注解靜默、除零仍報、error 模式仍報、
+內聯算術、顯式零值不報）、`build.TestMatchArmLint*`（走真正合併管線，斷言診斷
+歸因到正確檔與行號 —— 單元測試只 `ParseProgram`，測不出 File 溯源）。
+
+---
+
 ## 13. 剩余 backlog 分期评估（2026-10-24 摸底）
 
 > 两项均为**跨包大改造**，非单批可完成；此处记录摸底结论与分期建议，供决策。

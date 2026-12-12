@@ -1964,6 +1964,13 @@ func (l *lowerer) inferOptionArith(s *LetStatement) bool {
 	if s == nil || s.IsSynthetic || s.Name == nil || s.Value == nil {
 		return false
 	}
+	// 浮點 `#{overflow = error}`：`v = a / b` 的結果型別是 `?f64` / `?f32`
+	// （求值後檢查是否非有限，inf / NaN → err）。與整數的差別是**有註解才**
+	// 走 option：浮點預設是 IEEE（inf/NaN 是值不是錯誤），只有作者寫了
+	// `error` 才要求呼叫方消費。此處只發布型別，不做整數那套捕獲鏈。
+	if s.Type == nil && s.OverflowMode == "error" {
+		l.inferOptionFloatArith(s)
+	}
 	// 顯式標註（含 ?T）一律不碰：用戶意圖優先，也保證冪等（重解析不重複改寫）。
 	if s.Type != nil {
 		return false
@@ -3421,6 +3428,125 @@ func isOptionArithOperator(op string) bool {
 		return true
 	}
 	return false
+}
+
+// lowerFloatName 將型別名歸一到浮點家族（f64 / f32）；非浮點回 ok=false。
+// `float` 是 f64 的別名（std/float.no 的原始型別方法掛在這個名字上）。
+func lowerFloatName(t string) (string, bool) {
+	switch t {
+	case "f64", "float":
+		return "f64", true
+	case "f32":
+		return "f32", true
+	}
+	return "", false
+}
+
+// floatOperandType 解析浮點算術運算元的型別（f64 / f32）。與
+// signedIntOperandType 同構，但只認浮點家族：整數、str、未知型別一律
+// ok=false。型別未知時**不**猜——浮點推斷只服務 `#{overflow = error}`，
+// 猜錯會把整數運算錯誤地包成 `?f64`。
+func (l *lowerer) floatOperandType(e Expression) (string, bool) {
+	switch x := unwrapLowerExpr(e).(type) {
+	case *FloatLiteral:
+		return "f64", true
+	case *Identifier:
+		name := x.Value
+		typ := ""
+		if name == "self" || name == "." {
+			// 原始型別方法的接收者（`float.div` 的 self）：取結果參數宣告型別。
+			if l.curFuncDef != nil && len(l.curFuncDef.Results) > 0 {
+				if r := l.curFuncDef.Results[0]; r != nil && r.Name == "self" && r.Type != nil {
+					typ = typeString(r.Type)
+				}
+			}
+		} else {
+			if l.p.sem != nil {
+				if t, has := l.p.sem.FuncVarType(l.curFuncName, name); has {
+					typ = t
+				}
+			}
+			if typ == "" {
+				typ = l.p.astLocalVarType(l.curFuncName, name)
+			}
+		}
+		if typ == "" {
+			return "", false
+		}
+		if t, ok := lowerFloatName(ty.StripOptionRaw(typ)); ok {
+			return t, true
+		}
+		return "", false
+	case *GroupedExpression:
+		return l.floatOperandType(x.Expression)
+	case *PrefixExpression:
+		return l.floatOperandType(x.Right)
+	case *InfixExpression:
+		// 巢狀算術運算元（`a + b * c` 的 `b * c`）：兩側皆浮點時結果是較寬那側。
+		if !isOptionArithOperator(x.Operator) {
+			return "", false
+		}
+		lt, okLT := l.floatOperandType(x.Left)
+		rt, okRT := l.floatOperandType(x.Right)
+		if !okLT || !okRT {
+			return "", false
+		}
+		if rt == "f64" || lt == "f64" {
+			return "f64", true
+		}
+		return "f32", true
+	case *CastExpression:
+		// `x as f64` / `n as f32`
+		if x.Type != nil {
+			if t, ok := lowerFloatName(typeString(x.Type)); ok {
+				return t, true
+			}
+		}
+		return "", false
+	case *DotExpression:
+		// 欄位運算元：型別取結構體宣告的欄位型別（與 signedIntOperandType 同口徑）。
+		if ft := l.p.astFieldAccessType(l.curFuncName, x); ft != "" {
+			return lowerFloatName(ty.StripOptionRaw(ft))
+		}
+		return "", false
+	case *CallExpression:
+		// 呼叫運算元：回傳型別取自簽名表 / 內建方法表。
+		if rt := l.p.returnTypeFromCallExpr(x); rt != "" {
+			return lowerFloatName(ty.StripOptionRaw(rt))
+		}
+		return "", false
+	}
+	return "", false
+}
+
+// inferOptionFloatArith 是浮點 `#{overflow = error}` 的型別推斷：把目標登記成
+// `?f64` / `?f32`，讓下游（checker 的 option 檢查、MIR 的非有限檢查）復用顯式
+// `v ?f64 = ...` 的路徑。推斷不出浮點型別時不改寫——寧可讓註解被判無效，
+// 也不要把整數／字串運算錯誤地包成浮點 option。
+func (l *lowerer) inferOptionFloatArith(s *LetStatement) bool {
+	if s == nil || s.IsSynthetic || s.Name == nil || s.Value == nil || s.Type != nil {
+		return false
+	}
+	if !l.captureTargetAllowsOption(s) {
+		return false
+	}
+	inf, ok := unwrapLowerExpr(s.Value).(*InfixExpression)
+	if !ok || !isOptionArithOperator(inf.Operator) {
+		return false
+	}
+	lt, okLT := l.floatOperandType(inf.Left)
+	rt, okRT := l.floatOperandType(inf.Right)
+	if !okLT || !okRT {
+		return false
+	}
+	base := lt
+	if rt == "f64" || lt == "f64" {
+		base = "f64"
+	} else {
+		base = "f32"
+	}
+	l.publishInferredType(s, "?"+base)
+	return true
 }
 
 // isBoolResultInfixOperator reports infix operators whose result is a plain

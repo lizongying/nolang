@@ -93,8 +93,8 @@ Por padrão, o índice público é usado. Para combinar várias instâncias nohu
 
 | Comando                                                      | Descrição                                                                       |
 | ------------------------------------------------------------ | ------------------------------------------------------------------------------- |
-| `no init`                                                    | Define o espaço de trabalho (gera workspace.jsonc, sem package.jsonc)            |
-| `no new <name>`                                              | Cria um novo pacote no espaço de trabalho (subdiretório + package.jsonc, registrado em workspace.jsonc) |
+| `no init`                                                    | Define o espaço de trabalho (gera workspace.noml, sem package.noml)            |
+| `no new <name>`                                              | Cria um novo pacote no espaço de trabalho (subdiretório + package.noml, registrado em workspace.noml) |
 | `no fmt [-w] [-d] <file\|dir>`                               | Formata o código-fonte                                                          |
 | `no build [-o <file>] [-cc <s>] [-target <s>] [<file\|dir>]` | Compila o projeto (gera o executável)                                           |
 | `no run [-cc <s>] [-target <s>] [<package\|dir\|file>]`        | Compila e executa (nome do pacote/diretório/arquivo)                            |

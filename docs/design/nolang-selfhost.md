@@ -2492,3 +2492,777 @@ run(){ cat > /tmp/p.no; ./bin/no run /tmp/p.no 2>&1 | head -3; }
 - **證據**：`ps-test` **46/6 → 52/0**；另以一支臨時探針把 6 條 src 的 SUT dump 與 `./bin/no ast` 逐字比對，**5/5 SAME**（修前 c4 是唯一 DIFF）。自舉其餘四檔持平：`ast-test` 48／`lx-test` 81／`tok-test` 62／`util-test` 27，全 0 紅。
 - **⚠️ `ps.no` 的 fmt 債**：`no fmt -d compiler/src/ps.no` 報 **252 個 hunk**（塊首空行、空臂體展開、導入排序等）。已核對 HEAD 版同樣是 252 ⇒ **本輪 +37 行未引入任何新差異**；整檔歸零屬獨立工作項，不在本輪範圍。
 - **行數自述**：`compiler/src/ps.no` 14,863 → **14,900**（+37）；`compiler/tests/ps-test.no` 776 → **781**（+5）。本文末為 **2,464** 行（§176 輪末 2,445，+19＝本節行數）。**導覽（第 3 行）本輪未改** —— 它已落後 §172–§176 五節，單獨補 §177 只會更不一致，留待一次性重寫。
+
+### 178. `co` 进自举链：就地降级 + 任务级 deadline + 写穿闸（2026-12-11 第七十九轮）
+
+- **动因**：`co` 与 `pr` 在 Go 侧是同一套任务模型的两条腿（`#{timeout}` + `it.cancelled()`），
+  `pr` 已在 §171/§178-s 落地，`co` 却整条 unsup —— 任何用到 `co` 的源文件在自举链上产不出码。
+- **可降级的理由（实测，不是近似）**：Go 的 `co` 在 spawn 点 **run-until-park**
+  （`awy { co { print('CO') } print('BODY') }` ⇒ `CO`/`BODY`/`TAIL`），而自举链没有
+  `ipc`/`chan` ⇒ 块体内不可能出现 park 点 ⇒ 「就地跑完」与 Go 同序。
+  ⚠️ 前提一旦破（自举链接入通道），这条降级立即失效，见 `nolang-ipc-task.md` §10.1。
+- **本轪异动**：
+  1. `mir.no` 新增 `OP-TASKBEGIN(135)` / `OP-TASKEND(136)`；`cg.no` 各一条发射臂
+     （begin 有结果值 = 旧 deadline，end 无结果值）；`cg-runtime.no` 新增
+     `@nolang_task_deadline_ms` + `@nolang_task_begin/end`，并把
+     `@nolang_process_cancelled()` 改成 **task ∨ process 两臂取 or**（Go 在没有
+     current_task 时走进程臂，`pr` 子进程常态如此 ⇒ 对 `pr` 不是近似）。
+  2. `ps.no`：`#{timeout}` 落 `ExpressionStatement` 槽 0 —— **对每条表达式语句都写**
+     （'0' 表示无）。Go 有两条路都写这个字段：附着路径（`annotation.go:360`
+     `attachAnnotations`，对**任何** ExpressionStatement 套值，`pr`/普通调用走这条）
+     与行注解路径（只对包 `CoExpression` 的套值，`co {` 的注解**无法附着**，因为
+     CO 不在附着目标集合）。只认后者会漏「`#{timeout}` + 普通调用」。
+  3. `h2m.no`：`h2m-lower-co`（参数不能叫 `co`，那是关键字）+ `h2m-lower-let` 的写穿闸。
+- **写穿闸的判据演进（两次走错都留在这）**：
+  | 判据 | 结果 |
+  |---|---|
+  | `c.names` 下标 < `cobase` | `mem==1` 前扫描先铺**整函数**局部量 ⇒ 块内 let 判成块外，误杀 4 条 |
+  | AST「块体内有同名 let」 | 分不清「块内新宣告」与「再赋值块外」，`x = 1; co { x = 9 }` 漏判 |
+  | ✅ `c.lex` 词法序表 | 只由 `h2m-lower-let` 在降级到那条 let 时追加 ⇒ 入口长度正好切两块侧 |
+- **顺带修掉的 asp 表两处**（本轮引入、被 ps-test 抓出）：
+  1. `gen_ast_spec.py` 的 `header_scalars`：整头体 `d.nodeString(n.X)` 必须**先**认成
+     `node_of`（nil 走 absent），再退回纯量分类 —— 顺序反了会让 `ReturnStatement`
+     这类「有值印摘要 / 无值印 `{}`」的节点恒印 `<nil>`。
+  2. `fields(...)` 里的 `d.nodeString(n.X)` 同样是 `node_of`（`ExpressionStatement`
+     要同时表达「子节点摘要」与 `timeout` 纯量）；配套把 `ast.header` 从「nof 与
+     纯量互斥」改成「先摘要、再纯量」的单一序列。
+- **`ast.wanted` 的 P-NON-ZERO 改判空槽 = 0**：`ast.add(K-EXPRESSION-STATEMENT)` 的合成点
+  有 ~15 处不经过 `ps-parse-stmt` 尾部（wildcard `-> b`、inline-if 体、match 臂值…），
+  它们不写槽 0 ⇒ 若把空槽判成非零，dump 会印 `ExpressionStatement{b, timeout: }`
+  （实测 ps-test 四条当红）。逐点补 '0' 会漏，改在渲染端一次收口；代价是「漏写一条真有
+  timeout 的语句」会静默不印，只有正向用例能抓（ps-test 的 co/pr 三例）。
+- **证据**：`ps-test` **61/61**、`h2m-test` **1482/1482**、`cg-test` **395/395**、
+  `ast-test` 48/48、`go test ./parser/ ./parser/dump/` ok；`co`+`#{timeout}` 的 dump 与
+  Go `p.SkipLowering = true` oracle **11 例逐字 SAME**（co 块/调用、pr、普通调用、
+  let、注解链、co 内含 if）。
+- **顺带**：`cg-test` 的 `test-proc-deadline` 两条断言（`%nz`/`%r0 = and`）在
+  cancelled() 改成两臂后已过期，本轮一并更新为 `%tz/%th`+`%pz/%ph`+`%r0 = or`。
+- **未做**：`ipc.child-reset` / `parent-drop` 的端点交接 —— 自举链没有 `ipc.ep` 与
+  `net` 级 builtin，规模远大于 `co`，前置条件写在 `nolang-ipc-task.md` §10.4。
+
+### 179. `net` 级 builtin 进自举链 + `pr` 的义务 ①（端点交接）（2026-12-11 第八十轮）
+
+- **动因**：`pr` 的四条组尾义务里，① （清场）一直空着 —— 理由写的是「自举链没有 ipc」。
+  本轮把这条理由拆开验证，结论是**原计划的两个前提都不成立**：
+  1. 自举链**没有模块级变量**（`compiler/src` 全篇零处）⇒ `ipc._OPEN` 那张注册表搬不进来；
+  2. 自举链**不解析 `#` include**（实测 `# compiler/src/ix` + `ix.inc(1)` 在 SHS 落
+     `CallExpression unsup`，同一份源在 Go 下正常）⇒ 模块化的 `ipc` 根本进不了自举链，
+     `ipc.ep` 这个「类型」也就无从进入。
+- **于是换地方落地**：登记表搬进 **runtime**（`cg-runtime-ios`，静态数组 64 项）。
+  `socketpair` 建对时登记两颗、`net.close` 时注销、`pr` 子进程起来时整表关掉 ——
+  与 std 的 `_OPEN` 同效（fork 的 CoW 副本正好给子进程「fork 那一刻」的视图），
+  但不需要 Nolang 侧有全局变量。
+- **本轪异动**：
+  1. `mir.no` 四条新 op：`OP-IOSPAIRA(137)` / `OP-IOSPAIRB(138)` / `OP-IOCLOSE(139)` /
+     `OP-FDCLOSEALL(140)`。为什么 pair 要拆两半：`socketpair(2)` 一次给两颗 fd，而自举
+     MIR 每条 op 只有一顆 dst；「多结果」在自举链里靠「回传结构体 + 逐栏 STRUCT-GET」
+     实现，libc 级 builtin 回不了结构体 ⇒ 只能背靠背两条 + runtime 暂存槽。
+  2. `cg-runtime.no`：`@nolang_ios_reg/unreg/close/close_all/spair_a/spair_b` +
+     `socketpair`/`close` 的 libc 声明 + 三枚内部全局。
+  3. `h2m.no`：`net.close` 走三处接线（scan 槽宽 / `recv-is-host` 认领 / 发射臂）；
+     `a, b = net.socketpair-dgram()` 在 `h2m-lower-multi-assign` **先于** `h2m-lower-expr`
+     判断（那条路只会 gate 或错绑一颗）；`h2m-spair-call` 共用判据；前扫补一支按
+     spair 口径铺两颗 TY-I64 槽（否则 `mem==1` 时 `h2m-var-write` 查不到名字直接 mark）。
+  4. `pr` 两条分支（调用形态 / 块形态）在 fork 之后、执行体之前发 `OP-FDCLOSEALL`
+     （`h2m-emit-fd-reset`）。
+- **受限子集的契约（必须写在使用侧）**：`pr` 执行体**不得使用**父侧端点 —— 自举链没有
+  型别表，**算不出 `keep`**，只能全关。Go 那边 `child-reset(keep)` 的 `keep` 恰好是
+  「块体捕获到的 `ipc.ep`」。父侧 `parent-drop` 在 `keep` 恒空时是空操作 ⇒ 不发。
+- **一条实测出来的 Go/SHS 分歧（不是近似，是差別）**：同一份
+  `a, b = net.socketpair-dgram(); awy { pr { net.close(a) } }`，
+  Go 里子进程 `close(a)` 回 **0**（Go 的 `_OPEN` 只由 `ipc._track` 登记，裸
+  `net.socketpair-dgram` 不登记 ⇒ child-reset 没东西可关）；自举链回 **-1**
+  （登记点下沉到 `socketpair` 本体，因为自举链没有 `ipc` 模块）。**自举侧更严**，
+  对「父侧端点漏进子进程」这件事是真的堵住了；代价是与 Go 的行为不再逐字相同。
+- **证据**：
+  - `h2m-test` **1500/1500**（+18：spair 背靠背与绑反鉴别 / `net.close` / pr 两形态清场顺序 /
+    单值位置 spair 必须 unsup / 局部同名 `net` 遮蔽）；
+  - `cg-test` **419/419**（+24：6 个 helper 形状 / 两颗 fd 都登记 / 失败清暂存槽 /
+    close_all 清表 / 两处 libc 声明 / 四条 op 发射形状 + 两条反向）；
+  - `ps-test` 61/61、`ast-test` 48/48 不变；
+  - `cg-runtime-ios` 的 IR 单独喂 `llvm-as` + `clang` 通过（补 `declare` 后零错误）；
+  - SHS 端到端（`compiler/dist/compiler run`）：父侧 `fds 5 6` → 子进程 `close(a) = -1`
+    → 父侧 `close a/b = 0/0`；**对照**：子进程清场后自建一对（fd 号被复用成 5/6）、
+    关自己那颗回 **0** ⇒ `-1` 确实来自清场，不是 `close` 坏了。
+  - `no build compiler` rc=0，6m46s。
+- **未做**：`net.net-send` / `net.net-recv` / `net.poll` —— 交接不需要它们，而它们要动
+  str 缓冲区的可变写（`net-recv(fd, buf, n)` 要写 `data` 并回写 `len`），风险面比
+  `close` 大一个量级。当前自举链上「子进程参与通信」这条路仍不成立。
+- **顺带发现的既存缺陷**（与本轮无关，别顺手改）：`compiler/tests/cg-runtime-test.no`
+  自身编译不过 —— 全篇 `cg-runtime-prelude(...)` 未加限定名（`trdj5rp8`）。用 `git show
+  HEAD:` 取出同一份文件跑，错误一字不差 ⇒ 先于本轮存在。
+
+### 180. 单输出结构体的结果参数改走 in-out（SHS 追平 Go 的 ABI）（2026-12-11 第八十一轮）
+
+- **动因**：`no vet compiler/src` 的 510 条 `inparmut` 里，最大的一股是 `c h2m-ctx` 被当作
+  **输入参数就地改**（`c.xxx = …` / `c.vec.push()` / 把 `c` 传给会改它的函数）——
+  实测（`no vet compiler/src/h2m.no`，其 import 闭包只到 `ast.no`）：328 条中 `h2m.no` 216 条
+  （`c` **166** / `agg` 25 / `s` 13 / `l` 10 / `t` 2）、`ast.no` 112 条（`o` 88 / `t` 24）；
+  全树的另外 182 条落在 `ps.no` / `drv.no` / `cg.no` 等。checker 的规则是
+  「输入参数是只读借入」，正解只有一条：**把被改的容器移到输出参数组**。而自举链（SHS）的
+  「输出参数」当时是「零值局部量 + 返回值」，与 Go 的「调用方槽的可写借用」语义不同 ——
+  照 Go 的写法迁移过去，会得到一份 Go 编对、SHS 编错、且 `no build compiler` 依然报成功的产物。
+  所以先追平 ABI，再谈迁移。
+- **两条后端的现状（本轮开始时）**：
+
+  | | 结果参数 |
+  |---|---|
+  | Go | `define void @f(..., %T* %p)`；`call @f(..., %T* @v)` —— 调用方槽的指针 |
+  | SHS | `h2m-func-sig` 对 `real-outs == 1` 只做 `ret = rc`（结果参数型别成了**返回值型别**）；`OP-CALL` 的实参池里没有槽地址；`real-outs > 1` 走 `__mr__` 聚合结构体回传 |
+
+  旁证：`h2m-new` 必须 `c = h2m-ctx{ 逐字段 }` 整体构造 —— 因为它读不到调用方的旧值。
+- **本轮异动（基础设施 + 调用侧三档）**：
+  1. `mir.no`：`TY-PTR-BASE = -1000`（结构体指针码 = 基址**减** sid ⇒ 码恒 ≤ 基址）、
+     `TY-VOID = -1`、`OP-CALL-OUT = 141`。
+     指针码取负区的理由：既存判据 `ty >= TY-STRUCT-BASE` / `ty >= TY-SVEC-BASE && ty < TY-STRUCT-BASE`
+     对负数天然不命中，不必回头给几十处加下界；新判据统一写 `ty <= TY-PTR-BASE`。
+     `TY-VOID` 不能取 0（0 是 TY-I64，`define i64` 会静默错 ABI）。
+  2. `cg-runtime.no` / `cg.no`：`ty-name` 认 `void` 与 `%struct.sN*`；`val-prefix` 认指针 →
+     `%sts`（结构体**槽**命名空间，与值 `%st` 分开）；`OP-CALL` 在 dst == 0 时发 `call void`；
+     `OP-RET` 在 `retty == TY-VOID` 时发 `ret void`；新增 `OP-CALL-OUT` 发射臂
+     （末参恒为 `%struct.sN* %sts<槽>`）。
+  3. `h2m.no`：`h2m-sig-ret-code`（把 TY-VOID 还原成「末位指针形参背后的结构体码」）+ 三档调用侧
+     + callee 侧绑定 + 实参计数口径。
+- **调用侧三档**（`h2m-lower-call` 的 `rt == TY-VOID` 分支）：
+  | 档 | 条件 | 动作 |
+  |---|---|---|
+  | ① | 赋值目标在 `mem==1` 下已有同型别槽 | 直接把该槽传进去（callee 写的就是调用方内存，无需交回值） |
+  | ② | 目标只有值（`mem==0` 直线式） | 开临时槽（`OP-STALLOC`）、拷入现值、调用、`OP-STLOAD` 交回，由 `var-write` 重绑 |
+  | ③ | 纯表达式位（`mk().x`） | 同 ②，但不拷入 |
+  目标槽的来源存的是**名字**（`c.io-name`）而不是槽 id —— 槽是否存在取决于 mem 模式与前扫有没有
+  给出正确型别，只有到调用点查表才知道。
+- **callee 侧绑定**：`mem==1` 把结果参数名**直接落到入参指针槽**（`vids = 形参位次`、
+  `tys = 结构体码`）—— 此后 body 的读是 `load %sts<p>`、写是 `store …, %sts<p>`，写的就是调用方内存，
+  出口那次 `STSTORE` 变成自存自（只为给回传链一个值 id）；
+  `mem==0`（直线式）绑在入口 `STLOAD` 出的值上，出口 `STSTORE` 拷回。
+  **为什么不做「本地槽 + 拷入/拷出」**：拷贝入要读调用方那块可能未初始化的内存（poison），
+  而直绑指针槽既零搬运又与 Go 逐义相同。
+  配套要拦掉 `h2m-slot-decl` 给同名 let 重铺槽 —— 否则 `c.vids` 被改写成另一颗 alloca，
+  入参指针与名字当场脱钩（值永远回不到调用方）。
+- **三条必须同时成立的前置**（缺一条就是静默错码，`h2m-test` 抓不到、LLVM 才炸）：
+  1. 赋值降级在降 RHS **之前**把目标名写进 `c.io-name`，降完清空；
+     且只认【直接调用】形态（`x = f(g())` 里先降的是内层 `g`，认领会把槽让给 g）。
+  2. `h2m-ty-of` 的调用臂必须经 `h2m-sig-ret-code` 还原结构体码 —— 否则前扫给 `x = f()` 铺不出槽
+     （`ty = -1` ⇒ `h2m-slot-decl` 计 unsup，整函数不产码）。
+  3. 调用的**实参计数口径要扣掉末位指针形参**（`want-n`）—— 否则零参调用被判「缺参」整条落闸门，
+     实测 `q = f()` 会连坐 2 条 unsup（CallExpression + 后续读 `q`）。
+  4. 出口的「输出参数从未赋值」门禁（`rid == 0 && frt != TY-I64 && frt != TY-OPT`）要排除 `TY-VOID`，
+     因为 in-out 函数 `rid` 恒 0 是常态。
+- **证据**：
+  - `h2m-test` **1509/1509**（+9：`test-s181-inout-slot` 三条形状 + 把 18 条旧「按值返回」断言
+    更新为 in-out 形状；涉及 s99b / s99c / s99d / s99f / s99k 五族）；
+  - `cg-test` **425/425**（+6：`test-inout-abi` —— `define void` + 指针形参 + `ret void`、
+    `call void @f(i64 %v1, %struct.s1* %sts7)`、槽不得渲染成 `%st7`、无普通实参时不留前导逗号）；
+  - `no build compiler` rc=0（6m56s）；
+  - **SHS 端到端**（`compiler/dist/compiler run`）：`mk()` 返回结构体 → `5 / 7 / 12`；
+    `q = bump(9)`（callee 写 `p.x = k`）在 Go 与 SHS 两侧都出 `9 / 2` ⇒ 写入确实落在调用方槽；
+    含 `str` 字段的结构体连发两次 `mk()` 两侧都出 `1 / 1`；多输出 `__mr__`（`x, y = pair()`）仍 `1 / 2`。
+- **多输出的真实 ABI（2026-12-11 深夜实测，更正本节初稿的判断）**：
+  本节初稿写「多输出仍走 `__mr__` 聚合 = 与 Go 同义」，实测**不成立**。Go 权威
+  （`no build -v` 的 `.ll`，tmp/mr/e2e8）对 `mk2 = (k i64) (p Point, v i64)` 出的是
+  `define void @mk2(i64 %p0, %Point* %p1, i64* %p2)`，调用点 `call void @mk2(..., %Point* @a, i64* @b)`
+  —— **每个输出各一颗指针形参，含 i64**。SHS 的 `__mr__` 聚合是另一套语义：
+  - e2e8（callee 只写 `p.x = k`、留 `p.y` 不动）在 Go 侧 `5 / 7 / 5`（旧值保留，是 in-out）；
+    SHS 侧直接 **`unsupported constructs: 4`（BlockStatement×2 / Identifier×2）** 整函数不产码——
+    聚合回传的 callee 手里没有调用方那块结构体，`p.y` 无从保留，连降级都落不下来。
+  - 全部字段都整体重写时（e2e7）SHS 能出 `5 / 5 / 5`，于是「聚合也能跑」只是全量赋值下的假象。
+- **因此「把 c 移进输出组」的现实前置**（按需要排序）：
+  1. **结构体输出改成指针形参（多输出同样适用）**：`h2m-func-sig` 对 `real-outs > 1` 也要把
+     **每个结构体输出**追加成 `TY-PTR-BASE - sid` 形参；非结构体输出剩下 0 个 ⇒ `ret void`、
+     剩 1 个 ⇒ 它就是返回值（hybrid）；剩 ≥2 个 ⇒ 仍需「全部输出各一颗指针」（含 i64 指针型别，
+     cg 要为非结构体 pointee 备槽命名/型别名，工作量大一档）。
+     调用侧要一次传 N 颗槽（`OP-CALL-OUT` 由一个槽扩成槽表），callee 逐个绑、出口逐个写回。
+     h2m.no 里 `c` 作为输入参的 47 个函数中：输出 `(c)` 的已覆盖（s181 单输出）、
+     `(c, 一个标量)` 的 44 个走 hybrid 即可，`(c, r i64, pty i64)` 的 1 个
+     （`h2m-lower-safe-index`）要全指针档。
+  2. **临时槽的池化**：③ 档在 `mem==1` 的循环体内会逐轮 `alloca`（48B/轮，栈按轮数线性增长）。
+     正解是把临时槽改成 entry 里的「按型别池」（每次 call-out 借一颗、`STLOAD` 完即还），
+     这要求前扫先数出各类结构体的最大并发深度。
+- **探针踩坑（值得记，避免再次误判 SHS 语义）**：
+  - SHS 的 checker **不给算术表达式合成 `?T`**：`v = k + 1`（`v` 声明 i64）在 SHS 侧静默通过、
+    在 Go 侧报 `15w45dqk`。用这种函数体做探针，`t: { ok -> it -> 0 }` 在 SHS 上取的是**兜底臂**
+    （因为 `t` 根本不是 option），表现为「多输出第二个值恒 0」——第一版探针据此误判了 `__mr__`。
+    改成 `t = s.to-i64()` 这种真 option 后两侧一致（`42 / 0`）。
+  - `compiler/dist/compiler` **不能**用来跑「导入 `compiler/src/h2m` 再 dump IR」那类探针
+    （`CallExpression x7` unsupported）；IR 只能由 `bin/no run <harness>`（Go 侧 h2m）或
+    `bin/no build -v`（Go 原生后端）拿到。SHS 侧只能跑端到端可执行档做行为对比。
+- **顺带记一笔**：本轮把 `cg.no` 一处既存 `idxbruse`（`cty[k]` 裸索引）改成块匹配 ——
+  `no vet compiler/src/cg.no` 之前就带着这个 check 错误（不是本轮引入）。
+
+### §183（2026-12-11 深夜）自举闸真·通过 + 编译器内存泄漏定位
+
+**一、`unsupported constructs: 2` 是误诊，SHS 自编译其实已经通了**
+
+此前用 `./compiler/dist/compiler build compiler/main.no` 判定「自举还差 2 条」——**路径错了**。
+`cmd-build` 对**单档**走 `drv.build-to → drv.build-ll`，那条路**不做 `#` 导入合并**（见 §11 后 ⑧ 的
+界線注），所以 `main.no` 里的 `drv.dispatch()` 必然解析不到 ⇒ 恒出
+`CallExpression x1 / Identifier x1`。它跟自举能力无关，是「单档口径」的必然结果。
+
+正确的闸是**目录口径**（`build-pkg-to → drv.pkg-ll`）：
+
+```
+./compiler/dist/compiler build compiler -o /tmp/noc-s2     # rc=0，80s，4.80MB
+/tmp/noc-s2 build compiler -o /tmp/noc-s3                  # rc=0，40s，字节数相同
+```
+
+⇒ SHS 能完整自编译，且 S2 能再造出同尺寸的 S3（`s2/s3/s4` 只有 build-id 字段不同，
+`cmp` 在 char 217 处首次不同，属链接期 stamp）。**这是本轮最硬的里程碑。**
+
+**二、内存泄漏：两链同症，量级 GB～十 GB 级**
+
+| 命令 | Go 链 `bin/no` | SHS 链 | 峰值 RSS（SHS 编译器） |
+|---|---|---|---|
+| 自编译（目录口径） | 8m47s | 80s | **25.2 GB**（`/usr/bin/time -l` peak footprint） |
+| `ast compiler/src/h2m.no`（解析+dump 单档） | — | — | **11.5 GB**（改前）→ 10.2 GB（改后） |
+| `ast tmp/leak/int800.no`（合成 800 条 let） | — | — | **1.60 GB** → 1.35 GB |
+| `ast tmp/leak/int1600.no` | — | — | **6.50 GB** → 5.49 GB |
+| `tokens compiler/src/h2m.no` | — | 28 MB | 词法侧干净 |
+
+**关键判据（都是实测，不是推断）**：
+
+1. **两条链漏得一模一样**：`./compiler/dist/compiler ast tmp/leak/int800.no` = 1599504384 字节，
+   `/tmp/noc-s2 ast tmp/leak/int800.no` = 1599094784 字节（差 <0.03%，是同尺寸的两次独立进程）。
+   ⇒ 泄漏不在某一条 codegen 里，而在 `.no` 源码与语言语义的共同缺口上。
+2. **`leaks` 报「几乎每次 malloc 都泄漏」**：`Process: 5017738 nodes malloced` vs
+   `5008250 leaks`（99.8%），头号根因是 `malloc in ix_at_s`（2.9M + 1.27M 份，每份 44B）。
+3. **`heap` 报「67,000,014 个 32 字节活对象」**（n=1600，6 秒时，2.1GB），
+   且**随 n 二次增长**（n=800→1.35GB、n=1600→5.49GB，4×）。32B ≈ 短串的 RC 块，
+   ⇒ 有 O(n²) 份**仍可达**的短串副本被某处持有（`leaks` 只把不可达的算「泄漏」，故只报 4.2M）。
+4. **成本绑在 `let` 语句上**：800 条 `print(1)` 只要 15.7 MB；800 条 `v0 = 0` 要 1.35 GB
+   （≈1.7MB/条）；同名 `v = 0` 也贵（372KB/条），不同名再 ×4（⇒ 唯一字符串也是放大器）。
+5. **CPU 侧同源**：`sample` 的 top 是 `ps_ps_ht_put / ps_ps_ht_get / ast_ast_str_intern /
+   ps_ps_tok_typ`，全是「按表逐项扫」的形态——时间也是二次。
+6. **诊断通道的硬限制**：本仓的 `.ll` 由手写 IR 发射，**没有 CFI**，Apple 的 unwinder 走到
+   当前帧就停 ⇒ `leaks`/`malloc_history`/`sample` 一律只给 **1 帧**（`ix_at_s + 116` 这种），
+   拿不到调用者。用 `NOLANG_OPT_LEVEL=-O0` 重建也一样（-O0 只保帧指针，不补 `.cfi_*`）。
+   ⇒ **下一步要么给发射的 IR/汇编补 CFI，要么在 `ps.no` 侧加计数探针**，否则无法把
+   O(n²) 精确定位到函数。
+
+**三、本轮已落地（行为中性，有对拍保证）**
+
+给两张热表的**探测路径**加「哈希旁路数组」，让探针只比 i64，不再每步做一次 `[]str` 下标读：
+
+- `ps.no`：`psst` 新增 `ht-h []i64`（原始哈希）/ `ht-o []i64`（占用旗标），
+  `ps-ht-put`（含重哈希）、`ps-ht-get` 全部改写；重哈希不再读字符串（旧表键唯一，
+  沿探测链落第一个空槽即正确位置）。
+- `ast.no`：`ast` 新增 `str-h []i64` / `str-o []i64`，`ast-str-intern` / `ast-str-intern-raw` /
+  `ast-str-grow` 同口径改写。
+
+验证：
+
+- `no run compiler/tests/ast-test.no` **48/48 PASSED**；`ps-test.no` **61/61 PASSED**；
+- `no build compiler` rc=0（8m47s）；
+- **行为中性对拍**：改动前的 `-O0` 二进制（22:00 那份）与改动后逐字节比 `ast` 输出，
+  `src/std/bufio.no`、`src/std/bigint.no`、`src/std/archive/gzip.no`、`compiler/src/ps.no`、
+  `compiler/src/ast.no`、`tests/arr1.no`、`src/std/collection/deque.no` **7/7 SAME**；
+- 内存收益：int800 1.60→**1.35 GB**、int1600 6.50→**5.49 GB**、h2m.no 11.5→**10.2 GB**（−16%）。
+- ⚠️ `scripts/selfhost_diff.sh --levels L2` **实测 393/393 DIFF**（2026-12-12 00:5x，`--sut ./compiler/dist/compiler`，
+  rc 全 0、`ctl_ok=393 / sut_empty=0` ⇒ 不是假通过）。**差异只有一种，是既存缺陷**：SHS dump 把方法接收者
+  印成 `Parameter{name: self}`（Go dump 不印）。单档 `src/std/archive/gzip.no`：ctl 2259 行 / SUT 2263 行，
+  4 条 `35a36 / 126a128 / 153a156 / 163a167` 全是 `> Parameter{name: self}`。
+  用 12:02 的旧二进制（`/tmp/noc-s9`，改前）同命令复跑：**它的 dump 与当前 SUT 逐字节 SAME**，
+  且与 ctl 的差异是同一批 `self` ⇒ 既存、非本轮回归。（旧记的「20/30」是更早、更小的语料口径，
+  已作废；判 L2 时别只看 DIFF 总数，要按「除 self 外是否还有差异」看。）
+
+**四、结论与下一步（按价值排序）**
+
+1. 旁路数组只吃到 16% ⇒ 那 4.2M 份 `ix.at_s` 副本的主调用者**不在**哈希探针里。
+   下一轮第一件事：**给 `ps.no` 加一个只计数的探针**（`psst` 里加 `cnt-*` 字段，
+   `ast`/`vet` 结束时 `print` 出来），或给发射的 IR 补 CFI 后用 `leaks` 拿全栈——
+   两者都能把 O(n²) 钉到具体函数。
+2. 真正的结构性修法有两条，二者不互斥：
+   - **源头侧**：`[]str` / `[]tk` 的 index read 在本仓恒产生「拥有所有权的副本」，
+     而**表达式临时量没有解构点**（`ix.at-s(...)` 直接当实参、`'k:' - fn - ' ' - nm` 直接进
+     `ps-ht-get`、`ps-tok-lit` 的 `it.lit.copy()`）⇒ 每次漏一份。语言侧修法是
+     「语句末尾 drop 所有权临时量」（Go `hir2mir` 与 `h2m` 各一处），属语义级改动。
+   - **源码侧**：把热路径的 `[]str` 线性扫描换成 id/SoA（`ps-*` 表存 i64 id、字符串只在
+     命中时读），把「每次探测一份副本」降到「每次命中一份副本」。范围大但不动语义。
+3. 与 §180 的 in-out ABI 的关系：**未证实**。两链同症只说明「不是某一条 codegen 的锅」，
+   **不能**推出「s181/s182 之前就漏」——手头没有 s182 之前的二进制可比（`git` 回退被明令禁止）。
+   要判定这一点，得在隔离 worktree 里用 s182 之前的源码另建一份对照二进制再量一次。
+
+### §183 续（2026-12-12 凌晨）：两根因落地 —— `&&` 非短路 + 哈希恒 5381
+
+上一节末尾列的「下一步第一件事」已完成：**只计数的旁路探针**把 O(n²) 钉到了具体函数，
+并据此修掉两个真 bug。第三项（`leaks` 补 CFI）不需要了。
+
+**一、探针方法论（可复用）**
+
+`psst` 加 8 个 `cnt-*` 计数器（`cnt-stmt/peek/deep/scan/htg/htp/vt/mark`），
+`drv.cmd-ast` 在 `NOC_COUNT` 非空时把 `ps.cnt-dump(p)` 打到 **stderr**（stdout 留给 dump 对拍）。
+800 条 `v = 5`（`tmp/leak2/let_int_800.no`）的读数：
+
+```
+counts: stmt=802 peek=1340193 deep=1278409 verydeep=1234023 htp=3211 htg=2406 vt=1605 mark=1602
+```
+
+`deep`（`ps-peek-at` 次数）1.28M 中 **1 285 614 次来自同一个函数** `ps-is-cond-loop-prefix`
+（占 96%）；而 `print(1)` 语料同格只有 3217 次。⇒ 病根不在「遍历」而在「哪里在遍历」。
+
+**二、根因 A：`&&` 在本语言是【非短路】的（刻意设计）**
+
+三处实现一致：Go 后端 `src/build/wasm/codegen.go:793`、wasm 后端、自举 `h2m.no:25`
+（「邏輯 && || s68，复用 OP-AND/OR…非短路」）。实测 `0 == 1 && boom() == 1` 仍调用 `boom()`。
+
+于是 `ps-parse-stmt` 里的守卫
+
+```
+tk.typ == tok.LPAREN && ps-is-cond-loop-prefix(p) == 1 -> idx = ps-parse-cond-loop(t, p)
+```
+
+**每条语句**都会跑一次 `ps-is-cond-loop-prefix`，而它扫到平衡 `)` 才停；语句里没有 `(`
+时一路扫到 EOF ⇒ 单条 O(剩余 token 数) ⇒ 整体 O(n²)。
+`print(1)` 语料便宜，只是因为前探撞到平衡 `)` 就停（53801 vs 1340193）。
+
+**修法：不是嵌套闸，是函数内 O(1) 早退。** 嵌套写法
+
+```
+tk.typ == tok.LPAREN -> { ps-is-cond-loop-prefix(p) == 1 -> idx = … }
+```
+
+虽然也能短路（实测 `deep` 降到 6），但**会打乱 `ps-parse-stmt` 这条长臂链的后续臂分派**：
+`(in[i]) != pad-len -> { … }` 被撕成 `ExpressionStatement{IndexExpression}` + 两条空陈述 +
+条件残缺的 `IfExpression`（`ps-test`「no shredding」红，60/61）。故最终改为在
+`ps-is-cond-loop-prefix` 开头加
+
+```
+ps-peek-at(p, 0) != tok.LPAREN -> return
+```
+
+**等价性证明**：`closed` 只可能在 `RPAREN` 分支减到 0 时被置位；起点非 `LPAREN` 时 `depth`
+从 0 起只会变负（遇 `RPAREN` 先减），即便之后遇 `LPAREN` 回到 0 也不会进 `RPAREN` 分支，
+故 `closed` 恒为 -1、恒回 0。⇒ 早退不改变任何输入的返回值，只把 O(剩余 token) 降成 O(1)。
+
+> 同一形态的另两处（`ps-is-iface-inherits` ×1、`ps-is-iface-inherits` 规则C ×1）本轮已改回
+> `&&`：该函数自身首行就有 `ps-peek-at(p, 1) != tok.IDENT -> return`，前探本是短的
+> （实测占比 0.13%），嵌套改写只换来臂链风险。
+
+**三、根因 B：`s.byte(i)` 的 `?byte` 不能直接进 i64 算术 ⇒ 两个哈希函数恒回 5381**
+
+`s.byte(i)` 返回 `?byte`。`h * 31 + cb`（i64 × byte）**编译不报错**，但运行期该 option 算术
+**恒走失败臂**（退回 `h` 原值）。实测铁证（`tmp/probe/lo3.no`）：
+
+```
+fe literal=5381  fe var=5381        ; 字面量串 / 变量串，都恒 5381
+fe2=160401692                       ; 同一算式用 i64 参与即正常
+```
+
+⇒ `ps-hash` 与 `ast-str-hash` 对任何输入都回 `5381`：
+
+- 哈希表全部键落同一桶 ⇒ 每次 `put/get` 走 O(n) 线性探测；
+- 每步一次 `ix.at-s` 读字符串，**每次返回一份拥有所有权的 44B 副本**且无解构点 ⇒ O(n²) 份泄漏
+  ——这正是上一节 `leaks` 报的「`malloc in ix_at_s` 2.9M + 1.27M 份」的来源。
+
+修法：先提升再参与乘法。
+
+```
+cb = sx.byte(i): { ok -> it  -> 0 }
+c = cb.to-i64()          ; ← 必须
+#{overflow=wrap}
+h = h * 31 + c: { ok -> it  -> h }
+```
+
+旁注（另立一条坑，尚未修）：`cb byte = 97` 参与乘法同样坏；而 `lo6` 实测
+「byte → i64 的赋值会丢」（`cmp after i64 assign: 0`），所以不能先存到 `byte` 变量再算。
+
+**四、数字（全部实测，`/usr/bin/time -l` + 计数探针）**
+
+| 语料 | `ps-peek-at` 次数（deep） | 峰值 RSS |
+|---|---|---|
+| `let_int_400`（400 条 `v<n> = 5`） | 未测 → **6** | 未测 → **6.0 MB** |
+| `let_int_800`（800 条） | 1 278 409 → **6** | 484 MB → **8.8 MB** |
+| `distinct_800`（800 个唯一名） | — | 480 MB → **8.8 MB**（−98.2%） |
+| `same_800`（同名 ×800） | — | 未测 → **6.9 MB** |
+| `call_800`（800 次调用） | 未测 → **6** | 未测 → **6.9 MB** |
+| `compiler/src/h2m.no`（AST dump） | — | 11.5 GB → 10.2 GB（旁路）→ **0.046 GB** |
+| 整包 pkg-ll（目录口径） | — | 4.1 GB；**80s → 10s**（见下注） |
+
+> 「80s → 10s」是同一个 `build compiler`（目录口径）的端到端耗时：12:02 那次 80s（rc=0），
+> 现在 10s（rc=1，944 条 unsupported）。两次都要跑完「全模块 parse → 逐函数 emit → 闭包剪枝
+> → 计数」，故耗时可比；但成功/失败不同口径，只能当**数量级**看，不作严格 A/B。
+
+哈希正常化的旁证：`distinct_800` 的 `htp=3200 / htg=2400` 恰为 800×4 / 800×3
+⇒ **每次 put/get 只探测 1 步**（旧版是每操作 O(n) 步）。
+计数全线性：`let_int_400` peek=27780 / 800→**55380**（2.0×），`deep` 恒 6。
+
+**五、口径更正：`Build successful: <path>` 只由 Go 侧打印，不是 SHS**
+
+`src/cmd/no/main.go:3453` 是唯一出处；SHS 侧没有任何 `version mismatch` / `Build successful`
+文案（SHS 的诊断前缀是 `noc: `）。⇒ `/tmp/noc-s2..s9` 那批 `.log`（144B，含 Go 的
+`compiler version mismatch` 警告）是 **`./bin/no build compiler`** 的口径，即「Go 编译自举源码」，
+**不等于**「SHS 自编译源码」。两者必须分开记。
+
+本轮的 SHS 目录口径实测：
+
+```
+./compiler/dist/compiler build compiler -o OUT    # rc=1，10s，dropped 338，unsupported constructs 944
+```
+
+A/B 对照（隔离副本 `/tmp/s183T1`，把 `ps.no`/`ast.no` 换回 `HEAD`、其余保持现状；
+注意 `drv.bp-resolve` 的 `#` 路径按 **cwd** 解析，故要在副本目录里当 cwd 跑）：
+
+| 变体 | rc | dropped | unsupported |
+|---|---|---|---|
+| A：当前源码（含本轮 ps/ast 改动） | 1 | 338 | **944** |
+| B：`ps.no`+`ast.no` 回 `HEAD` | 1 | 341 | **947** |
+
+⇒ **944 与本轮改动无关**（A 反而少 3 条），缺口在 `h2m.no`/`cg.no`/`mir.no`/`asp.no`
+等**另一个会话在途改动**的模块里。§183 一的「自举已通过」需要按上面的口径区分重述：
+Go 侧 `no build compiler` rc=0（493s，4.888MB）成立；SHS 自编译**尚未**通过。
+
+**六、本轮验证（全绿）**
+
+`ast 48`、`ps 61`、`lx 81`、`tok 62`、`ck-sig 50`（单档 694s）、`cg 426`、`h2m 1520`、
+`drv-build 65`、`build-package 8` —— 合计 **2321 断言 / 0 失败**；
+`no fmt -d compiler/src/ps.no` 与 `ast.no` 均 **0 个 `@@`**；
+`no build -o compiler/dist/compiler compiler` rc=0（493s）。
+
+遗留（下一轮）：`ck-sig-test` 单档 694s 与 `ps-peek-token` 每语句 `.copy()` 六个 str 字段，
+是两个仍在的热点；`ast.no` 的 dump 族（`dump/node/signature/header/scalar` 等 29 个函数）
+在 SHS 里是**存量**不支持，与 `ID:` 通道的 `TY-VOID`/`TY-PTR-BASE` 跨模块常量未命中同属
+自举缺口，不是本轮引入。
+
+**七、s183-h：`?struct` 解包会连带深拷贝全部 str 字段 ⇒ token 改平行数组**
+
+上一轮把「`ps-peek-token` 每语句一次 `.copy()` × 4 个 str 字段」列为热点，实测**列错了**：
+
+1. **先把 `copy()` 摘掉再测**：ps.no 256ms → 281ms、h2m 171ms → 163ms、`let_int_800`
+   15.3ms → 17.0ms ⇒ **`.copy()` 不是成本**，噪声级别。
+2. **拆开量**（`tmp/s183/mb2.no`、`mb3.no`，各 200k 次读，M2）：
+
+   | 读法 | 每次耗时 |
+   |---|---|
+   | `[]str` 读元素（5 字节） | **105 ns** |
+   | `[]str` 读元素（4000 字节） | **897 ns** |
+   | `[]str` 读元素 + 显式 `.copy()`（4000 字节） | 865 ns（≈ 只读，**copy 白付**） |
+   | `[]tk` 经 option 解包读一个 i64 字段 | **104 ns** |
+   | 纯 i64 结构体（3 个字段）经 option 解包读一个字段 | **1.2 ns** |
+   | 含 4 个 str 的结构体经 option 解包读一个字段 | **110 ns** |
+   | `[]i64` 直接读元素 | **1.5 ns** |
+
+   三条结论：
+   * **从容器读一个 `str` 本身就是深拷贝**（耗时随串长线性 ⇒ 是 malloc+memcpy）；
+   * **`?struct` 解包会把结构体里全部 `str` 字段一起深拷贝**，哪怕只要一个 i64 字段
+     （1.2ns → 110ns，**92×**）；
+   * 故 `ps-tok-lit/raw/mk/emsg` 里的 `.copy()` 是**冗余**的（读已给副本，再拷一次只多 24ns）。
+3. 于是真正的热点是 `p.toks[i]: { ok -> it.typ }` 这条读：解析器热路径 621k 次 peek
+   全走它，每次连带 4 个 str 深拷贝。
+
+**改法**：`psst.toks []tk` ⇒ 七个平行数组 + 计数：
+
+```
+tok-n i64
+tok-typ / tok-ln / tok-cl        []i64   ; 热路径，直读 1.5ns
+tok-lit / tok-raw / tok-mk / tok-emsg []str ; 冷路径，读即深拷贝
+```
+
+`ps.new` 不再调 `lx.scan-all`（那会先生成 `[]tk` 再展平，展平每读一个字段就要拷贝整元素
+的 4 个 str，白付 4 倍），而是在本函数内用 `lx.lx-new` + `lx.lx-scan-token` 跑同一套循环、
+逐列 push。`ps-tok-typ/ln/cl` 改成 `ix.at-i`，`ps-tok-lit/raw/mk/emsg` 改成 `ix.at-s`
+（**不再 `.copy()`**）。`p.toks.len()` ⇒ `p.tok-n`（45 处），`t-end = p.toks[p.pos]`
+（浅别名形态）⇒ `ps-tok-ln(p, p.pos)`。**179 个 `ps-peek-at` / 228 个 `ps-peek` 调用点一个没动。**
+
+实测（同一探针 `tmp/s183/pt.no`，改前 / 改后，ns）：
+
+| 语料 | 改前 | 改后 | 变化 |
+|---|---|---|---|
+| `compiler/src/ps.no`（95.9k token） | 256 ms | **100 ms** | −61% |
+| `compiler/src/h2m.no`（60.0k） | 171 ms | **68 ms** | −60% |
+| `compiler/src/cg.no`（23.4k） | 55 ms | **17.7 ms** | −68% |
+| `compiler/src/drv.no`（9.2k） | 25.5 ms | **13.4 ms** | −47% |
+| `src/std/fs.no`（4.5k） | 10.2 ms | **7.1 ms** | −30% |
+| `tmp/leak2/let_int_800` | 15.3 ms | **9.5 ms** | −38% |
+| `tmp/leak2/distinct_800` | 16.3 ms | **9.0 ms** | −45% |
+
+端到端 `noc ast`（含 dump 与进程启动）：
+
+| 文件 | 旧产物 | 新产物 |
+|---|---|---|
+| `ps.no` | 0.35 s / 101.6 MB | **0.26 s** / 110.1 MB |
+| `h2m.no` | 0.23 s / 73.7 MB | **0.16 s** / 75.5 MB |
+| `cg.no` | 0.08 s / 27.4 MB | **0.05 s** / 28.1 MB |
+
+峰值内存 **+8 MB（+8%）**——七个数组各自 `with-cap(256)` 后独立倍增，比原来一个
+`[]tk` 的倍增多占一点；换 −30% 时间是划算的。
+
+**行为中性（硬证据）**：`compiler/src/*.no`(17) + `compiler/tests/*.no`(23) 共 **40 档**，
+改前二进制（`tmp/s183/noc-pre`）与新二进制的 `ast` 输出**逐字节相同**（`same=40 diff=0`，
+rc 亦全等）。`ps 61` / `ast 48` / `ps-err 46` 全绿。
+
+**顺带纠正两处存量**：`compiler/tests/ps-err-test.no` 早已**不可编译**（整模组导入未带限定名
+⇒ `trdj5rp8`），故一直没跟上错误码从 `E_GENERAL` 改 8 位 base36 的迁移。本轮顺手改成
+`ps.ps-err-count(...)` 与 `j1onng8y`（`ps.no:4199` 实参错的现值），该档恢复 46/46。
+
+**八、s183-i：把剩下的 ~120ms 拆开 —— 每个 token 仍在为 4 个 str 付费**
+
+§七 之后 `ps.no` 自解析落到 **100 ms / 96k token（≈1.05 µs/token）**，仍偏高。本轮先用
+「同进程微基准 + 计数」把成本逐项落地（`tmp/s183/mb4.no`、`mb5.no`、`mb6.no`）：
+
+| 操作 | 单次成本 | 规模（ps.no 自解析） | 合计 |
+|---|---|---|---|
+| `ps-peek-at` / `ps-tok-typ`（`[]i64` 直读） | **4 ns** | 620 665 次 | 2.5 ms |
+| `ps-peek-token`（旧契约：4 个 str 栏位全读） | **342 ns** | 78 361 次 | **26.8 ms** |
+| `ps-peek-token`（新契约：只读 lit） | **177 ns** | 78 361 次 | **13.9 ms** |
+| 单个 `[]str` 元素读（= `ps-tok-lit`） | 116 ns | — | — |
+| `ast.add`（零值 + push 256B 节点） | **89 ns** | **82 355 个节点** | 7.3 ms |
+| `ast.kid-add`（push 子 + 读改写 nkid） | **22 ns** | **88 755 次** | 2.0 ms |
+| `ast.nd-at` / `nd-put`（256B 搬运） | 11 / 13 ns | — | — |
+| `ast.put-str`（字串驻留） | 194 ns | 7 387 条驻留（调用数高于此） | 数 ms |
+| `ps-ht-put` / `ps-ht-get` / `ps-var-type` | 218 / 35 / 283 ns | 28.3k / 29.0k / 15.6k | ~11 ms |
+| `os.now-ns`（可用来做函数级计时） | 20 ns | — | — |
+
+> ⚠️ 计数时别用「跑一遍基准再读 `t.nodes.len()`」：基准循环本身就在建节点。
+> 首次测得 162 373 个节点是**循环污染**，真值是 **82 355**（`mb7.no` 先打印后循环）。
+
+**改法**：把 `ps-peek-token` 的契约收窄成**只填 `typ/ln/cl/lit`**，`raw`/`mk`/`emsg` 恒留空。
+依据是实测的消费者清单——全档只有 **2 处**真读这三个栏位：regex 字面量要 `raw`
+（`ps.no` `tok.REGEX` 臂，flags 放在 raw）、`tok.ILLEGAL` 诊断要 `emsg`；`mk` 的两个
+消费者本来就是直接调 `ps-tok-mk(p, i)` 而不是走本函数。两处改写成 `ps-tok-raw(p, p.pos)`
+/ `ps-tok-emsg(p, p.pos)`，其余 **56 个调用点一个没动**。
+
+同进程交错的 A/B（`mb6.no`，各 100k 次 × 6 轮取最小，同一 `p`）：
+
+```
+slim=177ns   full=342ns   ratio=51%
+```
+
+⇒ 单次 **−165 ns（−48%）**，折算 ps.no 自解析 **≈ −13 ms（−11%）**。
+
+**顺带把诊断计数字段全部关进闸**：`ps-peek-at` 每调一次要付 3 次 `ix.inc`（跨模组调用
++ 数组写回），在 620k 次窥视下终究是纯白烧。新增 `psst.cnt-on`（`NOC_COUNT` 非空才为 1），
+所有 `cnt-*` 自增改成 `p.cnt-on == 1 -> …`。A/B 实测**差异在噪声内**（计数确实很便宜），
+但作为热路径上的死重量没有保留的理由。
+
+> ⚠️ **测量纪律（本轮踩到的坑）**：机器 `load average ≈ 16.8` 时，**跨进程的绝对计时完全不可比**
+> ——同一条命令的 `min of 5` 在两次运行间会差 15%（`peek-at` 甚至测出 4ns 与 14ns）。
+> 唯一可靠的比法是**同一进程内两个变体交错、各取最小值**（`mb6.no` 的做法）；计数值
+> （peek/pt/htp/节点数）是确定性的，跨运行恒等，可以直接当结构判据用。
+
+**验证**：`ps 61` / `ast 48` / `ps-err 46` / `lx 81` / `tok 62` / `ck-sig 50` / `cg 426` /
+`h2m 1520` / `drv-build 65` / `build-package 8` = **2367 断言 / 0 失败**；`fmt -d` 0 hunk；
+`no build -o compiler/dist/compiler compiler` rc=0（819s，4 904 840 B）。
+**行为中性**：`compiler/src/*.no` + `compiler/tests/*.no` 共 **40 档**，瘦身前产物
+（`tmp/s183/noc-pre2`）与新产物的 `ast` 输出**逐字节相同**（`SAME=40 DIFF=0`，rc 全等）。
+
+**九、解析已不是自举构建的瓶颈 —— 后面的优化空间天花板 ~5%**
+
+`tmp/s183/pt2.no` 把 17 个模块逐个 `ps.new` + `ps.parse` 一遍：**解析总计 ≈ 270 ms**
+（ps.no 一个 96k-token 的模块就占 ~120 ms）。同负载下背靠背对比 `build compiler`：
+**5.56 s（瘦身前产物）vs 5.64 s（瘦身后）** —— 差在噪声内，端到端看不到这个 13 ms。
+
+⇒ 结论：**整包自举 5.6 s 里，词法+语法只占 ~4.8%**。剩下 95% 在
+签名收集（PASS1/PASS2）、MIR、IR 发射与 `opt → llc → clang` 的外部工具链上。
+**继续压解析器最多只能拿回那 5%**；要做「`no build` 提速」必须转移战场（先给
+`build` 加阶段计时，再挑），别再在 `ps.no` 的调用链上找字节。
+
+**十、s183-j：给 `build <dir>` 加阶段计时 —— 成本在 `h2m-lower-func`，不在解析**
+
+`drv.pkg-ll` 加了 `NOC_STAGE` 门控（默认关，走 stderr，不污染 stdout 的 IR / dump）：
+阶段点 `pkg`（`build-package` + `pkg-split`）/ `pass1`（登记 struct）/ `sigs`（收集签名）/
+`decls`（`h2m-struct-decls`）/ `emit`（逐函数降级）/ `prune`（发射闭包）/ `join`（拼装），
+emit 内再分 `parse` 与 `lower`。`drv.build-pkg-to` 另计 `pkg-ll` 与 `link(clang)`。
+探针：`tmp/s183/stg.no`（`NOC_STAGE=1 ./tmp/s183/stg <dir> <out>`）。
+
+整包 `compiler`（19 模块 / 629 函数 / IR 1.84 MB）的实测分布（ms，取多次最小值附近）：
+
+| 阶段 | ms | 占比 |
+|---|---|---|
+| `pkg`（`build-package`：**为找 `#` 而整档 parse 一遍** + split） | ~430 | 8% |
+| `pass1`（**再 parse 一遍** + struct 登记） | ~410 | 8% |
+| `sigs`（**第三遍 parse** + 签名收集） | ~410 | 8% |
+| `decls` | ~0 | 0% |
+| `emit`（**第四遍 parse** ~300 + `h2m-lower-func`） | **~4000** | **~75%** |
+| `prune` | ~190 | 3% |
+| `join` | ~0 | 0% |
+| `link(clang -x ir -O2)` | 另计（单文件包 ~250） | — |
+
+两条结构性事实：
+
+1. **同一个模块在一次 `build <dir>` 里被完整解析 4 遍**（`bp-walk` 找导入、pass1、sigs、emit）。
+   按单遍 ~300 ms 算，解析总开销 ≈ 1.2 s ≈ 20%；`emit` 里的 `parse` 只有 ~300 ms。
+2. **`emit` 的 75% 里，`h2m-lower-func` 占 92–94%**（627 函数 ≈ 3.5–4.0 s，**每函数 5.6–6.4 ms**）。
+
+**发现并修掉的一处 O(n) 查找**：`h2m-sig-find` 与 `h2m-sig-find-emit` 都是对 `[]str` 的
+**线性扫描**，而 `[]str` 元素读在本语言里是**深拷贝**（实测 ~105 ns/次）⇒ 每次查找
+平均 313 步 ≈ 33 µs，`find-emit` 更是不设早退、恒扫满 626 项 ≈ 66 µs。实测调用量：
+`h2m-sig-find` **19 461 次**、`h2m-sig-find-emit` **6 622 次**（629 个函数）⇒ 线性口径下
+≈ **1.0 s**，与 `ps-hash`／`ast-str-hash` 是同一个坑的第三次复现。
+
+修法：给 `h2m-sigs` 加两张开放寻址索引（`hidx-*` 对 `fname`、`eidx-*` 对 `femit`，
+4096 槽固定不扩容 ⇒ 无重哈希路径），键值存 `下標 + 1`、空槽 0。歧义语义用哨兵：
+`eidx-v` 的 **-2 = 同名多定义**（与线性版「`cnt != 1` 回 -1」逐字同义），故不需要计数字段。
+`fname` 的唯一写点是 `h2m-sig-add`，索引在那里同步登记 ⇒ 不会漂移。
+
+同二进制 A/B（`NOC_SIGIDX=0` 关闭索引 ⇒ 走原线性路径，交替各跑、取最小值）。
+**SHS 自身二进制**（`./compiler/dist/compiler build compiler`，load ~19 时）：
+
+| 口径 | `lower` | `total` |
+|---|---|---|
+| 线性（`NOC_SIGIDX=0`） | 5465 ms | 8377 ms |
+| 索引（默认） | **4384 ms** | **6986 ms** |
+
+⇒ `lower` **−20%**、整包 **−17%**（Go 侧编出的探针二进制上量到的是 −16% / −19%，同向同量级）。
+两径的 `ir` 长度**逐字相同**（1840753 B），`drv-build-test`（65 条精确 IR 文本断言）与
+`h2m-test`（1520 条）在**两条径上都全绿** ⇒ 索引对产码是纯旁路。
+
+> ⚠️ **本轮踩到的第二个测量陷阱**：拿「单模组口径（`drv.build-ll`）827 ms」对比
+> 「整包口径 3956 ms」得出 4.8× 的结论是**错的**——单模组跑大多 `ir=0`（遇到 unsupported
+> 提前收工），函数根本没降级完。**只有 `ir` 长度非 0 的样本才可比**。
+
+**下一步（还没做）**：`h2m-lower-func` 内部还剩 3.5 s。要再切一刀得在它内部加
+「`h2m-scan` 前扫 / 块降级 / `cg-emit-cfg-t` 出文本」三个计时点（需要动 `h2m.no`，
+与另一会话的在途改动同文件，须先对齐）。
+
+**十一、s183-k：`h2m-lower-func` 内部切七段 —— 抓到一处独占 50% 构建时间的 O(n²)**
+
+按第十节留的「下一步」在 `h2m.no` 内部落了分段计时。`h2m-ctx` 新增 8 个 `st-lf-*`
+计数位（毫秒、跨函数累加），配两个本地 helper：`h2m-ns-ms`（纳秒差 → 毫秒，与
+`drv.ns-ms` 同口径；`h2m` 不能反向依赖 `drv`）与 `h2m-stg-acc`（把 `a→b` 的毫秒差累加进
+某个计数位，`+` 回 option 故必须显式消费、失败臂写 `_` 保留原值）。`drv.pkg-ll` 在
+`NOC_STAGE` 打开时多打一行 `lf-setup / lf-scan / lf-slot / lf-body / lf-emit / lf-total /
+lf-fset / lf-init / lf-dbg / lf-new`。
+
+> ⚠️ **测量陷阱 A（累计点位置）**：第一版把 `agg.st-lf-*` 的累加写在 `fb == 0` 主体块里
+> ⇒ `lower`（drv 口径 3804 ms）与 `lf-total`（1981 ms）差 **1.8 s**，看起来像「漏了某一段」。
+> 真相是 `fb != 0`（签名不合格 / 空体）那一类函数根本不进主体块，它们的 setup 开销无人记账。
+> 修法：所有计时变量在函数顶部先声明为 0、块内只赋值，**累计统一放函数唯一出口**，
+> 用 `fb != 0` 与 `t-ok == 1` 两路互斥分别累加 `lf-fset` / 五段。
+>
+> ⚠️ **测量陷阱 B（起点位置）**：`t-t0` 一开始取在 `c = h2m-new()` 之后，于是
+> `h2m-dbg + h2m-new` 那一段落在 total 之外，`lower` 恒比 `lf-total` 多出 ~1.2 s。
+> **计时起点必须取在函数第一行**。
+
+修复前的分段（load ~10.5，19 模块 / 631 函数，取三次最小）：
+
+| 段 | ms | 说明 |
+|---|---|---|
+| `init`（`h2m-dbg` + `h2m-new`） | **1217** | 其中 `dbg` **1001**、`new` 0 |
+| `setup`（`h2m-func-sig` + 形参/输出分析） | <1/函数（显示 0） | 631 次合计约 100 |
+| `scan`（`h2m-scan` 前扫） | 50 | |
+| `slot`（铺槽 + 输出名绑定） | 2 | |
+| `body`（`h2m-lower-block`） | **1430** | |
+| `emit`（尾段 + `cg-emit-cfg-t` + 闭包登记） | 118 | |
+| `lf-total` | 2897 | 五段之和 ≈ 内部全程 |
+| `lower`（drv 口径） | 3244 | 与 `lf-total` 差 ~350 = 调用边界（prologue + str 返回） |
+
+**根因：`h2m-dbg` 是「push 一条」却写成「整表重建」**。原实现每次
+`nf []str = []` → 把 `c.dbg` 逐项拷进 `nf` → `nf.push(新条)` → `c.dbg = nf`，等价于一次
+push，代价却是 O(表长)。而它是**最高频**的旁路（每个块 / 表达式降级都调一次）。于是同时
+引爆两处平方：`h2m-lower-func` 入口传的是**模块级 `agg`**，`agg.dbg` 随 631 个函数单调增长
+（`lf-dbg` 1.0 s）；函数内传的是 `c`，`c.dbg` 在该函数内增长（这部分计入 `lf-body`）。
+这也正是「越到后面的函数越慢」的观感来源。
+
+同款写法在 `h2m.no` 里共有四处（`h2m-rec-append` / `h2m-leaf-append` / `h2m-id-name` /
+`h2m-dbg`），它们的外层注释记录过 `with-cap(n>0)` 构造的 vec 上 push 会丢元素（§11 B6）。
+但 `dbg` 与另外三个不同：它由 `h2m-new` 的 `[]` 空字面量创建，与 `c.bks` / `c.vty` /
+`c.callee` 等大批**已在正常 push** 的字段同族 ⇒ 改成单次 `push` 安全且逐条等价。
+四处中只动了最高频的 `h2m-dbg`，另外三个留在失败路径上（量小、风险面更大），并在注释里
+写明「为什么这里能 push、那里不能」，避免后人照抄。
+
+同二进制（修前 / 修后，`NOC_STAGE=1 ./compiler/dist/compiler build compiler`，各取三次最小）：
+
+| 口径 | 修前 | 修后 | 变化 |
+|---|---|---|---|
+| `lf-init`（`h2m-dbg`+`h2m-new`） | 1217 | **0** | — |
+| `lf-body` | 1430 | **345** | **−76%** |
+| `lf-total` | 2897 | **568** | **−80%** |
+| `lower`（`h2m-lower-func` 全量） | 3244 | **782** | **−76%** |
+| `emit` 段 | 3645 | **1199** | **−67%** |
+| 整包 `total` | 5080 | **2550** | **−50%** |
+
+`lf-body` 一起掉 76% 印证了「两处平方同时消失」：函数内 `c.dbg` 的重建也在 body 段里。
+`ir` 长度从 1844410 变 1839791（−4619 B）**只是因为编译器自身的 `h2m-dbg` 函数体变小了**，
+不是被测程序的 IR 变了——`drv-build-test` 的 65 条精确 IR 文本断言全绿即证明这一点。
+
+验证（全绿）：`h2m-test` **1520/1520**、`drv-build-test` **65/65**（精确 IR 文本）、
+`ps-test` 61、`ast-test` 48、`ps-err-test` 46、`cg-test` 426、`build-package-test` 8。
+`no fmt -d` 对 `h2m.no` 33 hunk / `drv.no` 24 hunk，与改动前**同一批既有债**（新增段 hunk 0）。
+
+**代价（诚实记账）**：分段计时给 SHS 存量债**新增 13 条 unsupported**——
+`ID:h2m-lower-func:t-t0` 一族 5 条（计时变量在 `fb == 0` 块内赋值、却在函数出口的块外被引用，
+Go 侧前扫不铺槽 ⇒ 落 `idn` 通道）＋ 新 helper `h2m-stg-acc` / `h2m-ns-ms` 内 8 条
+（`blk-let` / `surf-subj-ok`）。同口径对比：**00:15 的 Go 侧 cov 基线 1174 → 现在 1022**
+（净 **−152**，减债来自其他会话），所以 SHS 债整体仍在下降；但若将来要清债，这 13 条要一并处理
+——最省的办法是把七段累加整体挪进 `fb == 0` 块内（实测 `lf-fset == 0`，本项目没有 `fb != 0`
+的函数，块内累加完全够用，只是会丢掉收尾/闭包登记那一段的归属）。
+
+> ⚠️ **负载口径提醒**：修前那次 load ≈ 10.5、修后 ≈ 8.3。单看倍数不可比，但 2.5 s → 5.1 s
+> 的落差远超同代码在 load 8.7~10.5 之间的波动（实测 ±15%），且 `lf-dbg` 归零、`ir` 缩短
+> 4619 B 两个**确定性**证据同向，结论不依赖负载。
+
+**下一步（还没做）**：`lower` 已从 3.2 s 降到 0.78 s，剩下最大单块是 `lf-body` 345 ms
+（631 函数 ≈ 0.55 ms/函数）与**调用边界那 ~350 ms**（每函数约 0.55 ms 的 prologue + str 返回，
+`h2m-lower-func` 局部变量多、栈帧大，值得先确认是不是栈帧清零）。
+
+---
+
+### 十二、s183-l：三处同款整表重建收尾 + 一个测量陷阱（毫秒截断）
+
+**① 补完上节留的三处**
+
+`h2m-rec-append` / `h2m-leaf-append` / `h2m-id-name` 与 `h2m-dbg` 是同一个反模式
+（`nf = []` → 逐项拷 → push → 赋值）。旧注释说「不能直接 `push`，因为 `with-cap(n>0)`
+的切片 push 只覆盖首槽（§11 B6）」，但那三张表（`unsk/unsf`、`lfsk/lfsf`、`idn`）
+**唯一的创建点是 `h2m-new` 的 `[]` 空字面量**，与该坑无关；而且同一文件里
+`h2m-lower-func` 的收尾早就在用 `agg.unsf.push(...)` 把 `c` 的表并进模块级——同一条 push 语义。
+三处一并改成单次 `push`，注释改写为「为什么这里能 push」。它们在失败路径上量小，
+但平方隐患与 `h2m-dbg` 完全同型。
+
+**② 一路追的 204 ms 不是 prologue，是计时的精度问题**
+
+修完 `h2m-dbg` 后 `drv` 的 `lower`（782）系统性大于 `lf-total`（568），差 ~204 ms，
+按 631 个函数摊是 0.29 ms/函数，看着很像「调用边界 / 栈帧清零」。用探针排掉了两个假设：
+
+- `os.now-ns()` 单次实测 **23.7 ns**（20 万次 4.74 ms）⇒ 每函数 12 次计时点共 ≈ 0.2 ms，
+  全包 631 × 0.2 ms 也远不足 204 ms；
+- 65 字段 struct 构造 + 返回 + 调用方赋值 2000 次 **< 1 ms**（`tmp/s183/mctx.no`）
+  ⇒ 「局部变量多、栈帧大」不成立。
+
+真因：`drv.ns-ms` 把纳秒差**先整除到毫秒再累加**。`drv` 侧只累加一次纳秒差（`tl`），
+打印时除一次，是精确的；而 `h2m` 侧**七段各自**调 `h2m-ns-ms` 截断，631 个小函数
+（平均 1.18 ms）每段余数被丢掉 ⇒ 累计低估 **24.7%**，204 ms 与「631 × 0.29 ms」严丝合缝。
+症状是 `lf-setup` 显示 **0** ——一段 174 行（含签名解析、六个结构体表浅拷、形参遍历）不可能真是 0。
+
+修法：`h2m-ns-ms` → `h2m-ns-diff`（返回纳秒原值，不换算）；`h2m-stg-acc` 累加纳秒；
+`drv` 加 `drv.ns-ms-of(v)` 在打印时统一除 1e6。
+
+> **测量铁律**：**计时字段一律累加 ns，只在打印时除一次。** 任何「先转毫秒再累加」的
+> 分段计时，在被测单元平均耗时接近或小于 1 ms 时会系统性低报（本项目实测 24%），
+> 且低报方向固定——很容易被误读成「某段开销跑到了计时区外」，进而去查 prologue、栈帧、
+> 调用约定这些根本不存在的问题。判定方法：把 `drv` 侧一次性精确累加的总量和
+> `h2m` 侧逐段截断累加的和相减，若差值 ≈ `函数数 × 平均余数`，一定是截断。
+
+**③ 修正后的真实分段**（ns 口径，632 个函数；`fns` 比上节多 1 是本轮新增的
+`h2m-ns-diff` 与 `drv.ns-ms-of` 两个小函数）
+
+跑三次（load 6.5~9.1，同二进制、同一目录）：
+
+| 段 | ms（最低负载那次） | 三次区间 | 占比 |
+|---|---|---|---|
+| `setup`（签名解析 + 形参/输出分析） | 2 | 2–3 | 0.3–0.4% |
+| `scan`（`h2m-scan` 前扫） | 89 | 89–106 | 11–12% |
+| `slot`（铺槽 + 输出名绑定） | 9 | 9–10 | 1.0–1.2% |
+| `body`（`h2m-lower-block`） | **444** | 444–566 | **55–63%** |
+| `emit`（尾段回值 + `cg-emit-cfg-t` 出文本） | **183** | 183–329 | **23–33%** |
+| `init`（`h2m-dbg` + `h2m-new`） | 0 | 0 | — |
+| 尾段累加（九行 `h2m-stg-acc`） | 0 | 0 | — |
+| `lf-total` / drv `lower` | **730 / 730** | 730–985，**逐次相等** | 100% |
+
+**两次口径的差恒为 0**（730/730、985/985、893/893）——计时已闭合，之前那个 204 ms
+的「调用边界」不存在。段内比例比绝对值稳（`body` 55~63%、`emit` 23~33%），
+绝对值随 load 抖（同代码 `lower` 在 730~985 之间跳），这仍是上一节那条结论：
+跨进程绝对计时不可比。
+
+⚠️ 上节（s183-k）那张「修前/修后」表里的 `lf-body 345` / `lf-emit 117` / `lf-scan 50`
+**全部是低估值**（截断所致），真实值见上表。但上节的**结论**不受影响：那是用外部
+wall-clock 量的整包 A/B（5.08 s → 2.55 s），不经过这套累加。
+
+**尾段那个字段已移除**：`st-lf-tail` 量出 631 函数累计 **0 ms**（十行累加的开销可忽略）后
+即删除——它只是为定位 204 ms 而临时加的，留着会给 SHS 存量多背 1 条 unsupported 债。
+
+
+
+
+
+
+

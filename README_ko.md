@@ -93,8 +93,8 @@ no docs <pkg>        # 패키지 문서 URL 출력 (docs → homepage → reposi
 
 | 명령                                                         | 설명                                                                          |
 | ------------------------------------------------------------ | ----------------------------------------------------------------------------- |
-| `no init`                                                    | 작업 공간 정의 (workspace.jsonc 생성, package.jsonc는 포함하지 않음)           |
-| `no new <name>`                                              | 작업 공간 내에 새 패키지 생성 (하위 디렉터리 + package.jsonc, workspace.jsonc에 등록) |
+| `no init`                                                    | 작업 공간 정의 (workspace.noml 생성, package.noml는 포함하지 않음)           |
+| `no new <name>`                                              | 작업 공간 내에 새 패키지 생성 (하위 디렉터리 + package.noml, workspace.noml에 등록) |
 | `no fmt [-w] [-d] <file\|dir>`                               | 소스 코드 포맷                                                                 |
 | `no build [-o <file>] [-cc <s>] [-target <s>] [<file\|dir>]` | 빌드 (executable 출력)                                                         |
 | `no run [-cc <s>] [-target <s>] [<package\|dir\|file>]`        | 빌드 후 실행 (패키지명/디렉터리/파일)                                           |

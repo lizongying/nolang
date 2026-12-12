@@ -93,8 +93,8 @@ L’index public est utilisé par défaut. Pour combiner plusieurs instances noh
 
 | Commande                                                     | Description                                                                                |
 | ------------------------------------------------------------ | ------------------------------------------------------------------------------------------ |
-| `no init`                                                    | Définit l'espace de travail (génère workspace.jsonc, sans package.jsonc)                   |
-| `no new <name>`                                              | Crée un nouveau paquet dans l'espace de travail (sous-répertoire + package.jsonc, et l'enregistre dans workspace.jsonc) |
+| `no init`                                                    | Définit l'espace de travail (génère workspace.noml, sans package.noml)                   |
+| `no new <name>`                                              | Crée un nouveau paquet dans l'espace de travail (sous-répertoire + package.noml, et l'enregistre dans workspace.noml) |
 | `no fmt [-w] [-d] <file\|dir>`                               | Formate le code source                                                                     |
 | `no build [-o <file>] [-cc <s>] [-target <s>] [<file\|dir>]` | Compile (produit un exécutable)                                                             |
 | `no run [-cc <s>] [-target <s>] [<package\|dir\|file>]`        | Compile et exécute (nom de paquet/répertoire/fichier)                                      |

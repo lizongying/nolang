@@ -1,9 +1,10 @@
 package checker
 
 import (
-	"github.com/lizongying/nolang/i18n"
+	"fmt"
 	"math"
 
+	"github.com/lizongying/nolang/i18n"
 	"github.com/lizongying/nolang/lexer"
 	"github.com/lizongying/nolang/parser"
 )
@@ -55,17 +56,22 @@ type CatchAllArm struct {
 	Pos       lexer.Position       // 诊断锚点（整条 match 的位置）
 	EndColumn int
 	Body      []parser.Statement // 终端兜底臂的语句体（已知为空）
-	AlwaysOk  bool               // true = 编译器可证明主体恒为 ok（死臂）
-	Subject   string             // 可打印的主体名（诊断信息用）
-	FuncName  string             // 所在函数（匹配 collectMatchRoots 的口径）
+	AlwaysOk  bool               // true = 编译器可静态证明主体恒为 ok（死臂，報 arm-unreach）
+	// Declared：主体受 `#{overflow = wrap|clamp0|min|max|saturate}` 管轄 —— 使用者
+	// 已显式声明失败语义（环绕/夹值一定有结果），兜底臂永远不执行。这类臂既不报
+	// arm-should（它不会失败）也不报 arm-unreach（用户早知道，且臂删不掉）。
+	Declared bool
+	Subject  string // 可打印的主体名（诊断信息用）
+	FuncName string // 所在函数（匹配 collectMatchRoots 的口径）
+	File     string // 糖形态节点的來源档（merged 程式下不帶就会被 finalizeLintResults 丟棄）
 }
 
 // CollectEmptyCatchAllArms 回傳程式中所有「以空 `->` 兜底臂結尾」的 option match，
 // 並判定该兜底臂是否可证明不会被执行。
 //
-// 只收錄兜底臂「什麼都沒做」（只產生 D4 默認零值）的 match —— 见
-// catchAllArmIsDefaulting。用戶已经寫了動作的兜底臂（`-> log('x')`）代表他已经
-// 决定失败时做什么，无需再提示。
+// 只收錄兜底臂「什麼都沒寫」（把失敗處理留給 D4 默認零值）的 match —— 见
+// catchAllArmIsUnwritten。顯式寫了 `-> log('x')`、`-> 0`、`-> <空字串>` 的臂都用戶已經
+// 決定失敗時做什麼，無需再提示。
 func CollectEmptyCatchAllArms(program *parser.Program) []CatchAllArm {
 	if program == nil {
 		return nil
@@ -87,9 +93,16 @@ func ValidateCatchAllArms(program *parser.Program) []ValidateResult {
 	}
 	var results []ValidateResult
 	for _, a := range CollectEmptyCatchAllArms(program) {
+		if a.Declared {
+			// 主體受 `#{overflow = ...}` 管轄：失敗語義已被使用者定義掉，兜底臂是
+			// 純粹為滿足 match 窮盡性而存在的樣板 —— 提示它「可能失敗」是錯的，
+			// 提示它「永遠不會執行」也只是複述使用者的宣告，且臂刪不掉。
+			continue
+		}
 		pos := a.Pos
 		if a.AlwaysOk {
 			results = append(results, ValidateResult{
+				File:      a.File,
 				Line:      pos.Line,
 				Column:    pos.Column,
 				EndColumn: a.EndColumn,
@@ -100,6 +113,7 @@ func ValidateCatchAllArms(program *parser.Program) []ValidateResult {
 			continue
 		}
 		results = append(results, ValidateResult{
+			File:      a.File,
 			Line:      pos.Line,
 			Column:    pos.Column,
 			EndColumn: a.EndColumn,
@@ -123,166 +137,38 @@ func ValidateCatchAllArms(program *parser.Program) []ValidateResult {
 // 「把整条 match 识别成一个单元」——需要主体、变体集合、末端兜底臂三样同时到手，
 // 而糖形态下它们就在一个 SurfaceMatch 节点里。
 
-// collectSugarMatchRoots 收集程式中每一个 *parser.SurfaceMatch 及其所在函数名。
+// collectSugarMatchRoots 收集程式中每一个 *parser.SurfaceMatch、其所在函数名、来源
+// 档，以及**包着它的宿主陈述**的溢出模式。
 //
 // 与 collectMatchRoots 的差别：糖形态下不存在「链节」——每个 SurfaceMatch 都是
 // 用户手写的一个 match，故**全部**收集（含嵌在别的臂体里的）。降糖形态要靠
 // matchChainedChild 排除链节，这里不需要。
-func collectSugarMatchRoots(program *parser.Program) ([]*parser.SurfaceMatch, map[*parser.SurfaceMatch]string, map[*parser.SurfaceMatch]string) {
+//
+// 走法交给 programWalker（与 localInitializers 共用同一份遍历偶），这样「match 被
+// 找得到 / 变量初始器找不到」这类清单漂移不会再次发生。
+func collectSugarMatchRoots(program *parser.Program) (
+	[]*parser.SurfaceMatch, map[*parser.SurfaceMatch]string,
+	map[*parser.SurfaceMatch]string, map[*parser.SurfaceMatch]string) {
 	var all []*parser.SurfaceMatch
 	rootFunc := make(map[*parser.SurfaceMatch]string)
 	rootFile := make(map[*parser.SurfaceMatch]string)
+	rootMode := make(map[*parser.SurfaceMatch]string)
 	if program == nil {
-		return all, rootFunc, rootFile
+		return all, rootFunc, rootFile, rootMode
 	}
-
-	var walkStmts func(fn, file string, stmts []parser.Statement)
-	var walkExpr func(fn, file string, e parser.Expression)
-
-	walkStmts = func(fn, file string, stmts []parser.Statement) {
-		for _, s := range stmts {
-			if s == nil {
-				continue
-			}
-			if f := program.Sem.SourceFileOf(s); f != "" {
-				file = f
-			}
-			switch st := s.(type) {
-			case *parser.FunctionDefinition:
-				name := st.Name
-				if name == "" {
-					name = fn
-				}
-				if st.Body != nil {
-					walkStmts(name, file, st.Body.Statements)
-				}
-			case *parser.BlockStatement:
-				walkStmts(fn, file, st.Statements)
-			case *parser.BlockMatchStatement:
-				// `{ body }: { arms }` 的糖 Match 是裸的（Matched == nil，讓
-				// `no fmt` 印得出 `}: {`），但窮盡性規則只看帶主體的 match。
-				// 這裡給一條綁上合成 subject 的淺拷貝，標準三態 ?T 規則原樣套用；
-				// 原始 Match 不動，fmt / H0 看到的仍是裸 match。
-				if sm := blockMatchSubjectMatch(st); sm != nil {
-					all = append(all, sm)
-					rootFunc[sm] = fn
-					rootFile[sm] = file
-					walkSurfaceMatchChildren(sm, nil,
-						func(sub parser.Expression) { walkExpr(fn, file, sub) },
-						func(sub parser.Statement) { walkStmts(fn, file, []parser.Statement{sub}) })
-				}
-				// 主體裡還可能有使用者手寫的 match / 巢狀塊 match。
-				if st.Body != nil {
-					walkStmts(fn, file, st.Body.Statements)
-				}
-			case *parser.LetStatement:
-				walkExpr(fn, file, st.Value)
-			case *parser.MultiAssignStatement:
-				for _, t := range st.Targets {
-					walkExpr(fn, file, t)
-				}
-				walkExpr(fn, file, st.Value)
-			case *parser.UnwrapAssignStatement:
-				walkExpr(fn, file, st.Value)
-			case *parser.ReturnStatement:
-				walkExpr(fn, file, st.ReturnValue)
-			case *parser.ExpressionStatement:
-				walkExpr(fn, file, st.Expression)
-			case *parser.ForStatement:
-				walkExpr(fn, file, st.Condition)
-				if st.Init != nil {
-					walkStmts(fn, file, []parser.Statement{st.Init})
-				}
-				if st.Update != nil {
-					walkStmts(fn, file, []parser.Statement{st.Update})
-				}
-				if st.Body != nil {
-					walkStmts(fn, file, st.Body.Statements)
-				}
-			}
-		}
+	w := &programWalker{
+		program: program,
+		onMatch: func(fn, file, mode string, sm *parser.SurfaceMatch) {
+			all = append(all, sm)
+			rootFunc[sm] = fn
+			rootFile[sm] = file
+			rootMode[sm] = mode
+		},
 	}
-
-	walkExpr = func(fn, file string, e parser.Expression) {
-		if e == nil {
-			return
-		}
-		switch x := e.(type) {
-		case *parser.SurfaceMatch:
-			all = append(all, x)
-			rootFunc[x] = fn
-			rootFile[x] = file
-			// 臂体是语句容器，臂条件是表达式；嵌套 match 会在臂体里再次被找到。
-			walkSurfaceMatchChildren(x, nil,
-				func(sub parser.Expression) { walkExpr(fn, file, sub) },
-				func(sub parser.Statement) { walkStmts(fn, file, []parser.Statement{sub}) })
-		case *parser.IfExpression:
-			walkExpr(fn, file, x.Condition)
-			if x.Consequence != nil {
-				walkStmts(fn, file, x.Consequence.Statements)
-			}
-			if x.Alternative != nil {
-				walkStmts(fn, file, x.Alternative.Statements)
-			}
-		case *parser.InfixExpression:
-			walkExpr(fn, file, x.Left)
-			walkExpr(fn, file, x.Right)
-		case *parser.PrefixExpression:
-			walkExpr(fn, file, x.Right)
-		case *parser.CallExpression:
-			walkExpr(fn, file, x.Function)
-			for _, a := range x.Arguments {
-				walkExpr(fn, file, a)
-			}
-		case *parser.AssignExpression:
-			walkExpr(fn, file, x.Left)
-			walkExpr(fn, file, x.Value)
-		case *parser.IndexExpression:
-			walkExpr(fn, file, x.Left)
-			walkExpr(fn, file, x.Index)
-		case *parser.SliceExpression:
-			walkExpr(fn, file, x.Left)
-			if x.Range != nil {
-				walkExpr(fn, file, x.Range.Start)
-				walkExpr(fn, file, x.Range.End)
-			}
-		case *parser.ArrayLiteral:
-			for _, el := range x.Elements {
-				walkExpr(fn, file, el)
-			}
-		case *parser.SliceLiteral:
-			for _, el := range x.Elements {
-				walkExpr(fn, file, el)
-			}
-		case *parser.GroupedExpression:
-			walkExpr(fn, file, x.Expression)
-		case *parser.CastExpression:
-			walkExpr(fn, file, x.Expr)
-		case *parser.ConditionalExpression:
-			walkExpr(fn, file, x.Condition)
-			walkExpr(fn, file, x.Consequence)
-			walkExpr(fn, file, x.Alternative)
-		case *parser.DotExpression:
-			walkExpr(fn, file, x.Receiver)
-		case *parser.StructLiteral:
-			for _, f := range x.Fields {
-				walkExpr(fn, file, f.Value)
-			}
-		case *parser.MapLiteral:
-			for _, pair := range x.Pairs {
-				walkExpr(fn, file, pair.Key)
-				walkExpr(fn, file, pair.Value)
-			}
-		}
-	}
-
-	walkStmts("", "", program.Statements)
-	return all, rootFunc, rootFile
+	w.run()
+	return all, rootFunc, rootFile, rootMode
 }
 
-// sugarMatchVariants 回传糖形态 match 的各臂所声明的 option 变体
-// （"ok" / "nil" / "err"）。空集合表示这不是一条 option match（值 match、bare
-// guard），不在本规则的范围内。
 func sugarMatchVariants(sm *parser.SurfaceMatch) map[string]bool {
 	vs := make(map[string]bool)
 	if sm == nil {
@@ -315,6 +201,34 @@ func sugarMatchVariants(sm *parser.SurfaceMatch) map[string]bool {
 // sugarMatchSubjectName 取糖形态 match 的主体名（等价于已删除的降糖版
 // matchSubjectName）。命名口径与降糖版一致（Identifier → 名字、Dot → 属性名、
 // Call → callee()），使诊断文案不因形态而变。
+// sugarExprLabel 給內聯算術的運算元取一個可讀標籤（診斷文案用；只求可辨識，
+// 不求完整重現語法）。
+func sugarExprLabel(e parser.Expression) string {
+	switch v := e.(type) {
+	case *parser.Identifier:
+		return v.Value
+	case *parser.DotExpression:
+		return v.Property
+	case *parser.IntegerLiteral:
+		return fmt.Sprintf("%d", v.Value)
+	case *parser.GroupedExpression:
+		return "(" + sugarExprLabel(v.Expression) + ")"
+	case *parser.PrefixExpression:
+		return v.Operator + sugarExprLabel(v.Right)
+	case *parser.InfixExpression:
+		return sugarExprLabel(v.Left) + " " + v.Operator + " " + sugarExprLabel(v.Right)
+	case *parser.CallExpression:
+		switch fn := v.Function.(type) {
+		case *parser.Identifier:
+			return fn.Value + "()"
+		case *parser.DotExpression:
+			return fn.Property + "()"
+		}
+		return "?"
+	}
+	return "?"
+}
+
 func sugarMatchSubjectName(sm *parser.SurfaceMatch) string {
 	if sm == nil || sm.Matched == nil {
 		return "?"
@@ -329,6 +243,10 @@ func sugarMatchSubjectName(sm *parser.SurfaceMatch) string {
 		return m.Value
 	case *parser.DotExpression:
 		return m.Property
+	case *parser.InfixExpression:
+		// 主體是內聯算術（`idx % .cap`）時要把運算式印出來：診斷說「無法證明
+		// '?' 恆 ok」對使用者毫無幫助，必須讓他知道是哪個算式。
+		return sugarExprLabel(m.Left) + " " + m.Operator + " " + sugarExprLabel(m.Right)
 	case *parser.CallExpression:
 		switch fn := m.Function.(type) {
 		case *parser.Identifier:
@@ -345,20 +263,20 @@ func sugarMatchSubjectName(sm *parser.SurfaceMatch) string {
 // 判定链：
 //   - 是 option match（有臂声明 ok/nil/err）↔ sugarMatchVariants(sm) 非空；
 //   - 末端臂是裸 `->`（wildcard 且不是 ok 的 dot-val 分支）↔ sugar 形态下直接看末臂；
-//   - 该臂「什么都没做」↔ catchAllArmIsDefaulting；
-//   - 主体可证明恒为 ok ↔ optionSubjectAlwaysOk。
+//   - 该臂「什么都没写」↔ catchAllArmIsUnwritten；
+//   - 主体是否恒为 ok、以及靠「静态证明」还是「使用者注解声明」↔ optionSubjectOkKind。
 //
 // 语义等价于已删除的降糖版 CollectEmptyCatchAllArms 的 if/else 分支。
 //
-// 「什么都没做」这条在两种形态下喂给 catchAllArmIsDefaulting 的东西不同：降糖形态
-// 是 `[it = <零值>（合成）, <零值表达式>]`，糖形态是 `[<零值表达式>]`（parser 不
-// 合成零值）。该函数两种形态都认（见其注释的形态 A / 形态 B）。
+// 空臂在两种形态下的 AST 不同：糖形态是空切片（parser 不合成零值），D4 降糖形态是
+// `[it = <零值>（合成）, <零值表达式>]`。catchAllArmIsUnwritten 两种都认；而用户
+// 显式写的 `[<零值表达式>]`（如 `-> 0`）不被当成空臂。
 func collectSugarCatchAllArms(program *parser.Program,
 	inb map[*parser.IndexExpression]bool,
-	inits map[string]map[string]parser.Expression) []CatchAllArm {
+	inits map[string]map[string][]localInitializer) []CatchAllArm {
 
 	var out []CatchAllArm
-	roots, rootFunc, _ := collectSugarMatchRoots(program)
+	roots, rootFunc, rootFile, rootMode := collectSugarMatchRoots(program)
 	for _, sm := range roots {
 		if len(sm.Arms) == 0 {
 			continue
@@ -370,55 +288,53 @@ func collectSugarCatchAllArms(program *parser.Program,
 		if !last.IsWildcard || last.IsDotVal || last.Body == nil {
 			continue
 		}
-		if !catchAllArmIsDefaulting(last.Body.Statements) {
+		if !catchAllArmIsUnwritten(last.Body.Statements) {
 			continue
 		}
 		fn := rootFunc[sm]
+		kind := optionSubjectOkKind(sm.Matched, fn, inb, inits, rootMode[sm], 0)
 		out = append(out, CatchAllArm{
 			Sugar:     sm,
 			Pos:       sm.Pos(),
 			EndColumn: sm.EndPos().Column,
 			Body:      last.Body.Statements,
-			AlwaysOk:  optionSubjectAlwaysOk(sm.Matched, fn, inb, inits, 0),
+			AlwaysOk:  kind == subjectProvenOk,
+			Declared:  kind == subjectDeclaredOk,
 			Subject:   sugarMatchSubjectName(sm),
 			FuncName:  fn,
+			File:      rootFile[sm],
 		})
 	}
 	return out
 }
 
-// catchAllArmIsDefaulting 報告终端兜底臂是否「什麼都沒做」——只產生 D4 的默認零值。
+// catchAllArmIsUnwritten 報告终端兜底臂是否「什麼都沒寫」—— 使用者把失敗的處理留給
+// 了 D4 的默認零值。
 //
-// 🔴 為何不能簡單看「else 塊有幾條陳述」：`x = ao: { ok -> it, -> }` 降級後的 else
-// 塊恆為 2 條（`it = <零值>` 合成陳述 + 零值表達式本身），用戶寫 `-> 0` 與寫 `->`
-// 的 AST **完全無法區分**（D4：空臂語義就是默認零值）。因此這裡改為辨識「臂的值
-// 是不是默認零值」，而不是辨識「臂是否為空」。
+// 🔴 為什麼要看「有沒有陳述」而不是「值是不是零值」：`->`（空臂）與 `-> 0` 的 AST
+// 形狀**不同**——空臂的 Body 是空切片（parser 不合成零值陳述），`-> 0` 是一條帶真實
+// 位置的字面量陳述（實測 pos 指向 `0` 本身）。舊實現把兩者都認作「默認零值」，於是
+// 顯式寫了 `-> <空字串>` / `-> 0` / `-> false` 的使用者照樣被提示「你沒決定失敗時做什麼」
+// —— 那恰恰是他剛剛決定的事。rust2no 的 unwrap 兜底臂幾乎全是這種顯式零值形態。
 //
-// 寫了實際動作的臂（`-> log('bad')`、`-> 7`、多條陳述、區塊體）一律回 false ——
-// 那代表用戶已經決定失敗時做什麼，無需提示。
-func catchAllArmIsDefaulting(body []parser.Statement) bool {
+// 保留 D4 降糖形態的判別：某些路徑上（HIR 重建 / 舊 lowering）空臂會被降級成
+// `[it = <零值>（合成）, <零值表達式>]` 兩條陳述，合成 let 即「使用者沒寫」的證據。
+func catchAllArmIsUnwritten(body []parser.Statement) bool {
 	if len(body) == 0 {
-		// else 塊真的為空：同樣什麼都沒做。
 		return true
 	}
-	// 形態 A：[零值表達式]
-	// 形態 B：[it = <零值>（合成）, 零值表達式]  ← D4 空臂降級後的標準形態
-	i := 0
 	if ls, ok := body[0].(*parser.LetStatement); ok && ls.IsSynthetic {
-		i = 1
+		// D4 空臂降級後的標準形態：合成 `it = <零值>` + 零值表達式。
+		if len(body) == 1 {
+			return true
+		}
+		if len(body) != 2 {
+			return false
+		}
+		es, ok := body[1].(*parser.ExpressionStatement)
+		return ok && isDefaultZeroValueExpr(es.Expression)
 	}
-	if i >= len(body) {
-		return true
-	}
-	// 剩下的必須恰好一條「零值表達式」陳述。
-	if len(body)-i != 1 {
-		return false
-	}
-	es, ok := body[i].(*parser.ExpressionStatement)
-	if !ok {
-		return false
-	}
-	return isDefaultZeroValueExpr(es.Expression)
+	return false
 }
 
 // isDefaultZeroValueExpr 判斷 e 是否為 D4 的默認零值（與 parser 的
@@ -449,81 +365,198 @@ func isDefaultZeroValueExpr(e parser.Expression) bool {
 	return false
 }
 
-// optionSubjectAlwaysOk 判斷 match 主體是否「可证明恒为 ok」。
+// subjectOkKind 是「match 主體的成敗」判定結果。三態而不是 bool，是因為「恆 ok」
+// 有兩個**性質不同**的來源，處理方式必須不同：
+//   - 靜態事實（字面量算術可折疊、安全除數、可證明界內的索引）：使用者未必意識到
+//     失敗不可能 → 值得提示（arm-unreach HINT，「你這個臂是死臂」）；
+//   - 使用者自己寫的 `#{overflow = wrap|clamp0|min|max|saturate}`：失敗語義是被他
+//     **顯式定義掉**的（環繞 / 夾值一定有結果），提示等於複述他的宣告；而兜底臂受
+//     match 窮盡性強制、刪不掉 ⇒ 提示不可操作，故靜默。
 //
-// 可证明的來源（與 D7-R1 的 bounds.go 同一套静態分析，保持口径一致）：
+// 這條分界同時是 rust2no 生成碼的出口：轉譯器寫的正是「注解 + 解包」形態，工具
+// 從一開始就把失敗語義聲明清楚了，不該被 lint 二次指點。
+type subjectOkKind int
+
+const (
+	subjectMayFail    subjectOkKind = iota // 無法證明 → arm-should（WARNING）
+	subjectProvenOk                        // 靜態可證明 → arm-unreach（HINT）
+	subjectDeclaredOk                      // 使用者以注解聲明不會失敗 → 不報
+)
+
+// optionSubjectOkKind 判定 match 主體是否恆為 ok，並區分「靜態證明」與「使用者聲明」。
+//
+// 可證明的來源（與 D7-R1 的 bounds.go 同一套静態分析，保持口径一致）：
 //   - 索引讀取 `a[i]`：可证明在界内（定長陣列 / with-len(K) 切片 + 界内下標）；
-//   - 整數算術 `a OP b`：可常量折疊且不失敗（`+ - *` 不溢位；`/` `%` 的除數為非零
-//     字面量且不是 (MIN, -1) 這對危險組合）；
-//   - 標識符：追蹤到它唯一的初始器後遞迴判斷。
+//   - 整數算術 `a OP b`：可常量折疊且不失敗；`/` `%` 的除數為非零字面量且不是
+//     (MIN, -1) 這對危險組合；或整條陳述受 `#{overflow = wrap|clamp0|min|max|
+//     saturate}` 管轄（溢出被定義成確定值）；
+//   - 標識符：追蹤到它唯一的初始器（連同那條陳述的溢出模式）後遞迴判斷。
 //
-// 其餘一律回 false（→ WARNING）：宁可多提示，不可把「其實会失败」的臂說成死臂。
-func optionSubjectAlwaysOk(subj parser.Expression, funcName string,
+// mode 是**當前正在判定的那條陳述**的溢出模式：入口是包著 match 的那條陳述，
+// 追進標識符時換成初始器所在陳述的模式 —— `t = a + b`（注解在這條）與
+// `v = t: { ... }`（這條沒有注解）是兩條不同陳述，主體的恆 ok 性只由前者決定。
+func optionSubjectOkKind(subj parser.Expression, funcName string,
 	inb map[*parser.IndexExpression]bool,
-	inits map[string]map[string]parser.Expression, depth int) bool {
+	inits map[string]map[string][]localInitializer, mode string, depth int) subjectOkKind {
 	if depth > maxSubjectResolveDepth {
-		return false
+		return subjectMayFail
 	}
 	switch s := subj.(type) {
 	case *parser.GroupedExpression:
-		return optionSubjectAlwaysOk(s.Expression, funcName, inb, inits, depth+1)
+		return optionSubjectOkKind(s.Expression, funcName, inb, inits, mode, depth+1)
 	case *parser.IndexExpression:
-		return inb[s]
-	case *parser.InfixExpression:
-		return alwaysOkArith(s, depth)
-	case *parser.Identifier:
-		inner, ok := inits[funcName][s.Value]
-		if !ok {
-			return false
+		if inb[s] {
+			return subjectProvenOk
 		}
-		return optionSubjectAlwaysOk(inner, funcName, inb, inits, depth+1)
+		return subjectMayFail
+	case *parser.InfixExpression:
+		return arithOkKind(s, mode, depth)
+	case *parser.Identifier:
+		// 全部綁定都恆 ok 才算恆 ok：任何一次綁定可能失敗，主體就可能失敗（靜態
+		// 分析不追位置，只能取最保守的結論）。只要有一處是靠使用者注解成立的，
+		// 整體就按「已聲明」處理 —— 那才是呼叫方要用來決定「報不報」的資訊。
+		bound, ok := inits[funcName][s.Value]
+		if !ok || len(bound) == 0 {
+			return subjectMayFail
+		}
+		kind := subjectProvenOk
+		for _, init := range bound {
+			switch optionSubjectOkKind(init.Expr, funcName, inb, inits, init.Mode, depth+1) {
+			case subjectMayFail:
+				return subjectMayFail
+			case subjectDeclaredOk:
+				kind = subjectDeclaredOk
+			}
+		}
+		return kind
 	}
-	return false
+	return subjectMayFail
 }
 
-// alwaysOkArith 判斷一棵算術樹是否「可证明不會失敗」（不溢位 / 不除零）。與
+// arithOkKind 判斷一棵算術樹是否「可證明不會失敗」（不溢位 / 不除零）。與
 // foldIntArith 的分工：foldIntArith 只能處理「整棵都是字面量」的情形；這裡額外
 // 收錄用戶最常見的 **除數為非零字面量**（`x / 2`、`n % 8`）——被除數是變數也無妨，
 // 因為除零與 (MIN,-1) 溢位都只取決於除數。
-func alwaysOkArith(inf *parser.InfixExpression, depth int) bool {
+//
+// 🔴 注解只管溢位，管不到除零：`#{overflow=wrap}` 的 `x / y` 仍會因 y == 0 失敗。
+// 所以模式只把 `+ - *`（以及除式的**被除數**）認作恆 ok，`/ %` 還必須另外證明
+// 除數安全 —— 否則「注解」會被當成萬能豁免，把真正會失敗的臂說成死臂。
+func arithOkKind(inf *parser.InfixExpression, mode string, depth int) subjectOkKind {
 	if depth > maxSubjectResolveDepth || inf == nil {
-		return false
+		return subjectMayFail
 	}
+	declared := overflowModeMakesArithTotal(mode)
 	switch inf.Operator {
 	case "/", "%":
 		// 除數必須是非零字面量，且不是 -1（`MIN / -1` 會溢位；|除數| >= 2 或
 		// 除數 == 1 都安全）。`x / 2` 因此可證明安全，`x / y` 不可。
 		if !nonOverflowingDivisorLiteral(inf.Right) {
-			return false
+			return subjectMayFail
 		}
-		// 被除數自身也可能是算術（`(a + b) / 2`），必須同樣可證明安全。
-		return alwaysOkOperand(inf.Left, depth+1)
+		// 被除數自身也可能是算術（`(a + b) / 2`），必須同樣不引入失敗。
+		k := operandOkKind(inf.Left, mode, depth+1)
+		if k == subjectMayFail {
+			return subjectMayFail
+		}
+		if declared {
+			// 除零已被安全的除數排除，剩下的溢位由注解管住 ⇒ 整式恆 ok；且使用者
+			// 已對這條陳述聲明過意圖，按「聲明即尊重」靜默。
+			return subjectDeclaredOk
+		}
+		return k
 	case "+", "-", "*":
+		if declared {
+			// 溢位是這三個運算子唯一可能的失敗，已被注解定義掉。
+			return subjectDeclaredOk
+		}
 		// 加減乘的溢位取決於兩側，只有整棵可常量折疊時才可證明。
-		_, ok := foldIntArith(inf, depth)
-		return ok
+		if _, ok := foldIntArith(inf, depth); ok {
+			return subjectProvenOk
+		}
 	}
-	return false
+	return subjectMayFail
 }
 
-// alwaysOkOperand 判斷運算元是否「自身不會再引入失敗」。
+// operandOkKind 判斷運算元是否「自身不會再引入失敗」。
 //
 // 🔴 只有除式需要這層檢查：`(a + b) / 2` 的除零已經由除數消掉，但 `a + b` 自己可能
 // 溢位，所以被除數若是算術就必須遞迴。反之 `x / 2` 的被除數是個普通變數 —— 變數
 // （與字面量）不可能在求值時「失敗」，可以直接放行；這正是用戶舉的 `x / 2` 場景。
 // 呼叫 / 索引 / 屬性存取的結果本身可能就是 option，一律保守判為不可證明。
-func alwaysOkOperand(e parser.Expression, depth int) bool {
+func operandOkKind(e parser.Expression, mode string, depth int) subjectOkKind {
 	if depth > maxSubjectResolveDepth || e == nil {
-		return false
+		return subjectMayFail
 	}
 	switch v := e.(type) {
 	case *parser.Identifier, *parser.IntegerLiteral, *parser.FloatLiteral,
 		*parser.StringLiteral, *parser.CharLiteral, *parser.BooleanLiteral:
-		return true
+		return subjectProvenOk
 	case *parser.GroupedExpression:
-		return alwaysOkOperand(v.Expression, depth+1)
+		return operandOkKind(v.Expression, mode, depth+1)
 	case *parser.InfixExpression:
-		return alwaysOkArith(v, depth+1)
+		return arithOkKind(v, mode, depth+1)
+	}
+	return subjectMayFail
+}
+
+// stmtOverflowMode 回傳陳述節點上的 overflow 模式（"" = 未註解）。
+//
+// 讀取方式刻意與 checker.overflowAnnotatedNode 保持一致（註解 side-table 的解析期
+// /解析後兩份 + 節點欄位）：活躍的「行注解」路徑只把模式寫進節點的 OverflowMode
+// 欄位，而 side-table 只在解析期存在。少查一處，同一條注解在單檔（解析期）與
+// merged 程式（side-table 已丟）就會得到不同答案 —— 規則在 CLI 上靜默的老毛病。
+func stmtOverflowMode(program *parser.Program, n parser.Node) string {
+	if program == nil || n == nil {
+		return ""
+	}
+	if sem := program.Sem; sem != nil {
+		if m := overflowModeOfEntries(sem.AnnotationsOf(n)); m != "" {
+			return m
+		}
+		if m := overflowModeOfEntries(sem.RawAnnotationsOf(n)); m != "" {
+			return m
+		}
+	}
+	switch s := n.(type) {
+	case *parser.ForStatement:
+		return s.OverflowMode
+	case *parser.ExpressionStatement:
+		return s.OverflowMode
+	case *parser.LetStatement:
+		return s.OverflowMode
+	case *parser.ReturnStatement:
+		return s.OverflowMode
+	case *parser.MultiAssignStatement:
+		return s.OverflowMode
+	case *parser.UnwrapAssignStatement:
+		return s.OverflowMode
+	}
+	return ""
+}
+
+// overflowModeOfEntries 從註解條目裡取 `overflow` 的值並正規化成模式名。
+func overflowModeOfEntries(entries []*parser.AnnotationEntry) string {
+	for _, e := range entries {
+		if e == nil || e.Key != "overflow" || e.Value == nil {
+			continue
+		}
+		if m := parser.NormalizeOverflowMode(e.Value.String()); m != "" {
+			return m
+		}
+	}
+	return ""
+}
+
+// overflowModeMakesArithTotal 報告該模式是否把**溢位**定義成一個確定的值（因而
+// 不存在失敗路徑）：wrap 環繞到型別範圍內的另一個值；clamp0 / min / max /
+// saturate 夾到邊界。
+//
+// 不在此列：`error` 恰恰是「產生 err」（浮點 overflow=error 使結果成為 ?f64）；
+// `inf` 是浮點專用（本規則只看整數算術的成敗）；空字串 = 未註解。
+func overflowModeMakesArithTotal(mode string) bool {
+	switch mode {
+	case "wrap", "clamp0", "min", "max", "saturate":
+		return true
 	}
 	return false
 }
@@ -615,61 +648,56 @@ func foldIntArith(e parser.Expression, depth int) (int64, bool) {
 	return 0, false
 }
 
-// localInitializers 回傳「函數名 → 變數名 → 初始器」，只收錄在該函數作用域內**僅
-// 被綁定一次**的區域變數。綁定多次（遮蔽 / 重新宣告 / 多重賦值）的一律不收 ——
-// 追錯初始器會把「其實会失败」的臂誤判成死臂，屬不可接受方向，故保守剔除。
-func localInitializers(program *parser.Program) map[string]map[string]parser.Expression {
-	out := map[string]map[string]parser.Expression{}
+// localInitializer 描述某個區域變數的唯一初始器，以及**承載該初始器的陳述**所帶的
+// 溢出模式。
+//
+// 為什麼初始器要連著模式一起搬：`#{overflow = wrap}` 管轄的是「整條陳述的整數
+// 算術」，它把溢位定義成環繞值（clamp0/min/max/saturate 同理）——這類算術**沒有
+// 失敗語義**，所以它產出的 `?i64` 其實恆為 ok。判定「兜底臂是不是死臂」時必須把
+// 這條語言事實算進去，否則 rust2no 那種「注解 + 解包」的生成碼會被一律誤報成
+// 「可能失敗、你該處理」。
+//
+// 模式必須跟著**初始器所在的陳述**走，不能只看 match 那一行：`t = a + b`（注解
+// 這一條）與 `v = t: { ... }`（這一條沒有注解）是兩條陳述，主體 `t` 的恆 ok 性
+// 只由前者決定。
+type localInitializer struct {
+	Expr parser.Expression
+	Mode string // 承載該初始器的陳述上的 overflow 模式；"" = 未註解
+}
+
+// localInitializers 回傳「函數名 → 變數名 → **全部**綁定的初始器（按出現順序）」。
+//
+// 🔴 為什麼收全部而不是只收「只綁定一次」的變數：轉譯產物會覆用同一批臨時名
+// （`r2no-t0 = a + b` 之後又 `r2no-t0 = s + v`），一律剔除等於「這個名字我什麼都
+// 不知道」，於是每個覆用名都被判成「可能失敗」。但結論其實可以從**全部**綁定推出：
+// 只要每一次綁定都恆 ok，主體就恆 ok（無論它讀到哪一次）。判定在
+// optionSubjectOkKind 的 Identifier 分支做「全部都要 ok」的聚合。
+//
+// 走訪必須與 collectSugarMatchRoots 完全一致（同一個 programWalker）：規則要證明
+// 「主體恆 ok」，靠的是「主體 → 初始器 → 那條陳述的 overflow 模式」這條鏈；若初始器
+// 收集漏掉某類容器（迴圈體 / guard 塊 / match 臂體裡綁定的變數），鏈條在那裡就斷，
+// 主體被誤判成「可能失敗」。
+func localInitializers(program *parser.Program) map[string]map[string][]localInitializer {
+	out := map[string]map[string][]localInitializer{}
 	if program == nil {
 		return out
 	}
-	counts := map[string]map[string]int{}
 
-	var walkStmts func(funcName string, stmts []parser.Statement)
-	walkStmts = func(funcName string, stmts []parser.Statement) {
-		for _, s := range stmts {
-			if s == nil {
-				continue
+	w := &programWalker{
+		program: program,
+		onStmt: func(fn, file, mode string, s parser.Statement) {
+			st, ok := s.(*parser.LetStatement)
+			if !ok || st.Name == nil || st.Value == nil || st.IsSynthetic {
+				return
 			}
-			switch st := s.(type) {
-			case *parser.FunctionDefinition:
-				if st.Body != nil {
-					walkStmts(st.Name, st.Body.Statements)
-				}
-			case *parser.BlockStatement:
-				walkStmts(funcName, st.Statements)
-			case *parser.BlockMatchStatement:
-				// 塊 match 的主體 / 臂體也在同一函式作用域（展開後是扁平陳述，
-				// 不另開作用域），其中的 let 綁定一樣要計入「只綁定一次」的口徑。
-				walkStmts(funcName, blockMatchChildStatements(st))
-			case *parser.LetStatement:
-				if st.Name == nil || st.Value == nil || st.IsSynthetic {
-					continue
-				}
-				// 合成陳述（lowering 產物）不算用戶綁定；具名 tuple/多重
-				// 宣告結構複雜，同樣保守略過。
-				if counts[funcName] == nil {
-					counts[funcName] = map[string]int{}
-				}
-				counts[funcName][st.Name.Value]++
-				if counts[funcName][st.Name.Value] == 1 {
-					if out[funcName] == nil {
-						out[funcName] = map[string]parser.Expression{}
-					}
-					out[funcName][st.Name.Value] = st.Value
-				}
+			// 合成陳述（lowering 產物）不算用戶綁定；具名 tuple/多重宣告結構複雜，同樣略過。
+			if out[fn] == nil {
+				out[fn] = map[string][]localInitializer{}
 			}
-		}
+			out[fn][st.Name.Value] = append(out[fn][st.Name.Value],
+				localInitializer{Expr: st.Value, Mode: mode})
+		},
 	}
-	walkStmts("", program.Statements)
-
-	// 第二趟：剔除綁定次數 > 1 的變數。
-	for fn, per := range counts {
-		for name, n := range per {
-			if n > 1 {
-				delete(out[fn], name)
-			}
-		}
-	}
+	w.run()
 	return out
 }

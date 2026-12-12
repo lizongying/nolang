@@ -17,6 +17,8 @@ Nolang 程式語言（版本 %s）
                 英語為回退語言。也可透過 $NOLANG_LANG 設定。
 
   no version           印出版本資訊
+  no init              定義工作區（產生 workspace.noml，不產生 package.noml）
+  no new <name>        在工作區內新建套件（子目錄 + package.noml，並註冊到 workspace.noml）
 
   no fmt [選項] <檔案|目錄>  格式化原始碼
     終端機中不帶參數時：

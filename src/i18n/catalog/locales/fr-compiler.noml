@@ -17,6 +17,8 @@ Options globales :
                 l'anglais sert de repli. Configurable aussi via $NOLANG_LANG.
 
   no version           Afficher les informations de version
+  no init              Définir l'espace de travail (génère workspace.noml, sans package.noml)
+  no new <name>        Créer un paquet dans l'espace de travail (sous-répertoire + package.noml, enregistré dans workspace.noml)
 
   no fmt [options] <fichier|répertoire>  Formater les sources
     Sans argument dans un terminal :

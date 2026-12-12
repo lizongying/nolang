@@ -17,6 +17,8 @@ Opções globais:
                 o inglês é o idioma de fallback. Também configurável via $NOLANG_LANG.
 
   no version           Imprimir informações de versão
+  no init              Definir o espaço de trabalho (gera workspace.noml, sem package.noml)
+  no new <name>        Criar um pacote no espaço de trabalho (subdiretório + package.noml, registrado em workspace.noml)
 
   no fmt [opções] <arquivo|diretório>  Formatar o código-fonte
     Sem argumentos em um terminal:

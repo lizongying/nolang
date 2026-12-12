@@ -824,6 +824,34 @@ test-pr-timeout-not-on-pr = () {
     runner.is-true(got.eq-full(want), 'timeout on a let is dropped')
 }
 
+; s179：`co` 的 `#{timeout}` —— 註解**無法附著**到 `co`（CO 是獨立 token，不在
+;   附著目標集合），故退化為獨立 AnnotationStatement（dump 裡留著），ms 落
+;   ExpressionStatement 槽 0。oracle 同源：`p.SkipLowering = true`（/tmp/co_oracle.txt）。
+test-co-timeout = () {
+    got = parse-dump('t = () {\n    awy {\n        #{timeout = 40}\n        co { print(1) }\n    }\n}')
+    want = 'Program{}\n    FunctionDefinition{name: t}\n        BlockStatement{}\n            BlockStatement{}\n                AnnotationStatement{entries: 1}\n                ExpressionStatement{CoExpression, timeout: 40}\n                    CoExpression\n                        FunctionLiteral\n                            BlockStatement{}\n                                ExpressionStatement{CallExpression}\n                                    CallExpression{fn: print, args: 1}\n                                        Identifier{name: print}\n                                        IntegerLiteral{value: 1, raw: 1}'
+    runner.is-true(got.eq-full(want), 'co { ... } + #{timeout = 40} -> timeout on ExpressionStatement slot 0')
+}
+
+; 反面對照：沒有注解時**不得**有 timeout（'0' 不印）。少這條，上面那條會被
+;   「無條件寫 40」假綠。
+test-co-no-timeout = () {
+    got = parse-dump('t = () {\n    awy {\n        co worker(2)\n    }\n}')
+    want = 'Program{}\n    FunctionDefinition{name: t}\n        BlockStatement{}\n            BlockStatement{}\n                ExpressionStatement{CoExpression}\n                    CoExpression\n                        CallExpression{fn: worker, args: 1}\n                            Identifier{name: worker}\n                            IntegerLiteral{value: 2, raw: 2}'
+    runner.is-true(got.eq-full(want), 'co worker(2) without #{timeout} -> no timeout field')
+}
+
+; 🔴 s179 真踩过的坑：Go 有**两条**写 timeout 的路——
+;   ① 附著路径（annotation.go:360 attachAnnotations）：对**任何** ExpressionStatement
+;      套值（`#{timeout}` + `print(1)` 就是这条，dump 印 `timeout: 30`）；
+;   ② 行注解路径（applyLineTimeoutAnnotations）：只对包 CoExpression 的套值。
+;   自举曾只认 ②，于是普通调用语句静默丢 timeout（dump 少一个字段，字节对拍才看得见）。
+test-expr-timeout-any = () {
+    got = parse-dump('t = () {\n    awy {\n        #{timeout = 30}\n        print(1)\n    }\n}')
+    want = 'Program{}\n    FunctionDefinition{name: t}\n        BlockStatement{}\n            BlockStatement{}\n                ExpressionStatement{CallExpression, timeout: 30}\n                    CallExpression{fn: print, args: 1}\n                        Identifier{name: print}\n                        IntegerLiteral{value: 1, raw: 1}'
+    runner.is-true(got.eq-full(want), 'plain call + #{timeout = 30} -> timeout on ExpressionStatement（附著路径）')
+}
+
 test-use-fn-symbol()
 test-use-path-only()
 test-use-as-alias()
@@ -837,6 +865,9 @@ test-pr-body-form()
 test-pr-as-identifier()
 test-pr-timeout()
 test-pr-timeout-chain()
+test-co-timeout()
+test-co-no-timeout()
+test-expr-timeout-any()
 test-pr-timeout-not-on-pr()
 
 runner.summary()

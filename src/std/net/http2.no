@@ -93,7 +93,7 @@ frame.parse = (data str, pos i64) (self, next-pos ?i64) {
     .frame-type = data.byte(pos + 3): {
         ok -> it
 
-        ->
+        -> 0
     }
 
     ; 31-bit stream-id（big-endian，高位保留）
@@ -101,7 +101,7 @@ frame.parse = (data str, pos i64) (self, next-pos ?i64) {
     .flags = data.byte(pos + 4): {
         ok -> it
 
-        ->
+        -> 0
     }
 
     #{overflow=wrap}

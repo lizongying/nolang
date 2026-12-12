@@ -583,9 +583,10 @@ func (s *SemanticContext) ModuleConstOf(n Node) bool {
 //
 // 注意舊 AST 欄位的 `SetSourceFile` 只對「嵌有 CommentedNode 的語句型別」
 // 生效（其它型別靜默 no-op）。side-table 版對任何 Node 都生效 —— 包括
-// 表達式與合成節點。這正是需要的：`SetSourceFileDeep` 要遞迴到
-// FunctionLiteral / IfExpression 臂內的語句，而那些語句同樣嵌 CommentedNode，
-// 舊版的型別開關其實漏掉了它們（靠 `setSourceFileDeepOnExpr` 才補上）。
+// 表達式與合成節點。這正是需要的：`SetSourceFileDeep` 用反射走查整棵子樹
+// （nodefacts.SetSourceFileSubtree），語句與表達式一律寫入，舊版的型別開關
+// 漏掉的那部分（FunctionLiteral / IfExpression 臂內語句、InfixExpression 等）
+// 也一併補上。
 func (s *SemanticContext) SetSourceFileOf(n Node, file string) {
 	if s == nil {
 		return
@@ -652,14 +653,18 @@ func (s *SemanticContext) GenericUnionOf(n Node) string {
 	return s.nodeFacts.GenericUnionOf(n)
 }
 
-// SetSourceFileDeep 遞迴地把來源檔路徑寫到語句本身與其所有巢狀語句上
-// （函式體、區塊、for 的 Init/Body、if/else 臂、群組表達式），並下潛到
-// LetStatement.Value / ExpressionStatement.Expression 這兩個唯一能攜帶
-// 巢狀語句的表達式掛載點。
+// SetSourceFileDeep 遞迴地把來源檔路徑寫到語句本身**及其子樹上的每個節點**上
+// （函式體、區塊、for 的 Init/Body、if/else 臂、群組表達式、函式字面量，以及
+// InfixExpression / CallExpression / IndexExpression 等純表達式節點）。
 //
 // 為什麼必須 Deep：合併後只有頂層語句被淺標記時，函式體內的語句
 // SourceFile 留空，lint 端拿不到來源檔就回退成主檔路徑，而 Line/Column
 // 取自節點本身（模組座標）——報出 `main.no:1098` 這種主檔根本沒有的行號。
+//
+// 為什麼是「每個節點」而不是「每個語句 + 幾個已知掛載點」：merged 程式的
+// finalizeLintResults 會丟棄 File 為空的診斷，於是任何掛在「沒被列舉到」的
+// 節點上的規則都靜默——現象是「單檔單測報得出、`no vet` 一條不報」。
+// 實際走查交給 nodefacts.SetSourceFileSubtree（反射，型別無關）。
 //
 // 呼叫點全部在整程式合併 pass（build/transpiler.go 的 processUseAndMerge、
 // build/transpiler_stdload.go 的自動載入），傳入的是**合併後存活的
@@ -669,56 +674,7 @@ func (s *SemanticContext) SetSourceFileDeep(stmt Statement, file string) {
 	if s == nil || stmt == nil {
 		return
 	}
-	s.SetSourceFileOf(stmt, file)
-	switch st := stmt.(type) {
-	case *FunctionDefinition:
-		s.SetSourceFileDeepOnBlock(st.Body, file)
-	case *ForStatement:
-		s.SetSourceFileDeep(st.Init, file)
-		s.SetSourceFileDeepOnBlock(st.Body, file)
-	case *BlockStatement:
-		s.SetSourceFileDeepOnBlock(st, file)
-	case *LetStatement:
-		s.setSourceFileDeepOnExpr(st.Value, file)
-	case *ExpressionStatement:
-		s.setSourceFileDeepOnExpr(st.Expression, file)
-	}
-}
-
-// SetSourceFileDeepOnBlock 對區塊內每條語句執行 Deep 標記。Nil-safe。
-func (s *SemanticContext) SetSourceFileDeepOnBlock(b *BlockStatement, file string) {
-	if s == nil || b == nil {
-		return
-	}
-	for _, inner := range b.Statements {
-		s.SetSourceFileDeep(inner, file)
-	}
-}
-
-// setSourceFileDeepOnExpr 下潛能攜帶巢狀語句的表達式：IfExpression 的
-// Consequence/Alternative 臂、GroupedExpression、以及**函式字面量**的 Body。
-//
-// ⚠️ 最後一類是 2026-11-12 補的（原本註釋寫成「已知缺口、未在本輪修」）。
-// 缺口是真的有可觀測後果：模組頂層 `f = (params) (out T) { ... }` 在 AST 上是
-// **LetStatement，值是 FunctionLiteral**，走的是本函式而不是 SetSourceFileDeep
-// 的 `*FunctionDefinition` case ⇒ 整個函式體一條都沒被標記 SourceFile。
-// std/yaml.no 的 `resolve-plain` 實測：函式體內的 `#{overflow=wrap}` 陳述
-// SourceFile 為空 ⇒ LintIneffectiveOverflow 的回退歸因把模組行號貼到被 vet 的
-// 主檔上（main.no:934，而主檔只有 9 行），TestVetCrossModulePositionReliability /
-// TestVetImportedModuleDiagnosticsNotAttributedToMainFile 雙雙紅。
-func (s *SemanticContext) setSourceFileDeepOnExpr(e Expression, file string) {
-	if s == nil || e == nil {
-		return
-	}
-	switch x := e.(type) {
-	case *IfExpression:
-		s.SetSourceFileDeepOnBlock(x.Consequence, file)
-		s.SetSourceFileDeepOnBlock(x.Alternative, file)
-	case *GroupedExpression:
-		s.setSourceFileDeepOnExpr(x.Expression, file)
-	case *FunctionLiteral:
-		s.SetSourceFileDeepOnBlock(x.Body, file)
-	}
+	s.nodeFacts.ensure().SetSourceFileSubtree(stmt, file)
 }
 
 // SetCallee 記錄某個 CallExpression 被整程式改寫成了哪一種呼叫（見 CalleeKind）。

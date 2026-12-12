@@ -215,19 +215,21 @@ h2m-ctx {
     ;   就地降級打 `after 9`）。無法在自舉側做快照（沒有型別表 ⇒ 不知道要複製什麼），
     ;   故改成**誠實門禁**：塊內寫到「塊外已登記」的名字即計 unsup，整函數不產碼。
     coguard i64
-    ; s179：co 塊體降級起點時 c.names 的長度 —— 下標 < cobase 的名字即「塊外」。
-    ;   c.names 是 last-wins 的平坦表（不隨塊退出彈棧），新名字只會追加 ⇒
-    ;   下標比較就是「是不是塊外宣告的」這一事實，不需要另存名字集合。
-    ;   ⚠️ mem == 1 時掃描階段就先把**全函數**的局部量鋪進 c.names（包括塊體內的）
-    ;      ⇒ 光看下標會把塊內宣告誤判成塊外（實測 `co { seen = 0 … }` 被誤殺 4 條）。
-    ;      故真正的判據是「下標 < cobase **且** 塊體內沒有同名 let」。
+    ; s179：co 塊體降級起點時 c.lex 的長度 —— 下標 < cobase 的名字即「塊外已宣告」。
+    ;   ⚠️ 不能用 c.names 的下標：mem == 1 的掃描階段就先把**全函數**局部量（含塊體
+    ;      內的）鋪進 c.names（實測 4 條塊內 let 被誤殺），所以 c.names 的順序不是
+    ;      降級順序。c.lex 只由 h2m-lower-let 在**降級到那條 let 時**追加，順序即詞法
+    ;      順序 ⇒ 塊體入口處的長度正好切開「塊外」與「塊內」。
     cobase i64
-    ; s179：當前 co 塊體的 Body 節點 id（0 = 不在 co 塊體內）。寫穿閘用它判斷
-    ;   「這個名字是不是塊體內自己宣告的」。
-    ;   ⚠️ 為什麼不能靠 c.names 的下標 / 綁定值 id：mem == 1 的掃描階段把**整函數**的
-    ;      局部量（含塊體內的）先鋪進 c.names 並分配值 id ⇒ 兩種「先後」判據都會把
-    ;      塊內宣告誤判成塊外（實測 `co { seen = 0 … }` 被誤殺 4 條 LetStatement）。
-    ;      唯一可靠的事實來自 AST：塊體內有沒有同名 let。
+    ; s179：降級順序上的「已宣告名字」表（lexical order，只增不彈）。寫穿閘用它回答
+    ;   「nm 這條 let 之前有沒有宣告過」——塊外的名字必然已在表內（下標 < cobase），
+    ;   塊內自己第一次宣告的名字則在 cobase 之後。只增不彈的代價：同一函數裡前一個
+    ;   兄弟塊宣告過的名字也會被算作「塊外」；但那種寫入本來就是越界，判成 gate 是
+    ;   正確方向（寧可誠實拒收）。
+    lex []str
+    ; s179：當前 co 塊體的 Body 節點 id（0 = 不在 co 塊體內）。保留給診斷（`h2m-dbg`）
+    ;   與「塊內自己宣告」的二次確認用；判定本身走 c.lex/cobase（見上），因為
+    ;   AST 走訪分不清「塊內新宣告」與「塊內再賦值塊外的名字」——兩者都是同名 let。
     cobody i64
     aln []str
     alv []i64
@@ -269,6 +271,20 @@ h2m-ctx {
     pnm []str; 形參名表（所有權在呼叫方，不登記釋放）
     ; s99k：mem==1 scope-exit 释放扩展（解除 s99j 的 mem==0 限制）
     outn str; 输出（回传）变量名：body 降级时用它识别「写入输出槽」以记录 outsv/retset
+    ; s182：多输出逐个写回的账（与 io-name 同族，但按【输出序】对齐）。
+    ;   io-names：多赋值的目标名（只追加；io-nb = 当前生效的个数，= 0 表示本次调用没有目标表）；
+    ;   io-temp：逐输出的临时槽 id（0 = 该输出没开临时槽）——调用后由 h2m-lower-multi-assign
+    ;     读它决定要不要 STLOAD 交回；单赋值（s181）由 h2m-lower-call 自己交回。
+    ;   ⚠️ 不用「取末项再清空」的写法：vec 只有 push，没有截断/下标写；用「追加 + 计数」定界，
+    ;      并靠 io-nb == 输出个数 这一条把内层调用（`a, b = f(g())` 的 g）排除在外。
+    io-names []str
+    io-temp []i64
+    io-ty []i64
+    io-nb i64
+    io-name str; s181：in-out 赋值的目标变量名（h2m-lower-let 在降级 RHS 前置入、降级后清空；
+    ;   h2m-lower-call 的 TY-VOID 分支据此定 OP-CALL-OUT 的槽；'' = 当前不是 in-out 赋值）。
+    ;   ⚠️ 存【名字】而不是槽 id：槽是否存在取决于 mem 模式与前扫有没有给出正确型别，
+    ;      到调用点再查表才能同时覆盖「已有槽」「mem==0 只有值」「表达式位无目标」三种情形。
     outsv i64; 最后写入输出槽的 owner id（= 该拥有值当前在输出槽、将被回传给呼叫方 ⇒ 释放时跳过防双重释放）
     ; s99m：所有权 provenance（may-move 分析）——mem==1 下 `r = u` 走 STLOAD 交出新 id ≠ owner，skip 失效；
     ;   故按「变量 → owner」追踪：间接回传时把 owner 正确并入 retset 跳过，防双重释放。
@@ -323,6 +339,27 @@ h2m-ctx {
     ;   故 s122 的 vec 写门禁按 bkn == fnbk 判定，其余位置仍计 unsup。0 = 未设（非函数体上下文）。
     ; s163：vec 槽落地後 vec 寫改走 OP-VECSTORE（不再按塊位置設限），本字段今後僅供 non-vec 用途／歷史判定。
     fnbk i64
+    ; s183-k/l：h2m-lower-func 内部分段计时（单位**纳秒**、跨函数累加，由 drv 在 NOC_STAGE 打开时
+    ;   除 1e6 汇总打印）。⚠️ 按毫秒累加过一轮，631 个小函数逐段截断共丢 24%（见 h2m-ns-diff 注）。
+    ;   口径：setup = 签名解析 + 形参与输出分析；scan = h2m-scan 前扫；
+    ;   slot = 铺槽 + 输出名绑定；body = h2m-lower-block；emit = 尾段回值 + cg.cg-emit-cfg-t 出文本。
+    ;   ⚠️ 只作诊断，不参与任何降级判定；恒为 0 时行为与加计时前逐字节一致。
+    st-lf-setup i64
+    st-lf-scan i64
+    st-lf-slot i64
+    st-lf-body i64
+    st-lf-emit i64
+    ;   total = 单个函数全程（含收尾与闭包登记）；用于与 drv 的 lower 段对账
+    ;   （lower 总 − total 和 ≈ 签名失败 fb != 0 那些函数的开销）。
+    st-lf-total i64
+    ;   fset = fb != 0（签名不合格 / 空体）那一类函数的全程开销，
+    ;   与上面五段互斥；lower ≈ total + fset 即证明计时已无遗漏。
+    st-lf-fset i64
+    ;   init = h2m-dbg + h2m-new（配置上下文、登记块栈根项）的固定开销
+    st-lf-init i64
+    ;   dbg / new = 上面 init 的两个子段（1.2 s 的归属定位用）
+    st-lf-dbg i64
+    st-lf-new i64
 }
 
 ; 新建降级上下文：vty 先占 id 0（哑元），下一个可用 id = 1；块 0 = entry
@@ -360,6 +397,10 @@ h2m-new = () (c h2m-ctx) {
         tid: 0
         nterm: 0
         pblk: 0
+        coguard: 0
+        cobase: 0
+        cobody: 0
+        lex: []
         aln: []
         alv: []
         alidx: []
@@ -385,6 +426,11 @@ h2m-new = () (c h2m-ctx) {
         vsm: []
         pnm: []
         outn: ''
+        io-names: []
+        io-temp: []
+        io-ty: []
+        io-nb: 0
+        io-name: ''
         outsv: 0
         ownn: []
         ownv: []
@@ -411,10 +457,55 @@ h2m-new = () (c h2m-ctx) {
         bkm: []
         bkn: 0
         fnbk: 0
+        st-lf-setup: 0
+        st-lf-scan: 0
+        st-lf-slot: 0
+        st-lf-body: 0
+        st-lf-emit: 0
+        st-lf-total: 0
+        st-lf-fset: 0
+        st-lf-init: 0
+        st-lf-dbg: 0
+        st-lf-new: 0
     }
     c.vty.push(TY-I64)
     c.vpty.push(0)
     h2m-bk-root(c)
+}
+
+; s183-k/l：纳秒差（原值，不换算）。
+;   ⚠️ s183-l：这里**绝不能**先整除到毫秒再累加——631 个函数平均每个只耗时
+;      ~1.2 ms，逐段各自截断会丢掉每次不足 1 ms 的余数，实测累计低估 24%
+;      （lf-total 561 而 drv 的 lower 745，差 204 ms = 631 × 0.29 ms，全部是截断误差；
+;      一度被误读成「调用边界/pologue 开销」）。故一律累加 ns，只在打印时除一次。
+; a: 起点（ns）
+; b: 终点（ns）
+; v: 纳秒差（相减回 option，失败臂取 0——单调时钟下不会失败）
+h2m-ns-diff = (a i64, b i64) (v i64) {
+    v = b - a: {
+        ok -> it
+
+        -> 0
+    }
+}
+
+; s183-k/l：把 a→b 的纳秒差累加进 agg 的某个计时字段（单位 ns）。
+;   ⚠️ 本语言 `+` 回 option ⇒ 必须显式消费；失败臂写 `_`（保持原值，不落 0）。
+; agg: 模块级上下文（计数字段所在）
+; cur: agg 对应字段的当前累计值（调用方读入，避免把字段当引用传）
+; a: 起点（ns）
+; b: 终点（ns）
+; nv: 新的累计纳秒
+h2m-stg-acc = (cur i64, a i64, b i64) (nv i64) {
+    nv = cur
+    a1 = h2m-ns-diff(a, b)
+
+    #{overflow=wrap}
+    nv = cur + a1: {
+        ok -> it
+
+        -> _
+    }
 }
 
 ; 分配一个新值 id，并把它的型别码登记进 vty（vty 按值 id 索引，必须同步填）
@@ -619,8 +710,16 @@ h2m-vs-reg = (c h2m-ctx, sid i64, vid i64, name str, own i64) {
             i = h2m-inc(i)
         }
         idx >= 0 -> {
-            c.vsv[idx] = vid
-            c.vso[idx] = own
+            c.vsv[idx]: {
+                ok -> it = vid
+
+                -> _
+            }
+            c.vso[idx]: {
+                ok -> it = own
+
+                -> _
+            }
         }
         idx < 0 -> {
             c.vsn.push(sid)
@@ -787,11 +886,13 @@ h2m-emit-releases = (c h2m-ctx, skip i64) {
         vid = c.rls[i]
         m = c.rlsm[i]
         ty = c.rlst[i]
+        relbx = c.relb[i]
+
         ; s167：relb != 0（值定義在非 entry 塊）⇒ 該值不支配函數出口，發 OP-RELEASE 會產
         ;   「非支配指令」被 clang 拒絕。此處【誠實跳過】（泄漏該自擁有緩衝），
         ;   而非提前釋放（值可能已被 STORE 進結果槽／外層槽而仍被使用 ⇒ 提前 release 會
         ;   use-after-free）。與既有三類残余泄漏同級，方向是「鲁棒性優先、 Cheney 式回收留後」。
-        (vid != skip && vid != c.outsv && h2m-ret-has(c, vid) == 0 && h2m-rel-dropped(c, vid) == 0 && c.relb[i] == 0) -> {
+        (vid != skip && vid != c.outsv && h2m-ret-has(c, vid) == 0 && h2m-rel-dropped(c, vid) == 0 && relbx == 0) -> {
             ty == TY-STR -> h2m-emit(c, OP-RELEASE, 0, vid, 0, '', TY-STR)
 
             ; s99n：vec 走破坏性一次性释放（缓冲无 RC 头，§11 B5 —— 无 retain，只有 free）
@@ -823,7 +924,12 @@ h2m-emit-releases = (c h2m-ctx, skip i64) {
 
             -> 0
         }
-        sty = h2m-slot-ty(c, c.vsn[j])
+        sid = c.vsn[j]: {
+            ok -> it
+
+            -> -1
+        }
+        sty = h2m-slot-ty(c, sid)
         skipv = 0
         lo == 0 -> skipv = 1
         sty != TY-VEC && sty != TY-VECSTR -> skipv = 1
@@ -832,7 +938,7 @@ h2m-emit-releases = (c h2m-ctx, skip i64) {
         h2m-ret-has(c, lv) == 1 -> skipv = 1
         skipv == 0 -> {
             fv = h2m-alloc(c, sty)
-            h2m-emit(c, OP-VECLOAD, fv, c.vsn[j], 0, '', sty)
+            h2m-emit(c, OP-VECLOAD, fv, sid, 0, '', sty)
             sty == TY-VEC -> h2m-emit(c, OP-VEC-FREE, 0, fv, 0, '', 0)
             sty == TY-VECSTR -> h2m-emit(c, OP-VEC-FREE-STR, 0, fv, 0, '', 0)
         }
@@ -871,114 +977,48 @@ h2m-set-cur-k = (c h2m-ctx, t ast, n i64) {
     c.cur-k = dk.kind
 }
 
-; s107：往两张记录表各追加一项（整表 from-scratch 重建后一次赋值）。
-;   ⚠️ 不能写成 `c.unsk.push(v)`：实测 `x = with-cap(n>0)`（cap>0、len==0）上的 push 只覆盖下标 0
-;      且 len 不动（§11 B6 同族），日志会整条丢失；from-scratch 逐项 push（每次 len==cap）实测正确。
+; s107：往两张记录表各追加一项。
+;   s183-l（性能）：原为「整表 from-scratch 重建后一次赋值」，等价于一次 push 却重拷全表 ⇒ O(表长)。
+;     旧注担心的 `with-cap(n>0)`（cap>0、len==0）push 只覆盖首槽（§11 B6 同族）在这里不成立：
+;     c.unsk / c.unsf 唯一的创建点是 h2m-new 的 `[]` 空字面量（与已改单 push 的 c.dbg 同族），
+;     且 h2m-lower-func 的收尾正是用 `agg.unsf.push(...)` 把 c 的表并进模块级，同一 push 语义已在用。
 ; c: 上下文；fnm: 函数名；k: 构造 K 码
 h2m-rec-append = (c h2m-ctx, fnm str, k i64) {
-    nk []i64 = []
-    i = 0
-    (i < c.unsk.len()) {
-        kv = c.unsk[i]: {
-            ok -> it
-
-            -> 0
-        }
-        nk.push(kv)
-
-        i = h2m-inc(i)
-    }
-    nk.push(k)
-    nf []str = []
-    j = 0
-    (j < c.unsf.len()) {
-        fv = c.unsf[j]: {
-            ok -> it
-
-            -> ''
-        }
-        nf.push(fv)
-
-        j = h2m-inc(j)
-    }
-    nf.push(fnm)
-    c.unsk = nk
-    c.unsf = nf
+    c.unsk.push(k)
+    c.unsf.push(fnm)
 }
 
 ; s108：叶子归因表追加一项（与 h2m-rec-append 完全同构，只是记 c.cur-k 而非块码）。
-;   ⚠️ 同样 from-scratch 重建（with-cap cap>0+len==0 的 push 只覆盖首槽，见 h2m-rec-append 行内注）。
+;   s183-l：同 h2m-rec-append 一并改成单次 push（lfsk/lfsf 也只由 h2m-new 的 `[]` 建）。
 ;   与 unsk/unsf 严格同序等长：每次 mark 两表各追加一条，块级/叶子级可按下标逐条对照。
 ; c: 上下文；fnm: 函数名；k: 叶子构造 K 码（调用方传 c.cur-k，即最近一次 h2m-set-cur-k 的节点）
 h2m-leaf-append = (c h2m-ctx, fnm str, k i64) {
-    nk []i64 = []
-    i = 0
-    (i < c.lfsk.len()) {
-        kv = c.lfsk[i]: {
-            ok -> it
-
-            -> 0
-        }
-        nk.push(kv)
-
-        i = h2m-inc(i)
-    }
-    nk.push(k)
-    nf []str = []
-    j = 0
-    (j < c.lfsf.len()) {
-        fv = c.lfsf[j]: {
-            ok -> it
-
-            -> ''
-        }
-        nf.push(fv)
-
-        j = h2m-inc(j)
-    }
-    nf.push(fnm)
-    c.lfsk = nk
-    c.lfsf = nf
+    c.lfsk.push(k)
+    c.lfsf.push(fnm)
 }
 
 ; s109：记一条失败标识符（K-IDENTIFIER 三表未命中处专用）。
-;   存 "fn:name" 串，供 drv 输出 ID: 逐条日志；from-scratch 重建（同 h2m-leaf-append 坑）。
+;   存 "fn:name" 串，供 drv 输出 ID: 逐条日志；s183-l 改单次 push（c.idn 也只由 h2m-new 的 `[]` 建）。
 ; ⚠️ 本函数不增 c.unsup、不碰 unsk/unsf/lfsk/lfsf——纯旁路观测，零降级语义影响。
 ; c: 上下文；nm: 失败的标识符名字
 h2m-id-name = (c h2m-ctx, nm str) {
-    nf []str = []
-    i = 0
-    (i < c.idn.len()) {
-        fv = c.idn[i]: {
-            ok -> it
-
-            -> ''
-        }
-        nf.push(fv)
-
-        i = h2m-inc(i)
-    }
-    nf.push(c.cur-fn - ':' - nm)
-    c.idn = nf
+    c.idn.push(c.cur-fn - ':' - nm)
 }
 
 ; s151：诊断标记旁路——只记 "fn:tag"，不碰 c.unsup / unsk / idn，零降级语义影响。
 ;   与 h2m-id-name 分开，因 idn 是 s109「失败标识符与 unsup 一一对应」的专用通道。
+;
+; s183-k（性能）：本函数曾是「逐项拷进新数组再 c.dbg = nf」，等价于一次 push 却要重拷全表。
+;   它是**最高频**的旁路（每个块/表达式降级都调一次），而 c.dbg 在函数内单调增长 ⇒
+;   单函数内 O(k²)，跨 631 个函数累计 O(n²)。实测该写法独占 h2m-lower-func 的 32%
+;   （lf-dbg ≈ 1.0 s / 总 3.2 s），且因为 h2m-lower-func 入口传的是模块级 agg，
+;   agg.dbg 越到后面越长，正好表现为「后期函数越来越慢」。
+;   改成单次 push：数组内容与顺序逐条一致（同一 push 语义），O(1)。
+;   ⚠️ 上面 h2m-rec-append / h2m-leaf-append 保留 from-scratch 写法，是因为它们的外层注释
+;      记录了 with-cap(n>0) 构造的 vec 上 push 会丢元素（§11 B6）；本表与它们不同——
+;      dbg 由 h2m-new 的 `[]` 空字面量创建，与 c.bks / c.vty / c.callee 等已在用的 push 同族。
 h2m-dbg = (c h2m-ctx, tag str) {
-    nf []str = []
-    i = 0
-    (i < c.dbg.len()) {
-        fv = c.dbg[i]: {
-            ok -> it
-
-            -> ''
-        }
-        nf.push(fv)
-
-        i = h2m-inc(i)
-    }
-    nf.push(c.cur-fn - ':' - tag)
-    c.dbg = nf
+    c.dbg.push(c.cur-fn - ':' - tag)
 }
 
 ; s107：块上下文栈——压入根项（下标 0，K-PROGRAM 虚拟基准，深度 0，父项 -1）。
@@ -1268,6 +1308,28 @@ h2m-name-find = (c h2m-ctx, name str) (i i64) {
 
         j = h2m-inc(j)
     }
+}
+
+; s179：把名字追加進 c.lex（詞法序，只增不彈、同值去重）。
+;   只為 co 的寫穿閘存在（見 h2m-co-writes-out）：它回答「這條 let 出現**之前**，
+;   這個名字有沒有被宣告過」。去重是為了讓 `x = 1` 之後的 `x = 2` 不把表撐大，
+;   也讓「下標 < cobase」保持「是否塊外已宣告」這一語意（重複項不影響判定）。
+; c: 上下文
+; nm: 變數名
+h2m-lex-add = (c h2m-ctx, nm str) {
+    found = 0
+    i = 0
+    (found == 0 && i < c.lex.len()) {
+        e = c.lex[i]: {
+            ok -> it
+
+            -> ''
+        }
+        e == nm -> found = 1
+
+        i = h2m-inc(i)
+    }
+    found == 0 -> c.lex.push(nm)
 }
 
 ; s168：名字是否為【臂局部綁定】（ok(v) / nil(n) / err(e)）——住在 c.alidx/c.alv 棧，不在 names。
@@ -2659,6 +2721,16 @@ h2m-sigs {
     fbase []i64
     farg []i64
     femit []str
+    ; s182：輸出參型別表（與 fname 同序的三張平行表）——呼叫點據此逐個結果判「傳槽 / 取值」。
+    ;   foutn[i] = 真實輸出參個數（方法已扣 self）；foutb[i] = 起算下標；foutt = 拼接的型別碼。
+    ;   為什麼必須入表：多輸出的調用側要在【降實參之前】就知道第 k 個結果是結構體（傳槽）
+    ;   還是一個標量（取回值），而聚合結構體 `__mr__` 只管型別描述、說不出呼叫約定。
+    foutn []i64
+    foutb []i64
+    foutt []i64
+    ; s182：`__mr__<fn>` 聚合結構體碼（-1 = 非多輸出）。僅作【型別描述】用：
+    ;   前掃按它推多目標的欄位型別（與舊聚合路徑同口徑），與呼叫約定解耦。
+    fmr []i64
     ; s166：方法旗標表（與 fname 同序；1 = 該函式定義為【方法】——AST slot2 == 'true'，
     ;   見 ps-parse-method-func 對 'recv.method' 的合成標記）。
     ;   用途：類型前綴點號呼叫（基底是結構體名）只對【真方法】前綴接收者（鏡 Go
@@ -2683,6 +2755,18 @@ h2m-sigs {
     stkey []str
     stval []str
     stname []str
+    ; s183-k：名字 → fname 下標的開放尋址索引（純旁路，語意與「線性首命中」完全一致）。
+    ;   hidx-v[槽] = 下標 + 1（0 = 空槽）；hidx-h[槽] = 該鍵的雜湊（重哈希/比較都免讀字串）。
+    ;   動機：h2m-sig-find 原本線性掃 fname，每步一次 `[]str` 元素讀（讀即深拷貝 ~105ns）
+    ;   ⇒ 整包 626 函式時每次查找平均 ~313 步。實測同一批函式「單模組口徑 827ms vs
+    ;   整包口徑 3956ms（4.8×）」，差額全在這裡。
+    hidx-v []i64
+    hidx-h []i64
+    ; s183-k：femit（源函式名）→ 首命中下標的同一套索引。eidx-v[槽] = 下標 + 1；
+    ;   **-2 = 歧義**（同名出現在多個模組）——與線性版的「cnt != 1 回 -1」同語意，
+    ;   故插到重複鍵時直接把槽改寫成 -2，查找見 -2 即回 -1，不必再計數。
+    eidx-v []i64
+    eidx-h []i64
 }
 
 ; 新建签名表
@@ -2695,6 +2779,10 @@ h2m-sigs-new = () (s h2m-sigs) {
         fbase: []
         farg: []
         femit: []
+        foutn: []
+        foutb: []
+        foutt: []
+        fmr: []
         fmet: []
         ckey: []
         cval: []
@@ -2702,6 +2790,219 @@ h2m-sigs-new = () (s h2m-sigs) {
         stkey: []
         stval: []
         stname: []
+        hidx-v: []
+        hidx-h: []
+        eidx-v: []
+        eidx-h: []
+    }
+}
+
+; s183-k：名字雜湊（djb2）。⚠️ 必須先把 byte 提升成 i64 再進乘法——本語言裡
+;   `h * 31 + cb`（i64 × byte）不報錯，但運行期該 option 算術**恆走失敗臂**（退回原值）
+;   ⇒ 雜湊恆為 5381 ⇒ 索引退化成線性掃描（同 ps-hash / ast-str-hash 的坑）。
+; nm: 名字
+; v: 雜湊值
+h2m-name-hash = (nm str) (v i64) {
+    v = 5381
+    i = 0
+    n = nm.len-bytes()
+    (i < n) {
+        cb = nm.byte(i): {
+            ok -> it
+
+            -> 0
+        }
+        c = cb.to-i64()
+
+        #{overflow=wrap}
+        v = v * 31 + c: {
+            ok -> it
+
+            -> _
+        }
+        i = h2m-inc(i)
+    }
+}
+
+; s183-k：索引開關（NOC_SIGIDX=0 ⇒ 關閉索引、回退線性掃描；供同一支二進位內做 A/B 量測）
+; on: 是否啟用
+h2m-idx-on = () (on bool) {
+    on = true
+    e = os.get-env('NOC_SIGIDX')
+    e: {
+        ok(v) -> {
+            v == '0' -> on = false
+        }
+
+        -> _
+    }
+}
+
+; s183-k：名稱索引惰性建表（4096 槽；整包 626 簽名時負載 ~0.15，探測幾乎 1 步）。
+;   ⚠️ 不隨負載擴容：槽數固定即無重哈希路徑（少一條出錯面），負載再高也只是探測變長。
+; s: 簽名表
+h2m-idx-init = (s h2m-sigs) {
+    s.hidx-v.len() > 0 -> return
+    h2m-idx-on() == false -> return
+    s.hidx-v = with-cap(4096)
+    s.hidx-h = with-cap(4096)
+    i = 0
+    (i < 4096) {
+        s.hidx-v.push(0)
+        s.hidx-h.push(0)
+        i = h2m-inc(i)
+    }
+}
+
+; s183-k：把剛 push 的簽名下標登記進名稱索引。同鍵重複**保留先到者**——與線性掃描
+;   的「首命中」語意一致（v0.4.29 的 h2m-sig-find 回的是第一個匹配下標）。
+; s: 簽名表
+; idx: fname 下標
+h2m-idx-put = (s h2m-sigs, idx i64) {
+    h2m-idx-init(s)
+    n = s.hidx-v.len()
+    nm = s.fname[idx]
+    h0 = h2m-name-hash(nm)
+    h = h0
+
+    #{overflow=wrap}
+    h = h % n
+    (h < 0) -> h = h + n
+    k = 0
+    (k < n) {
+        ov = s.hidx-v[h]: {
+            ok -> it
+
+            -> 0
+        }
+        ov == 0 -> {
+
+            #{overflow=wrap}
+            pv = idx + 1: {
+                ok -> it
+
+                -> 0
+            }
+            s.hidx-v[h]: {
+                ok -> it = pv
+
+                -> _
+            }
+            s.hidx-h[h]: {
+                ok -> it = h0
+
+                -> _
+            }
+            return
+        }
+        hv = s.hidx-h[h]: {
+            ok -> it
+
+            -> 0
+        }
+        hv == h0 -> {
+
+            #{overflow=wrap}
+            jx = ov - 1: {
+                ok -> it
+
+                -> 0
+            }
+            s.fname[jx] == nm -> return
+        }
+
+        #{overflow=wrap}
+        h = (h + 1) % n
+        (h < 0) -> h = h + n
+        k = h2m-inc(k)
+    }
+}
+
+; s183-k：femit 索引惰性建表（與 hidx 同尺寸、同開關）
+; s: 簽名表
+h2m-eidx-init = (s h2m-sigs) {
+    s.eidx-v.len() > 0 -> return
+    h2m-idx-on() == false -> return
+    s.eidx-v = with-cap(4096)
+    s.eidx-h = with-cap(4096)
+    i = 0
+    (i < 4096) {
+        s.eidx-v.push(0)
+        s.eidx-h.push(0)
+        i = h2m-inc(i)
+    }
+}
+
+; s183-k：把剛 push 的 femit 登記進索引。同鍵重複 ⇒ 槽改寫成 -2「歧義」
+;   （線性版的語意是「cnt != 1 回 -1」，故歧義只需一個哨兵值，不必存計數）。
+; s: 簽名表
+; idx: femit 下標
+h2m-eidx-put = (s h2m-sigs, idx i64) {
+    h2m-eidx-init(s)
+    n = s.eidx-v.len()
+    n == 0 -> return
+    nm = s.femit[idx]
+    h0 = h2m-name-hash(nm)
+    h = h0
+
+    #{overflow=wrap}
+    h = h % n
+    (h < 0) -> h = h + n
+    k = 0
+    (k < n) {
+        ov = s.eidx-v[h]: {
+            ok -> it
+
+            -> 0
+        }
+        ov == 0 -> {
+
+            #{overflow=wrap}
+            pv = idx + 1: {
+                ok -> it
+
+                -> 0
+            }
+            s.eidx-v[h]: {
+                ok -> it = pv
+
+                -> _
+            }
+            s.eidx-h[h]: {
+                ok -> it = h0
+
+                -> _
+            }
+            return
+        }
+        hv = s.eidx-h[h]: {
+            ok -> it
+
+            -> 0
+        }
+        hv == h0 -> {
+            ov == -2 -> return
+
+            #{overflow=wrap}
+            jx = ov - 1: {
+                ok -> it
+
+                -> 0
+            }
+            s.femit[jx] == nm -> {
+                s.eidx-v[h]: {
+                    ok -> it = -2
+
+                    -> _
+                }
+                return
+            }
+        }
+
+        #{overflow=wrap}
+        h = (h + 1) % n
+        (h < 0) -> h = h + n
+        k = h2m-inc(k)
     }
 }
 
@@ -2713,13 +3014,20 @@ h2m-sigs-new = () (s h2m-sigs) {
 ; ret: 返回型别码
 ; argt: 输入型别表（顺序即 LLVM 形参序）
 ; met: s166 方法旗標（1 = 定義為方法；只影響「基底是結構體名」的類型前綴點號呼叫）
-h2m-sig-add = (s h2m-sigs, name str, emit str, ret i64, argt []i64, met i64) {
+; outt: s182 真實輸出參型別表（順序即源碼輸出區序，方法已扣 self）
+; mr: s182 `__mr__<fn>` 聚合結構體碼（-1 = 非多輸出）
+h2m-sig-add = (s h2m-sigs, name str, emit str, ret i64, argt []i64, met i64, outt []i64, mr i64) {
     b = s.farg.len()
+    o = s.foutt.len()
+    idx = s.fname.len()
     s.fname.push(name)
     s.femit.push(emit)
     s.fret.push(ret)
     s.fnarg.push(argt.len())
     s.fbase.push(b)
+    s.foutn.push(outt.len())
+    s.foutb.push(o)
+    s.fmr.push(mr)
     s.fmet.push(met)
     i = 0
     (i < argt.len()) {
@@ -2732,6 +3040,21 @@ h2m-sig-add = (s h2m-sigs, name str, emit str, ret i64, argt []i64, met i64) {
 
         i = h2m-inc(i)
     }
+    k = 0
+    (k < outt.len()) {
+        ot = outt[k]: {
+            ok -> it
+
+            -> _
+        }
+        s.foutt.push(ot)
+
+        k = h2m-inc(k)
+    }
+
+    ; s183-k：同步名稱索引（fname 的唯一寫點就在本函式，故索引不會漂移）
+    h2m-idx-put(s, idx)
+    h2m-eidx-put(s, idx)
 }
 
 ; 按名字查签名下标；-1 = 未登记（含被形状门禁排除的函数）
@@ -2740,12 +3063,59 @@ h2m-sig-add = (s h2m-sigs, name str, emit str, ret i64, argt []i64, met i64) {
 ; i: 签名下标（-1 = 未找到）
 h2m-sig-find = (s h2m-sigs, name str) (i i64) {
     i = -1
-    j = 0
-    (j < s.fname.len() && i < 0) {
-        nm = s.fname[j]
-        nm == name -> i = j
+    n = s.hidx-v.len()
+    n == 0 -> {
 
-        j = h2m-inc(j)
+        ; s183-k：索引未建（表裡一個簽名都沒有）⇒ 線性兜底，語意與舊版逐字相同
+        j = 0
+        (j < s.fname.len() && i < 0) {
+            nm = s.fname[j]
+            nm == name -> i = j
+
+            j = h2m-inc(j)
+        }
+        return
+    }
+
+    ; s183-k：開放尋址查找（與 h2m-idx-put 同一探測序列）。空槽 = 未登記 ⇒ 直接回 -1，
+    ;   不必掃完整張表；命中即首命中（重複鍵的較早下標先落槽）。
+    h0 = h2m-name-hash(name)
+    h = h0
+
+    #{overflow=wrap}
+    h = h % n
+    (h < 0) -> h = h + n
+    k = 0
+    (k < n) {
+        ov = s.hidx-v[h]: {
+            ok -> it
+
+            -> 0
+        }
+        ov == 0 -> return
+        hv = s.hidx-h[h]: {
+            ok -> it
+
+            -> 0
+        }
+        hv == h0 -> {
+
+            #{overflow=wrap}
+            j = ov - 1: {
+                ok -> it
+
+                -> 0
+            }
+            s.fname[j] == name -> {
+                i = j
+                return
+            }
+        }
+
+        #{overflow=wrap}
+        h = (h + 1) % n
+        (h < 0) -> h = h + n
+        k = h2m-inc(k)
     }
 }
 
@@ -2759,20 +3129,68 @@ h2m-sig-find = (s h2m-sigs, name str) (i i64) {
 ; name: 源函数名（femit）
 ; i: 签名下标（-1 = 未找到 / 有歧义）
 h2m-sig-find-emit = (s h2m-sigs, name str) (i i64) {
-    hit = -1
-    cnt = 0
-    j = 0
-    (j < s.femit.len()) {
-        nm = s.femit[j]
-        nm == name -> {
-            hit = j
-            cnt = h2m-inc(cnt)
+    i = -1
+    n = s.eidx-v.len()
+    n == 0 -> {
+
+        ; s183-k：索引未建（NOC_SIGIDX=0 或表空）⇒ 原線性語意：0 或 >1 命中都回 -1
+        hit = -1
+        cnt = 0
+        j = 0
+        (j < s.femit.len()) {
+            nm = s.femit[j]
+            nm == name -> {
+                hit = j
+                cnt = h2m-inc(cnt)
+            }
+
+            j = h2m-inc(j)
+        }
+        cnt == 1 -> i = hit
+        return
+    }
+
+    h0 = h2m-name-hash(name)
+    h = h0
+
+    #{overflow=wrap}
+    h = h % n
+    (h < 0) -> h = h + n
+    k = 0
+    (k < n) {
+        ov = s.eidx-v[h]: {
+            ok -> it
+
+            -> 0
+        }
+        ov == 0 -> return
+        hv = s.eidx-h[h]: {
+            ok -> it
+
+            -> 0
+        }
+        hv == h0 -> {
+
+            ; -2 = 同名多定義 ⇒ 歧義，與線性版「cnt != 1」同語意
+            ov == -2 -> return
+
+            #{overflow=wrap}
+            j = ov - 1: {
+                ok -> it
+
+                -> 0
+            }
+            s.femit[j] == name -> {
+                i = j
+                return
+            }
         }
 
-        j = h2m-inc(j)
+        #{overflow=wrap}
+        h = (h + 1) % n
+        (h < 0) -> h = h + n
+        k = h2m-inc(k)
     }
-    i = -1
-    cnt == 1 -> i = hit
 }
 
 ; s154：跨模組點號呼叫的「全名鍵」回落——self-host 源碼的慣例是寫【定義名】而非前綴名
@@ -2817,9 +3235,9 @@ h2m-sig-const-add = (s h2m-sigs, name str, val i64) {
     p = name.index('.')
     p >= 0 -> {
         p = h2m-inc(p)
-        v_short = name.slice-bytes(p, name.len-bytes()).to-str()
+        v-short = name.slice-bytes(p, name.len-bytes()).to-str()
         short = ''
-        v_short: {
+        v-short: {
             ok -> short = it
             err -> short = ''
             nil -> short = ''
@@ -2865,9 +3283,9 @@ h2m-sig-strconst-add = (s h2m-sigs, name str, val str) {
     p = name.index('.')
     p >= 0 -> {
         p = h2m-inc(p)
-        v_short = name.slice-bytes(p, name.len-bytes()).to-str()
+        v-short = name.slice-bytes(p, name.len-bytes()).to-str()
         short = ''
-        v_short: {
+        v-short: {
             ok -> short = it
             err -> short = ''
             nil -> short = ''
@@ -2928,6 +3346,150 @@ h2m-sig-arg = (s h2m-sigs, i i64, j i64) (t i64) {
         ok -> it
 
         -> -1
+    }
+}
+
+; s181：签名 i 的【回值型别码】，对 in-out 结果参数做还原。
+;   普通函数 = fret[i]；in-out 函数（fret == TY-VOID）没有返回值，语义上的「结果」是
+;   末形参那颗指针背后的结构体 ⇒ 由指针码（TY-PTR-BASE − sid）还原成 TY-STRUCT-BASE + sid。
+;   用途：h2m-ty-of 推 let 槽宽、h2m-lower-call 定 OP-CALL-OUT 的目标型别，两处必须同码。
+; s: 签名表
+; i: 签名下标
+; code: 型别码（-1 = 未知／签名不合格）
+h2m-sig-ret-code = (s h2m-sigs, i i64) (code i64) {
+    code = -1
+    i >= 0 && i < s.fret.len() -> {
+        rc0 = s.fret[i]: {
+            ok -> it
+
+            -> -1
+        }
+        code = rc0
+        rc0 == TY-VOID -> {
+            na0 = s.fnarg[i]: {
+                ok -> it
+
+                -> 0
+            }
+            na0 > 0 -> {
+
+                #{overflow=wrap}
+                lp0 = na0 - 1
+                pt0 = h2m-sig-arg(s, i, lp0)
+                pt0 <= TY-PTR-BASE -> code = TY-STRUCT-BASE + (TY-PTR-BASE - pt0)
+            }
+        }
+    }
+}
+
+; s182：签名 i 的真实输出参个数（0 = 普通回值函数 / 签名不合格）
+; s: 签名表
+; i: 签名下标
+; n: 输出参个数
+h2m-sig-out-n = (s h2m-sigs, i i64) (n i64) {
+    n = 0
+    i >= 0 && i < s.foutn.len() -> {
+        n = s.foutn[i]: {
+            ok -> it
+
+            -> 0
+        }
+    }
+}
+
+; s182：签名 i 的第 k 个输出参型别码（-1 = 未知）
+; s: 签名表
+; i: 签名下标
+; k: 输出参序（0 起，方法已扣 self）
+; t: 型别码
+h2m-sig-out-ty = (s h2m-sigs, i i64, k i64) (t i64) {
+    t = -1
+    i >= 0 && i < s.foutb.len() -> {
+        ob = s.foutb[i]: {
+            ok -> it
+
+            -> -1
+        }
+        ob >= 0 -> {
+
+            ob = ob + k: {
+                ok -> it
+
+                -> ob
+            }
+            t = s.foutt[ob]: {
+                ok -> it
+
+                -> -1
+            }
+        }
+    }
+}
+
+; s182：签名 i 的 `__mr__<fn>` 聚合結構體碼（-1 = 非多輸出）
+; s: 签名表
+; i: 签名下标
+; c: 结构体码
+h2m-sig-mr = (s h2m-sigs, i i64) (c i64) {
+    c = -1
+    i >= 0 && i < s.fmr.len() -> {
+        c = s.fmr[i]: {
+            ok -> it
+
+            -> -1
+        }
+    }
+}
+
+; s182：签名 i 在 LLVM 形参表末尾多出来的【结果槽指针形参】个数。
+;   三种形态（与 h2m-func-sig 逐字同判据）：
+;     · 单输出 + 结构体 + 开关开 ⇒ 1 颗（s181，已落地）；
+;     · 多输出、`__mr__` 聚合（fret == 聚合结构体码）⇒ 0 颗（输出仍走回值聚合）；
+;     · 多输出、结果型别是 TY-VOID（全部结构体）⇒ outn 颗；是标量 ⇒ outn − 1 颗（hybrid）。
+;   用途：调用的实参计数口径（want-n）与 h2m-lower-call 的槽个数都必须用它。
+; s: 签名表
+; i: 签名下标
+; n: 结果槽指针形参个数
+h2m-sig-slot-n = (s h2m-sigs, i i64) (n i64) {
+    n = 0
+    i >= 0 && i < s.fret.len() -> {
+        rt0 = s.fret[i]: {
+            ok -> it
+
+            -> -1
+        }
+        on0 = h2m-sig-out-n(s, i)
+
+        ; 单输出：fret == TY-VOID 只可能是 s181 的 in-out（开关关掉时 fret 仍是结构体码）
+        on0 == 1 -> {
+            rt0 == TY-VOID -> n = 1
+        }
+        on0 > 1 -> {
+            mr0 = h2m-sig-mr(s, i)
+            rt0 == TY-VOID -> n = on0
+            rt0 != TY-VOID -> {
+                rt0 == mr0 -> n = 0
+
+                ; hybrid：fret 是那个唯一的标量输出 ⇒ 其余（结构体）各一颗槽
+                rt0 != mr0 -> n = h2m-dec(on0)
+            }
+        }
+    }
+}
+
+; s182：签名 i 在【表达式位】能给出的型别码——前扫/ty-of 用。
+;   普通函数 = 回值型别（h2m-sig-ret-code）；多输出函数 = `__mr__<fn>` 聚合结构体码：
+;   多输出在表达式位根本不存在「一个值」，能给出的只有「这一个元组的型别描述」，
+;   多目标赋值（h2m-lower-multi-assign）与前扫都按该结构体的第 k 欄位定各目标型别。
+; s: 签名表
+; i: 签名下标
+; code: 型别码（-1 = 未知）
+h2m-sig-val-code = (s h2m-sigs, i i64) (code i64) {
+    code = h2m-sig-ret-code(s, i)
+    on1 = h2m-sig-out-n(s, i)
+    on1 > 1 -> {
+        mr1 = h2m-sig-mr(s, i)
+        mr1 >= 0 -> code = mr1
     }
 }
 
@@ -3245,11 +3807,7 @@ h2m-ty-of = (t ast, sg h2m-sigs, l h2m-lst, agg h2m-ctx, n i64) (code i64) {
                     cn = ast.str-at(t, cd.s0)
                     si = h2m-sig-find(sg, cn)
                     si >= 0 -> {
-                        code = sg.fret[si]: {
-                            ok -> it
-
-                            -> -1
-                        }
+                        code = h2m-sig-val-code(sg, si)
                     }
 
                     ; s114：模組內裸連字符呼叫（`ps-peek(p)`）——key 是點號形 `ps.peek` ⇒ 精確查表落空。
@@ -3257,11 +3815,7 @@ h2m-ty-of = (t ast, sg h2m-sigs, l h2m-lst, agg h2m-ctx, n i64) (code i64) {
                     si < 0 -> {
                         si = h2m-sig-find-emit(sg, cn)
                         si >= 0 -> {
-                            code = sg.fret[si]: {
-                                ok -> it
-
-                                -> -1
-                            }
+                            code = h2m-sig-val-code(sg, si)
                         }
                     }
                 }
@@ -3318,6 +3872,15 @@ h2m-ty-of = (t ast, sg h2m-sigs, l h2m-lst, agg h2m-ctx, n i64) (code i64) {
                             ; 留 -1：它只能作語句，作 let 右值時槽綁不上、如實 unsup。
                         }
 
+                        ; s180：`net` 級 host builtin —— 回 TY-I64（同 Go RetExt i64Type）。
+                        ;   ⚠️ 只認 `close`：`socketpair-dgram` 是**兩結果**，單值位置放不下
+                        ;      （它只走 multi-assign 的 spair 分支，槽寬由那裡自己鋪）。
+                        ;      其餘 net.* 名字不動，落原跨模組路（自舉鏈沒有 std ⇒ 誠實 unsup）。
+                        bn == 'net' && h2m-lst-find(l, bn) < 0 -> {
+                            hn0 = ast.str-at(t, cd.s0)
+                            hn0 == 'close' -> code = TY-I64
+                        }
+
                         ; s171：塊形態 pr 裡的 `it.id()` ⇒ TY-I64（與降級側 recv-is-itid 同守衛：
                         ;   it 未被局部遮蔽、不在值位 match 臂、確在 pr 塊內 tid > 0）。
                         ;   🔴 缺這一支的症狀與 process 那支同族：含控制流（mem==1）的函數裡
@@ -3353,11 +3916,7 @@ h2m-ty-of = (t ast, sg h2m-sigs, l h2m-lst, agg h2m-ctx, n i64) (code i64) {
                             ;   反查，用 |fname| == |fn| 守衛確認模組是 bn；落空仍回 -1（門禁不放松）。
                             di < 0 -> di = h2m-sig-find-full(sg, fn)
                             di >= 0 -> {
-                                code = sg.fret[di]: {
-                                    ok -> it
-
-                                    -> -1
-                                }
+                                code = h2m-sig-val-code(sg, di)
                             }
                         }
                     }
@@ -3503,11 +4062,7 @@ h2m-ty-of = (t ast, sg h2m-sigs, l h2m-lst, agg h2m-ctx, n i64) (code i64) {
                             mcni = h2m-sig-find(sg, msn - '.' - mf)
                             mcni < 0 -> mcni = h2m-sig-find-emit(sg, msn - '.' - mf)
                             mcni >= 0 && h2m-sig-arg(sg, mcni, 0) == mt -> {
-                                code = sg.fret[mcni]: {
-                                    ok -> it
-
-                                    -> -1
-                                }
+                                code = h2m-sig-val-code(sg, mcni)
                             }
                         }
                     }
@@ -3876,6 +4431,26 @@ h2m-scan = (t ast, sg h2m-sigs, l h2m-lst, agg h2m-ctx, n i64) (flow i64) {
                 }
                 f4 = h2m-scan-kids(t, sg, l, agg, n)
                 f4 > flow -> flow = f4
+
+                ; s180：`a, b = net.socketpair-dgram()` —— 兩結果的 libc builtin。
+                ;   它不是「回傳結構體」那一族（libc 給的是兩個 out 參數），
+                ;   h2m-ty-of 必然回 -1 ⇒ 上面那支不登記 ⇒ mem==1 時 h2m-var-write
+                ;   查不到名字直接 mark。故在這裡按 spair 口徑鋪兩顆 TY-I64 槽。
+                sh0 = 0
+                h2m-lst-find(l, 'net') >= 0 -> sh0 = 1
+                h2m-spair-call(t, vk, sh0) == 1 -> {
+                    k2 = 0
+                    (k2 < ntag) {
+                        t2 = h2m-kid-i(t, n, k2)
+                        t2 > 0 -> {
+                            td2 = ast.nd-at(t, t2)
+                            nm2 = ast.str-at(t, td2.s0)
+                            nm2 != '_' -> h2m-lst-add(l, nm2, TY-I64)
+                        }
+
+                        k2 = h2m-inc(k2)
+                    }
+                }
             }
 
             d.kind == asp.K-IF-EXPRESSION || d.kind == asp.K-FOR-STATEMENT || d.kind == asp.K-SURFACE-MATCH -> {
@@ -4644,6 +5219,16 @@ h2m-lower-expr = (t ast, c h2m-ctx, sg h2m-sigs, n i64) (v i64) {
                         host-mod = 'process'
                     }
 
+                    ; s180：`net` 級 host builtin —— `net.close(fd)`（dst TY-I64）。
+                    ;   `net.socketpair-dgram()` 也進這個旗標（同一模塊、同樣不查簽名表），
+                    ;   但它在**單值位置**沒有發射臂：兩結果放不進一顆值 ⇒ 落閘門
+                    ;   （誠實 unsup）。它只走 h2m-lower-multi-assign 的 spair 分支。
+                    rn == 'net' && h2m-name-find(c, rn) < 0 && (mname == 'close' || mname == 'socketpair-dgram') -> {
+                        recv-is-value = 1
+                        recv-is-host = 1
+                        host-mod = 'net'
+                    }
+
                     ; s178：`it.cancelled()` / `async.cancelled()` —— 只看進程 deadline。
                     ;   守衛與 `it.id()` 同族（未被局部遮蔽、不在值位臂內），但**不**
                     ;   要求 tid > 0：`async.cancelled()` 在 pr 塊外也合法（Go 回 false）。
@@ -4812,6 +5397,22 @@ h2m-lower-expr = (t ast, c h2m-ctx, sg h2m-sigs, n i64) (v i64) {
                             ok-method = 1
                             ok-call = 0
                         }
+
+                        ; s180：`net.close(fd)` —— 拆登記 + close(2)，dst = 0/-1。
+                        ;   ⚠️ 只認單參形、且實參是 i64（fd 在自舉鏈裡就是 i64）。
+                        ;      `net.socketpair-dgram()` 故意無臂：兩結果放不進一顆值，
+                        ;      留給閘門（誠實 unsup），它只走 multi-assign 的 spair 分支。
+                        host-mod == 'net' && mname == 'close' && na == 1 -> {
+                            fdk = ast.kid-at(t, argbase)
+                            fdv = h2m-lower-expr(t, c, sg, fdk)
+                            fdv > 0 && h2m-vty-at(c, fdv) == TY-I64 -> {
+                                cvq = h2m-alloc(c, TY-I64)
+                                h2m-emit(c, OP-IOCLOSE, cvq, fdv, 0, '', TY-I64)
+                                v = cvq
+                                ok-method = 1
+                                ok-call = 0
+                            }
+                        }
                     }
                     rv > 0 -> {
                         rty = h2m-vty-at(c, rv)
@@ -4870,16 +5471,26 @@ h2m-lower-expr = (t ast, c h2m-ctx, sg h2m-sigs, n i64) (v i64) {
                                 c.mem == 0 -> wb2 = 1
                                 c.mem == 1 -> {
                                     ri3 = h2m-name-find(c, rvn2)
-                                    ri3 >= 0 && c.tys[ri3] == TY-VEC -> wb2 = 1
+                                    ty3 = c.tys[ri3]: {
+                                        ok -> it
+
+                                        -> -1
+                                    }
+                                    vd3 = c.vids[ri3]: {
+                                        ok -> it
+
+                                        -> -1
+                                    }
+                                    ri3 >= 0 && ty3 == TY-VEC -> wb2 = 1
                                 }
                                 wb2 == 1 -> {
                                     nv2 = h2m-alloc(c, TY-VEC)
                                     h2m-emit(c, OP-VECCLEAR, nv2, rv, 0, '', TY-VEC)
                                     c.mem == 0 -> h2m-var-bind(c, rvn2, nv2)
-                                    c.mem == 1 -> h2m-emit(c, OP-VECSTORE, 0, nv2, c.vids[ri3], '', 0)
+                                    c.mem == 1 -> h2m-emit(c, OP-VECSTORE, 0, nv2, vd3, '', 0)
                                     h2m-rel-drop(c, rv)
                                     c.mem == 0 -> h2m-rel-add(c, nv2, TY-VEC, 0)
-                                    c.mem == 1 -> h2m-vs-reg(c, c.vids[ri3], nv2, rvn2, 1)
+                                    c.mem == 1 -> h2m-vs-reg(c, vd3, nv2, rvn2, 1)
                                     v = nv2
                                     ok-method = 1
                                     ok-call = 0
@@ -4917,16 +5528,26 @@ h2m-lower-expr = (t ast, c h2m-ctx, sg h2m-sigs, n i64) (v i64) {
                                 c.mem == 0 -> wb4 = 1
                                 c.mem == 1 -> {
                                     ri4 = h2m-name-find(c, rvn4)
-                                    ri4 >= 0 && c.tys[ri4] == TY-VEC -> wb4 = 1
+                                    ty4 = c.tys[ri4]: {
+                                        ok -> it
+
+                                        -> -1
+                                    }
+                                    vd4 = c.vids[ri4]: {
+                                        ok -> it
+
+                                        -> -1
+                                    }
+                                    ri4 >= 0 && ty4 == TY-VEC -> wb4 = 1
                                 }
                                 wb4 == 1 -> {
                                     nv4 = h2m-alloc(c, TY-VEC)
                                     h2m-emit(c, OP-VECPOP, nv4, rv, 0, '', TY-VEC)
                                     c.mem == 0 -> h2m-var-bind(c, rvn4, nv4)
-                                    c.mem == 1 -> h2m-emit(c, OP-VECSTORE, 0, nv4, c.vids[ri4], '', 0)
+                                    c.mem == 1 -> h2m-emit(c, OP-VECSTORE, 0, nv4, vd4, '', 0)
                                     h2m-rel-drop(c, rv)
                                     c.mem == 0 -> h2m-rel-add(c, nv4, TY-VEC, 0)
-                                    c.mem == 1 -> h2m-vs-reg(c, c.vids[ri4], nv4, rvn4, 1)
+                                    c.mem == 1 -> h2m-vs-reg(c, vd4, nv4, rvn4, 1)
                                     v = nv4
                                     ok-method = 1
                                     ok-call = 0
@@ -4972,19 +5593,29 @@ h2m-lower-expr = (t ast, c h2m-ctx, sg h2m-sigs, n i64) (v i64) {
                                     c.mem == 0 -> wb = 1
                                     c.mem == 1 -> {
                                         ri2 = h2m-name-find(c, rvn)
-                                        ri2 >= 0 && c.tys[ri2] == TY-VEC -> wb = 1
+                                        ty2 = c.tys[ri2]: {
+                                            ok -> it
+
+                                            -> -1
+                                        }
+                                        vd2 = c.vids[ri2]: {
+                                            ok -> it
+
+                                            -> -1
+                                        }
+                                        ri2 >= 0 && ty2 == TY-VEC -> wb = 1
                                     }
                                     wb == 1 -> {
                                         nv = h2m-alloc(c, TY-VEC)
                                         h2m-emit(c, OP-VECPUSH, nv, rv, pv, '', TY-VEC)
                                         c.mem == 0 -> h2m-var-bind(c, rvn, nv)
-                                        c.mem == 1 -> h2m-emit(c, OP-VECSTORE, 0, nv, c.vids[ri2], '', 0)
+                                        c.mem == 1 -> h2m-emit(c, OP-VECSTORE, 0, nv, vd2, '', 0)
                                         h2m-rel-drop(c, rv)
 
                                         ; s163：释放责任改由【槽】承担（值 id 可能只支配本塊，
                                         ;   直接 rel-add 会在合并块发出非支配的 free ⇒ 非法 IR）。
                                         c.mem == 0 -> h2m-rel-add(c, nv, TY-VEC, 0)
-                                        c.mem == 1 -> h2m-vs-reg(c, c.vids[ri2], nv, rvn, 1)
+                                        c.mem == 1 -> h2m-vs-reg(c, vd2, nv, rvn, 1)
                                         v = nv
                                         ok-method = 1
                                         ok-call = 0
@@ -5083,18 +5714,28 @@ h2m-lower-expr = (t ast, c h2m-ctx, sg h2m-sigs, n i64) (v i64) {
                                     c.mem == 0 -> wb = 1
                                     c.mem == 1 -> {
                                         ri2 = h2m-name-find(c, rvn)
-                                        ri2 >= 0 && c.tys[ri2] == TY-VECSTR -> wb = 1
+                                        ty2 = c.tys[ri2]: {
+                                            ok -> it
+
+                                            -> -1
+                                        }
+                                        vd2 = c.vids[ri2]: {
+                                            ok -> it
+
+                                            -> -1
+                                        }
+                                        ri2 >= 0 && ty2 == TY-VECSTR -> wb = 1
                                     }
                                     wb == 1 -> {
                                         nv = h2m-alloc(c, TY-VECSTR)
                                         h2m-emit(c, OP-VECPUSHSTR, nv, rv, pv, '', TY-VECSTR)
                                         c.mem == 0 -> h2m-var-bind(c, rvn, nv)
-                                        c.mem == 1 -> h2m-emit(c, OP-VECSTORE, 0, nv, c.vids[ri2], '', 0)
+                                        c.mem == 1 -> h2m-emit(c, OP-VECSTORE, 0, nv, vd2, '', 0)
                                         h2m-rel-drop(c, rv)
 
                                         ; s163：同 vec 臂——释放责任移交槽（mem==1）。
                                         c.mem == 0 -> h2m-rel-add(c, nv, TY-VECSTR, 0)
-                                        c.mem == 1 -> h2m-vs-reg(c, c.vids[ri2], nv, rvn, 1)
+                                        c.mem == 1 -> h2m-vs-reg(c, vd2, nv, rvn, 1)
                                         v = nv
                                         ok-method = 1
                                         ok-call = 0
@@ -5148,16 +5789,26 @@ h2m-lower-expr = (t ast, c h2m-ctx, sg h2m-sigs, n i64) (v i64) {
                                 c.mem == 0 -> wb5 = 1
                                 c.mem == 1 -> {
                                     ri5 = h2m-name-find(c, rvn5)
-                                    ri5 >= 0 && c.tys[ri5] == TY-VECSTR -> wb5 = 1
+                                    ty5 = c.tys[ri5]: {
+                                        ok -> it
+
+                                        -> -1
+                                    }
+                                    vd5 = c.vids[ri5]: {
+                                        ok -> it
+
+                                        -> -1
+                                    }
+                                    ri5 >= 0 && ty5 == TY-VECSTR -> wb5 = 1
                                 }
                                 wb5 == 1 -> {
                                     nv6 = h2m-alloc(c, TY-VECSTR)
                                     h2m-emit(c, OP-VECPOP, nv6, rv, 0, '', TY-VECSTR)
                                     c.mem == 0 -> h2m-var-bind(c, rvn5, nv6)
-                                    c.mem == 1 -> h2m-emit(c, OP-VECSTORE, 0, nv6, c.vids[ri5], '', 0)
+                                    c.mem == 1 -> h2m-emit(c, OP-VECSTORE, 0, nv6, vd5, '', 0)
                                     h2m-rel-drop(c, rv)
                                     c.mem == 0 -> h2m-rel-add(c, nv6, TY-VECSTR, 0)
-                                    c.mem == 1 -> h2m-vs-reg(c, c.vids[ri5], nv6, rvn5, 1)
+                                    c.mem == 1 -> h2m-vs-reg(c, vd5, nv6, rvn5, 1)
                                     v = nv6
                                     ok-method = 1
                                     ok-call = 0
@@ -5410,12 +6061,10 @@ h2m-lower-expr = (t ast, c h2m-ctx, sg h2m-sigs, n i64) (v i64) {
                         rty >= TY-STRUCT-BASE -> {
                             sid2 = rty - TY-STRUCT-BASE
                             (sid2 >= 0 && sid2 < c.stn.len()) -> {
-                                {
-                                    sn2-opt = c.stn[sid2]
-                                    sn2-opt: {
-                                        ok -> sn2 = it
-                                        ->
-                                    }
+                                sn2 = c.stn[sid2]: {
+                                    ok -> it
+
+                                    -> ''
                                 }
                                 cn2 = sn2 - '.' - mname
                                 si2 = h2m-sig-find(sg, cn2)
@@ -5659,13 +6308,29 @@ h2m-lower-expr = (t ast, c h2m-ctx, sg h2m-sigs, n i64) (v i64) {
                     ;   非方法的同名函式（構造器 sb.init / 模組函式 ast.kid-add，其首參正好
                     ;   也是該結構體型別）絕不可前綴，否則實參必多 1 ⇒ 整批落閘門。
                     ns-sid >= 0 -> {
-                        h2m-sig-arg(sg, si, 0) == TY-STRUCT-BASE + ns-sid && sg.fmet[si] == 1 -> pass-recv = 1
-                        (h2m-sig-arg(sg, si, 0) != TY-STRUCT-BASE + ns-sid || sg.fmet[si] != 1) -> ns-sid = -1
+                        fm = sg.fmet[si]: {
+                            ok -> it
+
+                            -> 0
+                        }
+                        h2m-sig-arg(sg, si, 0) == TY-STRUCT-BASE + ns-sid && fm == 1 -> pass-recv = 1
+                        (h2m-sig-arg(sg, si, 0) != TY-STRUCT-BASE + ns-sid || fm != 1) -> ns-sid = -1
                     }
                 }
             }
             ok-call == 1 -> {
                 want-n = sg.fnarg[si]
+
+                ; s181：in-out 结果参数的形参（末位指针）【不对应任何 AST 实参】——
+                ;   计数口径必须扣掉它，否则零参调用会被判「缺参」整条落闸门
+                ;   （实测 `q = f()`：want-n=1 / na=0 ⇒ ok-call=0 ⇒ q 未绑定 ⇒ 连坐 2 条 unsup）。
+                ; s182：口径改为「实参个数 = 形参个数 − 结果槽指针形参个数」，
+                ;   覆盖单输出 in-out（1 颗）与多输出 hybrid/全槽（ns0 颗）。
+                nsn = h2m-sig-slot-n(sg, si)
+                nsn > 0 -> {
+                    #{overflow=wrap}
+                    want-n = want-n - nsn
+                }
 
                 ; s165：接收者估據 argt[0] ⇒ 有效實參數 = AST 實參數 + 1
                 pass-recv == 1 -> na = h2m-inc(na)
@@ -5775,15 +6440,157 @@ h2m-lower-expr = (t ast, c h2m-ctx, sg h2m-sigs, n i64) (v i64) {
                 }
             }
             ok-call == 1 -> {
-                rt = sg.fret[si]
-                cid = h2m-alloc(c, rt)
+                rt = sg.fret[si]: {
+                    ok -> it
 
-                ; 发射闭包：记下本函数引用的被调 emit 名（drv.pkg-ll 收尾按它做「未发射剔除」闭包）
-                c.callee.push(cn)
+                    -> -1
+                }
 
-                ; s92：入池实参个数是回填后的 want-n（非 AST 原实基数 na），OP-CALL 计数与 args 段长对齐
-                h2m-emit(c, OP-CALL, cid, base, want-n, cn, rt)
-                v = cid
+                ; s181/s182：结果槽调用——callee 末尾多出 ns0 颗【调用方槽的指针】形参。
+                ;   目标槽来源三档（逐输出判）：
+                ;     ① 目标名在 mem==1 下已有同型别的槽 ⇒ 直接用（callee 就地写调用方内存，
+                ;        目标名仍绑在槽上，后续读走 STLOAD ⇒ 不需要交回值）；
+                ;     ② 目标只有值 / 无目标 ⇒ 开临时槽；有现值则先拷入（callee 可能只写部分字段），
+                ;        调用后由呼叫方 STLOAD 交回（c.io-temp 记下该槽）；
+                ;     ③ 纯表达式位（`mk().x`）⇒ 同 ②，但不拷入。
+                ;   ⚠️ ②③ 的临时槽是在【当前块】发的 alloca：mem==0 恒在 entry，安全；
+                ;      mem==1 的循环体内会逐轮 alloca（栈按轮数线性增长，48B/轮）——已知债，
+                ;      正解是把临时槽改成 entry 里的按型别池（见 §180「未做」）。
+                ;   🔴 目标型别推不出 ⇒ 计 unsup 整函数不产码，绝不猜槽。
+                nsx = h2m-sig-slot-n(sg, si)
+                nsx > 0 -> {
+                    on1 = h2m-sig-out-n(sg, si)
+
+                    ; 目标名表：多赋值（c.io-names 末 io-nb 项，长度 = 输出个数）优先；
+                    ;   否则单赋值的 c.io-name（只可能对单输出函数生效）。
+                    ;   ⚠️ 内层调用（`a, b = f(g())` 里的 g）降级时本表已在生效，
+                    ;   故只在「个数恰好等于本 callee 的输出个数」时认领——否则当作无目标。
+                    nm1 = c.io-name
+                    c.io-name = ''
+                    nact = c.io-nb
+                    nact != on1 -> nact = 0
+                    nbase = c.io-names.len() - nact
+                    single = 0
+                    nm1 != '' && nact == 0 -> single = 1
+
+                    ok1 = 1
+                    tt1 = nact
+                    single == 1 -> tt1 = 1
+                    tt1 != on1 -> ok1 = 0
+
+                    sent = 0
+                    j = 0
+                    (j < on1 && ok1 == 1) {
+                        oty = h2m-sig-out-ty(sg, si, j)
+                        oty >= TY-STRUCT-BASE -> {
+                            nmj = ''
+                            single == 1 && j == 0 -> nmj = nm1
+                            nact > 0 -> {
+                                pj = nbase + j
+                                nmj = c.io-names[pj]: {
+                                    ok -> it
+
+                                    -> ''
+                                }
+                            }
+                            sl = 0
+                            i0 = -1
+                            nmj != '' -> i0 = h2m-name-find(c, nmj)
+                            i0 >= 0 && c.mem == 1 -> {
+                                st0 = c.tys[i0]: {
+                                    ok -> it
+
+                                    -> -1
+                                }
+                                st0 == oty -> sl = c.vids[i0]: {
+                                    ok -> it
+
+                                    -> 0
+                                }
+                            }
+                            tv = 0
+                            sl == 0 -> {
+                                sl = h2m-alloc(c, oty)
+                                h2m-emit(c, OP-STALLOC, sl, 0, oty - TY-STRUCT-BASE, '', 0)
+                                tv = sl
+
+                                ; 目标已有现值 ⇒ 拷入。型别以【值】的型别为准（c.vty）：
+                                ;   mem==0 的 c.tys 恒 0（h2m-var-bind 追加新名字时补 0），
+                                ;   拿槽型表判会永远判「不同型」而漏掉拷入。
+                                i0 >= 0 -> {
+                                    cv0 = c.vids[i0]: {
+                                        ok -> it
+
+                                        -> 0
+                                    }
+                                    cv0 > 0 && h2m-vty-at(c, cv0) == oty -> h2m-emit(c, OP-STSTORE, 0, cv0, sl, '', 0)
+                                }
+                            }
+                            sl > 0 -> {
+                                c.args.push(sl)
+                                sent = h2m-inc(sent)
+                            }
+                            sl == 0 -> ok1 = 0
+
+                            ; 逐输出记下临时槽（下标与输出序对齐，只 push 不改写）
+                            c.io-temp.push(tv)
+                        }
+                        oty < TY-STRUCT-BASE -> {
+                            ; 标量输出 ⇒ 作回值，不占槽位
+                            c.io-temp.push(0)
+                        }
+
+                        ; 逐输出记型别：多赋值写回时按它判「交回临时槽」还是「取回值」
+                        c.io-ty.push(oty)
+
+                        j = h2m-inc(j)
+                    }
+
+                    ok1 == 1 && sent == nsx -> {
+                        c.callee.push(cn)
+                        rv = 0
+                        rt != TY-VOID -> {
+                            rv = h2m-alloc(c, rt)
+                        }
+                        h2m-emit(c, OP-CALL-OUT, rv, base, want-n, cn, sent)
+                        rv > 0 -> v = rv
+
+                        ; s181 单赋值：②③ 档的临时槽要把值交回，由 h2m-lower-let 的 var-write 重绑。
+                        ;   多赋值由 h2m-lower-multi-assign 读 c.io-temp 自己写回。
+                        single == 1 && rv == 0 -> {
+                            tc = c.io-temp.len()
+                            tc = h2m-dec(tc)
+                            tv0 = c.io-temp[tc]: {
+                                ok -> it
+
+                                -> 0
+                            }
+                            tv0 > 0 -> {
+                                oty0 = h2m-sig-out-ty(sg, si, 0)
+                                rv1 = h2m-alloc(c, oty0)
+                                h2m-emit(c, OP-STLOAD, rv1, tv0, 0, '', oty0)
+                                v = rv1
+                            }
+                        }
+                    }
+                    (ok1 == 0 || sent != nsx) -> h2m-mark(c)
+                }
+
+                ; 普通调用：callee 有真回值且【没有】结果槽形参（i64/str/vec/f64/option/…），
+                ;   照旧 OP-CALL 取 dst。⚠️ hybrid（既有回值又有槽）已在上面的 nsx>0 分支处理。
+                nsx == 0 && rt != TY-VOID -> {
+                    cid = h2m-alloc(c, rt)
+
+                    ; 发射闭包：记下本函数引用的被调 emit 名（drv.pkg-ll 收尾按它做「未发射剔除」闭包）
+                    c.callee.push(cn)
+
+                    ; s92：入池实参个数是回填后的 want-n（非 AST 原实基数 na），OP-CALL 计数与 args 段长对齐
+                    h2m-emit(c, OP-CALL, cid, base, want-n, cn, rt)
+                    v = cid
+                }
+
+                ; 无槽、无回值 ⇒ 形态不该存在（形状门禁在 h2m-func-sig 已把它拦掉了）
+                nsx == 0 && rt == TY-VOID -> h2m-mark(c)
             }
             ok-call == 0 && ok-print == 0 && ok-method == 0 -> h2m-mark(c)
         }
@@ -6182,44 +6989,32 @@ h2m-lower-expr = (t ast, c h2m-ctx, sg h2m-sigs, n i64) (v i64) {
 ;
 ;   Go 的 `co { ... }` 把自由量按值快照 ⇒ 塊內寫入只寫副本；就地降級沒有快照，
 ;   寫到塊外的量就是語義漂移（實測 Go `after 1` / 就地 `after 9`）。
-;   判據兩段：名字**已綁定**（塊外宣告的量在降級期必已登記）且**塊體內沒有同名 let**。
-;   ⚠️ 殘留風險（已知、寫在 docs/design）：塊內對被捕獲的 owned 值做方法變更
-;      （`v.push(x)`）不是 let 陳述，這道閘看不到。
+;   判據：名字在**塊體入口之前**就已在 c.lex 裡（下標 < cobase）。
+;   🔴 走過兩條錯路，都記在這裡免得再走：
+;      · c.names 下標 —— mem == 1 的掃描階段先把**整函數**局部量（含塊體內的）鋪進
+;        c.names ⇒ 塊內 let 一律被當成塊外，`co { seen = 0 … }` 誤殺 4 條；
+;      · AST「塊體內有同名 let」 —— 分不清「塊內新宣告 `y = 1`」與「再賦值塊外的 x」，
+;        兩者都是同名 let ⇒ `x = 1; co { x = 9 }` 漏 gate（h2m-test s179 當場抓出）。
+;   c.lex 按**降級順序**追加（h2m-lower-let 每條 let 記一次），入口長度正好切開兩側。
 ; c: 上下文
-; t: 輸入（判據要看 AST）
 ; nm: 寫入目標名
 ; hit: 1 = 寫穿
-h2m-co-writes-out = (t ast, c h2m-ctx, nm str) (hit i64) {
+h2m-co-writes-out = (c h2m-ctx, nm str) (hit i64) {
     hit = 0
-    h2m-name-find(c, nm) >= 0 && h2m-co-declares(t, c.cobody, nm) == 0 -> hit = 1
-}
+    i = 0
+    (hit == 0 && i < c.cobase) {
+        e = c.lex[i]: {
+            ok -> it
 
-; s179：`nm` 是否由 co 塊體**自己**宣告（遞迴找 let 陳述）。
-;   只為寫穿閘服務（見上）。跳過嵌套的 FunctionDefinition / FunctionLiteral：
-;   它們自成一域，與本塊的快照無關。
-; t: 輸入
-; n: 起點節點（塊體）
-; nm: 名字
-; hit: 1 = 塊體內宣告過
-h2m-co-declares = (t ast, n i64, nm str) (hit i64) {
-    hit = 0
-    n > 0 -> {
-        d = ast.nd-at(t, n)
-        d.kind == asp.K-LET-STATEMENT && ast.str-at(t, d.s0).eq-full(nm) -> hit = 1
-        d.kind != asp.K-FUNCTION-DEFINITION && d.kind != asp.K-FUNCTION-LITERAL && d.kind != asp.K-LET-STATEMENT -> {
-            i = 0
-            (hit == 0 && i < d.nkid) {
-                p = d.kid0
-                #{overflow=wrap}
-                p = p + i
-                k2 = ast.kid-at(t, p)
-                h2m-co-declares(t, k2, nm) == 1 -> hit = 1
-                i = h2m-inc(i)
-            }
+            -> ''
         }
+        e == nm -> hit = 1
+
+        i = h2m-inc(i)
     }
 }
 
+; s179：`co` 塊體就地降級後的 let 降級入口（含寫穿閘）。
 h2m-lower-let = (t ast, c h2m-ctx, sg h2m-sigs, n i64) {
     h2m-set-cur-k(c, t, n)
     d = ast.nd-at(t, n)
@@ -6230,13 +7025,16 @@ h2m-lower-let = (t ast, c h2m-ctx, sg h2m-sigs, n i64) {
     d.nkid > 0 -> {
         nm = ast.str-at(t, d.s0)
 
+        ; s179：把名字記入**詞法序**表（只增不彈），供 co 的寫穿閘判定「是否塊外已宣告」。
+        ;   必須在閘之前做、且對每條 let 都做：塊外的名字在降級到它時就已入表
+        ;   （下標 < cobase），塊內第一次宣告的名字入表時下標恰好 == cobase。
+        h2m-lex-add(c, nm)
+
         ; s179：co 塊體就地降級的**寫穿閘**。
         ;   Go 的 `co { ... }` 把自由量按值快照 ⇒ 塊內寫入不外漏；就地降級沒有快照，
-        ;   寫到「塊外已登記」的名字就是語義漂移（實測 Go `after 1` / 就地 `after 9`）。
-        ;   判定用 c.names 的下標：平坦表 last-wins、新名字只追加 ⇒
-        ;   `0 <= 下標 < cobase` 恰好等於「這次寫的是塊外宣告的量」。
-        c.coguard == 1 && h2m-co-writes-out(t, c, nm) == 1 -> h2m-dbg(c, 'co-write-out')
-        c.coguard == 1 && h2m-co-writes-out(t, c, nm) == 1 -> h2m-mark(c)
+        ;   寫到「塊外已宣告」的名字就是語義漂移（實測 Go `after 1` / 就地 `after 9`）。
+        c.coguard == 1 && h2m-co-writes-out(c, nm) == 1 -> h2m-dbg(c, 'co-write-out')
+        c.coguard == 1 && h2m-co-writes-out(c, nm) == 1 -> h2m-mark(c)
         vp = d.kid0
         vc = d.nkid
 
@@ -6341,7 +7139,18 @@ h2m-lower-let = (t ast, c h2m-ctx, sg h2m-sigs, n i64) {
                 h2m-mark(c)
             }
         }
-        vkd.kind != asp.K-SURFACE-MATCH && h2m-is-withcap(t, vk) == 0 && es-ok == 0 -> vv = h2m-lower-expr(t, c, sg, vk)
+
+        ; s181 ①：RHS【直接是一颗调用】时，把赋值目标名交给 h2m-lower-call——若被调函数是
+        ;   in-out（fret == TY-VOID、结果参数是调用方槽的指针），它就是目标的槽。
+        ;   ⚠️ 只认【直接】调用形态：`x = f(g())` 里先降的是内层 g，若也认目标名，
+        ;      槽会被内层占走（g 的结果其实是 f 的实参，一处都不该落到 x 的槽）。
+        ;   ⚠️ 括号包裹（`x = (f())`）走 GROUPED 分支再降，同样不认领——宁缺勿错：
+        ;      认不到就落 h2m-lower-call 的「无目标」门禁（计 unsup），绝不错写别人的槽。
+        vkd.kind != asp.K-SURFACE-MATCH && h2m-is-withcap(t, vk) == 0 && es-ok == 0 -> {
+            vkd.kind == asp.K-CALL-EXPRESSION -> c.io-name = nm
+            vv = h2m-lower-expr(t, c, sg, vk)
+            c.io-name = ''
+        }
         vv > 0 -> h2m-var-write(c, nm, vv)
 
         ; 型别标注侧：走 h2m-tynode-code 共用判据且码与右值相符（不符 ⇒ 计 unsup，整函数不产码）
@@ -6365,6 +7174,34 @@ h2m-lower-let = (t ast, c h2m-ctx, sg h2m-sigs, n i64) {
     }
 }
 
+; s180：節點是不是 `net.socketpair-dgram` 這個**零參呼叫**（1 = 是）。
+;
+;   為什麼要單獨認：它是自舉鏈裡唯一一個「兩結果」且**不是回傳結構體**的呼叫
+;   （libc 給兩個 out 參數）。自舉 MIR 的多結果靠「回傳結構體 + 逐欄 STRUCT-GET」
+;   實現（見 h2m-lower-multi-assign），它套不進來，故單點認領、單獨發兩條 op。
+;   shadowed: 1 = 名字 `net` 在本作用域已被遮蔽（遮蔽時它就不是模塊名，不認）。
+; t: AST arena
+; vk: 右值（呼叫）節點 id
+; shadowed: 見上
+; hit: 1 = 命中
+h2m-spair-call = (t ast, vk i64, shadowed i64) (hit i64) {
+    hit = 0
+    vk > 0 && shadowed == 0 -> {
+        vd = ast.nd-at(t, vk)
+        vd.kind == asp.K-CALL-EXPRESSION && vd.c0 == 0 -> {
+            ck = ast.kid-at(t, vd.kid0)
+            cd = ast.nd-at(t, ck)
+            cd.kind == asp.K-DOT-EXPRESSION -> {
+                b0 = ast.kid-at(t, cd.kid0)
+                bd = ast.nd-at(t, b0)
+                bd.kind == asp.K-IDENTIFIER -> {
+                    ast.str-at(t, bd.s0).eq-full('net') && ast.str-at(t, cd.s0).eq-full('socketpair-dgram') -> hit = 1
+                }
+            }
+        }
+    }
+}
+
 ; s153 層 2：多賦值陳述降級（`a, b = f()`）——Step 2b。
 ;   值必須是多結果呼叫（型別為聚合結構體碼 TY-STRUCT-BASE+sid）：先降值，再逐目標發
 ;   OP-STRUCT-GET 取聚合第 k 欄位，最後交給 h2m-var-write（mem==1 寫槽 / mem==0 重綁）。
@@ -6379,8 +7216,72 @@ h2m-lower-multi-assign = (t ast, c h2m-ctx, sg h2m-sigs, n i64) {
     d = ast.nd-at(t, n)
     ntag = d.c0
     vk = h2m-kid-i(t, n, ntag)
-    vv = h2m-lower-expr(t, c, sg, vk)
-    vv > 0 -> {
+
+    ; s180：`a, b = net.socketpair-dgram()` —— 必須**先於** h2m-lower-expr 判斷。
+    ;   那條路對「兩結果的 libc builtin」只有兩種結局：gate 記 unsup，或把一顆
+    ;   fd 當成整個呼叫的值（錯綁）—— 兩種都不是要的。這裡自己發背靠背兩條 op
+    ;   （契約見 mir.no 的 OP-IOSPAIRA），再按 kid 序把兩顆 fd 寫進兩個目標。
+    ;   ⚠️ ntag != 2 不收：多出來的目標沒有 fd 可給（落原路徑 ⇒ 誠實 unsup）。
+    sh = 0
+    h2m-name-find(c, 'net') >= 0 -> sh = 1
+    sp = 0
+    h2m-spair-call(t, vk, sh) == 1 && ntag == 2 -> {
+        sp = 1
+        aq = h2m-alloc(c, TY-I64)
+        h2m-emit(c, OP-IOSPAIRA, aq, 0, 0, '', TY-I64)
+        bq = h2m-alloc(c, TY-I64)
+        h2m-emit(c, OP-IOSPAIRB, bq, 0, 0, '', TY-I64)
+
+        t0 = h2m-kid-i(t, n, 0)
+        t0 > 0 -> {
+            td0 = ast.nd-at(t, t0)
+            td0.kind == asp.K-IDENTIFIER && ast.str-at(t, td0.s0) != '_' -> h2m-var-write(c, ast.str-at(t, td0.s0), aq)
+            td0.kind != asp.K-IDENTIFIER -> h2m-mark(c)
+        }
+        t1 = h2m-kid-i(t, n, 1)
+        t1 > 0 -> {
+            td1 = ast.nd-at(t, t1)
+            td1.kind == asp.K-IDENTIFIER && ast.str-at(t, td1.s0) != '_' -> h2m-var-write(c, ast.str-at(t, td1.s0), bq)
+            td1.kind != asp.K-IDENTIFIER -> h2m-mark(c)
+        }
+    }
+
+    ; s182：把目标名表交给 h2m-lower-call —— 它按 callee 的输出序逐个定槽。
+    ;   只认【右值直接是一颗调用】的形态（与 s181 的 c.io-name 同一条守卫：
+    ;   `a, b = f(g())` 里先降的是内层 g，认领会把目标表让给 g）。
+    ;   ⚠️ 表用「追加 + io-nb 计数」定界：vec 没有截断/下标写，且内层调用靠
+    ;      「io-nb == 本 callee 输出个数」这条件自动排除。
+    direct = 0
+    vk > 0 -> {
+        vd0 = ast.nd-at(t, vk)
+        vd0.kind == asp.K-CALL-EXPRESSION -> direct = 1
+    }
+    tb = c.io-temp.len()
+    direct == 1 && sp == 0 -> {
+        k0 = 0
+        (k0 < ntag) {
+            tn0 = h2m-kid-i(t, n, k0)
+            nm0 = ''
+            tn0 > 0 -> {
+                td0 = ast.nd-at(t, tn0)
+                td0.kind == asp.K-IDENTIFIER -> nm0 = ast.str-at(t, td0.s0)
+            }
+            c.io-names.push(nm0)
+
+            k0 = h2m-inc(k0)
+        }
+        c.io-nb = ntag
+    }
+
+    vv = 0
+    sp == 0 -> vv = h2m-lower-expr(t, c, sg, vk)
+    c.io-nb = 0
+
+    ; s182：槽模式 —— lower-call 为每个输出记了一条 (型别, 临时槽)，条数恰好 == 目标数。
+    slot-mode = 0
+    direct == 1 && c.io-ty.len() == tb + ntag && ntag > 0 -> slot-mode = 1
+
+    vv > 0 && slot-mode == 0 -> {
         vt = h2m-vty-at(c, vv)
 
         #{overflow=wrap}
@@ -6413,6 +7314,52 @@ h2m-lower-multi-assign = (t ast, c h2m-ctx, sg h2m-sigs, n i64) {
 
                 k = h2m-inc(k)
             }
+        }
+    }
+
+    ; s182：槽模式写回 —— 结构体输出落在目标自己的槽里（①档）或临时槽里（②③档），
+    ;   标量输出就是回值。①档无需动作；③档（目标不是裸名 / 无现值）只丢弃。
+    slot-mode == 1 -> {
+        k1 = 0
+        (k1 < ntag) {
+            tn1 = h2m-kid-i(t, n, k1)
+            tn1 > 0 -> {
+                td1 = ast.nd-at(t, tn1)
+                td1.kind == asp.K-IDENTIFIER -> {
+                    tnm1 = ast.str-at(t, td1.s0)
+                    tnm1 != '_' -> {
+                        pi1 = tb + k1
+                        ot1 = c.io-ty[pi1]: {
+                            ok -> it
+
+                            -> -1
+                        }
+                        tv1 = c.io-temp[pi1]: {
+                            ok -> it
+
+                            -> 0
+                        }
+                        ot1 >= TY-STRUCT-BASE -> {
+
+                            ; 临时槽 ⇒ 交回值并写进目标；用自己的槽 ⇒ 值已经在原地
+                            tv1 > 0 -> {
+                                fv1 = h2m-alloc(c, ot1)
+                                h2m-emit(c, OP-STLOAD, fv1, tv1, 0, '', ot1)
+                                h2m-var-write(c, tnm1, fv1)
+                            }
+                        }
+                        ot1 >= 0 && ot1 < TY-STRUCT-BASE -> {
+                            vv > 0 -> h2m-var-write(c, tnm1, vv)
+                            vv == 0 -> h2m-mark(c)
+                        }
+                        ot1 < 0 -> h2m-mark(c)
+                    }
+                }
+                td1.kind != asp.K-IDENTIFIER -> h2m-mark(c)
+            }
+            tn1 == 0 -> h2m-mark(c)
+
+            k1 = h2m-inc(k1)
         }
     }
 }
@@ -6758,8 +7705,9 @@ h2m-lower-block = (t ast, c h2m-ctx, sg h2m-sigs, n i64) {
 ;   · 塊形態（`pr { ... }`）：執行體 = body **就地降級**（見下方分支的長註釋：
 ;     不提升成函數、不算捕獲清單 —— 自舉沒有型別表，而 fork 後的 CoW 副本讓
 ;     「讀父側局部量」天然就是快照）。
-;   ⚠️ 端點交接（ipc.child-reset / ipc.parent-drop，義務 ①）不做 ——
-;      自舉鏈沒有 ipc，捕獲 ipc.ep 的 pr 在自舉側本來就編不過。
+;   ✅ 端點交接（義務 ①）自 s180 起**做**，兩條分支都在子進程分支裡發
+;      OP-FDCLOSEALL（`h2m-emit-fd-reset`）：關掉 runtime 登記表裡全部繼承端點。
+;      受限子集的契約與差別見該函數的長註釋（算不出 keep ⇒ 全關 ⇒ 執行體不得用父側端點）。
 ; t: AST arena
 ; c: 上下文
 ; sg: 模塊級簽名表
@@ -6837,6 +7785,7 @@ h2m-lower-co = (t ast, c h2m-ctx, sg h2m-sigs, stmt i64, cx i64) {
         ckd.kind == asp.K-FUNCTION-LITERAL -> {
             body = h2m-kid-i(t, ck, 0)
             body > 0 -> {
+
                 ; 寫穿閘 + 語義閘的狀態存檔（嵌套 co 各自隔離）
                 g-save = c.coguard
                 b-save = c.cobase
@@ -6844,7 +7793,7 @@ h2m-lower-co = (t ast, c h2m-ctx, sg h2m-sigs, stmt i64, cx i64) {
                 p-save = c.pblk
                 n-save = c.nterm
                 c.coguard = 1
-                c.cobase = c.names.len()
+                c.cobase = c.lex.len()
                 c.cobody = body
                 c.pblk = c.bnext
                 h2m-lower-block(t, c, sg, body)
@@ -6873,6 +7822,28 @@ h2m-emit-pr-tmo = (c h2m-ctx, ms i64) {
         h2m-emit(c, OP-CONST, mv, ms, 0, '', TY-I64)
         h2m-emit(c, OP-PROCSETDL, 0, mv, 0, '', 0)
     }
+}
+
+; s180：`pr` 子進程的**義務 ①** —— 關掉從父側繼承來的全部 ipc 端點。
+;
+;   為什麼必須有它（而不是「反正子進程很快就 _exit」）：
+;     1. 孫進程繼承：子進程再 fork 時會把父側端點帶進孫子，父側「對端已關閉」
+;        永遠等不到（darwin 的 dgram 對端退出更是不可喚醒 ⇒ 直接掛死）；
+;     2. 搶單讀者數偏大：每個孩子手裡多攥一份別人的端點，race 的讀者數是假的。
+;   兩條正是 std/ipc.no 的 `_OPEN` 註冊表要解的問題；這裡只是把那張表搬進 runtime
+;   （自舉鏈沒有模塊級變量，見 cg-runtime-ios 的註釋），並在 fork 之後、執行體之前
+;   把整表關掉。
+;
+;   ⚠️ 與 Go 的**已知差別**（誠實記錄，不粉飾）：Go 的 `ipc.child-reset(keep)` 帶一份
+;      保留集（= pr 塊體捕獲到的 ipc.ep），自舉鏈沒有型別表 ⇒ **算不出 keep** ⇒ 只能
+;      「全關」。因此受限子集的契約是：**`pr` 執行體不得使用父側端點**。這條限制
+;      目前沒有編譯期診斷（端點型別在自舉側不可知），寫在
+;      `docs/design/nolang-ipc-task.md` §10.4 與 h2m-lower-process-spawn 的取捨清單裡。
+;      哪天自舉鏈有了型別表（能算 keep），這裡才升級成帶保留集的版本。
+; c: 上下文
+h2m-emit-fd-reset = (c h2m-ctx) {
+    rv = h2m-alloc(c, TY-I64)
+    h2m-emit(c, OP-FDCLOSEALL, rv, 0, 0, '', TY-I64)
 }
 
 h2m-lower-process-spawn = (t ast, c h2m-ctx, sg h2m-sigs, n i64) (pv i64) {
@@ -6912,6 +7883,9 @@ h2m-lower-process-spawn = (t ast, c h2m-ctx, sg h2m-sigs, n i64) (pv i64) {
             tdv = h2m-alloc(c, TY-I64)
             h2m-emit(c, OP-TASKBEGIN, tdv, tz, 0, '', TY-I64)
         }
+
+        ; s180：義務 ①（子側）—— 見 h2m-emit-fd-reset 的長註釋。
+        h2m-emit-fd-reset(c)
         h2m-lower-expr(t, c, sg, ck)
 
         ; 義務 ②：子進程就地在 fork 點退出。少了這條，子進程會順著跑完
@@ -6938,8 +7912,11 @@ h2m-lower-process-spawn = (t ast, c h2m-ctx, sg h2m-sigs, n i64) (pv i64) {
     ;        且該名字的槽型別改以塊內宣告為準 —— 屬於 Go 已禁的寫法，不在支援面；
     ;      · 快照型別檢查（acsnap01 拒 chan/map/ptr）不做：那些型別在自舉鏈裡本來
     ;        就編不出來（沒有 std/ipc），先到先攔；
-    ;      · `ipc.child-reset` / `ipc.parent-drop`（義務 ①）不做：自舉鏈沒有 ipc，
-    ;        端點型別根本不存在，「兄弟進程互持管道」的問題也無從發生；
+    ;      · `ipc.child-reset` / `ipc.parent-drop`（義務 ①）：**子側已做**（s180，
+    ;        發 OP-FDCLOSEALL，見 h2m-emit-fd-reset）；**父側不做** —— `parent-drop(keep)`
+    ;        在「子進程不拿父側端點」的受限子集下 keep 恒為空，等於空操作；
+    ;      · 快照型別檢查（acsnap01 拒 chan/map/ptr）不做：那些型別在自舉鏈裡本來
+    ;        就編不出來（沒有 std ⇒ 通道型別不可表達），先到先攔；
     ;      · 塊內 `return`（以及**指向塊體之外**循環的 `break` / `continue`）**記 unsup**：
     ;        Go 的塊體是獨立函數（`return` = 提前結束任務、跨塊體的 break 根本編不過），
     ;        就地降級會讓它們從外層函數／外層循環裡生效、子進程順著跑父側代碼 ——
@@ -6966,6 +7943,9 @@ h2m-lower-process-spawn = (t ast, c h2m-ctx, sg h2m-sigs, n i64) (pv i64) {
             ; s178：`#{timeout = <ms>}` 對塊形態同義 —— 寫在 body 之前、仍在
             ;   子進程分支內（見調用形態的同段註釋）。
             h2m-emit-pr-tmo(c, tmo)
+
+            ; s180：義務 ①（子側）—— 見 h2m-emit-fd-reset 的長註釋。
+            h2m-emit-fd-reset(c)
 
             ; body 就地降級。⚠️ tid（`it.id()` 的序號）由呼叫方
             ;   h2m-lower-block 設定；這裡不動它，塊內的 pr（嵌套組）會自己再設。
@@ -8475,6 +9455,129 @@ h2m-def-is-method = (t ast, n i64) (m i64) {
     ast.str-at(t, d.s2) == 'true' -> m = 1
 }
 
+; s182：函数定义 n 的第 k 个真实输出参的【名字】（k 从 0 起，方法已扣 self）。
+;   kid 区 = [泛型…][输入…][输出…][body] ⇒ 输出区起点 = kid0 + c3 + c4 + real-out。
+; t: AST arena
+; n: 函数定义节点 id
+; real-out: 真实输出参在输出区的起算下标（方法语法的 self 占位扣法见 h2m-func-sig）
+; k: 输出参序
+; nm: 名字（'' = 越界）
+h2m-out-name = (t ast, n i64, real-out i64, k i64) (nm str) {
+    nm = ''
+    d0 = ast.nd-at(t, n)
+    p0 = d0.kid0
+
+    #{overflow=wrap}
+    p0 = p0 + d0.c3
+
+    #{overflow=wrap}
+    p0 = p0 + d0.c4
+
+    #{overflow=wrap}
+    p0 = p0 + real-out
+
+    #{overflow=wrap}
+    p0 = p0 + k
+    k0 = ast.kid-at(t, p0)
+    k0 > 0 -> {
+        kd0 = ast.nd-at(t, k0)
+        nm = ast.str-at(t, kd0.s0)
+    }
+}
+
+; s182：第 k 个输出参若走「调用方槽指针形参」⇒ 回它的【形参 id】（1 起，与 cg 的 %sts 命名对齐）；
+;   0 = 它不是槽输出（是那个作回值的标量 / 该函数走聚合回传）。
+;   ⚠️ 不缓存：形参 id = nfx + （前面槽输出的个数）+ 1，而 h2m-lower-func 体内不能推局部 vec
+;      （mem==1 的 push 缺口），故每处按 k 重算一遍（输出个数个位数，代价可忽略）。
+; t: AST arena
+; n: 函数定义节点 id
+; real-out: 真实输出参起算下标
+; real-outs: 真实输出参个数
+; nfx: 固定前缀形参个数（= 输入形参个数 + self）
+; fot: 输出参型别表（h2m-func-sig 回传）
+; k: 输出参序
+; pi: 形参 id（0 = 非槽输出）
+h2m-out-pi = (t ast, n i64, real-out i64, real-outs i64, nfx i64, fot []i64, k i64) (pi i64) {
+    pi = 0
+    pj = 1
+    j = 0
+    (j < real-outs) {
+        ot = fot[j]: {
+            ok -> it
+
+            -> -1
+        }
+        ot >= TY-STRUCT-BASE -> {
+            j == k -> {
+                pi = nfx + pj: {
+                    ok -> it
+
+                    -> 0
+                }
+            }
+            pj = h2m-inc(pj)
+        }
+
+        j = h2m-inc(j)
+    }
+}
+
+; s182：名字 nm 是不是某个【走槽指针形参】的输出参（1 = 是）。
+;   铺槽段据此跳过它——它的槽就是调用方那块内存，另开 alloca 会让写回与名字脱钩。
+; t: AST arena
+; n: 函数定义节点 id
+; real-out: 真实输出参起算下标
+; real-outs: 真实输出参个数
+; nfx: 固定前缀形参个数
+; fot: 输出参型别表
+; nm: 局部名
+; hit: 1 = 是槽输出名
+h2m-out-slot-hit = (t ast, n i64, real-out i64, real-outs i64, nfx i64, fot []i64, nm str) (hit i64) {
+    hit = 0
+    k = 0
+    (k < real-outs && hit == 0) {
+        pi = h2m-out-pi(t, n, real-out, real-outs, nfx, fot, k)
+        pi > 0 -> {
+            h2m-out-name(t, n, real-out, k) == nm -> hit = 1
+        }
+
+        k = h2m-inc(k)
+    }
+}
+
+; s182：把每个【槽指针形参】的结构体输出写回调用方内存。
+;   mem==1 无需动作——名字早就绑在那颗指针槽上，写点就是调用方内存；
+;   mem==0（直线式无槽）才在出口 load 当前值再 STSTORE 拷回。
+;   必须在 ret 块里调用（共享 ret 块可能多前驱汇入，在 body 末块发 store 不支配它）。
+; t: AST arena
+; c: 上下文
+; n: 函数定义节点 id
+; real-out: 真实输出参起算下标
+; real-outs: 真实输出参个数
+; nfx: 固定前缀形参个数
+; fot: 输出参型别表
+; ok: 1 = 全部写回成功（0 = 某槽输出读不出值 ⇒ 由呼叫方计入 unsup）
+h2m-out-writeback = (t ast, c h2m-ctx, n i64, real-out i64, real-outs i64, nfx i64, fot []i64) (ok i64) {
+    ok = 1
+    cb = c.mem
+    cb == 0 -> {
+        k = 0
+        (k < real-outs) {
+            pi = h2m-out-pi(t, n, real-out, real-outs, nfx, fot, k)
+            pi > 0 -> {
+                fv = h2m-var-read(c, h2m-out-name(t, n, real-out, k))
+                fv > 0 -> {
+                    h2m-emit-releases(c, fv)
+                    h2m-emit(c, OP-STSTORE, 0, fv, pi, '', 0)
+                }
+                fv == 0 -> ok = 0
+            }
+
+            k = h2m-inc(k)
+        }
+    }
+}
+
 ; 读取函数定义节点的签名：名字 / 返回型别码 / 输入型别表 / 形状门禁
 ; kid 区序 = [泛型…][输入…][输出…][body]（实测：nkid == c3 + c4 + c5 + 1）
 ; bad = 1 表示不在本件覆盖面（泛型、多输出、非具名型别、未知型别名）；
@@ -8485,9 +9588,48 @@ h2m-def-is-method = (t ast, n i64) (m i64) {
 ; ret: 返回型别码（无输出参数时按 TY-I64）
 ; argt: 输入型别表（顺序即 LLVM 形参序）
 ; bad: 形状不合格标记
-h2m-func-sig = (t ast, agg h2m-ctx, n i64) (name str, ret i64, argt []i64, bad i64) {
+; s181/s182：结果参数的 in-out ABI 开关（2026-12-11 置 1）。
+;   0 = 基线：结果参数走「局部值 + 返回值」（旧 SHS，多输出一律 __mr__ 聚合）。
+;   1 = in-out：结果参数变成【调用方槽的指针形参】（OP-CALL-OUT）。
+;   典范（Go 权威，`no build -v` 实测）：`define void @f(..., %T* %p)` + `call @f(..., %T* @v)`
+;   ——**每一个**结果参数一颗指针，含 i64（多输出同样如此）。
+;
+;   SHS 侧分三档（判据唯一来源 = h2m-sig-slot-n，别处一律调它，不重写）：
+;     ① 单输出 + 结构体          ⇒ 1 颗 `%T*`，`ret void`；
+;     ② 多输出、非结构体输出 ≤ 1 ⇒ hybrid：每个结构体输出一颗 `%T*`，
+;        那唯一的标量输出仍作回值（`define i64 @f(..., %T* %p)`）；
+;        全部是结构体 ⇒ `ret void`（同 ①）；
+;     ③ 多输出、非结构体输出 ≥ 2 ⇒ 只能维持 `__mr__` 聚合回传（多个标量没法只留一个回值）。
+;        ⚠️ 这一档的 callee 拿不到调用方那块结构体 ⇒ 输出结构体**只能整体赋值**，
+;           `p.x = k` 这种部分写会落 unsup（实测），故它是「c 迁移」要清掉的最后一档。
+;
+;   调用侧三档（h2m-lower-call 的 nsx > 0 分支，逐输出判）：
+;     ① 目标名在 mem==1 下已有同型别的槽 ⇒ 直接把该槽传给 callee（写就写在调用方内存）；
+;     ② 目标只有值 / 无目标 ⇒ 开临时槽（有现值则先拷入）+ 调用；多赋值由
+;        h2m-lower-multi-assign 读 c.io-temp 决定 STLOAD 交回，单赋值由本函数交回；
+;     ③ 纯表达式位（`mk().x`）⇒ 同 ②，但不拷入。
+;   callee 侧（h2m-lower-func）：mem==1 把每个槽输出名直接绑到对应指针形参
+;     （vids = 形参 id、tys = 结构体码，随后读写都落在调用方内存）；
+;     mem==0 绑在入口 STLOAD 出的值上，出口 h2m-out-writeback 逐个 STSTORE 拷回。
+;
+;   ⚠️ 必须同时成立的硬前置（缺一件就是【静默错码】，h2m-test 抓不到、LLVM 才炸）：
+;     ① 赋值降级在降 RHS 前把目标【名】写进 c.io-name / c.io-names（名而非槽：
+;        槽是否存在要等调用点才知道；且只认【直接调用】形态，`a, b = f(g())` 里先降的是 g）；
+;     ② h2m-ty-of 的调用臂经 h2m-sig-val-code：单输出还原结构体码、多输出给 `__mr__` 码
+;        （前扫据它铺多目标的槽），否则铺不出槽 ⇒ 整函数落闸门；
+;     ③ 实参计数口径扣掉结果槽形参个数（want-n，h2m-sig-slot-n）；
+;     ④ 出口的「输出参数从未赋值」门禁要排除 TY-VOID（in-out 的 rid 恒 0 是常态）；
+;     ⑤ mem==1 铺槽段的两条门槛必须用【固定前缀】nfx 而不是 fap.len()（fap 末尾挂着
+;        结果槽形参，拿 fap.len() 判会把第一个真实局部量当成最后那颗形参，
+;        实测多出 `store %option %op2` 这种读未定义值的 store）。
+;   形状断言钉在 compiler/tests（cg-test 的 test-inout-abi、h2m-test 的
+;   test-s181-inout-slot / test-s182-multi-inout）。
+H2M-INOUT-ABI = 1
+
+h2m-func-sig = (t ast, agg h2m-ctx, n i64) (name str, ret i64, argt []i64, bad i64, outt []i64, mrc i64) {
     bad = 0
     ret = TY-I64
+    mrc = -1
     d = ast.nd-at(t, n)
     name = ast.str-at(t, d.s0)
 
@@ -8529,6 +9671,7 @@ h2m-func-sig = (t ast, agg h2m-ctx, n i64) (name str, ret i64, argt []i64, bad i
         sk0 = ast.kid-at(t, sp0)
         sc0, sb0 = h2m-param-ty(t, agg, sk0)
         sb0 != 0 -> {
+
             ; s166：sk0 是【節點索引】而非 kid 索引——必須先取 sk0 的 kid0（見 ast.add：
             ;   kid0 = 該节点首个 kid 在 t.kids 的下標）。舊寫 ast.kid-at(t, sk0) 把節點
             ;   下標當 kid 下標用，取到的是 body 深處節點（實測 kind=K-INFIX-EXPRESSION
@@ -8579,14 +9722,55 @@ h2m-func-sig = (t ast, agg h2m-ctx, n i64) (name str, ret i64, argt []i64, bad i
         ; s62：[]i64 作为【输入】形参已入形；返回側 slice 6 ② 起放行——vec 返回亦放行
         ;   （OP-RET 走 cg 通用分支，返回的 %vec 由调用方持有，所有权移交不双 free）
         rb == 0 -> ret = rc
+        rb == 0 -> outt.push(rc)
+
+        ; s181：单个【结构体】结果参数改走 in-out —— 与 Go 的结果参数借用同义：
+        ;   callee 拿到的是调用方槽的指针，写它就写在调用方，不再靠返回值搬一份。
+        ;   形参型别 append 在 fap 尾部（TY-PTR-BASE − sid，负数区 ⇒ 所有既存
+        ;   `>= TY-STRUCT-BASE` 判据天然不命中），返回型别置 TY-VOID（define void）。
+        ;   sid 从指针码反推（lower-func 的入口 load 也要用它），故这里只编码一次。
+        rb == 0 && ret >= TY-STRUCT-BASE && H2M-INOUT-ABI == 1 -> {
+            ret = TY-VOID
+            argt.push(TY-PTR-BASE - (rc - TY-STRUCT-BASE))
+        }
     }
 
-    ; s6c：真·多回傳（real-outs>1）⇒ 合成聚合結構體作回傳型別（适配 297aa2a0：h2m-param-ty 已無 s92 預設值參數）
+    ; s6c：真·多回傳（real-outs>1）⇒ 合成聚合結構體（适配 297aa2a0：h2m-param-ty 已無 s92 預設值參數）
     ;   結構體名唯一（'__mr__'<fn>），欄位 = 各真實輸出參（real-out 起算）；欄位型別節點 id 先登進 stftn
     ;   （與 K-STRUCT-DEFINITION 同機制），型別碼由 h2m-lower-program 的 resolve-range 在 pre-pass ② 之後
-    ;   統一解析。ret 設 TY-STRUCT-BASE + sid；解包（OP-STRUCT-GET 散到各 LHS 變量）留 Step 2b 接 CALL 子特徵。
-    ;   ⚠️ 重入冪等：靠 h2m-struct-find 去重避免雙註冊。
+    ;   統一解析。⚠️ 重入冪等：靠 h2m-struct-find 去重避免雙註冊。
+    ; s182：`__mr__` 从此**只作型別描述**（前掃按欄位推多目標型別），呼叫約定另判——
+    ;   Go 權威（hir2mir.go，实测 `no build -v`）对多输出是「**每个输出各一颗指针形参**」，
+    ;   SHS 的聚合回传是另一套语义：callee 手里没有调用方那块结构体，
+    ;   于是 `p.x = k`（只写部分字段、要保留旧 y）连降级都落不下来（实测 unsup=4）。
+    ;   分档（与 h2m-sig-slot-n 逐字同一判据）：
+    ;     · 非结构体输出 ≥ 2 ⇒ 无法只留一个回值 ⇒ 维持聚合回传（ret = __mr__ 码）；
+    ;     · 非结构体输出 ≤ 1 ⇒ hybrid：每个**结构体**输出各一颗 `TY-PTR-BASE − sid` 形参，
+    ;       那唯一的标量输出仍作回值；全结构体 ⇒ ret = TY-VOID（与单输出 in-out 同形）。
     bad == 0 && real-outs > 1 -> {
+        k = 0
+        (k < real-outs) {
+            opn = d.kid0
+
+            #{overflow=wrap}
+            opn = opn + d.c3
+
+            #{overflow=wrap}
+            opn = opn + d.c4
+
+            #{overflow=wrap}
+            opn = opn + real-out
+
+            #{overflow=wrap}
+            opn = opn + k
+            okn = ast.kid-at(t, opn)
+            rc2, rb2 = h2m-param-ty(t, agg, okn)
+            rb2 != 0 -> bad = 1
+            rb2 == 0 -> outt.push(rc2)
+
+            k = h2m-inc(k)
+        }
+
         mrname = '__mr__' - name
         mrsid = h2m-struct-find(agg, mrname)
         mrsid < 0 -> {
@@ -8619,7 +9803,42 @@ h2m-func-sig = (t ast, agg h2m-ctx, n i64) (name str, ret i64, argt []i64, bad i
             }
             agg.stfc.push(real-outs)
         }
-        ret = TY-STRUCT-BASE + mrsid
+        mrc = TY-STRUCT-BASE + mrsid
+
+        ; 约定：数一遍「结构体输出」与「非结构体输出」
+        bad == 0 -> {
+            ns0 = 0
+            nv0 = 0
+            j2 = 0
+            (j2 < outt.len()) {
+                ot2 = outt[j2]: {
+                    ok -> it
+
+                    -> -1
+                }
+                ot2 >= TY-STRUCT-BASE -> ns0 = h2m-inc(ns0)
+                ot2 < TY-STRUCT-BASE -> nv0 = h2m-inc(nv0)
+
+                j2 = h2m-inc(j2)
+            }
+
+            nv0 > 1 -> ret = mrc
+            nv0 <= 1 -> {
+                ret = TY-VOID
+                j3 = 0
+                (j3 < outt.len()) {
+                    ot3 = outt[j3]: {
+                        ok -> it
+
+                        -> -1
+                    }
+                    ot3 >= TY-STRUCT-BASE -> argt.push(TY-PTR-BASE - (ot3 - TY-STRUCT-BASE))
+                    ot3 < TY-STRUCT-BASE -> ret = ot3
+
+                    j3 = h2m-inc(j3)
+                }
+            }
+        }
     }
 }
 
@@ -8693,9 +9912,29 @@ h2m-mr-aggregate = (t ast, c h2m-ctx, n i64, real-out i64, real-outs i64, frt i6
 ;   再切过去发 LOAD+RET（读输出参槽——entry 零铺槽即「延迟零值」）；
 ;   无 return 的函数走原路（终结指令落当前块），IR 逐字节不变
 h2m-lower-func = (t ast, agg h2m-ctx, sg h2m-sigs, n i64) (r str) {
+
+    ; s183-k：全程计时起点——必须取在函数第一行，否则 h2m-dbg + h2m-new 的开销
+    ;   会落在 total 之外，表现为「drv 的 lower 段远大于 lf-total」。
+    t-t0 = os.now-ns()
     h2m-dbg(agg, 'lfunc')
+
+    ; s183-k：dbg 与 new 分界——init 段 1.2 s 到底记在哪一个
+    t-td1 = os.now-ns()
     r = ''
     c = h2m-new()
+
+    ; s183-k：init 段终点（配置上下文 / 登记块栈根项的开销单独量出）
+    t-ti = os.now-ns()
+
+    ; s183-k：其余计时变量在此先声明：fb != 0 的失败函数不会走主体块，
+    ;   若把 t-td 等声明留在主体块内，函数尾段就引用不到它们。
+    ;   初值 0 = 该段未执行；t-ok 标记「主体块已跑完」。
+    t-ta = 0
+    t-tb = 0
+    t-tc = 0
+    t-td = 0
+    t-t1 = 0
+    t-ok = 0
 
     ; s107：函数体是一个块上下文——函数签名判定失败的 mark 归到本函数名下的函数级构造；
     ;   与函数尾部的 h2m-bk-pop 严格配对（函数体在 h2m-lower-block 内自己压一块，块内 mark 归到最近的块；
@@ -8724,7 +9963,7 @@ h2m-lower-func = (t ast, agg h2m-ctx, sg h2m-sigs, n i64) (r str) {
 
     #{overflow=wrap}
     real-outs = real-outs - real-out
-    fnm, frt, fap, fb = h2m-func-sig(t, agg, n)
+    fnm, frt, fap, fb, fot, fmrc = h2m-func-sig(t, agg, n)
     c.cur-fn = fnm; 切片 6 ②：本函数名，供 h2m-mark 记录 fn
     fb != 0 -> {
         h2m-mark(c)
@@ -8735,6 +9974,46 @@ h2m-lower-func = (t ast, agg h2m-ctx, sg h2m-sigs, n i64) (r str) {
         ;   并把名字绑上；型别同时进 vty（发射侧按它选 %v / %sv 命名空间）
         ;   loc 同步播种形参（前扫描要拿它推标识符型别，也要拿它当「哪些名字是 incoming」）
         loc = h2m-lst-new()
+
+        ; s181/s182：结果槽指针形参的跨段状态。
+        ;   ns0 = 末尾多出来的槽指针形参个数；nfx = 固定前缀形参个数（输入 + self）；
+        ;   onv = 那个「作回值的标量输出」下标（-1 = 没有，即全部输出都是槽 / 走聚合回传）；
+        ;   amg = 1 ⇒ 多输出仍走 `__mr__` 聚合回传（非结构体输出 ≥ 2，只能如此）。
+        ;   ⚠️ 这里【不】用局部 vec 收集逐输出的（名/型别/形参位次）：本函数体含 for 循环
+        ;      ⇒ mem==1，局部 vec 的 push 会踩 s122 缺口自伤（h2m-mr-aggregate 同款教训）。
+        ;      改为「每段按 k 重算一遍」——输出个数是个位数，且判据与 h2m-func-sig 同源（fot）。
+        ns0 = 0
+        amg = 0
+        real-outs > 1 && frt == fmrc && fmrc >= 0 -> amg = 1
+        real-outs > 1 && amg == 0 -> {
+            k0 = 0
+            (k0 < real-outs) {
+                o0 = fot[k0]: {
+                    ok -> it
+
+                    -> -1
+                }
+                o0 >= TY-STRUCT-BASE -> ns0 = h2m-inc(ns0)
+
+                k0 = h2m-inc(k0)
+            }
+        }
+        real-outs == 1 && frt == TY-VOID -> ns0 = 1
+        nfx = fap.len() - ns0
+        onv = -1
+        amg == 0 -> {
+            k1 = 0
+            (k1 < real-outs) {
+                o1 = fot[k1]: {
+                    ok -> it
+
+                    -> -1
+                }
+                o1 < TY-STRUCT-BASE && o1 >= 0 -> onv = k1
+
+                k1 = h2m-inc(k1)
+            }
+        }
 
         ; s165：方法的 self 是輸出區[0]，現已由 h2m-func-sig 前插進 fap[0]。必須【先】分配
         ;   self（h2m-new 起 nid=1 ⇒ 恰為 LLVM 第一形參），再依次配置聲明形參，才能與
@@ -8801,6 +10080,9 @@ h2m-lower-func = (t ast, agg h2m-ctx, sg h2m-sigs, n i64) (r str) {
             q = h2m-inc(q)
         }
 
+        ; s181/s182：槽输出的形参位次、名字、型别一律【按 k 重算】（见 h2m-out-pi/h2m-out-name），
+        ;   这里不再解析单颗 rn2/oi2；绑定推迟到 mem 判定之后（mem==1 早 load 会读可能未初始化的槽）。
+
         ; body 是最后一个 kid
         bp = d.kid0
         bc = d.nkid
@@ -8814,8 +10096,15 @@ h2m-lower-func = (t ast, agg h2m-ctx, sg h2m-sigs, n i64) (r str) {
 
         ; ⚠️ 槽必须在 body 之前铺完（entry 块的连续段纪律）⇒ 先前扫描定「有无控制流 + 局部量表」
         flow = 0
+
+        ; s183-k：前扫段起点（setup 与 scan 的分界）
+        t-ta = os.now-ns()
         bc >= 0 -> flow = h2m-scan(t, sg, loc, agg, body)
+        t-tb = os.now-ns()
         flow > 0 -> c.mem = 1
+
+        ; s183-k：累计统一放到函数出口（见函数尾）——失败函数不进本块，
+        ;   在本块内累加会让它们的 setup 开销全部落在 lower 与五段之差里。
 
         ; s97：option 输出参的槽必须按【声明型 TY-OPT】铺（nil-init），但 h2m-scan 把体内 `r = <payload>`
         ;   当 LetStatement 登记 ⇒ 槽型被按 RHS 推成整/f64（正是 some(0) 错形之源）。故 mem==1 且回值型为
@@ -8837,52 +10126,106 @@ h2m-lower-func = (t ast, agg h2m-ctx, sg h2m-sigs, n i64) (r str) {
             h2m-lst-add(loc, oonm, TY-OPT)
         }
 
-        ; s153 層 2 / §55 ⑤ 下一步①：多回傳函式（real-outs>1）的輸出參在 mem==1 下也要鋪槽。
-        ;   輸出參不是 let ⇒ h2m-scan 不登記，而 mem==1 的 h2m-var-read 要查名字；不鋪則聚合
-        ;   路徑自己 mark（這正是 s138 2a+2b 後 h2m 檔 +10 的根因之一）。型別按聚合結構體
-        ;   （frt）的第 k 欄位取，與 h2m-func-sig 的 stft 同序；名字若已被 body 的 let 登記，
-        ;   h2m-lst-add 就地改型（位次不變，仍排在形參後），與上方 s97 單輸出 option 同口徑。
+        ; s153 層 2 / §55 ⑤ 下一步① + s182：多回传函数的输出参在 mem==1 下也要铺槽。
+        ;   輸出參不是 let ⇒ h2m-scan 不登記，而 mem==1 的 h2m-var-read 要查名字。
+        ;   ⚠️ 只给【不走槽指针形参】的输出铺本地槽：
+        ;     · hybrid 里的标量输出 ⇒ 本地槽（出口读它当回值）；
+        ;     · 聚合回传（amg）里的输出 ⇒ 本地槽，型别取 fot[k]（与 __mr__ 欄位同序）；
+        ;     · 走槽指针的結構體输出 ⇒ 不铺（它就住在调用方那块内存里，见下方重绑）。
         c.mem == 1 && real-outs > 1 -> {
-            mrsid2 = frt - TY-STRUCT-BASE
             k2 = 0
             (k2 < real-outs) {
-                opn2 = d.kid0
+                ot2 = fot[k2]: {
+                    ok -> it
 
-                #{overflow=wrap}
-                opn2 = opn2 + d.c3
-
-                #{overflow=wrap}
-                opn2 = opn2 + d.c4
-
-                #{overflow=wrap}
-                opn2 = opn2 + real-out
-
-                #{overflow=wrap}
-                opn2 = opn2 + k2
-                okn2 = ast.kid-at(t, opn2)
-                odn2 = ast.nd-at(t, okn2)
-                h2m-lst-add(loc, ast.str-at(t, odn2.s0), h2m-struct-field-ty(agg, mrsid2, k2))
+                    -> -1
+                }
+                pi2 = 0
+                ns0 > 0 -> pi2 = h2m-out-pi(t, n, real-out, real-outs, nfx, fot, k2)
+                ot2 >= 0 && pi2 == 0 -> {
+                    h2m-lst-add(loc, h2m-out-name(t, n, real-out, k2), ot2)
+                }
 
                 k2 = h2m-inc(k2)
             }
         }
 
+        ; s181 ③：in-out 结果参数在 mem 模式下【直接住在入参指针那颗槽】里——不另开本地槽。
+        ;   理由有两层：
+        ;     · 语义 = Go 的 in-out：callee 读写的就是调用方那块内存，内层调用拿到同一个地址，
+        ;       不存在「拷入/拷出」这两次可能读 poison 的搬运；
+        ;     · 实现上必须拦掉 h2m-slot-decl 给它重新铺槽——body 里对它的赋值都是同名 let，
+        ;       前扫会把名字登记进 loc，铺槽时就能把 c.vids 改写成另一颗 alloca，
+        ;       那一刻入参指针就与名字脱钩了（写进去的值永远回不到调用方）。
         c.mem == 1 -> {
             m = 0
             (m < loc.lname.len()) {
                 lnm = loc.lname[m]
                 lty = loc.lty[m]
-                h2m-slot-decl(c, lnm, lty)
 
-                ; 前 m 项是形参（loc 先被形参播种）⇒ 另需把 incoming 值存进槽，不然 callee 读不到实参
-                m < fap.len() -> {
-                    avid = 0
+                ; 槽输出（结构体结果参数）：跳过铺槽（槽 = 末尾那颗指针形参，见下方重绑）
+                ;   ⚠️ 只跳 m >= nfx 的项：m < nfx 是另一颗真实形参，同名也得按形参铺
+                skip-d = 0
+                ns0 > 0 && m >= nfx -> skip-d = h2m-out-slot-hit(t, n, real-out, real-outs, nfx, fot, lnm)
+                skip-d == 0 -> {
+                    h2m-slot-decl(c, lnm, lty)
 
-                    avid = h2m-inc(m)
-                    h2m-slot-init-arg(c, lnm, avid, lty, h2m-lst-pty-at(loc, lnm))
+                    ; 前 nfx 项是形参（loc 先被形参播种）⇒ 另需把 incoming 值存进槽，不然 callee 读不到实参
+                    ;   ⚠️ 门槛必须是【固定前缀】nfx 而不是 fap.len()：fap 末尾还挂着结果槽指针形参，
+                    ;      拿 fap.len() 判会把「第一个真实局部量」当成最后那颗指针形参（实测 e2e7 多出
+                    ;      `store %option %op2` 这类读未定义值的 store）。
+                    m < nfx -> {
+                        avid = 0
+
+                        avid = h2m-inc(m)
+                        h2m-slot-init-arg(c, lnm, avid, lty, h2m-lst-pty-at(loc, lnm))
+                    }
                 }
 
                 m = h2m-inc(m)
+            }
+        }
+
+        ; s181 ③ / s182：槽输出名的绑定——两种 mem 模式两条路，都在 body 之前一次落定。
+        ;   mem==1：名字直接落【入参指针槽】（vids = 形参 id、tys = 结构体码）——
+        ;     body 的读是 `load %sts<pi>`、写是 `store …, %sts<pi>`，写的就是调用方内存。
+        ;   ⚠️ 不能走 h2m-var-bind：它给新名字补 tys=0（= TY-I64），mem==1 的读会按 i64
+        ;      对结构体槽发 `load i64` —— LLVM 直接报 not a pointer。
+        ;   mem==0：名字绑在入口 STLOAD 出的那颗值上（直线式无槽），出口 STSTORE 拷回。
+        ns0 > 0 && c.mem == 1 -> {
+            k3 = 0
+            (k3 < real-outs) {
+                pi3 = h2m-out-pi(t, n, real-out, real-outs, nfx, fot, k3)
+                pi3 > 0 -> {
+                    ot3 = fot[k3]: {
+                        ok -> it
+
+                        -> -1
+                    }
+                    c.names.push(h2m-out-name(t, n, real-out, k3))
+                    c.vids.push(pi3)
+                    c.tys.push(ot3)
+                }
+
+                k3 = h2m-inc(k3)
+            }
+        }
+        ns0 > 0 && c.mem == 0 -> {
+            k4 = 0
+            (k4 < real-outs) {
+                pi4 = h2m-out-pi(t, n, real-out, real-outs, nfx, fot, k4)
+                pi4 > 0 -> {
+                    ot4 = fot[k4]: {
+                        ok -> it
+
+                        -> -1
+                    }
+                    ov4 = h2m-alloc(c, ot4)
+                    h2m-emit(c, OP-STLOAD, ov4, pi4, 0, '', ot4)
+                    h2m-var-bind(c, h2m-out-name(t, n, real-out, k4), ov4)
+                }
+
+                k4 = h2m-inc(k4)
             }
         }
         bc < 0 -> {
@@ -8909,36 +10252,25 @@ h2m-lower-func = (t ast, agg h2m-ctx, sg h2m-sigs, n i64) (r str) {
 
         ; s122：记下函数体块的栈深（h2m-lower-block 入口会再压一块 ⇒ bkn+1）。
         ;   供 h2m-var-write 的 vec 写门禁判定「当前是否就在函数体顶层块」。
+        ; s183-k：铺槽段（mem==1 的 alloca/slot-init-arg + 输出名绑定）到此结束
+        t-tc = os.now-ns()
         bc >= 0 -> {
             c.fnbk = h2m-inc(c.bkn)
             h2m-lower-block(t, c, sg, body)
         }
+        t-td = os.now-ns()
 
-        ; 恰一个输出参数时：它绑定的值 id 即返回值
+        ; s181/s182：回值。
+        ;   hybrid ⇒ 那唯一标量输出（onv）的最终值；全部输出都是槽 ⇒ 无回值（rid 恒 0，
+        ;   值由 h2m-out-writeback 写回，frt == TY-VOID）；
+        ;   聚合回传 ⇒ 合成 __mr__<fn>。
         rid = 0
-        real-outs == 1 -> {
-            rp = d.kid0
-
-            #{overflow=wrap}
-            rp = rp + d.c3
-
-            #{overflow=wrap}
-            rp = rp + d.c4
-
-            #{overflow=wrap}
-            rp = rp + real-out
-            pk = ast.kid-at(t, rp)
-            pd = ast.nd-at(t, pk)
-            out-name = ast.str-at(t, pd.s0)
-
-            ; mem 模式要在这里发 LOAD（槽在 entry、本块可达）；直线式仍直接拿绑定的值 id
-            oi = h2m-name-find(c, out-name)
-            oi >= 0 -> rid = h2m-var-read(c, out-name)
+        out-name = ''
+        onv >= 0 -> {
+            out-name = h2m-out-name(t, n, real-out, onv)
+            h2m-name-find(c, out-name) >= 0 -> rid = h2m-var-read(c, out-name)
         }
-
-        ; s153 層 2 / Step 2a：多回傳 ⇒ 聚合各輸出參值成 __mr__<fn> 結構體回傳。
-        ;   失败（rid 留 0）落到下方既有的 rid==0 门禁，只计一次 unsup。
-        real-outs > 1 -> {
+        amg == 1 -> {
             rid = h2m-mr-aggregate(t, c, n, real-out, real-outs, frt)
         }
 
@@ -8956,7 +10288,10 @@ h2m-lower-func = (t ast, agg h2m-ctx, sg h2m-sigs, n i64) (r str) {
             h2m-emit(c, OP-OPTNONE, zoid, 0, 0, '', TY-OPT)
             rid = zoid
         }
-        rid == 0 && frt != TY-I64 && frt != TY-OPT -> h2m-mark(c)
+
+        ; s181：in-out 结果参数不经「延迟零值」——`rid == 0` 是它的常态（回值由出口 STSTORE 承担），
+        ;   若在此计入 unsup，任何 in-out 函数都整函数不产码。
+        rid == 0 && frt != TY-I64 && frt != TY-OPT && frt != TY-VOID -> h2m-mark(c)
 
         ; s94：隐式 ok(v) 包裹——镜像 Go wrapOptionIfNeeded（hir2mir.go:14893）：非 option 右值赋给
         ;   ?T 输出参 ⇒ 建成 {tag=0, payload=v}（OP-OPTSOME 发 insertvalue slot[0]），绝不把裸标量
@@ -8978,12 +10313,26 @@ h2m-lower-func = (t ast, agg h2m-ctx, sg h2m-sigs, n i64) (r str) {
 
         ; s59：共享 ret 块的收尾——末尾块（可能是 exit/merge）BR 过去，再在 ret 块读槽并 RET；
         ;   无 ret 块时原路不动（ty-match 已过 ⇒ rid 必 > 0，发终结 RET）
+        ; s181/s182：全部输出都是槽（frt == TY-VOID）⇒ 写回各槽、裸 ret void。
+        ;   ⚠️ 写回必须发在 ret 块里（ret 块可能多前驱汇入，在 body 末块读不支配它）。
+        frt == TY-VOID -> {
+            c.ret > 0 -> {
+                h2m-emit(c, OP-BR, 0, c.ret, 0, '', 0)
+                h2m-set-block(c, c.ret)
+            }
+            wb0 = h2m-out-writeback(t, c, n, real-out, real-outs, nfx, fot)
+            wb0 == 1 -> {
+                h2m-emit(c, OP-RET, 0, 0, 0, '', TY-VOID)
+                r = cg.cg-emit-cfg-t(fnm, frt, fap.len(), fap, c.vty, c.cty, c.blks, c.ops, c.dsts, c.xa, c.bs, c.syms, c.args)
+            }
+            wb0 == 0 -> h2m-mark(c)
+        }
         ret-ok = rid > 0 && ty-match == 1
         ret-ok && c.ret > 0 -> {
             h2m-emit(c, OP-BR, 0, c.ret, 0, '', 0)
             h2m-set-block(c, c.ret)
             zc2 = 0
-            real-outs == 1 -> {
+            onv >= 0 -> {
                 oi2 = h2m-name-find(c, out-name)
                 oi2 >= 0 -> zc2 = h2m-var-read(c, out-name)
             }
@@ -8993,24 +10342,39 @@ h2m-lower-func = (t ast, agg h2m-ctx, sg h2m-sigs, n i64) (r str) {
             }
 
             ; s153 層 2 / Step 2a：多回傳走同一聚合（本塊為共享 ret 块，槽讀支配成立）
-            real-outs > 1 -> zc2 = h2m-mr-aggregate(t, c, n, real-out, real-outs, frt)
+            amg == 1 -> zc2 = h2m-mr-aggregate(t, c, n, real-out, real-outs, frt)
             ret-ok = zc2 > 0
             ret-ok -> {
 
+                ; s182：先把结构体输出写回调用方槽，再 RET——hybrid 的两件事都在 ret 块里
+                wb1 = h2m-out-writeback(t, c, n, real-out, real-outs, nfx, fot)
+
                 ; s99j：scope-exit 释放（跳過回傳值 id 防雙重釋放；僅 mem==0 放行，見 h2m-emit-releases）
                 h2m-emit-releases(c, zc2)
-                h2m-emit(c, OP-RET, 0, zc2, 0, '', frt)
-                r = cg.cg-emit-cfg-t(fnm, frt, fap.len(), fap, c.vty, c.cty, c.blks, c.ops, c.dsts, c.xa, c.bs, c.syms, c.args)
+                wb1 == 1 -> {
+                    h2m-emit(c, OP-RET, 0, zc2, 0, '', frt)
+                    r = cg.cg-emit-cfg-t(fnm, frt, fap.len(), fap, c.vty, c.cty, c.blks, c.ops, c.dsts, c.xa, c.bs, c.syms, c.args)
+                }
+                wb1 == 0 -> h2m-mark(c)
             }
             zc2 == 0 -> h2m-mark(c)
         }
         ret-ok && c.ret <= 0 -> {
 
+            ; s182：结构体输出写回（hybrid 直落路径同样要写）
+            wb2 = h2m-out-writeback(t, c, n, real-out, real-outs, nfx, fot)
+
             ; s99j：scope-exit 释放（直落路徑同款；跳過回傳值 id）
             h2m-emit-releases(c, rid)
-            h2m-emit(c, OP-RET, 0, rid, 0, '', frt)
-            r = cg.cg-emit-cfg-t(fnm, frt, fap.len(), fap, c.vty, c.cty, c.blks, c.ops, c.dsts, c.xa, c.bs, c.syms, c.args)
+            wb2 == 1 -> {
+                h2m-emit(c, OP-RET, 0, rid, 0, '', frt)
+                r = cg.cg-emit-cfg-t(fnm, frt, fap.len(), fap, c.vty, c.cty, c.blks, c.ops, c.dsts, c.xa, c.bs, c.syms, c.args)
+            }
+            wb2 == 0 -> h2m-mark(c)
         }
+
+        ; s183-k：尾段（回值定型 / 写回 / emit-releases）已完成 ⇒ 放行尾段累加
+        t-ok = 1
     }
 
     ; 本函数体内有任何不支持构造 ⇒ 整函数不产码（宁缺勿错），并把计数并入模块级
@@ -9108,6 +10472,29 @@ h2m-lower-func = (t ast, agg h2m-ctx, sg h2m-sigs, n i64) (r str) {
             q2 = h2m-inc(q2)
         }
     }
+
+    ; s183-k：计时累计统一在此（函数唯一出口），两路互斥：
+    ;   · fb == 0（有函数体）⇒ 五段 + total 各自累加；
+    ;   · fb != 0（签名不合格 / 空体）⇒ 只累加 fset（全程 = 签名解析前的 setup 开销）。
+    ;   t-t1 取在真正出口，故 total 覆盖全程，可与 drv 的 lower 段逐次对账。
+    fb != 0 -> {
+        t-t1 = os.now-ns()
+        agg.st-lf-fset = h2m-stg-acc(agg.st-lf-fset, t-t0, t-t1)
+    }
+    t-ok == 1 -> {
+        t-t1 = os.now-ns()
+        agg.st-lf-dbg = h2m-stg-acc(agg.st-lf-dbg, t-t0, t-td1)
+        agg.st-lf-new = h2m-stg-acc(agg.st-lf-new, t-td1, t-ti)
+        agg.st-lf-setup = h2m-stg-acc(agg.st-lf-setup, t-ti, t-ta)
+        agg.st-lf-scan = h2m-stg-acc(agg.st-lf-scan, t-ta, t-tb)
+        agg.st-lf-slot = h2m-stg-acc(agg.st-lf-slot, t-tb, t-tc)
+        agg.st-lf-body = h2m-stg-acc(agg.st-lf-body, t-tc, t-td)
+        agg.st-lf-emit = h2m-stg-acc(agg.st-lf-emit, t-td, t-t1)
+        agg.st-lf-total = h2m-stg-acc(agg.st-lf-total, t-t0, t-t1)
+    }
+
+    ; s183-l：本段之后的收尾（九行累加）曾用 tail 字段量过：631 函数累计 0 ms，
+    ;   可忽略；量完即移除，避免给 SHS 存量多添 unsupported 债。
 }
 
 ; 整个 Program 降级：先扫一遍签名表（调用可前向引用），再逐函数产码并拼接
@@ -9155,8 +10542,8 @@ h2m-lower-program = (t ast, agg h2m-ctx, root i64) (r str) {
         kid = ast.kid-at(t, p)
         kk = ast.nd-at(t, kid)
         kk.kind == asp.K-FUNCTION-DEFINITION -> {
-            nm, rt, ap, bd = h2m-func-sig(t, agg, kid)
-            bd == 0 -> h2m-sig-add(sg, nm, nm, rt, ap, h2m-def-is-method(t, kid))
+            nm, rt, ap, bd, ot, mc = h2m-func-sig(t, agg, kid)
+            bd == 0 -> h2m-sig-add(sg, nm, nm, rt, ap, h2m-def-is-method(t, kid), ot, mc)
 
             ; s107：签名不合格即「本函数不可能产码」——本遍就记一条（带函数名），
             ;   此前只有产码遍登记，日志里这些函数在「-N 条」里无任何记录、差分查不出是谁
@@ -9181,7 +10568,7 @@ h2m-lower-program = (t ast, agg h2m-ctx, root i64) (r str) {
         kid = ast.kid-at(t, p)
         kk = ast.nd-at(t, kid)
         kk.kind == asp.K-FUNCTION-DEFINITION -> {
-            nm2, rt2, ap2, bd2 = h2m-func-sig(t, agg, kid)
+            nm2, rt2, ap2, bd2, ot2, mc2 = h2m-func-sig(t, agg, kid)
             bd2 != 0 -> {
 
                 ; 切片 6 ②：模块级 mark 带上「被拒函数定义」节点 kind 与函数名（而非初始 0 / 空 fn）
@@ -9466,9 +10853,9 @@ h2m-fmt-emit = (t ast, c h2m-ctx, s str, base i64) (r i64) {
 
                 ; 先把 '{' 之前的字面段写出
                 i > seg -> {
-                    v_part = s.slice-bytes(seg, i).to-str()
+                    v-part = s.slice-bytes(seg, i).to-str()
                     part = ''
-                    v_part: {
+                    v-part: {
                         ok -> part = it
                         err -> part = ''
                         nil -> part = ''
@@ -9482,9 +10869,9 @@ h2m-fmt-emit = (t ast, c h2m-ctx, s str, base i64) (r i64) {
                 ; spec 存在 ⇒ 宽度/对齐/进制/千分位无法复现 ⇒ 计 unsup（先判再发）
                 col >= 0 -> r = 0
                 r == 1 -> {
-                    v_nm = s.slice-bytes(h2m-inc(i), ne).to-str()
+                    v-nm = s.slice-bytes(h2m-inc(i), ne).to-str()
                     nm = ''
-                    v_nm: {
+                    v-nm: {
                         ok -> nm = it
                         err -> nm = ''
                         nil -> nm = ''
@@ -9498,9 +10885,9 @@ h2m-fmt-emit = (t ast, c h2m-ctx, s str, base i64) (r i64) {
         b != 123 -> i = h2m-inc(i)
     }
     r == 1 && seg < n -> {
-        v_part = s.slice-bytes(seg, n).to-str()
+        v-part = s.slice-bytes(seg, n).to-str()
         part = ''
-        v_part: {
+        v-part: {
             ok -> part = it
             err -> part = ''
             nil -> part = ''

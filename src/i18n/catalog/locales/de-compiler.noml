@@ -17,6 +17,8 @@ Globale Optionen:
                 Englisch ist der Rückfall. Auch über $NOLANG_LANG einstellbar.
 
   no version           Versionsinformation ausgeben
+  no init              Arbeitsbereich definieren (erzeugt workspace.noml, kein package.noml)
+  no new <name>        Neues Paket im Arbeitsbereich erstellen (Unterverzeichnis + package.noml, in workspace.noml registriert)
 
   no fmt [Optionen] <Datei|Verzeichnis>  Quellcode formatieren
     Ohne Argumente im Terminal:

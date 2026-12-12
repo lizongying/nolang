@@ -17,6 +17,8 @@ Opciones globales:
                 el inglés es el idioma de respaldo. También se puede definir con $NOLANG_LANG.
 
   no version           Mostrar información de versión
+  no init              Definir el espacio de trabajo (genera workspace.noml, sin package.noml)
+  no new <name>        Crear un paquete en el espacio de trabajo (subdirectorio + package.noml, registrado en workspace.noml)
 
   no fmt [opciones] <archivo|directorio>  Formatear el código fuente
     Sin argumentos en una terminal:

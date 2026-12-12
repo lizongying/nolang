@@ -1,5 +1,7 @@
 package parser
 
+import "reflect"
+
 // nodefacts.go — Program 級節點事實表（Stage 5 of the THIR plan,
 // docs/design/nolang-parser-lowering-invariants.md §3.5）。
 //
@@ -342,6 +344,32 @@ func (t *NodeFacts) SetSourceFile(n Node, file string) {
 		return
 	}
 	t.fact(n).SourceFile = file
+}
+
+// SetSourceFileSubtree 把來源檔寫到 root 子樹上的**每一個**節點：語句、表達式、
+// 以及嵌在表達式裡的合成節點。
+//
+// 🔴 為什麼不是「按型別列舉」：老寫法（SetSourceFileDeep 的 switch）只認得
+// FunctionDefinition / ForStatement / BlockStatement / LetStatement /
+// ExpressionStatement 五類語句，再加 IfExpression / GroupedExpression /
+// FunctionLiteral 三類表達式掛載點。列舉永遠追不上 AST 的型別增長，漏一類就
+// 產出一條「單檔測試報得出、`no vet` 一條不報」的規則——merged 程式的
+// finalizeLintResults 對 File 為空的診斷直接丟棄（跨檔行號無法歸因），規則就
+// 這樣靜默消失。AssignExpression / IndexExpression 已經吃過這個坑
+// （type-const-assign：`i8.MIN = bump()` 單檔單測紅、CLI 全綠）。
+//
+// 這裡改用反射走查（walkValue，與 AST disk cache 的節點序同一口徑：只走
+// exported 欄位、只在根到葉路徑上防環），新增節點型別不必再改本函式。
+// 遍歷順序與 WalkProgramNodes 一致，所以「每個節點都帶來源檔」這件事可以用
+// WalkProgramNodes 直接驗證（見 nodefacts_sourcefile_test.go）。
+func (t *NodeFacts) SetSourceFileSubtree(n Node, file string) {
+	if t == nil || n == nil {
+		return
+	}
+	onPath := make(map[Node]bool)
+	walkValue(reflect.ValueOf(n), func(x Node) {
+		t.SetSourceFile(x, file)
+	}, onPath)
 }
 
 // SourceFileOf 回傳節點的來源檔路徑；未記錄時回空字串。nil 安全。

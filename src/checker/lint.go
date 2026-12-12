@@ -381,8 +381,10 @@ var lintSteps = []lintStep{
 	{"print-format", true, runLintPrintFormat},
 	{"cross-module-type-refs", true, runLintCrossModuleTypeRefs},
 	{"builtin-struct-decl", true, runLintBuiltinStructDecl},
+	{"type-const-assign", true, runLintTypeConstAssign},
 	{"unresolved-module-calls", true, runLintUnresolvedModuleCalls},
 	{"int-overflow", false, runLintIntOverflow},
+	{"float-overflow", false, runLintFloatOverflow},
 	{"div-by-zero", false, runLintDivByZero},
 	{"ineffective-overflow", true, runLintIneffectiveOverflow},
 	{"unhandled-overflow", false, runLintUnhandledOverflow},
@@ -423,6 +425,7 @@ func runLintTypes(program *parser.Program, opts LintOptions) []LintResult {
 	if !opts.SkipTypeChecks {
 		for _, e := range ValidateTypesTHIR(program, opts.thirView) {
 			results = append(results, LintResult{
+				File: e.File,
 				Line: e.Line, Column: e.Column,
 				Severity: LintError, Source: "nolang-type-checker",
 				Message: e.Message, TraceID: e.TraceID,
@@ -584,6 +587,7 @@ func runLintFuncArgs(program *parser.Program, opts LintOptions) []LintResult {
 	if !opts.SkipTypeChecks {
 		for _, u := range ValidateFuncArgsTHIR(program, opts.RootDir, opts.thirView) {
 			results = append(results, LintResult{
+				File: u.File,
 				Line: u.Line, Column: u.Column,
 				Severity: LintError, Source: "nolang-type-checker",
 				Message: u.Message, TraceID: u.TraceID,
@@ -643,6 +647,26 @@ func runLintIntOverflow(program *parser.Program, opts LintOptions) []LintResult 
 	for _, u := range ValidateIntOverflowTHIR(program, opts.thirView) {
 		results = append(results, LintResult{
 			File: u.File, // 節點級來源檔；空則由下方行號範圍回退歸因
+			Line: u.Line, Column: u.Column,
+			Severity: LintHint, Source: "nolang-overflow",
+			Message: u.Message, TraceID: u.TraceID,
+		})
+	}
+	return results
+}
+
+// runLintFloatOverflow — 20c-ter. 浮點算術的溢出行為聲明
+// （`#{overflow = inf|error}`）。詳見 float_overflow.go 的檔頭說明。
+//
+// 與整數的差別：浮點預設是 IEEE（inf / NaN 是值，不是錯誤），所以未標註
+// 只是 HINT——提示作者可以寫 `inf` 明示接受，或寫 `error` 取得 `?f64`。
+// `no vet --strict` 會把它升為 ERROR（「浮點溢出必須聲明」的嚴格模式），
+// 而普通 vet / build 不會因此失敗。
+func runLintFloatOverflow(program *parser.Program, opts LintOptions) []LintResult {
+	var results []LintResult
+	for _, u := range ValidateFloatOverflowTHIR(program, opts.thirView) {
+		results = append(results, LintResult{
+			File: u.File,
 			Line: u.Line, Column: u.Column,
 			Severity: LintHint, Source: "nolang-overflow",
 			Message: u.Message, TraceID: u.TraceID,
@@ -875,6 +899,7 @@ func runLintUndefinedVars(program *parser.Program, opts LintOptions) []LintResul
 	var results []LintResult
 	for _, u := range ValidateUndefinedVars(program, opts.RootDir, opts.SourcePath) {
 		results = append(results, LintResult{
+			File: u.File,
 			Line: u.Line, Column: u.Column,
 			Severity: LintError, Source: "nolang-lint",
 			Message: u.Message, TraceID: u.TraceID,
@@ -931,6 +956,7 @@ func runLintEmbedAnnotations(program *parser.Program, opts LintOptions) []LintRe
 	var results []LintResult
 	for _, e := range ValidateEmbedAnnotations(program, opts.SourcePath) {
 		results = append(results, LintResult{
+			File: e.File,
 			Line: e.Line, Column: e.Column,
 			Severity: LintError, Source: "nolang-lint",
 			Message: e.Message, TraceID: e.TraceID,
@@ -1029,6 +1055,7 @@ func runLintExportSymbols(program *parser.Program, opts LintOptions) []LintResul
 	var results []LintResult
 	for _, u := range ValidateExportSymbols(program, opts.SourcePath) {
 		results = append(results, LintResult{
+			File: u.File,
 			Line: u.Line, Column: u.Column,
 			Severity: LintError, Source: "nolang-lint",
 			Message: u.Message, TraceID: u.TraceID,
@@ -1164,12 +1191,28 @@ func runLintBuiltinStructDecl(program *parser.Program, opts LintOptions) []LintR
 	return results
 }
 
+// runLintTypeConstAssign — 內建型別常數（`i8.MIN` …）的宣告陳述只是文件
+// 重述，右側必須是常數：非常數右側會被降級丟棄，運算與副作用一起消失。
+// 此前只有 MIR 的 `typeconst` 在 build 期硬失敗，vet / LSP 完全靜默。
+func runLintTypeConstAssign(program *parser.Program, opts LintOptions) []LintResult {
+	var results []LintResult
+	for _, u := range ValidateTypeConstantAssignments(program) {
+		results = append(results, LintResult{
+			Line: u.Line, Column: u.Column, File: u.File,
+			Severity: LintError, Source: "nolang-type-const",
+			Message: u.Message, TraceID: u.TraceID,
+		})
+	}
+	return results
+}
+
 // runLintUnresolvedModuleCalls — 20b. 輕量版未解析模組函數呼叫檢查（僅 LSP 路徑）
 func runLintUnresolvedModuleCalls(program *parser.Program, opts LintOptions) []LintResult {
 	var results []LintResult
 	if opts.LightweightMode {
 		for _, u := range CheckUnresolvedModuleCalls(program) {
 			results = append(results, LintResult{
+				File: u.File,
 				Line: u.Line, Column: u.Column,
 				Severity: LintError, Source: "nolang-lint",
 				Message: u.Message, TraceID: u.TraceID,
@@ -1187,6 +1230,22 @@ func runLintIneffectiveOverflow(program *parser.Program, opts LintOptions) []Lin
 
 // runLintCatchAllArms — 20f. option match 的空 `->` 兜底臂（D9）。
 // 嚴重度逐條依 TraceID 決定：arm-unreach→HINT，arm-should→WARNING。
+//
+// 診斷必須帶 File：merged 程式（`no vet` 只要帶了 std 或導入模組就是 merged）下
+// finalizeLintResults 會丟棄 File 為空的診斷，規則會整條靜默。排查口：
+// `NOLANG_LINT_TRACE_UNATTRIBUTED=1 no vet <file>`。
+//
+// 口徑（2026-12-12 修）：
+//   - 只提示「什麼都沒寫」的兜底臂（Body 為空切片 / D4 降糖的合成零值形態）。
+//     顯式寫 `-> 0` / `-> <空字串>` / `-> false` 的臂表示使用者已決定失敗時的行為，
+//     不再提示 —— 空臂與顯式零值臂的 AST 形狀其實可區分（見
+//     catchAllArmIsUnwritten）。
+//   - 主體受 `#{overflow = wrap|clamp0|min|max|saturate}` 管轄時**完全不報**：
+//     溢位被定義成確定值（環繞 / 夾值），失敗語義是使用者顯式聲明的，而臂又受
+//     match 窮盡性強制、刪不掉 ⇒ 「可能失敗」是錯的、「永不執行」也不可操作。
+//     這正是 rust2no 的生成碼形態（`#{overflow=wrap}` + 解包三件套）。
+//   - 靜態可證明（字面量折疊、安全除數、界內索引）仍報 arm-unreach HINT ——
+//     那是編譯器發現、使用者未必察覺的事實，與注解無關。
 func runLintCatchAllArms(program *parser.Program, opts LintOptions) []LintResult {
 	var results []LintResult
 	for _, a := range ValidateCatchAllArms(program) {
@@ -1195,6 +1254,7 @@ func runLintCatchAllArms(program *parser.Program, opts LintOptions) []LintResult
 			sev = LintHint
 		}
 		results = append(results, LintResult{
+			File: a.File,
 			Line: a.Line, Column: a.Column,
 			Severity: sev, Source: "nolang-match-arm",
 			Message: a.Message, TraceID: a.TraceID,
@@ -1263,6 +1323,10 @@ func runLintParserWarnings(program *parser.Program, opts LintOptions) []LintResu
 			}
 		}
 		results = append(results, LintResult{
+			// parser 警告串只帶「line N, column M: ...」（parser.saveErrorf 的
+			// 固定格式，不含檔名），沒有節點可查來源檔；單檔（LSP）路徑靠
+			// finalizeLintResults 的行號回退歸因，merged 路徑丟棄。要修得先讓
+			// parser 在警告串裡帶檔名，屬另一件事。
 			Line: line, Column: col,
 			Severity: LintHint, Source: "nolang-parser",
 			Message: msg,
@@ -1379,6 +1443,20 @@ func finalizeLintResults(results []LintResult, program *parser.Program, opts Lin
 	// 乾淨的。把 std 內部診斷算進使用者/測試檔的 vet 結果只會誤導，故在此過濾。
 	// merged 模式（多檔程式）下跨檔行號無法歸因（singleFile=false → File 為空）
 	// 的診斷也一併過濾——這些幾乎都是 std 內部洩漏。單檔程式（LSP/測試）不走此分支。
+	// 丟棄前先留痕。merged 程式下 File 為空的診斷等於「規則靜默消失」——
+	// 這正是「單檔單測報得出、`no vet` 一條不報」現象的機制（見
+	// parser.SemanticContext.SetSourceFileDeep 的註釋）。合併 pass 現在把來源檔
+	// 寫到整棵子樹的每個節點，正常情況不該再有使用者/模組語句落到這裡；
+	// 若還有，`NOLANG_LINT_TRACE_UNATTRIBUTED=1` 會把它們打到 stderr，
+	// 方便一眼定位是哪條規則、哪一行漏了溯源（不必改程式碼、不影響輸出）。
+	traceUnattributed := func(r LintResult) {
+		if os.Getenv("NOLANG_LINT_TRACE_UNATTRIBUTED") == "" {
+			return
+		}
+		fmt.Fprintf(os.Stderr, "[lint-trace] unattributed %s %s L%d:%d %s\n",
+			r.TraceID, r.Source, r.Line, r.Column, r.Message)
+	}
+
 	if !isStdPath(opts.SourcePath) {
 		filtered := results[:0]
 		for _, r := range results {
@@ -1386,6 +1464,7 @@ func finalizeLintResults(results []LintResult, program *parser.Program, opts Lin
 				continue
 			}
 			if !singleFile && r.File == "" {
+				traceUnattributed(r)
 				continue
 			}
 			filtered = append(filtered, r)
@@ -1402,6 +1481,7 @@ func finalizeLintResults(results []LintResult, program *parser.Program, opts Lin
 		filtered := results[:0]
 		for _, r := range results {
 			if r.File == "" {
+				traceUnattributed(r)
 				continue
 			}
 			if isStdPath(r.File) && stdRelPath(r.File) != selfRel {

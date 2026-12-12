@@ -294,6 +294,8 @@ func printUsage() {
 	fmt.Println("                English is the fallback. Also settable via $NOLANG_LANG.")
 	fmt.Println("")
 	fmt.Println("  no version           Print version information")
+	fmt.Println("  no init              Define a workspace (creates workspace.noml, no package.noml)")
+	fmt.Println("  no new <name>        Create a package in the workspace (subdir + package.noml, registered in workspace.noml)")
 	fmt.Println("")
 	fmt.Println("  no fmt [flags] <file|dir>  Format source files")
 	fmt.Println("    With no args in a terminal:")

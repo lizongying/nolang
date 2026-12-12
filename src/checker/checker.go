@@ -180,6 +180,14 @@ func inferExprType(expr parser.Expression, varTypes map[string]string, funcTypes
 		}
 		// 4. 檢查 struct 方法調用（DotExpression）
 		if dot, ok := e.Function.(*parser.DotExpression); ok {
+			// 注意：此處不得按方法名（to-f64 / to-f32）無條件回傳 f64/f32。
+			// 模組函式 `yaml.to-f64()`（回 ?f64，見 std/yaml.no）、str 接收者
+			// `'123'.to-f64()`（回 ?f64）、使用者自訂模組的 `m.to-f64()` 都可能
+			// 叫這個名字；無條件回 f64 會截斷 resolveArgExprType → calleeResultType
+			// 的簽名表查詢，把 `f-of(...)` 誤報成 6fgg3htw。接收者型別推不出就
+			// 沉默（回 ""），交下游簽名表 / LLVM 驗證。浮點溢出規則另在
+			// float_overflow.go:78-87 按方法名判定 to-f64/to-f32 的浮點性，
+			// 不依賴這裡的回傳型別推斷。
 			var typeName string
 			if recv, ok := dot.Receiver.(*parser.Identifier); ok {
 				if recv.Value == "self" {
@@ -332,6 +340,15 @@ func inferExprType(expr parser.Expression, varTypes map[string]string, funcTypes
 			leftType := inferExprType(e.Left, varTypes, funcTypes, selfType)
 			if leftType != "" {
 				return leftType
+			}
+			// 左運算元未知時（如 `.to-f64()` 接收者型別不可知）回退右運算元，
+			// 但只在右側是浮點時採用：`(i as f64) / 4.0` 的型別必須能推出 f64，
+			// 否則變數型別留空 → `s + v` 上的 `#{overflow=inf}` 被判成無效。
+			// 整數不做這個回退：那會把先前「未知即沉默」的整數運算記成 i64，
+			// 在 std 上憑空長出 ovfhndld。
+			rightType := inferExprType(e.Right, varTypes, funcTypes, selfType)
+			if isFloatType(ty.StripOptionRaw(rightType)) {
+				return ty.StripOptionRaw(rightType)
 			}
 			return ""
 		case "&", "|", "^", "<<", ">>":
@@ -4295,6 +4312,11 @@ func walkStmtForOverflow(stmt parser.Statement, file string, sem *parser.Semanti
 				fnFile = file
 			}
 			fnDeclared := collectFuncDeclared(fn, funcTypes, nil) // walker 無 view 參數：巢狀函式沿用 legacy 收集（值與 THIR 等價，影子對拍不受影響）
+			if fn.Body != nil {
+				// 巢狀函式內的多返回值解構目標型別（`p, q = f()`）同樣只在語義
+				// 副表上，補齊後才不會把浮點運算元誤當有號整數。
+				mergeMultiAssignTargetTypes(fnDeclared, sem, fn.Name, fn.Body.Statements)
+			}
 			for _, b := range fn.Body.Statements {
 				walkStmtForOverflow(b, fnFile, sem, fnDeclared, funcTypes, emit)
 			}
@@ -4409,6 +4431,97 @@ func collectFuncDeclared(fn *parser.FunctionDefinition, funcTypes map[string]str
 		collectLetsInStmts(fn.Body.Statements, types, funcTypes, view)
 	}
 	return types
+}
+
+// mergeMultiAssignTargetTypes 把「多返回值解構」目標（`p, q = fracs(2.0)` 的 p/q）
+// 的型別併入宣告表，只補 AST 收集不到的鍵（既有條目原樣保留，AST 宣告優先）。
+//
+// 為什麼需要：這些目標在 AST 上沒有型別節點，只有 lowering 的
+// registerMultiAssignTargetTypes 把它們寫進語義副表 —— 函式內落到
+// sem.FuncVarTypes[funcName]，頂層（指令稿）落到 sem.VarTypes。少了這一步，
+// p/q 在檢查器眼裡「型別未知」→ 被保守假定為有號整數 → 純浮點 `p + q` 被誤報
+// 成未處理整數溢出（ovfhndld）與缺 `#{overflow}` 註解（xmicjezl）。
+//
+// 先查函式作用域表、再回退全域表：入口函式是由頂層陳述**合成**的（vet/build
+// 會把指令稿包進隱式入口），此時 lowering 是以 curFuncName=="" 登記的，
+// 只在 sem.VarTypes 上，合成的函式名查不到。全域表只按本體內的解構目標名
+// 精確取用，不做整表合併，避免合併 std 時的同名汙染。
+func mergeMultiAssignTargetTypes(dst map[string]string, sem *parser.SemanticContext, funcName string, body []parser.Statement) {
+	if dst == nil || sem == nil || len(body) == 0 {
+		return
+	}
+	names := map[string]bool{}
+	multiAssignTargetNames(body, names)
+	if len(names) == 0 {
+		return
+	}
+	var fnVars map[string]*ty.Type
+	if funcName != "" {
+		fnVars = sem.FuncVarTypes[funcName]
+	}
+	for name := range names {
+		if _, exists := dst[name]; exists {
+			continue
+		}
+		if t, ok := fnVars[name]; ok && t != nil {
+			dst[name] = t.Raw()
+			continue
+		}
+		if t, ok := sem.VarTypes[name]; ok && t != nil {
+			dst[name] = t.Raw()
+		}
+	}
+}
+
+// multiAssignTargetNames 收集陳述樹中所有 `a, b = expr` 的裸識別符目標名
+// （遞迴區塊 / 迴圈 / if·match 臂體，但不跨越巢狀函式定義）。供頂層（指令稿）
+// 作用域的型別合併使用：這些名字的型別只存在於 sem.VarTypes（全域表），
+// 而全域表在合併 std 的 vet 下含其他模組的同名變數，故按名字精確取用，
+// 不做整表合併，避免跨模組汙染。
+func multiAssignTargetNames(stmts []parser.Statement, out map[string]bool) {
+	for _, stmt := range stmts {
+		switch s := stmt.(type) {
+		case *parser.FunctionDefinition:
+			// 巢狀函式作用域獨立，目標型別由各自 collectFuncDeclared 處理。
+		case *parser.MultiAssignStatement:
+			for _, tgt := range s.Targets {
+				if id, ok := tgt.(*parser.Identifier); ok && id.Value != "" && id.Value != "_" {
+					out[id.Value] = true
+				}
+			}
+		case *parser.ExpressionStatement:
+			// 合併程式中，頂層 `p, q = f()` 已被 appendTopLevelStatements 改寫成
+			// 舊的巢狀呼叫語法 `f(...)(p, q)`（CallExpression 的 Function 本身
+			// 又是一個 CallExpression，實參全為裸識別符）。這個形態同樣是
+			// 「多返回值解構」，目標型別必須一併認出來，否則頂層 p/q 型別未知。
+			call, ok := s.Expression.(*parser.CallExpression)
+			if !ok || call == nil || len(call.Arguments) < 2 {
+				break
+			}
+			if _, nested := call.Function.(*parser.CallExpression); !nested {
+				break
+			}
+			for _, arg := range call.Arguments {
+				if id, ok := arg.(*parser.Identifier); ok && id.Value != "" && id.Value != "_" {
+					out[id.Value] = true
+				}
+			}
+		case *parser.ForStatement:
+			if s.Init != nil {
+				multiAssignTargetNames([]parser.Statement{s.Init}, out)
+			}
+			if s.Update != nil {
+				multiAssignTargetNames([]parser.Statement{s.Update}, out)
+			}
+			if s.Body != nil {
+				multiAssignTargetNames(s.Body.Statements, out)
+			}
+		case *parser.BlockStatement:
+			multiAssignTargetNames(s.Statements, out)
+		case *parser.BlockMatchStatement:
+			multiAssignTargetNames(blockMatchChildStatements(s), out)
+		}
+	}
 }
 
 // structFieldsMissing 在 validationMu 下回報 validationStructFields 尚未建立。
@@ -4598,6 +4711,20 @@ func collectLetsInStmts(stmts []parser.Statement, types map[string]string, funcT
 			}
 		case *parser.BlockStatement:
 			collectLetsInStmts(s.Statements, types, funcTypes, view)
+		case *parser.ExpressionStatement:
+			// 語句級 `cond -> { ... }`（guard）：臂體是獨立陳述，其中的首次賦值
+			// `x = ...` 也是定義（LetStatement）。不下鑽就登記不到型別，臂體裡
+			// `s = s + v` 的 v 型別未知 → 整條判不出浮點 → 已經寫好的
+			// `#{overflow=inf}` 反被報成 fltovfms，而 `v = i.to-f64() / 4.0`
+			// 的注解被判「對整數無效」。
+			if ifx, ok := s.Expression.(*parser.IfExpression); ok {
+				if ifx.Consequence != nil {
+					collectLetsInStmts(ifx.Consequence.Statements, types, funcTypes, view)
+				}
+				if ifx.Alternative != nil {
+					collectLetsInStmts(ifx.Alternative.Statements, types, funcTypes, view)
+				}
+			}
 		case *parser.BlockMatchStatement:
 			// 塊 match 的主體 / 臂體與一般區塊同口徑下鑽。
 			collectLetsInStmts(blockMatchChildStatements(s), types, funcTypes, view)
@@ -4724,6 +4851,10 @@ func runIntOverflowCore(program *parser.Program, view *THIRView) []ValidateResul
 	// 頂層 let 型別表對整棵 program 不變，提到迴圈外算一次即可（原本逐個頂層
 	// 非函式語句重算，是 O(頂層語句 × 全部 let) 的 blowup）。
 	topLevelDeclared := collectTopLevelLets(program, funcTypes, view, false)
+	// 頂層多返回值解構目標（AST 上沒有型別節點）從語義副表補齊，語意同
+	// 頂層多返回值解構目標（AST 上沒有型別節點）從語義副表補齊：缺這一步
+	// `p, q = fracs(2.0)` 之後的 `p + q` 會被當成整數運算而誤報 xmicjezl。
+	mergeMultiAssignTargetTypes(topLevelDeclared, sem, "", program.Statements)
 	var results []ValidateResult
 	emit := func(file string, line, col int) {
 		// 所有站點共用同一條訊息：整數算術缺 `#{overflow = …}` 註解就報，
@@ -4850,7 +4981,11 @@ func StatementsWithIntOverflowWithExtern(program *parser.Program, ext ExternSigT
 		switch x := e.(type) {
 		case *parser.InfixExpression:
 			if isDirectOverflowValue(x, declared, selfType) ||
-				infixFlaggedByOvfLint(x, declared) {
+				infixFlaggedByOvfLint(x, declared) ||
+				// 浮點站點同樣屬「#{overflow} 有話可說」的陳述：`#{overflow=inf}`
+				// 是明示接受 IEEE、`error` 更會把結果變成 `?f64`。少了這條，
+				// 只含浮點算術的陳述被判無關，`no fmt` 會把這兩個註解當冗餘刪掉。
+				isDirectFloatArith(x, declared) {
 				found = true
 			}
 			if exprHasIntOverflow(x.Left, declared, selfType) {
@@ -6426,6 +6561,12 @@ func runUnhandledOverflowCore(program *parser.Program, mainFile string, view *TH
 				cf = mainFile
 			}
 			vt, st := seedVarTypes(s.Parameters, declaredResults(s), s.IsMethodDef)
+			// 併入 parser 副表的多返回值解構目標型別（`p, q = f()` 的 p/q 不在 AST
+			// 上，只在 FuncVarTypes）；缺這一步 p/q 型別未知 → 浮點運算被保守當成
+			// 有號整數 → 誤報未處理整數溢出。
+			if s.Body != nil {
+				mergeMultiAssignTargetTypes(vt, sem, s.Name, s.Body.Statements)
+			}
 			// 原始型別方法（如 `f64.log = () (res f64)`）的接收者 self 位於 Results[0]
 			//（非 Parameters[0]），且被 declaredResults 剝除，故 seedVarTypes 得到的 st
 			// 仍為空。此處從原始 Results 取回接收者型別並登記 self，使裸 `.`（self）在
@@ -6465,6 +6606,13 @@ func runUnhandledOverflowCore(program *parser.Program, mainFile string, view *TH
 					cf = mainFile
 				}
 				vt, st := seedVarTypes(fl.Parameters, fl.Results, false)
+				if s.Name != nil {
+					// 方法/閉包字面量的多返回值解構目標（`p, q = obj.split()` 之形）
+					// 同樣只在 FuncVarTypes 上，補齊以免運算元型別未知。
+					if fl.Body != nil {
+						mergeMultiAssignTargetTypes(vt, sem, s.Name.Value, fl.Body.Statements)
+					}
+				}
 				if fl.Body != nil {
 					savedReads, savedResults := curReadNames, curResultTypes
 					curReadNames, curResultTypes = functionScopeFacts(fl.Body.Statements, fl.Results, view)
@@ -6663,6 +6811,9 @@ func runUnhandledOverflowCore(program *parser.Program, mainFile string, view *TH
 	// collectReadNames 不遞迴 FunctionDefinition 體，故這裡只收頂層讀取。
 	curReadNames, curResultTypes = functionScopeFacts(program.Statements, nil, view)
 	topTypes := map[string]string{}
+	// 頂層多返回值解構（`p, q = fracs(2.0)`）的目標型別只在 sem.VarTypes 上，
+	// 預先併入，否則 p/q 型別未知 → 浮點運算被當成有號整數而誤報未處理溢出。
+	mergeMultiAssignTargetTypes(topTypes, program.Sem, "", program.Statements)
 	for _, stmt := range program.Statements {
 		walkStmt(stmt, false, false, topTypes, "", mainFile)
 	}

@@ -17,7 +17,7 @@
 ; 类型/声明
 ...
 test-runtime-types = () {
-    p = cg-runtime-prelude()
+    p = cg-runtime.cg-runtime-prelude()
     runner.eq(p.contains('%nolang_hdr = type { i64, i64 }'), 1, 'hdr type present')
     runner.eq(p.contains('%task = type'), 1, 'task type present')
 
@@ -31,7 +31,7 @@ test-runtime-types = () {
     ;    16B 的 %vec / %str-long 都裝得下，只是不再是 [3 x i64] 的 1:1 對應。
     runner.eq(p.contains('%option = type { i64, [3 x i64] }'), 1, 'option type present (24B slot unchanged)')
 
-    ; 结构体型别**不在** prelude：由 cg-runtime-struct-decls(sfc) 按描述符唯一发射
+    ; 结构体型别**不在** prelude：由 cg-runtime.cg-runtime-struct-decls(sfc) 按描述符唯一发射
     ; （具名型别模块内唯一，§11 B10 ⇒ 各函式不得自发型别）。
     runner.eq(p.contains('%struct.'), 0, 'struct types not in prelude')
     sfc []i64 = []
@@ -46,7 +46,7 @@ test-runtime-types = () {
     sft.push(TY-STR)
     sft.push(TY-I64)
     sft.push(TY-I64)
-    d = cg-runtime-struct-decls(sfc, sft)
+    d = cg-runtime.cg-runtime-struct-decls(sfc, sft)
     runner.eq(d.contains('%struct.s0 = type { i64, i64 }'), 1, 'struct 0 decl')
     runner.eq(d.contains('%struct.s1 = type { %str-long, i64, i64 }'), 1, 'struct 1 decl (str field)')
     runner.eq(d.contains('%struct.s2'), 0, 'unused struct skipped')
@@ -58,18 +58,18 @@ test-runtime-types = () {
 ; RC helper IR 文本
 ...
 test-rc-ir = () {
-    a = cg-rc-alloc()
+    a = cg-rc.cg-rc-alloc()
     runner.eq(a.contains('@nolang_rc_alloc'), 1, 'alloc define')
     runner.eq(a.contains('7957698232306827265'), 1, 'alloc writes magic decimal')
-    t = cg-rc-retain()
+    t = cg-rc.cg-rc-retain()
     runner.eq(t.contains('@nolang_rc_retain'), 1, 'retain define')
     runner.eq(t.contains('7957698232306827265'), 1, 'retain checks magic')
-    d = cg-rc-release()
+    d = cg-rc.cg-rc-release()
     runner.eq(d.contains('@nolang_rc_release'), 1, 'release define')
-    f = cg-rc-nolang-free()
+    f = cg-rc.cg-rc-nolang-free()
     runner.eq(f.contains('@nolang_free'), 1, 'free define')
-    runner.eq(cg-rc-hdr-size(), 16, 'hdr size')
-    runner.eq(cg-rc-hdr-magic(), 7957698232306827265, 'hdr magic')
+    runner.eq(cg-rc.cg-rc-hdr-size(), 16, 'hdr size')
+    runner.eq(cg-rc.cg-rc-hdr-magic(), 7957698232306827265, 'hdr magic')
 }
 
 ; check-rc-balance：平衡通过
@@ -81,7 +81,7 @@ test-balance-pass = () {
     ops.push(0)
     vids.push(1)
     ops.push(1)
-    e = cg-rc-check-balance(vids, ops)
+    e = cg-rc.cg-rc-check-balance(vids, ops)
     runner.eq(e.len-bytes(), 0, 'balanced passes')
 }
 
@@ -92,7 +92,7 @@ test-balance-under = () {
     ops []i64 = []
     vids.push(2)
     ops.push(1)
-    e = cg-rc-check-balance(vids, ops)
+    e = cg-rc.cg-rc-check-balance(vids, ops)
     runner.eq(e.len-bytes() > 0, 1, 'under-count fails')
     runner.eq(e.contains('under-count'), 1, 'under-count message')
 }
@@ -108,7 +108,7 @@ test-balance-over-ok = () {
     ops.push(0)
     vids.push(3)
     ops.push(1)
-    e = cg-rc-check-balance(vids, ops)
+    e = cg-rc.cg-rc-check-balance(vids, ops)
     runner.eq(e.len-bytes(), 0, 'over-count allowed')
 }
 
@@ -117,7 +117,7 @@ test-balance-over-ok = () {
 
 ; @str_concat 调 @nolang_rc_alloc ⇒ 顺序必须是 RC 在前。
 test-prelude-full = () {
-    p = cg-runtime-prelude-full()
+    p = cg-runtime.cg-runtime-prelude-full()
     runner.eq(p.contains('declare void @llvm.memcpy.p0i8.p0i8.i64'), 1, 'memcpy decl')
     runner.eq(p.contains('define i8* @nolang_rc_alloc'), 1, 'rc_alloc present')
     runner.eq(p.contains('define %str-long @str_concat'), 1, 'str_concat present')
@@ -143,7 +143,7 @@ test-prelude-full = () {
 ; 逐字对照 Go @str_eq：len 欄先 extractvalue 到 i32、zext 回 i64 → icmp → memcmp → phi。
 ; 2 空格缩进。
 test-str-eq-helper = () {
-    e = cg-runtime-str-eq()
+    e = cg-runtime.cg-runtime-str-eq()
     runner.eq(e.contains('define i1 @str_eq(%str-long %a, %str-long %b)'), 1, 'str_eq signature')
     runner.eq(e.contains('%la.i32 = extractvalue %str-long %a, 0'), 1, 'len a field 0 (i32)')
     runner.eq(e.contains('%la = zext i32 %la.i32 to i64'), 1, 'len a widened to i64')
@@ -152,7 +152,7 @@ test-str-eq-helper = () {
     runner.eq(e.contains('%da = extractvalue %str-long %a, 2'), 1, 'data a field 2')
     runner.eq(e.contains('%cmp = call i32 @memcmp(i8* %da, i8* %db, i64 %la)'), 1, 'memcmp on len')
     runner.eq(e.contains('%res = phi i1 [ 0, %noteq ], [ %same, %cmpto ]'), 1, 'result phi')
-    m = cg-runtime-memcmp-decl()
+    m = cg-runtime.cg-runtime-memcmp-decl()
     runner.eq(m.contains('declare i32 @memcmp(i8*, i8*, i64)'), 1, 'memcmp decl helper')
 
     ; 绝不对 %str-long 本体发 icmp（非法）：str_eq 体内只比 zext 後的 i64 len 与 memcmp
@@ -168,8 +168,8 @@ test-str-eq-helper = () {
 ; 目標：型別宣告、@str_eq 的 zext、@str_concat 的 trunc + i32 聚合常數，
 ;       以及「24B 殘片完全消失」四件事一次釘住。%option slot / %vec 不得被改動。
 test-str16-layout = () {
-    f = cg-runtime-prelude-full()
-    c = cg-runtime-str-concat()
+    f = cg-runtime.cg-runtime-prelude-full()
+    c = cg-runtime.cg-runtime-str-concat()
 
     ; 型別：%str-long 與 %vec 都是 16B { u32, u32, ... }；24B option slot 維持原樣
     runner.eq(f.contains('%str-long = type { i32, i32, i8* }'), 1, 'B28 str type is 16B')
@@ -195,7 +195,7 @@ test-str16-layout = () {
 
 ; s43：@__nolang_vec_eq_i64 helper 形状断言（镜像 Go vecDeepEq 的 i64 分支）
 test-vec-eq-helper = () {
-    e = cg-runtime-vec-eq()
+    e = cg-runtime.cg-runtime-vec-eq()
     runner.eq(e.contains('define i1 @__nolang_vec_eq_i64(%vec %a, %vec %b)'), 1, 'vec_eq signature')
     runner.eq(e.contains('%la32 = extractvalue %vec %a, 0'), 1, 'len a field 0 (u32)')
     runner.eq(e.contains('%la = zext i32 %la32 to i64'), 1, 'len a widened to i64')
@@ -213,28 +213,28 @@ test-vec-eq-helper = () {
 ; 向量 helper IR 文本
 ...
 test-vec-helpers = () {
-    p = cg-runtime-prelude()
+    p = cg-runtime.cg-runtime-prelude()
     runner.eq(p.contains('%vec = type { i32, i32, i64 }'), 1, 'vec type')
-    n = cg-runtime-vec-new()
+    n = cg-runtime.cg-runtime-vec-new()
     runner.eq(n.contains('define %vec @vec_new()'), 1, 'vec_new')
-    l = cg-runtime-vec-len()
+    l = cg-runtime.cg-runtime-vec-len()
     runner.eq(l.contains('define i64 @vec_len(%vec %v)'), 1, 'vec_len')
-    g = cg-runtime-vec-get()
+    g = cg-runtime.cg-runtime-vec-get()
     runner.eq(g.contains('define i64 @vec_get_i64(%vec %v, i64 %i)'), 1, 'vec_get')
-    u = cg-runtime-vec-push()
+    u = cg-runtime.cg-runtime-vec-push()
     runner.eq(u.contains('define %vec @vec_push_i64(%vec %v, i64 %x)'), 1, 'vec_push')
     runner.eq(u.contains('phi i64 [ %cap, %entry ], [ %ncap, %grow ], [ %ncap, %copy ]'), 1, 'push cap phi')
     runner.eq(u.contains('br i1 %empty, label %store, label %copy'), 1, 'push skips memcpy when empty')
     runner.eq(u.contains('call void @free(i8* %old)'), 1, 'push frees old buffer')
 
     ; s99n：vec 释放 helper——缓冲无 RC 头（§11 B5）⇒ 一次性 free，dat==0 短路
-    q = cg-runtime-vec-free()
+    q = cg-runtime.cg-runtime-vec-free()
     runner.eq(q.contains('define void @vec_free(%vec %v)'), 1, 'vec_free signature')
     runner.eq(q.contains('%dat = extractvalue %vec %v, 2'), 1, 'vec_free reads dat')
     runner.eq(q.contains('br i1 %nul, label %done, label %freeme'), 1, 'vec_free short-circuits null dat')
     runner.eq(q.contains('call void @free(i8* %p)'), 1, 'vec_free frees buffer')
     runner.eq(q.contains('@nolang_rc_release'), 0, 'vec_free is not RC release')
-    f = cg-runtime-prelude-full()
+    f = cg-runtime.cg-runtime-prelude-full()
     runner.eq(f.contains('define %vec @vec_push_i64'), 1, 'full has vec_push')
     runner.eq(f.contains('define void @vec_free(%vec %v)'), 1, 'full has vec_free')
 }
@@ -244,7 +244,7 @@ test-vec-helpers = () {
 test-strvec-helpers = () {
 
     ; push：元素 clone 成独立 rc 塊（字面量无 rc 頭亦可持有）；stride 16；扩容只 free 舊陣列緩衝
-    ps = cg-runtime-vec-push-str()
+    ps = cg-runtime.cg-runtime-vec-push-str()
     runner.eq(ps.contains('define %vec @vec_push_str(%vec %v, %str-long %x)'), 1, 'push_str sig')
     runner.eq(ps.contains('%nb = mul i64 %ncap, 16'), 1, 'push_str stride 16')
     runner.eq(ps.contains('call i8* @nolang_rc_alloc(i64 %xl64)'), 1, 'push_str clones element into rc block')
@@ -253,13 +253,13 @@ test-strvec-helpers = () {
     runner.eq(ps.contains('%cap2 = phi i64 [ %cap, %entry ], [ %ncap, %grow ], [ %ncap, %copy ]'), 1, 'push_str cap phi')
 
     ; get：借用視圖，stride 16
-    gs = cg-runtime-vec-get-str()
+    gs = cg-runtime.cg-runtime-vec-get-str()
     runner.eq(gs.contains('define %str-long @vec_get_str(%vec %v, i64 %i)'), 1, 'get_str sig')
     runner.eq(gs.contains('%off = mul i64 %i, 16'), 1, 'get_str stride 16')
     runner.eq(gs.contains('load %str-long, %str-long* %sp'), 1, 'get_str loads str-long')
 
     ; free：逐元素 release data + free 陣列緩衝，dat==0 短路
-    fs = cg-runtime-vec-free-str()
+    fs = cg-runtime.cg-runtime-vec-free-str()
     runner.eq(fs.contains('define void @vec_free_str(%vec %v)'), 1, 'free_str sig')
     runner.eq(fs.contains('call void @nolang_rc_release(i8* %ed)'), 1, 'free_str releases each element')
     runner.eq(fs.contains('%off = mul i64 %i, 16'), 1, 'free_str stride 16')
@@ -267,7 +267,7 @@ test-strvec-helpers = () {
     runner.eq(fs.contains('br i1 %nul, label %done, label %init'), 1, 'free_str short-circuits null dat')
 
     ; prelude-full 已含三助手
-    pf = cg-runtime-prelude-full()
+    pf = cg-runtime.cg-runtime-prelude-full()
     runner.eq(pf.contains('define %vec @vec_push_str'), 1, 'full has vec_push_str')
     runner.eq(pf.contains('define %str-long @vec_get_str'), 1, 'full has vec_get_str')
     runner.eq(pf.contains('define void @vec_free_str'), 1, 'full has vec_free_str')
@@ -276,20 +276,20 @@ test-strvec-helpers = () {
 ; 切片 B 第三层：with-cap 容量预留助手（cap 有真实语义，不可当空 vec）
 ...
 test-withcap-helpers = () {
-    ci = cg-runtime-vec-new-cap-i64()
+    ci = cg-runtime.cg-runtime-vec-new-cap-i64()
     runner.eq(ci.contains('define %vec @vec_new_cap_i64(i64 %cap)'), 1, 'cap_i64 sig')
     runner.eq(ci.contains('%nb = mul i64 %cap, 8'), 1, 'cap_i64 stride 8')
     runner.eq(ci.contains('%c32 = trunc i64 %cap to i32'), 1, 'cap_i64 writes cap field')
     runner.eq(ci.contains('ret %vec { i32 0, i32 0, i64 0 }'), 1, 'cap_i64 zero short-circuit')
     runner.eq(ci.contains('call i8* @malloc(i64 %nb)'), 1, 'cap_i64 malloc')
 
-    cs = cg-runtime-vec-new-cap-str()
+    cs = cg-runtime.cg-runtime-vec-new-cap-str()
     runner.eq(cs.contains('define %vec @vec_new_cap_str(i64 %cap)'), 1, 'cap_str sig')
     runner.eq(cs.contains('%nb = mul i64 %cap, 16'), 1, 'cap_str stride 16')
     runner.eq(cs.contains('call void @llvm.memset.p0i8.i64'), 1, 'cap_str zeroes slots')
     runner.eq(cs.contains('%c32 = trunc i64 %cap to i32'), 1, 'cap_str writes cap field')
 
-    pf = cg-runtime-prelude-full()
+    pf = cg-runtime.cg-runtime-prelude-full()
     runner.eq(pf.contains('define %vec @vec_new_cap_i64'), 1, 'full has cap_i64')
     runner.eq(pf.contains('define %vec @vec_new_cap_str'), 1, 'full has cap_str')
 }
@@ -300,7 +300,7 @@ test-withcap-helpers = () {
 ;   ⚠️ B28：len 欄 u32 ⇒ 一律 zext i32→i64 後才做 icmp / gep 偏移。
 ...
 test-str-substr-helpers = () {
-    fb = cg-runtime-str-find-byte()
+    fb = cg-runtime.cg-runtime-str-find-byte()
     runner.eq(fb.contains('define i64 @str_find_byte(%str-long %a, %str-long %b)'), 1, 'find_byte sig')
     runner.eq(fb.contains('%m0 = icmp eq i64 %lb, 0'), 1, 'find_byte empty-target test')
     runner.eq(fb.contains('ret i64 0'), 1, 'find_byte empty target returns 0')
@@ -310,24 +310,24 @@ test-str-substr-helpers = () {
     runner.eq(fb.contains('%go = icmp sle i64 %i, %limit'), 1, 'find_byte scans [0, n-m]')
     runner.eq(fb.contains('%eq = icmp eq i8 %ba, %bb'), 1, 'find_byte byte compare')
 
-    sw = cg-runtime-str-startswith()
+    sw = cg-runtime.cg-runtime-str-startswith()
     runner.eq(sw.contains('define i1 @str_starts_with(%str-long %a, %str-long %b)'), 1, 'starts_with sig')
     runner.eq(sw.contains('%le = icmp sle i64 %lb, %la'), 1, 'starts_with len guard')
     runner.eq(sw.contains('ret i1 false'), 1, 'starts_with too-long false')
     runner.eq(sw.contains('ret i1 true'), 1, 'starts_with all-match true')
 
-    ew = cg-runtime-str-endswith()
+    ew = cg-runtime.cg-runtime-str-endswith()
     runner.eq(ew.contains('define i1 @str_ends_with(%str-long %a, %str-long %b)'), 1, 'ends_with sig')
     runner.eq(ew.contains('%off = sub i64 %la, %lb'), 1, 'ends_with offset = la-lb')
     runner.eq(ew.contains('%idx = add i64 %off, %i'), 1, 'ends_with index = off+i')
     runner.eq(ew.contains('ret i1 true'), 1, 'ends_with all-match true')
 
-    ct = cg-runtime-str-contains()
+    ct = cg-runtime.cg-runtime-str-contains()
     runner.eq(ct.contains('define i1 @str_contains(%str-long %a, %str-long %b)'), 1, 'contains sig')
     runner.eq(ct.contains('%p = call i64 @str_find_byte(%str-long %a, %str-long %b)'), 1, 'contains delegates to find_byte')
     runner.eq(ct.contains('%r = icmp sge i64 %p, 0'), 1, 'contains = index >= 0')
 
-    ix = cg-runtime-str-index()
+    ix = cg-runtime.cg-runtime-str-index()
     runner.eq(ix.contains('define i64 @str_index(%str-long %a, %str-long %b)'), 1, 'index sig')
     runner.eq(ix.contains('%p = call i64 @str_find_byte(%str-long %a, %str-long %b)'), 1, 'index delegates to find_byte')
     runner.eq(ix.contains('ret i64 -1'), 1, 'index miss returns -1')
@@ -336,7 +336,7 @@ test-str-substr-helpers = () {
     runner.eq(ix.contains('%nnext = select i1 %inc, i64 %nadd, i64 %n'), 1, 'index conditional count')
 
     ; prelude-full 已含五助手；@str_find_byte 必須排在 @str_contains / @str_index 之前
-    pf = cg-runtime-prelude-full()
+    pf = cg-runtime.cg-runtime-prelude-full()
     runner.eq(pf.contains('define i64 @str_find_byte'), 1, 'full has find_byte')
     runner.eq(pf.contains('define i1 @str_starts_with'), 1, 'full has starts_with')
     runner.eq(pf.contains('define i1 @str_ends_with'), 1, 'full has ends_with')
@@ -356,7 +356,7 @@ test-str-substr-helpers = () {
 ;      （模組驗證要求同一函式內區域值名唯一）⇒ 本測試釘住「不得再與形參同名」。
 ...
 test-strtobytes-helper = () {
-    tb = cg-runtime-str-to-bytes()
+    tb = cg-runtime.cg-runtime-str-to-bytes()
     runner.eq(tb.contains('define %vec @str_to_bytes(%str-long %a)'), 1, 'to_bytes sig')
     runner.eq(tb.contains('%z = icmp eq i64 %la, 0'), 1, 'to_bytes empty test')
     runner.eq(tb.contains('ret %vec { i32 0, i32 0, i64 0 }'), 1, 'to_bytes empty short-circuit')
@@ -374,7 +374,7 @@ test-strtobytes-helper = () {
     runner.eq(tb.contains('%a = '), 0, 'to_bytes has no local %a collision')
     runner.eq(tb.contains('%b = '), 0, 'to_bytes has no local %b collision')
 
-    pf = cg-runtime-prelude-full()
+    pf = cg-runtime.cg-runtime-prelude-full()
     runner.eq(pf.contains('define %vec @str_to_bytes'), 1, 'full has to_bytes')
     j1 = pf.index('define i64 @str_index')
     j2 = pf.index('define %vec @str_to_bytes')
@@ -388,27 +388,32 @@ test-strtobytes-helper = () {
 ;      且回 %str-long（不是 %vec）⇒ h2m 側登記 OP-RELEASE 而非 OP-VEC-FREE。
 ;   🔴 命名紀律：區域值名不得與形參 %a／%s／%e 同名（s158 教訓：clang 要求函式內唯一）。
 test-strsliceb-helper = () {
-    tb = cg-runtime-str-slice-bytes()
+    tb = cg-runtime.cg-runtime-str-slice-bytes()
     runner.eq(tb.contains('define %str-long @str_slice_bytes(%str-long %a, i64 %s, i64 %e)'), 1, 'slice_b sig')
     runner.eq(tb.contains('%la.i32 = extractvalue %str-long %a, 0'), 1, 'slice_b reads u32 len field')
     runner.eq(tb.contains('%la = zext i32 %la.i32 to i64'), 1, 'slice_b widens len to i64')
     runner.eq(tb.contains('%da = extractvalue %str-long %a, 2'), 1, 'slice_b reads data ptr')
+
     ; 鉗制：start<0 ⇒ 0；end>len ⇒ len（select，不寫分支）
     runner.eq(tb.contains('%sneg = icmp slt i64 %s, 0'), 1, 'slice_b start<0 test')
     runner.eq(tb.contains('%s0 = select i1 %sneg, i64 0, i64 %s'), 1, 'slice_b clamps start')
     runner.eq(tb.contains('%egt = icmp sgt i64 %e, %la'), 1, 'slice_b end>len test')
     runner.eq(tb.contains('%e0 = select i1 %egt, i64 %la, i64 %e'), 1, 'slice_b clamps end')
+
     ; start>=end ⇒ 空：以 n<0 ⇒ 0 的 select 收斂（仍給 rc_alloc(0) 非空緩衝，無獨立空支路）
     runner.eq(tb.contains('%nraw = sub i64 %e0, %s0'), 1, 'slice_b n = end - start')
     runner.eq(tb.contains('%nneg = icmp slt i64 %nraw, 0'), 1, 'slice_b negative n test')
     runner.eq(tb.contains('%n = select i1 %nneg, i64 0, i64 %nraw'), 1, 'slice_b n clamped to 0')
+
     ; 自有緩衝：走 rc_alloc（非裸 malloc），故Result 要讓 h2m 發 OP-RELEASE
     runner.eq(tb.contains('%buf = call i8* @nolang_rc_alloc(i64 %n)'), 1, 'slice_b allocates via rc_alloc')
+
     ; 逐元 1:1 複製（不加寬：str 緩衝是 i8 元素）
     runner.eq(tb.contains('%sp = getelementptr i8, i8* %da, i64 %src'), 1, 'slice_b src ptr at start+i')
     runner.eq(tb.contains('%by = load i8, i8* %sp'), 1, 'slice_b loads one byte')
     runner.eq(tb.contains('store i8 %by, i8* %dp'), 1, 'slice_b stores one byte 1:1')
     runner.eq(tb.contains('%i = phi i64 [ 0, %entry ], [ %inext, %body ]'), 1, 'slice_b copy loop phi')
+
     ; 結果：{len=n, cap=n, data=buf}
     runner.eq(tb.contains('%l0.i32 = trunc i64 %n to i32'), 1, 'slice_b writes u32 len')
     runner.eq(tb.contains('%r1 = insertvalue %str-long %r0, i32 %l0.i32, 1'), 1, 'slice_b cap = len')
@@ -419,7 +424,7 @@ test-strsliceb-helper = () {
     runner.eq(tb.contains('%s = '), 0, 'slice_b has no local %s collision')
     runner.eq(tb.contains('%e = '), 0, 'slice_b has no local %e collision')
 
-    pf = cg-runtime-prelude-full()
+    pf = cg-runtime.cg-runtime-prelude-full()
     runner.eq(pf.contains('define %str-long @str_slice_bytes'), 1, 'full has slice_b')
     j1 = pf.index('define %vec @str_to_bytes')
     j2 = pf.index('define %str-long @str_slice_bytes')

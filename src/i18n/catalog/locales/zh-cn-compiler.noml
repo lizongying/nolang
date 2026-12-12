@@ -17,6 +17,8 @@ Nolang 编程语言（版本 %s）
                 英语为回退语言。也可通过 $NOLANG_LANG 设置。
 
   no version           打印版本信息
+  no init              定义工作区（生成 workspace.noml，不含 package.noml）
+  no new <name>        在工作区内新建包（子目录 + package.noml，并注册到 workspace.noml）
 
   no fmt [选项] <文件|目录>  格式化源代码
     终端中不带参数时：

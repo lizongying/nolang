@@ -54,11 +54,16 @@ parse-err = (src str) (p psst) {
 ; 測試 call-missing-comma
 test-call-missing-comma = () {
     p = parse-err('x = foo(1 2)')
-    runner.eq(ps-err-count(p), 2, 'call-comma count')
+    runner.eq(ps.ps-err-count(p), 2, 'call-comma count')
     runner.eq(p.e-ln[0], 1, 'call-comma line')
     runner.eq(p.e-cl[0], 11, 'call-comma col')
     runner.str-eq(p.e-msg[0], 'expected comma or right parenthesis, got INT instead', 'call-comma msg')
-    runner.str-eq(p.e-code[0], 'E_GENERAL', 'call-comma code')
+
+    ; ⚠️ 錯誤碼早已從字面 'E_GENERAL' 改成 8 位 base36（`i18n/catalog` 的
+    ;   TestEveryIDWellFormed 要求）；本斷言釘的是 ps-parse-call-args 那條實參錯
+    ;   在 ps.no:4199 傳的碼。本檔曾長期不可編譯（整模組導入未帶限定名），
+    ;   故一直沒跟上，s183-h 一併校正。
+    runner.str-eq(p.e-code[0], 'j1onng8y', 'call-comma code')
     runner.eq(p.e-ln[1], 1, 'call-comma cascade line')
     runner.eq(p.e-cl[1], 11, 'call-comma cascade col')
     runner.str-eq(p.e-msg[1], 'expected expression, got nil instead', 'call-comma cascade msg')
@@ -70,7 +75,7 @@ test-call-missing-comma = () {
 ; 測試 let-nil-value
 test-let-nil-value = () {
     p = parse-err('y =\n')
-    runner.eq(ps-err-count(p), 1, 'let-nil count')
+    runner.eq(ps.ps-err-count(p), 1, 'let-nil count')
     runner.eq(p.e-ln[0], 2, 'let-nil line')
     runner.eq(p.e-cl[0], 1, 'let-nil col')
     runner.str-eq(p.e-msg[0], 'expected expression, got nil instead', 'let-nil msg')
@@ -82,7 +87,7 @@ test-let-nil-value = () {
 ; 測試 group-missing-rparen
 test-group-missing-rparen = () {
     p = parse-err('x = (1 + 2\n')
-    runner.eq(ps-err-count(p), 2, 'group count')
+    runner.eq(ps.ps-err-count(p), 2, 'group count')
     runner.eq(p.e-ln[0], 2, 'group line')
     runner.eq(p.e-cl[0], 0, 'group col (oracle 2:0 NEWLINE — s11 游標對齊)')
     runner.str-eq(p.e-msg[0], 'expected right parenthesis, got NEWLINE instead', 'group msg')
@@ -101,14 +106,15 @@ test-dedup = () {
     t = ast.make()
     p = ps.new('x = (1 + 2\n')
     root = ps.parse(t, p)
-    n0 = ps-err-count(p)
+    n0 = ps.ps-err-count(p)
     n0 == 2 -> {
 
         ; 分組錯報在 NEWLINE（2:0），parse 收尾後游標已停到別處 ⇒
         ;   回溯游標到已錄錯誤所在 token，重報才命中同 (ln,cl,msg) 鍵
         ;   ⚠️ 必須用塊形 while——單語句形 `(cond) q = q + 1` 只執行一次非循環
+        ;   ⚠️ s183-h 起 token 是平行陣列（psst.tok-ln / tok-cl），不再有 p.toks。
         q = 0
-        (p.toks[q].ln != p.e-ln[0] || p.toks[q].cl != p.e-cl[0]) {
+        (p.tok-ln[q] != p.e-ln[0] || p.tok-cl[q] != p.e-cl[0]) {
             {
 
                 #{overflow=wrap}
@@ -125,11 +131,11 @@ test-dedup = () {
         ; ⚠️ 先 .copy()：把 vec 元素的 str 欄位直接交給 ps-error 的 push 會產生別名）
         m = p.e-msg[0].copy()
         ps-error(p, m, 'E_GENERAL')
-        runner.eq(ps-err-count(p), 2, 'dedup: same (ln,cl,msg) kept once')
+        runner.eq(ps.ps-err-count(p), 2, 'dedup: same (ln,cl,msg) kept once')
 
         ; 同坐標異文 ⇒ 新鍵，須新增
         ps-error(p, 'different message', 'E_GENERAL')
-        runner.eq(ps-err-count(p), 3, 'dedup: different message recorded')
+        runner.eq(ps.ps-err-count(p), 3, 'dedup: different message recorded')
     }
 
     n0 != 2 -> runner.eq(n0, 2, 'dedup: baseline two errors (group + cascade)')
@@ -141,7 +147,7 @@ test-dedup = () {
 ; 測試 clean-no-errors
 test-clean-no-errors = () {
     p = parse-err('x = foo(1, 2)\ny = bar()\nz = (1 + 2) * 3\n')
-    runner.eq(ps-err-count(p), 0, 'clean count')
+    runner.eq(ps.ps-err-count(p), 0, 'clean count')
 }
 
 ; 6. 多行呼叫（實參前後換行）不誤報——實參循環重寫的回歸釘樁
@@ -150,7 +156,7 @@ test-clean-no-errors = () {
 ; 測試 multiline-call
 test-multiline-call = () {
     p = parse-err('x = foo(\n    1,\n    2)\n')
-    runner.eq(ps-err-count(p), 0, 'multiline-call count')
+    runner.eq(ps.ps-err-count(p), 0, 'multiline-call count')
 }
 
 ; 7. 表達式語句不級聯：'print((1 + 2\n' ⇒ 2 條皆為括號族、無 nil 錯
@@ -160,7 +166,7 @@ test-multiline-call = () {
 ; 測試 expr-stmt-no-cascade
 test-expr-stmt-no-cascade = () {
     p = parse-err('print((1 + 2\n')
-    runner.eq(ps-err-count(p), 2, 'expr-stmt-cascade count')
+    runner.eq(ps.ps-err-count(p), 2, 'expr-stmt-cascade count')
     runner.str-eq(p.e-msg[0], 'expected right parenthesis, got NEWLINE instead', 'expr-stmt-cascade msg0')
     runner.str-eq(p.e-msg[1], 'expected comma or right parenthesis, got EOF instead', 'expr-stmt-cascade msg1')
 }
@@ -176,7 +182,7 @@ test-expr-stmt-no-cascade = () {
 test-illegal-sci-let = () {
     sci = 'scientific notation literals (e.g. 1e40) are not supported; write the value in full (100000000000000000000000000000.0) or build it with math.pow(10.0, 40.0)'
     p = parse-err('x = 1e5\n')
-    runner.eq(ps-err-count(p), 1, 'sci-let count (cascade suppressed by n-illegal)')
+    runner.eq(ps.ps-err-count(p), 1, 'sci-let count (cascade suppressed by n-illegal)')
     runner.eq(p.e-ln[0], 1, 'sci-let line')
     runner.eq(p.e-cl[0], 5, 'sci-let col')
     runner.str-eq(p.e-msg[0], sci, 'sci-let msg')
@@ -187,7 +193,7 @@ test-illegal-sci-let = () {
 test-illegal-sci-call = () {
     sci = 'scientific notation literals (e.g. 1e40) are not supported; write the value in full (100000000000000000000000000000.0) or build it with math.pow(10.0, 40.0)'
     p = parse-err('print(1e5)\n')
-    runner.eq(ps-err-count(p), 2, 'sci-call count')
+    runner.eq(ps.ps-err-count(p), 2, 'sci-call count')
     runner.eq(p.e-cl[0], 7, 'sci-call col')
     runner.str-eq(p.e-msg[0], sci, 'sci-call msg')
     runner.str-eq(p.e-code[0], '1gybkrrq', 'sci-call code')
@@ -198,7 +204,7 @@ test-illegal-sci-call = () {
 ; 測試 illegal-bare：無 emsg 的 ILLEGAL ⇒ Go 第二句 illegal token %q
 test-illegal-bare = () {
     p = parse-err('x = $\n')
-    runner.eq(ps-err-count(p), 1, 'bare count (nil cascade suppressed)')
+    runner.eq(ps.ps-err-count(p), 1, 'bare count (nil cascade suppressed)')
     runner.eq(p.e-ln[0], 1, 'bare line')
     runner.eq(p.e-cl[0], 5, 'bare col')
     runner.str-eq(p.e-msg[0], 'illegal token \"$\"', 'bare msg %q form')
@@ -210,16 +216,16 @@ test-illegal-bare = () {
 ;   （oracle q2 釘死 p1 只 1 條；test-group-missing-rparen 釘死普通路 2 條）
 test-illegal-suppresses-cascade = () {
     p = parse-err('y = 1e5\n')
-    runner.eq(ps-err-count(p), 1, 'suppress count')
+    runner.eq(ps.ps-err-count(p), 1, 'suppress count')
     runner.str-eq(p.e-msg[0], 'scientific notation literals (e.g. 1e40) are not supported; write the value in full (100000000000000000000000000000.0) or build it with math.pow(10.0, 40.0)', 'suppress msg')
 }
 
 ; 測試 guards：合法浮點/非 sci 形態零誤報（1.5 無 e、`1e` 是 INT+IDENT）
 test-illegal-guards = () {
     p = parse-err('x = 1.5\n')
-    runner.eq(ps-err-count(p), 0, 'guard float')
+    runner.eq(ps.ps-err-count(p), 0, 'guard float')
     p2 = parse-err('x = 1e\n')
-    runner.eq(ps-err-count(p2), 0, 'guard 1e not sci at ps layer')
+    runner.eq(ps.ps-err-count(p2), 0, 'guard 1e not sci at ps layer')
 }
 
 test-call-missing-comma()

@@ -93,8 +93,8 @@ no docs <pkg>        # ドキュメント URL を表示（docs → homepage → 
 
 | コマンド                                                     | 説明                                                                              |
 | ------------------------------------------------------------ | --------------------------------------------------------------------------------- |
-| `no init`                                                    | ワークスペースを定義する (workspace.jsonc を生成し、package.jsonc は含めない)       |
-| `no new <name>`                                              | ワークスペース内に新しいパッケージを作成する (サブディレクトリ + package.jsonc、workspace.jsonc に登録) |
+| `no init`                                                    | ワークスペースを定義する (workspace.noml を生成し、package.noml は含めない)       |
+| `no new <name>`                                              | ワークスペース内に新しいパッケージを作成する (サブディレクトリ + package.noml、workspace.noml に登録) |
 | `no fmt [-w] [-d] <file\|dir>`                               | ソースコードをフォーマットする                                                     |
 | `no build [-o <file>] [-cc <s>] [-target <s>] [<file\|dir>]` | ビルドする (executable を出力)                                                     |
 | `no run [-cc <s>] [-target <s>] [<package\|dir\|file>]`        | ビルドして実行する (パッケージ名/ディレクトリ/ファイル)                             |

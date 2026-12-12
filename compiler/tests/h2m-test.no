@@ -286,9 +286,12 @@ test-s99b-return-mk = () {
     agg = h2m.h2m-new()
     ir = h2m.h2m-lower-program(t, agg, root)
     runner.eq(agg.unsup, 0, 's99b return-mk unsup')
-    runner.eq(ir.contains('define %struct.s0 @f()'), 1, 's99b return sig')
+    runner.eq(ir.contains('define void @f(%struct.s0* %sts1)'), 1, 's99b return sig')
     runner.eq(ir.contains('insertvalue %struct.s0 zeroinitializer'), 1, 's99b mk')
-    runner.eq(ir.contains('ret %struct.s0 %st3'), 1, 's99b ret struct')
+
+    ; s181：单输出结构体走 in-out —— 结果回写到入参指针，函数本身 ret void
+    runner.eq(ir.contains('store %struct.s0 %st4, %struct.s0* %sts1'), 1, 's99b ret struct')
+    runner.eq(ir.contains('ret void'), 1, 's99b ret void')
 }
 
 test-s99b-param-set-return = () {
@@ -300,9 +303,12 @@ test-s99b-param-set-return = () {
     agg = h2m.h2m-new()
     ir = h2m.h2m-lower-program(t, agg, root)
     runner.eq(agg.unsup, 0, 's99b param-set-return unsup')
-    runner.eq(ir.contains('define %struct.s0 @f(%struct.s0 %st1)'), 1, 's99b param+ret sig')
-    runner.eq(ir.contains('insertvalue %struct.s0 %st1, i64 %v4, 1'), 1, 's99b set rebind')
-    runner.eq(ir.contains('ret %struct.s0 %st5'), 1, 's99b ret')
+    runner.eq(ir.contains('define void @f(%struct.s0 %st1, %struct.s0* %sts2)'), 1, 's99b param+ret sig')
+
+    ; 结果是 in-out 槽 ⇒ 读旧值走 load（%st2），不是拿形参 %st1
+    runner.eq(ir.contains('insertvalue %struct.s0 %st2, i64 %v5, 1'), 1, 's99b set rebind')
+    runner.eq(ir.contains('store %struct.s0 %st6, %struct.s0* %sts2'), 1, 's99b ret')
+    runner.eq(ir.contains('ret void'), 1, 's99b ret void')
 }
 
 ; s99c：结构体跨基本块槽（STALLOC / STSTORE / STLOAD）
@@ -344,7 +350,7 @@ test-s99c-param-loop = () {
     agg = h2m.h2m-new()
     ir = h2m.h2m-lower-program(t, agg, root)
     runner.eq(agg.unsup, 0, 's99c param-loop unsup')
-    runner.eq(ir.contains('define %struct.s0 @f(%struct.s0 %st1)'), 1, 's99c param sig')
+    runner.eq(ir.contains('define void @f(%struct.s0 %st1, %struct.s0* %sts2)'), 1, 's99c param sig')
     runner.eq(ir.contains('alloca %struct.s0'), 1, 's99c slot alloca')
 
     ; 形参 incoming 值落槽
@@ -353,7 +359,7 @@ test-s99c-param-loop = () {
     ; 循环内：从槽 load、insertvalue 改 y、store 回槽
     runner.eq(ir.contains('load %struct.s0, %struct.s0* %sts'), 1, 's99c load from slot')
     runner.eq(ir.contains('store %struct.s0 %st'), 1, 's99c store to slot')
-    runner.eq(ir.contains('ret %struct.s0 %st'), 1, 's99c ret')
+    runner.eq(ir.contains('ret void'), 1, 's99c ret')
 }
 
 ; s99d：结构体跨函数调用（mem 模式，含控制流）
@@ -374,13 +380,13 @@ test-s99d-local-call = () {
     runner.eq(agg.unsup, 0, 's99d local-call unsup')
     runner.eq(ir.contains('%struct.s0 = type { i64, i64 }'), 1, 's99d struct decl')
 
-    ; 被调函数按值收/返 struct
-    runner.eq(ir.contains('define %struct.s0 @f(%struct.s0 %st1)'), 1, 's99d callee sig by-value')
-    runner.eq(ir.contains('ret %struct.s0 %st1'), 1, 's99d callee ret by-value')
+    ; 被调函数：输入按值、结果按 in-out 槽（s181）
+    runner.eq(ir.contains('define void @f(%struct.s0 %st1, %struct.s0* %sts2)'), 1, 's99d callee sig by-value')
+    runner.eq(ir.contains('store %struct.s0 %st1, %struct.s0* %sts2'), 1, 's99d callee ret by-value')
 
     ; 调用点：本地 struct 字面量落槽后 load，按值传入 call，call 按值返回
     runner.eq(ir.contains('store %struct.s0 %st'), 1, 's99d store struct to slot')
-    runner.eq(ir.contains('call %struct.s0 @f(%struct.s0 %st'), 1, 's99d call passes struct by value')
+    runner.eq(ir.contains('call void @f(%struct.s0 %st'), 1, 's99d call passes struct by value')
 
     ; 返回后读字段
     runner.eq(ir.contains('extractvalue %struct.s0 %st'), 1, 's99d read fields after call')
@@ -401,7 +407,7 @@ test-s99d-param-call = () {
     runner.eq(ir.contains('store %struct.s0 %st1, %struct.s0* %sts'), 1, 's99d param init slot')
 
     ; 循环后在调用点把形参槽 load 出来按值传给 f
-    runner.eq(ir.contains('call %struct.s0 @f(%struct.s0 %st'), 1, 's99d call passes param struct')
+    runner.eq(ir.contains('call void @f(%struct.s0 %st'), 1, 's99d call passes param struct')
     runner.eq(ir.contains('extractvalue %struct.s0 %st'), 1, 's99d read fields after call')
 }
 
@@ -415,12 +421,12 @@ test-s99d-return-call = () {
     ir = h2m.h2m-lower-program(t, agg, root)
     runner.eq(agg.unsup, 0, 's99d return-call unsup')
 
-    ; 被调按值返 struct
-    runner.eq(ir.contains('define %struct.s0 @mk()'), 1, 's99d mk ret sig')
-    runner.eq(ir.contains('ret %struct.s0 %st'), 1, 's99d mk ret value')
+    ; 被调：结果走 in-out 槽（s181），define void + store 回指针
+    runner.eq(ir.contains('define void @mk(%struct.s0* %sts1)'), 1, 's99d mk ret sig')
+    runner.eq(ir.contains('store %struct.s0 %st4, %struct.s0* %sts1'), 1, 's99d mk ret value')
 
     ; 调用方：call 按值接回 struct → 落槽 → load → insertvalue 改写 y → store 回槽
-    runner.eq(ir.contains('call %struct.s0 @mk()'), 1, 's99d call returns struct')
+    runner.eq(ir.contains('call void @mk(%struct.s0* %sts'), 1, 's99d call returns struct')
     runner.eq(ir.contains('insertvalue %struct.s0 %st'), 1, 's99d caller mutates field')
     runner.eq(ir.contains('extractvalue %struct.s0 %st'), 1, 's99d read fields after mutate')
 }
@@ -550,14 +556,15 @@ test-s99f-vec-field-mk = () {
     runner.eq(ir.contains('%struct.s0 = type { %vec, i64 }'), 1, 's99f vec field decl')
 
     ; 形參：[]i64 形參是 %vec、i64 形參是 i64
-    runner.eq(ir.contains('define %struct.s0 @mk(%vec %vc1, i64 %v2)'), 1, 's99f mk sig')
+    runner.eq(ir.contains('define void @mk(%vec %vc1, i64 %v2, %struct.s0* %sts3)'), 1, 's99f mk sig')
 
     ; MK：vec 欄位在索引 0（insertvalue %vec），i64 欄位在索引 1
     runner.eq(ir.contains('insertvalue %struct.s0 zeroinitializer, %vec %vc1, 0'), 1, 's99f MK vec field at idx 0')
-    runner.eq(ir.contains('insertvalue %struct.s0 %sm0_0, i64 %v2, 1'), 1, 's99f MK i64 field at idx 1')
+    runner.eq(ir.contains('insertvalue %struct.s0 %sm1_0, i64 %v2, 1'), 1, 's99f MK i64 field at idx 1')
 
-    ; 返回含 vec 欄位的結構體（按值）
-    runner.eq(ir.contains('ret %struct.s0 %st3'), 1, 's99f mk ret struct with vec field')
+    ; 返回含 vec 欄位的結構體（s181：in-out 槽寫回 + ret void）
+    runner.eq(ir.contains('store %struct.s0 %st4, %struct.s0* %sts3'), 1, 's99f mk ret struct with vec field')
+    runner.eq(ir.contains('ret void'), 1, 's99f mk ret void')
 }
 
 test-s99f-vec-field-get = () {
@@ -4725,7 +4732,7 @@ test-s99k-return-no-release = () {
     agg = h2m.h2m-new()
     ir = h2m.h2m-lower-program(t, agg, root)
     runner.eq(agg.unsup, 0, 's99k return-no-release unsup')
-    runner.eq(ir.contains('alloca %struct.s0'), 1, 's99k return-no-release mem mode (slot)')
+    runner.eq(ir.contains('define void @f(%struct.s0* %sts1)'), 1, 's99k return-no-release mem mode (slot)')
 
     ; 取得所有權仍發
     runner.eq(ir.contains('call void @nolang_rc_retain(i8* %rp'), 1, 's99k return retain emitted')
@@ -5403,7 +5410,7 @@ test-s110-dot-call-ty = () {
     ; 手填簽名表：mod.fn 回 TY-I64
     sg = h2m.h2m-sigs-new()
     noarg []i64 = []
-    h2m.h2m-sig-add(sg, 'mod.fn', 'mod.fn', TY-I64, noarg, 0)
+    h2m.h2m-sig-add(sg, 'mod.fn', 'mod.fn', TY-I64, noarg, 0, noarg, -1)
     loc = h2m.h2m-lst-new()
     agg = h2m.h2m-new()
 
@@ -7045,7 +7052,7 @@ test-s114-bare-call = () {
     sg = h2m.h2m-sigs-new()
     argt []i64 = []
     argt.push(TY-I64)
-    h2m.h2m-sig-add(sg, 'testmod.fn', 'testmod-fn', TY-I64, argt, 0)
+    h2m.h2m-sig-add(sg, 'testmod.fn', 'testmod-fn', TY-I64, argt, 0, argt, -1)
 
     loc = h2m.h2m-lst-new()
     agg = h2m.h2m-new()
@@ -7071,8 +7078,8 @@ test-s114-bare-call = () {
 
     ; ③ 歧義：兩個模組同名函式 ⇒ femit 反查回 -1（絕不取第一個）
     sg2 = h2m.h2m-sigs-new()
-    h2m.h2m-sig-add(sg2, 'a.dup', 'dup-fn', TY-I64, argt, 0)
-    h2m.h2m-sig-add(sg2, 'b.dup', 'dup-fn', TY-I64, argt, 0)
+    h2m.h2m-sig-add(sg2, 'a.dup', 'dup-fn', TY-I64, argt, 0, argt, -1)
+    h2m.h2m-sig-add(sg2, 'b.dup', 'dup-fn', TY-I64, argt, 0, argt, -1)
     c2 = h2m.h2m-new()
     v2 = h2m.h2m-lower-expr(t, c2, sg2, call)
     runner.eq(c2.unsup > 0, 1, 's114 ambiguous femit still gated')
@@ -8037,6 +8044,122 @@ test-s178-cancelled-async = () {
     runner.eq(ir.contains('= call i64 @nolang_process_cancelled()'), 1, 's178 async.cancelled emits probe')
 }
 
+test-s179-co-block = () {
+
+    ; `co { ... }` 的自举降级 = **就地跑完** + 任务 deadline 作用域（begin/end）。
+    ;   等價性前提（寫在 docs/design/nolang-ipc-task.md）：Go 的 co 在 spawn 點
+    ;   run-until-park（實測 `awy { co { print('CO') } print('BODY') }` ⇒ CO/BODY/TAIL），
+    ;   而自举链没有 ipc ⇒ 块体内不可能出现 park 点 ⇒ 当前可达子集内同序。
+    ;   没有 `#{timeout}` 也要 begin：新任务的 deadline 是 0，不继承外层。
+    src = 'f = () (r i64) {\n    awy {\n        co {\n            print(1)\n        }\n    }\n    r = 0\n}\n'
+    t = ast.make()
+    p = ps.new(src.to-bytes())
+    root = ps.parse(t, p)
+    agg = h2m.h2m-new()
+    ir = h2m.h2m-lower-program(t, agg, root)
+    runner.eq(agg.unsup, 0, 's179 co block lowers clean')
+    runner.eq(ir.contains('= call i64 @nolang_task_begin(i64 %v'), 1, 's179 co block opens a task scope')
+    runner.eq(ir.contains('call void @nolang_task_end(i64 %v'), 1, 's179 co block closes the task scope')
+    jb = ir.index('@nolang_task_begin(')
+    je = ir.index('@nolang_task_end(')
+    jp = ir.index('@print_i64(')
+    runner.eq(jb >= 0 && je > jb, 1, 's179 task_end after task_begin')
+    runner.eq(jp > jb && jp < je, 1, 's179 co body runs inside the task scope')
+}
+
+test-s179-co-timeout = () {
+
+    ; `#{timeout = 40}` 落 ExpressionStatement 槽 0（ps.no）→ 这里 CONST 40 + TASKBEGIN。
+    ;   断言的是**相对顺序**：deadline 必须在块体之前生效，否则块体里的
+    ;   `it.cancelled()` 自旋等不到（与 pr 的 s178 同款语义坑）。
+    src = 'f = () (r i64) {\n    awy {\n        #{timeout = 40}\n        co {\n            print(1)\n        }\n    }\n    r = 0\n}\n'
+    t = ast.make()
+    p = ps.new(src.to-bytes())
+    root = ps.parse(t, p)
+    agg = h2m.h2m-new()
+    ir = h2m.h2m-lower-program(t, agg, root)
+    runner.eq(agg.unsup, 0, 's179 co timeout lowers clean')
+    runner.eq(ir.contains('= add i64 0, 40'), 1, 's179 co timeout materialises the ms')
+    jc = ir.index('= add i64 0, 40')
+    jb = ir.index('@nolang_task_begin(')
+    jp = ir.index('@print_i64(')
+    runner.eq(jc >= 0 && jb > jc, 1, 's179 timeout value before task_begin')
+    runner.eq(jp > jb, 1, 's179 body after task_begin')
+}
+
+test-s179-co-no-timeout = () {
+
+    ; 反向：没有注解时不得凭空冒出 40（否则上面那条会因「无条件发」假绿）。
+    src = 'f = () (r i64) {\n    awy {\n        co {\n            print(1)\n        }\n    }\n    r = 0\n}\n'
+    t = ast.make()
+    p = ps.new(src.to-bytes())
+    root = ps.parse(t, p)
+    agg = h2m.h2m-new()
+    ir = h2m.h2m-lower-program(t, agg, root)
+    runner.eq(agg.unsup, 0, 's179 co without timeout lowers clean')
+    runner.eq(ir.contains('= add i64 0, 40'), 0, 's179 no timeout ⇒ no 40 constant')
+}
+
+test-s179-co-write-out-gate = () {
+
+    ; Go 的 `co { ... }` 把自由量按值**快照**（实测：`x=1; awy { co { x=9 } }`
+    ;   ⇒ Go `after 1`、就地降级 `after 9`）。自举没有型别表、做不了快照 ⇒
+    ;   写块外已登记的名字必须诚实 unsup，而不是产错码。
+    src = 'f = () (r i64) {\n    x = 1\n    awy {\n        co {\n            x = 9\n        }\n    }\n    r = x\n}\n'
+    t = ast.make()
+    p = ps.new(src.to-bytes())
+    root = ps.parse(t, p)
+    agg = h2m.h2m-new()
+    h2m.h2m-lower-program(t, agg, root)
+    runner.gt(agg.unsup, 0, 's179 write to captured name gated')
+}
+
+test-s179-co-own-let = () {
+
+    ; 反面对照：块体**自己**宣告的名字是局部的，不得误杀。
+    ;   🔴 踩过：闸最初用 `c.names` 下标 < cobase 判定，而 mem==1 的扫描阶段会把
+    ;      **整函数**局部量先铺进 c.names ⇒ 块内 let 也判成块外，误杀 4 条。
+    ;      现判据是 AST（h2m-co-declares 找同名 let），本用例钉住它。
+    src = 'f = () (r i64) {\n    awy {\n        co {\n            y = 1\n            y = 2\n            print(y)\n        }\n    }\n    r = 0\n}\n'
+    t = ast.make()
+    p = ps.new(src.to-bytes())
+    root = ps.parse(t, p)
+    agg = h2m.h2m-new()
+    h2m.h2m-lower-program(t, agg, root)
+    runner.eq(agg.unsup, 0, 's179 co-local let is not a write-out')
+}
+
+test-s179-co-return-gate = () {
+
+    ; 块体内 `return`：Go 里块体是独立函数（提前结束这个任务）；就地降级下它会从
+    ;   **外层函数**返回 ⇒ 语句分岔。与 pr 的 term-gate 同款（ctx.nterm 前后比对）。
+    src = 'f = () (r i64) {\n    awy {\n        co {\n            return\n        }\n    }\n    r = 0\n}\n'
+    t = ast.make()
+    p = ps.new(src.to-bytes())
+    root = ps.parse(t, p)
+    agg = h2m.h2m-new()
+    h2m.h2m-lower-program(t, agg, root)
+    runner.gt(agg.unsup, 0, 's179 terminator in co body gated')
+}
+
+test-s179-co-call = () {
+
+    ; 调用形态 `co w()`：参数在 spawn 点求值、输出参数写穿（同一地址空间，无快照），
+    ;   直接发调用即可；deadline 仍必须先于被调函数写下。
+    src = 'w = () () {\n    print(1)\n}\nf = () (r i64) {\n    awy {\n        co w()\n    }\n    r = 0\n}\n'
+    t = ast.make()
+    p = ps.new(src.to-bytes())
+    root = ps.parse(t, p)
+    agg = h2m.h2m-new()
+    ir = h2m.h2m-lower-program(t, agg, root)
+    runner.eq(agg.unsup, 0, 's179 co call lowers clean')
+    runner.eq(ir.contains('= call i64 @w()'), 1, 's179 co call invokes the callee')
+    jb = ir.index('@nolang_task_begin(')
+    jc = ir.index('= call i64 @w()')
+    runner.eq(jb >= 0 && jc > jb, 1, 's179 task_begin before the callee runs')
+    runner.eq(ir.contains('call void @nolang_task_end(i64 %v'), 1, 's179 co call closes the task scope')
+}
+
 test-s158-strpref()
 test-s158-strsuff()
 test-s158-strctns()
@@ -8076,6 +8199,205 @@ test-s178-pr-no-timeout()
 test-s178-timeout-not-on-pr()
 test-s178-cancelled-it()
 test-s178-cancelled-async()
+test-s179-co-block()
+test-s179-co-timeout()
+test-s179-co-no-timeout()
+test-s179-co-write-out-gate()
+test-s179-co-own-let()
+test-s179-co-return-gate()
+test-s179-co-call()
+
+; s180：`net` 級 host builtin 與 `pr` 的義務 ①（子進程清場）。
+;
+;   自举链没有 std 签名表，`net.socketpair-dgram` / `net.close` 只能在 h2m 单点认领；
+;   而 `pr` 义务 ①（关掉继承来的端点）在自举侧只能「全关」（算不出 keep，见
+;   h2m-emit-fd-reset 的长注释）。这一组用例钉的就是这两件事的**形状**：
+;   两结果必须背靠背、两颗 fd 必须各绑各的目标、清场必须落在 fork 之后与执行体之前。
+
+test-s180-spair-bind = () {
+
+    ; `a, b = net.socketpair-dgram()` —— 自举链里唯一一个「两结果且不是回传结构体」
+    ;   的呼叫（libc 给两个 out 参数）。两条 op 必须**背靠背**：对端走 runtime 的
+    ;   暂存槽，中间插一条 A 就被覆盖；挂反了在 stdout 上完全看不出来（两个 fd 都有效）。
+    src = 'f = () {\n    a, b = net.socketpair-dgram()\n    print(a)\n    print(b)\n}\n'
+    t = ast.make()
+    p = ps.new(src.to-bytes())
+    root = ps.parse(t, p)
+    agg = h2m.h2m-new()
+    ir = h2m.h2m-lower-program(t, agg, root)
+    runner.eq(agg.unsup, 0, 's180 spair lowers clean')
+    runner.eq(ir.contains('= call i64 @nolang_ios_spair_a()'), 1, 's180 spair a emitted')
+    runner.eq(ir.contains('= call i64 @nolang_ios_spair_b()'), 1, 's180 spair b emitted')
+    ja = ir.index('@nolang_ios_spair_a()')
+    jb = ir.index('@nolang_ios_spair_b()')
+    runner.eq(ja > 0 && jb > ja, 1, 's180 spair a strictly before b (背靠背契约)')
+    runner.eq(ir.contains('call void @print_i64(i64 %v1)\n'), 1, 's180 first target takes fd a')
+    runner.eq(ir.contains('call void @print_i64(i64 %v2)\n'), 1, 's180 second target takes fd b')
+}
+
+test-s180-net-close = () {
+
+    ; `net.close(fd)` —— 单参、i64 结果；helper 内先注销登记再 close(2)。
+    src = 'f = () (k i64) {\n    k = net.close(3)\n}\n'
+    t = ast.make()
+    p = ps.new(src.to-bytes())
+    root = ps.parse(t, p)
+    agg = h2m.h2m-new()
+    ir = h2m.h2m-lower-program(t, agg, root)
+    runner.eq(agg.unsup, 0, 's180 net.close lowers clean')
+    runner.eq(ir.contains('= call i64 @nolang_ios_close(i64 %v'), 1, 's180 net.close emitted')
+}
+
+test-s180-pr-child-reset = () {
+
+    ; 义务 ①（块形态）：清场必须落在 **fork 之后 / 执行体之前 / _exit 之前**。
+    ;   顺序就是语义 —— 写在 fork 之前，子进程执行的是父侧那份登记表副本；
+    ;   写在 _exit 之后不可达。
+    src = 'f = () (r i64) {\n    awy {\n        pr {\n            print(1)\n        }\n    }\n    r = 0\n}\n'
+    t = ast.make()
+    p = ps.new(src.to-bytes())
+    root = ps.parse(t, p)
+    agg = h2m.h2m-new()
+    ir = h2m.h2m-lower-program(t, agg, root)
+    runner.eq(agg.unsup, 0, 's180 pr block lowers clean')
+    runner.eq(ir.contains('@nolang_ios_close_all()'), 1, 's180 child reset emitted')
+    jf = ir.index('@nolang_process_fork()')
+    jc = ir.index('@nolang_ios_close_all()')
+    je = ir.index('@nolang_process_exit(')
+    runner.eq(jc > jf, 1, 's180 child reset after fork')
+    runner.eq(je > jc, 1, 's180 child reset before child exits')
+}
+
+test-s180-pr-child-reset-call = () {
+
+    ; 义务 ①（调用形态）：清场必须在**被调函数之前** —— 否则子进程拿着已关闭的
+    ;   fd 进 callee，症状是「子进程里一切 io 都 EBADF」而父侧完全正常。
+    src = 'w = () () {\n    print(1)\n}\nf = () (r i64) {\n    awy {\n        pr w()\n    }\n    r = 0\n}\n'
+    t = ast.make()
+    p = ps.new(src.to-bytes())
+    root = ps.parse(t, p)
+    agg = h2m.h2m-new()
+    ir = h2m.h2m-lower-program(t, agg, root)
+    runner.eq(agg.unsup, 0, 's180 pr call lowers clean')
+    runner.eq(ir.contains('@nolang_ios_close_all()'), 1, 's180 child reset emitted (call form)')
+    jc = ir.index('@nolang_ios_close_all()')
+
+    ; ⚠️ 必须找**调用点** `call i64 @w(` 而不是 `@w(`：后者第一次出现是 `define i64 @w()`
+    ;   函数定义，位于整个模块最前面 —— 拿它比顺序会恒判「清场在后」（实测这条当场红）。
+    ;   也别写 `call void @w(`：`w` 带 r 结果参数（Go 的隐式返回值），发射的是 i64。
+    jw = ir.index('call i64 @w(')
+    runner.eq(jw > jc, 1, 's180 child reset before callee')
+}
+
+test-s180-spair-single-gate = () {
+
+    ; 两结果放不进一颗值 ⇒ 单值位置必须**诚实 unsup**，不是「拿第一颗凑数」。
+    ;   凑数的后果是静默泄漏另一颗 fd，而且调用方以为拿到了「那个端点」。
+    src = 'f = () {\n    k = net.socketpair-dgram()\n    print(k)\n}\n'
+    t = ast.make()
+    p = ps.new(src.to-bytes())
+    root = ps.parse(t, p)
+    agg = h2m.h2m-new()
+    ir = h2m.h2m-lower-program(t, agg, root)
+    runner.eq(agg.unsup > 0, 1, 's180 spair in single-value position is unsup')
+    runner.eq(ir.contains('@nolang_ios_spair'), 0, 's180 spair not emitted in single-value position')
+}
+
+test-s180-net-shadow-gate = () {
+
+    ; 局部同名遮蔽：`net` 是 i64 变量时 `net.close(x)` 是**值方法**调用，不是模块调用。
+    ;   认领守卫里那句 `h2m-name-find(c, rn) < 0` 就是为这个存在的。
+    src = 'f = () {\n    net = 1\n    k = net.close(net)\n    print(k)\n}\n'
+    t = ast.make()
+    p = ps.new(src.to-bytes())
+    root = ps.parse(t, p)
+    agg = h2m.h2m-new()
+    ir = h2m.h2m-lower-program(t, agg, root)
+    runner.eq(ir.contains('@nolang_ios_close'), 0, 's180 shadowed net is not the module')
+}
+
+test-s180-spair-bind()
+test-s180-net-close()
+test-s180-pr-child-reset()
+test-s180-pr-child-reset-call()
+test-s180-spair-single-gate()
+test-s180-net-shadow-gate()
+
+; s181：in-out 结果参数 ABI（单输出结构体）——callee `define void` + 末位指针形参，
+;   调用点末实参是【目标槽的地址】。三件事必须一起成立，缺一件就是静默错码：
+;     ① 赋值目标在 mem==1 下【已有槽】⇒ 直接把那颗槽传进去（不另开临时槽，
+;        否则 callee 写的是临时槽、调用方后续读的是自己的槽 —— 值丢了）；
+;     ② 调用后 STLOAD 出来的值与 `store` 的是同一颗槽；
+;     ③ 函数以 `ret void` 收尾（发 `ret %struct.s0` 的旧 ABI 会让 LLVM 拒收）。
+test-s181-inout-slot = () {
+    src = 'Point {\n    x i64\n    y i64\n}\n\nmk = () (r Point) {\n    r = Point { x: 5, y: 7 }\n}\n\ng = () (z i64) {\n    n = 0\n    (n < 3) {\n        n = n + 1\n    }\n    s = mk()\n    z = s.x\n}\n'
+    t = ast.make()
+    b = src.to-bytes()
+    p = ps.new(b)
+    root = ps.parse(t, p)
+    agg = h2m.h2m-new()
+    ir = h2m.h2m-lower-program(t, agg, root)
+    runner.eq(agg.unsup, 0, 's181 inout-slot unsup')
+
+    ; ③ callee：define void + 指针形参 + ret void
+    runner.eq(ir.contains('define void @mk(%struct.s0* %sts1)'), 1, 's181 callee define void')
+    runner.eq(ir.contains('ret void'), 1, 's181 callee ret void')
+
+    ; ① 调用点末实参是槽地址（%sts<槽>），不是结构体值（%st）
+    runner.eq(ir.contains('call void @mk(%struct.s0* %sts'), 1, 's181 call passes slot address')
+
+    ; ② 该槽就是赋值目标的后备槽：call 之后立刻从【同一颗槽】load（%sts3 在 s 的槽上）
+    runner.eq(ir.contains('call void @mk(%struct.s0* %sts3)'), 1, 's181 call targets the local slot')
+    runner.eq(ir.contains('%st14 = load %struct.s0, %struct.s0* %sts3'), 1, 's181 result loaded from the same slot')
+}
+
+test-s181-inout-slot()
+
+; s182：多输出的结果槽 ABI。
+;   Go 权威对多输出是「每个输出各一颗指针形参」；SHS 只能分两档：
+;     · 非结构体输出 ≤ 1 ⇒ hybrid：结构体输出各一颗 `%struct.sN*`，那唯一的标量仍作回值；
+;     · 非结构体输出 ≥ 2 ⇒ 只能维持 `__mr__` 聚合回传（多个标量没法只留一个回值）。
+;   ⚠️ 这三条形状断言是「c 移进输出参数组」的前置证据：callee 的 define 头、调用点的
+;      槽实参、回值型别三处任一错位都只在 LLVM 层炸（h2m-test 抓不到行为）。
+test-s182-multi-inout = () {
+
+    ; ① hybrid：`(p Point, v i64)` ⇒ define i64 + 末尾一颗指针形参
+    src = 'Point {\n    x i64\n    y i64\n}\n\nmk2 = (k i64) (p Point, v i64) {\n    p.x = k\n    v = k\n}\n\ng = (k i64) (z i64) {\n    a = Point { x: 7, y: 7 }\n    b = 0\n    n = 0\n    (n < 3) {\n        a, b = mk2(k)\n        n = n + 1\n    }\n    z = a.x\n}\n'
+    t = ast.make()
+    p = ps.new(src.to-bytes())
+    root = ps.parse(t, p)
+    agg = h2m.h2m-new()
+    ir = h2m.h2m-lower-program(t, agg, root)
+    runner.eq(agg.unsup, 0, 's182 hybrid unsup')
+    runner.eq(ir.contains('define i64 @mk2(i64 %v1, %struct.s0* %sts2)'), 1, 's182 hybrid callee keeps the scalar as ret and takes the slot')
+    runner.eq(ir.contains('call i64 @mk2(i64'), 1, 's182 hybrid call returns the scalar')
+    runner.eq(ir.contains('call void @mk2'), 0, 's182 hybrid call is not void')
+
+    ; ② 全部输出都是结构体 ⇒ define void + 逐输出一颗指针形参（与单输出 in-out 同形）
+    src2 = 'Point {\n    x i64\n    y i64\n}\n\nmk3 = (k i64) (p Point, q Point) {\n    p.x = k\n    q.y = k\n}\n\ng = (k i64) (z i64) {\n    a = Point { x: 7, y: 7 }\n    c = Point { x: 8, y: 8 }\n    a, c = mk3(k)\n    z = a.x\n}\n'
+    t2 = ast.make()
+    p2 = ps.new(src2.to-bytes())
+    root2 = ps.parse(t2, p2)
+    agg2 = h2m.h2m-new()
+    ir2 = h2m.h2m-lower-program(t2, agg2, root2)
+    runner.eq(agg2.unsup, 0, 's182 all-struct unsup')
+    runner.eq(ir2.contains('define void @mk3(i64 %v1, %struct.s0* %sts2, %struct.s0* %sts3)'), 1, 's182 all-struct callee takes one slot per output')
+    runner.eq(ir2.contains('call void @mk3(i64'), 1, 's182 all-struct call is void and passes slots')
+    runner.eq(ir2.contains('ret void'), 1, 's182 all-struct callee returns void')
+
+    ; ③ 两个标量输出 ⇒ 只能走 __mr__ 聚合回传（回归钉：这条不能被上面的改动带偏）
+    src3 = 'two = () (a i64, b i64) {\n    a = 1\n    b = 2\n}\n\ng = (k i64) (z i64) {\n    x = 0\n    y = 0\n    x, y = two()\n    z = x\n}\n'
+    t3 = ast.make()
+    p3 = ps.new(src3.to-bytes())
+    root3 = ps.parse(t3, p3)
+    agg3 = h2m.h2m-new()
+    ir3 = h2m.h2m-lower-program(t3, agg3, root3)
+    runner.eq(agg3.unsup, 0, 's182 aggregate unsup')
+    runner.eq(ir3.contains('define %struct.s0 @two()'), 1, 's182 two scalars still aggregate')
+    runner.eq(ir3.contains('call %struct.s0 @two()'), 1, 's182 two scalars still called as aggregate')
+}
+
+test-s182-multi-inout()
 
 runner.summary()
 f = runner.failed-count()

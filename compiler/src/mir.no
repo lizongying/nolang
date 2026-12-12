@@ -84,6 +84,24 @@ TY-SVEC-BASE = 8
 ;      型别声明（具名型别模块内唯一，见 §11 B10）。
 TY-STRUCT-BASE = 100
 
+; s181：结构体【指针】型别码 = TY-PTR-BASE − sid（sid >= 0 ⇒ 码恒 <= TY-PTR-BASE）。
+;   动机：结果参数要成为 Go 那样的「可写借用」（in-out）——callee 的形参必须是调用方槽的
+;   指针（`%struct.sN* %sts<k>`），而 SHS 的型别码全是非负（0..7 具名 / 8..99 SVEC /
+;   100+ 结构体值），**没有空档**可再编进一个 id。取负区当独立命名空间：
+;     · 所有既存判据 `ty >= TY-STRUCT-BASE` / `ty >= TY-SVEC-BASE && ty < TY-STRUCT-BASE`
+;       对负数**天然不命中** ⇒ 不必回头给几十处加下界保护（这是选负区的唯一理由）。
+;     · 判据一律写 `ty <= TY-PTR-BASE`（负数区间向上取）。
+;   ⚠️ 值前缀 `%sts<id>`（结构体**槽**命名空间，与结构体**值** `%st<id>` 区分）；型别名
+;      `%struct.s<sid>*`。两者都靠这一个整数推出来，与 TY-STRUCT-BASE 同构。
+;   ⚠️ 目前只有「单个结构体结果参数」会生成此型别（h2m-func-sig 的 in-out 臂）。
+TY-PTR-BASE = -1000
+
+; s181：void 返回型别占位码。仅作「in-out 结果参数函数」的返回型别：它的结果参数已变成
+;   调用方槽的指针形参（见 TY-PTR-BASE），函数本身不再有返回值 ⇒ `define void` + `ret void`。
+;   ⚠️ 取 -1 而非 0：0 是 TY-I64，会让 define 退化成 `define i64`（静默错 ABI）。
+;   ⚠️ 与指针区（<= TY-PTR-BASE）不相交，故 `t <= TY-PTR-BASE` 判据不会误命中它。
+TY-VOID = -1
+
 OP-CONST = 0
 OP-ADD = 1
 OP-SUB = 2
@@ -891,3 +909,42 @@ OP-TASKBEGIN = 135
 ; OP-TASKEND：任務級 deadline 的**還原** —— 無結果（dst 恒 0），x = begin 回的舊值 id。
 ;   發 call void @nolang_task_end(i64 %v<x>)。
 OP-TASKEND = 136
+
+; OP-IOSPAIRA / OP-IOSPAIRB：`net.socketpair-dgram()` 的兩半（s180）。
+;   為什麼拆兩半：`socketpair(2)` 一次給兩個 fd，而自舉 MIR 的每條 op 只有一顆 dst；
+;   「多結果」在自舉鏈裡是靠「回傳結構體 + 逐欄 STRUCT-GET」實現的（見
+;   h2m-lower-multi-assign），libc 級 builtin 回不了結構體 ⇒ 一條 op 交不出兩顆 fd。
+;   故拆成背靠背兩條：
+;     A：呼 socketpair 建對，把兩個 fd **登記**進 runtime 表（義務 ① 的資料源），
+;        對端存進 runtime 靜態槽，dst = 本端；
+;     B：dst = 靜態槽裡的值，槽清 -1（沒有 A 在前時回 -1）。
+;   ⚠️ 契約：A 與 B 必須**緊鄰**發，中間不得插第二條 A（對端槽會被覆蓋）。
+;      自舉側只有 h2m-lower-multi-assign 的 spair 分支發這兩條，天然背靠背。
+OP-IOSPAIRA = 137
+
+; OP-IOSPAIRB：見上。dst = 對端 fd。
+OP-IOSPAIRB = 138
+
+; OP-IOCLOSE：`net.close(fd)` —— dst = 0 成功 / -1 失敗；x = fd 的 i64 值 id。
+;   先把 fd 從 runtime 登記表移除，再 close(2)：fd 號會被內核復用（關掉 5 之後
+;   新開的文件可能又拿到 5），表裡留著舊值，`pr` 子進程清場時就會關掉無辜的東西。
+OP-IOCLOSE = 139
+
+; OP-FDCLOSEALL：`pr` 子進程的**義務 ①** —— 關掉登記表裡所有 fd 並清空表，
+;   dst = 真的關掉了幾個。無運算元。
+;   由 h2m-lower-process-spawn 發在**子進程分支**（fork 之後、執行體之前），
+;   對應 Go 的 `ipc.child-reset(keep)`，keep 為空的情形（見下方 pr 註釋的取捨）。
+OP-FDCLOSEALL = 140
+
+; s181：OP-CALL-OUT —— 结果参数是 in-out（callee 侧 `define void`，形参是调用方槽的指针）。
+;   a = 普通实参在侧池 args 的基址、bs[k] = 普通实参个数（与 OP-CALL 同口径）；
+;   dst = 【目标变量槽 id】——cg 把它渲染成 %sts<id>，作为**最后一个实参**传地址；
+;   cty[k] = 指针型别（TY-PTR-BASE − 结构体 id）⇒ 形参型别 `%struct.sN*`；
+;   syms[k] = 被调函数名。无返回值（cg 不发 `= call`，也不算 dst 的值）。
+;   ⚠️ 为什么单立一个 op 而不复用 OP-CALL：CALL 的实参一律按 vty[值 id] 取型别、渲染成**值名**；
+;      而这里末参必须渲染成**槽名** %sts<槽id>、型别取自形参而非值。塞进 CALL 会让 cg 同时判
+;      三件事（dst==0 / 末参特殊 / 名字空间），比独立 op 更容易错，也更难钉测试形状。
+;   ⚠️ 为什么指向目标是「槽 id」而不是「值 id」：结构体局部量在 entry 必有一块 alloca
+;      （h2m-slot-decl 的 OP-STALLOC，与 mem 无关）⇒ 槽恒存在；而值 id 在 mem==0 下只是
+;      SSA 名，没有可传的地址。
+OP-CALL-OUT = 141

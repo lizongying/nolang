@@ -23,7 +23,7 @@ pow = (x f64, y f64) (r f64)
 | node / bun / deno     | `#{c}` extern present **and** `compiler.link-libs` set → FFI      |
 | browser               | WASM — requires a `wasm = '<specifier>'` annotation               |
 
-`compiler.link-libs: ["m"]` (from `package.jsonc`) tells the generator which
+`compiler.link-libs: ["m"]` (from `package.noml`) tells the generator which
 library koffi should load; on Linux that becomes `libm.so`, on macOS
 `libm.dylib`, on Windows `libm.dll`.
 

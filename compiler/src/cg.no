@@ -144,6 +144,10 @@ cg-ty-name = (t i64) (s str) {
 ; s: 結果字串
 cg-val-prefix = (t i64) (s str) {
     s = '%v'
+
+    ; s181：结构体指针（in-out 结果参数）——实参就是调用方的槽自身，故走【槽】命名空间
+    ;   %sts<id>（结构体值 %st<id> 是 SSA 值，两者必须分开）。码在负区，须先判。
+    t <= TY-PTR-BASE -> s = '%sts'
     t == TY-STR -> s = '%sv'
     t == TY-VEC -> s = '%vc'
 
@@ -560,12 +564,20 @@ cg-emit-cfg-t = (name str, retty i64, nargs i64, ptyps []i64, vty []i64, cty []i
         }
         op == OP-CALL -> {
             rt = cty[k]
-            b.push('\t')
-            b.push(cg-val-prefix(rt))
-            b.push(d.to-str())
-            b.push(' = call ')
-            b.push(cg-ty-name(rt))
-            b.push(' @')
+
+            ; s181：dst == 0 ⇒ void 调用（in-out 结果参数把「返回值」换成了调用方槽的指针形参，
+            ;   callee 侧是 define void）。其余形态与旧路径逐字相同。
+            d == 0 -> {
+                b.push('\tcall void @')
+            }
+            d != 0 -> {
+                b.push('\t')
+                b.push(cg-val-prefix(rt))
+                b.push(d.to-str())
+                b.push(' = call ')
+                b.push(cg-ty-name(rt))
+                b.push(' @')
+            }
             b.push(ix.at-s(syms, k))
             b.push('(')
 
@@ -587,6 +599,65 @@ cg-emit-cfg-t = (name str, retty i64, nargs i64, ptyps []i64, vty []i64, cty []i
                 b.push(q.to-str())
 
                 j = ix.inc(j)
+            }
+            b.push(')\n')
+        }
+        op == OP-CALL-OUT -> {
+
+            ; s181/s182：结果槽调用 —— `%r = call <rt> @f(普通实参…, %struct.sN* %sts<槽>…)`。
+            ;   dst = 回值 id（0 ⇒ `call void`，单输出 in-out / 全部输出都是槽）；
+            ;   bs[k] = **普通实参**个数（args 池前缀）；cty[k] = **槽**个数。
+            ;   为什么是两个数而不是一个：槽与值共用 args 池、槽排在值之后，
+            ;   「从哪开始是槽」必须单独给出（回值型别看 vty[dst]，不再占用 cty）。
+            ;   槽的 pointee 取 vty[槽 id] —— h2m 的 OP-STALLOC 把结构体码登记在该 id 上。
+            ;   ⚠️ 槽名恒为 %sts<槽 id>（结构体槽命名空间），与值 %st / %v 分开。
+            nsx = cty[k]
+            d == 0 -> b.push('\tcall void @')
+            d != 0 -> {
+                b.push('\t')
+                b.push(cg-val-prefix(ix.at-i(vty, d)))
+                b.push(d.to-str())
+                b.push(' = call ')
+                b.push(cg-ty-name(ix.at-i(vty, d)))
+                b.push(' @')
+            }
+            b.push(ix.at-s(syms, k))
+            b.push('(')
+
+            ; 普通实参：从侧池 args 取 y = bs[k] 个（与 OP-CALL 逐字同构）
+            nv = bs[k]
+            j = 0
+            (j < nv) {
+                j > 0 -> b.push(', ')
+                q = args[x + j]: {
+                    ok -> it
+
+                    -> _
+                }
+                at = vty[q]
+                b.push(cg-ty-name(at))
+                b.push(' ')
+                b.push(cg-val-prefix(at))
+                b.push(q.to-str())
+
+                j = ix.inc(j)
+            }
+
+            ; 结果槽：紧接普通实参之后，共 nsx 颗
+            tq = 0
+            (tq < nsx) {
+                nv > 0 || tq > 0 -> b.push(', ')
+                sl = args[x + nv + tq]: {
+                    ok -> it
+
+                    -> _
+                }
+                st = ix.at-i(vty, sl)
+                b.push(cg-ty-name(st))
+                b.push('* %sts')
+                b.push(sl.to-str())
+
+                tq = ix.inc(tq)
             }
             b.push(')\n')
         }
@@ -2498,6 +2569,40 @@ cg-emit-cfg-t = (name str, retty i64, nargs i64, ptyps []i64, vty []i64, cty []i
             b.push(x.to-str())
             b.push(')\n')
         }
+        op == OP-IOSPAIRA -> {
+
+            ; s180：`net.socketpair-dgram()` 的本端 —— dst = fd；无运算元。
+            ;   helper 内呼 socketpair 建对、登记两颗 fd、把对端存进暂存槽
+            ;   （契约见 mir.no 的 OP-IOSPAIRA：本条与 IOSPAIRB 必须背靠背）。
+            b.push('\t%v')
+            b.push(d.to-str())
+            b.push(' = call i64 @nolang_ios_spair_a()\n')
+        }
+        op == OP-IOSPAIRB -> {
+
+            ; s180：对端 —— dst = 暂存槽里的 fd（清槽）；无运算元。
+            b.push('\t%v')
+            b.push(d.to-str())
+            b.push(' = call i64 @nolang_ios_spair_b()\n')
+        }
+        op == OP-IOCLOSE -> {
+
+            ; s180：`net.close(fd)` —— dst = 0/-1；x = fd 的 i64 值 id。
+            ;   helper 内先注销登记再 close(2)（fd 号会被内核复用，留着会关错东西）。
+            b.push('\t%v')
+            b.push(d.to-str())
+            b.push(' = call i64 @nolang_ios_close(i64 %v')
+            b.push(x.to-str())
+            b.push(')\n')
+        }
+        op == OP-FDCLOSEALL -> {
+
+            ; s180：`pr` 子进程的义务 ① —— dst = 关掉了几颗；无运算元。
+            ;   发在**子进程分支**（fork 之后、执行体之前），见 h2m-lower-process-spawn。
+            b.push('\t%v')
+            b.push(d.to-str())
+            b.push(' = call i64 @nolang_ios_close_all()\n')
+        }
         op == OP-FSISFILE -> {
 
             ; s170：fs.is-file(p) —— dst = i64 布林；x = 路徑 str 值 id。
@@ -3166,12 +3271,19 @@ cg-emit-cfg-t = (name str, retty i64, nargs i64, ptyps []i64, vty []i64, cty []i
             b.push(')\n')
         }
         op == OP-RET -> {
-            b.push('\tret ')
-            b.push(cg-ty-name(retty))
-            b.push(' ')
-            b.push(cg-val-prefix(retty))
-            b.push(x.to-str())
-            b.push('\n')
+
+            ; s181：void 返回（in-out 结果参数函数）——结果已经写进调用方槽，裸 ret void。
+            retty == TY-VOID -> {
+                b.push('\tret void\n')
+            }
+            retty != TY-VOID -> {
+                b.push('\tret ')
+                b.push(cg-ty-name(retty))
+                b.push(' ')
+                b.push(cg-val-prefix(retty))
+                b.push(x.to-str())
+                b.push('\n')
+            }
         }
     }
     b.push('}\n')

@@ -184,6 +184,19 @@ drv.cmd-ast = () (code i64) {
     t = ast.make()
     p = ps.new(src)
     root = ps.parse(t, p)
+
+    ; s183-d：旁路計數探針（NOC_COUNT 非空才印；走 stderr，不動 stdout 的 dump 對拍）。
+    cset = false
+    ce = os.get-env('NOC_COUNT')
+    ce: {
+        ok(v) -> {
+            v != '' -> cset = true
+        }
+
+        -> _
+    }
+    cset -> eprint(ps.cnt-dump(p))
+
     ; s161：對齊 oracle `no ast` 的失敗語意——ctl 有語法錯時 **stdout 空的**、
     ;   rc=1，逐條 `Parse error: <file>:line L, column C: msg [code]` 走 stderr。
     ;   此前 SUT 不論收集了幾條 ps 錯誤都照印 AST、rc 恆 0 ⇒ c0grp1aa 等檢查
@@ -1126,7 +1139,7 @@ drv.pkg-sigs = (path str) (sg h2m-sigs) {
             kid = ast.kid-at(t, base + k)
             kk = ast.nd-at(t, kid)
             kk.kind == asp.K-FUNCTION-DEFINITION -> {
-                nm, rt, ap, bd = h2m-func-sig(t, agg, kid)
+                nm, rt, ap, bd, ot, mc = h2m-func-sig(t, agg, kid)
                 bd == 0 -> {
 
                     ; 模組源碼函式名慣例不一致：有的帶 `mod.` 點號前綴（drv.build-package / ps.parse /
@@ -1155,7 +1168,7 @@ drv.pkg-sigs = (path str) (sg h2m-sigs) {
                         }
                     }
                     key = mod - '.' - short
-                    h2m-sig-find(sg, key) < 0 -> h2m-sig-add(sg, key, nm, rt, ap, h2m-def-is-method(t, kid))
+                    h2m-sig-find(sg, key) < 0 -> h2m-sig-add(sg, key, nm, rt, ap, h2m-def-is-method(t, kid), ot, mc)
                 }
             }
 
@@ -1196,8 +1209,54 @@ drv.pkg-sigs = (path str) (sg h2m-sigs) {
 ;      診斷量測（emit-cov）路徑須傳 false，否則缺碼包的覆蓋日誌將無從取得。
 ;   ⚠️ s153 層 1：strict 為既有呼叫端（測試 / 量測）保留原行為（預設_false 語意），
 ;      新接入的 drv.build-pkg-to 傳 true。
+
+; s183-j：階段計時閘（NOC_STAGE 非空才為 1）。走 stderr，不污染 stdout 的 IR/dump。
+;   on: 是否開啟
+drv.stage-on = () (on bool) {
+    on = false
+    e = os.get-env('NOC_STAGE')
+    e: {
+        ok(v) -> {
+            v != '' -> on = true
+        }
+
+        -> _
+    }
+}
+
+; s183-j：納秒差 → 毫秒（整數除法）。相減可能溢出 ⇒ 兩段都得解包。
+;   a: 起點（ns）
+;   b: 終點（ns）
+;   v: 毫秒
+drv.ns-ms = (a i64, b i64) (v i64) {
+    d = b - a: {
+        ok -> it
+
+        -> 0
+    }
+    v = d / 1000000: {
+        ok -> it
+
+        -> 0
+    }
+}
+
+; s183-l：納秒值 → 毫秒（單值換算）。h2m 側計時字段一律累加 ns（逐段毫秒截斷會丟 24%，
+;   見 h2m.h2m-ns-diff 注），只在打印時除一次。
+;   ns: 納秒累計
+;   v: 毫秒
+drv.ns-ms-of = (ns i64) (v i64) {
+    v = ns / 1000000: {
+        ok -> it
+
+        -> 0
+    }
+}
+
 drv.pkg-ll = (path str, emit-cov bool, strict bool) (r str) {
     r = ''
+    stg = drv.stage-on()
+    ts0 = os.now-ns()
     agg h2m-ctx = h2m.h2m-new()
     pkg = drv.build-package(path)
     v_body0 = pkg.slice-bytes(1, pkg.len-bytes()).to-str()
@@ -1209,6 +1268,7 @@ drv.pkg-ll = (path str, emit-cov bool, strict bool) (r str) {
     }
     files = drv.pkg-split(body0)
     nfiles = files.len()
+    ts1 = os.now-ns()
 
     ; pass 1：全模組 struct 登記進共享 agg，逐模組用自身 t 解欄位型別（避免跨 AST 讀錯節點）
     k = 0
@@ -1237,6 +1297,7 @@ drv.pkg-ll = (path str, emit-cov bool, strict bool) (r str) {
     }
 
     ; pass 2：逐模組 emit 各函式（入口額外合成 main），body 串接
+    ts2 = os.now-ns()
     body = ''
 
     ; 发射闭包用的分片表：parts[i] 与 pnames[i] 一一对应，且与 agg.cgf[i]/agg.cgb[i] 同序
@@ -1268,7 +1329,7 @@ drv.pkg-ll = (path str, emit-cov bool, strict bool) (r str) {
             kid = ast.kid-at(t, base + m)
             kd = ast.nd-at(t, kid)
             kd.kind == asp.K-FUNCTION-DEFINITION -> {
-                nm, rt, ap, bd = h2m-func-sig(t, agg, kid)
+                nm, rt, ap, bd, ot, mc = h2m-func-sig(t, agg, kid)
                 bd == 0 -> {
 
                     ; 與 drv.pkg-sigs 同口径：key = mod.short（剝 module 前綴後重組），
@@ -1295,7 +1356,7 @@ drv.pkg-ll = (path str, emit-cov bool, strict bool) (r str) {
                         }
                     }
                     key = mod - '.' - short
-                    h2m-sig-find(sg, key) < 0 -> h2m-sig-add(sg, key, nm, rt, ap, h2m-def-is-method(t, kid))
+                    h2m-sig-find(sg, key) < 0 -> h2m-sig-add(sg, key, nm, rt, ap, h2m-def-is-method(t, kid), ot, mc)
                 }
             }
 
@@ -1315,12 +1376,16 @@ drv.pkg-ll = (path str, emit-cov bool, strict bool) (r str) {
 
     ; 全域結構體宣告一次（§11 B10 唯一裝配點，多模組不可分散 emit 否則 redefinition）；
     ;   ⚠️ 必須排在上列 sg 前置 pass 之後——合成聚合結構體是在該 pass 內才登記的。
+    ts3 = os.now-ns()
     decls = h2m.h2m-struct-decls(agg)
 
     ; s175：[]結構體索引讀的 per-sid 助手（必須排在高域結構體宣告之後——helper 內部
     ;   引用 %struct.s<sid> 作 getelementptr 的型別）。
     decls = decls - cg-runtime.cg-runtime-vec-get-st-ptrs(agg.stfc)
     body = body - decls
+    ts4 = os.now-ns()
+    tp = 0
+    tl = 0
 
     ; 逐模組 emit 各函式（入口額外合成 main），body 串接，用全域 sg 解析跨模組呼叫
     k2 = 0
@@ -1329,7 +1394,19 @@ drv.pkg-ll = (path str, emit-cov bool, strict bool) (r str) {
         src = drv.read-mod(f)
         t = ast.make()
         p = ps.new(src)
+        tp0 = os.now-ns()
         root = ps.parse(t, p)
+        tp1 = os.now-ns()
+        td = tp1 - tp0: {
+            ok -> it
+
+            -> 0
+        }
+        tp = tp + td: {
+            ok -> it
+
+            -> _
+        }
 
         ; 入口模組：合成 main（其餘模組直接用原 Program root）
         target = root
@@ -1342,10 +1419,22 @@ drv.pkg-ll = (path str, emit-cov bool, strict bool) (r str) {
             kid = ast.kid-at(t, tbase + m2)
             kd = ast.nd-at(t, kid)
             kd.kind == asp.K-FUNCTION-DEFINITION -> {
-                nm, _, _, _ = h2m-func-sig(t, agg, kid)
+                nm, _, _, _, _, _ = h2m-func-sig(t, agg, kid)
                 key = ':' - nm - ':'
                 emitted.contains(key) == false -> {
+                    tl0 = os.now-ns()
                     one = h2m-lower-func(t, agg, sg, kid)
+                    tl1 = os.now-ns()
+                    td2 = tl1 - tl0: {
+                        ok -> it
+
+                        -> 0
+                    }
+                    tl = tl + td2: {
+                        ok -> it
+
+                        -> _
+                    }
                     one != '' -> {
 
                         ; 只有【真正产码】的函数进 parts/pnames（与 agg.cgf 只记成功者严格同序同长）；
@@ -1362,6 +1451,7 @@ drv.pkg-ll = (path str, emit-cov bool, strict bool) (r str) {
 
         k2 = ix.inc(k2)
     }
+    ts5 = os.now-ns()
 
     ; ── 发射闭包（切片 6 ② 前置）：剔除「引用了未发射函数」的函数 ──────────────
     ;   动机：签名闸门只看【签名】，函数体内仍可能有 unsup ⇒ 被调方不产码；
@@ -1427,7 +1517,13 @@ drv.pkg-ll = (path str, emit-cov bool, strict bool) (r str) {
 
         ji = ix.inc(ji)
     }
+    ts6 = os.now-ns()
     r = cg-runtime.cg-runtime-prelude-full() - '\n' - body - '\n'
+    ts7 = os.now-ns()
+    stg -> eprint('S183-STAGE files=' - nfiles.to-str() - ' fns=' - agg.cgf.len().to-str() - ' ir=' - r.len-bytes().to-str() - ' stn=' - agg.stn.len().to-str() - ' fld=' - agg.stfldn.len().to-str() - ' | pkg=' - drv.ns-ms(ts0, ts1).to-str() - ' pass1=' - drv.ns-ms(ts1, ts2).to-str() - ' sigs=' - drv.ns-ms(ts2, ts3).to-str() - ' decls=' - drv.ns-ms(ts3, ts4).to-str() - ' emit=' - drv.ns-ms(ts4, ts5).to-str() - ' (parse=' - drv.ns-ms(0, tp).to-str() - ' lower=' - drv.ns-ms(0, tl).to-str() - ')' - ' prune=' - drv.ns-ms(ts5, ts6).to-str() - ' join=' - drv.ns-ms(ts6, ts7).to-str() - ' total=' - drv.ns-ms(ts0, ts7).to-str())
+
+    ; s183-k/l：lower 内部七段（字段单位 ns，此处除 1e6 打印；emit 段 ≈ cg 出文本 + 尾段回值 + 闭包登记）
+    stg -> eprint('S183-STAGE lf-setup=' - drv.ns-ms-of(agg.st-lf-setup).to-str() - ' lf-scan=' - drv.ns-ms-of(agg.st-lf-scan).to-str() - ' lf-slot=' - drv.ns-ms-of(agg.st-lf-slot).to-str() - ' lf-body=' - drv.ns-ms-of(agg.st-lf-body).to-str() - ' lf-emit=' - drv.ns-ms-of(agg.st-lf-emit).to-str() - ' lf-total=' - drv.ns-ms-of(agg.st-lf-total).to-str() - ' lf-fset=' - drv.ns-ms-of(agg.st-lf-fset).to-str() - ' lf-init=' - drv.ns-ms-of(agg.st-lf-init).to-str() - ' lf-dbg=' - drv.ns-ms-of(agg.st-lf-dbg).to-str() - ' lf-new=' - drv.ns-ms-of(agg.st-lf-new).to-str())
     agg.unsup > 0 -> {
         eprint(NOC-NAME - ': unsupported constructs: ' - agg.unsup.to-str() - ' (pkg-ll)')
 
@@ -1653,12 +1749,16 @@ drv.build-pkg-to = (path str, out str) (ok bool) {
         eprint(NOC-NAME - ': not a file: ' - entry)
         return
     }
+    tb0 = os.now-ns()
     ll = drv.pkg-ll(entry, false, true)
+    tb1 = os.now-ns()
     ll == '' -> {
         eprint(NOC-NAME - ': no code generated')
         return
     }
     ok = link.compile(ll, out)
+    tb2 = os.now-ns()
+    drv.stage-on() -> eprint('S183-STAGE pkg-ll=' - drv.ns-ms(tb0, tb1).to-str() - ' link(clang)=' - drv.ns-ms(tb1, tb2).to-str() - ' total=' - drv.ns-ms(tb0, tb2).to-str())
 }
 
 ; build：自產 .ll → clang 組譯＋鏈接

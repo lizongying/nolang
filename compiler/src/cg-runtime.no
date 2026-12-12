@@ -20,6 +20,14 @@
 ; s: 結果字串
 cg-runtime-ty-name = (t i64) (s str) {
     s = 'i64'
+
+    ; s181：void（in-out 结果参数函数的返回型别）——define / call 两侧都要用到，
+    ;   故与指针型别一起放在唯一的这份映射里。
+    t == TY-VOID -> s = 'void'
+
+    ; s181：结构体指针（in-out 结果参数的形参型别）——`%struct.s<sid>*`。
+    ;   码在负区（TY-PTR-BASE − sid），故必须排在所有非负臂之前判。
+    t <= TY-PTR-BASE -> s = '%struct.s' - (TY-PTR-BASE - t).to-str() - '*'
     t == TY-STR -> s = '%str-long'
     t == TY-VEC -> s = '%vec'
 
@@ -60,9 +68,12 @@ cg-runtime-str-type = () (r str) {
 ;   （见 cg-runtime-proc-fork / -waitpid / -exit 的注释）。
 ;   ⚠️ `@_exit` 不是 `@exit`：理由写在 cg-runtime-proc-exit 上（atexit/stdio 冲刷
 ;      会让子进程走完父侧的收尾路径）。
+;   s180：加 socketpair(2) / close(2) —— `net` 級 builtin 的底座（见 cg-runtime-ios）。
+;      自舉鏈沒有 std 簽名表，`net.socketpair-dgram` / `net.close` 只能在 h2m 單點
+;      認領、直接發 op，故這兩個 libc 符號也要在這裡宣告。
 ; r: 結果字串
 cg-runtime-decls = () (r str) {
-    r = 'declare i8* @malloc(i64)\ndeclare void @free(i8*)\ndeclare i64 @write(i32, i8*, i64)\ndeclare i64 @strlen(i8*)\ndeclare i32 @stat(i8*, i8*)\ndeclare i32 @getpid()\ndeclare i32 @fork()\ndeclare i32 @waitpid(i32, i32*, i32)\ndeclare void @_exit(i32)\ndeclare i32 @gettimeofday(i8*, i8*)\n'
+    r = 'declare i8* @malloc(i64)\ndeclare void @free(i8*)\ndeclare i64 @write(i32, i8*, i64)\ndeclare i64 @strlen(i8*)\ndeclare i32 @stat(i8*, i8*)\ndeclare i32 @getpid()\ndeclare i32 @fork()\ndeclare i32 @waitpid(i32, i32*, i32)\ndeclare void @_exit(i32)\ndeclare i32 @gettimeofday(i8*, i8*)\ndeclare i32 @socketpair(i32, i32, i32, i32*)\ndeclare i32 @close(i32)\n'
 }
 
 ; memcpy-decl：llvm.memcpy 声明（Go codegen.go:2987 同形）。
@@ -1435,6 +1446,7 @@ cg-runtime-proc-deadline = () (r str) {
     b.push('\tstore i64 %dl, i64* @nolang_process_deadline_ms\n')
     b.push('\tret void\n')
     b.push('}\n')
+
     ; s179：`co` 的**任务级** deadline —— `#{timeout}` 在 Go 侧落 %task.deadline_ms，
     ;   与进程序 deadline 是两个源。自举链没有任务对象，用一枚「当前任务」全局代表
     ;   （就地降级的 co 在 spawn 点即进即出，同一时刻只有一个「当前任务」）。
@@ -1788,9 +1800,107 @@ cg-runtime-prelude-full = () (r str) {
     b.push(cg-runtime-proc-exit())
     ; s178：`#{timeout = <ms>}` 的進程級 deadline（全域 + now_ms + 寫/讀三件）。
     b.push(cg-runtime-proc-deadline())
+    ; s180：`net` 級 builtin 的底座 —— fd 登記表 + socketpair/close/清場（見 cg-runtime-ios）。
+    b.push(cg-runtime-ios())
     b.push(cg-runtime-vec-bytes-to-str())
     b.push(cg-runtime-vec-eq())
     b.push(cg-runtime-print-helpers())
     b.push(cg-runtime-str-from-i64())
+    r = b.str()
+}
+
+; ios（s180）：`net` 級 builtin 的底座 —— socketpair / close / 子進程清場。
+;
+; 為什麼把「哪些 fd 是 ipc 端點」這張表收進 runtime：
+;   std 把它放在 `ipc._OPEN`（模塊級 owned 數組），但自舉鏈**沒有模塊級變量**，
+;   `ipc` 也進不了自舉鏈（SHS 只編單檔，不解析 `#` include —— 實測 `# compiler/src/ix`
+;   + `ix.inc(1)` 在 SHS 落 `CallExpression unsup`，Go 則正常）。於是這張表搬到
+;   runtime 的靜態數組：socketpair 建對時登記兩顆、close 時註銷、`pr` 子進程起來時
+;   整表關掉。fork 的 CoW 副本照樣給子進程一份「fork 那一刻」的視圖 —— 需要的正是
+;   這個，與 std/ipc.no 的 `_OPEN` 同效。
+;
+; 容量 64：寫滿即不再登記（寧可漏關，不能寫越界）。
+; `@nolang_ios_stash` 是 IOSPAIRA / IOSPAIRB 之間的對端暫存（契約見 mir.no 的
+;   OP-IOSPAIRA 註釋：兩條必須背靠背發，自舉側只由 multi-assign 的 spair 分支發）。
+; r: 結果字串
+cg-runtime-ios = () (r str) {
+    b = sb.init(4096)
+    b.push('@nolang_ios_tab = internal global [64 x i64] zeroinitializer\n')
+    b.push('@nolang_ios_n = internal global i64 0\n')
+    b.push('@nolang_ios_stash = internal global i64 -1\n')
+
+    ; 登記一顆 fd（負數忽略、表滿忽略）。
+    b.push('define internal void @nolang_ios_reg(i64 %fd) {\n')
+    b.push('entry:\n\t%neg = icmp slt i64 %fd, 0\n\tbr i1 %neg, label %done, label %chk\n')
+    b.push('chk:\n\t%n = load i64, i64* @nolang_ios_n\n')
+    b.push('\t%full = icmp sge i64 %n, 64\n\tbr i1 %full, label %done, label %put\n')
+    b.push('put:\n\t%p = getelementptr [64 x i64], [64 x i64]* @nolang_ios_tab, i64 0, i64 %n\n')
+    b.push('\tstore i64 %fd, i64* %p\n\t%n1 = add i64 %n, 1\n')
+    b.push('\tstore i64 %n1, i64* @nolang_ios_n\n\tbr label %done\n')
+    b.push('done:\n\tret void\n}\n')
+
+    ; 註銷一顆 fd：掃到即用最後一項覆蓋並縮表（原位刪不可用：`t[i] = v` 在全語言被禁；
+    ;   這裡是手寫 IR，但保持「交換式刪除」的同一語義，順序無意義）。
+    b.push('define internal void @nolang_ios_unreg(i64 %fd) {\n')
+    b.push('entry:\n\t%ip = alloca i64\n\tstore i64 0, i64* %ip\n\tbr label %cond\n')
+    b.push('cond:\n\t%i = load i64, i64* %ip\n\t%n = load i64, i64* @nolang_ios_n\n')
+    b.push('\t%lt = icmp slt i64 %i, %n\n\tbr i1 %lt, label %body, label %done\n')
+    b.push('body:\n\t%p = getelementptr [64 x i64], [64 x i64]* @nolang_ios_tab, i64 0, i64 %i\n')
+    b.push('\t%v = load i64, i64* %p\n\t%eq = icmp eq i64 %v, %fd\n')
+    b.push('\tbr i1 %eq, label %hit, label %next\n')
+    b.push('hit:\n\t%n1 = sub i64 %n, 1\n')
+    b.push('\t%lp = getelementptr [64 x i64], [64 x i64]* @nolang_ios_tab, i64 0, i64 %n1\n')
+    b.push('\t%lv = load i64, i64* %lp\n\tstore i64 %lv, i64* %p\n')
+    b.push('\tstore i64 %n1, i64* @nolang_ios_n\n\tbr label %done\n')
+    b.push('next:\n\t%i1 = add i64 %i, 1\n\tstore i64 %i1, i64* %ip\n\tbr label %cond\n')
+    b.push('done:\n\tret void\n}\n')
+
+    ; close(2)：先註銷再關。返回 0 / -1（與 Go BuiltinMethodList 的 close 同口徑）。
+    b.push('define i64 @nolang_ios_close(i64 %fd) {\n')
+    b.push('entry:\n\tcall void @nolang_ios_unreg(i64 %fd)\n')
+    b.push('\t%f = trunc i64 %fd to i32\n\t%r = call i32 @close(i32 %f)\n')
+    b.push('\t%z = icmp eq i32 %r, 0\n\t%s = select i1 %z, i64 0, i64 -1\n')
+    b.push('\tret i64 %s\n}\n')
+
+    ; 清場（`pr` 子進程的義務 ①）：關掉表裡所有 fd、清空表，返回真的關掉了幾顆。
+    b.push('define i64 @nolang_ios_close_all() {\n')
+    b.push('entry:\n\t%ip = alloca i64\n\t%cp = alloca i64\n')
+    b.push('\tstore i64 0, i64* %ip\n\tstore i64 0, i64* %cp\n\tbr label %cond\n')
+    b.push('cond:\n\t%i = load i64, i64* %ip\n\t%n = load i64, i64* @nolang_ios_n\n')
+    b.push('\t%lt = icmp slt i64 %i, %n\n\tbr i1 %lt, label %body, label %done\n')
+    b.push('body:\n\t%p = getelementptr [64 x i64], [64 x i64]* @nolang_ios_tab, i64 0, i64 %i\n')
+    b.push('\t%v = load i64, i64* %p\n\t%neg = icmp slt i64 %v, 0\n')
+    b.push('\tbr i1 %neg, label %next, label %cl\n')
+    b.push('cl:\n\t%f = trunc i64 %v to i32\n\t%r = call i32 @close(i32 %f)\n')
+    b.push('\t%ok = icmp eq i32 %r, 0\n\t%c = load i64, i64* %cp\n')
+    b.push('\t%inc = zext i1 %ok to i64\n\t%c1 = add i64 %c, %inc\n')
+    b.push('\tstore i64 %c1, i64* %cp\n\tbr label %next\n')
+    b.push('next:\n\t%i1 = add i64 %i, 1\n\tstore i64 %i1, i64* %ip\n\tbr label %cond\n')
+    b.push('done:\n\tstore i64 0, i64* @nolang_ios_n\n\t%res = load i64, i64* %cp\n')
+    b.push('\tret i64 %res\n}\n')
+
+    ; 建對：
+
+    ;   兩顆 fd 都登記、對端進暫存槽（A/B 契約見 mir.no）。
+
+    ;   AF_UNIX = 1、SOCK_DGRAM = 2（darwin 與 linux 同值）：一次 write = 一條消息，
+
+    ;   內核保邊界 —— 這正是 ipc.pair 要的（多讀者搶單也靠它）。
+    b.push('define i64 @nolang_ios_spair_a() {\n')
+    b.push('entry:\n\t%sv = alloca [2 x i32]\n')
+    b.push('\t%sp = getelementptr [2 x i32], [2 x i32]* %sv, i64 0, i64 0\n')
+    b.push('\t%r = call i32 @socketpair(i32 1, i32 2, i32 0, i32* %sp)\n')
+    b.push('\t%slt = icmp slt i32 %r, 0\n\tbr i1 %slt, label %fail, label %ok\n')
+    b.push('fail:\n\tstore i64 -1, i64* @nolang_ios_stash\n\tret i64 -1\n')
+    b.push('ok:\n\t%a32 = load i32, i32* %sp\n')
+    b.push('\t%bp = getelementptr [2 x i32], [2 x i32]* %sv, i64 0, i64 1\n')
+    b.push('\t%b32 = load i32, i32* %bp\n')
+    b.push('\t%a = sext i32 %a32 to i64\n\t%b = sext i32 %b32 to i64\n')
+    b.push('\tcall void @nolang_ios_reg(i64 %a)\n\tcall void @nolang_ios_reg(i64 %b)\n')
+    b.push('\tstore i64 %b, i64* @nolang_ios_stash\n\tret i64 %a\n}\n')
+
+    b.push('define i64 @nolang_ios_spair_b() {\n')
+    b.push('entry:\n\t%t = load i64, i64* @nolang_ios_stash\n')
+    b.push('\tstore i64 -1, i64* @nolang_ios_stash\n\tret i64 %t\n}\n')
     r = b.str()
 }

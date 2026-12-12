@@ -17,6 +17,8 @@ Nolang 프로그래밍 언어 (버전 %s)
                 영어가 대체 언어입니다. $NOLANG_LANG으로도 설정할 수 있습니다.
 
   no version           버전 정보 출력
+  no init              작업 공간 정의 (workspace.noml 생성, package.noml는 포함하지 않음)
+  no new <name>        작업 공간 내에 새 패키지 생성 (하위 디렉터리 + package.noml, workspace.noml에 등록)
 
   no fmt [옵션] <파일|디렉터리>  소스 코드 서식 지정
     터미널에서 인자 없이 실행할 경우:

@@ -70,7 +70,7 @@ cp math-wasm.mjs math.wasm dist/
 
 For a browser target that should keep working without that step, point `wasm=`
 at a **bare** specifier instead — an npm package (declared in
-`package.jsonc` `dependencies`) that the import map resolves through a CDN:
+`package.noml` `dependencies`) that the import map resolves through a CDN:
 
 ```no
 #{bind=wasm, wasm='@sqlite.org/sqlite-wasm'}

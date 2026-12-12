@@ -17,6 +17,8 @@ Nolang プログラミング言語（バージョン %s）
                 英語がフォールバックです。$NOLANG_LANG でも設定できます。
 
   no version           バージョン情報を表示
+  no init              ワークスペースを定義する (workspace.noml を生成し、package.noml は含めない)
+  no new <name>        ワークスペース内に新しいパッケージを作成する (サブディレクトリ + package.noml、workspace.noml に登録)
 
   no fmt [オプション] <ファイル|ディレクトリ>  ソースを整形
     端末で引数なしの場合:

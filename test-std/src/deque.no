@@ -174,6 +174,145 @@ t-clear = () {
     runner.is-true(yes, 'after clear empty == true')
 }
 
+; ?i64 → i64：nil / err 一律映射成 -1（本檔元素皆為正數）
+opt-int = (v ?i64) (n i64) {
+    n = v: {
+        ok -> it
+
+        nil -> -1
+
+        err -> -1
+    }
+}
+
+; 下標漂移（向下）：cap = 4，push-front / pop-back 交替 5 輪。
+;
+; head 每輪減 1、tail 每輪減 1，第 4 輪起虛擬下標已達 -cap 甚至更低。舊實現把
+; `cap - ((-idx) % cap)` 當成一般式，但它在 i == -cap 時得 cap（越界）、i < -cap 時
+; 得負值（越界），於是 pop-back 拿到 0 而非真元素；push-front 更只做一次 `+ cap`，
+; i < -cap 時算出負下標，寫入落空後元素被靜默丟棄。此測試逐輪驗證取回值。
+t-drift-down = () {
+    buf []i64 = with-len(4)
+    d = deque{
+        buf: buf
+        cap: 4
+        head: 0
+        tail: 0
+    }
+
+    d.push-front(11)
+    runner.eq(opt-int(d.pop-back()), 11, 'drift-down 1: pop-back == 11')
+
+    d.push-front(12)
+    runner.eq(opt-int(d.pop-back()), 12, 'drift-down 2: pop-back == 12')
+
+    d.push-front(13)
+    runner.eq(opt-int(d.pop-back()), 13, 'drift-down 3: pop-back == 13')
+
+    ; head = -4 = -cap：舊實現算出的槽位是 cap（越界），取回 0
+    d.push-front(14)
+    runner.eq(opt-int(d.pop-back()), 14, 'drift-down 4: pop-back == 14 (idx == -cap)')
+
+    ; head = -5 < -cap：舊實現的 push-front 算出負下標，元素被丟棄
+    d.push-front(15)
+    runner.eq(d.size(), 1, 'drift-down 5: push-front at idx < -cap 未被丟棄')
+    runner.eq(opt-int(d.pop-back()), 15, 'drift-down 5: pop-back == 15 (idx < -cap)')
+
+    runner.eq(d.size(), 0, 'drift-down: 全部取回後 size == 0')
+}
+
+; 下標漂移（向上）：push-back / pop-front 交替 5 輪，tail 與 head 一路上升；
+; 同時驗證環形覆寫（tail 超過 cap 後回到槽位 0 / 1）。
+t-drift-up = () {
+    buf []i64 = with-len(4)
+    d = deque{
+        buf: buf
+        cap: 4
+        head: 0
+        tail: 0
+    }
+
+    d.push-back(21)
+    runner.eq(opt-int(d.pop-front()), 21, 'drift-up 1: pop-front == 21')
+
+    d.push-back(22)
+    runner.eq(opt-int(d.pop-front()), 22, 'drift-up 2: pop-front == 22')
+
+    d.push-back(23)
+    runner.eq(opt-int(d.pop-front()), 23, 'drift-up 3: pop-front == 23')
+
+    d.push-back(24)
+    runner.eq(opt-int(d.pop-front()), 24, 'drift-up 4: pop-front == 24')
+
+    d.push-back(25)
+    runner.eq(opt-int(d.pop-front()), 25, 'drift-up 5: pop-front == 25 (slot 已回繞)')
+
+    runner.eq(d.size(), 0, 'drift-up: 全部取回後 size == 0')
+}
+
+; 環形覆寫：滿載 → 出兩個 → 再進兩個，槽位回繞後仍依序取回 3、4、5、6
+t-wrap-around = () {
+    buf []i64 = with-len(4)
+    d = deque{
+        buf: buf
+        cap: 4
+        head: 0
+        tail: 0
+    }
+    d.push-back(1)
+    d.push-back(2)
+    d.push-back(3)
+    d.push-back(4)
+    runner.eq(opt-int(d.pop-front()), 1, 'wrap: pop-front == 1')
+    runner.eq(opt-int(d.pop-front()), 2, 'wrap: pop-front == 2')
+
+    d.push-back(5)
+    d.push-back(6)
+
+    runner.eq(opt-int(d.pop-front()), 3, 'wrap: pop-front == 3')
+    runner.eq(opt-int(d.pop-front()), 4, 'wrap: pop-front == 4')
+    runner.eq(opt-int(d.pop-front()), 5, 'wrap: pop-front == 5（回繞到槽位 0）')
+    runner.eq(opt-int(d.pop-front()), 6, 'wrap: pop-front == 6（回繞到槽位 1）')
+    runner.eq(d.size(), 0, 'wrap: size == 0')
+}
+
+; 滿載忽略：cap = 2 時第三次 push-back 應被忽略，不影響既有元素
+t-full-ignore = () {
+    buf []i64 = with-len(2)
+    d = deque{
+        buf: buf
+        cap: 2
+        head: 0
+        tail: 0
+    }
+    d.push-back(1)
+    d.push-back(2)
+    d.push-back(3)
+    runner.eq(d.size(), 2, 'full: 第三次 push-back 被忽略，size == 2')
+    runner.eq(opt-int(d.pop-front()), 1, 'full: pop-front == 1')
+    runner.eq(opt-int(d.pop-front()), 2, 'full: pop-front == 2')
+}
+
+; 退化容量（cap <= 0）：所有方法都不做任何事，不取模、不越界
+t-cap-zero = () {
+    buf []i64 = with-len(2)
+    d = deque{
+        buf: buf
+        cap: 0
+        head: 0
+        tail: 0
+    }
+    d.push-front(1)
+    d.push-back(2)
+    runner.eq(d.size(), 0, 'cap 0: push 全部忽略，size == 0')
+    yes = d.empty()
+    runner.is-true(yes, 'cap 0: empty == true')
+    runner.eq(opt-int(d.pop-front()), -1, 'cap 0: pop-front == nil')
+    runner.eq(opt-int(d.pop-back()), -1, 'cap 0: pop-back == nil')
+    runner.eq(opt-int(d.peek-front()), -1, 'cap 0: peek-front == nil')
+    runner.eq(opt-int(d.peek-back()), -1, 'cap 0: peek-back == nil')
+}
+
 ; 執行
 ...
 
@@ -183,6 +322,11 @@ p3, f3 = runner.test('deque.push-front/pop-back', t-push-front-pop-back)
 p4, f4 = runner.test('deque.peek', t-peek)
 p5, f5 = runner.test('deque.pop-empty', t-pop-empty)
 p6, f6 = runner.test('deque.clear', t-clear)
+p7, f7 = runner.test('deque.drift-down', t-drift-down)
+p8, f8 = runner.test('deque.drift-up', t-drift-up)
+p9, f9 = runner.test('deque.wrap-around', t-wrap-around)
+p10, f10 = runner.test('deque.full-ignore', t-full-ignore)
+p11, f11 = runner.test('deque.cap-zero', t-cap-zero)
 
 total = runner.summary()
 f = runner.failed-count()

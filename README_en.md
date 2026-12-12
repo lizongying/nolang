@@ -93,8 +93,8 @@ The public index is used by default. To stack several nohub instances, configure
 
 | Command                                                      | Description                                                                      |
 | ------------------------------------------------------------ | -------------------------------------------------------------------------------- |
-| `no init`                                                    | Define a workspace (generates workspace.jsonc, not package.jsonc)               |
-| `no new <name>`                                              | Create a new package inside the workspace (subdirectory + package.jsonc, and register it in workspace.jsonc) |
+| `no init`                                                    | Define a workspace (generates workspace.noml, not package.noml)               |
+| `no new <name>`                                              | Create a new package inside the workspace (subdirectory + package.noml, and register it in workspace.noml) |
 | `no fmt [-w] [-d] <file\|dir>`                               | Format source code                                                               |
 | `no build [-o <file>] [-cc <s>] [-target <s>] [<file\|dir>]` | Build (outputs an executable)                                                    |
 | `no run [-cc <s>] [-target <s>] [<package\|dir\|file>]`       | Build and run (package name/directory/file)                                      |

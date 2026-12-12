@@ -2723,6 +2723,28 @@ func interpPreview(s string) string {
 // value is invalid/unknown. Used to special-case operations whose legality
 // depends on the operand type (e.g. string equality must route through @str_eq
 // rather than a direct icmp).
+// isNumericValue reports whether v is a scalar number (integer OR float).
+//
+// The option-promotion of `+ - * / %` under an option-typed target used to be
+// gated on KindInt, which silently excluded f64/f32: `v ?f64 = a / b` produced a
+// plain `fdiv` and codegen's float option path (the non-finite check) never ran,
+// so `1.0 / 0.0` was stored as `ok +Inf`. Floats take the same path now —
+// promoting a float arithmetic to `?f64` is what makes `#{overflow = error}`
+// (`inferOptionFloatArith`) observable at runtime.
+func (l *lowerer) isNumericValue(v ValueID) bool {
+	raw := l.valueRaw(v)
+	if raw == "int" || strings.HasSuffix(raw, ".int") {
+		return true
+	}
+	if raw == "f64" || raw == "f32" || raw == "float" || raw == "double" {
+		return true
+	}
+	if ty := l.mod.Type(l.valueTypeOf(v)); ty != nil {
+		return ty.Kind == KindInt || ty.Kind == KindFloat
+	}
+	return false
+}
+
 func (l *lowerer) valueRaw(v ValueID) string {
 	if v <= NoVal {
 		return ""
@@ -12098,17 +12120,7 @@ func (l *lowerer) lowerExpr(id int32) ValueID {
 		}
 		if !isCmp && (srcOp == "/" || srcOp == "%") && l.typeHint != NoType && l.typeHint != l.voidType {
 			if ht := l.mod.Type(l.typeHint); ht != nil && (ht.Kind == KindOption || ty.IsOptionRaw(ht.Raw)) {
-				isIntValue := func(v ValueID) bool {
-					raw := l.valueRaw(v)
-					if raw == "int" || strings.HasSuffix(raw, ".int") {
-						return true
-					}
-					if ty := l.mod.Type(l.valueTypeOf(v)); ty != nil {
-						return ty.Kind == KindInt
-					}
-					return false
-				}
-				if isIntValue(lv) && isIntValue(rv) {
+				if l.isNumericValue(lv) && l.isNumericValue(rv) {
 					resTyp = l.typeHint
 				}
 			}
@@ -12122,17 +12134,7 @@ func (l *lowerer) lowerExpr(id int32) ValueID {
 		// would become an option and std would fall over.
 		if !isCmp && (srcOp == "+" || srcOp == "-" || srcOp == "*" || srcOp == "<<") && l.typeHint != NoType && l.typeHint != l.voidType {
 			if ht := l.mod.Type(l.typeHint); ht != nil && (ht.Kind == KindOption || ty.IsOptionRaw(ht.Raw)) {
-				isIntValue := func(v ValueID) bool {
-					raw := l.valueRaw(v)
-					if raw == "int" || strings.HasSuffix(raw, ".int") {
-						return true
-					}
-					if ty := l.mod.Type(l.valueTypeOf(v)); ty != nil {
-						return ty.Kind == KindInt
-					}
-					return false
-				}
-				if isIntValue(lv) && isIntValue(rv) {
+				if l.isNumericValue(lv) && l.isNumericValue(rv) {
 					resTyp = l.typeHint
 				}
 			}
@@ -13290,13 +13292,27 @@ func (l *lowerer) lowerSlice(n *hir.Node) ValueID {
 // struct field index.
 // typeConstantValue resolves a primitive integer type's MIN/MAX compile-time
 // constant (e.g. `i8.MIN`, `u32.MAX`). nolang integer types are all i64 in the
-// MIR backend, so the value is returned as an i64. Returns (0,false) when the
-// receiver is not a primitive integer type or the field is not MIN/MAX.
-func typeConstantValue(typeName, field string) (int64, bool) {
+// MIR backend, so the value is returned as the i64 BIT PATTERN, together with
+// the raw type name the constant must be emitted with.
+//
+// The raw type matters only for u64. Every other width fits int64, so emitting
+// it as i64 is the historical behaviour and printing/dispatch are unchanged
+// (a positive i64 prints the same as its unsigned counterpart). u64.MAX
+// (18446744073709551615 = all-ones, i.e. the i64 bit pattern -1) does NOT fit
+// int64: clamping it to int64max printed 9223372036854775807 — a wrong value,
+// and it also made `u64.MAX / 2` route to SDIV. Emitting the constant as
+// `u64` with bits -1 keeps the exact 64-bit pattern (`store i64 -1`), lets
+// `u64.to-str` print 18446744073709551615, and lets sourceUnsigned() route
+// arithmetic on it unsigned — the same lane a literal `0xFFFF...FFFF` takes.
+//
+// Returns ok=false when the receiver is not a primitive integer type or the
+// field is not MIN/MAX.
+func typeConstantValue(typeName, field string) (bits int64, raw string, ok bool) {
 	if field != "MIN" && field != "MAX" {
-		return 0, false
+		return 0, "", false
 	}
 	var minv, maxv int64
+	raw = "i64"
 	switch typeName {
 	case "i8":
 		minv, maxv = -128, 127
@@ -13313,18 +13329,63 @@ func typeConstantValue(typeName, field string) (int64, bool) {
 	case "i64":
 		minv, maxv = -9223372036854775808, 9223372036854775807
 	case "u64":
-		// u64.MAX (18446744073709551615) exceeds i64 range; clamp to the
-		// largest representable i64. No corpus test exercises u64.MAX, and
-		// the MIR backend has no unsigned-64 storage, so this is the safe
-		// best-effort value.
-		minv, maxv = 0, 9223372036854775807
+		// MIN = 0 (identical in both signednesses); MAX = all-ones = -1 as an
+		// i64 carrier, emitted under the u64 raw type so every consumer sees
+		// the unsigned 18446744073709551615.
+		minv, maxv = 0, -1
+		raw = "u64"
 	default:
-		return 0, false
+		return 0, "", false
 	}
 	if field == "MIN" {
-		return minv, true
+		return minv, raw, true
 	}
-	return maxv, true
+	return maxv, raw, true
+}
+
+// typeConstantTarget reports whether an assignment target node is
+// `<PrimType>.MIN` / `<PrimType>.MAX` spelled on a type the compiler already
+// resolves as a built-in compile-time constant (typeConstantValue for the
+// int64-backed widths, typeConstantText128 for i128/u128). It returns the type
+// and field names so the caller can build a diagnostic.
+//
+// This is the ASSIGNMENT-side twin of the value-position resolution: the pair
+// existence check is deliberately the same two functions, so only a spelling
+// the compiler actually understands (e.g. `i8.MAX`, not `foo.MAX`) is treated
+// as a built-in constant declaration. A struct field or module binding spelled
+// the same way is not affected, because those names never reach these tables.
+func (l *lowerer) typeConstantTarget(target int32) (string, string, bool) {
+	if target == hir.NoID {
+		return "", "", false
+	}
+	tn := l.pkg.Node(target)
+	if tn == nil || tn.Kind != hir.KDot {
+		return "", "", false
+	}
+	var recvID int32
+	for _, c := range l.pkg.Children(target) {
+		recvID = c
+		break
+	}
+	if recvID == hir.NoID {
+		return "", "", false
+	}
+	rn := l.pkg.Node(recvID)
+	if rn == nil || rn.Kind != hir.KIdent {
+		return "", "", false
+	}
+	typeName := l.pkg.Str(rn.S)
+	field := l.pkg.Str(tn.S)
+	if typeName == "" || field == "" {
+		return "", "", false
+	}
+	if _, _, ok := typeConstantValue(typeName, field); ok {
+		return typeName, field, true
+	}
+	if _, _, ok := typeConstantText128(typeName, field); ok {
+		return typeName, field, true
+	}
+	return "", "", false
 }
 
 // typeConstantText128 resolves an i128/u128 MIN/MAX compile-time constant (e.g.
@@ -13424,8 +13485,8 @@ func (l *lowerer) lowerDotRead(n *hir.Node) ValueID {
 				l.mod.Insts[len(l.mod.Insts)-1].IntBig = txt
 				return v
 			}
-			if v, ok := typeConstantValue(tname, fieldName); ok {
-				return l.b.EmitInt(OpConst, l.b.Type("i64"), v, "")
+			if v, raw, ok := typeConstantValue(tname, fieldName); ok {
+				return l.b.EmitInt(OpConst, l.b.Type(raw), v, "")
 			}
 			// Module-scoped binding read (`asp.K-PROGRAM`, `fs.SEEK-SET`).
 			// The receiver is a MODULE NAMESPACE, not a value: a bare ident
@@ -14043,6 +14104,31 @@ func (l *lowerer) resolveCallee(n *hir.Node) (callee string, recvV ValueID) {
 					implicitIt = itv
 				}
 			}
+		}
+		// `<Prim>.MIN` / `<Prim>.MAX` written in RECEIVER position is a VALUE —
+		// the built-in compile-time constant — not a type namespace. So
+		// `i8.MAX.to-str()` must dispatch on the constant's MIR type (i64 for
+		// every int64-backed width), exactly like the bare read `i8.MAX` does.
+		// Without this the receiver fell into the module-namespace route below,
+		// the callee came out as "i8.MAX.to-str", and codegen reported
+		// "unknown callee i8.MAX.to-str" (the same spelling that works standalone
+		// as `print(i8.MAX)`, so the read side was already value-shaped).
+		if _, _, isTypeConst := l.typeConstantTarget(recvID); isTypeConst {
+			savedRecvHint := l.typeHint
+			l.typeHint = NoType
+			rv := l.lowerExpr(recvID)
+			l.typeHint = savedRecvHint
+			if rv == NoVal {
+				return "", NoVal
+			}
+			recvTypeName := "i64"
+			if ty := l.mod.Type(l.valueTypeOf(rv)); ty != nil && ty.Raw != "" {
+				recvTypeName = l.expandTypeAlias(ty.Raw)
+			}
+			if bm := sliceMethodBuiltin(recvTypeName, method); bm != "" {
+				return bm, rv
+			}
+			return recvTypeName + "." + method, rv
 		}
 		// A bare identifier that is NOT a bound local is a MODULE namespace,
 		// not a value: `number.rotate-left(t, 7)`, `net.send(fd, buf, n)`,
@@ -18412,6 +18498,33 @@ func (l *lowerer) lowerAssignNode(assignID int32) ValueID {
 	if tn == nil {
 		l.unsupported(l.curFuncName(), "assign", "assignment with no target")
 		return NoVal
+	}
+	// A documentation-level re-declaration of a BUILT-IN type constant.
+	//
+	// `std/number.no` lists every primitive width's range as
+	// `i8.MIN = -128` … `u128.MAX = …`, so the generated module docs show the
+	// constants as members of the module. The receiver there is a TYPE name,
+	// not a value: reads of `i8.MIN` never consult that statement, they resolve
+	// through the compiler's own table (typeConstantValue / typeConstantText128,
+	// the same one hir2mir uses for `i8.MAX` in value position). The statement
+	// therefore has nothing to store into, and lowering it to OpSetField aborted
+	// codegen with "setfield receiver has no slot in func 1" (every std build
+	// and `no test src/std` died on number.no:27).
+	//
+	// What is kept: the RHS must still be a comptime-evaluable constant, so a
+	// run-time side effect is never dropped silently (`i8.MIN = bump()` is
+	// reported). The declared VALUE is intentionally not compared against the
+	// table: number.no writes u64.MAX as the all-ones pattern (`0 - 1`, i.e.
+	// -1 on the 64-bit lane) while u64.to-str prints it as
+	// 18446744073709551615 — the table is authoritative for both spellings.
+	if tn.Kind == hir.KDot {
+		if typeName, field, ok := l.typeConstantTarget(target); ok {
+			if _, constOK := l.evalConst(value, nil, nil); !constOK {
+				l.unsupported(l.curFuncName(), "typeconst",
+					"built-in type constant '"+typeName+"."+field+"' is compile-time only; the assignment must be a constant expression")
+			}
+			return NoVal
+		}
 	}
 	// A plain assignment to an option-typed named result (`v = with-cap(n)`
 	// where the signature is `(v ?[]i64)`) is the unannotated spelling of

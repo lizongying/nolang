@@ -142,6 +142,13 @@ ast {
     strs []str
     str-k []str; string-interning hash table (open addressing; grows on demand)
     str-v []i64; maps interned string -> index in strs
+    ; s183：str-k 的【旁路】欄位——探測迴圈只讀 i64，不再每步做一次 `[]str` 下標讀。
+    ;   根因同 ps.no 的 ht-h/ht-o：`t.str-k[h]` 的 index read 回傳**擁有所有權的 str 副本**，
+    ;   它作表達式臨時量時沒有解構點 ⇒ 每次探測漏一份（實測 `leaks`：ix_at_s / ast_str_intern
+    ;   各數百萬份 44B 塊）。n 個駐留字串 × O(n) 步 = O(n²) 份副本。
+    ;   str-h[h] = 原始哈希（不取模）、str-o[h] = 佔用旗標（0 = 空）。
+    str-h []i64
+    str-o []i64
     str-n i64; live entry count in str-k/str-v (drives load-factor growth)
     aux []i64
     tape []i64
@@ -201,6 +208,8 @@ make = () (r ast) {
         strs: asp.strs()
         str-k: with-cap(256)
         str-v: with-cap(256)
+        str-h: with-cap(256)
+        str-o: with-cap(256)
         str-n: 0
         aux: []
         tape: asp.tape()
@@ -219,6 +228,8 @@ make = () (r ast) {
     (hi < 256) {
         r.str-k.push('')
         r.str-v.push(0)
+        r.str-h.push(0)
+        r.str-o.push(0)
         hi = ix.inc(hi)
     }
 }
@@ -449,11 +460,17 @@ ast-str-hash = (sx str) (h i64) {
     i = 0
     n = sx.len-bytes()
     (i < n) {
-        c = sx.byte(i): {
+
+        ; ⚠️ s183-g：必須先把 byte 提升成 i64 再參與乘法——`h * 31 + cb`（i64 × byte）
+        ;   不報錯，但運行期該 option 算術**恆走失敗臂**（退回 h 原值）⇒ 舊版哈希恆回
+        ;   5381 ⇒ 字串駐留表退化成線性探測（n 個鍵 n²/2 步、每步一次字串比較，
+        ;   每次比較一份 `ix.at-s` 所有權副本泄漏）。
+        cb = sx.byte(i): {
             ok -> it
 
             -> 0
         }
+        c = cb.to-i64()
 
         #{overflow=wrap}
         h = h * 31 + c: {
@@ -466,20 +483,23 @@ ast-str-hash = (sx str) (h i64) {
 }
 
 ; 不查重、直接插入 mapping s -> target（grow 重哈希時用，避免遞歸增長）
+; ⚠️ s183：佔用/哈希判定改走 str-o/str-h 旁路，探測路徑**不讀字串**（原先每步一次 index read
+;   ⇒ 每次調用漏一份擁有所有權的 str 副本，是自舉鏈 GB 級 RSS 的主要來源之一）。
 ; t: 輸入
 ; s: 字串
 ; target: 數值
 ast-str-intern-raw = (t ast, s str, target i64) {
     n = t.str-k.len()
-    h = ast-str-hash(s)
+    h0 = ast-str-hash(s)
+    h = h0
 
     #{overflow=wrap}
     h = h % n
     (h < 0) -> h = h + n
     i = 0
     (i < n) {
-        k = t.str-k[h]
-        k == '' -> {
+        e = ix.at-i(t.str-o, h)
+        e == 0 -> {
             t.str-k[h]: {
                 ok -> it = s
 
@@ -490,11 +510,25 @@ ast-str-intern-raw = (t ast, s str, target i64) {
 
                 -> _
             }
+            t.str-h[h]: {
+                ok -> it = h0
+
+                -> _
+            }
+            t.str-o[h]: {
+                ok -> it = 1
+
+                -> _
+            }
             t.str-n = ix.inc(t.str-n)
             return
         }
-        k == s -> {
-            return
+        hv = ix.at-i(t.str-h, h)
+        hv == h0 -> {
+            k = ix.at-s(t.str-k, h)
+            k == s -> {
+                return
+            }
         }
 
         #{overflow=wrap}
@@ -505,26 +539,76 @@ ast-str-intern-raw = (t ast, s str, target i64) {
 }
 
 ; 翻倍重哈希（str-v 存的是 strs 下標，strs 本身不動）
+; ⚠️ s183：重哈希不讀字串——舊表鍵唯一，沿探測鏈落到第一個空槽即正確位置。
 ; t: 輸入
 ast-str-grow = (t ast) {
     old-k = t.str-k
     old-v = t.str-v
+    old-h = t.str-h
+    old-o = t.str-o
     old-n = old-k.len()
     new-cap = old-n * 2
     (new-cap == 0) -> new-cap = 256
     t.str-k = with-cap(new-cap)
     t.str-v = with-cap(new-cap)
+    t.str-h = with-cap(new-cap)
+    t.str-o = with-cap(new-cap)
     hi = 0
     (hi < new-cap) {
         t.str-k.push('')
         t.str-v.push(0)
+        t.str-h.push(0)
+        t.str-o.push(0)
         hi = ix.inc(hi)
     }
     t.str-n = 0
     hi = 0
     (hi < old-n) {
-        kk = old-k[hi]
-        kk != '' -> ast-str-intern-raw(t, kk, old-v[hi])
+        ov = ix.at-i(old-o, hi)
+        ov != 0 -> {
+            m = t.str-k.len()
+            oh = ix.at-i(old-h, hi)
+            kk = ix.at-s(old-k, hi)
+            cv = ix.at-i(old-v, hi)
+            hh = oh
+
+            #{overflow=wrap}
+            hh = hh % m
+            (hh < 0) -> hh = hh + m
+            j = 0
+            (j < m) {
+                e = ix.at-i(t.str-o, hh)
+                e == 0 -> {
+                    t.str-k[hh]: {
+                        ok -> it = kk
+
+                        -> _
+                    }
+                    t.str-v[hh]: {
+                        ok -> it = cv
+
+                        -> _
+                    }
+                    t.str-h[hh]: {
+                        ok -> it = oh
+
+                        -> _
+                    }
+                    t.str-o[hh]: {
+                        ok -> it = 1
+
+                        -> _
+                    }
+                    t.str-n = ix.inc(t.str-n)
+                    j = m
+                }
+
+                #{overflow=wrap}
+                hh = (hh + 1) % m
+                (hh < 0) -> hh = hh + m
+                j = ix.inc(j)
+            }
+        }
         hi = ix.inc(hi)
     }
 }
@@ -537,23 +621,16 @@ ast-str-intern = (t ast, s str) (idx i64) {
     cap = t.str-k.len()
     (t.str-n * 4 >= cap * 3) -> ast-str-grow(t)
     n = t.str-k.len()
-    h = ast-str-hash(s)
+    h0 = ast-str-hash(s)
+    h = h0
 
     #{overflow=wrap}
     h = h % n
     (h < 0) -> h = h + n
     i = 0
     (i < n) {
-        k = t.str-k[h]
-        k == s -> {
-            idx = t.str-v[h]: {
-                ok -> it
-
-                -> _
-            }
-            return
-        }
-        k == '' -> {
+        e = ix.at-i(t.str-o, h)
+        e == 0 -> {
             t.str-k[h]: {
                 ok -> it = s
 
@@ -566,8 +643,30 @@ ast-str-intern = (t ast, s str) (idx i64) {
 
                 -> _
             }
+            t.str-h[h]: {
+                ok -> it = h0
+
+                -> _
+            }
+            t.str-o[h]: {
+                ok -> it = 1
+
+                -> _
+            }
             t.str-n = ix.inc(t.str-n)
             return
+        }
+        hv = ix.at-i(t.str-h, h)
+        hv == h0 -> {
+            k = ix.at-s(t.str-k, h)
+            k == s -> {
+                idx = t.str-v[h]: {
+                    ok -> it
+
+                    -> _
+                }
+                return
+            }
         }
 
         #{overflow=wrap}
@@ -2031,45 +2130,45 @@ header = (t ast, o sb, d nd, ins i64, last i64, childs []i64, depth i64) {
         return
     }
     o.push('{')
-    {
-        nof > 0 -> {
 
-            ; 標頭內容是「某個子節點的行內摘要」；nil 時改用 absent
+    ; ⚠️ 分隔符必須寫在**值之前**，所以 scalar 回傳文字而不是直接寫進 o。
+    ;    早期版本先寫值、再推 ", "，結果每個節點都變成
+    ;    `IntegerLiteral{value: 42raw: 42, }`（逗號全部右移一格）。
+    ; ⚠️ 內聯摘要與純量**可以同時存在**（`ExpressionStatement{<expr>, timeout: 40}`：
+    ;    Go 是 `fields(d.nodeString(n.Expression), kvn("timeout", n.TimeoutMs))`）。
+    ;    早期版本把兩者寫成互斥的 `nof > 0 -> … -> …`，於是帶 timeout 的
+    ;    ExpressionStatement 只能二選一：要麼丟摘要（`{timeout: 40}`），要麼把摘要
+    ;    降成純量（nil 子節點渲染成 `<nil>` 而非 absent）。改成「先摘要、再純量」的
+    ;    單一序列後兩者都對，且 nof==0 的節點行為不變（sep 仍從 '' 起）。
+    sep = ''
+    nof > 0 -> {
 
-            #{overflow=wrap}
-            v = ast.child-at(t, childs, nof - 1)
-            {
-                v <= 0 -> o.push(absent)
+        #{overflow=wrap}
+        v = ast.child-at(t, childs, nof - 1)
+        {
+            v <= 0 -> o.push(absent)
 
-                -> o.push(ast.node-string(t, v))
-            }
+            -> o.push(ast.node-string(t, v))
         }
+        sep = ', '
+    }
+    k = ins
 
-        -> {
-
-            ; ⚠️ 分隔符必須寫在**值之前**，所以 scalar 回傳文字而不是直接寫進 o。
-            ;    早期版本先寫值、再推 ", "，結果每個節點都變成
-            ;    `IntegerLiteral{value: 42raw: 42, }`（逗號全部右移一格）。
-            sep = ''
-            k = ins
-
-            k = ix.inc(k)
-            (k < last) {
-                {
-                    ast.ins(t, k, 0) == asp.OP-SCALAR -> {
-                        shown, txt = ast.scalar(t, d, k, childs)
-                        shown == 1 -> {
-                            o.push(sep)
-                            o.push(txt)
-                            sep = ', '
-                        }
-
-                        k = ix.inc(k)
-                    }
-
-                    -> break
+    k = ix.inc(k)
+    (k < last) {
+        {
+            ast.ins(t, k, 0) == asp.OP-SCALAR -> {
+                shown, txt = ast.scalar(t, d, k, childs)
+                shown == 1 -> {
+                    o.push(sep)
+                    o.push(txt)
+                    sep = ', '
                 }
+
+                k = ix.inc(k)
             }
+
+            -> break
         }
     }
     o.push('}')
@@ -2150,12 +2249,19 @@ wanted = (pol i64, val str) (yes i64) {
 
         pol == asp.P-NON-ZERO -> {
             yes = 0
-            {
-                val.eq-full('0') -> {
-                }
 
-                -> yes = 1
-            }
+            ; ⚠️ **空槽按 0 處理**（`val.len-bytes() == 0` 也算「零」）。
+            ;   理由：本策略唯一的用途是 `kvn`（int64 欄位），而 int64 的零值在 Go 的
+            ;   dump 裡就是「不印」。自舉側的槽有兩種空法：
+            ;     · ps.no 明確寫 '0'（走 ps-parse-stmt 尾部的 timeout 寫入）；
+            ;     · **從未寫過**（ps.no 另有 ~15 處直接 `ast.add(K-EXPRESSION-STATEMENT)`
+            ;       合成語句：wildcard `-> b`、inline-if 體、match 臂值……都不經過那個尾部）。
+            ;   若把「從未寫」判成非零，dump 會印出 `ExpressionStatement{b, timeout: }`
+            ;   （實測 ps-test 的 pipeline/wildcard 四條當場變紅）。逐個合成點補 '0' 要動
+            ;   15+ 處且新合成點必漏；在渲染端把「空」等同「0」一次收口。
+            ;   殘留風險：ps.no 若漏寫一條**真有** timeout 的語句，dump 靜默不印（而非印
+            ;   `timeout: `）—— 這種漏寫只有正向用例能抓（ps-test 的 co/pr timeout 三例）。
+            val.len-bytes() > 0 && val.eq-full('0') == 0 -> yes = 1
         }
 
         pol == asp.P-COUNT -> {

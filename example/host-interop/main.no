@@ -21,7 +21,7 @@ nl-add = (a i64, b i64) (r i64) {
         r-opt: {
             ok -> r = it
 
-            ->
+            -> 0
         }
     }
 }
@@ -38,7 +38,7 @@ nl-sum3 = (a i64, b i64, c i64) (r i64) {
         r-opt2: {
             ok -> r = it
 
-            ->
+            -> 0
         }
     }
 }

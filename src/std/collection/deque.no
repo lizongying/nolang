@@ -30,11 +30,41 @@ deque {
     tail i64
 }
 
+; 把任意整數下標歸一到 [0, cap) 的儲存槽位
+;
+; head / tail 是「虛擬下標」：push-front 與 pop-back 讓它們減、push-back 與 pop-front
+; 讓它們增，兩者都能無限漂移（例如 push-front / pop-back 交替做，head 會一路向下），
+; 所以歸一化必須對任意 i 成立。公式取 ((i % cap) + cap) % cap：
+;   -cap < i < cap -> 標準餘數
+;   i <= -cap      -> 仍落在 [0, cap) 內（截斷式 % 的負餘數補回一輪）
+; 早期寫法分成 `idx % cap` 與 `cap - ((-idx) % cap)` 兩支，只在 -cap < i < 0 時正確：
+; i == -cap 會算出 cap（越界）、i < -cap 會算出負值（越界），兩者都讓 .buf[idx] 取到
+; err，於是推入被靜默丟棄、彈出拿到 0 而非真元素。
+; i: 任意整數虛擬下標
+; r: 對應的 [0, cap) 槽位；cap <= 0 的退化容量由各方法入口守衛擋掉，兜底臂不可達
+; [slot](#deque.deque.slot)
+deque.slot = (i i64) (r i64) {
+    c = .cap
+    m = i % c: {
+        ok -> it
+
+        -> 0
+    }
+
+    #{overflow=wrap}
+    r = (m + c) % c: {
+        ok -> it
+
+        -> 0
+    }
+}
+
 ; 從前端推入元素
 ; 佇列已滿（元素數 >= cap）時直接忽略本次推入，不報錯。
 ; val: 要放在前端的值
 ; [push-front](#deque.deque.push-front)
 deque.push-front = (val i64) (self) {
+    .cap <= 0 -> return
 
     #{overflow=wrap}
     n = .tail - .head
@@ -46,17 +76,7 @@ deque.push-front = (val i64) (self) {
 
         ->
     }
-    idx = new-head
-
-    idx < 0 -> {
-
-        #{overflow=wrap}
-        idx = idx + .cap: {
-            ok -> it
-
-            -> 0
-        }
-    }
+    idx = .slot(new-head)
 
     {
         .buf[idx] ?= val
@@ -73,30 +93,12 @@ deque.push-front = (val i64) (self) {
 ; val: 要放在後端的值
 ; [push-back](#deque.deque.push-back)
 deque.push-back = (val i64) (self) {
+    .cap <= 0 -> return
 
     #{overflow=wrap}
     n = .tail - .head
     n >= .cap -> return
-    idx = .tail
-
-    {
-        idx >= 0 -> {
-            idx = idx % .cap: {
-                ok -> it
-
-                ->
-            }
-        }
-
-        -> {
-            idx = .cap - ((-idx) % .cap): {
-                ok -> it
-
-                ->
-            }
-        }
-    }
-
+    idx = .slot(.tail)
     {
         .buf[idx] ?= val
 
@@ -117,6 +119,10 @@ deque.push-back = (val i64) (self) {
 ; val: ok=原前端元素（已移除）, nil=佇列為空
 ; [pop-front](#deque.deque.pop-front)
 deque.pop-front = () (self, val ?i64) {
+    .cap <= 0 -> {
+        val = nil
+        return
+    }
 
     #{overflow=wrap}
     n = .tail - .head
@@ -124,26 +130,7 @@ deque.pop-front = () (self, val ?i64) {
         val = nil
         return
     }
-    idx = .head
-
-    {
-        idx >= 0 -> {
-            idx = idx % .cap: {
-                ok -> it
-
-                ->
-            }
-        }
-
-        -> {
-            idx = .cap - ((-idx) % .cap): {
-                ok -> it
-
-                ->
-            }
-        }
-    }
-
+    idx = .slot(.head)
     val = .buf[idx]: {
         ok -> it
 
@@ -162,6 +149,10 @@ deque.pop-front = () (self, val ?i64) {
 ; val: ok=原後端元素（已移除）, nil=佇列為空
 ; [pop-back](#deque.deque.pop-back)
 deque.pop-back = () (self, val ?i64) {
+    .cap <= 0 -> {
+        val = nil
+        return
+    }
 
     #{overflow=wrap}
     n = .tail - .head
@@ -176,26 +167,7 @@ deque.pop-back = () (self, val ?i64) {
 
         ->
     }
-    idx = new-tail
-
-    {
-        idx >= 0 -> {
-            idx = idx % .cap: {
-                ok -> it
-
-                ->
-            }
-        }
-
-        -> {
-            idx = .cap - ((-idx) % .cap): {
-                ok -> it
-
-                ->
-            }
-        }
-    }
-
+    idx = .slot(new-tail)
     val = .buf[idx]: {
         ok -> it
 
@@ -208,6 +180,10 @@ deque.pop-back = () (self, val ?i64) {
 ; val: ok=目前前端元素, nil=佇列為空
 ; [peek-front](#deque.deque.peek-front)
 deque.peek-front = () (val ?i64) {
+    .cap <= 0 -> {
+        val = nil
+        return
+    }
 
     #{overflow=wrap}
     n = .tail - .head
@@ -215,26 +191,7 @@ deque.peek-front = () (val ?i64) {
         val = nil
         return
     }
-    idx = .head
-
-    {
-        idx >= 0 -> {
-            idx = idx % .cap: {
-                ok -> it
-
-                ->
-            }
-        }
-
-        -> {
-            idx = .cap - ((-idx) % .cap): {
-                ok -> it
-
-                ->
-            }
-        }
-    }
-
+    idx = .slot(.head)
     val = .buf[idx]: {
         ok -> it
 
@@ -246,6 +203,10 @@ deque.peek-front = () (val ?i64) {
 ; val: ok=目前後端元素, nil=佇列為空
 ; [peek-back](#deque.deque.peek-back)
 deque.peek-back = () (val ?i64) {
+    .cap <= 0 -> {
+        val = nil
+        return
+    }
 
     #{overflow=wrap}
     n = .tail - .head
@@ -255,26 +216,8 @@ deque.peek-back = () (val ?i64) {
     }
 
     #{overflow=wrap}
-    idx = .tail - 1
-
-    {
-        idx >= 0 -> {
-            idx = idx % .cap: {
-                ok -> it
-
-                ->
-            }
-        }
-
-        -> {
-            idx = .cap - ((-idx) % .cap): {
-                ok -> it
-
-                ->
-            }
-        }
-    }
-
+    last = .tail - 1
+    idx = .slot(last)
     val = .buf[idx]: {
         ok -> it
 

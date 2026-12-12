@@ -93,8 +93,8 @@ Standardmäßig wird der öffentliche Index verwendet. Um mehrere nohub-Instanze
 
 | Befehl                                                       | Beschreibung                                                                    |
 | ------------------------------------------------------------ | ------------------------------------------------------------------------------- |
-| `no init`                                                    | Definiert den Arbeitsbereich (erzeugt workspace.jsonc, ohne package.jsonc)      |
-| `no new <name>`                                              | Erstellt ein neues Paket im Arbeitsbereich (Unterverzeichnis + package.jsonc, in workspace.jsonc registriert) |
+| `no init`                                                    | Definiert den Arbeitsbereich (erzeugt workspace.noml, ohne package.noml)      |
+| `no new <name>`                                              | Erstellt ein neues Paket im Arbeitsbereich (Unterverzeichnis + package.noml, in workspace.noml registriert) |
 | `no fmt [-w] [-d] <file\|dir>`                               | Formatiert den Quellcode                                                        |
 | `no build [-o <file>] [-cc <s>] [-target <s>] [<file\|dir>]` | Baut das Projekt (gibt executable aus)                                          |
 | `no run [-cc <s>] [-target <s>] [<package\|dir\|file>]`        | Baut und führt aus (Paketname/Verzeichnis/Datei)                                |

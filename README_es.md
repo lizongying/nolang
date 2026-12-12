@@ -93,8 +93,8 @@ Por defecto se usa el índice público. Para combinar varias instancias de nohub
 
 | Comando                                                      | Descripción                                                                                                                |
 | ------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------- |
-| `no init`                                                    | Define el espacio de trabajo (genera workspace.jsonc, sin package.jsonc)                                                    |
-| `no new <name>`                                              | Crea un nuevo paquete en el espacio de trabajo (subdirectorio + package.jsonc, y lo registra en workspace.jsonc)              |
+| `no init`                                                    | Define el espacio de trabajo (genera workspace.noml, sin package.noml)                                                    |
+| `no new <name>`                                              | Crea un nuevo paquete en el espacio de trabajo (subdirectorio + package.noml, y lo registra en workspace.noml)              |
 | `no fmt [-w] [-d] <file\|dir>`                               | Formatea el código fuente                                                                                                  |
 | `no build [-o <file>] [-cc <s>] [-target <s>] [<file\|dir>]` | Compila (genera un ejecutable)                                                                                              |
 | `no run [-cc <s>] [-target <s>] [<package\|dir\|file>]`        | Compila y ejecuta (nombre de paquete/directorio/archivo)                                                                   |

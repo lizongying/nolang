@@ -369,20 +369,36 @@ def header_scalars(expr, ftype, owner, locals_, op, problems):
     fc = parse_fields_call(expr)
     if fc is not None:
         for call in fc:
+            # ⚠️ fields(...) 里的 `d.nodeString(n.X)` 也是**内联子节点摘要**（HDR 的
+            #   nof/absent），不是纯量：一并写 `X{<expr>}` 与 `X{timeout: 3}` 的节点
+            #   靠它同时表达「有值印摘要 / 无值印 absent」。若把它降成 SCALAR（of=
+            #   nodeString），无值时渲染成 `<nil>`，而 oracle 是 absent（= `nil`）——
+            #   实测 `ok -> it = 1 / -> _` 的 place-match 一条当红。
+            nsm0 = re.match(r"^d\.nodeString\(\s*n\.([A-Za-z][A-Za-z0-9_]*)\s*\)$", call.strip())
+            if nsm0 and op.get("node_of") is None:
+                op["node_of"] = nsm0.group(1)
+                continue
             sc = classify_scalar(call, ftype, owner, locals_)
             if sc is None:
                 problems.append(f"{owner}: unclassified scalar {call}")
             else:
                 op["scalars"].append(sc)
         return
+    # ⚠️ 顺序是语义，不是风格：整个头体就是 `d.nodeString(n.X)` 时，它是**内联子节点
+    #   摘要**（HDR 的 nof/node_of ⇒ nil 时走 absent，印 `X{}`），不是一条纯量。
+    #   classify_scalar 的「无标签 nodeString」支（fields(...) 内的元素用）现在也会
+    #   匹配这个形状 —— 若让它先跑，ReturnStatement 这类「有值时印 X{<expr>}、无值
+    #   时印 X{}」的节点会被降成恒印纯量，nil 渲染成 `<nil>` ⇒ ps-test 五条变红
+    #   （实测：`ReturnStatement{<nil>}` vs oracle `ReturnStatement{}`）。
+    #   故**先**认 node_of，再退回纯量分类。
+    m2 = re.match(r"^d\.nodeString\(\s*n\.([A-Za-z][A-Za-z0-9_]*)\s*\)$", expr)
+    if m2:
+        op["node_of"] = m2.group(1)
+        return
     sc = classify_scalar(expr, ftype, owner, locals_)
     if sc is not None:
         sc["bare"] = True
         op["scalars"].append(sc)
-        return
-    m2 = re.match(r"^d\.nodeString\(\s*n\.([A-Za-z][A-Za-z0-9_]*)\s*\)$", expr)
-    if m2:
-        op["node_of"] = m2.group(1)
         return
     m3 = re.match(r"^n\.([A-Za-z][A-Za-z0-9_]*)$", expr)
     if m3:

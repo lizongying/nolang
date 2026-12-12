@@ -7710,6 +7710,29 @@ func (c *codegen) emitArith(f *Function, inst *Inst) error {
 	if !useIntrinsic {
 		fmt.Fprintf(c.sb, "  %%c%d = %s %s %s, %s\n", inst.Dst, op, resLT, aV, bV)
 	}
+	// 浮點 option 路徑：目的地是 `?f64` / `?f32` 只可能來自
+	// `#{overflow = error}`（或作者直接把目標標成 option）。浮點算術預設是
+	// IEEE——inf / NaN 是「值」不是「錯誤」；一旦要求 option，含義就是
+	// 「非有限結果要能被呼叫方檢查」，故在此補上非有限判定：
+	//
+	//	x - x 在 x 為 inf 或 NaN 時得 NaN，有限時得 0
+	//	⇒ fcmp uno (x - x), 0.0  為真 ⇔ 結果非有限
+	//
+	// 用這種不變式判定而不呼叫 isfinite，是為了不引入 libm 依賴、也不依賴
+	// LLVM 版本是否提供 llvm.is.fpclass 的摺疊。
+	if wrapResult && isFloat {
+		c.loadSeq++
+		nn := fmt.Sprintf("%%fnn.%d", c.loadSeq)
+		fmt.Fprintf(c.sb, "  %s = fsub %s %s, %s\n", nn, resLT, resVal, resVal)
+		c.loadSeq++
+		nf := fmt.Sprintf("%%fnf.%d", c.loadSeq)
+		fmt.Fprintf(c.sb, "  %s = fcmp uno %s %s, 0.0\n", nf, resLT, nn)
+		errCond = nf
+		// code.overflow（見 emitErrMsgGlobal 的完整碼表）。
+		errCode = 7
+		errMsg = c.emitErrMsgGlobal("nolang_errmsg_float_overflow",
+			"float overflow (non-finite result)")
+	}
 	storageRaw := overflowStorageRaw(inst.OvfAnnotated, elemRaw, dstRaw, wrapResult)
 	if wrapResult {
 		if errCond != "" {

@@ -47,7 +47,7 @@ bit-reader.read-bit = () (self, bit i64) {
         .pos = .pos + 1: {
             ok -> it
 
-            ->
+            -> 0
         }
         .bit-cnt = 8
     }

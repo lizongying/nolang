@@ -85,9 +85,14 @@ func TestCatchAllArmWithUserActionNotReported(t *testing.T) {
 	}
 }
 
-// TestCatchAllArmWithExplicitZeroStillReported：`-> 0` 與 `->` 在 AST 上無法區分
-// （D4：空臂語義就是默認零值），因此同樣提示。這是已知且可接受的等價。
-func TestCatchAllArmWithExplicitZeroStillReported(t *testing.T) {
+// TestCatchAllArmExplicitZeroNotReported：顯式寫出的 `-> 0` **不**提示。
+//
+// 舊實現認為「`-> 0` 與 `->` 在 AST 上無法區分（D4 空臂即默認零值）」，故兩者同報。
+// 實測（parseProg 探針）並非如此：空臂的臂體是**空切片**，`-> 0` 是一條帶真實位置
+// 的 IntegerLiteral 陳述。既然能區分，就該只提示「什麼都沒寫」的臂 —— 使用者寫下
+// `-> 0` / `-> <空字串>` / `-> false` 時已經決定了失敗時的行為，再要求他「決定失敗時該
+// 做什麼」是錯的（轉譯產物的 unwrap 兜底臂全是這種顯式零值形態）。
+func TestCatchAllArmExplicitZeroNotReported(t *testing.T) {
 	src := `f = (x i64, y i64) (res i64) {
     ao = x + y
     a = ao: {
@@ -98,9 +103,8 @@ func TestCatchAllArmWithExplicitZeroStillReported(t *testing.T) {
 }
 `
 	res := ValidateCatchAllArms(parseProg(t, src))
-	if got := countTrace(res, armShouldTraceID); got != 1 {
-		t.Fatalf("expected 1 %s for `-> 0` (same shape as empty), got %d: %+v",
-			armShouldTraceID, got, res)
+	if got := countTrace(res, armShouldTraceID); got != 0 {
+		t.Fatalf("explicit `-> 0` must not be reported as unwritten arm, got %d: %+v", got, res)
 	}
 }
 

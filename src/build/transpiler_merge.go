@@ -723,6 +723,17 @@ func (a *compileAssembly) appendTopLevelStatements() {
 			for _, target := range mas.Targets {
 				if ident, ok := target.(*parser.Identifier); ok {
 					a.merged.Sem.SetDeclared(ident.Value)
+					// 型別一併搬到 merged：目標在 AST 上沒有型別節點，其型別只存在
+					// 主檔 parser 的語義副表（lowering 的 registerMultiAssignTargetTypes
+					// 依被呼叫者的回傳型別登記）。搬完後 checker 的宣告表與 codegen
+					// 才不會把 `p, q = fracs(2.0)` 的 p/q 當成「型別未知」→ 保守假定
+					// 有號整數 → 對純浮點 `p + q` 誤報未處理整數溢出（ovfhndld /
+					// xmicjezl），也不會把 f64 運算降級成整數路徑。
+					if a.program.Sem != nil {
+						if t, ok := a.program.Sem.VarTypes[ident.Value]; ok && t != nil {
+							a.merged.Sem.SetVarType(ident.Value, t.Raw())
+						}
+					}
 				}
 			}
 			if innerCall, ok := mas.Value.(*parser.CallExpression); ok {

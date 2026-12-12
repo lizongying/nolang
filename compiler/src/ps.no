@@ -1,15 +1,17 @@
-;   tk 結構體含 7 個 str 欄位。**實測（noc 編譯产物，M2）**：「把
-;   []tk 的元素讀進一個結構體暫存值」是**淺別名**（`t = p.toks[i]` 不
-;   深拷貝 str 欄位），於是任何持有這份別名的區域變數在作用域結束時
-;   會釋放**仍住在 toks 向量裡**的字串緩衝：第一次釋放僥倖無事，第二
-;   次（同一元素的另一份別名、或向量自身解構時）就是 malloc abort
-;   （RC=134「pointer being freed was not allocated」）。「先指派給區
-;   域變數」並**不能**防住這個坑。
-;   ⇒ 本檔守則（已驗證有效）：
-;     · 只需型別時用 `ps-peek` / `ps-peek-at`（回傳 i64，用鏈式欄位讀
-;       `ps-tok-typ(p, i)`，不產生結構體別名）；
-;     · 需要完整 token 時 `ps-peek-token` 逐欄位重建，str 欄位一律
-;       `.copy()`（強制新分配，切斷與向量元素的共享）；
+;   【s183-h 起本檔已改平行陣列；下面是歷史教訓 + 現行守則】
+;   tk 結構體含 7 個欄位（4 個 str）。**實測（noc 編譯产物，M2）**：把 []tk 的
+;   元素讀進一個結構體暫存值是**淺別名**（`t = p.toks[i]` 不深拷貝 str 欄位），
+;   於是任何持有這份別名的區域變數在作用域結束時會釋放**仍住在 toks 向量裡**的
+;   字串緩衝：第一次釋放僥倖無事，第二次（同一元素的另一份別名、或向量自身解構
+;   時）就是 malloc abort（RC=134「pointer being freed was not allocated」）。
+;   「先指派給區域變數」並**不能**防住這個坑。
+;   ⇒ 現行守則：
+;     · token 只以【平行陣列】存在——`p.tok-typ/ln/cl` 是 `[]i64`，
+;       `p.tok-lit/raw/mk/emsg` 是 `[]str`；本檔已無 `[]tk` 欄位、無 `?tk` 解包；
+;     · 只需型別時用 `ps-peek` / `ps-peek-at` / `ps-tok-typ(p, i)`（純 i64 直讀，
+;       實測 1.5ns；舊版經 `?tk` 解包是 104ns，因為連 4 個 str 一起深拷貝）；
+;     · 需要完整 token 時 `ps-peek-token` 逐欄位重建。str 欄位從 `[]str` 讀
+;       **本身就是深拷貝**（5B=105ns、4000B=897ns），所以**不要**再 `.copy()`；
 ;     · `ps-bump` 只前進 pos，**不得**用 `_ = ps-peek-token(p)` 來表達
 ;       「吃 token」的意圖。
 
@@ -70,7 +72,22 @@
 ;   跨模組呼叫寫 ps.new / ps.parse —— 必須對應【裸】函式名 `new` / `parse`
 ;   （lx.no 的 lx.dump → 裸 `dump` 是同樣規則）。
 psst {
-    toks []tk
+    ; s183-h：token 存成【平行陣列】，不再存 []tk。
+    ;   實測（tmp/s183/mb2.no、mb3.no，各 200k 次讀）：
+    ;     · 從容器讀一個 str 元素【本身就是深拷貝】——5B = 105ns、4000B = 897ns（隨長度線性），
+    ;       再顯式 `.copy()` 只多 24ns ⇒ 舊 ps-tok-* 裡的 `.copy()` 其實是冗餘的。
+    ;     · `v[i]: { ok -> it.a }` 這種「先取整個 ?struct 再讀一個 i64 欄位」會把結構體裡
+    ;       【全部】str 欄位一起深拷貝：純 i64 結構體 1.2ns、含 4 個 str 的結構體 110ns（92×）。
+    ;   解析器熱路徑上 621k 次 peek（ps.no 自解析）全走第二條路 ⇒ 光字串拷貝就吃掉大半
+    ;   解析時間。改平行陣列後 typ/ln/cl 是 []i64 直讀（1.5ns），只有真需要字串時才付拷貝。
+    tok-n i64
+    tok-typ []i64
+    tok-ln []i64
+    tok-cl []i64
+    tok-lit []str
+    tok-raw []str
+    tok-mk []str
+    tok-emsg []str
     pos i64
     warn i64
     in-blk i64
@@ -107,6 +124,14 @@ psst {
     ht-k []str
     ht-v []i64
     ht-ty []str
+    ; s183：ht-k 的【旁路】欄位——讓探測迴圈只讀 i64，不再每步做一次 `[]str` 下標讀。
+    ;   ⚠️ 這是本輪 GB 級記憶體泄漏（實測 `leaks`：ix_at_s 每次呼叫漏 44B 副本）的根因所在：
+    ;      `ix.at-s(p.ht-k, h)` 回傳**擁有所有權的 str 副本**，而它作表達式臨時量用時
+    ;      沒有解構點 ⇒ 每次探測漏一份。n 個鍵 × O(n) 步探測 = O(n²) 份副本。
+    ;   改為：ht-h[h] = 原始哈希（不取模）、ht-o[h] = 佔用旗標（0=空）。
+    ;      探測只比 i64；只有哈希相等時才讀一次字串做確認 ⇒ 每插入 O(1) 份副本。
+    ht-h []i64
+    ht-o []i64
     ht-n i64
     ao-ovf str
     ; s178：跨陳述傳遞的 `#{timeout = <ms>}`（毫秒；0 = 無）。
@@ -138,6 +163,25 @@ psst {
     e-cl []i64
     e-msg []str
     e-code []str
+    ; s183-d：**只計數的旁路探針**（不影響任何判據）——用 NOC_COUNT 環境變數開啟，
+    ;   `noc ast` 解析完把它們 eprint 出來。用途：把 O(n²) 的熱點釘到「哪一種操作」
+    ;   （本輪只能證明成本綁在 let 上、且是二次的，但拿不到調用者棧：發射的 IR 沒有 CFI，
+    ;   `leaks`/`sample` 一律只給 1 幀）。若某個計數 ÷ 語句數 ≈ O(n)，它就是二次成本的來源。
+    cnt-peek i64
+    cnt-htg i64
+    cnt-htp i64
+    cnt-vt i64
+    cnt-mark i64
+    cnt-stmt i64
+    cnt-scan i64
+    cnt-deep i64
+    cnt-pt i64
+    ; s183-i：`ps-parse-expr-prec` 主分派點的 ps-peek-token 次數（量它佔 pt 的比例）
+    cnt-pt2 i64
+    ; s183-i：計數探針總閘（1 = NOC_COUNT 非空）。**預設 0**——這些計數原本是無條件
+    ;   自增，`ps-peek-at` 每呼叫一次就付 3 次 `ix.inc`（跨模組呼叫 + 陣列寫回），
+    ;   在 620k 次窺視下是純白燒的固定成本，不能留在熱路徑上。
+    cnt-on i64
 }
 
 ; s67：值語境標記（對齊 Go CTX_EXPR）——賦值 RHS 期間為 1，驅動 MatchArm.valueCtx
@@ -188,7 +232,14 @@ PS-SURFACE-MATCH = 1
 ; r: 返回結果
 new = (src []byte) (r psst) {
     r = psst{
-        toks: lx.scan-all(src)
+        tok-n: 0
+        tok-typ: with-cap(256)
+        tok-ln: with-cap(256)
+        tok-cl: with-cap(256)
+        tok-lit: with-cap(256)
+        tok-raw: with-cap(256)
+        tok-mk: with-cap(256)
+        tok-emsg: with-cap(256)
         pos: 0
         warn: 0
         in-blk: 0
@@ -225,6 +276,8 @@ new = (src []byte) (r psst) {
         ht-k: with-cap(256)
         ht-v: with-cap(256)
         ht-ty: with-cap(256)
+        ht-h: with-cap(256)
+        ht-o: with-cap(256)
         ht-n: 0
         cur-res: ''
         bm-body: 0
@@ -234,6 +287,46 @@ new = (src []byte) (r psst) {
         e-cl: with-cap(4)
         e-msg: with-cap(4)
         e-code: with-cap(4)
+        cnt-peek: 0
+        cnt-htg: 0
+        cnt-htp: 0
+        cnt-vt: 0
+        cnt-mark: 0
+        cnt-stmt: 0
+        cnt-scan: 0
+        cnt-deep: 0
+        cnt-pt: 0
+        cnt-pt2: 0
+        cnt-on: 0
+    }
+
+    ; s183-i：只有 NOC_COUNT 非空才打開計數（見 cnt-on 欄位註）。
+    ce = os.get-env('NOC_COUNT')
+    ce: {
+        ok(v) -> {
+            v != '' -> r.cnt-on = 1
+        }
+
+        -> _
+    }
+
+    ; s183-h：用 lx 的掃描器逐 token 分列填陣列（等價於 lx.scan-all 的迴圈，只是分列存）。
+    ;   ⚠️ 刻意【不】呼叫 lx.scan-all 再展平——展平要走 `all[i]: { ok -> it.lit }`，
+    ;   每讀一個欄位就把該元素的 4 個 str 全拷貝一次，白付 4 倍。
+    lxl = lx.lx-new(src)
+    tk0 = tk.new()
+    more = true
+    (more) {
+        lx.lx-scan-token(lxl, tk0)
+        r.tok-typ.push(tk0.typ)
+        r.tok-ln.push(tk0.ln)
+        r.tok-cl.push(tk0.cl)
+        r.tok-lit.push(tk0.lit)
+        r.tok-raw.push(tk0.raw)
+        r.tok-mk.push(tk0.mk)
+        r.tok-emsg.push(tk0.emsg)
+        r.tok-n = ix.inc(r.tok-n)
+        lxl.last == tok.EOF -> more = false
     }
 
     ; s67：值語境標記（對齊 Go CTX_EXPR）——賦值 RHS 期間為 1，驅動 MatchArm.valueCtx
@@ -243,6 +336,8 @@ new = (src []byte) (r psst) {
     (hi < 256) {
         r.ht-k.push('')
         r.ht-v.push(0)
+        r.ht-h.push(0)
+        r.ht-o.push(0)
         hi = ix.inc(hi)
     }
 }
@@ -414,7 +509,7 @@ ps-enum-variants = (p psst, en str, out []str) {
 ; typ: 結果數值
 ps-peek = (p psst) (typ i64) {
     i = p.pos
-    i >= p.toks.len() -> {
+    i >= p.tok-n -> {
         typ = tok.EOF
         return
     }
@@ -422,11 +517,19 @@ ps-peek = (p psst) (typ i64) {
     typ = ps-tok-typ(p, i)
 }
 
-; 目前 token 的完整結構體。逐欄位重建 + str `.copy()`，
-;   回傳的 tk 持有全新字串，呼叫端可安全指派/讀欄位（見檔頭守則）。
+; 目前 token 的結構體（**只填 typ/ln/cl/lit**，見下方註）。
 ; p: 輸入
 ; t: 返回結果
 ps-peek-token = (p psst) (t tk) {
+
+    ; s183-i：只填 typ/ln/cl/lit —— `raw` / `mk` / `emsg` **恆留空**。
+    ;   理由：str 欄位從 []str 讀，讀的動作本身就是一次深拷貝（實測 90–115ns/次，
+    ;   malloc+memcpy），而本函式在自解析裡被呼叫 78k 次 ⇒ 每多讀一個 str 欄位
+    ;   就多燒 ~7ms（四個全讀 376ns/次，只讀 lit 是 ~115ns/次）。
+    ;   全檔只有兩處真的需要被砍掉的三個欄位：regex 字面量要 raw、字面量錯誤診斷
+    ;   要 emsg —— 那兩處呼叫點已改寫 `ps-tok-raw(p, p.pos)` / `ps-tok-emsg(p, p.pos)`。
+    ;   ⚠️ 今後若新呼叫點需要 raw/mk/emsg，**自己取**，別把欄位加回本函式。
+    p.cnt-on == 1 -> p.cnt-pt = ix.inc(p.cnt-pt)
     t = tk{
         ln: 0
         cl: 0
@@ -436,15 +539,12 @@ ps-peek-token = (p psst) (t tk) {
         mk: ''
         emsg: ''
     }
-    p.pos >= p.toks.len() -> return
+    p.pos >= p.tok-n -> return
 
     t.ln = ps-tok-ln(p, p.pos)
     t.cl = ps-tok-cl(p, p.pos)
     t.typ = ps-tok-typ(p, p.pos)
     t.lit = ps-tok-lit(p, p.pos)
-    t.raw = ps-tok-raw(p, p.pos)
-    t.mk = ps-tok-mk(p, p.pos)
-    t.emsg = ps-tok-emsg(p, p.pos)
 }
 
 ; 向前看 k 個 token（0 = 目前）的型別（越界視為 EOF）。
@@ -453,9 +553,17 @@ ps-peek-token = (p psst) (t tk) {
 ; typ: 結果數值
 ps-peek-at = (p psst, k i64) (typ i64) {
 
+    ; s183-i：計數一律關進 cnt-on 閘（預設 0）。本函式是解析器最熱的一支
+    ;   （ps.no 自解析 620k 次），三次 ix.inc 是跨模組呼叫 + 陣列寫回，白燒固定成本。
+    p.cnt-on == 1 -> {
+        p.cnt-peek = ix.inc(p.cnt-peek)
+        k > 8 -> p.cnt-deep = ix.inc(p.cnt-deep)
+        k > 64 -> p.cnt-scan = ix.inc(p.cnt-scan)
+    }
+
     #{overflow=wrap}
     i = p.pos + k
-    i >= p.toks.len() -> {
+    i >= p.tok-n -> {
         typ = tok.EOF
         return
     }
@@ -467,21 +575,17 @@ ps-peek-at = (p psst, k i64) (typ i64) {
 ...
 
 ;
-; D11 之後 `p.toks[i]` 是 `?tk`，鏈式欄位讀 `ps-tok-typ(p, i)` 不再是普通值。
-; 這裡按欄位各給一個函式：**不回傳整個 `tk`**，把向量元素賦給區域變數會
-; 產生別名、解構時 double free（見檔頭守則）；str 欄位一律 `.copy()` 強制
-; 新分配。呼叫點都已自行守上界，越界分支只求型別完整。
+; s183-h：改讀【平行陣列】。`ps-tok-typ/ln/cl` 是 `[]i64` 直讀（實測 1.5ns/次，
+; 舊版經 `?tk` 解包要 104ns）；str 欄位從 `[]str` 讀——讀的動作本身就是深拷貝
+; （5B = 105ns、4000B = 897ns，隨長度線性），故**不需要再 `.copy()`**（實測只多 24ns，
+; 且等於白拷一次）。越界一律回零值／空串，與舊 `-> _` / `-> ''` 同語意。
 
 ; 型別碼
 ; p: 輸入
 ; i: token 下標
 ; v: 結果數值
 ps-tok-typ = (p psst, i i64) (v i64) {
-    v = p.toks[i]: {
-        ok -> it.typ
-
-        -> _
-    }
+    v = ix.at-i(p.tok-typ, i)
 }
 
 ; 行號
@@ -489,11 +593,7 @@ ps-tok-typ = (p psst, i i64) (v i64) {
 ; i: token 下標
 ; v: 結果數值
 ps-tok-ln = (p psst, i i64) (v i64) {
-    v = p.toks[i]: {
-        ok -> it.ln
-
-        -> _
-    }
+    v = ix.at-i(p.tok-ln, i)
 }
 
 ; 列號
@@ -501,59 +601,39 @@ ps-tok-ln = (p psst, i i64) (v i64) {
 ; i: token 下標
 ; v: 結果數值
 ps-tok-cl = (p psst, i i64) (v i64) {
-    v = p.toks[i]: {
-        ok -> it.cl
-
-        -> _
-    }
+    v = ix.at-i(p.tok-cl, i)
 }
 
-; 文字（強制複製）
+; 文字
 ; p: 輸入
 ; i: token 下標
 ; v: 結果字串
 ps-tok-lit = (p psst, i i64) (v str) {
-    v = p.toks[i]: {
-        ok -> it.lit.copy()
-
-        -> ''
-    }
+    v = ix.at-s(p.tok-lit, i)
 }
 
-; 原文（強制複製）
+; 原文
 ; p: 輸入
 ; i: token 下標
 ; v: 結果字串
 ps-tok-raw = (p psst, i i64) (v str) {
-    v = p.toks[i]: {
-        ok -> it.raw.copy()
-
-        -> ''
-    }
+    v = ix.at-s(p.tok-raw, i)
 }
 
-; 標記（強制複製）
+; 標記
 ; p: 輸入
 ; i: token 下標
 ; v: 結果字串
 ps-tok-mk = (p psst, i i64) (v str) {
-    v = p.toks[i]: {
-        ok -> it.mk.copy()
-
-        -> ''
-    }
+    v = ix.at-s(p.tok-mk, i)
 }
 
-; 錯誤訊息（強制複製）
+; 錯誤訊息
 ; p: 輸入
 ; i: token 下標
 ; v: 結果字串
 ps-tok-emsg = (p psst, i i64) (v str) {
-    v = p.toks[i]: {
-        ok -> it.emsg.copy()
-
-        -> ''
-    }
+    v = ix.at-s(p.tok-emsg, i)
 }
 
 ; 判斷【目前 pos（LPAREN）】起是否為 `(...) {` 形式（即
@@ -637,18 +717,19 @@ ps-skip-trivia = (p psst) {
 }
 
 ; 複製目前 token 的 lit（字串欄位）回傳，供讀取註解文字。
-;   .copy() 切斷與 toks 向量元素的共享（見檔頭釋放守則）。
+;   s183-h：token 是平行陣列，`ps-tok-lit` 從 `[]str` 讀的動作本身就是深拷貝，
+;   故這裡不再 `.copy()`（見檔頭現行守則）。
 ; p: 輸入
 ; s: 結果字串
 ps-cur-lit = (p psst) (s str) {
     s = ''
-    p.pos < p.toks.len() -> {
+    p.pos < p.tok-n -> {
         s = ps-tok-lit(p, p.pos)
     }
 }
 
 ; 向前看 k 個 token（0 = 目前）的 lit（字串）。
-;   .copy() 切斷與 toks 向量元素的共享（見檔頭釋放守則）。
+;   s183-h：同 ps-cur-lit，讀 `[]str` 即已深拷貝，不再 `.copy()`。
 ; p: 輸入
 ; k: 索引
 ; s: 結果字串
@@ -657,7 +738,7 @@ ps-lit-at = (p psst, k i64) (s str) {
 
     #{overflow=wrap}
     i = p.pos + k
-    i < p.toks.len() -> {
+    i < p.tok-n -> {
         s = ps-tok-lit(p, i)
     }
 }
@@ -1034,7 +1115,7 @@ ps-expect = (p psst, want i64) {
 ; p.saveError 按 (Pos, Message) 去重（parser.go:1685-1693，防 restoreState 重試
 ; 重複上報）——去鍵不含 Code，此處同形。
 
-; 在【目前 token】位置記一條錯誤（坐標取自 p.toks[p.pos]，越界視同 EOF
+; 在【目前 token】位置記一條錯誤（坐標取自 ps-tok-ln/cl(p, p.pos)，越界視同 EOF
 ;   的 0/0——Go 端 currentToken 恆有值，EOF token 也帶行列；語料外差異留 M3-c 後續）。
 ; p: 輸入
 ; msg: 訊息
@@ -1051,7 +1132,7 @@ ps-error = (p psst, msg str, code str) {
 ; code: 狀態碼
 ps-error-at = (p psst, pos i64, msg str, code str) {
 
-    ; 坐標先擷取（pos 可等於 toks.len()——尾哨兵越界一格的讀一律按 0 處理）
+    ; 坐標先擷取（pos 可等於 p.tok-n——尾哨兵越界一格的讀一律按 0 處理）
     cur-ln = ps-tok-ln(p, pos)
 
     cur-cl = ps-tok-cl(p, pos)
@@ -1094,6 +1175,15 @@ ps-error-lncl = (p psst, ln i64, cl i64, msg str, code str) {
 ; n: 數量
 ps-err-count = (p psst) (n i64) {
     n = p.e-ln.len()
+}
+
+; s183-d：旁路計數探針的輸出行（**只給排查用**）。由 drv.cmd-ast 在 NOC_COUNT 非空時
+;   eprint 到 stderr —— 走 stderr 是硬要求：L2 門禁比 stdout 的 dump 位元組，不能污染。
+;   讀法：某個計數 ÷ 語句數 ≈ O(n) ⇒ 它就是二次成本的來源（整檔二次 ⇒ 該操作每陳述 O(n) 次）。
+; p: 輸入
+; s: 一行摘要
+ps.cnt-dump = (p psst) (s str) {
+    s = 'counts: stmt=' - p.cnt-stmt.to-str() - ' peek=' - p.cnt-peek.to-str() - ' deep=' - p.cnt-deep.to-str() - ' verydeep=' - p.cnt-scan.to-str() - ' htp=' - p.cnt-htp.to-str() - ' htg=' - p.cnt-htg.to-str() - ' vt=' - p.cnt-vt.to-str() - ' mark=' - p.cnt-mark.to-str() - ' pt=' - p.cnt-pt.to-str() - ' pt2=' - p.cnt-pt2.to-str()
 }
 
 ; s161：co 的「語句邊界」判定（Go expr.go:92 atStatementStart）——往回看【上一個
@@ -1168,7 +1258,7 @@ ps-reject-co-value = (t ast, p psst, val i64) {
 ;   nolang 中單個 `;` 是行註釋，行尾其後的代碼（含大括號）整體被吞。Go 在
 ;   advanceCollect 收集每個符合條件的 COMMENT token 時發一條 SeverityWarning，
 ;   Program.warnings 匯總所有 warning（parser.go::Warnings）。
-;   啟發式是純詞法的 ⇒ 對 toks 做一次前向預掃即可得同計數：Go 的
+;   啟發式是純詞法的 ⇒ 對 token 串做一次前向預掃即可得同計數：Go 的
 ;   warnedSemiEat[idx] 去重是防「回溯後重放同註釋」，預掃天然每 token 一遇。
 ;   條件（全滿足才計）：
 ;     1. mk == ';'（單分號行註釋；`;;` / `;;block` 的 Marker 不同、永不警告）
@@ -1180,7 +1270,7 @@ ps-semi-eat-count = (p psst) (n i64) {
     n = 0
     last = -1
     i = 0
-    (i < p.toks.len()) {
+    (i < p.tok-n) {
         typ = ps-tok-typ(p, i)
         typ != tok.COMMENT -> last = i
         typ == tok.COMMENT -> {
@@ -1892,6 +1982,7 @@ ps-unwrap-op-overload-type = (t ast, nm str, tn i64) (r i64) {
 ; idx: 索引
 ps-parse-stmt = (t ast, p psst) (idx i64) {
     idx = 0
+    p.cnt-on == 1 -> p.cnt-stmt = ix.inc(p.cnt-stmt)
     p.rw-doc = 0; s8a：每條陳述起始重置（呼叫端據此決定是否丟棄行前 Doc）
     p.ao-doc = 0; s8d：同上，註解／目標之間的註釋每條陳述重算
     ps-skip-trivia(p)
@@ -2137,12 +2228,12 @@ ps-parse-stmt = (t ast, p psst) (idx i64) {
             s171-rj = p.pos
             s171-go = true
             (s171-go) {
-                s171-rj >= p.toks.len() -> {
+                s171-rj >= p.tok-n -> {
                     s171-rt = tok.EOF
                     s171-go = false
                 }
 
-                s171-rj < p.toks.len() -> {
+                s171-rj < p.tok-n -> {
                     s171-rt = ps-tok-typ(p, s171-rj)
                     {
                         s171-rt == tok.COMMENT -> s171-rj = ix.inc(s171-rj)
@@ -2171,6 +2262,14 @@ ps-parse-stmt = (t ast, p psst) (idx i64) {
 
         ; `(cond) { }` 前置條件循環（stmt.go:381 isCondLoopPrefix → parseCondLoopPrefix 2686）：
         ;   僅當平衡 `)` 後【立即】是 `{` 且括號內容非參數列才成立，否則退回 `(expr)` 運算式陳述。
+        ; ⚠️ s183-f：`&&` 在本語言是【非短路】的（Go / wasm / h2m 三處一致，刻意設計），
+        ;   所以這行會在【每一條】陳述上無條件求值 ps-is-cond-loop-prefix ⇒ 純 let 語料
+        ;   O(n²)：實測 800 條 `v = 5` 的 ps-peek-at 1 278 409 次、峰值 0.48GB；而
+        ;   `print(1)` 語料只 ~3.2k（前探撞到平衡 `)` 就停）。
+        ;   修法【不是】把前探關進 token 型別閘（`tk.typ == LPAREN -> { … }`）：那樣雖然
+        ;   也短路，但實測會【打斷本長臂鏈的後續臂分派】——`(in[i]) != pad-len -> { … }`
+        ;   被撕成 IndexExpression + 兩條空陳述 + 條件殘缺的 IfExpression（ps-test
+        ;   「no shredding」紅）。正確修法是讓前探自己 O(1) 早退，見 ps-is-cond-loop-prefix。
         tk.typ == tok.LPAREN && ps-is-cond-loop-prefix(p) == 1 -> idx = ps-parse-cond-loop(t, p)
 
         tk.typ == tok.UNDERSCORE && ps-peek-at(p, 1) == tok.ASSIGN -> {
@@ -2777,12 +2876,12 @@ ps-parse-stmt = (t ast, p psst) (idx i64) {
     ; s7t：尾隨注解掃描——`stmt #{key=val}` 同行尾部的 `#{...}`（Go 尾隨註解掛到前一陳述）。
     ;   D11 起安全索引注解已移除；此處僅捕獲 overflow。
     ps-peek(p) == tok.HASH-LBRACE -> {
-        t-end = p.toks[p.pos]
-        t-end.ln == st-ln -> {
+        t-end-ln = ps-tok-ln(p, p.pos)
+        t-end-ln == st-ln -> {
             ps-bump(p); 消費 #{
             depth = 1
             expect-key = true
-            (depth > 0 && p.pos < p.toks.len()) {
+            (depth > 0 && p.pos < p.tok-n) {
                 tk = ps-peek-token(p)
                 {
                     tk.typ == tok.LBRACE -> {
@@ -2915,19 +3014,20 @@ ps-parse-stmt = (t ast, p psst) (idx i64) {
     idx > 0 -> akk = ast.kind-at(t, idx)
     akk == asp.K-PROCESS-SPAWN-STATEMENT -> ast.set-slot(t, idx, 1, ast.put-str(t, tmo.to-str()))
 
-    ; s179：`co` 的 timeout 落 **ExpressionStatement 槽 0**（Go 的
-    ;   applyLineTimeoutAnnotations 对 ExpressionStatement 只在包着 CoExpression
-    ;   时套值，其余表达式语句丢弃注解）。
-    ;   ⚠️ 同样必须给**每一条**表达式语句写值：ExpressionStatement 是本 kind 里
-    ;      唯一有 timeout 纯量的节点，留空槽会被 P-NON-ZERO 判成「非零」⇒
-    ;      全语料的表达式语句 dump 都会多一个 `timeout:`，ps-test 整片变红。
-    akk == asp.K-EXPRESSION-STATEMENT -> {
-        cet = 0
-        ck0 = ast.kid-at(t, idx)
-        ck0 > 0 -> cet = ast.kind-at(t, ck0)
-        cet == asp.K-CO-EXPRESSION -> ast.set-slot(t, idx, 0, ast.put-str(t, tmo.to-str()))
-        cet != asp.K-CO-EXPRESSION -> ast.set-slot(t, idx, 0, ast.put-str(t, '0'))
-    }
+    ; s179：`co` 的 timeout 落 **ExpressionStatement 槽 0**。
+    ;   Go 有兩條路，兩條都寫同一個欄位，故這裡**不分形**、每條都寫：
+    ;     · 附著路徑（annotation.go:360 attachAnnotations）：`#{timeout}` 能附著到
+    ;       緊後陳述（`pr` / 普通呼叫 `print(1)` 都走這條）⇒ 對**任何**
+    ;       ExpressionStatement 都套值，不只包 CoExpression 的；
+    ;     · 行注解路徑（applyLineTimeoutAnnotations）：只對 ExpressionStatement
+    ;       包 CoExpression 的套值 —— 因為 `co {` / `co f()` 的註解**無法附著**
+    ;       （CO 是獨立 token，不在附著目標集合），只能退化為獨立註解行。
+    ;   ⚠️ 只認 co（即只走行注解路徑）會漏掉**附著路徑**那一類：實測 Go 對
+    ;      `#{timeout = 30}` + `print(1)` 印 `ExpressionStatement{CallExpression, timeout: 30}`，
+    ;      自舉（舊版只判 CoExpression）印無 timeout —— 差一個字段，只有字節對拍看得見。
+    ;   ⚠️ 同樣必須給**每條**表達式語句寫值：留空槽會被 P-NON-ZERO 判成「非零」⇒
+    ;      全語料的表達式語句 dump 都會多一個 `timeout:`。
+    akk == asp.K-EXPRESSION-STATEMENT -> ast.set-slot(t, idx, 0, ast.put-str(t, tmo.to-str()))
     idx
 }
 
@@ -3523,6 +3623,7 @@ ps-parse-expr-prec = (t ast, p psst, prec i64) (idx i64) {
     ; 與 Go 的差異僅在「運算子後紧跟行內註解」的罕見排版，L2 差分可偵測）
     ps-skip-trivia(p)
     idx = 0
+    p.cnt-on == 1 -> p.cnt-pt2 = ix.inc(p.cnt-pt2)
     tk = ps-peek-token(p)
     {
         tk.typ == tok.INT -> {
@@ -3591,7 +3692,10 @@ ps-parse-expr-prec = (t ast, p psst, prec i64) (idx i64) {
         tk.typ == tok.REGEX -> {
             idx = ast.add(t, asp.K-REGEX-LITERAL)
             ast.set-slot(t, idx, 0, ast.put-str(t, tk.lit)); pattern
-            ast.set-slot(t, idx, 1, ast.put-str(t, tk.raw)); flags
+
+            ; ⚠️ flags 在 raw 欄位；ps-peek-token 自 s183-i 起不再填 raw ⇒ 這裡自己取
+            rw = ps-tok-raw(p, p.pos)
+            ast.set-slot(t, idx, 1, ast.put-str(t, rw)); flags
             ps-bump(p)
         }
 
@@ -3960,8 +4064,9 @@ ps-parse-expr-prec = (t ast, p psst, prec i64) (idx i64) {
             ;   消費路徑：Go nextToken() 後 return nil ⇒ bump 一格、idx 留 0
             im = ''
             ic = 'ghvjbe8q'
-            tk.emsg != '' -> {
-                im = tk.emsg.copy()
+            emsg = ps-tok-emsg(p, p.pos)
+            emsg != '' -> {
+                im = emsg
                 ic = '1gybkrrq'
             }
             im == '' -> im = 'illegal token "' + ps-q-esc(tk.lit.to-bytes()) + '"'
@@ -4432,16 +4537,25 @@ ps-parse-expr-prec = (t ast, p psst, prec i64) (idx i64) {
 
 ; s: 字串
 ; h: 結果數值
+; p: 輸入
+; h: 結果數值
 ps-hash = (s str) (h i64) {
     h = 5381
     i = 0
     n = s.len-bytes()
     (i < n) {
-        c = s.byte(i): {
+
+        ; ⚠️ s183-g：這裡**必須**先把 byte 提升成 i64 再參與乘法。
+        ;   本語言裡 `h * 31 + cb`（i64 × byte）不報錯，但運行期該 option 算術
+        ;   **恆走失敗臂**（實測 `cb byte = 97` ⇒ 結果退回 h 原值）⇒ 舊版哈希
+        ;   恆回 5381 ⇒ 哈希表退化成線性探測（n 個鍵 n²/2 步，每步一次字串比較，
+        ;   每次比較一份 `ix.at-s` 所有權副本泄漏）。同 idiom 見 ps-int-lit-value。
+        cb = s.byte(i): {
             ok -> it
 
             -> 0
         }
+        c = cb.to-i64()
 
         #{overflow=wrap}
         h = h * 31 + c: {
@@ -4458,69 +4572,78 @@ ps-hash = (s str) (h i64) {
 ; key: 鍵
 ; val: 值
 ps-ht-put = (p psst, key str, val i64) {
+    p.cnt-on == 1 -> p.cnt-htp = ix.inc(p.cnt-htp)
     cap = p.ht-k.len()
     (p.ht-n * 4 >= cap * 3) -> {
 
-        ; 負載因子 >= 0.75：把 ht-k/ht-v 翻倍並重哈希（ht-ty 不動，ht-v 存的是 ht-ty 下標）。
+        ; 負載因子 >= 0.75：把 ht-k/ht-v/ht-h/ht-o 翻倍並重哈希（ht-ty 不動，ht-v 存的是 ht-ty 下標）。
+        ; ⚠️ s183：重哈希路徑**不讀字串**——舊表鍵唯一，故沿探測鏈落到第一個空槽即是正確位置
+        ;   （舊版每步 `ix.at-s` 讀鍵 + `kk == ''`/`kk == k` 兩次字串比較 ⇒ 每次增長漏 O(n) 份副本）。
         old-k = p.ht-k
         old-v = p.ht-v
+        old-h = p.ht-h
+        old-o = p.ht-o
         old-n = old-k.len()
         new-cap = old-n * 2
         (new-cap == 0) -> new-cap = 256
         p.ht-k = with-cap(new-cap)
         p.ht-v = with-cap(new-cap)
+        p.ht-h = with-cap(new-cap)
+        p.ht-o = with-cap(new-cap)
         hi = 0
         (hi < new-cap) {
             p.ht-k.push('')
             p.ht-v.push(0)
+            p.ht-h.push(0)
+            p.ht-o.push(0)
             hi = ix.inc(hi)
         }
         p.ht-n = 0
         hi = 0
         (hi < old-n) {
-            k = old-k[hi]: {
-                ok -> it
-
-                -> ''
-            }
-            k != '' -> {
+            ov = ix.at-i(old-o, hi)
+            ov != 0 -> {
                 m = p.ht-k.len()
-                hh = ps-hash(k)
+                oh = ix.at-i(old-h, hi)
+                k = old-k[hi]: {
+                    ok -> it
+
+                    -> ''
+                }
+
+                ; s142：ix.at-i 本身已解包回傳 i64；再套 : { ok -> it; -> 0 }
+                ;   會在非 option 上恆走失敗臂（實測回 0），把重哈希的值全寫成 0。
+                cv = ix.at-i(old-v, hi)
+                hh = oh
 
                 #{overflow=wrap}
                 hh = hh % m
                 (hh < 0) -> hh = hh + m
                 j = 0
                 (j < m) {
-                    kk = ix.at-s(p.ht-k, hh)
-                    kk == '' -> {
+                    hv = ix.at-i(p.ht-o, hh)
+                    hv == 0 -> {
                         p.ht-k[hh]: {
                             ok -> it = k
 
                             -> _
                         }
-
-                        ; s142：ix.at-i 本身已解包回傳 i64；再套 : { ok -> it; -> 0 }
-                        ;   會在非 option 上恆走失敗臂（實測回 0），把重哈希的值全寫成 0。
-                        cv = ix.at-i(old-v, hi)
                         p.ht-v[hh]: {
                             ok -> it = cv
+
+                            -> _
+                        }
+                        p.ht-h[hh]: {
+                            ok -> it = oh
+
+                            -> _
+                        }
+                        p.ht-o[hh]: {
+                            ok -> it = 1
 
                             -> _
                         }
                         p.ht-n = ix.inc(p.ht-n)
-                        j = m
-                    }
-                    kk == k -> {
-
-                        ; s142：ix.at-i 本身已解包回傳 i64；再套 : { ok -> it; -> 0 }
-                        ;   會在非 option 上恆走失敗臂（實測回 0），把重哈希的值全寫成 0。
-                        cv = ix.at-i(old-v, hi)
-                        p.ht-v[hh]: {
-                            ok -> it = cv
-
-                            -> _
-                        }
                         j = m
                     }
 
@@ -4534,15 +4657,16 @@ ps-ht-put = (p psst, key str, val i64) {
         }
     }
     n = p.ht-k.len()
-    h = ps-hash(key)
+    h0 = ps-hash(key)
+    h = h0
 
     #{overflow=wrap}
     h = h % n
     (h < 0) -> h = h + n
     i = 0
     (i < n) {
-        k = ix.at-s(p.ht-k, h)
-        k == '' -> {
+        ov = ix.at-i(p.ht-o, h)
+        ov == 0 -> {
             p.ht-k[h]: {
                 ok -> it = key
 
@@ -4553,16 +4677,32 @@ ps-ht-put = (p psst, key str, val i64) {
 
                 -> _
             }
-            p.ht-n = ix.inc(p.ht-n)
-            return
-        }
-        k == key -> {
-            p.ht-v[h]: {
-                ok -> it = val
+            p.ht-h[h]: {
+                ok -> it = h0
 
                 -> _
             }
+            p.ht-o[h]: {
+                ok -> it = 1
+
+                -> _
+            }
+            p.ht-n = ix.inc(p.ht-n)
             return
+        }
+
+        ; 佔用且哈希相等 ⇒ 才讀一次字串做確認（哈希不等必不等，免去副本）。
+        hv = ix.at-i(p.ht-h, h)
+        hv == h0 -> {
+            k = ix.at-s(p.ht-k, h)
+            k == key -> {
+                p.ht-v[h]: {
+                    ok -> it = val
+
+                    -> _
+                }
+                return
+            }
         }
 
         #{overflow=wrap}
@@ -4578,21 +4718,27 @@ ps-ht-put = (p psst, key str, val i64) {
 ; r: 結果數值
 ps-ht-get = (p psst, key str) (r i64) {
     r = -1
+    p.cnt-on == 1 -> p.cnt-htg = ix.inc(p.cnt-htg)
     n = p.ht-k.len()
-    h = ps-hash(key)
+    h0 = ps-hash(key)
+    h = h0
 
     #{overflow=wrap}
     h = h % n
     (h < 0) -> h = h + n
     i = 0
     (i < n) {
-        k = ix.at-s(p.ht-k, h)
-        k == '' -> {
+        ov = ix.at-i(p.ht-o, h)
+        ov == 0 -> {
             return
         }
-        k == key -> {
-            r = ix.at-i(p.ht-v, h)
-            return
+        hv = ix.at-i(p.ht-h, h)
+        hv == h0 -> {
+            k = ix.at-s(p.ht-k, h)
+            k == key -> {
+                r = ix.at-i(p.ht-v, h)
+                return
+            }
         }
 
         #{overflow=wrap}
@@ -4896,6 +5042,7 @@ ps-set-var-type-s7v = (p psst, vname str, ty str) {
 ; ty: 結果字串
 ps-var-type = (p psst, vname str) (ty str) {
     ty = ''
+    p.cnt-on == 1 -> p.cnt-vt = ix.inc(p.cnt-vt)
     tidx = ps-ht-get(p, 'vt:' - p.fn - ' ' - vname)
     tidx >= 0 -> {
         ty = ix.at-s(p.ht-ty, tidx)
@@ -4919,6 +5066,7 @@ ps-var-type = (p psst, vname str) (ty str) {
 ; ty: 結果字串
 ps-var-type-strict = (p psst, vname str) (ty str) {
     ty = ''
+    p.cnt-on == 1 -> p.cnt-vt = ix.inc(p.cnt-vt)
     tidx = ps-ht-get(p, 'vt:' - p.fn - ' ' - vname)
     tidx >= 0 -> {
         ty = ix.at-s(p.ht-ty, tidx)
@@ -5000,6 +5148,7 @@ ps-g-var-type = (p psst, vname str) (ty str) {
 ; p: 輸入
 ; vname: 字串
 ps-mark-dcl = (p psst, vname str) {
+    p.cnt-on == 1 -> p.cnt-mark = ix.inc(p.cnt-mark)
     p.gcl-n.push(vname)
     ps-ht-put(p, 'dcg:' - vname, 1)
     p.fn != '' -> {
@@ -5024,6 +5173,7 @@ ps-mark-dcl = (p psst, vname str) {
 ; p: 輸入
 ; vname: 字串
 ps-mark-ifd = (p psst, vname str) {
+    p.cnt-on == 1 -> p.cnt-mark = ix.inc(p.cnt-mark)
     ps-ht-put(p, 'ifdg:' - vname, 1)
     ifk = ps-ifd-key(p)
     ifk != '' -> {
@@ -6753,7 +6903,7 @@ ps-is-struct-lit = (p psst) (r i64) {
         #{overflow=wrap}
         i = p.pos + 1
         go = true
-        (go && i < p.toks.len()) {
+        (go && i < p.tok-n) {
             tt = ps-tok-typ(p, i)
             {
                 tt == tok.NEWLINE -> {
@@ -6776,7 +6926,7 @@ ps-is-struct-lit = (p psst) (r i64) {
             #{overflow=wrap}
             j = i + 1
             go2 = true
-            (go2 && j < p.toks.len()) {
+            (go2 && j < p.tok-n) {
                 tj = ps-tok-typ(p, j)
                 {
                     tj == tok.NEWLINE -> {
@@ -7240,11 +7390,13 @@ ps-elem-arr-elem = (e str) (r str) {
 ;   （對齊 Go buildType + markInferred）。衍生串如 `?i64` / `[2]i64` / `[]?i64` /
 ;   `[][2]i64` 若直接塞進 NamedType.name 會與 Go 的 NullableType / ArrayType /
 ;   SliceType 不符（p-idx-edge2 實測 3 行差）。
-;   實作＝重詞法 elem 串、暫存 p.toks/p.pos、跳 p.pos=0 重跑 ps-parse-type（全形
-;   解析，與明示型別註標同源），再還原 p.toks/p.pos。複用既有解析保證與 Go 同構；
+;   實作＝重詞法 elem 串、暫存 token 串/p.pos、跳 p.pos=0 重跑 ps-parse-type（全形
+;   解析，與明示型別註標同源），再還原 token 串/p.pos。複用既有解析保證與 Go 同構；
 ;   若 elem 含無法解析的片段則回 0（呼叫者退化回扁平 NamedType）。
-;   ⚠️ p 為引用型別（parser 全域表靠它跨呼叫持久），故暫存/還原 p.toks 安全；
-;      本函式內部絕不讓異常 path 漏改 p.toks（先存 old 末還原）。
+;   ⚠️ p 為引用型別（parser 全域表靠它跨呼叫持久），故暫存/還原 token 串安全；
+;      本函式內部絕不讓異常 path 漏改 token 串（先存 old 末還原）。
+;   ⚠️ s183-h 起 token 是**七個平行陣列 + tok-n**，若日後真的實作本函式，
+;      暫存/還原必須同時覆蓋 `tok-n` 與 `tok-typ/ln/cl/lit/raw/mk/emsg` 八個欄位。
 
 ; s63：隱式泛型參數偵測——鏡像 Go detectImplicitGeneric（decl.go:2061-2089）。
 ;   單字母 a-z 的 NamedType 收入泛型名（去重、保序）；Nullable/View/Pointer/Slice 遞迴 kid0；
@@ -8491,6 +8643,21 @@ s57-parse-count-loop-blockfirst = (t ast, p psst) (idx i64) {
 ; r: 結果數值
 ps-is-cond-loop-prefix = (p psst) (r i64) {
     r = 0
+
+    ; ⚠️ s183-h：O(1) 早退——【語意完全等價】的短路補償。
+    ;   呼叫端寫的是 `tk.typ == tok.LPAREN && ps-is-cond-loop-prefix(p) == 1`，而本語言
+    ;   的 `&&` 是【非短路】的（Go / wasm / h2m 三處一致，刻意設計）⇒ 這個前探會在
+    ;   【每一條陳述】上被無條件求值。起點非 LPAREN 時，下面的掃描必走到 EOF：
+    ;   depth 從 0 起、只在 RPAREN 分支遞減，「減到 0 才算閉合」故 closed 恆為 -1
+    ;   （=-1 起點遇 RPAREN 先變 -1；再遇 LPAREN 回 0 也不會設 closed）。⇒ 回傳值
+    ;   恆為 0，早退不改變任何輸入的結果，只把 O(剩餘 token 數) 降成 O(1)。
+    ;   實測（800 條 `v = 5`）：早退前 ps-peek-at 1 278 409 次、峰值 0.48GB；早退後
+    ;   deep ≈ 陳述數。這條替代掉「把昂貴前探關進 token 型別閘」的嵌套寫法——
+    ;   後者雖也短路，但在 ps-parse-stmt 這條長臂鏈上【會打斷後續臂的分派】
+    ;   （實測 `(in[i]) != pad-len -> { … }` 被撕成 IndexExpression + 兩條空陳述，
+    ;   ps-test「no shredding」紅），故不可用。
+    ps-peek-at(p, 0) != tok.LPAREN -> return
+
     depth = 0
     i = 0
     closed = -1
@@ -8929,14 +9096,14 @@ ps-mk-standalone-if = (t ast, p psst, cond i64) (idx i64) {
 ; 保守退讓（回 0 交呼叫端還原）：臂首 `#{...}` 前置註解、`ok->` isDotVal 綁定、
 ; wildcard 出現在鏈中間（Go 要 mutation 已建節點的 else，s48 不支持）。
 
-; 從 from 起第一個非 trivia（NEWLINE/COMMENT）的 token 下標；越界回 toks.len()。
+; 從 from 起第一個非 trivia（NEWLINE/COMMENT）的 token 下標；越界回 p.tok-n。
 ; p: 輸入
 ; from: 數值
 ; i: 索引
 ps-scan-nont = (p psst, from i64) (i i64) {
     i = from
 
-    (i < p.toks.len() && (ps-tok-typ(p, i) == tok.NEWLINE || ps-tok-typ(p, i) == tok.COMMENT)) {
+    (i < p.tok-n && (ps-tok-typ(p, i) == tok.NEWLINE || ps-tok-typ(p, i) == tok.COMMENT)) {
         i = ix.inc(i)
     }
     i
@@ -8954,7 +9121,7 @@ ps-arrow-scan0 = (p psst) (yes i64) {
 
     #{overflow=wrap}
     i = p.pos + 1
-    (done == false && i < p.toks.len()) {
+    (done == false && i < p.tok-n) {
         tt = ps-tok-typ(p, i)
         tt == tok.NEWLINE || tt == tok.SEMICOLON || tt == tok.RBRACE || tt == tok.EOF -> done = true
         tt == tok.LPAREN || tt == tok.LBRACKET -> {
@@ -8987,7 +9154,7 @@ ps-arrow-scan-line = (p psst, from i64) (yes i64) {
     done = false
     i = from
     stop = from + 40
-    (done == false && i < p.toks.len() && i < stop) {
+    (done == false && i < p.tok-n && i < stop) {
         tt = ps-tok-typ(p, i)
         tt == tok.EOF || tt == tok.NEWLINE -> depth == 0 -> done = true
         tt == tok.LPAREN || tt == tok.LBRACE || tt == tok.LBRACKET -> {
@@ -9062,7 +9229,7 @@ ps-la-sep = (p psst) (yes i64) {
 
     #{overflow=wrap}
     i = p.pos + 1
-    (done == false && i < p.toks.len()) {
+    (done == false && i < p.tok-n) {
         tt = ps-tok-typ(p, i)
         tt == tok.NEWLINE || tt == tok.SEMICOLON || tt == tok.EOF -> done = true
         tt == tok.LPAREN || tt == tok.LBRACKET || tt == tok.LBRACE -> {
@@ -9110,11 +9277,11 @@ ps-bm-scan = (p psst) (yes i64) {
         ;   誤報 5qjs01mp＋3ei0a0o0；Go 則走 parseBareMatchExpr 解到 `)` 回 nil
         ;   ⇒ 外層 GroupedExpression{nil} 零診斷。
         lit-t = ps-tok-typ(p, i)
-        i < p.toks.len() && (lit-t == tok.INT || lit-t == tok.FLOAT || lit-t == tok.STRING || lit-t == tok.CHAR || lit-t == tok.REGEX || lit-t == tok.TRUE || lit-t == tok.FALSE) -> yes = 1
+        i < p.tok-n && (lit-t == tok.INT || lit-t == tok.FLOAT || lit-t == tok.STRING || lit-t == tok.CHAR || lit-t == tok.REGEX || lit-t == tok.TRUE || lit-t == tok.FALSE) -> yes = 1
 
         excl = false
         lbl = false
-        (i < p.toks.len() && j < p.toks.len() && k < p.toks.len()) -> {
+        (i < p.tok-n && j < p.tok-n && k < p.tok-n) -> {
             i-i-d = ps-tok-typ(p, i) == tok.IDENT
 
             j-c-l = ps-tok-typ(p, j) == tok.COLON
@@ -9131,7 +9298,7 @@ ps-bm-scan = (p psst) (yes i64) {
             (i-i-d == true && j-c-l == true && k-i-d == true) -> {
                 k4 = ps-scan-nont(p, k + 1)
 
-                k4 < p.toks.len() && ps-tok-typ(p, k4) == tok.LBRACE -> excl = true
+                k4 < p.tok-n && ps-tok-typ(p, k4) == tok.LBRACE -> excl = true
             }
 
             ; s7 續 H2：`IDENT : {`（labelled block/match）⇒ Go classifyBlockAtCurrent
@@ -9152,11 +9319,11 @@ ps-bm-scan = (p psst) (yes i64) {
         }
         lbl -> yes = 1
 
-        excl == false && ! lbl && i < p.toks.len() -> {
+        excl == false && ! lbl && i < p.tok-n -> {
             depth = 0
             done = false
             m = i
-            (done == false && m < p.toks.len()) {
+            (done == false && m < p.tok-n) {
                 tt = ps-tok-typ(p, m)
 
                 ; s7 續 H4：箭頭掃描【同行】內止步（NEWLINE/SEMICOLON 即停）——鏡像
@@ -9204,13 +9371,13 @@ ps-direct-double = (p psst) (yes i64) {
     ;   `-> {; 確保` 與獨立一行）不影響直接雙層判定。舊碼把 COMMENT 并入 seen-cmt
     ;   而禁用包裝，使 arm body 內層裸 match 少一層人工 BlockStatement（net/url 49 行
     ;   Residual 主因）。此處鏡像「註解視為不存在」。
-    (done == false && i < p.toks.len()) {
+    (done == false && i < p.tok-n) {
         tt = ps-tok-typ(p, i)
         tt == tok.NEWLINE -> i = ix.inc(i)
         tt == tok.COMMENT -> i = ix.inc(i); 同 NEWLINE：純跳過
         tt != tok.NEWLINE && tt != tok.COMMENT -> done = true
     }
-    done && i < p.toks.len() && ps-tok-typ(p, i) == tok.LBRACE -> yes = 1
+    done && i < p.tok-n && ps-tok-typ(p, i) == tok.LBRACE -> yes = 1
     yes
 }
 
@@ -9259,14 +9426,14 @@ ps-arm-blk-match = (p psst) (yes i64) {
     ps-bm-scan(p) == 1 -> {
         i = ps-scan-nont(p, p.pos + 1)
         excl = 0
-        i < p.toks.len() -> {
+        i < p.tok-n -> {
             t0 = ps-tok-typ(p, i)
             t1 = tok.EOF
             t2 = tok.EOF
-            i + 1 < p.toks.len() -> {
+            i + 1 < p.tok-n -> {
                 t1 = ps-tok-typ(p, i + 1)
             }
-            i + 2 < p.toks.len() -> {
+            i + 2 < p.tok-n -> {
                 t2 = ps-tok-typ(p, i + 2)
             }
 
@@ -9281,7 +9448,7 @@ ps-arm-blk-match = (p psst) (yes i64) {
                     depth = 0
                     m = i + 2
                     stop = false
-                    (m < p.toks.len() && m < i + 40 && ! stop) {
+                    (m < p.tok-n && m < i + 40 && ! stop) {
                         tt = ps-tok-typ(p, m)
                         {
                             tt == tok.LPAREN || tt == tok.LBRACE || tt == tok.LBRACKET -> depth = ix.inc(depth)
@@ -9344,7 +9511,7 @@ ps-arm-blk-match = (p psst) (yes i64) {
 ps-bm-block-shape = (p psst) (yes i64) {
     yes = 0
     i = ps-scan-nont(p, p.pos + 1)
-    i >= p.toks.len() -> return
+    i >= p.tok-n -> return
 
     t1 = ps-tok-typ(p, i)
     t1 == tok.EOF || t1 == tok.RBRACE -> return
@@ -9358,7 +9525,7 @@ ps-bm-block-shape = (p psst) (yes i64) {
     t1 == tok.DOT -> {
         t2 = ps-tok-typ(p, i + 1)
         t3 = tok.EOF
-        i + 2 < p.toks.len() -> {
+        i + 2 < p.tok-n -> {
             t3 = ps-tok-typ(p, i + 2)
         }
 
@@ -9371,16 +9538,16 @@ ps-bm-block-shape = (p psst) (yes i64) {
         t4 = tok.EOF
         t5 = tok.EOF
         t6 = tok.EOF
-        i + 2 < p.toks.len() -> {
+        i + 2 < p.tok-n -> {
             t3 = ps-tok-typ(p, i + 2)
         }
-        i + 3 < p.toks.len() -> {
+        i + 3 < p.tok-n -> {
             t4 = ps-tok-typ(p, i + 3)
         }
-        i + 4 < p.toks.len() -> {
+        i + 4 < p.tok-n -> {
             t5 = ps-tok-typ(p, i + 4)
         }
-        i + 5 < p.toks.len() -> {
+        i + 5 < p.tok-n -> {
             t6 = ps-tok-typ(p, i + 5)
         }
 
@@ -9444,12 +9611,12 @@ t3 != tok.ASSIGN && t3 != tok.COMMA -> {
                     j = i + 3
                     scan-end = i + 15
                     decided = false
-                    (j < p.toks.len() && j < scan-end && ! decided) {
+                    (j < p.tok-n && j < scan-end && ! decided) {
                         u = ps-tok-typ(p, j)
                         u == tok.HASH-LBRACE -> {
-                            (j < p.toks.len() && j < scan-end && u != tok.RBRACE) {
+                            (j < p.tok-n && j < scan-end && u != tok.RBRACE) {
                                 j = ix.inc(j)
-                                j < p.toks.len() -> u = ps-tok-typ(p, j)
+                                j < p.tok-n -> u = ps-tok-typ(p, j)
                             }
                         }
                         u == tok.COMMA -> {
@@ -9942,7 +10109,7 @@ ps-empty-brace-block = (p psst) (r i64) {
         #{overflow=wrap}
         i = p.pos + 1
         go = true
-        (go && i < p.toks.len()) {
+        (go && i < p.tok-n) {
             tt = ps-tok-typ(p, i)
             {
                 tt == tok.NEWLINE -> {
@@ -10941,7 +11108,7 @@ ps-bm-tail-p = (p psst) (yes i64) {
     depth = 0
     done = false
     i = p.pos
-    (done == false && i < p.toks.len() && i - p.pos < 200000) {
+    (done == false && i < p.tok-n && i - p.pos < 200000) {
         tt = ps-tok-typ(p, i)
         tt == tok.EOF -> done = true
 
@@ -10952,7 +11119,7 @@ ps-bm-tail-p = (p psst) (yes i64) {
             depth = ix.dec(depth)
             depth == 0 -> {
                 j = i + 1
-                j < p.toks.len() && ps-tok-typ(p, j) == tok.COLON && ps-tok-typ(p, j + 1) == tok.LBRACE -> yes = 1
+                j < p.tok-n && ps-tok-typ(p, j) == tok.COLON && ps-tok-typ(p, j + 1) == tok.LBRACE -> yes = 1
                 done = true
             }
         }

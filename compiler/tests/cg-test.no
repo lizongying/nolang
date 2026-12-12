@@ -4401,10 +4401,17 @@ test-proc-deadline = () {
     runner.eq(d.contains('%up = getelementptr i32, i32* %u32p, i64 2'), 1, 'tv_usec at i32 index 2')
     runner.eq(d.contains('%uraw = load i32, i32* %up'), 1, 'tv_usec loaded as i32')
 
-    ; 写：now + ms，ms <= 0 清零；读：非 0 且到期（省掉 %nz 会让 deadline=0 恒“到期”）
+    ; 写：now + ms，ms <= 0 清零；读：非 0 且到期。
+    ;   ⚠️ s179 起 cancelled() 是**两臂取 or**（任务 deadline ∨ 进程度 deadline）：
+    ;      原来的单臂断言 `%nz/%hit/%r0 = and` 已经不存在 —— %nz/%hit 改名成
+    ;      %tz/%th（task）与 %pz/%ph（process），合成是 `%r0 = or i1 %tr, %pr`。
+    ;      少这条更新，cg-test 两条会以「旧形状」为名变红（本轮实测）。
     runner.eq(d.contains('%dl = select i1 %pos, i64 %sum, i64 0'), 1, 'non-positive ms ⇒ 0')
-    runner.eq(d.contains('%nz = icmp ne i64 %dl, 0'), 1, 'zero deadline means no deadline')
-    runner.eq(d.contains('%r0 = and i1 %nz, %hit'), 1, 'expiry gated by nz')
+    runner.eq(d.contains('\t%tz = icmp ne i64 %td, 0'), 1, 'zero task deadline means no deadline')
+    runner.eq(d.contains('\t%pz = icmp ne i64 %pd, 0'), 1, 'zero process deadline means no deadline')
+    runner.eq(d.contains('\t%tr = and i1 %tz, %th'), 1, 'task expiry gated by tz')
+    runner.eq(d.contains('\t%pr = and i1 %pz, %ph'), 1, 'process expiry gated by pz')
+    runner.eq(d.contains('\t%r0 = or i1 %tr, %pr'), 1, 'cancelled = task expiry OR process expiry')
 
     pf = cg-runtime.cg-runtime-prelude-full()
     runner.eq(pf.contains('define void @nolang_process_set_deadline(i64 %ms)'), 1, 'prelude-full has set_deadline')
@@ -4459,6 +4466,70 @@ test-proc-deadline = () {
     ; ⚠️ 反向：SETDL 无结果值，绝不能发成 `%v0 = call void …`
     runner.eq(s.contains('%v0 = call void @nolang_process_set_deadline'), 0, 'set_deadline no result')
 }
+
+; s179：`co` 的**任务级** deadline（`#{timeout}` 在 co 上的落点）。
+;   与 s178 的进程级 deadline 是两套东西：process 全局住
+;   `@nolang_process_deadline_ms`（fork 后子进程私有副本），task 全局住
+;   `@nolang_task_deadline_ms`（同进程内嵌套任务可保存/恢复）。
+;   begin 回**旧值**、end 用旧值恢复 —— 这是嵌套 co 各自隔离的实现基础，
+;   若 begin 回 void，嵌套块退出时就会把外层的 deadline 抹成 0。
+test-task-deadline = () {
+
+    ; ── ① runtime helper 形狀 ──
+    d = cg-runtime.cg-runtime-proc-deadline()
+    runner.eq(d.contains('@nolang_task_deadline_ms = global i64 0'), 1, 'task deadline is its own global')
+    runner.eq(d.contains('define i64 @nolang_task_begin(i64 %ms)'), 1, 'task_begin defined (returns old)')
+    runner.eq(d.contains('define void @nolang_task_end(i64 %prev)'), 1, 'task_end defined (restores old)')
+    runner.eq(d.contains('\t%old = load i64, i64* @nolang_task_deadline_ms'), 1, 'task_begin loads the old value')
+    runner.eq(d.contains('\tstore i64 %prev, i64* @nolang_task_deadline_ms'), 1, 'task_end restores it')
+
+    ; ── ② OP-TASKBEGIN：有结果值（dst = 旧 deadline 的绝对毫秒）──
+    ops []i64 = []
+    dsts []i64 = []
+    xa []i64 = []
+    bs []i64 = []
+    syms []str = []
+    ops.push(OP-CONST)
+    dsts.push(1)
+    xa.push(40)
+    bs.push(0)
+    syms.push('')
+    ops.push(OP-TASKBEGIN)
+    dsts.push(2)
+    xa.push(1)
+    bs.push(0)
+    syms.push('')
+    ops.push(OP-TASKEND)
+    dsts.push(0)
+    xa.push(2)
+    bs.push(0)
+    syms.push('')
+    ops.push(OP-RET)
+    dsts.push(0)
+    xa.push(0)
+    bs.push(0)
+    syms.push('')
+    ptyps []i64 = []
+    vty []i64 = []
+    3 * {
+        vty.push(TY-I64)
+    }
+    cty []i64 = []
+    blks []i64 = []
+    n = ops.len()
+    i <- [0..n): {
+        cty.push(TY-I64)
+        blks.push(0)
+    }
+    s = cg.cg-emit-cfg-t('tk', TY-I64, 0, ptyps, vty, cty, blks, ops, dsts, xa, bs, syms, [])
+    runner.eq(s.contains('%v1 = add i64 0, 40'), 1, 'timeout value materialised')
+    runner.eq(s.contains('%v2 = call i64 @nolang_task_begin(i64 %v1)'), 1, 'task_begin call carries the ms')
+    runner.eq(s.contains('call void @nolang_task_end(i64 %v2)'), 1, 'task_end restores with begin result')
+
+    ; ⚠️ 反向：TASKEND 无结果值（dst 恒 0）—— 发成 `%v3 = call void …` 就是非法 IR。
+    runner.eq(s.contains('call void @nolang_task_end(i64 %v2)\n'), 1, 'task_end emitted as a bare call')
+}
+
 test-vec-free()
 test-strvec-ops()
 test-sig-str()
@@ -4468,6 +4539,272 @@ test-sig-call()
 test-option()
 test-option-read()
 test-proc-deadline()
+test-task-deadline()
+
+; s180：`net` 級 builtin 的發射臂 —— socketpair 的兩半 / close / 子進程清場。
+;   四条 op 的形状各钉一遍：前三條有結果值，IOSPAIRA/IOSPAIRB 必須**連續**出現
+;   （對端走 runtime 暫存槽，插一條 A 就覆蓋）。
+test-net-ios = () {
+
+    ; ── ① runtime helper 形狀 ──
+    d = cg-runtime.cg-runtime-ios()
+    runner.eq(d.contains('@nolang_ios_tab = internal global [64 x i64] zeroinitializer'), 1, 'ios registry is a static array')
+    runner.eq(d.contains('@nolang_ios_n = internal global i64 0'), 1, 'ios registry has a length')
+    runner.eq(d.contains('@nolang_ios_stash = internal global i64 -1'), 1, 'ios peer stash initialized to -1')
+    runner.eq(d.contains('define internal void @nolang_ios_reg(i64 %fd)'), 1, 'reg defined')
+    runner.eq(d.contains('define internal void @nolang_ios_unreg(i64 %fd)'), 1, 'unreg defined')
+    runner.eq(d.contains('define i64 @nolang_ios_close(i64 %fd)'), 1, 'close defined')
+    runner.eq(d.contains('define i64 @nolang_ios_close_all()'), 1, 'close_all defined')
+    runner.eq(d.contains('define i64 @nolang_ios_spair_a()'), 1, 'spair_a defined')
+    runner.eq(d.contains('define i64 @nolang_ios_spair_b()'), 1, 'spair_b defined')
+
+    ; socketpair 的两个登记必须在建对成功之后、且两颗都登记（漏一颗 ⇒ 那颗永远漏关）
+    runner.eq(d.contains('\tcall void @nolang_ios_reg(i64 %a)'), 1, 'registers end a')
+    runner.eq(d.contains('\tcall void @nolang_ios_reg(i64 %b)'), 1, 'registers end b')
+    ja = d.index('\tcall void @nolang_ios_reg(i64 %a)')
+    jb = d.index('\tcall void @nolang_ios_reg(i64 %b)')
+    runner.eq(ja > 0 && jb > ja, 1, 'both ends registered, a before b')
+
+    ; 失败时必须把暂存槽清成 -1：否则 IOSPAIRB 会把上一次的对端当成这一次的
+    runner.eq(d.contains('fail:\n\tstore i64 -1, i64* @nolang_ios_stash\n\tret i64 -1'), 1, 'failed socketpair clears the stash')
+
+    ; close_all 末尾必须清空表（不清 ⇒ 下一位子进程再关一遍已回收的 fd 号）
+    runner.eq(d.contains('done:\n\tstore i64 0, i64* @nolang_ios_n'), 1, 'close_all resets the registry length')
+
+    ; libc 声明必须在 decls 里（少了就是 undefined value @close）
+    dc = cg-runtime.cg-runtime-decls()
+    runner.eq(dc.contains('declare i32 @socketpair(i32, i32, i32, i32*)'), 1, 'socketpair declared')
+    runner.eq(dc.contains('declare i32 @close(i32)'), 1, 'close declared')
+
+    ; prelude-full 必须带上它（否则生成物里只有 call 没有定义）
+    pf = cg-runtime.cg-runtime-prelude-full()
+    runner.eq(pf.contains('define i64 @nolang_ios_close_all()'), 1, 'prelude-full has close_all')
+    runner.eq(pf.contains('@nolang_ios_tab = internal global [64 x i64] zeroinitializer'), 1, 'prelude-full has the registry')
+
+    ; ── ② 四條 op 的發射形狀 ──
+    ops []i64 = []
+    dsts []i64 = []
+    xa []i64 = []
+    bs []i64 = []
+    syms []str = []
+    ops.push(OP-CONST)
+    dsts.push(1)
+    xa.push(3)
+    bs.push(0)
+    syms.push('')
+    ops.push(OP-IOSPAIRA)
+    dsts.push(2)
+    xa.push(0)
+    bs.push(0)
+    syms.push('')
+    ops.push(OP-IOSPAIRB)
+    dsts.push(3)
+    xa.push(0)
+    bs.push(0)
+    syms.push('')
+    ops.push(OP-IOCLOSE)
+    dsts.push(4)
+    xa.push(1)
+    bs.push(0)
+    syms.push('')
+    ops.push(OP-FDCLOSEALL)
+    dsts.push(5)
+    xa.push(0)
+    bs.push(0)
+    syms.push('')
+    ops.push(OP-RET)
+    dsts.push(0)
+    xa.push(5)
+    bs.push(0)
+    syms.push('')
+    ptyps []i64 = []
+    vty []i64 = []
+    6 * {
+        vty.push(TY-I64)
+    }
+    cty []i64 = []
+    blks []i64 = []
+    n = ops.len()
+    i <- [0..n): {
+        cty.push(TY-I64)
+        blks.push(0)
+    }
+    s = cg.cg-emit-cfg-t('ios', TY-I64, 0, ptyps, vty, cty, blks, ops, dsts, xa, bs, syms, [])
+    runner.eq(s.contains('\t%v2 = call i64 @nolang_ios_spair_a()'), 1, 'spair_a emitted with its dst')
+    runner.eq(s.contains('\t%v3 = call i64 @nolang_ios_spair_b()'), 1, 'spair_b emitted with its dst')
+    runner.eq(s.contains('\t%v4 = call i64 @nolang_ios_close(i64 %v1)'), 1, 'close carries the fd operand')
+    runner.eq(s.contains('\t%v5 = call i64 @nolang_ios_close_all()'), 1, 'close_all emitted with its dst')
+
+    ; ⚠️ 反向：四条都有结果值 —— 发成 `call void` 或漏 dst 都是错码（close_all 的
+    ;   返回值虽然无人用，但它必须占一颗值 id，否则 op 的 dst 无处落地）。
+    runner.eq(s.contains('call void @nolang_ios_close_all()'), 0, 'close_all is not emitted as a void call')
+    runner.eq(s.contains('call void @nolang_ios_close('), 0, 'close is not emitted as a void call')
+}
+
+test-net-ios()
+
+; s181：in-out 结果参数 ABI 的两端形状——callee 是 `define void`（末形参 %struct.sN*），
+;   调用点是 `call void @f(普通实参…, %struct.sN* %sts<槽>)`。
+;   ⚠️ 判据必须同时钉住「含槽地址」与「dst 不被当值用」：发成 `call %struct.s0` 少一颗实参、
+;      或把 dst 渲染成 %st（值命名空间）都是 LLVM 层才炸的错码。
+test-inout-abi = () {
+
+    ; ── ① callee 侧：define void + 指针形参 ──
+    pt []i64 = []
+    pt.push(TY-I64)
+    pt.push(TY-PTR-BASE - 1)
+    ops []i64 = []
+    dsts []i64 = []
+    xa []i64 = []
+    bs []i64 = []
+    syms []str = []
+    cty []i64 = []
+    blks []i64 = []
+    ops.push(OP-RET)
+    dsts.push(0)
+    xa.push(0)
+    bs.push(0)
+    syms.push('')
+    cty.push(TY-VOID)
+    blks.push(0)
+    vty []i64 = []
+    vty.push(TY-I64)
+    vty.push(TY-PTR-BASE - 1)
+    df = cg.cg-emit-cfg-t('f', TY-VOID, 2, pt, vty, cty, blks, ops, dsts, xa, bs, syms, [])
+    runner.eq(df.contains('define void @f(i64 %v1, %struct.s1* %sts2)'), 1, 'in-out callee defines void with a pointer param')
+    runner.eq(df.contains('\tret void'), 1, 'in-out callee ends with ret void')
+    runner.eq(df.contains('ret %struct'), 0, 'in-out callee does not return the struct by value')
+
+    ; ── ② 调用侧：末实参是槽地址（%sts），前面的实参照旧是值名（%v） ──
+    ;   s182 编码：dst = 回值 id（0 ⇒ call void）、bs = 普通实参个数、cty = **槽个数**；
+    ;   槽 id 紧接普通实参之后放进同一个 args 侧池。
+    ops2 []i64 = []
+    dsts2 []i64 = []
+    xa2 []i64 = []
+    bs2 []i64 = []
+    syms2 []str = []
+    cty2 []i64 = []
+    ops2.push(OP-CONST)
+    dsts2.push(1)
+    xa2.push(3)
+    bs2.push(0)
+    syms2.push('')
+    cty2.push(TY-I64)
+    ops2.push(OP-CALL-OUT)
+    dsts2.push(0)
+    xa2.push(0)
+    bs2.push(1)
+    syms2.push('f')
+    cty2.push(1)
+    ops2.push(OP-RET)
+    dsts2.push(0)
+    xa2.push(0)
+    bs2.push(0)
+    syms2.push('')
+    cty2.push(TY-I64)
+
+    ; vty：值 id 0..6 是普通值，7 是槽（登记结构体码 ⇒ pointee 渲染成 %struct.s1）
+    vty2 []i64 = []
+    7 * {
+        vty2.push(TY-I64)
+    }
+    vty2.push(TY-STRUCT-BASE + 1)
+    blks2 []i64 = []
+    n2 = ops2.len()
+    i2 <- [0..n2): {
+        blks2.push(0)
+    }
+    al2 []i64 = []
+    al2.push(1)
+    al2.push(7)
+    dc2 = cg.cg-emit-cfg-t('g', TY-I64, 0, [], vty2, cty2, blks2, ops2, dsts2, xa2, bs2, syms2, al2)
+    runner.eq(dc2.contains('call void @f(i64 %v1, %struct.s1* %sts7)'), 1, 'in-out call passes the slot address as the last arg')
+    runner.eq(dc2.contains('%st7'), 0, 'in-out call does not render the slot as a struct value')
+
+    ; 无普通实参时不得留前导逗号（`@f(, %struct…` 是非法 IR）
+    ops3 []i64 = []
+    dsts3 []i64 = []
+    xa3 []i64 = []
+    bs3 []i64 = []
+    syms3 []str = []
+    cty3 []i64 = []
+    ops3.push(OP-CALL-OUT)
+    dsts3.push(0)
+    xa3.push(0)
+    bs3.push(0)
+    syms3.push('f')
+    cty3.push(1)
+    ops3.push(OP-RET)
+    dsts3.push(0)
+    xa3.push(0)
+    bs3.push(0)
+    syms3.push('')
+    cty3.push(TY-I64)
+    blks3 []i64 = []
+    n3 = ops3.len()
+    i3 <- [0..n3): {
+        blks3.push(0)
+    }
+    vty3 []i64 = []
+    4 * {
+        vty3.push(TY-I64)
+    }
+    vty3.push(TY-STRUCT-BASE + 1)
+    al3 []i64 = []
+    al3.push(4)
+    dc3 = cg.cg-emit-cfg-t('h', TY-I64, 0, [], vty3, cty3, blks3, ops3, dsts3, xa3, bs3, syms3, al3)
+    runner.eq(dc3.contains('call void @f(%struct.s1* %sts4)'), 1, 'in-out call with no plain args has no leading comma')
+
+    ; ── ③ s182 hybrid：既有回值又有两颗槽 ──
+    ;   `%v9 = call i64 @f(i64 %v1, %struct.s1* %sts7, %struct.s2* %sts8)`
+    ;   ⚠️ 三件事任一错都是 LLVM 层才炸：槽个数没给（漏槽）、回值 dst 当槽用（少一颗实参）、
+    ;      槽渲染成 %st（值命名空间）。
+    ops4 []i64 = []
+    dsts4 []i64 = []
+    xa4 []i64 = []
+    bs4 []i64 = []
+    syms4 []str = []
+    cty4 []i64 = []
+    ops4.push(OP-CONST)
+    dsts4.push(1)
+    xa4.push(4)
+    bs4.push(0)
+    syms4.push('')
+    cty4.push(TY-I64)
+    ops4.push(OP-CALL-OUT)
+    dsts4.push(9)
+    xa4.push(0)
+    bs4.push(1)
+    syms4.push('f')
+    cty4.push(2)
+    ops4.push(OP-RET)
+    dsts4.push(0)
+    xa4.push(0)
+    bs4.push(0)
+    syms4.push('')
+    cty4.push(TY-I64)
+    ; vty：值 id 0..6 普通值，7/8 是槽（结构体码），9 是回值（i64）
+    vty4 []i64 = []
+    7 * {
+        vty4.push(TY-I64)
+    }
+    vty4.push(TY-STRUCT-BASE + 1)
+    vty4.push(TY-STRUCT-BASE + 2)
+    vty4.push(TY-I64)
+    blks4 []i64 = []
+    n4 = ops4.len()
+    i4 <- [0..n4): {
+        blks4.push(0)
+    }
+    al4 []i64 = []
+    al4.push(1)
+    al4.push(7)
+    al4.push(8)
+    dc4 = cg.cg-emit-cfg-t('h2', TY-I64, 0, [], vty4, cty4, blks4, ops4, dsts4, xa4, bs4, syms4, al4)
+    runner.eq(dc4.contains('%v9 = call i64 @f(i64 %v1, %struct.s1* %sts7, %struct.s2* %sts8)'), 1, 'hybrid call returns a scalar and passes both slots')
+}
+
+test-inout-abi()
 
 runner.summary()
 f = runner.failed-count()

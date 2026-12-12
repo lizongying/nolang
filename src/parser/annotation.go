@@ -838,14 +838,20 @@ func dedupeAnnotationEntries(entries []*AnnotationEntry) []*AnnotationEntry {
 }
 
 // NormalizeOverflowMode 將 #{overflow = ...} 的值正規化為內部模式名：
-//   - 通用：wrap / clamp0 / min / max / saturate。
+//   - 整數通用：wrap / clamp0 / min / max / saturate。
 //   - 型別前綴形式（如 i8-min、u8-max、i16-saturate）：擷取方向尾碼
 //     （min/max/saturate），忽略型別前綴——箝位邊界由運算結果的實際型別決定。
+//   - 浮點專用：inf / error。
+//     inf   —— 明示接受 IEEE-754 語義：溢位／零除得 ±inf、0/0 得 NaN，結果
+//              是普通 f64/f32（預設行為，此註解是「我知道，別提示我」）。
+//     error —— 該運算的結果改為 `?f64` / `?f32`：求值後檢查是否非有限
+//              （inf / NaN），是則回 err（code.overflow）。呼叫方必須以
+//              `?=` / match / `?T` 綁定消費。
 //
 // 無法辨識的值回傳空字串（非溢出註解，忽略）。
 func NormalizeOverflowMode(s string) string {
 	switch s {
-	case "wrap", "clamp0", "min", "max", "saturate":
+	case "wrap", "clamp0", "min", "max", "saturate", "inf", "error":
 		return s
 	}
 	// 型別前綴：<u?i\d+>-(min|max|saturate)

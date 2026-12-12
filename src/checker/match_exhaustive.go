@@ -266,7 +266,7 @@ func collectMatchRoots(program *parser.Program) ([]*parser.IfExpression, map[*pa
 // 语义等价于已删除的降糖版 collectLoweredNonExhaustiveMatches，但直接在糖形态上判断。
 func collectSugarNonExhaustiveMatches(program *parser.Program) []NonExhaustiveMatch {
 	var out []NonExhaustiveMatch
-	roots, rootFunc, rootFile := collectSugarMatchRoots(program)
+	roots, rootFunc, rootFile, _ := collectSugarMatchRoots(program)
 	for _, sm := range roots {
 		// 裸 guard 區塊（`{ cond -> body }`）沒有主體，降糖形態下
 		// collectMatchRoots 也以 MatchedExpr == nil 排除它。沒有這一條，

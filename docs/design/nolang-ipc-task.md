@@ -348,8 +348,8 @@ fd 3 协议），但也让**每一个**孩子攥着父侧的**全部**描述符�
 
 **交接之后父侧那个 `ep` 副本悬空**（`f` 还是旧值，内核已经收回）。所以 `pr` 把被捕获的
 端点当**移动**语义用：交出去之后不该再碰。✅ 已落地（2026-12-12）：编译器现在会报
-**父侧 use-after-move 诊断 `acmved01`** —— `pr` 交出的 `ipc.ep` 在交出后到重新赋值前
-被父侧读取即报错（`src/parser/process_move.go`，10 locale 全覆盖）；`tests/pr-basic.no`
+**父侧 use-after-move 诊断 `acmved01`** —— `pr` 交出的 `ipc.ep` 在交出后到重新赋值前被
+父侧读取即报错（`src/parser/process_move.go`，10 locale 全覆盖）；`tests/pr-basic.no`
 等档的手写 `parent-drop` 纪律仍在，但不再依赖人记住。判据：交出口径与降糖
 `expandOneProcess` 逐字一致（只有 `ipc.ep` 算端点，str 等快照交出后父侧仍有效），块体
 里的 `ipc.send(b, ...)` 是子进程用法跳过，每个名字每函数只报一次；抢单（同一 ep 交多个
@@ -713,6 +713,93 @@ P5（节点、路由、hop、gen、远程 spawn）的全部价值是「让跨进
 
 A / A2 不碰任何现有代码（纯新增 + 一个内建），今天就能开始。B 起开始碰 std 的进程
 原语，C 起才开始动 parser 与 `ASTVersion`。
+
+## 10. 自举链（SHS）落点：`co` 为什么只能是「就地跑完」
+
+自举编译器（`compiler/src/*.no`）没有 std 签名表，也没有 `ipc` ⇒ `co` 的落法必须
+在不依赖二者的前提下**语义等价**，否则宁可诚实拒收（`h2m-mark` 整函数不产码）。
+
+### 10.1 等价性前提（都是实测，不是推理）
+
+| 事实 | 实测 | 后果 |
+|---|---|---|
+| Go 的 `co` 在 spawn 点 **run-until-park** | `awy { co { print('CO') } print('BODY') } print('TAIL')` ⇒ `CO` / `BODY` / `TAIL` | 自举链没有 `ipc`/`chan` ⇒ 块体内**不可能**出现 park 点 ⇒ 「就地跑完」与 Go 同序 |
+| `co { ... }` 的自由量按值**快照** | `x=1; awy { co { x=9; print('in',x) } } print('after',x)` ⇒ Go 打 `in 9` / `after 1` | 就地降级没有快照 ⇒ 写块外名字即语义漂移，必须 gate |
+| `co f(args)` 的实参在 spawn 点求值、输出参数写穿 | 同一地址空间，无拷贝 | 直接发调用即可，无需 gate |
+
+第一条是整个降级方案的地基：**如果哪天自举链接入 `ipc`/`chan`，这条前提立即失效**
+（块体内出现 `recv` 就是 park 点，Go 会让出、就地降级不会）——届时 `h2m-lower-co`
+必须改成真正的任务切换，或把含 park 点的块体记 unsup。
+
+### 10.2 落法
+
+- `co f(...)`：`CONST ms` → `OP-TASKBEGIN` → 直接 `call` → `OP-TASKEND`。
+- `co { ... }`：同样包一层 task 作用域，块体走 `h2m-lower-block`（就地降级）。
+- **任务级 deadline 与进程级是两套**：`co` 落 `@nolang_task_deadline_ms`（`OP-TASKBEGIN`
+  存旧值、`OP-TASKEND` 还原 ⇒ 嵌套 `co` 各自隔离），`pr` 落 `@nolang_process_deadline_ms`
+  （fork 后子进程私有副本）。`it.cancelled()` 两臂取 or —— Go 在没有 current_task 时
+  走进程臂，`pr` 子进程常态就是没有 task ⇒ 对 `pr` 不是近似。
+- **没有 `#{timeout}` 也要 `begin(0)`**：新任务的 deadline 从 0 起算，不继承外层。
+
+### 10.3 写穿闸（快照差异的诚实门禁）
+
+判据是**词法序**：`c.lex` 按降级顺序记名字（只增不弹、同值去重），进入块体时把
+长度存进 `c.cobase`；块内某条 let 的名字若在 `[0, cobase)` 里出现 ⇒ 写的是块外已
+宣告的量 ⇒ 计 unsup。
+
+两条走不通的路都踩过，记在这里：
+
+| 判据 | 为什么不行 |
+|---|---|
+| `c.names` 下标 < cobase | `mem == 1` 的前扫描先把**整函数**局部量（含块体内的）铺进 `c.names` ⇒ 块内 let 一律判成块外（实测误杀 4 条） |
+| AST「块体内有同名 let」 | 分不清「块内新宣告 `y = 1`」与「再赋值块外的 `x = 9`」——两者都是同名 let ⇒ 写穿漏判（`h2m-test` s179 当场抓出） |
+
+残留风险（已知）：块内对被捕获的 owned 值做**方法变更**（`v.push(x)`）不是 let 陈述，
+这道闸看不到；要堵只能等自举链有能力做真正的快照（型别表）。
+
+### 10.4 端点交接（义务 ①）在自举链：子侧已做，父侧空操作
+
+**先把两个原计划的前提推翻（实测，2026-12-11）**：
+
+| 原计划 | 实测结论 |
+|---|---|
+| ① `ipc.ep` 结构体进 `compiler/src`，模块级 `_OPEN` 注册表跟着走 | 自举链**没有模块级变量**（`compiler/src` 全篇零处），也**不解析 `#` include**（`# compiler/src/ix` + `ix.inc(1)` 在 SHS 落 `CallExpression unsup`，Go 正常）⇒ 模块化的 `ipc` 根本进不了自举链 |
+| ② `socketpair-*`/`send`/`recv`/`close` 三处接线 | 只做了 `socketpair-dgram` 与 `close`（交接所需的全部）；`send`/`recv`/`poll` 未做 |
+
+于是交接的实现换了地方 —— **表搬进 runtime**（`cg-runtime-ios`，静态数组 64 项）：
+`socketpair` 建对时登记两颗、`close` 时注销、`pr` 子进程起来时整表关掉。
+这与 std 的 `_OPEN` 同效（fork 的 CoW 副本正好给子进程「fork 那一刻」的视图），
+只是不需要 Nolang 侧有全局变量。
+
+| 侧 | 自举链的做法 | 与 Go 的差別 |
+|---|---|---|
+| 子（`child-reset`）| `h2m-emit-fd-reset` 在 fork 之后、执行体之前发 `OP-FDCLOSEALL`：关掉表里**全部** fd | Go 带 `keep`（= `pr` 块体捕获到的 `ipc.ep`）；自举**算不出 keep**（没有型别表）⇒ 全关 |
+| 父（`parent-drop`）| 不发 | `keep` 恒空 ⇒ `parent-drop` 是空操作 |
+
+**受限子集的契约（必须写进使用侧）**：`pr` 执行体**不得使用**父侧端点。
+代价是没有任何编译期诊断（端点型别在自举侧不可知），所以这条限制只活在文档与
+`h2m-emit-fd-reset` 的注释里。哪天自举链有了型别表，这一支才升级成带 `keep` 的版本。
+
+**为什么不能省（「反正子进程很快 `_exit`」是错的）**：① 孙进程继承 —— 子进程再 fork
+会把父侧端点带进孙子，父侧「对端已关闭」永远等不到；② 抢单读者数偏大 —— 每个孩子
+手里多攥一份别人的端点，`race` 的读者数是假的。
+
+**一条实测出来的 Go/SHS 分歧（不是近似，是差别）**：同一份
+`a, b = net.socketpair-dgram(); awy { pr { net.close(a) } }` ——
+
+| 侧 | 子进程 `close(a)` | 原因 |
+|---|---|---|
+| Go | **0**（子进程还握着 a 的副本）| `_OPEN` 只由 `ipc._track` 登记；裸 `net.socketpair-dgram` 不进表 ⇒ `child-reset` 没东西可关 |
+| 自举链 | **-1**（EBADF）| 登记点下沉到 `socketpair` 本体（自举链没有 `ipc` 模块，`_track` 那条路不存在）|
+
+自举侧更严：对「父侧端点漏进子进程」是真的堵住了；代价是与 Go 的行为不再逐字相同。
+要写跨侧可移植的程序，两边都得走 `ipc.pair()`（自举链侧当前没有这个模块 ⇒ 事实上
+只在 Go 侧可移植）。
+
+**`send` / `recv` / `poll` 仍未接**：交接不需要它们，而它们要动 str 缓冲区的可变写
+（`net-recv(fd, buf str, n)` 要写 `data` 并回写 `len`），风险面比 `close` 大一个量级。
+当前要通信只能用「父侧单端」——即子进程不参与的两端点场景。等有人真要在自举链上
+跑通一条链路时再补。
 
 ---
 

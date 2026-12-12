@@ -257,8 +257,14 @@ func firstFatalLowerDiag(diags []mir.LowerDiag) (mir.LowerDiag, bool) {
 		//   The copy-back fallback would feed the callee a zeroed temp and then
 		//   overwrite the caller's value with the no-op result — wrong but
 		//   exit-0, so it is refused (mir.reportUnborrowableRead).
+		// "typeconst": an assignment to a BUILT-IN type constant (`i8.MIN = x`)
+		//   whose right-hand side is not a compile-time constant. The left side
+		//   names a type, so there is no storage to write: the statement is
+		//   dropped. Dropping a run-time RHS would also drop its side effects
+		//   (a call, a print), so only a constant RHS may be elided — anything
+		//   else is refused here instead of vanishing silently.
 		if d.Kind == "interp" || d.Kind == "deprecated" || d.Kind == "map-index" || d.Kind == "cabi" ||
-			d.Kind == "outparam" {
+			d.Kind == "outparam" || d.Kind == "typeconst" {
 			return d, true
 		}
 	}
