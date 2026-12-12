@@ -3,6 +3,8 @@ package checker
 import (
 	"strings"
 	"testing"
+
+	"github.com/lizongying/nolang/parser"
 )
 
 // structTypeNamingViolations 回傳 ValidateNaming 對 struct 字面量型別名
@@ -227,5 +229,26 @@ func TestValidateTypeNameNamingDefinitionsAndAnnotations(t *testing.T) {
 				t.Fatalf("expected exactly %d violations %v, got %v", len(tc.want), tc.want, got)
 			}
 		})
+	}
+}
+
+// TestCompositeTypeNameNotReported 釘住合成的複合型別字串（如 `[]byte`）
+// 不會被誤報成命名違規。實例：tests/pr-capture.no 的 `s.to-bytes()` 在
+// 降糖後留下 NamedType{Value:"[]byte"}，其 token 為 ILLEGAL（無原始碼位置），
+// 過去被 checkName 逐段檢查而誤報 '[]byte' should use only lowercase（2dhoris2）。
+func TestCompositeTypeNameNotReported(t *testing.T) {
+	prog := &parser.Program{
+		Statements: []parser.Statement{
+			&parser.LetStatement{
+				Name: &parser.Identifier{Value: "v"},
+				Type: &parser.NamedType{Value: "[]byte"}, // 合成節點，非使用者寫下的識別符
+			},
+		},
+	}
+	got := validateTypeNameNaming(prog)
+	for _, r := range got {
+		if r.TraceID == "2dhoris2" && strings.Contains(r.Message, "[]byte") {
+			t.Fatalf("synthetic composite type name []byte must not be reported: %+v", r)
+		}
 	}
 }

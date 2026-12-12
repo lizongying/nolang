@@ -32,6 +32,7 @@ deque {
 }
 
 ; Инициализация
+buf []i64 = with-len(128)
 d = deque {
     buf: buf
     cap: 128

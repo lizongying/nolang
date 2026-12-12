@@ -79,6 +79,16 @@ func validateTypeNameNaming(program *parser.Program) []ValidateResult {
 		if name == "" {
 			return
 		}
+		// 合成的複合型別字串（如 `[]byte`）有時會整個塞進 NamedType.Value，
+		// 但它不是使用者寫下的單一識別符；`[]`/`?`/`*`/`&`/`|`/`,`/空格 等
+		// 型別構造符會讓 isValidVarName 必然失敗。這類節點的 token 是
+		// ILLEGAL（無原始碼位置，Line/Column 均為 0）——與本檔刻意豁免的
+		// IsInferred / IsSynthetic 同理，報告只會變成假陽性（實例：
+		// tests/pr-capture.no 的 `s.to-bytes()` 讓命名閘誤報 '[]byte'）。
+		// 合法的單一識別符不含這些構造符，故不影響真正的大寫型別名檢查。
+		if strings.ContainsAny(name, "[]?*&| ,") {
+			return
+		}
 		for _, seg := range strings.Split(name, ".") {
 			if seg == "" || seg == "_" || strings.HasPrefix(seg, "__") {
 				continue

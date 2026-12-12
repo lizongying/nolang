@@ -6,6 +6,18 @@ sidebar_position: 2
 
 本頁面收錄 Nolang 各版本的發布紀錄，與倉庫根目錄的 `HISTORY.md` 保持一致。
 
+## v0.4.58
+
+- feat(float): add `#{overflow = inf|error}` for float arithmetic — `error` yields `?f64`/`?f32` and reports inf/NaN at runtime via `fcmp uno`, while `inf` keeps IEEE semantics
+- fix(checker): reject non-constant right-hand sides of builtin type constant declarations (`i8.MIN = bump()`), previously dropped silently during lowering
+- refactor(checker): rewrite match-arm reachability over sugar match forms, emitting `arm-unreach` hints and `arm-should` warnings through a shared walk tool
+- feat(checker): add shared program-walk helpers and source-file node facts for sugar match and type-name validation
+- feat(selfhost): extend the self-hosted compiler with multi-output in-place write-back (s182), a lexical-order write-through gate (s179) and staged ns timing (s183), and expand selfhost tests
+- feat(std): rewrite `deque` as a preallocated circular `[]i64` buffer with three-state option returns, and add the `test-std` deque suite
+- docs: add the self-hosted compiler design and parser lowering invariants docs, and refresh syntax/annotation-scope docs
+- fix(cli): list `no init` / `no new` in usage and remove the stale `src/tmpco` probe
+- docs(readme): use `.noml` for workspace and package file extensions across all READMEs
+
 ## v0.4.57
 
 - feat(type): add the uninhabited `no` type and allow it as an option payload

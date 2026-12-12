@@ -54,9 +54,13 @@ sum-alias = (v []i64) (out i64) {
 }
 
 ; 3) 寫側共用同一個證明：整段填滿（用戶側直寫 `v[i] = x` 已禁，走 place-match）
-fill-all = (v []i64) {
-    i <- [0..v.len()) {
-        v[i]: {
+;    普通函式的輸入參數是唯讀借用，寫入容器要放在輸出參數群組就地構造
+;    （見 inparmut）：由呼叫方借出自己的槽位 `v = fill-all(n)`，upper bound
+;    仍是同一個 out.len()。
+fill-all = (n i64) (out []i64) {
+    out = with-len(n)
+    i <- [0..out.len()) {
+        out[i]: {
             ok -> it = i
 
             -> _
@@ -141,14 +145,13 @@ t-empty = () {
     runner.eq(v.len(), 0, 'empty: len 0')
     runner.eq(sum-len(v), 0, 'empty: sum 0')
     runner.eq(sum-alias(v), 0, 'empty: alias sum 0')
-    fill-all(v)
+    v = fill-all(0)
     runner.eq(v.len(), 0, 'empty: fill 不改 len')
 }
 
 ; 10) 寫側：整段覆寫後逐格核對
 t-fill-all = () {
-    v []i64 = with-len(5)
-    fill-all(v)
+    v []i64 = fill-all(5)
     runner.eq(rd-i64(v, 0), 0, 'fill: v[0]')
     runner.eq(rd-i64(v, 1), 1, 'fill: v[1]')
     runner.eq(rd-i64(v, 2), 2, 'fill: v[2]')

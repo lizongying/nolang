@@ -5,23 +5,28 @@
 ; 內部使用循環緩衝區實作。
 ;
 ; 用法：
-;   use std/deque
-;   buf [128]i64
-;   d = deque { buf: buf, cap: 128, head: 0, tail: 0 }
+;   buf []i64 = with-len(128)
+;   d = deque {
+;       buf: buf
+;       cap: 128
+;       head: 0
+;       tail: 0
+;   }
 ;   d.push-back(42)
 ;   d.push-back(7)
 ;   val = d.pop-front()
 ;   val: {
+;       ok -> print(it)
 ;       nil -> print('empty')
-;       -> print(it)
+;       err -> print('err')
 ;   }
 ; [deque](#deque)
 
 ; deque: 雙端佇列狀態
-; buf: 環形緩衝區，容量 = cap（由呼叫方提供並保活）
-; cap: 佇列容量上限（等於 buf 長度）
-; head: 前端虛擬下標；實際儲存下標為 head mod cap
-; tail: 後端虛擬下標；tail - head = 元素數量
+; buf: 環形緩衝區（由呼叫方預先配置並保活）
+; cap: 佇列容量上限；必須 > 0 且等於 buf 長度（cap <= 0 時所有方法皆為空操作，不報錯）
+; head: 前端虛擬下標；可為任意整數，實際槽位為 head mod cap（見 slot）
+; tail: 後端虛擬下標；可為任意整數；tail - head = 元素數量
 ; [deque](#deque.deque)
 deque {
     buf []i64
