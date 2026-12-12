@@ -1,6 +1,9 @@
 add = (v i64) {
-  g.push(v)
+  G.push(v)
 }
-g []i64 = with-len(0)
-g.push(5)
-print(g[0])
+; module-level data must use a SCREAMING name: a lowercase top-level binding is
+; a local of the synthetic main, so a function referencing it reads a separate
+; (empty) copy.
+G []i64 = with-len(0)
+G.push(5)
+print(G[0])

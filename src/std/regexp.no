@@ -1191,13 +1191,11 @@ regexp.find = (text str) (self, result str) {
                 #{overflow=wrap}
                 rb[j] = text.byte(sp + j)
             }
-            tb0o = rb.to-str()
-            tb0v = tb0o: {
+            result = rb.to-str(): {
                 ok -> it
-            
+
                 nil || err -> ''
             }
-            result = tb0v
             return
         }
 

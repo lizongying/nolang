@@ -12412,6 +12412,20 @@ func (c *codegen) emitIndexStore(inst *Inst) error {
 		valV = c.strValueFromTxtValue(valV)
 		valT = "%str-long"
 	}
+	// Fixed-array RHS written into a SLICE ELEMENT (`ss[0] = b` with
+	// `ss [][]i64` and `b [2]i64`): the same [N x T] -> %vec coercion the
+	// struct-field store applies (see emitSetField). Every slice is the same
+	// 24-byte %vec header, so the raw array value would be written straight into
+	// the element slot and opt-verify rejects it: "'[2 x i64]' defined with type
+	// ... but expected '%vec = type { i32, i32, ptr }'" (measured). Coerce with
+	// the same sink — a heap-owned copy for trivially-copyable elements, a
+	// deep-clone otherwise — so the element really owns its buffer.
+	if elemT == "%vec" && strings.HasPrefix(valT, "[") {
+		if rs := c.valSlot[inst.Args[2]]; rs != "" {
+			valV = c.vecFromArraySink(valT, rs, c.arrayElemTypeID(inst.Args[2]))
+			valT = "%vec"
+		}
+	}
 	// Refuse any other element/value pair that no conversion can bridge. `coerce`
 	// handles integer/float conversions only and returns "" otherwise, while the
 	// store is typed by `elemT` — so a `str` or `txt` written into an i64 element
@@ -14083,11 +14097,17 @@ func (c *codegen) emitSetField(inst *Inst) error {
 			}
 		}
 		// Fixed-array RHS into a slice-typed (option-wrapped) field: same
-		// [N x T] -> %vec borrow-view coercion as the plain setfield path below.
-		if strings.HasPrefix(fieldLT, "[") {
+		// [N x T] -> %vec coercion as the plain setfield path below, and the
+		// same caveat — the test must be on the RHS's own type (`valLT`), not on
+		// `fieldLT`, which here merely mirrors it but is overwritten by the
+		// coercion. It also uses vecFromArraySink (heap-owned copy / deep clone)
+		// rather than a cap==0 borrow view over the stack array: the option
+		// payload lives inside a field that can escape this frame, where a
+		// borrow view would dangle.
+		if strings.HasPrefix(valLT, "[") {
 			if fi := c.mod.StructFields[structKey]; idx < len(fi) && strings.HasPrefix(fi[idx].TypeRaw, "[]") {
 				if rs := c.valSlot[inst.Args[1]]; rs != "" {
-					valV = c.vecViewValue(fieldLT, rs)
+					valV = c.vecFromArraySink(valLT, rs, c.arrayElemTypeID(inst.Args[1]))
 					fieldLT = "%vec"
 					valLT = "%vec"
 				}
@@ -14292,16 +14312,47 @@ func (c *codegen) emitSetField(inst *Inst) error {
 		}
 	}
 	// Fixed-array RHS stored into a slice-typed field (`c.data = [1,2,3]` where
-	// `data []i64`): coerce [N x T] -> %vec borrow view (len=N, cap=0,
-	// data=&arr[0]) so the field holds a real slice header. Legacy treats [N]T
-	// as []T pointing at the array's storage; without this the raw array bytes
-	// are written into the 24-byte %vec slot, so `.len()` reads the first
+	// `data []i64`): coerce [N x T] -> %vec (an owned heap copy, see
+	// vecFromArraySink) so the field holds a real slice header. Legacy treats
+	// [N]T as []T pointing at the array's storage; without this the raw array
+	// bytes are written into the 24-byte %vec slot, so `.len()` reads the first
 	// element and `.[i]` derefs the (misread) data pointer -> SIGSEGV.
-	if strings.HasPrefix(fieldLT, "[") {
+	//
+	// The test is on `valLT` (the RHS's OWN type), NOT on `fieldLT`: fieldLT is
+	// re-derived from the field DECLARATION a few lines above (declaredFieldLT),
+	// so for a `[]T` field it is already `%vec` before this point and the old
+	// `HasPrefix(fieldLT, "[")` test could never fire. The array therefore fell
+	// through to the generic `store %vec %arr, %vec*` with `%arr` really an
+	// `[N x T]` -> opt-verify "'[2 x i64]' defined with type ... but expected
+	// '%vec'" (measured: a `box{ buf []i64 }` literal built inside a function,
+	// `b [2]i64` a parameter; the same literal at top level took a different
+	// path and happened to build). `vecFromArraySink` needs the array's own LLVM
+	// type for its GEP, so pass `valLT` for that too.
+	if strings.HasPrefix(valLT, "[") {
 		if fi := c.mod.StructFields[structKey]; idx < len(fi) && strings.HasPrefix(fi[idx].TypeRaw, "[]") {
 			if rs := c.valSlot[inst.Args[1]]; rs != "" {
-				valV = c.vecFromArraySink(fieldLT, rs, c.arrayElemTypeID(inst.Args[1]))
+				// The sink that follows decides WHO owns the buffer, and the two
+				// cases need opposite inputs:
+				//
+				//  * an owned-`%vec`-leaf field (the hashmap_*/static_hashmap_*
+				//    allowlist) is written by emitOwnedLeafFieldStore, which
+				//    DEEP-CLONES the incoming %vec. Hand it a cheap cap==0 borrow
+				//    view over the array: the clone is the only heap copy. Handing
+				//    it an owned copy instead would leave that copy's buffer
+				//    unreachable (nothing drops the temporary) — one leaked
+				//    buffer per literal field.
+				//  * every other slice field is stored as-is, so it must receive
+				//    an OWNED copy (vecFromArraySink: heap memcpy / deep clone);
+				//    a borrow view would dangle as soon as this frame pops.
+				if ft := c.mod.Type(c.mod.internType(fi[idx].TypeRaw)); ft != nil &&
+					c.mod.StructFieldIsOwnedLeaf(structKey, idx) &&
+					c.ownedLeafCloneFunc(ft) != "" && c.ownedLeafFreeFunc(ft) != "" {
+					valV = c.vecViewValue(valLT, rs)
+				} else {
+					valV = c.vecFromArraySink(valLT, rs, c.arrayElemTypeID(inst.Args[1]))
+				}
 				fieldLT = "%vec"
+				valLT = "%vec"
 			}
 		}
 	}

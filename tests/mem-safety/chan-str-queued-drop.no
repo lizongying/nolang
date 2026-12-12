@@ -18,6 +18,7 @@ t-queued-str-drop = () {
     c <- 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'
     c <- 'cccccccccccccccccccccccccccccccc'
     c <- 'dddddddddddddddddddddddddddddddd'
+
     ; no receive: all 4 clones stay queued when c goes out of scope
     print(c.len())
 }

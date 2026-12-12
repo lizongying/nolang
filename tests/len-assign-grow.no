@@ -24,7 +24,7 @@ s-b[0] = 97
 s-b[1] = 98
 s-b[2] = 99
 p-opt = s-b.to-str()
-p str = ''
+p = ''
 p-opt: {
     ok -> p = it
 

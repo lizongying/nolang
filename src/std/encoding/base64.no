@@ -175,13 +175,11 @@ encode = (data []byte, table str) (out str) {
             out-b[j + 3] = PAD
         }
     }
-    tb0o = out-b.slice(0, out-cap).to-str()
-    tb0v = tb0o: {
+    out = out-b.slice(0, out-cap).to-str(): {
         ok -> it
-    
+
         nil || err -> ''
     }
-    out = tb0v
 }
 
 ; 使用標準字母表（A-Za-z0-9+/）編碼

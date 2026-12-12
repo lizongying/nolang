@@ -705,7 +705,7 @@ server-conn.send-close = (close-code i64, reason str) (self, ok bool) {
     code-b[0] = (close-code >> 8) & 255
     code-b[1] = close-code & 255
     part-opt = code-b.to-str()
-    part str = ''
+    part = ''
     part-opt: {
         ok -> part = it
 
@@ -1063,14 +1063,14 @@ server-conn.recv-nb = () (self, msg ?message) {
 
                     -> _
                 }
-            chunk-opt = tmp.slice-bytes(0, n).to-str()
-            chunk str = ''
-            chunk-opt: {
-                ok -> chunk = it
+                chunk-opt = tmp.slice-bytes(0, n).to-str()
+                chunk str = ''
+                chunk-opt: {
+                    ok -> chunk = it
 
-                -> _
-            }
-            .recv-buf = part - chunk
+                    -> _
+                }
+                .recv-buf = part - chunk
 
                 #{overflow=wrap}
                 .recv-buf-len = .recv-buf-len + n
@@ -1187,7 +1187,7 @@ server-conn.recv-nb = () (self, msg ?message) {
         payload-b[p] = b & 255
     }
     payload-opt = payload-b.to-str()
-    payload str = ''
+    payload = ''
     payload-opt: {
         ok -> payload = it
 
@@ -1202,7 +1202,7 @@ server-conn.recv-nb = () (self, msg ?message) {
 
     ; str 下標寫已禁用；直接切片搬移（內容逐 byte 等價）
     part-opt = .recv-buf.slice-bytes(remaining-start, .recv-buf-len).to-str()
-    part str = ''
+    part = ''
     part-opt: {
         ok -> part = it
 
@@ -1350,7 +1350,7 @@ client.send-close = (close-code i64, reason str) (self, ok bool) {
     code-b[0] = (close-code >> 8) & 255
     code-b[1] = close-code & 255
     part-opt = code-b.to-str()
-    part str = ''
+    part = ''
     part-opt: {
         ok -> part = it
 
@@ -1492,14 +1492,14 @@ client.recv = () (self, msg ?message) {
 
                     -> _
                 }
-            chunk-opt = tmp.slice-bytes(0, n).to-str()
-            chunk str = ''
-            chunk-opt: {
-                ok -> chunk = it
+                chunk-opt = tmp.slice-bytes(0, n).to-str()
+                chunk str = ''
+                chunk-opt: {
+                    ok -> chunk = it
 
-                -> _
-            }
-            .recv-buf = part - chunk
+                    -> _
+                }
+                .recv-buf = part - chunk
 
                 #{overflow=wrap}
                 .recv-buf-len = .recv-buf-len + n: {
@@ -1550,14 +1550,14 @@ client.recv = () (self, msg ?message) {
 
                     -> _
                 }
-            chunk-opt = tmp.slice-bytes(0, n).to-str()
-            chunk str = ''
-            chunk-opt: {
-                ok -> chunk = it
+                chunk-opt = tmp.slice-bytes(0, n).to-str()
+                chunk str = ''
+                chunk-opt: {
+                    ok -> chunk = it
 
-                -> _
-            }
-            .recv-buf = part - chunk
+                    -> _
+                }
+                .recv-buf = part - chunk
 
                 #{overflow=wrap}
                 .recv-buf-len = .recv-buf-len + n: {
@@ -1608,14 +1608,14 @@ client.recv = () (self, msg ?message) {
 
                     -> _
                 }
-            chunk-opt = tmp.slice-bytes(0, n).to-str()
-            chunk str = ''
-            chunk-opt: {
-                ok -> chunk = it
+                chunk-opt = tmp.slice-bytes(0, n).to-str()
+                chunk str = ''
+                chunk-opt: {
+                    ok -> chunk = it
 
-                -> _
-            }
-            .recv-buf = part - chunk
+                    -> _
+                }
+                .recv-buf = part - chunk
 
                 #{overflow=wrap}
                 .recv-buf-len = .recv-buf-len + n: {

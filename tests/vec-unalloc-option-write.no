@@ -36,6 +36,7 @@ t-unalloc-loop = () {
     wrote = false
     i <- [0..4): {
         {
+
             #{overflow=wrap}
             v[i] ?= i + 1
             wrote = true
@@ -180,6 +181,7 @@ t-in-range-write = () {
     v []i64 = with-len(4)
     i <- [0..4): {
         {
+
             #{overflow=wrap}
             v[i] ?= i * 2
         }: {
@@ -208,6 +210,7 @@ b-state-like = () (st []u64) {
     v []u64 = with-len(16)
     i <- [0..8): {
         {
+
             #{overflow=wrap}
             v[i] ?= WV[i] * 10
         }: {
@@ -218,6 +221,7 @@ b-state-like = () (st []u64) {
     }
     i <- [0..8): {
         {
+
             #{overflow=wrap}
             v[8 + i] ?= WV[i] + 100
         }: {

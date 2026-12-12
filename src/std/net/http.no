@@ -1159,7 +1159,7 @@ request.set-basic-auth = (user str, password str) (self, ok bool) {
     raw-bytes = raw.to-bytes()
     enc-str = base64.encode-std(raw-bytes)
     auth-val = 'Basic ' - enc-str
-    ok = self.add-header('Authorization', auth-val)
+    ok = .add-header('Authorization', auth-val)
 }
 
 ; 為請求加入 Bearer Token 認證標頭
@@ -1168,7 +1168,7 @@ request.set-basic-auth = (user str, password str) (self, ok bool) {
 ; [set-bearer-auth](#http.request.set-bearer-auth)
 request.set-bearer-auth = (token str) (self, ok bool) {
     auth-val = 'Bearer ' - token
-    ok = self.add-header('Authorization', auth-val)
+    ok = .add-header('Authorization', auth-val)
 }
 
 ; 為請求加入 API Key 標頭
@@ -1177,7 +1177,7 @@ request.set-bearer-auth = (token str) (self, ok bool) {
 ; ok: true=已加入標頭，false=請求標頭槽位已滿
 ; [set-api-key](#http.request.set-api-key)
 request.set-api-key = (header-name str, api-key str) (self, ok bool) {
-    ok = self.add-header(header-name, api-key)
+    ok = .add-header(header-name, api-key)
 }
 
 ; 執行帶 Basic 認證的 HTTP GET 請求
@@ -1473,7 +1473,7 @@ http-dl-open = (url str, dest str, depth i64) (ok bool) {
         hdr.push(acc-hi)
     }
     head-str-opt = hdr.to-str()
-    head-str str = ''
+    head-str = ''
     head-str-opt: {
         ok -> head-str = it
 
@@ -1497,7 +1497,7 @@ http-dl-open = (url str, dest str, depth i64) (ok bool) {
 
     #{overflow=wrap}
     code-str-opt = first-line.slice-bytes(sp1 + 1, sp1 + 4).to-str()
-    code-str str = ''
+    code-str = ''
     code-str-opt: {
         ok -> code-str = it
 

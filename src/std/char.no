@@ -227,13 +227,11 @@ char.to-str = () (s str) {
             n = 4
         }
     }
-    tb0o = ob.slice(0, n).to-str()
-    tb0v = tb0o: {
+    s = ob.slice(0, n).to-str(): {
         ok -> it
-    
+
         nil || err -> ''
     }
-    s = tb0v
 }
 
 ; char.pretty: 字面量風格的字符，如 "a"（雙引號）。
@@ -303,11 +301,9 @@ char.to-txt = () (out txt) {
     ; tmp 已按 UTF-8 逐位元組填好，直接 1:1 拷成 str 即可。
     ; 舊寫法是 with-len(m) + out._set-byte(j, …) 逐位元組搬 —— str._set-byte
     ; 已私有（raqvyltn 擋跨模組），而 to-str 正是同一語意的公開構造器。
-    tb1o = tmp.to-str()
-    tb1v = tb1o: {
+    out = tmp.to-str(): {
         ok -> it
-    
+
         nil || err -> ''
     }
-    out = tb1v
 }

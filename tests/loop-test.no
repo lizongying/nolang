@@ -2,6 +2,7 @@
     line ?str = fs.get-line()
     line: {
         ok -> print('got: {it}')
+
         -> break
     }
 }

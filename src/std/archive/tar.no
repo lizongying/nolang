@@ -648,11 +648,13 @@ builder.add-bytes = (name str, content []byte, typ i64) (self) {
 ; n: 從 .pos 起需要的位元組數
 ; [ensure](#tar.builder.ensure)
 builder.ensure = (n i64) (self) {
+
     #{overflow=wrap}
     need = .pos + n
     l = .buf.len()
     (l < need) {
         .buf.push(0)
+
         ; 直接取回真實長度：`l = l + 1` 的加法結果是 ?i64（溢位即 nil），
         ; 不能隱式解包成 i64；push 之後 .buf.len() 就是 l + 1，語意等價。
         l = .buf.len()
@@ -666,6 +668,7 @@ builder.ensure = (n i64) (self) {
 ; [write-header](#tar.builder.write-header)
 builder.write-header = (name str, typ i64, sz i64) (self) {
     {
+
         ; 整個 header 區先存在，後續欄位才是「界內寫」
         .ensure(TAR-BLOCK)
 

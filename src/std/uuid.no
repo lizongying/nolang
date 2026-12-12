@@ -165,13 +165,11 @@ uuid.to-str = () (out str) {
 
         -> _
     }
-    tb0o = ob.to-str()
-    tb0v = tb0o: {
+    out = ob.to-str(): {
         ok -> it
-    
+
         nil || err -> ''
     }
-    out = tb0v
 }
 
 ; 將一個位元組寫為兩個 hex 字元到 out 的 pos 位置
@@ -272,13 +270,11 @@ uuid.to-str-upper = () (out str) {
 
         -> _
     }
-    tb1o = ob.to-str()
-    tb1v = tb1o: {
+    out = ob.to-str(): {
         ok -> it
-    
+
         nil || err -> ''
     }
-    out = tb1v
 }
 
 ; 大寫 hex 位元組寫入
@@ -340,9 +336,13 @@ from-str = (s str) (out uuid, ok bool) {
 
     ; 判斷格式（帶連字號 vs 不帶）
     {
-        s.len-bytes() == 36 -> out, ok = parse-with-dashes(s, pos)
+        s.len-bytes() == 36 -> {
+            out, ok = parse-with-dashes(s, pos)
+        }
 
-        s.len-bytes() == 32 -> out, ok = parse-no-dashes(s, pos)
+        s.len-bytes() == 32 -> {
+            out, ok = parse-no-dashes(s, pos)
+        }
     }
 }
 

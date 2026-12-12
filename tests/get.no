@@ -56,9 +56,10 @@ print('getgrouplist passed')
 
 ; merged from tests/getline.no
 ...
-line ?str = fs.get-line()
-text str = line: {
+line = fs.get-line()
+text = line: {
     ok -> it
+
     -> ''
 }
 text == '' -> {

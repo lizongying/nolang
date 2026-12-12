@@ -1,5 +1,6 @@
 ; `.len = n` 的容量自證：抬 len 必須先把緩衝區撐到裝得下 n
 ...
+
 ;
 ; 背景
 ; 下標寫的快路徑只信 `idx < len`（emitIndexStore）。這條推理成立的前提是
@@ -20,11 +21,11 @@
 ...
 
 []i64.force-len = (n i64) (self) {
-    self.len = n
+    .len = n
 }
 
 []str.force-len = (n i64) (self) {
-    self.len = n
+    .len = n
 }
 
 ; 測試 1：cap == 2 抬到 len == 4，舊元素保留、新下標可寫可讀
@@ -33,10 +34,12 @@ test-i64-raise-grows = () (ok bool) {
     v []i64 = with-len(2)
     v[0]: {
         ok -> it = 1
+
         -> _
     }
     v[1]: {
         ok -> it = 2
+
         -> _
     }
 
@@ -45,6 +48,7 @@ test-i64-raise-grows = () (ok bool) {
     v.len() == 4 -> ok = true
     v[3]: {
         ok -> it = 7
+
         -> _
     }
     {
@@ -67,6 +71,7 @@ test-i64-raise-far = () (ok bool) {
     v []i64 = with-len(2)
     v[0]: {
         ok -> it = 5
+
         -> _
     }
 
@@ -75,6 +80,7 @@ test-i64-raise-far = () (ok bool) {
     v.len() == 100 -> ok = true
     v[99]: {
         ok -> it = 9
+
         -> _
     }
     {
@@ -95,6 +101,7 @@ test-str-raise-keeps-elements = () (ok bool) {
     s []str = with-len(1)
     s[0]: {
         ok -> it = 'a'
+
         -> _
     }
 
@@ -103,6 +110,7 @@ test-str-raise-keeps-elements = () (ok bool) {
     s.len() == 3 -> ok = true
     s[2]: {
         ok -> it = 'c'
+
         -> _
     }
     {

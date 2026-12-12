@@ -543,7 +543,7 @@ t-rindex = () {
 t-slice-bytes-to-str = () {
     s = 'hello world'
     p0-opt = s.slice-bytes(0, 5).to-str()
-    p0 str = ''
+    p0 = ''
     p0-opt: {
         ok -> p0 = it
 
@@ -551,7 +551,7 @@ t-slice-bytes-to-str = () {
     }
     runner.str-eq(p0, 'hello', 'slice-bytes 0..5')
     p1-opt = s.slice-bytes(6, 11).to-str()
-    p1 str = ''
+    p1 = ''
     p1-opt: {
         ok -> p1 = it
 

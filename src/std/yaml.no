@@ -1265,7 +1265,7 @@ parser.read-token = () (self, out str) {
         .advance()
     }
     out-opt = .src.slice-bytes(start, .pos).to-str()
-    out str = ''
+    out = ''
     out-opt: {
         ok -> out = it
 
@@ -1307,7 +1307,7 @@ parser.read-tag = () (self, out str) {
         .advance()
     }
     out-opt = .src.slice-bytes(start, .pos).to-str()
-    out str = ''
+    out = ''
     out-opt: {
         ok -> out = it
 
@@ -1603,7 +1603,7 @@ parser.read-line-content = () (self, out str) {
         .advance()
     }
     raw-opt = .src.slice-bytes(start, .pos).to-str()
-    raw str = ''
+    raw = ''
     raw-opt: {
         ok -> raw = it
 
@@ -1657,7 +1657,7 @@ parser.parse-plain = (cont-min i64, key-mode bool, flow bool) (self, idx i64) {
         .advance()
     }
     raw-opt = .src.slice-bytes(start, .pos).to-str()
-    raw str = ''
+    raw = ''
     raw-opt: {
         ok -> raw = it
 

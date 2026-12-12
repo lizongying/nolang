@@ -162,13 +162,11 @@ txt.to-str = () (out str) {
     ; （[]byte.to-str 是公開的 1:1 拷貝）。舊寫法直接往 str 上 _set-byte，
     ; 那是跨模組呼叫 str 的私有符號（8w3q93g2），2026-11-11 起一律拒絕。
     b = .to-bytes()
-    tb0o = b.to-str()
-    tb0v = tb0o: {
+    out = b.to-str(): {
         ok -> it
-    
+
         nil || err -> ''
     }
-    out = tb0v
 }
 
 ; txt.pretty: 字面量風格的固定字符串，如 'a'（單引號）。
@@ -338,7 +336,6 @@ txt.push = (c char) (self) {
     }
     en > room -> return
     i <- [0..en): {
-
         cv = e.byte(i): {
             ok -> it
 
@@ -378,7 +375,6 @@ txt.push-str = (s str) (self) {
     }
     sn > remain -> sn = remain
     i <- [0..sn): {
-
         cv = s.byte(i): {
             ok -> it
 
@@ -415,7 +411,6 @@ txt.push-txt = (t txt) (self) {
     }
     tn > remain -> tn = remain
     i <- [0..tn): {
-
         cv = t.byte(i): {
             ok -> it
 

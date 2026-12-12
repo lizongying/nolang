@@ -1221,7 +1221,7 @@ t-p-tokens = () {
     eq-str(an, 'a1', 'parse-props 读到锚点')
     eq-str(tg, '!!str', 'parse-props 读到标签')
     p-opt = pr.src.slice-bytes(pr.pos, pr.n).to-str()
-    p str = ''
+    p = ''
     p-opt: {
         ok -> p = it
 

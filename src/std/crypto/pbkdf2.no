@@ -37,6 +37,7 @@ pbkdf2-hmac-sha256 = (password []byte, salt []byte, iterations i64, key-len i64)
 
         ; 構建 U1 的輸入: salt || INT_32_BE(block_idx)
         salt-len = salt.len()
+
         #{overflow=wrap}
         u-input []byte = with-len(salt-len + 4)
         i <- [0..salt-len): {
@@ -193,6 +194,7 @@ pbkdf2-hmac-sha512 = (password []byte, salt []byte, iterations i64, key-len i64)
     out-pos = 0
     (block-idx <= blocks) {
         salt-len = salt.len()
+
         #{overflow=wrap}
         u-input []byte = with-len(salt-len + 4)
         i <- [0..salt-len): {
@@ -339,6 +341,7 @@ pbkdf2-hmac-sha1 = (password []byte, salt []byte, iterations i64, key-len i64) (
     out-pos = 0
     (block-idx <= blocks) {
         salt-len = salt.len()
+
         #{overflow=wrap}
         u-input []byte = with-len(salt-len + 4)
         i <- [0..salt-len): {

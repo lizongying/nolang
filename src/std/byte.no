@@ -79,15 +79,15 @@
 ; 一次 bounds check；P4 基准里这条循环占载荷往返成本的一大块。
 ; [to-str](#bytes.to-str)
 []byte.to-str = () (out ?str) {
-    r str = str.from-bytes(.)
+    r = str.from-bytes(.)
     out = r
 }
 
 ; byte.pretty: 字面量風格的位元組，如 0x0a（小寫十六進制，固定兩位）。
 ; [pretty](#byte.pretty)
 byte.pretty = () (out str) {
-    b byte = .
-    one []byte = [b]
+    b = .
+    one = [b]
     out = '0x' - one.to-hex-lower()
 }
 
@@ -238,13 +238,11 @@ HEX-LOWER = '0123456789abcdef'
         #{overflow=wrap}
         buf[i * 2 + 1] = HEX-UPPER[b & 15]
     }
-    tb0o = buf.to-str()
-    tb0v = tb0o: {
+    out = buf.to-str(): {
         ok -> it
-    
+
         nil || err -> ''
     }
-    out = tb0v
 }
 
 ; []byte.to-hex-lower: 將 []byte 編碼為小寫十六進制字串
@@ -264,13 +262,11 @@ HEX-LOWER = '0123456789abcdef'
         #{overflow=wrap}
         buf[i * 2 + 1] = HEX-LOWER[b & 15]
     }
-    tb1o = buf.to-str()
-    tb1v = tb1o: {
+    out = buf.to-str(): {
         ok -> it
-    
+
         nil || err -> ''
     }
-    out = tb1v
 }
 
 ; byte.to-str: 將 byte 轉為字串（"65" → "65"）

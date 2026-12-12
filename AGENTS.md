@@ -442,6 +442,17 @@ handle = (b i64, c i64, d i64) (r i64) {
       -> 0
   }
   ```
+  同一规则适用于**任何返回 option 的函数调用**（不限 option 算术）：
+  `to-str()` 返回 `?str`，直接把调用当主语一段式解包，**不要**先存
+  `tb-o = expr.to-str()` 再 `tb-v = tb-o: { ok -> it; nil || err -> '' }`
+  最后 `dst = tb-v` 三段式：
+  ```no
+  digits = digits-b.slice(0, n).to-str(): {
+      ok -> it
+
+      nil || err -> ''
+  }
+  ```
   首次赋值可带显式型别（`rem i64 = seconds % 3600: { ... }`），二次赋值直接
   `rem = ...: { ... }`。主语是 D6 option 算术时归一化为 `__match_subj_L_C ?T`
   合成暂存（恰好求值一次、`ok -> it` 绑到 payload）；match 结果是 **plain T**

@@ -581,13 +581,21 @@ chk-get-line = () (code i64) {
                     code = 3
                     s2: {
                         nil -> code = 0
-                        ok -> {}
-                        err -> {}
+
+                        ok -> {
+                        }
+
+                        err -> {
+                        }
                     }
                 }
             }
-            nil -> {}
-            err -> {}
+
+            nil -> {
+            }
+
+            err -> {
+            }
         }
     }
 }

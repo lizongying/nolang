@@ -20,7 +20,7 @@ num.set = (x i64) (self) {
 }
 
 via-method = (n i64) (r i64) {
-    c = num {
+    c = num{
         n: n
     }
     c.set(42)

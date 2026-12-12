@@ -133,6 +133,7 @@ t-to-str-ascii = () {
     s-opt = data.to-str()
     s = s-opt: {
         ok -> it
+
         nil || err -> ''
     }
     runner.eq(s.len-bytes(), 2, 'to-str ASCII bytes == 2')
@@ -146,6 +147,7 @@ t-to-str-2byte = () {
     s-opt = data.to-str()
     s = s-opt: {
         ok -> it
+
         nil || err -> ''
     }
     runner.eq(s.len-bytes(), 2, 'to-str 2-byte bytes == 2')
@@ -173,6 +175,7 @@ t-to-str-empty = () {
     s-opt = data.to-str()
     s = s-opt: {
         ok -> it
+
         nil || err -> ''
     }
     runner.eq(s.len-bytes(), 0, 'to-str empty bytes == 0')

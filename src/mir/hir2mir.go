@@ -1534,8 +1534,15 @@ func (l *lowerer) synthesizeMainForTopLevel(pkg *hir.Package) {
 			// executes and lowerStmtInner's owned-global write-back stores the
 			// result into @BUF. A bare declOnly (`BUF []i64`, no initializer)
 			// has nothing to execute and still takes this `continue`.
+			// A struct literal WITH A SLICE FIELD (`G = hb { buf: b }`) is the
+			// third shape: registered as module storage (case 5b) but NOT
+			// foldable, so unlike a bare declaration it has an initializer that
+			// must execute. Keep it in main for the same reason as the call
+			// initializer above — the owned-global write-back stores the built
+			// struct into @G. Skipping it left @G zeroinitializer, and every
+			// field read from a helper saw an empty slice.
 			if gnid, ok := l.globalNodes[pkg.Str(n.S)]; ok && gnid == id &&
-				!l.letValueIsCall(n) {
+				!l.letValueIsCall(n) && !l.structLitNeedsRuntimeInit(n) {
 				continue
 			}
 			raw := l.letTypeRaw(n)
@@ -2064,6 +2071,21 @@ func LowerHIR(pkg *hir.Package, enumVariants map[string][]string) (*Module, *Rep
 				if referencedByFunc && raw != "" {
 					constStruct = l.foldStructLitConst(l.letInitNode(n), raw, gname) != ""
 				}
+				//  5b. The same binding when the struct has a SLICE field.
+				//     foldStructLitConst refuses those (a %vec needs a real buffer, so
+				//     a static constant can only spell it as zeroinitializer — an
+				//     empty slice), which means `constStruct` is false and the binding
+				//     would not be registered at all. A helper reading `G.buf` then
+				//     resolved to void ("builtin str-len: missing receiver", measured)
+				//     — strictly worse than the wrong-but-compiling zeros it had
+				//     before. Register it as module storage instead: the top-level
+				//     statement is inlined into the synthetic main and the owned-global
+				//     write-back (ownedGlobalRebind / storeOwnedGlobal) stores the built
+				//     struct into @G, so both frames see one copy.
+				structRuntimeInit := false
+				if referencedByFunc && isGlobalStyleName(gname) {
+					structRuntimeInit = l.structLitNeedsRuntimeInit(n)
+				}
 				//  6. A top-level GLOBAL-STYLE container binding initialized by a
 				//     runtime call (`BUF []i64 = with-len(0)`, `DATA []byte =
 				//     with-cap(64)`), read/written from a helper function. The
@@ -2143,7 +2165,7 @@ func LowerHIR(pkg *hir.Package, enumVariants map[string][]string) (*Module, *Rep
 						}
 					}
 				}
-				if !(declScalar || (referencedByFunc && (declOnly || constArr || constStr || constEnum || constStruct || globalRefInit))) &&
+				if !(declScalar || (referencedByFunc && (declOnly || constArr || constStr || constEnum || constStruct || globalRefInit || structRuntimeInit))) &&
 					!(constStr && isGlobalStyleName(gname)) {
 					if raw == "" || l.foldConstText(n, raw) == "" {
 						continue
@@ -8864,6 +8886,27 @@ func (l *lowerer) foldStructLitConst(initNode *hir.Node, raw, name string) strin
 	if len(fields) == 0 {
 		return ""
 	}
+	// A SLICE-typed field cannot live in a static constant: `%vec` is
+	// `{ i32 len, i32 cap, i8* data }` and the buffer has to come from
+	// somewhere real. The per-field fold below has no slice case, so the field
+	// used to fall back to `%vec zeroinitializer` — and because a non-empty fold
+	// makes the whole binding a CONSTANT global, the runtime initializer
+	// statement was dropped with it. Every read then saw an EMPTY slice while
+	// the source handed the field a fixed array:
+	//
+	//	hb { buf []i64 }
+	//	b [2]i64 = [1, 2]
+	//	x = hb { buf: b }
+	//	print(x.buf.len())   -> 0      (expected 2)
+	//	print(x.buf[1])      -> SIGSEGV (the header's data pointer is null)
+	//
+	// Measured on both this and the `rawbox { raw: [1,2,3] }` ([]byte) shape.
+	// Returning "" refuses the fold so the binding goes down the runtime path
+	// (a write-back module global, or a local of the synthetic main), where
+	// emitSetField's array -> %vec coercion fills the field for real.
+	if l.structFoldHasSliceField(key, nil) {
+		return ""
+	}
 	lc := l.layoutCg()
 	// A struct literal may name its fields in any order, so index the value
 	// nodes by name rather than relying on positional equality.
@@ -8922,6 +8965,69 @@ func (l *lowerer) foldStructLitConst(initNode *hir.Node, raw, name string) strin
 		parts = append(parts, ct)
 	}
 	return fmt.Sprintf("%%%s { %s }", sanitize(key), strings.Join(parts, ", "))
+}
+
+// structLitNeedsRuntimeInit reports whether `n` (a top-level KLet) is a struct
+// LITERAL whose type carries a slice field — the shape foldStructLitConst
+// refuses, so its value can only be produced at run time.
+//
+// Both decisions key off it and must agree: the registration loop uses it to
+// register such a binding as module storage (case 5b), and
+// synthesizeMainForTopLevel uses it to keep the initializer statement in the
+// synthetic main. Registering without inlining yields `@G = global %T
+// zeroinitializer` that nobody ever fills — the exact silent-zero defect the
+// registration was meant to fix.
+func (l *lowerer) structLitNeedsRuntimeInit(n *hir.Node) bool {
+	if n == nil {
+		return false
+	}
+	init := l.letInitNode(n)
+	if init == nil || init.Kind != hir.KStructLit {
+		return false
+	}
+	raw := l.letTypeRaw(n)
+	if raw == "" {
+		return false
+	}
+	return l.structFoldHasSliceField(l.canonStructRaw(raw), nil)
+}
+
+// structFoldHasSliceField reports whether the struct type `key` (a StructFields
+// key) carries a slice anywhere in its layout — directly (`[]T`), through an
+// option (`?[]T`), inside a fixed array (`[3][]T`), or inside a nested struct.
+//
+// It exists for foldStructLitConst: a slice needs a real buffer, so a struct
+// containing one cannot be spelled as an LLVM constant initializer. Segments of
+// C's "static initializer" rule — no, the practical criterion is simply "does
+// the type contain a %vec".
+//
+// `seen` breaks self-referential struct graphs (`node { next ?node, kids []node }`
+// is fine at type level; the walk must not loop).
+func (l *lowerer) structFoldHasSliceField(key string, seen map[string]bool) bool {
+	if key == "" {
+		return false
+	}
+	if seen == nil {
+		seen = map[string]bool{}
+	}
+	if seen[key] {
+		return false
+	}
+	seen[key] = true
+	for _, f := range l.mod.StructFields[key] {
+		raw := f.TypeRaw
+		if strings.Contains(raw, "[]") {
+			return true
+		}
+		sub := strings.TrimPrefix(raw, "?")
+		sub = strings.TrimSpace(sub)
+		if _, ok := l.mod.StructFields[sub]; ok {
+			if l.structFoldHasSliceField(sub, seen) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // nilOptionConstText spells an option-typed constant with the NIL discriminant

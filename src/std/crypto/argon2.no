@@ -158,6 +158,7 @@ blake-g = (a i64, b i64, c i64, d i64, x u64, y u64) (v []u64) {
 ; out: 恰好 out-len 位元組的派生結果
 ; [h-prime](#argon2.h-prime)
 h-prime = (input []byte, out-len i64) (out []byte) {
+
     ; 輸出長度必須在建構時就定好：下標寫只尋址已存在的元素，不會替你把 len 往上推。
     out = with-len(out-len)
 

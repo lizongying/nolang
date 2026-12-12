@@ -680,13 +680,11 @@ format-date = (d date) (out str) {
 
         -> _
     }
-    tb0o = ob.to-str()
-    tb0v = tb0o: {
+    out = ob.to-str(): {
         ok -> it
-    
+
         nil || err -> ''
     }
-    out = tb0v
 }
 
 ; 將 Unix 時間戳格式化為可讀字串

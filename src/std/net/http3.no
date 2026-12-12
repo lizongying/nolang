@@ -206,6 +206,7 @@ encode-header = (name str, value str) (buf []byte, n i64) {
 ; 返回 n: 編碼寫入 buf 的總位元組數
 ; [encode-headers](#http3.encode-headers)
 encode-headers = (names [16]str, values [16]str, count i64) (buf []byte, n i64) {
+
     ; 前綴: 2 位元組（required insert count=0, delta base=0）
     ; 長度先定好，其餘標頭逐段 push 追加（push 是顯式增長）。
     buf = with-len(2)
@@ -422,6 +423,7 @@ decode-header = (buf []byte, pos i64) (name str, value str, next-pos i64) {
 ; 返回 n: 編碼後的影格總位元組數
 ; [encode-frame](#http3.encode-frame)
 encode-frame = (frame-type i64, payload []byte) (buf []byte, n i64) {
+
     ; 影格類型（varint）
     ft-buf []byte
     ft-n = 0
@@ -989,7 +991,7 @@ send-request = (conn quic.conn, method str, path str, host str, body str) (resp 
                 tb0o = payload.to-str()
                 tb0v = tb0o: {
                     ok -> it
-                
+
                     nil || err -> ''
                 }
                 r.body = r.body - tb0v

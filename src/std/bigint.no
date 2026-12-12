@@ -1355,13 +1355,11 @@ bigint.to-str = () (out str) {
     z = .is-zero()
     z -> {
         ob[0] = 48
-        tb0o = ob.slice(0, 1).to-str()
-        tb0v = tb0o: {
+        out = ob.slice(0, 1).to-str(): {
             ok -> it
-        
+
             nil || err -> ''
         }
-        out = tb0v
         return
     }
     out-n = 0
@@ -1441,13 +1439,11 @@ bigint.to-str = () (out str) {
             -> _
         }
     }
-    tb1o = ob.slice(0, out-n).to-str()
-    tb1v = tb1o: {
+    out = ob.slice(0, out-n).to-str(): {
         ok -> it
-    
+
         nil || err -> ''
     }
-    out = tb1v
 }
 
 ; c = self + v（小整數加法）
@@ -1532,13 +1528,11 @@ bigint.to-hex = () (out str) {
     z = .is-zero()
     z -> {
         ob[0] = 48
-        tb2o = ob.slice(0, 1).to-str()
-        tb2v = tb2o: {
+        out = ob.slice(0, 1).to-str(): {
             ok -> it
-        
+
             nil || err -> ''
         }
-        out = tb2v
         return
     }
     hex = '0123456789abcdef'
@@ -1589,11 +1583,9 @@ bigint.to-hex = () (out str) {
             }
         }
     }
-    tb3o = ob.slice(0, out-n).to-str()
-    tb3v = tb3o: {
+    out = ob.slice(0, out-n).to-str(): {
         ok -> it
-    
+
         nil || err -> ''
     }
-    out = tb3v
 }

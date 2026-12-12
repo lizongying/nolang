@@ -468,6 +468,7 @@ pool.skip-trivia = (s str, pos i64) (p i64) {
                 .block-delim-at(s, p) -> {
                     p = .skip-block-comment(s, p)
                 }
+
                 .block-delim-at(s, p) == false -> {
                     (p < sn && s.byte(p) != 10) {
                         {
@@ -1227,6 +1228,7 @@ pool.require-end = (s str, pos i64, key str) (self, next i64, ok bool) {
                 .block-delim-at(s, pos) -> {
                     pos = .skip-block-comment(s, pos)
                 }
+
                 .block-delim-at(s, pos) == false -> {
                     (pos < sn && s.byte(pos) != 10) {
                         {
@@ -1863,7 +1865,7 @@ pool.match-kw = (s str, pos i64, kw str) (next i64) {
     #{overflow=wrap}
     pos + kn > sn -> return
     part-opt = s.slice-bytes(pos, pos + kn).to-str()
-    part str = ''
+    part = ''
     part-opt: {
         ok -> part = it
 
@@ -2220,7 +2222,7 @@ pool.quote = (s str) (out str) {
         -> _
     }
     out-opt = buf.slice(0, k).to-str()
-    out str = ''
+    out = ''
     out-opt: {
         ok -> out = it
 
@@ -2940,7 +2942,7 @@ pool.ann-literal = (body str, pos i64) (self, v ?str) {
         e ?= e + 1
     }
     t-opt = body.slice-bytes(pos, e).to-str()
-    t str = ''
+    t = ''
     t-opt: {
         ok -> t = it
 

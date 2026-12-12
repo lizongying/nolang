@@ -82,7 +82,7 @@ multipart-gen-boundary = (seed i64) (boundary str) {
     tb0o = suffix-b.to-str()
     tb0v = tb0o: {
         ok -> it
-    
+
         nil || err -> ''
     }
     boundary = MULTIPART-BOUNDARY-PREFIX - tb0v
@@ -580,6 +580,7 @@ multipart-writer.write-encrypted-file = (name str, filename str, content-type st
     ; 將 IV + 密文轉為 Base64 字串
     ; 格式: base64(iv || sealed)
     sealed-n = sealed.len()
+
     #{overflow=wrap}
     combined []byte = with-len(12 + sealed-n)
     i <- [0..12): {
@@ -641,6 +642,7 @@ multipart-writer.write-encrypted-field = (name str, value str, key [32]byte, iv 
 
     ; 將 IV + 密文轉為 Base64
     sealed-n = sealed.len()
+
     #{overflow=wrap}
     combined []byte = with-len(12 + sealed-n)
     i <- [0..12): {
@@ -729,11 +731,9 @@ multipart-decrypt-field = (encrypted-data str, key [32]byte, aad []byte) (plain 
 
     ; 明文是任意位元組（可能含 >= 0x80），必須 1:1 拷貝；to-str() 會把每個 byte
     ; 現已由 to-str() 1:1 原樣拷貝，不再有按碼點重編碼的膨脹問題。
-    tb1o = opened.to-str()
-    tb1v = tb1o: {
+    plain = opened.to-str(): {
         ok -> it
-    
+
         nil || err -> ''
     }
-    plain = tb1v
 }

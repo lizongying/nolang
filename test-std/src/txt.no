@@ -1,3 +1,5 @@
+# test/runner
+
 ; std-txt.no — txt（固定 256 位元組字串）模組測試
 ;
 ; 執行：no test test-std/src/txt.no
@@ -64,8 +66,6 @@
 ;   7. `rindex-from` 的語意與 Python `rfind` 不同（見 t-search 註解），
 ;      但**與原始碼註解一致**，故視為設計選擇而非 bug —— 測試按文件語意寫。
 ...
-
-# test/runner
 
 ; 取 ?byte 的值；nil（越界）時回傳 dflt。
 ; txt.at 已廢棄（字符索引、?byte、越界 nil），斷言前先攤平。
@@ -813,6 +813,7 @@ failed = failed + f15
 
 ; 補齊的轉換 / 內建位元組寫入
 ...
+
 ;
 ; 這一組原本被列在檔頭「已知未測」裡。其中 to-bool 當年是因為「`?bool` 的 match
 ; 取值恆為 false」而整族放棄，本輪實測該問題已不存在（`x: { ok(b) -> … }` 取得

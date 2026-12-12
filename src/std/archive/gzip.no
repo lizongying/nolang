@@ -110,6 +110,7 @@ bit-reader.read-u16-le = () (self, v i64) {
 
         ->
     }
+
     ; lo/hi 都來自 `?byte` 解包，整個運算式因此被推成 byte；byte 是 u8，
     ; `hi << 8` 在 u8 域內把值整個移出（結果 0），高位永遠不見 —— stored 區塊的
     ; LEN/NLEN 於是讀成 0，長度檢查全錯，inflate 也就吐不出資料。先拓寬到 i64。
@@ -825,6 +826,7 @@ decompress = (data []byte) (out []byte) {
 
     ; FEXTRA (bit 2)
     (flg & 4) != 0 -> {
+
         ; xlen 是 16-bit 小端序欄位：兩個位元組都來自 `?byte` 解包，若不標註成 i64，
         ; 整個 `xlen = xlen | (data-pos << 8)` 會被推成 byte（u8）域，高位元組
         ; 整個移出（結果 0），XLEN 大於 255 或帶高位時 pos 會少跳。

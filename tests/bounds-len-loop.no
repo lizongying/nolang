@@ -32,7 +32,7 @@ rd-i64 = (v []i64, i i64) (out i64) {
 
 ; 1) 上界直接寫成 v.len()：最常見的遍歷
 sum-len = (v []i64) (out i64) {
-    i <- [0..v.len()) {
+    i <- [0..v.len()): {
         v[i]: {
             ok -> out = out + it
 
@@ -44,7 +44,7 @@ sum-len = (v []i64) (out i64) {
 ; 2) 別名 + 開區間下界 1：**不**證明（見檔頭），只驗語義仍然正確
 sum-alias = (v []i64) (out i64) {
     n = v.len()
-    i <- [1..n) {
+    i <- [1..n): {
         v[i]: {
             ok -> out = out + it
 
@@ -59,7 +59,7 @@ sum-alias = (v []i64) (out i64) {
 ;    仍是同一個 out.len()。
 fill-all = (n i64) (out []i64) {
     out = with-len(n)
-    i <- [0..out.len()) {
+    i <- [0..out.len()): {
         out[i]: {
             ok -> it = i
 
@@ -73,7 +73,7 @@ fill-all = (n i64) (out []i64) {
 sum-stale-alias = (v []i64) (out i64) {
     n = v.len()
     v.push(999)
-    i <- [0..n) {
+    i <- [0..n): {
         v[i]: {
             ok -> out = out + it
 
@@ -84,8 +84,8 @@ sum-stale-alias = (v []i64) (out i64) {
 
 ; 5) 巢狀：內層下界是外層迴圈變數，上界仍是同一個容器
 count-pairs = (v []i64) (out i64) {
-    i <- [0..v.len()) {
-        j <- [i..v.len()) {
+    i <- [0..v.len()): {
+        j <- [i..v.len()): {
             v[j]: {
                 ok -> out = out + it
 
@@ -98,7 +98,7 @@ count-pairs = (v []i64) (out i64) {
 ; 6) with-cap-len 建的切片：長度是字面量，但走的是同一條符號路徑
 t-with-cap-len = () {
     v []i64 = with-cap-len(8, 5)
-    i <- [0..v.len()) {
+    i <- [0..v.len()): {
         v[i]: {
             ok -> it = 3
 
@@ -114,7 +114,7 @@ t-with-cap-len = () {
 ; 7) [0..v.len()) 的讀：長度 6，值 0..5，和 = 15
 t-sum-len = () {
     v []i64 = with-len(6)
-    i <- [0..v.len()) {
+    i <- [0..v.len()): {
         v[i]: {
             ok -> it = i
 
@@ -128,7 +128,7 @@ t-sum-len = () {
 ; 8) 別名 + [1..n)：跳過 0，和 = 1+2+3+4+5 = 15（v[0] = 0）
 t-sum-alias = () {
     v []i64 = with-len(6)
-    i <- [0..v.len()) {
+    i <- [0..v.len()): {
         v[i]: {
             ok -> it = i
 
@@ -151,7 +151,7 @@ t-empty = () {
 
 ; 10) 寫側：整段覆寫後逐格核對
 t-fill-all = () {
-    v []i64 = fill-all(5)
+    v = fill-all(5)
     runner.eq(rd-i64(v, 0), 0, 'fill: v[0]')
     runner.eq(rd-i64(v, 1), 1, 'fill: v[1]')
     runner.eq(rd-i64(v, 2), 2, 'fill: v[2]')
@@ -162,7 +162,7 @@ t-fill-all = () {
 ; 11) 別名失效後仍正確：只累加 push 之前的那 n 個
 t-stale-alias = () {
     v []i64 = with-len(4)
-    i <- [0..v.len()) {
+    i <- [0..v.len()): {
         v[i]: {
             ok -> it = 2
 
@@ -177,7 +177,7 @@ t-stale-alias = () {
 ; 12) 巢狀 [i..v.len())：4 個元素兩兩求和 = 0+1+2+3 各出現 (5-i) 次
 t-count-pairs = () {
     v []i64 = with-len(4)
-    i <- [0..v.len()) {
+    i <- [0..v.len()): {
         v[i]: {
             ok -> it = i
 

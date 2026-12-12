@@ -76,7 +76,7 @@ raw-lock-child = (path str, conflicting bool) {
 }
 
 run-lock-child = (program str, path str, mode str) (out str, code i64, err str) {
-    args []str = [
+    args = [
         mode,
         path,
     ]

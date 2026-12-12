@@ -569,9 +569,7 @@ tables.lookup = (idx i64) (name str, value str, ok bool) {
 
                     ok -> name = it
 
-
                     -> _
-
                 }
                 v-len > 0 -> {
                     value-opt = sv.slice-bytes(0, v-len).to-str()
@@ -610,9 +608,7 @@ tables.lookup = (idx i64) (name str, value str, ok bool) {
 
                 ok -> name = it
 
-
                 -> _
-
             }
             v-len > 0 -> {
                 value-opt = dv.slice-bytes(0, v-len).to-str()
@@ -984,7 +980,7 @@ tables.encode-header = (name str, value str) (self, out str) {
     ; 加入動態表
     .dyn-add(name, value)
     out-opt = out-b.slice(0, out-n + val-out.len-bytes()).to-str()
-    out str = ''
+    out = ''
     out-opt: {
         ok -> out = it
 

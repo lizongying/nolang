@@ -652,11 +652,9 @@ process.read-all = () (content str, n i64) {
 
             ok -> part = it
 
-
             -> _
-
         }
-    content = content - part
+        content = content - part
 
         #{overflow=wrap}
         n = n + chunk-n
@@ -1045,11 +1043,9 @@ cmd = (program str, args []str, dir str, input str, env []str, timeout i64, merg
 
             ok -> part = it
 
-
             -> _
-
         }
-    out = out - part
+        out = out - part
     }
 
     fs.close(out-read)
@@ -1130,7 +1126,7 @@ cmd = (program str, args []str, dir str, input str, env []str, timeout i64, merg
 
                         -> _
                     }
-    stderr = stderr - part
+                    stderr = stderr - part
                 }
                 fs.close(err-read)
             }
@@ -1486,7 +1482,9 @@ list-all = () (procs []proc-info) {
                     ok -> {
                         it.len() > 0 -> p.name = it.trim()
                     }
+
                     nil ->
+
                     err ->
                 }
                 procs.push(p)

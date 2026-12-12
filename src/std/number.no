@@ -131,13 +131,11 @@ u64.to-str = () (out str) {
         z []byte = with-cap-len(1, 1)
 
         z[0] = 48
-        tb1o = z.to-str()
-        tb1v = tb1o: {
+        out = z.to-str(): {
             ok -> it
-        
+
             nil || err -> ''
         }
-        out = tb1v
         return
     }
     tmp = ru
@@ -185,13 +183,11 @@ u64.to-str = () (out str) {
             -> _
         }
     }
-    tb2o = ob.slice(0, digits).to-str()
-    tb2v = tb2o: {
+    out = ob.slice(0, digits).to-str(): {
         ok -> it
-    
+
         nil || err -> ''
     }
-    out = tb2v
 }
 
 ; u32 轉字串（隱式拓寬至 u64 後複用 u64.to-str）
@@ -634,13 +630,11 @@ f64.to-str = () (out str) {
                 -> _
             }
         }
-        tb3o = ob.to-str()
-        tb3v = tb3o: {
+        out = ob.to-str(): {
             ok -> it
-        
+
             nil || err -> ''
         }
-        out = tb3v
         return
     }
 
@@ -728,13 +722,11 @@ f64.to-str = () (out str) {
                 }
             }
         }
-        tb4o = ob.to-str()
-        tb4v = tb4o: {
+        out = ob.to-str(): {
             ok -> it
-        
+
             nil || err -> ''
         }
-        out = tb4v
         return
     }
 
@@ -819,13 +811,11 @@ f64.to-str = () (out str) {
             -> _
         }
     }
-    tb5o = ob.to-str()
-    tb5v = tb5o: {
+    out = ob.to-str(): {
         ok -> it
-    
+
         nil || err -> ''
     }
-    out = tb5v
     return
 }
 
@@ -921,13 +911,11 @@ f64.to-str-fixed = (precision i64) (out str) {
                     }
                 }
             }
-            tb5o = obz.slice(0, total).to-str()
-            tb5v = tb5o: {
+            out = obz.slice(0, total).to-str(): {
                 ok -> it
 
                 nil || err -> ''
             }
-            out = tb5v
             return
         }
 
@@ -1077,13 +1065,11 @@ f64.to-str-fixed = (precision i64) (out str) {
             }
         }
     }
-    tb6o = obf.slice(0, total).to-str()
-    tb6v = tb6o: {
+    out = obf.slice(0, total).to-str(): {
         ok -> it
-    
+
         nil || err -> ''
     }
-    out = tb6v
 }
 
 ; 科學記號格式
@@ -1243,13 +1229,11 @@ f64.to-str-sci = (precision i64) (out str) {
                 -> _
             }
             obs1[pos] = 48
-            tb7o = obs1.slice(0, total).to-str()
-            tb7v = tb7o: {
+            out = obs1.slice(0, total).to-str(): {
                 ok -> it
-            
+
                 nil || err -> ''
             }
-            out = tb7v
             return
         }
 
@@ -1278,7 +1262,7 @@ f64.to-str-sci = (precision i64) (out str) {
     lg10 = ax.log10()
     flr = lg10.floor()
     e = flr.to-i64()
-    epw f64 = (e + 1).to-f64() * ln10
+    epw = (e + 1).to-f64() * ln10
     upper = epw.exp()
 
     ; 指數微調：log10/floor 的浮點誤差會讓 e 偏一格，這裡用 10^(e+1) / 10^e 校正。
@@ -1503,13 +1487,11 @@ f64.to-str-sci = (precision i64) (out str) {
             -> _
         }
     }
-    tb8o = obs2.slice(0, total).to-str()
-    tb8v = tb8o: {
+    out = obs2.slice(0, total).to-str(): {
         ok -> it
-    
+
         nil || err -> ''
     }
-    out = tb8v
 }
 
 ; 通用格式（自動選擇定點或科學記號）
@@ -1544,13 +1526,11 @@ f64.to-str-general = (precision i64) (out str) {
                 }
             }
             obs3[pos] = 48
-            tb9o = obs3.slice(0, 1 + neg).to-str()
-            tb9v = tb9o: {
+            out = obs3.slice(0, 1 + neg).to-str(): {
                 ok -> it
-            
+
                 nil || err -> ''
             }
-            out = tb9v
             return
         }
 
@@ -1584,7 +1564,7 @@ f64.to-str-general = (precision i64) (out str) {
     ; `precision - 1 - e: { … }` 的 option 算術主語無法歸一化，
     ; ok 臂的 `it` 會沒有綁定而觀測為 0。
     e = flr.to-i64()
-    epw f64 = (e + 1).to-f64() * ln10
+    epw = (e + 1).to-f64() * ln10
     upper = epw.exp()
 
     ; 指數微調（同 to-str-sci：用 _num-add，見該模組私有助手處的說明）
@@ -1825,13 +1805,11 @@ f64.to-str-general = (precision i64) (out str) {
                 -> _
             }
         }
-        tb10o = obs4.slice(0, total).to-str()
-        tb10v = tb10o: {
+        out = obs4.slice(0, total).to-str(): {
             ok -> it
-        
+
             nil || err -> ''
         }
-        out = tb10v
         return
     }
 
@@ -1870,13 +1848,11 @@ f64.to-str-general = (precision i64) (out str) {
                 #{overflow=wrap}
                 s.byte(end - 1) == 46 -> end = end - 1
             }
-            tb11o = s.slice-bytes(0, end).to-str()
-            tb11v = tb11o: {
+            out = s.slice-bytes(0, end).to-str(): {
                 ok -> it
-            
+
                 nil || err -> ''
             }
-            out = tb11v
             return
         }
         out = s
@@ -1978,13 +1954,11 @@ f64.to-str-general = (precision i64) (out str) {
             -> _
         }
     }
-    tb12o = obs5.slice(0, total).to-str()
-    tb12v = tb12o: {
+    out = obs5.slice(0, total).to-str(): {
         ok -> it
-    
+
         nil || err -> ''
     }
-    out = tb12v
 }
 
 ; 數值寬度轉換方法（已取代、刪除舊的 math 函數形式）

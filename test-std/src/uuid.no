@@ -23,7 +23,7 @@ t-hex-byte = () {
     buf = uuid.hex-byte(171, 0)
     buf = uuid.hex-byte(15, 2)
     p-opt = buf.to-str()
-    p str = ''
+    p = ''
     p-opt: {
         ok -> p = it
 
@@ -70,7 +70,7 @@ t-hex-byte-upper = () {
     buf = uuid.hex-byte-upper(171, 0, table)
     buf = uuid.hex-byte-upper(15, 2, table)
     p-opt = buf.to-str()
-    p str = ''
+    p = ''
     p-opt: {
         ok -> p = it
 
@@ -207,7 +207,6 @@ t-from-str-dashes = () {
 
 ; 驗證 uuid.is-nil：nil-uuid 置零後 is-nil 回 true；new-v4 產出的非零值 is-nil 回 false
 t-is-nil = () {
-    u uuid
     u = uuid.nil-uuid()
     yes = u.is-nil()
     runner.is-true(yes, 'nil-uuid is-nil')
@@ -229,7 +228,6 @@ t-eq = () {
 
 ; 驗證 uuid.cmp：nil UUID（全零）與非 nil 值比較回負數，可按位元組序排列
 t-cmp = () {
-    u1 uuid
     u1 = uuid.nil-uuid()
     u2 = uuid.new-v4(99)
     r = u1.cmp(u2)

@@ -440,13 +440,11 @@ url-encode = (s str) (out str) {
             }
         }
     }
-    tb0o = out-b.slice(0, on).to-str()
-    tb0v = tb0o: {
+    out = out-b.slice(0, on).to-str(): {
         ok -> it
-    
+
         nil || err -> ''
     }
-    out = tb0v
 }
 
 ; URL 編碼（元件模式，也編碼 / 和 ?）
@@ -532,13 +530,11 @@ url-encode-component = (s str) (out str) {
             }
         }
     }
-    tb1o = out-b.slice(0, on).to-str()
-    tb1v = tb1o: {
+    out = out-b.slice(0, on).to-str(): {
         ok -> it
-    
+
         nil || err -> ''
     }
-    out = tb1v
 }
 
 ; URL 解碼（百分號解碼）
@@ -715,13 +711,11 @@ url-decode = (s str) (out str) {
             -> _
         }
     }
-    tb2o = out-b.slice(0, on).to-str()
-    tb2v = tb2o: {
+    out = out-b.slice(0, on).to-str(): {
         ok -> it
-    
+
         nil || err -> ''
     }
-    out = tb2v
 }
 
 ; 查詢字串建構

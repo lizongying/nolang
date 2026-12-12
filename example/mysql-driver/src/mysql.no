@@ -1049,7 +1049,13 @@ open = (dsn str) (d db-mysql) {
     }
 
     ; 發送握手回應（把 []byte 緩衝按實際寫入量 wpos 轉成 str）
-    resp = resp-b.slice(0, wpos).to-str()
+    ; to-str 返回 ?str（歷史簽名：拷貝按構造不會失敗，但呼叫點必須明確解包），
+    ; 而 mysql-pkt-send 的 payload 參數是 str，故在此解包。
+    resp = resp-b.slice(0, wpos).to-str(): {
+        ok -> it
+
+        nil || err -> ''
+    }
 
     #{overflow=wrap}
     send-ok = mysql-pkt-send(fd, hs-seq + 1, resp, wpos)
@@ -1102,7 +1108,11 @@ db-mysql.close = () (self, ok bool) {
             ; 發送 COM_QUIT 封包（str 下標直寫已全域禁用 ⇒ []byte 承接後整體轉 str）
             quit-b []byte = with-cap-len(1, 1)
             quit-b[0] = COM-QUIT
-            quit-payload = quit-b.to-str()
+            quit-payload = quit-b.to-str(): {
+                ok -> it
+
+                nil || err -> ''
+            }
             send-ok = mysql-pkt-send(.fd, 0, quit-payload, 1)
             fs.close(.fd)
             .fd = -1
@@ -1146,7 +1156,11 @@ db-mysql.exec = (sql str) (self, r sql.result) {
 
     #{overflow=wrap}
     payload-len = 1 + sql.len-bytes()
-    payload = payload-b.slice(0, payload-len).to-str()
+    payload = payload-b.slice(0, payload-len).to-str(): {
+        ok -> it
+
+        nil || err -> ''
+    }
 
     ; 發送（每個新命令 seq 從 0 開始）
     send-ok = mysql-pkt-send(.fd, 0, payload, payload-len)
@@ -1216,7 +1230,11 @@ db-mysql.query = (sql str) (self, rs rows-mysql) {
 
     #{overflow=wrap}
     payload-len = 1 + sql.len-bytes()
-    payload = payload-b.slice(0, payload-len).to-str()
+    payload = payload-b.slice(0, payload-len).to-str(): {
+        ok -> it
+
+        nil || err -> ''
+    }
 
     ; 發送
     send-ok = mysql-pkt-send(.fd, 0, payload, payload-len)
@@ -1736,7 +1754,11 @@ stmt-mysql.exec = () (r sql.result) {
 
     #{overflow=wrap}
     payload-len = 1 + .bound.len-bytes()
-    payload = payload-b.slice(0, payload-len).to-str()
+    payload = payload-b.slice(0, payload-len).to-str(): {
+        ok -> it
+
+        nil || err -> ''
+    }
 
     ; 發送
     send-ok = mysql-pkt-send(.fd, 0, payload, payload-len)
@@ -1804,7 +1826,11 @@ stmt-mysql.query = () (rs rows-mysql) {
 
     #{overflow=wrap}
     payload-len = 1 + .bound.len-bytes()
-    payload = payload-b.slice(0, payload-len).to-str()
+    payload = payload-b.slice(0, payload-len).to-str(): {
+        ok -> it
+
+        nil || err -> ''
+    }
 
     ; 發送
     send-ok = mysql-pkt-send(.fd, 0, payload, payload-len)

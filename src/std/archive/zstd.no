@@ -760,6 +760,7 @@ zs-frame.read-frame-header = () (self, ok bool) {
 
                 -> _
             }
+
             ; lo/hi 都是 byte（u8），`hi << 8` 在 u8 域內歸零，必須先拓寬到 i64。
             lo-i64 i64 = lo
             hi-i64 i64 = hi
@@ -803,6 +804,7 @@ zs-frame.read-frame-header = () (self, ok bool) {
 
                 -> _
             }
+
             ; 同 fcs-flag == 1：先拓寬到 i64，否則 8/16/24 位元移位全部歸零。
             e0-i64 i64 = e0
             e1-i64 i64 = e1

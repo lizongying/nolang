@@ -214,7 +214,7 @@ t-mod-wide = () {
 ;   acc = nv: { ok -> it }  主语是裸 i64 ⇒ 条件折成字面 false ⇒ ok 臂永不命中
 ; 结果不是编译错误而是**静默得 0**。本档钉住两次值位 match 串联的观测值。
 t-type-chain = () {
-    a i64 = 10
+    a = 10
     r = a.div(3)
     k = r: {
         ok -> it
@@ -245,7 +245,7 @@ t-type-chain = () {
     runner.is-true(acc2 == 7, 'value-match chain with literal arms (7)')
 
     ; 除数为 0：内层取 err 臂，外层仍须正常走 ok
-    z i64 = 0
+    z = 0
     r3 = a.div(z)
     k3 = r3: {
         ok -> it

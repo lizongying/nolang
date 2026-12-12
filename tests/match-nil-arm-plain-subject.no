@@ -19,39 +19,39 @@
 b = 'hello world'.bytes()
 p = b.slice(0, 5)
 hit = 0
-p: {
-    nil -> hit = 1
+hit = p: {
+    nil -> 1
 
-    -> hit = 2
+    -> 2
 }
 hit != 2 -> exit(1)
 
 ; 2. ok 臂同样不触发（这是既有的 plainVariantPattern 路径，一起钉住）
 hit2 = 0
-p: {
-    ok -> hit2 = 1
+hit2 = p: {
+    ok -> 1
 
-    -> hit2 = 2
+    -> 2
 }
 hit2 != 2 -> exit(2)
 
 ; 3. 非空 vec 也不会因为「载荷非零」而被误判成匹配
 q = 'abc'.bytes()
 hit3 = 0
-q: {
-    nil -> hit3 = 1
+hit3 = q: {
+    nil -> 1
 
-    -> hit3 = 2
+    -> 2
 }
 hit3 != 2 -> exit(3)
 
 ; 4. 标量主语保持既有语义：`x == nil` 就是 `x == 0`（legacy，不改）
 z = 0
 hit4 = 0
-z: {
-    nil -> hit4 = 1
+hit4 = z: {
+    nil -> 1
 
-    -> hit4 = 2
+    -> 2
 }
 hit4 != 1 -> exit(4)
 

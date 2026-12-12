@@ -19,7 +19,7 @@ t-str = () {
 }
 
 t-char = () {
-    c char = "a"
+    c = "a"
     runner.str-eq(c.pretty(), 'a', 'char.pretty')
 }
 
@@ -43,7 +43,7 @@ t-array = () {
 }
 
 t-slice = () {
-    xs []i64 = [1, 2, 3]
+    xs = [1, 2, 3]
     runner.str-eq(xs.pretty(), '[1, 2, 3]', '[]t.pretty')
 }
 
@@ -55,14 +55,17 @@ t-option = () {
 }
 
 t-implicit-float = () {
-    x f64 = 1.5
+    x = 1.5
     runner.str-eq(format('{x}'), x.pretty(), 'bare format f64 uses pretty')
     y f32 = 2.5
     runner.str-eq(format('{y}'), y.pretty(), 'bare format f32 uses pretty')
 }
 
 t-element-pretty = () {
-    xs []str = ['a', 'b']
+    xs = [
+        'a',
+        'b',
+    ]
     expected = '[a, b]'
     runner.str-eq(xs.pretty(), expected, '[]str.pretty uses element pretty')
     a [2]str = ['a', 'b']
@@ -122,86 +125,114 @@ enabled = true'
 }
 
 p1, f1 = runner.test('pretty bytes', t-bytes)
+
 #{overflow=wrap}
 passed = passed + p1
+
 #{overflow=wrap}
 failed = failed + f1
 
 p2, f2 = runner.test('pretty str', t-str)
+
 #{overflow=wrap}
 passed = passed + p2
+
 #{overflow=wrap}
 failed = failed + f2
 
 p3, f3 = runner.test('pretty char', t-char)
+
 #{overflow=wrap}
 passed = passed + p3
+
 #{overflow=wrap}
 failed = failed + f3
 
 p4, f4 = runner.test('pretty int', t-int)
+
 #{overflow=wrap}
 passed = passed + p4
+
 #{overflow=wrap}
 failed = failed + f4
 
 p5, f5 = runner.test('pretty bool', t-bool)
+
 #{overflow=wrap}
 passed = passed + p5
+
 #{overflow=wrap}
 failed = failed + f5
 
 p6, f6 = runner.test('pretty f64', t-f64)
+
 #{overflow=wrap}
 passed = passed + p6
+
 #{overflow=wrap}
 failed = failed + f6
 
 p7, f7 = runner.test('pretty array', t-array)
+
 #{overflow=wrap}
 passed = passed + p7
+
 #{overflow=wrap}
 failed = failed + f7
 
 p8, f8 = runner.test('pretty slice', t-slice)
+
 #{overflow=wrap}
 passed = passed + p8
+
 #{overflow=wrap}
 failed = failed + f8
 
 p9, f9 = runner.test('pretty option', t-option)
+
 #{overflow=wrap}
 passed = passed + p9
+
 #{overflow=wrap}
 failed = failed + f9
 
 p10, f10 = runner.test('pretty implicit float', t-implicit-float)
+
 #{overflow=wrap}
 passed = passed + p10
+
 #{overflow=wrap}
 failed = failed + f10
 
 p11, f11 = runner.test('pretty element', t-element-pretty)
+
 #{overflow=wrap}
 passed = passed + p11
+
 #{overflow=wrap}
 failed = failed + f11
 
 p12, f12 = runner.test('pretty json', t-json-pretty)
+
 #{overflow=wrap}
 passed = passed + p12
+
 #{overflow=wrap}
 failed = failed + f12
 
 p13, f13 = runner.test('pretty yaml', t-yaml-pretty)
+
 #{overflow=wrap}
 passed = passed + p13
+
 #{overflow=wrap}
 failed = failed + f13
 
 p14, f14 = runner.test('pretty toml', t-toml-pretty)
+
 #{overflow=wrap}
 passed = passed + p14
+
 #{overflow=wrap}
 failed = failed + f14
 

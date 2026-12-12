@@ -23,7 +23,7 @@
 ; clamp：区间内原样、低于下界抬到 lo、高于上界压到 hi
 t-clamp = () {
     hi = 15
-    r1 i64 = hi.clamp(0, 10)
+    r1 = hi.clamp(0, 10)
     runner.eq(r1, 10, 'clamp(15, [0,10]) == 10')
 
     lo = -5
@@ -31,37 +31,37 @@ t-clamp = () {
     runner.eq(r2, 0, 'clamp(-5, [0,10]) == 0')
 
     mid = 7
-    r3 i64 = mid.clamp(0, 10)
+    r3 = mid.clamp(0, 10)
     runner.eq(r3, 7, 'clamp(7, [0,10]) == 7')
 
     ; 边界含端点：0 与 10 都不应被改动
     z = 0
-    r4 i64 = z.clamp(0, 10)
+    r4 = z.clamp(0, 10)
     runner.eq(r4, 0, 'clamp(0, [0,10]) == 0 (inclusive lower bound)')
 
     ten = 10
-    r5 i64 = ten.clamp(0, 10)
+    r5 = ten.clamp(0, 10)
     runner.eq(r5, 10, 'clamp(10, [0,10]) == 10 (inclusive upper bound)')
 
     ; 区间反向：下界优先（文档约定的短路顺序）
     five = 5
-    r6 i64 = five.clamp(10, 0)
+    r6 = five.clamp(10, 0)
     runner.eq(r6, 10, 'clamp(5, [10,0]) == 10 (lower bound wins)')
 
     ; f64 单态化
     c = 3.5
-    r7 f64 = c.clamp(0.0, 1.0)
+    r7 = c.clamp(0.0, 1.0)
     runner.f64-eq(r7, 1.0, 0.000001, 'clamp(3.5, [0.0,1.0]) == 1.0')
 
     d = -0.5
-    r8 f64 = d.clamp(0.0, 1.0)
+    r8 = d.clamp(0.0, 1.0)
     runner.f64-eq(r8, 0.0, 0.000001, 'clamp(-0.5, [0.0,1.0]) == 0.0')
 
     ; u8 单态化：无号数不得被当成有号比较
     u u8 = 200
     lo8 u8 = 0
     hi8 u8 = 100
-    r9 u8 = u.clamp(lo8, hi8)
+    r9 = u.clamp(lo8, hi8)
     runner.eq(r9.to-i64(), 100, 'u8 clamp(200, [0,100]) == 100')
 }
 
@@ -89,7 +89,7 @@ t-sign = () {
     runner.f64-eq(s5, 0.0, 0.000001, 'sign(0.0) == 0.0')
 
     ; NaN：两个比较皆 false，故落入 else 分支得 0
-    nan f64 = nz.div(nz)
+    nan = nz.div(nz)
     s6 f64 = sign(nan)
     runner.f64-eq(s6, 0.0, 0.000001, 'sign(NaN) == 0.0')
 }

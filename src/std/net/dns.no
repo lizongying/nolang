@@ -452,13 +452,11 @@ parse-name = (data []byte, offset i64) (name str, next-pos i64) {
     ; Convert buffer to string and trim to actual length.
     ; buf 已是 DNS 名稱的原始 ASCII 位元組流，需 1:1 原樣拷貝，故用 to-str()
     ; （回傳 ?str，下面明確解包）；它不會把每個位元組當碼點重新 UTF-8 編碼。
-    tb0o = buf.to-str()
-    tb0v = tb0o: {
+    name = buf.to-str(): {
         ok -> it
-    
+
         nil || err -> ''
     }
-    name = tb0v
     name = name.slice(0, buf-pos)
     {
         jumped -> next-pos = end-pos
@@ -672,7 +670,7 @@ resolve-from = (server str, domain str) (ip ?str) {
     tb1o = query.to-str()
     tb1v = tb1o: {
         ok -> it
-    
+
         nil || err -> ''
     }
     query-str = tb1v
@@ -743,7 +741,7 @@ resolve-all = (domain str) (ip ?str) {
     tb2o = query.to-str()
     tb2v = tb2o: {
         ok -> it
-    
+
         nil || err -> ''
     }
     query-str = tb2v

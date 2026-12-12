@@ -989,7 +989,7 @@ dom-pool.xml-parse-comment = (parent i64, s str, p i64) (np ?i64) {
     ! found -> return
     idx = .alloc(DOM-KIND-COMMENT)
     txt-opt = s.slice-bytes(p + 4, j).to-str()
-    txt str = ''
+    txt = ''
     txt-opt: {
         ok -> txt = it
 
@@ -1031,7 +1031,7 @@ dom-pool.xml-parse-cdata = (parent i64, s str, p i64) (np ?i64) {
     ! found -> return
     idx = .alloc(DOM-KIND-CDATA)
     txt-opt = s.slice-bytes(p + 9, j).to-str()
-    txt str = ''
+    txt = ''
     txt-opt: {
         ok -> txt = it
 
@@ -1061,7 +1061,7 @@ dom-pool.xml-parse-pi = (parent i64, s str, p i64) (np ?i64) {
 
     #{overflow=wrap}
     tgt-opt = s.slice-bytes(p + 2, ne).to-str()
-    tgt str = ''
+    tgt = ''
     tgt-opt: {
         ok -> tgt = it
 
@@ -1095,7 +1095,7 @@ dom-pool.xml-parse-pi = (parent i64, s str, p i64) (np ?i64) {
     vs = xml-skip-ws(s, ne)
     vs > j -> vs = j
     txt-opt = s.slice-bytes(vs, j).to-str()
-    txt str = ''
+    txt = ''
     txt-opt: {
         ok -> txt = it
 
@@ -1159,7 +1159,7 @@ dom-pool.parse-doctype-node = (parent i64, s str, p i64) (np ?i64) {
     ! found -> return
     idx = .alloc(DOM-KIND-DOCTYPE)
     txt-opt = s.slice-bytes(p + 2, j).to-str()
-    txt str = ''
+    txt = ''
     txt-opt: {
         ok -> txt = it
 
@@ -1215,7 +1215,7 @@ dom-pool.xml-parse-attr = (node i64, s str, p i64, xml bool) (np ?i64) {
         -> return
     }
     nm-opt = s.slice-bytes(p, ne).to-str()
-    nm str = ''
+    nm = ''
     nm-opt: {
         ok -> nm = it
 
@@ -1314,7 +1314,7 @@ dom-pool.xml-parse-close = (node i64, s str, p i64) (np ?i64) {
 
     #{overflow=wrap}
     cnm-opt = s.slice-bytes(p + 2, ne).to-str()
-    cnm str = ''
+    cnm = ''
     cnm-opt: {
         ok -> cnm = it
 
@@ -1355,7 +1355,7 @@ dom-pool.xml-parse-element = (s str, parent i64, p i64, depth i64) (self, np ?i6
     }
     idx = .alloc(DOM-KIND-ELEMENT)
     txt-opt = s.slice-bytes(p + 1, ne).to-str()
-    txt str = ''
+    txt = ''
     txt-opt: {
         ok -> txt = it
 
@@ -1728,7 +1728,7 @@ html-peek-name = (s str, p i64) (nm str) {
         -> return
     }
     raw-opt = s.slice-bytes(p + 1, e).to-str()
-    raw str = ''
+    raw = ''
     raw-opt: {
         ok -> raw = it
 
@@ -1815,7 +1815,7 @@ dom-pool.html-parse-comment = (parent i64, s str, p i64) (np i64) {
 
             -> _
         }
-    .vals[idx] ?= txt
+        .vals[idx] ?= txt
     }: {
         err -> _
 
@@ -1865,7 +1865,7 @@ dom-pool.html-bogus-comment = (parent i64, s str, p i64) (np i64) {
 
             -> _
         }
-    .vals[idx] ?= txt
+        .vals[idx] ?= txt
     }: {
         err -> _
 
@@ -1906,7 +1906,7 @@ dom-pool.html-parse-pi = (parent i64, s str, p i64) (np i64) {
 
     #{overflow=wrap}
     tgt-opt = s.slice-bytes(p + 2, ne).to-str()
-    tgt str = ''
+    tgt = ''
     tgt-opt: {
         ok -> tgt = it
 
@@ -1964,7 +1964,7 @@ dom-pool.html-parse-pi = (parent i64, s str, p i64) (np i64) {
 
                 -> _
             }
-    .vals[idx] ?= txt
+            .vals[idx] ?= txt
         }: {
             err -> _
 
@@ -2000,7 +2000,7 @@ dom-pool.html-parse-attr = (node i64, s str, p i64) (np ?i64) {
         -> return
     }
     nm-opt = s.slice-bytes(p, ne).to-str()
-    nm str = ''
+    nm = ''
     nm-opt: {
         ok -> nm = it
 
@@ -2085,10 +2085,10 @@ dom-pool.html-parse-attr = (node i64, s str, p i64) (np ?i64) {
             -> _
         }
         de-opt = decode-entities(s, vs, ve, true)
-        de-opt: {
-            ok -> val = it
+        val = de-opt: {
+            ok -> it
 
-            -> val = fb2
+            -> fb2
         }
         .html-set-attr-once(node, nm, val)
         np = cpos
@@ -2277,10 +2277,10 @@ dom-pool.html-parse-open = (s str, p i64, cur i64) (np i64, el i64, mode i64) {
                     -> _
                 }
                 de-opt = decode-entities(s, np, cend, true)
-                de-opt: {
-                    ok -> val = it
+                val = de-opt: {
+                    ok -> it
 
-                    -> val = fb2
+                    -> fb2
                 }
                 {
                     .vals[tidx] ?= val
@@ -2390,7 +2390,7 @@ dom-pool.html-parse-close-name = (s str, p i64) (np i64, nm str, ok bool) {
         }
     }
     raw-opt = s.slice-bytes(p + 2, ne).to-str()
-    raw str = ''
+    raw = ''
     raw-opt: {
         ok -> raw = it
 
@@ -2742,7 +2742,7 @@ esc-text = (s str) (out str) {
         }
     }
     part-opt = s.slice-bytes(seg, n).to-str()
-    part str = ''
+    part = ''
     part-opt: {
         ok -> part = it
 
@@ -2859,7 +2859,7 @@ esc-attr = (s str) (out str) {
         }
     }
     part-opt = s.slice-bytes(seg, n).to-str()
-    part str = ''
+    part = ''
     part-opt: {
         ok -> part = it
 
@@ -3287,7 +3287,7 @@ class-has = (val str, cls str) (yes bool) {
         }
     }
     tail-opt = val.slice-bytes(seg, n).to-str()
-    tail str = ''
+    tail = ''
     tail-opt: {
         ok -> tail = it
 

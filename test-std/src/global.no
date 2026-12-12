@@ -182,6 +182,7 @@ t-format-float = () {
 ; 字串欄位：.N 截到 N 個位元組以內，< / > 在指定寬度內補空白，空字串不報錯
 t-format-str = () {
     h = 'hello'
+
     ; bare 插值走 pretty（字面量風格，見 986314cf），帶 spec 的 {h:s} 仍維持原始 str 語義
     runner.str-eq(format('{h}'), h.pretty(), 'plain str')
     runner.str-eq(format('{h:s}'), 'hello', ':s')

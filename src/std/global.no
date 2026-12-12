@@ -190,7 +190,7 @@ option {
 ; 不對 ok 承載做靜默 peel：呼叫端明確得到 'some(...)' 或 'nil'。
 ; [pretty](#option.pretty)
 option.pretty = () (out str) {
-    self: {
+    .: {
         ok -> out = 'some(' - it.pretty() - ')'
 
         nil || err -> out = 'nil'

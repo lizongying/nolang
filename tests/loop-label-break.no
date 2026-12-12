@@ -16,12 +16,13 @@
 
 ; 自增 helper：+ 在 src 裏是 ?i64，必須 match 解包才能賦回 i64
 inc = (x i64) (out i64) {
+
     #{overflow=wrap}
     y = x + 1
-    y: {
-        ok -> out = it
+    out = y: {
+        ok -> it
 
-        -> out = x
+        -> x
     }
 }
 

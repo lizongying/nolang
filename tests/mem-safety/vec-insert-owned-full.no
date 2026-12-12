@@ -1,5 +1,6 @@
 ; vec 下標寫的「快路徑只信 idx < len」契約測試（擁有型元素）
 ...
+
 ;
 ; 背景
 ; emitIndexStore 的快路徑原本測 `idx < len && len <= cap`。第二個比較存在的唯一
@@ -72,6 +73,7 @@ test-str-store-within-full-buffer = () (ok bool) {
 
     names[0]: {
         ok -> it = 'cc'
+
         -> _
     }
 
@@ -97,6 +99,7 @@ test-i64-store-within-full-buffer = () (ok bool) {
 
     v[0]: {
         ok -> it = 9
+
         -> _
     }
 
@@ -121,6 +124,7 @@ test-opt-str-store-when-full = () (ok bool) {
 
     vals[0]: {
         ok -> it = ok('x')
+
         -> _
     }
 

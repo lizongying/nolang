@@ -309,13 +309,11 @@ static-hashmap-str-tmpl.for-each = () (k str, v v) {
                 j <- [0..sl): {
                     kb[j] = src.byte(j)
                 }
-                tb0o = kb.to-str()
-                tb0v = tb0o: {
+                k = kb.to-str(): {
                     ok -> it
-                
+
                     nil || err -> ''
                 }
-                k = tb0v
 
                 v = .vals[i]
             }

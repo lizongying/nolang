@@ -384,7 +384,7 @@ func printUsage() {
 	fmt.Println("      no test -target x86_64-linux-gnu")
 	fmt.Println("      no test -target wasm32-wasi")
 	fmt.Println("")
-	fmt.Println("  no vet [--strict] [<file|dir>]  Validate source files + lints")
+	fmt.Println("  no vet [--strict] [<file|dir> ...]  Validate source files + lints")
 	fmt.Println("    --strict               treat warnings/hints as errors")
 	fmt.Println("    Examples:")
 	fmt.Println("      no vet                     validate main.no in current dir")
@@ -4054,10 +4054,10 @@ func vetCommand(args []string) {
 	strict := fs.Bool("strict", false, i18n.P("izzihnrp", "upgrade lint warnings/hints to errors"))
 	jsonMode := fs.Bool("json", false, i18n.P("easgxbye", "emit machine-readable JSON diagnostics instead of text"))
 	fs.Usage = func() {
-		fmt.Println(i18n.P("qogvayg4", "Usage: no vet [--strict] [--json] [<file|dir>]"))
+		fmt.Println(i18n.P("qogvayg4", "Usage: no vet [--strict] [--json] [<file|dir> ...]"))
 		fmt.Println("")
 		fmt.Println(i18n.P("1cg8g9ic", "Validate Nolang source files without producing output."))
-		fmt.Println(i18n.P("zm87x8w0", "If directory, validates all .no files in that directory."))
+		fmt.Println(i18n.P("zm87x8w0", "If directory, validates all .no files in that directory. Every path given is validated."))
 		fmt.Println(i18n.P("bikq8xen", "Output format: file:line:col: [SEVERITY] source: message"))
 		fmt.Println("")
 		fmt.Println(i18n.P("5nhzzuch", "Flags:"))
@@ -4086,9 +4086,12 @@ func vetCommand(args []string) {
 		os.Setenv("NOLANG_REUSE_STD_AST", "1")
 	}
 
-	inputPath := "."
-	if len(fs.Args()) > 0 {
-		inputPath = fs.Args()[0]
+	// 路徑可以有多個：每個都要驗，結果合併後統一輸出。
+	// 舊版只取 fs.Args()[0]，於是 `no vet src/std example test` 只閘了
+	// src/std —— example / test 從未被這條閘覆蓋（CI build.yml 正是這樣調用）。
+	paths := fs.Args()
+	if len(paths) == 0 {
+		paths = []string{"."}
 	}
 
 	// 後端由 package.noml 的 compiler.emit 決定（見 VetFileWithLints）：
@@ -4098,23 +4101,73 @@ func vetCommand(args []string) {
 		Strict:  *strict,
 	}
 
+	// lintResults 收集所有路徑的 lint 結果，最後統一輸出
+	allLints, hadFailure := vetAllPaths(paths, opts)
+
+	// 輸出結構化診斷到 stdout（與 LSP vet 格式一致），統計到 stderr
+	if *jsonMode {
+		errorCount := printLintResultsJSON(allLints)
+		if errorCount > 0 || hadFailure {
+			os.Exit(1)
+		}
+		return
+	}
+
+	errorCount := printLintResults(allLints)
+
+	if errorCount > 0 || hadFailure {
+		os.Exit(1)
+	}
+
+	if verbose {
+		fmt.Println(i18n.P("v0avn8e4", "Validation successful"))
+	}
+}
+
+// vetAllPaths 對**每個**路徑跑一次 vetPath，把結果合併。
+//
+// 這是 `no vet a b c` 的多路徑主體：舊版只取 fs.Args()[0]，其餘路徑被靜默
+// 忽略，於是 CI 的 `./bin/no vet src/std example test` 只閘了 src/std，
+// example 與 test 從未被這條閘覆蓋（單獨跑 `no vet example test` 立刻露出
+// 6 條既有 error）。單一路徑的 fatal error（stat 失敗 / 目錄裡沒有 .no 檔）
+// 不吞掉其餘路徑的診斷：印出來、記為失敗、繼續下一個，最後以非零碼結束。
+func vetAllPaths(paths []string, opts nbuild.BuildOptions) ([]nbuild.LintResult, bool) {
+	var all []nbuild.LintResult
+	hadFailure := false
+	for _, inputPath := range paths {
+		lints, perr := vetPath(inputPath, opts)
+		all = append(all, lints...)
+		if perr != nil {
+			fmt.Fprintf(os.Stderr, "%v\n", perr)
+			hadFailure = true
+		}
+	}
+	return all, hadFailure
+}
+
+// vetPath 驗證**單一**路徑（檔案或目錄），返回該路徑下所有檔案的 lint 結果。
+//
+// 抽出來是為了多路徑：`no vet a b c` 過去只取 fs.Args()[0]，其餘路徑被靜默
+// 忽略——CI 的 `./bin/no vet src/std example test` 因此只閘了 src/std，example
+// 與 test 從未被這條閘覆蓋（單獨跑 `no vet example test` 會立刻露出 6 條既有
+// error）。回傳的 error 是該路徑的 fatal（stat 失敗、遞迴失敗、I/O 失敗、目錄裡
+// 沒有 .no 檔）；呼叫方決定是否中止整條命令——單一路徑失敗不該吞掉其餘路徑的
+// 診斷輸出。
+func vetPath(inputPath string, opts nbuild.BuildOptions) ([]nbuild.LintResult, error) {
 	// 檢查是文件還是目錄
 	info, err := os.Stat(inputPath)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
-		os.Exit(1)
+		return nil, fmt.Errorf("Error: %v", err)
 	}
 
 	// 載入 package 配置以套用 ignore 列表 + 解析依賴
 	vetPkg, _ := nbuild.LoadPackage(inputPath)
 	if vetPkg != nil && info.IsDir() {
-		if _, err := vetPkg.EnsureDependencies(10); err != nil {
-			fmt.Fprintf(os.Stderr, "Error: dependency resolution failed: %v\n", err)
-			os.Exit(1)
+		if _, derr := vetPkg.EnsureDependencies(10); derr != nil {
+			return nil, fmt.Errorf("Error: dependency resolution failed: %v", derr)
 		}
 	}
 
-	// lintResults 收集所有文件的 lint 結果，最後統一輸出
 	var allLints []nbuild.LintResult
 
 	if info.IsDir() {
@@ -4174,15 +4227,13 @@ func vetCommand(args []string) {
 			return nil
 		})
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "Error: %v\n", err)
-			os.Exit(1)
+			return allLints, fmt.Errorf("Error: %v", err)
 		}
 		if len(files) == 0 {
 			// 若只是全部被忽略（如根目錄本身是以 '_' 開頭的被忽略目錄），不報錯；
 			// 其 HINT 已收集在 allLints，下方會正常輸出並以 exit 0 結束。
 			if len(allLints) == 0 {
-				fmt.Fprintf(os.Stderr, "Error: no .no files found in %s\n", inputPath)
-				os.Exit(1)
+				return allLints, fmt.Errorf("Error: no .no files found in %s", inputPath)
 			}
 		}
 		// 並行驗證：每個文件獨立編譯，使用 worker pool 並行處理。
@@ -4220,67 +4271,48 @@ func vetCommand(args []string) {
 		}
 		wg.Wait()
 		if firstErr != nil {
-			fmt.Fprintf(os.Stderr, "%v\n", firstErr)
-			os.Exit(1)
+			return allLints, firstErr
 		}
-	} else {
-		// 文件模式：驗證單個文件
-		if pkg.IsIgnoredSourcePath(inputPath) {
-			// 底線開頭的 .no 檔（或其上層底線目錄）是被忽略檔：給一條 HINT 說明，不驗證、不編譯。
-			allLints = append(allLints, nbuild.LintResult{
-				File: inputPath,
-				Lints: []checker.LintResult{{
-					Severity: checker.LintHint,
-					Source:   "nolang-lint",
-					Message:  fmt.Sprintf("source file name starts with '_': %s — this file is ignored by nolang and will be skipped (rename without the leading underscore to include it)", inputPath),
-					TraceID:  "jfo4w2df",
-				}},
-			})
-		} else {
-			// 路徑命名規範：目錄與檔名只能含小寫字母、數字、中劃線，禁止底線。
-			if verr := pkg.ValidateSourcePathName(inputPath); verr != nil {
-				allLints = append(allLints, nbuild.LintResult{
-					File: inputPath,
-					Lints: []checker.LintResult{{
-						Severity: checker.LintError,
-						Source:   "nolang-lint",
-						Message:  verr.Error(),
-						TraceID:  "jfo4w2df",
-					}},
-				})
-			}
-			lints, err := nbuild.VetFileWithLints(inputPath, opts)
-			if err != nil {
-				fmt.Fprintf(os.Stderr, "Error: %v\n", err)
-				os.Exit(1)
-			}
-			if len(lints) > 0 {
-				allLints = append(allLints, nbuild.LintResult{
-					File:  inputPath,
-					Lints: lints,
-				})
-			}
-		}
+		return allLints, nil
 	}
 
-	// 輸出結構化診斷到 stdout（與 LSP vet 格式一致），統計到 stderr
-	if *jsonMode {
-		errorCount := printLintResultsJSON(allLints)
-		if errorCount > 0 {
-			os.Exit(1)
-		}
-		return
+	// 文件模式：驗證單個文件
+	if pkg.IsIgnoredSourcePath(inputPath) {
+		// 底線開頭的 .no 檔（或其上層底線目錄）是被忽略檔：給一條 HINT 說明，不驗證、不編譯。
+		allLints = append(allLints, nbuild.LintResult{
+			File: inputPath,
+			Lints: []checker.LintResult{{
+				Severity: checker.LintHint,
+				Source:   "nolang-lint",
+				Message:  fmt.Sprintf("source file name starts with '_': %s — this file is ignored by nolang and will be skipped (rename without the leading underscore to include it)", inputPath),
+				TraceID:  "jfo4w2df",
+			}},
+		})
+		return allLints, nil
 	}
-
-	errorCount := printLintResults(allLints)
-
-	if errorCount > 0 {
-		os.Exit(1)
+	// 路徑命名規範：目錄與檔名只能含小寫字母、數字、中劃線，禁止底線。
+	if verr := pkg.ValidateSourcePathName(inputPath); verr != nil {
+		allLints = append(allLints, nbuild.LintResult{
+			File: inputPath,
+			Lints: []checker.LintResult{{
+				Severity: checker.LintError,
+				Source:   "nolang-lint",
+				Message:  verr.Error(),
+				TraceID:  "jfo4w2df",
+			}},
+		})
 	}
-
-	if verbose {
-		fmt.Println(i18n.P("v0avn8e4", "Validation successful"))
+	lints, err := nbuild.VetFileWithLints(inputPath, opts)
+	if err != nil {
+		return allLints, fmt.Errorf("Error: %v", err)
 	}
+	if len(lints) > 0 {
+		allLints = append(allLints, nbuild.LintResult{
+			File:  inputPath,
+			Lints: lints,
+		})
+	}
+	return allLints, nil
 }
 
 // vetDiagnostic 是單條診斷的機器可讀表示（JSON 輸出用）。

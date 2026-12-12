@@ -168,7 +168,10 @@ t-insert-after-push-grow = () {
 t-extend = () {
     v []str = with-cap(8)
     v.push('a')
-    more []str = ['b', 'c']
+    more = [
+        'b',
+        'c',
+    ]
     v.extend(more)
     runner.eq(v.len(), 3, 'extend: len 3')
     runner.str-eq(rd-str(v, 0), 'a', 'extend: v[0]')

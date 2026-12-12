@@ -415,7 +415,7 @@ strip-comment = (s str) (out str) {
         }
     }
     raw-opt = s.slice-bytes(0, end).to-str()
-    raw str = ''
+    raw = ''
     raw-opt: {
         ok -> raw = it
 
@@ -524,7 +524,7 @@ unquote = (raw str) (value ?str) {
         i ?= i + 1
     }
     value-opt = v-b.slice(0, j).to-str()
-    value str = ''
+    value = ''
     value-opt: {
         ok -> value = it
 

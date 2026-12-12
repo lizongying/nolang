@@ -640,13 +640,11 @@ pool.parse-str = (node-idx i64, s str, pos i64) (next-pos ?i64) {
             c == 34 -> {
 
                 ; 只取實際寫入的 j 個位元組（est-cap 為預估容量）
-                tb0o = buf.slice(0, j).to-str()
-                tb0v = tb0o: {
+                sv = buf.slice(0, j).to-str(): {
                     ok -> it
-                
+
                     nil || err -> ''
                 }
-                sv = tb0v
 
                 .strs[node-idx] ?= sv
 

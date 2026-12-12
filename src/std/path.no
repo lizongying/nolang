@@ -188,7 +188,7 @@ path.join = (b str) (self, out str) {
     #{overflow=wrap}
     olen = off + bs
     tb0v-opt = o-b.slice(0, olen).to-str()
-    tb0v str = ''
+    tb0v = ''
     tb0v-opt: {
         ok -> tb0v = it
 
@@ -226,7 +226,7 @@ path.base = () (out str) {
         ob[i] = .p.byte(start + i)
     }
     tb1v-opt = ob.slice(0, out-n).to-str()
-    tb1v str = ''
+    tb1v = ''
     tb1v-opt: {
         ok -> tb1v = it
 
@@ -316,7 +316,7 @@ path.ext = () (out str) {
         ob[i] = .p.byte(start + i)
     }
     tb2v-opt = ob.slice(0, out-n).to-str()
-    tb2v str = ''
+    tb2v = ''
     tb2v-opt: {
         ok -> tb2v = it
 
@@ -579,7 +579,7 @@ path.split = () (self, f str) {
         f-b[i] = .p.byte(start + i)
     }
     tb4v-opt = f-b.to-str()
-    tb4v str = ''
+    tb4v = ''
     tb4v-opt: {
         ok -> tb4v = it
 

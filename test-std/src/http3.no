@@ -211,7 +211,7 @@ t-frames = () {
     runner.eq(payload.len(), 5, 'data frame payload len')
     runner.eq(nx, 7, 'data frame next-pos')
     txt-opt = payload.to-str()
-    txt str = 'ERR'
+    txt = 'ERR'
     txt-opt: {
         ok -> txt = it
 

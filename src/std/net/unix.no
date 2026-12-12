@@ -251,13 +251,11 @@ unix-conn.recv-all = () (content str, total i64) {
         #{overflow=wrap}
         total = total + chunk-n
     }
-    tb0o = cb.to-str()
-    tb0v = tb0o: {
+    content = cb.to-str(): {
         ok -> it
-    
+
         nil || err -> ''
     }
-    content = tb0v
 }
 
 ; 設定接收逾時

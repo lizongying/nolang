@@ -53,9 +53,10 @@ print('done')
 
 ; merged from tests/bytes-test.no
 ...
-line ?str = fs.get-line()
-text str = line: {
+line = fs.get-line()
+text = line: {
     ok -> it
+
     -> ''
 }
 text == '' -> {
@@ -118,7 +119,7 @@ i1 <- [0..256): {
     src[i1] = i1
 }
 s-opt = src.to-str()
-s str = ''
+s = ''
 s-opt: {
     ok -> s = it
 

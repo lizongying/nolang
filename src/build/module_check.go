@@ -5,6 +5,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/lizongying/nolang/build/js"
 	"github.com/lizongying/nolang/builtin"
 	"github.com/lizongying/nolang/checker"
 	"github.com/lizongying/nolang/parser"
@@ -146,6 +147,25 @@ func checkUnresolvedModuleCalls(merged *parser.Program, importedModules []string
 		stdMods[short] = true
 	}
 
+	// 第三方 ESM（npm）模組同樣不參與「未知成員」判定，理由與 std 完全同構：
+	// 成員名來自外部 JS 套件，merged 裡沒有任何 LetStatement /
+	// FunctionDefinition 可以登記。`# npm/lodash` 之後的 `lodash.VERSION`
+	// 是 lodash 模組物件上的屬性（JS 後端原樣發射 `lodash.VERSION`），不是
+	// Nolang 的模組常量 —— 拿 known 去比對必然誤報（example/esm-imports 就是
+	// 這樣被 `no vet example` 判成 ERROR 的）。整模組放行，只跳過存在性檢查。
+	// 名稱與 importedModules 同口徑（ModuleShortName），另外把別名也算上。
+	opaqueMods := make(map[string]bool)
+	for _, stmt := range merged.Statements {
+		use, ok := stmt.(*parser.UseStatement)
+		if !ok || !js.IsESMUse(use) {
+			continue
+		}
+		opaqueMods[checker.ModuleShortName(use.Path)] = true
+		if alias := use.ModuleAlias(); alias != "" {
+			opaqueMods[alias] = true
+		}
+	}
+
 	var errs []string
 	seen := make(map[string]bool)
 	report := func(dot *parser.DotExpression, modPath, fnName string) {
@@ -246,7 +266,7 @@ func checkUnresolvedModuleCalls(merged *parser.Program, importedModules []string
 					if idx := strings.LastIndex(short, "/"); idx >= 0 {
 						short = short[idx+1:]
 					}
-					if !known[fnName] && !known[short+"."+fnName] && !propNames[fnName] {
+					if !opaqueMods[short] && !known[fnName] && !known[short+"."+fnName] && !propNames[fnName] {
 						report(dot, modPath, fnName)
 					}
 				}
@@ -277,7 +297,7 @@ func checkUnresolvedModuleCalls(merged *parser.Program, importedModules []string
 				if idx := strings.LastIndex(short, "/"); idx >= 0 {
 					short = short[idx+1:]
 				}
-				if !stdMods[short] && looksLikeConstName(name) &&
+				if !stdMods[short] && !opaqueMods[short] && looksLikeConstName(name) &&
 					!known[name] && !known[short+"."+name] && !propNames[name] {
 					reportConst(x, modPath, name)
 				}

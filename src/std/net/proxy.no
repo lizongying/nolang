@@ -527,7 +527,7 @@ socks5-connect = (proxy-host str, proxy-port i64, target-host str, target-port i
     ; `req.len()` 因此恰好是實際位元組數，不需要也不再允許靠「寫入索引把 len
     ; 撐大」來定長 —— 那條路已經移除。test-std/src/proxy.no 的 §9 §10 釘住這條。
     req-str-opt = req.to-str()
-    req-str str = ''
+    req-str = ''
     req-str-opt: {
         ok -> req-str = it
 
@@ -561,6 +561,7 @@ socks5-connect = (proxy-host str, proxy-port i64, target-host str, target-port i
 
     ; 如果需要用戶名/密碼認證
     method == SOCKS5-METHOD-USER-PASS -> {
+
         ; 長度 = VER + ULEN + uname + PLEN + passwd
         #{overflow=wrap}
         auth-req []byte = with-len(3 + username.len-bytes() + password.len-bytes())
@@ -797,7 +798,7 @@ socks5-connect = (proxy-host str, proxy-port i64, target-host str, target-port i
         -> _
     }
     conn-str-opt = conn-req.to-str()
-    conn-str str = ''
+    conn-str = ''
     conn-str-opt: {
         ok -> conn-str = it
 

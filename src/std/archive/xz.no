@@ -319,6 +319,7 @@ lzma-decoder.init-probs = () (self) {
         i <- [0..16): {
             .align[i] ?= 0x400
         }
+
         ; len-coder 是變長容器：長度必須先定好，下標寫不會替你把 len 往上推。
         .len-coder = with-len(0x200)
         .rep-len-coder = with-len(0x200)

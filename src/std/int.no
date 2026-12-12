@@ -27,13 +27,11 @@ int.to-str = () (out str) {
         z []byte = with-cap-len(1, 1)
 
         z[0] = 48
-        tb0o = z.to-str()
-        tb0v = tb0o: {
+        out = z.to-str(): {
             ok -> it
-        
+
             nil || err -> ''
         }
-        out = tb0v
         return
     }
     neg = 0
@@ -104,13 +102,11 @@ int.to-str = () (out str) {
     neg == 1 -> {
         ob[0] = 45
     }
-    tb1o = ob.slice(0, total).to-str()
-    tb1v = tb1o: {
+    out = ob.slice(0, total).to-str(): {
         ok -> it
-    
+
         nil || err -> ''
     }
-    out = tb1v
 }
 
 ; 整數除法，回傳商（a ÷ b）

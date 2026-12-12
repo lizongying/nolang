@@ -24,13 +24,11 @@ parse-field = (s str, pos i64) (field str, new-pos i64) {
     field-b []byte = with-cap-len(s.len-bytes(), s.len-bytes())
     r-pos >= s.len-bytes() -> {
         new-pos = r-pos
-        tb0o = field-b.slice(0, fn).to-str()
-        tb0v = tb0o: {
+        field = field-b.slice(0, fn).to-str(): {
             ok -> it
-        
+
             nil || err -> ''
         }
-        field = tb0v
         return
     }
 
@@ -48,13 +46,11 @@ parse-field = (s str, pos i64) (field str, new-pos i64) {
 
                 -> _
             }
-            tb1o = field-b.slice(0, fn).to-str()
-            tb1v = tb1o: {
+            field = field-b.slice(0, fn).to-str(): {
                 ok -> it
-            
+
                 nil || err -> ''
             }
-            field = tb1v
             return
         }
 
@@ -128,13 +124,11 @@ parse-field = (s str, pos i64) (field str, new-pos i64) {
                         }
                     }
                     new-pos = r-pos
-                    tb2o = field-b.slice(0, fn).to-str()
-                    tb2v = tb2o: {
+                    field = field-b.slice(0, fn).to-str(): {
                         ok -> it
-                    
+
                         nil || err -> ''
                     }
-                    field = tb2v
                     return
                 }
                 c == 10 || c == 13 -> {
@@ -187,13 +181,11 @@ parse-field = (s str, pos i64) (field str, new-pos i64) {
                 }
             }
             new-pos = r-pos
-            tb3o = field-b.slice(0, fn).to-str()
-            tb3v = tb3o: {
+            field = field-b.slice(0, fn).to-str(): {
                 ok -> it
-            
+
                 nil || err -> ''
             }
-            field = tb3v
             return
         }
     }
@@ -214,13 +206,11 @@ parse-field = (s str, pos i64) (field str, new-pos i64) {
                     -> _
                 }
                 new-pos = r-pos
-                tb4o = field-b.slice(0, fn).to-str()
-                tb4v = tb4o: {
+                field = field-b.slice(0, fn).to-str(): {
                     ok -> it
-                
+
                     nil || err -> ''
                 }
-                field = tb4v
                 return
             }
 
@@ -228,13 +218,11 @@ parse-field = (s str, pos i64) (field str, new-pos i64) {
 
                 ; 換行結束欄位（不消耗換行）
                 new-pos = r-pos
-                tb5o = field-b.slice(0, fn).to-str()
-                tb5v = tb5o: {
+                field = field-b.slice(0, fn).to-str(): {
                     ok -> it
-                
+
                     nil || err -> ''
                 }
-                field = tb5v
                 return
             }
         }
@@ -262,13 +250,11 @@ parse-field = (s str, pos i64) (field str, new-pos i64) {
         }
     }
     new-pos = r-pos
-    tb6o = field-b.slice(0, fn).to-str()
-    tb6v = tb6o: {
+    field = field-b.slice(0, fn).to-str(): {
         ok -> it
-    
+
         nil || err -> ''
     }
-    field = tb6v
 }
 
 ; 解析一行 CSV 文字
@@ -375,11 +361,9 @@ encode-field = (field str) (out str) {
     out-b[j] = 34
 
     ; 收尾的雙引號寫在 j 位置但不遞增 j，故長度是 j + 1
-    tb7o = out-b.slice(0, j + 1).to-str()
-    tb7v = tb7o: {
+    out = out-b.slice(0, j + 1).to-str(): {
         ok -> it
-    
+
         nil || err -> ''
     }
-    out = tb7v
 }

@@ -550,7 +550,7 @@ str.to-upper = () (val str) {
         }
     }
     val-opt = buf.to-str()
-    val str = ''
+    val = ''
     val-opt: {
         ok -> val = it
 
@@ -580,7 +580,7 @@ str.to-lower = () (val str) {
         }
     }
     val-opt = buf.to-str()
-    val str = ''
+    val = ''
     val-opt: {
         ok -> val = it
 
@@ -618,7 +618,7 @@ str.trim = () (val str) {
         buf[i] = .byte(start + i)
     }
     val-opt = buf.to-str()
-    val str = ''
+    val = ''
     val-opt: {
         ok -> val = it
 
@@ -647,7 +647,7 @@ str.repeat = (times i64) (val str) {
         }
     }
     val-opt = buf.to-str()
-    val str = ''
+    val = ''
     val-opt: {
         ok -> val = it
 
@@ -681,7 +681,7 @@ str.slice = (start i64, end i64) (val str) {
         buf[i] = .byte(sb + i)
     }
     val-opt = buf.to-str()
-    val str = ''
+    val = ''
     val-opt: {
         ok -> val = it
 
@@ -705,7 +705,7 @@ str.slice-bytes = (start i64, end i64) (val ?[]byte) {
 
     ; 一次 @llvm.memcpy（_slice-bytes-raw 内建）；旧实现是逐字节
     ; `buf[i] = .byte(r-start + i)`，实测占载荷往返成本的一大块。
-    buf []byte = ._slice-bytes-raw(r-start, r-end)
+    buf = ._slice-bytes-raw(r-start, r-end)
     val = buf
 }
 
@@ -1768,7 +1768,7 @@ str.reverse = () (val str) {
         buf[i] = .byte(j)
     }
     val-opt = buf.to-str()
-    val str = ''
+    val = ''
     val-opt: {
         ok -> val = it
 
@@ -2117,7 +2117,7 @@ str.replace-char = (old-ch char, new-ch char) (val str) {
         }
     }
     val-opt = buf.to-str()
-    val str = ''
+    val = ''
     val-opt: {
         ok -> val = it
 
@@ -2244,7 +2244,7 @@ str.trim-char = (ch char) (val str) {
         buf[j] = .byte(start + j)
     }
     val-opt = buf.to-str()
-    val str = ''
+    val = ''
     val-opt: {
         ok -> val = it
 
@@ -2679,7 +2679,7 @@ str.split = (sep str) (out []str) {
         }
     }
     out-opt = buf.to-str()
-    out str = ''
+    out = ''
     out-opt: {
         ok -> out = it
 
@@ -2856,7 +2856,7 @@ str.replace-str = (old str, new str) (val str) {
         }
     }
     val-opt = buf.to-str()
-    val str = ''
+    val = ''
     val-opt: {
         ok -> val = it
 
@@ -3080,7 +3080,7 @@ str.replace-n = (old str, new str, n i64) (val str) {
         }
     }
     val-opt = buf.to-str()
-    val str = ''
+    val = ''
     val-opt: {
         ok -> val = it
 
@@ -3268,7 +3268,7 @@ str.to-hex = () (out str) {
         }
     }
     out-opt = buf.to-str()
-    out str = ''
+    out = ''
     out-opt: {
         ok -> out = it
 

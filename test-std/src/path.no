@@ -187,7 +187,7 @@ t-join-long = () {
         long-b[i] = 97
     }
     long-opt = long-b.to-str()
-    long str = ''
+    long = ''
     long-opt: {
         ok -> long = it
 
@@ -197,7 +197,7 @@ t-join-long = () {
     j = p.join(long)
     runner.eq(j.len-bytes(), 610, 'join 長後綴總長 == 9 + 601')
     p0-opt = j.slice-bytes(0, 9).to-str()
-    p0 str = ''
+    p0 = ''
     p0-opt: {
         ok -> p0 = it
 
@@ -205,7 +205,7 @@ t-join-long = () {
     }
     se(p0, '/tmp/aaa/', 'join 長後綴前綴正確')
     p1-opt = j.slice-bytes(9, 610).to-str()
-    p1 str = ''
+    p1 = ''
     p1-opt: {
         ok -> p1 = it
 

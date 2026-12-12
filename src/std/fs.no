@@ -664,7 +664,7 @@ file.read-line = () (line ?str) {
     buf []byte = with-len(4096)
     n = read(.fd, buf, 4096)
     tb1v-opt = buf.slice(0, n).to-str()
-    tb1v str = ''
+    tb1v = ''
     tb1v-opt: {
         ok -> tb1v = it
 
@@ -734,7 +734,9 @@ file.read-str = () (content ?str) {
 
         nil -> return
 
-        ok(buf) -> content ?= buf.to-str()
+        ok(buf) -> {
+            content ?= buf.to-str()
+        }
     }
 }
 

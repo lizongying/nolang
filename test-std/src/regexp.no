@@ -186,7 +186,7 @@ mk-a = (n i64) (out str) {
         ob[j] = 97
     }
     out-opt = ob.to-str()
-    out str = ''
+    out = ''
     out-opt: {
         ok -> out = it
 

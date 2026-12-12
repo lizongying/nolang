@@ -251,6 +251,7 @@ t-space-padded = () {
     ar = b.finish()
 
     raw = ar.data.slice(0, len(ar.data))
+
     ; slice 回傳型別推斷修好後，直寫下標會被 idxwrite 攔下，改 place-match
     raw[124]: {
         ok -> it = 32
