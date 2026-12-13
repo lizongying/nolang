@@ -248,17 +248,17 @@ no build glossary                        # результат: glossary/dist/glo
 
   Поиск по индексу пакетов, основанному на снимках каталога `packages/`: поиск по имени, ключевому слову или категории, а также по описанию и автору; просмотр информации о пакете, снимков версий и ссылок на исходный код. Индекс создаётся `web/build.mjs`.
 
-- [noui — набор инструментов интерфейса, переписанный на Nolang в духе GPUI (пакет nohub)](https://lizongying.github.io/nohub/?package=noui:latest@github.com/lizongying/nolang)
+- [noui — набор инструментов интерфейса, переписанный на Nolang в духе GPUI (пакет nohub)](https://lizongying.github.io/nohub/?package=noui:latest@github.com/lizongying/noui)
 
 - [Benchmarks Game — отчёт о сравнении производительности Nolang, C и Rust](https://github.com/lizongying/no-benchmarks/results/report.md)
 
-- [notools — набор утилит командной строки Unix, реализованных на Nolang](https://github.com/lizongying/notools)
+- [notools — набор утилит командной строки Unix, реализованных на Nolang](https://github.com/lizongying/notools) · [nohub](https://lizongying.github.io/nohub/?package=notools:latest@github.com/lizongying/notools)
 
   Пример применения Nolang: набор часто используемых утилит командной строки Unix, реализованных на языке Nolang, включая классические инструменты cat, ls, grep, wc, head, tail и другие. Он демонстрирует практические возможности Nolang в области системного программирования.
 
-- [noedit](https://github.com/lizongying/noedit)
-- [nossh](https://github.com/lizongying/nossh)
-- [noui](https://github.com/lizongying/noui)
+- [noedit](https://github.com/lizongying/noedit) · [nohub](https://lizongying.github.io/nohub/?package=noedit:latest@github.com/lizongying/noedit)
+- [nossh](https://github.com/lizongying/nossh) · [nohub](https://lizongying.github.io/nohub/?package=nossh:latest@github.com/lizongying/nossh)
+- [noui](https://github.com/lizongying/noui) · [nohub](https://lizongying.github.io/nohub/?package=noui:latest@github.com/lizongying/noui)
 
 ---
 

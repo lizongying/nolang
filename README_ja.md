@@ -251,17 +251,17 @@ nohub で glossary パッケージを閲覧することもできます: [glossar
 
   `packages/` ディレクトリのスナップショットに基づくパッケージ一覧検索。パッケージ名・キーワード・カテゴリに加え説明・作者でも検索でき、パッケージ情報、バージョンスナップショット、ソースへの入口を確認できます。インデックスは `web/build.mjs` が生成します。
 
-- [noui — GPUI の精神を Nolang で書き直した UI ツールキット（nohub パッケージ）](https://lizongying.github.io/nohub/?package=noui:latest@github.com/lizongying/nolang)
+- [noui — GPUI の精神を Nolang で書き直した UI ツールキット（nohub パッケージ）](https://lizongying.github.io/nohub/?package=noui:latest@github.com/lizongying/noui)
 
 - [Benchmarks Game — Nolang vs C vs Rust 性能比較レポート](https://github.com/lizongying/no-benchmarks/results/report.md)
 
-- [notools — Nolang で実装した Unix コマンドラインツール群](https://github.com/lizongying/notools)
+- [notools — Nolang で実装した Unix コマンドラインツール群](https://github.com/lizongying/notools) · [nohub](https://lizongying.github.io/nohub/?package=notools:latest@github.com/lizongying/notools)
 
   Nolang の適用事例: Nolang 言語で実装した Unix の一般的なコマンドラインツール群で、cat、ls、grep、wc、head、tail などの古典的なツールを網羅し、システムプログラミング分野における Nolang の実践的な応用能力を示しています。
 
-- [noedit](https://github.com/lizongying/noedit)
-- [nossh](https://github.com/lizongying/nossh)
-- [noui](https://github.com/lizongying/noui)
+- [noedit](https://github.com/lizongying/noedit) · [nohub](https://lizongying.github.io/nohub/?package=noedit:latest@github.com/lizongying/noedit)
+- [nossh](https://github.com/lizongying/nossh) · [nohub](https://lizongying.github.io/nohub/?package=nossh:latest@github.com/lizongying/nossh)
+- [noui](https://github.com/lizongying/noui) · [nohub](https://lizongying.github.io/nohub/?package=noui:latest@github.com/lizongying/noui)
 
 ---
 

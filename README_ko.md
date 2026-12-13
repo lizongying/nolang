@@ -251,17 +251,17 @@ nohub에서 glossary 패키지를 볼 수도 있습니다: [glossary on nohub](h
 
   `packages/` 디렉터리 스냅샷을 기반으로 한 패키지 목록 검색입니다. 패키지 이름・키워드・카테고리 외에 설명・작성자로도 검색할 수 있고, 패키지 정보・버전 스냅샷・소스 진입점을 확인할 수 있습니다. 색인은 `web/build.mjs` 가 생성합니다.
 
-- [noui — GPUI의 정신을 Nolang로 다시 구현한 UI 툴킷(nohub 패키지)](https://lizongying.github.io/nohub/?package=noui:latest@github.com/lizongying/nolang)
+- [noui — GPUI의 정신을 Nolang로 다시 구현한 UI 툴킷(nohub 패키지)](https://lizongying.github.io/nohub/?package=noui:latest@github.com/lizongying/noui)
 
 - [Benchmarks Game — Nolang vs C vs Rust 성능 비교 보고서](https://github.com/lizongying/no-benchmarks/results/report.md)
 
-- [notools — Nolang로 구현한 Unix 명령어 도구 모음](https://github.com/lizongying/notools)
+- [notools — Nolang로 구현한 Unix 명령어 도구 모음](https://github.com/lizongying/notools) · [nohub](https://lizongying.github.io/nohub/?package=notools:latest@github.com/lizongying/notools)
 
   Nolang 적용 사례: Nolang 언어로 구현한 Unix 표준 명령어 도구 모음으로, cat, ls, grep, wc, head, tail 등 고전적인 도구를 포함하여 시스템 프로그래밍 분야에서 Nolang의 실질적인 활용 능력을 보여줍니다.
 
-- [noedit](https://github.com/lizongying/noedit)
-- [nossh](https://github.com/lizongying/nossh)
-- [noui](https://github.com/lizongying/noui)
+- [noedit](https://github.com/lizongying/noedit) · [nohub](https://lizongying.github.io/nohub/?package=noedit:latest@github.com/lizongying/noedit)
+- [nossh](https://github.com/lizongying/nossh) · [nohub](https://lizongying.github.io/nohub/?package=nossh:latest@github.com/lizongying/nossh)
+- [noui](https://github.com/lizongying/noui) · [nohub](https://lizongying.github.io/nohub/?package=noui:latest@github.com/lizongying/noui)
 
 ---
 

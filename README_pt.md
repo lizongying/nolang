@@ -247,17 +247,17 @@ Você também pode ver o pacote glossary no nohub: [glossary on nohub](https://l
 
   Busca do índice de pacotes com base nos snapshots do diretório `packages/`: pesquise por nome, palavra-chave ou categoria, além de descrição e autor; veja informações do pacote, snapshots de versão e pontos de entrada para o código-fonte. O índice é gerado por `web/build.mjs`.
 
-- [noui — um conjunto de ferramentas de interface que reescreve o espírito do GPUI em Nolang (pacote nohub)](https://lizongying.github.io/nohub/?package=noui:latest@github.com/lizongying/nolang)
+- [noui — um conjunto de ferramentas de interface que reescreve o espírito do GPUI em Nolang (pacote nohub)](https://lizongying.github.io/nohub/?package=noui:latest@github.com/lizongying/noui)
 
 - [Benchmarks Game — relatório de comparação de desempenho Nolang vs C vs Rust](https://github.com/lizongying/no-benchmarks/results/report.md)
 
-- [notools — conjunto de ferramentas de linha de comando Unix implementado em Nolang](https://github.com/lizongying/notools)
+- [notools — conjunto de ferramentas de linha de comando Unix implementado em Nolang](https://github.com/lizongying/notools) · [nohub](https://lizongying.github.io/nohub/?package=notools:latest@github.com/lizongying/notools)
 
   Caso de uso do Nolang: um conjunto de ferramentas de linha de comando Unix comuns implementado na linguagem Nolang, incluindo ferramentas clássicas como cat, ls, grep, wc, head e tail, demonstrando a capacidade prática do Nolang na área de programação de sistemas.
 
-- [noedit](https://github.com/lizongying/noedit)
-- [nossh](https://github.com/lizongying/nossh)
-- [noui](https://github.com/lizongying/noui)
+- [noedit](https://github.com/lizongying/noedit) · [nohub](https://lizongying.github.io/nohub/?package=noedit:latest@github.com/lizongying/noedit)
+- [nossh](https://github.com/lizongying/nossh) · [nohub](https://lizongying.github.io/nohub/?package=nossh:latest@github.com/lizongying/nossh)
+- [noui](https://github.com/lizongying/noui) · [nohub](https://lizongying.github.io/nohub/?package=noui:latest@github.com/lizongying/noui)
 
 ---
 

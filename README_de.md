@@ -247,17 +247,17 @@ Das glossary-Paket können Sie auch auf nohub ansehen: [glossary on nohub](https
 
   Paketindex-Suche auf Basis der `packages/`-Verzeichnis-Snapshots: Suche nach Name, Stichwort oder Kategorie sowie nach Beschreibung und Autor; Paketinformationen, Versions-Snapshots und Einstiegspunkte zum Quellcode. Der Index wird von `web/build.mjs` erzeugt.
 
-- [noui — ein UI-Toolkit, das den Geist von GPUI in Nolang neu umsetzt (nohub-Paket)](https://lizongying.github.io/nohub/?package=noui:latest@github.com/lizongying/nolang)
+- [noui — ein UI-Toolkit, das den Geist von GPUI in Nolang neu umsetzt (nohub-Paket)](https://lizongying.github.io/nohub/?package=noui:latest@github.com/lizongying/noui)
 
 - [Benchmarks Game — Leistungsvergleichsbericht Nolang vs C vs Rust](https://github.com/lizongying/no-benchmarks/results/report.md)
 
-- [notools — Eine in Nolang implementierte Sammlung von Unix-Kommandozeilenwerkzeugen](https://github.com/lizongying/notools)
+- [notools — Eine in Nolang implementierte Sammlung von Unix-Kommandozeilenwerkzeugen](https://github.com/lizongying/notools) · [nohub](https://lizongying.github.io/nohub/?package=notools:latest@github.com/lizongying/notools)
 
   Ein Anwendungsbeispiel für Nolang: eine Sammlung gängiger Unix-Kommandozeilenwerkzeuge, implementiert in der Sprache Nolang, darunter klassische Werkzeuge wie cat, ls, grep, wc, head und tail. Sie zeigt das praktische Anwendungspotenzial von Nolang im Bereich der Systemprogrammierung.
 
-- [noedit](https://github.com/lizongying/noedit)
-- [nossh](https://github.com/lizongying/nossh)
-- [noui](https://github.com/lizongying/noui)
+- [noedit](https://github.com/lizongying/noedit) · [nohub](https://lizongying.github.io/nohub/?package=noedit:latest@github.com/lizongying/noedit)
+- [nossh](https://github.com/lizongying/nossh) · [nohub](https://lizongying.github.io/nohub/?package=nossh:latest@github.com/lizongying/nossh)
+- [noui](https://github.com/lizongying/noui) · [nohub](https://lizongying.github.io/nohub/?package=noui:latest@github.com/lizongying/noui)
 
 ---
 

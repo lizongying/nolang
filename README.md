@@ -249,17 +249,17 @@ no build glossary                        # 產物：glossary/dist/glossary
 
   以 `packages/` 目錄快照為基礎的套件清單搜尋：依套件名稱、關鍵詞、分類檢索，也可搜描述與作者；查看套件資訊、版本快照與原始碼入口。索引由 `web/build.mjs` 產生。
 
-- [noui — 用 Nolang 重寫 GPUI 精神內核的 UI 工具箱（nohub 包）](https://lizongying.github.io/nohub/?package=noui:latest@github.com/lizongying/nolang)
+- [noui — 用 Nolang 重寫 GPUI 精神內核的 UI 工具箱（nohub 包）](https://lizongying.github.io/nohub/?package=noui:latest@github.com/lizongying/noui)
 
 - [Benchmarks Game — Nolang vs C vs Rust 性能對比報告](https://github.com/lizongying/no-benchmarks/results/report.md)
 
-- [notools — 使用 Nolang 實現的 Unix 命令行工具集](https://github.com/lizongying/notools)
+- [notools — 使用 Nolang 實現的 Unix 命令行工具集](https://github.com/lizongying/notools) · [nohub](https://lizongying.github.io/nohub/?package=notools:latest@github.com/lizongying/notools)
 
   Nolang 應用案例：使用 Nolang 語言實現的 Unix 常用命令行工具集，涵蓋 cat、ls、grep、wc、head、tail 等經典工具，展示了 Nolang 在系統編程領域的實際應用能力。
 
-- [noedit](https://github.com/lizongying/noedit)
-- [nossh](https://github.com/lizongying/nossh)
-- [noui](https://github.com/lizongying/noui)
+- [noedit](https://github.com/lizongying/noedit) · [nohub](https://lizongying.github.io/nohub/?package=noedit:latest@github.com/lizongying/noedit)
+- [nossh](https://github.com/lizongying/nossh) · [nohub](https://lizongying.github.io/nohub/?package=nossh:latest@github.com/lizongying/nossh)
+- [noui](https://github.com/lizongying/noui) · [nohub](https://lizongying.github.io/nohub/?package=noui:latest@github.com/lizongying/noui)
 
 ---
 
