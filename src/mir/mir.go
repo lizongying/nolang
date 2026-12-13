@@ -290,7 +290,7 @@ var ownedVecLeafTiers = []string{"hashmap_", "static_hashmap_", "json_"}
 // 13 MB. Struct copies and field stores still deep-copy, so an alias never
 // outlives its owner; a read that only borrows stays cheap and refcounted.
 var ownedVecBorrowReadTiers = []string{
-	"ast_sql_program", "parser_sql_parser", "token_tokenizer",
+	"ast_sql_program", "ast_sql_node", "parser_sql_parser", "token_tokenizer", "token_token",
 	"db_memory_db", "db_db_execution", "db_db_row",
 	"schema_db_row", "schema_db_table", "schema_db_catalog",
 	"analyzer_analysis_scope", "analyzer_bound_source", "analyzer_sql_analyzer",

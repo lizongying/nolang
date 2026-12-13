@@ -2044,6 +2044,42 @@ func (m *Module) insertDrops(f *Function, rep *Report) {
 		isParam[p] = true
 	}
 
+	// A heap-owning value can be the source of BOTH a clone (on paths where it
+	// stays live) and a move (on a path where it dies) — the "reused template,
+	// moved once on exit" shape (nodb's exec-context in execute-select). moveSrc
+	// is a FUNCTION-WIDE set: exempting the source for the one dead move also
+	// suppresses its drop on every clone path, where the buffer was NOT handed
+	// over and must be freed by the source itself. That leaked ~2 MB per 5000
+	// DB.query calls.
+	//
+	// Pre-scan the values whose heap-sharing move is rewritten to OpClone (the
+	// source is still live there, so it keeps its buffer). A later dead-source
+	// move of the SAME value must not make it a global move source: keep that
+	// move a clone too, so the source retains one buffer it can drop on every
+	// path. NOLANG_FIX_MIXED_MOVE=0 is a kill switch for the pre-fix behaviour;
+	// the fix is otherwise unconditional. Verified with a 209-file corpus A/B
+	// (only the two known-unstable address-printing number tests differ).
+	clonedSrc := map[ValueID]bool{}
+	if os.Getenv("NOLANG_FIX_MIXED_MOVE") != "0" {
+		for _, bid := range f.Blocks {
+			blk := m.Block(bid)
+			if blk == nil {
+				continue
+			}
+			for _, iid := range blk.Insts {
+				inst := m.Inst(iid)
+				if inst == nil || len(inst.Args) == 0 || inst.Args[0] <= NoVal {
+					continue
+				}
+				src := inst.Args[0]
+				if m.moveStructSharesHeap(f, inst) &&
+					(liveOut[bid][src] || m.readAfterInBlock(bid, iid, src)) {
+					clonedSrc[src] = true
+				}
+			}
+		}
+	}
+
 	moveSrc := map[ValueID]bool{}
 	for _, bid := range f.Blocks {
 		blk := m.Block(bid)
@@ -2088,7 +2124,7 @@ func (m *Module) insertDrops(f *Function, rep *Report) {
 			// OpClone and OpMove have the same def/use shape, so rewriting the
 			// op does not invalidate the liveness sets computed above.
 			if m.moveStructSharesHeap(f, inst) {
-				if liveOut[bid][inst.Args[0]] || m.readAfterInBlock(bid, iid, inst.Args[0]) {
+				if liveOut[bid][inst.Args[0]] || m.readAfterInBlock(bid, iid, inst.Args[0]) || clonedSrc[inst.Args[0]] {
 					inst.Op = OpClone
 				} else {
 					moveSrc[inst.Args[0]] = true
