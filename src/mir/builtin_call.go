@@ -1560,6 +1560,18 @@ const (
 	joinFrameBytes = 16 + joinMaxHandles*8
 )
 
+// netConnectTimeoutSeconds 是 net-dial 里 connect(2) 的超时（秒）。
+//
+// connect 本身没有超时参数，对端被黑洞掉时只能等内核的 SYN 重传预算
+// （Linux 默认 tcp_syn_retries=6 ⇒ 约 127 秒）。而一次逻辑上的「连接一次」
+// 在实际代码里会被放大成好几次 connect（dns.dial 的 IP 回退、TLS 1.2 回退
+// 重新 dial），所以必须把单次 connect 压到几秒，否则一次 git ls-remote
+// 就能把同步拖到十几分钟（2026-12-13 nohub CI 的实测故障）。
+//
+// darwin 直接用这个秒数（TCP_CONNECTIONTIMEOUT）；linux 的 TCP_SYNCNT 是
+// 重传次数，换算关系约 2^(n+1)-1 秒，这里用 2 ⇒ 约 7 秒。
+const netConnectTimeoutSeconds = 10
+
 func (c *codegen) emitJoinEnter() error {
 	c.sb.WriteString("  call void @nolang_join_enter()\n")
 	return nil
@@ -3496,6 +3508,31 @@ func (c *codegen) emitBuiltinNetDial(inst *Inst) error {
 	// socket(AF_INET=2, SOCK_STREAM=1, 0)
 	sock := c.treg("netd.sock")
 	c.sb.WriteString(fmt.Sprintf("  %s = call i32 @socket(i32 2, i32 1, i32 0)\n", sock))
+
+	// connect(2) 没有超时参数：对端被防火墙静默丢弃（黑洞）时，内核只会按
+	// SYN 重传预算干等 —— Linux 默认 tcp_syn_retries=6 约 127 秒。这一等还会
+	// 被放大：dns.dial 失败后会换 IP 再连一次，TLS 1.3 协商失败后
+	// connect-12 还会重新 dial 一次，于是一次 git ls-remote 能拖到十几分钟。
+	// 2026-12-13 nohub 的 CI「同步清单」就是这么挂了 6 小时：macOS 采样栈停在
+	// dns_dial -> __connect（3867/3867 个样本）。
+	// 这里在 connect 之前用 setsockopt 把 TCP 层连接超时压到几秒，
+	// 让"连不上"表现为快速失败而不是长时间挂起。
+	if goos := targetGOOS(); goos == "darwin" || goos == "linux" {
+		c.decl("declare i32 @setsockopt(i32, i32, i32, i8*, i32)")
+		// 两边都是 IPPROTO_TCP = 6，但选项名与语义不同：
+		//   darwin: TCP_CONNECTIONTIMEOUT = 0x20，值单位「秒」
+		//   linux : TCP_SYNCNT = 7，值是 SYN 重传次数（2 ⇒ 约 7 秒放弃）
+		optName := "32"
+		optVal := fmt.Sprintf("%d", netConnectTimeoutSeconds)
+		if goos == "linux" {
+			optName = "7"
+			optVal = "2"
+		}
+		cto := c.treg("netd.cto")
+		c.sb.WriteString(fmt.Sprintf("  %s = alloca i32\n", cto))
+		c.sb.WriteString(fmt.Sprintf("  store i32 %s, i32* %s\n", optVal, cto))
+		c.sb.WriteString(fmt.Sprintf("  call i32 @setsockopt(i32 %s, i32 6, i32 %s, i8* %s, i32 4)\n", sock, optName, cto))
+	}
 
 	// hints.addrinfo: ai_family=AF_INET(2), ai_socktype=SOCK_STREAM(1), rest 0
 	hints := c.treg("netd.hints")
