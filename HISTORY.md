@@ -1,5 +1,10 @@
 # 更新日誌
 
+## v0.4.61
+
+- fix(parser): refresh method signatures after the self receiver slot is finalized, so fresh parses see the same `?T` as AST-cache rebuilds. Previously `=`-form methods registered `["", "?T"]` before `IsMethodDef` was set; `returnTypeFromCallExpr` ignored the 2-result entry, `raw ?= .bytes()` lost its element type, and `raw[0]` folded the option ok-tag into a constant — making private-key parsing fail deterministically on a cold AST cache (nossh `openssh-keys.no` CI failure)
+- test(parser): add a fresh-vs-cache-rebuild parity gate for method signatures and safe-index inference
+
 ## v0.4.60
 
 - fix(checker): resolve option type spellings through ty.StripOptionRaw instead of ad-hoc string TrimPrefix, clearing the type-string gate that failed CI

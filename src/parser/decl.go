@@ -91,6 +91,7 @@ func (p *Parser) parseMethodDefinition(structToken lexer.Token) Statement {
 	// 若源碼在輸出位置顯式寫了 `self`（SelfMutable），接收者槽已在 Results[0]
 	// （解析期為無型別標記），只需補上接收者型別；否則仍插入隱含的唯讀接收者。
 	finalizeMethodSelf(funcDef, structToken.Literal, structToken)
+	p.refreshMethodSignatureAfterSelf(funcDef)
 
 	return funcDef
 }
@@ -123,6 +124,42 @@ func finalizeMethodSelf(fd *FunctionDefinition, recvType string, tok lexer.Token
 		Type:  buildType(recvType, tok),
 	}
 	fd.Results = append([]*Parameter{selfParam}, fd.Results...)
+}
+
+// refreshMethodSignatureAfterSelf 在接收者槽補齊後重算方法簽名（推斷用側表，不碰 AST）。
+//
+// `=` 形式方法的 parseFunctionBody 執行時 IsMethodDef 仍是 false，
+// DeclaredResults 因此把顯式 self（當時 Type 為 nil）算進結果列表，
+// 註冊成 funcSignatures[fullName] = ["", "?T"]；而 returnTypeFromCallExpr
+// 只認長度為 1 的回傳列表。結果是 fresh parse 下同檔方法呼叫（`.bytes()`）
+// 推不出回傳型別 → `raw ?= .bytes()` 拿不到元素型別 → 後續 `raw[0]` 的
+// `?byte` 推斷丟失 → MIR 把 option 的 ok 標記折成常量（越界檢查消失），
+// 冷 AST cache 下 openssh-keys 私鑰解析失敗。cache 命中路徑由
+// rebuildLocalSignatures 在 self 補齊後重算，所以一直是對的；這裡讓兩條
+// 路徑對齊。 operator 方法維持原樣（解析期無登記點）。
+func (p *Parser) refreshMethodSignatureAfterSelf(def *FunctionDefinition) {
+	if p == nil || def == nil || def.Name == "" || def.Name[0] == '[' {
+		return
+	}
+	results := DeclaredResults(def)
+	if len(results) == 0 {
+		return
+	}
+	rets := make([]string, 0, len(results))
+	for _, r := range results {
+		rets = append(rets, typeString(r.Type))
+	}
+	if def.ColonSyntax {
+		if p.methodSignatures == nil {
+			p.methodSignatures = make(map[string][]string)
+		}
+		p.methodSignatures[def.Name] = rets
+		return
+	}
+	if p.funcSignatures == nil {
+		p.funcSignatures = make(map[string][]string)
+	}
+	p.funcSignatures[def.Name] = rets
 }
 
 // isArrayTypeMethodDefinition 檢測是否為陣列/切片型別方法定義：[n]t.method(…)、[]t.method(…)、[?]t.method(…) {
@@ -586,6 +623,7 @@ func (p *Parser) parseArrayTypeMethodDefinition() Statement {
 
 	// 插入 self 接收者槽（顯式 self 時帶型別，否則隱含唯讀接收者）
 	finalizeMethodSelf(def, arrayType, elemToken)
+	p.refreshMethodSignatureAfterSelf(def)
 
 	return def
 }
@@ -2205,6 +2243,7 @@ func (p *Parser) parseColonMethodDefinition(structToken lexer.Token) Statement {
 
 	// 接收者槽：顯式 self 帶型別，否則隱含唯讀接收者
 	finalizeMethodSelf(def, structToken.Literal, structToken)
+	p.refreshMethodSignatureAfterSelf(def)
 
 	return def
 }
