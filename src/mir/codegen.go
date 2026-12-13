@@ -7992,9 +7992,17 @@ func (c *codegen) emitCast(inst *Inst) error {
 		addr := ""
 		switch srcT {
 		case "%vec":
+			// The vec header's third field is a real pointer after the heap/
+			// memory merge (`%vec = type { i32, i32, ptr }`), so the extracted
+			// address must be ptrtoint-ed before it can land in the i64 slot —
+			// same as the %str-long branch below. Without it LLVM rejects the
+			// store ("'%castp.N' defined with type 'ptr' but expected 'i64'").
+			c.loadSeq++
+			p := fmt.Sprintf("%%castp.%d", c.loadSeq)
+			fmt.Fprintf(c.sb, "  %s = extractvalue %%vec %s, 2\n", p, srcV)
 			c.loadSeq++
 			addr = fmt.Sprintf("%%castp.%d", c.loadSeq)
-			fmt.Fprintf(c.sb, "  %s = extractvalue %%vec %s, 2\n", addr, srcV)
+			fmt.Fprintf(c.sb, "  %s = ptrtoint ptr %s to i64\n", addr, p)
 		case "%str-long":
 			c.loadSeq++
 			p := fmt.Sprintf("%%castp.%d", c.loadSeq)

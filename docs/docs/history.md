@@ -6,6 +6,13 @@ sidebar_position: 2
 
 本頁面收錄 Nolang 各版本的發布紀錄，與倉庫根目錄的 `HISTORY.md` 保持一致。
 
+## v0.4.60
+
+- fix(checker): resolve option type spellings through ty.StripOptionRaw instead of ad-hoc string TrimPrefix, clearing the type-string gate that failed CI
+- fix(checker): delete locally declared names when a scope frame pops instead of leaving empty-string keys, so a top-level option assignment is no longer falsely rejected with 15w45dqk
+- fix(mir): ptrtoint the %vec header data pointer before storing it into an i64 cast slot, so vec-to-int casts type-check after the heap/memory merge
+- test(checker): pin the safe-get result to an explicit ?i64 in the safe-index corpus
+
 ## v0.4.59
 
 - fix(mir,wasm32): make a wasm program actually run — three independent defects, all invisible on LP64. (a) The entry was emitted as `define i32 @main`, but wasi-libc's crt1 reaches the program through a **weak** reference to `__main_argc_argv` (clang's CodeGen renames `main` on this target, and IR fed straight to the backend never passes that front end), so the symbol stayed unresolved and wasm-ld replaced it with `undefined_weak:main` — a stub whose only instruction is `unreachable`, i.e. a trap before the first line of user code. (b) `@malloc`/`@memcmp`/`@strlen`/`@write` were declared with i64 `size_t`; wasm-ld reports those as `function signature mismatch` and stubs them the same way, and the wasm validator then rejects the module outright (`Compiling function #19:"main" failed: call[2] expected type i32, found i64.const`). Each size-carrying libc entry now gets a 64-bit-shaped shim (`@nolang_malloc`, `@nolang_memcmp`, `@nolang_strlen`, `@nolang_write`) that narrows at the boundary, so call sites and the prelude stay target-independent. (c) The entry registered `signal(SIGPIPE, SIG_IGN)`, which wasi does not have and whose handler argument is a 32-bit pointer there; skipped on 32-bit targets, where a failed write already returns EPIPE. `tests/wasi-hello.no` now prints `Hello, WASI!` and `tests/wasi-fib.no` prints 55 / 832040 / 6765

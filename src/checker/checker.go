@@ -3474,7 +3474,7 @@ func annotationPinsUnionResult(value parser.Expression, varTypes map[string]stri
 	if !ok {
 		return false
 	}
-	recvType := strings.TrimPrefix(strings.TrimPrefix(varTypes[recv.Value], "?"), "%")
+	recvType := strings.TrimPrefix(ty.StripOptionRaw(varTypes[recv.Value]), "%")
 	if recvType == "" {
 		return false
 	}

@@ -14,9 +14,17 @@ package checker
 // 本次範圍固定三層：頂層 → 函式局部 → 結果參數。刻意不引入塊級 scope：
 // Block/For/BlockMatch 主體沿用同一函式幀（checker.go:11466-11467 既有語意）。
 type scopeFrame struct {
-	old   map[string]string // name → 綁定前舊值
-	had   map[string]bool   // name → 綁定前是否存在（區分舊值為空字串）
-	order []string          // 綁定順序，Pop 時逆序還原
+	old map[string]string // name → 綁定前舊值
+	had map[string]bool   // name → 本幀是否宣告過（BoundHere 語意）
+	// existed 記錄「綁定前 flat 是否真的有這個鍵」。與 had 分開是必要的：
+	// had 回答「本幀宣告過嗎」，existed 回答「宣告前它存在嗎」。少了 existed，
+	// Pop 只能用 had 判斷要不要還原，於是「本幀新宣告」的名字會被還原成空字串
+	// 而不是刪除 —— flat 留下一個 `name → ""` 的殘鍵，外層（頂層）之後的
+	// `name = <option 表達式>` 就會被當成「已存在、型別未知」的再賦值，
+	// 由 optionUnwrapRejectedBeyondConcrete 誤報 15w45dqk（實測：
+	// 任一函式裡有局部 `v`，模組層 `v = safe-get(A, 2)` 就編不過）。
+	existed map[string]bool // name → 綁定前 flat 是否存在該鍵
+	order   []string        // 綁定順序，Pop 時逆序還原
 }
 
 type scopeTable struct {
@@ -36,9 +44,10 @@ func newScopeTable(top map[string]string) *scopeTable {
 
 func newScopeFrame() *scopeFrame {
 	return &scopeFrame{
-		old:   map[string]string{},
-		had:   map[string]bool{},
-		order: nil,
+		old:     map[string]string{},
+		had:     map[string]bool{},
+		existed: map[string]bool{},
+		order:   nil,
 	}
 }
 
@@ -55,7 +64,7 @@ func (s *scopeTable) Pop() {
 	f := s.frames[len(s.frames)-1]
 	for i := len(f.order) - 1; i >= 0; i-- {
 		name := f.order[i]
-		if f.had[name] {
+		if f.existed[name] {
 			s.flat[name] = f.old[name]
 		} else {
 			delete(s.flat, name)
@@ -73,7 +82,9 @@ func (s *scopeTable) Bind(name, typ string) {
 	f := s.frames[len(s.frames)-1]
 	if !f.had[name] {
 		f.had[name] = true
-		f.old[name] = s.flat[name]
+		prev, ok := s.flat[name]
+		f.old[name] = prev
+		f.existed[name] = ok
 		f.order = append(f.order, name)
 	}
 	s.flat[name] = typ
@@ -109,7 +120,9 @@ func (s *scopeTable) Unbind(name string) {
 		f := s.frames[len(s.frames)-1]
 		if !f.had[name] {
 			f.had[name] = true
-			f.old[name] = s.flat[name]
+			prev, ok := s.flat[name]
+			f.old[name] = prev
+			f.existed[name] = ok
 			f.order = append(f.order, name)
 		}
 	}

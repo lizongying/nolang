@@ -9019,8 +9019,7 @@ func (l *lowerer) structFoldHasSliceField(key string, seen map[string]bool) bool
 		if strings.Contains(raw, "[]") {
 			return true
 		}
-		sub := strings.TrimPrefix(raw, "?")
-		sub = strings.TrimSpace(sub)
+		sub := strings.TrimSpace(ty.StripOptionRaw(raw))
 		if _, ok := l.mod.StructFields[sub]; ok {
 			if l.structFoldHasSliceField(sub, seen) {
 				return true
