@@ -14463,7 +14463,9 @@ func (c *codegen) emitSetField(inst *Inst) error {
 			oldSlot, oldKey := c.snapshotOldStructField(structKey, idx, gep, fieldLT)
 			c.emitMemcpy(gep, srcSlot, sz)
 			c.cloneStructFieldLeaves(structKey, idx, gep, fieldLT)
-			c.freeSnapshotStructField(oldSlot, fieldLT, oldKey)
+			if !c.structFieldMayEscapeIntoContainer(structKey, oldKey) {
+				c.freeSnapshotStructField(oldSlot, fieldLT, oldKey)
+			}
 			return nil
 		}
 	}
@@ -14513,7 +14515,9 @@ func (c *codegen) emitSetField(inst *Inst) error {
 	oldSlot, oldKey := c.snapshotOldStructField(structKey, idx, gep, fieldLT)
 	fmt.Fprintf(c.sb, "  store %s %s, %s* %s\n", fieldLT, valV, fieldLT, gep)
 	c.cloneStructFieldLeaves(structKey, idx, gep, fieldLT)
-	c.freeSnapshotStructField(oldSlot, fieldLT, oldKey)
+	if !c.structFieldMayEscapeIntoContainer(structKey, oldKey) {
+		c.freeSnapshotStructField(oldSlot, fieldLT, oldKey)
+	}
 	return nil
 }
 
@@ -14637,6 +14641,52 @@ func (c *codegen) sliceFieldStoreMismatch(declared *Type, val ValueID, valLT str
 //     `emitStructDropHelper` (which does not walk arrays either) frees nothing —
 //     the two stay consistent and the array case keeps its current behaviour.
 //
+// structFieldMayEscapeIntoContainer reports whether a sibling field of key can
+// still reach a value of type elemKey. This is a deliberately conservative alias
+// guard for snapshot-free: freeing the old value of `recv.field` is only sound
+// when no other part of recv holds an alias to it. A container (slice/array)
+// field whose element type is elemKey is the common escape shape:
+//
+//	editor { current buffer  tabs []buffer }
+//
+// `push-current` copies `current` into `tabs` before `load-path` overwrites
+// `current`. The copy deep-clones its owned leaves, so the program is correct,
+// but the snapshot-free added for reassignment leaks no longer knows the old
+// buffer is still reachable through `tabs` and frees it, corrupting the tab.
+//
+// Full escape analysis is interprocedural and out of scope here; the structural
+// check is cheap and deliberately over-approximates. Fields without a matching
+// container keep snapshot-free, so the nodb `.result = ok-result()` leak fix is
+// preserved.
+func (c *codegen) structFieldMayEscapeIntoContainer(key, elemKey string) bool {
+	if key == "" || elemKey == "" {
+		return false
+	}
+	for _, f := range c.mod.StructFields[key] {
+		raw := f.TypeRaw
+		if !strings.HasPrefix(raw, "[]") && !strings.HasPrefix(raw, "[?]") {
+			continue
+		}
+		tid := c.mod.internType(raw)
+		t := c.mod.Type(tid)
+		if t == nil || (t.Kind != KindSlice && t.Kind != KindArray) || t.Elem == NoType {
+			continue
+		}
+		et := c.mod.Type(t.Elem)
+		if et == nil {
+			continue
+		}
+		elem := c.mod.StructKeyOf(et.Raw)
+		if elem == "" {
+			elem = et.Raw
+		}
+		if elem == elemKey {
+			return true
+		}
+	}
+	return false
+}
+
 // snapshotOldStructField saves the current value of a struct-typed field into a
 // temporary slot before the field is overwritten. cloneStructFieldLeaves gives
 // the NEW value its own leaves but deliberately does not free the descriptor it
@@ -14645,6 +14695,9 @@ func (c *codegen) sliceFieldStoreMismatch(declared *Type, val ValueID, valLT str
 // ok-result()` in a loop leaked one message buffer per call. Snapshot here, then
 // freeSnapshotStructField after the new leaves have been cloned (cloning first
 // keeps `p.child = p.child` from cloning a freed buffer).
+//
+// Callers consult structFieldMayEscapeIntoContainer before freeing the snapshot:
+// a sibling container may still hold the old value.
 func (c *codegen) snapshotOldStructField(structKey string, idx int, fieldAddr, fieldLT string) (string, string) {
 	fields := c.mod.StructFields[structKey]
 	if idx < 0 || idx >= len(fields) {
