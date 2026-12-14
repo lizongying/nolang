@@ -15,14 +15,14 @@ func TestLoadPackageTestDir(t *testing.T) {
 	if pkg == nil {
 		t.Fatal("LoadPackage(tests) returned nil")
 	}
-	if pkg.Name != "my-project" {
-		t.Errorf("Name = %q, want %q", pkg.Name, "my-project")
+	if pkg.Name != "tests" {
+		t.Errorf("Name = %q, want %q", pkg.Name, "tests")
 	}
-	if !pkg.Publish {
-		t.Error("Publish = false, want true (LoadPackage defaults publish to true)")
+	if pkg.Publish {
+		t.Error("Publish = true, want false (tests/package.noml sets publish: false)")
 	}
-	if len(pkg.Keywords) != 1 || pkg.Keywords[0] != "nolang" {
-		t.Errorf("Keywords = %v, want [nolang]", pkg.Keywords)
+	if len(pkg.Keywords) != 2 || pkg.Keywords[0] != "nolang" || pkg.Keywords[1] != "tests" {
+		t.Errorf("Keywords = %v, want [nolang tests]", pkg.Keywords)
 	}
 	if pkg.Author != "lizongying" {
 		t.Errorf("Author = %q, want %q", pkg.Author, "lizongying")
