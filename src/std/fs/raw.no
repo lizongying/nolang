@@ -38,9 +38,9 @@ raw-open = (path str, flags i64, mode i64) (fd ?fs.fd) {
 
 ; Close a raw descriptor.
 ; fd: descriptor returned by raw-open
-; returns ok: true on success
+; returns nil on success, err on failure
 #{buildin}
-raw-close = (fd fs.fd) (ok ?bool) {
+raw-close = (fd fs.fd) (ok ?no) {
 }
 
 ; Set or query the descriptor's current file position without affecting later
@@ -76,9 +76,9 @@ raw-pwrite = (fd fs.fd, data []byte, count i64, offset i64) (n ?i64) {
 ; Truncate or extend a file to length bytes. Extension is zero-filled.
 ; fd: open descriptor
 ; length: nonnegative target size
-; returns ok: true on success
+; returns nil on success, err on failure
 #{buildin}
-raw-ftruncate = (fd fs.fd, length i64) (ok ?bool) {
+raw-ftruncate = (fd fs.fd, length i64) (ok ?no) {
 }
 
 ; Return the current file size.
@@ -90,23 +90,23 @@ raw-fstat-size = (fd fs.fd) (size ?i64) {
 
 ; Flush file contents and required metadata to durable storage.
 ; fd: open descriptor
-; returns ok: true on success
+; returns nil on success, err on failure
 #{buildin}
-raw-fsync = (fd fs.fd) (ok ?bool) {
+raw-fsync = (fd fs.fd) (ok ?no) {
 }
 
 ; Flush file contents and the metadata required to retrieve them.
 ; fd: open descriptor
-; returns ok: true on success
+; returns nil on success, err on failure
 #{buildin}
-raw-fdatasync = (fd fs.fd) (ok ?bool) {
+raw-fdatasync = (fd fs.fd) (ok ?no) {
 }
 
 ; Sync a directory after creating, deleting, or renaming directory entries.
 ; path: directory path
-; returns ok: true on success, nil when directory durability is unsupported
+; returns nil on success, err on failure (including when directory durability is unsupported)
 #{buildin}
-raw-sync-dir = (path str) (ok ?bool) {
+raw-sync-dir = (path str) (ok ?no) {
 }
 
 ; Acquire a byte-range lock. A zero length locks through EOF.
@@ -114,19 +114,19 @@ raw-sync-dir = (path str) (ok ?bool) {
 ; start: nonnegative starting byte offset
 ; length: nonnegative range length
 ; mode: RAW-LOCK-SHARED or RAW-LOCK-EXCLUSIVE
-; nonblocking: return nil immediately when the range is busy
-; returns ok: true when the lock is acquired
+; nonblocking: return err immediately when the range is busy
+; returns nil when the lock is acquired, err otherwise
 #{buildin}
-raw-lock-range = (fd fs.fd, start i64, length i64, mode i64, nonblocking bool) (ok ?bool) {
+raw-lock-range = (fd fs.fd, start i64, length i64, mode i64, nonblocking bool) (ok ?no) {
 }
 
 ; Release a byte-range lock.
 ; fd: open descriptor
 ; start: nonnegative starting byte offset
 ; length: nonnegative range length
-; returns ok: true on success
+; returns nil on success, err on failure
 #{buildin}
-raw-unlock-range = (fd fs.fd, start i64, length i64) (ok ?bool) {
+raw-unlock-range = (fd fs.fd, start i64, length i64) (ok ?no) {
 }
 
 ; Return the actual capability bitmask for the compilation target.

@@ -3034,7 +3034,7 @@ func exprSpan(lineStarts []int, e parser.Expression) (int, int) {
 //
 // 🔴 刻意「不」注入跨模組簽名（2026-11-16 實測）：帶 cfg 的 parse 會多報
 // 「option match must handle all branches … missing: err」這類語義診斷——裸
-// parse 看不到 fs.write-str 回 ?bool，會靜默通過。本函式只用來回驗「移除標註
+// parse 看不到 fs.write-str 回 ?no，會靜默通過。本函式只用來回驗「移除標註
 // 後是否仍可解析」，補 cfg 反而會把大量合法移除誤判成不可解析，連帶讓
 // fixRedundantTypeSourceWithConfig 直接退回原檔。別順手把 cfg 傳進來。
 func sourceParses(source string) bool {

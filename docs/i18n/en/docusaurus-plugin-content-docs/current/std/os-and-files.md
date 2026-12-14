@@ -115,8 +115,8 @@ line = f.read-line()                  ; Read one line (?str, nil=EOF or error)
 content = f.read-bytes()             ; Read entire file as ?[]byte (nil=empty, err=failure)
 content = f.read-str()               ; Read entire file as ?str (nil=empty, err=failure)
 written = f.write(data, n)           ; Write n bytes from data
-ok = f.write-str(data)               ; Write string to file (overwrite), returns ?bool
-ok = f.write-bytes(data)             ; Write []byte to file (overwrite), returns ?bool
+r = f.write-str(data)                ; Write string to file (overwrite), returns ?no (nil=success, err=failure)
+r = f.write-bytes(data)              ; Write []byte to file (overwrite), returns ?no (nil=success, err=failure)
 ok = f.append(data, n)               ; Append data to file
 ok = f.copy-to(dst-path)             ; Copy file to target path
 ok = f.close()                       ; Close (standard files stdin/stdout/stderr are not closed)
@@ -191,8 +191,8 @@ line = fs.get-line()                ; Read one line from stdin (?str, nil=EOF)
 ; Convenience wrappers (Nolang-implemented in fs.no, call builtins internally)
 content = fs.read-str(path)          ; Read entire file as ?str (nil=empty, err=failure)
 content = fs.read-bytes(path)        ; Read entire file as ?[]byte (nil=empty, err=failure)
-ok = fs.write-str(path, data)        ; Write string to file (overwrite), returns ?bool
-ok = fs.write-bytes(path, data)      ; Write []byte to file (overwrite), returns ?bool
+r = fs.write-str(path, data)         ; Write string to file (overwrite), returns ?no (nil=success, err=failure)
+r = fs.write-bytes(path, data)       ; Write []byte to file (overwrite), returns ?no (nil=success, err=failure)
 
 ; embed: compile-time embedded filesystem (initialized by #{embed='dir/path'})
 ;   #{embed='../frontend/dist'}

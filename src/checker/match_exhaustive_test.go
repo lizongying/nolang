@@ -421,3 +421,40 @@ func TestNonExhaustiveMatchVetMergedSurvivesFilter(t *testing.T) {
 		t.Errorf("match-nonex File = %q, want /repo/main.no (dropped by merged-mode filter?)", found.File)
 	}
 }
+
+// `?no` has no ok payload. A two-arm nil/err match is exhaustive and must not
+// be reported for a declared subject.
+func TestNoOptionMatchWithoutOkArmNotReported(t *testing.T) {
+	src := `f = () () {
+    w ?no = nil
+    v = w: {
+        nil -> 1
+
+        err -> 0
+    }
+    print(v)
+}
+`
+	results := ValidateNonExhaustiveMatch(parseProg(t, src))
+	if n := countMatchNonex(results); n != 0 {
+		t.Fatalf("?no match must not require an ok arm, got %d: %v", n, results)
+	}
+}
+
+// Same rule for a call subject: fs.write-bytes now returns ?no, so nil/err is
+// exhaustive even though the checker cannot see an identifier declaration.
+func TestNoOptionCallMatchWithoutOkArmNotReported(t *testing.T) {
+	src := `f = () () {
+    ok = fs.write-bytes('a', 'b'.to-bytes()): {
+        nil -> 1
+
+        err -> 0
+    }
+    print(ok)
+}
+`
+	results := ValidateNonExhaustiveMatch(parseProg(t, src))
+	if n := countMatchNonex(results); n != 0 {
+		t.Fatalf("?no call match must not require an ok arm, got %d: %v", n, results)
+	}
+}

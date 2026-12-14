@@ -51,12 +51,8 @@ print('pkg-ll-call: produced ' - ll.len-bytes().to-str() - ' bytes of IR')
 ; 先落到磁碟，再交 opt 驗證（避免 opt 讀不到檔、讀到陳舊檔）
 w = fs.write-bytes('/tmp/m5call.ll', ll.to-bytes())
 w: {
-    ok -> {
-        print('pkg-ll-call: wrote /tmp/m5call.ll')
-    }
-
     nil -> {
-        eprint('pkg-ll-call: write-bytes returned nil')
+        print('pkg-ll-call: wrote /tmp/m5call.ll')
     }
 
     err -> {

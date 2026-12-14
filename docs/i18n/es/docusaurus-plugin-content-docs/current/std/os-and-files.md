@@ -113,8 +113,8 @@ line = f.read-line(); lee una línea (?str, nil=EOF o error)
 content = f.read-bytes(); lee todo el archivo como ?[]byte (nil=vacío, err=fallo)
 content = f.read-str(); lee todo el archivo como ?str (nil=vacío, err=fallo)
 written = f.write(data, n); escribe n bytes
-ok = f.write-str(data); escribe una cadena (sobrescribe), devuelve ?bool
-ok = f.write-bytes(data); escribe []byte (sobrescribe), devuelve ?bool
+r = f.write-str(data); escribe una cadena (sobrescribe), devuelve ?no (nil=éxito, err=fallo)
+r = f.write-bytes(data); escribe []byte (sobrescribe), devuelve ?no (nil=éxito, err=fallo)
 ok = f.append(data, n); añade datos
 ok = f.copy-to(dst-path); copia a la ruta de destino
 ok = f.close(); cierra (los archivos estándar stdin/stdout/stderr no se cierran)
@@ -188,8 +188,8 @@ line = fs.get-line(); lee una línea de la entrada estándar (?str, nil=EOF)
 ; funciones envoltorio de conveniencia (implementadas en Nolang en fs.no, llaman a intrínsecos)
 content = fs.read-str(path); lee todo el archivo como ?str (nil=vacío, err=fallo)
 content = fs.read-bytes(path); lee todo el archivo como ?[]byte (nil=vacío, err=fallo)
-ok = fs.write-str(path, data); escribe una cadena al archivo (sobrescribe), devuelve ?bool
-ok = fs.write-bytes(path, data); escribe []byte al archivo (sobrescribe), devuelve ?bool
+r = fs.write-str(path, data); escribe una cadena al archivo (sobrescribe), devuelve ?no (nil=éxito, err=fallo)
+r = fs.write-bytes(path, data); escribe []byte al archivo (sobrescribe), devuelve ?no (nil=éxito, err=fallo)
 
 ; embed: sistema de archivos incrustado en compilación (inicializado por #{embed='dir/path'})
 ;   #{embed='../frontend/dist'}

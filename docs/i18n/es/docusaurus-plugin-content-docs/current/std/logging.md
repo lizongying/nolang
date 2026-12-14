@@ -42,7 +42,7 @@ Por defecto se escribe en la salida de error estándar (fd=2). Se puede cambiar 
 
 ```no
 #{fmt-skip}
-log.open-file(path)                    ; Abrir archivo en modo de adición y establecerlo como destino de salida, devuelve ?bool
+log.open-file(path)                    ; Abrir archivo en modo de adición y establecerlo como destino de salida, devuelve ?no (nil=éxito, err=fallo)
 log.set-output-fd(fd)                  ; Cambiar a un fd personalizado (quien llama se encarga de abrirlo/cerrarlo)
 log.set-writer(w io.writer)            ; Cambiar a un io.writer (usa su fd)
 cur = log.get-output-fd()              ; Devuelve el fd del destino de salida actual

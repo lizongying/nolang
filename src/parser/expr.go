@@ -1659,7 +1659,8 @@ func (p *Parser) parseMatchExprFrom(matched Expression) Expression {
 	// Check option match branch completeness (3 occurrences, keep in sync)
 	// err 對所有 option（含 ?i64 等內建 option）都強制：option 帶 err 變體
 	//（std 的 read-stdin-str 返回 ?str 並 match err -> 即證），不可豁免。
-	if !hasElseArm && (!hasErrArm || !hasNilArm || !hasValArm) {
+	needsValArm := !p.matchedIsNoOption(matched)
+	if !hasElseArm && (!hasErrArm || !hasNilArm || (needsValArm && !hasValArm)) {
 		if p.matchedIsOption(matched) {
 			var missing []string
 			if !hasErrArm {
@@ -1668,7 +1669,7 @@ func (p *Parser) parseMatchExprFrom(matched Expression) Expression {
 			if !hasNilArm {
 				missing = append(missing, "nil")
 			}
-			if !hasValArm {
+			if needsValArm && !hasValArm {
 				missing = append(missing, "ok")
 			}
 			p.saveErrorfFix("u5qmp19f", []DiagnosticFix{{

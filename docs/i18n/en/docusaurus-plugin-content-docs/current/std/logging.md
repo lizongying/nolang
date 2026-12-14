@@ -48,7 +48,7 @@ Logs go to standard error (fd=2) by default. Switch to a file or any `io.writer`
 
 ```no
 #{fmt-skip}
-log.open-file(path)                    ; Open file in append mode and set as target; returns ?bool
+log.open-file(path)                    ; Open file in append mode and set as target; returns ?no (nil=success, err=failure)
 log.set-output-fd(fd)                  ; Switch to a custom fd (caller opens/closes it)
 log.set-writer(w io.writer)            ; Switch to an io.writer (uses its fd)
 cur = log.get-output-fd()              ; Current output-target fd

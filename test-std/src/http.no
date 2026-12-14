@@ -229,7 +229,7 @@ t-dl-resolve = () {
 ; http-write-ok
 ...
 
-; 把 ?bool 折成 bool，並真的落盤
+; 把 fs.write-bytes 的 ?no 結果折成 bool，並真的落盤
 t-write-ok = () {
     data = 'abc'.to-bytes()
     ok = http.http-write-ok(HT, data)

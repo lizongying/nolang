@@ -113,8 +113,8 @@ line = f.read-line(); lit une ligne (?str, nil = EOF ou erreur)
 content = f.read-bytes(); lit tout le fichier comme ?[]byte (nil = vide, err = échec)
 content = f.read-str(); lit tout le fichier comme ?str (nil = vide, err = échec)
 written = f.write(data, n); écrit n octets
-ok = f.write-str(data); écrit une chaîne (écrase), renvoie ?bool
-ok = f.write-bytes(data); écrit un []byte (écrase), renvoie ?bool
+r = f.write-str(data); écrit une chaîne (écrase), renvoie ?no (nil=succès, err=échec)
+r = f.write-bytes(data); écrit un []byte (écrase), renvoie ?no (nil=succès, err=échec)
 ok = f.append(data, n); ajoute des données
 ok = f.copy-to(dst-path); copie vers le chemin cible
 ok = f.close(); ferme (les fichiers standard stdin/stdout/stderr ne sont pas fermés)
@@ -188,8 +188,8 @@ line = fs.get-line(); lit une ligne depuis l'entrée standard (?str, nil = EOF)
 ; Fonctions d'enveloppe pratiques (implémentées en Nolang dans fs.no, appellent les fonctions intégrées en interne)
 content = fs.read-str(path); lit tout le fichier comme ?str (nil = vide, err = échec)
 content = fs.read-bytes(path); lit tout le fichier comme ?[]byte (nil = vide, err = échec)
-ok = fs.write-str(path, data); écrit une chaîne dans le fichier (écrase), renvoie ?bool
-ok = fs.write-bytes(path, data); écrit un []byte dans le fichier (écrase), renvoie ?bool
+r = fs.write-str(path, data); écrit une chaîne dans le fichier (écrase), renvoie ?no (nil=succès, err=échec)
+r = fs.write-bytes(path, data); écrit un []byte dans le fichier (écrase), renvoie ?no (nil=succès, err=échec)
 
 ; embed : système de fichiers intégré à la compilation (initialisé par #{embed='dir/path'})
 ;   #{embed='../frontend/dist'}

@@ -1560,16 +1560,16 @@ http-dl-open = (url str, dest str, depth i64) (ok bool) {
     ok = http-write-ok(dest, data)
 }
 
-; 寫入位元組並把 ?bool 結果折疊為 bool 成功旗標
+; 寫入位元組並把 ?no 結果折疊為 bool 成功旗標
 ; p: 目標檔案路徑
 ; data: 待寫入的位元組（fs.write-bytes 的內容）
-; ok: true=寫入成功（把 ?bool 的 ok 摺疊為 true；nil/err 均為 false）
+; ok: true=寫入成功（把 ?no 的 nil 摺疊為 true；err 為 false）
 ; [http-write-ok](#http.http-write-ok)
 http-write-ok = (p str, data []byte) (ok bool) {
     ok = fs.write-bytes(p, data): {
-        ok -> it
+        nil -> true
 
-        -> _
+        err -> false
     }
 }
 

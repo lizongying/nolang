@@ -155,10 +155,10 @@ cond -> {
   「option-as-i1」codegen crash —— v0.3.3 正是因此把整條規則 revert
   （`8a8ecb59`）；2026-11-15 改成「正向確證才化簡」後恢復，不再用
   「查不到 `?T` 就當值」的反向推論。同日起 `no fmt` / LSP 也會注入跨模組
-  簽名，`fs.write-str(...)`（`?bool`）這類 option 回傳**看得見**，由 option
+  簽名，`fs.write-str(...)`（`?no`）這類 option 回傳**看得見**，由 option
   硬閘門擋下，而不是靠「看不到型別」。option 是**獨立硬閘門**
   （`boolOperandIsOptionTyped`），先於 bool 值證據判定，因此不論型別標註
-  是否留在原始檔都不化簡：`ok ?bool = fs.write-str(...)` 與
+  是否留在原始檔都不化簡：`ok ?no = fs.write-str(...)` 與
   `ok = fs.write-str(...)` 兩種寫法都保留比較。`no fmt` 依既有規範
   （`fixRedundantTypeSource`）移除冗餘型別標註是**正確行為**，不要為了
   保住 option 判定去關閉這道移除。回歸測試：`src/fmt/bool_comparison_test.go`、

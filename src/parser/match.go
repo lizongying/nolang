@@ -26,6 +26,22 @@ func (p *Parser) matchedIsOption(matched Expression) bool {
 	return false // 未知變數預設不觸發完整性檢查
 }
 
+// matchedIsNoOption reports whether the match subject is `?no`. `?no` has no
+// ok payload — only nil (success) and err(failure) exist — so its matches need
+// just those two arms. Without this helper the generic three-variant rule
+// demands an `ok ->` arm for a branch no value can ever take.
+func (p *Parser) matchedIsNoOption(matched Expression) bool {
+	if matched == nil {
+		return false
+	}
+	ident, ok := matched.(*Identifier)
+	if !ok {
+		return false
+	}
+	t, ok := p.sem.FuncVarType(p.curFuncName, ident.Value)
+	return ok && t == "?no"
+}
+
 // unionTable 回傳「union 別名名 → 直接成員型別名」查表。
 //
 // 登記點是 parse 期的 *Parser.unionMembers（type.go 的 parseTypeAlias），而
@@ -702,7 +718,8 @@ func (p *Parser) parseBareMatchExpr() Expression {
 	}
 	// Check option match branch completeness (3 occurrences, keep in sync)
 	// 裸 match（無主語，guard 形式）經 matchedIsOption(nil) 恆為 false，不觸發檢查。
-	if !hasElseArm && (!hasErrArm || !hasNilArm || !hasValArm) {
+	needsValArm := !p.matchedIsNoOption(nil)
+	if !hasElseArm && (!hasErrArm || !hasNilArm || (needsValArm && !hasValArm)) {
 		if p.matchedIsOption(nil) {
 			var missing []string
 			if !hasErrArm {
@@ -711,7 +728,7 @@ func (p *Parser) parseBareMatchExpr() Expression {
 			if !hasNilArm {
 				missing = append(missing, "nil")
 			}
-			if !hasValArm {
+			if needsValArm && !hasValArm {
 				missing = append(missing, "ok")
 			}
 			p.saveErrorf("xpp5i92s", "line %d, column %d: option match must handle all branches: err, nil, ok (missing: %s)",

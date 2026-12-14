@@ -336,7 +336,7 @@ func (f *formatter) boolOperandIsKnownValue(e parser.Expression) bool {
 // table ever gains new bool evidence, a `?T` sighting still wins.
 //
 // `no fmt` removes redundant type annotations (fixRedundantTypeSource) before
-// formatting, so `ok ?bool = fs.write-str(...)` may arrive here as
+// formatting, so `ok ?no = fs.write-str(...)` may arrive here as
 // `ok = fs.write-str(...)`. That is fine and intentional: with the annotation
 // gone the operand is unknown without a config, or classified as option from
 // the injected signature with one — both keep the comparison. Both spellings
@@ -389,7 +389,7 @@ func (f *formatter) boolOperandIsOptionTyped(e parser.Expression) bool {
 // from sem.ExternFuncSigs / ExternMethodSigs join that table — see
 // bool_extern.go. Everything still unproven is unknown and deliberately left
 // alone: "known simplifies, unknown does not" holds in both modes. A std call
-// such as `ok = fs.write-str(...)` returns ?bool, so classify marks it option
+// such as `ok = fs.write-str(...)` returns ?no, so classify marks it option
 // and the hard gate keeps the comparison verbatim either way.
 //
 // `unknown` is a one-way downgrade: the same variable name may be a bool in

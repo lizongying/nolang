@@ -84,15 +84,15 @@ str.byte = (i i64) (c ?byte) {
 ; （funcargs.go 的 `?` 跳過）；若為純 i64/char 則在呼叫端以遮罩 `& 255` 窄化。
 ; 這與 src/builtin/str.go 的 BuiltinMethodList 條目一致（裸名註冊，故同時覆蓋 str/txt）。
 ;
-; 回傳 ?bool（可失敗）：越界（i < 0 或 i >= 實體容量 cap）時回傳 nil 並**跳過寫入**，
-; 成功回傳 some(true)。邊界以 %str-long 的 cap（實體容量）為準而非 len，故「先填緩衝
-; 再 set len」的構建程式照舊可用。呼叫端以裸陳述丟棄 ?bool 合法（optunuse 只管綁定名）。
+; 回傳 ?no（可失敗）：越界（i < 0 或 i >= 實體容量 cap）時回傳 err 並**跳過寫入**，
+; 成功回傳 nil。邊界以 %str-long 的 cap（實體容量）為準而非 len，故「先填緩衝
+; 再 set len」的構建程式照舊可用。呼叫端以裸陳述丟棄 ?no 合法（optunuse 只管綁定名）。
 ; i: 位元組下標
 ; b: 寫入的位元組值
-; ok: ok=true=寫入成功, nil=i 越界（跳過寫入）
+; ok: nil=寫入成功, err=i 越界（跳過寫入）
 ; [_set-byte](#str._set-byte)
 #{buildin}
-str._set-byte = (i i64, b byte) (ok ?bool) {
+str._set-byte = (i i64, b byte) (ok ?no) {
 }
 
 ; 註：`str.eq(b, n)` 不在本檔案宣告 —— 它是 src/builtin/str.go 註冊的編譯器內建

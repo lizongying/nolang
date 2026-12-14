@@ -251,15 +251,15 @@ num-of = (o ?i64) (v i64) {
     }
 }
 
-; ?bool 解包：ok 回 1，其餘回 0
-; o: 待解包的可選布林
-; v: 1=ok, 0=其他
-yes-of = (o ?bool) (v i64) {
+; ?no 解包：nil（成功）回 1，err（失敗）回 0
+; o: 待解包的 ?no 結果
+; v: 1=nil 成功, 0=err 失敗
+ok-of = (o ?no) (v i64) {
     v = 0
     v = o: {
-        ok -> 1
+        nil -> 1
 
-        -> 0
+        err -> 0
     }
 }
 
@@ -337,10 +337,10 @@ t-file-bytes = () {
 
 t-str-bytes-io = () {
     fs.remove(F2)
-    runner.eq(yes-of(fs.write-str(F2, 'abc')), 1, 'write-str 成功回 ok')
+    runner.eq(ok-of(fs.write-str(F2, 'abc')), 1, 'write-str 成功回 nil')
     runner.is-true(str-of(fs.read-str(F2)).eq-full('abc'), 'read-str 讀回 abc')
-    runner.eq(yes-of(fs.write-bytes(F2, 'xy'.to-bytes())), 1, 'write-bytes 成功回 ok')
-    runner.eq(bytes-of(fs.read-bytes(F2)), 1, 'read-bytes 成功回 ok')
+    runner.eq(ok-of(fs.write-bytes(F2, 'xy'.to-bytes())), 1, 'write-bytes 成功回 nil')
+    runner.eq(bytes-of(fs.read-bytes(F2)), 1, 'read-bytes 成功回 nil')
     runner.eq(bytes-len(fs.read-bytes(F2)), 2, 'read-bytes 長度 2')
 
     ; 不存在的檔案
@@ -428,8 +428,8 @@ t-file-methods = () {
         nil -> _
 
         -> {
-            runner.eq(yes-of(it.write-str('l1\nl2\n')), 1, 'file.write-str')
-            runner.eq(yes-of(it.write-bytes('l3\n'.to-bytes())), 1, 'file.write-bytes')
+            runner.eq(ok-of(it.write-str('l1\nl2\n')), 1, 'file.write-str')
+            runner.eq(ok-of(it.write-bytes('l3\n'.to-bytes())), 1, 'file.write-bytes')
             it.close()
         }
     }

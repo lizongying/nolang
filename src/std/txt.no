@@ -84,16 +84,16 @@ txt.byte = (i i64) (c ?byte) {
 ; 放過（funcargs.go 的 `?` 跳過）；若為純 i64/char（如 bv、hex-table[..] 的 char）則在
 ; 呼叫端以位元運算遮罩 `& 255` 窄化。與 src/builtin/str.go 條目一致（裸名註冊）。
 ;
-; 回傳 ?bool（可失敗）：越界（i < 0 或 i >= 255 實體容量）時回傳 nil 並**跳過寫入**，
-; 成功回傳 some(true)。邊界以「實體容量」（txt 為固定 255 位元組緩衝區）為準，而非
+; 回傳 ?no（可失敗）：越界（i < 0 或 i >= 255 實體容量）時回傳 err 並**跳過寫入**，
+; 成功回傳 nil。邊界以「實體容量」（txt 為固定 255 位元組緩衝區）為準，而非
 ; len，因此「先填緩衝再 set len」的構建程式（fill / from-str / to-hex / join）照舊可用。
-; 呼叫端以裸陳述丟棄 ?bool 是合法的（optunuse 只針對已綁定的名稱）。
+; 呼叫端以裸陳述丟棄 ?no 是合法的（optunuse 只針對已綁定的名稱）。
 ; i: 位元組下標
 ; b: 寫入的位元組值
-; ok: ok=true=寫入成功, nil=i 越界（跳過寫入）
+; ok: nil=寫入成功, err=i 越界（跳過寫入）
 ; [_set-byte](#txt._set-byte)
 #{buildin}
-txt._set-byte = (i i64, b byte) (ok ?bool) {
+txt._set-byte = (i i64, b byte) (ok ?no) {
 }
 
 ; 比較兩個 txt 是否相等

@@ -21,8 +21,8 @@
 ; 期望值從哪來
 ...
 
-CK-SIG-N-FUNC = 964
-CK-SIG-N-METHOD = 2694
+CK-SIG-N-FUNC = 962
+CK-SIG-N-METHOD = 2696
 CK-SIG-N-SFIELD = 773
 CK-SIG-N-ALIAS = 1
 CK-SIG-N-STRUCTMOD = 106
@@ -77,7 +77,7 @@ test-find-func = (t ck-sig) {
     runner.str-eq(ck-sig.ck-sig-str-at(t.fr, i), 'i64', '[]byte.index results=i64')
 
     ; ⚠️ 末鍵索引 = 表規模 - 1，兩者必須同步（CK-SIG-N-FUNC / N-METHOD 一變，
-    ;    這兩條就要跟著改，否則紅在「查找錯」的假象上）。887 / 2621 是舊表殘留值。
+    ;    這兩條就要跟著改，否則紅在「查找錯」的假象上）。887 / 2621 / 964 / 2694 都是舊表殘留值。
     runner.eq(ck-sig.ck-sig-find-func(t, 'zstd.decompress'), CK-SIG-N-FUNC - 1, 'last key hit')
     j = ck-sig.ck-sig-find-func(t, 'fs.read-bytes')
     runner.eq(j >= 0, 1, 'fs.read-bytes hit')

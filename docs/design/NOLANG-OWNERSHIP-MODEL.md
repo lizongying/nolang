@@ -399,6 +399,7 @@ worklist <- 所有值
 | descriptor header 宽度 | **已落地静态保证（C3 续）**：`ValidateDescriptorIR` 接 `emitLLVM()` 硬门禁（`r6-descriptor-header`）。原「无法接入、会误拒 `emitArithErrBox`」判断被推翻：误拒源于 `emitArithErrBox` 漏 `%str-long` 早退分支（真 bug，已修），非 lint 缺陷 | 110 语料 IR 零 finding（6 个触发 err box 走合法 `%err_err`）；55 档编译 0 误拒；5 条 lint/接线测试 + `div_zero_guard` 显式断言 |
 | 反向左端排他切片 | **已修（R14）**：旧 `sliceForward()` 误标 zero-copy view，越界读；`sliceIsForward()` 用原始 `hi` 判方向、排他左端自行 +1 | ASan 从稳定 overflow 转全绿；14 条边界测试 |
 | `[N]str` 结果参数零初始化 | 探针未复现，按「读未初始化内存」对待 | `tmp/audit-result-param-str.no` rc=0；症状随栈布局漂移 |
+| **borrow-release / deep-free 元素析构责任缺口** | **已修（方案 A，本地未发布）**：`emitRelease` 仍用 shallow `@vec_free`，但会活过 owner drop 的 `OpGetField` 读点被 `demoteOutlivingBorrowReleases` 改成 owned deep copy；owner 的 drop 始终看到 `rc==1`，元素析构回到唯一 owner。早期 E2（让 release 直接 deep）触发 UAF，已回退 | nodb 5000 query：685,000 B / 25,000 allocs → **0 / 0**；隔离实验、边界与验证矩阵见 `docs/design/borrow-release-deepfree.md` §5/§7 |
 
 ### 4.4 引用计数的操作纪律
 
@@ -417,6 +418,7 @@ worklist <- 所有值
 | `MovesArg`（字段赋值是否消耗 RHS） | `SetFieldConsumesRHS` | `obj.field = v` 与 `lowerStructLit` 两处调用点 |
 | 调用点能否借出输出槽 | `Inst.BorrowOutSlots`（hir2mir 写，四类回退之后为空） | `EmitCallMultiBorrowed` / `EmitCallMulti`（codegen）与 `reportUnborrowableRead`（I8 诊断）——**同读一值**，故「报了错却借到了」不可能 |
 | option 载荷 inline / boxed | `optLayoutOfPayload`（`layout.go`，按 sizeof+align 与阈值一次定死） | 读侧 `optPayloadAddrAs` / `optionBoxTags`；写侧**所有**生产者必须走 `optStoreValuePayload`，不得直接 `optStoreInlinePayload`（`?i128` 是 16 字节/16 对齐 ⇒ boxed，内联存 16 字节会写穿 8 字节载荷区） |
+| `%vec` 元素的**析构责任** | `vecDeepFree` 的 rc 分支：rc>1 只减计数，把元素析构交给「rc 归零的那次 free」；`Inst.DemotedBorrow` 由 `demoteOutlivingBorrowReleases` 写入 | `emitRelease` 仍是 shallow `@vec_free`，但标记点改走 `emitDrop`；`emitGetField` 同标记点 deep clone；`isBorrowRead` 读回标记。三处必须同步，详见 `borrow-release-deepfree.md` §7。当前仅覆盖同 block 的 `OpGetField` |
 
 任两处不一致的失败模式是 **double free**（不是泄漏）。`optCopySource` 直接读 `inst.Dst` / `Args[0]`
 但硬约束 `len(Args)==1`（fresh-value 形态），双参数形态自动跳过，非旁路口。

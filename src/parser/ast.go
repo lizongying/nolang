@@ -364,6 +364,10 @@ func posFromToken(t lexer.Token) lexer.Position {
 var (
 	TypeByte = &NamedType{Value: "byte"}
 	TypeBool = &NamedType{Value: "bool"}
+	// TypeNo is the uninhabited type. It is only legal as an option payload
+	// (`?no`), never as a value/param/result type; builtin registrations use it
+	// to declare error-channel results (nil = success, err(...) = failure).
+	TypeNo   = &NamedType{Value: "no"}
 	TypeChar = &NamedType{Value: "char"}
 	TypeStr  = &NamedType{Value: "str"}
 	TypeTxt  = &NamedType{Value: "txt"}

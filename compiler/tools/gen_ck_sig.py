@@ -188,9 +188,11 @@ def chunked_fill(name, pairs, idx, label, chunk=None):
     ck-sig.new 裡該列初始為 `[]`，容量由字面量給。
     """
     lines = [f"ck-sig-fill-{name} = (t ck-sig) {{", f"    t.{label} = ["]
-    for pi, p in enumerate(pairs):
-        tail = "," if pi + 1 < len(pairs) else ""
-        lines.append(f"        '{esc(p[idx])}'{tail}")
+    for p in pairs:
+        # Trailing comma on every element (including the last): `no fmt`
+        # normalises multi-line list literals this way, so emitting it here
+        # keeps a regenerated ck-sig.no at a formatter fixed point.
+        lines.append(f"        '{esc(p[idx])}',")
     lines.append("    ]")
     lines.append("}")
     lines.append("")
@@ -304,7 +306,9 @@ def main():
 
     out.append("; ── 表构造（首块字面量整賦＋余块 push 链，仿 asp.no strs/tape 形制）──")
     out.append("")
-    new_body = ["ck-sig.new = () (t ck-sig) {", "    t = ck-sig {", ]
+    # ⚠️ `ck-sig{` 必须紧贴：`ck-sig {` 会被解析成另一類結構，
+    # 讓後續 bsearch 函式的 ?i64 推斷失效（ck-sig-test.no 實測 4 × 15w45dqk）。
+    new_body = ["ck-sig.new = () (t ck-sig) {", "    t = ck-sig{", ]
     for col in ("fk", "fp", "fr", "mk", "mp", "mr", "sfk", "sft", "alk", "alt",
                 "smk", "smt", "evk", "evt", "mok", "moo", "bk", "bv", "bo"):
         new_body.append(f"        {col}: []")
@@ -362,10 +366,12 @@ ck-sig-lt = (a str, b str) (lt i64) {
         ob = b.byte(i)
         ca = oa: {
             ok -> it
+
             -> 0
         }
         cb = ob: {
             ok -> it
+
             -> 0
         }
         ca < cb -> {
@@ -463,8 +469,50 @@ ck-sig-types = (s str) (r []str) {
         r = s.split(',')
     }
 }
-""")
-    open(os.path.join(root, OUT_FILE), "w").write("\n".join(out) + "\n")
+""".lstrip("\n"))
+    # The lookup-layer template above is intentionally the plain (pre-fix)
+    # form; HEAD's committed ck-sig.no carries hand-applied option unwraps
+    # that keep the self-host checker happy. Re-applying them here means a
+    # regeneration never silently regresses ck-sig-test.no with 15w45dqk.
+    text = "\n".join(out).rstrip("\n") + "\n"
+    patches = [
+        (
+            "        i = i + 1\n",
+            "\n        ; 溢位不可能（n 是位元組長度差，每輪只 +1）；i64 算術恆為 ?i64，\n"
+            "        ; 故必須經 match 顯式解包——舊寫法 `i = i + 1` 是 15w45dqk 硬錯誤。\n"
+            "        nxt = i + 1\n"
+            "        i = nxt: {\n"
+            "            ok -> it\n"
+            "\n"
+            "            -> i\n"
+            "        }\n",
+        ),
+        (
+            "        mid = lo + ((hi - lo) / 2)\n",
+            "\n        ; 半徑遠小於 i64 上限，溢位不可能；但 i64 算術恆為 ?i64，\n"
+            "        ; 必須顯式解包，否則 mid 是 ?i64，下游 hi = mid / idx = mid 全報 15w45dqk。\n"
+            "        msum = lo + ((hi - lo) / 2)\n"
+            "        mid = msum: {\n"
+            "            ok -> it\n"
+            "\n"
+            "            -> lo\n"
+            "        }\n",
+        ),
+        (
+            "            lo = mid + 1\n",
+            "            lsum = mid + 1\n"
+            "            lo = lsum: {\n"
+            "                ok -> it\n"
+            "\n"
+            "                -> lo\n"
+            "            }\n",
+        ),
+    ]
+    for old, new in patches:
+        if text.count(old) != 1:
+            sys.exit(f"gen_ck_sig: option-unwrap patch anchor {old!r} count={text.count(old)}")
+        text = text.replace(old, new)
+    open(os.path.join(root, OUT_FILE), "w").write(text)
     print(f"wrote {OUT_FILE}: funcs={len(t['funcs'])} methods={len(t['methods'])} "
           f"struct-fields={len(t['struct_fields'])} aliases={len(t['aliases'])} "
           f"struct-mod={len(t['struct_mod'])} enums={len(t['enum_variants'])} "

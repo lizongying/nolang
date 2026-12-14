@@ -5,8 +5,10 @@ import "github.com/lizongying/nolang/parser"
 func init() {
 	byteSlice := &parser.SliceType{Elem: parser.TypeByte}
 	optionFd := &parser.NullableType{Type: parser.TypeFd}
-	optionBool := &parser.NullableType{Type: parser.TypeBool}
 	optionI64 := &parser.NullableType{Type: parser.TypeI64}
+	// The seven flag-style raw builtins return ?no: nil = success, err(...) =
+	// failure. There is no ok payload to set or read on the success path.
+	optionNo := &parser.NullableType{Type: parser.TypeNo}
 
 	BuiltinMethodList = append(BuiltinMethodList,
 		BuiltinMethod{
@@ -21,8 +23,8 @@ func init() {
 			ReceiverType: ReceiverGlobal,
 			MethodName:   "raw-close",
 			Params:       []parser.Type{parser.TypeFd},
-			Return:       []parser.Type{optionBool},
-			Doc:          "Close a raw VFS descriptor (?bool)",
+			Return:       []parser.Type{optionNo},
+			Doc:          "Close a raw VFS descriptor (?no)",
 			ForwardFunc:  "raw-close",
 		},
 		BuiltinMethod{
@@ -53,8 +55,8 @@ func init() {
 			ReceiverType: ReceiverGlobal,
 			MethodName:   "raw-ftruncate",
 			Params:       []parser.Type{parser.TypeFd, parser.TypeI64},
-			Return:       []parser.Type{optionBool},
-			Doc:          "Truncate or extend a raw file (?bool)",
+			Return:       []parser.Type{optionNo},
+			Doc:          "Truncate or extend a raw file (?no)",
 			ForwardFunc:  "raw-ftruncate",
 		},
 		BuiltinMethod{
@@ -69,40 +71,40 @@ func init() {
 			ReceiverType: ReceiverGlobal,
 			MethodName:   "raw-fsync",
 			Params:       []parser.Type{parser.TypeFd},
-			Return:       []parser.Type{optionBool},
-			Doc:          "Durably flush a raw file (?bool)",
+			Return:       []parser.Type{optionNo},
+			Doc:          "Durably flush a raw file (?no)",
 			ForwardFunc:  "raw-fsync",
 		},
 		BuiltinMethod{
 			ReceiverType: ReceiverGlobal,
 			MethodName:   "raw-fdatasync",
 			Params:       []parser.Type{parser.TypeFd},
-			Return:       []parser.Type{optionBool},
-			Doc:          "Durably flush raw file data (?bool)",
+			Return:       []parser.Type{optionNo},
+			Doc:          "Durably flush raw file data (?no)",
 			ForwardFunc:  "raw-fdatasync",
 		},
 		BuiltinMethod{
 			ReceiverType: ReceiverGlobal,
 			MethodName:   "raw-sync-dir",
 			Params:       []parser.Type{parser.TypeStr},
-			Return:       []parser.Type{optionBool},
-			Doc:          "Durably flush directory entries when supported (?bool)",
+			Return:       []parser.Type{optionNo},
+			Doc:          "Durably flush directory entries when supported (?no)",
 			ForwardFunc:  "raw-sync-dir",
 		},
 		BuiltinMethod{
 			ReceiverType: ReceiverGlobal,
 			MethodName:   "raw-lock-range",
 			Params:       []parser.Type{parser.TypeFd, parser.TypeI64, parser.TypeI64, parser.TypeI64, parser.TypeBool},
-			Return:       []parser.Type{optionBool},
-			Doc:          "Acquire a raw byte-range lock (?bool)",
+			Return:       []parser.Type{optionNo},
+			Doc:          "Acquire a raw byte-range lock (?no)",
 			ForwardFunc:  "raw-lock-range",
 		},
 		BuiltinMethod{
 			ReceiverType: ReceiverGlobal,
 			MethodName:   "raw-unlock-range",
 			Params:       []parser.Type{parser.TypeFd, parser.TypeI64, parser.TypeI64},
-			Return:       []parser.Type{optionBool},
-			Doc:          "Release a raw byte-range lock (?bool)",
+			Return:       []parser.Type{optionNo},
+			Doc:          "Release a raw byte-range lock (?no)",
 			ForwardFunc:  "raw-unlock-range",
 		},
 		BuiltinMethod{

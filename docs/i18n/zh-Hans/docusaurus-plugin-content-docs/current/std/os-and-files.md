@@ -113,8 +113,8 @@ line = f.read-line(); 读取一行（?str, nil=EOF 或错误）
 content = f.read-bytes(); 读取整个档案为 ?[]byte（nil=空, err=失败）
 content = f.read-str(); 读取整个档案为 ?str（nil=空, err=失败）
 written = f.write(data, n); 写入 n 位元组
-ok = f.write-str(data); 写入字串（覆写），返回 ?bool
-ok = f.write-bytes(data); 写入 []byte（覆写），返回 ?bool
+r = f.write-str(data); 写入字串（覆写），返回 ?no（nil=成功，err=失败）
+r = f.write-bytes(data); 写入 []byte（覆写），返回 ?no（nil=成功，err=失败）
 ok = f.append(data, n); 追加资料
 ok = f.copy-to(dst-path); 复制到目标路径
 ok = f.close(); 关闭（标准档案 stdin/stdout/stderr 不关闭）
@@ -188,8 +188,8 @@ line = fs.get-line(); 从标准输入读取一行（?str, nil=EOF）
 ; 便捷封装函数（Nolang 实作于 fs.no，内部呼叫内建函数）
 content = fs.read-str(path); 读取整个档案为 ?str（nil=空, err=失败）
 content = fs.read-bytes(path); 读取整个档案为 ?[]byte（nil=空, err=失败）
-ok = fs.write-str(path, data); 写入字串到档案（覆写），返回 ?bool
-ok = fs.write-bytes(path, data); 写入 []byte 到档案（覆写），返回 ?bool
+r = fs.write-str(path, data); 写入字串到档案（覆写），返回 ?no（nil=成功，err=失败）
+r = fs.write-bytes(path, data); 写入 []byte 到档案（覆写），返回 ?no（nil=成功，err=失败）
 
 ; embed: 编译期嵌入的档案系统（由 #{embed='dir/path'} 初始化）
 ;   #{embed='../frontend/dist'}

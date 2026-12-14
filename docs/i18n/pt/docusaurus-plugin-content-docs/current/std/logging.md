@@ -44,7 +44,7 @@ Por predefinição, os registos vão para a saída de erro padrão (fd=2). Podes
 
 ```no
 #{fmt-skip}
-log.open-file(path)                    ; abre o ficheiro em modo de acrescentar e define como destino, retorna ?bool
+log.open-file(path)                    ; abre o ficheiro em modo de acrescentar e define como destino, retorna ?no (nil=êxito, err=falha)
 log.set-output-fd(fd)                  ; muda para um fd personalizado (o chamador abre/fecha)
 log.set-writer(w io.writer)            ; muda para um io.writer (usa o seu fd)
 cur = log.get-output-fd()              ; retorna o fd do destino de saída atual

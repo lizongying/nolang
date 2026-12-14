@@ -113,8 +113,8 @@ line = f.read-line(); прочитать строку (?str, nil = EOF или о
 content = f.read-bytes(); прочитать весь файл как ?[]byte (nil = пусто, err = ошибка)
 content = f.read-str(); прочитать весь файл как ?str (nil = пусто, err = ошибка)
 written = f.write(data, n); записать n байт
-ok = f.write-str(data); записать строку (перезапись), возвращает ?bool
-ok = f.write-bytes(data); записать []byte (перезапись), возвращает ?bool
+r = f.write-str(data); записать строку (перезапись), возвращает ?no (nil=успех, err=ошибка)
+r = f.write-bytes(data); записать []byte (перезапись), возвращает ?no (nil=успех, err=ошибка)
 ok = f.append(data, n); добавить данные
 ok = f.copy-to(dst-path); скопировать в целевой путь
 ok = f.close(); закрыть (стандартные файлы stdin/stdout/stderr не закрываются)
@@ -188,8 +188,8 @@ line = fs.get-line(); прочитать строку из стандартно�
 ; Удобные обёртки (реализованы на Nolang в fs.no, внутри вызывают встроенные функции)
 content = fs.read-str(path); прочитать весь файл как ?str (nil = пусто, err = ошибка)
 content = fs.read-bytes(path); прочитать весь файл как ?[]byte (nil = пусто, err = ошибка)
-ok = fs.write-str(path, data); записать строку в файл (перезапись), возвращает ?bool
-ok = fs.write-bytes(path, data); записать []byte в файл (перезапись), возвращает ?bool
+r = fs.write-str(path, data); записать строку в файл (перезапись), возвращает ?no (nil=успех, err=ошибка)
+r = fs.write-bytes(path, data); записать []byte в файл (перезапись), возвращает ?no (nil=успех, err=ошибка)
 
 ; embed: встроенная на этапе компиляции файловая система (инициализируется через #{embed='dir/path'})
 ;   #{embed='../frontend/dist'}

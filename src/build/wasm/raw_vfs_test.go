@@ -157,11 +157,9 @@ opened: {
 
             err -> print(-2)
         }
-        truncated ?bool = raw.raw-ftruncate(fd, 5)
+        truncated ?no = raw.raw-ftruncate(fd, 5)
         truncated: {
-            ok -> print(it)
-
-            nil -> print(-1)
+            nil -> print(1)
 
             err -> print(-2)
         }
@@ -173,51 +171,39 @@ opened: {
 
             err -> print(-2)
         }
-        synced ?bool = raw.raw-fsync(fd)
+        synced ?no = raw.raw-fsync(fd)
         synced: {
-            ok -> print(it)
-
-            nil -> print(-1)
+            nil -> print(1)
 
             err -> print(-2)
         }
-        data-synced ?bool = raw.raw-fdatasync(fd)
+        data-synced ?no = raw.raw-fdatasync(fd)
         data-synced: {
-            ok -> print(it)
-
-            nil -> print(-1)
+            nil -> print(1)
 
             err -> print(-2)
         }
-        dir-synced ?bool = raw.raw-sync-dir('.')
+        dir-synced ?no = raw.raw-sync-dir('.')
         dir-synced: {
-            ok -> print(it)
-
-            nil -> print(-1)
+            nil -> print(1)
 
             err -> print(-2)
         }
-        locked ?bool = raw.raw-lock-range(fd, 0, 4, raw.RAW-LOCK-EXCLUSIVE, true)
+        locked ?no = raw.raw-lock-range(fd, 0, 4, raw.RAW-LOCK-EXCLUSIVE, true)
         locked: {
-            ok -> print(it)
-
-            nil -> print(-1)
+            nil -> print(1)
 
             err -> print(-2)
         }
-        unlocked ?bool = raw.raw-unlock-range(fd, 0, 4)
+        unlocked ?no = raw.raw-unlock-range(fd, 0, 4)
         unlocked: {
-            ok -> print(it)
-
-            nil -> print(-1)
+            nil -> print(1)
 
             err -> print(-2)
         }
-        closed ?bool = raw.raw-close(fd)
+        closed ?no = raw.raw-close(fd)
         closed: {
-            ok -> print(it)
-
-            nil -> print(-1)
+            nil -> print(1)
 
             err -> print(-2)
         }
@@ -240,8 +226,8 @@ missing: {
 	out := runRawVFSNode(t, mod, "supported")
 	want := strings.Join([]string{
 		"255", "31", "0", "1", "2", "1", "2", "255",
-		"10", "0", "3", "3", "65", "66", "67", "3", "true", "5",
-		"true", "true", "true", "true", "true", "true", "1", "",
+		"10", "0", "3", "3", "65", "66", "67", "3", "1", "5",
+		"1", "1", "1", "1", "1", "1", "1", "",
 	}, "\n")
 	if out != want {
 		t.Fatalf("stdout =\n%s\nwant:\n%s", out, want)

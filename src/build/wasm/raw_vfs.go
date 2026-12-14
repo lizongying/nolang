@@ -183,7 +183,8 @@ func (g *Generator) emitRawVFSCall(sb *bytes.Buffer, ce *parser.CallExpression, 
 
 	// Raw options use a 16-byte record: i32 tag at +0, i64 payload at +8.
 	// Host value results are nonnegative on success. Boolean hosts return
-	// positive on success and zero/negative on failure.
+	// positive on success and zero/negative on failure; those seven builtins
+	// now return ?no (nil=success tag 1, err=failure tag 2).
 	resultIdx := g.addLocal(g.uniqueLocal("$raw.result"), I64)
 	sb.WriteByte(OpLocalSet)
 	writeU32LEB(sb, uint32(resultIdx))
@@ -204,7 +205,12 @@ func (g *Generator) emitRawVFSCall(sb *bytes.Buffer, ce *parser.CallExpression, 
 	} else {
 		sb.WriteByte(OpI64GeS)
 	}
-	sb.WriteByte(OpI32Eqz) // success -> tag 0, failure -> tag 1
+	sb.WriteByte(OpI32Eqz) // success -> 0, failure -> 1
+	if spec.boolean {
+		// ?no: nil (tag 1) on success, err (tag 2) on failure.
+		writeI32ConstU(sb, 1)
+		sb.WriteByte(OpI32Add)
+	}
 	g.emitI32Store(sb)
 
 	sb.WriteByte(OpLocalGet)

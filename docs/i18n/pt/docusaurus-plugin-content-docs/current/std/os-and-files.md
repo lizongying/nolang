@@ -113,8 +113,8 @@ line = f.read-line(); lê uma linha (?str, nil=EOF ou erro)
 content = f.read-bytes(); lê o ficheiro inteiro como ?[]byte (nil=vazio, err=falha)
 content = f.read-str(); lê o ficheiro inteiro como ?str (nil=vazio, err=falha)
 written = f.write(data, n); escreve n bytes
-ok = f.write-str(data); escreve cadeia (sobrescreve), devolve ?bool
-ok = f.write-bytes(data); escreve []byte (sobrescreve), devolve ?bool
+r = f.write-str(data); escreve cadeia (sobrescreve), devolve ?no (nil=êxito, err=falha)
+r = f.write-bytes(data); escreve []byte (sobrescreve), devolve ?no (nil=êxito, err=falha)
 ok = f.append(data, n); acrescenta dados
 ok = f.copy-to(dst-path); copia para o caminho de destino
 ok = f.close(); fecha (os ficheiros padrão stdin/stdout/stderr não são fechados)
@@ -188,8 +188,8 @@ line = fs.get-line(); lê uma linha da entrada padrão (?str, nil=EOF)
 ; Funções de conveniência (implementadas em Nolang em fs.no, chamam internamente as builtin)
 content = fs.read-str(path); lê o ficheiro inteiro como ?str (nil=vazio, err=falha)
 content = fs.read-bytes(path); lê o ficheiro inteiro como ?[]byte (nil=vazio, err=falha)
-ok = fs.write-str(path, data); escreve cadeia no ficheiro (sobrescreve), devolve ?bool
-ok = fs.write-bytes(path, data); escreve []byte no ficheiro (sobrescreve), devolve ?bool
+r = fs.write-str(path, data); escreve cadeia no ficheiro (sobrescreve), devolve ?no (nil=êxito, err=falha)
+r = fs.write-bytes(path, data); escreve []byte no ficheiro (sobrescreve), devolve ?no (nil=êxito, err=falha)
 
 ; embed: sistema de ficheiros incorporado em tempo de compilação (inicializado por #{embed='dir/path'})
 ;   #{embed='../frontend/dist'}

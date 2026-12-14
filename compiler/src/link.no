@@ -10,7 +10,7 @@
 ;    DR-2 口徑不變：唯一外部呼叫是 clang，IR 文本餵 `-x ir -O2`，
 ;    不實作 ISel / obj writer / linker，`opt -passes=verify` 只作離線門禁不進驅動。
 ;
-; ⚠️ `fs.write-bytes` 回 `?bool`，必須三臂顯式處理（§2.2.6）；
+; ⚠️ `fs.write-bytes` 回 `?no`：nil=成功、err=失敗，必須兩臂顯式處理；
 ;    `ok` 是 out-param，函式開頭必須先寫 false（Nolang 不保證零初始化）。
 ; ⚠️ 名稱紀律（§2.2.8／drv.no 檔頭）：本函式在模組內用**裸名** `compile`，
 ;    呼叫端寫 `link.compile(...)`（模組形式導入 `# /compiler/src/link`）。
@@ -27,9 +27,7 @@ compile = (ll str, out str) (ok bool) {
     w = fs.write-bytes(llpath, ll.to-bytes())
     good = false
     w: {
-        ok(y) -> good = true
-
-        nil -> eprint('noc: cannot write ' - llpath)
+        nil -> good = true
 
         err(e) -> eprint('noc: cannot write ' - llpath - ': ' - e)
     }

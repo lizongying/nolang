@@ -1549,6 +1549,18 @@ type Inst struct {
 	// so for those the RHS still owns its buffer and must be dropped. Claiming
 	// otherwise leaked one buffer per assignment.
 	MovesArg bool
+	// DemotedBorrow marks a borrow-read site whose borrow would OUTLIVE the
+	// owner's drop. The site is demoted to an owned deep copy: emitGetField
+	// clones instead of aliasing, emitRetain skips the now-meaningless +1,
+	// and emitRelease lowers as a deep drop. Without this mark the owner's
+	// drop sees rc>1 and skips element destruction, while the final shallow
+	// release brings rc to 0 without freeing the elements (borrow-release /
+	// deep-free contract gap; see docs/design/borrow-release-deepfree.md).
+	//
+	// Set by demoteOutlivingBorrowReleases after drop placement, so it is a
+	// per-instruction fact rather than a global tier flip: hot read sites
+	// that die before their owner keep the cheap borrow path.
+	DemotedBorrow bool
 	// BufClone marks an OpClone on a slice (%vec) to be lowered as a CAPACITY
 	// clone rather than the value-list clone: the helper allocates cap*elem
 	// bytes, copies len of them, and keeps {len, cap} intact. vecDeepClone

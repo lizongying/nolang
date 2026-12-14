@@ -326,7 +326,7 @@ Error: compilation error: MIR codegen could not handle /tmp/pp.no:
 parser errors: option match must handle all branches: err, nil, ok (missing: err)
 ```
 
-同理，`fs.read-bytes` 回 `?[]byte``fs.write-bytes` 回 `?bool`**`noc` 源碼裡的每一次 `get` / `read` / `write` 都是一個必須顯式處理的分支**
+同理，`fs.read-bytes` 回 `?[]byte`（仍需 ok/nil/err 三臂），而 `fs.write-bytes` 回 `?no`（nil=成功、err=失敗，只需 nil/err 兩臂），**`noc` 源碼裡的每一次 `get` / `read` / `write` 都是一個必須顯式處理的分支**
 
 #### 🔴 2.2.7 跨模組調用**強制** `ShortName.` 前綴
 

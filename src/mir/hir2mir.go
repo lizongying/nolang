@@ -1902,7 +1902,7 @@ func LowerHIR(pkg *hir.Package, enumVariants map[string][]string) (*Module, *Rep
 					// must never be rewritten"). The qualified entry
 					// (log.open-file) is registered above, so only the bare
 					// alias is suppressed. (Regression: fs.open's internal
-					// `open-file(...)` bound to log's ?bool function -> wrong
+					// `open-file(...)` bound to log's ?no function -> wrong
 					// fd -> every fs write leaked to stdout.)
 					//
 					// 🔴 A METHOD definition must not claim a bare alias either.

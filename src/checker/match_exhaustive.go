@@ -128,6 +128,40 @@ func subjectIsDeclaredEnumExpr(program *parser.Program, subj parser.Expression, 
 	return isEnum
 }
 
+// subjectIsNoOptionExpr reports whether the match subject is `?no`, whose only
+// variants are nil and err. The generic option rule must not demand an `ok`
+// arm for such a subject — no value can ever take it. Identifiers come from
+// the semantic side table; call subjects (e.g. `fs.write-bytes(...)`) go
+// through the same std/builtin signature resolution used by argument checks.
+func subjectIsNoOptionExpr(program *parser.Program, subj parser.Expression, funcName string) bool {
+	if program == nil || program.Sem == nil {
+		return false
+	}
+	var t string
+	switch e := subj.(type) {
+	case *parser.Identifier:
+		t, _ = program.Sem.FuncVarType(funcName, e.Value)
+	case *parser.CallExpression:
+		vars := make(map[string]string)
+		for name, vt := range program.Sem.VarTypes {
+			if vt != nil {
+				vars[name] = vt.Raw()
+			}
+		}
+		if locals := program.Sem.FuncVarTypes[funcName]; locals != nil {
+			for name, vt := range locals {
+				if vt != nil {
+					vars[name] = vt.Raw()
+				}
+			}
+		}
+		t = calleeResultType(e, nil, vars)
+	default:
+		return false
+	}
+	return t == "?no"
+}
+
 // collectMatchRoots returns the outermost IfExpression of every match in the
 // program, together with the name of the enclosing function ("" for module-level
 // matches) and the source file of the enclosing top-level statement. Chained
@@ -289,11 +323,15 @@ func collectSugarNonExhaustiveMatches(program *parser.Program) []NonExhaustiveMa
 		if subjectIsDeclaredEnumExpr(program, sm.Matched, rootFunc[sm]) {
 			continue
 		}
-		if sugarMatchHasCatchAll(sm) || (vs["ok"] && vs["nil"] && vs["err"]) {
+		noOption := subjectIsNoOptionExpr(program, sm.Matched, rootFunc[sm])
+		if sugarMatchHasCatchAll(sm) || (vs["nil"] && vs["err"] && (noOption || vs["ok"])) {
 			continue
 		}
 		var missing []string
 		for _, v := range []string{"ok", "nil", "err"} {
+			if v == "ok" && noOption {
+				continue
+			}
 			if !vs[v] {
 				missing = append(missing, v)
 			}

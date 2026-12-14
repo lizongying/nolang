@@ -44,7 +44,7 @@ log.info('server started'); 2026-.. ..:.. [INFO] app.no:7:5 server started
 
 ```no
 #{fmt-skip}
-log.open-file(path)                    ; 以追加模式开启档案并设为输出目标，回传 ?bool
+log.open-file(path)                    ; 以追加模式开启档案并设为输出目标，回传 ?no（nil=成功，err=失败）
 log.set-output-fd(fd)                  ; 切换到自订 fd（呼叫端负责开启/关闭）
 log.set-writer(w io.writer)            ; 切换到 io.writer（取其 fd）
 cur = log.get-output-fd()              ; 回传目前输出目标 fd

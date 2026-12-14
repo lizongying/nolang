@@ -149,10 +149,10 @@ O tratamento de booleanos pelo `no fmt` (implementado em `src/fmt/expr.go`):
   revertou a regra inteira exatamente por isso (`8a8ecb59`); a 2026-11-15 voltou a ativá-la sob a regra de "prova
   positiva apenas", deixando de usar a inferência inversa de "se não se vê `?T`, então é um valor". A partir do mesmo
   dia, o `no fmt` / LSP também injetam assinaturas entre módulos, pelo que resultados option como
-  `fs.write-str(...)` (`?bool`) ficam **visíveis** e são travados pelo bloqueio rígido de option, em vez de depender
+  `fs.write-str(...)` (`?no`) ficam **visíveis** e são travados pelo bloqueio rígido de option, em vez de depender
   de "não se ver o tipo". Uma option é um **bloqueio rígido independente**
   (`boolOperandIsOptionTyped`), verificado antes da prova de valor bool, pelo que nunca é simplificada quer a anotação
-  de tipo se mantenha ou não no ficheiro: tanto `ok ?bool = fs.write-str(...)` como
+  de tipo se mantenha ou não no ficheiro: tanto `ok ?no = fs.write-str(...)` como
   `ok = fs.write-str(...)` mantêm a comparação. O `no fmt` remover anotações de tipo redundantes segundo a regra
   existente (`fixRedundantTypeSource`) é **comportamento correto** — não desatives essa remoção para preservar a
   deteção de option. Testes de regressão: `src/fmt/bool_comparison_test.go`,

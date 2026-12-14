@@ -788,12 +788,12 @@ file.read-bytes = () (content ?[]byte) {
 ; 將字串寫入檔案（覆寫整個檔案）
 ; data: 要寫入的字串
 ; 返回 ok:
-;   ok(true)  — 成功
-;   err       — 檔案未開啟或寫入失敗
+;   nil — 成功
+;   err — 檔案未開啟或寫入失敗
 ; data: 要寫入的字串（整檔覆寫，原內容被替換）
-; ok: ok(true)=寫入成功, err=未開啟或寫入失敗
+; ok: nil=寫入成功, err=未開啟或寫入失敗
 ; [write-str](#fs.file.write-str)
-file.write-str = (data str) (ok ?bool) {
+file.write-str = (data str) (ok ?no) {
     .fd < 0 -> {
         ok = err('file not open')
         return
@@ -810,18 +810,18 @@ file.write-str = (data str) (ok ?bool) {
         #{overflow=wrap}
         total ?= total + n
     }
-    total == s.len() -> ok = true
+    total != s.len() -> ok = err('short write')
 }
 
 ; 將 []byte 寫入檔案（覆寫整個檔案）
 ; data: 要寫入的位元組陣列
 ; 返回 ok:
-;   ok(true)  — 成功
-;   err       — 檔案未開啟或寫入失敗
+;   nil — 成功
+;   err — 檔案未開啟或寫入失敗
 ; data: 要寫入的位元組（整檔覆寫）
-; ok: ok(true)=寫入成功, err=未開啟或寫入失敗
+; ok: nil=寫入成功, err=未開啟或寫入失敗
 ; [write-bytes](#fs.file.write-bytes)
-file.write-bytes = (data []byte) (ok ?bool) {
+file.write-bytes = (data []byte) (ok ?no) {
     .fd < 0 -> {
         ok = err('file not open')
         return
@@ -837,7 +837,7 @@ file.write-bytes = (data []byte) (ok ?bool) {
         #{overflow=wrap}
         total ?= total + n
     }
-    total == data.len() -> ok = true
+    total != data.len() -> ok = err('short write')
 }
 
 ; 全域快捷函數（等價 open + file 方法）
@@ -909,9 +909,9 @@ read-str = (p str) (content ?str) {
 ;   err      — 寫入失敗
 ; p: 目標路徑（不存在則建立）
 ; data: 要寫入的字串
-; ok: ok(true)=成功, err=寫入失敗
+; ok: nil=成功, err=寫入失敗
 ; [write-str](#fs.write-str)
-write-str = (p str, data str) (ok ?bool) {
+write-str = (p str, data str) (ok ?no) {
     f = open(p, {
         mode: write
         perm: perm-644
@@ -935,13 +935,13 @@ write-str = (p str, data str) (ok ?bool) {
 ; p: 檔案路徑
 ; data: 要寫入的位元組陣列
 ; 返回 ok:
-;   ok(true) — 成功
-;   err      — 寫入失敗
+;   nil — 成功
+;   err — 寫入失敗
 ; p: 目標路徑（不存在則建立）
 ; data: 要寫入的位元組
-; ok: ok(true)=成功, err=寫入失敗
+; ok: nil=成功, err=寫入失敗
 ; [write-bytes](#fs.write-bytes)
-write-bytes = (p str, data []byte) (ok ?bool) {
+write-bytes = (p str, data []byte) (ok ?no) {
     f = open(p, {
         mode: write
         perm: perm-644

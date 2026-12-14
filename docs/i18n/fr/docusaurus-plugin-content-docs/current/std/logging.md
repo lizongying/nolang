@@ -42,7 +42,7 @@ Par défaut, les journaux sont écrits sur la sortie d'erreur standard (fd=2). O
 
 ```no
 #{fmt-skip}
-log.open-file(path)                    ; ouvre le fichier en mode ajout et en fait la cible, retourne ?bool
+log.open-file(path)                    ; ouvre le fichier en mode ajout et en fait la cible, retourne ?no (nil=succès, err=échec)
 log.set-output-fd(fd)                  ; bascule vers un fd personnalisé (l'appelant ouvre/ferme)
 log.set-writer(w io.writer)            ; bascule vers un io.writer (utilise son fd)
 cur = log.get-output-fd()              ; retourne le fd de la cible de sortie courante

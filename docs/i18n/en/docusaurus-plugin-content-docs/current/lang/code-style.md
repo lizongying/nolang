@@ -165,11 +165,11 @@ Both shorthands become an ordinary `BooleanLiteral` at **parse time**, so the fo
   (`8a8ecb59`). 2026-11-15 restored it under a *positive proof* rule instead
   of the old "no `?T` visible, so it must be a value" inference. On the same
   day `no fmt` and LSP gained cross-module signatures too, so option results
-  such as `fs.write-str(...)` (`?bool`) are **visible** and are stopped by the
+  such as `fs.write-str(...)` (`?no`) are **visible** and are stopped by the
   option hard gate — not by being invisible. An option is an **independent
   hard gate** (`boolOperandIsOptionTyped`) checked before the bool value
   proof, so it is never simplified whether or not the annotation survives in
-  the source: both `ok ?bool = fs.write-str(...)` and
+  the source: both `ok ?no = fs.write-str(...)` and
   `ok = fs.write-str(...)` keep the comparison. Removing redundant type
   annotations is an intended, correct part of `no fmt`
   (`fixRedundantTypeSource`); do not disable that removal to preserve option

@@ -23,6 +23,12 @@ NO_SOURCES := $(shell find src/std -name '*.no' -type f)
 # .go files change.
 I18N_SOURCES := $(shell find src/i18n/catalog/locales -name '*.noml' -type f)
 NO_BIN    = $(BINDIR)/no
+# Version-named snapshot, e.g. bin/no-v0.4.63-1-g298b922b-dirty. bin/no stays
+# the STABLE path every script / CI / gate / selfhost target depends on; this
+# extra copy is what gets installed under $(NO_HOME) so multiple builds can
+# coexist and an older one stays usable by repointing the /usr/local/bin/no
+# symlink (see the `use` / `versions` targets).
+NO_VERSIONED = $(BINDIR)/no-$(GIT_VERSION)
 NO_HOME   = $(HOME)/no/bin
 NO_LINK   = /usr/local/bin/no
 LSP_BIN    = vscode-nolang/server/lsp
@@ -55,7 +61,7 @@ endif
 # same IDs.
 TRACE_ID_FILES = src/checker/checker.go src/checker/funcargs.go src/checker/unresolved.go src/checker/option_compare.go src/checker/unknown_field.go src/checker/builtin_struct_decl.go src/lsp/vet.go
 
-.PHONY: all no force lsp package clean help FORCE no-wasm lsp-wasm wasm-imports-check wasm-runtime-smoke playground playground-smoke playground-demos gen stamp-traceid install test
+.PHONY: all no force lsp package clean help FORCE no-wasm lsp-wasm wasm-imports-check wasm-runtime-smoke playground playground-smoke playground-demos gen stamp-traceid install use versions list-versions test
 
 # ── FORCE REBUILD ─────────────────────────────────
 # GNU make (3.81 and 4.x) has NO `--force` long option: `make no --force` dies
@@ -82,7 +88,8 @@ endif
 
 all: $(NO_BIN) $(LSP_BIN) install
 
-no: $(NO_BIN)
+# `make no` builds the stable bin/no AND a version-named snapshot side by side.
+no: $(NO_VERSIONED)
 
 .PHONY: force
 force:
@@ -261,6 +268,14 @@ $(NO_BIN): $(GO_SOURCES) $(NO_SOURCES) $(I18N_SOURCES) $(STDSIG_GEN) src/hash.no
 	cd src && $(GO) build $(LD_FLAGS_WITH_SIG) -o ../$(NO_BIN) ./cmd/no
 	chmod +x $(NO_BIN)
 
+# Version-named snapshot built from the exact same binary as bin/no. One file
+# per `git describe` result, so switching branch/commit/dirty-state yields a
+# new name and the old snapshots in bin/ accumulate instead of being clobbered.
+# FORCE_DEP makes the copy refresh whenever bin/no is rebuilt (FORCE=1).
+$(NO_VERSIONED): $(NO_BIN) $(FORCE_DEP)
+	cp -f $(NO_BIN) $@
+	chmod +x $@
+
 # ── LLVM C API（實驗開關，默認關閉）───────────────────────────────────
 # 默認構建（make no）必須保持純 Go：不引入 cgo、不鏈接 LLVM 開發庫，否則 wasip1
 # 交叉構建（playground 的 no.wasm / lsp.wasm）與 CI 都會被 LLVM 綁死。
@@ -405,15 +420,35 @@ no-llvm: $(GO_SOURCES) $(NO_SOURCES) $(I18N_SOURCES) $(STDSIG_GEN) src/go.mod sr
 	chmod +x $(BINDIR)/no-llvm
 	@echo "Built: $(BINDIR)/no-llvm (static libLLVM; C API on by default, disable with NOLANG_LLVM_CAPI=0)"
 
-# ── INSTALL ────────────────────────────
-# 每次 make 都強制重裝全局 no：binary 存到 ~/no/bin/，並在 /usr/local/bin/ 建軟鏈接
-# （與 `no install` 的安裝約定一致）。install 會先 unlink 目標，覆蓋運行中的 binary 也安全。
+# ── INSTALL / VERSION SWITCH ────────────────────────────
+# Each `make` installs the freshly built binary UNDER ITS VERSION NAME into
+# ~/no/bin/ (e.g. no-v0.4.63-1-g298b922b-dirty) and points /usr/local/bin/no
+# at that versioned file. Nothing is overwritten: older snapshots accumulate
+# so you can roll back by repointing the symlink with `make use VERSION=...`.
+# `install` unlinks before writing, so replacing a running binary is safe.
 .PHONY: install
-install: $(NO_BIN)
+install: $(NO_VERSIONED)
 	@mkdir -p $(NO_HOME)
-	install -m 0755 $(NO_BIN) $(NO_HOME)/no
-	ln -sf $(NO_HOME)/no $(NO_LINK)
-	@echo "Installed: $(NO_LINK) -> $(NO_HOME)/no"
+	install -m 0755 $(NO_VERSIONED) $(NO_HOME)/no-$(GIT_VERSION)
+	ln -sf $(NO_HOME)/no-$(GIT_VERSION) $(NO_LINK)
+	@echo "Installed: $(NO_LINK) -> $(NO_HOME)/no-$(GIT_VERSION)"
+
+# List installed versioned binaries (newest mtime first).
+.PHONY: versions list-versions
+versions list-versions:
+	@echo "Installed in $(NO_HOME):"
+	@ls -lt $(NO_HOME)/no-v* 2>/dev/null | awk '{print $$NF}' || true
+	@echo "Current: $(shell readlink $(NO_LINK) 2>/dev/null || echo '(none)')"
+
+# Switch the global `no` to an already-installed version, e.g.
+#   make use VERSION=v0.4.63-1-g298b922b
+# VERSION may be a full name (`no-v...`) or the bare version suffix. No build.
+.PHONY: use
+use:
+	@test -n "$(VERSION)" || { echo "usage: make use VERSION=<git-describe suffix>"; exit 1; }
+	@name="$(patsubst no-%,%,$(VERSION))"; target="$(NO_HOME)/no-$$name"; \
+		test -f "$$target" || { echo "not installed: $$target"; echo "run 'make versions' to list available"; exit 1; }; \
+		ln -sfn "$$target" $(NO_LINK) && echo "Switched: $(NO_LINK) -> $$target"
 
 # ── LSP ────────────────────────────────────
 $(LSP_BIN): $(GO_SOURCES) $(NO_SOURCES) $(I18N_SOURCES) $(STDSIG_GEN) src/go.mod src/go.sum
@@ -532,13 +567,15 @@ clean:
 
 help:
 	@echo "Nolang 構建目標："
-	@echo "  make            構建所有目標"
-	@echo "  make no         構建 bin/no 並重裝全局 no"
+	@echo "  make            構建所有目標（含版本化 bin/no-<version> 並安裝）"
+	@echo "  make no         構建 bin/no + bin/no-<version>（版本快照），並安裝/指向全局 no"
 	@echo "  make no FORCE=1 強制全量重建（不清理生成物，重烤 std 簽名表 + 重鏈 bin/no）"
 	@echo "  make force      同 make no FORCE=1；make 無 --force 選項，請用變量或 make -B no"
 	@echo "  make no-capi    構建 bin/no-capi（帶 LLVM C API 後端，開關默認關閉）"
 	@echo "  make no-llvm    構建 bin/no-llvm（靜態內置 LLVM，C API 默認開啟）"
-	@echo "  make install    強制重裝全局 no（~/no/bin/no + /usr/local/bin/no 軟鏈接）"
+	@echo "  make install    安裝 bin/no-<version> 到 ~/no/bin/ 並令 /usr/local/bin/no 指向該版本（多版本並存）"
+	@echo "  make versions   列出 ~/no/bin/ 已安裝的版本及當前指向"
+	@echo "  make use VERSION=v0.4.63-...  切換全局 no 指向指定已安裝版本（不重新構建）"
 	@echo "  make lsp        構建 vscode-nolang/server/lsp"
 	@echo "  make gen        gen stdsig_gen.go"
 	@echo "  make stamp-traceid  替換 checker 源碼中的占位符為各自唯一的隨機 base36 ID"

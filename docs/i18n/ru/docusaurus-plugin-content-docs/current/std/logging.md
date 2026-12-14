@@ -42,7 +42,7 @@ log.info('server started'); 2026-.. ..:.. [INFO] app.no:7:5 server started
 
 ```no
 #{fmt-skip}
-log.open-file(path)                    ; открыть файл в режиме добавления и сделать его целевым выводом, возвращает ?bool
+log.open-file(path)                    ; открыть файл в режиме добавления и сделать его целевым выводом, возвращает ?no (nil=успех, err=ошибка)
 log.set-output-fd(fd)                  ; переключиться на пользовательский fd (вызывающая сторона открывает/закрывает его)
 log.set-writer(w io.writer)            ; переключиться на io.writer (используется его fd)
 cur = log.get-output-fd()              ; вернуть fd текущего целевого вывода

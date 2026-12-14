@@ -153,10 +153,10 @@ Règles de `no fmt` pour les booléens (implémentées dans `src/fmt/expr.go`) :
   la v0.3.3 avait précisément annulé toute la règle pour cette raison
   (`8a8ecb59`) ; le 2026-11-15, elle a été rétablie sous une règle de « preuve positive » plutôt que
   l'ancienne inférence inverse « pas de `?T` visible, donc c'est une valeur ». Le même jour, `no fmt` / LSP ont
-  également reçu les signatures inter-modules : les résultats option tels que `fs.write-str(...)` (`?bool`) sont désormais
+  également reçu les signatures inter-modules : les résultats option tels que `fs.write-str(...)` (`?no`) sont désormais
   **visibles** et sont arrêtés par le garde-fou strict de l'option, et non par leur invisibilité. Une option est un **garde-fou
   indépendant** (`boolOperandIsOptionTyped`), vérifié avant la preuve de valeur bool, donc jamais simplifiée, que
-  l'annotation subsiste ou non dans la source : `ok ?bool = fs.write-str(...)` et
+  l'annotation subsiste ou non dans la source : `ok ?no = fs.write-str(...)` et
   `ok = fs.write-str(...)` conservent toutes deux la comparaison. Supprimer les annotations de type redondantes est un
   comportement voulu et correct de `no fmt` (`fixRedundantTypeSource`) ; ne désactivez pas cette suppression pour
   préserver la détection des options. Tests de régression : `src/fmt/bool_comparison_test.go`,

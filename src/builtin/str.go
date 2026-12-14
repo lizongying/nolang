@@ -106,7 +106,7 @@ func init() {
 	// "byte" entry above, lookupBuiltin's bare-name fallback resolves both
 	// "txt._set-byte" and "str._set-byte". Keep the name BARE: registering it
 	// qualified ("str._set-byte") would send it through hir2mir's qualified
-	// branch, which mis-lowers this `?bool` return to i64.
+	// branch, which mis-lowers this `?no` return to i64.
 	//
 	// Params are `(i64, byte)` — the value is a real `byte`, mirroring src/std/
 	// str.no / txt.no. Option-typed arguments are accepted by the builtin checker
@@ -117,19 +117,20 @@ func init() {
 	// site with a bitwise mask (`& 255`), which the checker recognises as safe
 	// narrowing to `byte`.
 	//
-	// Return is `?bool` (fallible, paired with the `?byte` reader above): the
+	// Return is `?no` (fallible, paired with the `?byte` reader above): the
 	// emitter bounds-checks the BYTE index against the receiver's PHYSICAL
 	// capacity (a `txt` is a fixed 255-byte buffer, a `%str-long` uses its `cap`
 	// field) — NOT the logical length, so fill-then-set-len builders keep
-	// working — and returns nil (skipping the store) when out of range, some(true)
-	// on success (see emitBuiltinRawBytePut). Call sites that discard the `?bool`
-	// as a bare statement are legal: optunuse only fires on bound names.
+	// working — and returns nil on success, err(...) when out of range (the
+	// store is skipped in that case; see emitBuiltinRawBytePut). Call sites that
+	// discard the `?no` as a bare statement are legal: optunuse only fires on
+	// bound names.
 	BuiltinMethodList = append(BuiltinMethodList, BuiltinMethod{
 		ReceiverType: ReceiverStr,
 		MethodName:   "_set-byte",
 		Params:       []parser.Type{parser.TypeI64, parser.TypeByte},
-		Return:       []parser.Type{&parser.NullableType{Type: parser.TypeBool}},
-		Doc:          "PRIVATE: write raw byte b at BYTE index i of the underlying UTF-8 buffer, returns ?bool (nil when i is out of capacity, store skipped)",
+		Return:       []parser.Type{&parser.NullableType{Type: parser.TypeNo}},
+		Doc:          "PRIVATE: write raw byte b at BYTE index i of the underlying UTF-8 buffer, returns ?no (nil on success, err when i is out of capacity and the store is skipped)",
 		Intercepted:  true,
 	})
 

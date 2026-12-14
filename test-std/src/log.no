@@ -90,9 +90,9 @@ t-output-redirect = () {
     fs.remove(LOG-A)
     res = log.open-file(LOG-A)
     opened = res: {
-        ok -> it
+        nil -> true
 
-        -> false
+        err -> false
     }
     runner.is-true(opened, 'open-file returns ok')
     fd-a = log.get-output-fd()
@@ -140,7 +140,7 @@ t-output-redirect = () {
     fs.remove(LOG-B)
 }
 
-; 驗證 open-file 的失敗路徑：路徑不存在時回 err（不是 ok，也不是 nil），且不改動 OUT-FD
+; 驗證 open-file 的失敗路徑：路徑不存在時回 err（不是 nil 成功），且不改動 OUT-FD
 t-open-file-error = () {
     log.set-output-fd(fs.STDERR-FD)
     res = log.open-file(LOG-BAD)

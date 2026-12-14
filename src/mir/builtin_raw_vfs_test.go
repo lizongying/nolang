@@ -203,13 +203,13 @@ pos ?i64 = raw-seek(fd, 4, 0)
 buf []byte = [0, 0, 0, 0]
 nr ?i64 = raw-pread(fd, buf, 4, 0)
 nw ?i64 = raw-pwrite(fd, buf, 4, 0)
-trunc ?bool = raw-ftruncate(fd, 8)
+trunc ?no = raw-ftruncate(fd, 8)
 size ?i64 = raw-fstat-size(fd)
-synced ?bool = raw-fsync(fd)
-data-synced ?bool = raw-fdatasync(fd)
-dir-synced ?bool = raw-sync-dir('.')
-locked ?bool = raw-lock-range(fd, 0, 4, 2, true)
-unlocked ?bool = raw-unlock-range(fd, 0, 4)
+synced ?no = raw-fsync(fd)
+data-synced ?no = raw-fdatasync(fd)
+dir-synced ?no = raw-sync-dir('.')
+locked ?no = raw-lock-range(fd, 0, 4, 2, true)
+unlocked ?no = raw-unlock-range(fd, 0, 4)
 caps = raw-capabilities()
 print(caps)
 `)
@@ -226,7 +226,12 @@ print(caps)
 		"call i32 @nolang.raw_sync_dir(i8*",
 		"call i32 @nolang.raw_lock_range(i64",
 		"call i32 @nolang.raw_unlock_range(i64",
-		"zext i1",
+		"br i1 %raw.ok.18, label %rno.ok.19, label %rno.err.20",
+		"rno.ok.19:",
+		"rno.err.20:",
+		"store %option_i64 { i8 1, [1 x i64] zeroinitializer }",
+		"store %option_i64 { i8 2, [1 x i64] zeroinitializer }",
+		"@nolang_errmsg_raw_vfs_failed = private unnamed_addr constant %str-long",
 	} {
 		if !strings.Contains(ir, want) {
 			t.Errorf("raw VFS IR missing %q", want)

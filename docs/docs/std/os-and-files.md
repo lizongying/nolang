@@ -113,8 +113,8 @@ line = f.read-line(); 讀取一行（?str, nil=EOF 或錯誤）
 content = f.read-bytes(); 讀取整個檔案為 ?[]byte（nil=空, err=失敗）
 content = f.read-str(); 讀取整個檔案為 ?str（nil=空, err=失敗）
 written = f.write(data, n); 寫入 n 位元組
-ok = f.write-str(data); 寫入字串（覆寫），返回 ?bool
-ok = f.write-bytes(data); 寫入 []byte（覆寫），返回 ?bool
+r = f.write-str(data); 寫入字串（覆寫），返回 ?no（nil=成功，err=失敗）
+r = f.write-bytes(data); 寫入 []byte（覆寫），返回 ?no（nil=成功，err=失敗）
 ok = f.append(data, n); 追加資料
 ok = f.copy-to(dst-path); 複製到目標路徑
 ok = f.close(); 關閉（標準檔案 stdin/stdout/stderr 不關閉）
@@ -188,8 +188,8 @@ line = fs.get-line(); 從標準輸入讀取一行（?str, nil=EOF）
 ; 便捷封裝函數（Nolang 實作於 fs.no，內部呼叫內建函數）
 content = fs.read-str(path); 讀取整個檔案為 ?str（nil=空, err=失敗）
 content = fs.read-bytes(path); 讀取整個檔案為 ?[]byte（nil=空, err=失敗）
-ok = fs.write-str(path, data); 寫入字串到檔案（覆寫），返回 ?bool
-ok = fs.write-bytes(path, data); 寫入 []byte 到檔案（覆寫），返回 ?bool
+r = fs.write-str(path, data); 寫入字串到檔案（覆寫），返回 ?no（nil=成功，err=失敗）
+r = fs.write-bytes(path, data); 寫入 []byte 到檔案（覆寫），返回 ?no（nil=成功，err=失敗）
 
 ; embed: 編譯期嵌入的檔案系統（由 #{embed='dir/path'} 初始化）
 ;   #{embed='../frontend/dist'}

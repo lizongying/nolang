@@ -479,6 +479,12 @@ func (m *Module) Analyze() *Report {
 		// so the drop pass sees the retain when it decides what to drop.
 		m.insertBorrowRetains(f)
 		m.insertDrops(f, rep)
+		// P4 contract guard: a borrow retained before its owner's drop makes
+		// the owner's deep free skip element destruction (rc>1), and the last
+		// shallow release never frees those elements. Demote exactly those
+		// read sites to owned deep copies; cheap borrows that die first keep
+		// their retain/release path.
+		m.demoteOutlivingBorrowReleases(f)
 		m.checkMoves(f, rep)
 		if mayMovedProbeOn {
 			for _, d := range m.probeMayMoved(f) {
@@ -1784,6 +1790,12 @@ func (m *Module) isSliceViewOfArray(f *Function, inst *Inst) bool {
 // `remove` methods, never a bare OpIndex; those are handled by the move
 // machinery instead.)
 func (m *Module) isBorrowRead(f *Function, inst *Inst) bool {
+	// demoteOutlivingBorrowReleases turned this site into an owned deep copy.
+	// Keeping the predicate in lockstep with emitGetField's clone decision is
+	// what lets insertDrops' consumers (and later audits) see it as owned.
+	if inst.DemotedBorrow {
+		return false
+	}
 	// OpIndex: array/slice/str/map element read aliases the owner's storage.
 	if inst.Op == OpIndex {
 		return m.dropOwnsHeap(f, inst.Dst)
@@ -2763,6 +2775,128 @@ func (m *Module) insertRetainAfter(block BlockID, after InstID, val ValueID) Ins
 	}
 	blk.Insts = append(blk.Insts, iid)
 	return iid
+}
+
+// demoteOutlivingBorrowReleases closes the borrow-release / deep-free
+// contract gap for the exact shape that leaks: a borrow read is retained,
+// the OWNER is dropped while the retained reference is still outstanding
+// (so vecDeepFree skips element destruction at rc>1), and the paired
+// release later brings rc to 0 with a shallow @vec_free.
+//
+// The canonical MIR (nodb/tmp/leak-tok-retain.no before this pass) is:
+//
+//	getfield dst=25:[]token.token args=[24]
+//	retain  args=[25]        rc: 1 -> 2
+//	drop    args=[24]        rc: 2 -> 1, elements NOT destroyed
+//	release args=[25]        rc: 1 -> 0, buffer freed, elements leaked
+//
+// Any fix that makes the LAST release deep is unsafe in a multi-branch
+// function (docs/design/borrow-release-deepfree.md §3.1: alloca slot reuse
+// turns it into a typed UAF). This pass instead removes the shared window:
+// the read site becomes an owned deep copy, so its own drop destroys the
+// elements and the owner's drop sees rc==1 and destroys its own.
+//
+// Scope is deliberately per-instruction and per-block. A read site is
+// demoted only when the owner's drop and the borrow's release are in the
+// SAME block, with the drop strictly between the retain and the release.
+// Cross-block/cross-path cases stay on the existing path; they are rare in
+// the measured corpus and a future widening must come with its own liveness
+// proof. NOLANG_FIX_BORROW_LIFETIME=0 restores the old behaviour for A/B.
+func (m *Module) demoteOutlivingBorrowReleases(f *Function) {
+	if os.Getenv("NOLANG_FIX_BORROW_LIFETIME") == "0" {
+		return
+	}
+	// Owners of retained borrows. isBorrowRead is consulted BEFORE any mark
+	// is applied, so this pass is idempotent when called twice.
+	owners := map[ValueID]struct {
+		inst  *Inst
+		owner ValueID
+	}{}
+	for _, bid := range f.Blocks {
+		blk := m.Block(bid)
+		if blk == nil {
+			continue
+		}
+		for _, iid := range blk.Insts {
+			inst := m.Inst(iid)
+			if inst == nil || inst.Dst <= NoVal || len(inst.Args) == 0 || inst.DemotedBorrow {
+				continue
+			}
+			// Only getfield has a clone-on-read lowering we can turn on per
+			// instruction. Demoting an OpIndex/OpEnumField here would suppress
+			// its retain without giving it a private copy (measured:
+			// tests/index-compare.no SIGTRAP), so those stay on the existing
+			// borrow path until their emitters gain the same flag.
+			if inst.Op != OpGetField || !m.isBorrowRead(f, inst) || !m.borrowRetained(f, inst) {
+				continue
+			}
+			owners[inst.Dst] = struct {
+				inst  *Inst
+				owner ValueID
+			}{inst, inst.Args[0]}
+		}
+	}
+	if len(owners) == 0 {
+		return
+	}
+	for _, bid := range f.Blocks {
+		blk := m.Block(bid)
+		if blk == nil {
+			continue
+		}
+		pos := map[InstID]int{}
+		for i, iid := range blk.Insts {
+			pos[iid] = i
+		}
+		retains := map[ValueID]*Inst{}
+		releases := map[ValueID][]*Inst{}
+		drops := map[ValueID][]int{}
+		for i, iid := range blk.Insts {
+			inst := m.Inst(iid)
+			if inst == nil || len(inst.Args) == 0 || inst.Args[0] <= NoVal {
+				continue
+			}
+			switch inst.Op {
+			case OpRetain:
+				if !inst.DemotedBorrow {
+					retains[inst.Args[0]] = inst
+				}
+			case OpRelease:
+				releases[inst.Args[0]] = append(releases[inst.Args[0]], inst)
+			case OpDrop:
+				drops[inst.Args[0]] = append(drops[inst.Args[0]], i)
+			}
+		}
+		for val, retain := range retains {
+			site, ok := owners[val]
+			if !ok || site.owner <= NoVal {
+				continue
+			}
+			ri, ok := pos[retain.ID]
+			if !ok {
+				continue
+			}
+			for _, rel := range releases[val] {
+				xi, ok := pos[rel.ID]
+				if !ok || xi <= ri {
+					continue
+				}
+				for _, di := range drops[site.owner] {
+					if di > ri && di < xi {
+						site.inst.DemotedBorrow = true
+						retain.DemotedBorrow = true
+						rel.DemotedBorrow = true
+						if os.Getenv("NOLANG_MIR_DEMOTE_DEBUG") != "" {
+							fmt.Fprintf(os.Stderr,
+								"borrow-lifetime-demote: %s block=%d value=%d owner=%d field=%q retain=%d drop=%d release=%d\n",
+								f.Name, bid, val, site.owner, site.inst.Str, retain.ID, di, rel.ID)
+						}
+						break
+					}
+				}
+			}
+		}
+	}
 }
 
 // spawnArgRetainSafe reports whether the spawn boundary may SHARE an argument

@@ -106,11 +106,11 @@ get-writer = () (w io.writer) {
 }
 
 ; 以追加模式開啟日誌檔案並設為輸出目標
-; 回傳 ?bool：ok=true 成功、err 開啟失敗
+; 回傳 ?no：nil 成功、err 開啟失敗
 ; path: 要以追加模式開啟並設為輸出目標的日誌檔案路徑
-; res: ok=true 開啟成功, err=開啟失敗
+; res: nil=開啟成功, err=開啟失敗
 ; [open-file](#log.open-file)
-open-file = (path str) (res ?bool) {
+open-file = (path str) (res ?no) {
     res = nil
     f = fs.open-file(path, fs.O-WRONLY | fs.O-CREAT | fs.O-APPEND, 420)
     f < 0 -> {
@@ -118,7 +118,6 @@ open-file = (path str) (res ?bool) {
         return
     }
     set-output-fd(f)
-    res = true
 }
 
 ; 內部輸出

@@ -125,6 +125,43 @@ func (c *codegen) storeRawOption(inst *Inst, value, ok string, boolPayload bool)
 	return c.storeOptionFromPair(inst, value, ok)
 }
 
+// storeRawNoOption stores a `?no` result for the seven flag-style raw VFS
+// builtins: nil (tag 1, no payload) when ok is true, or a structured err.err
+// boxed under tag 2 when ok is false. `?no` has no ok variant, so the tag is
+// the entire result — success writes no payload word at all.
+//
+// The err path needs a real boxed err.err: emitOptionDropHelper frees the
+// payload under tag 2, and matchers may bind `it` in an `err ->` arm. It is
+// emitted in a cold basic block so the success path stays a single tag store.
+func (c *codegen) storeRawNoOption(inst *Inst, ok string) error {
+	if _, exists := c.resultType(inst, 0); !exists {
+		return nil
+	}
+	declLT := c.optDeclLTOfValue(inst.Results[0])
+	slot := c.valSlot[inst.Results[0]]
+	if slot == "" {
+		return fmt.Errorf("builtin %s: ?no result has no slot", inst.Sym)
+	}
+	c.loadSeq++
+	okBlk := fmt.Sprintf("rno.ok.%d", c.loadSeq)
+	c.loadSeq++
+	errBlk := fmt.Sprintf("rno.err.%d", c.loadSeq)
+	c.loadSeq++
+	doneBlk := fmt.Sprintf("rno.done.%d", c.loadSeq)
+	// ok true -> nil (success); false -> err (failure). Cold target is the
+	// err block, hence coldProfFirst(false).
+	fmt.Fprintf(c.sb, "  br i1 %s, label %%%s, label %%%s%s\n", ok, okBlk, errBlk, c.coldProfFirst(false))
+	fmt.Fprintf(c.sb, "%s:\n", okBlk)
+	c.optStoreTag(slot, declLT, 1)
+	fmt.Fprintf(c.sb, "  br label %%%s\n", doneBlk)
+	fmt.Fprintf(c.sb, "%s:\n", errBlk)
+	msg := c.emitErrMsgGlobal("nolang_errmsg_raw_vfs_failed", "raw VFS operation failed")
+	c.emitArithErrBox(slot, declLT, msg, 3) // code.io
+	fmt.Fprintf(c.sb, "  br label %%%s\n", doneBlk)
+	fmt.Fprintf(c.sb, "%s:\n", doneBlk)
+	return nil
+}
+
 func (c *codegen) emitBuiltinRawVFS(inst *Inst, name string) error {
 	if name == "raw-capabilities" {
 		return c.storeResult(inst, 0, strconv.FormatInt(rawVFSCapabilitiesForTarget(), 10), "i64")
@@ -163,7 +200,7 @@ func (c *codegen) emitBuiltinRawVFS(inst *Inst, name string) error {
 		c.sb.WriteString(fmt.Sprintf("  %s = call i32 @nolang.%s(%s)\n", result, rawHelperName(name), args))
 		ok := c.treg("raw.ok")
 		c.sb.WriteString(fmt.Sprintf("  %s = icmp eq i32 %s, 0\n", ok, result))
-		return c.storeRawOption(inst, "0", ok, true)
+		return c.storeRawNoOption(inst, ok)
 
 	case "raw-seek", "raw-fstat-size":
 		args, err := c.rawScalarArgs(inst, name)
@@ -211,7 +248,7 @@ func (c *codegen) emitBuiltinRawVFS(inst *Inst, name string) error {
 		}
 		ok := c.treg("raw.ok")
 		c.sb.WriteString(fmt.Sprintf("  %s = icmp eq i32 %s, 0\n", ok, result))
-		return c.storeRawOption(inst, "0", ok, true)
+		return c.storeRawNoOption(inst, ok)
 
 	case "raw-lock-range":
 		args, err := c.rawScalarArgs(inst, name)
@@ -222,7 +259,7 @@ func (c *codegen) emitBuiltinRawVFS(inst *Inst, name string) error {
 		c.sb.WriteString(fmt.Sprintf("  %s = call i32 @nolang.raw_lock_range(%s)\n", result, args))
 		ok := c.treg("raw.ok")
 		c.sb.WriteString(fmt.Sprintf("  %s = icmp eq i32 %s, 0\n", ok, result))
-		return c.storeRawOption(inst, "0", ok, true)
+		return c.storeRawNoOption(inst, ok)
 	}
 	return fmt.Errorf("unsupported raw VFS builtin %s", name)
 }

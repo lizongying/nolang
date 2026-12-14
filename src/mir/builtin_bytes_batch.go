@@ -74,16 +74,32 @@ func (c *codegen) emitBuiltinStrFromBytesCopy(inst *Inst) error {
 	data := c.treg("bbs")
 	fmt.Fprintf(c.sb, "  %s = extractvalue %%vec %s, 2\n", data, vv)
 
+	// An empty string is spelled `data == NULL, cap == 0` by convention, and
+	// @str_free deliberately skips cap==0 (it is also how borrowed views are
+	// encoded). Calling @nolang_rc_alloc(0) here used to allocate a 16-byte
+	// header that nobody could ever free: the descriptor had cap==0, so the
+	// matching @str_free no-oped (measured: 80 KB / 5000 `''.to-upper()`).
+	// Branch on n instead: malloc+memcpy only for non-empty input, null for
+	// the empty case.
+	lCopy := c.label("bbs.copy")
+	lEmpty := c.label("bbs.empty")
+	lDone := c.label("bbs.done")
+	nonEmpty := c.treg("bbs.ne")
+	fmt.Fprintf(c.sb, "  %s = icmp ne i64 %s, 0\n", nonEmpty, n)
+	fmt.Fprintf(c.sb, "  br i1 %s, label %%%s, label %%%s\n", nonEmpty, lCopy, lEmpty)
+	fmt.Fprintf(c.sb, "%s:\n", lCopy)
 	buf := c.treg("bbb")
 	fmt.Fprintf(c.sb, "  %s = call i8* @nolang_rc_alloc(i64 %s)\n", buf, n)
-	// n == 0 is fine: memcpy with a zero length is a no-op even when buf is
-	// the allocator's null return for a zero-size request. An empty str is
-	// spelled `data == NULL` by convention (see the empty-str note in the
-	// project memory), so this matches what str.from-chars produces.
 	c.decl("declare void @llvm.memcpy.p0i8.p0i8.i64(i8*, i8*, i64, i1)")
 	fmt.Fprintf(c.sb, "  call void @llvm.memcpy.p0i8.p0i8.i64(i8* %s, i8* %s, i64 %s, i1 false)\n", buf, data, n)
+	fmt.Fprintf(c.sb, "  br label %%%s\n", lDone)
+	fmt.Fprintf(c.sb, "%s:\n", lEmpty)
+	fmt.Fprintf(c.sb, "  br label %%%s\n", lDone)
+	fmt.Fprintf(c.sb, "%s:\n", lDone)
+	ptr := c.treg("bbs.ptr")
+	fmt.Fprintf(c.sb, "  %s = phi i8* [ %s, %%%s ], [ null, %%%s ]\n", ptr, buf, lCopy, lEmpty)
 
-	s := c.strLongFromParts(n, n, buf)
+	s := c.strLongFromParts(n, n, ptr)
 	fmt.Fprintf(c.sb, "  store %%str-long %s, %%str-long* %s\n", s, dstSlot)
 	return nil
 }

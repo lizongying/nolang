@@ -2881,8 +2881,20 @@ func (c *codegen) vecBufClone(elemType TypeID, depth int) string {
 // without a matching clone double-frees.
 func (c *codegen) vecElemNeedsDeepFree(elemType TypeID) bool {
 	t := c.mod.Type(elemType)
-	if t != nil && t.Kind == KindEnum {
+	if t == nil {
+		return false
+	}
+	if t.Kind == KindEnum {
 		return c.mod.enumPayloadFreeable(t)
+	}
+	// A user struct with owned str/%vec leaves is cloned element-by-element
+	// by vecDeepClone (vecElemStructKey) and deep-freed by vecDeepFree's
+	// structDrop branch. ownedLeafFreeFunc deliberately returns "" for
+	// structs (it is the VALUE-ABI leaf dispatcher), so relying on it alone
+	// made emitDrop take the shallow @vec_free path for []token / []sql-node
+	// and leaked every cloned element leaf. Mirror the clone side here.
+	if t.Kind == KindStruct && c.vecElemStructKey(t, c.llvmTypeOf(t)) != "" {
+		return true
 	}
 	return c.ownedLeafFreeFunc(t) != ""
 }
@@ -9043,6 +9055,11 @@ func (c *codegen) emitDropInner(inst *Inst) error {
 // storage that has no header at all, so retaining it would increment rc in
 // arbitrary memory. That is exactly the guard @str_free / @vec_free use.
 func (c *codegen) emitRetain(inst *Inst) error {
+	if inst.DemotedBorrow {
+		// The read site was promoted to an owned deep copy: there is no
+		// shared buffer to protect, so a retain would pin it forever.
+		return nil
+	}
 	if len(inst.Args) < 1 {
 		return i18n.Errorf("td32do0k", "retain: needs a value")
 	}
@@ -9078,6 +9095,12 @@ func (c *codegen) emitRetain(inst *Inst) error {
 // empty container), so a retain that no-oped is paired with a release that
 // no-ops. That symmetry is what keeps the count balanced on every path.
 func (c *codegen) emitRelease(inst *Inst) error {
+	if inst.DemotedBorrow {
+		// The value is now an owned deep copy, not a borrowed reference.
+		// A shallow @vec_free would leave its elements undestroyed; emitDrop
+		// selects the deep helper and also runs the struct/vec leaf walkers.
+		return c.emitDrop(inst)
+	}
 	if len(inst.Args) < 1 {
 		return i18n.Errorf("y23ty9w4", "release: needs a value")
 	}
@@ -13721,7 +13744,7 @@ func (c *codegen) emitGetField(inst *Inst) error {
 		// Keep this gate synchronized with isBorrowRead and projectionWasCloned:
 		// otherwise the analysis either drops an alias of the field (double free)
 		// or suppresses the drop of this private copy (leak).
-		if owned && c.mod.StructFieldIsOwnedLeaf(structKey, idx) && !c.mod.ownedVecBorrowReadField(structKey, idx) {
+		if owned && (inst.DemotedBorrow || (c.mod.StructFieldIsOwnedLeaf(structKey, idx) && !c.mod.ownedVecBorrowReadField(structKey, idx))) {
 			if f, ok := c.fieldAt(structKey, idx); ok {
 				ft := c.mod.Type(c.mod.internType(f.TypeRaw))
 				c.loadSeq++
@@ -13780,8 +13803,10 @@ func (c *codegen) emitGetField(inst *Inst) error {
 	lv := fmt.Sprintf("%%lx.%d", c.loadSeq)
 	fmt.Fprintf(c.sb, "  %s = load %s, %s* %s\n", lv, fieldLT, fieldLT, gep)
 	// Owned leaves are read by value, so the clone dispatcher gives the result
-	// an independent allocation before insertDrops releases it.
-	if owned && c.mod.StructFieldIsOwnedLeaf(structKey, idx) && !c.mod.ownedVecBorrowReadField(structKey, idx) {
+	// an independent allocation before insertDrops releases it. A site marked
+	// DemotedBorrow is an owned copy even when its struct tier normally reads
+	// as a borrow: its owner was dropped while the reference was outstanding.
+	if owned && (inst.DemotedBorrow || (c.mod.StructFieldIsOwnedLeaf(structKey, idx) && !c.mod.ownedVecBorrowReadField(structKey, idx))) {
 		if f, ok := c.fieldAt(structKey, idx); ok {
 			ft := c.mod.Type(c.mod.internType(f.TypeRaw))
 			c.loadSeq++
@@ -20116,15 +20141,15 @@ func (c *codegen) emitBuiltinRawByteAt(f *Function, inst *Inst) error {
 // raw bytes through this builtin to stay byte-addressed. Mirrors the reader's
 // addressing (GEP on the inline %txt buffer / the %str-long data pointer).
 //
-// The result is `?bool` and the write is BOUNDS-CHECKED against the receiver's
+// The result is `?no` and the write is BOUNDS-CHECKED against the receiver's
 // PHYSICAL CAPACITY — a %txt buffer is a fixed 255 bytes, a %str-long uses its
 // `cap` field — NOT the logical length, so the fill-then-set-len builders that
 // write past the current length keep working. Out of range (i >= capacity, or
-// a negative i, which `icmp ult` rejects as a huge unsigned value) returns nil
+// a negative i, which `icmp ult` rejects as a huge unsigned value) returns err
 // and SKIPS the store: the store address is selected to a hoisted 1-byte
 // scratch with a clamped index so no wild write ever happens. In range returns
-// some(true). The option is assembled exactly like emitBuiltinRawByteAt; when
-// the caller discards the result (Dst <= NoVal) only the conditional store runs.
+// nil. When the caller discards the result (Dst <= NoVal) only the conditional
+// store runs.
 func (c *codegen) emitBuiltinRawBytePut(f *Function, inst *Inst) error {
 	if len(inst.Args) < 3 {
 		return c.failAbort(inst, codegenTraceID, "builtin %s: missing receiver, index, or value", inst.Sym)
@@ -20243,7 +20268,7 @@ func (c *codegen) emitBuiltinRawBytePut(f *Function, inst *Inst) error {
 	fmt.Fprintf(c.sb, "  %s = getelementptr i8, i8* %s, i64 %s\n", gep, safePtr, safeIdx)
 	fmt.Fprintf(c.sb, "  store i8 %s, i8* %s\n", b8, gep)
 
-	// --- assemble the ?bool result (nil when out of range, some(true) when ok) ---
+	// --- assemble the ?no result (err when out of range, nil when ok) ---
 	// Unlike the reader we do NOT early-return on Dst <= NoVal: the conditional
 	// store above is the side effect and must still run. Only the option result
 	// is emitted when a real destination exists.
@@ -20254,17 +20279,26 @@ func (c *codegen) emitBuiltinRawBytePut(f *Function, inst *Inst) error {
 			return c.failAbort(inst, codegenTraceID, "builtin %s: no result slot", inst.Sym)
 		}
 		if !isOptionType(dstLT) {
-			return c.failAbort(inst, codegenTraceID, "builtin %s: ?bool result into %s destination; handle the option (match / ?= / _ =)", inst.Sym, dstLT)
+			return c.failAbort(inst, codegenTraceID, "builtin %s: ?no result into %s destination; handle the option (match / ?= / _ =)", inst.Sym, dstLT)
 		}
+		declLT := c.optDeclLTOfValue(inst.Dst)
 		c.loadSeq++
-		tagSel := fmt.Sprintf("%%bpt.%d", c.loadSeq)
-		fmt.Fprintf(c.sb, "  %s = select i1 %s, i64 0, i64 1\n", tagSel, inb)
+		okBlk := fmt.Sprintf("bno.ok.%d", c.loadSeq)
 		c.loadSeq++
-		paySel := fmt.Sprintf("%%bpp.%d", c.loadSeq)
-		fmt.Fprintf(c.sb, "  %s = select i1 %s, i64 1, i64 0\n", paySel, inb)
-		c.optStoreTag(dstSlot, "i64", 0)
-		c.optStoreTagValue(dstSlot, "i64", tagSel)
-		c.optStoreInlinePayload(dstSlot, "i64", "i64", paySel)
+		errBlk := fmt.Sprintf("bno.err.%d", c.loadSeq)
+		c.loadSeq++
+		doneBlk := fmt.Sprintf("bno.done.%d", c.loadSeq)
+		// in range -> nil (success); out of range -> err (failure). The err
+		// block is cold, so the common path stays a single tag store.
+		fmt.Fprintf(c.sb, "  br i1 %s, label %%%s, label %%%s%s\n", inb, okBlk, errBlk, c.coldProfFirst(false))
+		fmt.Fprintf(c.sb, "%s:\n", okBlk)
+		c.optStoreTag(dstSlot, declLT, 1)
+		fmt.Fprintf(c.sb, "  br label %%%s\n", doneBlk)
+		fmt.Fprintf(c.sb, "%s:\n", errBlk)
+		msg := c.emitErrMsgGlobal("nolang_errmsg_byte_put_oob", "byte index out of capacity")
+		c.emitArithErrBox(dstSlot, declLT, msg, 8) // code.index-out
+		fmt.Fprintf(c.sb, "  br label %%%s\n", doneBlk)
+		fmt.Fprintf(c.sb, "%s:\n", doneBlk)
 	}
 	return nil
 }

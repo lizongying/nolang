@@ -26,12 +26,12 @@ num-of = (o ?i64) (v i64) {
     }
 }
 
-yes-of = (o ?bool) (v i64) {
+ok-of = (o ?no) (v i64) {
     v = 0
     v = o: {
-        ok -> 1
+        nil -> 1
 
-        -> 0
+        err -> 0
     }
 }
 
@@ -57,8 +57,8 @@ raw-lock-child = (path str, conflicting bool) {
 
     start = 0
     ! conflicting -> start = 4
-    locked = yes-of(raw.raw-lock-range(fd, start, 4, raw.RAW-LOCK-SHARED, true))
-    closed = yes-of(raw.raw-close(fd))
+    locked = ok-of(raw.raw-lock-range(fd, start, 4, raw.RAW-LOCK-SHARED, true))
+    closed = ok-of(raw.raw-close(fd))
     closed != 1 -> exit(3)
     {
         conflicting -> {
@@ -118,7 +118,7 @@ t-open-flags = () {
     runner.is-true(fd >= 0, 'create-exclusive open succeeds')
     fd >= 0 -> {
         runner.eq(num-of(raw.raw-pwrite(fd, 'new'.to-bytes(), 3, 0)), 3, 'new file accepts positional write')
-        runner.eq(yes-of(raw.raw-close(fd)), 1, 'created file closes')
+        runner.eq(ok-of(raw.raw-close(fd)), 1, 'created file closes')
     }
     runner.eq(fd-of(raw.raw-open(path, raw.RAW-READ | raw.RAW-WRITE | raw.RAW-CREATE | raw.RAW-EXCLUSIVE, 420)), -1, 'second create-exclusive open fails')
     runner.eq(fd-of(raw.raw-open(dir - '/missing.db', raw.RAW-READ, 0)), -1, 'read-only open of missing file fails')
@@ -128,15 +128,15 @@ t-open-flags = () {
     fd >= 0 -> {
         runner.eq(num-of(raw.raw-fstat-size(fd)), 0, 'open truncate clears existing contents')
         runner.eq(num-of(raw.raw-pwrite(fd, 'abc'.to-bytes(), 3, 0)), 3, 'truncated descriptor accepts writes')
-        runner.eq(yes-of(raw.raw-close(fd)), 1, 'truncated file closes')
+        runner.eq(ok-of(raw.raw-close(fd)), 1, 'truncated file closes')
     }
 
     caps = raw.raw-capabilities()
     dir-synced = raw.raw-sync-dir(dir)
     {
-        caps & raw.RAW-CAP-DIR-SYNC != 0 -> runner.eq(yes-of(dir-synced), 1, 'directory sync succeeds when reported')
+        caps & raw.RAW-CAP-DIR-SYNC != 0 -> runner.eq(ok-of(dir-synced), 1, 'directory sync succeeds when reported')
 
-        -> runner.eq(yes-of(dir-synced), 0, 'directory sync reports unsupported when absent')
+        -> runner.eq(ok-of(dir-synced), 0, 'directory sync reports unsupported when absent')
     }
     runner.is-true(fs.remove(path), 'cleanup removes test file')
     runner.is-true(fs.rmdir(dir), 'cleanup removes test directory')
@@ -180,18 +180,18 @@ t-positional-io = () {
     runner.eq(num-of(raw.raw-seek(fd, 0, 99)), -999, 'invalid seek whence fails')
     runner.eq(num-of(raw.raw-fstat-size(fd)), 8, 'fstat reports current file size')
 
-    runner.eq(yes-of(raw.raw-ftruncate(fd, 12)), 1, 'truncate extends file')
+    runner.eq(ok-of(raw.raw-ftruncate(fd, 12)), 1, 'truncate extends file')
     runner.eq(num-of(raw.raw-fstat-size(fd)), 12, 'extended size is visible immediately')
     runner.eq(num-of(raw.raw-pread(fd, buf, 4, 8)), 4, 'extended region can be read')
     runner.str-eq(str-of(buf.slice(0, 4).to-str()), '\x00\x00\x00\x00', 'extended region is zero-filled')
-    runner.eq(yes-of(raw.raw-ftruncate(fd, 5)), 1, 'truncate shrinks file')
+    runner.eq(ok-of(raw.raw-ftruncate(fd, 5)), 1, 'truncate shrinks file')
     runner.eq(num-of(raw.raw-fstat-size(fd)), 5, 'shrunk size is visible immediately')
     runner.eq(num-of(raw.raw-pread(fd, buf, 5, 0)), 5, 'shrunk file can be read')
     runner.str-eq(str-of(buf.slice(0, 5).to-str()), 'SQLiI', 'shrink preserves selected prefix')
-    runner.eq(yes-of(raw.raw-ftruncate(fd, -1)), 0, 'negative truncate length fails')
-    runner.eq(yes-of(raw.raw-fsync(fd)), 1, 'fsync succeeds')
-    runner.eq(yes-of(raw.raw-fdatasync(fd)), 1, 'fdatasync succeeds')
-    runner.eq(yes-of(raw.raw-close(fd)), 1, 'read-write descriptor closes')
+    runner.eq(ok-of(raw.raw-ftruncate(fd, -1)), 0, 'negative truncate length fails')
+    runner.eq(ok-of(raw.raw-fsync(fd)), 1, 'fsync succeeds')
+    runner.eq(ok-of(raw.raw-fdatasync(fd)), 1, 'fdatasync succeeds')
+    runner.eq(ok-of(raw.raw-close(fd)), 1, 'read-write descriptor closes')
 
     fd = fd-of(raw.raw-open(path, raw.RAW-READ, 0))
     runner.is-true(fd >= 0, 'file reopens read-only')
@@ -200,7 +200,7 @@ t-positional-io = () {
         runner.eq(num-of(raw.raw-pread(fd, buf, 5, 0)), 5, 'reopened descriptor reads persisted bytes')
         runner.str-eq(str-of(buf.slice(0, 5).to-str()), 'SQLiI', 'persisted bytes match')
         runner.eq(num-of(raw.raw-pwrite(fd, patch, 2, 0)), -999, 'read-only descriptor rejects writes')
-        runner.eq(yes-of(raw.raw-close(fd)), 1, 'read-only descriptor closes')
+        runner.eq(ok-of(raw.raw-close(fd)), 1, 'read-only descriptor closes')
     }
     runner.is-true(fs.remove(path), 'positional cleanup removes file')
     runner.is-true(fs.rmdir(dir), 'positional cleanup removes directory')
@@ -217,21 +217,21 @@ t-range-locks = () {
     second = fd-of(raw.raw-open(path, raw.RAW-READ | raw.RAW-WRITE, 0))
     runner.is-true(first >= 0 && second >= 0, 'two independent descriptors open')
     first >= 0 && second >= 0 -> {
-        runner.eq(yes-of(raw.raw-lock-range(first, 0, 4, raw.RAW-LOCK-SHARED, false)), 1, 'shared range lock succeeds')
-        runner.eq(yes-of(raw.raw-lock-range(second, 0, 4, raw.RAW-LOCK-SHARED, false)), 1, 'second shared range lock succeeds')
-        runner.eq(yes-of(raw.raw-unlock-range(first, 0, 4)), 1, 'shared range unlock succeeds')
-        runner.eq(yes-of(raw.raw-unlock-range(second, 0, 4)), 1, 'second shared range unlock succeeds')
-        runner.eq(yes-of(raw.raw-lock-range(first, 0, 0, raw.RAW-LOCK-EXCLUSIVE, true)), 1, 'exclusive through-EOF lock succeeds')
-        runner.eq(yes-of(raw.raw-unlock-range(first, 0, 0)), 1, 'through-EOF unlock succeeds')
-        runner.eq(yes-of(raw.raw-lock-range(second, 4, 8, raw.RAW-LOCK-SHARED, true)), 1, 'nonblocking shared lock succeeds when free')
-        runner.eq(yes-of(raw.raw-unlock-range(second, 4, 8)), 1, 'nonblocking lock range unlocks')
-        runner.eq(yes-of(raw.raw-lock-range(first, 0, 4, 3, true)), 0, 'invalid lock mode fails')
-        runner.eq(yes-of(raw.raw-lock-range(first, -1, 4, raw.RAW-LOCK-SHARED, true)), 0, 'negative lock start fails')
-        runner.eq(yes-of(raw.raw-lock-range(first, 0, -1, raw.RAW-LOCK-SHARED, true)), 0, 'negative lock length fails')
-        runner.eq(yes-of(raw.raw-unlock-range(first, -1, 4)), 0, 'negative unlock start fails')
-        runner.eq(yes-of(raw.raw-unlock-range(first, 0, -1)), 0, 'negative unlock length fails')
-        runner.eq(yes-of(raw.raw-close(first)), 1, 'first lock descriptor closes')
-        runner.eq(yes-of(raw.raw-close(second)), 1, 'second lock descriptor closes')
+        runner.eq(ok-of(raw.raw-lock-range(first, 0, 4, raw.RAW-LOCK-SHARED, false)), 1, 'shared range lock succeeds')
+        runner.eq(ok-of(raw.raw-lock-range(second, 0, 4, raw.RAW-LOCK-SHARED, false)), 1, 'second shared range lock succeeds')
+        runner.eq(ok-of(raw.raw-unlock-range(first, 0, 4)), 1, 'shared range unlock succeeds')
+        runner.eq(ok-of(raw.raw-unlock-range(second, 0, 4)), 1, 'second shared range unlock succeeds')
+        runner.eq(ok-of(raw.raw-lock-range(first, 0, 0, raw.RAW-LOCK-EXCLUSIVE, true)), 1, 'exclusive through-EOF lock succeeds')
+        runner.eq(ok-of(raw.raw-unlock-range(first, 0, 0)), 1, 'through-EOF unlock succeeds')
+        runner.eq(ok-of(raw.raw-lock-range(second, 4, 8, raw.RAW-LOCK-SHARED, true)), 1, 'nonblocking shared lock succeeds when free')
+        runner.eq(ok-of(raw.raw-unlock-range(second, 4, 8)), 1, 'nonblocking lock range unlocks')
+        runner.eq(ok-of(raw.raw-lock-range(first, 0, 4, 3, true)), 0, 'invalid lock mode fails')
+        runner.eq(ok-of(raw.raw-lock-range(first, -1, 4, raw.RAW-LOCK-SHARED, true)), 0, 'negative lock start fails')
+        runner.eq(ok-of(raw.raw-lock-range(first, 0, -1, raw.RAW-LOCK-SHARED, true)), 0, 'negative lock length fails')
+        runner.eq(ok-of(raw.raw-unlock-range(first, -1, 4)), 0, 'negative unlock start fails')
+        runner.eq(ok-of(raw.raw-unlock-range(first, 0, -1)), 0, 'negative unlock length fails')
+        runner.eq(ok-of(raw.raw-close(first)), 1, 'first lock descriptor closes')
+        runner.eq(ok-of(raw.raw-close(second)), 1, 'second lock descriptor closes')
     }
     runner.is-true(fs.remove(path), 'lock cleanup removes file')
     runner.is-true(fs.rmdir(dir), 'lock cleanup removes directory')
@@ -256,7 +256,7 @@ t-cross-process-locks = () {
     caps = raw.raw-capabilities()
     caps == 239 -> program = '"' - program - '"'
 
-    runner.eq(yes-of(raw.raw-lock-range(fd, 0, 4, raw.RAW-LOCK-EXCLUSIVE, true)), 1, 'parent acquires exclusive range lock')
+    runner.eq(ok-of(raw.raw-lock-range(fd, 0, 4, raw.RAW-LOCK-EXCLUSIVE, true)), 1, 'parent acquires exclusive range lock')
     out, code, err = run-lock-child(program, path, '--raw-lock-child-conflict')
     runner.eq(code, 0, 'child cannot acquire a conflicting lock in another process')
     runner.eq(err.len(), 0, 'conflicting child exits normally')
@@ -267,13 +267,13 @@ t-cross-process-locks = () {
     runner.eq(err.len(), 0, 'non-overlapping child exits normally')
     runner.eq(out.len(), 0, 'non-overlapping child emits no unexpected output')
 
-    runner.eq(yes-of(raw.raw-unlock-range(fd, 0, 4)), 1, 'parent releases exclusive range lock')
+    runner.eq(ok-of(raw.raw-unlock-range(fd, 0, 4)), 1, 'parent releases exclusive range lock')
     out, code, err = run-lock-child(program, path, '--raw-lock-child-conflict')
     runner.eq(code, 1, 'child acquires the formerly conflicting range after parent unlock')
     runner.eq(err.len(), 0, 'post-unlock child exits normally')
     runner.eq(out.len(), 0, 'post-unlock child emits no unexpected output')
 
-    runner.eq(yes-of(raw.raw-close(fd)), 1, 'cross-process parent descriptor closes')
+    runner.eq(ok-of(raw.raw-close(fd)), 1, 'cross-process parent descriptor closes')
     runner.is-true(fs.remove(path), 'cross-process cleanup removes file')
     runner.is-true(fs.rmdir(dir), 'cross-process cleanup removes directory')
 }

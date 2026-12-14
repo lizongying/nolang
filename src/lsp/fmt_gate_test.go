@@ -3,7 +3,7 @@ package lsp
 // fmt_gate_test.go — 「一次解析、兩處消費」的長期架構回歸測試。
 //
 // 實證（不是推測）：簽名會讓 parse **多** 報一條語義診斷。`fs.write-str` 回傳
-// `?bool`，注入 std 表後 `r = fs.write-str(...)` 會被推成 option，於是
+// `?no`，注入 std 表後 `r = fs.write-str(...)` 會被推成 option，於是
 // `r: { ok -> … / nil -> … }` 觸發「option match 必須涵蓋 err」；裸 parse
 // 看不到回傳型別，靜默通過（方向與先前口頭描述的「帶簽名才不報錯」相反）。
 //
