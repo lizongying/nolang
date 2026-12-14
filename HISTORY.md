@@ -1,5 +1,19 @@
 # 更新日誌
 
+## v0.4.66
+
+- feat(build): add versioned binary snapshots with install, use, versions, and list-versions targets
+- feat(std): migrate fourteen flag-style `?bool` results to `?no`, using nil for success and err for failure
+- fix(std): return err on short writes instead of leaving the success flag unset
+- fix(parser,checker): treat `?no` matches as exhaustive with nil and err arms
+- fix(mir,wasm): emit tag-only `?no` success results and boxed err payloads for raw VFS and byte writes
+- feat(mir): add borrow-release deep-free lifetime analysis and regression coverage
+- build(selfhost): keep generated ck-sig formatter-clean and sync function and method counts
+- fix(link): consume `fs.write-bytes` nil as success in the self-hosted linker
+- test(std,compiler): update fs, log, http, raw VFS, and ck-sig coverage for `?no`
+- docs(std): document `?no` write and open semantics across all locale mirrors
+- fix(package): sync TestLoadPackageTestDir expectations with the tests manifest
+
 ## v0.4.61
 
 - fix(parser): refresh method signatures after the self receiver slot is finalized, so fresh parses see the same `?T` as AST-cache rebuilds. Previously `=`-form methods registered `["", "?T"]` before `IsMethodDef` was set; `returnTypeFromCallExpr` ignored the 2-result entry, `raw ?= .bytes()` lost its element type, and `raw[0]` folded the option ok-tag into a constant — making private-key parsing fail deterministically on a cold AST cache (nossh `openssh-keys.no` CI failure)

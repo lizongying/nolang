@@ -6,6 +6,20 @@ sidebar_position: 2
 
 This page collects Nolang release records for each version, kept consistent with the root `HISTORY.md`.
 
+## v0.4.66
+
+- feat(build): add versioned binary snapshots with install, use, versions, and list-versions targets
+- feat(std): migrate fourteen flag-style `?bool` results to `?no`, using nil for success and err for failure
+- fix(std): return err on short writes instead of leaving the success flag unset
+- fix(parser,checker): treat `?no` matches as exhaustive with nil and err arms
+- fix(mir,wasm): emit tag-only `?no` success results and boxed err payloads for raw VFS and byte writes
+- feat(mir): add borrow-release deep-free lifetime analysis and regression coverage
+- build(selfhost): keep generated ck-sig formatter-clean and sync function and method counts
+- fix(link): consume `fs.write-bytes` nil as success in the self-hosted linker
+- test(std,compiler): update fs, log, http, raw VFS, and ck-sig coverage for `?no`
+- docs(std): document `?no` write and open semantics across all locale mirrors
+- fix(package): sync TestLoadPackageTestDir expectations with the tests manifest
+
 ## v0.4.60
 
 - fix(checker): resolve option type spellings through ty.StripOptionRaw instead of ad-hoc string TrimPrefix, clearing the type-string gate that failed CI
