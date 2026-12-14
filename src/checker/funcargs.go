@@ -52,6 +52,16 @@ func StructFieldTypeString(f *parser.StructField) string {
 // validationCurModule is always correct for the call site being checked.
 var validationCurModule string
 
+// validationModuleNames holds the std/use module namespaces visible to the
+// program currently being walked. A bare identifier that names a module is a
+// namespace, not a value: passing it as an argument used to resolve to "" and
+// slip past the type-compat guard, then crash at runtime when codegen treated
+// the module descriptor as a vector header (nohub build-index, 2026-12-14).
+//
+// Same safety contract as validationCurModule: only set by runFuncArgsCore,
+// which is serialized by validationMu.
+var validationModuleNames map[string]bool
+
 // isConcreteType 檢查型別名稱是否為已知具體型別
 func isConcreteType(typeName string) bool {
 	switch typeName {
@@ -333,6 +343,14 @@ func runFuncArgsCore(program *parser.Program, rootDir string, view *THIRView) []
 	validationMu.Lock()
 	defer validationMu.Unlock()
 	var results []ValidateResult
+	// 收集可見模組名，供 resolveArgExprType 攔截「把命名空間當值傳」的寫法。
+	// 與 validationCurModule 同為本函式獨佔的全域狀態，退出時還原。
+	prevModuleNames := validationModuleNames
+	validationModuleNames = make(map[string]bool)
+	for _, name := range collectModuleNames(program) {
+		validationModuleNames[name] = true
+	}
+	defer func() { validationModuleNames = prevModuleNames }()
 	// 確保 union 別名表可用（isArgTypeCompatible 的 union 分支依賴它）。
 	// ValidateTypes 正常會先填充；此處冪等重填以防單獨調用本函數。
 	if validationUnionTypeAliases == nil {
@@ -1088,10 +1106,18 @@ func resolveExprType(expr parser.Expression, varTypes map[string]string, structF
 // 傳進 resolveExprType。這裡補上查表，找不到或候選互相矛盾時仍回空字串
 // （維持原有的「不確定就沉默」契約）。
 func resolveArgExprType(arg parser.Expression, sigs map[string]*funcSig, varTypes map[string]string, structFields map[string]map[string]string) string {
+	arg = ungroupExpr(arg)
+	// 模組命名空間不是值。`args` / `os` 這類裸標識符曾解析成空型別，
+	// 讓 6fgg3htw 直接 continue；codegen 再把模組描述符當 []str 頭讀，
+	// len() 拿到野值後越界崩潰。給一個明確的哨兵型別讓相容檢查攔下。
+	if id, ok := arg.(*parser.Identifier); ok {
+		if _, isVar := varTypes[id.Value]; !isVar && validationModuleNames[id.Value] {
+			return "module"
+		}
+	}
 	if t := resolveExprType(arg, varTypes, structFields); t != "" {
 		return t
 	}
-	arg = ungroupExpr(arg)
 	call, ok := arg.(*parser.CallExpression)
 	if !ok || call.Function == nil {
 		return ""

@@ -6,6 +6,11 @@ sidebar_position: 2
 
 本頁面收錄 Nolang 各版本的發布紀錄，與倉庫根目錄的 `HISTORY.md` 保持一致。
 
+## v0.4.68
+
+- fix(checker): reject module namespaces used as values in call arguments, so `take(args)` reports a type error instead of reaching codegen with a module descriptor as a vector header
+- test(checker): add regression coverage for module-as-argument rejection and keep `os.args()` and module-qualified calls legal
+
 ## v0.4.66
 
 - feat(build): add versioned binary snapshots with install, use, versions, and list-versions targets
