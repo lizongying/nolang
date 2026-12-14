@@ -4239,6 +4239,20 @@ func operandIntKind(e parser.Expression, declared map[string]string) string {
 		if !ok {
 			return "signed" // 未知型別：保守視為有號整數
 		}
+		// 浮點 option（?f64/?f32/?float 及其無限定的別名拼寫）的算術是 IEEE，
+		// 不回傳 option<int>，不應提示 #{overflow}。過去直接用 "?f64" 查表 →
+		// 四個集合都不命中 → 落到保守 "signed" → 與 floatOperandKind（已
+		// StripOptionRaw）口徑不一致，同一算式同時得到整數與浮點兩條提示。
+		//
+		// 🔴 只對「浮點載荷」剝前綴：其餘 option（?i64/?byte/?char…）維持原
+		// 保守查表口徑，不迥廣成「所有 option 按載荷判型」。尤其 ?byte 若剝
+		// 前綴會命中 nonIntTypeNames → 注解被 0cccc2ei 判為無效而誤刪，但
+		// codegen 對 byte/char 算術仍產生 option，刪後換來 ovfhndld 硬錯
+		// （見 infixFlaggedByOvfLint 對裸 self 的保守注釋）。
+		if base := ty.StripOptionRaw(t); ty.IsOptionRaw(t) &&
+			(isFloatTypeStr(base) || isFloatType(base) || base == "float.float" || base == "number.float") {
+			return ""
+		}
 		if signedIntTypeNames[t] {
 			return "signed"
 		}
@@ -4600,6 +4614,19 @@ func multiAssignTargetNames(stmts []parser.Statement, out map[string]bool) {
 				}
 			}
 		case *parser.ExpressionStatement:
+			// 語句級 guard `cond -> { p, q = f() }`：臂體是獨立陳述，其中的
+			// 多返回值解構與 collectLetsInStmts 的 guard 下鑽同口徑必須遞迴，
+			// 否則臂體內 p/q 的型別登錄不到，後續 `v = p + q` 把 float 載荷
+			// 當成保守有號整數 → 誤報 ovf-int-default。
+			if ifx, ok := s.Expression.(*parser.IfExpression); ok {
+				if ifx.Consequence != nil {
+					multiAssignTargetNames(ifx.Consequence.Statements, out)
+				}
+				if ifx.Alternative != nil {
+					multiAssignTargetNames(ifx.Alternative.Statements, out)
+				}
+				break
+			}
 			// 合併程式中，頂層 `p, q = f()` 已被 appendTopLevelStatements 改寫成
 			// 舊的巢狀呼叫語法 `f(...)(p, q)`（CallExpression 的 Function 本身
 			// 又是一個 CallExpression，實參全為裸識別符）。這個形態同樣是
