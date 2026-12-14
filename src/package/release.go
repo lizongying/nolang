@@ -111,9 +111,10 @@ func (t ToolSpec) DepKey() string {
 	return fmt.Sprintf("%s@%s/%s/%s", t.Name, t.Host, t.Owner, t.Repo)
 }
 
-// ToolBinaryName 回傳安裝到磁碟上的檔名：Windows 需要 .exe 後綴才可執行。
-// 這是統一命令名（~/no/bin 下的檔名與 /usr/local/bin 下的軟鏈接名一致），
-// 刻意不帶版本／平台——版本只體現在 release 資產名（見 ReleaseAssetName）。
+// ToolBinaryName 回傳統一命令名：Windows 需要 .exe 後綴才可執行。
+// 這是 ~/no/bin 下的穩定軟鏈接名，也是 /usr/local/bin 下的軟鏈接名，刻意不帶版本／平台。
+// release 安裝的實體檔名另由 versionedBinaryName 加上版本（<tool>-<version>），
+// release 資產名則見 ReleaseAssetName。
 // goos 由呼叫端傳入（runtime.GOOS），以便單測覆蓋非宿主平台。
 func ToolBinaryName(name, goos string) string {
 	// 使用者可能直接寫 `no uninstall nogit.exe`，避免二次加後綴。

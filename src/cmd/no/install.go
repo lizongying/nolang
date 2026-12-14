@@ -33,7 +33,9 @@ func installCommand(args []string) {
 	fs.Usage = func() {
 		fmt.Println("Usage: no install [-u] [<tool>[:<version>]@<host>/<owner>/<repo>]")
 		fmt.Println("")
-		fmt.Println("Install a binary to ~/no/bin/ and symlink it into /usr/local/bin/.")
+		fmt.Println("Install a versioned binary into ~/no/bin/<tool>-<version>, keep")
+		fmt.Println("~/no/bin/<tool> as a stable symlink to the active version, and link")
+		fmt.Println("that stable symlink into /usr/local/bin/ so versions can coexist.")
 		fmt.Println("")
 		fmt.Println("With no argument: build the package in the current directory and")
 		fmt.Println("install the resulting binary (needs a local LLVM toolchain).")
@@ -63,6 +65,7 @@ func installCommand(args []string) {
 		fmt.Println("  no install nogit:v0.1.33@github.com/lizongying/notools")
 		fmt.Println("  no install nogit@lizongying/notools              host defaults to github.com")
 		fmt.Println("  no install -u nogit@github.com/lizongying/notools  force re-download")
+		fmt.Println("  no install nocalc:v0.1.5@github.com/lizongying/nocalc  keep versions side by side")
 		fmt.Println("")
 		fmt.Println("Set $GITHUB_TOKEN (or $GH_TOKEN) to avoid GitHub API rate limits.")
 		fmt.Println("Set $NOLANG_MIRRORS to use release-asset mirrors (see `no env NOLANG_MIRRORS`).")
@@ -137,15 +140,9 @@ func installReleaseBinary(specStr string, force bool, expectSHA string) error {
 	if err != nil {
 		return err
 	}
-	binName := pkg.ToolBinaryName(spec.Name, runtime.GOOS)
-	dst := filepath.Join(nolangBinDir(), binName)
 
-	if !force {
-		if _, serr := os.Stat(dst); serr == nil {
-			return i18n.Errorf("u4oybn9r", "%s already installed (%s); use -u to reinstall or update", spec.Name, dst)
-		}
-	}
-
+	// 先解析 tag，才能算出版本化的實體檔名。穩定命令名（binName）保持不變，
+	// 讓 ~/no/bin/<tool> 成爲可反覆改指向的軟鏈接。
 	ver := spec.Version
 	if ver == "" {
 		ver, err = pkg.LatestReleaseTag(spec.Host, spec.Owner, spec.Repo)
@@ -153,6 +150,17 @@ func installReleaseBinary(specStr string, force bool, expectSHA string) error {
 			return i18n.Errorf("jl86npdd", "resolving latest release: %w", err)
 		}
 		fmt.Printf("Latest release of %s/%s: %s\n", spec.Owner, spec.Repo, ver)
+	}
+
+	binName := pkg.ToolBinaryName(spec.Name, runtime.GOOS)
+	storedName := versionedBinaryName(binName, ver, runtime.GOOS)
+	binDir := nolangBinDir()
+	dst := filepath.Join(binDir, storedName)
+
+	if !force {
+		if _, serr := os.Stat(dst); serr == nil {
+			return i18n.Errorf("u4oybn9r", "%s already installed (%s); use -u to reinstall or update", spec.Name, dst)
+		}
 	}
 
 	url := pkg.ReleaseAssetURL(spec, ver, runtime.GOOS, runtime.GOARCH)
@@ -179,12 +187,13 @@ func installReleaseBinary(specStr string, force bool, expectSHA string) error {
 		fmt.Printf("  checksum: verified\n")
 	}
 
-	if err := installBytes(data, binName); err != nil {
+	if err := installVersionedBytes(data, storedName, binName); err != nil {
 		return err
 	}
 	fmt.Printf("Installed %s %s\n", spec.Name, ver)
 	fmt.Printf("  binary:  %s\n", dst)
-	fmt.Printf("  symlink: %s\n", filepath.Join(pathBinDir(), binName))
+	fmt.Printf("  symlink: %s -> %s\n", filepath.Join(binDir, binName), dst)
+	fmt.Printf("  command: %s\n", filepath.Join(pathBinDir(), binName))
 	return nil
 }
 
@@ -197,17 +206,114 @@ func installBuiltBinary(srcPath, name string) error {
 	return installBytes(data, pkg.ToolBinaryName(name, runtime.GOOS))
 }
 
-// installBytes 把二進位內容寫進 ~/no/bin/<name>（0755）並在 /usr/local/bin/ 建立軟鏈接。
-func installBytes(data []byte, name string) error {
-	binDir := nolangBinDir()
+// versionedBinaryName 回傳 ~/no/bin 中的實體檔名：<name>-<version>（Windows 保留 .exe）。
+// version 只充當檔名的一節：非檔名安全字元一律換成底線，避免 `../` 之類的 tag 逸出 bin 目錄。
+func versionedBinaryName(binName, version, goos string) string {
+	ext := ""
+	if goos == "windows" && strings.HasSuffix(strings.ToLower(binName), ".exe") {
+		ext = ".exe"
+		binName = binName[:len(binName)-4]
+	}
+	var b strings.Builder
+	b.WriteString(binName)
+	b.WriteByte('-')
+	for i := 0; i < len(version); i++ {
+		c := version[i]
+		safe := c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' ||
+			c == '.' || c == '_' || c == '-' || c == '+'
+		if safe {
+			b.WriteByte(c)
+		} else {
+			b.WriteByte('_')
+		}
+	}
+	b.WriteString(ext)
+	return b.String()
+}
+
+// writeBinaryAtomic 把 data 寫成 binDir/name（0755）。
+// 用 temp + rename 而不是 WriteFile：dst 可能是上一版的軟鏈接，直接寫會穿過去改到版本化實體。
+func writeBinaryAtomic(binDir, name string, data []byte) error {
 	if err := os.MkdirAll(binDir, 0755); err != nil {
 		return i18n.Errorf("p763k84p", "creating %s: %w", binDir, err)
 	}
 	dst := filepath.Join(binDir, name)
-	if err := os.WriteFile(dst, data, 0755); err != nil {
+	if runtime.GOOS == "windows" {
+		// Windows 的 rename 不覆蓋已存在的目的檔，先移除（軟鏈接亦一併清掉）。
+		if _, err := os.Lstat(dst); err == nil {
+			if rerr := removePathEntry(dst); rerr != nil {
+				return i18n.Errorf("zae1l26t", "writing %s: %w", dst, rerr)
+			}
+		}
+	}
+	tmp, err := os.CreateTemp(binDir, "."+name+".tmp-")
+	if err != nil {
 		return i18n.Errorf("zae1l26t", "writing %s: %w", dst, err)
 	}
-	return symlinkIntoPathBin(dst, name)
+	tmpName := tmp.Name()
+	defer os.Remove(tmpName)
+	if _, err := tmp.Write(data); err != nil {
+		tmp.Close()
+		return i18n.Errorf("zae1l26t", "writing %s: %w", dst, err)
+	}
+	if err := tmp.Chmod(0755); err != nil {
+		tmp.Close()
+		return i18n.Errorf("zae1l26t", "writing %s: %w", dst, err)
+	}
+	if err := tmp.Close(); err != nil {
+		return i18n.Errorf("zae1l26t", "writing %s: %w", dst, err)
+	}
+	if err := os.Rename(tmpName, dst); err != nil {
+		return i18n.Errorf("zae1l26t", "writing %s: %w", dst, err)
+	}
+	return nil
+}
+
+// replaceBinSymlink 讓 binDir/<linkName> 成爲指向 binDir/<storedName> 的軟鏈接。
+// 已指向同一目標時直接返回，避免無謂重建（macOS provenance 下重建需要 rm 特權）。
+func replaceBinSymlink(binDir, linkName, storedName string) error {
+	link := filepath.Join(binDir, linkName)
+	target := filepath.Join(binDir, storedName)
+	if fi, err := os.Lstat(link); err == nil {
+		if fi.Mode()&os.ModeSymlink != 0 {
+			if cur, rerr := os.Readlink(link); rerr == nil && cur == target {
+				return nil
+			}
+		}
+		if rerr := removePathEntry(link); rerr != nil {
+			return fmt.Errorf("replacing %s: %w", link, rerr)
+		}
+	} else if !os.IsNotExist(err) {
+		return fmt.Errorf("inspecting %s: %w", link, err)
+	}
+	if err := os.Symlink(target, link); err != nil {
+		return fmt.Errorf("creating symlink %s: %w", link, err)
+	}
+	return nil
+}
+
+// installVersionedBytes 安裝版本化二進位：實體 <storedName>、~/no/bin 內的穩定鏈接
+// <linkName>，再由 symlinkIntoPathBin 把 /usr/local/bin/<linkName> 指向該穩定鏈接。
+func installVersionedBytes(data []byte, storedName, linkName string) error {
+	binDir := nolangBinDir()
+	if err := writeBinaryAtomic(binDir, storedName, data); err != nil {
+		return err
+	}
+	if err := replaceBinSymlink(binDir, linkName, storedName); err != nil {
+		return err
+	}
+	return symlinkIntoPathBin(filepath.Join(binDir, linkName), linkName)
+}
+
+// installBytes 把本機建構的二進位寫進 ~/no/bin/<name>（0755）並在 /usr/local/bin/ 建立軟鏈接。
+// 本機建構沒有 release tag，沿用穩定名作實體（舊行爲）；寫入仍走 atomic rename，
+// 以免覆蓋既有軟鏈接時寫穿到別的版本。
+func installBytes(data []byte, name string) error {
+	binDir := nolangBinDir()
+	if err := writeBinaryAtomic(binDir, name, data); err != nil {
+		return err
+	}
+	return symlinkIntoPathBin(filepath.Join(binDir, name), name)
 }
 
 // symlinkIntoPathBin 在 /usr/local/bin/<name> 建立指向 dst 的軟鏈接。
@@ -265,13 +371,14 @@ func uninstallCommand(args []string) {
 		fmt.Println("Remove an installed binary and its symlink.")
 		fmt.Println("")
 		fmt.Println("Examples:")
-		fmt.Println("  no uninstall nogit    remove ~/no/bin/nogit and /usr/local/bin/nogit")
+		fmt.Println("  no uninstall nogit    remove active version, ~/no/bin/nogit and /usr/local/bin/nogit")
 		return
 	}
 
 	name := args[0]
 	binDir := nolangBinDir()
-	symlink := filepath.Join(pathBinDir(), pkg.ToolBinaryName(name, runtime.GOOS))
+	binName := pkg.ToolBinaryName(name, runtime.GOOS)
+	symlink := filepath.Join(pathBinDir(), binName)
 
 	removed := false
 
@@ -289,18 +396,40 @@ func uninstallCommand(args []string) {
 		fmt.Printf("Symlink not found: %s\n", symlink)
 	}
 
-	// 移除 binary（Windows 上帶 .exe，Unix 上不帶）
-	binary := filepath.Join(binDir, pkg.ToolBinaryName(name, runtime.GOOS))
-	if _, err := os.Stat(binary); err == nil {
-		if err := removePathEntry(binary); err != nil {
-			fmt.Fprintf(os.Stderr, "Error removing %s: %v\n", binary, err)
-			fmt.Printf("Try: rm -f %s\n", binary)
+	// ~/no/bin/<name> 在新布局下是「當前版本」的軟鏈接；先記下它指向哪個版本，
+	// 只清掉該版本。其他版本刻意保留，重新 install 舊 tag 即可切換回去。
+	stable := filepath.Join(binDir, binName)
+	active := ""
+	if fi, err := os.Lstat(stable); err == nil {
+		if fi.Mode()&os.ModeSymlink != 0 {
+			active, _ = os.Readlink(stable)
+			if active != "" && !filepath.IsAbs(active) {
+				active = filepath.Join(binDir, active)
+			}
+		}
+		if rerr := removePathEntry(stable); rerr != nil {
+			fmt.Fprintf(os.Stderr, "Error removing %s: %v\n", stable, rerr)
+			fmt.Printf("Try: rm -f %s\n", stable)
 			return
 		}
-		fmt.Printf("Removed binary: %s\n", binary)
+		if active != "" {
+			fmt.Printf("Removed active link: %s\n", stable)
+		} else {
+			fmt.Printf("Removed binary: %s\n", stable)
+		}
 		removed = true
 	} else {
-		fmt.Printf("Binary not found: %s\n", binary)
+		fmt.Printf("Binary not found: %s\n", stable)
+	}
+
+	if active != "" {
+		if _, err := os.Lstat(active); err == nil {
+			if rerr := removePathEntry(active); rerr != nil {
+				fmt.Fprintf(os.Stderr, "Error removing %s: %v\n", active, rerr)
+			} else {
+				fmt.Printf("Removed binary: %s\n", active)
+			}
+		}
 	}
 
 	if !removed {

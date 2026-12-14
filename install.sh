@@ -8,6 +8,8 @@
 #   NO_FLAVOR       embedded（預設，內置 LLVM）或 plain（純 Go，需系統 LLVM/clang）
 #   NO_INSTALL_DIR  安裝目錄；預設 $HOME/.local/bin
 #   NO_REPO         GitHub 倉庫；預設 lizongying/nolang
+#   NOLANG_MIRRORS  下載失敗後重試的鏡像 base URL（逗號分隔）；
+#                   覆寫內建預設，見下方 DEFAULT_MIRRORS
 
 set -eu
 
@@ -15,6 +17,14 @@ REPO="${NO_REPO:-lizongying/nolang}"
 VERSION="${NO_VERSION:-latest}"
 FLAVOR="${NO_FLAVOR:-embedded}"
 INSTALL_DIR="${NO_INSTALL_DIR:-$HOME/.local/bin}"
+
+# 預設鏡像：與 src/envconfig/envconfig.go 的 NOLANG_MIRRORS 模板註解同一份清單。
+# 拼接約定同 src/package/mirrors.go：<mirror>/<完整 origin URL>。
+DEFAULT_MIRRORS='https://gh-proxy.com,https://ghproxy.net,https://gh.llkk.cc,https://ghfast.top,https://ghproxy.cfd,https://gh.ddlc.top,https://gh.xxooo.cf,https://gh.api.99988866.xyz,https://gh.moeyy.xyz,https://github.moeyy.xyz,https://gh-proxy.llycloud.com,https://hub.gitmirror.com,https://gitproxy.oywl.xyz,https://gh.zhaoyi.run'
+MIRROR_LIST="${NOLANG_MIRRORS:-$DEFAULT_MIRRORS}"
+
+# nohub 預設來源：同 src/cmd/no/hub_net.go 的 hubDefaultSource。
+DEFAULT_NOHUB_SOURCES='https://lizongying.github.io/nohub'
 
 say() { printf '%s\n' "$*"; }
 die() { printf 'install.sh: %s\n' "$*" >&2; exit 1; }
@@ -78,19 +88,43 @@ asset_url() {
 TMP=$(mktemp "${TMPDIR:-/tmp}/no-install.XXXXXX") || die "無法建立暫存檔"
 trap 'rm -f "$TMP"' EXIT HUP INT TERM
 
+# 下載單一 URL 到 $TMP。成功回 0，失敗回非 0。
+fetch_one() {
+  curl -fL --retry 3 --connect-timeout 20 --max-time 3600 -o "$TMP" "$1"
+}
+
+# origin 直連失敗後，按 MIRROR_LIST 順序逐個前綴重試。
+# 拼接同 src/package/mirrors.go：mirror base + "/" + 完整 origin URL。
+# 只鏡像 github.com 資源；裸 host 補 https://、去掉尾端斜線。
+fetch_asset() {
+  origin=$1
+  fetch_one "$origin" && return 0
+  # 逗號或換行分隔；POSIX sh 用 tr 轉空白後做欄位分割。
+  for mirror in $(printf '%s' "$MIRROR_LIST" | tr ',\n' '  '); do
+    case "$mirror" in
+      ''|*.) continue ;;                       # 空白或以點結尾的截斷項，略過
+      *:*) base=$mirror ;;                     # 已有 scheme
+      *)   base="https://$mirror" ;;           # 裸 host 補 scheme
+    esac
+    base=${base%/}                             # 去尾端斜線
+    say "→ 鏡像重試 ${base}/..."
+    fetch_one "$base/$origin" && return 0
+  done
+  return 1
+}
+
 URL=$(asset_url "$FLAVOR")
 say "→ 下載 ${URL##*/}"
-if ! curl -fL --retry 3 --connect-timeout 20 --max-time 3600 -o "$TMP" "$URL"; then
+if ! fetch_asset "$URL"; then
   # 舊版（< v0.4.0）沒有內置 LLVM 產物；自動退回純 Go 版。
   if [ "$FLAVOR" != embedded ]; then
-    die "下載失敗: $URL"
+    die "下載失敗（含鏡像重試）: $URL"
   fi
   say "! 找不到內置 LLVM 版本，改試純 Go 版（需系統 LLVM/clang）"
   FLAVOR=plain
   URL=$(asset_url plain)
   say "→ 下載 ${URL##*/}"
-  curl -fL --retry 3 --connect-timeout 20 --max-time 3600 -o "$TMP" "$URL" \
-    || die "下載失敗: $URL"
+  fetch_asset "$URL" || die "下載失敗（含鏡像重試）: $URL"
 fi
 
 [ -s "$TMP" ] || die "下載的檔案是空的"
@@ -104,6 +138,25 @@ trap - EXIT HUP INT TERM
 
 say "✓ 已安裝 $DEST"
 "$DEST" version || die "安裝完成但無法執行 no version"
+
+# ── 首次安裝：建立 ~/no/env 並寫入預設值 ─────────────────────────
+# 用 `no env -w` 寫入，讓 envconfig 自動生成帶註解的模板並處理 $NOENV。
+# 已有值（進程環境或設定檔）不覆蓋；舊版 no 沒有 env 子命令時安靜略過。
+# 失敗只告警，不影響安裝。
+set_env_default() {
+  key=$1
+  value=$2
+  current=$("$DEST" env "$key" 2>/dev/null || true)
+  if [ -z "$current" ]; then
+    "$DEST" env -w "$key=$value" >/dev/null 2>&1 \
+      || say "! 無法寫入 $key（可稍後用 no env -w 設定）"
+  fi
+}
+set_env_default NOLANG_MIRRORS "$DEFAULT_MIRRORS"
+set_env_default NOLANG_NOHUB_SOURCES "$DEFAULT_NOHUB_SOURCES"
+if [ -f "${NOENV:-$HOME/no/env}" ]; then
+  say "✓ 已準備 ${NOENV:-$HOME/no/env} 預設值（NOLANG_MIRRORS / NOLANG_NOHUB_SOURCES）"
+fi
 
 case ":$PATH:" in
   *":$INSTALL_DIR:"*) ;;
