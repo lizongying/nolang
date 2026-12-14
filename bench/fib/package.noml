@@ -1,17 +1,18 @@
 {
-  name: 'my-project'
-  description: 'A Nolang project'
-  keywords: ['nolang']
+  name: 'fib'
+  description: 'fib(40) 跨语言性能基准：Nolang / C / Go / Rust 对比'
+  keywords: ['nolang', 'benchmark']
   author: 'lizongying'
   email: 'lizongying@msn.com'
-  organization: ''
+  organization: 'nolang'
   repository: 'https://github.com/lizongying/nolang'
   homepage: ''
   license: 'Apache-2.0'
   dependencies: []
   compiler: {
-    version: 'v0.1.0'
+    version: 'latest'
   }
   ignore: []
-  category: ''
+  category: 'benchmark'
+  publish: false
 }

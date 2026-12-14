@@ -1,17 +1,18 @@
 {
-  name: 'my-project'
-  description: 'A Nolang project'
-  keywords: ['nolang']
+  name: 'tests'
+  description: 'Nolang 编译器自测套件（语言行为 / std / 回归用例）'
+  keywords: ['nolang', 'tests']
   author: 'lizongying'
   email: 'lizongying@msn.com'
-  organization: ''
+  organization: 'nolang'
   repository: 'https://github.com/lizongying/nolang'
   homepage: ''
   license: 'Apache-2.0'
   dependencies: []
   ignore: []
-  category: ''
+  category: 'testing'
   compiler: {
-    version: ''
+    version: 'latest'
   }
+  publish: false
 }
