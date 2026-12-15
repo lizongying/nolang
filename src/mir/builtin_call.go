@@ -363,6 +363,15 @@ func (c *codegen) coerce(srcTy, srcVal, wantTy string) string {
 	}
 	r := c.treg("cv")
 	switch {
+	case (srcTy == "float" || srcTy == "double") && (wantTy == "float" || wantTy == "double"):
+		// float <-> double width change. With native f32 (LLVM float) the two
+		// float widths are no longer spelled alike, so conversions must emit a
+		// real fpext/fptrunc instead of a no-op copy.
+		op := "fpext"
+		if wantTy == "float" {
+			op = "fptrunc"
+		}
+		c.sb.WriteString(fmt.Sprintf("  %s = %s %s %s to %s\n", r, op, srcTy, srcVal, wantTy))
 	case srcTy == "i64" && wantTy == "i32":
 		c.sb.WriteString(fmt.Sprintf("  %s = trunc i64 %s to i32\n", r, srcVal))
 	case srcTy == "i64" && wantTy == "double":
@@ -936,14 +945,17 @@ func (c *codegen) emitBuiltinConv(f *Function, inst *Inst, bm *builtin.BuiltinMe
 			r = w
 		}
 	case builtin.LLVMConvF64ToF32:
-		// f32 在 MIR 以 double 存儲，無法縮窄槽位；用真實的
-		// fptrunc double→float + fpext float→double 往返，讓
-		// 「f64 轉 f32 損失精度」的語義可見（0.1 → 0.10000000149...）。
-		t32 := c.treg("f32t")
-		c.sb.WriteString(fmt.Sprintf("  %s = fptrunc double %s to float\n", t32, srcVal))
-		c.sb.WriteString(fmt.Sprintf("  %s = fpext float %s to double\n", r, t32))
+		// Native f32: the destination slot is a real LLVM float, so narrowing
+		// is a plain fptrunc double -> float (the precision loss is the value
+		// itself, 0.1 -> 0.10000000149..., no round-trip needed).
+		v := c.coerce(srcTy, srcVal, dstLT)
+		if v == "" {
+			return i18n.Errorf("16fmyjhh", "builtin %s: cannot coerce %s to %s", inst.Sym, srcTy, dstLT)
+		}
+		c.sb.WriteString(fmt.Sprintf("  store %s %s, %s* %s\n", dstLT, v, dstLT, dstSlot))
+		return nil
 	case builtin.LLVMConvF32ToF64:
-		// no-op: f32 全鏈路以 double 承載，寬度已足夠。
+		// Native f32: widening is a real fpext float -> double.
 		v := c.coerce(srcTy, srcVal, dstLT)
 		if v == "" {
 			return i18n.Errorf("16fmyjhh", "builtin %s: cannot coerce %s to %s", inst.Sym, srcTy, dstLT)

@@ -447,7 +447,7 @@ func (c *codegen) optionElemKind(v ValueID) TypeKind {
 
 func supportedLLVM(lt string) bool {
 	switch lt {
-	case "i64", "i32", "double", "i1", "void", "%str-long", "i8", "%txt", "%vec", "i128":
+	case "i64", "i32", "double", "float", "i1", "void", "%str-long", "i8", "%txt", "%vec", "i128":
 		return true
 	}
 	// Fixed arrays of supported element types are emitted as [N x elem]; the
@@ -489,7 +489,7 @@ func supportedLLVM(lt string) bool {
 // other type (aggregate / pointer / struct) is passed BY POINTER.
 func isScalarLLVM(lt string) bool {
 	switch lt {
-	case "i64", "i32", "i1", "double", "i8":
+	case "i64", "i32", "i1", "double", "float", "i8":
 		return true
 	}
 	return false
@@ -1297,6 +1297,30 @@ func (c *codegen) viewPtrType(t *Type) string {
 	return "i8*"
 }
 
+// floatLLVMType maps a floating-point raw spelling to its LLVM type.
+// f32 is a real IEEE-754 binary32 (LLVM `float`); every other float spelling
+// (f64 / float / double) is binary64 (LLVM `double`). Centralising this keeps
+// the width decision at one point — the many per-site `case "double"` tables
+// must all agree, or an f32 value gets reinterpreted as a double bit pattern.
+func floatLLVMType(raw string) string {
+	b := raw
+	if i := strings.IndexByte(b, '?'); i >= 0 {
+		b = b[i+1:]
+	}
+	switch b {
+	case "f32":
+		return "float"
+	}
+	return "double"
+}
+
+// isFloatLLVM reports whether an LLVM type string is a floating-point scalar.
+// Both widths (float=binary32, double=binary64) are floating point; every
+// integer-overflow guard and float-arithmetic opcode decision goes through here.
+func isFloatLLVM(lt string) bool {
+	return lt == "float" || lt == "double"
+}
+
 func (c *codegen) llvmTypeOf(t *Type) string {
 	// VIEW (`&T`) lowers to a POINTER regardless of T's kind — and it must be
 	// handled BEFORE the kind switch below, because the syntax classifier
@@ -1328,7 +1352,7 @@ func (c *codegen) llvmTypeOf(t *Type) string {
 		// strFromScalar and the str-parameter promotion in emitCall).
 		return "i32"
 	case KindFloat:
-		return "double"
+		return floatLLVMType(t.Raw)
 	case KindBool:
 		return "i1"
 	case KindVoid:
@@ -1511,6 +1535,21 @@ func intSlotCastOp(slt, dstLT, raw string) string {
 func (c *codegen) coerceInt(v, fromT, toT string) string {
 	if fromT == toT || toT == "" {
 		return v
+	}
+	// float <-> double: mixed-width arithmetic (f32 op f64) must agree on an
+	// LLVM operand width. Widen with fpext, narrow with fptrunc. The result
+	// TYPE is decided upstream (ty.Promote: the wider float wins); this only
+	// materialises the value in that type. Without it `fadd double %d, %f`
+	// fails LLVM verification ("defined with type 'float' but expected 'double'").
+	if (fromT == "float" || fromT == "double") && (toT == "float" || toT == "double") {
+		c.loadSeq++
+		r := fmt.Sprintf("%%cv.%d", c.loadSeq)
+		op := "fpext"
+		if toT == "float" {
+			op = "fptrunc"
+		}
+		fmt.Fprintf(c.sb, "  %s = %s %s %s to %s\n", r, op, fromT, v, toT)
+		return r
 	}
 	// Integer -> double: when a mixed-type arithmetic (e.g. i64 + f64)
 	// feeds an i64 operand into a double result, LLVM requires an explicit
@@ -1831,12 +1870,12 @@ func (c *codegen) optionPayloadLLVMType(elemRaw string) string {
 		return "%txt"
 	case "vec":
 		return "%vec"
-	// `f32` 與 `f64` 在 MIR 一律以 `double` 承載（builtin_call.go 的
-	// emitBuiltinConv 註解：MIR 沒有 f32）。漏掉 `f32` 會掉到最後的
-	// `return "i64"` ⇒ 裝箱時 double 被當整數存、剝殼時又以 i64 讀回，
+	// 浮點 payload 寬度跟隨 raw spelling：f32 是真正的 binary32（float），
+	// 其餘（f64 / float / double）是 binary64（double）。漏掉 f32 會掉到
+	// 最後的 `return "i64"` ⇒ 裝箱時浮點被當整數存、剝殼時以 i64 讀回，
 	// `print(v)` 印出的是 IEEE-754 位元模式（3.5 → 4615063718147915776）。
 	case "double", "f64", "f32", "float":
-		return "double"
+		return floatLLVMType(elemRaw)
 	case "i64", "i8", "i1", "byte", "u8", "char", "bool", "":
 		return "i64"
 	// `?no` — an option whose payload type is UNINHABITED. The ok variant can
@@ -7185,6 +7224,12 @@ func (c *codegen) emitConst(inst *Inst, allocaFor func(ValueID) string) error {
 	case "double":
 		bits := math.Float64bits(inst.Flt)
 		fmt.Fprintf(c.sb, "  store double 0x%016X, double* %s\n", bits, slot)
+	case "float":
+		// LLVM's hex FP literal is a 64-bit IEEE pattern even for `float`; the
+		// emitter rounds to binary32 first and formatFloat32 writes that value
+		// as a 16-digit literal. A raw Float32bits spelling is rejected by
+		// llvm-as ("floating point constant invalid for type").
+		fmt.Fprintf(c.sb, "  store float %s, float* %s\n", formatFloat32(inst.Flt), slot)
 	default:
 		// A struct constant is normally all-zero, but all-zero makes every
 		// OPTION field some(zeroed payload) instead of nil — and for
@@ -7554,7 +7599,7 @@ func (c *codegen) emitArith(f *Function, inst *Inst) error {
 	// Integer ops (add/sub/mul/sdiv/srem) are ILLEGAL on floating-point values;
 	// f64 arithmetic must use the float-family opcodes or opt rejects the IR with
 	// "invalid operand type for instruction" (the f64↔str type-width bug).
-	isFloat := resLT == "double"
+	isFloat := resLT == "double" || resLT == "float"
 	var op string
 	switch inst.Op {
 	case OpAdd:
@@ -7899,18 +7944,18 @@ func (c *codegen) emitNeg(inst *Inst) error {
 		ovfMode = "wrap"
 	}
 	negHandled := false
-	if inst.OvfAnnotated && ovfMode != "wrap" && resLT != "double" && overflowCheckable(resLT) {
+	if inst.OvfAnnotated && ovfMode != "wrap" && !isFloatLLVM(resLT) && overflowCheckable(resLT) {
 		if val, ok := c.emitAnnotatedOverflowValue(ovfMode, OpSub, resLT, elemRaw, dstRaw, "0", v); ok {
 			resVal = val
 			negHandled = true
 		}
 	}
-	if !negHandled && wrapResult && resLT != "double" && !inst.OvfAnnotated && overflowCheckable(resLT) {
+	if !negHandled && wrapResult && !isFloatLLVM(resLT) && !inst.OvfAnnotated && overflowCheckable(resLT) {
 		val, ovf := c.emitOverflowIntrinsic(false, "sub", resLT, "0", v)
 		resVal = val
 		errCond = ovf
-	} else if !negHandled && resLT == "double" {
-		fmt.Fprintf(c.sb, "  %%c%d = fneg double %s\n", inst.Dst, v)
+	} else if !negHandled && isFloatLLVM(resLT) {
+		fmt.Fprintf(c.sb, "  %%c%d = fneg %s %s\n", inst.Dst, resLT, v)
 	} else if !negHandled {
 		fmt.Fprintf(c.sb, "  %%c%d = sub %s 0, %s\n", inst.Dst, resLT, v)
 	}
@@ -8533,11 +8578,14 @@ func (c *codegen) emitCmp(inst *Inst) error {
 			return nil
 		}
 	}
-	if aT == "double" || bT == "double" {
+	if isFloatLLVM(aT) || isFloatLLVM(bT) {
 		// Integer predicates (slt/sle/...) are ILLEGAL in fcmp; map to the
 		// ordered float predicates (olt/ole/ogt/oge). The bare "o"+op form only
 		// works for eq/ne (oeq/one) and produces invalid "oslt"/"osle"/... for
 		// the signed comparisons (the f64↔str type-width bug).
+		// Mixed f32/f64 compares widen to f64, matching arithmetic promotion;
+		// f32/f32 also widens here (fpext is exact) so one printer/compare lane
+		// is enough and no fcmp float is ever emitted.
 		var fop string
 		switch inst.Op {
 		case OpEq:
@@ -10463,6 +10511,25 @@ func (c *codegen) emitMove(inst *Inst) error {
 			}
 		}
 	}
+	// Float width change on move: `a f32 = <f64 expr>` (or the reverse). The
+	// generic tail below loads by dstT, which reads an `a f32` slot as `float`
+	// even when the source slot holds a `double` — reinterpreting the IEEE bits
+	// and printing garbage. Load by the SOURCE slot's real width and convert
+	// with fpext/fptrunc, mirroring the i8 branch above.
+	if slt := c.valSlotLT[inst.Args[0]]; slt != "" && slt != dstT && isFloatLLVM(slt) && isFloatLLVM(dstT) {
+		c.loadSeq++
+		nr := fmt.Sprintf("%%mvn.%d", c.loadSeq)
+		fmt.Fprintf(c.sb, "  %s = load %s, %s* %s\n", nr, slt, slt, srcSlot)
+		tmp := fmt.Sprintf("%%mv%d", inst.ID)
+		op := "fpext"
+		if dstT == "float" {
+			op = "fptrunc"
+		}
+		fmt.Fprintf(c.sb, "  %s = %s %s %s to %s\n", tmp, op, slt, nr, dstT)
+		fmt.Fprintf(c.sb, "  store %s %s, %s* %s\n", dstT, tmp, dstT, dstSlot)
+		c.setAlias(dstVal, c.aliasOf(inst.Args[0]))
+		return nil
+	}
 	// Use a unique temp name (%mv<instID>) because Dst is an existing variable
 	// slot already defined by its original binding, so reusing %c<Dst> would
 	// collide.
@@ -11455,7 +11522,7 @@ func (c *codegen) nolangTypeToLLVM(raw string) string {
 	case "bool":
 		return "i1"
 	case "double", "f64", "f32", "float":
-		return "double"
+		return floatLLVMType(raw)
 	}
 	// Option type: ?T
 	if ty.IsOptionRaw(raw) {
@@ -15862,8 +15929,9 @@ func (c *codegen) emitEnumPayloadFieldClone(b *strings.Builder, ft *Type, fieldL
 // Keeping the branch inside its own function lets emitCall route the print
 // through a plain `call` instead of synthesizing new basic blocks mid-function
 // (which breaks LLVM verification). Only payload types with a scalar printer
-// (str/i64/i8/double/txt) produce a helper; the rest are skipped and left to
-// emitCall's c.diag(nil, codegenTraceID, ). The helper name is stored in c.optPrintHelper[payloadLT].
+// (str/i64/i8/float/double/txt) produce a helper; the rest are skipped and left
+// to emitCall's c.diag(nil, codegenTraceID, ). The helper name is stored in
+// c.optPrintHelper[payloadLT].
 //
 // asBool selects the `?bool` rendering: `ok(true)` prints "true", not "1".
 // `?bool` and `?i64` share the payload type i64 and therefore the same
@@ -15888,6 +15956,12 @@ func (c *codegen) emitOptionPrintHelper(payloadLT string, asBool bool) {
 		switch payloadLT {
 		case "%str-long":
 			body = "  call void @print_str(%str-long %p)\n"
+		case "float":
+			// The runtime printer is f64-only. Widen the binary32 payload first;
+			// fpext is exact, so the decimal rendering still reflects the f32
+			// value (0.1f32 -> 0.10000000149011612), not f64 recomputation.
+			body = "  %pf = fpext float %p to double\n" +
+				"  call void @print_double(double %pf)\n"
 		case "double":
 			body = "  call void @print_double(double %p)\n"
 		case "i64":
@@ -16356,6 +16430,13 @@ func (c *codegen) emitCall(f *Function, inst *Inst) error {
 				z := fmt.Sprintf("%%pz3.%d", c.loadSeq)
 				fmt.Fprintf(c.sb, "  %s = sext i32 %s to i64\n", z, argV)
 				fmt.Fprintf(c.sb, "  call void @print_i64(i64 %s)\n", z)
+			case "float":
+				// Reuse the f64 printer after an exact widening conversion; the
+				// runtime has no binary32 formatter yet.
+				c.loadSeq++
+				fv := fmt.Sprintf("%%pf.%d", c.loadSeq)
+				fmt.Fprintf(c.sb, "  %s = fpext float %s to double\n", fv, argV)
+				fmt.Fprintf(c.sb, "  call void @print_double(double %s)\n", fv)
 			case "double":
 				fmt.Fprintf(c.sb, "  call void @print_double(%s %s)\n", argT, argV)
 			case "i1":

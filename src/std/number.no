@@ -820,12 +820,455 @@ f64.to-str = () (out str) {
 }
 
 ; f32 轉字串（方法）
-; 透過 f32.to-f64（#{buildin} 拓寬）後複用 f64.to-str 的 Nolang %g 實現。
-; out: 十進位字串（拓寬至 f64 後走 f64 %g 最短往返實現）
+; 最短往返十進位，對齊 Rust 的 f32 Display：
+;   - 只保留能唯一還原同一 binary32 的最少有效位數；
+;   - 有限值一律定點輸出（Rust Display 不用科學記號），包含 -0 -> "-0"；
+;   - NaN -> "NaN"、+inf -> "inf"、-inf -> "-inf"。
+; 實作沿用 f64.to-str 的 bigint 半 ulp 區間搜尋，但常數全部換成 binary32
+; （8 位指數 / 23 位尾數 / bias 127 / e2 下限 -149）。目前沒有 f32.to-bits
+; 內建，所以先拓寬成 f64 精確值，再從 f64 位元還原出 original binary32 位元。
 ; [to-str](#number.f32.to-str)
 f32.to-str = () (out str) {
-    d = .to-f64()
-    out = d.to-str()
+    x = .
+    d = x.to-f64()
+
+    ; 特殊值：Rust Display 保留負零符號，NaN/Inf 拼寫也與 Go 版 f64.to-str 不同。
+    x != x -> {
+        out = 'NaN'.copy()
+        return
+    }
+
+    ; 零必須在 inf 之前：0 + 0 == 0 也滿足 d+d==d。
+    d == 0.0 -> {
+        bits-zero u64 = d.to-bits()
+        sign-zero = (bits-zero >> 63) & 1
+        sign-zero == 1 -> {
+            out = '-0'.copy()
+            return
+        }
+        out = '0'.copy()
+        return
+    }
+
+    #{overflow=inf}
+    two-d = d + d
+    two-d == d -> {
+        bits-inf u64 = d.to-bits()
+        sign-inf = (bits-inf >> 63) & 1
+        sign-inf == 1 -> {
+            out = '-inf'.copy()
+            return
+        }
+        out = 'inf'.copy()
+        return
+    }
+
+    zero f32 = 0.0
+    neg = 0
+    ax = x
+    x < zero -> {
+        neg = 1
+
+        #{overflow=inf}
+        ax = zero - x
+    }
+
+    ; 從拓寬後的 f64 位元還原 f32 位元。f32 -> f64 是精確拓寬：
+    ;   normal: exp32 = exp64 - 1023 + 127, frac32 = frac64 >> 29
+    ;   subnormal: frac32 = (implicit1<<52 | frac64) >> (926 - exp64)
+    one64 u64 = 1
+
+    #{overflow=wrap}
+    mask11 = (one64 << 11) - 1
+
+    #{overflow=wrap}
+    mask52 = (one64 << 52) - 1
+
+    #{overflow=wrap}
+    mask8 = (one64 << 8) - 1
+
+    #{overflow=wrap}
+    mask23 = (one64 << 23) - 1
+    bit23 = one64 << 23
+    bits64 = d.to-bits()
+    sign64 = (bits64 >> 63) & 1
+    exp64 = (bits64 >> 52) & mask11
+    frac64 = bits64 & mask52
+    sig = (one64 << 52) | frac64
+    exp32 u64 = 0
+    frac32 u64 = 0
+    {
+        exp64 <= 896 -> {
+
+            #{overflow=wrap}
+            shift = 926 - exp64
+            frac32 = sig >> shift
+        }
+
+        -> {
+
+            #{overflow=wrap}
+            exp32 = exp64 - 1023 + 127
+            frac32 = frac64 >> 29
+        }
+    }
+    bits = ((sign64 << 31) | (exp32 << 23)) | frac32
+    exp-bits u64 = (bits >> 23) & mask8
+    frac u64 = bits & mask23
+    exp-i i64 = exp-bits
+
+    ; value = M * 2^e2（M 含隱含位）
+    mant-val u64 = 0
+    e2 = 0
+    {
+        exp-bits == 0 -> {
+
+            ; 非規約：M = frac, e2 = -126 - 23 = -149
+            mant-val = frac
+            e2 = -149
+        }
+
+        -> {
+
+            ; 規約：M = (1<<23) | frac, e2 = exp-bits - 127 - 23 = exp-bits - 150
+            mant-val = bit23 | frac
+            {
+                e2 ?= exp-i - 150
+            }: {
+                err -> _
+
+                -> _
+            }
+        }
+    }
+
+    ; base = M * 2^max(e2,0)；den = 2^max(-e2,0)；value = base / den
+    one = bigint.one()
+    mant-i64 i64 = mant-val
+    mant-big = bigint.from-i64(mant-i64)
+    base = mant-big
+    den = one
+    e2 >= 0 -> {
+        base = bigint.shl(mant-big, e2)
+    }
+    e2 < 0 -> {
+
+        #{overflow=wrap}
+        ne = 0 - e2
+        den = bigint.shl(one, ne)
+    }
+
+    ; hd = 2^e2 * den（整數）：e2>=0 → 2^e2；否則 1
+    hd = one
+    e2 >= 0 -> {
+        hd = bigint.shl(one, e2)
+    }
+
+    ; M 是否偶數（邊界 tie-to-even 判定用）
+    m-even = 0
+    (mant-val & 1) == 0 -> {
+        m-even = 1
+    }
+
+    ; 最短往返搜尋：找最小 k-ten 使 n-big = round(value * 10^k-ten) 落在 [v-h, v+h]
+    ; （h = 2^(e2-1) 為半 ulp；n-big×10^(-k-ten) 即候選十進位值）
+    ten = bigint.from-i64(10)
+    pow10 = one
+    k-ten = 0
+    found = 0
+    best-n = one
+    best-k = 0
+    (k-ten <= 350) {
+        found == 1 -> {
+            k-ten = 351
+        }
+        found == 0 -> {
+            t1 = base._mul(pow10)
+            t2 = t1._add(t1)
+            t3 = t2._add(den)
+            den2 = den._add(den)
+            n-big = t3._div(den2)
+
+            two-n = n-big._add(n-big)
+            n-chk = two-n._mul(den)
+            two-base = base._add(base)
+            a-m = two-base._sub(hd)
+            b-m = two-base._add(hd)
+            a-bound = a-m._mul(pow10)
+            b-bound = b-m._mul(pow10)
+
+            c1 = a-bound.cmp(n-chk)
+            c2 = n-chk.cmp(b-bound)
+            valid = 0
+            c1 <= 0 -> {
+                c2 <= 0 -> {
+                    bound = 0
+                    c1 == 0 -> bound = 1
+                    c2 == 0 -> bound = 1
+                    bound == 1 -> {
+                        m-even == 1 -> valid = 1
+                    }
+                    bound == 0 -> valid = 1
+                }
+            }
+            valid == 1 -> {
+                found = 1
+                best-n = n-big: {
+                    ok -> it
+
+                    -> one
+                }
+                best-k = k-ten
+            }
+            found == 0 -> {
+                {
+
+                    #{overflow=wrap}
+                    k-ten ?= k-ten + 1
+                }: {
+                    err -> _
+
+                    -> _
+                }
+                pow10 = pow10._mul(ten)
+            }
+        }
+    }
+
+    ; 尾隨零削減：候選值 n×10^m 仍落在同一半 ulp 區間就繼續削零
+    trim-m = 1
+    div10 = ten
+    trim-on = 1
+    (trim-on == 1) {
+        den-x = den._mul(div10)
+        two-base = base._add(base)
+        den2x = den-x._add(den-x)
+        n-big = two-base._add(den-x)._div(den2x)
+        two-n = n-big._add(n-big)
+        n-chk = two-n._mul(den-x)
+        a-bound = two-base._sub(hd)
+        b-bound = two-base._add(hd)
+        c1 = a-bound.cmp(n-chk)
+        c2 = n-chk.cmp(b-bound)
+        valid = 0
+        c1 <= 0 -> {
+            c2 <= 0 -> {
+                bound = 0
+                c1 == 0 -> bound = 1
+                c2 == 0 -> bound = 1
+                bound == 1 -> {
+                    m-even == 1 -> valid = 1
+                }
+                bound == 0 -> valid = 1
+            }
+        }
+        valid == 1 -> {
+            best-n = n-big: {
+                ok -> it
+
+                -> one
+            }
+            {
+
+                #{overflow=wrap}
+                best-k ?= 0 - trim-m
+            }: {
+                err -> _
+
+                -> _
+            }
+            {
+
+                #{overflow=wrap}
+                trim-m ?= trim-m + 1
+            }: {
+                err -> _
+
+                -> _
+            }
+            div10 = div10._mul(ten)
+        }
+        valid == 0 -> trim-on = 0
+    }
+
+    n-str = best-n.to-str()
+    k = n-str.len-bytes()
+
+    #{overflow=wrap}
+    E = k - best-k - 1
+
+    ; Rust Display 永遠用定點記號：E>=0 寫整數（必要時補削去的零），
+    ; E<0 寫 0.00...d。f32 的 E 範圍僅 [-45, 38]，緩衝區不會過大。
+    E >= 0 -> {
+
+        #{overflow=wrap}
+        int-digits = E + 1
+        cap = int-digits
+
+        #{overflow=wrap}
+        best-k > 0 -> cap = int-digits + 1 + best-k
+        neg == 1 -> {
+            {
+                cap ?= cap + 1
+            }: {
+                err -> _
+
+                -> _
+            }
+        }
+        ob []byte = with-cap-len(cap, cap)
+        pos = 0
+        neg == 1 -> {
+            ob[pos] = 45
+            {
+                pos ?= pos + 1
+            }: {
+                err -> _
+
+                -> _
+            }
+        }
+        i = 0
+        (i < int-digits) {
+            {
+                i < k -> ob[pos] = n-str[i]
+
+                -> ob[pos] = 48
+            }
+            {
+                pos ?= pos + 1
+            }: {
+                err -> _
+
+                -> _
+            }
+            {
+                i ?= i + 1
+            }: {
+                err -> _
+
+                -> _
+            }
+        }
+        best-k > 0 -> {
+            ob[pos] = 46
+            {
+                pos ?= pos + 1
+            }: {
+                err -> _
+
+                -> _
+            }
+            j = int-digits
+            (j < k) {
+                ob[pos] = n-str[j]
+                {
+                    pos ?= pos + 1
+                }: {
+                    err -> _
+
+                    -> _
+                }
+                {
+                    j ?= j + 1
+                }: {
+                    err -> _
+
+                    -> _
+                }
+            }
+        }
+        out = ob.to-str(): {
+            ok -> it
+
+            nil || err -> ''
+        }
+        return
+    }
+
+    #{overflow=wrap}
+    zeros = 0 - E - 1
+
+    #{overflow=wrap}
+    cap = 2 + zeros + k
+    neg == 1 -> {
+        {
+            cap ?= cap + 1
+        }: {
+            err -> _
+
+            -> _
+        }
+    }
+    ob []byte = with-cap-len(cap, cap)
+    pos = 0
+    neg == 1 -> {
+        ob[pos] = 45
+        {
+            pos ?= pos + 1
+        }: {
+            err -> _
+
+            -> _
+        }
+    }
+    ob[pos] = 48
+    {
+        pos ?= pos + 1
+    }: {
+        err -> _
+
+        -> _
+    }
+    ob[pos] = 46
+    {
+        pos ?= pos + 1
+    }: {
+        err -> _
+
+        -> _
+    }
+    z = 0
+    (z < zeros) {
+        ob[pos] = 48
+        {
+            pos ?= pos + 1
+        }: {
+            err -> _
+
+            -> _
+        }
+        {
+            z ?= z + 1
+        }: {
+            err -> _
+
+            -> _
+        }
+    }
+    i = 0
+    (i < k) {
+        ob[pos] = n-str[i]
+        {
+            pos ?= pos + 1
+        }: {
+            err -> _
+
+            -> _
+        }
+        {
+            i ?= i + 1
+        }: {
+            err -> _
+
+            -> _
+        }
+    }
+    out = ob.to-str(): {
+        ok -> it
+
+        nil || err -> ''
+    }
 }
 
 ; f64 轉字串（可配置精度，方法形式；原 str.f64-to-str-* 函數遷入本模組）

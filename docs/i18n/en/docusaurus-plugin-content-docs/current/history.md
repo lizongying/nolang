@@ -6,6 +6,17 @@ sidebar_position: 2
 
 This page collects Nolang release records for each version, kept consistent with the root `HISTORY.md`.
 
+## v0.4.69
+
+- feat(mir): implement native IEEE-754 binary32 f32 arithmetic on LLVM float, promoting mixed-width operations to f64
+- feat(mir): use LLVM float payload for ?f32 options and fpext to double for print helpers
+- fix(mir): insert fptrunc/fpext at HIR-to-MIR float width boundaries and derive same-width infix results from the target type
+- feat(std): add binary32 shortest-roundtrip f32.to-str rendering aligned with Rust Display
+- test(mir): add f32 option payload and arithmetic regressions with Rust-parity probes
+- test(checker): add regression tests for multi-assign and qf64 arithmetic
+- test(std): add f32-to-str shortest rendering assertions
+- docs(design): document the native f32 width implementation and verification
+
 ## v0.4.68
 
 - fix(checker): reject module namespaces used as values in call arguments, so `take(args)` reports a type error instead of reaching codegen with a module descriptor as a vector header

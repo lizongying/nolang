@@ -32,6 +32,33 @@ func formatFloat(f float64) string {
 	return fmt.Sprintf("0x%016X", math.Float64bits(f))
 }
 
+// formatFloat32 emits an LLVM `float` constant. A decimal literal rounded to
+// binary32 is accepted by llvm-as for both globals and stores; LLVM's
+// hexadecimal FP literal is ALWAYS a 64-bit IEEE pattern (even for `float`),
+// so a raw 8-digit Float32bits spelling is rejected. Decimal also keeps the
+// constant parseable by scalarConstToI64 for ?f32 globals.
+func formatFloat32(f float64) string {
+	v := float64(float32(f))
+	switch {
+	case math.IsNaN(v):
+		return "nan"
+	case math.IsInf(v, 1):
+		return "inf"
+	case math.IsInf(v, -1):
+		return "-inf"
+	}
+	// v is ALREADY binary32; render it with 64-bit precision in PLAIN decimal
+	// (never exponent notation) so LLVM sees a real FP literal. llvm-as rejects
+	// `float 0.1` (shortest round-trip), `float 1e+07` ("integer constant must
+	// have integer type"), and hex Float32bits; it accepts the exact expansion
+	// `float 0.10000000149011612` / `float 10000000.0`.
+	s := strconv.FormatFloat(v, 'f', -1, 64)
+	if !strings.Contains(s, ".") {
+		s += ".0"
+	}
+	return s
+}
+
 // Diagnostic (MIR-lowering-level) records a construct the current lowering subset
 // does not yet handle. Unlike the memory Diagnostics in analysis.go, these are
 // about coverage, not correctness; in the verification mode they are reported and
@@ -3424,6 +3451,32 @@ func (l *lowerer) intLitTypeFromHint() string {
 	return ty.Raw
 }
 
+// floatLitTypeFromHint mirrors intLitTypeFromHint for floating literals. A
+// bare `0.1` is structurally f64, but when the assignment target is f32 (or
+// ?f32) the literal must be materialised at binary32 width — otherwise the
+// store into an LLVM `float` slot reinterprets the double bit pattern and
+// prints garbage. With native f32 this is the literal-side half of width
+// agreement (arithmetic coercion is the other half).
+func (l *lowerer) floatLitTypeFromHint() string {
+	if l.typeHint == NoType || l.typeHint == l.voidType {
+		return ""
+	}
+	ty := l.mod.Type(l.typeHint)
+	if ty == nil {
+		return ""
+	}
+	raw := ty.Raw
+	if ty.Kind == KindOption {
+		if et := l.mod.Type(ty.Elem); et != nil && et.Kind == KindFloat {
+			raw = et.Raw
+		}
+	}
+	if raw != "f32" && raw != "f64" && raw != "float" && raw != "double" {
+		return ""
+	}
+	return raw
+}
+
 // ---- function lowering ----
 
 // funcSigRaw builds a `fn(p0,p1,...)(r0,r1,...)?` type string from a HIR
@@ -4996,6 +5049,24 @@ func (l *lowerer) lowerStmtInner(id int32) {
 								}
 								val = conv
 							}
+						}
+					}
+				}
+				// Float counterpart of the integer block above. The initializer
+				// is evaluated in its OWN width first (e.g. a folded `0.0 - 1.0`
+				// literal is f64), so an annotated `v f32 = ...` must convert at
+				// the declaration boundary. Without this the slot is allocated
+				// as double while method dispatch says f32, and a later
+				// `v.to-str()` reads f64 bits through a float pointer.
+				if dty := l.mod.Type(dt); dty != nil && dty.Kind == KindFloat {
+					if vt := l.valueTypeOf(val); vt != NoType && vt != l.voidType && vt != dt {
+						if vty := l.mod.Type(vt); vty != nil && vty.Kind == KindFloat &&
+							floatLLVMType(vty.Raw) != floatLLVMType(dty.Raw) {
+							conv := l.b.Emit(OpMove, dt, []ValueID{val}, "")
+							if f := l.mod.Func(l.curFunc); f != nil {
+								f.LocalTypes[conv] = dt
+							}
+							val = conv
 						}
 					}
 				}
@@ -9078,11 +9149,21 @@ func scalarConstToI64(ct string) string {
 	}
 	typ, lit := fields[0], fields[1]
 	switch typ {
-	case "double", "float", "half":
+	case "float":
+		// A binary32 payload is stored inline as the RAW 4-byte bit pattern in
+		// the low half of the i64 slot. A `bitcast (float X to i64)` is illegal
+		// (different widths), so parse the decimal literal and emit the
+		// zero-extended Float32bits value directly. This is the bit pattern
+		// optStoreInlinePayload writes at runtime.
+		if v, err := strconv.ParseFloat(lit, 32); err == nil {
+			return fmt.Sprintf("i64 %d", uint64(math.Float32bits(float32(v))))
+		}
+	case "double", "half":
 		return fmt.Sprintf("i64 bitcast (%s %s to i64)", typ, lit)
 	default: // integer family
 		return "i64 " + lit
 	}
+	return "i64 0"
 }
 
 // foldIntConst128 returns the LLVM i128 constant-initializer text (e.g.
@@ -9210,6 +9291,12 @@ func (l *lowerer) foldConstText(n *hir.Node, gtype string) string {
 		}
 		return "i1 0"
 	case hir.KFloatLit:
+		// A declared f32 global must fold to a binary32 constant text. Using
+		// `double` here while the slot is `float` (native f32) emits a global
+		// of the wrong width and every read reinterprets the IEEE bits.
+		if gtype == "f32" {
+			return fmt.Sprintf("float %s", formatFloat32(n.Float()))
+		}
 		return fmt.Sprintf("double %s", formatFloat(n.Float()))
 	case hir.KPrefix:
 		// Negation / bitwise-complement of a constant operand: fold the operand
@@ -11795,7 +11882,11 @@ func (l *lowerer) lowerExpr(id int32) ValueID {
 		}
 		return l.b.EmitInt(OpConst, l.typeOfNode(n), n.Val, "")
 	case hir.KFloatLit:
-		v := l.b.Emit(OpConst, l.typeOfNode(n), nil, "")
+		lt := l.typeOfNode(n)
+		if hint := l.floatLitTypeFromHint(); hint != "" {
+			lt = l.b.Type(hint)
+		}
+		v := l.b.Emit(OpConst, lt, nil, "")
 		l.mod.Insts[len(l.mod.Insts)-1].Flt = n.Float()
 		return v
 	case hir.KBoolLit:
@@ -12241,6 +12332,32 @@ func (l *lowerer) lowerExpr(id int32) ValueID {
 			if ht := l.mod.Type(l.typeHint); ht != nil && (ht.Kind == KindOption || ty.IsOptionRaw(ht.Raw)) {
 				if l.isNumericValue(lv) && l.isNumericValue(rv) {
 					resTyp = l.typeHint
+				}
+			}
+		}
+		// Rust-style float promotion: f32 op f64 (EITHER order) computes in f64.
+		// typeOfNode derives an infix's type from its LEFT child, so without
+		// this an `f32 + f64` would truncate the f64 operand to binary32 and
+		// silently lose precision. f32 op f32 keeps its f32 result type and is
+		// lowered to LLVM `fadd float`. Option-wrapped results are left alone:
+		// emitArith takes the payload width from the destination's declared
+		// option element, and widening the result node would only desync the
+		// two.
+		if !isCmp {
+			if rt := l.mod.Type(resTyp); rt == nil || rt.Kind != KindOption {
+				lt, rt := l.mod.Type(l.valueTypeOf(lv)), l.mod.Type(l.valueTypeOf(rv))
+				if lt != nil && rt != nil && lt.Kind == KindFloat && rt.Kind == KindFloat {
+					if floatLLVMType(lt.Raw) != floatLLVMType(rt.Raw) {
+						resTyp = l.b.Type("f64")
+					} else if ht := l.mod.Type(l.typeHint); ht != nil && ht.Kind == KindFloat {
+						// Both operands already share one width, so use the
+						// assignment target's float width. Without this,
+						// `j f32 = 1.0 / 0.0` materialises both literals as
+						// f32 but leaves the infix result f64 (typeOfNode
+						// reads only structural hints), storing a double bit
+						// pattern into the f32 slot and corrupting to-str.
+						resTyp = l.typeHint
+					}
 				}
 			}
 		}

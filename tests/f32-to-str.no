@@ -1,0 +1,48 @@
+; tests/f32-to-str.no — f32 最短往返渲染（对齐 Rust Display）
+; 失敗時會印 "fail: ..."；正常輸出只有 ok 行。
+
+check = (name str, cond bool) {
+    {
+        cond -> print('ok: {name}')
+
+        -> print('fail: {name}')
+    }
+}
+
+a f32 = 1.0
+b f32 = 3.0
+q = a / b
+check('1/3', q.to-str() == '0.33333334')
+check('direct print form', q.to-str() == '0.33333334')
+
+d0 f32 = 0.1
+check('0.1', d0.to-str() == '0.1')
+
+e f32 = 16777217.0
+check('round-to-even', e.to-str() == '16777216')
+
+f f32 = 0.00001
+check('small fixed', f.to-str() == '0.00001')
+
+g f32 = 10000000.0
+check('integer fixed', g.to-str() == '10000000')
+
+h f32 = 100000000000000000000.0
+check('large fixed', h.to-str() == '100000000000000000000')
+
+zero f32 = 0.0
+check('zero', zero.to-str() == '0')
+neg-one f32 = 0.0 - 1.0
+negzero = zero * neg-one
+check('negative zero', negzero.to-str() == '-0')
+
+inf f32 = 1.0 / 0.0
+check('inf', inf.to-str() == 'inf')
+ninf = neg-one * inf
+check('-inf', ninf.to-str() == '-inf')
+nan f32 = 0.0 / 0.0
+check('nan', nan.to-str() == 'NaN')
+
+n = 0.00000001
+mixed = d0 + n
+check('f32+f64 promoted', mixed.to-str() == '0.10000001149011611')
