@@ -100,19 +100,10 @@ jobs:
             ./bin/no-windows-arm64-v${{ env.version_name }}.exe
 
       - name: Notify nohub
-        shell: bash
-        env:
-          GH_TOKEN: ${{ secrets.NOHUB_TOKEN }}
-          TAG: ${{ github.ref_name }}
-        run: |
-          set -euo pipefail
-          if [ -z "${GH_TOKEN:-}" ]; then
-            echo "::error::缺少 NOHUB_TOKEN secret，无法通知 nohub 更新版本注释"
-            exit 1
-          fi
-          jq -n --arg repo "${GITHUB_REPOSITORY#*/}" --arg tag "$TAG" \
-            '{event_type: "release-published", client_payload: {repo: $repo, tag: $tag}}' \
-            | gh api repos/lizongying/nohub/dispatches --method POST --input -
+        uses: lizongying/nolang/.github/actions/notify-nohub@main
+        with:
+          token: ${{ secrets.NOHUB_DISPATCH }}
+          tag: ${{ github.ref_name }}
 
   # ── 內置 LLVM 的發布變體（靜態 libLLVM）─────────────────────────────────
   # 與上面的純 Go 產物並存：產物自帶 LLVM，使用者不必安裝 LLVM；配合 `-cc zig`

@@ -661,6 +661,45 @@ workspace/               ← workspace directory (workspace.noml lives here)
 
 ---
 
+## nohub Listing and Automatic Version Updates
+
+nohub is the community package index for Nolang. Once a repository is listed, `lizongying/nohub`'s `repos`
+branch contains an entry in `repos/github.com/<owner>.noml`, with the current version in a trailing comment:
+
+```noml
+[
+  'nolang',
+  'norust',; v0.1.2
+]
+```
+
+### Automatic PR After a Release
+
+Each Nolang repository's release workflow calls the shared action
+`lizongying/nolang/.github/actions/notify-nohub@main` after publishing a GitHub Release:
+
+```yaml
+      - name: Notify nohub
+        uses: lizongying/nolang/.github/actions/notify-nohub@main
+        with:
+          token: ${{ secrets.NOHUB_DISPATCH }}
+```
+
+The action sends a `repository_dispatch` event to nohub (`event_type: release-published`,
+payload `{repo, tag, host}`). nohub's `.github/workflows/release-dispatch.yml` verifies that the release
+exists, updates only the trailing version comment of the matching line, pushes a branch and opens a PR
+against the `repos` branch; it then goes through `validate → auto-merge → sync`, syncing only the
+repository on that line.
+
+- Credentials: the calling repository needs an Actions secret `NOHUB_DISPATCH` (a token with
+  `Contents: write` on `lizongying/nohub`); the nohub repository itself also needs `Pull requests: write`
+  on that token to open the PR.
+- Other authors: reuse the same workflow on your own nohub fork and pass `target: <author>/nohub` to the
+  action; the PR is submitted cross-repo by the author to the upstream `repos` branch.
+- Manual rerun: run `release dispatch (repos)` from the nohub Actions page with `repo` and `tag` inputs.
+
+---
+
 ## Projects
 
 - [notools](https://github.com/lizongying/notools) — A collection of common Unix command-line tools implemented in Nolang, including cat, ls, grep, wc, head, tail, and more. Demonstrates Nolang's real-world system programming capabilities.
