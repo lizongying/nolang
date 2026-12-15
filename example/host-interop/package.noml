@@ -6,7 +6,7 @@
   keywords: []
   dependencies: []
   compiler: {
-    version: ''
+    version: 'v0.4.69'
   }
   ignore: []
   category: ''

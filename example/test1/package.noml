@@ -13,7 +13,7 @@
     ; 'test2@github.com/lizongying/nolang',
   ]
   compiler: {
-    version: 'v0.1.0'
+    version: 'v0.4.69'
   }
   description: ''
   category: ''

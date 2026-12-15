@@ -1,7 +1,7 @@
 {
   name: 'pkgtest'
   compiler: {
-    version: ''
+    version: 'v0.4.69'
   }
   description: ''
   category: ''

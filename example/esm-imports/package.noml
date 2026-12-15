@@ -12,7 +12,7 @@
   license: 'Apache-2.0'
   dependencies: ['lodash:^4.17.21'] #{type = '[]str'}
   compiler: {
-    version: 'v0.1.0'
+    version: 'v0.4.69'
     emit: 'js'
   }
   ignore: [] #{type = '[]str'}

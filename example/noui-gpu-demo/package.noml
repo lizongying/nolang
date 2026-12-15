@@ -4,7 +4,7 @@
   license: 'Apache-2.0'
   compiler: {
     link-libs: ['noui-gpu-shim', 'SDL3']
-    version: ''
+    version: 'v0.4.69'
   }
   category: ''
   keywords: []

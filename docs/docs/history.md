@@ -6,6 +6,13 @@ sidebar_position: 2
 
 本頁面收錄 Nolang 各版本的發布紀錄，與倉庫根目錄的 `HISTORY.md` 保持一致。
 
+## v0.4.70
+
+- ci(release): add shared notify-nohub composite action to dispatch release-published events to nohub and open version-comment PRs
+- docs(agents): document the release-to-nohub dispatch flow, NOHUB_DISPATCH secret, and fork usage in AGENTS.md and the nolang-core release and nohub modules
+- docs(usage): document nohub listing and automatic version updates in the Chinese and English usage docs
+- chore(meta): bump compiler.version in all package manifests to v0.4.69
+
 ## v0.4.69
 
 - feat(mir): implement native IEEE-754 binary32 f32 arithmetic on LLVM float, promoting mixed-width operations to f64
