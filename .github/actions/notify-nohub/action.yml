@@ -15,7 +15,7 @@ inputs:
   token:
     description: >-
       Token with `Contents: write` on the target nohub repository
-      (pass `${{ secrets.NOHUB_DISPATCH }}`).
+      (pass the `NOHUB_DISPATCH` secret).
     required: true
   repo:
     description: Repository short name (defaults to the current repository name).
