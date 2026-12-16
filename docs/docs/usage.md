@@ -823,6 +823,42 @@ workspace/               ← 工作區目錄（workspace.noml 所在此處）
 
 ---
 
+## nohub 收錄與版本自動更新
+
+nohub 是 Nolang 的社群套件索引。倉庫收錄後，`lizongying/nohub` 的 `repos` 分支
+`repos/github.com/<owner>.noml` 裡會有一條短名記錄，行尾註釋即目前版本，例如：
+
+```noml
+[
+  'nolang',
+  'norust',; v0.1.2
+]
+```
+
+### release 後自動提 PR
+
+每個 Nolang 倉庫的 release workflow 在發佈 GitHub Release 之後會調用共享 action
+`lizongying/nolang/.github/actions/notify-nohub@main`：
+
+```yaml
+      - name: Notify nohub
+        uses: lizongying/nolang/.github/actions/notify-nohub@main
+        with:
+          token: ${{ secrets.NOHUB_DISPATCH }}
+```
+
+action 向 nohub 發送 `repository_dispatch`（`event_type: release-published`，payload `{repo, tag, host}`）。
+nohub 的 `.github/workflows/release-dispatch.yml` 接收後會驗證 release 真實存在，只改對應行的行尾版本註釋，
+建立分支並自動向 `repos` 分支提 PR，之後經 `validate → auto-merge → sync` 合併，且只同步該行對應的倉庫。
+
+- 憑證：倉庫需配置 Actions secret `NOHUB_DISPATCH`（對 `lizongying/nohub` 有 `Contents: write` 的 token）；
+  nohub 倉庫本身還需要該 token 帶 `Pull requests: write` 才能建 PR。
+- 其他作者：在自己的 nohub fork 上復用同一份 workflow，調用 action 時傳 `target: <author>/nohub`；
+  PR 由作者本人跨倉提交到上游 `repos` 分支。
+- 手動補跑：在 nohub 的 Actions 頁面運行 `release dispatch (repos)`，輸入 `repo` 與 `tag`。
+
+---
+
 ## 應用案例
 
 - [notools](https://github.com/lizongying/notools) — 使用 Nolang 語言實現的 Unix 常用命令行工具集，涵蓋 cat、ls、grep、wc、head、tail 等經典工具，展示了 Nolang 在系統編程領域的實際應用能力。

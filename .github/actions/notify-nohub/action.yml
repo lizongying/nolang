@@ -1,0 +1,60 @@
+name: Notify nohub
+description: >-
+  Send a `release-published` repository_dispatch event to nohub (or a nohub
+  fork) after a release is published, so nohub updates the repository's
+  trailing version comment in `repos/<host>/<owner>.noml` (for example
+  `'norust',; v0.1.2`) and opens a PR to the `repos` branch automatically.
+  Self-contained — callable cross-repo as
+  `lizongying/nolang/.github/actions/notify-nohub@main`.
+
+branding:
+  icon: bell
+  color: green
+
+inputs:
+  token:
+    description: >-
+      Token with `Contents: write` on the target nohub repository
+      (pass the `NOHUB_DISPATCH` secret).
+    required: true
+  repo:
+    description: Repository short name (defaults to the current repository name).
+    required: false
+    default: ''
+  tag:
+    description: Release tag to record (defaults to `github.ref_name`).
+    required: false
+    default: ''
+  host:
+    description: Source host.
+    required: false
+    default: github.com
+  target:
+    description: >-
+      Target nohub repository. Fork authors point this at their own nohub fork
+      so the fork's workflow can open the cross-repo PR upstream.
+    required: false
+    default: lizongying/nohub
+
+runs:
+  using: composite
+  steps:
+    - name: Send release-published dispatch
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.token }}
+        REPO: ${{ inputs.repo }}
+        TAG: ${{ inputs.tag }}
+        HOST: ${{ inputs.host }}
+        TARGET: ${{ inputs.target }}
+      run: |
+        set -euo pipefail
+        if [ -z "${GH_TOKEN:-}" ]; then
+          echo "::error::缺少 NOHUB_DISPATCH secret（需要能对 ${TARGET} 发 dispatch 的 token）"
+          exit 1
+        fi
+        repo="${REPO:-${GITHUB_REPOSITORY#*/}}"
+        tag="${TAG:-${GITHUB_REF_NAME}}"
+        jq -n --arg repo "$repo" --arg tag "$tag" --arg host "$HOST" \
+          '{event_type: "release-published", client_payload: {repo: $repo, tag: $tag, host: $host}}' \
+          | gh api "repos/${TARGET}/dispatches" --method POST --input -

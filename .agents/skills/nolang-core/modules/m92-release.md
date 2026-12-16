@@ -220,6 +220,24 @@ git ls-remote --tags origin vX.Y.Z   # 远端 tag 是否已存在
 | 2 | 保留给特殊情况（脏树不再是障碍，不会回 2） | 一般不出现 |
 | 3 | 日志正文非英文或格式不合规范 | 重写条目 |
 
+## 发布后自动通知 nohub
+
+release workflow 在创建 GitHub Release 之后会调用共享 composite action
+`lizongying/nolang/.github/actions/notify-nohub@main`（token 取 `secrets.NOHUB_DISPATCH`），
+向 `lizongying/nohub` 发送 `repository_dispatch`（`event_type: release-published`，
+payload `{repo, tag, host}`）。
+
+nohub 侧 `.github/workflows/release-dispatch.yml` 接收后，会把
+`repos/github.com/<owner>.noml` 中对应仓库行的行尾版本注释改成 `; <tag>`
+（例如 `'norust',; v0.1.2`），建分支并自动向 `repos` 分支提 PR，随后走
+`validate → auto-merge → sync`，且只同步该行对应的仓库。因此发版后**不需要**再手工改 nohub 种子文件。
+
+- 调用方仓库需要 Actions secret `NOHUB_DISPATCH`（对 `lizongying/nohub` 有 `Contents: write` 的 token）；
+  nohub 仓库自身还需要该 token 带 `Pull requests: write`（用于建 PR）。
+- 其他作者在自己的 nohub fork 上复用同一份 workflow，调用 action 时传 `target: <author>/nohub`；
+  fork 只改作者自己的 `repos/github.com/<owner>.noml`，并用作者 token 跨仓向上游 `repos` 提 PR。
+- 手动补跑：在 nohub 的 Actions 页面运行 `release dispatch (repos)`（`workflow_dispatch` 输入 repo/tag）。
+
 ## 后续步骤：公开到 nohub（可选）
 
 版本 tag 推送、release CI 触发之后，若还要让仓库出现在 nohub 索引里，接着加载

@@ -34,6 +34,7 @@ Nolang 是一门**内存安全、无 GC、语法极简**的系统编程语言。
 | `glossary/` | **Nolang 词条化知识库**（244 条 / 10 域）。数据是 `glossary/data/*.noml`，前端是 Nolang 写的 CLI + MCP 服务器（工具 `glossary_get` / `glossary_search` / `glossary_list` / `glossary_related`）。**查语言名词、std 模块、已知坑先用 MCP 工具**；未接入 MCP 时退回 CLI：`./glossary/dist/glossary get <id>`、`search <关键词>`、`list --domain=traps`。详见 `glossary/README.md`。 |
 | `.agents/plans/` | **AI 实施计划**的落盘目录（见 §1.5）；文件用小写 kebab-case + `.md`，沿用 YAML frontmatter（`name` / `overview` / `todos`）。 |
 | `.agents/specs/` | **AI 需求 / 技术规格**的落盘目录（见 §1.5）；文件用小写 kebab-case + `.md`。 |
+| `.github/actions/` | 可复用 composite actions：`build-nolang` / `setup-nolang` / `notify-nohub`。`notify-nohub` 在 release 发布后向 nohub 发 `repository_dispatch`，自动把 `repos/github.com/<owner>.noml` 对应行的行尾版本注释更新为 `; <tag>`（如 `'norust',; v0.1.2`）并提 PR；调用方需配 `NOHUB_DISPATCH` secret，详见 `.github/actions/notify-nohub/README.md`。 |
 | `workspace.noml` | 工作区根定义，登记各包路径（如 `test: '/test'`）。 |
 | `Makefile` | 构建入口。**改编译器或 std 一律走 `make`，勿 `cd src && go build`。** |
 

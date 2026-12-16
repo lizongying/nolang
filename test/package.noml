@@ -10,7 +10,7 @@
   license: 'Apache-2.0'
   dependencies: []
   compiler: {
-    version: 'latest'
+    version: 'v0.4.70'
   }
   ignore: []
   category: 'developer tools'

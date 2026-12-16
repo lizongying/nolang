@@ -78,6 +78,31 @@ PR 提交后会有一个自动检查，核对你的仓库是否满足上面四�
 [`../references/nohub-admission-checks.md`](../references/nohub-admission-checks.md) 的失败对照表修正后再推送。
 检查通过并合并后，仓库即被收录；稍后用 `no search <包名>` 验证能否检索到。
 
+## 版本自动更新（release → nohub PR）
+
+仓库收录后，版本号不需要手工改 nohub 种子。每个 Nolang 仓库的 release workflow 在发布 Release 后调用
+共享 composite action `lizongying/nolang/.github/actions/notify-nohub@main`，用 Actions secret
+`NOHUB_DISPATCH` 向 nohub 发 `repository_dispatch`（`event_type: release-published`，
+payload `{repo, tag, host}`）。nohub 的 `.github/workflows/release-dispatch.yml` 接收后：
+
+- 校验 repo/tag 格式，并确认对应 release 真实存在；
+- 只改 `repos/<host>/<owner>.noml` 中该仓库条目行的行尾注释：`'norust',` → `'norust',; v0.1.2`；
+  找不到条目直接报错，不会自动新增收录；
+- 建分支 `chore/release-<repo>-<tag>` 并向 `repos` 分支提 PR，之后走 `validate → auto-merge → sync`；
+- 行尾注释计入条目文本，`changed-repos` 只同步这一行对应的仓库，不会退回全量；
+- 同分支已有 open PR 时只更新分支；版本注释已是该 tag 时跳过。
+
+凭证与 fork：
+
+- 作者仓库需要 Actions secret `NOHUB_DISPATCH`：对 `lizongying/nohub` 有 `Contents: write` 的 token
+  （fine-grained PAT 选 `lizongying/nohub` 勾 `Contents: Read and write`，或 classic PAT 勾 `repo` / `public_repo`）；
+- nohub 仓库自身还需要该 token 带 `Pull requests: Read and write`（`release-dispatch.yml` 用它建 PR，
+  PR 作者即 token 所属用户，`validate` 按作者校验 owner）；
+- 其他作者在自己的 nohub fork 上复用同一份 workflow，调用 action 时传 `target: <author>/nohub`；
+  fork 的 `release-dispatch.yml` 只改 `repos/github.com/<owner>.noml`，并用作者本人的 token
+  跨仓向 `lizongying/nohub` 的 `repos` 分支提 PR（PR 作者=作者本人，天然通过 validate）；
+- 手动补跑：在 nohub 的 Actions 页面运行 `release dispatch (repos)`（`workflow_dispatch` 输入 repo/tag）。
+
 ## 资源
 
 - [`../references/nohub-admission-checks.md`](../references/nohub-admission-checks.md) —— 四项要求的判定规则、失败对照、noml 字段约束与开 PR 前自查方法。

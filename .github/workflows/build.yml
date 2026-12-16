@@ -99,6 +99,12 @@ jobs:
             ./bin/no-windows-amd64-v${{ env.version_name }}.exe \
             ./bin/no-windows-arm64-v${{ env.version_name }}.exe
 
+      - name: Notify nohub
+        uses: lizongying/nolang/.github/actions/notify-nohub@main
+        with:
+          token: ${{ secrets.NOHUB_DISPATCH }}
+          tag: ${{ github.ref_name }}
+
   # ── 內置 LLVM 的發布變體（靜態 libLLVM）─────────────────────────────────
   # 與上面的純 Go 產物並存：產物自帶 LLVM，使用者不必安裝 LLVM；配合 `-cc zig`
   # （zig 自帶 clang + lld + libc）即可做到零外部工具鏈構建。

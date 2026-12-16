@@ -12,7 +12,7 @@
   ignore: []
   category: 'testing'
   compiler: {
-    version: 'latest'
+    version: 'v0.4.70'
   }
   publish: false
 }
