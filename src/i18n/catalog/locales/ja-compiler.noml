@@ -108,7 +108,7 @@ Nolang プログラミング言語（バージョン %s）
       no test -target wasm32-wasi
 
   no vet [--strict] [<ファイル|ディレクトリ>]  ソースを検証し lint を実行
-    --strict               警告/hint をエラーとして扱う
+    --strict               警告をエラーとして扱う（hint は hint のまま）
     例:
       no vet                     現在のディレクトリの main.no を検証
       no vet main.no             main.no を検証

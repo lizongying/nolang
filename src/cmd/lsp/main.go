@@ -16,6 +16,7 @@ import (
 	"github.com/lizongying/nolang/envconfig"
 	"github.com/lizongying/nolang/i18n/catalog"
 	"github.com/lizongying/nolang/lsp"
+	"github.com/lizongying/nolang/proc"
 )
 
 // version is injected at build time via -ldflags
@@ -25,6 +26,13 @@ var version = "dev"
 var buildDate = ""
 
 func main() {
+	// Hidden process-tree watcher entry (shared with cmd/no via package proc).
+	if len(os.Args) > 1 && os.Args[1] == "__proc-watch" {
+		proc.WatchMain()
+		return
+	}
+	proc.EnableWatcher()
+
 	// Install the std AST (Tier 0) before anything else, so both the server and
 	// the `vet` subcommand see it. The blob is embedded into this binary via
 	// checker/stdastembed — the same package and payload cmd/no uses — so the

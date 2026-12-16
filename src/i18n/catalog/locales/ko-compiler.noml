@@ -108,7 +108,7 @@ Nolang 프로그래밍 언어 (버전 %s)
       no test -target wasm32-wasi
 
   no vet [--strict] [<파일|디렉터리>]  소스 검증 및 lint 실행
-    --strict               경고/hint를 오류로 처리
+    --strict               경고를 오류로 처리 (hint는 hint로 유지)
     예:
       no vet                     현재 디렉터리의 main.no 검증
       no vet main.no             main.no 검증

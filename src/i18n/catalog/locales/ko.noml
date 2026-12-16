@@ -252,7 +252,7 @@ tests 디렉터리 생성 오류: %v
 `
   '7h2kezo7': 'net-udp-sendto: 첫 번째 인수의 데이터 포인터를 가져올 수 없습니다'
   '7k5x9q9a': 'C 컴파일러: clang (기본), zig'
-  '7l372tkw': '  --strict         모든 lint 경고/힌트를 오류로 승격'
+  '7l372tkw': '  --strict         lint 경고를 오류로 승격 (힌트는 힌트로 유지)'
   '7mckxr6e': `
   업데이트됨 %s
 
@@ -531,7 +531,7 @@ AST 의존성 %s 동기화 오류: %v
   'fh3ukes8': 'net-set-recv-timeout: 결과 슬롯이 없습니다'
   'fixlabel': 'fix:'
   'flfh2ueu': '잘못된 설치 대상 %q입니다: 리포지토리는 <host>/<owner>/<repo> 또는 <owner>/<repo>여야 합니다'
-  'fltovflw': '부동소수점 연산 `a OP b` 에 `#{overflow=...}` 주석이 없어 오버플로가 IEEE-754 를 그대로 따릅니다(결과가 ±inf 또는 NaN 이 됩니다). 의도를 선언하는 주석을 문장에 추가하세요: `#{overflow=inf}`(±inf / NaN 허용, 결과는 f64/f32 유지) 또는 `#{overflow=error}`(결과가 `?f64`/`?f32` 가 되고, 유한하지 않은 결과는 err 로 보고되며 `?=`·match·`?T` 바인딩으로 소비해야 합니다).'
+  'fltovflw': '부동소수점 연산 `a OP b` 는 기본적으로 IEEE-754 를 따릅니다(오버플로 시 ±inf, 0 으로 나누면 NaN). 이는 표준 동작이므로 변경이 필요 없습니다. inf / NaN 결과를 원하지 않으면 문장에 `#{overflow=error}` 를 추가하세요: 결과가 `?f64`/`?f32` 가 되고, 유한하지 않은 결과는 err 로 보고되어 `?=`·match·`?T` 바인딩으로 소비해야 합니다.'
   'fltovfms': '`#{overflow=...}` 의 모드 `%s` 는 부동소수점 연산에만 적용되지만 이 문장에는 부동소수점 연산(f64 또는 f32 의 덧셈·뺄셈·곱셈·나눗셈·나머지)이 없습니다. 정수 모드(`wrap` / `clamp0` / `min` / `max` / `saturate`)를 사용하거나 주석을 제거하세요.'
   'fs4qotyl': 'zip 아카이브 압축 해제: %w'
   'fu1ow141': '테스트 파일을 찾을 수 없습니다: '
@@ -651,7 +651,7 @@ AST 캐시 디렉터리: %s
   'iyvzh49e': '루프 안에서 str/txt를 s[i]로 인덱싱하면 O(n^2)이 됩니다: 각 인덱스는 문자열 시작부터 UTF-8 인코딩을 따라 코드 포인트 i에 도달해야 하며 루프는 이 작업을 반복합니다. 선택지: (1) 문자 단위로 순회하려면 `c <- s`를 직접 사용하세요(코드 포인트 단위 O(n) 순회); (2) 바이트만 필요하면 `s.byte(i)`를 사용하세요; (3) 문자열이 순수 ASCII임이 증명되면(선언에 `#{ascii}`를 주석하거나 ASCII 리터럴을 할당) `s[i]`는 O(1)입니다.'
   'izc6aklk': '어휘/구문 분석만 필요하고 LLVM 툴체인은 필요 없으므로'
   'iztes0wp': '  3. workspace 의 패키지명 -> 그 패키지의 main.no 를 실행'
-  'izzihnrp': 'lint 경고/힌트를 오류로 승격'
+  'izzihnrp': 'lint 경고를 오류로 승격 (힌트는 힌트로 유지)'
   'j00dw84u': '  - tests/ (테스트 디렉터리)'
   'j1onng8y': '쉼표 또는 오른쪽 괄호를 기대했지만 %s을(를) 받았습니다'
   'j2lwz7pe': 'LLVM C API: %s에 실패했습니다'
@@ -1048,7 +1048,7 @@ WASI sysroot를 찾을 수 없습니다. $WASI_SYSROOT를 wasi-sysroot 경로로
   'tmqnqq9x': '종속성을 찾을 수 없습니다: %q이(가) package.noml의 dependencies에 선언되지 않았습니다'
   'tnj4py6b': '동기화할 의존성이 없습니다.'
   'tosnl9r7': '횟수와 루프 본문 사이에 \'*\'를 기대했지만 %s을(를) 받았습니다'
-  'trahnyuh': '  no vet --strict src/std/   lint 경고/힌트가 하나라도 있으면 실패'
+  'trahnyuh': '  no vet --strict src/std/   lint 경고가 있으면 실패 (힌트는 제외)'
   'trdj5rp8': '검사 오류: %v'
   'ts6fes3j': 'import %q이(가) AST 종속성 %s와(과) 일치하지 않습니다(%q 또는 %q 사용)'
   'tsg5cbwu': 'ESM 패키지 지정자 %q에 잘못된 문자 %q이(가) 있습니다'

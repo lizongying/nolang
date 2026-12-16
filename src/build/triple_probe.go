@@ -8,6 +8,8 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+
+	"github.com/lizongying/nolang/proc"
 )
 
 // emitTripleProbeRe matches clang's -Woverride-module warning, which is the
@@ -97,7 +99,7 @@ func probeEmitTargetTriple(cc, target string) string {
 	args = append(args, llPath, "-o", filepath.Join(dir, "probe.s"))
 	cmd := exec.Command(exe, args...)
 	// Merge stderr so the regex sees the whole diagnostic stream.
-	out, err := cmd.CombinedOutput()
+	out, err := proc.CombinedOutput(cmd)
 	if err != nil && len(out) == 0 {
 		return ""
 	}

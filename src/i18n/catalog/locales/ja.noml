@@ -252,7 +252,7 @@ tests ディレクトリ作成エラー: %v
 `
   '7h2kezo7': 'net-udp-sendto: 第 1 引数のデータポインタを取得できません'
   '7k5x9q9a': 'C コンパイラ: clang（既定）、zig'
-  '7l372tkw': '  --strict         lint の警告／ヒントをすべてエラーに昇格'
+  '7l372tkw': '  --strict         lint の警告をエラーに昇格（ヒントはヒントのまま）'
   '7mckxr6e': `
   更新しました %s
 
@@ -531,7 +531,7 @@ AST 依存 %s の同期エラー: %v
   'fh3ukes8': 'net-set-recv-timeout: 結果スロットがありません'
   'fixlabel': 'fix:'
   'flfh2ueu': 'インストール対象 %q が不正です: リポジトリは <host>/<owner>/<repo> または <owner>/<repo> である必要があります'
-  'fltovflw': '浮動小数点演算 `a OP b` に `#{overflow=...}` 注釈がないため、オーバーフローは IEEE-754 のまま暗黙に処理されます（結果は ±inf または NaN になります）。意図を宣言する注釈を文に付けてください：`#{overflow=inf}`（±inf / NaN を許容、結果は f64/f32 のまま）または `#{overflow=error}`（結果は `?f64`/`?f32` になり、非有限の結果は err として報告され、`?=`・match・`?T` 束縛で消費する必要があります）。'
+  'fltovflw': '浮動小数点演算 `a OP b` は既定で IEEE-754 に従います（オーバーフローで ±inf、ゼロ除算で NaN）。これは標準的な動作であり変更は不要です。inf / NaN の結果を望まない場合は、文に `#{overflow=error}` を付けてください：結果は `?f64`/`?f32` になり、非有限の結果は err として報告され、`?=`・match・`?T` 束縛で消費する必要があります。'
   'fltovfms': '`#{overflow=...}` のモード `%s` は浮動小数点演算にのみ適用されますが、この文には浮動小数点演算（f64 または f32 の加算・減算・乗算・除算・剰余）がありません。整数モード（`wrap` / `clamp0` / `min` / `max` / `saturate`）を使うか、注釈を削除してください。'
   'fs4qotyl': 'zip アーカイブの展開: %w'
   'fu1ow141': 'テストファイルが見つかりません: '
@@ -651,7 +651,7 @@ AST キャッシュディレクトリ: %s
   'iyvzh49e': 'ループ内で str/txt を s[i] でインデックスすると O(n^2) になります: 各インデックスは文字列の先頭から UTF-8 エンコーディングをたどってコードポイント i に到達する必要があり、ループはその処理を繰り返します。選択肢: (1) 文字単位で反復するなら `c <- s` を直接使う（コードポイント単位の O(n) 反復）; (2) バイトだけが必要なら `s.byte(i)` を使う; (3) 文字列が純粋な ASCII であると証明できるなら（宣言に `#{ascii}` を注釈するか、ASCII リテラルを代入する）`s[i]` は O(1) です。'
   'izc6aklk': '字句解析／構文解析だけで済み — LLVM ツールチェーン不要 — なので'
   'iztes0wp': '  3. workspace のパッケージ名   -> そのパッケージの main.no を実行'
-  'izzihnrp': 'lint の警告／ヒントをエラーに昇格'
+  'izzihnrp': 'lint の警告をエラーに昇格（ヒントはヒントのまま）'
   'j00dw84u': '  - tests/（テストディレクトリ）'
   'j1onng8y': 'カンマまたは右括弧を期待しましたが %s でした'
   'j2lwz7pe': 'LLVM C API: %s に失敗しました'
@@ -1048,7 +1048,7 @@ WASI sysroot が見つかりません。$WASI_SYSROOT を wasi-sysroot に設定
   'tmqnqq9x': '依存関係が見つかりません: %q は package.noml の dependencies で宣言されていません'
   'tnj4py6b': '同期する依存はありません。'
   'tosnl9r7': '回数とループ本体の間に \'*\' を期待しましたが %s でした'
-  'trahnyuh': '  no vet --strict src/std/   lint の警告／ヒントがあれば失敗'
+  'trahnyuh': '  no vet --strict src/std/   lint の警告があれば失敗（ヒントは対象外）'
   'trdj5rp8': 'チェックエラー: %v'
   'ts6fes3j': 'import %q が AST 依存 %s と一致しません（%q または %q を使用してください）'
   'tsg5cbwu': 'ESM パッケージ指定子 %q に不正な文字 %q があります'

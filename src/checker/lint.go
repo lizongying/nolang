@@ -62,7 +62,7 @@ type LintOptions struct {
 	// RootDir 是源碼所在目錄，用於 ValidateUndefinedVars、
 	// ValidateDependencyImports 和 ValidateFuncArgs 的路徑解析。
 	RootDir string
-	// Strict 為 true 時，所有 warning/hint 升級為 error。
+	// Strict 為 true 時，warning 升級為 error；hint 保持提示級別不變。
 	Strict bool
 	// LightweightMode 為 true 時，額外執行 CheckUnresolvedModuleCalls
 	// （輕量版未解析模組函數呼叫檢查）。LSP 路徑（不做模組合併）
@@ -661,8 +661,8 @@ func runLintIntOverflow(program *parser.Program, opts LintOptions) []LintResult 
 //
 // 與整數的差別：浮點預設是 IEEE（inf / NaN 是值，不是錯誤），所以未標註
 // 只是 HINT——提示作者可以寫 `inf` 明示接受，或寫 `error` 取得 `?f64`。
-// `no vet --strict` 會把它升為 ERROR（「浮點溢出必須聲明」的嚴格模式），
-// 而普通 vet / build 不會因此失敗。
+// --strict 只升級 warning 為 error，hint 不再升級（見 finalizeLintResults）：
+// 本規則與 ovfhndld 等同為提示級，普通 vet / build / --strict 都不會因此失敗。
 func runLintFloatOverflow(program *parser.Program, opts LintOptions) []LintResult {
 	var results []LintResult
 	for _, u := range ValidateFloatOverflowTHIR(program, opts.thirView) {
@@ -1427,10 +1427,12 @@ func finalizeLintResults(results []LintResult, program *parser.Program, opts Lin
 		}
 	}
 
-	// --strict：升級 warning/hint 為 error
+	// --strict：只升級 warning 為 error，hint 保持提示級別。
+	// hint 是「建議性」診斷（如 ovfhndld 的未標註溢出、fltovflw 的浮點溢出），
+	// 不應讓嚴格門檻失敗；strict 的語義是「warning 視為 error」，不含 hint。
 	if opts.Strict {
 		for i := range results {
-			if results[i].Severity != LintError {
+			if results[i].Severity == LintWarning {
 				results[i].Severity = LintError
 			}
 		}
@@ -1544,7 +1546,7 @@ func runLintPipeline(program *parser.Program, opts LintOptions, filter func(lint
 }
 
 // RunAllLints 對 program 執行全部 lint 校驗，返回匯總結果。
-// 調用者可根據 LintOptions.Strict 決定是否將 warning/hint 視為錯誤。
+// 調用者可根據 LintOptions.Strict 決定是否將 warning 視為錯誤（hint 不受影響）。
 //
 // 注意：ValidateTypes、ValidateFuncArgs、ValidateUninitOutputParams 在
 // build/transpiler.go Compile 流程中已被調用並可能作為 hard error 阻止編譯，

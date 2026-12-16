@@ -15,6 +15,7 @@ import (
 	pkg "github.com/lizongying/nolang/package"
 
 	"github.com/lizongying/nolang/i18n"
+	"github.com/lizongying/nolang/proc"
 )
 
 // installCommand 處理 `no install`：
@@ -354,7 +355,7 @@ func removePathEntry(p string) error {
 		return nil
 	}
 	if runtime.GOOS != "windows" && runtime.GOOS != "wasip1" {
-		if rerr := exec.Command("rm", "-f", p).Run(); rerr == nil {
+		if rerr := proc.Run(exec.Command("rm", "-f", p)); rerr == nil {
 			return nil
 		}
 	}

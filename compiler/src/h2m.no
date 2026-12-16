@@ -3827,6 +3827,11 @@ h2m-ty-of = (t ast, sg h2m-sigs, l h2m-lst, agg h2m-ctx, n i64) (code i64) {
                             code = h2m-sig-val-code(sg, si)
                         }
                     }
+
+                    ; s179b：len(x) 裸函數形——Go 接受 len(x) 與 x.len() 兩形，自舉無 builtin 簽名表，
+                    ;   查表必落空 ⇒ 與降級側成對認領：單參、無同名簽名（si<0 && code<0）時回 TY-I64。
+                    ;   局部同名用戶函式（si>=0 ⇒ code 已定）不被覆蓋，零回歸。
+                    cn == 'len' && si < 0 && code < 0 && d.c0 == 1 -> code = TY-I64
                 }
 
                 ; s110：跨模組點號呼叫 mod.fn(x)——self-host 源碼的呼叫主力（ast.make() / drv.pkg-split() …）。
@@ -4345,6 +4350,17 @@ h2m-scan = (t ast, sg h2m-sigs, l h2m-lst, agg h2m-ctx, n i64) (flow i64) {
                 }
 
                 ; 注：scan 的 agg 即函数 ctx 的浅拷来源，h2m-tynode-code 只读 struct 表，agg 可用
+
+                ; s176：`?T` 注解且 RHS 是标量字面量/载荷（`n ?i64 = 200`）——槽型別必須按【注解】
+                ;   鋪成 TY-OPT，不能按 RHS 推成 TY-I64：後者讓降級側 var-write 把 200 直存 i64 槽，
+                ;   而註解核對（h2m-lower-let 尾）又要求 TY-OPT ⇒ 恆記 unsup（实测 p7）。Go 側掃描期
+                ;   已把這類 let 合成 NullableType，槽即 %option、右值 some-wrap（實測 @n = {tag0, 200}）。
+                ;   ⚠️ 只認【注解為 NullableType】且【注解码==TY-OPT】——nil 右值本就推成 TY-OPT（不受影響）、
+                ;   無註解的普通 let（d.nkid<=1）不碰；下方 4366 的 lpty0 載荷登記因 ty==TY-OPT 自然激活。
+                d.nkid > 1 -> {
+                    tkc = h2m-tynode-code(t, agg, ast.kid-at(t, d.kid0))
+                    tkc == TY-OPT -> ty = TY-OPT
+                }
 
                 ; s103：值位 SurfaceMatch 右值（`r = { c -> v  -> d }`）——h2m-ty-of 不认 K-SURFACE-MATCH，
                 ;   故就地定型（s124 起由 h2m-smv-ty 逐臂推型，推不出才回退 TY-I64）；
@@ -6289,6 +6305,27 @@ h2m-lower-expr = (t ast, c h2m-ctx, sg h2m-sigs, n i64) (v i64) {
                 ;   清掉后靠 ok-print 抑制末尾的 h2m-mark。
                 ok-call = 0
             }
+
+            ; s179b：len(x) 裸函數形——Go 的 len(x) ≡ x.len()（str 為碼點數，vec 為描述計數），
+            ;   自舉無 builtin 簽名表 ⇒ 查表落空，與 ty-of 成對在此單點認領。
+            ;   按實參型別復用方法形的既有序號（vec 族 OP-VECLEN / str OP-STRCPLEN），零改 cg。
+            ;   ⚠️ 只在 sig 查表未命中（si<0）時認領——局部同名用戶函式不被覆蓋（零回歸）。
+            ok-call == 1 && cn == 'len' && na == 1 && h2m-sig-find(sg, 'len') < 0 && h2m-sig-find-emit(sg, 'len') < 0 -> {
+                lk = ast.kid-at(t, argbase)
+                lv = h2m-lower-expr(t, c, sg, lk)
+                lv > 0 -> {
+                    lty = h2m-vty-at(c, lv)
+                    lvec = lty == TY-VEC || lty == TY-VECSTR || lty == TY-VECSTRUCT || (lty >= TY-SVEC-BASE && lty < TY-STRUCT-BASE)
+                    lvec || lty == TY-STR -> {
+                        cid = h2m-alloc(c, TY-I64)
+                        lty == TY-STR -> h2m-emit(c, OP-STRCPLEN, cid, lv, 0, '', TY-I64)
+                        lvec -> h2m-emit(c, OP-VECLEN, cid, lv, 0, '', TY-I64)
+                        v = cid
+                        ok-method = 1
+                    }
+                }
+                ok-call = 0
+            }
             ok-call == 1 && cn != 'print' && cn != 'eprint' -> {
                 si = h2m-sig-find(sg, cn)
 
@@ -7168,6 +7205,20 @@ h2m-lower-let = (t ast, c h2m-ctx, sg h2m-sigs, n i64) {
             vkd.kind == asp.K-CALL-EXPRESSION -> c.io-name = nm
             vv = h2m-lower-expr(t, c, sg, vk)
             c.io-name = ''
+        }
+
+        ; s176：`?T` 注解 + 标量载荷右值（`n ?i64 = 200`）——先 some-wrap（镜像 Go wrapOptionIfNeeded，
+        ;   与回值位共用 h2m-opt-wrap 单口径）：前扫描已把槽按注解铺成 TY-OPT，这里把标量包成 option 后
+        ;   var-write 走 OP-OPTSTORE 直存、注解核对也认 TY-OPT。nil 右值本就是 TY-OPT ⇒ wrap 原样返回，不重复包。
+        vv > 0 -> {
+            d.nkid > 1 -> {
+                tk2 = ast.kid-at(t, d.kid0)
+                tk2 > 0 -> {
+                    h2m-tynode-code(t, c, tk2) == TY-OPT -> {
+                        vv = h2m-opt-wrap(c, vv)
+                    }
+                }
+            }
         }
         vv > 0 -> h2m-var-write(c, nm, vv)
 
@@ -9022,18 +9073,24 @@ h2m-lower-surface = (t ast, c h2m-ctx, sg h2m-sigs, n i64, snm str) (r i64) {
             }
 
             ; s98 option 三态臂门禁：只认 ok(v) / nil / err(e) 三类 variant 标记（bvx 非零），
-            ;   型别臂（typePattern/typeBinding/typeArm）与 raw-cond 一律出局（自举未支持）。
+            ;   型别臂（typePattern/typeBinding/typeArm）一律出局（自举未支持）。
+            ;   s177：raw-cond `ok(<expr>)` 放行——Go 权威语义（lowering.go:6330 resolveArmCond）
+            ;   `IsRawCond -> (matched == ok) && <arm cond>`：tag 比较 AND 条件求值。
+            ;   AST 形态：aux+6 置位、bindingVariant 空、Condition 是任意表达式
+            ;   （`it > 127` 是 InfixExpression，非 K-IDENTIFIER ⇒ cnid=0）。
+            ;   门禁只要求 Condition 节点存在（cn>0），emit 侧求值 cond + 发二次 CONDBR。
             ;   variant 具体是哪一态不在此区分（str-at 早期越界不可靠），由 emit 侧按 tag 降。
             omode == 1 -> {
+                rawc = ast.aux-at(t, hb + 6)
                 ast.aux-at(t, hb + 2) != 0 -> bad = 1
                 ast.aux-at(t, hb + 3) != 0 -> bad = 1
-                ast.aux-at(t, hb + 6) != 0 -> bad = 1
                 ast.aux-at(t, hb + 8) != 0 -> bad = 1
+                rawc != 0 && cn <= 0 -> bad = 1
 
-                ; 无 variant（bvx==0）且非 dot-val：只能是真·兜底臂（is-wild）或 `err ->`（無綁定，cnid），
-                ;   否则不合法。
+                ; 无 variant（bvx==0）且非 dot-val：只能是真·兜底臂（is-wild）、
+                ;   `err ->`（cnid）或 s177 raw-cond（rawc）——否则不合法。
                 ;   s115：`ok ->`（無綁定）bindingVariant 空但 dot-val 置位 ⇒ 按 dot-val 認 ok 臂
-                bvx == 0 && dotv == 0 -> {
+                bvx == 0 && dotv == 0 && rawc == 0 -> {
                     is-wild == 0 && cnid == 0 -> bad = 1
                 }
             }
@@ -9072,6 +9129,7 @@ h2m-lower-surface = (t ast, c h2m-ctx, sg h2m-sigs, n i64, snm str) (r i64) {
                 wi = ast.aux-at(t, hb + 4)
                 bvar = ast.str-at(t, ast.aux-at(t, hb + 1))
                 dotv = ast.aux-at(t, hb + 5)
+                rawc = ast.aux-at(t, hb + 6)
 
                 ; s115：同門禁側，`err ->`（無綁定）靠「Condition 是標識符」認臂。
                 ;   s119：兼取名字（`cnid-nm`）——區辨 `err` 與未定義裸標識符（如 `y ->`）。
@@ -9146,6 +9204,9 @@ h2m-lower-surface = (t ast, c h2m-ctx, sg h2m-sigs, n i64, snm str) (r i64) {
                             ;   `err ->`（無綁定）無 variant 無 dot-val，靠 cnid 認 err 臂
                             bvar == '' && dotv != 0 -> et = 0
                             bvar == '' && dotv == 0 && cnid != 0 -> et = 2
+
+                            ; s177：raw-cond `ok(<expr>)` 恒按 ok 臂降（et=0）——Condition 节点在下方二次求值
+                            rawc != 0 -> et = 0
                             ect = h2m-alloc(c, TY-I64)
                             h2m-emit(c, OP-CONST, ect, et, 0, '', TY-I64)
                             eqv = h2m-alloc(c, TY-I64)
@@ -9185,6 +9246,21 @@ h2m-lower-surface = (t ast, c h2m-ctx, sg h2m-sigs, n i64, snm str) (r i64) {
                                 }
                                 c.itv.push(itv-v)
                                 c.itv-n = h2m-inc(c.itv-n)
+
+                                ; s177：raw-cond `ok(<expr>)` —— Go 权威（resolveArmCond）
+                                ;   条件 = (tag==ok) && <expr>。tag 已由上方 eqv/CONDBR 判过（进到本 arm-id 块），
+                                ;   此处求 <expr>（it=载荷已绑、可读），再发【二次 CONDBR】：
+                                ;   cond 成立 → cond-body 块（降臂体）；否则 → ftgt（下一臂）。
+                                ;   ⚠️ 必须先绑 itv 再求 cond——condition 子树引用 it。
+                                rawc != 0 -> {
+                                    condv = h2m-lower-expr(t, c, sg, cn)
+                                    condv <= 0 -> h2m-mark(c)
+                                    condv > 0 -> {
+                                        cond-body = h2m-block-new(c)
+                                        h2m-emit(c, OP-CONDBR, ftgt, condv, cond-body, '', 0)
+                                        h2m-set-block(c, cond-body)
+                                    }
+                                }
 
                                 ; ok(v)：payload 绑定到臂局部名（跨 mem 直返 SSA，出臂 pop 还原）
                                 et == 0 && bvar == 'ok' -> {

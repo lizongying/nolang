@@ -23,6 +23,7 @@ import (
 
 	"github.com/lizongying/nolang/i18n"
 	"github.com/lizongying/nolang/mir"
+	"github.com/lizongying/nolang/proc"
 )
 
 // DetectTarget 根据当前运行平台返回对应的 target triple。
@@ -215,7 +216,7 @@ type BuildOptions struct {
 	// / NOLANG_OPTION_PAYLOAD_INLINE_THRESHOLD 的解析結果）。見 transpiler.SetOptionPayloadInlineThreshold。
 	OptionPayloadInlineThreshold int
 	CompilerVersion              string            // current compiler version (for package.noml compatibility check)
-	Strict                       bool              // vet mode: treat all lint warnings/hints as errors
+	Strict                       bool              // vet mode: treat lint warnings as errors (hints stay as hints)
 	LDFlags                      map[string]string // -ld-KEY=VALUE pairs injected as compile-time global constants
 	// ESMCDN overrides the import-map CDN base for browser ESM output
 	// ("" = package.noml compiler.esm-cdn, else the built-in default).
@@ -521,8 +522,8 @@ var vetValidationMu sync.Mutex
 
 // VetFileWithLints 與 VetFile 相同，但額外返回 vet 模式下收集的 lint 結果。
 // lint 結果包含命名規範、未用變數、embed 校驗、接口實現、字串拼接等
-// 非阻塞性診斷——調用者可選擇輸出為 warning/hint 或在 --strict 模式下
-// 升級為 error。
+// 非阻塞性診斷——調用者可選擇輸出為 warning/hint；--strict 模式下僅
+// warning 升級為 error，hint 保持提示級。
 func VetFileWithLints(inputPath string, opts BuildOptions) ([]checker.LintResult, error) {
 	vetValidationMu.Lock()
 	defer vetValidationMu.Unlock()
@@ -1072,7 +1073,7 @@ func buildLLVMInternal(code string, fileName string, outPath string, cc string, 
 		if verbose {
 			vprintf(sink, "Running: opt %s %s -o %s\n", optLevel, llPath, optPath)
 		}
-		if err := optCmd.Run(); err != nil {
+		if err := proc.Run(optCmd); err != nil {
 			// 區分 "opt 不存在" 和 "IR 錯誤"
 			if _, lookErr := exec.LookPath("opt"); lookErr != nil {
 				if verbose {
@@ -1109,7 +1110,7 @@ func buildLLVMInternal(code string, fileName string, outPath string, cc string, 
 					vprintf(sink, "  target: %s\n", target)
 				}
 			}
-			if err = llcCmd.Run(); err != nil {
+			if err = proc.Run(llcCmd); err != nil {
 				return i18n.Errorf("jko9phaw", "LLVM assembly failed: %w", err)
 			}
 		} else if verbose {
@@ -1264,7 +1265,7 @@ func buildLLVMInternal(code string, fileName string, outPath string, cc string, 
 		}
 		vprintf(sink, "Running: %s %s -o %s\n", cmdStr, clangIn, outPath)
 	}
-	if err = clangCmd.Run(); err != nil {
+	if err = proc.Run(clangCmd); err != nil {
 		return i18n.Errorf("wjju8z98", "linking failed: %w", err)
 	}
 

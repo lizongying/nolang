@@ -15,6 +15,7 @@ import (
 	"github.com/lizongying/nolang/parser"
 
 	"github.com/lizongying/nolang/i18n"
+	"github.com/lizongying/nolang/proc"
 )
 
 // verifyMIRIRViaOpt pre-flights MIR-emitted IR through the LLVM toolchain so a
@@ -75,7 +76,7 @@ func verifyMIRIRViaOpt(ll string) error {
 		var buf bytes.Buffer
 		cmd.Stdout = &buf
 		cmd.Stderr = &buf
-		if err := cmd.Run(); err != nil {
+		if err := proc.Run(cmd); err != nil {
 			if os.Getenv("NOLANG_MIR_DUMP_BAD") != "" {
 				_ = os.WriteFile("/tmp/mirb/failed.ll", []byte(ll), 0644)
 			}
@@ -94,7 +95,7 @@ func verifyMIRIRViaOpt(ll string) error {
 		var buf bytes.Buffer
 		cmd.Stdout = &buf
 		cmd.Stderr = &buf
-		if err := cmd.Run(); err != nil {
+		if err := proc.Run(cmd); err != nil {
 			return i18n.Errorf("46qem63e", "MIR IR failed LLVM assembly: %v: %s", err, buf.String())
 		}
 	}

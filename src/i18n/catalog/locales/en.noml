@@ -250,7 +250,7 @@ Error creating tests directory: %v
 `
   '7h2kezo7': 'net-udp-sendto: cannot take data pointer of arg 1'
   '7k5x9q9a': 'C compiler: clang (default), zig'
-  '7l372tkw': '  --strict         upgrade all lint warnings/hints to errors'
+  '7l372tkw': '  --strict         upgrade lint warnings to errors (hints stay as hints)'
   '7mckxr6e': `
   Updated %s
 
@@ -526,7 +526,7 @@ clear failed: %v
   'fh3ukes8': 'net-set-recv-timeout: no result slot'
   'fixlabel': 'fix:'
   'flfh2ueu': 'invalid install target %q: repository must be <host>/<owner>/<repo> or <owner>/<repo>'
-  'fltovflw': 'floating-point `a OP b` has no `#{overflow=...}` annotation, so overflow silently follows IEEE-754 (the result becomes ±inf or nan). Annotate the statement to state the intent: `#{overflow=inf}` (accept ±inf / nan, result stays f64/f32) or `#{overflow=error}` (result becomes `?f64`/`?f32`; a non-finite result is reported as err and must be consumed with `?=` / match / a `?T` binding).'
+  'fltovflw': 'floating-point `a OP b` follows IEEE-754 by default (overflow yields ±inf, division by zero yields nan); this is the standard behavior and needs no change. If an inf / nan result is not wanted, annotate the statement with `#{overflow=error}`: the result becomes `?f64`/`?f32` and a non-finite result is reported as err, which must be consumed with `?=` / match / a `?T` binding.'
   'fltovfms': '`#{overflow=...}` mode `%s` only applies to floating-point arithmetic, but this statement contains no floating-point arithmetic operation (addition / subtraction / multiplication / division / remainder on f64 or f32). Use one of the integer modes instead (`wrap` / `clamp0` / `min` / `max` / `saturate`), or remove the annotation.'
   'fs4qotyl': 'extracting zip archive: %w'
   'fu1ow141': 'No test files found in '
@@ -645,7 +645,7 @@ AST cache directory: %s
   'iyvzh49e': 'indexing a str/txt with s[i] inside a loop is O(n^2): each index has to walk the UTF-8 encoding from the start of the string to reach codepoint i, and the loop repeats that work. Options: (1) to iterate characters, use `c <- s` directly (it iterates by codepoint, O(n)); (2) if you only need bytes, use `s.byte(i)`; (3) if the string is provably pure ASCII (annotate the declaration with `#{ascii}`, or assign an ASCII literal), `s[i]` is O(1).'
   'izc6aklk': 'Only lexing/parsing is needed — no LLVM toolchain — so this runs'
   'iztes0wp': '  3. a package name in workspace  -> run that package\'s main.no'
-  'izzihnrp': 'upgrade lint warnings/hints to errors'
+  'izzihnrp': 'upgrade lint warnings to errors (hints stay as hints)'
   'j00dw84u': '  - tests/ (test directory)'
   'j1onng8y': 'expected comma or right parenthesis, got %s instead'
   'j2lwz7pe': 'LLVM C API: %s failed'
@@ -1040,7 +1040,7 @@ WASI sysroot not found. Set $WASI_SYSROOT to point to your wasi-sysroot.
   'tmqnqq9x': 'dependency not found: %q is not declared in package.noml dependencies'
   'tnj4py6b': 'No dependencies to sync.'
   'tosnl9r7': 'expected \'*\' between count and loop body, got %s'
-  'trahnyuh': '  no vet --strict src/std/   fail if any lint warning/hint is found'
+  'trahnyuh': '  no vet --strict src/std/   fail if any lint warning is found (hints don\'t fail)'
   'trdj5rp8': 'check error: %v'
   'ts6fes3j': 'import %q does not match AST dependency %s (use %q or %q)'
   'tsg5cbwu': 'invalid character %q in ESM package specifier %q'

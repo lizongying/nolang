@@ -36,7 +36,7 @@ func fixCommand(args []string) {
 	fs := flag.NewFlagSet("fix", flag.ExitOnError)
 	apply := fs.Bool("apply", false, "apply fixes to source files (default: dry-run preview, no files modified)")
 	filter := fs.String("filter", "", "only apply fixes whose source rule or traceID matches this value, e.g. --filter=overflow")
-	strict := fs.Bool("strict", false, "treat lint warnings/hints as errors")
+	strict := fs.Bool("strict", false, "treat lint warnings as errors (hints stay as hints)")
 	fs.Usage = func() {
 		fmt.Println("Usage: no fix [--apply] [--filter=<source|traceID>] [--strict] [<file|dir>]")
 		fmt.Println("")
@@ -44,7 +44,7 @@ func fixCommand(args []string) {
 		fmt.Println("Flags:")
 		fmt.Println("  --apply    apply fixes; default is a non-destructive preview")
 		fmt.Println("  --filter   only consider fixes whose source rule or traceID matches (e.g. overflow)")
-		fmt.Println("  --strict   treat lint warnings/hints as errors")
+		fmt.Println("  --strict   treat lint warnings as errors (hints stay as hints)")
 		fmt.Println("")
 		fmt.Println("Examples:")
 		fmt.Println("  no fix                     preview all applicable fixes in the current directory")

@@ -143,7 +143,9 @@ func floatStatementMode(sem *parser.SemanticContext, stmt parser.Statement) stri
 }
 
 // ValidateFloatOverflow 報告浮點算術缺少溢出行為聲明（HINT），以及浮點模式
-// 落在非浮點運算上（HINT，`--strict` 時升為 ERROR）。
+// 落在非浮點運算上（HINT）。兩者都是提示級，--strict 亦不升級為 error。
+// fltovflw 的語氣是「預設 IEEE inf 合理、無需改；若不想要 inf 才設 error」，
+// 不是「你漏了標註」。
 func ValidateFloatOverflow(program *parser.Program) []ValidateResult {
 	return ValidateFloatOverflowTHIR(program, nil)
 }
@@ -208,7 +210,7 @@ func ValidateFloatOverflowTHIR(program *parser.Program, view *THIRView) []Valida
 		}
 		for _, s := range sites {
 			report(file, s[0], s[1], "fltovflw", i18n.T("fltovflw",
-				"floating-point `a OP b` has no `#{overflow=...}` annotation, so overflow silently follows IEEE-754 (the result becomes ±inf or nan). Annotate the statement to state the intent: `#{overflow=inf}` (accept ±inf / nan, result stays f64/f32) or `#{overflow=error}` (result becomes `?f64`/`?f32`; a non-finite result is reported as err and must be consumed with `?=` / match / a `?T` binding)."))
+				"floating-point `a OP b` follows IEEE-754 by default (overflow yields ±inf, division by zero yields nan); this is the standard behavior and needs no change. If an inf / nan result is not wanted, annotate the statement with `#{overflow=error}`: the result becomes `?f64`/`?f32` and a non-finite result is reported as err, which must be consumed with `?=` / match / a `?T` binding."))
 		}
 	}
 

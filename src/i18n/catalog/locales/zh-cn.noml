@@ -250,7 +250,7 @@ Parser ASTVersion: %s
 `
   '7h2kezo7': 'net-udp-sendto: 无法获取第 1 个参数的数据指针'
   '7k5x9q9a': 'C 编译器：clang（默认）、zig'
-  '7l372tkw': '  --strict         把所有 lint 警告/提示升级为错误'
+  '7l372tkw': '  --strict         把 lint 警告升级为错误（提示仍为提示）'
   '7mckxr6e': `
   已更新 %s
 
@@ -528,7 +528,7 @@ import %q: 不再允许以 '/' 开头的本地路径；请改用 workspace.noml 
   'fh3ukes8': 'net-set-recv-timeout: 没有结果槽位'
   'fixlabel': 'fix:'
   'flfh2ueu': '非法的安装目标 %q: 仓库必须是 <host>/<owner>/<repo> 或 <owner>/<repo>'
-  'fltovflw': '浮点运算 `a OP b` 没有 `#{overflow=...}` 注解，溢出时静默遵循 IEEE-754（结果变成 ±inf 或 nan）。给该语句加注解声明意图：`#{overflow=inf}`（接受 ±inf / NaN，结果仍是 f64/f32）或 `#{overflow=error}`（结果变成 `?f64`/`?f32`，非有限结果回 err，必须用 `?=`／match／`?T` 绑定消费）。'
+  'fltovflw': '浮点运算 `a OP b` 默认遵循 IEEE-754（溢出得 ±inf、除零得 nan），这是标准行为，无需改动。若不希望得到 inf/nan 结果，给该语句加 `#{overflow=error}` 注解：结果变成 `?f64`/`?f32`，非有限结果回 err，必须用 `?=`／match／`?T` 绑定消费。'
   'fltovfms': '`#{overflow=...}` 的模式 `%s` 只适用于浮点运算，但这条语句没有任何浮点算术（f64 / f32 的加减乘除或取余）。整数请改用整数模式（`wrap`／`clamp0`／`min`／`max`／`saturate`），或删除该注解。'
   'fs4qotyl': '解压 zip 归档失败: %w'
   'fu1ow141': '未找到测试文件，目录 '
@@ -647,7 +647,7 @@ AST 缓存目录: %s
   'iyvzh49e': '在循环里对 str/txt 使用 s[i] 取下标为 O(n²)：每次下标都要从串首前向迭代 UTF-8 取第 i 个码点，循环会被重复执行。建议：(1) 若需遍历字符，直接用 c <- s（内部按码点迭代，O(n)）；(2) 若只需字节访问，用 s.byte(i)；(3) 若该串可证明为纯 ASCII（声明加 #{ascii} 或赋 ASCII 字面量），s[i] 为 O(1)。'
   'izc6aklk': '只需词法/语法分析 —— 不需要 LLVM 工具链 —— 因此可在'
   'iztes0wp': '  3. workspace 中的包名       -> 运行该包的 main.no'
-  'izzihnrp': '把 lint 警告/提示升级为错误'
+  'izzihnrp': '把 lint 警告升级为错误（提示仍为提示）'
   'j00dw84u': '  - tests/（测试目录）'
   'j1onng8y': '期望逗号或右括号，实际得到 %s'
   'j2lwz7pe': 'LLVM C API: %s 失败'
@@ -1042,7 +1042,7 @@ Check successful: %s
   'tmqnqq9x': '找不到依赖: %q 未在 package.noml 的 dependencies 中声明'
   'tnj4py6b': '没有需要同步的依赖。'
   'tosnl9r7': '计数与循环体之间应为 \'*\'，实际得到 %s'
-  'trahnyuh': '  no vet --strict src/std/   只要出现 lint 警告/提示就失败'
+  'trahnyuh': '  no vet --strict src/std/   只要出现 lint 警告就失败（提示不算）'
   'trdj5rp8': '检查错误: %v'
   'ts6fes3j': 'import %q 与 AST 依赖 %s 不匹配（请使用 %q 或 %q）'
   'tsg5cbwu': 'ESM 包说明符 %q 中包含非法字符 %q'

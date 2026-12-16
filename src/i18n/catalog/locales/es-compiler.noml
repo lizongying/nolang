@@ -108,7 +108,7 @@ Opciones globales:
       no test -target wasm32-wasi
 
   no vet [--strict] [<archivo|directorio>]  Validar archivos fuente + ejecutar lints
-    --strict               tratar advertencias/hints como errores
+    --strict               tratar advertencias como errores (los hints siguen siendo hints)
     Ejemplos:
       no vet                     validar el main.no del directorio actual
       no vet main.no             validar main.no

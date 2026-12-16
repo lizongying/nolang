@@ -19,8 +19,8 @@ package checker
 // 是 DotExpression；模組合併（no vet）後可能成為 Value="math.char-to-str"
 // 的點分 Identifier，故統一按「點號最後一段（base）」匹配，兩種形態都能命中。
 //
-// 嚴重級別：棄用函數 HINT（不阻斷編譯；--strict 升級為 error）；複合賦算 WARNING
-// （按用戶定案：LSP 提示 warning，不阻斷）。
+// 嚴重級別：棄用函數 HINT（不阻斷編譯，--strict 亦不升級）；複合賦算 WARNING
+// （按用戶定案：LSP 提示 warning；--strict 下升為 error）。
 
 import (
 	"fmt"

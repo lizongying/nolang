@@ -108,7 +108,7 @@ Nolang 编程语言（版本 %s）
       no test -target wasm32-wasi
 
   no vet [--strict] [<文件|目录>]  校验源文件并执行代码检查（lint）
-    --strict               将警告/hint 视为错误
+    --strict               将警告视为错误（hint 仍为 hint）
     示例:
       no vet                     校验当前目录的 main.no
       no vet main.no             校验 main.no

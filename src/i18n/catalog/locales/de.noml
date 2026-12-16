@@ -250,7 +250,7 @@ Fehler beim Anlegen von tests: %v
 `
   '7h2kezo7': 'net-udp-sendto: Datenzeiger von Argument 1 kann nicht genommen werden'
   '7k5x9q9a': 'C-Compiler: clang (Standard), zig'
-  '7l372tkw': '  --strict         alle Lint-Warnungen/Hinweise zu Fehlern hochstufen'
+  '7l372tkw': '  --strict         Lint-Warnungen zu Fehlern hochstufen (Hinweise bleiben Hinweise)'
   '7mckxr6e': `
   Aktualisiert %s
 
@@ -528,7 +528,7 @@ Leeren fehlgeschlagen: %v
   'fh3ukes8': 'net-set-recv-timeout: kein Ergebnis-Slot'
   'fixlabel': 'fix:'
   'flfh2ueu': 'ungültiges Installationsziel %q: Repository muss <host>/<owner>/<repo> oder <owner>/<repo> sein'
-  'fltovflw': 'Die Gleitkommaoperation `a OP b` hat keine `#{overflow=...}`-Annotation, ihr Überlaufverhalten folgt daher stillschweigend IEEE-754 (das Ergebnis wird ±inf oder nan). Annotieren Sie die Anweisung, um die Absicht festzulegen: `#{overflow=inf}` (±inf / NaN akzeptieren, Ergebnis bleibt f64/f32) oder `#{overflow=error}` (Ergebnis wird `?f64`/`?f32`; ein nicht-finiten Ergebnis wird als err gemeldet und muss mit `?=`, match oder einer `?T`-Bindung verbraucht werden).'
+  'fltovflw': 'Die Gleitkommaoperation `a OP b` folgt standardmäßig IEEE-754 (Überlauf ergibt ±inf, Division durch null ergibt nan); das ist das Standardverhalten und benötigt keine Änderung. Wenn ein inf-/nan-Ergebnis nicht gewünscht ist, annotieren Sie die Anweisung mit `#{overflow=error}`: das Ergebnis wird `?f64`/`?f32` und ein nicht-finites Ergebnis wird als err gemeldet, der mit `?=`, match oder einer `?T`-Bindung verbraucht werden muss.'
   'fltovfms': 'Der Modus `%s` von `#{overflow=...}` gilt nur für Gleitkomma-Arithmetik, aber diese Anweisung enthält keine Gleitkommaoperation (Addition/Subtraktion/Multiplikation/Division/Rest auf f64 oder f32). Verwenden Sie stattdessen einen Ganzzahlmodus (`wrap` / `clamp0` / `min` / `max` / `saturate`) oder entfernen Sie die Annotation.'
   'fs4qotyl': 'zip-Archiv wird extrahiert: %w'
   'fu1ow141': 'Keine Testdateien gefunden in '
@@ -647,7 +647,7 @@ AST-Cache-Verzeichnis: %s
   'iyvzh49e': 'die Indizierung eines str/txt mit s[i] innerhalb einer Schleife ist O(n^2): jede Indizierung muss die UTF-8-Kodierung vom Anfang der Zeichenkette durchlaufen, um den Codepoint i zu erreichen, und die Schleife wiederholt diese Arbeit. Optionen: (1) um Zeichen zu durchlaufen, verwenden Sie direkt `c <- s` (es iteriert pro Codepoint, O(n)); (2) wenn Sie nur Bytes brauchen, verwenden Sie `s.byte(i)`; (3) wenn die Zeichenkette nachweislich reines ASCII ist (annotieren Sie die Deklaration mit `#{ascii}`, oder weisen Sie ein ASCII-Literal zu), ist `s[i]` O(1).'
   'izc6aklk': 'Nur Lexing/Parsing nötig — keine LLVM-Toolchain — deshalb läuft dies'
   'iztes0wp': '  3. Paketname im Workspace    -> dessen main.no ausführen'
-  'izzihnrp': 'Lint-Warnungen/Hinweise zu Fehlern hochstufen'
+  'izzihnrp': 'Lint-Warnungen zu Fehlern hochstufen (Hinweise bleiben Hinweise)'
   'j00dw84u': '  - tests/ (Testverzeichnis)'
   'j1onng8y': 'Komma oder schließende Klammer erwartet, stattdessen %s erhalten'
   'j2lwz7pe': 'LLVM C API: %s fehlgeschlagen'
@@ -1042,7 +1042,7 @@ WASI-sysroot nicht gefunden. Setzen Sie $WASI_SYSROOT, damit es auf Ihren wasi-s
   'tmqnqq9x': 'Abhängigkeit nicht gefunden: %q ist nicht in den package.noml-Abhängigkeiten deklariert'
   'tnj4py6b': 'Keine Abhängigkeiten zu synchronisieren.'
   'tosnl9r7': '\'*\' zwischen Anzahl und Schleifenkörper erwartet, %s erhalten'
-  'trahnyuh': '  no vet --strict src/std/   fehlschlagen, sobald ein Lint-Hinweis auftritt'
+  'trahnyuh': '  no vet --strict src/std/   fehlschlagen bei Lint-Warnung (Hinweise zählen nicht)'
   'trdj5rp8': 'Prüfungsfehler: %v'
   'ts6fes3j': 'Import %q entspricht nicht der AST-Abhängigkeit %s (verwenden Sie %q oder %q)'
   'tsg5cbwu': 'unzulässiges Zeichen %q im ESM-Paket-Spezifikator %q'

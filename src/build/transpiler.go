@@ -49,7 +49,7 @@ type Transpiler struct {
 	// 大於它則內聯，大於它則堆裝箱、slot[0] 存指針。
 	optionPayloadInlineThreshold int
 	vetMode                      bool // vet 模式：只做語法+型別檢查，跳過 LLVM IR 生成
-	vetStrict                    bool // vet 模式下是否將 warning/hint 升級為 error
+	vetStrict                    bool // vet 模式下是否將 warning 升級為 error（hint 不升級）
 	// jsBackend 標記本次前端組裝服務於 JS 後端（--js 或 package.noml 的
 	// compiler.emit = "js"）。LLVM 無法連結 JS 模組，故 `# npm/<spec>` 這類
 	// ESM 導入在 JS 後端下**不解析為 .no 原始碼**，而是與 js_backend.go 同口徑
@@ -283,7 +283,7 @@ func (t *Transpiler) SetVetMode(vet bool) {
 	t.vetMode = vet
 }
 
-// SetVetStrict 在 vet 模式下啟用嚴格模式：將所有 warning/hint 升級為 error。
+// SetVetStrict 在 vet 模式下啟用嚴格模式：將 warning 升級為 error（hint 保持提示級）。
 // 必須在 SetVetMode(true) 之後、Compile 之前調用。
 func (t *Transpiler) SetVetStrict(strict bool) {
 	t.vetStrict = strict

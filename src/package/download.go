@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"github.com/lizongying/nolang/i18n"
+	"github.com/lizongying/nolang/proc"
 )
 
 // cacheDir returns the local package cache directory: ~/no/cache/packages
@@ -205,7 +206,7 @@ func execCommand(name string, args ...string) error {
 	cmd := exec.Command(name, args...)
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
-	return cmd.Run()
+	return proc.Run(cmd)
 }
 
 // findPackageDir looks for the package directory within the extracted cache path.

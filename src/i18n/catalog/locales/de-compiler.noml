@@ -108,7 +108,7 @@ Globale Optionen:
       no test -target wasm32-wasi
 
   no vet [--strict] [<Datei|Verzeichnis>]  Quelldateien prüfen + Lints ausführen
-    --strict               Warnungen/Hinweise als Fehler behandeln
+    --strict               Warnungen als Fehler behandeln (Hinweise bleiben Hinweise)
     Beispiele:
       no vet                     main.no im aktuellen Verzeichnis prüfen
       no vet main.no             main.no prüfen

@@ -253,7 +253,7 @@ Erreur de création du répertoire tests : %v
 `
   '7h2kezo7': 'net-udp-sendto : impossible de prendre le pointeur de données de l’argument 1'
   '7k5x9q9a': 'Compilateur C : clang (défaut), zig'
-  '7l372tkw': '  --strict         promouvoir tous les avertissements/indices lint en erreurs'
+  '7l372tkw': '  --strict         promouvoir les avertissements lint en erreurs (les indices restent des indices)'
   '7mckxr6e': `
   Mis à jour %s
 
@@ -532,7 +532,7 @@ Paquet créé : %s
   'fh3ukes8': 'net-set-recv-timeout : aucun emplacement de résultat'
   'fixlabel': 'fix:'
   'flfh2ueu': 'cible d’installation invalide %q : le dépôt doit être <host>/<owner>/<repo> ou <owner>/<repo>'
-  'fltovflw': 'L’opération en virgule flottante `a OP b` n’a pas d’annotation `#{overflow=...}`, le débordement suit donc silencieusement IEEE-754 (le résultat devient ±inf ou nan). Annotez l’instruction pour déclarer l’intention : `#{overflow=inf}` (accepter ±inf / nan, le résultat reste f64/f32) ou `#{overflow=error}` (le résultat devient `?f64`/`?f32` ; un résultat non fini est signalé comme err et doit être consommé avec `?=`, un match ou une liaison `?T`).'
+  'fltovflw': 'L’opération en virgule flottante `a OP b` suit IEEE-754 par défaut (le débordement donne ±inf, la division par zéro donne nan) ; c’est le comportement standard et aucun changement n’est nécessaire. Si un résultat inf / nan n’est pas souhaité, annotez l’instruction avec `#{overflow=error}` : le résultat devient `?f64`/`?f32` et un résultat non fini est signalé comme err, qui doit être consommé avec `?=`, un match ou une liaison `?T`.'
   'fltovfms': 'Le mode `%s` de `#{overflow=...}` ne s’applique qu’à l’arithmétique en virgule flottante, mais cette instruction ne contient aucune opération flottante (addition/soustraction/multiplication/division/reste sur f64 ou f32). Utilisez plutôt un mode entier (`wrap` / `clamp0` / `min` / `max` / `saturate`) ou supprimez l’annotation.'
   'fs4qotyl': 'extraction de l’archive zip : %w'
   'fu1ow141': 'Aucun fichier de test trouvé dans '
@@ -652,7 +652,7 @@ Répertoire du cache AST : %s
   'iyvzh49e': 'indexer un str/txt avec s[i] dans une boucle est en O(n^2) : chaque index doit parcourir l’encodage UTF-8 depuis le début de la chaîne pour atteindre le point de code i, et la boucle répète ce travail. Options : (1) pour itérer les caractères, utilisez directement `c <- s` (itération par point de code, O(n)) ; (2) si vous n’avez besoin que des octets, utilisez `s.byte(i)` ; (3) si la chaîne est prouvablement ASCII pur (annotez la déclaration avec `#{ascii}`, ou affectez un littéral ASCII), `s[i]` est en O(1).'
   'izc6aklk': 'Seuls l\'analyse lexicale et syntaxique sont nécessaires — pas de chaîne LLVM — donc cela tourne'
   'iztes0wp': '  3. un nom de paquet du workspace -> exécuter le main.no de ce paquet'
-  'izzihnrp': 'promouvoir les avertissements/indices lint en erreurs'
+  'izzihnrp': 'promouvoir les avertissements lint en erreurs (les indices restent des indices)'
   'j00dw84u': '  - tests/ (répertoire des tests)'
   'j1onng8y': 'virgule ou parenthèse fermante attendue, %s obtenu'
   'j2lwz7pe': 'API C LLVM : échec de %s'
@@ -1049,7 +1049,7 @@ WASI sysroot introuvable. Définissez $WASI_SYSROOT pour pointer vers votre wasi
   'tmqnqq9x': 'dépendance introuvable : %q n’est pas déclaré dans les dependencies de package.noml'
   'tnj4py6b': 'Aucune dépendance à synchroniser.'
   'tosnl9r7': '« * » attendu entre le compte et le corps de la boucle, %s obtenu'
-  'trahnyuh': '  no vet --strict src/std/   échouer dès qu\'un avertissement lint apparaît'
+  'trahnyuh': '  no vet --strict src/std/   échouer sur avertissement lint (les indices ne comptent pas)'
   'trdj5rp8': 'erreur de vérification : %v'
   'ts6fes3j': 'import %q ne correspond pas à la dépendance AST %s (utilisez %q ou %q)'
   'tsg5cbwu': 'caractère invalide %q dans le spécificateur de paquet ESM %q'

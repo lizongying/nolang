@@ -30,6 +30,7 @@ import (
 	pkg "github.com/lizongying/nolang/package"
 	"github.com/lizongying/nolang/parser"
 	"github.com/lizongying/nolang/parser/dump"
+	"github.com/lizongying/nolang/proc"
 )
 
 // localizedVersionLabel returns the localized "version:" label, keeping the
@@ -142,6 +143,14 @@ func parseLangFlag(args []string) (out []string, lang string, set bool, err erro
 func localeSearchDirs() []string { return catalog.ProjectDirs() }
 
 func main() {
+	// Hidden process-tree watcher entry: must run before any initialization
+	// so the helper stays tiny and never touches the user's stdout/stderr.
+	if len(os.Args) > 1 && os.Args[1] == "__proc-watch" {
+		proc.WatchMain()
+		return
+	}
+	proc.EnableWatcher()
+
 	// 安裝烤进二进制的 std AST blob（Tier 0 增量编译缓存）。blob 缺失/过期时
 	// checker.StdASTFor 自动回退到从 StdFS 解析，构建不受影响。
 	checker.SetStdASTBlob(stdastembed.Blob)
@@ -385,7 +394,7 @@ func printUsage() {
 	fmt.Println("      no test -target wasm32-wasi")
 	fmt.Println("")
 	fmt.Println("  no vet [--strict] [<file|dir> ...]  Validate source files + lints")
-	fmt.Println("    --strict               treat warnings/hints as errors")
+	fmt.Println("    --strict               treat warnings as errors (hints stay as hints)")
 	fmt.Println("    Examples:")
 	fmt.Println("      no vet                     validate main.no in current dir")
 	fmt.Println("      no vet main.no             validate main.no")
@@ -923,7 +932,7 @@ func detectGitInfo() GitInfo {
 
 	// --- Author ---
 	// 優先使用 git config user.name
-	if out, err := exec.Command("git", "config", "user.name").Output(); err == nil {
+	if out, err := proc.Output(exec.Command("git", "config", "user.name")); err == nil {
 		info.Author = strings.TrimSpace(string(out))
 	}
 	// 回退到環境變數
@@ -938,7 +947,7 @@ func detectGitInfo() GitInfo {
 	}
 
 	// --- Email ---
-	if out, err := exec.Command("git", "config", "user.email").Output(); err == nil {
+	if out, err := proc.Output(exec.Command("git", "config", "user.email")); err == nil {
 		info.Email = strings.TrimSpace(string(out))
 	}
 	if info.Email == "" {
@@ -949,7 +958,7 @@ func detectGitInfo() GitInfo {
 	}
 
 	// --- Repository & Homepage ---
-	if out, err := exec.Command("git", "config", "remote.origin.url").Output(); err == nil {
+	if out, err := proc.Output(exec.Command("git", "config", "remote.origin.url")); err == nil {
 		repoURL := strings.TrimSpace(string(out))
 		if repoURL != "" {
 			info.Repository = repoURL
@@ -3712,7 +3721,7 @@ func runCommand(args []string) {
 		cmd.Stdin = os.Stdin
 		cmd.Stdout = os.Stdout
 		cmd.Stderr = os.Stderr
-		if err := cmd.Run(); err != nil {
+		if err := proc.RunInteractive(cmd); err != nil {
 			fmt.Fprintf(os.Stderr, "Error: %v\n", err)
 			os.Exit(1)
 		}
@@ -3728,7 +3737,7 @@ func runCommand(args []string) {
 		cmd.Stdin = os.Stdin
 		cmd.Stdout = os.Stdout
 		cmd.Stderr = os.Stderr
-		if err := cmd.Run(); err != nil {
+		if err := proc.RunInteractive(cmd); err != nil {
 			fmt.Fprintf(os.Stderr, "Error: %v\n", err)
 			os.Exit(1)
 		}
@@ -3743,7 +3752,7 @@ func runCommand(args []string) {
 		runCmd.Stdin = os.Stdin
 		runCmd.Stdout = os.Stdout
 		runCmd.Stderr = os.Stderr
-		if runErr := runCmd.Run(); runErr != nil {
+		if runErr := proc.RunInteractive(runCmd); runErr != nil {
 			fmt.Fprintf(os.Stderr, "Error: %v\n", runErr)
 			os.Exit(1)
 		}
@@ -4009,34 +4018,15 @@ func testCommand(args []string) {
 		}
 		runCmd.Stdout = os.Stdout
 		runCmd.Stderr = os.Stderr
-		// 以獨立 process group 執行：超時時 killProcGroup(-pid) 可連同被測二進制
-		// 及其孫程序一併殺掉，不殘留孤兒行程（平台差異由 procgroup_*.go 封装）。
-		runCmd.SysProcAttr = procGroupAttr()
-		if err := runCmd.Start(); err != nil {
-			fmt.Fprintf(os.Stderr, "FAIL: %s (start: %v)\n", tf, err)
+		// 以獨立 process group / Windows Job Object 監督執行：超時、正常結束、
+		// 或 no 被強殺時都把被測二進制及其孫程序一併清掉（平台差異由 proc 封裝）。
+		timedOut, runErr := proc.RunTimeout(runCmd, time.Duration(*timeoutSec)*time.Second)
+		if timedOut {
+			fmt.Fprintf(os.Stderr, "FAIL: %s (timed out after %ds)\n", tf, *timeoutSec)
 			hadFailure = true
-			os.RemoveAll(tmpDir)
-			continue
-		}
-		done := make(chan error, 1)
-		go func() { done <- runCmd.Wait() }()
-		if *timeoutSec > 0 {
-			select {
-			case werr := <-done:
-				if werr != nil {
-					fmt.Fprintf(os.Stderr, "FAIL: %s (exit code %v)\n", tf, werr)
-					hadFailure = true
-				}
-			case <-time.After(time.Duration(*timeoutSec) * time.Second):
-				_ = killProcGroup(runCmd.Process.Pid)
-				fmt.Fprintf(os.Stderr, "FAIL: %s (timed out after %ds)\n", tf, *timeoutSec)
-				hadFailure = true
-			}
-		} else {
-			if werr := <-done; werr != nil {
-				fmt.Fprintf(os.Stderr, "FAIL: %s (exit code %v)\n", tf, werr)
-				hadFailure = true
-			}
+		} else if runErr != nil {
+			fmt.Fprintf(os.Stderr, "FAIL: %s (exit code %v)\n", tf, runErr)
+			hadFailure = true
 		}
 		os.RemoveAll(tmpDir)
 	}
@@ -4051,7 +4041,7 @@ func vetCommand(args []string) {
 	nbuild.ClearCaches()
 	fs := flag.NewFlagSet("vet", flag.ExitOnError)
 	reuseStdAST := fs.Bool("reuse-std-ast", false, i18n.P("m13ljyfp", "reuse already-parsed std Program AST for 'no vet src/std' (experimental, skips re-parsing each std module)"))
-	strict := fs.Bool("strict", false, i18n.P("izzihnrp", "upgrade lint warnings/hints to errors"))
+	strict := fs.Bool("strict", false, i18n.P("izzihnrp", "upgrade lint warnings to errors (hints stay as hints)"))
 	jsonMode := fs.Bool("json", false, i18n.P("easgxbye", "emit machine-readable JSON diagnostics instead of text"))
 	fs.Usage = func() {
 		fmt.Println(i18n.P("qogvayg4", "Usage: no vet [--strict] [--json] [<file|dir> ...]"))
@@ -4061,7 +4051,7 @@ func vetCommand(args []string) {
 		fmt.Println(i18n.P("bikq8xen", "Output format: file:line:col: [SEVERITY] source: message"))
 		fmt.Println("")
 		fmt.Println(i18n.P("5nhzzuch", "Flags:"))
-		fmt.Println(i18n.P("7l372tkw", "  --strict         upgrade all lint warnings/hints to errors"))
+		fmt.Println(i18n.P("7l372tkw", "  --strict         upgrade lint warnings to errors (hints stay as hints)"))
 		fmt.Println(i18n.P("r96s24ec", "  --reuse-std-ast  reuse already-parsed std Program AST (experimental)"))
 		fmt.Println(i18n.P("ki6qzzsx", "  --json           emit structured JSON diagnostics (CI/tooling friendly)"))
 		fmt.Println("")
@@ -4075,7 +4065,7 @@ func vetCommand(args []string) {
 		fmt.Println(i18n.P("1gmy3g9v", "  no vet                     validate main.no in current dir"))
 		fmt.Println(i18n.P("pev2j4v9", "  no vet main.no             validate main.no"))
 		fmt.Println(i18n.P("ehsahzu5", "  no vet src/std/            validate all .no files in src/std/"))
-		fmt.Println(i18n.P("trahnyuh", "  no vet --strict src/std/   fail if any lint warning/hint is found"))
+		fmt.Println(i18n.P("trahnyuh", "  no vet --strict src/std/   fail if any lint warning is found (hints don't fail)"))
 		fmt.Println(i18n.P("yyh1cd5z", "  no vet --json src/std/     emit diagnostics as JSON"))
 	}
 	_ = fs.Parse(args)

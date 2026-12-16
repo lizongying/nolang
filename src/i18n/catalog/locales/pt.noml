@@ -250,7 +250,7 @@ Erro ao criar o diretório tests: %v
 `
   '7h2kezo7': 'net-udp-sendto: não é possível obter o ponteiro de dados do argumento 1'
   '7k5x9q9a': 'Compilador C: clang (padrão), zig'
-  '7l372tkw': '  --strict         promover todos os avisos/dicas de lint a erros'
+  '7l372tkw': '  --strict         promover avisos de lint a erros (dicas permanecem como dicas)'
   '7mckxr6e': `
   Atualizado %s
 
@@ -528,7 +528,7 @@ falha ao limpar: %v
   'fh3ukes8': 'net-set-recv-timeout: sem espaço de resultado'
   'fixlabel': 'fix:'
   'flfh2ueu': 'alvo de instalação inválido %q: o repositório deve ser <host>/<owner>/<repo> ou <owner>/<repo>'
-  'fltovflw': 'A operação de ponto flutuante `a OP b` não tem anotação `#{overflow=...}`, então o estouro segue silenciosamente IEEE-754 (o resultado torna-se ±inf ou nan). Anote a instrução para declarar a intenção: `#{overflow=inf}` (aceitar ±inf / nan, o resultado continua f64/f32) ou `#{overflow=error}` (o resultado passa a `?f64`/`?f32`; um resultado não finito é reportado como err e deve ser consumido com `?=`, match ou uma ligação `?T`).'
+  'fltovflw': 'A operação de ponto flutuante `a OP b` segue IEEE-754 por padrão (estouro dá ±inf, divisão por zero dá nan); este é o comportamento padrão e não precisa de alteração. Se um resultado inf / nan não for desejado, anote a instrução com `#{overflow=error}`: o resultado passa a `?f64`/`?f32` e um resultado não finito é reportado como err, que deve ser consumido com `?=`, match ou uma ligação `?T`.'
   'fltovfms': 'O modo `%s` de `#{overflow=...}` aplica-se apenas à aritmética de ponto flutuante, mas esta instrução não contém nenhuma operação de ponto flutuante (adição/subtração/multiplicação/divisão/resto sobre f64 ou f32). Use um modo inteiro (`wrap` / `clamp0` / `min` / `max` / `saturate`) ou remova a anotação.'
   'fs4qotyl': 'extraindo arquivo zip: %w'
   'fu1ow141': 'Nenhum arquivo de teste encontrado em '
@@ -647,7 +647,7 @@ Diretório do cache AST: %s
   'iyvzh49e': 'indexar um str/txt com s[i] dentro de um laço é O(n^2): cada índice precisa percorrer a codificação UTF-8 desde o início da string para chegar ao ponto de código i, e o laço repete esse trabalho. Opções: (1) para iterar caracteres, use `c <- s` diretamente (itera por ponto de código, O(n)); (2) se só precisa de bytes, use `s.byte(i)`; (3) se a string é comprovadamente ASCII puro (anote a declaração com `#{ascii}`, ou atribua um literal ASCII), `s[i]` é O(1).'
   'izc6aklk': 'Só a análise léxica/sintática é necessária — sem toolchain LLVM — então isso roda'
   'iztes0wp': '  3. um nome de pacote do workspace -> executar o main.no desse pacote'
-  'izzihnrp': 'promover avisos/dicas de lint a erros'
+  'izzihnrp': 'promover avisos de lint a erros (dicas permanecem como dicas)'
   'j00dw84u': '  - tests/ (diretório de testes)'
   'j1onng8y': 'esperada vírgula ou parêntese de fechamento, obtido %s em vez disso'
   'j2lwz7pe': 'LLVM C API: %s falhou'
@@ -1042,7 +1042,7 @@ WASI sysroot não encontrado. Defina $WASI_SYSROOT para apontar para o seu wasi-
   'tmqnqq9x': 'dependência não encontrada: %q não está declarada nas dependências de package.noml'
   'tnj4py6b': 'Nenhuma dependência para sincronizar.'
   'tosnl9r7': 'esperado \'*\' entre a contagem e o corpo do laço, obtido %s'
-  'trahnyuh': '  no vet --strict src/std/   falhar assim que houver um aviso de lint'
+  'trahnyuh': '  no vet --strict src/std/   falhar se houver aviso de lint (dicas não contam)'
   'trdj5rp8': 'erro de verificação: %v'
   'ts6fes3j': 'a importação %q não corresponde à dependência AST %s (use %q ou %q)'
   'tsg5cbwu': 'caractere ilegal %q no especificador de pacote ESM %q'

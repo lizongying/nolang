@@ -250,7 +250,7 @@ Error al crear el directorio tests: %v
 `
   '7h2kezo7': 'net-udp-sendto: no se puede obtener el puntero de datos del argumento 1'
   '7k5x9q9a': 'Compilador de C: clang (por defecto), zig'
-  '7l372tkw': '  --strict         convertir todos los avisos/indicaciones de lint en errores'
+  '7l372tkw': '  --strict         convertir avisos de lint en errores (las indicaciones siguen siéndolo)'
   '7mckxr6e': `
   Actualizado %s
 
@@ -529,7 +529,7 @@ no se pudo limpiar: %v
   'fh3ukes8': 'net-set-recv-timeout: no hay ranura para el resultado'
   'fixlabel': 'fix:'
   'flfh2ueu': 'objetivo de instalación no válido %q: el repositorio debe ser <host>/<owner>/<repo> o <owner>/<repo>'
-  'fltovflw': 'La operación de coma flotante `a OP b` no tiene anotación `#{overflow=...}`, por lo que el desbordamiento sigue silenciosamente IEEE-754 (el resultado pasa a ±inf o nan). Anote la sentencia para declarar la intención: `#{overflow=inf}` (aceptar ±inf / nan, el resultado sigue siendo f64/f32) o `#{overflow=error}` (el resultado pasa a `?f64`/`?f32`; un resultado no finito se reporta como err y debe consumirse con `?=`, match o un enlace `?T`).'
+  'fltovflw': 'La operación de coma flotante `a OP b` sigue IEEE-754 por defecto (el desbordamiento da ±inf, la división por cero da nan); este es el comportamiento estándar y no requiere cambios. Si no se desea un resultado inf / nan, anote la sentencia con `#{overflow=error}`: el resultado pasa a `?f64`/`?f32` y un resultado no finito se reporta como err, que debe consumirse con `?=`, match o un enlace `?T`.'
   'fltovfms': 'El modo `%s` de `#{overflow=...}` solo se aplica a la aritmética de coma flotante, pero esta sentencia no contiene ninguna operación de coma flotante (suma/resta/multiplicación/división/resto sobre f64 o f32). Use un modo entero (`wrap` / `clamp0` / `min` / `max` / `saturate`) o elimine la anotación.'
   'fs4qotyl': 'extrayendo el archivo zip: %w'
   'fu1ow141': 'No se encontraron archivos de prueba en '
@@ -649,7 +649,7 @@ Directorio de caché de AST: %s
   'iyvzh49e': 'indexar un str/txt con s[i] dentro de un bucle es O(n^2): cada índice debe recorrer la codificación UTF-8 desde el inicio de la cadena para llegar al punto de código i, y el bucle repite ese trabajo. Opciones: (1) para iterar caracteres, usa `c <- s` directamente (itera por punto de código, O(n)); (2) si solo necesitas bytes, usa `s.byte(i)`; (3) si la cadena es demostrablemente ASCII puro (anota la declaración con `#{ascii}`, o asigna un literal ASCII), `s[i]` es O(1).'
   'izc6aklk': 'Solo hacen falta el análisis léxico y sintáctico — sin cadena LLVM — así que esto se ejecuta'
   'iztes0wp': '  3. un nombre de paquete del workspace -> ejecutar el main.no de ese paquete'
-  'izzihnrp': 'convertir los avisos/indicaciones de lint en errores'
+  'izzihnrp': 'convertir avisos de lint en errores (las indicaciones siguen siéndolo)'
   'j00dw84u': '  - tests/ (directorio de pruebas)'
   'j1onng8y': 'se esperaba una coma o un paréntesis derecho, se obtuvo %s'
   'j2lwz7pe': 'LLVM C API: %s falló'
@@ -1046,7 +1046,7 @@ WASI sysroot no encontrado. Define $WASI_SYSROOT para apuntar a tu wasi-sysroot.
   'tmqnqq9x': 'dependencia no encontrada: %q no está declarado en las dependencies de package.noml'
   'tnj4py6b': 'No hay dependencias que sincronizar.'
   'tosnl9r7': 'se esperaba \'*\' entre el recuento y el cuerpo del bucle, se obtuvo %s'
-  'trahnyuh': '  no vet --strict src/std/   fallar en cuanto haya un aviso de lint'
+  'trahnyuh': '  no vet --strict src/std/   fallar si hay un aviso de lint (las indicaciones no)'
   'trdj5rp8': 'error de comprobación: %v'
   'ts6fes3j': 'import %q no coincide con la dependencia del AST %s (usa %q o %q)'
   'tsg5cbwu': 'carácter no válido %q en el especificador de paquete ESM %q'
