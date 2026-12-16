@@ -3557,6 +3557,35 @@ func (l *lowerer) inferOptionFloatArith(s *LetStatement) bool {
 	return true
 }
 
+// infixOptionElemType 回報算術 Infix 在 ?= 語境下應產生的 option payload 型別：
+// 任一側是浮點 ⇒ f64/f32（非有限檢查），兩側皆非浮點 ⇒ i64（溢位檢查）。
+// 位元/比較/邏輯運算子不是 option，但它們不會走到 ?= 的算術 payload 分支
+//（rhsDefinitelyNonOption / infixMayOverflow 已擋），在此回 i64 不影響行為。
+//
+// 「任一側」而非「兩側皆浮點」是必要的：Nolang 的浮點算術會把整數運算元
+// 提升為浮點（`a f64 * 2` / `a f64 * b i64` 的結果都是 f64，MIR 依宣告型別
+// coerce），typed binding `q ?f64 = a * 2` 就是靠這條路徑得到 12。若只在兩側
+// 皆浮點時判 f64，`a * 2` 會落回 i64 payload ⇒ fptosi + smul 把 12 當位模式
+// （6e-323）。
+//
+// 必須與 typed binding `q ?f64 = a * b` 的浮點語意（hir2mir KInfix 在 resTyp
+// 為 option 時由 payload 決定 fmul/有限檢查）同口徑，否則同一個 f64 乘法在
+// `?=` 與 `?f64 =` 兩條路徑會產生不同 payload 型別。
+func (l *lowerer) infixOptionElemType(v *InfixExpression) string {
+	if v == nil || !infixMayOverflow(v.Operator) {
+		return "i64"
+	}
+	lt, okL := l.floatOperandType(v.Left)
+	rt, okR := l.floatOperandType(v.Right)
+	if !okL && !okR {
+		return "i64"
+	}
+	if lt == "f64" || rt == "f64" {
+		return "f64"
+	}
+	return "f32"
+}
+
 // isBoolResultInfixOperator reports infix operators whose result is a plain
 // bool (comparisons and logical connectives). Unlike the D6 arithmetic family,
 // these CONSUME their option operands: emitCmp compares the ok-payload, and a
@@ -7735,19 +7764,27 @@ func (l *lowerer) lowerUnwrapAssign(uas *UnwrapAssignStatement) Statement {
 	var elemType string // 安全索引的元素型別（v[i] 的 i）；用於標註 LHS 區域變數型別
 	switch v := rhs.(type) {
 	case *InfixExpression:
-		l.p.setVarType(tmpName, "?i64")
+		// 算術 ?= 的 option payload 型別跟隨運算元：整數運算（溢位檢查）
+		// 的 payload 是 i64，浮點運算（非有限檢查）的 payload 是 f64/f32。
+		// 舊版一律寫死 ?i64，f64 算術會被 fptosi 成整數再做 smul.with.overflow，
+		// 再把整數結果 12 塞進 %option 的 i64 payload，prop 到 ?f64 結果參數時
+		// 被當成 double 位模式 0xC ⇒ 6e-323（`t ?= a * b`，a=3.0 b=4.0）。
+		// 直接 `q ?f64 = a * b` 走 typed binding 路徑正確（fmul + nan check），
+		// 這裡對齊同一套浮點型別推斷（floatOperandType）。
+		arithElem := l.infixOptionElemType(v)
+		l.p.setVarType(tmpName, "?"+arithElem)
 		tmpType = &NullableType{
 			Token: tok,
-			Type:  &NamedType{Token: tok, Value: "i64"},
+			Type:  &NamedType{Token: tok, Value: arithElem},
 		}
-		// 解箱後內部值型別：overflow 預設 option 內部資料一律為 i64
-		//（窄型別已 zext / 符號擴展至 i64），故解箱值恆為 i64。標註 LHS
-		// 區域變數型別，避免 codegen 退回被全域 VarTypes 同名污染（std 常見
-		// a:str → %str-long）的型別 → `%a.val defined with type '%str-long'
-		// but expected 'i64'（見 q_probe_c / q_probe_ab A）。
-		elemType = "i64"
+		// 解箱後內部值型別：整數 overflow 的 payload 一律 i64（窄型別已
+		// zext / 符號擴展至 i64）；浮點非有限檢查的 payload 是 f64/f32。
+		// 標註 LHS 區域變數型別，避免 codegen 退回被全域 VarTypes 同名污染
+		//（std 常見 a:str → %str-long）→ `%a.val defined with type '%str-long'
+		// but expected '<elem>'（見 q_probe_c / q_probe_ab A）。
+		elemType = arithElem
 		if uas.Name != nil && uas.Name.Value != resultName {
-			l.p.sem.SetFuncVarType(l.curFuncName, uas.Name.Value, "i64")
+			l.p.sem.SetFuncVarType(l.curFuncName, uas.Name.Value, arithElem)
 		}
 	case *CallExpression:
 		// 函式呼叫 RHS（如 a ?= f(n)）：從呼叫回傳型別推導解箱後內部值型別，
@@ -8327,7 +8364,7 @@ func (l *lowerer) exprOptionInnerType(e Expression) string {
 		if !infixMayOverflow(v.Operator) {
 			return ""
 		}
-		return "i64"
+		return l.infixOptionElemType(v)
 	}
 	return ""
 }

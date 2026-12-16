@@ -778,6 +778,15 @@ var sugarDriftAllowlist = map[string]string{
 	// 形态，故记入允许清单而不是改判据：真正的修法是给这条 lint 补类型信息，
 	// 属独立议题。
 	"ovfhndld": "ValidateUnhandledOverflow's HINT half — the «全臂同一目标赋值» fold turns `x = it.msg() - '@' - f` arm assignments into match values; with an unknown receiver the `-` chain is classified as integer arithmetic and the HINT fires on sugar only (2 corpus sites). Same type-blind `-` ambiguity as parser classifyInfixReturn.",
+
+	// 2026-12-17：`?=` 的算術 RHS 是浮點時（tests/f64-unwrap-arith.no 的 `r ?= a * b`，
+	// a/b f64），lowering 現在把合成的 __unwrap_N 標成 `?f64`（修 f64 位重解釋缺陷），
+	// reportUnchecked 在 lowered 形態看到 option 目標 ⇒ 靜音；sugar 形態仍是裸
+	// UnwrapAssignStatement（目標不是 typed let），fltovflw HINT 因此只在 sugar 報。
+	// 這是糖/降糖兩軌對「?= 本身已檢查非有限」的認知差，不是使用者可見的診斷
+	//（HINT 級，--strict 亦不升級；no vet/build 走 lowered 靜音）。S1 要補的是讓
+	// checker 認得 `?= <float infix>` 已檢查，不是在 lowered 側取消 ?f64 標註。
+	"fltovflw": "ValidateFloatOverflow — a `?=` whose arithmetic RHS is float (tests/f64-unwrap-arith.no) is checked via the synthesised ?f64 payload in lowered form (silent), but the sugar AST still holds a bare UnwrapAssignStatement whose target is not a typed ?f64 let, so the HINT fires on sugar only. HINT-level; S1 must teach the rule that `?= <float infix>` is inherently checked.",
 }
 
 // ── Retired allowlist entries (kept as a record) ─────────────────────────────

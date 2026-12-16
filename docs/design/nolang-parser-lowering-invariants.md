@@ -969,3 +969,20 @@ block 14 (err 传播臂):
 發布形態 `no vet` / `no build` 走 lowered，使用者看到的診斷不受影響。要讓它在 sugar
 形態也生效，前提是把 `?T` 的型別推斷本身搬到 parse 期（與 `xmicjezl` 同一筆前置工作），
 不是在本規則裡補 sugar 分支。
+
+### 14.2 浮點 `?=` 的 `fltovflw` 雙軌可見性（2026-12-17）
+
+`tests/f64-unwrap-arith.no` 的 `r ?= a * b`（a/b f64）在
+`TestCheckerSugarDriftIsWithinKnownSet` 裡是 **ONLY fires on sugar**：
+
+- lowered 形態：lowering 把合成 `__unwrap_N` 標成 `?f64`（修 f64 算術被
+  `fptosi`+`smul` 誤當整數位重解釋的缺陷），`ValidateFloatOverflow.reportUnchecked`
+  看到 option 目標 ⇒ 靜音；
+- sugar 形態（`SkipLowering`）：仍是裸 `UnwrapAssignStatement`，目標不是 typed
+  `?f64` let，`floatStatementSites` 登記了浮點站點但 `reportUnchecked` 認不出
+  「`?=` 本身已檢查非有限」⇒ HINT 只在 sugar 報。
+
+HINT 級（`--strict` 亦不升級為 error），`no vet` / `no build` 走 lowered 靜音，
+使用者可見診斷不受影響。故記入 `sugarDriftAllowlist`。S1 要補的是讓 checker
+認得 `?= <float infix>` 這個形狀本身已檢查，不是在 lowered 側取消 `?f64` 標註
+（那會重新引入 6e-323 缺陷）。

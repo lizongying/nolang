@@ -6,6 +6,13 @@ sidebar_position: 2
 
 This page collects Nolang release records for each version, kept consistent with the root `HISTORY.md`.
 
+## v0.4.74
+
+- fix(checker): lift synthetic capture-block prelude targets so references after desugared blocks resolve in the outer scope
+- fix(parser): type float ?= arithmetic unwrap payloads as f64/f32 instead of reinterpreting integer results as float bit patterns
+- test(parser): add float ?= arithmetic payload and end-to-end regression coverage
+- docs(parser): record the float ?= fltovflw sugar-drift allowlist rationale in lowering invariants
+
 ## v0.4.73
 
 - fix(build): validate the sugar AST before JS/WASM desugaring so unwrap-assignment targets stay in function scope

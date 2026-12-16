@@ -1,0 +1,74 @@
+; f64-unwrap-arith.no — f64 算術經 `?=` 解包不得被當整數位模式重解釋
+;
+; 缺陷：lowerUnwrapAssign 把所有算術 RHS 的 option payload 寫死成 i64。
+; `t ?= a * b`（a=3.0 b=4.0）因此走 fptosi + smul.with.overflow，把整數
+; 結果 12 塞進 %option 的 i64 payload；prop 到 ?f64 結果參數時被當成 double
+; 位模式 0xC ⇒ 6e-323。直接 `out = a * b` 與 typed `q ?f64 = a * b` 都正確。
+; f64 下標寫 `dist[i] ?= a * b` 共用同一條降糖路徑，同樣受影響。
+;
+; 本檔釘四條：直接賦值 / ?= 算術 / 兩步解包 / 下標寫，全部期望真實 f64 值。
+
+; name: 檢查名稱
+; got: 實際浮點值
+; want: 期望浮點值
+check = (name str, got f64, want f64) {
+    {
+        got == want -> print('ok: {name}')
+
+        -> {
+            print('fail: {name} got=[{got}] want=[{want}]')
+            exit(1)
+        }
+    }
+}
+
+; 1) 直接賦值（對照組）
+direct = () (r f64) {
+    a = 3.0
+    b = 4.0
+    r = a * b
+}
+
+; 2) ?= 算術（結果參數）
+unwrap-arith = () (r ?f64) {
+    a = 3.0
+    b = 4.0
+    r ?= a * b
+}
+
+; 3) 兩步解包：?= 到局部 t，再由呼叫端 match
+two-step = () (r ?f64) {
+    a = 3.0
+    b = 4.0
+    t = 0.0
+    t ?= a * b
+    r = t
+}
+
+; 4) f64 下標寫入 + 算術 RHS
+index-write = () (r ?f64) {
+    dist [4]f64 = [0.0, 0.0, 0.0, 0.0]
+    i = 2
+    a = 3.0
+    b = 4.0
+    dist[i] ?= a * b
+    r = dist[2]
+}
+
+; ?f64 -> f64（ok 取 it，其餘 -1.0 讓 check 失敗）
+deref = (o ?f64) (v f64) {
+    v = 0.0 - 1.0
+    o: {
+        ok -> v = it
+
+        err -> v = 0.0 - 2.0
+
+        nil -> v = 0.0 - 3.0
+    }
+}
+
+check('direct', direct(), 12.0)
+check('unwrap-arith', deref(unwrap-arith()), 12.0)
+check('two-step', deref(two-step()), 12.0)
+check('index-write', deref(index-write()), 12.0)
+print('f64-unwrap-arith: all ok')
