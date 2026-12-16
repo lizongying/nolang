@@ -179,6 +179,11 @@ h2m-ctx {
     ret i64
     stk []i64
     stk-n i64
+    ; s184：循环标签栈——与 stk 同步（每循环一条），供带标签 break/continue 从栈顶向下找同名循环。
+    ;   lbl-cur = h2m-lower-for 入口取本循环 ForStatement.s0 标签（无标签为 ''）；
+    ;   区间/容器遍历子函数无 ForStatement 参数，故经此字段传递（外层标签已入栈，嵌套覆盖无碍）。
+    lbls []str
+    lbl-cur str
     rnms []str
     rnms-n i64
     epl []str
@@ -386,6 +391,8 @@ h2m-new = () (c h2m-ctx) {
         ret: 0
         stk: []
         stk-n: 0
+        lbls: []
+        lbl-cur: ''
         rnms: []
         rnms-n: 0
         epl: []
@@ -8134,6 +8141,9 @@ h2m-lower-for = (t ast, c h2m-ctx, sg h2m-sigs, n i64) {
     h2m-set-cur-k(c, t, n)
     h2m-bk-push(c, asp.K-FOR-STATEMENT, n)
     d = ast.nd-at(t, n)
+
+    ; s184：本循环标签（ForStatement.s0，无标签为 ''）——供下方 4 处循环体入栈
+    c.lbl-cur = ast.str-at(t, d.s0)
     init = h2m-kid-i(t, n, 0)
     cond = h2m-kid-i(t, n, 1)
     upd = h2m-kid-i(t, n, 2)
@@ -8186,6 +8196,7 @@ h2m-lower-for = (t ast, c h2m-ctx, sg h2m-sigs, n i64) {
         ; s59：压循环目标对 (hdr, exit)——continue 查 hdr（重判条件）、break 查 exit（跑完后继语句）
         c.stk.push(hdr-id)
         c.stk.push(exit-id)
+        c.lbls.push(c.lbl-cur)
 
         c.stk-n = h2m-inc(c.stk-n)
         h2m-lower-block(t, c, sg, body)
@@ -8193,6 +8204,7 @@ h2m-lower-for = (t ast, c h2m-ctx, sg h2m-sigs, n i64) {
         ; s65：出栈真刪除——只減計数留陳項 ⇒ 下一个兄弟循环查到本层的 hdr/exit（break 回跳成死循環）
         c.stk.pop()
         c.stk.pop()
+        c.lbls.pop()
         c.stk-n = h2m-dec(c.stk-n)
         h2m-emit(c, OP-BR, 0, hdr-id, 0, '', 0)
 
@@ -8234,6 +8246,7 @@ h2m-lower-for = (t ast, c h2m-ctx, sg h2m-sigs, n i64) {
                 ; 循环目标对压 (update, exit)：continue 先自减再重判（对齐 Go loopCtx.update）
                 c.stk.push(cu-id)
                 c.stk.push(ce-id)
+                c.lbls.push(c.lbl-cur)
 
                 c.stk-n = h2m-inc(c.stk-n)
                 h2m-lower-block(t, c, sg, body)
@@ -8241,6 +8254,7 @@ h2m-lower-for = (t ast, c h2m-ctx, sg h2m-sigs, n i64) {
                 ; s65：出栈真刪除（同前置循環）
                 c.stk.pop()
                 c.stk.pop()
+                c.lbls.pop()
                 c.stk-n = h2m-dec(c.stk-n)
                 h2m-emit(c, OP-BR, 0, cu-id, 0, '', 0)
 
@@ -8388,6 +8402,7 @@ h2m-lower-range = (t ast, c h2m-ctx, sg h2m-sigs, rg i64, body i64, vn str) {
             h2m-set-block(c, cbd-id)
             c.stk.push(cup-id)
             c.stk.push(cex-id)
+            c.lbls.push(c.lbl-cur)
 
             c.stk-n = h2m-inc(c.stk-n)
             c.rnms.push(vn)
@@ -8400,6 +8415,7 @@ h2m-lower-range = (t ast, c h2m-ctx, sg h2m-sigs, rg i64, body i64, vn str) {
             c.rnms-n = h2m-dec(c.rnms-n)
             c.stk.pop()
             c.stk.pop()
+            c.lbls.pop()
             c.stk-n = h2m-dec(c.stk-n)
             h2m-emit(c, OP-BR, 0, cup-id, 0, '', 0)
 
@@ -8520,6 +8536,7 @@ h2m-lower-coll = (t ast, c h2m-ctx, sg h2m-sigs, n i64, src i64, body i64, vn st
         ; 进体前压三样：循环目标对 (upd, exit)、活动遍历名（嵌套同名门禁）、元素位名（写回门禁）
         c.stk.push(upd-id)
         c.stk.push(ext-id)
+        c.lbls.push(c.lbl-cur)
 
         c.stk-n = h2m-inc(c.stk-n)
         c.rnms.push(vn)
@@ -8537,6 +8554,7 @@ h2m-lower-coll = (t ast, c h2m-ctx, sg h2m-sigs, n i64, src i64, body i64, vn st
         c.rnms-n = h2m-dec(c.rnms-n)
         c.stk.pop()
         c.stk.pop()
+        c.lbls.pop()
         c.stk-n = h2m-dec(c.stk-n)
         h2m-emit(c, OP-BR, 0, upd-id, 0, '', 0)
 
@@ -9400,10 +9418,23 @@ h2m-lower-term = (t ast, c h2m-ctx, n i64, k i64) {
         vk != 0 -> ok-t = 0
     }
 
-    ; 带标签的 break/continue：kind 名非 'none' 即不在覆盖面
+    ; s184：带标签的 break/continue——从标签栈栈顶向下找同名循环（对齐 Go findLoopByLabel），
+    ;   kind 名 'none' = 无标签 → 取栈顶（原行为）；其余按 label 值精确匹配，找不到计 unsup。
+    ;   标签值在 s0（ps.no 写 slot 0），kind 在 s1（'none'/'numeric'/'text'）。
+    ;   lp = 目标循环在栈中的层号（0 起）；-1 = 未解析，按无标签栈顶处理。
+    lp = -1
     k == asp.K-BREAK-STATEMENT || k == asp.K-CONTINUE-STATEMENT -> {
-        kl = ast.str-at(t, d.s1)
-        kl != 'none' -> ok-t = 0
+        lkind = ast.str-at(t, d.s1)
+        lkind != 'none' -> {
+            lbl = ast.str-at(t, d.s0)
+            q = c.stk-n
+            q = h2m-dec(q)
+            (q >= 0 && lp < 0) {
+                c.lbls[q] == lbl -> lp = q
+                q = h2m-dec(q)
+            }
+            lp < 0 -> ok-t = 0
+        }
     }
     ok-t == 0 -> h2m-mark(c)
     ok-t == 1 -> {
@@ -9419,6 +9450,9 @@ h2m-lower-term = (t ast, c h2m-ctx, n i64, k i64) {
             p = c.stk-n
 
             p = h2m-dec(p)
+
+            ; s184：带标签时改用解析出的层号（跳过中间循环），无标签仍取栈顶
+            lp >= 0 -> p = lp
             p < 0 -> h2m-mark(c)
             p >= 0 -> {
                 pk = 2 * p + 1
@@ -9434,6 +9468,9 @@ h2m-lower-term = (t ast, c h2m-ctx, n i64, k i64) {
             p = c.stk-n
 
             p = h2m-dec(p)
+
+            ; s184：带标签时改用解析出的层号
+            lp >= 0 -> p = lp
             p < 0 -> h2m-mark(c)
             p >= 0 -> {
                 pk = 2 * p
