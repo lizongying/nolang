@@ -10,7 +10,7 @@
   license: 'Apache-2.0'
   dependencies: []
   compiler: {
-    version: 'v0.4.69'
+    version: 'v0.4.70'
     link-libs: ['sqlite3']
   }
   ignore: []

@@ -6,6 +6,10 @@ sidebar_position: 2
 
 This page collects Nolang release records for each version, kept consistent with the root `HISTORY.md`.
 
+## v0.4.71
+
+- chore(meta): bump compiler.version in all package manifests to v0.4.70
+
 ## v0.4.70
 
 - ci(release): add shared notify-nohub composite action to dispatch release-published events to nohub and open version-comment PRs

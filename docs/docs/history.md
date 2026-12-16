@@ -6,6 +6,10 @@ sidebar_position: 2
 
 本頁面收錄 Nolang 各版本的發布紀錄，與倉庫根目錄的 `HISTORY.md` 保持一致。
 
+## v0.4.71
+
+- chore(meta): bump compiler.version in all package manifests to v0.4.70
+
 ## v0.4.70
 
 - ci(release): add shared notify-nohub composite action to dispatch release-published events to nohub and open version-comment PRs

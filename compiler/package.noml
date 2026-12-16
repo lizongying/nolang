@@ -2,7 +2,7 @@
   name: 'compiler'
   dependencies: []
   compiler: {
-    version: 'v0.4.69'
+    version: 'v0.4.70'
   }
   description: 'Nolang 自举编译器（noc）：用 Nolang 写的 Nolang 编译器'
   category: 'developer tools'

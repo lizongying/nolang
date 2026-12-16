@@ -1,5 +1,9 @@
 # 更新日誌
 
+## v0.4.71
+
+- chore(meta): bump compiler.version in all package manifests to v0.4.70
+
 ## v0.4.70
 
 - ci(release): add shared notify-nohub composite action to dispatch release-published events to nohub and open version-comment PRs

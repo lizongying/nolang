@@ -7,7 +7,7 @@
   compiler: {
     emit: 'js'
     link-libs: ['m']
-    version: 'v0.4.69'
+    version: 'v0.4.70'
   }
   category: ''
   keywords: []
