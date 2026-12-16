@@ -1317,12 +1317,6 @@ func BuildDirectWasm(inputPath string, opts BuildOptions) ([]byte, error) {
 		return nil, fmt.Errorf("%s: %v", inputPath, errs)
 	}
 
-	// P7 re-home：js/wasm 後端改走 DesugarSurfaceMatchesPlain —— 只產出純
-	// IfExpression 鏈（不含 12 個 match 專用欄位 / RTFlag），與主管線直出結構
-	// 一致，且脫離 buildMatchDesugar / emitSubjectMatchAST 依賴鏈，使 P7 刪除
-	// 舊降糖路徑時 js/wasm 後端不被波及（設計文件 §5 的 JS/WASM re-home）。
-	// 主編譯管線（checker/transpiler/H0）已原生消費 SurfaceMatch，不走此處。
-	p.DesugarSurfaceMatchesPlain(program)
 	// 通道只有本（LLVM）後端實作：Direct-WASM 的 AST generator 遇通道節點
 	// 會直接跳過（`default:` 分支），靜默產出與源碼無關的 wasm，故明確拒絕。
 	if err := rejectChanForNonLLVM(program, "Direct-WASM"); err != nil {
@@ -1340,10 +1334,23 @@ func BuildDirectWasm(inputPath string, opts BuildOptions) ([]byte, error) {
 		return nil, i18n.Errorf("h1g1ipdw", "ESM (npm) imports are not supported by the Direct WASM backend; use the JS backend (no build --js)")
 	}
 
-	// 型別校驗（與 LLVM 路徑一致，避免型別錯誤延遲到執行期才炸）
+	// 型別校驗必須在 sugar 降糖之前跑：checker 的 ValidateUndefinedVars 依賴
+	// UnwrapAssignStatement 節點把 `p ?= expr` 的目標註冊進函式作用域（見
+	// checker.go checkUndefinedVarsInStmt）。DesugarSurfaceMatchesPlain 會把
+	// 它展開成 BlockStatement{IfExpression{ok臂: p = it}}，目標落在 cloneScope
+	// 的子塊而無法外洩，導致下一行讀 p 誤報 4bek3xc6 'p' is not defined。
+	// native 路徑的 lowerProgram 用 skipSugarExpand:true 保留 UAS，故從未復現。
+	// 此處與之對齊：先校驗原始 sugar AST，再把糖節點展開供 wasm generator 使用。
 	if err := validateProgram(program, inputPath); err != nil {
 		return nil, err
 	}
+
+	// P7 re-home：js/wasm 後端改走 DesugarSurfaceMatchesPlain —— 只產出純
+	// IfExpression 鏈（不含 12 個 match 專用欄位 / RTFlag），與主管線直出結構
+	// 一致，且脫離 buildMatchDesugar / emitSubjectMatchAST 依賴鏈，使 P7 刪除
+	// 舊降糖路徑時 js/wasm 後端不被波及（設計文件 §5 的 JS/WASM re-home）。
+	// 主編譯管線（checker/transpiler/H0）已原生消費 SurfaceMatch，不走此處。
+	p.DesugarSurfaceMatchesPlain(program)
 
 	// 3. 解析目標平台。未指定時預設為 wasi/wasm32（Direct WASM 後端的主要目標）。
 	goos, goarch := parseTargetPlatform(opts.Target)

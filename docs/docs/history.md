@@ -6,6 +6,12 @@ sidebar_position: 2
 
 本頁面收錄 Nolang 各版本的發布紀錄，與倉庫根目錄的 `HISTORY.md` 保持一致。
 
+## v0.4.73
+
+- fix(build): validate the sugar AST before JS/WASM desugaring so unwrap-assignment targets stay in function scope
+- fix(build): report loop-scoped uninitialized variables during entry validation with actionable fixes
+- test(build): add recursive and guarded unwrap regressions to the Direct-WASM playground gate
+
 ## v0.4.72
 
 - feat(compiler): add option-aware vector element write and block match lowering

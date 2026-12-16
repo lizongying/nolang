@@ -121,8 +121,6 @@ func buildJSPkg(source []byte, inputPath string, pkg *Package, opts BuildOptions
 		return fmt.Errorf("%s: %v", inputPath, errs)
 	}
 
-	// P7 re-home：js 後端改走 DesugarSurfaceMatchesPlain（純 IfExpression 鏈，不含 match 專用欄位）。
-	p.DesugarSurfaceMatchesPlain(program)
 	// 通道只有 LLVM 後端實作；JS generator 遇通道節點會落進
 	// `/* unhandled stmt */` 的靜默分支，故在此明確拒絕。
 	if err := rejectChanForNonLLVM(program, "JS"); err != nil {
@@ -132,16 +130,24 @@ func buildJSPkg(source []byte, inputPath string, pkg *Package, opts BuildOptions
 	// Inject -ld-KEY=VALUE compile-time global constants
 	injectLDFlags(program, opts.LDFlags)
 
-	// 解析並合併本地模組導入
+	// 解析並合併本地模組導入。注意 resolveAndMergeJSModules 只對「導入的模組」
+	// 降糖，主程式的 UnwrapAssignStatement 等 sugar 節點原樣保留。
 	program, err := resolveAndMergeJSModules(program, inputPath, pkg)
 	if err != nil {
 		return i18n.Errorf("gczvzsdh", "module resolution: %w", err)
 	}
 
-	// 型別校驗（與 LLVM 路徑一致）
+	// 型別校驗必須在主程式 sugar 降糖之前跑：checker 的 ValidateUndefinedVars
+	// 依賴 UnwrapAssignStatement 節點把 `p ?= expr` 的目標註冊進函式作用域，
+	// 降糖展開成 BlockStatement 後目標落在子塊會誤報 4bek3xc6。放在合併之後
+	// 可同時覆蓋導入模組（其在 resolveAndMergeJSModules 內已降糖）。
 	if err := validateProgram(program, inputPath); err != nil {
 		return err
 	}
+
+	// P7 re-home：js 後端改走 DesugarSurfaceMatchesPlain（純 IfExpression 鏈，不含 match 專用欄位）。
+	// 校驗完成後才展開主程式的糖節點，供 JS generator 消費。
+	p.DesugarSurfaceMatchesPlain(program)
 
 	// JS 後端 codegen（型別擦除）
 	g := js.NewGenerator()
@@ -594,8 +600,6 @@ func BuildJSEx(inputPath string, opts BuildOptions) (*BuildJSResult, error) {
 		return nil, fmt.Errorf("%s: %v", inputPath, errs)
 	}
 
-	// P7 re-home：js 後端改走 DesugarSurfaceMatchesPlain（純 IfExpression 鏈，不含 match 專用欄位）。
-	p.DesugarSurfaceMatchesPlain(program)
 	// 通道只有 LLVM 後端實作；JS generator 遇通道節點會落進
 	// `/* unhandled stmt */` 的靜默分支，故在此明確拒絕。
 	if err := rejectChanForNonLLVM(program, "JS"); err != nil {
@@ -605,17 +609,23 @@ func BuildJSEx(inputPath string, opts BuildOptions) (*BuildJSResult, error) {
 	// Inject -ld-KEY=VALUE compile-time global constants
 	injectLDFlags(program, opts.LDFlags)
 
-	// 3. 解析並合併本地模組導入
+	// 3. 解析並合併本地模組導入（只對導入模組降糖，主程式 sugar 原樣保留）。
 	pkgConfig, _ := LoadPackage(filepath.Dir(inputPath))
 	program, err = resolveAndMergeJSModules(program, inputPath, pkgConfig)
 	if err != nil {
 		return nil, i18n.Errorf("gczvzsdh", "module resolution: %w", err)
 	}
 
-	// 3.5 型別校驗（與 LLVM 路徑一致，避免型別錯誤延遲到執行期才炸）
+	// 3.5 型別校驗：必須在主程式 sugar 降糖之前跑，否則 ValidateUndefinedVars
+	// 看不到 UnwrapAssignStatement 節點，`p ?= expr` 的目標落入子塊而誤報
+	// 4bek3xc6。放在合併之後可同時覆蓋導入模組。
 	if err := validateProgram(program, inputPath); err != nil {
 		return nil, err
 	}
+
+	// P7 re-home：js 後端改走 DesugarSurfaceMatchesPlain（純 IfExpression 鏈，不含 match 專用欄位）。
+	// 校驗完成後才展開主程式糖節點供 JS generator 消費。
+	p.DesugarSurfaceMatchesPlain(program)
 
 	// 3.6 第三方 ESM 模組清單（供呼叫方決定是否寫 package.json sidecar）
 	esmImports, err := js.ExtractESMImports(program)

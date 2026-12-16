@@ -1712,11 +1712,21 @@ func validateEntryProgram(program *parser.Program, sourcePath string, varTypes m
 			lints = append(lints, validateResultToLint(e))
 		}
 	}
-	// 未定義變數檢查（包括 struct 類型名直接賦值欄位，如 s.x = 7 而非 s0.x = 7）
-	if undefErrs := checker.ValidateUndefinedVars(program, filepath.Dir(sourcePath), sourcePath); len(undefErrs) > 0 {
-		for _, e := range undefErrs {
-			lints = append(lints, validateResultToLint(e))
+	// 循環體內宣告、循環外使用：checker.ValidateUndefinedVars 只看到作用域外的
+	// 讀取，會先報泛化的 4bek3xc6，讓本函式在抵達 merged 階段的
+	// validateLoopScopedVars（sjuueqqo，帶修復建議）之前就返回。入口 program
+	// 先跑一次精準檢查，命中時以它的診斷取代未定義變數檢查；merged 階段仍
+	// 保留同一檢查，以覆蓋 `#` 導入模組中的循環體（見 validateMergedProgram）。
+	loopScopedErr := validateLoopScopedVars(program)
+	if loopScopedErr == nil {
+		// 未定義變數檢查（包括 struct 類型名直接賦值欄位，如 s.x = 7 而非 s0.x = 7）
+		if undefErrs := checker.ValidateUndefinedVars(program, filepath.Dir(sourcePath), sourcePath); len(undefErrs) > 0 {
+			for _, e := range undefErrs {
+				lints = append(lints, validateResultToLint(e))
+			}
 		}
+	} else if diag, ok := loopScopedErr.(*DiagnosticError); ok {
+		lints = append(lints, diag.Lints...)
 	}
 	// 關係運算子（< <= > >=）的多字元字串運算元（編譯硬錯誤）：nolang 沒有字串
 	// 字典序比較，codegen 的 str 分支只有 @str_eq（相等），`a >= b`（a/b 為 str）

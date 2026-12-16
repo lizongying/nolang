@@ -43,6 +43,16 @@ func TestBuildDirectWasmPlaygroundShapes(t *testing.T) {
 		// D1（2026-11-08）：plain 結果參數不能直接收 ?i64；用兩段式
 		// match 解包，順便讓 Direct-WASM 路徑也覆蓋陳述式 match。
 		{"plain-function", "add = (a i64, b i64) (r i64) {\n    r-opt = a + b\n    r-opt: {\n        ok -> r = it\n        ->\n    }\n}\nprint(add(2, 3))\n"},
+		// Regression (2026-12-16, CI run 49825913407): `?=` is a sugar node
+		// (UnwrapAssignStatement) that registers its target in the function
+		// scope. DesugarSurfaceMatchesPlain expands it to a BlockStatement
+		// before validation, so a checker that only sees the expanded form
+		// reports 4bek3xc6 "'p' is not defined" on the line after `p ?= ...`.
+		// The fix validates the sugar AST before desugaring; these two shapes
+		// (recursive unwrap, and unwrap after a guard arm) are the exact demos
+		// that regressed in `make playground-demos`.
+		{"unwrap-recursive", "fact = (n i64) (r ?i64) {\n    p ?= fact(n - 1)\n    r = p\n}\n"},
+		{"unwrap-after-guard", "fact = (n i64) (r ?i64) {\n    n < 2 -> {\n        r = 1\n        return\n    }\n    p ?= fact(n - 1)\n    r = n * p\n}\n"},
 		{"range-loop", "i <- [0..3): {\n    print('i={i}')\n}\n"},
 		{"struct-method", "user {\n    name str\n}\nuser.greet = () {\n    print('hi')\n}\nu = user{\n    name: 'Alice'\n}\nu.greet()\n"},
 		{"struct-method-return", "counter {\n    n i64\n}\ncounter.read = () (v i64) {\n    v = .n\n}\nc = counter{\n    n: 42\n}\nprint(c.read())\n"},
