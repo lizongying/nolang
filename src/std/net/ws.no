@@ -219,7 +219,7 @@ next-rand = () (r i64) {
 gen-mask-key = (seed i64) (key str) {
 
     ; str 下標寫已禁用；用 []byte 緩衝逐 byte 構造後轉為 str（位元組序不變）
-    b []byte = with-cap-len(4, 4)
+    b []byte = with-len-cap(4, 4)
     b[0] = seed & 255
     b[1] = (seed >> 8) & 255
     b[2] = (seed >> 16) & 255
@@ -240,7 +240,7 @@ gen-mask-key = (seed i64) (key str) {
 gen-client-key = (seed i64) (key str) {
 
     ; str 下標寫已禁用；用 []byte 緩衝逐 byte 構造（位元組序不變）
-    raw []byte = with-cap-len(16, 16)
+    raw []byte = with-len-cap(16, 16)
     i <- [0..16): {
 
         #{overflow=wrap}
@@ -701,7 +701,7 @@ server-conn.send-close = (close-code i64, reason str) (self, ok bool) {
 
     ; payload: 2-byte big-endian code + reason
     ; str 下標寫已禁用；先用 []byte 構造 2-byte code 再拼接 reason（位元組序不變）
-    code-b []byte = with-cap-len(2, 2)
+    code-b []byte = with-len-cap(2, 2)
     code-b[0] = (close-code >> 8) & 255
     code-b[1] = close-code & 255
     part-opt = code-b.to-str()
@@ -913,7 +913,7 @@ server-conn.recv = () (self, msg ?message) {
         masked -> payload-start = mask-start + 4
 
         ; str 下標寫已禁用；用 []byte 緩衝逐 byte 構造後轉為 str（位元組序不變）
-        payload-b []byte = with-cap-len(payload-len, payload-len)
+        payload-b []byte = with-len-cap(payload-len, payload-len)
         k <- [0..payload-len): {
 
             #{overflow=wrap}
@@ -1175,7 +1175,7 @@ server-conn.recv-nb = () (self, msg ?message) {
     }
 
     ; str 下標寫已禁用；用 []byte 緩衝逐 byte 構造後轉為 str（位元組序不變）
-    payload-b []byte = with-cap-len(payload-len, payload-len)
+    payload-b []byte = with-len-cap(payload-len, payload-len)
     p <- [0..payload-len): {
 
         #{overflow=wrap}
@@ -1346,7 +1346,7 @@ client.send-close = (close-code i64, reason str) (self, ok bool) {
     .connected == false -> return
 
     ; str 下標寫已禁用；先用 []byte 構造 2-byte code 再拼接 reason（位元組序不變）
-    code-b []byte = with-cap-len(2, 2)
+    code-b []byte = with-len-cap(2, 2)
     code-b[0] = (close-code >> 8) & 255
     code-b[1] = close-code & 255
     part-opt = code-b.to-str()
@@ -1662,7 +1662,7 @@ client.recv = () (self, msg ?message) {
         2 + actual-extra + 4
 
         ; str 下標寫已禁用；用 []byte 緩衝逐 byte 構造後轉為 str（位元組序不變）
-        payload-b []byte = with-cap-len(payload-len, payload-len)
+        payload-b []byte = with-len-cap(payload-len, payload-len)
         i <- [0..payload-len): {
 
             #{overflow=wrap}

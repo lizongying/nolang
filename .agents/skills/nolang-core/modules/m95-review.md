@@ -285,7 +285,7 @@ gen = (n i64) (v ?[]i64) {
 要点：
 
 - 关键形态是 `(v ?T)` 输出参数 + 函数体对 `v` 的**直接赋值**：右侧是 payload 型别 `T`
-  （如 `[]i64`，典型是 `with-cap` / `with-len` / `with-cap-len` 这些左侧推导型别的内建）。
+  （如 `[]i64`，典型是 `with-cap` / `with-len` / `with-len-cap` 这些左侧推导型别的内建）。
   编译器让 `v` 取得独立可变槽，`v.push(...)` / `v[i] ?= ...` 就地生效，函数返回时自动写回 out-param，
   调用方照常用 `?=` / match 解包。
 - 带类型注解的同名声明 `v T = ...`（`T` 必须正好是 `?T` 的 payload 型别）与无注解的 `v = ...`
@@ -302,13 +302,13 @@ gen = (n i64) (v ?[]i64) {
 ```no
 ; ❌ h 在签名里已是 []i64，体内又标一遍
 fe-zero = () (h []i64) {
-    h []i64 = with-cap-len(10, 10)
+    h []i64 = with-len-cap(10, 10)
     ...
 }
 
 ; ✅ 直接赋值，型别由签名推导
 fe-zero = () (h []i64) {
-    h = with-cap-len(10, 10)
+    h = with-len-cap(10, 10)
     ...
 }
 
@@ -369,7 +369,7 @@ payload 要在影子槽构造再包裹）；④ callee 没有源码级可写组�
 而 callee 又在**写入之前读过**某个可写参数时，lowering 直接报错，不再静默走 `%cres`：
 
 ```no
-g = () (r []byte) { n = r.len(); r = with-cap-len(n, n) }   ; 写前读
+g = () (r []byte) { n = r.len(); r = with-len-cap(n, n) }   ; 写前读
 
 src []byte = [1,2,3,4]
 src = g()                ; ✅ 借槽，r 看到 4
@@ -408,7 +408,7 @@ bubble-sort = (v []i64) (r ?i64) {
 
 ; ✅ 被修改的容器移到输出参数，内部就地构造
 bubble-sort = () (v ?[]i64) {
-    v = with-cap-len(n, n)
+    v = with-len-cap(n, n)
     ...
 }
 ```
@@ -418,13 +418,13 @@ bubble-sort = () (v ?[]i64) {
 ```no
 ; ❌ p 仍在输入侧且被写入，out 只是回填副本
 set-coord = (p []i64, off i64, src []i64) (out []i64) {
-    out []i64 = with-cap-len(p.len(), p.len())
+    out []i64 = with-len-cap(p.len(), p.len())
     out[off + i] ?= src[i]
 }
 
 ; ✅ 被写入的点是结果 p；输入只剩 off 与源值 src
 set-coord = (off i64, src []i64) (p []i64) {
-    p []i64 = with-cap-len(40, 40)
+    p []i64 = with-len-cap(40, 40)
     p[off + i] ?= src[i]
 }
 ```

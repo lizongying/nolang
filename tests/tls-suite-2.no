@@ -23,7 +23,7 @@ print('PASS: tls-put-u16')
 ; 測試 2: tls-get-u16
 ; 2026-11-11：str 下標直寫已全域禁用（idxwrite，腳本層也不例外）⇒ 改用 []byte 緩衝
 ; 承接，收尾 to-str() 整體轉回 str。
-buf2-b []byte = with-cap-len(8, 8)
+buf2-b []byte = with-len-cap(8, 8)
 buf2-b[0] = 0xab
 buf2-b[1] = 0xcd
 k2 <- [2..8): {
@@ -48,7 +48,7 @@ buf-b3[0] != 0x12 -> {
 print('PASS: tls-put-u24')
 
 ; 測試 4: tls-get-u24
-buf4-b []byte = with-cap-len(8, 8)
+buf4-b []byte = with-len-cap(8, 8)
 buf4-b[0] = 0x12
 buf4-b[1] = 0x34
 buf4-b[2] = 0x56

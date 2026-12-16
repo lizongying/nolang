@@ -88,7 +88,7 @@ Bei modulübergreifenden Importen gilt dasselbe:
 
 In folgenden Fällen ist kein Präfix nötig:
 
-### 1. Globale Funktionen (`with-cap` / `with-len` / `with-cap-len` / `print` / `eprint` / `format` / `exit`)
+### 1. Globale Funktionen (`with-cap` / `with-len` / `with-len-cap` / `print` / `eprint` / `format` / `exit`)
 
 Diese 7 Funktionen sind sprachweite globale Builtins und können direkt ohne Modulpräfix verwendet werden. Ihre Kommentardeklarationen sind zur besseren Einsicht zentral in `std/global.no` abgelegt.
 
@@ -96,7 +96,7 @@ Diese 7 Funktionen sind sprachweite globale Builtins und können direkt ohne Mod
 
 - `with-cap(cap)` — erzeugt einen String oder Slice mit angegebener Kapazität (len=0), Typ wird aus der Zuweisung links inferiert
 - `with-len(len)` — erzeugt einen String oder Slice mit angegebener Länge
-- `with-cap-len(cap, len)` — erzeugt einen String oder Slice mit angegebener Kapazität und Länge
+- `with-len-cap(len, cap)` — erzeugt einen String oder Slice mit angegebener Kapazität und Länge
 
 **Ausgabe/Formatierung:**
 
@@ -133,7 +133,7 @@ print('a={val}', val); a=42 42
 ; 容量/長度構造（無前綴）
 s str = with-cap(256); ✅ 預分配 256 位元組的 str
 v []i64 = with-cap(100); ✅ 預分配 100 個元素的切片
-v []i64 = with-cap-len(200, 100); ✅ 容量 200、長度 100
+v []i64 = with-len-cap(100, 200); ✅ 容量 200、長度 100
 v []i64 = with-len(100); ✅ 長度 100 的切片
 
 ; 輸出/格式化（無前綴）

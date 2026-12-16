@@ -13,7 +13,7 @@ API 面（inventory）来源是 `src/std/**/*.no` 的**顶层声明**：
     不在别模块的测试里找，避免 `.len(` / `.init(` 这种通用名把上千个方法一起点亮。
     这是近似：同一模块内有多个结构体共用同名方法时可能高估（`--verbose` 会标 `~`）。
   - **例外：全局内建模块**（见 UNQUALIFIED_CALL_MODULES）。`global` 里的
-    `print` / `eprint` / `format` / `with-cap` / `with-len` / `with-cap-len` / `exit`
+    `print` / `eprint` / `format` / `with-cap` / `with-len` / `with-len-cap` / `exit`
     是语言级内建，文档规定的调用形态**不带模块前缀**，带前缀反而不通
     （`global.print(...)` ⇒ `unsupported builtin`；`global.with-cap(...)` ⇒ LLVM
     校验失败）。故这些模块的顶层函数按「裸调用 `name(`」判定。

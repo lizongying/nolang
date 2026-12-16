@@ -26,7 +26,7 @@
 ;   2. with-cap() 在無類型標注時預設推斷為 vec 而非 str，
 ;      因此本地緩衝須顯式標注型別。
 ;   3. str 下標直寫（`s[i] = v`）自 2026-11-11 起全域禁用（連 with-cap 基底
-;      也不再豁免），逐位元組構造一律 `x []byte = with-cap-len(n, n)` +
+;      也不再豁免），逐位元組構造一律 `x []byte = with-len-cap(n, n)` +
 ;      `x[i] = b` + `x.to-str()`。
 ; [fmt](#fmt)
 
@@ -285,7 +285,7 @@ fmt-apply-spec = (s str, fill i64, align i64, width i64) (out str) {
     pad = width - slen
 
     ; str 下標直寫已全域禁用 ⇒ 先在 []byte 緩衝裡排好，最後整體轉回 str。
-    ob []byte = with-cap-len(width, width)
+    ob []byte = with-len-cap(width, width)
 
     {
         align == 60 -> {
@@ -371,7 +371,7 @@ fmt-uint-base = (u u64, base i64, upper bool) (out str) {
         ru = u
 
         ru == 0 -> {
-            z1 []byte = with-cap-len(1, 1)
+            z1 []byte = with-len-cap(1, 1)
 
             z1[0] = 48
             out = z1.to-str(): {
@@ -397,7 +397,7 @@ fmt-uint-base = (u u64, base i64, upper bool) (out str) {
             #{overflow=wrap}
             tmp = tmp / base
         }
-        ob []byte = with-cap-len(digits, digits)
+        ob []byte = with-len-cap(digits, digits)
 
         #{overflow=wrap}
         pos = digits - 1
@@ -494,7 +494,7 @@ fmt-uint-base = (u u64, base i64, upper bool) (out str) {
 
     ; 全為零 -> "0"
     seen == 0 -> {
-        z2 []byte = with-cap-len(1, 1)
+        z2 []byte = with-len-cap(1, 1)
 
         z2[0] = 48
         out = z2.to-str(): {
@@ -508,7 +508,7 @@ fmt-uint-base = (u u64, base i64, upper bool) (out str) {
     ; 由高到低逐位輸出
     #{overflow=wrap}
     n = maxd - start
-    ob2 []byte = with-cap-len(n, n)
+    ob2 []byte = with-len-cap(n, n)
     k <- [0..n): {
 
         #{overflow=wrap}
@@ -592,7 +592,7 @@ fmt-group-digits = (digits str, sep i64) (out str) {
 
     #{overflow=wrap}
     total = n + ngroups - 1
-    gb []byte = with-cap-len(total, total)
+    gb []byte = with-len-cap(total, total)
     pos = 0
     i <- [0..first): {
         gb[pos] = digits.byte(i)
@@ -662,7 +662,7 @@ fmt-int = (n i64, spec str) (out str) {
 
         ; str 下標直寫已于 2026-11-11 全域禁用（with-cap 豁免一併取消），
         ; 故逐位元組構造一律走 `[]byte` 緩衝 + to-str()。
-        body-b []byte = with-cap-len(1, 1)
+        body-b []byte = with-len-cap(1, 1)
 
         body-b[0] = n & 255
         tb6o = body-b.to-str()
@@ -686,7 +686,7 @@ fmt-int = (n i64, spec str) (out str) {
     sign-char = 0
     full = n.to-str()
     flen = full.len-bytes()
-    digits-b []byte = with-cap-len(flen, flen)
+    digits-b []byte = with-len-cap(flen, flen)
     dlen-v = 0
 
     {
@@ -735,7 +735,7 @@ fmt-int = (n i64, spec str) (out str) {
 
             #{overflow=wrap}
             pad = target - dlen-v
-            new-digits-b []byte = with-cap-len(target, target)
+            new-digits-b []byte = with-len-cap(target, target)
             i <- [0..pad): {
                 new-digits-b[i] = 48
             }
@@ -768,7 +768,7 @@ fmt-int = (n i64, spec str) (out str) {
             -> _
         }
     }
-    body-b []byte = with-cap-len(body-len, body-len)
+    body-b []byte = with-len-cap(body-len, body-len)
     pos = 0
     sign-char != 0 -> {
         body-b[0] = sign-char
@@ -808,7 +808,7 @@ fmt-uint = (u u64, spec str) (out str) {
 
     ; 依 type 轉換
     digits = ''
-    prefix-b []byte = with-cap-len(2, 2)
+    prefix-b []byte = with-len-cap(2, 2)
     prefix-len = 0
     {
         typ == 98 -> {
@@ -881,7 +881,7 @@ fmt-uint = (u u64, spec str) (out str) {
 
             #{overflow=wrap}
             pad = target - dlen
-            new-digits-b []byte = with-cap-len(target, target)
+            new-digits-b []byte = with-len-cap(target, target)
             i <- [0..pad): {
                 new-digits-b[i] = 48
             }
@@ -910,7 +910,7 @@ fmt-uint = (u u64, spec str) (out str) {
     ; 組合 body = prefix + digits
     #{overflow=wrap}
     body-len = dlen + prefix-len
-    body-b []byte = with-cap-len(body-len, body-len)
+    body-b []byte = with-len-cap(body-len, body-len)
     i <- [0..prefix-len): {
         cb = prefix.byte(i)
         body-b[i] = cb
@@ -972,7 +972,7 @@ fmt-f64 = (x f64, spec str) (out str) {
                 dlen = digits.len-bytes()
 
                 #{overflow=wrap}
-                new-digits-b []byte = with-cap-len(dlen + 1, dlen + 1)
+                new-digits-b []byte = with-len-cap(dlen + 1, dlen + 1)
 
                 new-digits-b[0] = 43
                 i <- [0..dlen): {
@@ -994,7 +994,7 @@ fmt-f64 = (x f64, spec str) (out str) {
                 dlen = digits.len-bytes()
 
                 #{overflow=wrap}
-                new-digits-b []byte = with-cap-len(dlen + 1, dlen + 1)
+                new-digits-b []byte = with-len-cap(dlen + 1, dlen + 1)
 
                 new-digits-b[0] = 32
                 i <- [0..dlen): {
@@ -1030,7 +1030,7 @@ fmt-f64 = (x f64, spec str) (out str) {
 
             #{overflow=wrap}
             pad = target - need
-            new-digits-b []byte = with-cap-len(width, width)
+            new-digits-b []byte = with-len-cap(width, width)
             i <- [0..sign-len): {
                 cb = digits.byte(i)
                 new-digits-b[i] = cb
@@ -1081,7 +1081,7 @@ fmt-str = (s str, spec str) (out str) {
     ; precision 截斷
     body = s.copy()
     precision >= 0 && precision < s.len-bytes() -> {
-        body-b []byte = with-cap-len(precision, precision)
+        body-b []byte = with-len-cap(precision, precision)
         i <- [0..precision): {
             cb = s.byte(i)
             body-b[i] = cb
@@ -1098,7 +1098,7 @@ fmt-str = (s str, spec str) (out str) {
         blen = body.len-bytes()
 
         #{overflow=wrap}
-        quoted-b []byte = with-cap-len(blen + 2, blen + 2)
+        quoted-b []byte = with-len-cap(blen + 2, blen + 2)
 
         quoted-b[0] = 39
         i <- [0..blen): {
@@ -1144,7 +1144,7 @@ fmt-bool = (b bool, spec str) (out str) {
         return
     }
 
-    body-b []byte = with-cap-len(5, 5)
+    body-b []byte = with-len-cap(5, 5)
     blen = 0
     {
         b -> {

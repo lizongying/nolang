@@ -644,7 +644,7 @@ encode-int = (val i64, prefix-bits i64, prefix-byte i64) (out str) {
     #{overflow=wrap}
     max-prefix = (1 << prefix-bits) - 1
     val < max-prefix -> {
-        ob []byte = with-cap-len(1, 1)
+        ob []byte = with-len-cap(1, 1)
         ob[0] = prefix-byte | val
         out-opt = ob.to-str()
         out = ''
@@ -680,7 +680,7 @@ encode-int = (val i64, prefix-bits i64, prefix-byte i64) (out str) {
     ; 2026-11-11：str 下標直寫已全域禁用 ⇒ []byte 緩衝承接（位元組保真），
     ; 收尾整體 to-str() 並明確解包。這裡不能用 place-match：它對 str 是「碼點」閘門，
     ; 這些是 >= 0x80 的延續位元組，會被靜默跳過。
-    ob []byte = with-cap-len(n, n)
+    ob []byte = with-len-cap(n, n)
 
     ; 第一個 byte: prefix 全 1
     ob[0] = prefix-byte | max-prefix
@@ -810,7 +810,7 @@ encode-str = (s str) (out str) {
     ; 預先設定總長度（原 with-cap + 逐 byte 寫入在長度 byte 為 0x00
     ;   （空字串）時零寫入不推進長度，產生 0 byte 輸出，回環解碼失敗）
     #{overflow=wrap}
-    ob []byte = with-cap-len(len-out.len-bytes() + s.len-bytes(), len-out.len-bytes() + s.len-bytes())
+    ob []byte = with-len-cap(len-out.len-bytes() + s.len-bytes(), len-out.len-bytes() + s.len-bytes())
 
     ; 複製長度編碼到 out
     i <- [0..len-out.len-bytes()): {
@@ -864,7 +864,7 @@ decode-str = (data str, pos i64) (out str, next-pos i64) {
     }
 
     ; 複製字串內容
-    out-b []byte = with-cap-len(len, len)
+    out-b []byte = with-len-cap(len, len)
     i <- [0..len): {
 
         #{overflow=wrap}
@@ -912,7 +912,7 @@ tables.encode-header = (name str, value str) (self, out str) {
     }
 
     #{overflow=wrap}
-    out-b []byte = with-cap-len(name.len-bytes() + value.len-bytes() + 8, name.len-bytes() + value.len-bytes() + 8)
+    out-b []byte = with-len-cap(name.len-bytes() + value.len-bytes() + 8, name.len-bytes() + value.len-bytes() + 8)
 
     ; 2. name 匹配 → Literal with Incremental Indexing（6.2.1），name 用索引
     name-idx = 0

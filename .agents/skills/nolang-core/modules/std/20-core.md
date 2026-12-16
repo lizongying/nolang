@@ -268,7 +268,7 @@ s.fill(val byte)            ; In-place overwrite of the first `len` bytes (lengt
 >
 > The byte-level WRITER `_set-byte` is **std-private** (formerly public `set-byte`, privatized on 2026-11-11): user code cannot call it (it is used only by `str.fill` / `txt.push` inside std). To build a `txt` byte-by-byte, accumulate into a `[]byte` and hand it to `txt.from-bytes(b)` — it copies 1:1, truncates at the 255-byte physical capacity, and sets the byte length from the actual byte count.
 >
-> `str` notes: `s[i] = v` is a compile error (`idxwrite`) — the `with-cap` exemption was revoked on 2026-11-11. Growth is `s.push(c char)` / `s.push-str(s str)` (in-place realloc, doubling; `t.push-str(t)` self-append is safe). Byte-wise construction is `b []byte = with-cap-len(n, n)` + `b[i] = x` + `b.slice(0, k).to-str()`; `s.slice(0, k)` is a CODE-POINT slice while `s.slice-bytes(0, k)` is a BYTE slice.
+> `str` notes: `s[i] = v` is a compile error (`idxwrite`) — the `with-cap` exemption was revoked on 2026-11-11. Growth is `s.push(c char)` / `s.push-str(s str)` (in-place realloc, doubling; `t.push-str(t)` self-append is safe). Byte-wise construction is `b []byte = with-len-cap(n, n)` + `b[i] = x` + `b.slice(0, k).to-str()`; `s.slice(0, k)` is a CODE-POINT slice while `s.slice-bytes(0, k)` is a BYTE slice.
 
 > **`string` union alias (std/str.no):** `string = str | txt` mirrors `num = int | float` (std/num.no, with member aliases in std/int.no and std/float.no). Usable as function parameter/return type — the compiler monomorphizes per concrete argument type (`f__str` / `f__txt`). Same limitations as `num`: no union-typed variables, no member-method calls on the union parameter inside the body (use `len(s)` global or split concrete overloads), and never define alias methods colliding with member names (`string.len` would hijack `str.len`/`txt.len` and self-recurse).
 
@@ -282,7 +282,7 @@ n = []t.len()                  ; Length
 []t.clear()                     ; Clear (len=0, cap/data unchanged)
 v = []t.with-cap(cap)          ; Create new slice with specified capacity (len=0)
 v = []t.with-len(len)          ; Create new slice with specified length (len=cap)
-v = []t.with-cap-len(cap, len) ; Create new slice with specified capacity and length
+v = []t.with-len-cap(cap, len) ; Create new slice with specified capacity and length
 val, new-n = []t.pop()         ; Pop
 found = []t.contains(n, val)   ; Contains (n is length)
 []t.reverse(n)                  ; Reverse first n elements

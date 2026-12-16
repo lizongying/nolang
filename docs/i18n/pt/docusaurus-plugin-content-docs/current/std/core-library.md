@@ -79,7 +79,7 @@ c.to-str(); Unicode → string (UTF-8, método)
 ### str — operações com strings
 
 O descritor de `str` é `{ u32 len, u32 cap, i8* data }` (16 bytes em 64 bits), mas
-`s.len()` / `s.len-bytes()` / `s.cap()` e os parâmetros e valores retornados de `with-cap` / `with-len` / `with-cap-len`
+`s.len()` / `s.len-bytes()` / `s.cap()` e os parâmetros e valores retornados de `with-cap` / `with-len` / `with-len-cap`
 **continuam todos em `i64`**: a conversão u32 ↔ i64 é feita pelo compilador na fronteira do descritor.
 Ver [Strings: layout interno e API pública](../lang/str.md). O `txt` não é afetado por esta alteração.
 
@@ -124,7 +124,7 @@ ok = s.empty()                ; está vazia
 s.clear()                     ; limpar (len=0, modificação in-place)
 s = with-cap(cap)            ; sintaxe incorporada：cria nova string com a capacidade dada (len=0)
 s = with-len(len)            ; sintaxe incorporada：cria string com o comprimento dado (len=cap)
-s = with-cap-len(cap, len)   ; sintaxe incorporada：cria string com capacidade e comprimento dados
+s = with-len-cap(len, cap)   ; sintaxe incorporada：cria string com capacidade e comprimento dados
 parts = s.split(sep)          ; dividir pelo separador (retorna []str, método)
 out = ss.join(sep)            ; juntar []str com o separador (método)
 ```
@@ -260,7 +260,7 @@ n = []t.len()                  ; comprimento
 []t.clear()                     ; limpar (len=0, cap/data inalterados)
 v = with-cap(cap)             ; sintaxe incorporada：cria novo slice com a capacidade dada (len=0)
 v = with-len(len)             ; sintaxe incorporada：cria slice com o comprimento dado (len=cap)
-v = with-cap-len(cap, len)    ; sintaxe incorporada：cria slice com capacidade e comprimento dados
+v = with-len-cap(len, cap)    ; sintaxe incorporada：cria slice com capacidade e comprimento dados
 val, new-n = []t.pop()         ; retirar
 found = []t.contains(n, val)   ; contém (n é o comprimento)
 []t.reverse(n)                  ; inverter os primeiros n elementos

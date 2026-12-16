@@ -24,7 +24,7 @@ int.pretty = () (out str) {
 ; [to-str](#int.to-str)
 int.to-str = () (out str) {
     . == 0 -> {
-        z []byte = with-cap-len(1, 1)
+        z []byte = with-len-cap(1, 1)
 
         z[0] = 48
         out = z.to-str(): {
@@ -68,7 +68,7 @@ int.to-str = () (out str) {
     }
 
     ; str 下標直寫已全域禁用（連 with-cap 基底也不再豁免）⇒ 用 []byte 緩衝承接。
-    ob []byte = with-cap-len(total, total)
+    ob []byte = with-len-cap(total, total)
 
     #{overflow=wrap}
     pos = digits - 1

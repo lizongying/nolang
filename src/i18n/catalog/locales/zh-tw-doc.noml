@@ -2418,7 +2418,7 @@ int 聯合型別見 std/int.no；num 聯合型別見 std/num.no；
 
 `
   'float.is-nan': '判斷是否為 NaN'
-  'fmt': 'fmt — 格式化輸入輸出標準函式庫\n\nprint/eprint/format/sprintf 為編譯器內建函式（ForwardFunc）。\n⚠️ printf/eprintf 已移除：名稱仍保留於符號表（呼叫仍可解析、LSP 仍可補全），\n但任何呼叫皆為硬性編譯錯誤 [printf-depr]，引導遷移至 print/io.out 與 eprint/io.err。\n本檔案提供純 Nolang 實作的格式化輔助函式，支援 Python format spec 之子集合：\nfmt-parse-spec  — 解析規格字串\nfmt-apply-spec  — 套用寬度/對齊/填補\nfmt-uint-base   — 將無號整數依指定基底轉為字串\nfmt-int         — 有號整數格式化\nfmt-uint        — 無號整數格式化\nfmt-f64         — 浮點數格式化\nfmt-str         — 字串格式化\nfmt-bool        — 布林值格式化\n\n規格字串語法（Python format spec 之子集合）：\n[[fill]align][sign][#][0][width][grouping][.precision][type]\nalign:  <(左) >(右) =(符號後填補) ^(置中)\nsign:   + -(空白)\ngrouping: ,(逗號) _(底線)\ntype:   b o d x X p e E f F g G s t v\n\n實作備註（編譯器限制之變通）：\n1. 在條件區塊內對純量 i64 輸出參數指派不具效力（編譯器 bug），\n故 fmt-parse-spec 以本地 -v 變數計算，並於最外層指派給輸出參數。\n2. with-cap() 在無型別註解時預設推論為 vec 而非 str，\n故本地緩衝必須顯式標註型別。\n3. 直接對 str 以索引寫入（`s[i] = v`）自 2026-11-11 起全域停用（即便 with-cap 基礎\n亦不再豁免）；逐位元組建構一律使用 `x []byte = with-cap-len(n, n)` +\n`x[i] = b` + `x.to-str()`。'
+  'fmt': 'fmt — 格式化輸入輸出標準函式庫\n\nprint/eprint/format/sprintf 為編譯器內建函式（ForwardFunc）。\n⚠️ printf/eprintf 已移除：名稱仍保留於符號表（呼叫仍可解析、LSP 仍可補全），\n但任何呼叫皆為硬性編譯錯誤 [printf-depr]，引導遷移至 print/io.out 與 eprint/io.err。\n本檔案提供純 Nolang 實作的格式化輔助函式，支援 Python format spec 之子集合：\nfmt-parse-spec  — 解析規格字串\nfmt-apply-spec  — 套用寬度/對齊/填補\nfmt-uint-base   — 將無號整數依指定基底轉為字串\nfmt-int         — 有號整數格式化\nfmt-uint        — 無號整數格式化\nfmt-f64         — 浮點數格式化\nfmt-str         — 字串格式化\nfmt-bool        — 布林值格式化\n\n規格字串語法（Python format spec 之子集合）：\n[[fill]align][sign][#][0][width][grouping][.precision][type]\nalign:  <(左) >(右) =(符號後填補) ^(置中)\nsign:   + -(空白)\ngrouping: ,(逗號) _(底線)\ntype:   b o d x X p e E f F g G s t v\n\n實作備註（編譯器限制之變通）：\n1. 在條件區塊內對純量 i64 輸出參數指派不具效力（編譯器 bug），\n故 fmt-parse-spec 以本地 -v 變數計算，並於最外層指派給輸出參數。\n2. with-cap() 在無型別註解時預設推論為 vec 而非 str，\n故本地緩衝必須顯式標註型別。\n3. 直接對 str 以索引寫入（`s[i] = v`）自 2026-11-11 起全域停用（即便 with-cap 基礎\n亦不再豁免）；逐位元組建構一律使用 `x []byte = with-len-cap(n, n)` +\n`x[i] = b` + `x.to-str()`。'
   'fmt.eprintf': '已移除（名稱保留供解析）——呼叫即編譯錯誤，請改用 eprint（自動換行）或 io.err（不換行）'
   'fmt.fmt-apply-spec': `
 套用寬度、對齊與填充字元
@@ -2904,9 +2904,9 @@ print('result={val}', 42, 'result={val}')  -> result=42 42 result=42
 s str = with-cap(256)       -> 預配置 256 位元組的 str
 v []i64 = with-cap(100)     -> 預配置 100 個元素的切片
 `
-  'global.with-cap-len': `
+  'global.with-len-cap': `
 建立指定容量和長度的字串或切片，型別由賦值左側推斷
-v []i64 = with-cap-len(200, 100)  -> 容量 200、長度 100 的切片
+v []i64 = with-len-cap(100, 200)  -> 容量 200、長度 100 的切片
 `
   'global.with-len': `
 建立指定長度的字串或切片，型別由賦值左側推斷
@@ -9487,7 +9487,7 @@ s = ''.with-len(10)  -> 長度為 10 的字串
   'str.with-len-cap': `
 建立指定長度和容量的字串
 s = ''.with-len-cap(10, 256)  -> 長度 10、容量 256 的字串
-便捷方法，等同全域 with-cap-len(cap, len)
+便捷方法，等同全域 with-len-cap(len, cap)
 
 `
   'strs.join': `

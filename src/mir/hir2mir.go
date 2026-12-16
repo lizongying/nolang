@@ -401,7 +401,7 @@ type lowerer struct {
 	armPayloadValues map[string]ValueID
 
 	// typeHint is the declared type of the binding currently being lowered.
-	// Some builtins (with-len / with-cap / with-cap-len) declare an EMPTY
+	// Some builtins (with-len / with-cap / with-len-cap) declare an EMPTY
 	// return list because their result type is inferred from the assignment's
 	// left-hand side. Lowering consults this hint to give such a call a real
 	// result type instead of treating it as void — otherwise the variable is
@@ -3904,7 +3904,7 @@ func (l *lowerer) namedOptionResultPayload(name string) (ValueID, TypeID, bool) 
 }
 
 // lhsInferredBuiltinCall reports whether id is a call to one of the builtins
-// (with-len / with-cap / with-cap-len, ...) whose result type comes from the
+// (with-len / with-cap / with-len-cap, ...) whose result type comes from the
 // assignment's left-hand side. For such a call the normal left-hand-side hint
 // would be the option type `?T`; constructing a result in place needs the
 // payload type `T` instead.
@@ -14214,7 +14214,7 @@ func (l *lowerer) resolveCallee(n *hir.Node) (callee string, recvV ValueID) {
 			return tmpl, NoVal
 		}
 		// A bare call to an LHS-inferred global builtin (with-cap / with-len /
-		// with-cap-len) must resolve to the GLOBAL builtin, never to a same-suffix
+		// with-len-cap) must resolve to the GLOBAL builtin, never to a same-suffix
 		// type-method such as `str.with-cap` (std/str.no), which returns `str`.
 		// The global `#{buildin}` stub is removed from funcNames by the checker,
 		// so the module-qualified fallback below would otherwise hijack
@@ -16021,7 +16021,7 @@ func (l *lowerer) lowerCall(n *hir.Node) ValueID {
 	//   2. the builtin signature table (print/sqrt/str.to-bytes/...), which is
 	//      authoritative for the ~190 builtins that have no HIR definition,
 	//   3. the LHS type hint, for builtins whose result type is inferred from
-	//      the assignment (with-len/with-cap/with-cap-len).
+	//      the assignment (with-len/with-cap/with-len-cap).
 	// Only when all three come up empty is the call genuinely void.
 	resTyp := l.resultTypeOfCallee(callee)
 	// Option-returning builtins (stat-size / file-size / fstat-size) are
@@ -18532,7 +18532,7 @@ func (l *lowerer) emitCallWithTargets(callID int32, callTypes []TypeID, argv []V
 // hands it a fresh zeroed %cres and copies the result back, so the callee reads
 // a blank slot and then overwrites the caller's value with its no-op result:
 //
-//	g = () (r []byte) { n = r.len(); r = with-cap-len(n, n) }
+//	g = () (r []byte) { n = r.len(); r = with-len-cap(n, n) }
 //	src []byte = [1,2,3,4]
 //	src = g()        -> 4   (borrowed)
 //	o ?[]byte = g()  -> 0   (fallback: `?[]byte` != `[]byte`, so no borrow)

@@ -14,7 +14,7 @@ s str = with-cap(256); 预分配 256 位元组 str（len=0）
 v []i64 = with-cap(100); 预分配 100 元素切片（len=0）
 s str = with-len(10); 长度为 10 的 str
 v []i64 = with-len(100); 长度为 100 的切片
-v []i64 = with-cap-len(200, 100); 容量 200、长度 100 的切片
+v []i64 = with-len-cap(100, 200); 容量 200、长度 100 的切片
 
 ; 也可作为 str/vec 方法调用：
 s = ''.with-cap(256)

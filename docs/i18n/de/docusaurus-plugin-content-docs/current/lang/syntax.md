@@ -2168,7 +2168,7 @@ v []u8 = [1, 2, 3]; Array variabler Länge mit angegebenem Typ
 ; vorab reservieren (wiederholtes Vergrößern vermeiden)
 v = with-cap(100); len=0, cap=100 (Indexzugriff nach push nötig)
 v = with-len(100); len=100, cap=100 (direkter Indexzugriff möglich)
-v = with-cap-len(200, 100); len=100, cap=200 (Platz für Vergrößerung reserviert)
+v = with-len-cap(100, 200); len=100, cap=200 (Platz für Vergrößerung reserviert)
 ```
 
 **Slice (Ansicht, kein eigenständiger Typ):**
@@ -2562,7 +2562,7 @@ type.method-name = (params) (results) {
 ; str-Methode
 str.to-upper = () (out str) {
     n = .len-bytes()
-    b []byte = with-cap-len(n, n)
+    b []byte = with-len-cap(n, n)
     i <- [0..n): {
         c ?byte = .byte(i)
         v = c: {

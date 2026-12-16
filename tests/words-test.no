@@ -14,7 +14,7 @@ word[4] = 111
 wlen = 5
 
 ; 構造 str（str 下標直寫已全域禁用 ⇒ []byte 緩衝 + 整體轉回）
-tmp-b []byte = with-cap-len(64, 64)
+tmp-b []byte = with-len-cap(64, 64)
 k = 0
 k <- [0..wlen): {
     tmp-b[k] = word[k]
@@ -38,7 +38,7 @@ word[3] = 108
 word[4] = 100
 wlen = 5
 
-tmp-b2 []byte = with-cap-len(64, 64)
+tmp-b2 []byte = with-len-cap(64, 64)
 k <- [0..wlen): {
     tmp-b2[k] = word[k]
 }

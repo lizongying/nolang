@@ -21,7 +21,7 @@ src/builtin/
 ├── fmt.go           # print, eprint, format, sprintf（+ 已移除但仍註冊的 printf, eprintf）
 ├── math.go          # clamp（max/min 已移除，見下方「同名遮蔽陷阱」）
 ├── math_f64.go      # sqrt, sin, cos, log, pow, etc.
-├── str.go           # with-cap, with-len, with-cap-len
+├── str.go           # with-cap, with-len, with-len-cap
 ├── net.go           # net-listen, net-dial, net-accept, etc.
 ├── process.go       # process-exec, process-kill, process-dup2, etc.
 ├── async.go         # cancel, cancelled, async-yield

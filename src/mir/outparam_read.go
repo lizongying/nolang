@@ -15,7 +15,7 @@ package mir
 // overwrites the caller's value with the no-op result. Measured before this
 // gate existed:
 //
-//	g = () (r []byte) { n = r.len(); r = with-cap-len(n, n) }
+//	g = () (r []byte) { n = r.len(); r = with-len-cap(n, n) }
 //	src []byte = [1,2,3,4]
 //	src = g()                       -> len 4   (borrowed: r sees src)
 //	o ?[]byte = nil; o = g()        -> len 0   (fallback: r sees a zeroed temp)

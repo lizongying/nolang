@@ -305,7 +305,7 @@ static-hashmap-str-tmpl.for-each = () (k str, v v) {
                 ; 2026-11-11：str 下標直寫已全域禁用。k 是結果參數、進來時 len=0，
                 ; 逐位元組長度只能靠 []byte 緩衝承接（位元組保真），再整體轉回 str。
                 sl = src.len-bytes()
-                kb []byte = with-cap-len(sl, sl)
+                kb []byte = with-len-cap(sl, sl)
                 j <- [0..sl): {
                     kb[j] = src.byte(j)
                 }

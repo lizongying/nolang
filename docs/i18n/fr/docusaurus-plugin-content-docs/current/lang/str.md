@@ -296,7 +296,7 @@ v = s.to-f64(); retourne ?f64
 
 ## Écriture par index interdite (`str` 2026-11-11 / `txt` 2026-11-12)
 
-> **`s[i] = v` est l'erreur de compilation `idxwrite`** — aucune exception pour les bases `with-cap` / `with-len` / `with-cap-len`. **Le `t[i] = c` de `txt` est également interdit** (raison ci-dessous).
+> **`s[i] = v` est l'erreur de compilation `idxwrite`** — aucune exception pour les bases `with-cap` / `with-len` / `with-len-cap`. **Le `t[i] = c` de `txt` est également interdit** (raison ci-dessous).
 >
 > Raison pour `str` : c'était la seule source d'« écritures au-delà de la fin d'un tampon alloué » — un tampon de len=0 croissait par écritures directes, et écrire à `i >= cap` sortait de la zone allouée. Le garde-fou de croissance `ensureStrLongBuffer` du codegen existait précisément à cette fin ; après l'interdiction, ce garde-fou n'est plus atteignable depuis le code utilisateur et n'est conservé qu'à titre défensif.
 >
@@ -306,7 +306,7 @@ Quatre écritures restent légales :
 
 ```no
 ; ① CONSTRUCTION octet par octet : réception dans un tampon []byte, conversion globale en str à la fin
-b []byte = with-cap-len(n, n)
+b []byte = with-len-cap(n, n)
 b[0] = 48
 b[i] = src.byte(i): {
     ok -> it
@@ -376,7 +376,7 @@ u.push-str('');    ''（une source vide ne change rien et n'alloue rien）
 
 ## Préallocation (syntaxe intégrée)
 
-Les trois syntaxes intégrées `with-cap`, `with-len` et `with-cap-len` permettent de préallouer de la mémoire sur le tas, afin d'éviter les réallocations répétées lors des `push` ultérieurs :
+Les trois syntaxes intégrées `with-cap`, `with-len` et `with-len-cap` permettent de préallouer de la mémoire sur le tas, afin d'éviter les réallocations répétées lors des `push` ultérieurs :
 
 ```no
 ; with-cap(cap) : alloue une capacité cap, len=0（il faut faire push avant de pouvoir indexer）
@@ -385,15 +385,15 @@ s = with-cap(256); str, len=0, cap=256
 ; with-len(len) : alloue une capacité len, len=cap（lecture par index directe autorisée）
 s = with-len(128); str, len=128, cap=128
 
-; with-cap-len(cap, len) : spécifie à la fois capacité et longueur, idéal pour « réserver de la place pour la croissance »
-s = with-cap-len(512, 64); str, len=64, cap=512
+; with-len-cap(len, cap) : spécifie à la fois capacité et longueur, idéal pour « réserver de la place pour la croissance »
+s = with-len-cap(64, 512); str, len=64, cap=512
 ```
 
 | Syntaxe intégrée | Paramètres | len | cap | Cas d'usage |
 |---|---|---|---|---|
 | `with-cap(cap)` | 1 | 0 | cap | Seule la limite supérieure est connue ; la longueur croît par push |
 | `with-len(len)` | 1 | len | len | Longueur fixe, lecture par index directe |
-| `with-cap-len(cap, len)` | 2 | len | cap | Longueur initiale connue + réserve pour la croissance |
+| `with-len-cap(len, cap)` | 2 | len | cap | Longueur initiale connue + réserve pour la croissance |
 
 > Les paramètres et les valeurs retournées par `s.cap()` / `s.len-bytes()` sont tous des **`i64`** (l'API publique ne change pas), mais le descripteur stocke len / cap en interne sous forme de **`u32`**. L'appelant voit toujours des valeurs 64 bits, la conversion étant effectuée par le compilateur à la frontière du descripteur ;
 > voir〈Structure interne et API publique〉. Les écritures de champ telles que `s.len = n` / `s.cap = n` passent également par cette frontière,
@@ -402,6 +402,6 @@ s = with-cap-len(512, 64); str, len=64, cap=512
 > ⚠️ **Un tampon `str` n'autorise jamais d'écriture directe par index** (depuis le 2026-11-11, les bases `with-cap` ne sont plus exemptées non plus).
 > L'exemption with-cap de `idxwrite` ne sert désormais plus qu'aux **`[]byte` / `[]T` / tableaux de taille fixe** : leurs tampons de len=0 croissent encore leur longueur via `buf[i] = b`, sans écriture équivalente de remplacement. Pour `str`, passez par un tampon `[]byte` +
 > `to-str()` (voir la section〈Écriture par index interdite〉).
-> Pour `with-len(n)` / `with-cap-len(cap, len)`, la longueur est déjà en place : **les écritures doivent passer par le place-match `buf[i]: { ok -> it = v / -> _ }` ou `buf[i] ?= v`** — comme pour tout autre conteneur, une écriture directe est l'erreur de compilation `idxwrite`. (`with-len` a cessé d'être exempté le 2026-11-10.)
+> Pour `with-len(n)` / `with-len-cap(len, cap)`, la longueur est déjà en place : **les écritures doivent passer par le place-match `buf[i]: { ok -> it = v / -> _ }` ou `buf[i] ?= v`** — comme pour tout autre conteneur, une écriture directe est l'erreur de compilation `idxwrite`. (`with-len` a cessé d'être exempté le 2026-11-10.)
 
 > **Inférence de type** : le type de résultat des trois syntaxes intégrées est inféré depuis le côté gauche de l'affectation ; elles peuvent servir pour `str` ou pour des tranches `[]T`.

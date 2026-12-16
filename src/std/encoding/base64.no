@@ -31,7 +31,7 @@ encode = (data []byte, table str) (out str) {
 
     #{overflow=wrap}
     out-cap = (n + 2) / 3 * 4
-    out-b []byte = with-cap-len(out-cap, out-cap)
+    out-b []byte = with-len-cap(out-cap, out-cap)
     i = 0
     j = 0
 

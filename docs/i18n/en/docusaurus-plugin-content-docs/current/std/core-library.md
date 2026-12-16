@@ -81,7 +81,7 @@ c.to-str()         ; Unicode -> string (UTF-8, method)
 ### str — String Operations
 
 The `str` descriptor is `{ u32 len, u32 cap, i8* data }` (16 bytes on 64-bit), but
-`s.len()` / `s.len-bytes()` / `s.cap()` and the `with-cap` / `with-len` / `with-cap-len`
+`s.len()` / `s.len-bytes()` / `s.cap()` and the `with-cap` / `with-len` / `with-len-cap`
 arguments and results **all remain `i64`**: the compiler performs the u32 ↔ i64 conversion
 at the descriptor boundary. See [Strings: internal layout and public API](../lang/str.md).
 `txt` is unaffected by this change.
@@ -123,7 +123,7 @@ ok = s.empty()                ; Whether it is empty
 s.clear()                     ; Clear (len=0, in-place)
 s = with-cap(cap)            ; Builtin: create new string with specified capacity (len=0)
 s = with-len(len)            ; Builtin: create new string with specified length (len=cap)
-s = with-cap-len(cap, len)   ; Builtin: create new string with specified capacity and length
+s = with-len-cap(len, cap)   ; Builtin: create new string with specified capacity and length
 parts = s.split(sep)          ; Split by separator (returns []str, method)
 out = ss.join(sep)            ; Join []str with separator (method)
 ```
@@ -263,7 +263,7 @@ n = []t.len()                  ; Length
 []t.clear()                     ; Clear (len=0, cap/data unchanged)
 v = with-cap(cap)             ; Builtin: create new slice with specified capacity (len=0)
 v = with-len(len)             ; Builtin: create new slice with specified length (len=cap)
-v = with-cap-len(cap, len)    ; Builtin: create new slice with specified capacity and length
+v = with-len-cap(len, cap)    ; Builtin: create new slice with specified capacity and length
 val, new-n = []t.pop()         ; Pop
 found = []t.contains(n, val)   ; Whether it contains (n is length)
 []t.reverse(n)                  ; Reverse first n elements

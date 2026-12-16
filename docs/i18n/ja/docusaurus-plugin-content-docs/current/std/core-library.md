@@ -79,7 +79,7 @@ c.to-str(); Unicode → 字串（UTF-8，方法）
 ### str — 文字列操作
 
 `str` のディスクリプタは `{ u32 len, u32 cap, i8* data }`（64 ビット環境では 16 バイト）ですが、
-`s.len()` / `s.len-bytes()` / `s.cap()` と `with-cap` / `with-len` / `with-cap-len`
+`s.len()` / `s.len-bytes()` / `s.cap()` と `with-cap` / `with-len` / `with-len-cap`
 の引数と戻り値は**すべて依然として `i64`** です。u32 ↔ i64 の変換はコンパイラがディスクリプタの境界で行います。
 詳細は [文字列：内部レイアウトと対外 API](../lang/str.md) を参照してください。`txt` はこの変更の影響を受けません。
 
@@ -124,7 +124,7 @@ ok = s.empty()                ; 是否為空
 s.clear()                     ; 清空（len=0，原地修改）
 s = with-cap(cap)            ; 內建語法：建立指定容量的新字串（len=0）
 s = with-len(len)            ; 內建語法：建立指定長度的字串（len=cap）
-s = with-cap-len(cap, len)   ; 內建語法：建立指定容量和長度的字串
+s = with-len-cap(len, cap)   ; 內建語法：建立指定容量和長度的字串
 parts = s.split(sep)          ; 用分隔符分割（返回 []str，方法）
 out = ss.join(sep)            ; []str 用分隔符連接（方法）
 ```
@@ -260,7 +260,7 @@ n = []t.len()                  ; 長度
 []t.clear()                     ; 清空（len=0，cap/data 不變）
 v = with-cap(cap)             ; 內建語法：建立指定容量的新切片（len=0）
 v = with-len(len)             ; 內建語法：建立指定長度的切片（len=cap）
-v = with-cap-len(cap, len)    ; 內建語法：建立指定容量和長度的切片
+v = with-len-cap(len, cap)    ; 內建語法：建立指定容量和長度的切片
 val, new-n = []t.pop()         ; 彈出
 found = []t.contains(n, val)   ; 是否包含（n 為長度）
 []t.reverse(n)                  ; 反轉前 n 個元素

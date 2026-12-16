@@ -376,7 +376,7 @@ func InputParamMutFormatErrors(program *parser.Program) []string {
 }
 
 func inputParamMutMessage(v InputParamMutViolation) string {
-	return i18n.T("inparmut", `function '%s' writes to input parameter '%s' (%s), but the read-only parameter group is a read-only borrow; move the modified container into the writable output parameter group so the caller lends its own slot: 'f = (off i64, src []T) (p []T) { p []T = with-cap-len(n, n) ... }' and bind at the call site 'p = f(off, src)', or declare a mutable method with '(self)'. Do not pass the container in and copy/clone it back out.`, v.Function, v.Param, v.Kind)
+	return i18n.T("inparmut", `function '%s' writes to input parameter '%s' (%s), but the read-only parameter group is a read-only borrow; move the modified container into the writable output parameter group so the caller lends its own slot: 'f = (off i64, src []T) (p []T) { p []T = with-len-cap(n, n) ... }' and bind at the call site 'p = f(off, src)', or declare a mutable method with '(self)'. Do not pass the container in and copy/clone it back out.`, v.Function, v.Param, v.Kind)
 }
 
 // ── 跨函數副作用摘要 ──────────────────────────────────────────────────────────

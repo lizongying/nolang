@@ -563,7 +563,7 @@ func TestIsValidIdent(t *testing.T) {
 }
 
 // TestGlobalBuiltinShortNameResolution verifies that global built-in functions
-// (with-cap, with-len, with-cap-len, print, eprint, format) are correctly
+// (with-cap, with-len, with-len-cap, print, eprint, format) are correctly
 // indexed with location info via AddBuiltinSymbols + indexBuiltinComments,
 // so that go-to-definition on their short names works across modules.
 //
@@ -581,9 +581,9 @@ with-cap = (cap i64) { }
 #{buildin=with-len}
 with-len = (len i64) { }
 
-; with-cap-len: create with capacity and length
-#{buildin=with-cap-len}
-with-cap-len = (cap i64, len i64) { }
+; with-len-cap: create with length and capacity
+#{buildin=with-len-cap}
+with-len-cap = (len i64, cap i64) { }
 
 ; print: output to stdout with newline
 #{buildin=print}
@@ -619,7 +619,7 @@ format = (s str) (out str) { }
 	}{
 		{"with-cap", globalURI, 2},
 		{"with-len", globalURI, 6},
-		{"with-cap-len", globalURI, 10},
+		{"with-len-cap", globalURI, 10},
 		{"print", globalURI, 14},
 		{"eprint", globalURI, 18},
 		{"format", globalURI, 22},

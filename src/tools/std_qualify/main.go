@@ -16,7 +16,7 @@
 //     are handled by prefixCollidingFunctions at build, leave them bare).
 //   - Never qualify the owning module's own references (self-call stays bare).
 //   - Never qualify the 6 default globals (print/eprint/format/with-cap/
-//     with-len/with-cap-len) or the option constructors err/ok/val/nil/it.
+//     with-len/with-len-cap) or the option constructors err/ok/val/nil/it.
 //   - Never qualify names bound locally in the file (params/locals/top-level).
 //
 // Usage:
@@ -44,7 +44,7 @@ import (
 // the 7 truly-global functions documented in global.no (plus deprecated aliases)
 var defaultGlobals = map[string]bool{
 	"print": true, "eprint": true, "format": true,
-	"with-cap": true, "with-len": true, "with-cap-len": true,
+	"with-cap": true, "with-len": true, "with-len-cap": true,
 	"exit":   true,
 	"printf": true, "eprintf": true, "sprintf": true, // deprecated, kept bare
 }

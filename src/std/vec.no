@@ -132,7 +132,7 @@ vec-push = (val t) {
 vec-clear = () {
 }
 
-; 全局函数 with-cap / with-len / with-cap-len 的声明已移至 global.no
+; 全局函数 with-cap / with-len / with-len-cap 的声明已移至 global.no
 ...
 
 ; []t.pop: 從末尾彈出元素

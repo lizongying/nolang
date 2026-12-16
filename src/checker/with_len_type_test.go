@@ -128,7 +128,7 @@ func TestValidateFuncArgsWithLenNoTypeAnnotation(t *testing.T) {
 }
 
 // TestValidateLHSInferredBuiltinsBasic verifies that ValidateLHSInferredBuiltins
-// catches with-len/with-cap/with-cap-len without type annotation in function bodies.
+// catches with-len/with-cap/with-len-cap without type annotation in function bodies.
 // This simulates the cross-module scenario where the offending code lives in an
 // imported module file (Bug 22).
 func TestValidateLHSInferredBuiltinsBasic(t *testing.T) {

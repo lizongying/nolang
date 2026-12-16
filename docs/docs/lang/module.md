@@ -88,7 +88,7 @@ atoi = (s str) (v i64) {
 
 以下情況不需要前綴：
 
-### 1. 全局函數（`with-cap` / `with-len` / `with-cap-len` / `print` / `eprint` / `format` / `exit`）
+### 1. 全局函數（`with-cap` / `with-len` / `with-len-cap` / `print` / `eprint` / `format` / `exit`）
 
 這 7 個函數是語言級全局內置函數，可以直接使用，無需模組前綴。它們的註釋宣告統一放在 `std/global.no` 中，方便開發者查看。
 
@@ -96,7 +96,7 @@ atoi = (s str) (v i64) {
 
 - `with-cap(cap)` — 建立指定容量的字串或切片（len=0），型別由賦值左側推斷
 - `with-len(len)` — 建立指定長度的字串或切片
-- `with-cap-len(cap, len)` — 建立指定容量和長度的字串或切片
+- `with-len-cap(len, cap)` — 建立指定容量和長度的字串或切片
 
 **輸出/格式化：**
 
@@ -135,7 +135,7 @@ print('a={val}', val); a=42 42
 ; 容量/長度構造（無前綴）
 s str = with-cap(256); ✅ 預分配 256 位元組的 str
 v []i64 = with-cap(100); ✅ 預分配 100 個元素的切片
-v []i64 = with-cap-len(200, 100); ✅ 容量 200、長度 100
+v []i64 = with-len-cap(100, 200); ✅ 容量 200、長度 100
 v []i64 = with-len(100); ✅ 長度 100 的切片
 
 ; 輸出/格式化（無前綴）

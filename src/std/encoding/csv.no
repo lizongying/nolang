@@ -21,7 +21,7 @@
 parse-field = (s str, pos i64) (field str, new-pos i64) {
     r-pos = pos
     fn = 0
-    field-b []byte = with-cap-len(s.len-bytes(), s.len-bytes())
+    field-b []byte = with-len-cap(s.len-bytes(), s.len-bytes())
     r-pos >= s.len-bytes() -> {
         new-pos = r-pos
         field = field-b.slice(0, fn).to-str(): {
@@ -312,7 +312,7 @@ encode-field = (field str) (out str) {
     j = 0
 
     #{overflow=wrap}
-    out-b []byte = with-cap-len(field.len-bytes() * 2 + 2, field.len-bytes() * 2 + 2)
+    out-b []byte = with-len-cap(field.len-bytes() * 2 + 2, field.len-bytes() * 2 + 2)
 
     out-b[j] = 34
 

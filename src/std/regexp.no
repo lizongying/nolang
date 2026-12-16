@@ -1185,7 +1185,7 @@ regexp.find = (text str) (self, result str) {
             ; 過去的做法是 `result = with-cap(mlen)` + 下標直寫，靠 idxwrite 的
             ; with-cap 豁免放行；該豁免已于 2026-11-11 取消（str 下標直寫全域禁用），
             ; 故改用 []byte 緩衝承接位元組。
-            rb []byte = with-cap-len(mlen, mlen)
+            rb []byte = with-len-cap(mlen, mlen)
             j <- [0..mlen): {
 
                 #{overflow=wrap}

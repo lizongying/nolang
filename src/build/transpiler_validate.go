@@ -1804,7 +1804,7 @@ func validateEntryProgram(program *parser.Program, sourcePath string, varTypes m
 //
 //  1. D16：重新執行 validateArrayBounds（導入模組內的邊界錯誤不再被靜默吞掉）
 //  2. 編譯期未初始化變數檢查（循環體內聲明、循環外使用）
-//  3. Bug 22：跨模組 with-len/with-cap/with-cap-len 無類型標註漏撿
+//  3. Bug 22：跨模組 with-len/with-cap/with-len-cap 無類型標註漏撿
 //  4. 問題 8：合併後重新執行函數引數數量檢查（只檢查數量不檢查型別，
 //     避免標準庫內部複雜型別推斷產生的誤報）
 //  5. 字面零除數檢查（整數 / 與 % 的除數為字面常數 0 會觸發 LLVM UB）
@@ -1873,13 +1873,23 @@ func validateMergedProgram(merged *parser.Program, sourcePath, targetGOOS string
 			return &DiagnosticError{Lints: lints, Prefix: "value match position errors"}
 		}
 	}
-	// Bug 22: 跨模組 with-len/with-cap/with-cap-len 無類型標註漏檢。
+	// Bug 22: 跨模組 with-len/with-cap/with-len-cap 無類型標註漏檢。
 	// 單文件時 ValidateTypes/ValidateFuncArgs 會檢查，但模組合併發生在驗證之後，
 	// 導入模組函數體內的 with-len 無類型標註不會被檢查到。
 	// 在模組合併後對 merged 程式執行專門的 LHS-inferred builtin 檢查。
 	if lhsInfErrs := checker.ValidateLHSInferredBuiltins(merged); len(lhsInfErrs) > 0 {
 		var lints []checker.LintResult
 		for _, e := range lhsInfErrs {
+			lints = append(lints, validateResultToLint(e))
+		}
+		return &DiagnosticError{Lints: lints}
+	}
+	// Negative literal cap/len passed to the allocation builtins (with-cap /
+	// with-len / with-len-cap) is a compile error. The codegen runtime guard
+	// catches non-literal negatives; this pass rejects literals at vet/build.
+	if negSizeErrs := checker.ValidateAllocSizeNonNegative(merged); len(negSizeErrs) > 0 {
+		var lints []checker.LintResult
+		for _, e := range negSizeErrs {
 			lints = append(lints, validateResultToLint(e))
 		}
 		return &DiagnosticError{Lints: lints}

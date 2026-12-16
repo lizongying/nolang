@@ -1086,7 +1086,7 @@ func (c *codegen) emitBuiltinForward(f *Function, inst *Inst, bm *builtin.Builti
 		return c.emitBuiltinRawVFS(inst, bm.ForwardFunc)
 	}
 	switch bm.ForwardFunc {
-	case "with-cap", "with-len", "with-cap-len":
+	case "with-cap", "with-len", "with-len-cap":
 		return c.emitBuiltinAlloc(inst, bm.ForwardFunc)
 	case "chan-len", "chan-cap", "chan-close":
 		return c.emitBuiltinChanMethod(inst, bm.ForwardFunc)

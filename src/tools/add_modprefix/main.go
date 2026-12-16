@@ -41,7 +41,7 @@ var commentRe = regexp.MustCompile(`^\s*(;|//)`)
 
 // builtinFuncs are functions that don't need a module prefix.
 // These are the 7 "truly global" functions documented in global.no
-// (print / eprint / format / with-cap / with-len / with-cap-len / exit) — they are
+// (print / eprint / format / with-cap / with-len / with-len-cap / exit) — they are
 // always bare-callable and must NEVER get a module prefix.
 // printf/eprintf/sprintf are deprecated but kept for backward compat.
 var builtinFuncs = map[string]bool{
@@ -50,7 +50,7 @@ var builtinFuncs = map[string]bool{
 	"format":       true,
 	"with-cap":     true,
 	"with-len":     true,
-	"with-cap-len": true,
+	"with-len-cap": true,
 	"exit":         true,
 	"printf":       true, // deprecated, kept for backward compat
 	"sprintf":      true, // deprecated, kept for backward compat

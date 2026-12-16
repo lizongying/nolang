@@ -396,7 +396,7 @@ Methods are defined on types, using `.` to reference the receiver. The receiver 
 ; str method — byte-wise build via a []byte buffer (str index writes are banned)
 str.to-upper = () (out str) {
     n = .len-bytes()
-    b []byte = with-cap-len(n, n)
+    b []byte = with-len-cap(n, n)
     i <- [0..n): {
         c ?byte = .byte(i)
         v = c: {

@@ -304,7 +304,7 @@ v = s.to-f64(); 回傳 ?f64
 
 ## 添字書き込みは禁止されています（`str` 2026-11-11 / `txt` 2026-11-12）
 
-> **`s[i] = v` はコンパイルエラー `idxwrite` です**。`with-cap` / `with-len` / `with-cap-len`
+> **`s[i] = v` はコンパイルエラー `idxwrite` です**。`with-cap` / `with-len` / `with-len-cap`
 > いずれの基底でも例外はありません。**`txt` の `t[i] = c` も同様に禁止されています**（理由は下記）。
 >
 > `str` の理由：これは「範囲外への書き込みが確保済みバッファの外に出る」唯一の原因です。len=0 のバッファは直接書き込みで伸長するため、
@@ -319,7 +319,7 @@ v = s.to-f64(); 回傳 ?f64
 
 ```no
 ; ① 逐位元組「構造」：[]byte 緩衝承接，收尾整體轉回 str
-b []byte = with-cap-len(n, n)
+b []byte = with-len-cap(n, n)
 b[0] = 48
 b[i] = src.byte(i): {
     ok -> it
@@ -395,7 +395,7 @@ u.push-str('');    ''（空源不改變任何東西，也不分配）
 
 ## 事前割り当て（組み込み構文）
 
-`with-cap`、`with-len`、`with-cap-len` という 3 つの組み込み構文でヒープメモリを事前に割り当て、その後の `push` による繰り返しの拡張を回避できます：
+`with-cap`、`with-len`、`with-len-cap` という 3 つの組み込み構文でヒープメモリを事前に割り当て、その後の `push` による繰り返しの拡張を回避できます：
 
 ```no
 ; with-cap(cap)：配置 cap 容量，len=0（需 push 後才能索引）
@@ -404,15 +404,15 @@ s = with-cap(256); str，len=0, cap=256
 ; with-len(len)：配置 len 容量，len=cap（可直接索引讀）
 s = with-len(128); str，len=128, cap=128
 
-; with-cap-len(cap, len)：同時指定容量與長度，適合「預留成長空間」場景
-s = with-cap-len(512, 64); str，len=64, cap=512
+; with-len-cap(len, cap)：同時指定容量與長度，適合「預留成長空間」場景
+s = with-len-cap(64, 512); str，len=64, cap=512
 ```
 
 | 組み込み構文 | 引数 | len | cap | 適用場面 |
 |---|---|---|---|---|
 | `with-cap(cap)` | 1 | 0 | cap | 上限のみが分かっており、長さは push で伸長させる |
 | `with-len(len)` | 1 | len | len | 長さが固定で、添字で直接読み取れる |
-| `with-cap-len(cap, len)` | 2 | len | cap | 初期長が分かっており、拡張用の余裕も確保したい |
+| `with-len-cap(len, cap)` | 2 | len | cap | 初期長が分かっており、拡張用の余裕も確保したい |
 
 > 引数と `s.cap()` / `s.len-bytes()` の戻り値はいずれも **`i64`** です（対外 API は不変）。ただし記述子内部では len / cap を
 > **`u32`** で保持しています。呼び出し側が見るのは引き続き 64 ビットの数値で、変換はコンパイラが記述子の境界で行います。
@@ -423,7 +423,7 @@ s = with-cap-len(512, 64); str，len=64, cap=512
 > `idxwrite` の with-cap 例外は現在 **`[]byte` / `[]T` / 固定配列** のみを対象とします。これらは len=0 の
 > バッファを `buf[i] = b` で伸長させ続けており、等価な代替書き方がありません。`str` では `[]byte` バッファ +
 > `to-str()` に切り替えてください（〈添字書き込みが禁止されています〉の節を参照）。
-> `with-len(n)` / `with-cap-len(cap, len)` は len がすでに確保されているため、**書き込みには place-match
+> `with-len(n)` / `with-len-cap(len, cap)` は len がすでに確保されているため、**書き込みには place-match
 > `buf[i]: { ok -> it = v / -> _ }` または `buf[i] ?= v` が必要**です。他のどのコンテナと同じく、直接書き込みは
 > コンパイルエラー `idxwrite` です。（2026-11-10 以降 `with-len` も例外ではなくなりました。）
 

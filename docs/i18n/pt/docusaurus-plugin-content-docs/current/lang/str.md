@@ -298,7 +298,7 @@ v = s.to-f64(); retorna ?f64
 
 ## Escrita por índice desativada (`str` 2026-11-11 / `txt` 2026-11-12)
 
-> **`s[i] = v` é o erro de compilação `idxwrite`**, sem exceção para as três bases `with-cap` / `with-len` / `with-cap-len`. **O `t[i] = c` do `txt` também está desativado** (motivo abaixo).
+> **`s[i] = v` é o erro de compilação `idxwrite`**, sem exceção para as três bases `with-cap` / `with-len` / `with-len-cap`. **O `t[i] = c` do `txt` também está desativado** (motivo abaixo).
 >
 > O motivo em `str`: era a única fonte de "escrita para além do fim de um buffer alocado" — um buffer com len=0 crescia através de escritas diretas, e escrever em `i >= cap` saía da região alocada. A guarda de crescimento `ensureStrLongBuffer` do codegen existia exatamente para isso; com a proibição da escrita direta, a guarda deixou de ser acessível ao código do utilizador, mantendo-se apenas como código defensivo.
 >
@@ -308,7 +308,7 @@ Quatro grafias continuam legais:
 
 ```no
 ; ① CONSTRUÇÃO byte a byte: buffer []byte recebe os dados, converte-se tudo no fim para str
-b []byte = with-cap-len(n, n)
+b []byte = with-len-cap(n, n)
 b[0] = 48
 b[i] = src.byte(i): {
     ok -> it
@@ -377,7 +377,7 @@ u.push-str('');    ''（origem vazia não altera nada nem aloca nada）
 
 ## Pré-alocação (sintaxe incorporada)
 
-Através das três sintaxes incorporadas `with-cap`, `with-len` e `with-cap-len` é possível pré-alocar memória na heap, evitando que os `push` seguintes desencadeiem expansões repetidas:
+Através das três sintaxes incorporadas `with-cap`, `with-len` e `with-len-cap` é possível pré-alocar memória na heap, evitando que os `push` seguintes desencadeiem expansões repetidas:
 
 ```no
 ; with-cap(cap): aloca capacidade cap, len=0 (é preciso dar push antes de indexar)
@@ -386,15 +386,15 @@ s = with-cap(256); str, len=0, cap=256
 ; with-len(len): aloca capacidade len, len=cap (leitura por índice direta permitida)
 s = with-len(128); str, len=128, cap=128
 
-; with-cap-len(cap, len): especifica capacidade e comprimento em simultâneo, ideal para "reservar espaço para crescer"
-s = with-cap-len(512, 64); str, len=64, cap=512
+; with-len-cap(len, cap): especifica capacidade e comprimento em simultâneo, ideal para "reservar espaço para crescer"
+s = with-len-cap(64, 512); str, len=64, cap=512
 ```
 
 | Sintaxe incorporada | Parâmetros | len | cap | Caso de uso |
 |---|---|---|---|---|
 | `with-cap(cap)` | 1 | 0 | cap | Só se conhece o limite; o comprimento cresce com push |
 | `with-len(len)` | 1 | len | len | Comprimento fixo; leitura por índice direta |
-| `with-cap-len(cap, len)` | 2 | len | cap | Comprimento inicial conhecido + espaço de crescimento reservado |
+| `with-len-cap(len, cap)` | 2 | len | cap | Comprimento inicial conhecido + espaço de crescimento reservado |
 
 > Os parâmetros e os valores retornados por `s.cap()` / `s.len-bytes()` são todos **`i64`** (a API pública não muda), mas o descritor guarda internamente len / cap como **`u32`**. O que o chamador vê continua a ser um valor de 64 bits, e a conversão é feita pelo compilador na fronteira do descritor;
 > ver〈Layout interno e API pública〉. Atribuições de campo como `s.len = n` / `s.cap = n` também passam por essa camada de fronteira,
@@ -403,7 +403,7 @@ s = with-cap-len(512, 64); str, len=64, cap=512
 > ⚠️ **Um buffer `str` nunca permite escrita direta por índice** (desde 2026-11-11, as bases `with-cap` também deixaram de estar isentas).
 > A isenção with-cap de `idxwrite` agora serve apenas **`[]byte` / `[]T` / arrays fixos**: os seus buffers com len=0 ainda crescem com `buf[i] = b` e não têm grafia equivalente.
 > Para `str`, passa a um buffer `[]byte` + `to-str()` (ver a secção〈Escrita por índice desativada〉).
-> `with-len(n)` / `with-cap-len(cap, len)` já têm o comprimento no lugar, **e a escrita exige place-match `buf[i]: { ok -> it = v / -> _ }` ou `buf[i] ?= v`** — tal como qualquer outro contentor, a escrita direta é
+> `with-len(n)` / `with-len-cap(len, cap)` já têm o comprimento no lugar, **e a escrita exige place-match `buf[i]: { ok -> it = v / -> _ }` ou `buf[i] ?= v`** — tal como qualquer outro contentor, a escrita direta é
 > o erro de compilação `idxwrite`. (`with-len` deixou de estar isento a 2026-11-10.)
 
 > **Inferência de tipo**: o tipo de resultado das três sintaxes incorporadas é inferido a partir do lado esquerdo da atribuição e pode ser usado para `str` ou slices `[]T`.

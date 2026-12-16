@@ -1572,7 +1572,7 @@ pool.parse-raw = (s str, pos i64) (self, val str, next i64, ok bool) {
 
     ; str 下標寫入已全域禁用；先用 []byte 緩衝逐位元組寫入，再一次轉回 str。
     #{overflow=wrap}
-    buf []byte = with-cap-len(sn - p, sn - p)
+    buf []byte = with-len-cap(sn - p, sn - p)
     k = 0
     (p < sn) {
         c = s.byte(p)
@@ -2087,7 +2087,7 @@ pool.quote = (s str) (out str) {
 
     ; str 下標寫入已全域禁用；先用 []byte 緩衝逐位元組寫入，再一次轉回 str。
     #{overflow=wrap}
-    buf []byte = with-cap-len(n * 6 + 2, n * 6 + 2)
+    buf []byte = with-len-cap(n * 6 + 2, n * 6 + 2)
     k = 0
     buf[k] = 39
     {

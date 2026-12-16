@@ -16,7 +16,7 @@ import (
 // program: the callee read a blank slot and then overwrote the caller's value
 // with its no-op result. Measured before the gate:
 //
-//	g = () (r []byte) { n = r.len(); r = with-cap-len(n, n) }
+//	g = () (r []byte) { n = r.len(); r = with-len-cap(n, n) }
 //	src []byte = [1,2,3,4]
 //	src = g()        -> len 4   (borrowed)
 //	o ?[]byte = g()  -> len 0   (fallback: r saw a zeroed temp)
@@ -30,13 +30,13 @@ import (
 // analysis looks at the callee body instead of flagging every out-parameter.
 const readsOutBeforeWriteSrc = `peek = () (r []byte) {
     n = r.len()
-    r = with-cap-len(n, n)
+    r = with-len-cap(n, n)
 }
 
 derive = () (r []byte) {
-    r = with-cap-len(2, 2)
+    r = with-len-cap(2, 2)
     n = r.len()
-    r = with-cap-len(n, n)
+    r = with-len-cap(n, n)
 }
 `
 
@@ -88,7 +88,7 @@ print(o.len())
 func TestOutParamReadAliasedTargetFails(t *testing.T) {
 	src := `taker = (x []byte) (r []byte) {
     n = r.len()
-    r = with-cap-len(n, n)
+    r = with-len-cap(n, n)
 }
 
 src []byte = [1, 2, 3, 4]
@@ -184,10 +184,10 @@ print(d[0])
 func TestOutParamReadBranchMergeFails(t *testing.T) {
 	src := `half = (x []byte) (r []byte) {
     x.len() > 0 -> {
-        r = with-cap-len(1, 1)
+        r = with-len-cap(1, 1)
     }
     n = r.len()
-    r = with-cap-len(n, n)
+    r = with-len-cap(n, n)
 }
 
 src []byte = [1, 2, 3]
@@ -211,15 +211,15 @@ func TestOutParamReadBranchMergeBothSucceeds(t *testing.T) {
 	src := `both = (x []byte) (r []byte) {
     {
         x.len() > 0 -> {
-            r = with-cap-len(1, 1)
+            r = with-len-cap(1, 1)
         }
 
         -> {
-            r = with-cap-len(2, 2)
+            r = with-len-cap(2, 2)
         }
     }
     n = r.len()
-    r = with-cap-len(n, n)
+    r = with-len-cap(n, n)
 }
 
 src []byte = [1, 2, 3]

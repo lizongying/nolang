@@ -931,7 +931,7 @@ test-str-repeat-write = () {
     print('buf created')
 
     ; str 下標寫已全域禁用；先用 []byte 緩衝構造，再一次轉回 str。
-    buf-b []byte = with-cap-len(8, 8)
+    buf-b []byte = with-len-cap(8, 8)
     bi <- [0..8): {
         buf-b[bi] = 32
     }

@@ -304,7 +304,7 @@ v = s.to-f64(); 回传 ?f64
 
 ## 下标写入已禁用（`str` 2026-11-11 / `txt` 2026-11-12）
 
-> **`s[i] = v` 是编译错误 `idxwrite`**，`with-cap` / `with-len` / `with-cap-len`
+> **`s[i] = v` 是编译错误 `idxwrite`**，`with-cap` / `with-len` / `with-len-cap`
 > 三种基底一律不例外。**`txt` 的 `t[i] = c` 同样禁用**（理由见下）。
 >
 > `str` 的原因：它是「越界写入已配置缓冲区之外」的唯一来源 —— len=0 的缓冲靠直写增长，
@@ -319,7 +319,7 @@ v = s.to-f64(); 回传 ?f64
 
 ```no
 ; ① 逐位元组「构造」：[]byte 缓冲承接，收尾整体转回 str
-b []byte = with-cap-len(n, n)
+b []byte = with-len-cap(n, n)
 b[0] = 48
 b[i] = src.byte(i): {
     ok -> it
@@ -395,7 +395,7 @@ u.push-str('');    ''（空源不改变任何东西，也不分配）
 
 ## 预分配（内建语法）
 
-透过 `with-cap`、`with-len`、`with-cap-len` 三个内建语法可预先分配堆记忆体，避免后续 `push` 触发反复扩容：
+透过 `with-cap`、`with-len`、`with-len-cap` 三个内建语法可预先分配堆记忆体，避免后续 `push` 触发反复扩容：
 
 ```no
 ; with-cap(cap)：配置 cap 容量，len=0（需 push 后才能索引）
@@ -404,15 +404,15 @@ s = with-cap(256); str，len=0, cap=256
 ; with-len(len)：配置 len 容量，len=cap（可直接索引读）
 s = with-len(128); str，len=128, cap=128
 
-; with-cap-len(cap, len)：同时指定容量与长度，适合「预留成长空间」场景
-s = with-cap-len(512, 64); str，len=64, cap=512
+; with-len-cap(len, cap)：同时指定容量与长度，适合「预留成长空间」场景
+s = with-len-cap(64, 512); str，len=64, cap=512
 ```
 
 | 内建语法 | 参数 | len | cap | 适用场景 |
 |---|---|---|---|---|
 | `with-cap(cap)` | 1 | 0 | cap | 只知道上限，长度由 push 增长 |
 | `with-len(len)` | 1 | len | len | 固定长度，可直接索引读 |
-| `with-cap-len(cap, len)` | 2 | len | cap | 已知初始长度且需预留扩容空间 |
+| `with-len-cap(len, cap)` | 2 | len | cap | 已知初始长度且需预留扩容空间 |
 
 > 参数与 `s.cap()` / `s.len-bytes()` 的回传值都是 **`i64`**（对外 API 不变），但描述符内部以
 > **`u32`** 存放 len / cap。呼叫端看到的仍是 64 位元数值，转换由编译器在描述符边界完成；
@@ -423,7 +423,7 @@ s = with-cap-len(512, 64); str，len=64, cap=512
 > `idxwrite` 的 with-cap 豁免现在只服务 **`[]byte` / `[]T` / 固定阵列**：它们的 len=0
 > 缓冲仍靠 `buf[i] = b` 增长长度，没有等价替代写法。`str` 请改走 `[]byte` 缓冲 +
 > `to-str()`（见〈下标写入已禁用〉一节）。
-> `with-len(n)` / `with-cap-len(cap, len)` 的 len 已就位，**写入须 place-match
+> `with-len(n)` / `with-len-cap(len, cap)` 的 len 已就位，**写入须 place-match
 > `buf[i]: { ok -> it = v / -> _ }` 或 `buf[i] ?= v`**——与任何其他容器同罪，直写是
 > 编译错误 `idxwrite`。（2026-11-10 起 `with-len` 不再豁免。）
 

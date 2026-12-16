@@ -1,7 +1,7 @@
 ; std-global.no — global 模組測試（6 個無需模組前綴的內建）
 ;
 ; 執行：no test test-std/src/global.no
-; 覆蓋：with-cap / with-len / with-cap-len（str 與 []i64 兩種目標型別）
+; 覆蓋：with-cap / with-len / with-len-cap（str 與 []i64 兩種目標型別）
 ;       format（具名欄位 + 格式說明符）
 ;
 ; 為什麼需要這個測試：global.no 本身**只有宣告、沒有實作**（全部由編譯器內建），
@@ -64,29 +64,29 @@ t-with-cap = () {
     runner.eq(z.len(), 0, 'with-cap(0) str len == 0')
 }
 
-; with-cap-len：長度由第二個引數決定，容量僅影響配置；含 len==cap 與 len==0
-t-with-cap-len = () {
+; with-len-cap：長度由第二個引數決定，容量僅影響配置；含 len==cap 與 len==0
+t-with-len-cap = () {
 
-    ; with-cap-len(cap, len)：長度由第二個引數決定，容量只影響配置
-    s str = with-cap-len(16, 5)
-    runner.eq(s.len(), 5, 'with-cap-len(16,5) str len == 5')
-    v []i64 = with-cap-len(200, 100)
-    runner.eq(v.len(), 100, 'with-cap-len(200,100) vec len == 100')
+    ; with-len-cap(len, cap)：長度由第二個引數決定，容量只影響配置
+    s str = with-len-cap(5, 16)
+    runner.eq(s.len(), 5, 'with-len-cap(5, 16) str len == 5')
+    v []i64 = with-len-cap(100, 200)
+    runner.eq(v.len(), 100, 'with-len-cap(100, 200) vec len == 100')
     v-99 = v[99]: {
         ok -> it
 
         -> _
     }
 
-    runner.eq(v-99, 0, 'with-cap-len vec zero-initialised')
+    runner.eq(v-99, 0, 'with-len-cap vec zero-initialised')
 
     ; len == cap
-    e str = with-cap-len(4, 4)
-    runner.eq(e.len(), 4, 'with-cap-len(4,4) str len == 4')
+    e str = with-len-cap(4, 4)
+    runner.eq(e.len(), 4, 'with-len-cap(4, 4) str len == 4')
 
     ; len == 0
-    n str = with-cap-len(4, 0)
-    runner.eq(n.len(), 0, 'with-cap-len(4,0) str len == 0')
+    n str = with-len-cap(0, 4)
+    runner.eq(n.len(), 0, 'with-len-cap(0, 4) str len == 0')
 }
 
 ; format：整數基數
@@ -240,7 +240,7 @@ t-eprint = () {
 
 p1, f1 = runner.test('global.with-len', t-with-len)
 p2, f2 = runner.test('global.with-cap', t-with-cap)
-p3, f3 = runner.test('global.with-cap-len', t-with-cap-len)
+p3, f3 = runner.test('global.with-len-cap', t-with-len-cap)
 p4, f4 = runner.test('format.radix', t-format-radix)
 p5, f5 = runner.test('format.layout', t-format-layout)
 p6, f6 = runner.test('format.float', t-format-float)

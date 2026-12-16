@@ -14,7 +14,7 @@ s str = with-cap(256); Preasignar str de 256 bytes (len=0)
 v []i64 = with-cap(100); Preasignar segmento de 100 elementos (len=0)
 s str = with-len(10); str de longitud 10
 v []i64 = with-len(100); segmento de longitud 100
-v []i64 = with-cap-len(200, 100); segmento con capacidad 200 y longitud 100
+v []i64 = with-len-cap(100, 200); segmento con capacidad 200 y longitud 100
 
 ; También se puede llamar como método de str/vec:
 s = ''.with-cap(256)

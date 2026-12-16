@@ -626,7 +626,7 @@ pool.parse-str = (node-idx i64, s str, pos i64) (next-pos ?i64) {
 
     ; 在本地 []byte 緩衝逐位元組建構，最後存入 strs[node-idx]
     ; （str 下標寫入已全域禁用；[]byte + to-str() 保留 1:1 位元組語義）
-    buf []byte = with-cap-len(est-cap, est-cap)
+    buf []byte = with-len-cap(est-cap, est-cap)
     (i < s.len-bytes()) {
         i >= s.len-bytes() -> return
 

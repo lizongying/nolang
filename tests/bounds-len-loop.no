@@ -95,9 +95,9 @@ count-pairs = (v []i64) (out i64) {
     }
 }
 
-; 6) with-cap-len 建的切片：長度是字面量，但走的是同一條符號路徑
-t-with-cap-len = () {
-    v []i64 = with-cap-len(8, 5)
+; 6) with-len-cap 建的切片：長度是字面量，但走的是同一條符號路徑
+t-with-len-cap = () {
+    v []i64 = with-len-cap(5, 8)
     i <- [0..v.len()): {
         v[i]: {
             ok -> it = 3
@@ -105,10 +105,10 @@ t-with-cap-len = () {
             -> _
         }
     }
-    runner.eq(v.len(), 5, 'with-cap-len: len 5')
-    runner.eq(rd-i64(v, 0), 3, 'with-cap-len: v[0]')
-    runner.eq(rd-i64(v, 4), 3, 'with-cap-len: v[4]')
-    runner.eq(sum-len(v), 15, 'with-cap-len: sum')
+    runner.eq(v.len(), 5, 'with-len-cap: len 5')
+    runner.eq(rd-i64(v, 0), 3, 'with-len-cap: v[0]')
+    runner.eq(rd-i64(v, 4), 3, 'with-len-cap: v[4]')
+    runner.eq(sum-len(v), 15, 'with-len-cap: sum')
 }
 
 ; 7) [0..v.len()) 的讀：長度 6，值 0..5，和 = 15
@@ -187,7 +187,7 @@ t-count-pairs = () {
     runner.eq(count-pairs(v), 20, 'nested: sum')
 }
 
-p1, f1 = runner.test('with-cap-len 走符號路徑', t-with-cap-len)
+p1, f1 = runner.test('with-len-cap 走符號路徑', t-with-len-cap)
 p2, f2 = runner.test('[0..v.len()) 讀', t-sum-len)
 p3, f3 = runner.test('n = v.len() + [1..n) 讀', t-sum-alias)
 p4, f4 = runner.test('空切片', t-empty)

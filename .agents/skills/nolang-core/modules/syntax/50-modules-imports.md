@@ -187,7 +187,7 @@ Cross-module imports follow the same pattern:
 
 The following cases do not require a prefix:
 
-**1. Global Functions (`with-cap` / `with-len` / `with-cap-len` / `print` / `eprint` / `format`)**
+**1. Global Functions (`with-cap` / `with-len` / `with-len-cap` / `print` / `eprint` / `format`)**
 
 These 6 functions are language-level global builtins that can be used directly without a module prefix. Their comment declarations are centralized in `std/global.no` for easy reference.
 
@@ -195,7 +195,7 @@ These 6 functions are language-level global builtins that can be used directly w
 
 - `with-cap(cap)` — Create a string or slice with the specified capacity (len=0), type inferred from assignment
 - `with-len(len)` — Create a string or slice with the specified length
-- `with-cap-len(cap, len)` — Create a string or slice with specified capacity and length
+- `with-len-cap(len, cap)` — Create a string or slice with specified capacity and length
 
 **Output/Formatting:**
 
@@ -228,7 +228,7 @@ print('a={val}', val); a=42 42
 ; Capacity/length constructors (no prefix)
 b []byte = with-cap(256); ✅ pre-allocate 256 byte slots (index-writable, grows len)
 v []i64 = with-cap(100); ✅ pre-allocate 100 elements for slice
-v []i64 = with-cap-len(200, 100); ✅ capacity 200, length 100
+v []i64 = with-len-cap(100, 200); ✅ capacity 200, length 100
 v []i64 = with-len(100); ✅ length 100 slice
 
 ; `x str = with-cap(n)` + s.push(...) / s.push-str(...): GROWS in place (doubling

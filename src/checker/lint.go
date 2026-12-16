@@ -387,6 +387,7 @@ var lintSteps = []lintStep{
 	{"int-overflow", false, runLintIntOverflow},
 	{"float-overflow", false, runLintFloatOverflow},
 	{"div-by-zero", false, runLintDivByZero},
+	{"alloc-size-non-negative", true, runLintAllocSizeNonNegative},
 	{"ineffective-overflow", true, runLintIneffectiveOverflow},
 	{"unhandled-overflow", false, runLintUnhandledOverflow},
 	{"unhandled-index", false, runLintUnhandledIndex},
@@ -671,6 +672,22 @@ func runLintFloatOverflow(program *parser.Program, opts LintOptions) []LintResul
 			Line: u.Line, Column: u.Column,
 			Severity: LintHint, Source: "nolang-overflow",
 			Message: u.Message, TraceID: u.TraceID,
+		})
+	}
+	return results
+}
+
+// runLintAllocSizeNonNegative — allocation builtins must not take a negative
+// literal cap/len (with-cap / with-len / with-len-cap, bare or method form).
+// Compile-time companion to the codegen runtime guard.
+func runLintAllocSizeNonNegative(program *parser.Program, opts LintOptions) []LintResult {
+	var results []LintResult
+	for _, d := range ValidateAllocSizeNonNegative(program) {
+		results = append(results, LintResult{
+			File: d.File,
+			Line: d.Line, Column: d.Column,
+			Severity: LintError, Source: "nolang-alloc-size",
+			Message: d.Message, TraceID: d.TraceID,
 		})
 	}
 	return results

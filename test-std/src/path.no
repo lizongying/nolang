@@ -182,7 +182,7 @@ t-join-non-ascii = () {
 t-join-long = () {
 
     ; str 下標直寫已全域禁用 ⇒ 用 []byte 緩衝造出 601 位元組長後綴
-    long-b []byte = with-cap-len(601, 601)
+    long-b []byte = with-len-cap(601, 601)
     i <- [0..601): {
         long-b[i] = 97
     }

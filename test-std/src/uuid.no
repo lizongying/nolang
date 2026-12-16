@@ -19,7 +19,7 @@ se = (a str, b str, msg str) {
 ; 驗證 uuid.hex-byte：把一個位元組寫成兩個小寫 hex 字元到緩衝的指定位置；
 ; 目標緩衝長度不足時越界的那一格被安全索引略過（不崩、不改長度）
 t-hex-byte = () {
-    buf []byte = with-cap-len(4, 4)
+    buf []byte = with-len-cap(4, 4)
     buf = uuid.hex-byte(171, 0)
     buf = uuid.hex-byte(15, 2)
     p-opt = buf.to-str()
@@ -32,7 +32,7 @@ t-hex-byte = () {
     se(p, 'ab0f', 'hex-byte -> ab0f')
 
     ; 只有 1 格時第二個字元寫不進去（pos+1 越界），第一個仍正常
-    one []byte = with-cap-len(1, 1)
+    one []byte = with-len-cap(1, 1)
     one = uuid.hex-byte(171, 0)
     po = one.to-str()
     p = ''
@@ -44,7 +44,7 @@ t-hex-byte = () {
     se(p, 'a', 'hex-byte 1-slot -> a')
 
     ; 完全越界的 pos：長度不變
-    small []byte = with-cap-len(2, 2)
+    small []byte = with-len-cap(2, 2)
     small = uuid.hex-byte(255, 5)
     runner.eq(small.len(), 2, 'hex-byte oob keeps len')
 }
@@ -65,7 +65,7 @@ t-to-str-upper = () {
 
 ; 驗證 uuid.hex-byte-upper：字母表由呼叫端傳入，只按 table 取字元
 t-hex-byte-upper = () {
-    buf []byte = with-cap-len(4, 4)
+    buf []byte = with-len-cap(4, 4)
     table = '0123456789ABCDEF'
     buf = uuid.hex-byte-upper(171, 0, table)
     buf = uuid.hex-byte-upper(15, 2, table)
@@ -80,7 +80,7 @@ t-hex-byte-upper = () {
 
     ; 自訂字母表：b=3 的高半字節 0 取 table[0]='a'，低半字節 3 取 table[3]='d'
     alt = 'abcdefghijklmnop'
-    b2 []byte = with-cap-len(2, 2)
+    b2 []byte = with-len-cap(2, 2)
     b2 = uuid.hex-byte-upper(3, 0, alt)
     po = b2.to-str()
     p = ''

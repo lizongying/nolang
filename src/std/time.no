@@ -607,7 +607,7 @@ format-date = (d date) (out str) {
     neg == 1 -> out-len = 20
 
     ; str 下標寫入已全域禁用；先用 []byte 緩衝逐位元組寫入，再一次轉回 str。
-    ob []byte = with-cap-len(out-len, out-len)
+    ob []byte = with-len-cap(out-len, out-len)
     pos = 0
     neg == 1 -> {
         ob[0] = 45

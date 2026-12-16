@@ -303,7 +303,7 @@ v = s.to-f64(); 回傳 ?f64
 
 ## 인덱스 쓰기 금지(`str` 2026-11-11 / `txt` 2026-11-12)
 
-> **`s[i] = v`는 컴파일 오류 `idxwrite`입니다**. `with-cap` / `with-len` / `with-cap-len` 세 가지 기반 모두 예외가 없습니다.
+> **`s[i] = v`는 컴파일 오류 `idxwrite`입니다**. `with-cap` / `with-len` / `with-len-cap` 세 가지 기반 모두 예외가 없습니다.
 > **`txt`의 `t[i] = c`도 마찬가지로 금지됩니다**(이유는 아래 참조).
 >
 > `str`의 경우: "할당된 버퍼 외부에 쓰기"의 유일한 원인입니다. len=0 버퍼를 직접 쓰기로 증가시키는데,
@@ -318,7 +318,7 @@ v = s.to-f64(); 回傳 ?f64
 
 ```no
 ; ① 逐位元組「構造」：[]byte 緩衝承接，收尾整體轉回 str
-b []byte = with-cap-len(n, n)
+b []byte = with-len-cap(n, n)
 b[0] = 48
 b[i] = src.byte(i): {
     ok -> it
@@ -394,7 +394,7 @@ u.push-str('');    ''（空源不改變任何東西，也不分配）
 
 ## 사전 할당(내장 문법)
 
-`with-cap`, `with-len`, `with-cap-len` 세 가지 내장 문법으로 힙 메모리를 미리 할당하면 이후 `push`로 인한 반복 확장을 피할 수 있습니다.
+`with-cap`, `with-len`, `with-len-cap` 세 가지 내장 문법으로 힙 메모리를 미리 할당하면 이후 `push`로 인한 반복 확장을 피할 수 있습니다.
 
 ```no
 ; with-cap(cap)：配置 cap 容量，len=0（需 push 後才能索引）
@@ -403,15 +403,15 @@ s = with-cap(256); str，len=0, cap=256
 ; with-len(len)：配置 len 容量，len=cap（可直接索引讀）
 s = with-len(128); str，len=128, cap=128
 
-; with-cap-len(cap, len)：同時指定容量與長度，適合「預留成長空間」場景
-s = with-cap-len(512, 64); str，len=64, cap=512
+; with-len-cap(len, cap)：同時指定容量與長度，適合「預留成長空間」場景
+s = with-len-cap(64, 512); str，len=64, cap=512
 ```
 
 | 내장 문법 | 매개변수 | len | cap | 적용 상황 |
 |---|---|---|---|---|
 | `with-cap(cap)` | 1 | 0 | cap | 상한만 알고 길이는 push로 증가시키는 경우 |
 | `with-len(len)` | 1 | len | len | 고정 길이이며 바로 인덱스로 읽을 수 있는 경우 |
-| `with-cap-len(cap, len)` | 2 | len | cap | 초기 길이를 알고 확장 공간도 미리 확보해야 하는 경우 |
+| `with-len-cap(len, cap)` | 2 | len | cap | 초기 길이를 알고 확장 공간도 미리 확보해야 하는 경우 |
 
 > 매개변수와 `s.cap()` / `s.len-bytes()`의 반환값은 모두 **`i64`**입니다(외부 API는 그대로). 하지만 디스크립터 내부에는
 > **`u32`**로 len / cap을 저장합니다. 호출자가 보는 값은 여전히 64비트 숫자이며, 변환은 컴파일러가 디스크립터 경계에서 수행합니다.
@@ -422,7 +422,7 @@ s = with-cap-len(512, 64); str，len=64, cap=512
 > `idxwrite`의 with-cap 예외는 이제 **`[]byte` / `[]T` / 고정 배열**만 해당됩니다. 이들의 len=0
 > 버퍼는 여전히 `buf[i] = b`로 길이를 증가시키며, 이에 대체할 표현이 없습니다. `str`은 `[]byte` 버퍼 +
 > `to-str()`를 사용하세요(〈인덱스 쓰기 금지〉 절 참조).
-> `with-len(n)` / `with-cap-len(cap, len)`의 len은 이미 제자리에 있습니다. **쓰기는 place-match
+> `with-len(n)` / `with-len-cap(len, cap)`의 len은 이미 제자리에 있습니다. **쓰기는 place-match
 > `buf[i]: { ok -> it = v / -> _ }` 또는 `buf[i] ?= v`를 사용해야 합니다**. 다른 모든 컨테이너와 마찬가지로 직접 쓰기는
 > 컴파일 오류 `idxwrite`입니다(2026-11-10부터 `with-len`도 예외가 아님).
 

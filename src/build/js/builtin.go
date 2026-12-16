@@ -71,10 +71,10 @@ func (g *Generator) generateBuiltinCall(ce *parser.CallExpression) (string, bool
 	case "nil":
 		return "null", true
 
-	case "with-cap", "with-len", "with-cap-len":
+	case "with-cap", "with-len", "with-len-cap":
 		// Capacity/length constructors — for JS, just emit an empty array/string.
 		// v1: emit [] (caller will reassign).
-		if name == "with-cap" || name == "with-len" || name == "with-cap-len" {
+		if name == "with-cap" || name == "with-len" || name == "with-len-cap" {
 			return "[]", true
 		}
 	}

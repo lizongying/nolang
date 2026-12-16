@@ -6090,7 +6090,7 @@ stub 版 `drv.pkg-ll-cov('compiler/src/drv.no')` 產 569 條 `fn:Kind:construct`
 - **cov unsup 8472→8522（+50）差集分析**：非回歸。增量來自本輪新增 self-host 程式自身（`vec-new-cap-str` +18 / `vec-new-cap-i64` +17 / `h2m-is-withcap` +9 / 被改的 `h2m-lower-let|expr|emit-releases` +11 等共 +59），以及簽名 gate 連帶 -9（ps-parse-star-star-break / ps-add-generic / h2m-cov-join）。安全性質不變：`inc>0⇒r=''` 保證 unsup 函式整函式不產碼，無靜默錯碼。
 - `no build compiler` rc=0（3.96MB，`noc v0.0.1-m0`）；`make gen no` rc=0（未改 Go/std blob，Nothing to be done）。
 
-**誠實邊界**：`with-len` / `with-cap-len`（len=cap，直接索引）未放行——需額外助手；`[]byte` 未放行；str-vec 別名/clone、含控制流 push（mem==1 寫回槽）、`a[i].push()` 複合接收者仍 unsup（M7）。距 noc→noc 定點仍需這批 + Identifier unsup 歸因。
+**誠實邊界**：`with-len` / `with-len-cap`（len=cap，直接索引）未放行——需額外助手；`[]byte` 未放行；str-vec 別名/clone、含控制流 push（mem==1 寫回槽）、`a[i].push()` 複合接收者仍 unsup（M7）。距 noc→noc 定點仍需這批 + Identifier unsup 歸因。
 
 ### ㉔ 2026-11-18 追記（再續）：unsup 歸因可信化——块上下文栈（s107）（**實作輪次**，HEAD `ca5156e0`+dirty）
 
@@ -6130,7 +6130,7 @@ stub 版 `drv.pkg-ll-cov('compiler/src/drv.no')` 產 569 條 `fn:Kind:construct`
 - 本輪**不降低** unsup 總量（+90 全在新程式碼自身），價值在於把「歸因列」從偽構造變成真實块種類——後續 Identifier 歸因必須建立在可信的量測上，否則會照着假數據做無效優化。
 - ⚠️ 歸因只到「最近的塊」粒度：`Identifier / CallExpression` 這類**葉子構造**仍不會單獨出現在 kind 列（它們的失敗歸到所在塊）。要拿到葉子級歸因，得在 `h2m-lower-expr` 等葉子入口也加 mark 記錄或另開一路「候選構造」日志——本輪未做。
 - 三條工具鏈缺陷都**不是**自舉缺口（是 `no` 的 codegen 側），記錄在 §s107 供 Go 側排期；自舉側的規避寫法已寫入上述字段注釋。
-- ⇒ DR-1 定點仍需：`with-len`/`with-cap-len` → `[]byte` 助手族 → str-vec clone/别名 → 可信歸因下的 Identifier 逐條歸因 → noc→noc 比對。
+- ⇒ DR-1 定點仍需：`with-len`/`with-len-cap` → `[]byte` 助手族 → str-vec clone/别名 → 可信歸因下的 Identifier 逐條歸因 → noc→noc 比對。
 
 ### ㉕ 2026-11-18 再續：葉子級 unsup 歸因——第二條日誌通道（s108）（**實作輪次**，HEAD `ca5156e0`+dirty）
 
@@ -6170,7 +6170,7 @@ stub 版 `drv.pkg-ll-cov('compiler/src/drv.no')` 產 569 條 `fn:Kind:construct`
 - 葉子通道記的是「mark 時刻的 `c.cur-k`」，即**最近一次進入的構造**。對 `h2m-lower-expr` 內的葉子失敗（`Identifier` / `CallExpression` / 字面量）精確；但少數路徑（如 `lower-let` 的 RHS 失敗、`lower-let` 入口已把 `cur-k` 改寫）會退化成 `UNKNOWN-KIND`（0）或容器 kind——本輪**不做精確化**，只提供「候選構造」視角，與 ㉔ 的誠實口徑一致。
 - `h2m-mark-at`（模組級簽名被拒）無葉子上下文，葉子通道退化為塊級同碼 `FunctionDefinition`——不是葉子粒度，但如實標記、保持兩通道等長。
 - 本輪**不降低** unsup 總量（9762 vs 9699，+63 全在工具鏈自身新增程式 + 新欄位），價值在於把「葉子構造」從不可見變成可逐條統計——為 ㉔ 點名的「Identifier 逐條歸因」提供可信measurement 基礎。
-- ⇒ DR-1 定點仍需：`with-len`/`with-cap-len` → `[]byte` 助手族 → str-vec clone/别名 → **基于本輪葉子通道的 Identifier 逐條歸因** → noc→noc 比對。
+- ⇒ DR-1 定點仍需：`with-len`/`with-len-cap` → `[]byte` 助手族 → str-vec clone/别名 → **基于本輪葉子通道的 Identifier 逐條歸因** → noc→noc 比對。
 
 ### ㉖ 2026-11-18 再續：Identifier 逐條歸因——失敗標識符名字旁路通道（s109）（**實作輪次**，HEAD `8c0bd201`+dirty）
 
@@ -6225,7 +6225,7 @@ stub 版 `drv.pkg-ll-cov('compiler/src/drv.no')` 產 569 條 `fn:Kind:construct`
   從無資訊量的標籤變成按名字可查的清單。
 - 三類名字中，模組名 607 + 常量 131 指向 §2.2.7／§2.2.8 的已知限制，**不是新語言能力缺口**；
   真正的自舉瓶頸是 1940 條普通局部名背後的 h2m-scan 槽登記遺漏——建議下一輪優先查這一類（按 `ps-parse-*` / `drv.pkg-ll` 的具體失敗名反推哪一類控制流／巢狀形狀沒進 scan），而非忙於 with-cap/len 等表層降級。
-- ⇒ DR-1 定點仍需：`with-len`/`with-cap-len` → `[]byte` 助手族 → str-vec clone/别名 → **h2m-scan 槽登記缺口（本輪定位）** → noc→noc 比對。
+- ⇒ DR-1 定點仍需：`with-len`/`with-len-cap` → `[]byte` 助手族 → str-vec clone/别名 → **h2m-scan 槽登記缺口（本輪定位）** → noc→noc 比對。
 
 ### ㉗ 2026-11-18 再續：h2m-scan 槽登記缺口治本——點號呼叫回值型別推斷（s110）（**實作輪次**，HEAD `8c0bd201`+dirty）
 
@@ -6290,7 +6290,7 @@ stub 版 `drv.pkg-ll-cov('compiler/src/drv.no')` 產 569 條 `fn:Kind:construct`
   （不變壞、也未改善）。這部分由降級側 `h2m-lower-expr` 的內建方法臂處理，非本輪範圍。
 - 2128 條下降是**記錄消失**（函式現在能產碼），不是掩蓋：`inc>0 ⇒ r=''` 保證仍有一條 unsup 的函式不產碼；
   7 個函式 unsup 歸零等於完整通過。唯一上升的 `ps-scan-union` 已逐條歸因為 gate 放行後的誠實暴露。
-- ⇒ 剩餘 unsup 7673 的主塊仍需：`[]byte` 助手族 → str-vec clone/别名 → `with-len`/`with-cap-len` →
+- ⇒ 剩餘 unsup 7673 的主塊仍需：`[]byte` 助手族 → str-vec clone/别名 → `with-len`/`with-len-cap` →
   **深層點號鏈 ty-of 對齊** → noc→noc 比對。本輪把 ㉖ 建議的「槽登記缺口」從定位推進到治本，
   且是 DR-1 軌上第一個**淨降低** unsup 的輪次。
 
@@ -10773,7 +10773,7 @@ MIR 只能在 `setfield` 時報導 `field "r" not found on "drv.bpctx"`。這正
   4 個函式改善，其中 `ps-q-esc` **全清**；助手**零 mark**，A/B 二進制級 11/11 SAME。
 - 剩餘 1509 的組成未變（切片／集合型別 + 值方法表 + 巢狀 block），§76 ④ 的判斷仍成立。
 - **下一步（未做，非本輪可畢）**：補 `to-bytes` 的值方法表（`h2m-ty-of` + `h2m-lower-expr`
-  兩臂），需 MIR op：str→[]byte 的 O(N) copy（可鏡像 `src/std/str.no:694` 的 `with-cap-len`
+  兩臂），需 MIR op：str→[]byte 的 O(N) copy（可鏡像 `src/std/str.no:694` 的 `with-len-cap`
   手作）。此為「新型別 / 新 op」量級，非單檔增量。
 - **未提交任何改動**。工作樹中 `compiler/src/h2m.no`（對 pre-s154 **+47 / −1**）與本文
   為本輪產物；`tmp/s157/pre/`（逆向還原的 baseline copies）與 `tmp/s157/k0/`
@@ -10949,7 +10949,7 @@ ID 通道減 6，且**只減不增**：`h2m-kind-cat:t1` ×3、`drv.bp-walk:done
 - 剩餘 1454 的組成：BlockStatement／SliceType／值方法表剩 `to-bytes／slice-bytes` +
   巢狀 block。原本「三塊」的判斷仍成立，但值方法表那塊已從 5 個缺口降到 2 個。
 - **下一步**：補 `to-bytes` 的值方法表（`h2m-ty-of` + `h2m-lower-expr` 兩臂），
-  需 MIR op：str→`[]byte` 的 O(N) copy（可鏡像 `src/std/str.no:694` 的 `with-cap-len` 手作）。
+  需 MIR op：str→`[]byte` 的 O(N) copy（可鏡像 `src/std/str.no:694` 的 `with-len-cap` 手作）。
   此為「新型別 / 新 op」量級，非單檔增量；做完再評估 `slice-bytes`（又要 RC，更貴）。
 - **未提交任何改動**。
 
@@ -11032,7 +11032,7 @@ ix-cp: 2
 `src/std/str.no:694` 的 `to-bytes` 是**新配置**：
 
 ```
-bs = []byte.with-cap-len(str.len-bytes(s), str.len-bytes(s))
+bs = []byte.with-len-cap(str.len-bytes(s), str.len-bytes(s))
 i = 0
 (n > 0) {
     bs[i] = u8::(str.byte(i))          ; 逐元 zext 成 i64 槽
@@ -11158,7 +11158,7 @@ str.slice-bytes = (start i64, end i64) (val str) {
 
     #{overflow=wrap}
     n = r-end - r-start
-    buf []byte = with-cap-len(n, n)
+    buf []byte = with-len-cap(n, n)
     i <- [0..n): {
         #{overflow=wrap}
         buf[i] = .byte(r-start + i)

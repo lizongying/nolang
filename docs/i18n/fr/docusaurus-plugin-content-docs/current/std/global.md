@@ -14,7 +14,7 @@ s str = with-cap(256); préalloue un str de 256 octets (len=0)
 v []i64 = with-cap(100); préalloue une tranche de 100 éléments (len=0)
 s str = with-len(10); str de longueur 10
 v []i64 = with-len(100); tranche de longueur 100
-v []i64 = with-cap-len(200, 100); tranche de capacité 200 et de longueur 100
+v []i64 = with-len-cap(100, 200); tranche de capacité 200 et de longueur 100
 
 ; Également appelables comme méthodes sur str/vec :
 s = ''.with-cap(256)

@@ -2160,7 +2160,7 @@ v []u8 = [1, 2, 3]; tableau de longueur variable avec type explicite
 ; Préallocation (évite les réallocations répétées)
 v = with-cap(100); len=0, cap=100 (indexation après push)
 v = with-len(100); len=100, cap=100 (indexation directe possible)
-v = with-cap-len(200, 100); len=100, cap=200 (espace réservé à la croissance)
+v = with-len-cap(100, 200); len=100, cap=200 (espace réservé à la croissance)
 ```
 
 **Tranche slice (vue, et non un type indépendant) :**
@@ -2552,7 +2552,7 @@ type.method-name = (params) (results) {
 ; Méthode str
 str.to-upper = () (out str) {
     n = .len-bytes()
-    b []byte = with-cap-len(n, n)
+    b []byte = with-len-cap(n, n)
     i <- [0..n): {
         c ?byte = .byte(i)
         v = c: {

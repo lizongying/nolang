@@ -1,5 +1,15 @@
 # 更新日誌
 
+## v0.4.72
+
+- feat(compiler): add option-aware vector element write and block match lowering
+- feat(compiler): support labeled break and continue statements
+- fix(compiler): fix len function, optional literal wrapping, and raw-cond support
+- refactor(builtin): rename with-cap-len to with-len-cap with (len, cap) argument order across std and downstream repos
+- fix(builtin): reject negative capacity and length in allocation builtins at compile time and runtime
+- docs: update with-cap-len references to with-len-cap across locale docs, skill modules, and glossary
+- test(checker): add compile-time negative allocation size diagnostic tests
+
 ## v0.4.71
 
 - chore(meta): bump compiler.version in all package manifests to v0.4.70

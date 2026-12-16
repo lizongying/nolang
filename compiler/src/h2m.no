@@ -6135,7 +6135,7 @@ h2m-lower-expr = (t ast, c h2m-ctx, sg h2m-sigs, n i64) (v i64) {
                             }
 
                             ; s159：str.to-bytes() —— O(N) 複製成【自有】[]byte（發 OP-STRTOBYTES）。
-                            ;   語義逐字鏡像 src/std/str.no:694：n = len-bytes；with-cap-len(n,n)
+                            ;   語義逐字鏡像 src/std/str.no:694：n = len-bytes；with-len-cap(n, n)
                             ;   後逐元 val[i] = byte(i)。helper @str_to_bytes 把每元寫進 i64 寬槽
                             ;   （stride 8，s136 口徑合併），故结果可直接被 @vec_get_i64 讀回。
                             ;   ⚠️ 結果 rc=1、自有緩衝 ⇒ h2m-rel-add 登記，作用域結束發 OP-VEC-FREE

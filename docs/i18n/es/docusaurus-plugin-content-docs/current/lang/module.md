@@ -88,7 +88,7 @@ La coherencia se mantiene también en las importaciones entre módulos:
 
 Los casos siguientes no requieren prefijo:
 
-### 1. Funciones globales (`with-cap` / `with-len` / `with-cap-len` / `print` / `eprint` / `format` / `exit`)
+### 1. Funciones globales (`with-cap` / `with-len` / `with-len-cap` / `print` / `eprint` / `format` / `exit`)
 
 Estas 7 funciones son intrínsecas globales del lenguaje y se pueden usar directamente, sin prefijo de módulo. Sus declaraciones en forma de comentario están recogidas en `std/global.no` para que los desarrolladores puedan consultarlas.
 
@@ -96,7 +96,7 @@ Estas 7 funciones son intrínsecas globales del lenguaje y se pueden usar direct
 
 - `with-cap(cap)` — crea una cadena o rebanada con la capacidad indicada (len=0); el tipo se infiere del lado izquierdo de la asignación.
 - `with-len(len)` — crea una cadena o rebanada con la longitud indicada.
-- `with-cap-len(cap, len)` — crea una cadena o rebanada con la capacidad y la longitud indicadas.
+- `with-len-cap(len, cap)` — crea una cadena o rebanada con la capacidad y la longitud indicadas.
 
 **Salida / formato:**
 
@@ -135,7 +135,7 @@ print('a={val}', val); a=42 42
 ; constructores de capacidad/longitud (sin prefijo)
 s str = with-cap(256); ✅ reserva un str de 256 bytes
 v []i64 = with-cap(100); ✅ reserva una rebanada de 100 elementos
-v []i64 = with-cap-len(200, 100); ✅ capacidad 200, longitud 100
+v []i64 = with-len-cap(100, 200); ✅ capacidad 200, longitud 100
 v []i64 = with-len(100); ✅ rebanada de longitud 100
 
 ; salida/formato (sin prefijo)

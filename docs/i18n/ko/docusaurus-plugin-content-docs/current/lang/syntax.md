@@ -2168,7 +2168,7 @@ v []u8 = [1, 2, 3]; 타입을 지정한 가변 길이 배열
 ; 預分配（避免反覆擴容）
 v = with-cap(100); len=0, cap=100（需 push 後索引）
 v = with-len(100); len=100, cap=100（可直接索引）
-v = with-cap-len(200, 100); len=100, cap=200（預留擴容空間）
+v = with-len-cap(100, 200); len=100, cap=200（預留擴容空間）
 ```
 
 **슬라이스 slice(뷰, 독립 타입이 아님):**
@@ -2562,7 +2562,7 @@ type.method-name = (params) (results) {
 ; str 方法
 str.to-upper = () (out str) {
     n = .len-bytes()
-    b []byte = with-cap-len(n, n)
+    b []byte = with-len-cap(n, n)
     i <- [0..n): {
         c ?byte = .byte(i)
         v = c: {

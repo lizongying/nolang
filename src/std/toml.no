@@ -86,7 +86,7 @@ entry-key = (e entry) (s str) {
 
     ; 2026-11-11：str 下標直寫已全域禁用 ⇒ []byte 緩衝承接（位元組保真；
     ; 這裡不能用 place-match —— 它對 str 是「碼點」閘門，非 ASCII 名稱會被截斷）。
-    sb []byte = with-cap-len(e.key-len, e.key-len)
+    sb []byte = with-len-cap(e.key-len, e.key-len)
     i <- [0..e.key-len): {
         sb[i] = e.key[i]: {
             ok -> it
@@ -111,7 +111,7 @@ entry-value = (e entry) (s str) {
 
     ; 2026-11-11：str 下標直寫已全域禁用 ⇒ []byte 緩衝承接（位元組保真；
     ; 這裡不能用 place-match —— 它對 str 是「碼點」閘門，非 ASCII 名稱會被截斷）。
-    sb []byte = with-cap-len(e.value-len, e.value-len)
+    sb []byte = with-len-cap(e.value-len, e.value-len)
     i <- [0..e.value-len): {
         sb[i] = e.value[i]: {
             ok -> it
@@ -173,7 +173,7 @@ table-name = (t table) (s str) {
 
     ; 2026-11-11：str 下標直寫已全域禁用 ⇒ []byte 緩衝承接（位元組保真；
     ; 這裡不能用 place-match —— 它對 str 是「碼點」閘門，非 ASCII 名稱會被截斷）。
-    sb []byte = with-cap-len(t.name-len, t.name-len)
+    sb []byte = with-len-cap(t.name-len, t.name-len)
     i <- [0..t.name-len): {
         sb[i] = t.name[i]: {
             ok -> it
@@ -198,7 +198,7 @@ array-name = (t array-table) (s str) {
 
     ; 2026-11-11：str 下標直寫已全域禁用 ⇒ []byte 緩衝承接（位元組保真；
     ; 這裡不能用 place-match —— 它對 str 是「碼點」閘門，非 ASCII 名稱會被截斷）。
-    sb []byte = with-cap-len(t.name-len, t.name-len)
+    sb []byte = with-len-cap(t.name-len, t.name-len)
     i <- [0..t.name-len): {
         sb[i] = t.name[i]: {
             ok -> it
@@ -481,7 +481,7 @@ unquote = (raw str) (value ?str) {
     }
 
     ; str 下標直寫自 2026-11-11 起全域禁用 ⇒ `[]byte` 緩衝 + 顯式計數器。
-    v-b []byte = with-cap-len(n, n)
+    v-b []byte = with-len-cap(n, n)
     j = 0
     i = 1
 

@@ -707,7 +707,7 @@ OP-STRCTNS = 107
 OP-STRIDX = 108
 
 ; s159：str.to-bytes() —— O(N) 複製成【新配置】的 []byte（與 s121 的零拷貝視圖 OP-STRBYTES 相對）。
-;   語義逐字鏡像 src/std/str.no:694：n = len-bytes()；with-cap-len(n, n) 後逐元 val[i] = byte(i)。
+;   語義逐字鏡像 src/std/str.no:694：n = len-bytes()；with-len-cap(n, n) 後逐元 val[i] = byte(i)。
 ;   ⚠️ 關鍵差異（也是本 op 存在的理由）：結果**擁有**自己的堆緩衝 ⇒ rc=1、cap=n>0，
 ;      必須由 h2m-rel-add 登記、作用域結束發 OP-VEC-FREE 歸還；這與 bytes() 的 cap==0
 ;      【借用標記】相反（見 cg-runtime-str-index 所在區塊的 B 段註解同源限制）。
@@ -716,7 +716,7 @@ OP-STRIDX = 108
 ;      故本 helper 必須寫出 n 個 8 位元組槽，每槽存 0..255 的元值，
 ;      方能被 @vec_get_i64（stride 8，見 cg-runtime-vec-get）正確讀回。
 ;   ⚠️ 與 Go 的差異：Go 後端無「to-bytes」原語——它是 std 函式（src/std/str.no:694），
-;      編譯為 with-cap-len + 下標寫入；noc 側無 OP-VECSET，故收斂成單一 helper。
+;      編譯為 with-len-cap + 下標寫入；noc 側無 OP-VECSET，故收斂成單一 helper。
 ; OP-STRTOBYTES：dst = vec 值 id（TY-VEC，落 %vc）；x = 接收者 str 值 id（TY-STR，落 %sv）；y 不用（0）。
 ;   發 call %vec @str_to_bytes(%str-long %sv<x>)。
 ; ⚠ op 碼接在既有最大碼 OP-STRIDX=108 之後（取 109），不重排既有碼。

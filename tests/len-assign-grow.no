@@ -19,7 +19,7 @@ b = bag{}
 b.s.len = 3
 
 ; str 下標寫已全域禁用；先用 []byte 緩衝逐位元組構造，再一次寫回欄位。
-s-b []byte = with-cap-len(3, 3)
+s-b []byte = with-len-cap(3, 3)
 s-b[0] = 97
 s-b[1] = 98
 s-b[2] = 99

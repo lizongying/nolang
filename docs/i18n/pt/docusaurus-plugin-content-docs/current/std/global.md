@@ -14,7 +14,7 @@ s str = with-cap(256); pré-aloca str de 256 bytes (len=0)
 v []i64 = with-cap(100); pré-aloca slice de 100 elementos (len=0)
 s str = with-len(10); str de comprimento 10
 v []i64 = with-len(100); slice de comprimento 100
-v []i64 = with-cap-len(200, 100); slice com capacidade 200 e comprimento 100
+v []i64 = with-len-cap(100, 200); slice com capacidade 200 e comprimento 100
 
 ; Também podem ser chamadas como métodos de str/vec：
 s = ''.with-cap(256)

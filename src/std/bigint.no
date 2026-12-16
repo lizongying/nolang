@@ -1351,7 +1351,7 @@ bigint.pretty = () (out str) {
 bigint.to-str = () (out str) {
 
     ; str 下標直寫已全域禁用（連 with-cap 豁免也取消）⇒ []byte 上界緩衝承接。
-    ob []byte = with-cap-len(256, 256)
+    ob []byte = with-len-cap(256, 256)
     z = .is-zero()
     z -> {
         ob[0] = 48
@@ -1524,7 +1524,7 @@ bigint.to-i64 = () (v ?i64) {
 bigint.to-hex = () (out str) {
 
     ; str 下標直寫已全域禁用（連 with-cap 豁免也取消）⇒ []byte 上界緩衝承接。
-    ob []byte = with-cap-len(256, 256)
+    ob []byte = with-len-cap(256, 256)
     z = .is-zero()
     z -> {
         ob[0] = 48

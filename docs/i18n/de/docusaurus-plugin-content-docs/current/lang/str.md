@@ -297,7 +297,7 @@ v = s.to-f64(); 回傳 ?f64
 ## Schreiben per Index deaktiviert (`str` 2026-11-11 / `txt` 2026-11-12)
 
 > **`s[i] = v` ist der Kompilierfehler `idxwrite`**, ohne Ausnahme für die drei Basen
-> `with-cap` / `with-len` / `with-cap-len`. **Auch `t[i] = c` bei `txt` ist deaktiviert** (Grund siehe unten).
+> `with-cap` / `with-len` / `with-len-cap`. **Auch `t[i] = c` bei `txt` ist deaktiviert** (Grund siehe unten).
 >
 > Der Grund bei `str`: Es war die einzige Quelle für „Schreiben hinter das Ende eines allokierten Puffers" — ein Puffer mit len=0 wuchs durch direkte Stores, und Schreiben bei `i >= cap` trat aus dem allokierten Bereich heraus. Die Wachstumsgarde `ensureStrLongBuffer` im Codegen existierte genau dafür; nach dem Verbot direkter Stores ist sie für Benutzercode nicht mehr erreichbar und bleibt nur noch als defensiver Code.
 >
@@ -307,7 +307,7 @@ Vier weiterhin zulässige Schreibweisen:
 
 ```no
 ; ① 逐位元組「構造」：[]byte 緩衝承接，收尾整體轉回 str
-b []byte = with-cap-len(n, n)
+b []byte = with-len-cap(n, n)
 b[0] = 48
 b[i] = src.byte(i): {
     ok -> it
@@ -371,7 +371,7 @@ u.push-str('');    ''（空源不改變任何東西，也不分配）
 
 ## Vorausweisung (eingebaute Syntax)
 
-Über die drei eingebauten Syntaxformen `with-cap`, `with-len` und `with-cap-len` kann Heap-Speicher vorab reserviert werden, um wiederholte Reallokationen bei späteren `push`-Operationen zu vermeiden:
+Über die drei eingebauten Syntaxformen `with-cap`, `with-len` und `with-len-cap` kann Heap-Speicher vorab reserviert werden, um wiederholte Reallokationen bei späteren `push`-Operationen zu vermeiden:
 
 ```no
 ; with-cap(cap)：配置 cap 容量，len=0（需 push 後才能索引）
@@ -380,21 +380,21 @@ s = with-cap(256); str，len=0, cap=256
 ; with-len(len)：配置 len 容量，len=cap（可直接索引讀）
 s = with-len(128); str，len=128, cap=128
 
-; with-cap-len(cap, len)：同時指定容量與長度，適合「預留成長空間」場景
-s = with-cap-len(512, 64); str，len=64, cap=512
+; with-len-cap(len, cap)：同時指定容量與長度，適合「預留成長空間」場景
+s = with-len-cap(64, 512); str，len=64, cap=512
 ```
 
 | Eingebaute Syntax | Parameter | len | cap | Anwendungsfall |
 |---|---|---|---|---|
 | `with-cap(cap)` | 1 | 0 | cap | Nur Obergrenze bekannt, Länge wächst per push |
 | `with-len(len)` | 1 | len | len | Feste Länge, direkter Index-Lesezugriff |
-| `with-cap-len(cap, len)` | 2 | len | cap | Initiale Länge bekannt und Expansionsspielraum nötig |
+| `with-len-cap(len, cap)` | 2 | len | cap | Initiale Länge bekannt und Expansionsspielraum nötig |
 
 > Die Parameter und die Rückgabewerte von `s.cap()` / `s.len-bytes()` sind allesamt **`i64`** (öffentliche API unverändert), intern speichert der Descriptor len / cap jedoch als **`u32`**. Der Aufrufer sieht weiterhin 64-Bit-Werte, die Umwandlung erfolgt im Compiler an der Descriptor-Grenze;
 > siehe〈Internes Layout und öffentliche API〉. Auch Feldzuweisungen wie `s.len = n` / `s.cap = n` laufen über diese Grenze und überschreiben daher keine benachbarten Header-Felder.
 
 > ⚠️ **Ein `str`-Puffer erlaubt grundsätzlich keinen direkten Index-Store** (seit 2026-11-11, und `with-cap`-Basen sind ebenfalls nicht mehr ausgenommen).
 > Die `idxwrite`-Ausnahme für with-cap gilt jetzt nur noch für **`[]byte` / `[]T` / feste Arrays**: Deren len=0-Puffer wachsen weiterhin über `buf[i] = b`, es gibt keine gleichwertige Alternativschreibweise. Für `str` weiche auf einen `[]byte`-Puffer + `to-str()` aus (siehe Abschnitt „Schreiben per Index deaktiviert").
-> Bei `with-len(n)` / `with-cap-len(cap, len)` ist die Länge bereits vorhanden; **Schreiben erfordert Place-Match `buf[i]: { ok -> it = v / -> _ }` oder `buf[i] ?= v`** — wie bei jedem anderen Container ist ein direkter Store der Kompilierfehler `idxwrite`. (Seit 2026-11-10 ist `with-len` nicht mehr ausgenommen.)
+> Bei `with-len(n)` / `with-len-cap(len, cap)` ist die Länge bereits vorhanden; **Schreiben erfordert Place-Match `buf[i]: { ok -> it = v / -> _ }` oder `buf[i] ?= v`** — wie bei jedem anderen Container ist ein direkter Store der Kompilierfehler `idxwrite`. (Seit 2026-11-10 ist `with-len` nicht mehr ausgenommen.)
 
 > **Typinferenz**: Der Ergebnistyp der drei eingebauten Syntaxformen wird aus der linken Seite der Zuweisung inferiert; sie können für `str` oder `[]T`-Slices verwendet werden.

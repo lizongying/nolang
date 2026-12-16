@@ -31,8 +31,8 @@ b []byte = with-len(4)
 b.truncate(2)
 
 ; merged from tests/with-cap-more.no
-; tests/with-cap-more.no — consolidated with-cap / with-cap-len fragments
-; from: tests/with-cap.no, tests/with-cap-len.no
+; tests/with-cap-more.no — consolidated with-cap / with-len-cap fragments
+; from: tests/with-cap.no, tests/with-len-cap.no
 ...
 
 ; with-cap
@@ -75,8 +75,8 @@ print('done')
 
 print('---')
 
-; with-cap-len (v/s renamed to wlv/wls to avoid clash with with-cap)
-wlv []i64 = with-cap-len(200, 100)
+; with-len-cap (v/s renamed to wlv/wls to avoid clash with with-cap)
+wlv []i64 = with-len-cap(100, 200)
 wlv.len() == 100 -> print(1)
 wlv.cap == 200 -> print(2)
 
@@ -86,9 +86,9 @@ wlv[50] == 42 -> print(3)
 wlv.push(99)
 wlv.len() == 101 -> print(4)
 
-wls str = with-cap-len(256, 10)
+wls str = with-len-cap(10, 256)
 wls.len() == 10 -> print(5)
 
-v2 []i64 = with-cap-len(100, 100)
+v2 []i64 = with-len-cap(100, 100)
 v2.len() == 100 -> print(6)
 v2.cap == 100 -> print(7)

@@ -667,7 +667,7 @@ g = (v []i64) (out i64) {
 			name: "guard_fact_dropped_when_container_rebound",
 			src: `f = (n i64) (v []i64, res i64) {
     n < 0 || n >= v.len() -> return
-    v = with-cap-len(0, 0)
+    v = with-len-cap(0, 0)
     res = v[n]
 }`,
 			want: 0,
@@ -678,7 +678,7 @@ g = (v []i64) (out i64) {
 			name: "guard_len_lower_dropped_when_container_rebound",
 			src: `f = () (v []i64, res i64) {
     v.len() <= 1 -> return
-    v = with-cap-len(0, 0)
+    v = with-len-cap(0, 0)
     i <- [1..v.len()): { res = v[i] }
 }`,
 			want: 0,

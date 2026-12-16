@@ -78,7 +78,7 @@ pem.encode = (label str, data []byte) (out str) {
     #{overflow=wrap}
     total = total + footer.len-bytes() + 1
 
-    out-b []byte = with-cap-len(total, total)
+    out-b []byte = with-len-cap(total, total)
     pos = 0
 
     ; 寫入 header
@@ -240,7 +240,7 @@ pem.decode = (pem-str str) (result ?block) {
     ; 提取 Base64 資料（去除換行符）
     ; str 下標直寫已全域禁用（連 with-cap 豁免也取消）⇒ 用 []byte 緩衝承接位元組。
     #{overflow=wrap}
-    b64-buf []byte = with-cap-len(end-pos - b64-start, end-pos - b64-start)
+    b64-buf []byte = with-len-cap(end-pos - b64-start, end-pos - b64-start)
     dst = 0
     i <- [b64-start..end-pos): {
         c = pem-str.byte(i)

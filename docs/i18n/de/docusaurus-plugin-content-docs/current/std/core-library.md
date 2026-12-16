@@ -79,7 +79,7 @@ c.to-str(); Unicode → 字串（UTF-8，方法）
 ### str — Zeichenkettenoperationen
 
 Der `str`-Descriptor ist `{ u32 len, u32 cap, i8* data }` (16 Bytes auf 64-Bit), aber
-`s.len()` / `s.len-bytes()` / `s.cap()` sowie die Parameter und Rückgabewerte von `with-cap` / `with-len` / `with-cap-len`
+`s.len()` / `s.len-bytes()` / `s.cap()` sowie die Parameter und Rückgabewerte von `with-cap` / `with-len` / `with-len-cap`
 **bleiben durchgängig `i64`**: Die Umwandlung u32 ↔ i64 führt der Compiler an der Descriptor-Grenze durch.
 Siehe [Zeichenketten: internes Layout und öffentliche API](../lang/str.md). `txt` ist von dieser Änderung nicht betroffen.
 
@@ -124,7 +124,7 @@ ok = s.empty()                ; 是否為空
 s.clear()                     ; 清空（len=0，原地修改）
 s = with-cap(cap)            ; 內建語法：建立指定容量的新字串（len=0）
 s = with-len(len)            ; 內建語法：建立指定長度的字串（len=cap）
-s = with-cap-len(cap, len)   ; 內建語法：建立指定容量和長度的字串
+s = with-len-cap(len, cap)   ; 內建語法：建立指定容量和長度的字串
 parts = s.split(sep)          ; 用分隔符分割（返回 []str，方法）
 out = ss.join(sep)            ; []str 用分隔符連接（方法）
 ```
@@ -260,7 +260,7 @@ n = []t.len()                  ; 長度
 []t.clear()                     ; 清空（len=0，cap/data 不變）
 v = with-cap(cap)             ; 內建語法：建立指定容量的新切片（len=0）
 v = with-len(len)             ; 內建語法：建立指定長度的切片（len=cap）
-v = with-cap-len(cap, len)    ; 內建語法：建立指定容量和長度的切片
+v = with-len-cap(len, cap)    ; 內建語法：建立指定容量和長度的切片
 val, new-n = []t.pop()         ; 彈出
 found = []t.contains(n, val)   ; 是否包含（n 為長度）
 []t.reverse(n)                  ; 反轉前 n 個元素

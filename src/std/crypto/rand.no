@@ -39,7 +39,7 @@ rand-str = (state i64, n i64) (s str) {
 
     ; 2026-11-11：str 下標直寫已全域禁用 ⇒ 用 []byte 緩衝承接，收尾整體轉回 str。
     ; （這裡不能用 place-match：它對 str 是「碼點」閘門，不保證位元組保真。）
-    sb []byte = with-cap-len(n, n)
+    sb []byte = with-len-cap(n, n)
     i <- [0..n): {
         r = 0
         state, r = rand(state)

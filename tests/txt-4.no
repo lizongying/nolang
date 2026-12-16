@@ -14,7 +14,7 @@
     ; 該內建已於 2026-11-11 私有化為 `_set-byte`（僅 std 可用）⇒ 改用 []byte
     ; 緩衝承接位元組，收尾用 txt.from-bytes 一次拷入（超過 255 位元組自動截斷，
     ; 長度由 from-bytes 依實際位元組數設定，與原本的 `out.len = pos` 等價）。
-    ob []byte = with-cap-len(cap-b, cap-b)
+    ob []byte = with-len-cap(cap-b, cap-b)
     pos = 0
     i <- [0..n): {
         i > 0 -> {

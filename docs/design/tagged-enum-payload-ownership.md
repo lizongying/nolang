@@ -1048,7 +1048,7 @@ b []byte = with-len(4)     ; HEAD: SIGSEGV（rc=139），v0.3.5 / 4ed84631 / d40
 方法名。
 
 ⚠️ **2026-09-25 更正 —— HEAD 的修法是不完整的。** 提交進 HEAD（`74881011`）的是**窄名單**
-`lhsInferredBuiltins`，只列了 `with-len`／`with-cap`／`with-cap-len`（＋ `vec.` 前綴）。
+`lhsInferredBuiltins`，只列了 `with-len`／`with-cap`／`with-len-cap`（＋ `vec.` 前綴）。
 它**擋不住所有案例**：實測 464 檔 golden 在乾淨 HEAD 上仍有 **7 檔 `REGRESS`**——
 `tests/{aes-vectors, fs-error-complete, fs-struct, open-perm, open-read, open-write, std-hash}.no`。
 

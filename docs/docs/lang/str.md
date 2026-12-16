@@ -304,7 +304,7 @@ v = s.to-f64(); 回傳 ?f64
 
 ## 下標寫入已禁用（`str` 2026-11-11 / `txt` 2026-11-12）
 
-> **`s[i] = v` 是編譯錯誤 `idxwrite`**，`with-cap` / `with-len` / `with-cap-len`
+> **`s[i] = v` 是編譯錯誤 `idxwrite`**，`with-cap` / `with-len` / `with-len-cap`
 > 三種基底一律不例外。**`txt` 的 `t[i] = c` 同樣禁用**（理由見下）。
 >
 > `str` 的原因：它是「越界寫入已配置緩衝區之外」的唯一來源 —— len=0 的緩衝靠直寫增長，
@@ -319,7 +319,7 @@ v = s.to-f64(); 回傳 ?f64
 
 ```no
 ; ① 逐位元組「構造」：[]byte 緩衝承接，收尾整體轉回 str
-b []byte = with-cap-len(n, n)
+b []byte = with-len-cap(n, n)
 b[0] = 48
 b[i] = src.byte(i): {
     ok -> it
@@ -395,7 +395,7 @@ u.push-str('');    ''（空源不改變任何東西，也不分配）
 
 ## 預分配（內建語法）
 
-透過 `with-cap`、`with-len`、`with-cap-len` 三個內建語法可預先分配堆記憶體，避免後續 `push` 觸發反覆擴容：
+透過 `with-cap`、`with-len`、`with-len-cap` 三個內建語法可預先分配堆記憶體，避免後續 `push` 觸發反覆擴容：
 
 ```no
 ; with-cap(cap)：配置 cap 容量，len=0（需 push 後才能索引）
@@ -404,15 +404,15 @@ s = with-cap(256); str，len=0, cap=256
 ; with-len(len)：配置 len 容量，len=cap（可直接索引讀）
 s = with-len(128); str，len=128, cap=128
 
-; with-cap-len(cap, len)：同時指定容量與長度，適合「預留成長空間」場景
-s = with-cap-len(512, 64); str，len=64, cap=512
+; with-len-cap(len, cap)：同時指定容量與長度，適合「預留成長空間」場景
+s = with-len-cap(64, 512); str，len=64, cap=512
 ```
 
 | 內建語法 | 參數 | len | cap | 適用場景 |
 |---|---|---|---|---|
 | `with-cap(cap)` | 1 | 0 | cap | 只知道上限，長度由 push 增長 |
 | `with-len(len)` | 1 | len | len | 固定長度，可直接索引讀 |
-| `with-cap-len(cap, len)` | 2 | len | cap | 已知初始長度且需預留擴容空間 |
+| `with-len-cap(len, cap)` | 2 | len | cap | 已知初始長度且需預留擴容空間 |
 
 ### 初始化範圍：只保證 `[0, len)`
 
@@ -421,7 +421,7 @@ s = with-cap-len(512, 64); str，len=64, cap=512
 | 內建語法 | `[0, len)` | `[len, cap)` |
 |---|---|---|
 | `with-len(n)` | 清零（`len = n`） | 不存在（`cap == len`） |
-| `with-cap-len(c, l)` | 清零（`len = l`） | **不處理**，內容未定義 |
+| `with-len-cap(l, c)` | 清零（`len = l`） | **不處理**，內容未定義 |
 | `with-cap(n)` | 不存在（`len == 0`） | **不處理**，內容未定義 |
 
 換句話說：**能讀到的位置一定是 0**，`[len, cap)` 只是尚未使用的空間，`malloc` 給什麼就是
@@ -455,7 +455,7 @@ print(v.len(), v[3])    ; 4 7
 > `idxwrite` 的 with-cap 豁免現在只服務 **`[]byte` / `[]T` / 固定陣列**：它們的 len=0
 > 緩衝仍靠 `buf[i] = b` 增長長度，沒有等價替代寫法。`str` 請改走 `[]byte` 緩衝 +
 > `to-str()`（見〈下標寫入已禁用〉一節）。
-> `with-len(n)` / `with-cap-len(cap, len)` 的 len 已就位，**寫入須 place-match
+> `with-len(n)` / `with-len-cap(len, cap)` 的 len 已就位，**寫入須 place-match
 > `buf[i]: { ok -> it = v / -> _ }` 或 `buf[i] ?= v`**——與任何其他容器同罪，直寫是
 > 編譯錯誤 `idxwrite`。（2026-11-10 起 `with-len` 不再豁免。）
 

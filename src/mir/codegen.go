@@ -20681,9 +20681,38 @@ func (c *codegen) emitBuiltin(f *Function, inst *Inst, bm *builtin.BuiltinMethod
 	}
 }
 
-// emitBuiltinAlloc lowers with-cap/with-len/with-cap-len: heap allocation builtins
+// emitAllocSizeGuard emits an inline runtime check: if the i64 size operand is
+// negative, trap. Used by the allocation builtins to reject negative cap/len
+// that could not be folded at compile time (a variable, an option payload, ...).
+// @llvm.trap() is declared unconditionally in the runtime prelude. Branching to
+// a dedicated block (rather than a select) keeps the common path a single icmp.
+func (c *codegen) emitAllocSizeGuard(size string) {
+	c.loadSeq++
+	neg := fmt.Sprintf("%%wcln.%d", c.loadSeq)
+	c.loadSeq++
+	okL := fmt.Sprintf("wclok.%d", c.loadSeq)
+	c.loadSeq++
+	badL := fmt.Sprintf("wclbad.%d", c.loadSeq)
+	fmt.Fprintf(c.sb, "  %s = icmp slt i64 %s, 0\n", neg, size)
+	fmt.Fprintf(c.sb, "  br i1 %s, label %%%s, label %%%s\n", neg, badL, okL)
+	fmt.Fprintf(c.sb, "%s:\n", badL)
+	c.sb.WriteString("  call void @llvm.trap()\n")
+	c.sb.WriteString("  unreachable\n")
+	fmt.Fprintf(c.sb, "%s:\n", okL)
+}
+
+// emitBuiltinAlloc lowers with-cap/with-len/with-len-cap: heap allocation builtins
 // that build a %vec or %str-long by-value (data = malloc(cap*stride)). The result
 // type (inst.Dst) selects the element stride: 8 for %vec, 1 for %str-long.
+//
+// Argument order is decided by the forward spelling:
+//   with-cap(n)         -> cap=n,            len=0
+//   with-len(n)         -> cap=n,            len=n
+//   with-len-cap(l, c)  -> cap=c (Args[1]),  len=l (Args[0])  [the global bare builtin]
+//   with-cap-len(c, l)  -> cap=c (Args[0]),  len=l (Args[1])  [legacy vec-method forward]
+// The vec method `vec.with-len-cap` keeps its legacy ForwardFunc "with-cap-len"
+// and its pre-existing (cap, len) handling; only the renamed global bare builtin
+// "with-len-cap" adopts the (len, cap) order shared by the str/vec method forms.
 func (c *codegen) emitBuiltinAlloc(inst *Inst, ff string) error {
 	lt, _ := c.ptype(inst.Dst)
 	slot := c.valSlot[inst.Dst]
@@ -20701,8 +20730,18 @@ func (c *codegen) emitBuiltinAlloc(inst *Inst, ff string) error {
 	// defined as `%option`, which opt-verify rejects ("defined with type
 	// '%option' but expected 'i64'"). Peel the scalar payload first, mirroring
 	// emitArith's operand unwrap.
-	capT, capRaw := c.loadVal(inst.Args[0])
-	_, capV := c.unwrapOptionOperand(inst.Args[0], capT, capRaw, "i64")
+	// Global with-len-cap takes (len, cap): cap is the SECOND argument. All other
+	// spellings keep cap in the first slot (with-cap/with-len are single-arg;
+	// the legacy vec-method forward with-cap-len is (cap, len)).
+	capIdx := 0
+	if ff == "with-len-cap" {
+		capIdx = 1
+		if len(inst.Args) < 2 {
+			return c.failAbort(inst, codegenTraceID, "builtin %s expects (len, cap)", ff)
+		}
+	}
+	capT, capRaw := c.loadVal(inst.Args[capIdx])
+	_, capV := c.unwrapOptionOperand(inst.Args[capIdx], capT, capRaw, "i64")
 	// `ch chan[i64] = with-cap(8)`: the destination is a CHANNEL handle, not a
 	// str/vec header, so the capacity argument means "ring slots" — not bytes.
 	// Only with-cap makes sense (with-len would promise elements that do not
@@ -20720,13 +20759,29 @@ func (c *codegen) emitBuiltinAlloc(inst *Inst, ff string) error {
 		lenV = "0"
 	case "with-len":
 		lenV = capV
+	case "with-len-cap":
+		// (len, cap): len is the FIRST argument, cap was taken from Args[1].
+		lenT, lenRaw := c.loadVal(inst.Args[0])
+		_, lenV = c.unwrapOptionOperand(inst.Args[0], lenT, lenRaw, "i64")
 	case "with-cap-len":
+		// Legacy vec-method forward: (cap, len), cap already from Args[0].
 		if len(inst.Args) > 1 {
 			lenT, lenRaw := c.loadVal(inst.Args[1])
 			_, lenV = c.unwrapOptionOperand(inst.Args[1], lenT, lenRaw, "i64")
 		} else {
 			lenV = capV
 		}
+	}
+	// Reject negative cap/len at runtime. A negative size reaching here either
+	// comes from a variable the compiler could not fold (compile-time diagnostics
+	// cover literal/constant args), or from option unwrapping. Without this guard
+	// the negative i64 is stored into a u32 header field and later zero-extended,
+	// turning `with-len-cap(-1, 8)` into len=4294967295 — a heap-overrun hazard.
+	// Emit an explicit branch to @llvm.trap() (declared unconditionally in the
+	// runtime prelude) so the failure is loud rather than silent corruption.
+	c.emitAllocSizeGuard(capV)
+	if lenV != "0" && lenV != capV {
+		c.emitAllocSizeGuard(lenV)
 	}
 	// The backing store holds ELEMENT-sized slots, so the stride comes from the
 	// destination's own element type ([]str -> 16-byte %str-long, []?i64 ->
@@ -20767,7 +20822,7 @@ func (c *codegen) emitBuiltinAlloc(inst *Inst, ff string) error {
 	//
 	// ONE RULE, three spellings (no special cases):
 	//   with-len(n)        -> len = n, zero [0, n)
-	//   with-cap-len(c, l) -> len = l, zero [0, l)
+	//   with-len-cap(l, c) -> len = l, zero [0, l)
 	//   with-cap(n)        -> len = 0, zero nothing at all
 	//
 	// WHY [0, len) AND NOT [0, cap): a slot has to be a defined empty value when
@@ -20784,9 +20839,9 @@ func (c *codegen) emitBuiltinAlloc(inst *Inst, ff string) error {
 	//   - so that a slot nobody initialised can still not be dropped, the drop in
 	//     emitIndexStore is guarded on the slot being live.
 	//
-	// The clamp against the allocation size keeps `with-cap-len(2, 100)` — a
+	// The clamp against the allocation size keeps `with-len-cap(100, 2)` — a
 	// len > cap misuse — from turning into a heap overwrite. It folds away
-	// whenever lenV == capV, which is every with-len and every with-cap-len(n, n).
+	// whenever lenV == capV, which is every with-len and every with-len-cap(n, n).
 	if lenV != "0" {
 		zStr := lenV
 		if lt != "%str-long" {

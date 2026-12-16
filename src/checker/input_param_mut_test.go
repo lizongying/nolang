@@ -134,7 +134,7 @@ func TestInputParamMutDiagnosticHasFix(t *testing.T) {
 		t.Fatal("expected a violation")
 	}
 	msg := inputParamMutMessage(vs[0])
-	for _, frag := range []string{"read-only", "output parameter", "with-cap-len", "(self)"} {
+	for _, frag := range []string{"read-only", "output parameter", "with-len-cap", "(self)"} {
 		if !strings.Contains(msg, frag) {
 			t.Errorf("diagnostic missing %q: %s", frag, msg)
 		}

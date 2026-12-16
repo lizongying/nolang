@@ -67,7 +67,7 @@ mysql-read-exact = (fd fd, n i64) (data str, ok bool) {
     ; 注意 place-match `s[i]: { ok -> it = v }` 不能替代本處的「邊寫邊增長」：
     ; 它以讀取作閘門，i >= len 時整條寫入靜默跳過，不會增長緩衝。
     space = ' '
-    data-b []byte = with-cap-len(n, n)
+    data-b []byte = with-len-cap(n, n)
     tmp = space.repeat(MYSQL-RECV-BUF)
 
     total = 0
@@ -164,7 +164,7 @@ mysql-pkt-send = (fd fd, seq i64, payload str, payload-len i64) (ok bool) {
 
     ; 建構標頭：3 位元組 LE 長度 + 1 位元組序號
     ; str 下標直寫已全域禁用 ⇒ 用 []byte 承接位元組，收尾整體轉回 str。
-    hdr-b []byte = with-cap-len(4, 4)
+    hdr-b []byte = with-len-cap(4, 4)
     hdr-b[0] = payload-len & 255
     hdr-b[1] = (payload-len >> 8) & 255
     hdr-b[2] = (payload-len >> 16) & 255
@@ -825,7 +825,7 @@ open = (dsn str) (d db-mysql) {
 
     ; resp 是逐位元組填充的協議緩衝（不是碼點串）。str 下標直寫自 2026-11-11 起全域禁用
     ; （連 with-cap 基底也不再豁免 idxwrite）⇒ 用 []byte 承接位元組，發送前按 wpos 整體轉回 str。
-    resp-b []byte = with-cap-len(512, 512)
+    resp-b []byte = with-len-cap(512, 512)
     wpos = 0
 
     ; Capabilities (4 bytes LE)
@@ -1106,7 +1106,7 @@ db-mysql.close = () (self, ok bool) {
         .connected -> {
 
             ; 發送 COM_QUIT 封包（str 下標直寫已全域禁用 ⇒ []byte 承接後整體轉 str）
-            quit-b []byte = with-cap-len(1, 1)
+            quit-b []byte = with-len-cap(1, 1)
             quit-b[0] = COM-QUIT
             quit-payload = quit-b.to-str(): {
                 ok -> it
@@ -1133,7 +1133,7 @@ db-mysql.exec = (sql str) (self, r sql.result) {
     ; str 下標直寫自 2026-11-11 起全域禁用 ⇒ 用 []byte 承接位元組，
     ; 發送前按 payload-len 把實際長度整體轉回 str。
     #{overflow=wrap}
-    payload-b []byte = with-cap-len(sql.len-bytes() + 1, sql.len-bytes() + 1)
+    payload-b []byte = with-len-cap(sql.len-bytes() + 1, sql.len-bytes() + 1)
     payload-b[0] = COM-QUERY
     i = 0
     (i < sql.len-bytes()) {
@@ -1207,7 +1207,7 @@ db-mysql.query = (sql str) (self, rs rows-mysql) {
     ; str 下標直寫自 2026-11-11 起全域禁用 ⇒ 用 []byte 承接位元組，
     ; 發送前按 payload-len 把實際長度整體轉回 str。
     #{overflow=wrap}
-    payload-b []byte = with-cap-len(sql.len-bytes() + 1, sql.len-bytes() + 1)
+    payload-b []byte = with-len-cap(sql.len-bytes() + 1, sql.len-bytes() + 1)
     payload-b[0] = COM-QUERY
     i = 0
     (i < sql.len-bytes()) {
@@ -1725,7 +1725,7 @@ stmt-mysql.exec = () (r sql.result) {
     ; str 下標直寫自 2026-11-11 起全域禁用 ⇒ 用 []byte 承接位元組，
     ; 發送前按 payload-len 把實際長度整體轉回 str。
     #{overflow=wrap}
-    payload-b []byte = with-cap-len(.bound.len-bytes() + 1, .bound.len-bytes() + 1)
+    payload-b []byte = with-len-cap(.bound.len-bytes() + 1, .bound.len-bytes() + 1)
     payload-b[0] = COM-QUERY
     i = 0
     (i < .bound.len-bytes()) {
@@ -1797,7 +1797,7 @@ stmt-mysql.query = () (rs rows-mysql) {
     ; str 下標直寫自 2026-11-11 起全域禁用 ⇒ 用 []byte 承接位元組，
     ; 發送前按 payload-len 把實際長度整體轉回 str。
     #{overflow=wrap}
-    payload-b []byte = with-cap-len(.bound.len-bytes() + 1, .bound.len-bytes() + 1)
+    payload-b []byte = with-len-cap(.bound.len-bytes() + 1, .bound.len-bytes() + 1)
     payload-b[0] = COM-QUERY
     i = 0
     (i < .bound.len-bytes()) {

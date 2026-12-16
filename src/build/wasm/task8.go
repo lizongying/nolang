@@ -83,7 +83,7 @@ func (g *Generator) inferKind(expr parser.Expression) ValKind {
 		}
 		if ident, ok := e.Function.(*parser.Identifier); ok {
 			switch ident.Value {
-			case "with-cap", "with-len", "with-cap-len":
+			case "with-cap", "with-len", "with-len-cap":
 				return KindVec
 			}
 		}
@@ -812,9 +812,10 @@ func (g *Generator) emitVecLiteral(sb *bytes.Buffer, sl *parser.SliceLiteral) Va
 	return I32
 }
 
-// emitWithCap 發射 with-cap(n) / with-len(n) / with-cap-len(cap, len) 內建。
+// emitWithCap 發射 with-cap(n) / with-len(n) / with-len-cap(len, cap) 內建。
+// name 參數在雙引數情形固定傳 "with-cap-len"（emitWithCap 的內部標籤）。
 // 建立一個空 vec 描述符，配置 cap*8 byte 的 data 緩衝。
-// stackIn: [n: i32] for with-cap/with-len; [cap: i32, len: i32] for with-cap-len。
+// stackIn: [n: i32] for with-cap/with-len; [cap: i32, len: i32] for the 2-arg form。
 // 回傳 I32（描述符指標）。
 func (g *Generator) emitWithCap(sb *bytes.Buffer, name string, argc int) ValType {
 	descIdx := g.addLocal("$wc.desc", I32)
@@ -823,7 +824,7 @@ func (g *Generator) emitWithCap(sb *bytes.Buffer, name string, argc int) ValType
 	lenIdx := g.addLocal("$wc.len", I32)
 
 	if argc == 2 {
-		// with-cap-len(cap, len): stack = [cap, len]
+		// with-len-cap(len, cap): caller pushed cap first → stack = [cap, len]
 		sb.WriteByte(OpLocalSet)
 		writeU32LEB(sb, uint32(lenIdx))
 		sb.WriteByte(OpLocalSet)

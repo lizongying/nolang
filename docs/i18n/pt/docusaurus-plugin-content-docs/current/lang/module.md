@@ -88,7 +88,7 @@ Mantém a mesma convenção ao importar entre módulos:
 
 Os seguintes casos não precisam de prefixo:
 
-### 1. Funções globais (`with-cap` / `with-len` / `with-cap-len` / `print` / `eprint` / `format` / `exit`)
+### 1. Funções globais (`with-cap` / `with-len` / `with-len-cap` / `print` / `eprint` / `format` / `exit`)
 
 Estas 7 funções são incorporações globais ao nível da linguagem e podem ser usadas diretamente, sem prefixo de módulo. As suas declarações de comentário estão centralizadas em `std/global.no`, para fácil consulta.
 
@@ -96,7 +96,7 @@ Estas 7 funções são incorporações globais ao nível da linguagem e podem se
 
 - `with-cap(cap)` — cria uma string ou slice com a capacidade especificada (len=0), com o tipo inferido a partir do lado esquerdo da atribuição
 - `with-len(len)` — cria uma string ou slice com o comprimento especificado
-- `with-cap-len(cap, len)` — cria uma string ou slice com a capacidade e o comprimento especificados
+- `with-len-cap(len, cap)` — cria uma string ou slice com a capacidade e o comprimento especificados
 
 **Saída/formatação:**
 
@@ -135,7 +135,7 @@ print('a={val}', val); a=42 42
 ; Construtores de capacidade/comprimento (sem prefixo)
 s str = with-cap(256); ✅ pré-aloca 256 bytes para str
 v []i64 = with-cap(100); ✅ pré-aloca 100 elementos para o slice
-v []i64 = with-cap-len(200, 100); ✅ capacidade 200, comprimento 100
+v []i64 = with-len-cap(100, 200); ✅ capacidade 200, comprimento 100
 v []i64 = with-len(100); ✅ slice de comprimento 100
 
 ; Saída/formatação (sem prefixo)

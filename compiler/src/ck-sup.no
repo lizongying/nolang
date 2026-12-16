@@ -518,7 +518,7 @@ ck-sup-fill = (t ck-sup) {
         'want',
         'winpath',
         'with-cap',
-        'with-cap-len',
+        'with-len-cap',
         'with-len',
         'wr-fd',
         'write',

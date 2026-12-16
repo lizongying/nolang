@@ -1911,7 +1911,7 @@ v []u8 = [1, 2, 3] ; variable-length array with explicit type
 ; Pre-allocation (avoid repeated reallocation)
 v = with-cap(100)          ; len=0, cap=100 (push before indexing)
 v = with-len(100)          ; len=100, cap=100 (direct indexing)
-v = with-cap-len(200, 100) ; len=100, cap=200 (reserved growth space)
+v = with-len-cap(100, 200) ; len=100, cap=200 (reserved growth space)
 ```
 
 **Slice (view, not an independent type):**
@@ -2384,7 +2384,7 @@ type.method-name = (params) (results) {
 ; str method
 str.to-upper = () (out str) {
     n = .len-bytes()
-    b []byte = with-cap-len(n, n)
+    b []byte = with-len-cap(n, n)
     i <- [0..n): {
         c ?byte = .byte(i)
         v = c: {

@@ -430,7 +430,7 @@ cg-runtime-str-index = () (r str) {
 }
 
 ; str-to-bytes：@str_to_bytes —— s159。語義逐字鏡像 src/std/str.no:694 的 str.to-bytes()：
-;   n = .len-bytes()；with-cap-len(n, n) 後逐元 val[i] = .byte(i)。
+;   n = .len-bytes()；with-len-cap(n, n) 後逐元 val[i] = .byte(i)。
 ;   ⚠️ 結果**擁有**新緩衝（rc=1、cap=n>0）⇒ 呼叫端必須 rel-add，離開作用域發 OP-VEC-FREE；
 ;      這與 s121 bytes() 的 cap==0【借用視圖】相反，勿混。
 ;   ⚠️ []byte 元素在 noc 運行期是 i64 寬槽（stride 8，s136 口徑合併）⇒ 每元寫一個 8 位元組槽，

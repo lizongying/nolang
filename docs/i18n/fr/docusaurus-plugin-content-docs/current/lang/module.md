@@ -88,7 +88,7 @@ La même convention s'applique lors des imports inter-modules :
 
 Les cas suivants ne nécessitent pas de préfixe :
 
-### 1. Fonctions globales (`with-cap` / `with-len` / `with-cap-len` / `print` / `eprint` / `format` / `exit`)
+### 1. Fonctions globales (`with-cap` / `with-len` / `with-len-cap` / `print` / `eprint` / `format` / `exit`)
 
 Ces 7 fonctions sont des intégrés globaux au niveau du langage ; elles s'utilisent directement, sans préfixe de module. Leurs déclarations sous forme de commentaires sont centralisées dans `std/global.no`, pour faciliter la consultation.
 
@@ -96,7 +96,7 @@ Ces 7 fonctions sont des intégrés globaux au niveau du langage ; elles s'utili
 
 - `with-cap(cap)` — Crée une chaîne ou une tranche avec la capacité indiquée (len=0), le type étant inféré depuis le côté gauche de l'affectation
 - `with-len(len)` — Crée une chaîne ou une tranche avec la longueur indiquée
-- `with-cap-len(cap, len)` — Crée une chaîne ou une tranche avec la capacité et la longueur indiquées
+- `with-len-cap(len, cap)` — Crée une chaîne ou une tranche avec la capacité et la longueur indiquées
 
 **Sortie/formatage :**
 
@@ -135,7 +135,7 @@ print('a={val}', val); a=42 42
 ; Constructeurs de capacité/longueur (sans préfixe)
 s str = with-cap(256); ✅ str préalloué de 256 octets
 v []i64 = with-cap(100); ✅ tranche préallouée de 100 éléments
-v []i64 = with-cap-len(200, 100); ✅ capacité 200, longueur 100
+v []i64 = with-len-cap(100, 200); ✅ capacité 200, longueur 100
 v []i64 = with-len(100); ✅ tranche de longueur 100
 
 ; Sortie/formatage (sans préfixe)

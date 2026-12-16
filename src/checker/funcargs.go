@@ -872,7 +872,7 @@ func checkCallArgsInStmtWithResultParams(stmt parser.Statement, sigs map[string]
 					if inferred != "" {
 						varTypes[s.Name.Value] = inferred
 					} else if fnName := isLHSInferredBuiltinCall(s.Value); fnName != "" {
-						// LHS-inferred builtin (with-len, with-cap, with-cap-len)
+						// LHS-inferred builtin (with-len, with-cap, with-len-cap)
 						// cannot determine its type without an explicit type
 						// annotation. Report an error to prevent silent default
 						// to []i64 (8 bytes/element).

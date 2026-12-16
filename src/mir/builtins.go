@@ -33,7 +33,7 @@ import (
 var lhsInferredBuiltins = map[string]bool{
 	"with-len":         true,
 	"with-cap":         true,
-	"with-cap-len":     true,
+	"with-len-cap":     true,
 	"vec.with-len":     true,
 	"vec.with-cap":     true,
 	"vec.with-len-cap": true,

@@ -1793,7 +1793,7 @@ a[1] ?= 2
   - `i < 0`：`err`，`len` 保持不變。
   - 增長是**顯式操作**：`push` 家族逐個追加，`with-len(n)` / `.len = n` 預分配。下標寫不負責這件事。
   - 曾經有兩版實現：先是只檢查 `i >= 0`、寫入時把 `len` 抬到 `i + 1`（`v []i64 = with-len(2); v[5] ?= 7` **靜默把向量變成六個元素**）；後來收緊為 `0 <= i <= len`（保留 append 位）。兩者都已移除——下標寫與下標讀共用一條界，寫不會改變 `len`。
-  - 需要一次寫入多個位置時，先 `with-len(n)` / `with-cap-len(cap, len)` 把長度定下來，再用下標寫；或直接用 `push` 家族。
+  - 需要一次寫入多個位置時，先 `with-len(n)` / `with-len-cap(len, cap)` 把長度定下來，再用下標寫；或直接用 `push` 家族。
 - map（`[str]i64` 等）**完全不受此規則約束**：`m['b'] = c` 直接寫即可，不需要 place-match、也不需要 `?=`——map 的下標是**鍵**而非位置，寫入是 put/insert（缺鍵插入、有鍵覆蓋），恆有定義、不存在「越界寫」；結構體欄位基底（`self.keys[i] = v`）暫不受此規則約束。
 - map 的**讀**側仍走 option 口徑（與陣列/vec/slice 的 `a[i]` 完全同一條規則）：函式內的 `x = m[k]` 得到 `?V`，鍵不存在時為 `nil`。`m[k]` 與 `m.get(k)` 同義，`m[k] = v` 與 `m.put(k, v)` 同義，兩種寫法可自由混用。
 - `m[k] ?= v` 是**編譯錯誤**（不只是多餘）：`?=` 的 ok 臂是「讀出元素再寫回**位置**」，map 讀出的 `?V` 只是 `get` 的副本，寫回它不會回到 map。請直接寫 `m[k] = v`。`m[k]: { ok -> it = v }` 這種 place-match 寫法仍然可用（等價於 put）。
@@ -2446,7 +2446,7 @@ v []u8 = [1, 2, 3]; 指定类型的變長數組
 ; 預分配（避免反覆擴容）
 v = with-cap(100); len=0, cap=100（需 push 後索引）
 v = with-len(100); len=100, cap=100（可直接索引）
-v = with-cap-len(200, 100); len=100, cap=200（預留擴容空間）
+v = with-len-cap(100, 200); len=100, cap=200（預留擴容空間）
 ```
 
 **切片slice（視圖，非獨立類型）：**
@@ -2840,7 +2840,7 @@ type.method-name = (params) (results) {
 ; str 方法
 str.to-upper = () (out str) {
     n = .len-bytes()
-    b []byte = with-cap-len(n, n)
+    b []byte = with-len-cap(n, n)
     i <- [0..n): {
         c ?byte = .byte(i)
         v = c: {

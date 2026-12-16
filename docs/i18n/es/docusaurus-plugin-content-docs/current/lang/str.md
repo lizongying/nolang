@@ -296,7 +296,7 @@ v = s.to-f64(); devuelve ?f64
 
 ## Escritura por subíndice deshabilitada (`str` 2026-11-11 / `txt` 2026-11-12)
 
-> **`s[i] = v` es un error de compilación `idxwrite`**; las tres bases `with-cap` / `with-len` / `with-cap-len` no hacen excepción. **`t[i] = c` en `txt` también está deshabilitado** (el motivo se explica abajo).
+> **`s[i] = v` es un error de compilación `idxwrite`**; las tres bases `with-cap` / `with-len` / `with-len-cap` no hacen excepción. **`t[i] = c` en `txt` también está deshabilitado** (el motivo se explica abajo).
 >
 > En `str`, el motivo es que era la única fuente de «escritura fuera del búfer asignado»: un búfer con len=0 crece mediante escritura directa, y escribir en `i >= cap` sale de la región asignada. La barrera de crecimiento `ensureStrLongBuffer` de codegen se creó precisamente para esto; al deshabilitar la escritura directa, la barrera deja de ser alcanzable por código de usuario y se conserva solo como código defensivo.
 >
@@ -306,7 +306,7 @@ Cuatro formas siguen siendo válidas:
 
 ```no
 ; ① «construir» byte a byte: un búfer []byte recoge los datos y al final se convierte todo a str
-b []byte = with-cap-len(n, n)
+b []byte = with-len-cap(n, n)
 b[0] = 48
 b[i] = src.byte(i): {
     ok -> it
@@ -372,7 +372,7 @@ u.push-str('');    ''（fuente vacía: no cambia nada ni asigna memoria）
 
 ## Preasignación (sintaxis integrada)
 
-Los tres intrínsecos `with-cap`, `with-len` y `with-cap-len` permiten preasignar memoria en el heap y evitar que los `push` posteriores disparen expansiones repetidas:
+Los tres intrínsecos `with-cap`, `with-len` y `with-len-cap` permiten preasignar memoria en el heap y evitar que los `push` posteriores disparen expansiones repetidas:
 
 ```no
 ; with-cap(cap): asigna capacidad cap, len=0 (hay que hacer push antes de indexar)
@@ -381,20 +381,20 @@ s = with-cap(256); str, len=0, cap=256
 ; with-len(len): asigna capacidad len, len=cap (se puede indexar para leer directamente)
 s = with-len(128); str, len=128, cap=128
 
-; with-cap-len(cap, len): especifica a la vez capacidad y longitud, para «reservar espacio de crecimiento»
-s = with-cap-len(512, 64); str, len=64, cap=512
+; with-len-cap(len, cap): especifica a la vez capacidad y longitud, para «reservar espacio de crecimiento»
+s = with-len-cap(64, 512); str, len=64, cap=512
 ```
 
 | Intrínseco | Parámetros | len | cap | Caso de uso |
 |---|---|---|---|---|
 | `with-cap(cap)` | 1 | 0 | cap | solo se conoce el límite superior; la longitud crece con push |
 | `with-len(len)` | 1 | len | len | longitud fija, se puede indexar para leer |
-| `with-cap-len(cap, len)` | 2 | len | cap | se conoce la longitud inicial y se quiere reservar espacio para crecer |
+| `with-len-cap(len, cap)` | 2 | len | cap | se conoce la longitud inicial y se quiere reservar espacio para crecer |
 
 > Los parámetros y los valores devueltos por `s.cap()` / `s.len-bytes()` son **`i64`** (la API pública no cambia), pero el descriptor guarda internamente len / cap como **`u32`**. La parte llamadora sigue viendo valores de 64 bits; la conversión la hace el compilador en la frontera del descriptor; véase ⟨Layout interno y API pública⟩. Las escrituras de campo como `s.len = n` / `s.cap = n` pasan también por esta frontera, por lo que no sobrescriben campos contiguos del header.
 
 > ⚠️ **El búfer de `str` nunca permite escritura directa por subíndice** (desde 2026-11-11, las bases `with-cap` tampoco están exentas).
 > La exención de `idxwrite` para with-cap ahora solo sirve a **`[]byte` / `[]T` / arreglos fijos**: sus búferes con len=0 siguen creciendo mediante `buf[i] = b` y no tienen una forma equivalente de hacerlo. Para `str`, use un búfer `[]byte` + `to-str()` (véase la sección ⟨Escritura por subíndice deshabilitada⟩).
-> Con `with-len(n)` / `with-cap-len(cap, len)` el len ya está colocado; **la escritura debe hacerse con place-match `buf[i]: { ok -> it = v / -> _ }` o con `buf[i] ?= v`** — igual que cualquier otro contenedor, la escritura directa es error de compilación `idxwrite`. (Desde 2026-11-10 `with-len` ya no está exento.)
+> Con `with-len(n)` / `with-len-cap(len, cap)` el len ya está colocado; **la escritura debe hacerse con place-match `buf[i]: { ok -> it = v / -> _ }` o con `buf[i] ?= v`** — igual que cualquier otro contenedor, la escritura directa es error de compilación `idxwrite`. (Desde 2026-11-10 `with-len` ya no está exento.)
 
 > **Inferencia de tipo**: el tipo de resultado de los tres intrínsecos se infiere del lado izquierdo de la asignación y se puede usar con `str` o con rebanadas `[]T`.

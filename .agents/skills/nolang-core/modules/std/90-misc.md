@@ -178,7 +178,7 @@ s str = with-cap(256); Pre-allocate 256-byte str (len=0)
 v []i64 = with-cap(100); Pre-allocate 100-element slice (len=0)
 s str = with-len(10); str with length 10
 v []i64 = with-len(100); slice with length 100
-v []i64 = with-cap-len(200, 100); capacity 200, length 100
+v []i64 = with-len-cap(100, 200); capacity 200, length 100
 
 ; Also available as methods on str/vec:
 s = ''.with-cap(256)

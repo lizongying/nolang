@@ -1,7 +1,7 @@
 ; alloc-zero-init.no — 三條分配內建的初始化範圍：只保證 [0, len)
 ;
 ;   with-len(n)        → len = n, cap = n, 清 [0, n)
-;   with-cap-len(c, l) → len = l, cap = c, 清 [0, l)
+;   with-len-cap(l, c) → len = l, cap = c, 清 [0, l)
 ;   with-cap(n)        → len = 0, cap = n, 不清（[len, cap) 內容未定義）
 ;
 ; 一條規則，由 len 決定，與 cap 無關。理由：能讀到的位置一定是 0；
@@ -88,17 +88,17 @@ t-with-cap-byte-sparse = () {
     runner.eq(b3, 97, 'with-cap []byte sparse: b[3]')
 }
 
-; 4) with-cap-len：len 段清零，cap 段不管；稀疏寫到 cap 內仍然清洞
-t-with-cap-len = () {
-    v []i64 = with-cap-len(8, 3)
-    runner.eq(v.len(), 3, 'with-cap-len: len 3')
-    runner.eq(rd-i64(v, 0), 0, 'with-cap-len: v[0]')
-    runner.eq(rd-i64(v, 1), 0, 'with-cap-len: v[1]')
-    runner.eq(rd-i64(v, 2), 0, 'with-cap-len: v[2]')
+; 4) with-len-cap：len 段清零，cap 段不管；稀疏寫到 cap 內仍然清洞
+t-with-len-cap = () {
+    v []i64 = with-len-cap(3, 8)
+    runner.eq(v.len(), 3, 'with-len-cap: len 3')
+    runner.eq(rd-i64(v, 0), 0, 'with-len-cap: v[0]')
+    runner.eq(rd-i64(v, 1), 0, 'with-len-cap: v[1]')
+    runner.eq(rd-i64(v, 2), 0, 'with-len-cap: v[2]')
 
     v[6] = 9
-    runner.eq(v.len(), 7, 'with-cap-len sparse: len 7')
-    runner.eq(rd-i64(v, 6), 9, 'with-cap-len sparse: v[6]')
+    runner.eq(v.len(), 7, 'with-len-cap sparse: len 7')
+    runner.eq(rd-i64(v, 6), 9, 'with-len-cap sparse: v[6]')
 }
 
 ; 5) owned 元素：with-cap 的 []str 稀疏寫，洞是空字串
@@ -182,7 +182,7 @@ t-extend = () {
 p1, f1 = runner.test('with-len 清 [0, len)', t-with-len)
 p2, f2 = runner.test('with-cap 稀疏寫的洞是 0', t-with-cap-sparse)
 p3, f3 = runner.test('with-cap []byte 稀疏寫的洞是 0', t-with-cap-byte-sparse)
-p4, f4 = runner.test('with-cap-len 清 [0, len)', t-with-cap-len)
+p4, f4 = runner.test('with-len-cap 清 [0, len)', t-with-len-cap)
 p5, f5 = runner.test('with-cap []str 的洞是空字串', t-with-cap-owned-elem)
 p6, f6 = runner.test('[]str.insert', t-insert-owned)
 p7, f7 = runner.test('[]i64.insert', t-insert-i64)

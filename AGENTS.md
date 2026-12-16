@@ -805,14 +805,14 @@ sha1 = (data []byte) (hash [20]byte) {
 
 - 字符串拼接用 `-`；遍历用 `<-`（区间 / 容器）形态，不要用条件循环手动模拟索引递增；枚举 / option 解包用 `match`（`x: { ... }`）。
 - 方法链式调用：`e.format()`、`s.to-upper()`、`v.asc()`。
-- 需要预构建字符串缓冲时，先想清楚是「定长」还是「变长」：定长用 `x str = with-cap-len(n, n)`（len 已就位，可 place-match 写）；变长用 `x str = with-cap(n)` + `s.push(...)` / `s.push-str(...)`（原地扩容，倍增）。逐**字节**拼装仍推荐 `x []byte = with-cap-len(n, n)` + `x[i] = b` + `x.slice(0, k).to-bytes-str()`；原地覆写已有内容用 `s.fill(val byte)`；下标写只剩 place-match `s[i]: { ok -> it = v / -> _ }`（以「读」作闸门，`i >= len` 静默跳过，永不改长度）。
+- 需要预构建字符串缓冲时，先想清楚是「定长」还是「变长」：定长用 `x str = with-len-cap(n, n)`（len 已就位，可 place-match 写）；变长用 `x str = with-cap(n)` + `s.push(...)` / `s.push-str(...)`（原地扩容，倍增）。逐**字节**拼装仍推荐 `x []byte = with-len-cap(n, n)` + `x[i] = b` + `x.slice(0, k).to-bytes-str()`；原地覆写已有内容用 `s.fill(val byte)`；下标写只剩 place-match `s[i]: { ok -> it = v / -> _ }`（以「读」作闸门，`i >= len` 静默跳过，永不改长度）。
   - ⚠️ **place-match 的闸门是「码点」不是「字节」**（闸门就是 `s[i]` 这个读，而 `str` 下标读按码点计）。它只适合 ASCII、一格一码点的场景（打连字符 / 打数字 / hex 查表）；**任何可能非 ASCII 或 `>= 0x80` 的逐字节拼装一律走 `[]byte`**。实测 `f = with-len(8)` 后用 place-match 写 224..231，只有前 4 格落盘，其余被闸门静默跳过（`path.split` 的非 ASCII 文件名就是这样被截断的）。
   - **`str` 的 `with-cap` 下标直写豁免已于 2026-11-11 撤销**（全域禁 `s[i] = v`）。`idxwrite` 的 with-cap 豁免现在只服务 `[]byte` / `[]T` / 固定数组 —— 它们 len=0 时确实只能靠直写增长。
   - **`txt` 自 2026-11-12 起同案禁止 `t[i] = v`**：它按码点重编码写回，长度会随写入隐式改变（`i` == 码点数为追加、超 255 静默丢弃）。txt 无堆无扩容，也没有 `_set-byte` 之外的拼接通道，变长一律走 `.push(c)` / `.push-str(s)` / `.push-txt(t)`。
   - 「全域」靠**四个**登记点合起来成立，写新检查时别只补一个：① 函数内局部变量（`IdxLocalTypes`）；② 顶层脚本裸名（`collectTopLevelVarRawForIdx` → `topIndexBaseRaw`）；③ 顶层 struct 字段基底（同一条 `topIndexBaseRaw`，靠 `structFields` 解 `b.t`）；④ 结果参数（`resStrTxtParams`，`collectStrTxtResultParams`）。后三者存在是因为 `IdxLocalTypes` 按函数作用域登记，顶层键为空串、结果参数不带标注、struct 字面量名不登记时都查不到型别。
   - 🔴 顶层那两处**只能**用来判 `r == "str" || r == "txt"`，绝不能把返回值整体赋给 `lt`：一旦 `lt` 被填上，顶层 `[]byte` / `[]T` / `[N]T` 的直写就会掉进 `isContainerWriteBase` 末尾的 `return true`（顶层 `curFunc` 为空、`capBases` 无条目），大批语料会翻红。`TestIndexWriteTopLevelNonStrTxtNotReported` 就是这条边界的警报器。
   - `set-byte` 同日私有化为 `_set-byte`，只有 std 内部（`str.fill` / `txt._from-bytes`）可调用；按字节拼 `txt` 用 `txt.from-bytes(b []byte)`。
-  - `with-len(n)` / `with-cap-len(cap, len)` 的 len 已就位，写入须 place-match 或 `?=`，直写报 `idxwrite`。
+  - `with-len(n)` / `with-len-cap(len, cap)` 的 len 已就位，写入须 place-match 或 `?=`，直写报 `idxwrite`。
 - 条件分支优先用行内 guard `cond -> stmt`，复杂分支用 `{}` 短路链。
 - 可失败的容器操作 / 查找 / 解析优先返回 `?t`（空用 `nil`、错误用 `err('msg')`），而非 `(val, ok)`。
 - option `?t` 解包优先用隐式绑定 `ok -> ...(it)...`，而非具名 `ok(v) -> ...(v)...`（少一个绑定名，规避 §6.3 串型坑）；用户自定义枚举变体的载荷仍须具名 `ok(v) ->`（见 §3.2 最佳实践）。

@@ -87,7 +87,7 @@ ED-L [32]byte = [
 ; p: 回傳的新點（40 limb：其餘 limb 為 0）
 ; [set-coord](#ed25519.set-coord)
 set-coord = (off i64, src []i64) (p []i64) {
-    p = with-cap-len(40, 40)
+    p = with-len-cap(40, 40)
     j <- [0..40): {
         {
             p[j] ?= 0
@@ -120,7 +120,7 @@ set-coord = (off i64, src []i64) (p []i64) {
 ; p: 回傳的 40-limb 點
 ; [build-point](#ed25519.build-point)
 build-point = (x0 []i64, x1 []i64, x2 []i64, x3 []i64) (p []i64) {
-    p = with-cap-len(40, 40)
+    p = with-len-cap(40, 40)
     j <- [0..40): {
         {
             p[j] ?= 0
@@ -164,7 +164,7 @@ build-point = (x0 []i64, x1 []i64, x2 []i64, x3 []i64) (p []i64) {
 ; [pcopy](#ed25519.pcopy)
 pcopy = (src []i64) (out []i64) {
     n = src.len()
-    out = with-cap-len(n, n)
+    out = with-len-cap(n, n)
     i <- [0..n): {
         {
             v ?= src[i]

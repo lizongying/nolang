@@ -5940,6 +5940,191 @@ func isLiteralZeroDivisor(e parser.Expression) bool {
 	return false
 }
 
+// ── Allocation size must be non-negative (compile-time) ────────────────────
+//
+// with-cap / with-len / with-len-cap write their cap/len operands into u32
+// header fields (see mir.hdrTrunc) and read them back zero-extended. A negative
+// literal therefore silently becomes a huge positive size: `with-cap-len(4, -1)`
+// used to report len=4294967295. The runtime codegen guard (emitAllocSizeGuard)
+// traps on a negative value that reaches allocation, but a literal is knowable
+// at compile time and must be rejected here so the mistake is caught at vet/build.
+//
+// This mirrors ValidateDivByZero: a surface-only AST walk (no type inference
+// needed — literalIntValue folds sign-prefixed integer literals). Values that
+// are only known at runtime are left to the codegen guard.
+const negAllocTraceID = "negcap01"
+
+// ValidateAllocSizeNonNegative reports negative literal cap/len arguments to the
+// allocation builtins (bare `with-cap(n)`, `with-len(n)`, `with-len-cap(len,cap)`
+// and their `.with-cap` / `.with-len` / `.with-len-cap` method forms).
+func ValidateAllocSizeNonNegative(program *parser.Program) []ValidateResult {
+	if program == nil {
+		return nil
+	}
+	var results []ValidateResult
+	emit := func(file string, line, col int, msg string) {
+		results = append(results, ValidateResult{
+			File: file, Line: line, Column: col, Message: msg, TraceID: negAllocTraceID,
+		})
+	}
+	for _, stmt := range program.Statements {
+		walkStmtAllocSize(semanticContextOf(program), stmt, "", emit)
+	}
+	return results
+}
+
+// semanticContextOf returns the program's semantic context (may be nil; the
+// walkers treat a nil sem as "no per-node file override").
+func semanticContextOf(program *parser.Program) *parser.SemanticContext {
+	if program == nil {
+		return nil
+	}
+	return program.Sem
+}
+
+type allocSizeEmit func(file string, line, col int, msg string)
+
+// allocSizeLeafName returns the bare leaf of a call's callee for both an
+// identifier (`with-len-cap`) and a dot expression (`x.with-len-cap`).
+func allocSizeLeafName(fn parser.Expression) string {
+	switch f := fn.(type) {
+	case *parser.Identifier:
+		return f.Value
+	case *parser.DotExpression:
+		return f.Property
+	}
+	return ""
+}
+
+// checkAllocSizeArgs checks the positions that are sizes for a given callee.
+func checkAllocSizeArgs(fn parser.Expression, args []parser.Expression, file string, tok lexer.Token, emit allocSizeEmit) {
+	leaf := allocSizeLeafName(fn)
+	var positions []int
+	var label string
+	switch leaf {
+	case "with-cap":
+		positions, label = []int{0}, "capacity"
+	case "with-len":
+		positions, label = []int{0}, "length"
+	case "with-len-cap":
+		positions, label = []int{0, 1}, "length and capacity"
+	default:
+		return
+	}
+	for _, pos := range positions {
+		if pos >= len(args) {
+			continue
+		}
+		if v, ok := literalIntValue(args[pos]); ok && v < 0 {
+			emit(file, tok.Line, tok.Column,
+				i18n.T("negcap01", "the %s argument of %s is the negative literal %d; capacity and length must be non-negative (a negative value is stored into an unsigned size field and becomes a huge positive size)", label, leaf, v))
+		}
+	}
+}
+
+func walkStmtAllocSize(sem *parser.SemanticContext, stmt parser.Statement, file string, emit allocSizeEmit) {
+	if stmt == nil {
+		return
+	}
+	if sem != nil {
+		if f := sem.SourceFileOf(stmt); f != "" {
+			file = f
+		}
+	}
+	switch s := stmt.(type) {
+	case *parser.FunctionDefinition:
+		if s.Body != nil {
+			for _, b := range s.Body.Statements {
+				walkStmtAllocSize(sem, b, file, emit)
+			}
+		}
+	case *parser.LetStatement:
+		walkExprAllocSize(sem, s.Value, file, emit)
+	case *parser.ReturnStatement:
+		walkExprAllocSize(sem, s.ReturnValue, file, emit)
+	case *parser.ExpressionStatement:
+		walkExprAllocSize(sem, s.Expression, file, emit)
+	case *parser.MultiAssignStatement:
+		walkExprAllocSize(sem, s.Value, file, emit)
+	case *parser.UnwrapAssignStatement:
+		walkExprAllocSize(sem, s.Value, file, emit)
+	case *parser.ForStatement:
+		walkExprAllocSize(sem, s.Condition, file, emit)
+		walkStmtAllocSize(sem, s.Init, file, emit)
+		walkStmtAllocSize(sem, s.Update, file, emit)
+		if s.Body != nil {
+			for _, b := range s.Body.Statements {
+				walkStmtAllocSize(sem, b, file, emit)
+			}
+		}
+	case *parser.BlockStatement:
+		for _, b := range s.Statements {
+			walkStmtAllocSize(sem, b, file, emit)
+		}
+	case *parser.BlockMatchStatement:
+		for _, b := range blockMatchChildStatements(s) {
+			walkStmtAllocSize(sem, b, file, emit)
+		}
+	}
+}
+
+func walkExprAllocSize(sem *parser.SemanticContext, e parser.Expression, file string, emit allocSizeEmit) {
+	if e == nil {
+		return
+	}
+	switch x := e.(type) {
+	case *parser.CallExpression:
+		checkAllocSizeArgs(x.Function, x.Arguments, file, x.Token, emit)
+		walkExprAllocSize(sem, x.Function, file, emit)
+		for _, a := range x.Arguments {
+			walkExprAllocSize(sem, a, file, emit)
+		}
+	case *parser.DotExpression:
+		walkExprAllocSize(sem, x.Receiver, file, emit)
+	case *parser.InfixExpression:
+		walkExprAllocSize(sem, x.Left, file, emit)
+		walkExprAllocSize(sem, x.Right, file, emit)
+	case *parser.PrefixExpression:
+		walkExprAllocSize(sem, x.Right, file, emit)
+	case *parser.GroupedExpression:
+		walkExprAllocSize(sem, x.Expression, file, emit)
+	case *parser.SurfaceMatch:
+		for i := range x.Arms {
+			arm := &x.Arms[i]
+			walkExprAllocSize(sem, arm.Condition, file, emit)
+			for _, vp := range arm.MultiValuePatterns {
+				walkExprAllocSize(sem, vp, file, emit)
+			}
+			if arm.Body != nil {
+				for _, st := range arm.Body.Statements {
+					walkStmtAllocSize(sem, st, file, emit)
+				}
+			}
+		}
+	case *parser.IfExpression:
+		walkExprAllocSize(sem, x.Condition, file, emit)
+		if x.Consequence != nil {
+			for _, st := range x.Consequence.Statements {
+				walkStmtAllocSize(sem, st, file, emit)
+			}
+		}
+		if x.Alternative != nil {
+			for _, st := range x.Alternative.Statements {
+				walkStmtAllocSize(sem, st, file, emit)
+			}
+		}
+	case *parser.IndexExpression:
+		walkExprAllocSize(sem, x.Index, file, emit)
+	case *parser.AssignExpression:
+		walkExprAllocSize(sem, x.Left, file, emit)
+		walkExprAllocSize(sem, x.Value, file, emit)
+	case *parser.ArrayLiteral:
+		for _, el := range x.Elements {
+			walkExprAllocSize(sem, el, file, emit)
+		}
+	}
+}
+
 // ─────────────────────────────────────────────────────────────
 // 未處理的溢出 option（編譯硬錯誤）
 //
@@ -7770,12 +7955,12 @@ func ValidateIndexWrite(program *parser.Program, mainFile string) []ValidateResu
 }
 
 // isWithCapCall 判定 e 是否為「容量構造器」呼叫：`with-cap(n)` 或
-// `with-cap-len(cap, len)`。二者都能構造 len=0 的緩衝，故一起進入豁免集合。
+// `with-len-cap(len, cap)`。二者都能構造 len=0 的緩衝，故一起進入豁免集合。
 //
 // 這是唯一的一類例外，理由是 len=0 的緩衝：直接下標寫入是**唯一**能把長度增長起來
 // 的寫法，checker 建議的兩種正確形體對 len=0 緩衝都會靜默產出空字串
 // （實測：place-match `buf[i]: { ok -> it = v }` 讀 i 越界回 nil，ok 臂永不執行
-// ⇒ 結果是 `""`、len=0）。若把 with-cap-len 排除在豁免外，`with-cap-len(n, 0)`
+// ⇒ 結果是 `""`、len=0）。若把 with-len-cap 排除在豁免外，`with-len-cap(0, n)`
 // 就會被要求改成一種必然靜默出錯的寫法。
 //
 // 適用範圍（2026-11-11 收窄）：**僅限非 str 容器** —— `[]byte` / `[]T` / 固定
@@ -7795,7 +7980,7 @@ func isWithCapCall(e parser.Expression) bool {
 		return false
 	}
 	switch id.Value {
-	case "with-cap", "with-cap-len":
+	case "with-cap", "with-len-cap":
 		return true
 	}
 	return false
@@ -8167,7 +8352,7 @@ func runIndexWriteCore(program *parser.Program, mainFile string, view *THIRView)
 		// 已配置緩衝之外」的唯一來源 —— len=0 緩衝靠直寫增長，寫到 i >= cap 時
 		// 就跨出配置區（見 codegen 的 ensureStrLongBuffer 增長護欄）。現在把這條
 		// 豁免整條撤掉：
-		//   - 逐位元組「構造」：一律 `x []byte = with-cap-len(n, n)` + `x[i] = b`
+		//   - 逐位元組「構造」：一律 `x []byte = with-len-cap(n, n)` + `x[i] = b`
 		//     + `x.slice(0, k).to-str()`（或 `x.to-str()`）；
 		//   - 原位「變更」：`s.fill(val byte)` / place-match；
 		//   - 增長：`s.push(c char)` / `s.push-str(s str)`（str）、
@@ -11987,7 +12172,7 @@ func validateStmtTypesIn(stmt parser.Statement, funcNames map[string]bool, funcT
 			}
 			if inferredType == "" {
 				// Type inference failed. Check if the RHS is a LHS-inferred
-				// builtin (with-len, with-cap, with-cap-len) whose result
+				// builtin (with-len, with-cap, with-len-cap) whose result
 				// type depends on the assignment LHS. Without an explicit
 				// type annotation, the type cannot be determined and
 				// defaults to []i64 (8 bytes/element), which is almost
@@ -13155,7 +13340,7 @@ func CollectStdEnumVariants() map[string][]string {
 // ── Cross-module qualification enforcement (global.no contract) ──────────
 //
 // global.no documents the rule: only print / eprint / format / with-cap /
-// with-len / with-cap-len / exit may be called bare; every other std function must
+// with-len / with-len-cap / exit may be called bare; every other std function must
 // carry its module prefix from another module (async.cancelled, math.max, ...).
 // stdFuncModule / isTrulyGlobalStdFunc classify a bare name from the generated
 // module-function signature table (stdSigsCache, keyed "module.fn").
@@ -13291,12 +13476,12 @@ func isInferredType(t parser.Type) bool {
 var lhsInferredBuiltins = map[string]bool{
 	"with-len":     true,
 	"with-cap":     true,
-	"with-cap-len": true,
+	"with-len-cap": true,
 }
 
 // isLHSInferredBuiltinCall checks whether expr is a call to a builtin
 // whose type is inferred from the assignment LHS (with-len, with-cap,
-// with-cap-len). Returns the function name if true, "" otherwise.
+// with-len-cap). Returns the function name if true, "" otherwise.
 func isLHSInferredBuiltinCall(expr parser.Expression) string {
 	call, ok := expr.(*parser.CallExpression)
 	if !ok {
@@ -13320,7 +13505,7 @@ func hasRealTypeAnnotation(s *parser.LetStatement) bool {
 }
 
 // ValidateLHSInferredBuiltins checks all statements (including function bodies)
-// for with-len/with-cap/with-cap-len calls without an explicit type annotation
+// for with-len/with-cap/with-len-cap calls without an explicit type annotation
 // on the assignment LHS. This is used as a post-merge validation pass to catch
 // cases that single-file ValidateTypes/ValidateFuncArgs would miss — i.e. when
 // the offending code lives in an imported module file.
@@ -13352,7 +13537,7 @@ func runLHSInferredCore(program *parser.Program, view *THIRView) []ValidateResul
 }
 
 // checkLHSInferredInStmt recursively walks a statement and checks for
-// LHS-inferred builtin calls (with-len, with-cap, with-cap-len) without
+// LHS-inferred builtin calls (with-len, with-cap, with-len-cap) without
 // an explicit type annotation.
 func checkLHSInferredInStmt(stmt parser.Statement, varTypes map[string]string, view *THIRView) []ValidateResult {
 	if stmt == nil {

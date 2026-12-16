@@ -14,10 +14,10 @@
 ;       測試 src/mir/str_index_grow_test.go 直接對 codegen 輸出驗證，增長分支
 ;       保留為防禦性代碼（FFI 或未來 str.append 落地後仍可能被觸達）。
 
-; ① 範圍內寫入：with-cap-len(8,8)（len == cap 的滿長 owned 緩衝）
+; ① 範圍內寫入：with-len-cap(8, 8)（len == cap 的滿長 owned 緩衝）
 ;    逐位元組寫入必須落盤；未寫位置保持零初始化值。
 test-str-place-in-range = () (ok bool) {
-    ob []byte = with-cap-len(8, 8)
+    ob []byte = with-len-cap(8, 8)
     ob[0] = 97
     ob[3] = 100
     ob[7] = 104

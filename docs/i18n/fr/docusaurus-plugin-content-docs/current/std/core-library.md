@@ -79,7 +79,7 @@ c.to-str(); Unicode → chaîne (UTF-8, méthode）
 ### str — Opérations sur les chaînes
 
 Le descripteur `str` est `{ u32 len, u32 cap, i8* data }` (16 octets sur 64 bits), mais
-`s.len()` / `s.len-bytes()` / `s.cap()` ainsi que les paramètres et valeurs de retour de `with-cap` / `with-len` / `with-cap-len`
+`s.len()` / `s.len-bytes()` / `s.cap()` ainsi que les paramètres et valeurs de retour de `with-cap` / `with-len` / `with-len-cap`
 **restent tous en `i64`** : la conversion u32 ↔ i64 est effectuée par le compilateur à la frontière du descripteur.
 Voir [Chaînes : structure interne et API publique](../lang/str.md). `txt` n'est pas concerné par ce changement.
 
@@ -124,7 +124,7 @@ ok = s.empty()                ; est vide
 s.clear()                     ; vider (len=0, modification sur place)
 s = with-cap(cap)            ; syntaxe intégrée : crée une nouvelle chaîne de capacité donnée (len=0)
 s = with-len(len)            ; syntaxe intégrée : crée une chaîne de longueur donnée (len=cap)
-s = with-cap-len(cap, len)   ; syntaxe intégrée : crée une chaîne de capacité et longueur données
+s = with-len-cap(len, cap)   ; syntaxe intégrée : crée une chaîne de capacité et longueur données
 parts = s.split(sep)          ; fractionne selon un séparateur (retourne []str, méthode)
 out = ss.join(sep)            ; joint un []str avec un séparateur（méthode）
 ```
@@ -260,7 +260,7 @@ n = []t.len()                  ; longueur
 []t.clear()                     ; vide (len=0, cap/data inchangés)
 v = with-cap(cap)             ; syntaxe intégrée : crée une nouvelle tranche de capacité donnée (len=0)
 v = with-len(len)             ; syntaxe intégrée : crée une tranche de longueur donnée (len=cap)
-v = with-cap-len(cap, len)    ; syntaxe intégrée : crée une tranche de capacité et longueur données
+v = with-len-cap(len, cap)    ; syntaxe intégrée : crée une tranche de capacité et longueur données
 val, new-n = []t.pop()         ; dépiler
 found = []t.contains(n, val)   ; contient (n est la longueur)
 []t.reverse(n)                  ; inverse les n premiers éléments

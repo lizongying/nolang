@@ -71,7 +71,7 @@ pass-direct = (raw str) (s str) {
 
 ; Build test data: "100644 file1.txt\0<20 bytes>"
 ; 2026-11-11：str 下標直寫已全域禁用 ⇒ 用 []byte 緩衝承接，收尾整體轉回 str。
-test-raw-b []byte = with-cap-len(37, 37)
+test-raw-b []byte = with-len-cap(37, 37)
 test-raw-b[0] = 49; 1
 test-raw-b[1] = 48; 0
 test-raw-b[2] = 48; 0
@@ -90,7 +90,7 @@ test-raw-b[14] = 120; x
 test-raw-b[15] = 116; t
 test-raw-b[16] = 0; null
 
-; 尾端 20 個位元組補 0：with-cap-len 的緩衝不保證清零，補上才與原本的
+; 尾端 20 個位元組補 0：with-len-cap 的緩衝不保證清零，補上才與原本的
 ; 「<20 bytes>」語義一致（解析在 NUL 就停，但不留未定義內容）。
 k <- [17..37): {
     test-raw-b[k] = 0

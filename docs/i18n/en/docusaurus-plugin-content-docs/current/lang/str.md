@@ -311,7 +311,7 @@ v = s.to-f64()                 ; Returns ?f64
 ## Subscript Writes Are Banned (`str` 2026-11-11 / `txt` 2026-11-12)
 
 > **`s[i] = v` is the compile error `idxwrite`** — no exception for
-> `with-cap` / `with-len` / `with-cap-len` bases. **`txt`'s `t[i] = c` is banned
+> `with-cap` / `with-len` / `with-len-cap` bases. **`txt`'s `t[i] = c` is banned
 > too** (see below).
 >
 > `str`'s reason: it was the only source of "writes past the end of an allocated
@@ -330,7 +330,7 @@ The four spellings that remain legal:
 
 ```no
 ; (1) byte-by-byte CONSTRUCTION: build in a []byte buffer, convert the whole thing back
-b []byte = with-cap-len(n, n)
+b []byte = with-len-cap(n, n)
 b[0] = 48
 b[i] = src.byte(i): {
     ok -> it
@@ -416,7 +416,7 @@ u.push-str('')    ; '' (an empty source changes nothing and allocates nothing)
 
 ## Pre-allocation (Builtin Syntax)
 
-The three builtins `with-cap`, `with-len`, and `with-cap-len` pre-allocate heap memory, avoiding repeated reallocation on subsequent `push` operations:
+The three builtins `with-cap`, `with-len`, and `with-len-cap` pre-allocate heap memory, avoiding repeated reallocation on subsequent `push` operations:
 
 ```no
 #{fmt-skip}
@@ -426,16 +426,16 @@ s = with-cap(256)               ; str, len=0, cap=256
 ; with-len(len): allocate len capacity, len=cap (direct index READ allowed)
 s = with-len(128)               ; str, len=128, cap=128
 
-; with-cap-len(cap, len): specify both capacity and length — ideal when you
+; with-len-cap(len, cap): specify both capacity and length — ideal when you
 ; know the initial length but need room to grow
-s = with-cap-len(512, 64)       ; str, len=64, cap=512
+s = with-len-cap(64, 512)       ; str, len=64, cap=512
 ```
 
 | Builtin | Args | len | cap | Use case |
 |---|---|---|---|---|
 | `with-cap(cap)` | 1 | 0 | cap | Only capacity known; length grows via push |
 | `with-len(len)` | 1 | len | len | Fixed length; direct index read |
-| `with-cap-len(cap, len)` | 2 | len | cap | Known initial length + reserved growth space |
+| `with-len-cap(len, cap)` | 2 | len | cap | Known initial length + reserved growth space |
 
 > ⚠️ **A `str` buffer never allows a direct subscript store** (since 2026-11-11,
 > `with-cap` bases are no longer exempt either). The `idxwrite` with-cap exemption
@@ -443,7 +443,7 @@ s = with-cap-len(512, 64)       ; str, len=64, cap=512
 > grow their length via `buf[i] = b`, and there is no equivalent spelling. For
 > `str`, switch to a `[]byte` buffer + `to-str()` (see the "Subscript Writes
 > Are Banned" section).
-> `with-len(n)` / `with-cap-len(cap, len)` already have their length in place, so
+> `with-len(n)` / `with-len-cap(len, cap)` already have their length in place, so
 > **stores require place-match `buf[i]: { ok -> it = v / -> _ }` or `buf[i] ?= v`**
 > — they are treated like any other container, and a direct store is the compile
 > error `idxwrite`. (`with-len` stopped being exempt on 2026-11-10.)

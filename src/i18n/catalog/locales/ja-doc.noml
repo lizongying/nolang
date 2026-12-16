@@ -2987,7 +2987,7 @@ yes: true=受信者が +inf または -inf；NaN、±0.0、有限数はすべて
 IEEE-754 の「NaN は自分と等しくない」性質で判定するため、あらゆる NaN（異なる payload 含む）が true。
 yes: true=受信者が nan, false=有限数または ±inf
 `
-  'fmt': 'fmt — フォーマット付き入出力の標準ライブラリ\n\nprint/eprint/format/sprintf はコンパイラ組み込み（ForwardFunc）です。\n⚠️ printf/eprintf は削除されました：名前はシンボルテーブルに残ります（呼び出しは解決され、LSP も補完します）、\nただしいかなる呼び出しもハードコンパイルエラー [printf-depr] となり、print/io.out と eprint/io.err への移行を促します。\nこのファイルは純粋な Nolang で実装されたフォーマット補助関数を提供し、Python の format spec の部分集合をサポートします：\nfmt-parse-spec  — 指定文字列を解析する\nfmt-apply-spec  — 幅/配置/埋め込みを適用する\nfmt-uint-base   — 符号なし整数を指定された基数の文字列に変換する\nfmt-int         — 符号付き整数のフォーマット\nfmt-uint        — 符号なし整数のフォーマット\nfmt-f64         — 浮動小数点のフォーマット\nfmt-str         — 文字列のフォーマット\nfmt-bool        — ブール値のフォーマット\n\n指定文字列の構文（Python format spec の部分集合）:\n[[fill]align][sign][#][0][width][grouping][.precision][type]\nalign:  <(左) >(右) =(符号の後の埋め込み) ^(中央)\nsign:   + -(空白)\ngrouping: ,(カンマ) _(アンダースコア)\ntype:   b o d x X p e E f F g G s t v\n\n実装上の注意（コンパイラ制限の回避策）:\n1. 条件ブロック内でのスカラー i64 出力パラメータへの代入は無効です（コンパイラのバグ）、\nそのため fmt-parse-spec はローカル -v 変数で計算し、最上位レベルで出力パラメータに代入します。\n2. with-cap() は型注釈がない場合、デフォルトで str ではなく vec を推論するため、\nローカルバッファは明示的に型注釈する必要があります。\n3. str の直接の添字書き込み（`s[i] = v`）は 2026-11-11 以降グローバルに無効化されています（with-cap の基底でさえ\n免除されなくなりました）；バイト単位の構築は常に `x []byte = with-cap-len(n, n)` +\n`x[i] = b` + `x.to-str()` を使用します。'
+  'fmt': 'fmt — フォーマット付き入出力の標準ライブラリ\n\nprint/eprint/format/sprintf はコンパイラ組み込み（ForwardFunc）です。\n⚠️ printf/eprintf は削除されました：名前はシンボルテーブルに残ります（呼び出しは解決され、LSP も補完します）、\nただしいかなる呼び出しもハードコンパイルエラー [printf-depr] となり、print/io.out と eprint/io.err への移行を促します。\nこのファイルは純粋な Nolang で実装されたフォーマット補助関数を提供し、Python の format spec の部分集合をサポートします：\nfmt-parse-spec  — 指定文字列を解析する\nfmt-apply-spec  — 幅/配置/埋め込みを適用する\nfmt-uint-base   — 符号なし整数を指定された基数の文字列に変換する\nfmt-int         — 符号付き整数のフォーマット\nfmt-uint        — 符号なし整数のフォーマット\nfmt-f64         — 浮動小数点のフォーマット\nfmt-str         — 文字列のフォーマット\nfmt-bool        — ブール値のフォーマット\n\n指定文字列の構文（Python format spec の部分集合）:\n[[fill]align][sign][#][0][width][grouping][.precision][type]\nalign:  <(左) >(右) =(符号の後の埋め込み) ^(中央)\nsign:   + -(空白)\ngrouping: ,(カンマ) _(アンダースコア)\ntype:   b o d x X p e E f F g G s t v\n\n実装上の注意（コンパイラ制限の回避策）:\n1. 条件ブロック内でのスカラー i64 出力パラメータへの代入は無効です（コンパイラのバグ）、\nそのため fmt-parse-spec はローカル -v 変数で計算し、最上位レベルで出力パラメータに代入します。\n2. with-cap() は型注釈がない場合、デフォルトで str ではなく vec を推論するため、\nローカルバッファは明示的に型注釈する必要があります。\n3. str の直接の添字書き込み（`s[i] = v`）は 2026-11-11 以降グローバルに無効化されています（with-cap の基底でさえ\n免除されなくなりました）；バイト単位の構築は常に `x []byte = with-len-cap(n, n)` +\n`x[i] = b` + `x.to-str()` を使用します。'
   'fmt.eprintf': `
 削除済み（パースが通るよう名前だけ残している）— 呼ぶとコンパイルエラー。代わりに eprint（改行付き）か io.err（改行なし）を使う
 s: 書式文字列（本関数は削除済み、呼ぶとコンパイルエラー）
@@ -3621,9 +3621,9 @@ s str = with-cap(256)       → 256 バイトを事前確保した str
 v []i64 = with-cap(100)     → 100 要素を事前確保したスライス
 cap: 事前確保する容量（str はバイト数、vec は要素数）、長さは引き続き 0
 `
-  'global.with-cap-len': `
+  'global.with-len-cap': `
 指定容量と長さの文字列またはスライスを作成、型は代入の左辺から推論
-v []i64 = with-cap-len(200, 100)  → 容量 200、長さ 100 のスライス
+v []i64 = with-len-cap(100, 200)  → 容量 200、長さ 100 のスライス
 cap: 事前確保容量（len より大きく可、後続 push の空きを確保）
 len: 実際の長さ；push せずに直接インデックスで読み書きできる
 `
@@ -11160,7 +11160,7 @@ out: 指定長の文字列
   'str.with-len-cap': `
 指定した長さと容量の文字列を作る
 s = ''.with-len-cap(10, 256)  -> 長さ 10、容量 256 の文字列
-グローバルの with-cap-len(cap, len) と等価な簡易メソッド
+グローバルの with-len-cap(len, cap) と等価な簡易メソッド
 len: 長さ（バイト）
 cap: 容量（バイト）
 out: 指定長と容量の新文字列

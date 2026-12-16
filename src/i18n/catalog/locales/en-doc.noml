@@ -2975,7 +2975,7 @@ reports whether the value is NaN
 Judged via the IEEE-754 property "NaN is not equal to itself", so any NaN (including different payloads) yields true.
 yes: true=the receiver is nan, false=finite number or ±inf
 `
-  'fmt': 'fmt — formatted input/output standard library\n\nprint/eprint/format/sprintf are compiler builtins (ForwardFunc).\n⚠️ printf/eprintf are removed: names remain in the symbol table (calls still resolve, LSP still completes),\nbut any call is a hard compile error [printf-depr], guiding migration to print/io.out and eprint/io.err.\nThis file provides formatting helper functions implemented in pure Nolang, supporting a subset of the Python format spec:\nfmt-parse-spec  — parse the spec string\nfmt-apply-spec  — apply width/alignment/fill\nfmt-uint-base   — convert an unsigned integer to a string in the given base\nfmt-int         — signed integer formatting\nfmt-uint        — unsigned integer formatting\nfmt-f64         — floating-point formatting\nfmt-str         — string formatting\nfmt-bool        — boolean formatting\n\nSpec string syntax (Python format spec subset):\n[[fill]align][sign][#][0][width][grouping][.precision][type]\nalign:  <(left) >(right) =(fill after sign) ^(center)\nsign:   + -(space)\ngrouping: ,(comma) _(underscore)\ntype:   b o d x X p e E f F g G s t v\n\nImplementation notes (compiler limitation workaround):\n1. Assigning a scalar i64 output parameter inside a conditional block has no effect (compiler bug),\nso fmt-parse-spec computes with local -v variables and assigns to output params at the top level.\n2. with-cap() infers vec rather than str by default when there is no type annotation,\nso local buffers must be explicitly type-annotated.\n3. Direct str subscript writes (`s[i] = v`) have been globally disabled since 2026-11-11 (even the with-cap base\nis no longer exempt); byte-by-byte construction always uses `x []byte = with-cap-len(n, n)` +\n`x[i] = b` + `x.to-str()`.'
+  'fmt': 'fmt — formatted input/output standard library\n\nprint/eprint/format/sprintf are compiler builtins (ForwardFunc).\n⚠️ printf/eprintf are removed: names remain in the symbol table (calls still resolve, LSP still completes),\nbut any call is a hard compile error [printf-depr], guiding migration to print/io.out and eprint/io.err.\nThis file provides formatting helper functions implemented in pure Nolang, supporting a subset of the Python format spec:\nfmt-parse-spec  — parse the spec string\nfmt-apply-spec  — apply width/alignment/fill\nfmt-uint-base   — convert an unsigned integer to a string in the given base\nfmt-int         — signed integer formatting\nfmt-uint        — unsigned integer formatting\nfmt-f64         — floating-point formatting\nfmt-str         — string formatting\nfmt-bool        — boolean formatting\n\nSpec string syntax (Python format spec subset):\n[[fill]align][sign][#][0][width][grouping][.precision][type]\nalign:  <(left) >(right) =(fill after sign) ^(center)\nsign:   + -(space)\ngrouping: ,(comma) _(underscore)\ntype:   b o d x X p e E f F g G s t v\n\nImplementation notes (compiler limitation workaround):\n1. Assigning a scalar i64 output parameter inside a conditional block has no effect (compiler bug),\nso fmt-parse-spec computes with local -v variables and assigns to output params at the top level.\n2. with-cap() infers vec rather than str by default when there is no type annotation,\nso local buffers must be explicitly type-annotated.\n3. Direct str subscript writes (`s[i] = v`) have been globally disabled since 2026-11-11 (even the with-cap base\nis no longer exempt); byte-by-byte construction always uses `x []byte = with-len-cap(n, n)` +\n`x[i] = b` + `x.to-str()`.'
   'fmt.eprintf': `
 removed (the name is kept so parsing still works) — calling it is a compile error; use eprint (adds a newline) or io.err (no newline) instead
 s: format string (this function was removed; calling it is a compile error)
@@ -3609,17 +3609,17 @@ s str = with-cap(256)       → a str preallocated with 256 bytes
 v []i64 = with-cap(100)     → a slice preallocated with 100 elements
 cap: the capacity to pre-allocate (bytes for str, element count for vec); the length stays 0
 `
-  'global.with-cap-len': `
-Create a string or slice with the given capacity and length; the type is inferred from the left side of the assignment
-v []i64 = with-cap-len(200, 100)  → a slice with capacity 200 and length 100
-cap: pre-allocated capacity (may exceed len, leaving room for later pushes)
-len: the actual length; index and read/write directly without pushing first
-`
   'global.with-len': `
 Create a string or slice with the given length; the type is inferred from the left side of the assignment
 s str = with-len(10)        → a str of length 10
 v []i64 = with-len(100)     → a slice of length 100
 len: target length (bytes for str, element count for vec); len=cap allocates once so elements can be written by index without push
+`
+  'global.with-len-cap': `
+Create a string or slice with the given capacity and length; the type is inferred from the left side of the assignment
+v []i64 = with-len-cap(100, 200)  → a slice with capacity 200 and length 100
+cap: pre-allocated capacity (may exceed len, leaving room for later pushes)
+len: the actual length; index and read/write directly without pushing first
 `
   'gzip': `
 gzip — GZIP compression and decompression (pure Nolang implementation)
@@ -11114,7 +11114,7 @@ out: a new string of the given length
   'str.with-len-cap': `
 creates a string with the given length and capacity
 s = ''.with-len-cap(10, 256)  -> a string of length 10 and capacity 256
-A convenience method, equivalent to the global with-cap-len(cap, len)
+A convenience method, equivalent to the global with-len-cap(len, cap)
 len: length (bytes)
 cap: capacity (bytes)
 out: a new string with the given length and capacity

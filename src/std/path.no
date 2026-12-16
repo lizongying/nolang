@@ -160,7 +160,7 @@ path.join = (b str) (self, out str) {
     ; 故緩衝改用 `[]byte`，寫完再按實際長度切片轉回 str。
     #{overflow=clamp0}
     o-cap = .p.len-bytes() + b.len-bytes() + 2
-    o-b []byte = with-cap-len(o-cap, o-cap)
+    o-b []byte = with-len-cap(o-cap, o-cap)
 
     ; 1) 複製 a
     i <- [0..an): {
@@ -219,7 +219,7 @@ path.base = () (out str) {
 
     #{overflow=wrap}
     out-n = .p.len-bytes() - start
-    ob []byte = with-cap-len(.p.len-bytes(), .p.len-bytes())
+    ob []byte = with-len-cap(.p.len-bytes(), .p.len-bytes())
     i <- [0..out-n): {
 
         #{overflow=wrap}
@@ -309,7 +309,7 @@ path.ext = () (out str) {
 
     #{overflow=wrap}
     out-n = .p.len-bytes() - start
-    ob []byte = with-cap-len(.p.len-bytes(), .p.len-bytes())
+    ob []byte = with-len-cap(.p.len-bytes(), .p.len-bytes())
     i <- [0..out-n): {
 
         #{overflow=wrap}
@@ -367,7 +367,7 @@ path.clean = () (self) {
         .p.byte(0) == SEP-BYTE -> rooted = true
     }
 
-    o-b []byte = with-cap-len(n, n)
+    o-b []byte = with-len-cap(n, n)
     on = 0
     rooted -> {
         o-b[0] = SEP-BYTE
@@ -572,7 +572,7 @@ path.split = () (self, f str) {
     ; 逐**位元組**拷貝：不能寫 place-match `f[i]: { ok -> it = … }`——str 的
     ; 下標以「碼點」為閘門，非 ASCII 檔名（日本語 / ファイル）在 i 越過已寫入的
     ; 碼點數後會靜默跳過寫入，尾部留垃圾。[]byte 才是位元組保真的路徑。
-    f-b []byte = with-cap-len(out-n, out-n)
+    f-b []byte = with-len-cap(out-n, out-n)
     i <- [0..out-n): {
 
         #{overflow=wrap}

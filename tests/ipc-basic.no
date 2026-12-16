@@ -162,7 +162,7 @@ t-broadcast = () {
 ; [t-limits](#t-limits)
 t-limits = () {
     a, b = ipc.pair()
-    big []byte = with-cap-len(ipc.MAX-MSG + 1, ipc.MAX-MSG + 1)
+    big []byte = with-len-cap(ipc.MAX-MSG + 1, ipc.MAX-MSG + 1)
     runner.is-false(ipc.send(a, big), 'limits: 超过 MAX-MSG 拒发')
     empty []byte = with-cap(0)
     runner.is-false(ipc.send(a, empty), 'limits: 本地端点拒发空载荷（0 字节与「对端关闭」撞车）')
@@ -239,7 +239,7 @@ t-stream = () {
     ; 而腾空要等接收方跑，接收方在同一根线程上等发送方，自锁。
     ; 这既是 `_read-n` 循环的验收，也是「同步 API + 大载荷 = 必须有并发读者」
     ; 这条事实的证据。
-    big []byte = with-cap-len(40000, 40000)
+    big []byte = with-len-cap(40000, 40000)
     cpid = process.process-fork()
     cpid == 0 -> {
         bd, st = ipc.recv(s, 5000)

@@ -2999,7 +2999,7 @@ indica si el valor es NaN
 Se decide por la propiedad IEEE-754 de "NaN no es igual a sí mismo", así que cualquier NaN (incluso con payloads distintos) da true.
 yes: true=el receptor es nan, false=número finito o ±inf
 `
-  'fmt': 'fmt — biblioteca estándar de entrada/salida formateada\n\nprint/eprint/format/sprintf son funciones integradas del compilador (ForwardFunc).\n⚠️ printf/eprintf se han eliminado: los nombres permanecen en la tabla de símbolos (las llamadas aún se resuelven, el LSP aún completa),\npero cualquier llamada es un error de compilación estricto [printf-depr], que guía la migración a print/io.out y eprint/io.err.\nEste archivo proporciona funciones auxiliares de formato implementadas en Nolang puro, que admiten un subconjunto de la especificación de formato de Python:\nfmt-parse-spec  — analizar la cadena de especificación\nfmt-apply-spec  — aplicar ancho/alineación/relleno\nfmt-uint-base   — convertir un entero sin signo a una cadena en la base dada\nfmt-int         — formato de entero con signo\nfmt-uint        — formato de entero sin signo\nfmt-f64         — formato de punto flotante\nfmt-str         — formato de cadena\nfmt-bool        — formato booleano\n\nSintaxis de la cadena de especificación (subconjunto de la especificación de formato de Python):\n[[fill]align][sign][#][0][width][grouping][.precision][type]\nalign:  <(izquierda) >(derecha) =(relleno tras el signo) ^(centro)\nsign:   + -(espacio)\ngrouping: ,(coma) _(guion bajo)\ntype:   b o d x X p e E f F g G s t v\n\nNotas de implementación (solución para la limitación del compilador):\n1. Asignar un parámetro de salida escalar i64 dentro de un bloque condicional no tiene efecto (bug del compilador),\npor lo que fmt-parse-spec calcula con variables locales -v y asigna a los parámetros de salida en el nivel superior.\n2. with-cap() infiere vec en lugar de str por defecto cuando no hay anotación de tipo,\npor lo que los búferes locales deben anotarse explícitamente con su tipo.\n3. Las escrituras directas por subíndice en str (`s[i] = v`) se han desactivado globalmente desde 2026-11-11 (incluso la base with-cap\nya no está exenta); la construcción byte a byte siempre usa `x []byte = with-cap-len(n, n)` +\n`x[i] = b` + `x.to-str()`.'
+  'fmt': 'fmt — biblioteca estándar de entrada/salida formateada\n\nprint/eprint/format/sprintf son funciones integradas del compilador (ForwardFunc).\n⚠️ printf/eprintf se han eliminado: los nombres permanecen en la tabla de símbolos (las llamadas aún se resuelven, el LSP aún completa),\npero cualquier llamada es un error de compilación estricto [printf-depr], que guía la migración a print/io.out y eprint/io.err.\nEste archivo proporciona funciones auxiliares de formato implementadas en Nolang puro, que admiten un subconjunto de la especificación de formato de Python:\nfmt-parse-spec  — analizar la cadena de especificación\nfmt-apply-spec  — aplicar ancho/alineación/relleno\nfmt-uint-base   — convertir un entero sin signo a una cadena en la base dada\nfmt-int         — formato de entero con signo\nfmt-uint        — formato de entero sin signo\nfmt-f64         — formato de punto flotante\nfmt-str         — formato de cadena\nfmt-bool        — formato booleano\n\nSintaxis de la cadena de especificación (subconjunto de la especificación de formato de Python):\n[[fill]align][sign][#][0][width][grouping][.precision][type]\nalign:  <(izquierda) >(derecha) =(relleno tras el signo) ^(centro)\nsign:   + -(espacio)\ngrouping: ,(coma) _(guion bajo)\ntype:   b o d x X p e E f F g G s t v\n\nNotas de implementación (solución para la limitación del compilador):\n1. Asignar un parámetro de salida escalar i64 dentro de un bloque condicional no tiene efecto (bug del compilador),\npor lo que fmt-parse-spec calcula con variables locales -v y asigna a los parámetros de salida en el nivel superior.\n2. with-cap() infiere vec en lugar de str por defecto cuando no hay anotación de tipo,\npor lo que los búferes locales deben anotarse explícitamente con su tipo.\n3. Las escrituras directas por subíndice en str (`s[i] = v`) se han desactivado globalmente desde 2026-11-11 (incluso la base with-cap\nya no está exenta); la construcción byte a byte siempre usa `x []byte = with-len-cap(n, n)` +\n`x[i] = b` + `x.to-str()`.'
   'fmt.eprintf': `
 eliminado (el nombre se conserva para que el análisis sintáctico siga funcionando) — llamarlo es un error de compilación; usa eprint (añade salto de línea) o io.err (sin salto) en su lugar
 s: cadena de formato (esta función fue eliminada; llamarla es un error de compilación)
@@ -3633,9 +3633,9 @@ s str = with-cap(256)       → un str con 256 bytes preasignados
 v []i64 = with-cap(100)     → una porción con 100 elementos preasignados
 cap: capacidad a reservar (bytes para str, elementos para vec); la longitud sigue siendo 0
 `
-  'global.with-cap-len': `
+  'global.with-len-cap': `
 Crea una cadena o slice con capacidad y longitud dadas; el tipo se infiere del lado izquierdo de la asignación
-v []i64 = with-cap-len(200, 100)  → una porción de capacidad 200 y longitud 100
+v []i64 = with-len-cap(100, 200)  → una porción de capacidad 200 y longitud 100
 cap: capacidad reservada (puede exceder len, deja espacio para pushes posteriores)
 len: longitud real; se puede indexar y leer/escribir directamente sin push previo
 `
@@ -11198,7 +11198,7 @@ out: nueva cadena de la longitud dada
   'str.with-len-cap': `
 crea una cadena con la longitud y la capacidad indicadas
 s = ''.with-len-cap(10, 256)  -> una cadena de longitud 10 y capacidad 256
-Método de conveniencia, equivalente al with-cap-len(cap, len) global
+Método de conveniencia, equivalente al with-len-cap(len, cap) global
 len: longitud (bytes)
 cap: capacidad (bytes)
 out: nueva cadena con la longitud y capacidad dadas

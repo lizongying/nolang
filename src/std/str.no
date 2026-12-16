@@ -534,7 +534,7 @@ str.ends-with = (target str) (yes bool) {
 ; [to-upper](#str.to-upper)
 str.to-upper = () (val str) {
     n = .len-bytes()
-    buf []byte = with-cap-len(n, n)
+    buf []byte = with-len-cap(n, n)
     i <- [0..n): {
         c = .byte(i)
         {
@@ -564,7 +564,7 @@ str.to-upper = () (val str) {
 ; [to-lower](#str.to-lower)
 str.to-lower = () (val str) {
     n = .len-bytes()
-    buf []byte = with-cap-len(n, n)
+    buf []byte = with-len-cap(n, n)
     i <- [0..n): {
         c = .byte(i)
         {
@@ -611,7 +611,7 @@ str.trim = () (val str) {
     #{overflow=wrap}
     n = end - start + 1
     n < 0 -> return
-    buf []byte = with-cap-len(n, n)
+    buf []byte = with-len-cap(n, n)
     i <- [0..n): {
 
         #{overflow=wrap}
@@ -638,7 +638,7 @@ str.repeat = (times i64) (val str) {
 
     #{overflow=wrap}
     m = .len-bytes() * times
-    buf []byte = with-cap-len(m, m)
+    buf []byte = with-len-cap(m, m)
     i <- [0..times): {
         j <- [0..self.len-bytes()): {
 
@@ -674,7 +674,7 @@ str.slice = (start i64, end i64) (val str) {
 
     #{overflow=wrap}
     n = eb - sb
-    buf []byte = with-cap-len(n, n)
+    buf []byte = with-len-cap(n, n)
     i <- [0..n): {
 
         #{overflow=wrap}
@@ -745,12 +745,12 @@ str.bytes = () (val []byte) {
 str.to-bytes = () (val []byte) {
     n = .len-bytes()
 
-    ; with-cap-len 一次給出 len=cap=n，下面逐位元組原位寫入，全程不觸發成長路徑。
+    ; with-len-cap 一次給出 len=cap=n，下面逐位元組原位寫入，全程不觸發成長路徑。
     ; 曾記「with-cap + push 寫進 out 參數形態的 []byte 會無限成長（no run 被 kill）」，
     ; 2026-11-12 復核推翻：真因是**出參槽未清零**（MIR allocaFor 現已對出參一律存零值），
     ; 與 push 無關——push 版本實測 1e6 元素長度無誤。此處保留下標寫入只是為了省掉每次
     ; push 的成長檢查。
-    val = with-cap-len(n, n)
+    val = with-len-cap(n, n)
     i <- [0..n): {
         val[i] = .byte(i)
     }
@@ -1762,7 +1762,7 @@ str.to-bool = () (val ?bool) {
 ; [reverse](#str.reverse)
 str.reverse = () (val str) {
     n = .len-bytes()
-    buf []byte = with-cap-len(n, n)
+    buf []byte = with-len-cap(n, n)
     i <- [0..n): {
 
         #{overflow=wrap}
@@ -2239,7 +2239,7 @@ str.trim-char = (ch char) (val str) {
     #{overflow=wrap}
     n = end - start
     n < 0 -> return
-    buf []byte = with-cap-len(n, n)
+    buf []byte = with-len-cap(n, n)
     j <- [0..n): {
 
         #{overflow=wrap}
@@ -2276,9 +2276,9 @@ str.empty = () (yes bool) {
 ; 替代低階 s.len = n 寫法（驗證器拒絕直接修改 .len）
 ; build-in
 ; str.truncate = (n i64) { }
-; 全局函數 with-cap / with-len / with-cap-len 的声明已移至 global.no
+; 全局函數 with-cap / with-len / with-len-cap 的声明已移至 global.no
 
-; 便捷構造方法（方法形式的全局 with-cap / with-len / with-cap-len）
+; 便捷構造方法（方法形式的全局 with-cap / with-len / with-len-cap）
 ...
 
 ; 建立指定容量的新字串（len=0）
@@ -2303,13 +2303,13 @@ str.with-len = (len i64) (out str) {
 
 ; 建立指定長度和容量的字串
 ;   s = ''.with-len-cap(10, 256)  → 長度 10、容量 256 的字串
-; 便捷方法，等同全域 with-cap-len(cap, len)
+; 便捷方法，等同全域 with-len-cap(len, cap)
 ; len: 長度（位元組）
 ; cap: 容量（位元組）
 ; out: 指定長度與容量的新字串
 ; [with-len-cap](#str.with-len-cap)
 str.with-len-cap = (len i64, cap i64) (out str) {
-    out = with-cap-len(cap, len)
+    out = with-len-cap(len, cap)
 }
 
 ; str.new: 從 char 切片構造 str（模組級構造器）
@@ -2653,7 +2653,7 @@ str.split = (sep str) (out []str) {
         #{overflow=wrap}
         total = total + .[i].len-bytes()
     }
-    buf []byte = with-cap-len(total, total)
+    buf []byte = with-len-cap(total, total)
     pos = 0
     i <- [0..n): {
         i > 0 -> {
@@ -2780,7 +2780,7 @@ str.replace-str = (old str, new str) (val str) {
     }
 
     ; 第二遍：寫入結果
-    buf []byte = with-cap-len(out-len, out-len)
+    buf []byte = with-len-cap(out-len, out-len)
     pos = 0
     i = 0
     (i < n) {
@@ -3027,7 +3027,7 @@ str.replace-n = (old str, new str, n i64) (val str) {
             ; 分隔符長度：前 repl 段用 new，其餘段用 old（與第二遍的 sep 選擇一致）。
             ; 舊寫法只在前 repl 段加 `new + old`、其餘段什麼都不加，兩個分支都算錯；
             ; 過去靠 `with-cap` 的 len=0 + 下標寫入自動增長把錯帳遮住了，
-            ; 換成 with-cap-len(len=total) 後長度就變成 total，錯帳立刻可見。
+            ; 換成 with-len-cap(len=total) 後長度就變成 total，錯帳立刻可見。
             sep-len = old.len-bytes()
             i <= repl -> sep-len = new.len-bytes()
 
@@ -3044,7 +3044,7 @@ str.replace-n = (old str, new str, n i64) (val str) {
         #{overflow=wrap}
         total = total + parts-i.len-bytes()
     }
-    buf []byte = with-cap-len(total, total)
+    buf []byte = with-len-cap(total, total)
     pos = 0
     i <- [0..np): {
         i > 0 -> {
@@ -3250,7 +3250,7 @@ str.to-hex = () (out str) {
 
     #{overflow=wrap}
     m = nb * 2
-    buf []byte = with-cap-len(m, m)
+    buf []byte = with-len-cap(m, m)
     hex = '0123456789abcdef'
     i <- [0..nb): {
         b = .byte(i)

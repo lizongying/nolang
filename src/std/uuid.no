@@ -98,7 +98,7 @@ uuid.to-str = () (out str) {
 
     ; 8-4-4-4-12 格式
     ; str 下標寫入已全域禁用；先用 []byte 緩衝按位元組寫入，再一次轉成 str。
-    ob []byte = with-cap-len(36, 36)
+    ob []byte = with-len-cap(36, 36)
     b byte = 0
     {
         b ?= .bytes[0]
@@ -206,7 +206,7 @@ hex-byte = (b byte, pos i64) (out []byte) {
 uuid.to-str-upper = () (out str) {
 
     ; str 下標寫入已全域禁用；先用 []byte 緩衝按位元組寫入，再一次轉成 str。
-    ob []byte = with-cap-len(36, 36)
+    ob []byte = with-len-cap(36, 36)
     hex-u = '0123456789ABCDEF'
     b byte = 0
     {

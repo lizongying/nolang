@@ -472,7 +472,7 @@ func rngidxDeclaredLen(scope *rngidxScope, base string) (int, bool) {
 				continue
 			}
 		case *parser.CallExpression:
-			if leaf, ok2 := rngidxCalleeLeaf(v); ok2 && (leaf == "with-len" || leaf == "with-cap-len") {
+			if leaf, ok2 := rngidxCalleeLeaf(v); ok2 && (leaf == "with-len" || leaf == "with-len-cap") {
 				if n, ok3 := rngidxInt(v.Arguments[0]); ok3 && n > 0 {
 					length = int(n)
 					continue

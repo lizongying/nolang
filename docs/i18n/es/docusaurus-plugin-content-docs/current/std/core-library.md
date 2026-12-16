@@ -78,7 +78,7 @@ c.to-str(); Unicode → cadena (UTF-8, método)
 
 ### str — operaciones con cadenas
 
-El descriptor de `str` es `{ u32 len, u32 cap, i8* data }` (16 bytes en 64 bits), pero los parámetros y valores devueltos de `s.len()` / `s.len-bytes()` / `s.cap()` y de `with-cap` / `with-len` / `with-cap-len` **siguen siendo todos `i64`**: el compilador hace la conversión u32 ↔ i64 en la frontera del descriptor. Véase [Cadenas: layout interno y API pública](../lang/str.md). `txt` no se ve afectado por este cambio.
+El descriptor de `str` es `{ u32 len, u32 cap, i8* data }` (16 bytes en 64 bits), pero los parámetros y valores devueltos de `s.len()` / `s.len-bytes()` / `s.cap()` y de `with-cap` / `with-len` / `with-len-cap` **siguen siendo todos `i64`**: el compilador hace la conversión u32 ↔ i64 en la frontera del descriptor. Véase [Cadenas: layout interno y API pública](../lang/str.md). `txt` no se ve afectado por este cambio.
 
 El descriptor de la rebanada `[]t` es isomorfo: `%vec = { u32 len, u32 cap, i8* data }` (16 bytes, `data` es un puntero real), y `v.len()` también sigue siendo `i64`. `[n]t` no tiene descriptor en tiempo de ejecución (los elementos están en línea en `[n x t]` y `.len` es una constante en tiempo de compilación).
 
@@ -119,7 +119,7 @@ ok = s.empty()                ; si está vacía
 s.clear()                     ; vacía (len=0, modificación in situ)
 s = with-cap(cap)            ; sintaxis integrada: crea una cadena nueva con la capacidad indicada (len=0)
 s = with-len(len)            ; sintaxis integrada: crea una cadena con la longitud indicada (len=cap)
-s = with-cap-len(cap, len)   ; sintaxis integrada: crea una cadena con capacidad y longitud indicadas
+s = with-len-cap(len, cap)   ; sintaxis integrada: crea una cadena con capacidad y longitud indicadas
 parts = s.split(sep)          ; divide por el separador (devuelve []str, método)
 out = ss.join(sep)            ; une []str con el separador (método)
 ```
@@ -255,7 +255,7 @@ n = []t.len()                  ; longitud
 []t.clear()                     ; vaciar (len=0, cap/data sin cambios)
 v = with-cap(cap)             ; sintaxis integrada: crea una rebanada nueva con la capacidad indicada (len=0)
 v = with-len(len)             ; sintaxis integrada: crea una rebanada con la longitud indicada (len=cap)
-v = with-cap-len(cap, len)    ; sintaxis integrada: crea una rebanada con capacidad y longitud indicadas
+v = with-len-cap(len, cap)    ; sintaxis integrada: crea una rebanada con capacidad y longitud indicadas
 val, new-n = []t.pop()         ; extraer el último
 found = []t.contains(n, val)   ; si lo contiene (n es la longitud)
 []t.reverse(n)                  ; invierte los primeros n elementos

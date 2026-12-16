@@ -202,9 +202,9 @@ func TestIndexWriteWiredIntoLints(t *testing.T) {
 	}
 }
 
-// ── with-cap / with-cap-len 緩衝增長豁免（with-len 與 str 皆不在此列）──────
+// ── with-cap / with-len-cap 緩衝增長豁免（with-len 與 str 皆不在此列）──────
 //
-// 只有**能構造 len=0 緩衝**的 with-cap(n) / with-cap-len(cap, len) 豁免：
+// 只有**能構造 len=0 緩衝**的 with-cap(n) / with-len-cap(len, cap) 豁免：
 // len=0 時逐位元組直接下標寫入是唯一能把長度增長起來的寫法（见 fmt.no
 // fmt-apply-spec、number.no u64.to-str），checker 建議的替代形體
 // （place-match；以及私有的 `_set-byte`）對 len=0 緩衝會靜默產空字串。
@@ -240,15 +240,15 @@ func TestIndexWriteWithCapExempt(t *testing.T) {
 //
 // 两个反例一起钉住，防止豁免被「顺手」加回来：
 //   - with-cap(n)：老豁免的直接目标；
-//   - with-cap-len(n, n)：len 已就位，连「len=0 需要增长」的理由都不成立。
+//   - with-len-cap(n, n)：len 已就位，连「len=0 需要增长」的理由都不成立。
 func TestIndexWriteStrWithCapReported(t *testing.T) {
 	cases := map[string]string{
 		"with-cap": `build = (n i64) (buf str) {
     buf str = with-cap(n)
     buf[0] = 65
 }`,
-		"with-cap-len": `build = (n i64) (buf str) {
-    buf str = with-cap-len(n, n)
+		"with-len-cap": `build = (n i64) (buf str) {
+    buf str = with-len-cap(n, n)
     buf[0] = 65
 }`,
 	}
@@ -339,18 +339,18 @@ func TestIndexWriteWithLenPlaceMatchNotReported(t *testing.T) {
 	}
 }
 
-// TestIndexWriteWithCapLenNotReported with-cap-len 也構造 len=0 的容量緩衝
-// （len 由第二個參數決定、語料裡從未使用），與 with-cap 同罪，豁免不放寬也不收緊。
+// TestIndexWriteWithCapLenNotReported with-len-cap 也構造 len=0 的容量緩衝
+// （len 由第一個參數決定、語料裡從未使用），與 with-cap 同罪，豁免不放寬也不收緊。
 // 2026-11-11 前這個 fixture 用的是 `str`，str 退出豁免後改用 []byte。
 func TestIndexWriteWithCapLenNotReported(t *testing.T) {
 	src := `build = (n i64) (buf []byte) {
-    buf []byte = with-cap-len(n, 0)
+    buf []byte = with-len-cap(0, n)
     buf[0] = 65
 }`
 	prog := parseProg(t, src)
 	res := ValidateIndexWrite(prog, "src/app.no")
 	if len(res) != 0 {
-		t.Fatalf("with-cap-len(_, 0) buffer write must NOT be reported, got %d: %+v", len(res), res)
+		t.Fatalf("with-len-cap(0, _) buffer write must NOT be reported, got %d: %+v", len(res), res)
 	}
 }
 

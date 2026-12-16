@@ -68,7 +68,7 @@ multipart-gen-boundary = (seed i64) (boundary str) {
     ; 那是「固定內容的字串」而非 with-cap 緩衝，len=18 已滿，`?=` 先按 len 判越界 ⇒
     ; 恆走 err 臂 ⇒ 被 `err -> _` 吞掉，尾碼一個字都沒進去，邊界恆為 18 字元前綴
     ; （見 test/README §5.1s 與詞條 `with-cap-str-unwrap-write-dropped`）。
-    suffix-b []byte = with-cap-len(16, 16)
+    suffix-b []byte = with-len-cap(16, 16)
     i <- [0..16): {
         seed, r = rand.rand(seed)
 

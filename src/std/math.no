@@ -365,7 +365,7 @@ mod = (a int, b int) (r int) {
 char-to-str = (c char) (out str) {
 
     ; str 下標直寫已全域禁用 ⇒ 用 []byte 上界緩衝 + 實際長度切片。
-    ob []byte = with-cap-len(4, 4)
+    ob []byte = with-len-cap(4, 4)
     n = 1
     {
         c < 0x80 -> {

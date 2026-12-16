@@ -2168,7 +2168,7 @@ v []u8 = [1, 2, 3]; 指定类型的变长数组
 ; 预分配（避免反复扩容）
 v = with-cap(100); len=0, cap=100（需 push 后索引）
 v = with-len(100); len=100, cap=100（可直接索引）
-v = with-cap-len(200, 100); len=100, cap=200（预留扩容空间）
+v = with-len-cap(100, 200); len=100, cap=200（预留扩容空间）
 ```
 
 **切片slice（视图，非独立类型）：**
@@ -2562,7 +2562,7 @@ type.method-name = (params) (results) {
 ; str 方法
 str.to-upper = () (out str) {
     n = .len-bytes()
-    b []byte = with-cap-len(n, n)
+    b []byte = with-len-cap(n, n)
     i <- [0..n): {
         c ?byte = .byte(i)
         v = c: {

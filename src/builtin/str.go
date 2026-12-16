@@ -208,18 +208,19 @@ func init() {
 		ForwardFunc:  "with-len",
 	})
 
-	// with-cap-len: create a new str or vec with specified capacity and length
-	// Builtin syntax: with-cap-len(cap, len) — type inferred from assignment LHS
-	//   v []i64 = with-cap-len(200, 100) → vec with cap=200, len=100
-	// Combines with-cap (reserve capacity) and with-len (set length) in one call.
+	// with-len-cap: create a new str or vec with specified length and capacity.
+	// Builtin syntax: with-len-cap(len, cap) — type inferred from assignment LHS
+	//   v []i64 = with-len-cap(100, 200) → vec with len=100, cap=200
+	// Combines with-len (set length) and with-cap (reserve capacity) in one call.
 	// Useful when you need more capacity than the current length (pre-allocation).
+	// Argument order (len, cap) matches the str/vec method form `x.with-len-cap`.
 	BuiltinMethodList = append(BuiltinMethodList, BuiltinMethod{
 		ReceiverType: ReceiverGlobal,
-		MethodName:   "with-cap-len",
+		MethodName:   "with-len-cap",
 		Params:       []parser.Type{parser.TypeI64, parser.TypeI64},
 		Return:       []parser.Type{},
-		Doc:          "Create a new str or vec with specified capacity and length (type inferred from LHS)",
-		ForwardFunc:  "with-cap-len",
+		Doc:          "Create a new str or vec with specified length and capacity (type inferred from LHS)",
+		ForwardFunc:  "with-len-cap",
 	})
 
 	// str._from-bytes: PRIVATE constructor — wrap a []byte's backing buffer in
@@ -433,7 +434,7 @@ func init() {
 		ForwardFunc:  "with-len",
 	})
 
-	// vec.with-len-cap: method form of with-cap-len for vec/slice receivers
+	// vec.with-len-cap: method form of with-len-cap for vec/slice receivers
 	//   v []i64 = [].with-len-cap(100, 200) → %vec { len=100, cap=200 }
 	BuiltinMethodList = append(BuiltinMethodList, BuiltinMethod{
 		ReceiverType: ReceiverVec,

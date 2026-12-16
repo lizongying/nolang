@@ -203,7 +203,7 @@ callee 侧 `valSlot[p] = paramPtr[p]`，零 alloca 零 copy-back。默认行为�
 但对「就地更新既有缓冲」的 callee 不等价——它会把调用方的当前值当输入：
 
 ```no
-g = () (r []byte) { n = r.len(); r = with-cap-len(n, n) }
+g = () (r []byte) { n = r.len(); r = with-len-cap(n, n) }
 src []byte = [1,2,3,4]
 src = g()             ; 借到槽：r 看到 src -> len 4
 o ?[]byte = nil

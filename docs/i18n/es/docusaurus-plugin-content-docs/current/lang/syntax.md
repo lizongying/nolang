@@ -2087,7 +2087,7 @@ v []u8 = [1, 2, 3]; arreglo de longitud variable con tipo especificado
 ; preasignación (evita expansiones repetidas)
 v = with-cap(100); len=0, cap=100 (se puede indexar tras push)
 v = with-len(100); len=100, cap=100 (se puede indexar directamente)
-v = with-cap-len(200, 100); len=100, cap=200 (reserva espacio para crecer)
+v = with-len-cap(100, 200); len=100, cap=200 (reserva espacio para crecer)
 ```
 
 **Rebanada slice (vista, no un tipo independiente):**
@@ -2436,7 +2436,7 @@ type.method-name = (params) (results) {
 ; método str
 str.to-upper = () (out str) {
     n = .len-bytes()
-    b []byte = with-cap-len(n, n)
+    b []byte = with-len-cap(n, n)
     i <- [0..n): {
         c ?byte = .byte(i)
         v = c: {

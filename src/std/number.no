@@ -128,7 +128,7 @@ i8.to-str = () (out str) {
 u64.to-str = () (out str) {
     ru = .
     ru == 0 -> {
-        z []byte = with-cap-len(1, 1)
+        z []byte = with-len-cap(1, 1)
 
         z[0] = 48
         out = z.to-str(): {
@@ -156,7 +156,7 @@ u64.to-str = () (out str) {
     }
 
     ; str 下標直寫已全域禁用（連 with-cap 豁免也取消）⇒ []byte 緩衝承接。
-    ob []byte = with-cap-len(digits, digits)
+    ob []byte = with-len-cap(digits, digits)
 
     #{overflow=wrap}
     pos = digits - 1
@@ -524,7 +524,7 @@ f64.to-str = () (out str) {
         }
 
         ; str 下標寫入已全域禁用；先用 []byte 緩衝逐位元組寫入，再一次轉回 str。
-        ob []byte = with-cap-len(cap, cap)
+        ob []byte = with-len-cap(cap, cap)
         pos = 0
         neg == 1 -> {
             ob[pos] = 45
@@ -658,7 +658,7 @@ f64.to-str = () (out str) {
         }
 
         ; str 下標寫入已全域禁用；先用 []byte 緩衝逐位元組寫入，再一次轉回 str。
-        ob []byte = with-cap-len(cap, cap)
+        ob []byte = with-len-cap(cap, cap)
         pos = 0
         neg == 1 -> {
             ob[pos] = 45
@@ -747,7 +747,7 @@ f64.to-str = () (out str) {
     }
 
     ; str 下標寫入已全域禁用；先用 []byte 緩衝逐位元組寫入，再一次轉回 str。
-    ob []byte = with-cap-len(cap, cap)
+    ob []byte = with-len-cap(cap, cap)
     pos = 0
     neg == 1 -> {
         ob[pos] = 45
@@ -1116,7 +1116,7 @@ f32.to-str = () (out str) {
                 -> _
             }
         }
-        ob []byte = with-cap-len(cap, cap)
+        ob []byte = with-len-cap(cap, cap)
         pos = 0
         neg == 1 -> {
             ob[pos] = 45
@@ -1200,7 +1200,7 @@ f32.to-str = () (out str) {
             -> _
         }
     }
-    ob []byte = with-cap-len(cap, cap)
+    ob []byte = with-len-cap(cap, cap)
     pos = 0
     neg == 1 -> {
         ob[pos] = 45
@@ -1314,7 +1314,7 @@ f64.to-str-fixed = (precision i64) (out str) {
             }
 
             ; str 下標直寫已全域禁用（連 with-cap 豁免也取消）⇒ []byte 緩衝承接。
-            obz []byte = with-cap-len(total, total)
+            obz []byte = with-len-cap(total, total)
             pos = 0
             neg == 1 -> {
                 obz[pos] = 45
@@ -1435,7 +1435,7 @@ f64.to-str-fixed = (precision i64) (out str) {
     }
 
     ; str 下標直寫已全域禁用（連 with-cap 豁免也取消）⇒ []byte 緩衝承接。
-    obf []byte = with-cap-len(total, total)
+    obf []byte = with-len-cap(total, total)
     pos = 0
 
     neg == 1 -> {
@@ -1607,7 +1607,7 @@ f64.to-str-sci = (precision i64) (out str) {
                     -> _
                 }
             }
-            obs1 []byte = with-cap-len(total, total)
+            obs1 []byte = with-len-cap(total, total)
             pos = 0
             neg == 1 -> {
                 obs1[pos] = 45
@@ -1811,7 +1811,7 @@ f64.to-str-sci = (precision i64) (out str) {
             -> _
         }
     }
-    obs2 []byte = with-cap-len(total, total)
+    obs2 []byte = with-len-cap(total, total)
     pos = 0
 
     neg == 1 -> {
@@ -1956,7 +1956,7 @@ f64.to-str-general = (precision i64) (out str) {
             neg = 0
             check f64 = 1.0 / x
             check < 0.0 -> neg = 1
-            obs3 []byte = with-cap-len(2, 2)
+            obs3 []byte = with-len-cap(2, 2)
             pos = 0
             neg == 1 -> {
                 obs3[pos] = 45
@@ -2147,7 +2147,7 @@ f64.to-str-general = (precision i64) (out str) {
                 -> _
             }
         }
-        obs4 []byte = with-cap-len(total, total)
+        obs4 []byte = with-len-cap(total, total)
         pos = 0
         neg == 1 -> {
             obs4[pos] = 45
@@ -2328,7 +2328,7 @@ f64.to-str-general = (precision i64) (out str) {
             -> _
         }
     }
-    obs5 []byte = with-cap-len(total, total)
+    obs5 []byte = with-len-cap(total, total)
     pos = 0
 
     neg == 1 -> {

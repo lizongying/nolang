@@ -88,7 +88,7 @@ atoi = (s str) (v i64) {
 
 다음 경우에는 접두사가 필요하지 않습니다.
 
-### 1. 전역 함수(`with-cap` / `with-len` / `with-cap-len` / `print` / `eprint` / `format` / `exit`)
+### 1. 전역 함수(`with-cap` / `with-len` / `with-len-cap` / `print` / `eprint` / `format` / `exit`)
 
 이 7개 함수는 언어 수준의 전역 내장 함수로, 모듈 접두사 없이 직접 사용할 수 있습니다. 이들의 주석 선언은 개발자가 쉽게 확인할 수 있도록 `std/global.no`에 모두 모여 있습니다.
 
@@ -96,7 +96,7 @@ atoi = (s str) (v i64) {
 
 - `with-cap(cap)` — 지정한 용량의 문자열이나 슬라이스를 생성합니다(len=0). 타입은 할당문 왼쪽에서 추론됩니다.
 - `with-len(len)` — 지정한 길이의 문자열이나 슬라이스를 생성합니다.
-- `with-cap-len(cap, len)` — 지정한 용량과 길이의 문자열이나 슬라이스를 생성합니다.
+- `with-len-cap(len, cap)` — 지정한 용량과 길이의 문자열이나 슬라이스를 생성합니다.
 
 **출력/포맷팅:**
 
@@ -135,7 +135,7 @@ print('a={val}', val); a=42 42
 ; 容量/長度構造（無前綴）
 s str = with-cap(256); ✅ 預分配 256 位元組的 str
 v []i64 = with-cap(100); ✅ 預分配 100 個元素的切片
-v []i64 = with-cap-len(200, 100); ✅ 容量 200、長度 100
+v []i64 = with-len-cap(100, 200); ✅ 容量 200、長度 100
 v []i64 = with-len(100); ✅ 長度 100 的切片
 
 ; 輸出/格式化（無前綴）

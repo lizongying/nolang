@@ -2346,7 +2346,7 @@ int 联合类型见 std/int.no；num 联合类型见 std/num.no；
 加上非零条件后才是无穷的充要条件（有限非零数 x+x!=x；NaN 的比较恒 false）。
 `
   'float.is-nan': '判断是否为 NaN'
-  'fmt': 'fmt — 格式化输入输出标准库\n\nprint/eprint/format/sprintf 为编译器内建函数（ForwardFunc）。\n⚠️ printf/eprintf 已移除：名称仍保留于符号表（调用仍可解析、LSP 仍可补全），\n但任何调用均为硬性编译错误 [printf-depr]，引导迁移至 print/io.out 与 eprint/io.err。\n本文件提供纯 Nolang 实现的格式化辅助函数，支持 Python format spec 的子集：\nfmt-parse-spec  — 解析规格字符串\nfmt-apply-spec  — 套用宽度/对齐/填充\nfmt-uint-base   — 将无符号整数按指定进制转为字符串\nfmt-int         — 有符号整数格式化\nfmt-uint        — 无符号整数格式化\nfmt-f64         — 浮点数格式化\nfmt-str         — 字符串格式化\nfmt-bool        — 布尔值格式化\n\n规格字符串语法（Python format spec 的子集）：\n[[fill]align][sign][#][0][width][grouping][.precision][type]\nalign:  <(左) >(右) =(符号后填充) ^(居中)\nsign:   + -(空格)\ngrouping: ,(逗号) _(下划线)\ntype:   b o d x X p e E f F g G s t v\n\n实现备注（编译器限制的变通方案）：\n1. 在条件块内对标量 i64 输出参数赋值无效（编译器 bug），\n故 fmt-parse-spec 使用本地 -v 变量计算，并在最外层赋值给输出参数。\n2. with-cap() 在无类型注解时默认推断为 vec 而非 str，\n故本地缓冲区必须显式标注类型。\n3. 直接对 str 下标写入（`s[i] = v`）自 2026-11-11 起全局禁用（即便 with-cap 基底\n也不再豁免）；逐字节构造一律使用 `x []byte = with-cap-len(n, n)` +\n`x[i] = b` + `x.to-str()`。'
+  'fmt': 'fmt — 格式化输入输出标准库\n\nprint/eprint/format/sprintf 为编译器内建函数（ForwardFunc）。\n⚠️ printf/eprintf 已移除：名称仍保留于符号表（调用仍可解析、LSP 仍可补全），\n但任何调用均为硬性编译错误 [printf-depr]，引导迁移至 print/io.out 与 eprint/io.err。\n本文件提供纯 Nolang 实现的格式化辅助函数，支持 Python format spec 的子集：\nfmt-parse-spec  — 解析规格字符串\nfmt-apply-spec  — 套用宽度/对齐/填充\nfmt-uint-base   — 将无符号整数按指定进制转为字符串\nfmt-int         — 有符号整数格式化\nfmt-uint        — 无符号整数格式化\nfmt-f64         — 浮点数格式化\nfmt-str         — 字符串格式化\nfmt-bool        — 布尔值格式化\n\n规格字符串语法（Python format spec 的子集）：\n[[fill]align][sign][#][0][width][grouping][.precision][type]\nalign:  <(左) >(右) =(符号后填充) ^(居中)\nsign:   + -(空格)\ngrouping: ,(逗号) _(下划线)\ntype:   b o d x X p e E f F g G s t v\n\n实现备注（编译器限制的变通方案）：\n1. 在条件块内对标量 i64 输出参数赋值无效（编译器 bug），\n故 fmt-parse-spec 使用本地 -v 变量计算，并在最外层赋值给输出参数。\n2. with-cap() 在无类型注解时默认推断为 vec 而非 str，\n故本地缓冲区必须显式标注类型。\n3. 直接对 str 下标写入（`s[i] = v`）自 2026-11-11 起全局禁用（即便 with-cap 基底\n也不再豁免）；逐字节构造一律使用 `x []byte = with-len-cap(n, n)` +\n`x[i] = b` + `x.to-str()`。'
   'fmt.eprintf': '已移除（名称保留供解析）——调用即编译错误，请改用 eprint（自动换行）或 io.err（不换行）'
   'fmt.fmt-apply-spec': `
 套用宽度、对齐与填充字符
@@ -2787,9 +2787,9 @@ print('result={val}', 42, 'result={val}')  -> result=42 42 result=42
 s str = with-cap(256)       -> 预分配 256 字节的 str
 v []i64 = with-cap(100)     -> 预分配 100 个元素的切片
 `
-  'global.with-cap-len': `
+  'global.with-len-cap': `
 建立指定容量和长度的字符串或切片，类型由赋值左侧推断
-v []i64 = with-cap-len(200, 100)  -> 容量 200、长度 100 的切片
+v []i64 = with-len-cap(100, 200)  -> 容量 200、长度 100 的切片
 `
   'global.with-len': `
 建立指定长度的字符串或切片，类型由赋值左侧推断
@@ -9087,7 +9087,7 @@ s = ''.with-len(10)  -> 长度为 10 的字符串
   'str.with-len-cap': `
 建立指定长度和容量的字符串
 s = ''.with-len-cap(10, 256)  -> 长度 10、容量 256 的字符串
-便捷方法，等同全局 with-cap-len(cap, len)
+便捷方法，等同全局 with-len-cap(len, cap)
 `
   'strs.join': `
 []str.join: 用分隔符连接字符串切片中的所有元素

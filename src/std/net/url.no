@@ -366,7 +366,7 @@ url-encode = (s str) (out str) {
     ; 自 2026-11-11 起全域禁用 ⇒ 改用 `[]byte` 緩衝 + 顯式計數器，最後按實際長度回填。
     #{overflow=wrap}
     on-cap = s.len-bytes() * 3 + 1
-    out-b []byte = with-cap-len(on-cap, on-cap)
+    out-b []byte = with-len-cap(on-cap, on-cap)
     on = 0
     i <- [0..s.len-bytes()): {
         c = s.byte(i)
@@ -456,7 +456,7 @@ url-encode-component = (s str) (out str) {
 
     #{overflow=wrap}
     on-cap = s.len-bytes() * 3 + 1
-    out-b []byte = with-cap-len(on-cap, on-cap)
+    out-b []byte = with-len-cap(on-cap, on-cap)
     on = 0
     i <- [0..s.len-bytes()): {
         c = s.byte(i)
@@ -546,7 +546,7 @@ url-decode = (s str) (out str) {
     ; str 下標直寫自 2026-11-11 起全域禁用 ⇒ `[]byte` 緩衝 + 顯式計數器。
     #{overflow=wrap}
     out-cap = s.len-bytes() + 1
-    out-b []byte = with-cap-len(out-cap, out-cap)
+    out-b []byte = with-len-cap(out-cap, out-cap)
     on = 0
     i = 0
     (i < s.len-bytes()) {

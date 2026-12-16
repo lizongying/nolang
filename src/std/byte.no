@@ -236,7 +236,7 @@ HEX-LOWER = '0123456789abcdef'
 
     #{overflow=wrap}
     m = n * 2
-    buf []byte = with-cap-len(m, m)
+    buf []byte = with-len-cap(m, m)
     i <- [0..n): {
         b = .[i]
 
@@ -260,7 +260,7 @@ HEX-LOWER = '0123456789abcdef'
 
     #{overflow=wrap}
     m = n * 2
-    buf []byte = with-cap-len(m, m)
+    buf []byte = with-len-cap(m, m)
     i <- [0..n): {
         b = .[i]
 

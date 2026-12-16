@@ -2148,7 +2148,7 @@ v []u8 = [1, 2, 3]; array de comprimento variável com tipo especificado
 ; Pré-alocação (evitar expansões repetidas)
 v = with-cap(100); len=0, cap=100 (é preciso fazer push antes de indexar)
 v = with-len(100); len=100, cap=100 (pode indexar diretamente)
-v = with-cap-len(200, 100); len=100, cap=200 (reserva espaço para expansão)
+v = with-len-cap(100, 200); len=100, cap=200 (reserva espaço para expansão)
 ```
 
 **Fatia slice (vista, não um tipo independente):**
@@ -2542,7 +2542,7 @@ type.method-name = (params) (results) {
 ; Método str
 str.to-upper = () (out str) {
     n = .len-bytes()
-    b []byte = with-cap-len(n, n)
+    b []byte = with-len-cap(n, n)
     i <- [0..n): {
         c ?byte = .byte(i)
         v = c: {

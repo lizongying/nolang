@@ -2981,7 +2981,7 @@ Meldet, ob der Wert NaN ist
 Erkannt über die IEEE-754-Eigenschaft «NaN ist ungleich sich selbst», sodass jedes NaN (einschließlich verschiedener Payloads) true ergibt.
 yes: true=der Empfänger ist nan, false=endliche Zahl oder ±inf
 `
-  'fmt': 'fmt — formatierte Ein-/Ausgabe-Standardbibliothek\n\nprint/eprint/format/sprintf sind Compiler-Builtins (ForwardFunc).\n⚠️ printf/eprintf sind entfernt: die Namen bleiben in der Symboltabelle (Aufrufe werden weiterhin aufgelöst, LSP vervollständigt weiterhin),\naber jeder Aufruf ist ein harter Kompilierfehler [printf-depr], der zur Migration auf print/io.out und eprint/io.err anleitet.\nDiese Datei stellt in reinem Nolang implementierte Formatierungshilfsfunktionen bereit, die eine Untermenge der Python-format-Spec unterstützen:\nfmt-parse-spec  — die Spec-Zeichenkette parsen\nfmt-apply-spec  — Breite/Ausrichtung/Füllung anwenden\nfmt-uint-base   — eine vorzeichenlose Ganzzahl in einer vorgegebenen Basis in eine Zeichenkette umwandeln\nfmt-int         — Vorzeichenbehaftete Ganzzahlformatierung\nfmt-uint        — Vorzeichenlose Ganzzahlformatierung\nfmt-f64         — Gleitkommaformatierung\nfmt-str         — Zeichenkettenformatierung\nfmt-bool        — Boolesche Formatierung\n\nSpec-Zeichenkettensyntax (Python-format-Spec-Untermenge):\n[[fill]align][sign][#][0][width][grouping][.precision][type]\nalign:  <(links) >(rechts) =(Füllung nach Vorzeichen) ^(zentriert)\nsign:   + -(Leerzeichen)\ngrouping: ,(Komma) _(Unterstrich)\ntype:   b o d x X p e E f F g G s t v\n\nImplementierungshinweise (Compiler-Einschränkungs-Umgehung):\n1. Das Zuweisen eines skalaren i64-Ausgabeparameters innerhalb eines bedingten Blocks hat keine Wirkung (Compiler-Bug),\ndaher rechnet fmt-parse-spec mit lokalen -v-Variablen und weist auf der obersten Ebene den Ausgabeparametern zu.\n2. with-cap() schließt ohne Typannotation standardmäßig vec statt str,\ndaher müssen lokale Puffer explizit typannotiert werden.\n3. Direkte str-Indexschreibzugriffe (`s[i] = v`) sind seit 2026-11-11 global deaktiviert (selbst die with-cap-Basis\nist nicht mehr ausgenommen); der byteweise Aufbau verwendet stets `x []byte = with-cap-len(n, n)` +\n`x[i] = b` + `x.to-str()`.'
+  'fmt': 'fmt — formatierte Ein-/Ausgabe-Standardbibliothek\n\nprint/eprint/format/sprintf sind Compiler-Builtins (ForwardFunc).\n⚠️ printf/eprintf sind entfernt: die Namen bleiben in der Symboltabelle (Aufrufe werden weiterhin aufgelöst, LSP vervollständigt weiterhin),\naber jeder Aufruf ist ein harter Kompilierfehler [printf-depr], der zur Migration auf print/io.out und eprint/io.err anleitet.\nDiese Datei stellt in reinem Nolang implementierte Formatierungshilfsfunktionen bereit, die eine Untermenge der Python-format-Spec unterstützen:\nfmt-parse-spec  — die Spec-Zeichenkette parsen\nfmt-apply-spec  — Breite/Ausrichtung/Füllung anwenden\nfmt-uint-base   — eine vorzeichenlose Ganzzahl in einer vorgegebenen Basis in eine Zeichenkette umwandeln\nfmt-int         — Vorzeichenbehaftete Ganzzahlformatierung\nfmt-uint        — Vorzeichenlose Ganzzahlformatierung\nfmt-f64         — Gleitkommaformatierung\nfmt-str         — Zeichenkettenformatierung\nfmt-bool        — Boolesche Formatierung\n\nSpec-Zeichenkettensyntax (Python-format-Spec-Untermenge):\n[[fill]align][sign][#][0][width][grouping][.precision][type]\nalign:  <(links) >(rechts) =(Füllung nach Vorzeichen) ^(zentriert)\nsign:   + -(Leerzeichen)\ngrouping: ,(Komma) _(Unterstrich)\ntype:   b o d x X p e E f F g G s t v\n\nImplementierungshinweise (Compiler-Einschränkungs-Umgehung):\n1. Das Zuweisen eines skalaren i64-Ausgabeparameters innerhalb eines bedingten Blocks hat keine Wirkung (Compiler-Bug),\ndaher rechnet fmt-parse-spec mit lokalen -v-Variablen und weist auf der obersten Ebene den Ausgabeparametern zu.\n2. with-cap() schließt ohne Typannotation standardmäßig vec statt str,\ndaher müssen lokale Puffer explizit typannotiert werden.\n3. Direkte str-Indexschreibzugriffe (`s[i] = v`) sind seit 2026-11-11 global deaktiviert (selbst die with-cap-Basis\nist nicht mehr ausgenommen); der byteweise Aufbau verwendet stets `x []byte = with-len-cap(n, n)` +\n`x[i] = b` + `x.to-str()`.'
   'fmt.eprintf': `
 entfernt (der Name bleibt, damit das Parsieren weiterhin funktioniert) — der Aufruf ist ein Kompilierfehler; verwende stattdessen eprint (fügt einen Zeilenumbruch hinzu) oder io.err (kein Zeilenumbruch)
 s: Formatzeichenkette (diese Funktion wurde entfernt; der Aufruf ist ein Kompilierfehler)
@@ -3615,9 +3615,9 @@ s str = with-cap(256)       → ein str, vorbelegt mit 256 Bytes
 v []i64 = with-cap(100)     → ein Slice, vorbelegt mit 100 Elementen
 cap: die vorzuallokierende Kapazität (Bytes für str, Elementanzahl für vec); die Länge bleibt 0
 `
-  'global.with-cap-len': `
+  'global.with-len-cap': `
 Erzeugt einen String oder Slice mit der angegebenen Kapazität und Länge; der Typ wird von der linken Seite der Zuweisung abgeleitet
-v []i64 = with-cap-len(200, 100)  → ein Slice mit Kapazität 200 und Länge 100
+v []i64 = with-len-cap(100, 200)  → ein Slice mit Kapazität 200 und Länge 100
 cap: vorzuallokierende Kapazität (darf len übertreffen, um Platz für späteres Pushen zu lassen)
 len: die tatsächliche Länge; Index und Lesen/Schreiben direkt ohne vorheriges Pushen
 `
@@ -11143,7 +11143,7 @@ out: eine neue Zeichenkette der angegebenen Länge
   'str.with-len-cap': `
 erstellt eine Zeichenkette mit der angegebenen Länge und Kapazität
 s = ''.with-len-cap(10, 256)  -> eine Zeichenkette der Länge 10 und Kapazität 256
-Eine Bequemlichkeitsmethode, entspricht dem globalen with-cap-len(cap, len)
+Eine Bequemlichkeitsmethode, entspricht dem globalen with-len-cap(len, cap)
 len: Länge (Bytes)
 cap: Kapazität (Bytes)
 out: eine neue Zeichenkette mit der angegebenen Länge und Kapazität
