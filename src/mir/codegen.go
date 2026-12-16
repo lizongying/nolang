@@ -20706,10 +20706,12 @@ func (c *codegen) emitAllocSizeGuard(size string) {
 // type (inst.Dst) selects the element stride: 8 for %vec, 1 for %str-long.
 //
 // Argument order is decided by the forward spelling:
-//   with-cap(n)         -> cap=n,            len=0
-//   with-len(n)         -> cap=n,            len=n
-//   with-len-cap(l, c)  -> cap=c (Args[1]),  len=l (Args[0])  [the global bare builtin]
-//   with-cap-len(c, l)  -> cap=c (Args[0]),  len=l (Args[1])  [legacy vec-method forward]
+//
+//	with-cap(n)         -> cap=n,            len=0
+//	with-len(n)         -> cap=n,            len=n
+//	with-len-cap(l, c)  -> cap=c (Args[1]),  len=l (Args[0])  [the global bare builtin]
+//	with-cap-len(c, l)  -> cap=c (Args[0]),  len=l (Args[1])  [legacy vec-method forward]
+//
 // The vec method `vec.with-len-cap` keeps its legacy ForwardFunc "with-cap-len"
 // and its pre-existing (cap, len) handling; only the renamed global bare builtin
 // "with-len-cap" adopts the (len, cap) order shared by the str/vec method forms.
@@ -20732,7 +20734,7 @@ func (c *codegen) emitBuiltinAlloc(inst *Inst, ff string) error {
 	// emitArith's operand unwrap.
 	// Global with-len-cap takes (len, cap): cap is the SECOND argument. All other
 	// spellings keep cap in the first slot (with-cap/with-len are single-arg;
-	// the legacy vec-method forward with-cap-len is (cap, len)).
+	// the legacy vec-method forward with-len-cap is (cap, len)).
 	capIdx := 0
 	if ff == "with-len-cap" {
 		capIdx = 1

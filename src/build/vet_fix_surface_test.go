@@ -12,6 +12,7 @@ import (
 
 	"github.com/lizongying/nolang/checker"
 	"github.com/lizongying/nolang/checker/stdastembed"
+	"github.com/lizongying/nolang/parser"
 )
 
 // bakeStdSigKeyForTest replicates checker.useBakedStdSigKey without importing its
@@ -97,5 +98,59 @@ func TestVetFileWithLints_BuildLayerFixes(t *testing.T) {
 				t.Errorf("lint %s Fix[0] is empty (no Description and no Snippet)", tc.wantTID)
 			}
 		})
+	}
+}
+
+// TestValidateUndefinedVarsCaptureChainScope 回歸：option 捕獲降糖會把頂層
+// `x = <option expr>` 改寫成一個合成 BlockStatement（塊首 `x ?T = nil` 預宣告、
+// 塊內巢狀 match 賦值）。這個合成塊對作用域是透明的——x 仍屬外層作用域，
+// 後續 `print(x)` 必須看得見。checker 曾對所有 BlockStatement 無條件 cloneScope，
+// 把合成塊的 x 隔離，導致 4bek3xc6 誤報（TestCaptureTracksProduceIdenticalLLVMIR
+// 的第一條軌因此掛掉）。此測試用真實 parse 路徑取得降糖後的 program 直接验证。
+func TestValidateUndefinedVarsCaptureChainScope(t *testing.T) {
+	bakeStdSigKeyForTest(t)
+	checker.SetStdASTBlob(stdastembed.Blob)
+
+	src := "o ?i64 = 1\nx = o + 1\nprint(x)\n"
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "workspace.noml"), []byte(`{ test: '.' }`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "main.no")
+	if err := os.WriteFile(path, []byte(src), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	trans := NewTranspiler(nil)
+	trans.sourcePath = path
+	ef, em, es := trans.preloadModuleSignatures(src)
+	trans.externFuncSigs = ef
+	trans.externMethodSigs = em
+	trans.externStructFields = es
+	prog, err := trans.parseEntryProgram(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 降糖確認：至少有一個合成 BlockStatement（否則測試沒鎖到目標形態）。
+	hasCaptureBlock := false
+	for _, s := range prog.Statements {
+		if bs, ok := s.(*parser.BlockStatement); ok {
+			for _, inner := range bs.Statements {
+				if ls, ok := inner.(*parser.LetStatement); ok && ls.IsSynthetic {
+					if _, isNil := ls.Value.(*parser.NilLiteral); isNil {
+						hasCaptureBlock = true
+					}
+				}
+			}
+		}
+	}
+	if !hasCaptureBlock {
+		t.Fatalf("no synthetic capture block in desugared AST; test premise invalid")
+	}
+
+	errs := checker.ValidateUndefinedVars(prog, dir, path)
+	if len(errs) != 0 {
+		t.Fatalf("expected no undefined-var errors across transparent capture block, got: %+v", errs)
 	}
 }

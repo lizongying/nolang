@@ -10869,6 +10869,34 @@ func cloneScope(m map[string]bool) map[string]bool {
 	return c
 }
 
+// syntheticCapturePrelude 辨认「透明合成块」：这类 BlockStatement 是 lowering
+// 把一个**外层作用域**的单一语句降糖成多语句容器的产物（capture chain 的
+// `x ?T = nil` 预宣告 + 嵌套 match；block-match 的 `__bm_N ?i64 = nil` 同样形态）。
+// 它们在语义上等价于原来那条语句，块首预宣告的目标本就属于外层作用域，不能
+// 像用户手写的 `{ ... }` 那样建立词法边界。否则块后对目标的引用（`x = o + 1`
+// 之后的 `print(x)`）会被误报 4bek3xc6。
+//
+// 判据刻意收窄到块首第一条语句：IsSynthetic 的可空型别预宣告（?T = nil）。
+// 用户手写的 `x ?T = nil` 没有 IsSynthetic，不会命中；普通合成块（如 `it =
+// matched`）的值不是 NilLiteral，也不会命中。这样既盖住 capture chain 与
+// block-match 两条降糖路径，又不放过 defect 174 那种「真正只在嵌套块声明」。
+func syntheticCapturePrelude(bs *parser.BlockStatement) string {
+	if bs == nil || len(bs.Statements) == 0 {
+		return ""
+	}
+	ls, ok := bs.Statements[0].(*parser.LetStatement)
+	if !ok || !ls.IsSynthetic || ls.Name == nil || ls.Name.Value == "" {
+		return ""
+	}
+	if _, ok := ls.Type.(*parser.NullableType); !ok {
+		return ""
+	}
+	if _, ok := ls.Value.(*parser.NilLiteral); !ok {
+		return ""
+	}
+	return ls.Name.Value
+}
+
 func checkUndefinedVarsInStmt(stmt parser.Statement, definedVars, funcNames map[string]bool, curModule string) []ValidateResult {
 	var results []ValidateResult
 	switch s := stmt.(type) {
@@ -10931,6 +10959,13 @@ func checkUndefinedVarsInStmt(stmt parser.Statement, definedVars, funcNames map[
 			}
 		}
 	case *parser.BlockStatement:
+		// 透明合成块（capture chain / block-match 降糖容器）的块首预宣告目标
+		// 属于外层作用域，先提升到 definedVars，使块后语句看得见。判据收窄到
+		// IsSynthetic 的可空 `?T = nil` 预宣告，用户手写块不受影响（见
+		// syntheticCapturePrelude 注释）。
+		if lifted := syntheticCapturePrelude(s); lifted != "" {
+			definedVars[lifted] = true
+		}
 		// A block introduces a new lexical scope: variables assigned only in
 		// this block are not visible after it closes.
 		localDefs := cloneScope(definedVars)
