@@ -1499,6 +1499,8 @@ str-to-f64 = (s str) (result f64) {
     two53 = bigint.from-i64(9007199254740992)
     one = bigint.one()
     two = bigint.from-i64(2)
+    num-s bigint
+    den-s bigint
 
     ; 次正規：value = F * 2^-1074（F 為 52-bit 分數）
     {

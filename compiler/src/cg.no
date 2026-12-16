@@ -2334,6 +2334,18 @@ cg-emit-cfg-t = (name str, retty i64, nargs i64, ptyps []i64, vty []i64, cty []i
             b.push(y.to-str())
             b.push(')\n')
         }
+        op == OP-VECS -> {
+
+            ; s187：x = vec 值 id（%vc<x>）；y = 下标 i64（%v<y>）；d = 待写 i64 值（%v<d>）。
+            ;   边界检查由 h2m 保证（越界不下发本 op），helper 只管写槽。
+            b.push('\tcall void @vec_set_i64(%vec %vc')
+            b.push(x.to-str())
+            b.push(', i64 %v')
+            b.push(y.to-str())
+            b.push(', i64 %v')
+            b.push(d.to-str())
+            b.push(')\n')
+        }
         op == OP-VEC-FREE -> {
 
             ; s99n：x = 向量值 id（TY-VEC）。破坏性一次性释放（缓冲无 RC 头，§11 B5），无结果值。

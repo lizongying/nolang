@@ -184,6 +184,10 @@ h2m-ctx {
     ;   区间/容器遍历子函数无 ForStatement 参数，故经此字段传递（外层标签已入栈，嵌套覆盖无碍）。
     lbls []str
     lbl-cur str
+    ; s187：当前块匹配（`{ body }: { arms }`）的合成 subject 名（如 `__bm_1`）。
+    ;   `?=` 写入侧（body 内）失败时要把错误 option 写进它，供内部 SurfaceMatch 分派到 nil/err 臂。
+    ;   进入 h2m-lower-bmatch 时设置、退出恢复（嵌套块 match 覆盖无碍）。
+    bm-subject str
     rnms []str
     rnms-n i64
     epl []str
@@ -393,6 +397,7 @@ h2m-new = () (c h2m-ctx) {
         stk-n: 0
         lbls: []
         lbl-cur: ''
+        bm-subject: ''
         rnms: []
         rnms-n: 0
         epl: []
@@ -2710,6 +2715,23 @@ h2m-coll-check = (t ast, ie i64, cond i64) (src i64) {
             k0 == 0 && k1 > 0 -> {
                 kd = ast.nd-at(t, k1)
                 kd.kind == asp.K-IDENTIFIER && kd.nkid == 0 -> src = k1
+
+                ; s186：字面量容器 `i <- [10,20,30]`——K-SLICE-LITERAL 直接作源。
+                ;   只收【全部元素是 i64 字面量】（降成 TY-VEC，@vec_push_i64 单型），
+                ;   []str／含标识符元素不放行（与 s99n 切片字面量降级同口径），
+                ;   空字面量 [] 无元素 ⇒ 合法（@vec_new dat=0，遍历 0 次）。
+                kd.kind == asp.K-SLICE-LITERAL -> {
+                    lit-ok = 1
+                    ei186 = 0
+                    (ei186 < kd.nkid && lit-ok == 1) {
+                        ep186 = h2m-kid-i(t, k1, ei186)
+                        ed186 = ast.nd-at(t, ep186)
+                        ed186.kind != asp.K-INTEGER-LITERAL -> lit-ok = 0
+
+                        ei186 = h2m-inc(ei186)
+                    }
+                    lit-ok == 1 -> src = k1
+                }
             }
             src > 0 && cond > 0 -> {
                 cvn = ast.str-at(t, d.s0)
@@ -2833,6 +2855,25 @@ h2m-name-hash = (nm str) (v i64) {
 
             -> _
         }
+        i = h2m-inc(i)
+    }
+}
+
+; s189：名字是否含小写字母 a-z（命名四档：整名不含小写 ⇒ 模块级/常量绑定）。
+; nm: 名字
+; v: 1 = 含小写（局部），0 = 全大写/数字/连字符（全局/常量）
+h2m-name-has-lower = (nm str) (v i64) {
+    v = 0
+    i = 0
+    n = nm.len-bytes()
+    (i < n) {
+        cb = nm.byte(i): {
+            ok -> it
+
+            -> 0
+        }
+        c = cb.to-i64()
+        c >= 97 && c <= 122 -> v = 1
         i = h2m-inc(i)
     }
 }
@@ -4212,6 +4253,84 @@ h2m-scan-kids = (t ast, sg h2m-sigs, l h2m-lst, agg h2m-ctx, n i64) (flow i64) {
     }
 }
 
+; s185：把「被【变体臂 match】裸主体消费的 TY-I64 局部量」就地升级为 option 槽（复刻 Go
+;   inferOptionArith 的可见效果，但【窄】到真正需要 tag 的场合，不碰循环累加器）。
+;   背景：`cv = c + 1; cv: { ok -> ... }` 中 GO 把 cv 推断为 ?i64（match extractvalue 取 tag），
+;   SHS 此前 cv 落 TY-I64、match 走 vmode 把值当 tag 比 ⇒ 恒进 nil 臂（cond-loop-flag 死循环）。
+;   本遍在 h2m-scan 之后、铺槽之前跑：只对【槽型仍为 TY-I64】+【裸标识符主体】+【臂群含
+;   ok/nil/err 变体臂】的名字改 TY-OPT + 登记载荷 TY-I64；循环累加器（无变体臂 match）、
+;   显式标注量（槽型已非推断路径）、值臂 match（s119）都不动 ⇒ 零波及 211 条循环断言。
+;   递归 kids 与臂体（不进嵌套函数定义）。
+h2m-lift-opt-consumers = (t ast, sg h2m-sigs, l h2m-lst, agg h2m-ctx, n i64) {
+    n > 0 -> {
+        d = ast.nd-at(t, n)
+        d.kind == asp.K-SURFACE-MATCH -> {
+            subj185 = h2m-kid-i(t, n, 0)
+            subj185 > 0 -> {
+                sd185 = ast.nd-at(t, subj185)
+                sd185.kind == asp.K-IDENTIFIER && sd185.nkid == 0 -> {
+                    sn185 = ast.str-at(t, sd185.s0)
+                    si185 = h2m-lst-find(l, sn185)
+                    si185 >= 0 -> {
+                        sty185 = l.lty[si185]: {
+                            ok -> it
+
+                            -> -1
+                        }
+                        sty185 == TY-I64 -> {
+
+                            ; 变体臂检测（同 s167 预扫：binding / dot-val / err 标识符）
+                            var-arm-185 = 0
+                            aj185 = 0
+                            (aj185 < d.hcount) {
+                                hb185 = d.hbase + 13 * aj185
+                                bvx185 = ast.aux-at(t, hb185 + 1)
+                                dotv185 = ast.aux-at(t, hb185 + 5)
+                                cn185 = ast.aux-at(t, hb185 + 10)
+                                bvx185 != 0 -> var-arm-185 = 1
+                                dotv185 != 0 -> var-arm-185 = 1
+                                cn185 > 0 -> {
+                                    cnd185 = ast.nd-at(t, cn185)
+                                    cnd185.kind == asp.K-IDENTIFIER -> {
+                                        ast.str-at(t, cnd185.s0) == 'err' -> var-arm-185 = 1
+                                    }
+                                }
+                                aj185 = h2m-inc(aj185)
+                            }
+                            var-arm-185 == 1 -> {
+                                h2m-lst-add(l, sn185, TY-OPT)
+                                h2m-lst-pty-set(l, sn185, TY-I64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        i185 = 0
+        (i185 < d.nkid) {
+            k185 = h2m-kid-i(t, n, i185)
+            k185 > 0 -> {
+                kd185 = ast.nd-at(t, k185)
+                kd185.kind != asp.K-FUNCTION-DEFINITION -> h2m-lift-opt-consumers(t, sg, l, agg, k185)
+            }
+            i185 = h2m-inc(i185)
+        }
+
+        ; 臂体也可能嵌套 match（surface match 的 COND/BODY 在 aux，不在 kid 阵）
+        d.kind == asp.K-SURFACE-MATCH -> {
+            jj185 = 0
+            (jj185 < d.hcount) {
+                ahb185 = d.hbase + 13 * jj185
+                ac185 = ast.aux-at(t, ahb185 + 10)
+                ab185 = ast.aux-at(t, ahb185 + 11)
+                ac185 > 0 -> h2m-lift-opt-consumers(t, sg, l, agg, ac185)
+                ab185 > 0 -> h2m-lift-opt-consumers(t, sg, l, agg, ab185)
+                jj185 = h2m-inc(jj185)
+            }
+        }
+    }
+}
+
 ; SurfaceMatch 臂群前扫（s58）：臂不占 kid 阵，只能按 13 aux/臂的布局逐个取 COND/BODY 再递进
 ; t: AST arena
 ; sg: 模块级签名表
@@ -4520,6 +4639,27 @@ h2m-scan = (t ast, sg h2m-sigs, l h2m-lst, agg h2m-ctx, n i64) (flow i64) {
                 fa = 0
                 d.kind == asp.K-SURFACE-MATCH -> fa = h2m-scan-arms(t, sg, l, agg, n)
                 fa > flow -> flow = fa
+            }
+
+            ; s187：块匹配——subject 合成名要跨 body（`?=` 写）与内部 SurfaceMatch（读）存活 ⇒
+            ;   前扫描铺 TY-OPT 槽；body/match 递归 kids（body 内 let 铺槽、循环逼 mem 模式）。
+            d.kind == asp.K-BLOCK-MATCH-STATEMENT -> {
+                flow = 1
+                bsnm = ast.str-at(t, d.s0)
+                h2m-lst-add(l, bsnm, TY-OPT)
+                h2m-lst-pty-set(l, bsnm, TY-I64)
+                fbm = h2m-scan-kids(t, sg, l, agg, n)
+                fbm > flow -> flow = fbm
+            }
+
+            ; s189：标识符形 `name ?= rhs`（s0=name，kid0=Target占位nil，kid1=Value）——
+            ;   target 接的是 option 的【载荷】（降级侧 OPTGET 后 h2m-var-write 写纯值），
+            ;   故铺 TY-I64 槽；递归扫 kids（kid0 占位、kid1=Value），逼出 mem 模式。
+            d.kind == asp.K-UNWRAP-ASSIGN-STATEMENT && ast.str-at(t, d.s0) != '' -> {
+                flow = 1
+                h2m-lst-add(l, ast.str-at(t, d.s0), TY-I64)
+                fuas = h2m-scan-kids(t, sg, l, agg, n)
+                fuas > flow -> flow = fuas
             }
 
             ; s59：return/break/continue 也逼出 mem 模式（return 写输出参槽、之后还有块要读它）
@@ -7540,6 +7680,16 @@ h2m-lower-block = (t ast, c h2m-ctx, sg h2m-sigs, n i64) {
             hd = 1
         }
 
+        ; s187：块匹配 `{ body }: { arms }` 与写入侧 `?=`（仅出现在块 match body 内）
+        kk.kind == asp.K-BLOCK-MATCH-STATEMENT -> {
+            h2m-lower-bmatch(t, c, sg, kid)
+            hd = 1
+        }
+        kk.kind == asp.K-UNWRAP-ASSIGN-STATEMENT -> {
+            h2m-lower-unwrap-write(t, c, sg, kid)
+            hd = 1
+        }
+
         ; s153：註解陈述（K-ANNOTATION-STATEMENT）——無運行時語義 ⇒ 整條丟棄（同 EMPTY 口径）。
         kk.kind == asp.K-ANNOTATION-STATEMENT -> hd = 1
 
@@ -8472,20 +8622,31 @@ h2m-lower-coll = (t ast, c h2m-ctx, sg h2m-sigs, n i64, src i64, body i64, vn st
     h2m-set-cur-k(c, t, n)
     bad = 0
     sd = ast.nd-at(t, src)
-    cnm = ast.str-at(t, sd.s0)
     sv = 0
 
-    ; 容器名必须已有绑定（只有形参会绑上）：查不到 ⇒ vec 局部量／外部名字 ⇒ 不产码
+    ; s186：字面量容器 `i <- [10,20,30]`——降值成临时 vec 直接遍历（h2m-coll-check
+    ;   已验所有元素为 i64 字面量 ⇒ h2m-lower-expr 必产 TY-VEC）。值 id 在循环前的当前块
+    ;   支配 hdr/body/upd；其释放按 rel-list 的登记块走（顶层遍历=entry ⇒ 函数退出释放，
+    ;   非 entry 块诚实跳过＝残余泄漏，与 s167 同级，无 UAF）。
+    ; 具名容器：名字必须已有绑定（只有形参会绑上）：查不到 ⇒ vec 局部量／外部名字 ⇒ 不产码
     ;   不直接走 h2m-lower-expr：它在未绑定时已自行计 unsup，会与下面的门禁重计
-    ci = h2m-name-find(c, cnm)
-    ci < 0 -> bad = 1
-    ci >= 0 -> {
-        sv = h2m-var-read(c, cnm)
+    sd.kind == asp.K-SLICE-LITERAL -> {
+        sv = h2m-lower-expr(t, c, sg, src)
         sv == 0 -> bad = 1
-
-        ; 容器必须是 TY-VEC：str 源要逐码点遍历（Go lowerStrRangeFor，需 utf8_at）、
-        ;   定长数组源无运行期长度 op ⇒ 两者一律不产码
         sv > 0 && h2m-vty-at(c, sv) != TY-VEC -> bad = 1
+    }
+    sd.kind != asp.K-SLICE-LITERAL -> {
+        cnm = ast.str-at(t, sd.s0)
+        ci = h2m-name-find(c, cnm)
+        ci < 0 -> bad = 1
+        ci >= 0 -> {
+            sv = h2m-var-read(c, cnm)
+            sv == 0 -> bad = 1
+
+            ; 容器必须是 TY-VEC：str 源要逐码点遍历（Go lowerStrRangeFor，需 utf8_at）、
+            ;   定长数组源无运行期长度 op ⇒ 两者一律不产码
+            sv > 0 && h2m-vty-at(c, sv) != TY-VEC -> bad = 1
+        }
     }
 
     ; 两颗槽必须由前扫描铺好（循环变量体内要读、索引要跨迭代存活）
@@ -8755,6 +8916,202 @@ h2m-lower-safe-index = (t ast, c h2m-ctx, sg h2m-sigs, n i64) (r i64, pty i64) {
             }
         }
     }
+}
+
+; s187：写入侧 `?=`（`a[i] ?= v`）——Go lowerUnwrapAssignToIndex（lowering.go:8165）的降糖。
+;   语义：option 性来自下标读（越界失败），ok 臂把 v 写回元素位置，失败臂向块 match 的
+;   subject 写一个非 ok option（SHS 无 OP-OPTERR ⇒ 写 nil tag=1，块 match 的 err/nil 臂
+;   在自举子集都走忽略路径；已在日志诚实标注）。
+;   节点形状：kid0 = target IndexExpression，kid1 = value 表达式。value 为 IndexExpression
+;   时按边界检查 + OP-VECGET 取纯载荷（镜像 Go 的 __place_val_ 解箱）。
+; s189：标识符形 `name ?= rhs`（ps.no:2438，s0=name、kid0=Target占位nil、kid1=Value）。
+;   语义（Go lowerUnwrapAssign）：rhs 必为 option；ok 臂把【载荷】写入 name，nil/err 臂向块
+;   match 的 subject 写非 ok 态（SHS 无 OP-OPTERR ⇒ nil 代 err，同 s187 诚实口径）。
+;   rhs 降级：infix 算术走 s167 checked-arith（产 TY-OPT）；其余走 h2m-lower-expr，
+;   非 option 标量经 h2m-opt-wrap 包成 option（镜像 Go wrapOptionIfNeeded）。
+;   target 槽载荷型别只看【前扫描登记】（s189 铺 TY-I64）；str/vec 载荷暂保守 mark。
+; n: K-UNWRAP-ASSIGN-STATEMENT 节点（标识符形）；无返回值（失败已 h2m-mark）
+h2m-lower-unwrap-name = (t ast, c h2m-ctx, sg h2m-sigs, n i64) {
+    h2m-set-cur-k(c, t, n)
+    d = ast.nd-at(t, n)
+    tnm = ast.str-at(t, d.s0)
+    vg = ast.kid-at(t, d.kid0 + 1)
+
+    ; s189：模块级/常量绑定（整名不含小写，如 TOTAL）走全局存储，不是函数局部槽——
+    ;   前扫描虽给它铺了局部槽，但写回落不到全局存储 ⇒ 假绿（实测 b-uas-arith 写局部却读全局得 0）。
+    ;   保守 mark，交由 GO（或后续全局写回支持）处理，绝产错值。
+    h2m-name-has-lower(tnm) == 0 -> {
+        h2m-mark(c)
+        return
+    }
+
+    ; rhs → option 值
+    rv = 0
+    vgd = ast.nd-at(t, vg)
+    vgd.kind == asp.K-INFIX-EXPRESSION -> rv = h2m-lower-checked-arith(t, c, sg, vg)
+    rv == 0 -> {
+        rv = h2m-lower-expr(t, c, sg, vg)
+        rv > 0 && h2m-vty-at(c, rv) == TY-I64 -> rv = h2m-opt-wrap(c, rv)
+    }
+    rv <= 0 -> h2m-mark(c)
+    rv > 0 && h2m-vty-at(c, rv) != TY-OPT -> h2m-mark(c)
+
+    rv > 0 && h2m-vty-at(c, rv) == TY-OPT -> {
+        pty = h2m-vpty-at(c, rv)
+        pty != TY-I64 -> h2m-mark(c)
+        pty == TY-I64 -> {
+
+            ; option tag == 0 (ok)?
+            tg = h2m-alloc(c, TY-I64)
+            h2m-emit(c, OP-OPTTAG, tg, rv, 0, '', TY-I64)
+            zt = h2m-alloc(c, TY-I64)
+            h2m-emit(c, OP-CONST, zt, 0, 0, '', TY-I64)
+            isok = h2m-alloc(c, TY-I64)
+            h2m-emit(c, OP-CMPEQ, isok, tg, zt, '', TY-I64)
+            okblk = h2m-block-new(c)
+            failblk = h2m-block-new(c)
+            mergeblk = h2m-block-new(c)
+            h2m-emit(c, OP-CONDBR, failblk, isok, okblk, '', 0)
+
+            ; ok 臂：取 i64 载荷写回 target
+            h2m-set-block(c, okblk)
+            pv = h2m-alloc(c, TY-I64)
+            h2m-emit(c, OP-OPTGET, pv, rv, 0, '', TY-I64)
+            h2m-var-write(c, tnm, pv)
+            h2m-emit(c, OP-BR, 0, mergeblk, 0, '', 0)
+
+            ; fail 臂：向 subject 写非 ok 态（同 s187）
+            h2m-set-block(c, failblk)
+            c.bm-subject != '' -> {
+                fv = h2m-alloc(c, TY-OPT)
+                h2m-emit(c, OP-OPTNONE, fv, 0, 0, '', TY-OPT)
+                h2m-var-write(c, c.bm-subject, fv)
+            }
+            h2m-emit(c, OP-BR, 0, mergeblk, 0, '', 0)
+
+            h2m-set-block(c, mergeblk)
+        }
+    }
+}
+
+; s187：写入侧 `?=`（`a[i] ?= v`）——Go lowerUnwrapAssignToIndex（lowering.go:8165）的降糖。
+;   语义：option 性来自下标读（越界失败），ok 臂把 v 写回元素位置，失败臂向块 match 的
+;   subject 写一个非 ok option（SHS 无 OP-OPTERR ⇒ 写 nil tag=1，块 match 的 err/nil 臂
+;   在自举子集都走忽略路径；已在日志诚实标注）。
+;   节点形状：kid0 = target IndexExpression，kid1 = value 表达式。value 为 IndexExpression
+;   时按边界检查 + OP-VECGET 取纯载荷（镜像 Go 的 __place_val_ 解箱）。
+; s189：标识符形（s0 != ''）改走 h2m-lower-unwrap-name；本函数只收下标形（s0 == ''）。
+; n: K-UNWRAP-ASSIGN-STATEMENT 节点；无返回值（失败已 h2m-mark）
+h2m-lower-unwrap-write = (t ast, c h2m-ctx, sg h2m-sigs, n i64) {
+    h2m-set-cur-k(c, t, n)
+    d = ast.nd-at(t, n)
+    ast.str-at(t, d.s0) != '' -> {
+        h2m-lower-unwrap-name(t, c, sg, n)
+        return
+    }
+    tg = ast.kid-at(t, d.kid0)
+    vg = ast.kid-at(t, d.kid0 + 1)
+    tgd = ast.nd-at(t, tg)
+    tgd.kind != asp.K-INDEX-EXPRESSION -> h2m-mark(c)
+    tgd.kind == asp.K-INDEX-EXPRESSION -> {
+        tb = ast.kid-at(t, tgd.kid0)
+        ti = ast.kid-at(t, tgd.kid0 + 1)
+        bv = h2m-lower-expr(t, c, sg, tb)
+        iv = h2m-lower-expr(t, c, sg, ti)
+        ok = 0
+        bv > 0 && h2m-vty-at(c, bv) == TY-VEC && iv > 0 && h2m-vty-at(c, iv) == TY-I64 -> ok = 1
+        ok == 0 -> h2m-mark(c)
+        ok == 1 -> {
+
+            ; value → TY-I64 纯值（索引读：边界检查 + OP-VECGET；其余：常规降级）
+            valv = 0
+            vgd = ast.nd-at(t, vg)
+            vgd.kind == asp.K-INDEX-EXPRESSION -> {
+                vb = ast.kid-at(t, vgd.kid0)
+                vi = ast.kid-at(t, vgd.kid0 + 1)
+                vbv = h2m-lower-expr(t, c, sg, vb)
+                viv = h2m-lower-expr(t, c, sg, vi)
+                vbv > 0 && h2m-vty-at(c, vbv) == TY-VEC && viv > 0 && h2m-vty-at(c, viv) == TY-I64 -> {
+                    valv = h2m-alloc(c, TY-I64)
+                    h2m-emit(c, OP-VECGET, valv, vbv, viv, '', TY-I64)
+                }
+            }
+            vgd.kind != asp.K-INDEX-EXPRESSION -> {
+                valv = h2m-lower-expr(t, c, sg, vg)
+                valv > 0 && h2m-vty-at(c, valv) != TY-I64 -> valv = 0
+            }
+            valv <= 0 -> h2m-mark(c)
+            valv > 0 -> {
+
+                ; 边界检查 0 <= idx < len（同 h2m-lower-safe-index 口径）
+                nv = h2m-alloc(c, TY-I64)
+                h2m-emit(c, OP-VECLEN, nv, bv, 0, '', TY-I64)
+                zt = h2m-alloc(c, TY-I64)
+                h2m-emit(c, OP-CONST, zt, 0, 0, '', TY-I64)
+                ng = h2m-alloc(c, TY-I64)
+                h2m-emit(c, OP-CMPGE, ng, iv, zt, '', TY-I64)
+                irl = h2m-alloc(c, TY-I64)
+                h2m-emit(c, OP-CMPLT, irl, iv, nv, '', TY-I64)
+                okb = h2m-alloc(c, TY-I64)
+                h2m-emit(c, OP-AND, okb, ng, irl, '', TY-I64)
+                okblk = h2m-block-new(c)
+                failblk = h2m-block-new(c)
+                mergeblk = h2m-block-new(c)
+                h2m-emit(c, OP-CONDBR, failblk, okb, okblk, '', 0)
+
+                ; ok 块：下标写回 + subject 置 ok（nil tag=1 ⇒ 块 match 走默认臂）
+                h2m-set-block(c, okblk)
+                h2m-emit(c, OP-VECS, valv, bv, iv, '', 0)
+                c.bm-subject != '' -> {
+                    sv = h2m-alloc(c, TY-OPT)
+                    h2m-emit(c, OP-OPTNONE, sv, 0, 0, '', TY-OPT)
+                    h2m-var-write(c, c.bm-subject, sv)
+                }
+                h2m-emit(c, OP-BR, 0, mergeblk, 0, '', 0)
+
+                ; fail 块：subject 置错误态（SHS 暂以 nil 代 err，见上）
+                h2m-set-block(c, failblk)
+                c.bm-subject != '' -> {
+                    fv = h2m-alloc(c, TY-OPT)
+                    h2m-emit(c, OP-OPTNONE, fv, 0, 0, '', TY-OPT)
+                    h2m-var-write(c, c.bm-subject, fv)
+                }
+                h2m-emit(c, OP-BR, 0, mergeblk, 0, '', 0)
+
+                h2m-set-block(c, mergeblk)
+            }
+        }
+    }
+}
+
+; s187：块匹配 `{ body }: { arms }`——Go expandBlockMatch（block_match.go:102）的降糖。
+;   AST 已由自举 parser 拆成 [kid0=BlockStatement body][kid1=SurfaceMatch match]，subject 名在 s0。
+;   语义：subject 先置 nil，降 body（其中的 `?=` 在成功/失败路径写 subject），再对 subject
+;   走既有 h2m-lower-surface 三态分派。subject 的 TY-OPT 槽由 h2m-scan 前扫描铺好。
+; n: K-BLOCK-MATCH-STATEMENT 节点
+h2m-lower-bmatch = (t ast, c h2m-ctx, sg h2m-sigs, n i64) {
+    h2m-set-cur-k(c, t, n)
+    h2m-bk-push(c, asp.K-BLOCK-MATCH-STATEMENT, n)
+    d = ast.nd-at(t, n)
+    subjnm = ast.str-at(t, d.s0)
+    body = ast.kid-at(t, d.kid0)
+    mtch = ast.kid-at(t, d.kid0 + 1)
+
+    ; subject 初值 nil
+    zopt = h2m-alloc(c, TY-OPT)
+    h2m-emit(c, OP-OPTNONE, zopt, 0, 0, '', TY-OPT)
+    h2m-var-write(c, subjnm, zopt)
+
+    ; 进入块 match：`?=` 失败写向本 subject（嵌套由保存/恢复覆盖）
+    old-subj = c.bm-subject
+    c.bm-subject = subjnm
+    body > 0 -> h2m-lower-block(t, c, sg, body)
+    mtch > 0 -> {
+        mdk = ast.nd-at(t, mtch)
+        mdk.kind == asp.K-SURFACE-MATCH -> h2m-lower-surface(t, c, sg, mtch, '')
+    }
+    c.bm-subject = old-subj
+    h2m-bk-pop(c)
 }
 
 ; h2m-lower-checked-arith（s167）：把表面匹配的【有符號 i64 算術主體】降成帶溢出檢測的 %option。
@@ -10236,6 +10593,11 @@ h2m-lower-func = (t ast, agg h2m-ctx, sg h2m-sigs, n i64) (r str) {
         ; s183-k：前扫段起点（setup 与 scan 的分界）
         t-ta = os.now-ns()
         bc >= 0 -> flow = h2m-scan(t, sg, loc, agg, body)
+
+        ; s185：scan 之后、铺槽之前——把被变体臂 match 消费的 i64 局部量升级为 option 槽
+        ;   （窄判据，不碰循环累加器；详见 h2m-lift-opt-consumers 注释）。
+        h2m-lift-opt-consumers(t, sg, loc, agg, body)
+
         t-tb = os.now-ns()
         flow > 0 -> c.mem = 1
 
@@ -10857,6 +11219,144 @@ h2m-fmt-colon = (s str, a i64, e i64) (col i64) {
     }
 }
 
+; s188：检查字串 s 的前 n 字节是否为合法标识符（Nolang 格式字段口径）。
+;   首字符 ∈ {_ - A-Z a-z}，其余再加 0-9；n <= 0 ⇒ 否。
+;   抽出供 s188 to-str 后缀解析复用（与原 h2m-fmt-field-class 的逐字节口径一致）。
+h2m-fmt-ident-prefix = (s str, n i64) (r i64) {
+    r = 0
+    n > 0 -> {
+        b0 = h2m-byte-at(s, 0)
+        ok = 0
+        b0 == 95 -> ok = 1
+        b0 == 45 -> ok = 1
+        b0 >= 65 && b0 <= 90 -> ok = 1
+        b0 >= 97 && b0 <= 122 -> ok = 1
+        ok == 1 -> {
+            i = 1
+            (i < n && ok == 1) {
+                b = h2m-byte-at(s, i)
+                cok = 0
+                b == 95 -> cok = 1
+                b == 45 -> cok = 1
+                b >= 65 && b <= 90 -> cok = 1
+                b >= 97 && b <= 122 -> cok = 1
+                i > 0 && b >= 48 && b <= 57 -> cok = 1
+                cok == 0 -> ok = 0
+                i = h2m-inc(i)
+            }
+        }
+        ok == 1 -> r = 1
+    }
+}
+
+; s188：判定字段文本是否为 `<ident>.to-str()` —— go 侧 fmtMethodFieldRe 的
+;   to-str 子集（零参、无 spec）。这是全语料最高频的插值表达式族（number-2
+;   40 处、wasi-fib 3 处），权威 lowerFormatField→lookupFormatValue 对
+;   `ident.method()` 走零参方法调用降级。SHS 侧复用 h2m-lower-expr 已有的
+;   to-str emit 零件（OP-ITOSTR / OP-OPTGET / 裸 str 恒等）。
+; name: 字段文本（已剥 spec）
+; r: base 名（非空 = 命中）；'' = 不匹配（落原门禁）
+h2m-fmt-tostr-base = (name str) (r str) {
+    r = ''
+    suf = '.to-str()'
+    n = name.len-bytes()
+    m = suf.len-bytes()
+    n > m -> {
+
+        ; slice-bytes 回 ?[]byte，须 .to-str() 转 ?str 再 match（同 s102 逐段口径）
+        vt = name.slice-bytes(n - m, n).to-str()
+        vt: {
+            ok -> {
+                it == suf -> {
+                    bn = n - m
+                    h2m-fmt-ident-prefix(name, bn) == 1 -> {
+                        vb = name.slice-bytes(0, bn).to-str()
+                        r = vb: {
+                            ok -> it
+
+                            -> ''
+                        }
+                    }
+                }
+            }
+
+            -> _
+        }
+    }
+}
+
+; s190：拆分单层字段读 `<ident>.<field>`（go 侧 lookupFormatValue 的
+;   fmtDotFieldRe 子集）。要求：s 恰好一个 '.'，两段都是合法标识符，
+;   且不是 `.to-str()`（后者归 s188）。字段链 `{a.b.c}` / 下标 / 带参方法
+;   一律不收（保守，留后续）。
+; s: 字段文本（已剥 spec）
+; r: base 名（非空 = 命中，调用方再 h2m-fmt-dot-field 取字段名）；'' = 不匹配
+h2m-fmt-dot-base = (s str) (r str) {
+    r = ''
+    n = s.len-bytes()
+    dot = -1
+    i = 0
+    (i < n && dot < 0) {
+        b = h2m-byte-at(s, i)
+        b == 46 -> dot = i
+        b != 46 -> i = h2m-inc(i)
+    }
+    dot > 0 -> {
+
+        ; s188 的 .to-str() 不重复收（虽也是点形，但走方法调用路径）
+        tail = s.slice-bytes(dot, n).to-str()
+        tail: {
+            ok -> {
+                it != '.to-str()' -> {
+
+                    ; base 段 + field 段都必须是合法标识符，且 field 段内无第二个 '.'
+                    h2m-fmt-ident-prefix(s, dot) == 1 -> {
+                        fn = n - dot - 1
+                        fs = s.slice-bytes(dot + 1, n).to-str()
+                        fs: {
+                            ok -> {
+                                h2m-fmt-ident-prefix(fs, fn) == 1 -> {
+                                    vb = s.slice-bytes(0, dot).to-str()
+                                    r = vb: {
+                                        ok -> it
+
+                                        -> ''
+                                    }
+                                }
+                            }
+
+                            -> _
+                        }
+                    }
+                }
+            }
+
+            -> _
+        }
+    }
+}
+
+; s190：取 `<ident>.<field>` 的 field 段（与 h2m-fmt-dot-base 配对）
+h2m-fmt-dot-field = (s str) (r str) {
+    r = ''
+    n = s.len-bytes()
+    dot = -1
+    i = 0
+    (i < n && dot < 0) {
+        b = h2m-byte-at(s, i)
+        b == 46 -> dot = i
+        b != 46 -> i = h2m-inc(i)
+    }
+    dot > 0 -> {
+        fs = s.slice-bytes(dot + 1, n).to-str()
+        r = fs: {
+            ok -> it
+
+            -> ''
+        }
+    }
+}
+
 ; s102：判定 `{...}` 内部属于哪一类
 ; s: 来源字串
 ; a: '{' 之后的下标
@@ -10887,6 +11387,20 @@ h2m-fmt-field-class = (s str, a i64, e i64) (r i64) {
             i = h2m-inc(i)
         }
         ok-id == 1 -> r = 1
+
+        ; s188/s190：非裸标识符时，放行 `<ident>.to-str()`（零参方法调用）
+        ;   与 `<ident>.<field>`（单层字段读）——两者都是 go lookupFormatValue 的固定模式。
+        ok-id == 0 -> {
+            fld = s.slice-bytes(a, ne).to-str()
+            fld: {
+                ok -> {
+                    h2m-fmt-tostr-base(it) != '' -> r = 1
+                    h2m-fmt-dot-base(it) != '' -> r = 1
+                }
+
+                -> _
+            }
+        }
     }
 }
 
@@ -10950,18 +11464,102 @@ h2m-print-lit = (c h2m-ctx, lit str, base i64) {
 ; r: 1 = 已发；0 = 不支持（已 mark，或 h2m-var-read 已 mark）
 h2m-print-field = (c h2m-ctx, name str, base i64) (r i64) {
     r = 0
-    v = h2m-var-read(c, name)
-    v > 0 -> {
-        ty = h2m-vty-at(c, v)
-        ty == TY-I64 || ty == TY-U64 -> {
-            h2m-emit(c, OP-PRINT, 0, v, base, '', 0)
-            r = 1
+
+    ; s188：识别 `<ident>.to-str()` —— 复用 h2m-lower-expr 的 to-str emit 零件。
+    ;   base 名由 h2m-fmt-tostr-base 剥出；按 base 值型别分派，结果恒为 str（base+1 print）。
+    bn = h2m-fmt-tostr-base(name)
+    bn != '' -> {
+        v = h2m-var-read(c, bn)
+        v > 0 -> {
+            ty = h2m-vty-at(c, v)
+
+            ; i64/u64 → OP-ITOSTR（helper @str_from_i64）
+            (ty == TY-I64 || ty == TY-U64) -> {
+                cid = h2m-alloc(c, TY-STR)
+                h2m-emit(c, OP-ITOSTR, cid, v, 0, '', TY-STR)
+                h2m-rel-add(c, cid, TY-STR, 0)
+                h2m-emit(c, OP-PRINT, 0, cid, base + 1, '', 0)
+                r = 1
+            }
+
+            ; str.to-str() 恒等，直接以 str 原样输出
+            ty == TY-STR -> {
+                h2m-emit(c, OP-PRINT, 0, v, base + 1, '', 0)
+                r = 1
+            }
+
+            ; ?i64/?u64.to-str() → 先 OP-OPTGET 取载荷，再 OP-ITOSTR（同 s143）
+            ty == TY-OPT -> {
+                pty = h2m-vpty-at(c, v)
+                (pty == TY-I64 || pty == TY-U64) -> {
+                    iv = h2m-alloc(c, TY-I64)
+                    h2m-emit(c, OP-OPTGET, iv, v, 0, '', TY-I64)
+                    cid = h2m-alloc(c, TY-STR)
+                    h2m-emit(c, OP-ITOSTR, cid, iv, 0, '', TY-STR)
+                    h2m-rel-add(c, cid, TY-STR, 0)
+                    h2m-emit(c, OP-PRINT, 0, cid, base + 1, '', 0)
+                    r = 1
+                }
+                pty != TY-I64 && pty != TY-U64 -> h2m-mark(c)
+            }
+            ty != TY-I64 && ty != TY-U64 && ty != TY-STR && ty != TY-OPT -> h2m-mark(c)
         }
-        ty == TY-STR -> {
-            h2m-emit(c, OP-PRINT, 0, v, base + 1, '', 0)
-            r = 1
+    }
+
+    ; s190：单层字段读 `<ident>.<field>`（bn=='' 排除 to-str）
+    ;   复用 DOT-EXPRESSION 的字段读链：var-read → vty-at → struct-field-idx/ty → OP-STRUCT-GET
+    bn == '' -> {
+        db = h2m-fmt-dot-base(name)
+        db != '' -> {
+            sv = h2m-var-read(c, db)
+            sv > 0 -> {
+                stcode = h2m-vty-at(c, sv)
+                stcode >= TY-STRUCT-BASE -> {
+                    df = h2m-fmt-dot-field(name)
+                    sid = stcode - TY-STRUCT-BASE
+                    (sid < 0 || sid >= c.stn.len()) -> h2m-mark(c)
+                    sid >= 0 && sid < c.stn.len() -> {
+                        fi = h2m-struct-field-idx(c, sid, df)
+                        fi < 0 -> h2m-mark(c)
+                        fi >= 0 -> {
+                            fty = h2m-struct-field-ty(c, sid, fi)
+                            fv = h2m-alloc(c, fty)
+                            h2m-emit(c, OP-STRUCT-GET, fv, sv, fi, '', fty)
+                            fty == TY-I64 || fty == TY-U64 -> {
+                                h2m-emit(c, OP-PRINT, 0, fv, base, '', 0)
+                                r = 1
+                            }
+                            fty == TY-STR -> {
+                                h2m-emit(c, OP-PRINT, 0, fv, base + 1, '', 0)
+                                r = 1
+                            }
+                            fty != TY-I64 && fty != TY-U64 && fty != TY-STR -> h2m-mark(c)
+                        }
+                    }
+                }
+                stcode < TY-STRUCT-BASE -> h2m-mark(c)
+            }
         }
-        ty != TY-I64 && ty != TY-U64 && ty != TY-STR -> h2m-mark(c)
+    }
+
+    ; 原逻辑：裸标识符字段按值型别直发（db=='' 排除字段读）
+    bn == '' -> {
+        db2 = h2m-fmt-dot-base(name)
+        db2 == '' -> {
+            v = h2m-var-read(c, name)
+            v > 0 -> {
+                ty = h2m-vty-at(c, v)
+                ty == TY-I64 || ty == TY-U64 -> {
+                    h2m-emit(c, OP-PRINT, 0, v, base, '', 0)
+                    r = 1
+                }
+                ty == TY-STR -> {
+                    h2m-emit(c, OP-PRINT, 0, v, base + 1, '', 0)
+                    r = 1
+                }
+                ty != TY-I64 && ty != TY-U64 && ty != TY-STR -> h2m-mark(c)
+            }
+        }
     }
 }
 

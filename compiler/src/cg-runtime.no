@@ -692,6 +692,24 @@ cg-runtime-vec-get = () (r str) {
     r = b.str()
 }
 
+; s187：[]i64 元素下标写回——`a[i] ?= v` 的 place-write 落点。与 @vec_get_i64 严格对称：
+;   %vec 的 dat 字段（slot 2）是 i8* 基址，元素 stride 8（s136 i64 宽槽口径）；
+;   把第 i 个 i64 槽 bitcast 成 i64* 后 store。边界检查由 h2m 调用方做，越界不下发本 helper。
+; r: 結果字串
+cg-runtime-vec-set = () (r str) {
+    b = sb.init(512)
+    b.push('define void @vec_set_i64(%vec %v, i64 %i, i64 %x) {\n')
+    b.push('entry:\n')
+    b.push('\t%dat = extractvalue %vec %v, 2\n')
+    b.push('\t%off = mul i64 %i, 8\n')
+    b.push('\t%base = inttoptr i64 %dat to i8*\n')
+    b.push('\t%slot = getelementptr i8, i8* %base, i64 %off\n')
+    b.push('\t%sp = bitcast i8* %slot to i64*\n')
+    b.push('\tstore i64 %x, i64* %sp\n')
+    b.push('\tret void\n}\n')
+    r = b.str()
+}
+
 ; push：满则翻倍（下限 4）→ 新 malloc + memcpy + free 旧 → 写尾部 → len+1。
 ; r: 結果字串
 cg-runtime-vec-push = () (r str) {
@@ -1769,6 +1787,7 @@ cg-runtime-prelude-full = () (r str) {
     b.push(cg-runtime-vec-new())
     b.push(cg-runtime-vec-len())
     b.push(cg-runtime-vec-get())
+    b.push(cg-runtime-vec-set())
     b.push(cg-runtime-vec-push())
     b.push(cg-runtime-vec-free())
     b.push(cg-runtime-vec-push-str())

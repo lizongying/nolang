@@ -329,9 +329,17 @@ from-str = (s str) (out uuid, ok bool) {
     ok = false
 
     ; 跳過空白
-    pos <- [0..s.len-bytes()): {
+    pos = 0
+    (pos < s.len-bytes()) {
         c = s.byte(pos)
         c != 32 && c != 9 && c != 10 && c != 13 -> break
+
+        #{overflow=wrap}
+        pos = pos + 1: {
+            ok -> it
+
+            -> _
+        }
     }
 
     ; 判斷格式（帶連字號 vs 不帶）

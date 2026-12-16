@@ -2327,6 +2327,7 @@ parser.parse-block-seq = (indent i64) (self, idx i64) {
         ; 消費 '-'
         .advance()
         .skip-spaces()
+        child i64
         {
             .at-eol() -> {
                 .skip-to-eol()

@@ -2,6 +2,8 @@ package parser
 
 import (
 	"reflect"
+
+	"github.com/lizongying/nolang/ty"
 )
 
 // ---- S4：把「'->' 臂不可達」診斷從降糖迴圈搬到解析期 ------------------------
@@ -77,17 +79,11 @@ func (l *lowerer) warnUnreachableArms(sm *SurfaceMatch) {
 			return
 		}
 	}
-	// 對應 buildItBinding 的型別開關。
+	// 對應 `if itStmt != nil && !hasRawCond`。裸 match 已在 Matched == nil 排除。
 	switch matched.(type) {
-	case *Identifier, *IndexExpression:
+	case *Identifier, *IndexExpression, *CallExpression, *DotExpression:
 	default:
 		return
-	}
-	// 對應 `if itStmt != nil && !hasRawCond`。
-	for i := range sm.Arms {
-		if sm.Arms[i].IsRawCond {
-			return
-		}
 	}
 
 	// 主體型別：識別符查函式作用域符號表；索引主體若被歸一化為合成
@@ -98,30 +94,56 @@ func (l *lowerer) warnUnreachableArms(sm *SurfaceMatch) {
 	indexedEnum := false
 	var enumVariants []string
 	setType := func(t string) {
+		if t == "" {
+			return
+		}
 		matchedVarType = t
 		if vs, ok := l.p.enumVariantsOf(t); ok {
 			isEnumType = true
 			enumVariants = vs
 		}
 	}
-	if ident, ok := matched.(*Identifier); ok {
-		if t, ok := l.p.sem.FuncVarType(l.curFuncName, ident.Value); ok {
+	switch m := matched.(type) {
+	case *Identifier:
+		if t, ok := l.p.sem.FuncVarType(l.curFuncName, m.Value); ok {
 			setType(t)
 		}
-	} else if idx, ok := matched.(*IndexExpression); ok && l.p.isSafeIndexBase(idx) {
-		if elem := l.p.indexedEnumMatchElem(matched, sm.Arms); elem != "" {
-			// Variant arms run on the plain enum peeled by the ok guard. The
-			// surrounding safe read can still fail, so a wildcard remains reachable.
-			indexedEnum = true
-			setType(elem)
-		} else if matchArmsAreOptionMatch(sm.Arms) {
-			if elem := l.p.inferIndexElemType(idx); elem != "" {
-				subjType := "?" + elem
-				if len(elem) > 0 && elem[0] == '?' {
-					subjType = elem
+	case *CallExpression:
+		setType(l.p.returnTypeFromCallExpr(m))
+	case *DotExpression:
+		setType(l.p.astFieldAccessType(l.curFuncName, m))
+	case *IndexExpression:
+		if l.p.isSafeIndexBase(m) {
+			if elem := l.p.indexedEnumMatchElem(matched, sm.Arms); elem != "" {
+				// Variant arms run on the plain enum peeled by the ok guard. The
+				// surrounding safe read can still fail, so a wildcard remains reachable.
+				indexedEnum = true
+				setType(elem)
+			} else if matchArmsAreOptionMatch(sm.Arms) {
+				if elem := l.p.inferIndexElemType(m); elem != "" {
+					subjType := "?" + elem
+					if len(elem) > 0 && elem[0] == '?' {
+						subjType = elem
+					}
+					setType(subjType)
 				}
-				setType(subjType)
 			}
+		}
+	}
+	l.checkUnreachableArms(sm, matchedVarType, isEnumType, indexedEnum, enumVariants)
+}
+
+// checkUnreachableArms 在已解析的主體型別上判定裸 `->` 臂是否不可達。
+// 獨立出來是為了讓塊 match（`{ body }: { arms }`，主體是合成的 `?i64`、
+// SurfaceMatch.Matched 為 nil）也能套用同一條規則。
+func (l *lowerer) checkUnreachableArms(sm *SurfaceMatch, matchedVarType string,
+	isEnumType, indexedEnum bool, enumVariants []string) {
+	if sm == nil || len(sm.Arms) == 0 || l.p.sem == nil {
+		return
+	}
+	for i := range sm.Arms {
+		if sm.Arms[i].IsRawCond {
+			return
 		}
 	}
 
@@ -171,13 +193,34 @@ func (l *lowerer) warnUnreachableArms(sm *SurfaceMatch) {
 		}
 	}
 
+	// 判定 option 是否已经穷举：?no 只有 nil/err 两态，其余 ?T 是 ok/nil/err 三态。
+	// 型别已知且不是 option（也不是 enum）时跳过，避免把普通值 match 误判成 option。
+	isOptionSubject := matchedVarType == "" || ty.IsOptionRaw(matchedVarType)
+	optionExhaustive := false
+	optionStates := ""
+	if isOptionSubject && !isEnumType {
+		if matchedVarType == "?no" {
+			if hasNil && hasErr {
+				optionExhaustive = true
+				optionStates = "nil, err"
+			}
+		} else if hasOk && hasErr && hasNil {
+			optionExhaustive = true
+			optionStates = "ok, nil, err"
+		}
+	}
+
 	// 降糖是從最後一臂往前跑（inside-out），這裡同序，多條診斷的先後才一致。
+	p := l.p
 	for i := len(sm.Arms) - 1; i >= 0; i-- {
 		a := &sm.Arms[i]
 		if !a.IsWildcard || a.IsDotVal {
 			continue
 		}
-		var msg string
+		pos := a.Pos
+		if pos.Line == 0 && a.Body != nil {
+			pos = a.Body.Pos()
+		}
 		switch {
 		case isEnumType:
 			if indexedEnum {
@@ -192,17 +235,14 @@ func (l *lowerer) warnUnreachableArms(sm *SurfaceMatch) {
 			if remaining != 0 {
 				continue
 			}
-			msg = "'->' arm is unreachable: all enum variants have been listed"
-		case hasOk && hasErr && hasNil:
-			msg = "'->' arm is unreachable: all option variants (ok, err, nil) have been listed"
-		default:
-			continue
+			msg := "'->' arm is unreachable: all enum variants have been listed"
+			p.saveWarningf("u13hzynp", "line %d, column %d: %s", pos.Line, pos.Column, msg)
+		case optionExhaustive:
+			// option 的全部状态已被显式臂列满，`->` 不可能再匹配任何值：
+			// 这是不可能的分支，按错误处理（不是警告），要求删掉它。
+			p.saveErrorf("optxarm1", "line %d, column %d: unreachable '->' arm: an option has only these states (%s) and all are already handled, so the '->' catch-all branch can never be taken — remove it",
+				pos.Line, pos.Column, optionStates)
 		}
-		pos := a.Pos
-		if pos.Line == 0 && a.Body != nil {
-			pos = a.Body.Pos()
-		}
-		l.p.saveWarningf("u13hzynp", "line %d, column %d: %s", pos.Line, pos.Column, msg)
 	}
 }
 

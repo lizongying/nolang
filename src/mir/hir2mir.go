@@ -15235,6 +15235,33 @@ func (l *lowerer) uninhabitedFormatValue(v ValueID) bool {
 	return uninhabitedOptionType(l.mod.Type(l.valueTypeOf(v)))
 }
 
+// formatFieldCallHint returns a friendlier diagnostic for a format field whose
+// source text is a call expression (`{add(1, 2)}`, `{s.slice(0)}`). The
+// interpolation lowering resolves fields by name/path and never re-parses them
+// as expressions, so such a field can never resolve; saying so explicitly (and
+// suggesting the assign-to-a-variable workaround) is much more actionable than
+// the generic "unresolved format field". It returns "" for non-call fields.
+func formatFieldCallHint(name string) string {
+	trimmed := strings.TrimSpace(name)
+	if !strings.Contains(trimmed, "(") || !strings.HasSuffix(trimmed, ")") {
+		return ""
+	}
+	// Zero-argument method calls (`recv.method()`) are lowered by
+	// lookupFormatValue; if one still fails to resolve, the receiver/path is
+	// the problem, so keep the generic unresolved-field message.
+	if fmtMethodFieldRe.MatchString(trimmed) {
+		return ""
+	}
+	// `recv.method(args...)`: a method call WITH arguments. Zero-argument
+	// method calls (`recv.method()`) are lowered by lookupFormatValue, so they
+	// are not matched here and keep the generic message when the receiver
+	// itself is unresolved.
+	if m := fmtMethodWithArgsRe.FindStringSubmatch(trimmed); m != nil {
+		return "format field " + name + " is a method call with arguments, which is not supported in string interpolation (only zero-argument method calls like '{x.method()}' are supported); assign the result to a variable first, e.g. 'v = " + trimmed + "' then interpolate '{v}'"
+	}
+	return "format field " + name + " is a function call, which is not supported in string interpolation; assign the result to a variable first, e.g. 't = " + trimmed + "' then interpolate '{t}'"
+}
+
 // lowerFormatField renders one {name[:spec]} field into a str value by calling
 // the matching std fmt-* helper. It handles only fields whose name is a simple
 // identifier bound in the current function or as a module global — an
@@ -15247,7 +15274,11 @@ func (l *lowerer) lowerFormatField(f *parser.FormatField) (ValueID, bool) {
 	}
 	v, ok := l.lookupFormatValue(f.Name)
 	if !ok {
-		l.unsupported(l.curFuncName(), "interp", "unresolved format field "+f.Name)
+		msg := "unresolved format field " + f.Name
+		if hint := formatFieldCallHint(f.Name); hint != "" {
+			msg = hint
+		}
+		l.unsupported(l.curFuncName(), "interp", msg)
 		return NoVal, false
 	}
 	// `?no` — an option whose payload type is UNINHABITED. It has no ok state,
@@ -15411,6 +15442,11 @@ var fmtIndexFieldRe = regexp.MustCompile(`^(.+)\[(?:'[^']*'|"[^"]*"|[A-Za-z_][A-
 // The trailing `()` keeps this pattern disjoint from fmtDotFieldRe (a field name
 // never contains `(`), so the order the caller tries them in does not matter.
 var fmtMethodFieldRe = regexp.MustCompile(`^(.+)\.([A-Za-z_][A-Za-z0-9_-]*)\(\)$`)
+
+// fmtMethodWithArgsRe matches a method call WITH a non-empty argument list on
+// a path (`s.slice(0)`, `it.msg.slice(0, 1)`). It only feeds the friendlier
+// diagnostic in formatFieldCallHint; lowering itself never accepts it.
+var fmtMethodWithArgsRe = regexp.MustCompile(`^(.+)\.([A-Za-z_][A-Za-z0-9_-]*)\(.+\)$`)
 
 // fmtDotFieldRe matches a single property/field read on a path: `ident.field`
 // (e.g. `{img.width}`, `{resolved.len}`) and chained reads (`{a.b.c}`,

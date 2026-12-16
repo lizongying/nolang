@@ -32,8 +32,6 @@ seen = r2: {
     nil -> 1
 
     err -> 2
-
-    -> 3
 }
 seen != 2 -> exit(4)
 
@@ -44,8 +42,6 @@ take = (flag ?no) (out i64) {
         nil -> 1
 
         err -> 2
-
-        -> 3
     }
 }
 n i64

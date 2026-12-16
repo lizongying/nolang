@@ -1118,6 +1118,14 @@ func (l *lowerer) walk(v reflect.Value) {
 			}
 			// analysisOnly：只收集推斷事實，不做任何結構改寫。
 			l.walk(v.Elem())
+			if l.warnMatchArms {
+				// 塊 match 的 SurfaceMatch.Matched 保持 nil（no fmt 依此印 bare `{`），
+				// 不會走 warnUnreachableArms；這裡直接以合成主體的 ?i64 型別檢查同一規則。
+				bm := v.Interface().(*BlockMatchStatement)
+				if bm.Match != nil && len(bm.Match.Arms) > 0 {
+					l.checkUnreachableArms(bm.Match, "?i64", false, false, nil)
+				}
+			}
 			return
 		}
 		// 運算符重載派發（post-order）：先遞迴把子節點（如巢狀 `a + b`、

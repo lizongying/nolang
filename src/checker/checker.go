@@ -83,6 +83,13 @@ var validationFuncTypes map[string]string
 // type name but not a defined variable (instance), it's an error.
 var validationStructNames map[string]bool
 
+// validationDeclaredLocals holds the parser's function-wide declared variable
+// set for the program currently being validated. It is used only to sharpen the
+// diagnostic: a name that is declared somewhere (e.g. inside a nested block or
+// another function) but not visible at the use site gets a hint about how to
+// declare it in the enclosing scope. Guarded by validationMu.
+var validationDeclaredLocals map[string]bool
+
 func inferExprType(expr parser.Expression, varTypes map[string]string, funcTypes map[string]string, selfType string) string {
 	if expr == nil {
 		return ""
@@ -2097,12 +2104,148 @@ func CollectDefinedVars(program *parser.Program) map[string]bool {
 	// targets here before converting them to nested-call syntax, so
 	// the merged program (where MultiAssignStatement no longer exists)
 	// still has the variable names available.
+	//
+	// Names that ARE lexically declared in the AST (LetStatement /
+	// MultiAssign / UnwrapAssign / match-arm binding) must NOT be promoted
+	// to globals: they resolve only inside their enclosing scope, which is
+	// enforced by the scope-aware walk in checkUndefinedVarsInStmt. Without
+	// this filter a variable assigned only inside an untaken branch would
+	// look globally defined and slip through to codegen as an uninitialized
+	// slot (r24 / defect 174).
 	if program.Sem != nil {
+		lexical := collectLexicalDeclNames(program)
 		for name := range program.Sem.DeclaredVars {
-			definedVars[name] = true
+			if !lexical[name] {
+				definedVars[name] = true
+			}
 		}
 	}
 	return definedVars
+}
+
+// collectLexicalDeclNames walks the AST and returns every name introduced by a
+// lexical declaration (local variable binding, multi-assign target, `?=`
+// target, or match-arm binding). Used by CollectDefinedVars to keep those
+// names out of the global set so they are only visible in their own scope.
+func collectLexicalDeclNames(program *parser.Program) map[string]bool {
+	out := make(map[string]bool)
+	if program == nil {
+		return out
+	}
+	visited := make(map[uintptr]bool)
+	var walk func(v reflect.Value)
+	walk = func(v reflect.Value) {
+		if !v.IsValid() {
+			return
+		}
+		switch v.Kind() {
+		case reflect.Ptr:
+			if v.IsNil() || !v.CanInterface() {
+				return
+			}
+			ptr := v.Pointer()
+			if visited[ptr] {
+				return
+			}
+			visited[ptr] = true
+			switch n := v.Interface().(type) {
+			case *parser.LetStatement:
+				if n.Name != nil && n.Name.Value != "" {
+					out[n.Name.Value] = true
+				}
+			case *parser.MultiAssignStatement:
+				for _, t := range n.Targets {
+					if id, ok := t.(*parser.Identifier); ok && id.Value != "" {
+						out[id.Value] = true
+					}
+				}
+			case *parser.UnwrapAssignStatement:
+				if n.Name != nil && n.Name.Value != "" {
+					out[n.Name.Value] = true
+				}
+			case *parser.SurfaceMatch:
+				for i := range n.Arms {
+					for _, b := range matchArmBindings(n, &n.Arms[i], "") {
+						if b.Name != "" {
+							out[b.Name] = true
+						}
+					}
+				}
+			}
+			walk(v.Elem())
+		case reflect.Interface:
+			if v.IsNil() {
+				return
+			}
+			walk(v.Elem())
+		case reflect.Struct:
+			for i := 0; i < v.NumField(); i++ {
+				if f := v.Field(i); f.CanInterface() {
+					walk(f)
+				}
+			}
+		case reflect.Slice:
+			for i := 0; i < v.Len(); i++ {
+				walk(v.Index(i))
+			}
+		}
+	}
+	walk(reflect.ValueOf(program.Statements))
+	return out
+}
+
+// collectUnwrapTargetNames collects the target names of all `?=` statements
+// reachable from v, without descending into nested function bodies (those get
+// their own function scope).
+func collectUnwrapTargetNames(v reflect.Value, out map[string]bool) {
+	if !v.IsValid() {
+		return
+	}
+	visited := make(map[uintptr]bool)
+	var walk func(reflect.Value)
+	walk = func(v reflect.Value) {
+		if !v.IsValid() {
+			return
+		}
+		switch v.Kind() {
+		case reflect.Ptr:
+			if v.IsNil() || !v.CanInterface() {
+				return
+			}
+			ptr := v.Pointer()
+			if visited[ptr] {
+				return
+			}
+			visited[ptr] = true
+			switch n := v.Interface().(type) {
+			case *parser.UnwrapAssignStatement:
+				if n.Name != nil && n.Name.Value != "" {
+					out[n.Name.Value] = true
+				}
+			case *parser.FunctionDefinition, *parser.FunctionLiteral,
+				*parser.SemanticContext, *parser.CommentGroup,
+				*parser.Comment, *parser.AnnotationEntry:
+				return
+			}
+			walk(v.Elem())
+		case reflect.Interface:
+			if v.IsNil() {
+				return
+			}
+			walk(v.Elem())
+		case reflect.Struct:
+			for i := 0; i < v.NumField(); i++ {
+				if f := v.Field(i); f.CanInterface() {
+					walk(f)
+				}
+			}
+		case reflect.Slice:
+			for i := 0; i < v.Len(); i++ {
+				walk(v.Index(i))
+			}
+		}
+	}
+	walk(v)
 }
 
 // collectEnumVariantNames registers bare enum variant constructors as defined
@@ -2127,6 +2270,10 @@ func ValidateUndefinedVars(program *parser.Program, rootDir string, entryFile ..
 	validationMu.Lock()
 	defer validationMu.Unlock()
 	var results []ValidateResult
+	if program != nil && program.Sem != nil {
+		validationDeclaredLocals = program.Sem.DeclaredVars
+		defer func() { validationDeclaredLocals = nil }()
+	}
 	// entryFile identifies the file under validation (empty for standalone /
 	// test callers). Its own statements carry an empty SourceFile, so it is the
 	// fallback used to resolve the current module for self-module bare-call
@@ -10526,6 +10673,17 @@ func resolveModulePath(moduleName string) string {
 func ResolveStdModulePath(moduleName string) string {
 	return resolveModulePath(moduleName)
 }
+
+// cloneScope copies a scope's defined-name set so a nested block can add local
+// declarations without leaking them into the enclosing scope.
+func cloneScope(m map[string]bool) map[string]bool {
+	c := make(map[string]bool, len(m))
+	for k, v := range m {
+		c[k] = v
+	}
+	return c
+}
+
 func checkUndefinedVarsInStmt(stmt parser.Statement, definedVars, funcNames map[string]bool, curModule string) []ValidateResult {
 	var results []ValidateResult
 	switch s := stmt.(type) {
@@ -10567,24 +10725,18 @@ func checkUndefinedVarsInStmt(stmt parser.Statement, definedVars, funcNames map[
 			results = append(results, checkUndefinedVarsInExpr(s.Target, definedVars, funcNames, false, curModule)...)
 		}
 	case *parser.FunctionDefinition:
-		// Parameters, generic params, and result params are defined vars at BOTH
-		// the function scope (localDefs) AND the outer scope (definedVars), so
-		// result/output parameters like 'ek' are visible at module level.
-		localDefs := make(map[string]bool)
-		for k, v := range definedVars {
-			localDefs[k] = v
-		}
+		// Parameters, generic params, and result params are local to the
+		// function. A nested block's declarations must not leak out of the
+		// function, and the function's params must not leak to module scope.
+		localDefs := cloneScope(definedVars)
 		for _, p := range s.Parameters {
-			definedVars[p.Name] = true
 			localDefs[p.Name] = true
 		}
 		for _, gp := range s.GenericParams {
-			definedVars[gp.Value] = true
 			localDefs[gp.Value] = true
 		}
 		for _, r := range s.Results {
 			if r.Name != "" {
-				definedVars[r.Name] = true
 				localDefs[r.Name] = true
 			}
 		}
@@ -10594,20 +10746,34 @@ func checkUndefinedVarsInStmt(stmt parser.Statement, definedVars, funcNames map[
 			}
 		}
 	case *parser.BlockStatement:
+		// A block introduces a new lexical scope: variables assigned only in
+		// this block are not visible after it closes.
+		localDefs := cloneScope(definedVars)
 		for _, bodyStmt := range s.Statements {
-			results = append(results, checkUndefinedVarsInStmt(bodyStmt, definedVars, funcNames, curModule)...)
+			results = append(results, checkUndefinedVarsInStmt(bodyStmt, localDefs, funcNames, curModule)...)
 		}
 	case *parser.BlockMatchStatement:
-		// 主體陳述與臂體陳述都在同一函式作用域（展開後是扁平陳述），
-		// 主體裡 `v ?= f()` 宣告的 v 必須在這裡註冊，否則後續引用會被誤報
-		// "is not defined"。臂體走 SurfaceMatch 的既有分支，順便註冊 it 綁定。
+		// The body runs in its own lexical scope, but `?=` targets are always
+		// written (zero on failure) and are documented to survive the block, so
+		// after the block-match they become visible in the enclosing scope.
+		localDefs := cloneScope(definedVars)
 		if s.Body != nil {
 			for _, bodyStmt := range s.Body.Statements {
-				results = append(results, checkUndefinedVarsInStmt(bodyStmt, definedVars, funcNames, curModule)...)
+				results = append(results, checkUndefinedVarsInStmt(bodyStmt, localDefs, funcNames, curModule)...)
 			}
 		}
 		if s.Match != nil {
-			results = append(results, checkUndefinedVarsInExpr(s.Match, definedVars, funcNames, false, curModule)...)
+			results = append(results, checkUndefinedVarsInExpr(s.Match, localDefs, funcNames, false, curModule)...)
+		}
+		unwrapped := make(map[string]bool)
+		if s.Body != nil {
+			collectUnwrapTargetNames(reflect.ValueOf(s.Body), unwrapped)
+		}
+		if s.Match != nil {
+			collectUnwrapTargetNames(reflect.ValueOf(s.Match), unwrapped)
+		}
+		for name := range unwrapped {
+			definedVars[name] = true
 		}
 	case *parser.ForStatement:
 		localDefs := make(map[string]bool)
@@ -10772,6 +10938,12 @@ func checkUndefinedVarsInExpr(expr parser.Expression, definedVars, funcNames map
 					qualified := mod + "." + e.Value
 					fixes = []parser.DiagnosticFix{fixSnippetSpan(qualified, "cross-module calls must be module-qualified",
 						e.Token.Line, e.Token.Column, e.Token.Line, e.Token.Column+len(e.Value))}
+				} else if validationDeclaredLocals[e.Value] {
+					// The name is declared somewhere in the program (e.g. only
+					// inside a nested block or another function), so it is not
+					// visible at this point. Tell the user how to declare it in
+					// the enclosing scope instead of leaving a dangling slot.
+					msg = fmt.Sprintf("'%s' is not defined in this scope; it is only declared in a nested scope — declare it in the enclosing scope first (e.g. `%s i64` or `%s i64 = 0`)", e.Value, e.Value, e.Value)
 				}
 				results = append(results, ValidateResult{
 					TraceID: "4bek3xc6",
@@ -10812,25 +10984,27 @@ func checkUndefinedVarsInExpr(expr parser.Expression, definedVars, funcNames map
 		}
 	case *parser.SurfaceMatch:
 		// S1：糖形態 match。對應 IfExpression 分支：只走各臂 Condition /
-		// MultiValuePatterns / Body（不校 Matched）。
+		// MultiValuePatterns / Body（不校 Matched）。每臂有獨立作用域：
+		// 臂內綁定與臂內 `x = ...` 宣告都不得外洩到其他臂或外層。
 		for i := range e.Arms {
 			arm := &e.Arms[i]
+			armScope := cloneScope(definedVars)
 			for _, b := range matchArmBindings(e, &e.Arms[i], "") {
 				if b.Name != "" {
-					definedVars[b.Name] = true
+					armScope[b.Name] = true
 				}
 			}
 			if arm.Condition != nil {
-				results = append(results, checkUndefinedVarsInExpr(arm.Condition, definedVars, funcNames, false, curModule)...)
+				results = append(results, checkUndefinedVarsInExpr(arm.Condition, armScope, funcNames, false, curModule)...)
 			}
 			for _, vp := range arm.MultiValuePatterns {
 				if vp != nil {
-					results = append(results, checkUndefinedVarsInExpr(vp, definedVars, funcNames, false, curModule)...)
+					results = append(results, checkUndefinedVarsInExpr(vp, armScope, funcNames, false, curModule)...)
 				}
 			}
 			if arm.Body != nil {
 				for _, innerStmt := range arm.Body.Statements {
-					results = append(results, checkUndefinedVarsInStmt(innerStmt, definedVars, funcNames, curModule)...)
+					results = append(results, checkUndefinedVarsInStmt(innerStmt, armScope, funcNames, curModule)...)
 				}
 			}
 		}
@@ -10839,13 +11013,15 @@ func checkUndefinedVarsInExpr(expr parser.Expression, definedVars, funcNames map
 			results = append(results, checkUndefinedVarsInExpr(e.Condition, definedVars, funcNames, false, curModule)...)
 		}
 		if e.Consequence != nil {
+			consScope := cloneScope(definedVars)
 			for _, innerStmt := range e.Consequence.Statements {
-				results = append(results, checkUndefinedVarsInStmt(innerStmt, definedVars, funcNames, curModule)...)
+				results = append(results, checkUndefinedVarsInStmt(innerStmt, consScope, funcNames, curModule)...)
 			}
 		}
 		if e.Alternative != nil {
+			altScope := cloneScope(definedVars)
 			for _, innerStmt := range e.Alternative.Statements {
-				results = append(results, checkUndefinedVarsInStmt(innerStmt, definedVars, funcNames, curModule)...)
+				results = append(results, checkUndefinedVarsInStmt(innerStmt, altScope, funcNames, curModule)...)
 			}
 		}
 	case *parser.IndexExpression:
@@ -10918,8 +11094,20 @@ func checkUndefinedVarsInExpr(expr parser.Expression, definedVars, funcNames map
 		}
 	case *parser.FunctionLiteral:
 		if e.Body != nil {
+			fnScope := cloneScope(definedVars)
+			for _, p := range e.Parameters {
+				fnScope[p.Name] = true
+			}
+			for _, gp := range e.GenericParams {
+				fnScope[gp.Value] = true
+			}
+			for _, r := range e.Results {
+				if r.Name != "" {
+					fnScope[r.Name] = true
+				}
+			}
 			for _, innerStmt := range e.Body.Statements {
-				results = append(results, checkUndefinedVarsInStmt(innerStmt, definedVars, funcNames, curModule)...)
+				results = append(results, checkUndefinedVarsInStmt(innerStmt, fnScope, funcNames, curModule)...)
 			}
 		}
 	}

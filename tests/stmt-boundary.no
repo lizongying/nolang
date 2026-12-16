@@ -124,6 +124,7 @@ test-awy-in-match = () {
 test-co-nonfirst = () {
     out chan[i64] = with-cap(1)
     y = 1
+    z i64
     awy {
         z = 2
         co dbl-into(out, 21)

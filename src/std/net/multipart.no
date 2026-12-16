@@ -480,6 +480,7 @@ multipart-parse = (content-type str, body str) (r ?multipart-reader) {
 
     #{overflow=wrap}
     bstart = bpos + boundary-marker.len-bytes()
+    boundary = ''
 
     ; 處理可能的引號
     {

@@ -144,15 +144,16 @@ func TestUnreachableArmHintSurvivesBothShapes(t *testing.T) {
 		}
 	}
 
-	if len(perShape["lowered"]) < 2 {
-		t.Errorf("expected at least 2 'arm is unreachable' hints in the corpus, got %d (%v)",
+	if len(perShape["lowered"]) < 1 {
+		t.Errorf("expected at least 1 'arm is unreachable' hint in the corpus, got %d (%v)",
 			len(perShape["lowered"]), perShape["lowered"])
 	}
-	// Both halves of the message family must be present: the option-variant
-	// case (ok/err/nil listed) and the enum-variant case.
+	// The enum-variant case stays a warning. The option-variant case (ok/err/nil
+	// all listed plus `->`) is now an error (optxarm1) — an option has only
+	// three states, so the catch-all is an impossible branch; see
+	// TestOptionMatchRejectsCatchAllAfterExhaustive.
 	joined := strings.Join(perShape["lowered"], "\n")
 	for _, want := range []string{
-		"all option variants (ok, err, nil) have been listed",
 		"all enum variants have been listed",
 	} {
 		if !strings.Contains(joined, want) {

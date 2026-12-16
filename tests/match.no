@@ -64,15 +64,13 @@ status {
 test-match__1 = () {
     x ?i64
 
-    ; 直接->是else
+    ; 全部列舉（三態已列滿，不能再寫 ->）
     x: {
         err -> log(); it的型態是err
 
         nil -> log(); it的型態是nil
 
         ok -> log(); it的型態是i64
-
-        -> log()
     }
 
     ; 全部列舉

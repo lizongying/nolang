@@ -175,6 +175,19 @@ fe-cswap = (a []i64, b []i64, mask i64) (x []i64, y []i64) {
 fe-mul = (f []i64, g []i64) (h []i64) {
     h = with-cap-len(10, 10)
 
+    c0 i64
+    c1 i64
+    c2 i64
+    c3 i64
+    c4 i64
+    c5 i64
+    c6 i64
+    c7 i64
+    c8 i64
+    c9 i64
+    c10 i64
+    c11 i64
+
     ; 提取 f / g 的各 limb（越界視為 0，與舊 `#{index-out=zero}` 的語意一致）
     {
         f0 ?= f[0]
@@ -595,6 +608,19 @@ fe-mul121665 = (f []i64) (h []i64) {
 
     t []i64 = with-len(10)
 
+    c0 i64
+    c1 i64
+    c2 i64
+    c3 i64
+    c4 i64
+    c5 i64
+    c6 i64
+    c7 i64
+    c8 i64
+    c9 i64
+    c10 i64
+    c11 i64
+
     ; 逐 limb 乘常數（越界視為 0，與舊 `#{index-out=zero}` 的語意一致）
     i <- [0..10): {
         {
@@ -1008,6 +1034,8 @@ fe-invert = (a []i64) (out []i64) {
 ; [fe-frombytes](#x25519.fe-frombytes)
 fe-frombytes = (s [32]byte) (h []i64) {
     h = with-cap-len(10, 10)
+
+    c i64
 
     ; 載入未遮罩 limb（每個 limb 包含「跨界」位元，由後續進位傳播規整）
     {

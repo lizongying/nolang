@@ -948,3 +948,11 @@ OP-FDCLOSEALL = 140
 ;      （h2m-slot-decl 的 OP-STALLOC，与 mem 无关）⇒ 槽恒存在；而值 id 在 mem==0 下只是
 ;      SSA 名，没有可传的地址。
 OP-CALL-OUT = 141
+
+; s187：[]i64 元素【下标写回】——`a[i] ?= v` 的 place-write 落点。SHS 此前只有 OP-VECGET
+;   （读）无写回（mir.no:719 明确记「noc 侧无 OP-VECSET」），故写入侧 ?= 完全编不出。
+;   x = vec 值 id（TY-VEC → %vc<x>）；y = 下标 i64 值 id（%v<y>）；d = 待写 i64 值 id
+;   （%v<d>，cty=TY-I64）。无结果（cg 不发 `= call`）。边界检查由调用方 h2m 做（与
+;   h2m-lower-safe-index 同口径），本 op 只管写；越界索引不下发本 op。
+;   ⚠ op 碼接在既有最大碼 OP-CALL-OUT=141 之後（取 142），不重排既有码。
+OP-VECS = 142

@@ -302,6 +302,7 @@ pool.add-child = (node-idx i64, child-idx i64, key str) {
 pool.has-key = (obj-idx i64, key str) (found bool) {
     found = false
     nd value
+    e = -1
     {
         nd ?= .nodes[obj-idx]
         e = nd.first
