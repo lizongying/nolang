@@ -1,5 +1,9 @@
 # 更新日誌
 
+## v0.4.79
+
+- fix(std): guard f64.to-str buffer capacity arithmetic against integer overflow with explicit unwrap fallback
+
 ## v0.4.78
 
 - feat(build): enforce uppercase global variables to be declared at top level

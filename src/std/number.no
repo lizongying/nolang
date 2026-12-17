@@ -642,11 +642,19 @@ f64.to-str = () (out str) {
     e >= 0 -> {
 
         #{overflow=wrap}
-        int-digits = e + 1
+        int-digits = e + 1: {
+            ok -> it
+
+            -> 0
+        }
         cap = int-digits
 
         #{overflow=wrap}
-        best-k > 0 -> cap = int-digits + 1 + best-k
+        best-k > 0 -> cap = int-digits + 1 + best-k: {
+            ok -> it
+
+            -> 0
+        }
         neg == 1 -> {
             {
                 cap ?= cap + 1

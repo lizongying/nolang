@@ -6,6 +6,10 @@ sidebar_position: 2
 
 This page collects Nolang release records for each version, kept consistent with the root `HISTORY.md`.
 
+## v0.4.79
+
+- fix(std): guard f64.to-str buffer capacity arithmetic against integer overflow with explicit unwrap fallback
+
 ## v0.4.78
 
 - feat(build): enforce uppercase global variables to be declared at top level
