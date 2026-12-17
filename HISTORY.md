@@ -1,5 +1,11 @@
 # 更新日誌
 
+## v0.4.76
+
+- fix(mir): keep a top-level binding whose only nested write is a multi-assign as a local instead of promoting it to a global constant slot
+- fix(mir): count KMultiAssign targets in top-level write analysis and write multi-assign results into real module globals
+- test(mir): add regression guards that pin both the local-binding and true-global-writeback halves of the multi-assign fix
+
 ## v0.4.75
 
 - fix(parser): stop prefix-stripped cross-module variable types from misclassifying integer ?= arithmetic as float (number.pow regression)

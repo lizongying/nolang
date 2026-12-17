@@ -1342,6 +1342,35 @@ func topLevelWriteCounts(pkg *hir.Package) map[string]int {
 					break // only the first child is the assignment target
 				}
 			}
+		case hir.KMultiAssign:
+			// `a, b = f()` writes to EVERY target, not just one. The HIR child
+			// order is [value-slot, target-slot...] (see tohir.go): skip child 0
+			// (the RHS call, whose identifiers are reads) and count each target.
+			// Missing this made a top-level `i = 0` whose only nested write was
+			// `i, _ = bump(i)` look never-reassigned, so it was promoted to a
+			// module global constant slot and the loop condition kept reading
+			// the stale value (r02-loop-double-bind).
+			if nested {
+				for i, c := range pkg.Children(id) {
+					if i == 0 {
+						continue // value/RHS slot: reads, not writes
+					}
+					// Each target is a KSlot wrapper around the real KIdent.
+					cn := pkg.Node(c)
+					if cn == nil {
+						continue
+					}
+					tn := cn
+					if cn.Kind == hir.KSlot {
+						tn = pkg.Node(cn.First)
+					}
+					if tn != nil && tn.Kind == hir.KIdent {
+						if nm := pkg.Str(tn.S); nm != "" && nm != "_" {
+							counts[nm]++
+						}
+					}
+				}
+			}
 		}
 		for _, c := range pkg.Children(id) {
 			walk(c, true)
