@@ -4167,9 +4167,19 @@ func (m *Module) checkRefBalance(f *Function, rep *Report) {
 func (m *Module) Liveness(f *Function) (liveIn, liveOut map[BlockID]map[ValueID]bool) {
 	liveIn = map[BlockID]map[ValueID]bool{}
 	liveOut = map[BlockID]map[ValueID]bool{}
+	// def/use depend only on the block's instructions and m.viewSrc, neither of
+	// which changes during this fixpoint. The old code recomputed defUse(b) on
+	// EVERY iteration of EVERY block — a measured hot spot (cloneSet/defUse
+	// churn). Compute each block's def/use ONCE up front; the iteration below
+	// is then pure set algebra over stable inputs. Byte-for-byte identical
+	// result (same defUse calls, same fixpoint order) — the A/B IR diff gates it.
+	defs := make(map[BlockID]map[ValueID]bool, len(f.Blocks))
+	uses := make(map[BlockID]map[ValueID]bool, len(f.Blocks))
 	for _, b := range f.Blocks {
 		liveIn[b] = map[ValueID]bool{}
 		liveOut[b] = map[ValueID]bool{}
+		d, u := m.defUse(b)
+		defs[b], uses[b] = d, u
 	}
 	changed := true
 	for changed {
@@ -4186,7 +4196,7 @@ func (m *Module) Liveness(f *Function) (liveIn, liveOut map[BlockID]map[ValueID]
 					}
 				}
 			}
-			def, use := m.defUse(b)
+			use, def := uses[b], defs[b]
 			in := map[ValueID]bool{}
 			for v := range use {
 				in[v] = true

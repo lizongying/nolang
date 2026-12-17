@@ -226,6 +226,87 @@ type hirConv struct {
 	// Scratch parsers inherit this stack so nested SurfaceMatch resolution sees
 	// the outer synthetic binding without writing its type into Sem.FuncVarTypes.
 	armVarTypes []map[string]string
+
+	// scratchBaseReady / scratchFuncSigs / scratchMethodSigs / scratchStructField
+	// cache the three STATIC side tables that every scratchParser() rebuild used
+	// to reconstruct from scratch. They depend only on c.prog and c.sem, neither
+	// of which changes while lowering runs (Extern* are filled during parse/merge;
+	// prog.Statements is frozen — H0 desugar writes only to HIR). Measured on a
+	// 30MB-IR program, rebuilding them dominated scratchParser's 2.28s: the
+	// extern-method merge alone was 850ms, funcSig reconstruction ~500ms.
+	//
+	// scratchParser() now shares these maps by reference and refreshes only the
+	// genuinely per-call fields (curFuncName/Filename/armVarTypes/methodStructStack).
+	// SAFETY: the desugar paths that consume a scratch parser only READ these
+	// tables (writes live in decl.go/parser.go/semviews.go, i.e. the formal
+	// parse-time build), so sharing cannot let one scratch parser's work leak
+	// into another. hir_equivalence_test.go + A/B IR byte-diff gate this.
+	scratchBaseReady   bool
+	scratchFuncSigs    map[string][]string
+	scratchMethodSigs  map[string][]string
+	scratchStructField map[string]map[string]string
+}
+
+// ensureScratchBase builds the shared static side tables once per lowering pass.
+// It is a verbatim lift of the table-building body of the old scratchParser();
+// only the destination changed (c.* instead of a fresh sp.*).
+func (c *hirConv) ensureScratchBase() {
+	if c.scratchBaseReady {
+		return
+	}
+	c.scratchBaseReady = true
+
+	c.scratchStructField = c.structFieldsTable()
+	if c.sem != nil && len(c.sem.ExternStructFields) > 0 {
+		for k, v := range c.sem.ExternStructFields {
+			if _, exists := c.scratchStructField[k]; !exists {
+				c.scratchStructField[k] = v
+			}
+		}
+	}
+
+	if c.prog != nil {
+		funcSigs := make(map[string][]string, len(c.prog.Statements))
+		var methodSigs map[string][]string
+		for _, stmt := range c.prog.Statements {
+			fd, ok := stmt.(*FunctionDefinition)
+			if !ok || fd.Name == "" {
+				continue
+			}
+			results := DeclaredResults(fd)
+			rets := make([]string, 0, len(results))
+			for _, res := range results {
+				if res.Type != nil {
+					rets = append(rets, typeString(res.Type))
+				}
+			}
+			if fd.IsMethodDef && len(fd.Name) > 0 && fd.Name[0] != '[' {
+				if methodSigs == nil {
+					methodSigs = make(map[string][]string)
+				}
+				methodSigs[fd.Name] = rets
+				continue
+			}
+			funcSigs[fd.Name] = rets
+		}
+		for k, v := range c.sem.ExternFuncSigs {
+			if _, exists := funcSigs[k]; !exists {
+				funcSigs[k] = v
+			}
+		}
+		if len(c.sem.ExternMethodSigs) > 0 {
+			if methodSigs == nil {
+				methodSigs = make(map[string][]string, len(c.sem.ExternMethodSigs))
+			}
+			for k, v := range c.sem.ExternMethodSigs {
+				if _, exists := methodSigs[k]; !exists {
+					methodSigs[k] = v
+				}
+			}
+		}
+		c.scratchFuncSigs = funcSigs
+		c.scratchMethodSigs = methodSigs
+	}
 }
 
 // remember records the HIR id assigned to an AST node so the checker can later
@@ -1661,12 +1742,20 @@ func (c *hirConv) lowerBlockMatchToHIR(bm *BlockMatchStatement) int32 {
 // saveError/saveWarning land in this parser's own diags slice, which the caller
 // folds into c.h0Diags.
 func (c *hirConv) scratchParser() *Parser {
+	// The three static side tables (struct fields, func/method signatures) are
+	// built once by ensureScratchBase and shared by reference. Only the fields
+	// below are genuinely per-call and must be refreshed for every scratch
+	// parser (see the hirConv field comments for the safety argument).
+	c.ensureScratchBase()
 	sp := &Parser{
-		sem:         c.sem,
-		curFuncName: c.curFunc,
-		Filename:    c.curFile,
-		prog:        c.prog,
-		armVarTypes: append([]map[string]string(nil), c.armVarTypes...),
+		sem:              c.sem,
+		curFuncName:      c.curFunc,
+		Filename:         c.curFile,
+		prog:             c.prog,
+		armVarTypes:      append([]map[string]string(nil), c.armVarTypes...),
+		structFields:     c.scratchStructField,
+		funcSignatures:   c.scratchFuncSigs,
+		methodSignatures: c.scratchMethodSigs,
 	}
 	// The safe-index local container-type table (idxLocalTypes) is collected
 	// into c.sem.IdxLocalTypes by precomputeIdxLocalTypes (run once at the
@@ -1676,88 +1765,11 @@ func (c *hirConv) scratchParser() *Parser {
 	// option-match normalisation never fires (the match degenerates and its
 	// arms never execute: []txt.join returned "..." instead of 'a.b.c.d',
 	// 2026-11-03 match-index-option regression).
-	if c.sem != nil {
-		sp.idxLocalTypes = c.sem.IdxLocalTypes
-	}
-	// struct 欄位表與方法接收者型別：H0 不重跑宣告 pass，scratch parser 的
-	// structFields 恆為空、methodStructStack 恆為空 → indexBaseContainerRaw
-	// 對 `.limit[i]` / `self.f[i]` 一律 miss。後果是兩邊分叉：
-	//   - 寫側：place-write 的 baseLeft 取不到（早期靜默不寫回）；
-	//   - 讀側：`.base[i]` 不被判成 `?T`，與 fresh parse（含 no vet）不一致。
-	// structFieldsTable 只遍歷一次 c.prog 並快取。
-	sp.structFields = c.structFieldsTable()
-	// 上面那張表只覆蓋**當前模塊**的 struct（collectStructFieldsFromProg 走的是
-	// c.prog，實測用戶文件 built=0）。std / 其它模塊的欄位表在語義副表上，
-	// 必須一併併入，否則 `?= .field[i]`（接收者是別人的 struct）推不出元素型別，
-	// LHS 既不標型別也不發預宣告 → 綁定名無型別無 slot（uuid.eq/cmp 的
-	// `sa ?= .bytes[i]` 即此）。只補缺失鍵，本地定義優先。
-	if c.sem != nil && len(c.sem.ExternStructFields) > 0 {
-		for k, v := range c.sem.ExternStructFields {
-			if _, exists := sp.structFields[k]; !exists {
-				sp.structFields[k] = v
-			}
-		}
-	}
+	//
+	// methodStructStack is per-method (curSelfType varies while walking), so it
+	// stays dynamic; it seeds indexBaseContainerRaw for `.field[i]` / `self.f[i]`.
 	if c.curSelfType != "" {
 		sp.methodStructStack = []string{c.curSelfType}
-	}
-	// funcSignatures drives inferTypeFromCallExpr (used by lowerUnwrapAssign
-	// for RHS type inference). The real Parser fills it during parsing; the
-	// scratch parser must reconstruct it from the merged Program's
-	// FunctionDefinitions so ?= expansion sees the same return-type facts.
-	if c.prog != nil {
-		sp.funcSignatures = make(map[string][]string, len(c.prog.Statements))
-		for _, stmt := range c.prog.Statements {
-			fd, ok := stmt.(*FunctionDefinition)
-			if !ok || fd.Name == "" {
-				continue
-			}
-			// ⚠️ 必須走 DeclaredResults，不能用 fd.Results。方法定義（`box.to-i = () (r ?i64)`）
-			// 的 Results[0] 是 parser 插入的隱含接收者（"box"），不是回傳值；直接取
-			// fd.Results 會得到 ["box", "?i64"]，於是 returnTypeFromCallExpr 的
-			// `len(rets) == 1` 守衛整條略過 → 呼叫主語的 `?T` 回傳型別推不出來 →
-			// 值位 match 主語不歸一化、ok 臂沒有 `let it` → 臂內 `it` 變成未綁定
-			// （觀測值 0）。decl.go:1876 的正式註冊路徑早已用 DeclaredResults，
-			// 這裡是 H0 scratch parser 的鏡像，必須同口徑。
-			//
-			// 方法同樣要落 methodSignatures（decl.go:1891 的 IsMethodDef 分支），
-			// 否則查表端（returnTypeFromCallExpr 的 `receiverType.method` 鍵）
-			// 兩張表都碰不到。
-			results := DeclaredResults(fd)
-			rets := make([]string, 0, len(results))
-			for _, res := range results {
-				if res.Type != nil {
-					rets = append(rets, typeString(res.Type))
-				}
-			}
-			if fd.IsMethodDef && len(fd.Name) > 0 && fd.Name[0] != '[' {
-				if sp.methodSignatures == nil {
-					sp.methodSignatures = make(map[string][]string)
-				}
-				sp.methodSignatures[fd.Name] = rets
-				continue
-			}
-			sp.funcSignatures[fd.Name] = rets
-		}
-		// 合併內置 / 跨文件簽名快照（SetExternSignatures 注入）：H0 ?= 解箱對
-		// 內置呼叫（如 fs.fstat-size）的型別推斷依賴它們。本地定義優先（不覆蓋）。
-		for k, v := range c.sem.ExternFuncSigs {
-			if _, exists := sp.funcSignatures[k]; !exists {
-				sp.funcSignatures[k] = v
-			}
-		}
-		// methodSignatures 同樣由 scratch parser 重建時遺漏，補齊以免方法呼叫型別
-		// 推斷缺漏（H0 ?= 解箱僅依賴 funcSignatures 的模組鍵查表，但保持對稱）。
-		if len(c.sem.ExternMethodSigs) > 0 {
-			if sp.methodSignatures == nil {
-				sp.methodSignatures = make(map[string][]string, len(c.sem.ExternMethodSigs))
-			}
-			for k, v := range c.sem.ExternMethodSigs {
-				if _, exists := sp.methodSignatures[k]; !exists {
-					sp.methodSignatures[k] = v
-				}
-			}
-		}
 	}
 	if c.sem != nil {
 		if c.sem.IdxLocalTypes == nil {

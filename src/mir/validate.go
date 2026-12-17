@@ -186,6 +186,12 @@ var irLabelRE = regexp.MustCompile(`^([A-Za-z0-9_.$-]+):\s*$`)
 var irSSAValueRE = regexp.MustCompile(`%([A-Za-z0-9_.$]+)`)
 var irAllocaDefRE = regexp.MustCompile(`^\s*%([A-Za-z0-9_.$]+)\s*=\s*alloca\b`)
 
+// These two used to be compiled inside per-line / per-function loops in
+// ValidateDoubleFreeIR. regexp.MustCompile is not free; hoisting them to
+// package scope keeps the regex identical while compiling it once per process.
+var irLabelRefRE = regexp.MustCompile(`label\s+%([A-Za-z0-9_.$-]+)`)
+var irCalleeRE = regexp.MustCompile(`@([A-Za-z0-9_.$]+)\(`)
+
 // irFreeOf reports whether a call name is a disposal helper and returns the
 // by-value SSA operand it disposes ("" when the operand is by-reference or
 // absent). It returns (false, "") for non-free calls.
@@ -329,8 +335,7 @@ func ValidateDoubleFreeIR(ir string) []ValidationError {
 					continue
 				}
 				// Re-scan specifically for `label %name`.
-				re := regexp.MustCompile(`label\s+%([A-Za-z0-9_.$-]+)`)
-				for _, m := range re.FindAllStringSubmatch(line, -1) {
+				for _, m := range irLabelRefRE.FindAllStringSubmatch(line, -1) {
 					if _, ok := idx[m[1]]; ok {
 						b.succs = append(b.succs, m[1])
 					}
@@ -420,7 +425,7 @@ func ValidateDoubleFreeIR(ir string) []ValidationError {
 		// Report disposals of a value already must-freed at that point.
 		defName := "?"
 		if strings.HasPrefix(lines[0], "define ") {
-			if m := regexp.MustCompile(`@([A-Za-z0-9_.$]+)\(`).FindStringSubmatch(lines[0]); m != nil {
+			if m := irCalleeRE.FindStringSubmatch(lines[0]); m != nil {
 				defName = m[1]
 			}
 		}

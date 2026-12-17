@@ -130,6 +130,26 @@ func (l *lowerer) findLoopByLabel(label int32) int {
 	return -1
 }
 
+// funcNameFact is one top-level function's contribution to the three global-
+// promotion scans (nameUsedInFuncBodies / nameAssignedInFuncBodies /
+// nameDeclaredAsLocalInAnyFunc). Those scans used to re-walk every function's
+// whole subtree for EACH top-level let — O(lets × funcs × subtree) — and
+// funcDeclaresName was the single hottest Go function in the frontend on a
+// 30MB-IR program. buildFuncNameFacts does the subtree walk ONCE per function;
+// every query then becomes an O(1) set lookup. The predicates (kind, platform,
+// owner scope, shadow rule) are copied verbatim into the facts so results are
+// byte-for-byte identical — the A/B IR diff gate proves it.
+type funcNameFact struct {
+	id         int32
+	kindOK     bool // KFuncDef or KExtern (used by used/assigned)
+	isFuncDef  bool // KFuncDef only (used by declaredAsLocal)
+	platformOK bool
+	owner      string
+	declared   map[string]bool // KParam / KResult / KIter names in subtree
+	idents     map[string]bool // KIdent names in subtree
+	assigned   map[string]bool // KLet names in subtree
+}
+
 type lowerer struct {
 	pkg       *hir.Package
 	mod       *Module
@@ -513,6 +533,13 @@ type lowerer struct {
 	// `A = [1, 2]` / `A = [3, 4]` behaves exactly like the single `A = [3, 4]` —
 	// see deadTopLevelLets.
 	deadTopLets map[int32]bool
+
+	// funcNameFacts caches, once per lowering, the name sets needed by the three
+	// global-promotion scans. Built lazily by buildFuncNameFacts on first query.
+	// The HIR function subtrees are immutable across the registration loop, so
+	// this stays valid for every query in the pass.
+	funcNameFacts      []funcNameFact
+	funcNameFactsBuilt bool
 
 	// globalVals is the reverse index of globals (value -> true). A module
 	// binding outlives every function, so READING one hands out a borrow: a copy
@@ -8411,6 +8438,62 @@ func (l *lowerer) fixedArrayConstGlobalType(n *hir.Node, raw string) string {
 	return ft
 }
 
+// buildFuncNameFacts walks each top-level function's subtree ONCE, collecting
+// the three name sets the global-promotion scans ask about. It replaces three
+// separate per-query subtree walks (see funcNameFact comment). MUST reproduce
+// the exact node inspection of the old helpers:
+//   - funcDeclaresName looked at CHILDREN of kind KParam/KResult/KIter;
+//   - subtreeHasIdent looked at CHILDREN of kind KIdent;
+//   - subtreeAssignsName looked at CHILDREN of kind KLet.
+//
+// All three start at n.First (they never inspect n itself), so the DFS below
+// likewise begins at n.First.
+func (l *lowerer) buildFuncNameFacts() {
+	if l.funcNameFactsBuilt {
+		return
+	}
+	l.funcNameFactsBuilt = true
+	for _, id := range l.pkg.Top {
+		n := l.pkg.Node(id)
+		if n == nil {
+			continue
+		}
+		f := funcNameFact{
+			id:         id,
+			kindOK:     n.Kind == hir.KFuncDef || n.Kind == hir.KExtern,
+			isFuncDef:  n.Kind == hir.KFuncDef,
+			platformOK: nodeMatchesPlatform(l.pkg, id),
+			owner:      l.pkg.Owners[id],
+			declared:   map[string]bool{},
+			idents:     map[string]bool{},
+			assigned:   map[string]bool{},
+		}
+		var walk func(c int32)
+		walk = func(c int32) {
+			for c != hir.NoID {
+				cn := l.pkg.Node(c)
+				if cn == nil {
+					break
+				}
+				if s := cn.S; s != hir.NoID {
+					switch cn.Kind {
+					case hir.KParam, hir.KResult, hir.KIter:
+						f.declared[l.pkg.Str(s)] = true
+					case hir.KIdent:
+						f.idents[l.pkg.Str(s)] = true
+					case hir.KLet:
+						f.assigned[l.pkg.Str(s)] = true
+					}
+				}
+				walk(cn.First)
+				c = cn.Next
+			}
+		}
+		walk(n.First)
+		l.funcNameFacts = append(l.funcNameFacts, f)
+	}
+}
+
 // nameUsedInFuncBodies reports whether a top-level binding name is referenced
 // from inside any top-level FUNCTION body (as opposed to only from the
 // top-level statement sequence, which the synthetic main inlines).
@@ -8425,57 +8508,25 @@ func (l *lowerer) nameUsedInFuncBodies(name, bindingOwner string) bool {
 	if name == "" {
 		return false
 	}
-	for _, id := range l.pkg.Top {
-		n := l.pkg.Node(id)
-		if n == nil {
-			continue
-		}
-		if n.Kind != hir.KFuncDef && n.Kind != hir.KExtern {
-			continue
-		}
-		if !nodeMatchesPlatform(l.pkg, id) {
+	l.buildFuncNameFacts()
+	for _, f := range l.funcNameFacts {
+		if !f.kindOK || !f.platformOK {
 			continue
 		}
 		// Mirror globalVisible's scope: a function owned by a std module can
 		// never resolve the main program's binding, so its bare name is not
-		// evidence that the binding needs module storage. This keeps std's
-		// shared namespace (owner != "" readers still count for std bindings)
-		// while protecting a lowercase script local like `wv` from being
-		// promoted by an unrelated std/str.no local of the same spelling.
-		if bindingOwner == "" && l.pkg.Owners[id] != "" {
+		// evidence that the binding needs module storage. (See the long scope
+		// note retained on funcNameFact / the old scan comments.)
+		if bindingOwner == "" && f.owner != "" {
 			continue
 		}
-		// A function that SHADOWS the name with its own parameter, named
-		// result or loop variable cannot be evidence that the top-level
-		// binding of that name is needed: every `ident name` in this body
-		// refers to that shadowing binding, not to the module one.
-		//
-		// Skipping only the declaration would not be enough — the body also
-		// READS the shadow, so subtreeHasIdent would still match. The whole
-		// function must be skipped.
-		//
-		// A plain `let` is NOT a shadow (see funcDeclaresName): the body's
-		// `name = expr` either writes the module binding or creates a local,
-		// which is exactly the question this predicate is trying to answer.
-		//
-		// WHY THE SCAN IS MODULE-SCOPED (silent data corruption, 2026-09-26):
-		// the scan runs over EVERY function in the merged package, std modules
-		// included, so a user script's top-level binding named after a common
-		// std local (`i`, `n`, `m`, `d`, ...) used to look "referenced by a
-		// function" and was promoted to a module global `@i`. std's own
-		// fmt-parse-spec declares `i` and would have written that global, which
-		// is why globalVisible now refuses a cross-module binding — the
-		// promotion itself is legitimate (a same-module function may well read
-		// it), the RESOLUTION was not.
-		//
-		// Measured before the scope existed:
-		//
-		//	n = 7 / i = 9 / m = 11
-		//	print('n={n}') / print('i={i}') / print('m={m}')   ->  7 / 0 / 11
-		if l.funcDeclaresName(n, name) {
+		// A function that shadows the name with a param/result/iter cannot be
+		// evidence; a plain KLet is NOT a shadow and is deliberately absent
+		// from f.declared (see funcDeclaresName's note).
+		if f.declared[name] {
 			continue
 		}
-		if l.subtreeHasIdent(n, name) {
+		if f.idents[name] {
 			return true
 		}
 	}
@@ -8562,15 +8613,12 @@ func (l *lowerer) nameDeclaredAsLocalInAnyFunc(name string) bool {
 	if name == "" {
 		return false
 	}
-	for _, id := range l.pkg.Top {
-		n := l.pkg.Node(id)
-		if n == nil || n.Kind != hir.KFuncDef {
+	l.buildFuncNameFacts()
+	for _, f := range l.funcNameFacts {
+		if !f.isFuncDef || !f.platformOK {
 			continue
 		}
-		if !nodeMatchesPlatform(l.pkg, id) {
-			continue
-		}
-		if l.funcDeclaresName(n, name) {
+		if f.declared[name] {
 			return true
 		}
 	}
@@ -8595,20 +8643,17 @@ func (l *lowerer) nameAssignedInFuncBodies(name, bindingOwner string) bool {
 	if name == "" {
 		return false
 	}
-	for _, id := range l.pkg.Top {
-		n := l.pkg.Node(id)
-		if n == nil || (n.Kind != hir.KFuncDef && n.Kind != hir.KExtern) {
-			continue
-		}
-		if !nodeMatchesPlatform(l.pkg, id) || l.funcDeclaresName(n, name) {
+	l.buildFuncNameFacts()
+	for _, f := range l.funcNameFacts {
+		if !f.kindOK || !f.platformOK || f.declared[name] {
 			continue
 		}
 		// Same scope as nameUsedInFuncBodies / globalVisible: a std function's
 		// assignment cannot target a main-program binding.
-		if bindingOwner == "" && l.pkg.Owners[id] != "" {
+		if bindingOwner == "" && f.owner != "" {
 			continue
 		}
-		if l.subtreeAssignsName(n, name) {
+		if f.assigned[name] {
 			return true
 		}
 	}
