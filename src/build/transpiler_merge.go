@@ -799,6 +799,12 @@ func (a *compileAssembly) secondStageResolution() error {
 	if errs := checkLowercaseGlobals(a.merged); len(errs) > 0 {
 		return i18n.Errorf("trdj5rp8", "check error: %v", strings.Join(errs, "\n"))
 	}
+	// 語言規範診斷：大寫（全局風格）名字只能是全局變量，全局變量必須在頂層定義。
+	// 函式體內寫大寫名但本模組頂層沒有宣告時，報硬錯誤（noleetcode r26 的 pollution
+	// 源頭：函式內 `E, _ = f()` 寫回 std/math.E 全局槽）。與上面同一 trdj5rp8 出口。
+	if errs := checkUppercaseBindingsNeedTopLevel(a.merged); len(errs) > 0 {
+		return i18n.Errorf("trdj5rp8", "check error: %v", strings.Join(errs, "\n"))
+	}
 	// 函式名必須小寫：build 路徑不跑 RunAllLints，這裡補上與上面對稱的硬錯誤，
 	// 使大寫函式名（如 ADD = (...) {...}）在 build / vet 兩條路徑都被攔下。
 	if errs := checkUppercaseFunctionNames(a.merged); len(errs) > 0 {

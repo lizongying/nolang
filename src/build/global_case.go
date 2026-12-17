@@ -7,6 +7,179 @@ import (
 	"github.com/lizongying/nolang/parser"
 )
 
+// checkUppercaseBindingsNeedTopLevel 落實語言規範：**大寫（全局風格）名字只能是全局變量，
+// 而全局變量必須在頂層定義**。
+//
+// 全局的語義是「同模組所有函式共享」。若一個函式體內出現大寫風格名字作爲綁定目標
+// （let / 多目標指派 / `?=` 解包），但該模組頂層並沒有宣告同名全局，那這個名字：
+//   - 其他函式根本看不到（失去全局的意義）；且
+//   - 會與 std 中同名全局碰撞（如 noleetcode r26：函式內 `E, _ = div-i(...)` 污染
+//     std/math.E），MIR 的 globalVisible 按裸名 + owner 解析時把它寫回別人的全局槽。
+//
+// 因此直接診斷為硬錯誤：要嘛把宣告提到模組頂層（真全局），要嘛改用小寫局部名。
+//
+// 與 checkLowercaseGlobals 對稱，跑在 merged program 上（build / vet 兩條路徑都過
+// validateMergedProgram），故 `#` 導入模組內的違規也能診斷到。按 ModuleOwnerOf 分模组
+// 收集頂層全局：模組 A 的全局不算模組 B 函式內裸名的頂層宣告（跨模組須用 `mod.E`）。
+//
+// 豁免：小寫局部、`_` 通配、`__` 合成名、`IsSynthetic` 綁定、混合大小寫（`Buf`，
+// 那屬命名 lint 的範疇，不在此重複報告）；函式/方法/型別/參數名不受此限。
+func checkUppercaseBindingsNeedTopLevel(merged *parser.Program) []string {
+	if merged == nil {
+		return nil
+	}
+
+	isUpper := func(b byte) bool { return b >= 'A' && b <= 'Z' }
+	isLower := func(b byte) bool { return b >= 'a' && b <= 'z' }
+	// globalStyle = 全大寫（SCREAMING，整名不含小寫），首字母大寫或 `_` + 大寫。
+	// 與 SCREAMING 命名規範一致；混合大小寫（`Buf`）刻意不收——它由 naming lint
+	// 負責，避免同一名字兩條診斷。`_` 單獨是通配，也不收。
+	globalStyle := func(name string) bool {
+		if name == "" || name == "_" {
+			return false
+		}
+		base := name
+		if name[0] == '_' {
+			base = name[1:]
+		}
+		if base == "" || !isUpper(base[0]) {
+			return false
+		}
+		for i := 0; i < len(base); i++ {
+			if isLower(base[i]) {
+				return false
+			}
+		}
+		return true
+	}
+
+	// 1. 收集每個模組的頂層**資料綁定**名字（函式/方法值是 FunctionLiteral，不算全局數據，
+	//    但它的名字本身也進集合——函式內同名大寫局部仍須頂層宣告，交集判斷不受影響）。
+	topByOwner := make(map[string]map[string]bool)
+	for _, stmt := range merged.Statements {
+		owner := merged.Sem.ModuleOwnerOf(stmt)
+		switch s := stmt.(type) {
+		case *parser.LetStatement:
+			if s.Name != nil && !s.IsSynthetic {
+				if topByOwner[owner] == nil {
+					topByOwner[owner] = make(map[string]bool)
+				}
+				topByOwner[owner][s.Name.Value] = true
+			}
+		case *parser.MultiAssignStatement:
+			for _, target := range s.Targets {
+				if ident, ok := target.(*parser.Identifier); ok {
+					if topByOwner[owner] == nil {
+						topByOwner[owner] = make(map[string]bool)
+					}
+					topByOwner[owner][ident.Value] = true
+				}
+			}
+		}
+	}
+
+	var errs []string
+	seen := make(map[string]bool)
+	report := func(owner, name string, line int) {
+		key := owner + "\x00" + name + "\x00" + fmt.Sprint(line)
+		if seen[key] {
+			return
+		}
+		seen[key] = true
+		where := "top level"
+		if owner != "" {
+			where = "module '" + owner + "'"
+		}
+		errs = append(errs, fmt.Sprintf(
+			"line %d: uppercase binding '%s' is written inside a function but has no top-level declaration: "+
+				"an uppercase name can only be a global variable, and a global variable must be defined at "+
+				"top level (%s) so other functions can use it. "+
+				"Declare '%s = ...' at top level, or rename it to a lowercase local.",
+			line, name, where, name))
+	}
+
+	// 2. 走查每個函式體（含 # 導入模組），找出缺少頂層宣告的大寫綁定目標。
+	checkBody := func(owner string, params, results []*parser.Parameter, body *parser.BlockStatement) {
+		if body == nil {
+			return
+		}
+		// 頂層宣告集合：本模組 + 主程式（owner=""）。
+		//
+		// 為何要併入主程式：merged 對「大寫常量」做先贏去重——若主程式與某匯入
+		// 模組同名（如 vet src/std/log.no 時，log.no 同時是入口又被别的模組 # 導入），
+		// 該模組的頂層宣告會被丟掉，但它的函式體仍以 owner="log" 留在 merged。
+		// 只按 owner 查會對合法的 `LEVEL = l`（LEVEL 在入口頂層）誤報。入口/主程式的
+		// 全局對所有函式可見，故併入 owner="" 的集合 is-a 正確口徑。
+		globals := make(map[string]bool)
+		for name := range topByOwner[owner] {
+			globals[name] = true
+		}
+		for name := range topByOwner[""] {
+			globals[name] = true
+		}
+
+		// 參數 / 命名回傳值在簽名中已明確宣告為局部，即使名字大寫也不報
+		// （naming 規範 allows 參數；此檢查只管「偷偷暗示全局」的綁定目標）。
+		declared := make(map[string]bool)
+		for _, ps := range [][]*parser.Parameter{params, results} {
+			for _, p := range ps {
+				if p != nil && p.Name != "" {
+					declared[p.Name] = true
+				}
+			}
+		}
+
+		prog := &parser.Program{Statements: body.Statements}
+		parser.WalkProgramNodes(prog, func(n parser.Node) {
+			switch s := n.(type) {
+			case *parser.LetStatement:
+				if s.Name == nil || s.IsSynthetic || !globalStyle(s.Name.Value) {
+					return
+				}
+				if globals[s.Name.Value] || declared[s.Name.Value] {
+					return
+				}
+				report(owner, s.Name.Value, s.Pos().Line)
+			case *parser.MultiAssignStatement:
+				for _, target := range s.Targets {
+					ident, ok := target.(*parser.Identifier)
+					if !ok || !globalStyle(ident.Value) {
+						continue
+					}
+					if globals[ident.Value] || declared[ident.Value] {
+						continue
+					}
+					report(owner, ident.Value, ident.Token.Line)
+				}
+			case *parser.UnwrapAssignStatement:
+				if s.Name == nil || !globalStyle(s.Name.Value) {
+					return
+				}
+				if globals[s.Name.Value] || declared[s.Name.Value] {
+					return
+				}
+				report(owner, s.Name.Value, s.Pos().Line)
+			}
+		})
+	}
+
+	for _, stmt := range merged.Statements {
+		owner := merged.Sem.ModuleOwnerOf(stmt)
+		switch s := stmt.(type) {
+		case *parser.FunctionDefinition:
+			checkBody(owner, s.Parameters, s.Results, s.Body)
+		case *parser.LetStatement:
+			if s.Value != nil {
+				if fn, ok := s.Value.(*parser.FunctionLiteral); ok {
+					checkBody(owner, fn.Parameters, fn.Results, fn.Body)
+				}
+			}
+		}
+	}
+
+	return errs
+}
+
 // checkLowercaseGlobals 落實語言規範：頂層（module-level）**數據綁定**的四檔命名規則。
 //
 // 全局由**全大寫**名字唯一標識（`BUF` / `MAX-SIZE` / `HEX-CHARS`，不是 `Buf`）；

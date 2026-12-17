@@ -224,10 +224,10 @@ byte.to-str = () (out str) {
 
 ; f64 轉字串（直接 Nolang 實現，**最短往返**十進位，對齊 Go 的 %v）
 ; 取「能唯一還原本 double 的最少有效位數」（IEEE-754 位分解 + bigint 精確算術），
-; 並沿用 %g 的記號選擇：E <= -5 或 E >= 6 用科學記號，其餘定點。
+; 並沿用 %g 的記號選擇：e <= -5 或 e >= 6 用科學記號，其餘定點。
 ; 特殊值對齊 Go：NaN → "NaN"、+Inf → "+Inf"、-Inf → "-Inf"、±0 → "0"。
 ; 後端無原生 f64 格式化器（sprintf CLibCall 已移除），故整套例程內聯在方法本體。
-; out: 最短往返十進位字串（能唯一還原本 double 的最少有效位；E≤-5 或 E≥6 用科學記號，NaN/±Inf 對齊 Go）
+; out: 最短往返十進位字串（能唯一還原本 double 的最少有效位；e≤-5 或 e≥6 用科學記號，NaN/±Inf 對齊 Go）
 ; [to-str](#number.f64.to-str)
 f64.to-str = () (out str) {
     x = .
@@ -465,16 +465,16 @@ f64.to-str = () (out str) {
     k = n-str.len-bytes()
 
     #{overflow=wrap}
-    E = k - best-k - 1
+    e = k - best-k - 1
 
-    ; 科學記號閾值（與 Go %g 對齊）：E <= -5 或 E >= 6
+    ; 科學記號閾值（與 Go %g 對齊）：e <= -5 或 e >= 6
     use-sci = 0
-    E <= -5 -> use-sci = 1
-    E >= 6 -> use-sci = 1
+    e <= -5 -> use-sci = 1
+    e >= 6 -> use-sci = 1
 
     use-sci == 1 -> {
 
-        ; 科學記號：剝離尾隨零（僅調整顯示長度 sk，E 不變）→ 1e+06 而非 1.000000e+06
+        ; 科學記號：剝離尾隨零（僅調整顯示長度 sk，e 不變）→ 1e+06 而非 1.000000e+06
         sk = k
         stz = 1
         (stz == 1) {
@@ -495,7 +495,7 @@ f64.to-str = () (out str) {
                 }
             }
         }
-        exp-abs = E
+        exp-abs = e
 
         #{overflow=wrap}
         exp-abs < 0 -> exp-abs = 0 - exp-abs
@@ -580,7 +580,7 @@ f64.to-str = () (out str) {
 
             -> _
         }
-        E >= 0 -> {
+        e >= 0 -> {
             ob[pos] = 43
             {
                 pos ?= pos + 1
@@ -590,7 +590,7 @@ f64.to-str = () (out str) {
                 -> _
             }
         }
-        E < 0 -> {
+        e < 0 -> {
             ob[pos] = 45
             {
                 pos ?= pos + 1
@@ -639,10 +639,10 @@ f64.to-str = () (out str) {
     }
 
     ; 固定記號
-    E >= 0 -> {
+    e >= 0 -> {
 
         #{overflow=wrap}
-        int-digits = E + 1
+        int-digits = e + 1
         cap = int-digits
 
         #{overflow=wrap}
@@ -730,9 +730,9 @@ f64.to-str = () (out str) {
         return
     }
 
-    ; E < 0：0.00...d
+    ; e < 0：0.00...d
     #{overflow=wrap}
-    zeros = 0 - E - 1
+    zeros = 0 - e - 1
 
     #{overflow=wrap}
     cap = 2 + zeros + k
@@ -1095,14 +1095,14 @@ f32.to-str = () (out str) {
     k = n-str.len-bytes()
 
     #{overflow=wrap}
-    E = k - best-k - 1
+    e = k - best-k - 1
 
-    ; Rust Display 永遠用定點記號：E>=0 寫整數（必要時補削去的零），
-    ; E<0 寫 0.00...d。f32 的 E 範圍僅 [-45, 38]，緩衝區不會過大。
-    E >= 0 -> {
+    ; Rust Display 永遠用定點記號：e>=0 寫整數（必要時補削去的零），
+    ; e<0 寫 0.00...d。f32 的 e 範圍僅 [-45, 38]，緩衝區不會過大。
+    e >= 0 -> {
 
         #{overflow=wrap}
-        int-digits = E + 1
+        int-digits = e + 1
         cap = int-digits
 
         #{overflow=wrap}
@@ -1187,7 +1187,7 @@ f32.to-str = () (out str) {
     }
 
     #{overflow=wrap}
-    zeros = 0 - E - 1
+    zeros = 0 - e - 1
 
     #{overflow=wrap}
     cap = 2 + zeros + k
