@@ -17959,6 +17959,35 @@ func (l *lowerer) bindTarget(targetID int32, v ValueID) {
 		l.b.EmitMoveInto(existing, v)
 		return
 	}
+	// A multi-assign target may name a MODULE-LEVEL global rather than a
+	// function local (e.g. a top-level `i = 0` rebound by `i, _ = bump(i)`
+	// inside a loop). The single-target path (lowerAssignNode) resolves such a
+	// name via globalVisible/lowerGlobalRef and stores into the global's slot.
+	// Without the same write-back here, bindTarget created a fresh LOCAL
+	// binding: the new value reached only that local while every later read of
+	// the name — notably the enclosing loop condition — kept reading the stale
+	// global, so the loop never advanced (r02-loop-double-bind: 569529 lines of
+	// `0` in 3 s). Mirror lowerAssignNode's global store exactly, including the
+	// owned-global drop/transfer bookkeeping.
+	if l.globalVisible(nm) {
+		if gslot, ok := l.globals[nm]; ok && gslot == v {
+			// Self-assignment to a module global: no-op.
+			return
+		}
+		gv := l.lowerGlobalRef(nm)
+		if gv == NoVal {
+			l.unsupported(l.curFuncName(), "multi-assign", "assignment to unresolvable global "+nm)
+			return
+		}
+		if t := l.valueTypeOf(gv); t == NoType || t == l.voidType {
+			l.unsupported(l.curFuncName(), "multi-assign", "assignment to void-typed global "+nm)
+			return
+		}
+		if !l.storeOwnedGlobal(gv, v) {
+			l.b.EmitMoveInto(gv, v)
+		}
+		return
+	}
 	l.locals[nm] = v
 }
 
