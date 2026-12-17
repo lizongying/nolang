@@ -3471,7 +3471,16 @@ func (l *lowerer) floatOperandType(e Expression) (string, bool) {
 		} else {
 			if l.p.sem != nil {
 				if t, has := l.p.sem.FuncVarType(l.curFuncName, name); has {
-					typ = t
+					// FuncVarType 的剝前綴 fallback 會跨到同名的別的模組函式
+					//（math.pow 的 f64 res → number.pow 的 i64 res）。若本函式
+					// 已有自己的局部變數表，只認精確鍵：表在、名字不在 ⇒ 對本
+					// 函式而言該名字未知，不借用別人的。只有本函式整張表都不存在
+					//（AST blob 回放少一層模組前綴）才需要 fallback。
+					_, fnHasTable := l.p.sem.FuncVarTypes[l.curFuncName]
+					_, exact := l.p.sem.FuncVarTypes[l.curFuncName][name]
+					if !fnHasTable || exact {
+						typ = t
+					}
 				}
 			}
 			if typ == "" {
@@ -3560,7 +3569,7 @@ func (l *lowerer) inferOptionFloatArith(s *LetStatement) bool {
 // infixOptionElemType 回報算術 Infix 在 ?= 語境下應產生的 option payload 型別：
 // 任一側是浮點 ⇒ f64/f32（非有限檢查），兩側皆非浮點 ⇒ i64（溢位檢查）。
 // 位元/比較/邏輯運算子不是 option，但它們不會走到 ?= 的算術 payload 分支
-//（rhsDefinitelyNonOption / infixMayOverflow 已擋），在此回 i64 不影響行為。
+// （rhsDefinitelyNonOption / infixMayOverflow 已擋），在此回 i64 不影響行為。
 //
 // 「任一側」而非「兩側皆浮點」是必要的：Nolang 的浮點算術會把整數運算元
 // 提升為浮點（`a f64 * 2` / `a f64 * b i64` 的結果都是 f64，MIR 依宣告型別

@@ -709,6 +709,7 @@ AST 快取目錄: %s
   'l9lio3b1': 'net-dial: 無法將 host 編組為 C 字串'
   'ldfvpa0x': '；option 不能隱式解包（這只是拷貝，失敗分支會被丟棄）。%s若本意是迴繞/鉗位，`#{overflow=wrap` 只改變溢出時的取值，結果仍是 `?%s`，仍須解包。'
   'lehy8lls': '  no fmt main.no              格式化並輸出到標準輸出'
+  'lencap01': '長度字面值 %d 超過容量字面值 %d（位於 %s）；長度不能大於容量'
   'let8mtmo': '用法：no build [flags] <file|directory>'
   'ljfz84ro': '函數型別應以 \'(\' 開始，實際得到 %s'
   'lkiy53ow': '十六進位字面量 “%s” 使用了大寫；格式化時會轉為小寫（例如 0xff）'

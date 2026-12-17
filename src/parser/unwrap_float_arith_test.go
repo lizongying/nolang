@@ -2,6 +2,8 @@ package parser
 
 import (
 	"testing"
+
+	"github.com/lizongying/nolang/lexer"
 )
 
 // REGRESSION GUARD (2026-12-17, defect "f64 ?= bit-reinterpretation"):
@@ -67,5 +69,39 @@ func TestUnwrapAssignFloatInfixPayloadIsFloat(t *testing.T) {
 				t.Fatalf("__unwrap_* inner type is %q, want %q — wrong payload makes f64 arithmetic a bit-reinterpreted integer", got, tc.want)
 			}
 		})
+	}
+}
+
+// REGRESSION GUARD (2026-12-17, cross-module same-name pollution):
+// math.pow=(x f64,y f64)(res f64) and number.pow=(base i64,n i64)(res i64)
+// both name their result `res`. Once the f64 monomorph of math.pow is
+// registered, FuncVarType("number.pow","res") used to strip the `number.`
+// prefix and borrow `FuncVarTypes["pow"]["res"]=f64`. floatOperandType then
+// reported f64 for number.pow's i64 `res`, so `res ?= res * b` was lowered to
+// a float checked-op (fmul + NaN check + %option_double) and number.pow
+// returned garbage after any math.max/min call (4922438790762463232 instead
+// of 1024). The fix: when the current function HAS its own FuncVarTypes table
+// but lacks the name, do not borrow via prefix-stripping.
+func TestFloatOperandTypeIgnoresStrippedCrossModuleResult(t *testing.T) {
+	s := NewSemanticContext()
+	// Simulate the f64 monomorph of the other module's `pow`.
+	s.SetFuncVarType("pow", "res", "f64")
+	// number.pow has its own local table (rn/b/...), but no `res` entry
+	// (result params are not registered as function locals).
+	s.SetFuncVarType("number.pow", "b", "i64")
+	s.SetFuncVarType("number.pow", "rn", "i64")
+
+	l := &lowerer{p: &Parser{sem: s}, curFuncName: "number.pow"}
+	id := &Identifier{Token: lexer.Token{}, Value: "res"}
+	if got, ok := l.floatOperandType(id); ok {
+		t.Fatalf("floatOperandType(res) in number.pow = (%q, true), want (_, false) — borrowed f64 from another module's pow.res", got)
+	}
+	// A name genuinely present via prefix-stripping (blob-replay doubled
+	// prefix) must still resolve — the guard only applies when the current
+	// function already has its own table.
+	l2 := &lowerer{p: &Parser{sem: s}, curFuncName: "uuid.pow"}
+	idB := &Identifier{Token: lexer.Token{}, Value: "res"}
+	if got, ok := l2.floatOperandType(idB); !ok || got != "f64" {
+		t.Fatalf("floatOperandType(res) with no local table = (%q, %v), want (f64, true) — prefix fallback must survive for blob replay", got, ok)
 	}
 }

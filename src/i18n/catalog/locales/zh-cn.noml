@@ -709,6 +709,7 @@ AST 缓存目录: %s
   'l9lio3b1': 'net-dial: 无法将 host 编组为 C 字符串'
   'ldfvpa0x': '；option 不能隐式解包（这只是拷贝，失败分支会被丢弃）。%s若本意是回绕/钳位，`#{overflow=wrap` 只改变溢出时的取值，结果仍是 `?%s`，仍须解包。'
   'lehy8lls': '  no fmt main.no              格式化并输出到标准输出'
+  'lencap01': '长度字面值 %d 超过容量字面值 %d（位于 %s）；长度不能大于容量'
   'let8mtmo': '用法：no build [flags] <file|directory>'
   'ljfz84ro': '函数类型应以 \'(\' 开始，实际得到 %s'
   'lkiy53ow': '十六进制字面量 “%s” 使用了大写；格式化时会转为小写（例如 0xff）'

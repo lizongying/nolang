@@ -709,6 +709,7 @@ Workspace in %s initialisiert
   'l9lio3b1': 'net-dial: Host kann nicht als C-Zeichenkette marshalled werden'
   'ldfvpa0x': '; eine option kann nicht implizit entpackt werden (dies ist nur eine Kopie, daher wird der Fehlerzweig verworfen). %s Wenn Sie Umkippen oder Begrenzen meinten, ändert `#{overflow=wrap` nur den beim Überlauf angenommenen Wert; das Ergebnis bleibt `?%s` und muss weiterhin entpackt werden.'
   'lehy8lls': '  no fmt main.no              formatieren und nach stdout ausgeben'
+  'lencap01': 'die Längen-Literal %d überschreitet die Kapazitäts-Literal %d in %s; die Länge darf nicht größer als die Kapazität sein'
   'let8mtmo': 'Aufruf: no build [flags] <file|directory>'
   'ljfz84ro': '\'(\' zum Beginnen des Funktions-Typs erwartet, stattdessen %s erhalten'
   'lkiy53ow': 'Hex-Literal \'%s\' verwendet Großbuchstaben; die Formatierung wird in Kleinbuchstaben umwandeln (z. B. 0xff)'

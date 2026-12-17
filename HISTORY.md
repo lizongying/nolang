@@ -1,5 +1,12 @@
 # 更新日誌
 
+## v0.4.75
+
+- fix(parser): stop prefix-stripped cross-module variable types from misclassifying integer ?= arithmetic as float (number.pow regression)
+- fix(checker): reject with-len-cap calls whose literal length exceeds literal capacity at compile time
+- test(checker): add cross-module result-name shadowing and len-exceeds-cap allocation regression coverage
+- chore(i18n): add the lencap01 allocation diagnostic to all ten locales
+
 ## v0.4.74
 
 - fix(checker): lift synthetic capture-block prelude targets so references after desugared blocks resolve in the outer scope

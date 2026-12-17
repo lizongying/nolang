@@ -709,6 +709,7 @@ Workspace inicializado em %s
   'l9lio3b1': 'net-dial: não é possível marshalar host como string C'
   'ldfvpa0x': '; um option não pode ser desencapsulado implicitamente (isto é apenas uma cópia, então o ramo de falha é descartado). %s Se quisera dar a volta (wrap) ou limitar (clamp), `#{overflow=wrap` só altera o valor tomado no transbordamento; o resultado ainda é `?%s` e ainda precisa ser desencapsulado.'
   'lehy8lls': '  no fmt main.no              formatar e enviar para a saída padrão'
+  'lencap01': 'o literal de comprimento %d excede o literal de capacidade %d em %s; o comprimento não deve ser maior que a capacidade'
   'let8mtmo': 'Uso: no build [flags] <file|directory>'
   'ljfz84ro': 'esperado \'(\' para iniciar o tipo de função, obtido %s em vez disso'
   'lkiy53ow': 'o literal hexadecimal \'%s\' usa maiúsculas; a formatação converterá para minúsculas (por exemplo 0xff)'

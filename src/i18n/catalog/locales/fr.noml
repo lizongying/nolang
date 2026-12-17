@@ -714,6 +714,7 @@ Espace de travail initialisé dans %s
   'l9lio3b1': 'net-dial : impossible de convertir l’hôte en chaîne C'
   'ldfvpa0x': '; une option ne peut pas être déballée implicitement (ce n’est qu’une copie, la branche d’échec est donc ignorée). %s Si vous vouliez un repli circulaire ou un écrêtage, `#{overflow=wrap` ne change que la valeur prise en cas de débordement ; le résultat reste `?%s` et doit toujours être déballé.'
   'lehy8lls': '  no fmt main.no              formater et écrire sur la sortie standard'
+  'lencap01': 'le littéral de longueur %d dépasse le littéral de capacité %d dans %s ; la longueur ne doit pas être supérieure à la capacité'
   'let8mtmo': 'Usage : no build [flags] <file|directory>'
   'ljfz84ro': '« ( » attendu pour commencer le type de fonction, %s obtenu'
   'lkiy53ow': 'le littéral hexadécimal “%s” utilise des majuscules ; le formatage le convertira en minuscules (ex. 0xff)'

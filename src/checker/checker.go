@@ -5954,17 +5954,26 @@ func isLiteralZeroDivisor(e parser.Expression) bool {
 // are only known at runtime are left to the codegen guard.
 const negAllocTraceID = "negcap01"
 
-// ValidateAllocSizeNonNegative reports negative literal cap/len arguments to the
+// lenExceedsCapTraceID is the compile-time diagnostic for
+// `with-len-cap(len, cap)` whose two literal sizes satisfy len > cap. The
+// codegen trusts len <= cap when laying out the vec/str header; asking for a
+// longer length than capacity builds an internally inconsistent buffer, so
+// the mistake is rejected here alongside the negative-size check. Runtime
+// values are still left to the codegen guard.
+const lenExceedsCapTraceID = "lencap01"
+
+// ValidateAllocSizeNonNegative reports invalid literal cap/len arguments to the
 // allocation builtins (bare `with-cap(n)`, `with-len(n)`, `with-len-cap(len,cap)`
-// and their `.with-cap` / `.with-len` / `.with-len-cap` method forms).
+// and their `.with-cap` / `.with-len` / `.with-len-cap` method forms): negative
+// sizes, and with-len-cap calls whose literal length exceeds literal capacity.
 func ValidateAllocSizeNonNegative(program *parser.Program) []ValidateResult {
 	if program == nil {
 		return nil
 	}
 	var results []ValidateResult
-	emit := func(file string, line, col int, msg string) {
+	emit := func(file string, line, col int, msg, traceID string) {
 		results = append(results, ValidateResult{
-			File: file, Line: line, Column: col, Message: msg, TraceID: negAllocTraceID,
+			File: file, Line: line, Column: col, Message: msg, TraceID: traceID,
 		})
 	}
 	for _, stmt := range program.Statements {
@@ -5982,7 +5991,7 @@ func semanticContextOf(program *parser.Program) *parser.SemanticContext {
 	return program.Sem
 }
 
-type allocSizeEmit func(file string, line, col int, msg string)
+type allocSizeEmit func(file string, line, col int, msg, traceID string)
 
 // allocSizeLeafName returns the bare leaf of a call's callee for both an
 // identifier (`with-len-cap`) and a dot expression (`x.with-len-cap`).
@@ -6017,7 +6026,21 @@ func checkAllocSizeArgs(fn parser.Expression, args []parser.Expression, file str
 		}
 		if v, ok := literalIntValue(args[pos]); ok && v < 0 {
 			emit(file, tok.Line, tok.Column,
-				i18n.T("negcap01", "the %s argument of %s is the negative literal %d; capacity and length must be non-negative (a negative value is stored into an unsigned size field and becomes a huge positive size)", label, leaf, v))
+				i18n.T("negcap01", "the %s argument of %s is the negative literal %d; capacity and length must be non-negative (a negative value is stored into an unsigned size field and becomes a huge positive size)", label, leaf, v),
+				negAllocTraceID)
+		}
+	}
+	// with-len-cap(len, cap): both sizes must be literals to know the relation
+	// at compile time — a runtime value is left to the codegen guard. A negative
+	// operand was already reported above, so skip it here to avoid piling a
+	// second diagnostic on the same call (e.g. with-len-cap(-1, -2) stays 2).
+	if leaf == "with-len-cap" && len(args) >= 2 {
+		if length, okL := literalIntValue(args[0]); okL && length >= 0 {
+			if capacity, okC := literalIntValue(args[1]); okC && capacity >= 0 && length > capacity {
+				emit(file, tok.Line, tok.Column,
+					i18n.T("lencap01", "the length literal %d exceeds the capacity literal %d in %s; length must not be greater than capacity", length, capacity, leaf),
+					lenExceedsCapTraceID)
+			}
 		}
 	}
 }

@@ -711,6 +711,7 @@ Espacio de trabajo inicializado en %s
   'l9lio3b1': 'net-dial: no se puede convertir el host a una cadena C'
   'ldfvpa0x': '; una option no se puede desempaquetar implícitamente (esto solo es una copia, así que la rama de fallo se descarta). %s Si querías envolver o recortar, `#{overflow=wrap` solo cambia el valor tomado al desbordarse; el resultado sigue siendo `?%s` y aún hay que desempaquetarlo.'
   'lehy8lls': '  no fmt main.no              formatear y volcar a la salida estándar'
+  'lencap01': 'el literal de longitud %d supera el literal de capacidad %d en %s; la longitud no debe ser mayor que la capacidad'
   'let8mtmo': 'Uso: no build [flags] <file|directory>'
   'ljfz84ro': 'se esperaba \'(\' para iniciar el tipo de función, se obtuvo %s'
   'lkiy53ow': 'el literal hexadecimal “%s” usa mayúsculas; el formateo lo convertirá a minúsculas (p. ej. 0xff)'

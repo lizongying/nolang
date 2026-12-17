@@ -707,6 +707,7 @@ Workspace initialized in %s
   'l9lio3b1': 'net-dial: cannot marshal host as C string'
   'ldfvpa0x': '; an option cannot be unwrapped implicitly (this is only a copy, so the failure branch is discarded). %s If you meant wraparound or clamping, `#{overflow=wrap` only changes the value taken on overflow; the result is still `?%s` and still has to be unwrapped.'
   'lehy8lls': '  no fmt main.no              format and print to stdout'
+  'lencap01': 'the length literal %d exceeds the capacity literal %d in %s; length must not be greater than capacity'
   'let8mtmo': 'Usage: no build [flags] <file|directory>'
   'ljfz84ro': 'expected \'(\' to start function type, got %s instead'
   'lkiy53ow': 'hex literal \'%s\' uses uppercase; format will convert to lowercase (e.g. 0xff)'
