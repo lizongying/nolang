@@ -1,5 +1,10 @@
 # 更新日誌
 
+## v0.4.77
+
+- refactor(builtin): remove the undefined with-cap-len alias and route the vec method form through with-len-cap
+- test(csv): fix local variable naming consistency in parse-field tests
+
 ## v0.4.76
 
 - fix(mir): keep a top-level binding whose only nested write is a multi-assign as a local instead of promoting it to a global constant slot

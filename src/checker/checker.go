@@ -5944,7 +5944,7 @@ func isLiteralZeroDivisor(e parser.Expression) bool {
 //
 // with-cap / with-len / with-len-cap write their cap/len operands into u32
 // header fields (see mir.hdrTrunc) and read them back zero-extended. A negative
-// literal therefore silently becomes a huge positive size: `with-cap-len(4, -1)`
+// literal therefore silently becomes a huge positive size: `with-len-cap(-1, 4)`
 // used to report len=4294967295. The runtime codegen guard (emitAllocSizeGuard)
 // traps on a negative value that reaches allocation, but a literal is knowable
 // at compile time and must be rejected here so the mistake is caught at vet/build.

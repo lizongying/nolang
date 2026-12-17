@@ -20709,12 +20709,10 @@ func (c *codegen) emitAllocSizeGuard(size string) {
 //
 //	with-cap(n)         -> cap=n,            len=0
 //	with-len(n)         -> cap=n,            len=n
-//	with-len-cap(l, c)  -> cap=c (Args[1]),  len=l (Args[0])  [the global bare builtin]
-//	with-cap-len(c, l)  -> cap=c (Args[0]),  len=l (Args[1])  [legacy vec-method forward]
+//	with-len-cap(l, c)  -> cap=c (Args[1]),  len=l (Args[0])  [global bare builtin and vec method form]
 //
-// The vec method `vec.with-len-cap` keeps its legacy ForwardFunc "with-cap-len"
-// and its pre-existing (cap, len) handling; only the renamed global bare builtin
-// "with-len-cap" adopts the (len, cap) order shared by the str/vec method forms.
+// Both the global `with-len-cap` and the vec method `vec.with-len-cap` share the
+// (len, cap) order — there is no longer a reversed legacy forward spelling.
 func (c *codegen) emitBuiltinAlloc(inst *Inst, ff string) error {
 	lt, _ := c.ptype(inst.Dst)
 	slot := c.valSlot[inst.Dst]
@@ -20732,9 +20730,8 @@ func (c *codegen) emitBuiltinAlloc(inst *Inst, ff string) error {
 	// defined as `%option`, which opt-verify rejects ("defined with type
 	// '%option' but expected 'i64'"). Peel the scalar payload first, mirroring
 	// emitArith's operand unwrap.
-	// Global with-len-cap takes (len, cap): cap is the SECOND argument. All other
-	// spellings keep cap in the first slot (with-cap/with-len are single-arg;
-	// the legacy vec-method forward with-len-cap is (cap, len)).
+	// with-len-cap takes (len, cap): cap is the SECOND argument. The other two
+	// spellings (with-cap / with-len) are single-arg, so cap stays in Args[0].
 	capIdx := 0
 	if ff == "with-len-cap" {
 		capIdx = 1
@@ -20765,14 +20762,6 @@ func (c *codegen) emitBuiltinAlloc(inst *Inst, ff string) error {
 		// (len, cap): len is the FIRST argument, cap was taken from Args[1].
 		lenT, lenRaw := c.loadVal(inst.Args[0])
 		_, lenV = c.unwrapOptionOperand(inst.Args[0], lenT, lenRaw, "i64")
-	case "with-cap-len":
-		// Legacy vec-method forward: (cap, len), cap already from Args[0].
-		if len(inst.Args) > 1 {
-			lenT, lenRaw := c.loadVal(inst.Args[1])
-			_, lenV = c.unwrapOptionOperand(inst.Args[1], lenT, lenRaw, "i64")
-		} else {
-			lenV = capV
-		}
 	}
 	// Reject negative cap/len at runtime. A negative size reaching here either
 	// comes from a variable the compiler could not fold (compile-time diagnostics

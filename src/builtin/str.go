@@ -442,6 +442,6 @@ func init() {
 		Params:       []parser.Type{parser.TypeI64, parser.TypeI64},
 		Return:       []parser.Type{},
 		Doc:          "Create a new vec with specified length and capacity (method form, type inferred from LHS)",
-		ForwardFunc:  "with-cap-len",
+		ForwardFunc:  "with-len-cap",
 	})
 }

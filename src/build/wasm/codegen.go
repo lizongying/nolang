@@ -900,7 +900,7 @@ func (g *Generator) emitCallExpr(sb *bytes.Buffer, ce *parser.CallExpression) Va
 		g.emitConvert(sb, tCap, I32)
 		tLen := g.emitExpr(sb, ce.Arguments[0])
 		g.emitConvert(sb, tLen, I32)
-		return g.emitWithCap(sb, "with-cap-len", 2)
+		return g.emitWithCap(sb, "with-len-cap", 2)
 	case "ok", "err":
 		// option 變體構造子（`r ?= a + b` 的 ok 臂降糖成 `r = ok(it)`；
 		// 提前失敗的分支會寫 `err('msg')`）。Direct-WASM 後端沒有 option

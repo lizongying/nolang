@@ -813,7 +813,7 @@ func (g *Generator) emitVecLiteral(sb *bytes.Buffer, sl *parser.SliceLiteral) Va
 }
 
 // emitWithCap 發射 with-cap(n) / with-len(n) / with-len-cap(len, cap) 內建。
-// name 參數在雙引數情形固定傳 "with-cap-len"（emitWithCap 的內部標籤）。
+// name 參數在雙引數情形固定傳 "with-len-cap"（emitWithCap 的內部標籤）。
 // 建立一個空 vec 描述符，配置 cap*8 byte 的 data 緩衝。
 // stackIn: [n: i32] for with-cap/with-len; [cap: i32, len: i32] for the 2-arg form。
 // 回傳 I32（描述符指標）。
