@@ -6,6 +6,11 @@ sidebar_position: 2
 
 This page collects Nolang release records for each version, kept consistent with the root `HISTORY.md`.
 
+## v0.4.78
+
+- feat(build): enforce uppercase global variables to be declared at top level
+- fix(mir): scope global-promotion reference scan to the binding's own module
+
 ## v0.4.77
 
 - refactor(builtin): remove the undefined with-cap-len alias and route the vec method form through with-len-cap

@@ -289,3 +289,37 @@ print(add(3))
 		t.Errorf("a main-program helper must reach a main-program binding")
 	}
 }
+
+// TestForeignModuleLocalDoesNotPromoteMainBinding pins r26-fixedarray. A
+// lowercase top-level `wv = [5, 3, 1, 2, 3]` is a local of the synthetic MAIN
+// (docs: 小寫開頭的頂層變量會被編譯器視為局部變量). Its slice initializer folds
+// to a fixed array, but it must NOT be materialised as a module global merely
+// because a function in some OTHER module happens to declare a local of the
+// SAME name (std/str.no has its own `wv`). Promoting it gives `@wv` the type
+// `[5 x i64]`; a later top-level `wv, _ = copy-slice(wv)` then writes the
+// returned %vec HEADER into that array slot, so reads see garbage
+// (`len|cap<<32`, pointer) instead of the self-copy's original values.
+//
+// The binding is main-owned (""), the colliding function is owned by "str".
+// nameUsedInFuncBodies must apply the SAME scope globalVisible does — a std
+// function can never resolve a main-program binding, so it is not evidence
+// that the binding needs module storage. Control (same-owner function) is
+// TestForeignModuleFunctionCannotBindMainGlobal, which must keep promoting.
+func TestForeignModuleLocalDoesNotPromoteMainBinding(t *testing.T) {
+	t.Setenv("NOLANG_COMPTIME", "0")
+	mod := lowerHIRWithOwners(t, `wv = [5, 3, 1, 2, 3]
+str-local = () (r i64) {
+    wv = 7
+    r = wv
+}
+wv, _ = copy-slice(wv)
+print(wv)
+`, map[string]string{"str-local": "str"})
+
+	if gv := globalValueID(mod, "wv"); gv != NoVal {
+		t.Fatalf("main's `wv` was promoted to a module global (slot %d) just because "+
+			"a function owned by `str` declares a same-named local; a foreign-module "+
+			"function cannot resolve a main binding, so it must not drive promotion.\n%s",
+			gv, mod.String())
+	}
+}

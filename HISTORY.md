@@ -1,5 +1,10 @@
 # 更新日誌
 
+## v0.4.78
+
+- feat(build): enforce uppercase global variables to be declared at top level
+- fix(mir): scope global-promotion reference scan to the binding's own module
+
 ## v0.4.77
 
 - refactor(builtin): remove the undefined with-cap-len alias and route the vec method form through with-len-cap

@@ -2055,7 +2055,15 @@ func LowerHIR(pkg *hir.Package, enumVariants map[string][]string) (*Module, *Rep
 				// (e.g. `x = compute()`) is deliberately NOT covered: it would
 				// need the initializer statement to write into the global plus
 				// owned-value move/clone bookkeeping this path does not have.
-				referencedByFunc := gname != "" && l.nameUsedInFuncBodies(gname)
+				// The reference scans must use the SAME scope as globalVisible:
+				// a std-module function can never resolve a main-program binding,
+				// so its same-named local is NOT evidence that this binding needs
+				// module storage. Without the owner argument, std/str.no's own
+				// local `wv` promoted the script's lowercase `wv = [5,3,1,2,3]`
+				// to a `[5 x i64]` global; `wv, _ = copy-slice(wv)` then wrote a
+				// %vec header into that array slot (r26-fixedarray).
+				bindingOwner := l.pkg.Owners[id]
+				referencedByFunc := gname != "" && l.nameUsedInFuncBodies(gname, bindingOwner)
 				// A helper that ASSIGNS the binding is just as much evidence as one
 				// that reads it: `GSTR = mkstr(i)` inside a function needs the
 				// binding registered, or the store lands in a function-local and
@@ -2066,7 +2074,7 @@ func LowerHIR(pkg *hir.Package, enumVariants map[string][]string) (*Module, *Rep
 				// in-function assignment may legitimately mean "shadow it with a
 				// local" (tests/number.no's `test-clamp`), so it is not evidence.
 				if !referencedByFunc && gname != "" && isGlobalStyleName(gname) {
-					referencedByFunc = l.nameAssignedInFuncBodies(gname)
+					referencedByFunc = l.nameAssignedInFuncBodies(gname, bindingOwner)
 				}
 				declOnly := n.First == hir.NoID && raw != "" && raw != "void"
 				constArr := false
@@ -8413,7 +8421,7 @@ func (l *lowerer) fixedArrayConstGlobalType(n *hir.Node, raw string) string {
 // function reading/writing the name would otherwise resolve it to a void
 // `const` placeholder — see the guard in LowerHIR for the concrete failure
 // (zip.no's `zw-data []byte`).
-func (l *lowerer) nameUsedInFuncBodies(name string) bool {
+func (l *lowerer) nameUsedInFuncBodies(name, bindingOwner string) bool {
 	if name == "" {
 		return false
 	}
@@ -8426,6 +8434,15 @@ func (l *lowerer) nameUsedInFuncBodies(name string) bool {
 			continue
 		}
 		if !nodeMatchesPlatform(l.pkg, id) {
+			continue
+		}
+		// Mirror globalVisible's scope: a function owned by a std module can
+		// never resolve the main program's binding, so its bare name is not
+		// evidence that the binding needs module storage. This keeps std's
+		// shared namespace (owner != "" readers still count for std bindings)
+		// while protecting a lowercase script local like `wv` from being
+		// promoted by an unrelated std/str.no local of the same spelling.
+		if bindingOwner == "" && l.pkg.Owners[id] != "" {
 			continue
 		}
 		// A function that SHADOWS the name with its own parameter, named
@@ -8574,7 +8591,7 @@ func (l *lowerer) nameDeclaredAsLocalInAnyFunc(name string) bool {
 //
 // Same shadow rule as nameUsedInFuncBodies: a function that declares the name as
 // a parameter / named result / loop variable cannot be evidence.
-func (l *lowerer) nameAssignedInFuncBodies(name string) bool {
+func (l *lowerer) nameAssignedInFuncBodies(name, bindingOwner string) bool {
 	if name == "" {
 		return false
 	}
@@ -8584,6 +8601,11 @@ func (l *lowerer) nameAssignedInFuncBodies(name string) bool {
 			continue
 		}
 		if !nodeMatchesPlatform(l.pkg, id) || l.funcDeclaresName(n, name) {
+			continue
+		}
+		// Same scope as nameUsedInFuncBodies / globalVisible: a std function's
+		// assignment cannot target a main-program binding.
+		if bindingOwner == "" && l.pkg.Owners[id] != "" {
 			continue
 		}
 		if l.subtreeAssignsName(n, name) {
