@@ -754,6 +754,7 @@ utils.no 쓰기 오류: %v
   'm7vq3xrt': 'if-group 밖의 단독 \'->\' else 절은 가장 가까운 \'cond ->\' 절에만 결합되며 위쪽의 \'cond ->\' 절 %d 개는 무시됩니다 — 모두 if-group { ... } 로 감싸서 \'->\' 가 실제 대체 절이 되도록 하세요'
   'm8blb8q2': 'noml: %d행 %d열: %s'
   'mbnaky32': '레지스트리 인증 토큰 (미사용: 업로드 미구현)'
+  'mdlargsh': '%d번째 인수(“%s”): “%s”은(는) 모듈 이름이며 값이 아닙니다; 지역 변수 이름을 바꿔 모듈 이름과의 충돌을 피하거나 명시적 타입 주석을 추가하세요 (예: “%s %s = ...”)'
   'meket0n4': 'vec.clear: 수신자 슬롯이 없습니다'
   'mgnh35fz': 'builtin %s: %s 결과를 %s 슬롯에 저장할 수 없습니다'
   'mh9jwcfu': '  no fmt -loop-style=suffix f.no  루프를 \'{ } (cond)\' / \'{ } * N\' 로 표기'

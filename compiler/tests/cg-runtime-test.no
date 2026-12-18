@@ -432,7 +432,49 @@ test-strsliceb-helper = () {
     runner.eq(j2 > j1, 1, 'slice_b registered after to_bytes')
 }
 
+; s191：@str_from_bool 助手 —— bool(0/1) → "true"/"false"。
+;   🔴 GEP 必须写【指令形式】（无括号）；常量表达式形式 `getelementptr inbounds (...)`
+;      在 standalone 指令位置会被 clang 以 `expected type` 拒绝（实测 IR 行 1342）。
+test-str-from-bool-helper = () {
+    h = cg-runtime.cg-runtime-str-from-bool()
+    runner.eq(h.contains('@.shs_true = private constant [5 x i8] c"true\\00"'), 1, 'bool helper true constant')
+    runner.eq(h.contains('@.shs_false = private constant [6 x i8] c"false\\00"'), 1, 'bool helper false constant')
+    runner.eq(h.contains('define %str-long @str_from_bool(i64 %v)'), 1, 'bool helper sig')
+    runner.eq(h.contains('%nz = icmp ne i64 %v, 0'), 1, 'bool helper nonzero test')
+    runner.eq(h.contains('%len = select i1 %nz, i64 4, i64 5'), 1, 'bool helper len select')
+    runner.eq(h.contains('%tp = getelementptr inbounds [5 x i8], [5 x i8]* @.shs_true, i64 0, i64 0'), 1, 'bool helper valid true GEP')
+    runner.eq(h.contains('%fp = getelementptr inbounds [6 x i8], [6 x i8]* @.shs_false, i64 0, i64 0'), 1, 'bool helper valid false GEP')
+    runner.eq(h.contains('getelementptr inbounds ('), 0, 'bool helper no constant-expr GEP')
+    runner.eq(h.contains('call void @llvm.memcpy.p0i8.p0i8.i64(i8* %buf, i8* %src, i64 %len, i1 0)'), 1, 'bool helper copies selected bytes')
+    runner.eq(h.contains('%r2 = insertvalue %str-long %r1, i8* %buf, 2'), 1, 'bool helper returns owned buffer')
+}
+
+; s195：@nolang_now_ns / @nolang_getenv 助手 IR 形状（os.now-ns / os.get-env 的 C interop 底座）。
+test-now-getenv-helpers = () {
+    n = cg-runtime.cg-runtime-now-ns()
+    runner.eq(n.contains('define i64 @nolang_now_ns()'), 1, 'now_ns sig')
+    runner.eq(n.contains('call i32 @clock_gettime(i32 0, i8* %ts.ptr)'), 1, 'now_ns clock_gettime')
+    runner.eq(n.contains('mul i64 %sec, 1000000000'), 1, 'now_ns sec scale')
+    runner.eq(n.contains('add i64 %sec.ns, %nsec'), 1, 'now_ns add nsec')
+
+    g = cg-runtime.cg-runtime-getenv()
+    runner.eq(g.contains('define %option @nolang_getenv(%str-long %name)'), 1, 'getenv sig')
+    runner.eq(g.contains('call i8* @getenv(i8* %cbuf)'), 1, 'getenv call')
+    runner.eq(g.contains('insertvalue %option { i64 1, [3 x i64] zeroinitializer }, i64 1, 0'), 1, 'getenv nil tag')
+    runner.eq(g.contains('insertvalue %option %o1, i64 %vl, 1, 0'), 1, 'getenv len slot 0')
+    runner.eq(g.contains('insertvalue %option %o2, i64 %vl, 1, 1'), 1, 'getenv len slot 1')
+    runner.eq(g.contains('insertvalue %option %o3, i64 %dpb, 1, 2'), 1, 'getenv data slot 2')
+
+    p = cg-runtime.cg-runtime-prelude-full()
+    runner.eq(p.contains('declare i32 @clock_gettime(i32, i8*)'), 1, 'clock_gettime decl')
+    runner.eq(p.contains('declare i8* @getenv(i8*)'), 1, 'getenv decl')
+    runner.eq(p.contains('define i64 @nolang_now_ns()'), 1, 'now_ns in prelude')
+    runner.eq(p.contains('define %option @nolang_getenv(%str-long %name)'), 1, 'getenv in prelude')
+}
+
 test-runtime-types()
+test-str-from-bool-helper()
+test-now-getenv-helpers()
 test-rc-ir()
 test-balance-pass()
 test-balance-under()

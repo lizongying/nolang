@@ -752,6 +752,7 @@ Error al escribir utils.no: %v
   'm7vq3xrt': 'una rama else \'->\' suelta fuera de un grupo if se enlaza solo con la rama \'cond ->\' más cercana; las %d ramas \'cond ->\' superiores se ignoran — envuelve todas en un grupo if { ... } para que \'->\' sea una rama de respaldo real'
   'm8blb8q2': 'noml: línea %d columna %d: %s'
   'mbnaky32': 'Token de autenticación del registro (sin usar: subida no implementada)'
+  'mdlargsh': 'argumento %d de \'%s\': \'%s\' es el nombre de un módulo, no un valor; renombra la variable local para que no colisione con el nombre del módulo, o añade una anotación de tipo explícita (p. ej. \'%s %s = ...\')'
   'meket0n4': 'vec.clear: no hay ranura para el receptor'
   'mgnh35fz': 'builtin %s: no se puede almacenar el resultado %s en la ranura %s'
   'mh9jwcfu': '  no fmt -loop-style=suffix f.no  escribir los bucles como \'{ } (cond)\' / \'{ } * N\''

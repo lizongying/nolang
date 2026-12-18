@@ -755,6 +755,7 @@ Erreur d'écriture de utils.no : %v
   'm7vq3xrt': 'une branche else \'->\' isolée hors d\'un groupe if ne se rattache qu\'à la branche \'cond ->\' la plus proche ; les %d branches \'cond ->\' au-dessus sont ignorées — encadrez-les toutes dans un groupe if { ... } pour que \'->\' soit une vraie branche de repli'
   'm8blb8q2': 'noml : ligne %d colonne %d : %s'
   'mbnaky32': 'Jeton d\'authentification du registre (inutilisé : envoi non implémenté)'
+  'mdlargsh': 'argument %d de \'%s\' : \'%s\' est le nom d\'un module, pas une valeur ; renommez la variable locale pour éviter la collision avec le nom du module, ou ajoutez une annotation de type explicite (p. ex. \'%s %s = ...\')'
   'meket0n4': 'vec.clear : aucun emplacement de récepteur'
   'mgnh35fz': 'builtin %s : impossible de stocker le résultat %s dans l’emplacement %s'
   'mh9jwcfu': '  no fmt -loop-style=suffix f.no  écrire les boucles en \'{ } (cond)\' / \'{ } * N\''

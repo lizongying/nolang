@@ -750,6 +750,7 @@ Fehler beim Schreiben von utils.no: %v
   'm7vq3xrt': 'ein einzelnes \'->\'-else-Zweig-Argument außerhalb einer if-Gruppe bindet nur an den nächstliegenden \'cond ->\'-Zweig; die %d \'cond ->\'-Zweige darüber werden ignoriert — umbreite alle davon mit einer if-Gruppe { ... }, damit \'->\' ein echter Ausweich-Zweig wird'
   'm8blb8q2': 'noml: Zeile %d Spalte %d: %s'
   'mbnaky32': 'Registry-Authentifizierungstoken (ungenutzt: Upload nicht implementiert)'
+  'mdlargsh': 'Argument %d von \'%s\': \'%s\' ist der Name eines Moduls, kein Wert; benenne die lokale Variable um, damit sie nicht mit dem Modulnamen kollidiert, oder versehe sie mit einer expliziten Typannotation (z. B. \'%s %s = ...\')'
   'meket0n4': 'vec.clear: kein Empfänger-Slot'
   'mgnh35fz': 'builtin %s: Ergebnis %s kann nicht in den Slot %s gespeichert werden'
   'mh9jwcfu': '  no fmt -loop-style=suffix f.no  Schleifen als \'{ } (cond)\' / \'{ } * N\' schreiben'

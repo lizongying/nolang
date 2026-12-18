@@ -750,6 +750,7 @@ range-index 迴圈: '%s[%s]' 在 `%s <- [a..b):` 裡手動按下標存取；若�
   'm7vq3xrt': 'if-group 外的單獨『->』else 分支只會綁到最近的那個『cond ->』分支，上面 %d 個『cond ->』分支會被無視——把它們全部包進 if-group { ... }，讓『->』成為真正的備用分支'
   'm8blb8q2': 'noml: 第 %d 行第 %d 列: %s'
   'mbnaky32': '登錄檔驗證權杖（未使用：上傳尚未實作）'
+  'mdlargsh': '第 %d 個參數（“%s”）：“%s”是模組名而非值；請給局部變數改名以避開模組名，或加上明確型別標註（如“%s %s = ...”）'
   'meket0n4': 'vec.clear: 沒有接收者槽位'
   'mgnh35fz': 'builtin %s: 無法將 %s 結果存入 %s 槽位'
   'mh9jwcfu': '  no fmt -loop-style=suffix f.no  迴圈寫成 \'{ } (cond)\' / \'{ } * N\''

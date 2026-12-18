@@ -697,7 +697,7 @@ test-s99i-vec-index-param = () {
 
     ; 就地索引：vec 形參 %vc1 直接 OP-VECGET，下標是形參 i（%v2），元素包成 %option 回傳
     runner.eq(ir.contains('call i64 @vec_get_i64(%vec %vc1, i64 %v2)'), 1, 's99i vec param index VECGET')
-    runner.eq(ir.contains('ret %option %op12'), 1, 's99i consume ret option')
+    runner.eq(ir.contains('ret %option %op'), 1, 's99i consume ret option')
 }
 
 test-s99i-vec-field-index = () {
@@ -720,7 +720,7 @@ test-s99i-vec-field-index = () {
 
     ; 就地索引：被抽出的 %vc3 直接 OP-VECGET，下標是形參 i（%v2）
     runner.eq(ir.contains('call i64 @vec_get_i64(%vec %vc3, i64 %v2)'), 1, 's99i vec field index VECGET')
-    runner.eq(ir.contains('ret %option %op13'), 1, 's99i sum ret option')
+    runner.eq(ir.contains('ret %option %op'), 1, 's99i sum ret option')
 }
 
 test-s99i-vec-local-bind = () {
@@ -742,7 +742,7 @@ test-s99i-vec-local-bind = () {
 
     ; r = d[i] → 直接對綁定的 %vc3 做 OP-VECGET（下標 %v2）
     runner.eq(ir.contains('call i64 @vec_get_i64(%vec %vc3, i64 %v2)'), 1, 's99i local bind VECGET')
-    runner.eq(ir.contains('ret %option %op13'), 1, 's99i g ret option')
+    runner.eq(ir.contains('ret %option %op'), 1, 's99i g ret option')
 }
 
 test-s99i-index-scalar-gate = () {
@@ -4876,6 +4876,20 @@ test-s132-opt-str-len-bytes()
 test-s132-opt-str-byte()
 test-s132-opt-i64-to-str-gate()
 test-s143-i64-to-str()
+test-s191-bool-to-str()
+test-s192-bare-tag-cmp()
+test-s193-option-print()
+test-s194-index-plain()
+test-s194-multi-index()
+test-s194-index-arm-it()
+test-s195-now-ns()
+test-s195-get-env()
+test-s196-opt-vec-tycode()
+test-s196-opt-vec-mkwrap()
+test-s196-opt-vec-it-get()
+test-s197-read-bytes()
+test-s197-write-file()
+test-s197-process-system()
 test-s188-interp-tostr()
 test-s190-interp-field()
 test-s133-opt-str-idx-return()
@@ -6553,7 +6567,8 @@ test-s129-idx-let-opt-i64 = () {
 
     runner.eq(agg.unsup, 0, 's129 idx-let-opt-i64 unsup')
     runner.eq(ir.contains('define'), 1, 's129 idx-let-opt-i64 emits code')
-    runner.eq(ir.contains('store %option'), 1, 's129 idx-let-opt-i64 OPTSTORE')
+    runner.eq(ir.contains('call i64 @vec_get_i64'), 1, 's129 idx-let-opt-i64 plain VECGET')
+    runner.eq(ir.contains('ret %option %op'), 1, 's129 idx-let-opt-i64 OPTWRAP')
 }
 
 ; s129 單元：h2m-ty-of 的 K-INDEX 必須回 TY-OPT（與降級側同口徑），
@@ -6583,7 +6598,7 @@ test-s129-ty-of-index-opt = () {
     ast.kid-add(t, s2, k2)
 
     runner.eq(h2m.h2m-ty-of(t, sg, lv, agg, s1), TY-OPT, 's129 ty-of []str index is option')
-    runner.eq(h2m.h2m-ty-of(t, sg, lv, agg, s2), TY-OPT, 's129 ty-of []i64 index is option')
+    runner.eq(h2m.h2m-ty-of(t, sg, lv, agg, s2), TY-I64, 's129 ty-of []i64 index is plain i64')
 }
 
 ; s130 單元：h2m-ty-of 的「?T 接收者值方法」臂。
@@ -6836,7 +6851,7 @@ test-s132-opt-str-byte = () {
 ;   不檢查 tag：nil 的載荷槽為零 ⇒ "0"，宿主实測 b=[0]、ok(42) ⇒ "42"）。
 ;   s132 舊版把本形態記為「網關」（cg 無 int→str 原語）；s143 補 OP-ITOSTR=104 後放行。
 test-s132-opt-i64-to-str-gate = () {
-    src = 'cj-s132c = (ds []i64) (s str) {\n    d = ds[0]\n    s = d.to-str()\n}\n'
+    src = 'cj-s132c = (ds []i64) (s str) {\n    d ?i64 = ds[0]\n    s = d.to-str()\n}\n'
     t = ast.make()
     p = ps.new(src.to-bytes())
     root = ps.parse(t, p)
@@ -6862,6 +6877,328 @@ test-s143-i64-to-str = () {
     runner.eq(ir.contains('define'), 1, 's143 i64 to-str emits code')
     runner.eq(ir.contains('@str_from_i64'), 1, 's143 i64 to-str ITOSTR')
     runner.eq(ir.contains('extractvalue %option %op'), 0, 's143 i64 to-str no OPTGET')
+}
+
+; s191：bool 接收者的 `to-str()` —— 對齊 Go bool.to-str 渲染 true/false。
+;   SHS 把 bool 折成 TY-I64，靠 vbool 並行標記在 to-str 分派點改發 OP-BOOLTOSTR。
+;   回歸釘：bool 字面量 + 比較結果走 @str_from_bool；純 i64 仍走 @str_from_i64（反保護）。
+test-s191-bool-to-str = () {
+    src = 'cj-s191a = () (s str) {\n    b = false\n    s = b.to-str()\n}\n'
+    t = ast.make()
+    p = ps.new(src.to-bytes())
+    root = ps.parse(t, p)
+    agg = h2m.h2m-new()
+    ir = h2m.h2m-lower-program(t, agg, root)
+
+    runner.eq(agg.unsup, 0, 's191 bool to-str unsup')
+    runner.eq(ir.contains('define'), 1, 's191 bool to-str emits code')
+    runner.eq(ir.contains('@str_from_bool'), 1, 's191 bool to-str BOOLTOSTR')
+    runner.eq(ir.contains('@str_from_i64'), 0, 's191 bool to-str no ITOSTR')
+
+    ; 比較結果也是 bool 語意 ⇒ 同樣渲染 true/false
+    src2 = 'cj-s191b = (a i64, b i64) (s str) {\n    c = a > b\n    s = c.to-str()\n}\n'
+    t2 = ast.make()
+    p2 = ps.new(src2.to-bytes())
+    root2 = ps.parse(t2, p2)
+    agg2 = h2m.h2m-new()
+    ir2 = h2m.h2m-lower-program(t2, agg2, root2)
+
+    runner.eq(agg2.unsup, 0, 's191 cmp bool to-str unsup')
+    runner.eq(ir2.contains('@str_from_bool'), 1, 's191 cmp bool to-str BOOLTOSTR')
+    runner.eq(ir2.contains('@str_from_i64'), 0, 's191 cmp bool to-str no ITOSTR')
+}
+
+; s192：option 与裸 err/nil 的三态比较（`n == err` / `n == nil`）。
+;   SHS 旧路把裸 err/nil 当未绑定标识符 ⇒ Identifier unsup，整函不产码。
+;   镜像 Go 的 option tag 语义：nil=1、err=2，比较结果落 TY-I64(0/1)。
+test-s192-bare-tag-cmp = () {
+    src = 'cj-s192 = (s str) (r i64) {\n    n = s.to-i64()\n    a = n == err\n    b = n == nil\n    r = a + b\n}\n'
+    t = ast.make()
+    p = ps.new(src.to-bytes())
+    root = ps.parse(t, p)
+    agg = h2m.h2m-new()
+    ir = h2m.h2m-lower-program(t, agg, root)
+
+    runner.eq(agg.unsup, 0, 's192 bare tag cmp unsup')
+    runner.eq(ir.contains('define'), 1, 's192 bare tag cmp emits code')
+    runner.eq(ir.contains('ID:'), 0, 's192 bare tag cmp no ID failure')
+    runner.eq(ir.contains('add i64 0, 2'), 1, 's192 err tag is 2')
+    runner.eq(ir.contains('add i64 0, 1'), 1, 's192 nil tag is 1')
+}
+
+; s193：option 实参 print —— 镜像 Go printableValue → lowerOptionPrettyInline：
+;   nil tag(1) 印 "nil"，否则印 "some(" + 载荷 pretty + ")"。
+;   回归钉：unsup=0、OPTTAG + tag==1 判定、载荷 OPTGET/OPTGETSTR 与 PRINT。
+test-s193-option-print = () {
+    src = 'cj-s193 = (s str) {\n    n = s.to-i64()\n    print(n)\n}\n'
+    t = ast.make()
+    p = ps.new(src.to-bytes())
+    root = ps.parse(t, p)
+    agg = h2m.h2m-new()
+    ir = h2m.h2m-lower-program(t, agg, root)
+
+    runner.eq(agg.unsup, 0, 's193 opt print unsup')
+    runner.eq(ir.contains('define'), 1, 's193 opt print emits code')
+    runner.eq(ir.contains('extractvalue %option %op'), 1, 's193 opt print OPTTAG')
+    runner.eq(ir.contains('add i64 0, 1'), 1, 's193 opt print nil tag 1')
+    runner.eq(ir.contains('call void @print_i64'), 1, 's193 opt print payload i64')
+
+    ; ?str 载荷：OPTGETSTR 取载荷 + print_str
+    src2 = 'cj-s193b = (x ?str) {\n    print(x)\n}\n'
+    t2 = ast.make()
+    p2 = ps.new(src2.to-bytes())
+    root2 = ps.parse(t2, p2)
+    agg2 = h2m.h2m-new()
+    ir2 = h2m.h2m-lower-program(t2, agg2, root2)
+    runner.eq(agg2.unsup, 0, 's193 opt print str unsup')
+    runner.eq(ir2.contains('extractvalue %option %op'), 1, 's193 opt print str OPTGETSTR')
+
+    ; ?f64 载荷本件不可印 ⇒ 仍诚实计 unsup
+    src3 = 'cj-s193c = (x ?f64) {\n    print(x)\n}\n'
+    t3 = ast.make()
+    p3 = ps.new(src3.to-bytes())
+    root3 = ps.parse(t3, p3)
+    agg3 = h2m.h2m-new()
+    h2m.h2m-lower-program(t3, agg3, root3)
+    runner.eq(agg3.unsup > 0, 1, 's193 opt print f64 unsup')
+}
+
+; s194：值位索引读对齐 Go lowerIndexReadWith：typeOfNode 回裸元素型别，无 option hint
+;   时发裸 OpIndex（无边界检查）——`x = a[i]` / `print(a[i])` 拿裸值；只有匹配主体才
+;   safe-index（option + 边界检查）。回归钉：两条路径各自产对应 IR。
+test-s194-index-plain = () {
+    src = 'cj-s194a = (xs []i64, m i64) (r i64) {\n    r = xs[m]\n}\n'
+    t = ast.make()
+    p = ps.new(src.to-bytes())
+    root = ps.parse(t, p)
+    agg = h2m.h2m-new()
+    ir = h2m.h2m-lower-program(t, agg, root)
+
+    runner.eq(agg.unsup, 0, 's194 plain index unsup')
+    runner.eq(ir.contains('call i64 @vec_get_i64'), 1, 's194 plain index VECGET')
+    runner.eq(ir.contains('store %option'), 0, 's194 plain index no option store')
+
+    src2 = 'cj-s194b = (xs []i64, m i64) (r i64) {\n    r = xs[m]: {\n        ok -> it\n\n        -> 9\n    }\n}\n'
+    t2 = ast.make()
+    p2 = ps.new(src2.to-bytes())
+    root2 = ps.parse(t2, p2)
+    agg2 = h2m.h2m-new()
+    ir2 = h2m.h2m-lower-program(t2, agg2, root2)
+
+    runner.eq(agg2.unsup, 0, 's194 match subject index unsup')
+    runner.eq(ir2.contains('icmp sge i64'), 1, 's194 match subject index bounds check')
+    runner.eq(ir2.contains('store %option'), 1, 's194 match subject index option slot')
+}
+
+; s194：多赋值索引目标（`bit, xs[m] = f()`）——聚合字段取回后写回下标元素。
+;   镜像 Go 的下标目标存储：边界检查 + vec_set_i64。回归钉：修复前 unsup（IndexExpression），
+;   修复后 unsup=0 + vec_set_i64 + 边界检查。
+test-s194-multi-index = () {
+    src = 'cj-s194c = (prob i64) (bit i64, new-prob i64) {\n    bit = 0\n    new-prob = prob\n}\ncj-s194d = (xs []i64, m i64) {\n    bit, xs[m] = cj-s194c(2)\n}\n'
+    t = ast.make()
+    p = ps.new(src.to-bytes())
+    root = ps.parse(t, p)
+    agg = h2m.h2m-new()
+    ir = h2m.h2m-lower-program(t, agg, root)
+
+    runner.eq(agg.unsup, 0, 's194 multi index target unsup')
+    runner.eq(ir.contains('call void @vec_set_i64'), 1, 's194 multi index target VECS')
+    runner.eq(ir.contains('icmp sge i64'), 1, 's194 multi index target bounds check')
+}
+
+; s194：索引 match 主体（`xs[i]: { ok -> { v i64 = it } }`）——降级侧恒 safe-index，
+;   前扫描也须按 option 主体绑定 it（不能依赖 h2m-ty-of：值位 TY-VEC 索引读已改裸 i64）。
+test-s194-index-arm-it = () {
+    src = 'cj-s194e = (xs []i64, i i64) (r i64) {\n    r = 0\n    xs[i]: {\n        ok -> {\n            v i64 = it\n            r = v\n        }\n\n        -> r = 9\n    }\n}\n'
+    t = ast.make()
+    p = ps.new(src.to-bytes())
+    root = ps.parse(t, p)
+    agg = h2m.h2m-new()
+    ir = h2m.h2m-lower-program(t, agg, root)
+
+    runner.eq(agg.unsup, 0, 's194 index arm it unsup')
+    runner.eq(ir.contains('call i64 @vec_get_i64'), 1, 's194 index arm it safe-index')
+    runner.eq(ir.contains('icmp sge i64'), 1, 's194 index arm it bounds check')
+}
+
+; s195：宿主全域 builtin —— os.now-ns()（i64 Unix 纳秒）与 os.get-env(name)（?str）。
+;   与 fs.is-file/os.get-pid 同路：h2m 单点认领，直接发 OP-NOWNS / OP-GETENV，
+;   不查签名表。回归钉：修复前两者皆落闸门（unsup>0）。
+test-s195-now-ns = () {
+    src = 'cj-s195a = () (r i64) {\n    r = os.now-ns()\n}\n'
+    t = ast.make()
+    p = ps.new(src.to-bytes())
+    root = ps.parse(t, p)
+    agg = h2m.h2m-new()
+    ir = h2m.h2m-lower-program(t, agg, root)
+    runner.eq(agg.unsup, 0, 's195 now-ns unsup')
+    runner.eq(ir.contains('call i64 @nolang_now_ns()'), 1, 's195 now-ns emitted')
+    runner.eq(ir.contains('ID:'), 0, 's195 now-ns no ID failure')
+}
+
+test-s195-get-env = () {
+    src = 'cj-s195b = (k str) (r str) {\n    r = \'\'\n    v = os.get-env(k)\n    v: {\n        ok -> {\n            r = it\n        }\n\n        -> {\n            r = \'none\'\n        }\n    }\n}\n'
+    t = ast.make()
+    p = ps.new(src.to-bytes())
+    root = ps.parse(t, p)
+    agg = h2m.h2m-new()
+    ir = h2m.h2m-lower-program(t, agg, root)
+    runner.eq(agg.unsup, 0, 's195 get-env unsup')
+    runner.eq(ir.contains('call %option @nolang_getenv(%str-long %sv'), 1, 's195 get-env emitted')
+    runner.eq(ir.contains('ID:'), 0, 's195 get-env no ID failure')
+
+    ; 命名绑定 ok(v) 形（drv.stage-on / drv.cmd-ast 的真实用法）
+    src2 = 'cj-s195c = (k str) (r i64) {\n    r = 0\n    e = os.get-env(k)\n    e: {\n        ok(v) -> {\n            v != \'\' -> r = 1\n        }\n\n        -> r = 2\n    }\n}\n'
+    t2 = ast.make()
+    p2 = ps.new(src2.to-bytes())
+    root2 = ps.parse(t2, p2)
+    agg2 = h2m.h2m-new()
+    ir2 = h2m.h2m-lower-program(t2, agg2, root2)
+    runner.eq(agg2.unsup, 0, 's195 get-env named arm unsup')
+    runner.eq(ir2.contains('call %option @nolang_getenv(%str-long %sv'), 1, 's195 get-env named arm emitted')
+}
+
+; s196 步①：`?[]byte` / `?[]i64` 型别码——内层是 K-SLICE-TYPE（不是 K-NAMED-TYPE），
+;   h2m-tynode-code / h2m-pty-of-type 的 K-NULLABLE-TYPE 臂此前只认 u64/i64/f64/str
+;   ⇒ 签名与 let 标注一律回 -1、整函 dropped。本步只放行到「可铺 %option 槽」，
+;   值以 nil 供给（some 包裹 OP-OPTMKVEC 与 match `it` 绑定 OP-OPTGETVEC 是步②③）。
+;   `?[]str` 仍不入形（TY-VECSTR 缓冲无 retain）——见 test-s133-opt-vec-inner-gate。
+test-s196-opt-vec-tycode = () {
+    src = 'cj-s196a = () (r ?[]byte) {\n    r = nil\n}\n\ncj-s196b = () (r ?[]i64) {\n    r = nil\n}\n'
+    t = ast.make()
+    p = ps.new(src.to-bytes())
+    root = ps.parse(t, p)
+    agg = h2m.h2m-new()
+    ir = h2m.h2m-lower-program(t, agg, root)
+    runner.eq(agg.unsup, 0, 's196 opt-vec tycode unsup')
+    runner.eq(ir.contains('define %option @cj-s196a'), 1, 's196 ?[]byte sig -> %option')
+    runner.eq(ir.contains('define %option @cj-s196b'), 1, 's196 ?[]i64 sig -> %option')
+
+    ; let 标注侧同口径（§11 B7 签名侧与 let 标注侧共用 helper）
+    ;   带循环使 mem==1，令 option 局部量铺 %option 槽（直线式 mem==0 是值绑定、无 alloca）。
+    src2 = 'cj-s196c = () (r i64) {\n    b ?[]byte = nil\n    r = 0\n    (r < 3) {\n        r = r + 1\n    }\n}\n'
+    t2 = ast.make()
+    p2 = ps.new(src2.to-bytes())
+    root2 = ps.parse(t2, p2)
+    agg2 = h2m.h2m-new()
+    ir2 = h2m.h2m-lower-program(t2, agg2, root2)
+    runner.eq(agg2.unsup, 0, 's196 opt-vec let-ann unsup')
+    runner.eq(ir2.contains('alloca %option'), 1, 's196 ?[]byte let-ann option slot')
+}
+
+; s196 步②：`?[]byte` / `?[]i64` 的 some 包裹——vec 載荷右值经 h2m-opt-wrap 发 OP-OPTMKVEC
+;   （tag=0 + 逐字段 extractvalue %vec / zext len-cap / insertvalue 进 slot）。
+;   所有权：OP-OPTMKVEC 不 retain，原 vec 从 scope-exit 释放清单移交（rel-drop），
+;   故 IR 不得出现针对该 vec 缓冲的 @vec_free（防双 free / UAF）。
+test-s196-opt-vec-mkwrap = () {
+    src = 'cj-s196d = () (r ?[]byte) {\n    v = [1, 2, 3]\n    r = v\n}\n\ncj-s196e = () (r ?[]i64) {\n    v = [7, 8]\n    r = v\n}\n'
+    t = ast.make()
+    p = ps.new(src.to-bytes())
+    root = ps.parse(t, p)
+    agg = h2m.h2m-new()
+    ir = h2m.h2m-lower-program(t, agg, root)
+    runner.eq(agg.unsup, 0, 's196 opt-vec mkwrap unsup')
+    runner.eq(ir.contains('define %option @cj-s196d'), 1, 's196 ?[]byte mkwrap sig')
+    runner.eq(ir.contains('define %option @cj-s196e'), 1, 's196 ?[]i64 mkwrap sig')
+
+    ; OP-OPTMKVEC 的发射指纹（与 cg-test.no 的 OPTMKVEC 断言同口径）
+    runner.eq(ir.contains('insertvalue %option { i64 0, [3 x i64] zeroinitializer }, i64 0, 0'), 1, 's196 mkwrap tag=0')
+    runner.eq(ir.contains('extractvalue %vec'), 1, 's196 mkwrap extract vec fields')
+    runner.eq(ir.contains('zext i32'), 1, 's196 mkwrap widen len/cap')
+
+    ; 所有权移交：原 vec 缓冲已被 rel-drop，scope-exit 不得再发 @vec_free
+    runner.eq(ir.contains('@vec_free'), 0, 's196 mkwrap no vec_free (ownership moved)')
+}
+
+; s196 步③：match ok 臂 `it` 绑定——`?[]byte`/`?[]i64` 主體的 it 是 %vec，
+;   走 OP-OPTGETVEC（trunc len/cap + 逐字段 insertvalue 重建 %vec），否则 lub i64 臂只取 len 欄。
+;   复刻 drv.no 的消费模式：c = fs.read-bytes(path) → c: { ok -> src = it ... }（it 写入 []byte 槽）。
+;   打印 ?[]byte 本件仍计 unsup（Go emitOptionPrintHelper 对 %vec default: skip，口径一致），故不测。
+test-s196-opt-vec-it-get = () {
+    src = 'cj-s196f = () (r i64) {\n    b ?[]i64 = [7, 8, 9]\n    r = b: {\n        ok -> it.len()\n\n        -> -1\n    }\n}\n'
+    t = ast.make()
+    p = ps.new(src.to-bytes())
+    root = ps.parse(t, p)
+    agg = h2m.h2m-new()
+    ir = h2m.h2m-lower-program(t, agg, root)
+    runner.eq(agg.unsup, 0, 's196 opt-vec it-get unsup')
+
+    ; OP-OPTGETVEC 发射指纹：extractvalue %option 三字段 + trunc i64→i32 + insertvalue %vec
+    runner.eq(ir.contains('extractvalue %option'), 1, 's196 it-get OPTGETVEC extract')
+    runner.eq(ir.contains('trunc i64'), 1, 's196 it-get OPTGETVEC trunc len/cap')
+    runner.eq(ir.contains('insertvalue %vec zeroinitializer'), 1, 's196 it-get OPTGETVEC rebuild vec')
+    runner.eq(ir.contains('call i64 @vec_len(%vec'), 1, 's196 it-get it is real vec')
+
+    ; drv.no 消费模式：it 写入 []byte 槽 + 三臂（ok/nil/err）整函产码
+    src2 = 'cj-s196g = () (r i64) {\n    c ?[]byte = [1, 2, 3]\n    dst []byte = with-cap(0)\n    got = false\n    c: {\n        ok -> {\n            dst = it\n            got = true\n        }\n\n        nil -> {\n            got = true\n        }\n\n        err -> {\n        }\n    }\n    r = dst.len()\n}\n'
+    t2 = ast.make()
+    p2 = ps.new(src2.to-bytes())
+    root2 = ps.parse(t2, p2)
+    agg2 = h2m.h2m-new()
+    ir2 = h2m.h2m-lower-program(t2, agg2, root2)
+    runner.eq(agg2.unsup, 0, 's196 opt-vec consume unsup')
+    runner.eq(ir2.contains('insertvalue %vec zeroinitializer'), 1, 's196 consume OPTGETVEC')
+    runner.eq(ir2.contains('store %vec'), 1, 's196 consume it -> vec slot')
+}
+
+; s197：宿主全域 builtin —— fs.read-bytes(path) → ?[]byte（三态 option，载荷 TY-VEC）。
+;   与 fs.is-file/os.get-env 同路：h2m 单点认领，发 OP-READBYTES，不查签名表。
+;   这是 step①②③ 打通 ?[]byte 闭环后的最后一环：真实 builtin 产出可 match 消费的 option。
+;   回归钉：修复前整函 unsup=3（ty-of / recv / 发射臂都不认），修复后 unsup=0 + helper call。
+test-s197-read-bytes = () {
+
+    ; 1) 主路径：c = fs.read-bytes(p) 后 ok 臂 it.len()（drv.no 消费形）
+    src = 'cj-s197a = (p str) (r i64) {\n    c = fs.read-bytes(p)\n    c: {\n        ok -> r = it.len()\n\n        -> r = -1\n    }\n}\n'
+    t = ast.make()
+    p = ps.new(src.to-bytes())
+    root = ps.parse(t, p)
+    agg = h2m.h2m-new()
+    ir = h2m.h2m-lower-program(t, agg, root)
+    runner.eq(agg.unsup, 0, 's197 read-bytes unsup')
+    runner.eq(ir.contains('ID:'), 0, 's197 read-bytes no ID failure')
+    runner.eq(ir.contains('call %option @nolang_read_bytes(%str-long %sv'), 1, 's197 read-bytes emitted')
+    runner.eq(ir.contains('extractvalue %option'), 1, 's197 read-bytes OPTGETVEC')
+    runner.eq(ir.contains('trunc i64'), 1, 's197 read-bytes vec payload trunc')
+    runner.eq(ir.contains('call i64 @vec_len(%vec'), 1, 's197 read-bytes it is vec')
+
+    ; 2) 三臂穷尽（ok/nil/err）：验证未标注 let 的前扫描 vpty=TY-VEC 登记
+    src2 = 'cj-s197b = (p str) (r i64) {\n    c = fs.read-bytes(p)\n    dst []byte = with-cap(0)\n    c: {\n        ok -> {\n            dst = it\n            r = dst.len()\n        }\n\n        nil -> r = 0\n\n        err -> r = -1\n    }\n}\n'
+    t2 = ast.make()
+    p2 = ps.new(src2.to-bytes())
+    root2 = ps.parse(t2, p2)
+    agg2 = h2m.h2m-new()
+    ir2 = h2m.h2m-lower-program(t2, agg2, root2)
+    runner.eq(agg2.unsup, 0, 's197 read-bytes 3-arm unsup')
+    runner.eq(ir2.contains('store %vec'), 1, 's197 read-bytes it -> vec slot')
+    runner.eq(ir2.contains('call %option @nolang_read_bytes'), 1, 's197 read-bytes 3-arm emitted')
+}
+
+; s197：宿主全域 builtin —— fs.write-file(path, data) → bool（TY-I64）。
+;   雙參 str + []byte，鏡像 Go emitBuiltinWriteFile。回歸釘：修復前整函 unsup=1。
+test-s197-write-file = () {
+    src = 'cj-s197c = (p str, d []byte) {\n    fs.write-file(p, d)\n}\n'
+    t = ast.make()
+    p = ps.new(src.to-bytes())
+    root = ps.parse(t, p)
+    agg = h2m.h2m-new()
+    ir = h2m.h2m-lower-program(t, agg, root)
+    runner.eq(agg.unsup, 0, 's197 write-file unsup')
+    runner.eq(ir.contains('call i64 @nolang_write_file(%str-long %sv'), 1, 's197 write-file emitted')
+    runner.eq(ir.contains('ID:'), 0, 's197 write-file no ID failure')
+}
+
+; s197：宿主全域 builtin —— process.process-system(cmd) → i64（C system() 狀態）。
+;   單參 str，鏡像 Go CLibCall system()。回歸釘：修復前整函 unsup=1。
+test-s197-process-system = () {
+    src = 'cj-s197d = (cmd str) (r i64) {\n    r = process.process-system(cmd)\n}\n'
+    t = ast.make()
+    p = ps.new(src.to-bytes())
+    root = ps.parse(t, p)
+    agg = h2m.h2m-new()
+    ir = h2m.h2m-lower-program(t, agg, root)
+    runner.eq(agg.unsup, 0, 's197 process-system unsup')
+    runner.eq(ir.contains('call i64 @nolang_system(%str-long %sv'), 1, 's197 process-system emitted')
+    runner.eq(ir.contains('define i64 @cj-s197d'), 1, 's197 process-system produces code')
 }
 
 ; s188：插值字段的 `<ident>.to-str()` 零参方法调用（go fmtMethodFieldRe 子集）。
@@ -7297,7 +7634,7 @@ test-s113b-index-ty = () {
     agg = h2m.h2m-new()
     li = h2m.h2m-lst-new()
     h2m.h2m-lst-add(li, 'xs', TY-VEC)
-    runner.eq(h2m.h2m-ty-of(t, sg, li, agg, at), TY-OPT, 's113b vec index ty')
+    runner.eq(h2m.h2m-ty-of(t, sg, li, agg, at), TY-I64, 's113b vec index ty')
     ls = h2m.h2m-lst-new()
     h2m.h2m-lst-add(ls, 'xs', TY-VECSTR)
     runner.eq(h2m.h2m-ty-of(t, sg, ls, agg, at), TY-OPT, 's113b vecstr index ty')

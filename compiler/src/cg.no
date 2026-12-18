@@ -2152,6 +2152,19 @@ cg-emit-cfg-t = (name str, retty i64, nargs i64, ptyps []i64, vty []i64, cty []i
             b.push(x.to-str())
             b.push(')\n')
         }
+        op == OP-BOOLTOSTR -> {
+
+            ; s191：bool(0/1) → str。走 helper @str_from_bool（cg-runtime-str-from-bool，
+            ;   每模块 prelude 发一次），对齐 Go bool.to-str 的 select i1 "true"/"false"
+            ;   （src/mir/builtin_call.go emitBuiltinBoolToStr）。SHS 把 bool 折成 TY-I64，
+            ;   故 helper 收 i64 %v，内部 icmp ne 0 后 select 两个 %str-long 常量。
+            ;   ⚠️ 結果是 rc=1 自擁有堆緩衝，h2m 侧已 h2m-rel-add 登記释放（同 OP-ITOSTR）。
+            b.push('\t%sv')
+            b.push(d.to-str())
+            b.push(' = call %str-long @str_from_bool(i64 %v')
+            b.push(x.to-str())
+            b.push(')\n')
+        }
         op == OP-STRPREF -> {
 
             ; s158：str.starts-with(target) —— 逐元前綴比對（std str.starts-with:460）。
@@ -2515,6 +2528,58 @@ cg-emit-cfg-t = (name str, retty i64, nargs i64, ptyps []i64, vty []i64, cty []i
             b.push('\t%v')
             b.push(d.to-str())
             b.push(' = call i64 @nolang_getpid()\n')
+        }
+        op == OP-NOWNS -> {
+
+            ; s195：os.now-ns() —— dst = i64；無運算元。helper @nolang_now_ns 內做
+            ;   clock_gettime(CLOCK_REALTIME=0) → sec*1e9+nsec（鏡像 Go @nolang.now_ns）。
+            b.push('\t%v')
+            b.push(d.to-str())
+            b.push(' = call i64 @nolang_now_ns()\n')
+        }
+        op == OP-GETENV -> {
+
+            ; s195：os.get-env(name) —— dst = %option（载荷 str）；x = 变量名 str 值 id。
+            ;   helper @nolang_getenv 內做 getenv + 自有副本（未設 ⇒ tag=1 nil）。
+            b.push('\t%op')
+            b.push(d.to-str())
+            b.push(' = call %option @nolang_getenv(%str-long %sv')
+            b.push(x.to-str())
+            b.push(')\n')
+        }
+        op == OP-READBYTES -> {
+
+            ; s197：fs.read-bytes(path) —— dst = %option（载荷 vec）；x = 路径 str 值 id。
+            ;   helper @nolang_read_bytes 內做 open/lseek/read/close + 三態封裝
+            ;   （空檔 nil / 打開失敗 err / 非空 ok+vec 載荷）。
+            b.push('\t%op')
+            b.push(d.to-str())
+            b.push(' = call %option @nolang_read_bytes(%str-long %sv')
+            b.push(x.to-str())
+            b.push(')\n')
+        }
+        op == OP-WRITEFILE -> {
+
+            ; s197：fs.write-file(path, data) —— dst = i64（0/1）；x = 路径 str 值 id、
+            ;   y = 数据 vec 值 id。helper @nolang_write_file 內做 open/write/close +
+            ;   written==len 判定。
+            b.push('\t%v')
+            b.push(d.to-str())
+            b.push(' = call i64 @nolang_write_file(%str-long %sv')
+            b.push(x.to-str())
+            b.push(', %vec %vc')
+            b.push(y.to-str())
+            b.push(')\n')
+        }
+        op == OP-SYSTEM -> {
+
+            ; s197：process.process-system(cmd) —— dst = i64；x = 命令 str 值 id。
+            ;   helper @nolang_system 內做 C 串轉換 + system() + sext。
+            b.push('\t%v')
+            b.push(d.to-str())
+            b.push(' = call i64 @nolang_system(%str-long %sv')
+            b.push(x.to-str())
+            b.push(')\n')
         }
         op == OP-PROCFORK -> {
 

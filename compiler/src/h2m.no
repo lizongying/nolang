@@ -171,6 +171,12 @@ h2m-ctx {
     ;   靜態推不出（0）就落回閘門，不放寬、不猜。
     ;   ⚠️ 槽（名字）不另立表：槽的值 id 由 c.vids[i] 給出，槽載荷即 vpty[c.vids[i]]。
     vpty []i64
+    ; s191：bool 語意標記（並行表，按值 id；1 = 這顆 TY-I64 實為 bool）——
+    ;   SHS 把 bool 折成 TY-I64(0/1)，to-str 分派點單看 vty 分不出 bool/整數。
+    ;   bool 字面量 / 比較 / 邏輯結果在降級期把標記打在值 id 上，經 var-write/read 沿槽
+    ;   與 vpty 同構地傳播；to-str 臂查此表決定發 OP-BOOLTOSTR（true/false）還是 OP-ITOSTR。
+    ;   0 = 非 bool / 未知（保守走整數路，不猜）。
+    vbool []i64
     nid i64
     blk i64
     bnext i64
@@ -387,6 +393,7 @@ h2m-new = () (c h2m-ctx) {
         vids: []
         tys: []
         vpty: []
+        vbool: []
         nid: 1
         blk: 0
         bnext: 1
@@ -482,6 +489,10 @@ h2m-new = () (c h2m-ctx) {
     }
     c.vty.push(TY-I64)
     c.vpty.push(0)
+
+    ; s191：vbool 必须和 vty/vpty 一样先占 id=0 槽，否则首个真实值 id=1 的
+    ;   越界写入会被 h2m-vbool-set 静默忽略（vpty 因初始化过同槽而不受影响）。
+    c.vbool.push(0)
     h2m-bk-root(c)
 }
 
@@ -527,6 +538,7 @@ h2m-stg-acc = (cur i64, a i64, b i64) (nv i64) {
 h2m-alloc = (c h2m-ctx, ty i64) (id i64) {
     c.vty.push(ty)
     c.vpty.push(0)
+    c.vbool.push(0)
     id = c.nid
 
     c.nid = h2m-inc(c.nid)
@@ -548,6 +560,22 @@ h2m-emit = (c h2m-ctx, op i64, d i64, a i64, b i64, sym str, res i64) {
     c.syms.push(sym)
     c.blks.push(c.blk)
     c.cty.push(res)
+
+    ; s191：比較 / 邏輯 NOT / 字符串謂詞的結果在 Go 側都是 bool(i1) 語意，
+    ;   其 `.to-str()` 應渲染 true/false 而非 0/1。在唯一發射口把 bool 語意打在結果值上
+    ;   （vbool-set 對尚未 alloc 的 d 越界忽略，無害）。布爾字面量另在 lower-expr 打標記。
+    h2m-op-is-bool(op) == 1 -> h2m-vbool-set(c, d, 1)
+}
+
+; s191：該 OP 的結果是否為 bool 語意（GO 保型 i1，SHS 折成 TY-I64 0/1）
+h2m-op-is-bool = (op i64) (r i64) {
+    r = 0
+    op == OP-CMPLT || op == OP-CMPLE || op == OP-CMPGT || op == OP-CMPGE -> r = 1
+    op == OP-CMPEQ || op == OP-CMPNE -> r = 1
+    op == OP-CMPLTU || op == OP-CMPLEU || op == OP-CMPGTU || op == OP-CMPGEU -> r = 1
+    op == OP-STEREQ || op == OP-STNEQ -> r = 1
+    op == OP-STRPREF || op == OP-STRSUFF || op == OP-STRCTNS -> r = 1
+    op == OP-NOT -> r = 1
 }
 
 ; s99j：登记一个待释放值（scope-exit 时发 OP-RELEASE / OP-STRUCT-RELEASE）。按 vid 去重。
@@ -1599,6 +1627,9 @@ h2m-var-read = (c h2m-ctx, name str) (v i64) {
                 st == TY-I64 || st == TY-U64 || st == TY-F64 -> {
                     v = h2m-alloc(c, st)
                     h2m-emit(c, OP-LOAD, v, sid, 0, '', st)
+
+                    ; s191：bool 語意沿槽傳播（槽 sid 的標記抄到讀出的值），供 `ran.to-str()` 判 OP-BOOLTOSTR
+                    h2m-vbool-set(c, v, h2m-vbool-at(c, sid))
                 }
                 st == TY-STR -> {
                     v = h2m-alloc(c, TY-STR)
@@ -1645,9 +1676,12 @@ h2m-var-read = (c h2m-ctx, name str) (v i64) {
 }
 
 ; 把非 option 右值包成 %option（镜像 Go wrapOptionIfNeeded：hir2mir.go:14893）：TY-I64/TY-U64→OP-OPTSOME、
-;   TY-F64→OP-OPTMKF64（bitcast double→i64）；已是 option／str／vec（載荷未入形）原样返回
-;   ⇒ 呼叫方以 wrapped == rid 判定「不可包」（str/vec）→ 计 unsup，宁缺勿错
+;   TY-F64→OP-OPTMKF64（bitcast double→i64）；TY-VEC（[]byte/[]i64）→OP-OPTMKVEC（s196 步②）；
+;   已是 option／str 原样返回 ⇒ 呼叫方以 wrapped == rid 判定「不可包」（str）→ 计 unsup，宁缺勿错
 ; ⚠️ 回值位（h2m-lower-func 尾）与写点（h2m-var-write）共用本子程序，不留两套包裹口径（§11 B7）
+; ⚠️ s196 步② vec 載荷：OP-OPTMKVEC 只【存储】三字段不 retain（vec 无 RC 头、无 clone op），故把原 vec
+;   从 scope-exit 释放清单移交（rel-drop）——否则退出时 OP-VEC-FREE 会释放同一 dat，option 载荷悬垂。
+;   镜像 Go wrapOptionIfNeeded 对自有 vec 的所有权转移；借用形参 vec 的 clone 在 SHS 仍缺（宁缺勿错）。
 ; c: 上下文
 ; rid: 右值 id
 ; wrapped: 包裹后的 option 值 id（不需/不能包裹时 == rid）
@@ -1657,8 +1691,10 @@ h2m-opt-wrap = (c h2m-ctx, rid i64) (wrapped i64) {
         pty = h2m-vty-at(c, rid)
         some-w = 0
         some-wf = 0
+        some-wv = 0
         pty == TY-I64 || pty == TY-U64 -> some-w = 1
         pty == TY-F64 -> some-wf = 1
+        pty == TY-VEC -> some-wv = 1
         some-w == 1 -> {
             wid = h2m-alloc(c, TY-OPT)
             h2m-emit(c, OP-OPTSOME, wid, rid, 0, '', TY-OPT)
@@ -1675,12 +1711,23 @@ h2m-opt-wrap = (c h2m-ctx, rid i64) (wrapped i64) {
             h2m-vpty-set(c, widf, TY-F64)
             wrapped = widf
         }
+        some-wv == 1 -> {
+            widv = h2m-alloc(c, TY-OPT)
+            h2m-emit(c, OP-OPTMKVEC, widv, rid, 0, '', TY-OPT)
+
+            ; s196 步②：載荷 TY-VEC，供后续 match it 绑定 / 打印分派（步③）
+            h2m-vpty-set(c, widv, TY-VEC)
+
+            ; s196 步②：原文缓冲所有权移进 option——原 vec 不再单独释放（防双 free / UAF）
+            h2m-rel-drop(c, rid)
+            wrapped = widv
+        }
     }
 }
 
 ; 写一个变量：mem == 0 绑/覆盖值 id；mem == 1 发 STORE/SSTORE/OPTSTORE 进槽（型别不符 ⇒ unsup）
-; ⚠️ s97：mem==1 的 TY-OPT 槽写分两路——option←option 直存 OP-OPTSTORE；option←載荷（i64/u64/f64）
-;   先经 h2m-opt-wrap 写点包裹再存（镜像 Go）；str/vec 載荷不可包 → 仍落 ok-w==0 计 unsup
+; ⚠️ s97：mem==1 的 TY-OPT 槽写分两路——option←option 直存 OP-OPTSTORE；option←載荷（i64/u64/f64/vec）
+;   先经 h2m-opt-wrap 写点包裹再存（镜像 Go；s196 步② vec 走 OP-OPTMKVEC）；str 載荷不可包 → 仍落 ok-w==0 计 unsup
 ; ⚠️ s62 元素位门禁：名字落在容器遍历的活动名栈 c.epl 里 ⇒ Go 的 bindElemPlace 会把这次赋值
 ;   【写回容器元素】，而 noc 侧 VECGET 交出的是副本、写它只改副本 ⇒ 语义分岔，计 unsup 整函数不产码
 ; ⚠️ s172 写 `it`：臂內對 `it` 賦值【不是】不支持構造——Go 側 l.locals["it"] 是普通局部槽，
@@ -1724,6 +1771,9 @@ h2m-var-write = (c h2m-ctx, name str, val i64) {
             ; s163：vec 鋪槽後本條對 vec 仍然必要——OP-STORE 是 i64 槽專屬，vec 走下方 OP-VECSTORE 臂。
             st == vt && st != TY-STR && st != TY-VEC && st != TY-VECSTR && st != TY-OPT && st < TY-STRUCT-BASE -> {
                 h2m-emit(c, OP-STORE, 0, val, sid, '', 0)
+
+                ; s191：bool 語意沿槽傳播（右值標記抄到槽 sid），使後續 OP-LOAD 能還原 bool
+                h2m-vbool-set(c, sid, h2m-vbool-at(c, val))
                 ok-w = 1
             }
             st == vt && st == TY-STR -> {
@@ -1740,8 +1790,8 @@ h2m-var-write = (c h2m-ctx, name str, val i64) {
                 ok-w = 1
             }
 
-            ; s97：option 槽 ← 載荷右值（i64/u64/f64）——写点 some-wrap（与回值位共用 h2m-opt-wrap）再存；
-            ;   str/vec 載荷不可包（wrapped==val）→ ok-w 仍 0 → 计 unsup
+            ; s97：option 槽 ← 載荷右值（i64/u64/f64/vec）——写点 some-wrap（与回值位共用 h2m-opt-wrap）再存；
+            ;   str 載荷不可包（wrapped==val）→ ok-w 仍 0 → 计 unsup；s196 步② vec 载荷经 OP-OPTMKVEC 可包
             st == TY-OPT && vt != TY-OPT -> {
                 wv = h2m-opt-wrap(c, val)
                 wv != val -> {
@@ -1834,6 +1884,32 @@ h2m-vpty-set = (c h2m-ctx, id i64, p i64) {
     }
 }
 
+; s191：安全读某值 id 的 bool 语义标记（越界 / 未标 ⇒ 0，调用方保守走整数路）
+; c: 上下文
+; id: 值 id
+; b: 1 = 该 i64 实为 bool；0 = 非 bool / 未知
+h2m-vbool-at = (c h2m-ctx, id i64) (b i64) {
+    b = c.vbool[id]: {
+        ok -> it
+
+        -> 0
+    }
+}
+
+; s191：写某值 id 的 bool 语义标记（越界则忽略——那时 vbool 尚未追上 vty）
+; c: 上下文
+; id: 值 id
+; vb: 1 = bool；0 = 非 bool
+h2m-vbool-set = (c h2m-ctx, id i64, vb i64) {
+    id >= 0 && id < c.vbool.len() -> {
+        c.vbool[id]: {
+            ok -> it = vb
+
+            -> _
+        }
+    }
+}
+
 ; 具名型别 → MIR 型别码；本件只收四个基础型别，认不出回 -1（呼叫方计 unsup）
 ; s: 型别名文本（K-NAMED-TYPE 的 s0）
 ; t: 型别码（-1 = 不在覆盖面）
@@ -1898,6 +1974,22 @@ h2m-tynode-code = (t ast, agg h2m-ctx, tn i64) (code i64) {
                     ;   出槽走 OP-OPTGETSTR（s132 的 TY-OPT 臂已用同一條取用口徑）⇒ 入形齊備，
                     ;   故與整型／f64 一併放行；vec 內層仍不入（[])str 緩衝無 retain，字段外流會 UAF）
                     inm == 'u64' || inm == 'i64' || inm == 'f64' || inm == 'str' -> code = TY-OPT
+                }
+
+                ; s196：`?[]byte` / `?[]i64` 内层是 K-SLICE-TYPE（不是 K-NAMED-TYPE）——
+                ;   二者在 noc 运行期共用 %vec（s136），故 option 载荷即 TY-VEC，沿用单一
+                ;   [3 x i64] %option 槽。此处只放行到【签名／let 标注可铺 %option 槽】（步①）；
+                ;   some 包裹（OP-OPTMKVEC）与 match `it` 绑定（OP-OPTGETVEC）另在步②③接。
+                ;   `?[]str` 仍不入（TY-VECSTR 缓冲无 retain，字段外流会 UAF，见 test-s133 门禁）。
+                ind.kind == asp.K-SLICE-TYPE && ind.nkid == 1 -> {
+                    iek = ast.kid-at(t, ind.kid0)
+                    iek > 0 -> {
+                        ied = ast.nd-at(t, iek)
+                        (ied.kind == asp.K-NAMED-TYPE || ied.kind == asp.K-IDENTIFIER) -> {
+                            ienm = ast.str-at(t, ied.s0)
+                            ienm == 'i64' || ienm == 'byte' -> code = TY-OPT
+                        }
+                    }
                 }
             }
         }
@@ -1973,6 +2065,20 @@ h2m-pty-of-type = (t ast, agg h2m-ctx, tn i64) (pty i64) {
                     inm == 'u64' -> pty = TY-I64
                     inm == 'f64' -> pty = TY-F64
                     inm == 'str' -> pty = TY-STR
+                }
+
+                ; s196：与 h2m-tynode-code 的 K-NULLABLE-TYPE 臂同口径——内层 K-SLICE-TYPE
+                ;   且元素为 i64/byte ⇒ 载荷 TY-VEC（?[]byte / ?[]i64 共用 %vec）。供前扫描
+                ;   h2m-lst.lpty 登记，使 match 主体 `it` 与 option 运算能推 TY-VEC 载荷。
+                ind.kind == asp.K-SLICE-TYPE && ind.nkid == 1 -> {
+                    iek = ast.kid-at(t, ind.kid0)
+                    iek > 0 -> {
+                        ied = ast.nd-at(t, iek)
+                        (ied.kind == asp.K-NAMED-TYPE || ied.kind == asp.K-IDENTIFIER) -> {
+                            ienm = ast.str-at(t, ied.s0)
+                            ienm == 'i64' || ienm == 'byte' -> pty = TY-VEC
+                        }
+                    }
                 }
             }
         }
@@ -3912,10 +4018,21 @@ h2m-ty-of = (t ast, sg h2m-sigs, l h2m-lst, agg h2m-ctx, n i64) (code i64) {
                             hf0 = ast.str-at(t, cd.s0)
                             hf0 == 'is-file' -> code = TY-I64
                             hf0 == 'is-dir' -> code = TY-I64
+
+                            ; s197：fs.read-bytes(path) → ?[]byte（TY-OPT，載荷 TY-VEC）。
+                            hf0 == 'read-bytes' -> code = TY-OPT
+
+                            ; s197：fs.write-file(path, data) → bool（TY-I64：0/1）。
+                            hf0 == 'write-file' -> code = TY-I64
                         }
                         bn == 'os' && h2m-lst-find(l, bn) < 0 -> {
                             ho0 = ast.str-at(t, cd.s0)
                             ho0 == 'get-pid' -> code = TY-I64
+
+                            ; s195：os.now-ns() 回 i64（Unix 纳秒）；os.get-env(name) 回 ?str
+                            ;   （Go ReceiverGlobal + CLibCall，RetExt i64 / RetCStrToStr）。
+                            ho0 == 'now-ns' -> code = TY-I64
+                            ho0 == 'get-env' -> code = TY-OPT
                         }
 
                         ; s171：`pr` 底座（process.process-fork / process.process-waitpid）——
@@ -3929,6 +4046,9 @@ h2m-ty-of = (t ast, sg h2m-sigs, l h2m-lst, agg h2m-ctx, n i64) (code i64) {
                             hp0 = ast.str-at(t, cd.s0)
                             hp0 == 'process-fork' -> code = TY-I64
                             hp0 == 'process-waitpid' -> code = TY-I64
+
+                            ; s197：process.process-system(cmd) → i64（C system() 狀態，TY-I64）。
+                            hp0 == 'process-system' -> code = TY-I64
 
                             ; process-exit 無結果值（發 OP-PROCEXIT 後 v = 0）⇒ 不給型別，
                             ; 留 -1：它只能作語句，作 let 右值時槽綁不上、如實 unsup。
@@ -4194,15 +4314,14 @@ h2m-ty-of = (t ast, sg h2m-sigs, l h2m-lst, agg h2m-ctx, n i64) (code i64) {
             }
         }
 
-        ; s113b：索引讀取回值型別——s129 起【恒 TY-OPT】（`a[k]` 在語言上恆 ?T，D11），
-        ;   與降級側 h2m-lower-expr K-INDEX 的 option 化同口徑。舊形按基底推元素型別
-        ;   （[]i64[k] ⇒ TY-I64、[]str[k] ⇒ TY-STR）⇒ let 槽按元素型別鋪、右值卻是 %option
-        ;   ⇒ h2m-var-write 無臂可落（正是 (b) 的缺口）。
-        ;   ⚠️ 基底型別仍要判：非 vec（str/struct/arr）保持 -1（門禁不變），不得無條件回 TY-OPT。
+        ; s194：索引读值位裸读——对齐 Go lowerIndexReadWith：typeOfNode 对下标回【裸元素型别】，
+        ;   无 option hint 时发裸 OpIndex（无边界检查）；只有匹配主体／`?=` 才 safe-index。
+        ;   旧形无条件回 TY-OPT ⇒ `x = a[i]` 槽铺成 option、`print(a[i])` 印 some(v)（Go 印裸值）。
+        ;   []i64 回 TY-I64；[]str／结构体切片仍走旧 safe-index（保留 TY-OPT 口径）。
         d.kind == asp.K-INDEX-EXPRESSION -> {
             ib = ast.kid-at(t, d.kid0)
             ity = h2m-ty-of(t, sg, l, agg, ib)
-            ity == TY-VEC -> code = TY-OPT
+            ity == TY-VEC -> code = TY-I64
             ity == TY-VECSTR -> code = TY-OPT
             ity >= TY-SVEC-BASE && ity < TY-STRUCT-BASE -> code = TY-OPT
         }
@@ -4379,8 +4498,15 @@ h2m-scan-arms = (t ast, sg h2m-sigs, l h2m-lst, agg h2m-ctx, n i64) (flow i64) {
                     }
                 }
                 sd-j.kind != asp.K-IDENTIFIER -> {
-                    sty-j2 = h2m-ty-of(t, sg, l, agg, subj-j)
-                    sty-j2 == TY-OPT -> omode-j = 1
+
+                    ; s194：索引主体降级侧恒走 h2m-lower-safe-index（见 h2m-lower-surface），
+                    ;   产出 option ⇒ 前掃描同樣按 option 主體處理（不能靠 h2m-ty-of：值位
+                    ;   TY-VEC 索引读已改裸 i64，此处会让 `xs[i]: { ok -> ... }` 的 it 失绑）。
+                    sd-j.kind == asp.K-INDEX-EXPRESSION -> omode-j = 1
+                    sd-j.kind != asp.K-INDEX-EXPRESSION -> {
+                        sty-j2 = h2m-ty-of(t, sg, l, agg, subj-j)
+                        sty-j2 == TY-OPT -> omode-j = 1
+                    }
                 }
             }
             bidx-j = ast.aux-at(t, hb)
@@ -4524,6 +4650,10 @@ h2m-scan = (t ast, sg h2m-sigs, l h2m-lst, agg h2m-ctx, n i64) (flow i64) {
                             cdbd = ast.nd-at(t, cdbk)
                             cdbd.kind == asp.K-IDENTIFIER -> {
                                 ast.str-at(t, cdbd.s0) == 'args' && ast.str-at(t, cdd.s0) == 'get' && h2m-lst-find(l, 'args') < 0 -> h2m-lst-pty-set(l, nm, TY-STR)
+                                ast.str-at(t, cdbd.s0) == 'os' && ast.str-at(t, cdd.s0) == 'get-env' && h2m-lst-find(l, 'os') < 0 -> h2m-lst-pty-set(l, nm, TY-STR)
+
+                                ; s197：c = fs.read-bytes(p) 的靜態載荷 = TY-VEC（與 tynode-code 同口徑）。
+                                ast.str-at(t, cdbd.s0) == 'fs' && ast.str-at(t, cdd.s0) == 'read-bytes' && h2m-lst-find(l, 'fs') < 0 -> h2m-lst-pty-set(l, nm, TY-VEC)
                             }
                         }
                     }
@@ -4571,12 +4701,16 @@ h2m-scan = (t ast, sg h2m-sigs, l h2m-lst, agg h2m-ctx, n i64) (flow i64) {
                         tn = h2m-kid-i(t, n, k)
                         tn > 0 -> {
                             td = ast.nd-at(t, tn)
-                            tnm = ast.str-at(t, td.s0)
 
-                            ; s153 層 2：`_`（blank 目標）不鋪槽——語言上即「丟棄本欄」
-                            ;   （對齊 ps.no s7w：`_` 永不帶型別）。鋪了反而害事：同一名
-                            ;   重複登記時 h2m-lst-add 就地覆蓋型別，較早的欄位值會寫錯槽。
-                            tnm != '_' -> h2m-lst-add(l, tnm, h2m-struct-field-ty(agg, msid, k))
+                            ; s194：索引目標（`xs[i]`）不是新綁定，不鋪槽。
+                            td.kind == asp.K-IDENTIFIER -> {
+                                tnm = ast.str-at(t, td.s0)
+
+                                ; s153 層 2：`_`（blank 目標）不鋪槽——語言上即「丟棄本欄」
+                                ;   （對齊 ps.no s7w：`_` 永不帶型別）。鋪了反而害事：同一名
+                                ;   重複登記時 h2m-lst-add 就地覆蓋型別，較早的欄位值會寫錯槽。
+                                tnm != '_' -> h2m-lst-add(l, tnm, h2m-struct-field-ty(agg, msid, k))
+                            }
                         }
 
                         k = h2m-inc(k)
@@ -4757,6 +4891,26 @@ h2m-opt-peek = (c h2m-ctx, v i64, want i64) (r i64) {
     }
 }
 
+; s192：裸 `err` / `nil` 作为 option 三态比较右/左操作数时的 tag 常量。
+;   镜像 Go option tag 语义：ok=0 / nil=1 / err=2；0 = 本节点不是未遮蔽的裸变体名。
+;   ⚠️ 只在比较臂调用；局部同名变量优先（h2m-name-find >= 0 ⇒ 不当特殊名），零回归。
+h2m-bare-tag = (t ast, c h2m-ctx, n i64) (tag i64) {
+    tag = 0
+    n > 0 -> {
+        d = ast.nd-at(t, n)
+        d.kind == asp.K-IDENTIFIER -> {
+            nm = ast.str-at(t, d.s0)
+            h2m-name-find(c, nm) < 0 -> {
+                nm == 'nil' -> tag = 1
+                nm == 'err' -> tag = 2
+            }
+        }
+
+        ; parser 把字面 nil 收成 K-NIL-LITERAL（51），不是 K-IDENTIFIER
+        d.kind == asp.K-NIL-LITERAL -> tag = 1
+    }
+}
+
 h2m-lower-expr = (t ast, c h2m-ctx, sg h2m-sigs, n i64) (v i64) {
     h2m-set-cur-k(c, t, n)
     v = 0
@@ -4812,6 +4966,9 @@ h2m-lower-expr = (t ast, c h2m-ctx, sg h2m-sigs, n i64) (v i64) {
             lit == 'true' -> bval = 1
             cid = h2m-alloc(c, TY-I64)
             h2m-emit(c, OP-CONST, cid, bval, 0, '', TY-I64)
+
+            ; s191：bool 字面量打語意標記，供 `b.to-str()` 選 OP-BOOLTOSTR（true/false）
+            h2m-vbool-set(c, cid, 1)
             v = cid
         }
 
@@ -5016,6 +5173,38 @@ h2m-lower-expr = (t ast, c h2m-ctx, sg h2m-sigs, n i64) (v i64) {
             #{overflow=wrap}
             yp = yp + 1
             yk = ast.kid-at(t, yp)
+
+            ; s192：option 与裸 `err` / `nil` 的三态比较。旧路把裸名当未绑定标识符 ⇒
+            ;   Identifier unsup、整函不产码；这里在通用二元降级前认领，只比 tag（nil=1、err=2），
+            ;   不误取载荷（h2m-opt-unwrap-vs 会把 option 解成载荷，不能用于本形）。
+            s192-tag-y = 0
+            s192-tag-x = 0
+            (osym == '==' || osym == '!=') -> {
+                s192-tag-y = h2m-bare-tag(t, c, yk)
+                s192-tag-y == 0 -> s192-tag-x = h2m-bare-tag(t, c, xk)
+            }
+            (s192-tag-y > 0 || s192-tag-x > 0) -> {
+                s192-ov = 0
+                s192-tag-y > 0 -> s192-ov = h2m-lower-expr(t, c, sg, xk)
+                s192-tag-x > 0 -> s192-ov = h2m-lower-expr(t, c, sg, yk)
+
+                (s192-ov > 0 && h2m-vty-at(c, s192-ov) == TY-OPT) -> {
+                    s192-tg = h2m-alloc(c, TY-I64)
+                    h2m-emit(c, OP-OPTTAG, s192-tg, s192-ov, 0, '', TY-I64)
+                    s192-kt = h2m-alloc(c, TY-I64)
+                    s192-code = 0
+                    s192-tag-y > 0 -> s192-code = s192-tag-y
+                    s192-tag-x > 0 -> s192-code = s192-tag-x
+                    h2m-emit(c, OP-CONST, s192-kt, s192-code, 0, '', TY-I64)
+                    s192-r = h2m-alloc(c, TY-I64)
+                    osym == '==' -> h2m-emit(c, OP-CMPEQ, s192-r, s192-tg, s192-kt, '', TY-I64)
+                    osym == '!=' -> h2m-emit(c, OP-CMPNE, s192-r, s192-tg, s192-kt, '', TY-I64)
+                    v = s192-r
+                }
+                (s192-ov == 0 || h2m-vty-at(c, s192-ov) != TY-OPT) -> h2m-mark(c)
+                return
+            }
+
             lv = h2m-lower-expr(t, c, sg, xk)
             rv = h2m-lower-expr(t, c, sg, yk)
 
@@ -5369,12 +5558,13 @@ h2m-lower-expr = (t ast, c h2m-ctx, sg h2m-sigs, n i64) (v i64) {
                     ; s170：宿主全域 builtin —— 頭是裸名 fs/os 且方法名為已認領的三個之一。
                     ;   ⚠️ 必須在 h2m-name-find 之後（局部同名遮蔽時以局部值優先）；
                     ;      未認領的 fs./os. 名字【不動】recv-is-value（落原跨模組路，零回歸）。
-                    rn == 'fs' && h2m-name-find(c, rn) < 0 && (mname == 'is-file' || mname == 'is-dir') -> {
+                    ; s197：fs.read-bytes（?[]byte）/ fs.write-file（bool）也加入認領。
+                    rn == 'fs' && h2m-name-find(c, rn) < 0 && (mname == 'is-file' || mname == 'is-dir' || mname == 'read-bytes' || mname == 'write-file') -> {
                         recv-is-value = 1
                         recv-is-host = 1
                         host-mod = 'fs'
                     }
-                    rn == 'os' && h2m-name-find(c, rn) < 0 && mname == 'get-pid' -> {
+                    rn == 'os' && h2m-name-find(c, rn) < 0 && (mname == 'get-pid' || mname == 'now-ns' || mname == 'get-env') -> {
                         recv-is-value = 1
                         recv-is-host = 1
                         host-mod = 'os'
@@ -5387,7 +5577,8 @@ h2m-lower-expr = (t ast, c h2m-ctx, sg h2m-sigs, n i64) (v i64) {
                     ;   在 h2m 單點認領、直接發 op，不查簽名表。
                     ;   ⚠️ 只認這三個名字。process.spawn / process-kill / exec 這些仍是
                     ;      跨模組調用，維持原口徑（誠實 unsup，絕不猜）。
-                    rn == 'process' && h2m-name-find(c, rn) < 0 && (mname == 'process-fork' || mname == 'process-waitpid' || mname == 'process-exit') -> {
+                    ; s197：process-system 也加入認領（回 i64）。
+                    rn == 'process' && h2m-name-find(c, rn) < 0 && (mname == 'process-fork' || mname == 'process-waitpid' || mname == 'process-exit' || mname == 'process-system') -> {
                         recv-is-value = 1
                         recv-is-host = 1
                         host-mod = 'process'
@@ -5505,12 +5696,68 @@ h2m-lower-expr = (t ast, c h2m-ctx, sg h2m-sigs, n i64) (v i64) {
                                 ok-call = 0
                             }
                         }
+
+                        ; s197：fs.read-bytes(path) —— 單參 str，?[]byte 結果（載荷 TY-VEC）。
+                        ;   ⚠️ 必須標 vpty=TY-VEC：表面匹配 ok 臂的 it 走 OPTGETVEC 取 vec 載荷。
+                        host-mod == 'fs' && mname == 'read-bytes' && na == 1 -> {
+                            rk = ast.kid-at(t, argbase)
+                            rv = h2m-lower-expr(t, c, sg, rk)
+                            rv > 0 && h2m-vty-at(c, rv) == TY-STR -> {
+                                hv = h2m-alloc(c, TY-OPT)
+                                h2m-emit(c, OP-READBYTES, hv, rv, 0, '', TY-OPT)
+                                h2m-vpty-set(c, hv, TY-VEC)
+                                v = hv
+                                ok-method = 1
+                                ok-call = 0
+                            }
+                        }
+
+                        ; s197：fs.write-file(path, data) —— 雙參（str + []byte），bool 結果（TY-I64）。
+                        host-mod == 'fs' && mname == 'write-file' && na == 2 -> {
+                            wpath = ast.kid-at(t, argbase)
+                            wdata = ast.kid-at(t, argbase + 1)
+                            wpv = h2m-lower-expr(t, c, sg, wpath)
+                            wpv > 0 && h2m-vty-at(c, wpv) == TY-STR -> {
+                                wdv = h2m-lower-expr(t, c, sg, wdata)
+                                wdv > 0 && h2m-vty-at(c, wdv) == TY-VEC -> {
+                                    hv = h2m-alloc(c, TY-I64)
+                                    h2m-emit(c, OP-WRITEFILE, hv, wpv, wdv, '', TY-I64)
+                                    v = hv
+                                    ok-method = 1
+                                    ok-call = 0
+                                }
+                            }
+                        }
                         host-mod == 'os' && mname == 'get-pid' && na == 0 -> {
                             hv = h2m-alloc(c, TY-I64)
                             h2m-emit(c, OP-GETPID, hv, 0, 0, '', TY-I64)
                             v = hv
                             ok-method = 1
                             ok-call = 0
+                        }
+
+                        ; s195：os.now-ns() —— 无参，i64 结果（Unix 纳秒）。
+                        host-mod == 'os' && mname == 'now-ns' && na == 0 -> {
+                            hv = h2m-alloc(c, TY-I64)
+                            h2m-emit(c, OP-NOWNS, hv, 0, 0, '', TY-I64)
+                            v = hv
+                            ok-method = 1
+                            ok-call = 0
+                        }
+
+                        ; s195：os.get-env(name) —— 单参 str，?str 结果（载荷 TY-STR）。
+                        ;   ⚠️ 必须标 vpty=TY-STR：表面匹配 ok 臂的 it 走 OPTGETSTR 取载荷。
+                        host-mod == 'os' && mname == 'get-env' && na == 1 -> {
+                            ek = ast.kid-at(t, argbase)
+                            ev = h2m-lower-expr(t, c, sg, ek)
+                            ev > 0 && h2m-vty-at(c, ev) == TY-STR -> {
+                                hv = h2m-alloc(c, TY-OPT)
+                                h2m-emit(c, OP-GETENV, hv, ev, 0, '', TY-OPT)
+                                h2m-vpty-set(c, hv, TY-STR)
+                                v = hv
+                                ok-method = 1
+                                ok-call = 0
+                            }
                         }
 
                         ; s171：process.process-fork() —— 無參數，i64 結果（子 0 / 父 pid / -1）。
@@ -5555,6 +5802,19 @@ h2m-lower-expr = (t ast, c h2m-ctx, sg h2m-sigs, n i64) (v i64) {
                             ev > 0 && h2m-vty-at(c, ev) == TY-I64 -> {
                                 h2m-emit(c, OP-PROCEXIT, 0, ev, 0, '', 0)
                                 v = 0
+                                ok-method = 1
+                                ok-call = 0
+                            }
+                        }
+
+                        ; s197：process.process-system(cmd) —— 單參 str，i64 結果（C system() 狀態）。
+                        host-mod == 'process' && mname == 'process-system' && na == 1 -> {
+                            sk = ast.kid-at(t, argbase)
+                            sv = h2m-lower-expr(t, c, sg, sk)
+                            sv > 0 && h2m-vty-at(c, sv) == TY-STR -> {
+                                hv = h2m-alloc(c, TY-I64)
+                                h2m-emit(c, OP-SYSTEM, hv, sv, 0, '', TY-I64)
+                                v = hv
                                 ok-method = 1
                                 ok-call = 0
                             }
@@ -6206,7 +6466,12 @@ h2m-lower-expr = (t ast, c h2m-ctx, sg h2m-sigs, n i64) (v i64) {
                         rty == TY-I64 || rty == TY-U64 -> {
                             mname == 'to-str' && ok-method == 0 && na == 0 -> {
                                 cid = h2m-alloc(c, TY-STR)
-                                h2m-emit(c, OP-ITOSTR, cid, rv, 0, '', TY-STR)
+
+                                ; s191：bool 接收者（字面量/比較/邏輯結果沿槽傳播的標記）改發
+                                ;   OP-BOOLTOSTR ⇒ true/false，对齊 Go 的 bool.to-str；
+                                ;   标记缺省(0) ⇒ 仍是整數 OP-ITOSTR（保守、不猜）。
+                                h2m-vbool-at(c, rv) == 1 -> h2m-emit(c, OP-BOOLTOSTR, cid, rv, 0, '', TY-STR)
+                                h2m-vbool-at(c, rv) != 1 -> h2m-emit(c, OP-ITOSTR, cid, rv, 0, '', TY-STR)
                                 h2m-rel-add(c, cid, TY-STR, 0)
                                 v = cid
                                 ok-method = 1
@@ -7081,26 +7346,38 @@ h2m-lower-expr = (t ast, c h2m-ctx, sg h2m-sigs, n i64) (v i64) {
             }
         }
 
-        ; s129：索引讀取 `a[k]` 恆 ?T（D11）——本臂【option 化】：邊界檢查 + 元素包裹成 %option，
-        ;   與 Go lowerSafeIndexAt（hir2mir.go:9718 → 5225）同口徑。s99i 舊形發裸 OP-VECGET / OP-VECGETSTR
-        ;   （plain 值）⇒ let／`?=` 路徑把 ?T 當纯值用：賦進 ?str 輸出參時 h2m-var-write 無臂可落 ⇒ 整函 dropped；
-        ;   賦進 str 局部則是「自舉比權威更寬鬆」的假陰性。
-        ;   base 須是 TY-VEC（[]i64 欄位 / vec 形參 / mem==0 下綁定的 vec 局部）或 TY-VECSTR（切片 B）；
-        ;   其餘型別（str/struct/arr）不在本臂，計 unsup。
-        ;   ⚠️ 降級本體移交 h2m-lower-safe-index（與值位 match 主體同一條路，不留兩套包裹口徑）；
-        ;      它只在 base 根深失敗（bv <= 0）時自計 unsup，其餘失敗靜默回 0 ⇒ 此處按 c.unsup 快照補計一次，
-        ;      不重複。
+        ; s194：值位索引读取对齐 Go lowerIndexReadWith：typeOfNode 对下标回【裸元素型别】，
+        ;   无 option hint 时发裸 OpIndex（无边界检查）。故 []i64 基底在这里走裸 OP-VECGET
+        ;   （`x = a[i]` / `print(a[i])` / 实参 / 比较都拿裸值）；只有匹配主体与 `?=` 才走
+        ;   h2m-lower-safe-index（option + 边界检查）。[]str／结构体切片暂留旧 safe-index 口径。
+        ;   ⚠️ safe-index 失败按 c.unsup 快照补计一次，不重复。
         d.kind == asp.K-INDEX-EXPRESSION -> {
             u0 = c.unsup
-            iv0, ipty = h2m-lower-safe-index(t, c, sg, n)
-            iv0 <= 0 && c.unsup == u0 -> h2m-mark(c)
-
-            ; s132：索引讀出來的 option 帶有【元素型別】載荷（ipty ∈ {TY-I64, TY-STR}）——
-            ;   沿路登记，后续 `t.len-bytes()` / `t.byte(i)` 才能判載荷型别
-            iv0 > 0 -> {
-                h2m-vpty-set(c, iv0, ipty)
+            ibk = ast.kid-at(t, d.kid0)
+            iik = ast.kid-at(t, d.kid0 + 1)
+            bv0 = h2m-lower-expr(t, c, sg, ibk)
+            bt0 = 0
+            bv0 > 0 -> bt0 = h2m-vty-at(c, bv0)
+            bt0 == TY-VEC -> {
+                iv0 = h2m-lower-expr(t, c, sg, iik)
+                iv0 > 0 -> {
+                    ev0 = h2m-alloc(c, TY-I64)
+                    h2m-emit(c, OP-VECGET, ev0, bv0, iv0, '', TY-I64)
+                    v = ev0
+                }
+                iv0 <= 0 -> h2m-mark(c)
             }
-            v = iv0
+            bt0 != TY-VEC -> {
+                iv1, ipty = h2m-lower-safe-index-v(t, c, sg, n, bv0)
+                iv1 <= 0 && c.unsup == u0 -> h2m-mark(c)
+
+                ; s132：索引讀出來的 option 帶有【元素型別】載荷（ipty ∈ {TY-I64, TY-STR}）——
+                ;   沿路登记，后续 `t.len-bytes()` / `t.byte(i)` 才能判載荷型别
+                iv1 > 0 -> {
+                    h2m-vpty-set(c, iv1, ipty)
+                }
+                v = iv1
+            }
         }
 
         ; s99n：切片字面量 [e0, e1, …] → OP-VECNEW + 逐元素 OP-VECPUSH（镜像 Go lowerSliceLiteral 的整数元素形）
@@ -7427,6 +7704,49 @@ h2m-spair-call = (t ast, vk i64, shadowed i64) (hit i64) {
 ; c: 上下文
 ; sg: 模塊級簽名表
 ; n: 多賦值陳述節點 id
+; s194：多赋值语句的索引目标写回（`a, xs[i] = f()`）——镜像 Go 的下标目标存储：
+;   边界检查 0 <= i < len，ok 块发 OP-VECS 写 i64 元素；越界跳过（不写，保守门禁）。
+; t: AST arena；c: 上下文；sg: 签名表
+; tn: 目标 K-INDEX-EXPRESSION 节点 id
+; valv: 待写 i64 值 id（0/非 i64 计 unsup）
+h2m-write-index-target = (t ast, c h2m-ctx, sg h2m-sigs, tn i64, valv i64) {
+    td = ast.nd-at(t, tn)
+    ib = ast.kid-at(t, td.kid0)
+    ii = ast.kid-at(t, td.kid0 + 1)
+    bv = h2m-lower-expr(t, c, sg, ib)
+    iv = h2m-lower-expr(t, c, sg, ii)
+    good = 0
+    valv > 0 && bv > 0 && iv > 0 -> {
+        h2m-vty-at(c, valv) == TY-I64 && h2m-vty-at(c, bv) == TY-VEC && h2m-vty-at(c, iv) == TY-I64 -> good = 1
+    }
+    good == 1 -> {
+        nv = h2m-alloc(c, TY-I64)
+        h2m-emit(c, OP-VECLEN, nv, bv, 0, '', TY-I64)
+        zt = h2m-alloc(c, TY-I64)
+        h2m-emit(c, OP-CONST, zt, 0, 0, '', TY-I64)
+        ng = h2m-alloc(c, TY-I64)
+        h2m-emit(c, OP-CMPGE, ng, iv, zt, '', TY-I64)
+        irl = h2m-alloc(c, TY-I64)
+        h2m-emit(c, OP-CMPLT, irl, iv, nv, '', TY-I64)
+        okb = h2m-alloc(c, TY-I64)
+        h2m-emit(c, OP-AND, okb, ng, irl, '', TY-I64)
+        okblk = h2m-block-new(c)
+        failblk = h2m-block-new(c)
+        mergeblk = h2m-block-new(c)
+        h2m-emit(c, OP-CONDBR, failblk, okb, okblk, '', 0)
+
+        h2m-set-block(c, okblk)
+        h2m-emit(c, OP-VECS, valv, bv, iv, '', 0)
+        h2m-emit(c, OP-BR, 0, mergeblk, 0, '', 0)
+
+        h2m-set-block(c, failblk)
+        h2m-emit(c, OP-BR, 0, mergeblk, 0, '', 0)
+
+        h2m-set-block(c, mergeblk)
+    }
+    good == 0 -> h2m-mark(c)
+}
+
 h2m-lower-multi-assign = (t ast, c h2m-ctx, sg h2m-sigs, n i64) {
     h2m-set-cur-k(c, t, n)
     d = ast.nd-at(t, n)
@@ -7524,7 +7844,18 @@ h2m-lower-multi-assign = (t ast, c h2m-ctx, sg h2m-sigs, n i64) {
                             }
                         }
                     }
-                    td.kind != asp.K-IDENTIFIER -> h2m-mark(c)
+
+                    ; s194：索引目標（`a, xs[i] = f()`）——取該欄欄位值再寫回元素位置。
+                    td.kind == asp.K-INDEX-EXPRESSION -> {
+                        fty = h2m-struct-field-ty(c, msid, k)
+                        fty == TY-I64 -> {
+                            fv = h2m-alloc(c, fty)
+                            h2m-emit(c, OP-STRUCT-GET, fv, vv, k, '', fty)
+                            h2m-write-index-target(t, c, sg, tn, fv)
+                        }
+                        fty != TY-I64 -> h2m-mark(c)
+                    }
+                    td.kind != asp.K-IDENTIFIER && td.kind != asp.K-INDEX-EXPRESSION -> h2m-mark(c)
                 }
                 tn == 0 -> h2m-mark(c)
 
@@ -7571,7 +7902,17 @@ h2m-lower-multi-assign = (t ast, c h2m-ctx, sg h2m-sigs, n i64) {
                         ot1 < 0 -> h2m-mark(c)
                     }
                 }
-                td1.kind != asp.K-IDENTIFIER -> h2m-mark(c)
+                td1.kind == asp.K-INDEX-EXPRESSION -> {
+                    pi1 = tb + k1
+                    ot1 = c.io-ty[pi1]: {
+                        ok -> it
+
+                        -> -1
+                    }
+                    ot1 >= 0 && ot1 < TY-STRUCT-BASE && vv > 0 -> h2m-write-index-target(t, c, sg, tn1, vv)
+                    ot1 < 0 || ot1 >= TY-STRUCT-BASE || vv <= 0 -> h2m-mark(c)
+                }
+                td1.kind != asp.K-IDENTIFIER && td1.kind != asp.K-INDEX-EXPRESSION -> h2m-mark(c)
             }
             tn1 == 0 -> h2m-mark(c)
 
@@ -8833,10 +9174,23 @@ h2m-lower-safe-index = (t ast, c h2m-ctx, sg h2m-sigs, n i64) (r i64, pty i64) {
     pty = -1
     d = ast.nd-at(t, n)
     bk = ast.kid-at(t, d.kid0)
-    ik = ast.kid-at(t, d.kid0 + 1)
     bv = h2m-lower-expr(t, c, sg, bk)
     bv <= 0 -> h2m-mark(c)
     bv > 0 -> {
+        rv0, pty0 = h2m-lower-safe-index-v(t, c, sg, n, bv)
+        r = rv0
+        pty = pty0
+    }
+}
+
+; s194：safe-index 内核（基底已降级）。值位 K-INDEX 对 []i64 走裸读（OP-VECGET），
+;   不再经本函数；本函数只服务匹配主体与 `?=`（option 上下文）。
+h2m-lower-safe-index-v = (t ast, c h2m-ctx, sg h2m-sigs, n i64, bv i64) (r i64, pty i64) {
+    r = 0
+    pty = -1
+    bv > 0 -> {
+        d = ast.nd-at(t, n)
+        ik = ast.kid-at(t, d.kid0 + 1)
         bt = h2m-vty-at(c, bv)
         bt == TY-VEC -> pty = TY-I64
         bt == TY-VECSTR -> pty = TY-STR
@@ -8949,7 +9303,14 @@ h2m-lower-unwrap-name = (t ast, c h2m-ctx, sg h2m-sigs, n i64) {
     rv = 0
     vgd = ast.nd-at(t, vg)
     vgd.kind == asp.K-INFIX-EXPRESSION -> rv = h2m-lower-checked-arith(t, c, sg, vg)
-    rv == 0 -> {
+
+    ; s194：`?=` 的索引读 RHS 仍是安全索引（option + 边界检查）；值位裸读已改 plain，
+    ;   这里显式走 safe-index 保住越界失败臂。
+    vgd.kind == asp.K-INDEX-EXPRESSION -> {
+        ir0, ip0 = h2m-lower-safe-index(t, c, sg, vg)
+        rv = ir0
+    }
+    rv == 0 && vgd.kind != asp.K-INDEX-EXPRESSION -> {
         rv = h2m-lower-expr(t, c, sg, vg)
         rv > 0 && h2m-vty-at(c, rv) == TY-I64 -> rv = h2m-opt-wrap(c, rv)
     }
@@ -9614,7 +9975,14 @@ h2m-lower-surface = (t ast, c h2m-ctx, sg h2m-sigs, n i64, snm str) (r i64) {
                                         itv-v = h2m-alloc(c, TY-STR)
                                         h2m-emit(c, OP-OPTGETSTR, itv-v, sv, 0, '', TY-STR)
                                     }
-                                    subj-pty != TY-STR -> {
+
+                                    ; s196 步③：`?[]byte`/`?[]i64` 載荷——ok 臂的 it 是 %vec，
+                                    ;   走 OP-OPTGETVEC 取回三字段（否则落 i64 臂只取 len 欄 ⇒ 语义错）。
+                                    subj-pty == TY-VEC -> {
+                                        itv-v = h2m-alloc(c, TY-VEC)
+                                        h2m-emit(c, OP-OPTGETVEC, itv-v, sv, 0, '', TY-VEC)
+                                    }
+                                    subj-pty != TY-STR && subj-pty != TY-VEC -> {
                                         itv-v = h2m-alloc(c, TY-I64)
                                         h2m-emit(c, OP-OPTGET, itv-v, sv, 0, '', TY-I64)
                                     }
@@ -11702,7 +12070,48 @@ h2m-lower-print = (t ast, c h2m-ctx, sg h2m-sigs, n i64, name str) (r i64) {
                 aty = h2m-vty-at(c, av)
                 aty == TY-STR -> h2m-emit(c, OP-PRINT, 0, av, base + 1, '', 0)
                 aty == TY-I64 || aty == TY-U64 -> h2m-emit(c, OP-PRINT, 0, av, base, '', 0)
-                aty != TY-STR && aty != TY-I64 && aty != TY-U64 -> r = 0
+
+                ; s193：option 实参——镜像 Go printableValue → lowerOptionPrettyInline：
+                ;   tag==nil(1) 印 "nil"；否则印 "some(" + 载荷 pretty + ")"。
+                ;   只收载荷型别静态可判且本件可印的 ?i64/?u64/?str；其余计 unsup。
+                aty == TY-OPT -> {
+                    pty = h2m-vpty-at(c, av)
+                    pty == TY-I64 || pty == TY-U64 || pty == TY-STR -> {
+                        tg = h2m-alloc(c, TY-I64)
+                        h2m-emit(c, OP-OPTTAG, tg, av, 0, '', TY-I64)
+                        k1 = h2m-alloc(c, TY-I64)
+                        h2m-emit(c, OP-CONST, k1, 1, 0, '', TY-I64)
+                        isnil = h2m-alloc(c, TY-I64)
+                        h2m-emit(c, OP-CMPEQ, isnil, tg, k1, '', TY-I64)
+                        opt-some = h2m-block-new(c)
+                        opt-nil = h2m-block-new(c)
+                        opt-merge = h2m-block-new(c)
+                        h2m-emit(c, OP-CONDBR, opt-some, isnil, opt-nil, '', 0)
+
+                        h2m-set-block(c, opt-nil)
+                        h2m-print-lit(c, 'nil', base)
+                        h2m-emit(c, OP-BR, 0, opt-merge, 0, '', 0)
+
+                        h2m-set-block(c, opt-some)
+                        h2m-print-lit(c, 'some(', base)
+                        pty == TY-STR -> {
+                            pvs = h2m-alloc(c, TY-STR)
+                            h2m-emit(c, OP-OPTGETSTR, pvs, av, 0, '', TY-STR)
+                            h2m-emit(c, OP-PRINT, 0, pvs, base + 1, '', 0)
+                        }
+                        (pty == TY-I64 || pty == TY-U64) -> {
+                            pvi = h2m-alloc(c, TY-I64)
+                            h2m-emit(c, OP-OPTGET, pvi, av, 0, '', TY-I64)
+                            h2m-emit(c, OP-PRINT, 0, pvi, base, '', 0)
+                        }
+                        h2m-print-lit(c, ')', base)
+                        h2m-emit(c, OP-BR, 0, opt-merge, 0, '', 0)
+
+                        h2m-set-block(c, opt-merge)
+                    }
+                    pty != TY-I64 && pty != TY-U64 && pty != TY-STR -> r = 0
+                }
+                aty != TY-STR && aty != TY-I64 && aty != TY-U64 && aty != TY-OPT -> r = 0
             }
         }
 

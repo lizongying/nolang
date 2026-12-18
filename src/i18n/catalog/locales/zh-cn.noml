@@ -750,6 +750,7 @@ range-index 循环: '%s[%s]' 在 `%s <- [a..b):` 里手动按下标访问；若�
   'm7vq3xrt': 'if-group 外的孤立 \'->\' else 分支只会绑到最近的那个 \'cond ->\' 分支，上面 %d 个 \'cond ->\' 分支会被忽略——把它们全部包进 if-group { ... }，让 \'->\' 成为真正的兜底分支'
   'm8blb8q2': 'noml: 第 %d 行第 %d 列: %s'
   'mbnaky32': '注册表认证令牌（未使用：上传尚未实现）'
+  'mdlargsh': '第 %d 个参数（“%s”）：“%s”是模块名而非值；请给局部变量改名以避开模块名，或加上显式型别标注（如“%s %s = ...”）'
   'meket0n4': 'vec.clear: 没有接收者槽位'
   'mgnh35fz': 'builtin %s: 无法将 %s 结果存入 %s 槽位'
   'mh9jwcfu': '  no fmt -loop-style=suffix f.no  循环写成 \'{ } (cond)\' / \'{ } * N\''

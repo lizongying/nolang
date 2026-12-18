@@ -750,6 +750,7 @@ Erro ao escrever utils.no: %v
   'm7vq3xrt': 'um ramo else \'->\' isolado fora de um grupo if liga-se apenas ao ramo \'cond ->\' mais próximo; os %d ramos \'cond ->\' acima são ignorados — envolva todos num grupo if { ... } para que \'->\' seja um ramo de reserva real'
   'm8blb8q2': 'noml: linha %d coluna %d: %s'
   'mbnaky32': 'Token de autenticação do registro (não usado: envio não implementado)'
+  'mdlargsh': 'argumento %d de \'%s\': \'%s\' é o nome de um módulo, não um valor; renomeie a variável local para que não colida com o nome do módulo, ou adicione uma anotação de tipo explícita (p. ex. \'%s %s = ...\')'
   'meket0n4': 'vec.clear: sem espaço de receptor'
   'mgnh35fz': 'builtin %s: não é possível armazenar resultado %s no espaço %s'
   'mh9jwcfu': '  no fmt -loop-style=suffix f.no  escrever laços como \'{ } (cond)\' / \'{ } * N\''

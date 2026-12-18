@@ -73,7 +73,7 @@ cg-runtime-str-type = () (r str) {
 ;      認領、直接發 op，故這兩個 libc 符號也要在這裡宣告。
 ; r: 結果字串
 cg-runtime-decls = () (r str) {
-    r = 'declare i8* @malloc(i64)\ndeclare void @free(i8*)\ndeclare i64 @write(i32, i8*, i64)\ndeclare i64 @strlen(i8*)\ndeclare i32 @stat(i8*, i8*)\ndeclare i32 @getpid()\ndeclare i32 @fork()\ndeclare i32 @waitpid(i32, i32*, i32)\ndeclare void @_exit(i32)\ndeclare i32 @gettimeofday(i8*, i8*)\ndeclare i32 @socketpair(i32, i32, i32, i32*)\ndeclare i32 @close(i32)\n'
+    r = 'declare i8* @malloc(i64)\ndeclare void @free(i8*)\ndeclare i64 @write(i32, i8*, i64)\ndeclare i64 @strlen(i8*)\ndeclare i32 @stat(i8*, i8*)\ndeclare i32 @getpid()\ndeclare i32 @fork()\ndeclare i32 @waitpid(i32, i32*, i32)\ndeclare void @_exit(i32)\ndeclare i32 @gettimeofday(i8*, i8*)\ndeclare i32 @clock_gettime(i32, i8*)\ndeclare i8* @getenv(i8*)\ndeclare i32 @socketpair(i32, i32, i32, i32*)\ndeclare i32 @close(i32)\ndeclare i32 @open(i8*, i32, ...)\ndeclare i64 @lseek(i32, i64, i32)\ndeclare i64 @read(i32, i8*, i64)\ndeclare i32 @system(i8*)\n'
 }
 
 ; memcpy-decl：llvm.memcpy 声明（Go codegen.go:2987 同形）。
@@ -1353,6 +1353,192 @@ cg-runtime-getpid = () (r str) {
     r = 'define i64 @nolang_getpid() {\nentry:\n\t%r = call i32 @getpid()\n\t%e = sext i32 %r to i64\n\tret i64 %e\n}\n'
 }
 
+; now-ns（s195）：@nolang_now_ns —— os.now-ns() 的 C interop 助手。
+;   逐字镜像 Go src/mir/codegen.go 的 @nolang.now_ns（clock_gettime(CLOCK_REALTIME=0)
+;   + sec*1e9 + nsec）。無參數、無 RC。
+; r: 結果字串
+cg-runtime-now-ns = () (r str) {
+    b = sb.init(1024)
+    b.push('define i64 @nolang_now_ns() {\n')
+    b.push('entry:\n')
+    b.push('\t%ts = alloca [16 x i8]\n')
+    b.push('\t%ts.ptr = bitcast [16 x i8]* %ts to i8*\n')
+    b.push('\tcall i32 @clock_gettime(i32 0, i8* %ts.ptr)\n')
+    b.push('\t%sec.ptr = bitcast [16 x i8]* %ts to i64*\n')
+    b.push('\t%sec = load i64, i64* %sec.ptr\n')
+    b.push('\t%nsec.ptr = getelementptr i64, i64* %sec.ptr, i64 1\n')
+    b.push('\t%nsec = load i64, i64* %nsec.ptr\n')
+    b.push('\t%sec.ns = mul i64 %sec, 1000000000\n')
+    b.push('\t%result = add i64 %sec.ns, %nsec\n')
+    b.push('\tret i64 %result\n')
+    b.push('}\n')
+    r = b.str()
+}
+
+; get-env（s195）：@nolang_getenv —— os.get-env(name) 的 C interop 助手。
+;   語義鏡像 Go CLibCall getenv + RetCStrToStr：未設 ⇒ %option tag=1（nil）；
+;   已設 ⇒ tag=0 + 自有 %str-long 副本（@nolang_rc_alloc，rc=1；空值 ok('') 非 nil）。
+;   變數名要 NUL 結尾：malloc(len+1) 拷入 + 補 0，getenv 後立刻 free。
+; r: 結果字串
+cg-runtime-getenv = () (r str) {
+    b = sb.init(4096)
+    b.push('define %option @nolang_getenv(%str-long %name) {\n')
+    b.push('entry:\n')
+    b.push('\t%nl32 = extractvalue %str-long %name, 0\n')
+    b.push('\t%nln = zext i32 %nl32 to i64\n')
+    b.push('\t%ndp = extractvalue %str-long %name, 2\n')
+    b.push('\t%nlnp = add i64 %nln, 1\n')
+    b.push('\t%cbuf = call i8* @malloc(i64 %nlnp)\n')
+    b.push('\tcall void @llvm.memcpy.p0i8.p0i8.i64(i8* %cbuf, i8* %ndp, i64 %nln, i1 false)\n')
+    b.push('\t%cend = getelementptr i8, i8* %cbuf, i64 %nln\n')
+    b.push('\tstore i8 0, i8* %cend\n')
+    b.push('\t%ev = call i8* @getenv(i8* %cbuf)\n')
+    b.push('\tcall void @free(i8* %cbuf)\n')
+    b.push('\t%isnil = icmp eq i8* %ev, null\n')
+    b.push('\tbr i1 %isnil, label %nil, label %ok\n')
+    b.push('nil:\n')
+    b.push('\t%o0 = insertvalue %option { i64 1, [3 x i64] zeroinitializer }, i64 1, 0\n')
+    b.push('\tret %option %o0\n')
+    b.push('ok:\n')
+    b.push('\t%vl = call i64 @strlen(i8* %ev)\n')
+    b.push('\t%copy = call i8* @nolang_rc_alloc(i64 %vl)\n')
+    b.push('\tcall void @llvm.memcpy.p0i8.p0i8.i64(i8* %copy, i8* %ev, i64 %vl, i1 false)\n')
+    b.push('\t%dpb = ptrtoint i8* %copy to i64\n')
+    b.push('\t%o1 = insertvalue %option { i64 1, [3 x i64] zeroinitializer }, i64 0, 0\n')
+    b.push('\t%o2 = insertvalue %option %o1, i64 %vl, 1, 0\n')
+    b.push('\t%o3 = insertvalue %option %o2, i64 %vl, 1, 1\n')
+    b.push('\t%o4 = insertvalue %option %o3, i64 %dpb, 1, 2\n')
+    b.push('\tret %option %o4\n')
+    b.push('}\n')
+    r = b.str()
+}
+
+; read-bytes（s197）：@nolang_read_bytes —— fs.read-bytes(path) 的 C interop 助手。
+;   鏡像 Go emitBuiltinReadFile（builtin_call.go:4594）：open(O_RDONLY) + lseek 測長 +
+;   read + close；三態封裝成 %option（與 @nolang_getenv 同形）：
+;     - open 失敗（fd<0）⇒ tag=2（err）
+;     - 空檔（size==0）或 read 失敗（n<=0）⇒ tag=1（nil）
+;     - 非空 ⇒ tag=0 + vec 載荷：slot[0]=len(n)、slot[1]=cap(size)、slot[2]=dat
+;   ⚠️ vec 數據緩衝走【裸 @malloc】（與 @vec_new_cap_i64 / @vec_free 同口徑），
+;      不能用 @nolang_rc_alloc——@vec_free 對 dat 直接 free，rc 塊的 base+16 會 invalid free。
+;   ⚠️ 路徑要先轉 NUL 結尾 C 串（malloc(len+1) + memcpy + 補 0），open 後立刻 free。
+; r: 結果字串
+cg-runtime-read-bytes = () (r str) {
+    b = sb.init(2048)
+    b.push('define %option @nolang_read_bytes(%str-long %path) {\n')
+    b.push('entry:\n')
+    b.push('\t%pl32 = extractvalue %str-long %path, 0\n')
+    b.push('\t%pl = zext i32 %pl32 to i64\n')
+    b.push('\t%pdp = extractvalue %str-long %path, 2\n')
+    b.push('\t%pnp = add i64 %pl, 1\n')
+    b.push('\t%cbuf = call i8* @malloc(i64 %pnp)\n')
+    b.push('\tcall void @llvm.memcpy.p0i8.p0i8.i64(i8* %cbuf, i8* %pdp, i64 %pl, i1 false)\n')
+    b.push('\t%cend = getelementptr i8, i8* %cbuf, i64 %pl\n')
+    b.push('\tstore i8 0, i8* %cend\n')
+    b.push('\t%fd = call i32 (i8*, i32, ...) @open(i8* %cbuf, i32 0, i32 0)\n')
+    b.push('\tcall void @free(i8* %cbuf)\n')
+    b.push('\t%fdok = icmp sge i32 %fd, 0\n')
+    b.push('\tbr i1 %fdok, label %meas, label %err\n')
+    b.push('err:\n')
+    b.push('\t%oe = insertvalue %option { i64 0, [3 x i64] zeroinitializer }, i64 2, 0\n')
+    b.push('\tret %option %oe\n')
+    b.push('meas:\n')
+    b.push('\t%end = call i64 @lseek(i32 %fd, i64 0, i32 2)\n')
+    b.push('\tcall i64 @lseek(i32 %fd, i64 0, i32 0)\n')
+    b.push('\t%szok = icmp sge i64 %end, 0\n')
+    b.push('\t%sz = select i1 %szok, i64 %end, i64 0\n')
+    b.push('\t%empty = icmp eq i64 %sz, 0\n')
+    b.push('\tbr i1 %empty, label %nil, label %alloc\n')
+    b.push('nil:\n')
+    b.push('\tcall i32 @close(i32 %fd)\n')
+    b.push('\t%on = insertvalue %option { i64 0, [3 x i64] zeroinitializer }, i64 1, 0\n')
+    b.push('\tret %option %on\n')
+    b.push('alloc:\n')
+    b.push('\t%buf = call i8* @malloc(i64 %sz)\n')
+    b.push('\t%nr = call i64 @read(i32 %fd, i8* %buf, i64 %sz)\n')
+    b.push('\tcall i32 @close(i32 %fd)\n')
+    b.push('\t%nrok = icmp sgt i64 %nr, 0\n')
+    b.push('\tbr i1 %nrok, label %ok, label %nil2\n')
+    b.push('nil2:\n')
+    b.push('\tcall void @free(i8* %buf)\n')
+    b.push('\t%on2 = insertvalue %option { i64 0, [3 x i64] zeroinitializer }, i64 1, 0\n')
+    b.push('\tret %option %on2\n')
+    b.push('ok:\n')
+    b.push('\t%dp = ptrtoint i8* %buf to i64\n')
+    b.push('\t%o0 = insertvalue %option { i64 0, [3 x i64] zeroinitializer }, i64 0, 0\n')
+    b.push('\t%o1 = insertvalue %option %o0, i64 %nr, 1, 0\n')
+    b.push('\t%o2 = insertvalue %option %o1, i64 %nr, 1, 1\n')
+    b.push('\t%o3 = insertvalue %option %o2, i64 %dp, 1, 2\n')
+    b.push('\tret %option %o3\n')
+    b.push('}\n')
+    r = b.str()
+}
+
+; write-file（s197）：@nolang_write_file —— fs.write-file(path, data) 的 C interop 助手。
+;   鏡像 Go emitBuiltinWriteFile（builtin_call.go:4680）：open(O_WRONLY|O_CREAT|O_TRUNC, 0644)
+;   + write(fd, dat, len) + close，written==len ⇒ 1 否則 0。
+;   ⚠️ data 是 %vec {i32 len, i32 cap, i64 dat}：len 欄 zext i32→i64、dat 是整數指針 inttoptr。
+;   ⚠️ open 是 variadic：呼叫點必須寫 (i8*, i32, ...) 才對 AAPCS64 varargs ABI（見 Go 同處注釋）。
+;   ⚠️ flags 按平台：macOS 1|512|1024=1537、Linux 1|64|512=577。自舉鏈硬編碼 darwin/arm64
+;       （stat-kind 同口徑，見本品 struct stat 佈局注釋）⇒ 取 1537，與 Go 的 macOS 分支一致。
+; r: 結果字串
+cg-runtime-write-file = () (r str) {
+    b = sb.init(2048)
+    b.push('define i64 @nolang_write_file(%str-long %path, %vec %data) {\n')
+    b.push('entry:\n')
+    b.push('\t%pl32 = extractvalue %str-long %path, 0\n')
+    b.push('\t%pl = zext i32 %pl32 to i64\n')
+    b.push('\t%pdp = extractvalue %str-long %path, 2\n')
+    b.push('\t%pnp = add i64 %pl, 1\n')
+    b.push('\t%cbuf = call i8* @malloc(i64 %pnp)\n')
+    b.push('\tcall void @llvm.memcpy.p0i8.p0i8.i64(i8* %cbuf, i8* %pdp, i64 %pl, i1 false)\n')
+    b.push('\t%cend = getelementptr i8, i8* %cbuf, i64 %pl\n')
+    b.push('\tstore i8 0, i8* %cend\n')
+    b.push('\t%dl32 = extractvalue %vec %data, 0\n')
+    b.push('\t%dl = zext i32 %dl32 to i64\n')
+    b.push('\t%ddat = extractvalue %vec %data, 2\n')
+    b.push('\t%dp = inttoptr i64 %ddat to i8*\n')
+    b.push('\t%fd = call i32 (i8*, i32, ...) @open(i8* %cbuf, i32 1537, i32 420)\n')
+    b.push('\tcall void @free(i8* %cbuf)\n')
+    b.push('\t%fdok = icmp sge i32 %fd, 0\n')
+    b.push('\tbr i1 %fdok, label %dowrite, label %fail\n')
+    b.push('fail:\n')
+    b.push('\tret i64 0\n')
+    b.push('dowrite:\n')
+    b.push('\t%wr = call i64 @write(i32 %fd, i8* %dp, i64 %dl)\n')
+    b.push('\tcall i32 @close(i32 %fd)\n')
+    b.push('\t%eq = icmp eq i64 %wr, %dl\n')
+    b.push('\t%ok = zext i1 %eq to i64\n')
+    b.push('\tret i64 %ok\n')
+    b.push('}\n')
+    r = b.str()
+}
+
+; system（s197）：@nolang_system —— process.process-system(cmd) 的 C interop 助手。
+;   鏡像 Go CLibCall system()（process.go:150）：cmd 轉 NUL 結尾 C 串 → call i32 @system()
+;   → sext i32→i64（RetExt i64Type）。注意回的是 C system() 的 raw wait status，
+;   呼叫方（drv.no）自行 >> 8 取結束碼。
+; r: 結果字串
+cg-runtime-system = () (r str) {
+    b = sb.init(1024)
+    b.push('define i64 @nolang_system(%str-long %cmd) {\n')
+    b.push('entry:\n')
+    b.push('\t%cl32 = extractvalue %str-long %cmd, 0\n')
+    b.push('\t%cl = zext i32 %cl32 to i64\n')
+    b.push('\t%cdp = extractvalue %str-long %cmd, 2\n')
+    b.push('\t%cnp = add i64 %cl, 1\n')
+    b.push('\t%cbuf = call i8* @malloc(i64 %cnp)\n')
+    b.push('\tcall void @llvm.memcpy.p0i8.p0i8.i64(i8* %cbuf, i8* %cdp, i64 %cl, i1 false)\n')
+    b.push('\t%cend = getelementptr i8, i8* %cbuf, i64 %cl\n')
+    b.push('\tstore i8 0, i8* %cend\n')
+    b.push('\t%st = call i32 @system(i8* %cbuf)\n')
+    b.push('\tcall void @free(i8* %cbuf)\n')
+    b.push('\t%e = sext i32 %st to i64\n')
+    b.push('\tret i64 %e\n')
+    b.push('}\n')
+    r = b.str()
+}
+
 ; proc 三原語（s171，2026-12-11）：fork / waitpid / _exit —— `pr` 在自舉鏈上的底座。
 ;   自舉鏈此前**完全沒有**進程創建能力：h2m 的 builtin 白名單只有 print / eprint /
 ;   with-cap / args / fs.stat / os.getpid，於是 `pr` 的降糖產物（全是 process.* 與
@@ -1622,6 +1808,39 @@ cg-runtime-str-from-i64 = () (r str) {
     r = b.str()
 }
 
+; s191：OP-BOOLTOSTR 的執行期助手 —— bool(0/1) → %str-long "true"/"false"。
+;   語意對齊 Go src/mir/builtin_call.go emitBuiltinBoolToStr 的 select i1 "true"/"false"；
+;   區別：GO 保 bool 為 i1，SHS 折成 TY-I64 ⇒ helper 收 i64，先 icmp ne 0 得 i1。
+;   ⚠️ RC 契約：h2m 侧對本 op 的結果 h2m-rel-add(TY-STR)、作用域退出發 OP-RELEASE
+;      ⇒ 結果必須是 @nolang_rc_alloc 的 rc=1 自擁有堆緩衝（不可回靜態常量指針，
+;      否則 release 會 free 靜態內存）。此處只分配【一塊】（select 源指針/長度後再 alloc，
+;      比 GO 的 strConst 先配兩塊再 select 更省一塊），逐字沿用 str_from_i64 的 alloc+memcpy+insertvalue。
+;   ⚠️ 依赖 @nolang_rc_alloc / @digits 所在 prelude（見 cg-runtime-prelude-full 次序）。
+; r: 結果字串
+cg-runtime-str-from-bool = () (r str) {
+    b = sb.init(2048)
+
+    ; 全局常量必須先於引用它的 define 發出（LLVM 不許前向引用全局）
+    b.push('@.shs_true = private constant [5 x i8] c"true\\00"\n')
+    b.push('@.shs_false = private constant [6 x i8] c"false\\00"\n')
+    b.push('define %str-long @str_from_bool(i64 %v) {\n')
+    b.push('entry:\n')
+    b.push('  %nz = icmp ne i64 %v, 0\n')
+    b.push('  %len = select i1 %nz, i64 4, i64 5\n')
+    b.push('  %tp = getelementptr inbounds [5 x i8], [5 x i8]* @.shs_true, i64 0, i64 0\n')
+    b.push('  %fp = getelementptr inbounds [6 x i8], [6 x i8]* @.shs_false, i64 0, i64 0\n')
+    b.push('  %src = select i1 %nz, i8* %tp, i8* %fp\n')
+    b.push('  %buf = call i8* @nolang_rc_alloc(i64 %len)\n')
+    b.push('  call void @llvm.memcpy.p0i8.p0i8.i64(i8* %buf, i8* %src, i64 %len, i1 0)\n')
+    b.push('  %l32 = trunc i64 %len to i32\n')
+    b.push('  %r0 = insertvalue %str-long { i32 0, i32 0, i8* null }, i32 %l32, 0\n')
+    b.push('  %r1 = insertvalue %str-long %r0, i32 %l32, 1\n')
+    b.push('  %r2 = insertvalue %str-long %r1, i8* %buf, 2\n')
+    b.push('  ret %str-long %r2\n')
+    b.push('}\n')
+    r = b.str()
+}
+
 ; prelude：类型 + 声明（RC helper 见 cg-rc.no）。M4-a 的「最小 prelude」。
 ; r: 結果字串
 cg-runtime-prelude = () (r str) {
@@ -1822,6 +2041,15 @@ cg-runtime-prelude-full = () (r str) {
     b.push(cg-runtime-stat-kind(1))
     b.push(cg-runtime-getpid())
 
+    ; s195：os.now-ns / os.get-env 的 C interop 助手。
+    b.push(cg-runtime-now-ns())
+    b.push(cg-runtime-getenv())
+
+    ; s197：fs.read-bytes 的 C interop 助手（open/lseek/read/close + 三態 option）。
+    b.push(cg-runtime-read-bytes())
+    b.push(cg-runtime-write-file())
+    b.push(cg-runtime-system())
+
     ; s171：`pr` 底座 —— fork / waitpid / _exit（見 cg-runtime-proc-* 的注釋）。
     b.push(cg-runtime-proc-fork())
     b.push(cg-runtime-proc-waitpid())
@@ -1836,6 +2064,7 @@ cg-runtime-prelude-full = () (r str) {
     b.push(cg-runtime-vec-eq())
     b.push(cg-runtime-print-helpers())
     b.push(cg-runtime-str-from-i64())
+    b.push(cg-runtime-str-from-bool())
     r = b.str()
 }
 

@@ -748,6 +748,7 @@ Error writing utils.no: %v
   'm7vq3xrt': 'bare \'->\' else arm outside an if-group binds only the nearest \'cond ->\' arm; the %d \'cond ->\' arm(s) above are ignored — wrap all of them in an if-group { ... } so the \'->\' is a real fallback arm'
   'm8blb8q2': 'noml: line %d col %d: %s'
   'mbnaky32': 'Registry authentication token (unused: upload not implemented)'
+  'mdlargsh': 'argument %d of \'%s\': \'%s\' is the name of a module, not a value; rename the local variable so it does not collide with the module name, or declare it with an explicit type (e.g. \'%s %s = ...\')'
   'meket0n4': 'vec.clear: no receiver slot'
   'mgnh35fz': 'builtin %s: cannot store %s result into %s slot'
   'mh9jwcfu': '  no fmt -loop-style=suffix f.no  format loops as \'{ } (cond)\' / \'{ } * N\''

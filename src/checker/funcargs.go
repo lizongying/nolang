@@ -2853,6 +2853,32 @@ func checkCallArgsInExpr(expr parser.Expression, sigs map[string]*funcSig, varTy
 								isArgTypeCompatible(expectedType, ty.StripOptionRaw(argType), arg) {
 								continue
 							}
+							// 「模組名當值」是獨立的一類：resolveArgExprType 對
+							// 裸標識符命中 std/use 模組短名時回哨兵 "module"。
+							// 最常見成因是多目標 assignment（`ws, _ = f()`）沒向
+							// varTypes 登記目標型別，於是同名局部被當成模組命名空間。
+							// 沿用 6fgg3htw 的 'got module' 對用戶毫無幫助；改發
+							// 專用診斷，明確點出撞名並給出改法（改名或標註型別）。
+							// 仍舊拒絕（模組命名空間不可當值），只是文案更友好。
+							if argType == "module" {
+								modName := ""
+								if id, ok := ungroupExpr(arg).(*parser.Identifier); ok {
+									modName = id.Value
+								}
+								if modName == "" {
+									modName = ident.Value
+								}
+								results = append(results, ValidateResult{
+									TraceID: "mdlargsh",
+									Line:    e.Token.Line,
+									Column:  e.Token.Column,
+									Message: i18n.T("mdlargsh", "argument %d of '%s': '%s' is the name of a module, not a value; rename the local variable so it does not collide with the module name, or declare it with an explicit type (e.g. '%s %s = ...')", i+1, ident.Value, modName, modName, expectedType),
+									Fixes: []parser.DiagnosticFix{{
+										Description: fmt.Sprintf("rename '%s' to a name that is not a std module short name (e.g. '%s2'), or declare it with an explicit type", modName, modName),
+									}},
+								})
+								continue
+							}
 							results = append(results, ValidateResult{
 								TraceID: "6fgg3htw",
 								Line:    e.Token.Line,

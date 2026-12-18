@@ -956,3 +956,44 @@ OP-CALL-OUT = 141
 ;   h2m-lower-safe-index 同口径），本 op 只管写；越界索引不下发本 op。
 ;   ⚠ op 碼接在既有最大碼 OP-CALL-OUT=141 之後（取 142），不重排既有码。
 OP-VECS = 142
+
+; s191：bool → str（对齐 Go 的 bool.to-str，src/mir/builtin_call.go emitBuiltinBoolToStr）。
+;   Go 把 bool 保型为 i1，`b.to-str()` 编成 `select i1 %v, %str-long "true", %str-long "false"`；
+;   SHS 全局把 bool 折成 TY-I64(0/1)，单看 vty 分不出 bool 与整数，故增设并行 bool 标记表
+;   （h2m-ctx.vbool，按值 id）在降级期记住「这颗 i64 是 bool」，到 to-str 分派点改发本 op。
+;   OP-BOOLTOSTR：dst = str 值 id（TY-STR，落 %sv）；x = i64 值 id（0/1，落 %v）；y 不用（0）。
+;   發：%sv<dst> = call %str-long @str_from_bool(i64 %v<x>)（helper 見 cg-runtime-str-from-bool）。
+;   ⚠️ 与 OP-ITOSTR 一样，结果是 rc=1 自拥有堆缓冲 ⇒ h2m 侧须 h2m-rel-add 登记释放。
+; ⚠ op 碼接在既有最大碼 OP-VECS=142 之後（取 143），不重排既有码。
+OP-BOOLTOSTR = 143
+
+; s195：宿主全域 builtin —— `os.now-ns()` / `os.get-env(name)`（Go ReceiverGlobal + CLibCall）。
+;   OP-NOWNS：dst = i64 值 id（Unix 纳秒）；无运算元。發 %v<d> = call i64 @nolang_now_ns()
+;     （helper 走 clock_gettime(0)，逐字镜像 Go @nolang.now_ns）。
+;   OP-GETENV：dst = %option 值 id（TY-OPT，载荷 TY-STR）；x = 变量名 str 值 id（%sv）。
+;     發 %op<d> = call %option @nolang_getenv(%str-long %sv<x>)：未设 ⇒ tag=1（nil），
+;     已设 ⇒ tag=0 + 自有载荷副本（rc=1）。
+; ⚠ op 碼接在既有最大碼 OP-BOOLTOSTR=143 之後（取 144/145），不重排既有码。
+OP-NOWNS = 144
+OP-GETENV = 145
+
+; s197：宿主全域 builtin —— `fs.read-bytes(path)` → ?[]byte（三态 option，载荷 TY-VEC）。
+;   OP-READBYTES：dst = %option 值 id（TY-OPT，vpty=TY-VEC）；x = 路径 str 值 id（%sv）。
+;     發 %op<d> = call %option @nolang_read_bytes(%str-long %sv<x>)：
+;       helper 鏡像 Go emitBuiltinReadFile（open/lseek/read/close），空檔 ⇒ tag=1（nil）、
+;       打開失敗 ⇒ tag=2（err）、非空 ⇒ tag=0 + vec 載荷（slot[0..2] = len/cap/dat）。
+; ⚠ op 碼接在既有最大碼 OP-GETENV=145 之後（取 146），不重排既有码。
+OP-READBYTES = 146
+
+; s197：宿主全域 builtin —— `fs.write-file(path, data)` → bool（TY-I64：0/1）。
+;   OP-WRITEFILE：dst = i64 值 id；x = 路径 str 值 id（%sv）；y = 数据 vec 值 id（%vc）。
+;     發 %v<d> = call i64 @nolang_write_file(%str-long %sv<x>, %vec %vc<y>)：
+;       helper open(O_WRONLY|O_CREAT|O_TRUNC) + write + close，written==len ⇒ 1 否則 0。
+; ⚠ op 碼接在 OP-READBYTES=146 之後（取 147），不重排既有码。
+OP-WRITEFILE = 147
+
+; s197：宿主全域 builtin —— `process.process-system(cmd)` → i64（C system() 狀態）。
+;   OP-SYSTEM：dst = i64 值 id；x = 命令 str 值 id（%sv）。
+;     發 %v<d> = call i64 @nolang_system(%str-long %sv<x>)：helper 轉 C 串 + system() + sext。
+; ⚠ op 碼接在 OP-WRITEFILE=147 之後（取 148），不重排既有码。
+OP-SYSTEM = 148

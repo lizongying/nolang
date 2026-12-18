@@ -64,10 +64,10 @@ t-with-cap = () {
     runner.eq(z.len(), 0, 'with-cap(0) str len == 0')
 }
 
-; with-len-cap：長度由第二個引數決定，容量僅影響配置；含 len==cap 與 len==0
+; with-len-cap：長度由第一個引數決定，容量僅影響配置；含 len==cap 與 len==0
 t-with-len-cap = () {
 
-    ; with-len-cap(len, cap)：長度由第二個引數決定，容量只影響配置
+    ; with-len-cap(len, cap)：長度由第一個引數決定，容量只影響配置
     s str = with-len-cap(5, 16)
     runner.eq(s.len(), 5, 'with-len-cap(5, 16) str len == 5')
     v []i64 = with-len-cap(100, 200)
