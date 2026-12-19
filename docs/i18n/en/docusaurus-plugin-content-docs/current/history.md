@@ -6,6 +6,14 @@ sidebar_position: 2
 
 This page collects Nolang release records for each version, kept consistent with the root `HISTORY.md`.
 
+## v0.4.80
+
+- perf(compiler): cut frontend compile time by caching side tables and name scans
+- feat(runtime): add C interop helpers for OS and filesystem functions
+- fix(mir): register top-level empty-slice globals as module storage so helper functions keep the push receiver
+- fix(mir): keep unfoldable top-level slice literals in module storage with runtime init so helper index writes stay visible
+- test(mir): add MIR and end-to-end regression guards for empty-slice and unfoldable slice-literal global access
+
 ## v0.4.79
 
 - fix(std): guard f64.to-str buffer capacity arithmetic against integer overflow with explicit unwrap fallback

@@ -97,3 +97,121 @@ func containsFold(s, sub string) bool {
 	}
 	return false
 }
+
+// A top-level empty-slice binding (`S []T = []`) referenced from a helper
+// function must be module storage, not a local of the synthetic main.
+//
+// Before the fix, fixedArrayConstGlobalType returned "" for an empty literal
+// (zero elements to fold), so the binding fell through to the
+// isUnsafeInlineType skip and synthesizeMainForTopLevel inlined it as a local
+// %vec. A helper then resolved `S` to a void const, dropping the receiver of
+// `S.push(...)` and failing codegen with "vec.push: needs receiver and
+// element" (cgy953iu):
+//
+//	S []i64 = []
+//	reset = () { S = [] }
+//	run = () { reset(); S.push(1) }
+//	run()
+//
+// The binding's %vec type CAN hold a valid static constant (zeroinitializer:
+// len 0, cap 0, data null), so registering it is safe.
+func TestGlobalEmptySliceInitKeepsReceiver(t *testing.T) {
+	mod := lowerForTest(t, `S []i64 = []
+reset = () {
+    S = []
+}
+run = () {
+    reset()
+    S.push(1)
+}
+run()
+`)
+	slot := globalSlotNamed(t, mod, "S")
+	fid, ok := mod.FuncByName["run"]
+	if !ok {
+		t.Fatalf("function run not found in lowered module:\n%s", mod.String())
+	}
+	if !funcReferencesValue(mod, fid, slot) {
+		t.Fatalf("run never references module global S (value %d): the empty-slice "+
+			"binding was inlined into main, so S.push lost its receiver.\n%s", slot, mod.String())
+	}
+	pushArgs := funcVecPushArgs(mod, fid)
+	if len(pushArgs) != 1 || len(pushArgs[0]) != 2 {
+		t.Fatalf("run emits %d push call(s) with arg counts %v, want exactly one "+
+			"with 2 args (receiver + element); a 1-arg push is the lost-receiver "+
+			"defect.\n%s", len(pushArgs), argCounts(pushArgs), mod.String())
+	}
+	if pushArgs[0][0] != slot {
+		t.Fatalf("push receiver is value %d, want module global S (value %d).\n%s",
+			pushArgs[0][0], slot, mod.String())
+	}
+}
+
+// funcVecPushArgs returns the Args of every push call in fid.
+func funcVecPushArgs(mod *Module, fid FuncID) [][]ValueID {
+	f := mod.Func(fid)
+	if f == nil {
+		return nil
+	}
+	var out [][]ValueID
+	for _, bid := range f.Blocks {
+		blk := mod.Block(bid)
+		if blk == nil {
+			continue
+		}
+		for _, iid := range blk.Insts {
+			inst := mod.Inst(iid)
+			if inst != nil && inst.Op == OpCall && containsFold(inst.Sym, "push") {
+				out = append(out, append([]ValueID(nil), inst.Args...))
+			}
+		}
+	}
+	return out
+}
+
+func argCounts(calls [][]ValueID) []int {
+	out := make([]int, len(calls))
+	for i, c := range calls {
+		out[i] = len(c)
+	}
+	return out
+}
+
+// A top-level slice literal whose elements cannot fold into a fixed array
+// (`S []str = ['']`) must still be module storage when a helper reads it, and
+// its initializer must RUN in the synthetic main so the owned %vec is written
+// into @S. Before the fix the binding was skipped entirely (no LLVM constant
+// fold), synthesizeMain inlined it as a local, and the helper resolved `S` to
+// a void const — `S[0]` / `S.len()` then failed with "len/cap unsupported on
+// void" (m1rcg000):
+//
+//	S []str = ['']
+//	run = () { S[0]: { ok -> it = 'hi'  -> _ } }
+//	run()
+func TestGlobalUnfoldableSliceLitKeepsReceiver(t *testing.T) {
+	mod := lowerForTest(t, `S []str = ['']
+run = () {
+    S[0]: {
+        ok -> it = 'hi'
+
+        -> _
+    }
+}
+run()
+`)
+	slot := globalSlotNamed(t, mod, "S")
+	fid, ok := mod.FuncByName["run"]
+	if !ok {
+		t.Fatalf("function run not found in lowered module:\n%s", mod.String())
+	}
+	if !funcReferencesValue(mod, fid, slot) {
+		t.Fatalf("run never references module global S (value %d): the unfoldable "+
+			"slice literal was inlined into main, so S[0] lost its receiver.\n%s", slot, mod.String())
+	}
+	// The initializer must still execute: main has to build a %vec and move it
+	// into @S, otherwise the global stays zeroinitializer for every helper.
+	if n := globalWriteBackMoves(mod, "main", slot); n < 1 {
+		t.Fatalf("synthetic main performs %d move(s) into module global S (value %d), "+
+			"want >= 1 — the slice literal's vector never reached the global.\n%s", n, slot, mod.String())
+	}
+}

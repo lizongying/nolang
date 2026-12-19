@@ -1625,7 +1625,7 @@ func (l *lowerer) synthesizeMainForTopLevel(pkg *hir.Package) {
 			// struct into @G. Skipping it left @G zeroinitializer, and every
 			// field read from a helper saw an empty slice.
 			if gnid, ok := l.globalNodes[pkg.Str(n.S)]; ok && gnid == id &&
-				!l.letValueIsCall(n) && !l.structLitNeedsRuntimeInit(n) {
+				!l.letValueIsCall(n) && !l.structLitNeedsRuntimeInit(n) && !l.sliceLitNeedsRuntimeInit(n) {
 				continue
 			}
 			raw := l.letTypeRaw(n)
@@ -2104,10 +2104,35 @@ func LowerHIR(pkg *hir.Package, enumVariants map[string][]string) (*Module, *Rep
 					referencedByFunc = l.nameAssignedInFuncBodies(gname, bindingOwner)
 				}
 				declOnly := n.First == hir.NoID && raw != "" && raw != "void"
+				// A non-empty slice literal whose elements cannot fold into a
+				// fixed array (e.g. `S []str = ['']`) still needs module storage
+				// when a helper reads it: the initializer runs in the synthetic
+				// main and the owned-global write-back fills @S (see
+				// sliceLitNeedsRuntimeInit). Without this the helper got a void
+				// const and `S[0]` failed with "len/cap unsupported on void"
+				// (m1rcg000).
+				sliceLitRuntimeInit := referencedByFunc && isGlobalStyleName(gname) &&
+					l.sliceLitNeedsRuntimeInit(n)
 				constArr := false
 				if referencedByFunc && l.isUnsafeInlineType(raw) {
 					if ft := l.fixedArrayConstGlobalType(n, raw); ft != "" {
 						fixedGlobalType = ft
+						constArr = true
+					} else if l.emptySliceConstGlobal(n, raw) {
+						// An empty slice literal (`S []T = []`) has no elements
+						// to fold into a fixed [N]T array, so
+						// fixedArrayConstGlobalType returns "" and the binding
+						// fell through to isUnsafeInlineType's skip below.
+						// synthesizeMainForTopLevel then inlined it as a LOCAL
+						// of main, while a helper resolving `S.push(...)` got a
+						// void const — the receiver was dropped and codegen
+						// failed with "vec.push: needs receiver and element"
+						// (cgy953iu). The binding's own %vec type CAN hold a
+						// valid static constant: zeroinitializer (len 0, cap 0,
+						// data null), exactly the literal's value. Register it
+						// with the slice type (no fixedGlobalType override) so
+						// lowerGlobalRef emits `@S = global %vec zeroinitializer`
+						// and both frames agree.
 						constArr = true
 					}
 				}
@@ -2256,7 +2281,7 @@ func LowerHIR(pkg *hir.Package, enumVariants map[string][]string) (*Module, *Rep
 						}
 					}
 				}
-				if !(declScalar || (referencedByFunc && (declOnly || constArr || constStr || constEnum || constStruct || globalRefInit || structRuntimeInit))) &&
+				if !(declScalar || (referencedByFunc && (declOnly || constArr || constStr || constEnum || constStruct || globalRefInit || structRuntimeInit || sliceLitRuntimeInit))) &&
 					!(constStr && isGlobalStyleName(gname)) {
 					if raw == "" || l.foldConstText(n, raw) == "" {
 						continue
@@ -5550,7 +5575,8 @@ func (l *lowerer) lowerStmtInner(id int32) {
 			// freshly built %vec into @BUF once, here, is safe. Restrict to
 			// synthesized main + call initializer + visible global so no owned
 			// function-local rebind is affected.
-			ownedGlobalInit := l.curFuncName() == "main" && l.letValueIsCall(n) &&
+			ownedGlobalInit := l.curFuncName() == "main" &&
+				(l.letValueIsCall(n) || l.sliceLitNeedsRuntimeInit(n)) &&
 				name != "" && l.globalVisible(name)
 			// 危綁 b：match arm 體內「手寫」的 let（非合成、無 FlagArmBinding）若與
 			// 可見模組全域同名，上游仍是這裡的寫回分支——把值逕直寫進全域槽位，
@@ -8436,6 +8462,56 @@ func (l *lowerer) fixedArrayConstGlobalType(n *hir.Node, raw string) string {
 		return ""
 	}
 	return ft
+}
+
+// emptySliceConstGlobal reports whether n is a top-level KLet whose initializer
+// is an empty slice literal (`S []T = []`).
+//
+// A non-empty slice literal folds to a fixed `[N]T` array constant — see
+// fixedArrayConstGlobalType — but an empty one has no elements to fold and that
+// helper returns "". The binding's own `%vec` type can still hold a valid static
+// constant: `zeroinitializer` (len 0, cap 0, data null), exactly the value the
+// literal denotes. Registering such a binding as module storage (instead of
+// inlining it into the synthetic main as a local) lets helper functions resolve
+// the receiver of `S.push(...)`; otherwise the receiver is lost and codegen
+// fails with "vec.push: needs receiver and element" (cgy953iu).
+func (l *lowerer) emptySliceConstGlobal(n *hir.Node, raw string) bool {
+	if n == nil || !strings.HasPrefix(raw, "[]") {
+		return false
+	}
+	init := l.letInitNode(n)
+	if init == nil || init.Kind != hir.KSliceLit {
+		return false
+	}
+	return len(l.pkg.Children(init.Id)) == 0
+}
+
+// sliceLitNeedsRuntimeInit reports whether n is a top-level KLet whose
+// initializer is a NON-EMPTY slice literal that cannot be folded into a fixed
+// array constant (e.g. `S []str = ['']` — a string element has no LLVM
+// constant fold, so fixedArrayConstGlobalType returns "").
+//
+// Such a binding must be registered as module storage AND keep its initializer
+// in the synthetic main: the statement builds the %vec at run time and the
+// owned-global write-back stores it into @S. Skipping the statement leaves @S
+// as zeroinitializer, and a helper resolving `S` to a void const makes
+// `S[0]` / `S.len()` fail with "len/cap unsupported on void" (m1rcg000).
+//
+// An EMPTY slice is excluded: it has a valid zeroinitializer constant and is
+// registered without a runtime initializer (see emptySliceConstGlobal).
+func (l *lowerer) sliceLitNeedsRuntimeInit(n *hir.Node) bool {
+	if n == nil {
+		return false
+	}
+	init := l.letInitNode(n)
+	if init == nil || init.Kind != hir.KSliceLit {
+		return false
+	}
+	raw := l.letTypeRaw(n)
+	if !strings.HasPrefix(raw, "[]") || len(l.pkg.Children(init.Id)) == 0 {
+		return false
+	}
+	return l.fixedArrayConstGlobalType(n, raw) == ""
 }
 
 // buildFuncNameFacts walks each top-level function's subtree ONCE, collecting

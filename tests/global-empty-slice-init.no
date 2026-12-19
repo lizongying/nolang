@@ -1,0 +1,66 @@
+; 顶层空 slice 全域 (`S []T = []`) 被函数引用时必须是模块存储。
+;
+; 修复前 fixedArrayConstGlobalType 对空字面量传回 ""（没有元素可折叠），
+; 绑定被 isUnsafeInlineType 跳过注册，synthesizeMainForTopLevel 于是把它
+; 内嵌成 main 的局部 %vec。helper 解析 `S.push(...)` 时拿到 void const，
+; receiver 丢失，codegen 报 "vec.push: needs receiver and element"
+; [cgy953iu]，连编译都过不了 —— 即使那个 helper 从未被调用。
+;
+; S 的 %vec 型别本身可以持有合法的静态常量 zeroinitializer
+; (len 0, cap 0, data null)，正是空字面量的值，所以注册为模块存储是安全的。
+
+# test/runner
+
+S []i64 = []
+
+at = (v []i64, i i64) (out i64) {
+    out = -1
+    v[i]: {
+        ok -> out = it
+
+        -> _
+    }
+}
+
+reset = () {
+    S = []
+}
+
+grow = () {
+    reset()
+    S.push(7)
+    S.push(8)
+}
+
+t-push-after-reset = () {
+    grow()
+    runner.eq(S.len(), 2, '空 slice 全域：push 后长度对外可见')
+    runner.eq(at(S, 0), 7, '空 slice 全域：元素 0')
+    runner.eq(at(S, 1), 8, '空 slice 全域：元素 1')
+}
+
+; 同一类缺陷的另一形状：元素是无法折叠成常量的 str，顶层字面量
+; `S2 []str = ['']` 因此没有 LLVM 常量初值（m1rcg000: len/cap on void）。
+; 必须注册为模块存储，并让初始化式在合成 main 里真正执行写回，
+; 函数内对 S2[0] 的 match 写入才对外部可见。
+S2 = [
+    '',
+]
+
+put = () {
+    S2[0]: {
+        ok -> it = 'hi'
+
+        -> _
+    }
+}
+
+t-str-slice-writeback = () {
+    put()
+    runner.str-eq(S2[0], 'hi', '不可折叠 slice 字面量：函数内写入对外部可见')
+}
+
+t-push-after-reset()
+t-str-slice-writeback()
+runner.summary()
+runner.failed-count() > 0 -> exit(1)
