@@ -2856,6 +2856,20 @@ func (c *codegen) vecBufClone(elemType TypeID, depth int) string {
 	if depth < vecCloneMaxDepth {
 		perElem = c.ownedLeafCloneFuncAtDepth(t, depth+1)
 	}
+	// A struct element that owns heap leaves needs the same per-element
+	// pointer-ABI deep copy as vecDeepClone: the flat memcpy alone leaves the
+	// copy's str/%vec fields aliasing the source's blocks. The cap-preserving
+	// store path switched owned %vec leaf fields from vecDeepClone to
+	// vecBufClone; without this branch a field like parser's `tokens []token`
+	// became a shallow copy and the source's drop freed the shared leaves out
+	// from under the receiver (double free / trace trap on v0.4.83+).
+	structKey := ""
+	if depth < vecCloneMaxDepth {
+		if k := c.vecElemStructKey(t, elemLT); k != "" {
+			structKey = k
+			c.emitStructCloneHelper(elemLT, k)
+		}
+	}
 	enumClone := ""
 	if depth < vecCloneMaxDepth && t.Kind == KindEnum && c.mod.enumPayloadCloneable(t) {
 		c.emitEnumCloneHelper(c.mod.TaggedEnums[t.Raw], elemLT)
@@ -2899,6 +2913,18 @@ func (c *codegen) vecBufClone(elemType TypeID, depth int) string {
 		fmt.Fprintf(b, "  %%ep = getelementptr inbounds %s, ptr %%newp, i64 %%i\n", elemLT)
 		fmt.Fprintf(b, "  %%op = getelementptr inbounds %s, ptr %%data, i64 %%i\n", elemLT)
 		fmt.Fprintf(b, "  call void @%s(%s* %%ep, %s* %%op)\n", enumClone, elemLT, elemLT)
+		b.WriteString("  %inext = add i64 %i, 1\n")
+		b.WriteString("  br label %lp\n")
+	} else if structKey != "" {
+		b.WriteString("  br label %lp\n")
+		b.WriteString("lp:\n")
+		b.WriteString("  %i = phi i64 [ 0, %cp ], [ %inext, %body ]\n")
+		b.WriteString("  %more = icmp ult i64 %i, %len\n")
+		b.WriteString("  br i1 %more, label %body, label %fin\n")
+		b.WriteString("body:\n")
+		fmt.Fprintf(b, "  %%ep = getelementptr inbounds %s, ptr %%newp, i64 %%i\n", elemLT)
+		fmt.Fprintf(b, "  %%op = getelementptr inbounds %s, ptr %%data, i64 %%i\n", elemLT)
+		fmt.Fprintf(b, "  call void @%s(%s* %%ep, %s* %%op)\n", structCloneName(elemLT), elemLT, elemLT)
 		b.WriteString("  %inext = add i64 %i, 1\n")
 		b.WriteString("  br label %lp\n")
 	} else if perElem == "" {

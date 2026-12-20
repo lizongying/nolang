@@ -1,0 +1,235 @@
+; 整 vec 拷貝（`copy = base`）必須對 owned struct 元素做深拷貝
+;
+; 問題描述（v0.4.83+ 回歸）
+; owned `%vec` 字段/局部的存儲拷貝改走 `__nolang_vec_bufclone_N_M` 後，
+; 該 helper 只 `memcpy` 了 {len,cap,data} 描述符，沒有對 struct 元素做
+; pointer-ABI 深拷貝（`vecDeepClone` 有這條分支，bufclone 漏了）。
+; 於是 copy 與 base 的元素共享同一塊堆緩衝，兩邊先後 drop 就 double free
+; —— 實測 nodb 的 `sql-parser.tokens []token` 在解構時 trace/BPT trap。
+;
+; 修復內容
+; `vecBufClone` 補上與 `vecDeepClone` 相同的 struct 元素分支：
+; `vecElemStructKey` + `emitStructCloneHelper`，逐元素調用
+; `@__nolang_struct_clone_<elem>`。
+;
+; 預期行為
+; 五個子測試全部 ok=true。
+; 回歸鎖：IR 層斷言見 src/mir/vec_bufclone_struct_elem_test.go
+; （bufclone helper body 必須含 @__nolang_struct_clone_<elem>；
+;   實測官方 v0.4.84 的 bufclone 只有 memcpy，該 Go 測試可直接抓住）。
+; 運行時層：本檔鎖定「拷貝後源/副本互不穿透、無 double free」。
+;
+; 另有一個**獨立的、尚未修復**的缺口已定位但不在本檔範圍：
+; 對非 opted-in struct 的 %vec 字段「普通賦值/局部字面量初始化」
+; （`o.items = items`）目前發出裸 store —— 字段別名源緩衝但不 retain，
+; 而 checker 在源最後一次使用處 free 源緩衝，之後讀字段即 UAF
+; （v0.4.82 / 官方 v0.4.84 / 本修復版三版皆然；`items.len()` 後讀
+; `o.items` 的順序可穩定觸發 SIGTRAP）。修復屬於所有權模型
+; allowlist 分層 / movedVar CFG dataflow 的後續工作。
+
+item {
+    name str
+    value i64
+}
+
+inner {
+    text str
+}
+
+outer {
+    items []inner
+}
+
+; 測試 1：整 vec 拷貝後源與副本各自 drop —— 元素緩衝不得共享
+; ok: 拷貝讀出的元素與源一致、且源在副本仍存活時被重新賦值後副本不受影響才為 true
+test-copy-independent-drop = () (ok bool) {
+    base []item
+    i <- [0..3): {
+        r item
+        r.name = format('item-{i}')
+        r.value = i
+        base.push(r)
+    }
+
+    copy = base
+    ; 重新賦值 base：舊 base 的元素緩衝被釋放，copy 必須持有自己的拷貝
+    base = []item
+
+    e1 = copy[1]: {
+        ok -> it
+
+        -> _
+    }
+    e1.name == 'item-1' -> ok = true
+    e1.value == 1 -> ok = true
+    copy.len() == 3 -> ok = true
+}
+
+; 測試 2：拷貝後改寫副本元素 —— 源元素不受影響
+; ok: copy[0] 變成 {changed, 99} 且 base[0] 仍是 {item-0, 0} 才為 true
+test-copy-mutation-isolated = () (ok bool) {
+    base []item
+    i <- [0..2): {
+        r item
+        r.name = format('item-{i}')
+        r.value = i
+        base.push(r)
+    }
+
+    copy = base
+    alt item
+    alt.name = 'changed'
+    alt.value = 99
+    copy[0]: {
+        ok -> it = alt
+
+        -> _
+    }
+
+    e0 = copy[0]: {
+        ok -> it
+
+        -> _
+    }
+    b0 = base[0]: {
+        ok -> it
+
+        -> _
+    }
+    e0.name == 'changed' -> ok = true
+    e0.value == 99 -> ok = true
+    b0.name == 'item-0' -> ok = true
+    b0.value == 0 -> ok = true
+}
+
+; 測試 3：vec 參數 -> 局部拷貝 -> 返回副本，跨函式邊界仍須深拷貝
+; ok: 原陣列在 caller 端被覆寫後，返回的副本元素保持原值才為 true
+test-copy-across-function = () (ok bool) {
+    src []item
+    i <- [0..2): {
+        r item
+        r.name = format('item-{i}')
+        r.value = i
+        src.push(r)
+    }
+
+    dup = clone-vec(src)
+    alt item
+    alt.name = 'overwritten'
+    alt.value = 77
+    src[0]: {
+        ok -> it = alt
+
+        -> _
+    }
+
+    d0 = dup[0]: {
+        ok -> it
+
+        -> _
+    }
+    d0.name == 'item-0' -> ok = true
+    d0.value == 0 -> ok = true
+    d1 = dup[1]: {
+        ok -> it
+
+        -> _
+    }
+    d1.name == 'item-1' -> ok = true
+}
+
+; 輔助：拷貝傳入的 vec 並原樣返回
+; v: 來源陣列；out: v 的深拷貝
+clone-vec = (v []item) (out []item) {
+    out = v
+}
+
+; 測試 4：循環內反覆整 vec 拷貝（nodb crash 形狀）
+; 每輪 `copy = base` 都會先 drop 上一輪副本再建立新副本；
+; 淺拷貝下這是 100% double free。這裡用 64 輪放大觸發概率。
+; ok: 循環結束後副本資料完整才為 true
+test-copy-in-loop = () (ok bool) {
+    base []item
+    i <- [0..4): {
+        r item
+        r.name = format('item-{i}')
+        r.value = i
+        base.push(r)
+    }
+
+    copy []item
+    n <- [0..64): {
+        copy = base
+        e = copy[n % 4]: {
+            ok -> it
+
+            -> _
+        }
+        m = n % 4
+        e.value == m -> ok = true
+    }
+    copy.len() == 4 -> ok = true
+}
+
+; 另有一個**獨立的、尚未修復**的缺口已定位但不在本檔鎖定：
+; `o.items = items`（對非 opted-in struct 的 %vec 字段「普通賦值」）目前發出
+; 裸 store —— 字段別名源緩衝但不 retain，而 checker 會在源最後一次使用處
+; free 源緩衝，之後讀字段就是 UAF（v0.4.82/官方 v0.4.84/本修復版三版皆然，
+; 最小復現暫存 tmp/clone-bench-probe/fb2.no + vecdeep IR 分析）。
+; 修復屬於所有權模型 allowlist / movedVar CFG dataflow 的後續工作，不在
+; vecBufClone 回歸修復的範圍內。
+
+; 測試 5：struct 字面量字段存儲 owned vec —— 這是 vecBufClone 的觸發路徑
+; （nodb `sql-parser.tokens` crash 形狀）。v0.4.83+ 的 bufclone 只 memcpy
+; 描述符、不深拷貝 struct 元素：字段與源共享元素緩衝，改寫源會穿透到字段，
+; 兩邊先後 drop 就 double free。本測試用「改寫源之後讀字段」把淺拷貝變成
+; 可觀察的輸出差異；IR 層斷言見 src/mir/vec_bufclone_struct_elem_test.go。
+; ok: 字段元素保持存儲時的值、源元素被改寫才為 true
+test-literal-field-store-deep = () (ok bool) {
+    items []inner
+    i <- [0..4): {
+        e inner
+        e.text = format('hello-{i}')
+        items.push(e)
+    }
+
+    o = outer{ items: items }
+
+    alt inner
+    alt.text = 'mutated'
+    items[2]: {
+        ok -> it = alt
+
+        -> _
+    }
+
+    f = o.items[2]: {
+        ok -> it
+
+        -> _
+    }
+    s = items[2]: {
+        ok -> it
+
+        -> _
+    }
+    f.text == 'hello-2' -> ok = true
+    s.text == 'mutated' -> ok = true
+}
+
+ok1 = test-copy-independent-drop()
+print('test-copy-independent-drop: {ok1}')
+
+ok2 = test-copy-mutation-isolated()
+print('test-copy-mutation-isolated: {ok2}')
+
+ok3 = test-copy-across-function()
+print('test-copy-across-function: {ok3}')
+
+ok4 = test-copy-in-loop()
+print('test-copy-in-loop: {ok4}')
+
+ok5 = test-literal-field-store-deep()
+print('test-literal-field-store-deep: {ok5}')
+
+print('all done')
