@@ -82,18 +82,27 @@ func requireAll(t *testing.T, got map[string][]bool, name string, want bool) {
 //     MovesArg must be false so the RHS temporary is still dropped.
 //   - struct field (`outer.p`): codegen DEEP-COPIES via cloneStructFieldLeaves
 //     -> false.
-//   - `%vec` field outside the tier allowlist (`vecbox.v`): codegen
-//     BITWISE-STORES -> true, the historical "consumes" answer, so the field's
-//     buffer is not freed out from under it (the `.keys = with-len(n)` case).
-//
-// The `vecbox.v` arm is the negative control: a predicate that simply returned
-// false everywhere would fix the leak and turn every shared container field
-// into a use-after-free.
+//   - `%vec` field (`vecbox.v`): the answer follows the ownership tier. Under
+//     the UNIVERSAL borrow-read tier (default) the store deep-clones
+//     (emitOwnedLeafFieldStore), so the RHS is NOT consumed (false) — the same
+//     answer an opted-in leaf already gave. With the universal tier disabled
+//     (NOLANG_FIX_VEC_FIELD_OWN=0 shape) the store is the historical bitwise
+//     share, the field really does take ownership, and the answer is true —
+//     the negative control that keeps the predicate from returning false
+//     everywhere.
 func TestSetFieldConsumesRHSFollowsCodegen(t *testing.T) {
+	oldUniversal := vecFieldOwnUniversal
+	defer func() { vecFieldOwnUniversal = oldUniversal }()
+
+	vecFieldOwnUniversal = true
 	got := setFieldDecisions(t, setFieldMovesArgSrc)
 	requireAll(t, got, "name", false) // str leaf, both sites (strbox + inner literal)
 	requireAll(t, got, "p", false)    // struct field: deep-copied
-	requireAll(t, got, "v", true)     // %vec outside the allowlist: shared
+	requireAll(t, got, "v", false)    // %vec under the universal tier: cloned at the store
+
+	vecFieldOwnUniversal = false
+	got = setFieldDecisions(t, setFieldMovesArgSrc)
+	requireAll(t, got, "v", true) // bare-store shape: shared, so consumed
 }
 
 // TestSetFieldConsumesRHSDefaultsToConsumeOnUnknownTarget pins the fallback.
@@ -144,9 +153,17 @@ main = () {
 }
 `
 	old := ownedVecLeafTiers
-	defer func() { ownedVecLeafTiers = old }()
+	oldUniversal := vecFieldOwnUniversal
+	defer func() {
+		ownedVecLeafTiers = old
+		vecFieldOwnUniversal = oldUniversal
+	}()
 
+	// The "gate closed" control needs BOTH gates off: with the universal tier
+	// on, the leaf is managed (cloned at the store) even with an empty
+	// allowlist.
 	ownedVecLeafTiers = nil
+	vecFieldOwnUniversal = false
 	if got := setFieldDecisions(t, src); !got["v"][0] {
 		t.Fatalf("with the tier allowlist empty the %%vec leaf is shared, so it must stay consumed; got %v", got)
 	}

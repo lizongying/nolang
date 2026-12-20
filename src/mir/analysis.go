@@ -2890,12 +2890,31 @@ func (m *Module) insertRetainAfter(block BlockID, after InstID, val ValueID) Ins
 // the read site becomes an owned deep copy, so its own drop destroys the
 // elements and the owner's drop sees rc==1 and destroys its own.
 //
-// Scope is deliberately per-instruction and per-block. A read site is
-// demoted only when the owner's drop and the borrow's release are in the
-// SAME block, with the drop strictly between the retain and the release.
-// Cross-block/cross-path cases stay on the existing path; they are rare in
-// the measured corpus and a future widening must come with its own liveness
-// proof. NOLANG_FIX_BORROW_LIFETIME=0 restores the old behaviour for A/B.
+// Scope is per-instruction, and per-block with ONE widened case. A read site
+// is demoted when the owner's drop sits strictly between the retain and the
+// release on every path:
+//
+//   - SAME block: drop between retain and release (the canonical shape above).
+//   - SAME block, release DOWNSTREAM (NOLANG_FIX_BORROW_LIFETIME widened
+//     2026-12-20): the retain and the owner's drop are in block B, but the
+//     release is not in B at all — the borrow value is live-out of B and its
+//     release lands in a successor. Measured:
+//     tests/mem-safety/vec-field-store-own.no test 2 (`f = o.items[1]` under
+//     the universal borrow-read tier): block 23 emits getfield+retain+drop(o),
+//     the match arms 26/27 release the borrow — o's destructor ran at rc==2,
+//     deep free was skipped by the rc>1 gate, the later release left the
+//     buffer at rc==1 with no owner: the cloned vec AND its five element strs
+//     leaked (LSan, every run). Keeping the read as a borrow cannot work
+//     here: the rc gate cannot tell "another owner will deep-free" from "the
+//     only deep-free owner already ran", so the shared window itself has to
+//     go. The demoted read is an owned copy; its release points (now emits
+//     emitDrop) destroy it once per path, and the owner's drop sees rc==1.
+//     COST: the read site deep-clones the field — O(field size), fired only
+//     where an owner dies under a live borrow. Cross-block cases where the
+//     retain and the owner's drop are in DIFFERENT blocks still stay on the
+//     existing path; widening those needs the same liveness proof for a
+//     drop-placement rewrites, not a read-site demotion.
+//     NOLANG_FIX_BORROW_LIFETIME=0 restores the old behaviour for A/B.
 func (m *Module) demoteOutlivingBorrowReleases(f *Function) {
 	if os.Getenv("NOLANG_FIX_BORROW_LIFETIME") == "0" {
 		return
@@ -2933,6 +2952,19 @@ func (m *Module) demoteOutlivingBorrowReleases(f *Function) {
 	if len(owners) == 0 {
 		return
 	}
+	// liveOut is needed only by the downstream-release case below; compute it
+	// once for the whole function (the same liveOut insertDrops used — the
+	// instruction stream has not changed since: this pass only MARKS).
+	// Liveness returns (liveIn, liveOut) — the blank discards liveIn.
+	_, liveOut := m.Liveness(f)
+	// demotedVals collects every borrow value whose read site was demoted in
+	// ANY block. Every OpRelease of such a value must be marked too, wherever
+	// it sits: the read no longer shares the owner's buffer, so a shallow
+	// @vec_free would free the private copy's block while leaking its
+	// elements — emitDrop (the marked-release lowering) destroys them. This
+	// also closes the multi-path hole in the same-block rule above, where a
+	// second release of the same value in another block used to stay shallow.
+	demotedVals := map[ValueID]bool{}
 	for _, bid := range f.Blocks {
 		blk := m.Block(bid)
 		if blk == nil {
@@ -2970,6 +3002,8 @@ func (m *Module) demoteOutlivingBorrowReleases(f *Function) {
 			if !ok {
 				continue
 			}
+			// Same-block shape: a release of val later in THIS block, with the
+			// owner's drop between the two.
 			for _, rel := range releases[val] {
 				xi, ok := pos[rel.ID]
 				if !ok || xi <= ri {
@@ -2980,6 +3014,7 @@ func (m *Module) demoteOutlivingBorrowReleases(f *Function) {
 						site.inst.DemotedBorrow = true
 						retain.DemotedBorrow = true
 						rel.DemotedBorrow = true
+						demotedVals[val] = true
 						if os.Getenv("NOLANG_MIR_DEMOTE_DEBUG") != "" {
 							fmt.Fprintf(os.Stderr,
 								"borrow-lifetime-demote: %s block=%d value=%d owner=%d field=%q retain=%d drop=%d release=%d\n",
@@ -2988,6 +3023,47 @@ func (m *Module) demoteOutlivingBorrowReleases(f *Function) {
 						break
 					}
 				}
+			}
+			// Downstream-release shape: NO release of val in this block, but
+			// val is live-out — its release lands in a successor, strictly
+			// after any owner drop in this block. Demote so the read becomes a
+			// private copy and the rc gate never sees the borrowed count. (If
+			// a release DID exist in this block before the owner's drop, the
+			// pairing on that path is already balanced and the existing
+			// same-block rule handles the rest; mixing both shapes in one
+			// block is left to the existing rule to keep the proof local.)
+			if len(releases[val]) == 0 && liveOut[bid][val] {
+				for _, di := range drops[site.owner] {
+					if di > ri {
+						site.inst.DemotedBorrow = true
+						retain.DemotedBorrow = true
+						demotedVals[val] = true
+						if os.Getenv("NOLANG_MIR_DEMOTE_DEBUG") != "" {
+							fmt.Fprintf(os.Stderr,
+								"borrow-lifetime-demote(downstream): %s block=%d value=%d owner=%d field=%q retain=%d drop=%d\n",
+								f.Name, bid, val, site.owner, site.inst.Str, retain.ID, di)
+						}
+						break
+					}
+				}
+			}
+		}
+	}
+	if len(demotedVals) == 0 {
+		return
+	}
+	for _, bid := range f.Blocks {
+		blk := m.Block(bid)
+		if blk == nil {
+			continue
+		}
+		for _, iid := range blk.Insts {
+			inst := m.Inst(iid)
+			if inst == nil || inst.Op != OpRelease || len(inst.Args) == 0 || inst.DemotedBorrow {
+				continue
+			}
+			if demotedVals[inst.Args[0]] {
+				inst.DemotedBorrow = true
 			}
 		}
 	}
@@ -3160,23 +3236,42 @@ func spawnArgUseWrites(inst *Inst, v ValueID) bool {
 //     anywhere in the file, and segfaulted 20/20. Reading the retain back makes
 //     the pairing structural: a release exists iff a retain does.
 //
-// There is deliberately no closure over CLONES, but there is one over MOVES.
-// `y = x` with x a borrow stays an OpClone when it is a fresh-variable
-// assignment (rule 1 forbids aliasing it, and lowerDeadSourceCopiesToMoves
-// refuses to turn a borrow source into a move — its `src-is-borrow` counter),
-// and a clone owns its own buffer, so it must NOT be released. But an
-// assignment into an EXISTING slot — the
-// `out = c.data` out-parameter form, which lowers to the two-operand
-// EmitMoveInto encoding `move dst=0 args=[src dst]` — does transfer the
-// reference, and then the release belongs to the destination. Measured: three
-// corpus files (mem-safety/struct-field-{move-test,shallow-copy-bug,uaf-bug}.no)
-// emit `getfield -> retain -> move dst=0 args=[24 23] -> release args=[23]`.
+//   - OUT-PARAM ESCAPE (NOLANG_FIX_OUT_BORROW_ESCAPE). When the move's
+//     destination is a RESULT PARAMETER, the reference does not stay in this
+//     function: the EmitMoveInto store writes it into the caller's slot, so
+//     the +1 the retain took leaves with it. Propagating the release
+//     obligation onto the out param makes the callee spend that +1 at scope
+//     exit — the caller's copy of the descriptor then shares the buffer with
+//     the owner at refcount 1, and the owner's deep free (or the caller's
+//     own drop, whichever runs last-but-one) frees a buffer the other still
+//     points at. Measured: tests/mem-safety/struct-field-move-test.no
+//     (`out = c.data`, `d = extract-data(c)`) crashed with mfm_free
+//     "malloc assertion main_address failed" on stdout redirection, 20/20,
+//     once structs grew destructors (universal borrow-read tier); before
+//     that the same release merely leaked-masked as a missing destructor.
+//     Skipping the propagation leaves the retain unbalanced HERE, but the
+//     reference itself escapes: the caller's drop of its variable consumes
+//     exactly that count, and vecDeepFree's rc>1 shallow-release gate keeps
+//     the shared window safe. Result params are caller-owned (see
+//     checkDropCount), so they are never in wouldDrop and skipping the
+//     propagation cannot turn the release into a deeper OpDrop.
 //
-// That is why this reads moveDst rather than inst.Dst: the EmitMoveInto form
-// carries the destination in Args[1] with no Dst, so reading inst.Dst would
-// silently miss every assignment-shaped move and leak the reference.
+//   - A chain `x -> b -> c` need not be linked in
+//     program order across blocks. It terminates because the set only grows and
+//     is bounded by the number of values.
+//
+// The destination is read with moveDst, not inst.Dst: the EmitMoveInto form
+// (`out = c.data`, two-operand `move dst=0 args=[src dst]`) carries the
+// destination in Args[1] with no Dst, so reading inst.Dst would silently miss
+// every assignment-shaped move.
 func (m *Module) borrowReleaseValues(f *Function, moveSrc map[ValueID]bool) map[ValueID]bool {
 	releaseVals := map[ValueID]bool{}
+	resultParam := map[ValueID]bool{}
+	if outBorrowEscapeFix {
+		for _, p := range f.ResultParams {
+			resultParam[p] = true
+		}
+	}
 	for _, bid := range f.Blocks {
 		blk := m.Block(bid)
 		if blk == nil {
@@ -3210,7 +3305,7 @@ func (m *Module) borrowReleaseValues(f *Function, moveSrc map[ValueID]bool) map[
 					continue
 				}
 				dst := moveDst(inst)
-				if dst <= NoVal || dst == src || releaseVals[dst] {
+				if dst <= NoVal || dst == src || releaseVals[dst] || resultParam[dst] {
 					continue
 				}
 				releaseVals[dst] = true

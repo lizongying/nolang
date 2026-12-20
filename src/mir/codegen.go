@@ -10732,6 +10732,30 @@ func (c *codegen) emitLeafFieldsCloneR(dstSlot, structLT, key string, depth int)
 		fmt.Fprintf(c.sb, "  %s = getelementptr inbounds %s, %s* %s, i32 0, i32 %d\n", g, structLT, structLT, dstSlot, i)
 		v := c.treg("lfv")
 		fmt.Fprintf(c.sb, "  %s = load %s, %s* %s\n", v, fLT, fLT, g)
+		// A %vec leaf on a WHOLE-AGGREGATE copy is RETAINED, not cloned: every
+		// caller of this walk is a bitwise copy site (struct assignment
+		// `d = c`, boxing a struct into an option, a container element store),
+		// and bitwise copy semantics for these fields is documented SHARE —
+		// bigint's `d = c; d.limbs[0] = 9; c.to-str() == '9'` contract
+		// (test-std/src/bigint.no: 「賦值與 copy 不同：共用 limbs」) depends on
+		// the mutation staying visible through the source. Deep-cloning here
+		// broke exactly that (measured: bigint str-eq failed once the universal
+		// borrow-read tier classified bigint's limbs field as an owned leaf).
+		// The retain keeps the share AND makes the two drops safe: the deep
+		// free helpers release the contents only at rc == 1, so the last owner
+		// frees and the earlier ones just decrement — the pre-tier behaviour
+		// of the same program was share + LEAK (no destructor at all).
+		//
+		// The FIELD-STORE path is deliberately NOT this walk: emitSetField goes
+		// through emitOwnedLeafFieldStore, which deep-clones — matching the
+		// owned-`str`-field store semantics.
+		//
+		// @vec_retain is a no-op on cap == 0 / null data (borrowed views), so a
+		// struct carrying a view needs no guard here.
+		if ft != nil && ft.Kind == KindSlice && fLT == "%vec" {
+			fmt.Fprintf(c.sb, "  call void @vec_retain(%s %s)\n", fLT, v)
+			continue
+		}
 		cl := c.treg("lfl")
 		if call := c.ownedLeafCloneCall(cl, v, ft); call != "" {
 			c.sb.WriteString(call)

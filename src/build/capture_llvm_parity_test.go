@@ -3,6 +3,7 @@ package build
 import (
 	"os"
 	"path/filepath"
+	"regexp"
 	"testing"
 
 	"github.com/lizongying/nolang/parser"
@@ -51,11 +52,32 @@ func TestCaptureTracksProduceIdenticalLLVMIR(t *testing.T) {
 		if astTrack == "" || hirTrack == "" {
 			t.Fatalf("[%s] a track produced no LLVM IR; the equality assertion would be vacuous", c.name)
 		}
+		// 專業化 helper 名內嵌 TypeID（`__nolang_vec_bufclone_<TypeID>_<depth>`
+		// 等）。兩條軌各自持有獨立的 intern 表，同一型別的 TypeID 取決於各自
+		// 的 intern 順序——捕獲軌改變了 lowering 順序，於是同一處 std 內的
+		// 字段 store 在兩軌可能拿到 7 vs 8 這樣不同但語義相同的 ID（實測
+		// float-inner：`bufclone_8_0` vs `bufclone_7_0`，helper body 內的元素
+		// LLVM 型別完全一致）。在比較前把專業化後綴正規化：body 中的元素
+		// LLVM 型別仍然 pin 住專業化正確性，ID 數字本身不承載語義。
+		// （universal borrow-read tier 讓 %vec 字段 store 廣泛發射這類
+		// helper，把這個既有的 intern 順序敏感性暴露成了本測試的 flake。）
+		astTrack = normalizeSpecializedHelperIDs(astTrack)
+		hirTrack = normalizeSpecializedHelperIDs(hirTrack)
 		if astTrack != hirTrack {
 			t.Errorf("[%s] LLVM IR differs between the AST-desugar and H0-direct capture tracks "+
 				"(%d vs %d bytes)", c.name, len(astTrack), len(hirTrack))
 		}
 	}
+}
+
+// normalizeSpecializedHelperIDs 把以 TypeID 命名的專業化 helper 後綴正規化為
+// `E`/`E_D`：兩條編譯軌的 intern 表各自獨立，同一型別的 TypeID 可以不同，但
+// helper body 內嵌的元素 LLVM 型別（getelementptr <elemLT>）才是專業化的
+// 實質，跨軌比較只需結構一致。
+var captureHelperIDRe = regexp.MustCompile(`(__nolang_(?:vec_(?:bufclone|clone|free)|chan_free)_)\d+(_\d+)?`)
+
+func normalizeSpecializedHelperIDs(ir string) string {
+	return captureHelperIDRe.ReplaceAllString(ir, "${1}E${2}")
 }
 
 // compileCaptureTrackIR compiles src through the real pipeline under the

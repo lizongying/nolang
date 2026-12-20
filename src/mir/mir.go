@@ -315,6 +315,18 @@ var ownedVecBorrowReadTiers = func() []string {
 	return tiers
 }()
 
+// vecFieldOwnUniversal gates the universal borrow-read tier (see
+// ownedVecBorrowRead). Default ON; NOLANG_FIX_VEC_FIELD_OWN=0 restores the
+// pre-fix bare field store for A/B benchmarking.
+var vecFieldOwnUniversal = os.Getenv("NOLANG_FIX_VEC_FIELD_OWN") != "0"
+
+// outBorrowEscapeFix gates the out-param branch of borrowReleaseValues
+// (analysis.go): a borrow reference moved into a RESULT PARAMETER escapes to
+// the caller, so the callee must not spend the retain's +1 at scope exit.
+// Default ON; NOLANG_FIX_OUT_BORROW_ESCAPE=0 restores the pre-fix
+// release-on-out-param for A/B benchmarking.
+var outBorrowEscapeFix = os.Getenv("NOLANG_FIX_OUT_BORROW_ESCAPE") != "0"
+
 // ownedVecBorrowReadField narrows ownedVecBorrowRead to ONE field: only a
 // %vec leaf keeps the borrow-on-read behaviour. An owned `str` field read is
 // still deep-cloned (isBorrowRead returns false for it), and suppressing that
@@ -338,6 +350,53 @@ func (m *Module) ownedVecBorrowRead(key string) bool {
 		if strings.HasPrefix(nk, prefix) {
 			return true
 		}
+	}
+	// UNIVERSAL BORROW-READ TIER (2026-12-20): every remaining struct's %vec
+	// leaf joins the clone/drop/store walks with FIELD READS kept as borrows.
+	//
+	// The gap this closes is the bare field store: for a struct outside every
+	// tier, `o.items = src` emitted a plain `store %vec` — the field ALIASED
+	// the source's backing buffer while the source kept its own drop. The
+	// source's reassignment (or any drop) then freed a buffer the field still
+	// read: `o.items = local; local = []inner; o.items[3]` SIGTRAP'd inside
+	// vec_retain's rc-header magic check, on v0.4.82, official v0.4.84 and the
+	// fixed tree alike (tests/mem-safety/vec-field-store-own.no).
+	//
+	// Joining the walks makes every path agree by construction, the same
+	// lockstep the tiered rollout relies on:
+	//   - field store  -> emitOwnedLeafFieldStore deep-clones (cap-preserving
+	//     @__nolang_vec_bufclone) and frees the old occupant;
+	//   - struct copy  -> emitLeafFieldsClone / emitStructCloneHelper clone the
+	//     leaf, so a bitwise share never reaches the drop walk;
+	//   - struct drop  -> emitStructDropHelper frees the leaf (the struct now
+	//     exclusively owns a buffer it was handed a copy of);
+	//   - field read   -> UNCHANGED: emitGetField's clone condition and
+	//     isBorrowRead both consult ownedVecBorrowRead(Field), so reads stay
+	//     retain/release borrows with zero read-path cost. This is exactly the
+	//     property the bufio_reader tier was landed for, applied everywhere.
+	//
+	// ownedVecLeafAllowed keys (hashmap_/static_hashmap_/json_) are EXCLUDED:
+	// they keep the FULL contract whose field reads deep-clone
+	// (TestOwnedVecLeafFieldReadIsCloned); flipping them to borrow-read here
+	// would silently change their read semantics.
+	//
+	// The BUILTIN container descriptor keys ("vec"/"str"/"txt" — they ARE in
+	// StructFields as layout metadata) are excluded for a harder reason: their
+	// `data` field registers with the container's own type (`vec.data` is a
+	// `vec`), so under the tier StructOwnedLeafFieldIdxs would report field 2
+	// as an owned %vec leaf — and optStoreBoxedPayloadNoTag's leaf walk would
+	// then GEP field 2 of a BOXED %vec payload (the data-POINTER slot), load a
+	// whole %vec descriptor from it (8 bytes past a 16-byte box) and
+	// vec_clone the garbage: measured SIGSEGV, deterministic, in
+	// tests/mem-safety/async-str-result.no under
+	// NOLANG_OPTION_PAYLOAD_INLINE_THRESHOLD=8. A user struct's vec FIELD and
+	// the vec descriptor ITSELF are different things; the tier is only about
+	// the former.
+	if key == "vec" || key == "str" || key == "txt" {
+		return false
+	}
+	if vecFieldOwnUniversal && !m.ownedVecLeafAllowed(key) {
+		return true
 	}
 	return false
 }

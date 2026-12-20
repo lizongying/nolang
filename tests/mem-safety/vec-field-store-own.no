@@ -1,0 +1,167 @@
+; 非 opted-in struct 的 %vec 字段「普通賦值」必須深拷貝（universal borrow-read tier）
+;
+; 問題描述（v0.4.82 / 官方 v0.4.84 / vecBufClone 修復版皆然）
+; `o.items = src` 之前發出裸 `store %vec` —— 字段別名源緩衝但不 retain/clone，
+; 而源變量仍保有自身的 drop：
+;   - 源被重新賦值（`local = []inner`）→ 舊緩衝被深釋放，字段仍指向它
+;     → 之後讀字段 `vec_retain` 撞 rc-header magic 檢查 → SIGTRAP
+;     （實測 EXIT=133，deterministic）。
+;   - 源是最後一次使用（move）→ 緩衝所有權轉移到字段，但 struct 沒有析構
+;     → 緩衝洩漏。
+;
+; 修復內容
+; ownedVecBorrowRead 新增 universal tier（NOLANG_FIX_VEC_FIELD_OWN=0 還原）：
+; 每個 struct 的 %vec 字段加入 clone/drop/store 遍遍歷（讀路徑保持 borrow）——
+;   - 字段 store → emitOwnedLeafFieldStore 深拷貝（cap-preserving bufclone）
+;     並釋放舊占用者；
+;   - struct 拷貝 → emitLeafFieldsClone / emitStructCloneHelper 深拷貝；
+;   - struct 析構 → emitStructDropHelper 釋放字段（字段獨占自己的拷貝）。
+; 內置容器偽 struct key（"vec"/"str"/"txt"）明確排除：否則
+; optStoreBoxedPayloadNoTag 的葉子遍歷會把 boxed %vec 的 data 指針槽當成
+; %vec 描述符克隆（越界讀 + 垃圾克隆，async-str-result boxed 模式 SIGSEGV）。
+;
+; 預期行為
+; 四個子測試全部 ok=true；ASan gate（scripts/asan_gate.sh）無 UAF/double-free。
+
+item {
+    name str
+    value i64
+}
+
+inner {
+    text str
+}
+
+outer {
+    items []inner
+}
+
+boxi {
+    buf []i64
+}
+
+; 測試 1：store 後源被重新賦值 —— 字段必須持有自己的拷貝（UAF 主形狀）
+test-store-then-reassign = () (ok bool) {
+    local []inner = []
+    i <- [0..8): {
+        e inner
+        e.text = format('hello-{i}')
+        local.push(e)
+    }
+    o outer
+    o.items = local
+    empty []inner = []
+    local = empty
+    ok0 = local.len() == 0
+    f = o.items[3]: {
+        ok -> it
+
+        -> _
+    }
+    f.text == 'hello-3' -> ok = true
+    ok0 -> ok = true
+}
+
+; 測試 2：store 後源保持存活並被改寫 —— 字段不受穿透
+test-store-source-mutate = () (ok bool) {
+    local []inner = []
+    i <- [0..4): {
+        e inner
+        e.text = format('v-{i}')
+        local.push(e)
+    }
+    o outer
+    o.items = local
+    alt inner
+    alt.text = 'mutated'
+    local[1]: {
+        ok -> it = alt
+
+        -> _
+    }
+    f = o.items[1]: {
+        ok -> it
+
+        -> _
+    }
+    s = local[1]: {
+        ok -> it
+
+        -> _
+    }
+    f.text == 'v-1' -> ok = true
+    s.text == 'mutated' -> ok = true
+}
+
+; 測試 3：字段元素是帶 str 的 struct —— 深拷貝必須覆盖元素內部
+test-store-deep-elements = () (ok bool) {
+    local []inner = []
+    i <- [0..3): {
+        e inner
+        e.text = format('deep-{i}')
+        local.push(e)
+    }
+    o outer
+    o.items = local
+    empty2 []inner = []
+    local = empty2
+    f = o.items[2]: {
+        ok -> it
+
+        -> _
+    }
+    f.text == 'deep-2' -> ok = true
+}
+
+; 測試 4：同一字段反復重新賦值 —— 舊占用者每次都被釋放、無洩漏無 double free
+test-store-repeated-reassign = () (ok bool) {
+    o outer
+    i <- [0..50): {
+        local []inner = []
+        j <- [0..4): {
+            e inner
+            e.text = format('r-{i}-{j}')
+            local.push(e)
+        }
+        o.items = local
+        local = []inner
+    }
+    f = o.items[3]: {
+        ok -> it
+
+        -> _
+    }
+    f.text == 'r-49-3' -> ok = true
+}
+
+; 測試 5：[]i64 字段（無堆元素）同一契約
+test-store-scalar-elems = () (ok bool) {
+    b boxi
+    src []i64 = [1, 2, 3]
+    b.buf = src
+    empty []i64 = []
+    src = empty
+    e = b.buf[1]: {
+        ok -> it
+
+        -> _
+    }
+    e == 2 -> ok = true
+}
+
+ok1 = test-store-then-reassign()
+print('test-store-then-reassign: {ok1}')
+
+ok2 = test-store-source-mutate()
+print('test-store-source-mutate: {ok2}')
+
+ok3 = test-store-deep-elements()
+print('test-store-deep-elements: {ok3}')
+
+ok4 = test-store-repeated-reassign()
+print('test-store-repeated-reassign: {ok4}')
+
+ok5 = test-store-scalar-elems()
+print('test-store-scalar-elems: {ok5}')
+
+print('all done')

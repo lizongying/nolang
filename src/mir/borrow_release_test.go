@@ -295,55 +295,46 @@ func TestReleaseIsShallowForNestedElementType(t *testing.T) {
 	}
 }
 
-// TestMovedBorrowReferenceIsReleasedOnTheDestination pins the closure over
-// transferring moves: the obligation follows the descriptor into the slot. The
-// release must name the DESTINATION, not the borrow value — the borrow's
-// reference left with the descriptor, so releasing the source too would give
-// back a reference nobody holds.
-func TestMovedBorrowReferenceIsReleasedOnTheDestination(t *testing.T) {
+// TestMovedBorrowReferenceEscapesViaOutParam pins the closure over
+// transferring moves INTO A RESULT PARAMETER — with the out-param escape rule
+// (outBorrowEscapeFix): the EmitMoveInto store writes the borrowed reference
+// into the CALLER's slot, so the retain's +1 leaves the function with it and
+// the callee must NOT emit any release. Releasing at callee scope exit spent
+// the escaped count: the caller's copy of the descriptor then shared the
+// buffer with the owner at refcount 1, and the owner's deep free (or the
+// caller's own drop) freed a buffer the other still pointed at — measured as
+// tests/mem-safety/struct-field-move-test.no crashing 20/20 under stdout
+// redirection once structs grew destructors.
+//
+// The kill-switch control (outBorrowEscapeFix=false) pins the pre-fix shape:
+// the obligation DID land on the out param, releasing the destination slot's
+// value at the callee's scope exit.
+//
+// For a destination that stays IN the function the original rule still holds —
+// the release belongs to the destination, not the borrow value; but a
+// fresh-variable assignment of a borrow is a CLONE (rule 1), so the only
+// slot-assignment shape that reaches this closure is the out param.
+func TestMovedBorrowReferenceEscapesViaOutParam(t *testing.T) {
+	oldEscape := outBorrowEscapeFix
+	defer func() { outBorrowEscapeFix = oldEscape }()
+
+	outBorrowEscapeFix = true
 	mod := lowerForTest(t, moveIntoSlotSrc)
 	c := opCountsInFunc(t, mod, "extract-data")
 	if c[OpRetain] != 1 {
 		t.Fatalf("expected exactly one retain in extract-data, got %d\n%s", c[OpRetain], mod.DumpAnnotated())
 	}
-	if c[OpRelease] != 1 {
-		t.Errorf("the move did not carry the release to its destination: %d release, %d drop\n%s",
+	if c[OpRelease] != 0 {
+		t.Errorf("the reference escapes via the out param, so the callee must not release it: %d release, %d drop\n%s",
 			c[OpRelease], c[OpDrop], mod.DumpAnnotated())
 	}
 
-	fid, ok := mod.FuncByName["extract-data"]
-	if !ok {
-		t.Fatalf("extract-data not found in the lowered module")
-	}
-	f := mod.Func(fid)
-	if f == nil {
-		t.Fatalf("extract-data (id %d) is not resolvable", fid)
-	}
-	retainV, releaseV := NoVal, NoVal
-	for _, bid := range f.Blocks {
-		blk := mod.Block(bid)
-		if blk == nil {
-			continue
-		}
-		for _, iid := range blk.Insts {
-			inst := mod.Inst(iid)
-			if inst == nil || len(inst.Args) == 0 {
-				continue
-			}
-			switch inst.Op {
-			case OpRetain:
-				retainV = inst.Args[0]
-			case OpRelease:
-				releaseV = inst.Args[0]
-			}
-		}
-	}
-	if retainV == NoVal || releaseV == NoVal {
-		t.Fatalf("retain and release are not both present\n%s", mod.DumpAnnotated())
-	}
-	if retainV == releaseV {
-		t.Errorf("the release still names the borrow value %d; the EmitMoveInto encoding moved the "+
-			"reference to the slot, so the release must name the destination", retainV)
+	outBorrowEscapeFix = false
+	mod = lowerForTest(t, moveIntoSlotSrc)
+	c = opCountsInFunc(t, mod, "extract-data")
+	if c[OpRelease] != 1 {
+		t.Errorf("kill-switch control: the pre-fix shape released the out param at scope exit, got %d release\n%s",
+			c[OpRelease], mod.DumpAnnotated())
 	}
 }
 

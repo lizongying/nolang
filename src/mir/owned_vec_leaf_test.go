@@ -46,11 +46,22 @@ main = () {
 // set to tiers. The allowlist is a package-level gate (see ownedVecLeafTiers),
 // so the test can exercise the landed and the un-landed shape of the same
 // program from one source of truth.
+//
+// The UNIVERSAL borrow-read tier (vecFieldOwnUniversal, see ownedVecBorrowRead)
+// is disabled for the duration: these tests isolate the ALLOWLIST contract
+// (opt-in -> read cloned, un-landed -> bare alias) from the always-on tier that
+// now manages every struct's %vec leaf. The universal tier has its own test
+// (TestUniversalVecBorrowReadTierStoreClonesReadBorrows).
 func emitWithOwnedVecTiers(t *testing.T, src string, tiers []string) string {
 	t.Helper()
 	old := ownedVecLeafTiers
+	oldUniversal := vecFieldOwnUniversal
 	ownedVecLeafTiers = tiers
-	defer func() { ownedVecLeafTiers = old }()
+	vecFieldOwnUniversal = false
+	defer func() {
+		ownedVecLeafTiers = old
+		vecFieldOwnUniversal = oldUniversal
+	}()
 	return mustEmit(t, src)
 }
 
@@ -131,5 +142,66 @@ func TestOwnedVecLeafTiersMatchLandedSet(t *testing.T) {
 		if ownedVecLeafTiers[i] != want[i] {
 			t.Fatalf("ownedVecLeafTiers[%d] = %q, want %q", i, ownedVecLeafTiers[i], want[i])
 		}
+	}
+}
+
+// universalVecFieldStoreSrc is the bare field store that motivated the universal
+// borrow-read tier: `o.items = src` used to emit a plain `store %vec` — the
+// field ALIASED the source's buffer while the source kept its own drop, so the
+// source's reassignment freed a buffer the field still read (SIGTRAP in
+// vec_retain's rc-header magic check; tests/mem-safety/vec-field-store-own.no
+// is the runtime lock). Under the tier the store deep-clones (cap-preserving
+// @__nolang_vec_bufclone) and the struct destructor frees the field's copy.
+const universalVecFieldStoreSrc = `
+inner {
+    text str
+}
+outer {
+    items []inner
+}
+
+go = () {
+    local []inner = []
+    i <- [0..4): {
+        e inner
+        e.text = 'x'
+        local.push(e)
+    }
+    o outer
+    o.items = local
+    local = []inner
+    print(o.items.len())
+}
+go()
+`
+
+// TestUniversalVecBorrowReadTierStoreClonesReadBorrows pins the universal tier's
+// three-sided contract on a struct OUTSIDE every allowlist:
+//
+//   - the field store deep-clones (@__nolang_vec_bufclone), so the field never
+//     aliases a buffer the source still owns and drops;
+//   - the struct destructor deep-frees the field (clone and drop in lockstep —
+//     either half alone leaks or double-frees);
+//   - the FIELD READ stays a borrow: no @__nolang_vec_clone_ read clone may
+//     appear, because cloning every `o.items` read is the read-path regression
+//     the borrow-read tier exists to avoid (the bufio_reader tier's reason).
+func TestUniversalVecBorrowReadTierStoreClonesReadBorrows(t *testing.T) {
+	if !vecFieldOwnUniversal {
+		t.Skip("universal tier disabled by NOLANG_FIX_VEC_FIELD_OWN=0")
+	}
+	ir := mustEmit(t, universalVecFieldStoreSrc)
+	if !strings.Contains(ir, "@__nolang_vec_bufclone_") {
+		t.Fatalf("universal tier: the %%vec field store did not deep-clone the incoming buffer:\n%s", irFunc(ir, "_x25go"))
+	}
+	if !strings.Contains(ir, "define void @__nolang_drop_outer(") {
+		t.Fatalf("universal tier: the struct holding a %%vec field got no destructor — the field's copy would leak:\n%s", ir)
+	}
+	dropBody := irFunc(ir, "__nolang_drop_outer")
+	if !strings.Contains(dropBody, "@__nolang_vec_free_") {
+		t.Fatalf("universal tier: __nolang_drop_outer does not free the %%vec field:\n%s", dropBody)
+	}
+	fn := irFunc(ir, "_x25go")
+	if strings.Contains(fn, "@__nolang_vec_clone_") {
+		t.Fatalf("universal tier: the field READ was routed through a deep clone — reads must stay borrows:\n%s", fn)
 	}
 }
