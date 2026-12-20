@@ -1,52 +1,46 @@
-; match-nil-arm-plain-subject.no — `nil` 臂用在**非 option** 聚合主语上
+; match-nil-arm-plain-subject.no — option 主语上的 nil / ok 臂匹配
 ;
 ; 裸 option 变体关键字（ok / nil / err）只对 `?T` 有意义。主语是普通值时，
-; 语言的定义是「永不匹配」—— `tests/match.no` 的 `n: { err -> …; -> '' }`
-; （n i64）与 `tests/fmt.no` 的 `fixed: { ok -> …; -> … }`（[3]u16）都钉着
-; 这个语义。
+; 语言的定义是「永不匹配」，现在直接报编译错误 [optmism1]；本测试改用真正的
+; ?T 主语，验证 nil / ok 臂各自的正确行为。
 ;
-; 但 `nil` 这一支曾经是**坏的**：ok / err 走 MIR 的 plainVariantPattern 折叠，
-; nil 走 lowerNilLit，后者没标记，于是发出
-;
-;     icmp eq i64 %vec, i64        ; %vec 是 24 字节结构体
-;
-; LLVM 直接 linking failed（`defined with type %vec but expected i64`）。
-; 修复后 nil 与 ok / err 同口径折叠成常量 false，程序正常编译、兜底臂执行。
+; 历史背景：nil 臂曾走 lowerNilLit、与 ok / err 的 plainVariantPattern 不同口径，
+; 对 24 字节结构体主语发出 `icmp eq i64 %vec, i64` 导致 LLVM linking failed。
+; 现在 option 主语走 option tag 比较，不再有 struct-vs-scalar 的 icmp。
 ;
 ; 判据全部走退出码，不依赖 stdout 顺序。
 
-; 1. []byte 主语：nil 臂不触发，兜底臂执行
-b = 'hello world'.bytes()
-p = b.slice(0, 5)
+; 1. []?i64 主语：nil 臂命中（元素为 nil）
+a []?i64 = [nil, ok(1)]
 hit = 0
-hit = p: {
+hit = a[0]: {
     nil -> 1
 
     -> 2
 }
-hit != 2 -> exit(1)
+hit != 1 -> exit(1)
 
-; 2. ok 臂同样不触发（这是既有的 plainVariantPattern 路径，一起钉住）
+; 2. ok 臂命中（元素为 ok）
 hit2 = 0
-hit2 = p: {
+hit2 = a[1]: {
     ok -> 1
 
     -> 2
 }
-hit2 != 2 -> exit(2)
+hit2 != 1 -> exit(2)
 
-; 3. 非空 vec 也不会因为「载荷非零」而被误判成匹配
-q = 'abc'.bytes()
+; 3. 非空 owning 载荷的 option（?str）也不会因「载荷非零」被误判：nil 臂不命中
+b ?str = ok('hello')
 hit3 = 0
-hit3 = q: {
+hit3 = b: {
     nil -> 1
 
     -> 2
 }
 hit3 != 2 -> exit(3)
 
-; 4. 标量主语保持既有语义：`x == nil` 就是 `x == 0`（legacy，不改）
-z = 0
+; 4. 标量 option 的 nil 臂：nil 值命中
+z ?i64 = nil
 hit4 = 0
 hit4 = z: {
     nil -> 1

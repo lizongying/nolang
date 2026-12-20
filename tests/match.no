@@ -11,7 +11,7 @@
 ; 測試 match
 ...
 test-match = () {
-    n = 42
+    n ?i64 = 42
     result = n: {
         err -> 'err'
 
@@ -473,7 +473,7 @@ print('place-write-value-match: all ok')
 ; 簡化測試 - 用空格
 ...
 test1 = () {
-    n = 42
+    n ?i64 = 42
     r = n: {
         err -> 'err'
 
@@ -487,7 +487,7 @@ test1()
 ; 簡化測試
 ...
 test1__1 = () {
-    n = 42
+    n ?i64 = 42
     r = n: {
         err -> 'err'
 

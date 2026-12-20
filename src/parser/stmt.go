@@ -2113,7 +2113,7 @@ func (p *Parser) parseStandaloneBody(tok lexer.Token) *BlockStatement {
 	if p.currentToken.Type == lexer.RETURN || p.currentToken.Type == lexer.BREAK ||
 		p.currentToken.Type == lexer.CONTINUE || p.currentToken.Type == lexer.MUL ||
 		p.currentToken.Type == lexer.STAR_STAR ||
-		(p.currentToken.Type == lexer.IDENT &&
+		((p.currentToken.Type == lexer.IDENT || p.currentToken.Type == lexer.UNDERSCORE) &&
 			(p.peekToken.Type == lexer.ASSIGN || p.peekToken.Type == lexer.COMMA ||
 				// `cond -> x ?= rhs` 的 ?= 是**語句**運算子，parseExpression 不處理
 				// bare IDENT 的 ?=。漏了這一支時 AST 會裂成 `x` / `nil` / `rhs`

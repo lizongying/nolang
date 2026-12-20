@@ -1,6 +1,8 @@
 package checker
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -121,5 +123,59 @@ func TestModulePrefixMultiReturnStdFallback(t *testing.T) {
 	result := lookupReturnCount(callExpr, sigs, varTypes)
 	if result < 0 {
 		t.Fatalf("lookupReturnCount for fs.read-str (std) = %d, want >= 0", result)
+	}
+}
+
+// TestWholeModuleImportCollidingNameMultiReturn pins the cross-module
+// whole-module-import case (`# tmp/lib/mod` + `mod.connect()`). The user
+// function name `connect` collides with std's `.connect` method signatures;
+// previously the module's own signature was never collected, so
+// lookupReturnCount fell through to a suffix match over std methods and
+// reported "returns 1 value(s) but 2 target(s) provided".
+func TestWholeModuleImportCollidingNameMultiReturn(t *testing.T) {
+	ws := t.TempDir()
+	write := func(rel, content string) {
+		t.Helper()
+		p := filepath.Join(ws, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("workspace.noml", "{\n  test: '.'\n}\n")
+	write("tmp/lib/mod.no", "connect = () (out i64, message str) {\n    out = 1\n    message = 'ok'\n}\n")
+
+	cases := []struct {
+		name       string
+		importLine string
+		call       string
+		targets    string
+		wantErr    string
+	}{
+		{"module prefix", "# tmp/lib/mod\n", "mod.connect()", "code, message", ""},
+		{"module alias", "# tmp/lib/mod bl\n", "bl.connect()", "code, message", ""},
+		{"wrong target count", "# tmp/lib/mod\n", "mod.connect()", "code, message, extra", "returns 2 value(s) but 3 target(s)"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			src := tc.importLine + "\nmain-fn = () {\n    " + tc.targets + " = " + tc.call +
+				"\n    print(code.to-str())\n    print(message)\n}\n\nmain-fn()\n"
+			prog := mustParse(t, src)
+			var got string
+			for _, r := range ValidateFuncArgs(prog, ws) {
+				t.Logf("L%d:C%d %s", r.Line, r.Column, r.Message)
+				if strings.Contains(r.Message, "value(s) but") && strings.Contains(r.Message, "target(s)") {
+					got = r.Message
+				}
+			}
+			if tc.wantErr == "" && got != "" {
+				t.Fatalf("unexpected return count error: %s", got)
+			}
+			if tc.wantErr != "" && !strings.Contains(got, tc.wantErr) {
+				t.Fatalf("expected return count error containing %q, got %q", tc.wantErr, got)
+			}
+		})
 	}
 }

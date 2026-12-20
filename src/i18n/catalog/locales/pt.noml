@@ -869,6 +869,7 @@ Compilador Zig não detectado
   'ol0l3ova': 'tipo \'%s\' não encontrado; quis dizer \'%s.%s\'?'
   'ol21t36r': '  no run --js --js-runtime bun main.no     idem com bun (node, bun, deno, ...)'
   'onpn7zgb': 'o divisor de uma divisão ou módulo inteiro é a constante literal 0, o que é comportamento indefinido em LLVM (sdiv/srem por zero) e produz resultados imprevisíveis. Adicione uma verificação de zero em tempo de execução, ou faça a função retornar a falha como option.'
+  'optmism1': 'padrões de option (ok/nil/err) exigem um sujeito do tipo option, mas \'%s\' tem o tipo \'%s\' — um valor simples nunca pode ser ok/nil/err. Declare o sujeito como ?T (p. ex. ?i64) se a operação puder falhar, ou faça match com valores simples'
   'optxarm1': 'braço \'->\' inalcançável: uma option tem apenas estes estados (%s) e todos já foram tratados, então o braço catch-all \'->\' nunca pode ser tomado — remova-o'
   'oraub2m9': '`%s %s= %s` não é suportado: uma leitura de índice retorna uma option (nil quando fora do intervalo), então uma atribuição composta avaliaria o índice duas vezes e descartaria a falha'
   'orjs902d': '\'switch/case/default\' está obsoleto, use \'x: { 1-> ... }\' em vez disso'

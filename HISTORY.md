@@ -1,5 +1,15 @@
 # 更新日誌
 
+## v0.4.81
+
+- feat(checker): reject option patterns on plain match subjects with optmism1
+- fix(checker): report impossible ok arms on ?no subjects with n0val003
+- fix(checker): suppress misleading arm-type conflicts when n0val003 fires
+- test(checker): cover plain-subject option patterns, ?no ok arms, and diagnostic de-duplication
+- chore(i18n): add the optmism1 diagnostic to all ten locales
+- test(std): annotate the vec.first result as an option in test-std coverage
+- test(checker): update match and option fixtures to use real option subjects
+
 ## v0.4.80
 
 - perf(compiler): cut frontend compile time by caching side tables and name scans

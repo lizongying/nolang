@@ -869,6 +869,7 @@ Zig-Compiler nicht erkannt
   'ol0l3ova': 'Typ \'%s\' nicht gefunden; meinten Sie \'%s.%s\'?'
   'ol21t36r': '  no run --js --js-runtime bun main.no     ebenso, aber mit bun (node, bun, deno, ...)'
   'onpn7zgb': 'der Divisor einer Ganzzahl-Division oder eines Modulo ist die Literal-Konstante 0, was in LLVM undefiniertes Verhalten ist (sdiv/srem durch null) und unvorhersehbare Ergebnisse erzeugt. Fügen Sie eine Laufzeit-Nullprüfung hinzu, oder lassen Sie die Funktion den Fehler als option zurückgeben.'
+  'optmism1': 'option-Muster (ok/nil/err) erfordern ein option-Subjekt, aber \'%s\' hat den Typ \'%s\' — ein einfacher Wert kann niemals ok/nil/err sein. Deklariere das Subjekt als ?T (z. B. ?i64), wenn die Operation fehlschlagen kann, oder matche auf einfache Werte'
   'optxarm1': 'unerreichbarer \'->\'-Zweig: eine option hat nur diese Zustände (%s), und alle sind bereits behandelt; der \'->\'-Auffangzweig kann nie genommen werden — entfernen Sie ihn'
   'oraub2m9': '`%s %s= %s` wird nicht unterstützt: ein Index-Lesevorgang gibt ein option zurück (nil außerhalb des Bereichs), daher würde eine zusammengesetzte Zuweisung den Index zweimal auswerten und den Fehler verwerfen'
   'orjs902d': '\'switch/case/default\' ist veraltet, verwenden Sie stattdessen \'x: { 1-> ... }\''

@@ -237,11 +237,16 @@ os[2]: {
     err -> exit(22)
 }
 
-; 4. 迭代變數形式必須與下標形式等價
+; 4. 迭代變數形式：迭代 ?str 元素並逐個解包（只讀，place-write 由下標形式覆蓋）
 oi []?str = [ok('ab'), nil, ok('cd')]
 x <- oi: {
-    x: {
-        ok -> it = it + '!'
+    v ?str = x
+    v: {
+        ok -> {
+            v != 'ab' -> {
+                v != 'cd' -> exit(29)
+            }
+        }
 
         -> {
         }

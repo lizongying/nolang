@@ -867,6 +867,7 @@ Zig compiler not detected
   'ol0l3ova': 'type \'%s\' not found; did you mean \'%s.%s\'?'
   'ol21t36r': '  no run --js --js-runtime bun main.no     same, with bun (node, bun, deno, ...)'
   'onpn7zgb': 'the divisor of an integer division or modulo is the literal constant 0, which is undefined behaviour in LLVM (sdiv/srem by zero) and produces unpredictable results. Add a runtime zero check, or have the function return the failure as an option.'
+  'optmism1': 'option patterns (ok/nil/err) require an option subject, but \'%s\' has type \'%s\' - a plain value can never be ok/nil/err. Declare the subject as ?T (e.g. ?i64) when the operation may fail, or match on plain values instead'
   'optxarm1': 'unreachable \'->\' arm: an option has only these states (%s) and all are already handled, so the \'->\' catch-all branch can never be taken — remove it'
   'oraub2m9': '`%s %s= %s` is not supported: an index read returns an option (nil when out of range), so a compound assignment would evaluate the index twice and discard the failure'
   'orjs902d': '\'switch/case/default\' is deprecated, use \'x: { 1-> ... }\' instead'

@@ -872,6 +872,7 @@ compilador Zig no detectado
   'ol0l3ova': 'tipo “%s” no encontrado; ¿quiso decir “%s.%s”?'
   'ol21t36r': '  no run --js --js-runtime bun main.no     igual pero con bun (node, bun, deno, ...)'
   'onpn7zgb': 'el divisor de una división entera o módulo es la constante literal 0, lo cual es comportamiento indefinido en LLVM (sdiv/srem por cero) y produce resultados impredecibles. Añade una comprobación de cero en tiempo de ejecución, o haz que la función devuelva el fallo como option.'
+  'optmism1': 'los patrones de option (ok/nil/err) requieren un sujeto de tipo option, pero \'%s\' es de tipo \'%s\' — un valor normal nunca puede ser ok/nil/err. Declara el sujeto como ?T (p. ej. ?i64) si la operación puede fallar, o compara con valores normales'
   'optxarm1': 'rama \'->\' inalcanzable: una option solo tiene estos estados (%s) y todos ya están tratados, así que la rama catch-all \'->\' nunca puede tomarse — elimínala'
   'oraub2m9': '`%s %s= %s` no está soportado: una lectura de índice devuelve una option (nil si está fuera de rango), así que una asignación compuesta evaluaría el índice dos veces y descartaría el fallo'
   'orjs902d': '\'switch/case/default\' está obsoleto, usa \'x: { 1-> ... }\' en su lugar'

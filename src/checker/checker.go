@@ -1264,7 +1264,49 @@ func runTypesCore(program *parser.Program, view *THIRView) []ValidateResult {
 	// 不能當變數 / 參數 / 回傳 / 欄位的值型別；`?no` 也只能賦 nil 與 err。
 	results = append(results, ValidateNoType(program)...)
 
+	// option 專屬臂（ok/nil/err）要求主體靜態型別是 `?T`：plain 主體的 ok 臂
+	// 恆 false，過去被靜默跳過（nossh B1 踩坑），現在報型別不符。
+	results = append(results, ValidateOptionPatternOnPlainSubject(program)...)
+
+	// 收斂：n0val003（`?no` 主體的 ok 臂）已精準報告該處錯誤，其 ok 臂解包出的
+	// `no` 再參與臂型別統一會產生誤導性的 kv3rm9ws「no vs bool」——同一處錯誤
+	// 報兩條。这里按被 n0val003 標記的 match 主語位置移除對應的 kv3rm9ws。
+	// 只有 n0val003 實際命中（結果中有其 TraceID）時才收斂，避免誤傷其他
+	// 真正需要 kv3rm9ws 的臂型別衝突。
+	n0val003Fired := false
+	for _, r := range results {
+		if r.TraceID == noTypeOkArmTraceID {
+			n0val003Fired = true
+			break
+		}
+	}
+	if n0val003Fired {
+		suppress := map[string]bool{}
+		for sm := range noTypeOkArmMatches(program) {
+			if sm.Matched == nil {
+				continue
+			}
+			pos := sm.Matched.Pos()
+			suppress[diagPosKey(pos.Line, pos.Column)] = true
+		}
+		if len(suppress) > 0 {
+			kept := results[:0]
+			for _, r := range results {
+				if r.TraceID == "kv3rm9ws" && suppress[diagPosKey(r.Line, r.Column)] {
+					continue
+				}
+				kept = append(kept, r)
+			}
+			results = kept
+		}
+	}
+
 	return results
+}
+
+// diagPosKey 把一條診斷的位置歸一成字串鍵，供收斂去重比對。
+func diagPosKey(line, column int) string {
+	return strconv.Itoa(line) + ":" + strconv.Itoa(column)
 }
 func ValidateUnionTypes(program *parser.Program) (map[string]*parser.TypeAlias, []ValidateResult) {
 	aliases := make(map[string]*parser.TypeAlias)

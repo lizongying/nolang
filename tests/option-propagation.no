@@ -122,13 +122,9 @@ t-err-msg = () {
 probe = (o ?i64) (out ?str) {
     out = 'start'
     n ?= o
-    n: {
-        ok -> out = 'got'
 
-        nil -> out = 'nil'
-
-        err -> out = 'err'
-    }
+    ; `?=` 已在 nil/err 时把 tag 传播到 out 并返回；走到这里 n 必为 ok
+    out = 'got'
 }
 
 str-of = (o ?str) (r str) {

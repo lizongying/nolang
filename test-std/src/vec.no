@@ -89,7 +89,7 @@ t-first-last = () {
     runner.is-true(ok2, 'last == 7')
     e []i64 = with-cap(0)
     is-nil1 = false
-    f2 = e.first()
+    f2 ?i64 = e.first()
     is-nil1 = f2: {
         nil -> true
 

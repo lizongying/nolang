@@ -875,6 +875,7 @@ compilateur Zig non détecté
   'ol0l3ova': 'type “%s” introuvable ; vouliez-vous “%s.%s” ?'
   'ol21t36r': '  no run --js --js-runtime bun main.no     idem avec bun (node, bun, deno, ...)'
   'onpn7zgb': 'le diviseur d’une division entière ou d’un modulo est la constante littérale 0, ce qui est un comportement indéfini en LLVM (sdiv/srem par zéro) et produit des résultats imprévisibles. Ajoutez une vérification de zéro à l’exécution, ou faites retourner l’échec à la fonction sous forme d’option.'
+  'optmism1': 'les motifs option (ok/nil/err) nécessitent un sujet de type option, mais \'%s\' est de type \'%s\' — une valeur simple ne peut jamais être ok/nil/err. Déclarez le sujet comme ?T (p. ex. ?i64) si l\'opération peut échouer, ou effectuez un match sur des valeurs simples'
   'optxarm1': 'branche \'->\' inatteignable : une option n’a que ces états (%s) et ils sont tous déjà gérés, la branche attrape-tout \'->\' ne peut donc jamais être prise — supprimez-la'
   'oraub2m9': '`%s %s= %s` n’est pas pris en charge : une lecture d’index renvoie une option (nil hors limites), donc une affectation composée évaluerait l’index deux fois et perdrait l’échec'
   'orjs902d': '« switch/case/default » est obsolète, utilisez « x: { 1-> ... } » à la place'

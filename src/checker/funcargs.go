@@ -383,24 +383,57 @@ func runFuncArgsCore(program *parser.Program, rootDir string, view *THIRView) []
 		pkg, _ := pkg.LoadPackage(rootDir)
 		for _, stmt := range program.Statements {
 			use, ok := stmt.(*parser.UseStatement)
-			if !ok || use.Function == "" {
+			if !ok {
 				continue
 			}
-			funcName := use.Function
-			if use.Alias != "" {
-				funcName = use.Alias
+			if use.Function != "" {
+				funcName := use.Function
+				if use.Alias != "" {
+					funcName = use.Alias
+				}
+				if _, exists := sigs[funcName]; exists {
+					continue // already defined locally or via another import
+				}
+				modProg := resolveUseModule(use, pkg, rootDir)
+				if modProg == nil {
+					continue
+				}
+				for _, ms := range modProg.Statements {
+					if fd, ok := ms.(*parser.FunctionDefinition); ok && fd.Name == use.Function {
+						sigs[funcName] = funcSigFromDef(fd)
+						break
+					}
+				}
+				continue
 			}
-			if _, exists := sigs[funcName]; exists {
-				continue // already defined locally or via another import
+			// Whole-module import (`# path` / `# path alias`): top-level
+			// functions are called as module.fn (or alias.fn). Register them
+			// under that qualified key so lookupReturnCount resolves the real
+			// return count instead of falling through to a same-named std
+			// signature (e.g. a user `connect` colliding with std `.connect`).
+			// std modules keep their pre-baked signature table, so skip them.
+			if use.Path == "std" || strings.HasPrefix(use.Path, "std/") {
+				continue
+			}
+			prefix := moduleShortName(use.Path)
+			if alias := use.ModuleAlias(); alias != "" {
+				prefix = alias
+			}
+			if prefix == "" {
+				continue
 			}
 			modProg := resolveUseModule(use, pkg, rootDir)
 			if modProg == nil {
 				continue
 			}
 			for _, ms := range modProg.Statements {
-				if fd, ok := ms.(*parser.FunctionDefinition); ok && fd.Name == use.Function {
-					sigs[funcName] = funcSigFromDef(fd)
-					break
+				fd, ok := ms.(*parser.FunctionDefinition)
+				if !ok || fd.IsMethodDef || strings.Contains(fd.Name, ".") {
+					continue
+				}
+				key := prefix + "." + fd.Name
+				if _, exists := sigs[key]; !exists {
+					sigs[key] = funcSigFromDef(fd)
 				}
 			}
 		}
@@ -534,6 +567,19 @@ func resolveModuleFilePath(use *parser.UseStatement, p *pkg.Package, rootDir str
 	// 普通目錄，找不到 test/assert.no 就報錯，完全看不到 lib.no 的映射。
 	if resolved := ResolvePackageExport(path, wsRoot); resolved != "" {
 		return resolved
+	}
+	// 工作區根相對路徑（與 build 的 resolveUse 同口徑）：
+	// `# tmp/dir/mod` → <wsRoot>/tmp/dir/mod.no。
+	if wsRoot != "" {
+		modulePath := pkg.ResolveToWorkspaceRoot(wsRoot, path)
+		if modulePath != "" {
+			if !strings.HasSuffix(modulePath, ".no") {
+				modulePath += ".no"
+			}
+			if _, err := os.Stat(modulePath); err == nil {
+				return modulePath
+			}
+		}
 	}
 	return ""
 }
@@ -3689,6 +3735,14 @@ func lookupReturnCount(callExpr *parser.CallExpression, sigs map[string]*funcSig
 				}
 				if n, ok := lookupMethod(fullName, methodName); ok {
 					return n
+				}
+				// A module namespace is not an untyped receiver: its call
+				// targets are free functions, never methods matched only by
+				// name suffix. Without this guard a user module function named
+				// `connect` picked up std's `.connect` method arity and
+				// triggered a false rfzrw1nh.
+				if validationModuleNames[recv.Value] {
+					return -1
 				}
 				return lookupMethodBySuffix()
 			}

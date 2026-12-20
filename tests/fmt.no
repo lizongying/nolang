@@ -31,8 +31,8 @@ grade = n: {
     -> 'invalid'
 }
 
-; 5. Match with raw condition pattern
-sign = fixed: {
+; 5. Match on an option subject (safe index returns ?u16)
+sign = fixed[0]: {
     ok -> 'positive'
 
     -> 'zero'

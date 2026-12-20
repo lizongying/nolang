@@ -869,6 +869,7 @@ and left unchanged. -fix does not apply to them.
   'ol0l3ova': '找不到型別 “%s”；是否想寫 “%s.%s”?'
   'ol21t36r': '  no run --js --js-runtime bun main.no     同上，改用 bun（node、bun、deno……）'
   'onpn7zgb': '整數除法 / 取模的除數是字面常數 0，會觸發 LLVM 未定義行為（sdiv/srem 除以零），產生不可預測的結果。請改以執行時期零檢查，或讓函式以 option 回傳錯誤。'
+  'optmism1': 'option 模式（ok/nil/err）要求主體是 option 類型，但 \'%s\' 的類型是 \'%s\' —— 普通值不可能是 ok/nil/err。如果操作可能失敗，請把主體宣告為 ?T（例如 ?i64），或改為匹配普通值'
   'optxarm1': '不可達的 \'->\' 分支：option 只有這些狀態（%s）且已全部顯式處理，\'->\' 兜底分支不可能被走到 —— 請刪除它'
   'oraub2m9': '`%s %s= %s` 不支援：下標讀取回傳 option（越界為 nil），複合賦值會重複求值下標並丟棄失敗'
   'orjs902d': '\'switch/case/default\' 已廢棄，請改用 \'x: { 1-> ... }\''

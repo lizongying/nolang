@@ -17,7 +17,7 @@ mb-test1 = () {
 
 ; from match-2.no — err 臂不命中，落 catch-all 得 ''
 m2-test-match = () {
-    n = 42
+    n ?i64 = 42
     result = n: {
         err -> 'err'
 
@@ -28,7 +28,7 @@ m2-test-match = () {
 
 ; from simple-match2.no — 同形簡化
 s2-test1 = () {
-    n = 42
+    n ?i64 = 42
     r = n: {
         err -> 'err'
 
