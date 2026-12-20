@@ -2370,16 +2370,6 @@ code: 錯誤碼（code 列舉值）
 msg: 人類可讀的錯誤說明文字
 file / line / col: 錯誤發生處（編譯器會在建構點自動注入；手動建構時留空字串與 0）
 `
-  'err.format': `
-將錯誤格式化為完整資訊字串
-回傳 s: 'code.<變體名>: <msg>'，有位置資訊時附加 ' at <file>:<line>:<col>'
-用法：
-s = err.new('disk full', code.io).format()   ; => 'code.io: disk full'
-e = err('no such file', code.not-found)      ; 位置由編譯器注入
-t = e.format()                               ; => 'code.not-found: no such file at main.no:12:3'
-只要純訊息請用 err.msg()，只要錯誤碼請用 err.code()
-
-`
   'err.from-errno': `
 從 C errno 建立錯誤
 errno: C 標準錯誤碼（如 13 = EACCES）

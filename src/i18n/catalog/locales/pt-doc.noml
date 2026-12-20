@@ -2918,15 +2918,6 @@ code: código de erro (valor da enumeração code)
 msg: texto de descrição de erro legível por humanos
 file / line / col: local onde o erro ocorreu (injetado automaticamente pelo compilador no ponto de construção; deixe string vazia e 0 ao construir manualmente)
 `
-  'err.format': `
-exibe o erro como uma string de informação completa
-Retorna s: 'code.<variante>: <msg>', com ' at <file>:<line>:<col>' acrescentado quando uma posição é conhecida
-uso:
-s = err.new('disk full', code.io).format()   ; => 'code.io: disk full'
-e = err('no such file', code.not-found)      ; o compilador injeta a posição
-t = e.format()                               ; => 'code.not-found: no such file at main.no:12:3'
-Use err.msg() para a mensagem nua, err.code() apenas para o código
-`
   'err.from-errno': `
 constrói um erro a partir de um errno C
 errno: um código de erro C padrão (por ex. 13 = EACCES)

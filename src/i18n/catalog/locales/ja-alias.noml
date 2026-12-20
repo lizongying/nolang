@@ -405,7 +405,6 @@
   'err._errno-to-code': ['errnotoコード', 'etc', 'ek']
   'err.code': ['コード', 'c', 'k']
   'err.code.to-name': ['nameへ変換', 'tn', 'nhh']
-  'err.format': ['フォーマット', 'f', 'f']
   'err.from-errno': ['errnoから変換', 'fe', 'ekh']
   'err.is': ['是否', 'i', 'kh']
   'err.msg': ['msg', 'm', 'm']

@@ -405,7 +405,6 @@
   'err._errno-to-code': ['errno-to-code', 'etc', 'etc']
   'err.code': ['código', 'c', 'c']
   'err.code.to-name': ['conversión a name', 'tn', 'can']
-  'err.format': ['formatear', 'f', 'f']
   'err.from-errno': ['conversión desde errno', 'fe', 'cde']
   'err.is': ['es', 'i', 'e']
   'err.msg': ['msg', 'm', 'm']

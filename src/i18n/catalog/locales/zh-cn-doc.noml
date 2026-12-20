@@ -2303,15 +2303,6 @@ code: 错误码（code 枚举值）
 msg: 人类可读的错误描述文本
 file / line / col: 错误发生位置（编译器在构造点自动注入；手动构造时留空字符串和 0）
 `
-  'err.format': `
-将错误格式化为完整信息字符串
-返回 s: 'code.<变体名>: <msg>'，有位置信息时附加 ' at <file>:<line>:<col>'
-用法：
-s = err.new('disk full', code.io).format()   ; => 'code.io: disk full'
-e = err('no such file', code.not-found)      ; 位置由编译器注入
-t = e.format()                               ; => 'code.not-found: no such file at main.no:12:3'
-只要纯消息请用 err.msg()，只要错误码请用 err.code()
-`
   'err.from-errno': `
 从 C errno 建立错误
 errno: C 标准错误码（如 13 = EACCES）

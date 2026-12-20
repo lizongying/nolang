@@ -2912,15 +2912,6 @@ code: error code (code enum value)
 msg: human-readable error description text
 file / line / col: location where the error occurred (auto-injected by the compiler at the construction point; leave empty string and 0 when constructing manually)
 `
-  'err.format': `
-renders the error as a full information string
-returns s: 'code.<variant>: <msg>', with ' at <file>:<line>:<col>' appended when a position is known
-usage:
-s = err.new('disk full', code.io).format()   ; => 'code.io: disk full'
-e = err('no such file', code.not-found)      ; the compiler injects the position
-t = e.format()                               ; => 'code.not-found: no such file at main.no:12:3'
-Use err.msg() for the bare message, err.code() for the code alone
-`
   'err.from-errno': `
 builds an error from a C errno
 errno: a standard C error code (e.g. 13 = EACCES)

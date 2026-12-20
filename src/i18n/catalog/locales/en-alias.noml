@@ -403,7 +403,6 @@
   'err._errno-to-code': ['_errno-to-code', 'etc', 'etc']
   'err.code': ['Returns the error code', 'c', 'rtec']
   'err.code.to-name': ['Returns the variant name', 'tn', 'rtvn']
-  'err.format': ['Renders the error as a full', 'f', 'rteaaf']
   'err.from-errno': ['Builds an error from a C errno', 'fe', 'baeface']
   'err.is': ['Tests whether the error code matches', 'i', 'twtecm']
   'err.msg': ['Returns the error message', 'm', 'rtem']

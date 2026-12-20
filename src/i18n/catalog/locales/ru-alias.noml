@@ -405,7 +405,6 @@
   'err._errno-to-code': ['_errno-to-код', 'etc', 'etk']
   'err.code': ['Возвращает код ошибки', 'c', 'vko']
   'err.code.to-name': ['Возвращает имя варианта', 'tn', 'viv']
-  'err.format': ['Отображает ошибку как полную', 'f', 'ookp']
   'err.from-errno': ['Создаёт ошибку из C errno', 'fe', 'soice']
   'err.is': ['Проверяет, совпадает ли код ошибки', 'i', 'pslko']
   'err.msg': ['Возвращает сообщение об ошибке', 'm', 'vsoo']

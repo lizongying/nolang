@@ -1,5 +1,9 @@
 # 更新日誌
 
+## v0.4.84
+
+- fix(i18n): regenerate stale en-doc/en-alias catalogs and drop the orphaned err.format anchor from all 10 locale catalogs, restoring the make test catalog gate
+
 ## v0.4.83
 
 - fix(mir): keep the option scrutinee's drop when match arms peel on ok/err but bind the whole option on nil, suppressing only the whole-option alias copy's drop to avoid a double free

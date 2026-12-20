@@ -405,7 +405,6 @@
   'err._errno-to-code': ['_errno-to-code', 'etc', 'etc']
   'err.code': ['Gibt den Fehlercode zurück', 'c', 'gdfz']
   'err.code.to-name': ['Gibt den Variantennamen zurück', 'tn', 'gdvz']
-  'err.format': ['Stellt den Fehler als vollständige dar', 'f', 'sdfavd']
   'err.from-errno': ['Erstellt einen Fehler aus einem C-errno', 'fe', 'eefaece']
   'err.is': ['Testet, ob der Fehlercode übereinstimmt', 'i', 'todfu']
   'err.msg': ['Gibt die Fehlermeldung zurück', 'm', 'gdfz']

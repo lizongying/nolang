@@ -405,7 +405,6 @@
   'err._errno-to-code': ['_errno-to-código', 'etc', 'etc']
   'err.code': ['Retorna o código do erro', 'c', 'rocde']
   'err.code.to-name': ['Retorna o nome da variante', 'tn', 'rondv']
-  'err.format': ['Representa o erro como um completo', 'f', 'roecuc']
   'err.from-errno': ['Constrói um erro a partir de um errno C', 'fe', 'cueapduec']
   'err.is': ['Testa se o código do erro casa', 'i', 'tsocdec']
   'err.msg': ['Retorna a mensagem de erro', 'm', 'ramde']

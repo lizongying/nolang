@@ -405,7 +405,6 @@
   'err._errno-to-code': ['에러번호 to 코드', 'etc', 'rbhtkd']
   'err.code': ['코드', 'c', 'kd']
   'err.code.to-name': ['name 변환', 'tn', 'nbh']
-  'err.format': ['포맷', 'f', 'pm']
   'err.from-errno': ['errno에서 변환', 'fe', 'esbh']
   'err.is': ['여부', 'i', 'b']
   'err.msg': ['msg', 'm', 'm']

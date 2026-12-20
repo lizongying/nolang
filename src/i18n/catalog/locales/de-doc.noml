@@ -2918,15 +2918,6 @@ code: Fehlercode (code-Enum-Wert)
 msg: menschenlesbarer Fehlerbeschreibungstext
 file / line / col: Ort, an dem der Fehler auftrat (vom Compiler an der Konstruktionsstelle automatisch eingefügt; beim manuellen Erstellen leere Zeichenkette und 0 belassen)
 `
-  'err.format': `
-Gibt den Fehler als vollständige Informationszeichenkette aus
-Rückgabe s: 'code.<variant>: <msg>', mit angehängtem ' at <file>:<line>:<col>', wenn eine Position bekannt ist
-Verwendung:
-s = err.new('disk full', code.io).format()   ; => 'code.io: disk full'
-e = err('no such file', code.not-found)      ; der Compiler fügt die Position ein
-t = e.format()                               ; => 'code.not-found: no such file at main.no:12:3'
-Verwende err.msg() für die bloße Meldung, err.code() nur für den Code
-`
   'err.from-errno': `
 Erzeugt einen Fehler aus einem C-errno
 errno: ein standardmäßiger C-Fehlercode (z. B. 13 = EACCES)

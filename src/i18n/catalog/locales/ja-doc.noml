@@ -2922,16 +2922,6 @@ code: エラーコード（code 列挙値）
 msg: 人間が読めるエラー説明テキスト
 file / line / col: エラーが発生した場所（コンパイラが生成位置で自動注入；手動で構築する場合は空文字列と 0 のままにします）
 `
-  'err.format': `
-エラーを情報量の多い文字列として整形する
-戻り値 s: 'code.<variant>: <msg>'。位置が分かるときは ' at <file>:<line>:<col>' を末尾に付ける
-使い方:
-s = err.new('disk full', code.io).format()   ; => 'code.io: disk full'
-e = err('no such file', code.not-found)      ; コンパイラが位置を挿入する
-t = e.format()                               ; => 'code.not-found: no such file at main.no:12:3'
-メッセージだけなら err.msg()、コードだけなら err.code() を使う
-
-`
   'err.from-errno': `
 C の errno からエラーを構築する
 errno: 標準 C のエラーコード（例: 13 = EACCES）

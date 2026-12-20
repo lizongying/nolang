@@ -6,6 +6,10 @@ sidebar_position: 2
 
 本頁面收錄 Nolang 各版本的發布紀錄，與倉庫根目錄的 `HISTORY.md` 保持一致。
 
+## v0.4.84
+
+- fix(i18n): regenerate stale en-doc/en-alias catalogs and drop the orphaned err.format anchor from all 10 locale catalogs, restoring the make test catalog gate
+
 ## v0.4.83
 
 - fix(mir): keep the option scrutinee's drop when match arms peel on ok/err but bind the whole option on nil, suppressing only the whole-option alias copy's drop to avoid a double free

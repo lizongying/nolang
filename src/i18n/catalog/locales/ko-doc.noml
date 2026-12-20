@@ -2914,16 +2914,6 @@ code: 오류 코드 (code enum 값)
 msg: 사람이 읽을 수 있는 오류 설명 텍스트
 file / line / col: 오류 발생 위치 (컴파일러가 생성 지점에서 자동 주입; 수동 생성 시 빈 문자열과 0으로 둠)
 `
-  'err.format': `
-오류를 전체 정보 문자열로 렌더링한다
-반환 s: 'code.<variant>: <msg>', 위치를 알 수 있으면 ' at <file>:<line>:<col>' 를 덧붙인다
-사용법:
-s = err.new('disk full', code.io).format()   ; => 'code.io: disk full'
-e = err('no such file', code.not-found)      ; 컴파일러가 위치를 주입한다
-t = e.format()                               ; => 'code.not-found: no such file at main.no:12:3'
-메시지만 필요하면 err.msg(), 코드만 필요하면 err.code() 를 쓴다
-
-`
   'err.from-errno': `
 C errno 로부터 오류를 만든다
 errno: 표준 C 오류 코드(예: 13 = EACCES)

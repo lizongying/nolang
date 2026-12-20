@@ -405,7 +405,6 @@
   'err._errno-to-code': ['將 C errno 對映為 ', 'etc', 'jcedyw', 'ru;cerrno2jo4u/4jo4']
   'err.code': ['取得錯誤碼', 'c', 'qdcwm', 'fm32k6hji4j4a83']
   'err.code.to-name': ['取得錯誤碼變體名', 'tn', 'qdcwmbtm', 'fm32k6hji4j4a831u04wu3au/6']
-  'err.format': ['格式化錯誤為完整資訊字串', 'f', 'gshcwwwzzxzc', 'ek6g4cj84hji4j4jo4j065/3yvmp4y4tj04']
   'err.from-errno': ['從 C errno 建立錯誤', 'fe', 'ccejlcw', 'hj/6cerrnoru04xu4hji4j4']
   'err.is': ['檢查錯誤碼是否匹配', 'i', 'jccwmsfpp', 'ru03t86hji4j4a83g4z.3qu3qo4']
   'err.msg': ['取得錯誤訊息', 'm', 'qdcwxx', 'fm32k6hji4j4vmp4vu']

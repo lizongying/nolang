@@ -405,7 +405,6 @@
   'err._errno-to-code': ['将 C errno 对映为 ', 'etc', 'jcedyw', 'jiangcerrnoduiyingwei']
   'err.code': ['取得错误码', 'c', 'qdcwm', 'qudecuowuma']
   'err.code.to-name': ['取得错误码变体名', 'tn', 'qdcwmbtm', 'qudecuowumabiantiming']
-  'err.format': ['格式化错误为完整资讯字串', 'f', 'gshcwwwzzxzc', 'geshihuacuowuweiwanzhengzixunzichuan']
   'err.from-errno': ['从 C errno 建立错误', 'fe', 'ccejlcw', 'congcerrnojianlicuowu']
   'err.is': ['检查错误码是否匹配', 'i', 'jccwmsfpp', 'jianchacuowumashifoupipei']
   'err.msg': ['取得错误讯息', 'm', 'qdcwxx', 'qudecuowuxunxi']
