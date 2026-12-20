@@ -23,8 +23,14 @@ diff-split-lines = (content str) (lines []str) {
         src[i] == 10 -> {
             lines.push(content.slice(start, i))
 
+            ; D1：i 是迴圈迭代變數，`i + 1` 恒為 ?i64；兩段式解包。
             #{overflow=wrap}
-            start = i + 1
+            next = i + 1
+            start = next: {
+                ok -> it
+
+                -> start
+            }
         }
     }
     start < content.len-bytes() -> lines.push(content.slice(start, content.len-bytes()))

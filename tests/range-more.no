@@ -21,31 +21,50 @@ ro-run = () {
     ...
     sum = 0
 
+    ; D1：i 是迴圈迭代變數，`sum + i` 恒為 ?i64；兩段式解包。
     #{overflow=wrap}
     i <- [1..4]: {
-        sum = sum + i
+        t = sum + i
+        sum = t: {
+            ok -> it
+
+            -> sum
+        }
     }
     print('[1..4]', sum); 1+2+3+4 = 10
     sum = 0
 
     #{overflow=wrap}
     i <- [1..4): {
-        sum = sum + i
+        t = sum + i
+        sum = t: {
+            ok -> it
+
+            -> sum
+        }
     }
     print('[1..4)', sum); 1+2+3   = 6
     sum = 0
 
     #{overflow=wrap}
     i <- (1..4]: {
-        sum = sum + i
-    }
+        t = sum + i
+        sum = t: {
+            ok -> it
+        
+            -> sum
+        }    }
     print('(1..4]', sum); 2+3+4   = 9
     sum = 0
 
     #{overflow=wrap}
     i <- (1..4): {
-        sum = sum + i
-    }
+        t = sum + i
+        sum = t: {
+            ok -> it
+        
+            -> sum
+        }    }
     print('(1..4)', sum); 2+3     = 5
 
     ; open upper: iterate from a, "up to type max" (break-guarded)
@@ -189,8 +208,12 @@ ro-run = () {
 
     #{overflow=wrap}
     i <- [4..1): {
-        sum = sum + i
-    }
+        t = sum + i
+        sum = t: {
+            ok -> it
+        
+            -> sum
+        }    }
     print('[4..1)', sum); 4+3+2 = 9
 
     ; endpoint inclusivity proven on a REACHABLE (descending) bound
@@ -203,15 +226,23 @@ ro-run = () {
 
     #{overflow=wrap}
     i <- [3..1]: {
-        sum = sum + i
-    }
+        t = sum + i
+        sum = t: {
+            ok -> it
+        
+            -> sum
+        }    }
     print('[3..1]', sum); 3+2+1 = 6  （']' 含右端点）
     sum = 0
 
     #{overflow=wrap}
     i <- [3..1): {
-        sum = sum + i
-    }
+        t = sum + i
+        sum = t: {
+            ok -> it
+        
+            -> sum
+        }    }
     print('[3..1)', sum); 3+2   = 5  （')' 不含右端点 = 排除上界）
 }
 
@@ -349,8 +380,12 @@ rt-test-ascending = () (r i64) {
     i <- [0..n): {
 
         #{overflow=wrap}
-        sum = sum + i
-    }
+        t = sum + i
+        sum = t: {
+            ok -> it
+        
+            -> sum
+        }    }
     r = sum
 }
 
@@ -362,8 +397,12 @@ rt-test-descending = () (r i64) {
     i <- [5..n): {
 
         #{overflow=wrap}
-        sum = sum + i
-    }
+        t = sum + i
+        sum = t: {
+            ok -> it
+        
+            -> sum
+        }    }
     r = sum
 }
 
@@ -374,8 +413,12 @@ rt-test-constant = () (r i64) {
     i <- [0..10): {
 
         #{overflow=wrap}
-        sum = sum + i
-    }
+        t = sum + i
+        sum = t: {
+            ok -> it
+        
+            -> sum
+        }    }
     r = sum
 }
 
@@ -386,8 +429,12 @@ rt-rt-test-constant-desc = () (r i64) {
     i <- [5..0): {
 
         #{overflow=wrap}
-        sum = sum + i
-    }
+        t = sum + i
+        sum = t: {
+            ok -> it
+        
+            -> sum
+        }    }
     r = sum
 }
 
@@ -401,8 +448,12 @@ rt-test-nested = () (r i64) {
         j <- [0..m): {
 
             #{overflow=wrap}
-            sum = sum + i * 10 + j
-        }
+            t = sum + i * 10 + j
+            sum = t: {
+                ok -> it
+            
+                -> sum
+            }        }
     }
     r = sum
 }
@@ -416,8 +467,12 @@ rt-test-break = () (r i64) {
         i >= 5 -> break
 
         #{overflow=wrap}
-        sum = sum + i
-    }
+        t = sum + i
+        sum = t: {
+            ok -> it
+        
+            -> sum
+        }    }
     r = sum
 }
 rt-a = rt-test-ascending()

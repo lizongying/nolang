@@ -419,8 +419,14 @@ tables.find = (name str, value str) (idx i64) {
                         }
                         v-matched == 1 -> {
 
+                            ; D1：i 是迴圈迭代變數，`i + 1` 恒為 ?i64；兩段式解包。
                             #{overflow=wrap}
-                            idx = i + 1
+                            idx-v = i + 1
+                            idx = idx-v: {
+                                ok -> it
+
+                                -> idx
+                            }
                             return
                         }
                     }
@@ -459,8 +465,14 @@ tables.find = (name str, value str) (idx i64) {
                         }
                         v-matched == 1 -> {
 
+                            ; D1：i 是迴圈迭代變數，算術恒為 ?i64；兩段式解包。
                             #{overflow=wrap}
-                            idx = HPACK-STATIC-COUNT + i + 1
+                            idx-v = HPACK-STATIC-COUNT + i + 1
+                            idx = idx-v: {
+                                ok -> it
+
+                                -> idx
+                            }
                             return
                         }
                     }
@@ -496,8 +508,14 @@ tables.find-name = (name str) (idx i64) {
                 }
                 matched == 1 -> {
 
+                    ; D1：i 是迴圈迭代變數，`i + 1` 恒為 ?i64；兩段式解包。
                     #{overflow=wrap}
-                    idx = i + 1
+                    idx-v = i + 1
+                    idx = idx-v: {
+                        ok -> it
+
+                        -> idx
+                    }
                     return
                 }
             }
@@ -521,8 +539,14 @@ tables.find-name = (name str) (idx i64) {
                 }
                 matched == 1 -> {
 
+                    ; D1：i 是迴圈迭代變數，算術恒為 ?i64；兩段式解包。
                     #{overflow=wrap}
-                    idx = HPACK-STATIC-COUNT + i + 1
+                    idx-v = HPACK-STATIC-COUNT + i + 1
+                    idx = idx-v: {
+                        ok -> it
+
+                        -> idx
+                    }
                     return
                 }
             }

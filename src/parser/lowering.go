@@ -1367,6 +1367,42 @@ func (l *lowerer) walk(v reflect.Value) {
 				l.inferValueMatchAssignmentDependencies(ae)
 			}
 		}
+		// 迴圈迭代變數（`i <- [a..b]` 的 i）沒有 LetStatement，語義副表裡沒有
+		// 它的型別 ⇒ inferOptionArith / signedIntOperandType 解析算術運算元時
+		// 查不到 ⇒ 涉及迴圈變數的整數算術整體逃出 D6 統一 option 規則。函式內
+		// 的推斷綁定尚有 maybeCaptureOptionAssign 兜底、explicit-plain 綁定还有
+		// checker 的 option-subject 守衛擋著；頂層兩道都不生效 —— 實測頂層
+		// `k = sum + i #{overflow=wrap}` 後 `k: { ok -> it -> 0 }` 靜默走
+		// fallback 臂，累加恆為 0（靜默錯誤值）。在此把迭代變數按 iterVarType
+		// 的口徑（range → i64、字串字面量 → char；通道 / 切片來源保守不登記）
+		// 記入副表：函式內進 FuncVarTypes、頂層經 setVarType 落全局 VarTypes，
+		// 使兩條管線與函式內行為一致。必須在 descending 進 Body 之前登記，
+		// 體內的 let 才能看到。
+		//
+		// 舊型別必須在 defer（本 walk() 呼叫返回 = 整個 Body 子樹走訪完）時
+		// 還原：同一函式裡先 `i <- [0..3)` 再 `i <- c`（channel 接收）是合法的
+		// 順序復用，第一個迴圈的 i64 登記若泄漏進後續語句，會污染第二個迴圈的
+		// match 主語型別（與 checker 側的幀隔離同一理由）。
+		if v.CanAddr() {
+			if fs, ok := v.Addr().Interface().(*ForStatement); ok && fs.IterRange != nil &&
+				fs.IterRange.Variable != "" && fs.IterRange.Variable != "_" {
+				savedVarType, hadVarType := l.p.sem.FuncVarType(l.curFuncName, fs.IterRange.Variable)
+				if t := iterVarType(fs.IterRange, nil); t != "" {
+					l.p.setVarType(fs.IterRange.Variable, t)
+					defer func() {
+						if hadVarType {
+							l.p.setVarType(fs.IterRange.Variable, savedVarType)
+						} else {
+							// 還原「無登記」狀態：寫回空串會留下空型別條目，
+							// IsOptionRaw 等判定對空串本就成立，但保險起見
+							// 直接覆蓋為空型別與未登記等價（既有消費者都把
+							// 空串當「查不到」）。
+							l.p.setVarType(fs.IterRange.Variable, "")
+						}
+					}()
+				}
+			}
+		}
 		// Detect FunctionDefinition to track current function name for
 		// function-scoped variable type lookups during match desugaring.
 		var savedFuncName string

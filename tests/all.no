@@ -47,8 +47,14 @@ f = (x i64, out i64) {
 sum = 0
 j <- [0..5): {
 
+    ; D1：j 是迴圈迭代變數，`sum + j` 恒為 ?i64；兩段式解包。
     #{overflow=wrap}
-    sum = sum + j
+    t = sum + j
+    sum = t: {
+        ok -> it
+
+        -> sum
+    }
 }
 i = 5
 print('sum: {sum}')

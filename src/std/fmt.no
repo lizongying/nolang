@@ -186,8 +186,15 @@ fmt-parse-spec = (spec str) (fill i64, align i64, sign i64, alt i64, zero i64, w
         #{overflow=wrap}
         width-v = width-v * 10 + c - 48
 
+        ; D1：wi 是迴圈迭代變數，`wi + 1` 恒為 ?i64；wrap 只改溢位取值，
+        ; plain 目標必須兩段式解包（fallback 臂在 wrap 語意下不可達）。
         #{overflow=wrap}
-        last-wi = wi + 1
+        wi-next = wi + 1
+        last-wi = wi-next: {
+            ok -> it
+
+            -> last-wi
+        }
     }
     i = last-wi
 
@@ -236,8 +243,14 @@ fmt-parse-spec = (spec str) (fill i64, align i64, sign i64, alt i64, zero i64, w
                 #{overflow=wrap}
                 precision-v = precision-v * 10 + c - 48
 
+                ; D1：pi 是迴圈迭代變數，同 last-wi 的兩段式解包。
                 #{overflow=wrap}
-                last-pi = pi + 1
+                pi-next = pi + 1
+                last-pi = pi-next: {
+                    ok -> it
+
+                    -> last-pi
+                }
             }
             i = last-pi
         }

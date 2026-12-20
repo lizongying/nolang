@@ -976,8 +976,17 @@ _limbs-to-bytes = (v []i64) (out []byte) {
             -> _
         }
 
+        ; D1：k 是迴圈迭代變數，`k + 1` 恒為 ?i64；兩段式解包
+        ;（wrap 語意下 err 臂不可達）。
         #{overflow=wrap}
-        v-k != 0 -> top = k + 1
+        v-k != 0 -> {
+            top-v = k + 1
+            top = top-v: {
+                ok -> it
+
+                -> top
+            }
+        }
     }
 
     ; 最高 limb 的有效位元組數 hb（不含前導零位元組；hi==0 時保留 1）
@@ -989,7 +998,15 @@ _limbs-to-bytes = (v []i64) (out []byte) {
     }
     hb = 1
     j <- [0..4): {
-        ((hi >> (j * 8)) & 255) != 0 -> hb = j + 1
+        ; D1：j 是迴圈迭代變數，`j + 1` 恒為 ?i64；兩段式解包。
+        ((hi >> (j * 8)) & 255) != 0 -> {
+            hb-v = j + 1
+            hb = hb-v: {
+                ok -> it
+
+                -> hb
+            }
+        }
     }
     total = (top - 1) * 4 + hb
     out = with-len(total)

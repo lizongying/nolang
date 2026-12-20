@@ -385,9 +385,27 @@ des-block = (in []byte, n i64, ks [96]byte, encrypt i64) (out []byte) {
     round <- [0..16): {
         sk-off i64
         {
-            encrypt == 1 -> sk-off = round * 6
+            encrypt == 1 -> {
+                ; D1：round 是迴圈迭代變數，`round * 6` 恒為 ?i64；兩段式解包
+                ;（wrap 語意下 err 臂不可達）。
+                #{overflow=wrap}
+                sk-off-v = round * 6
+                sk-off = sk-off-v: {
+                    ok -> it
 
-            -> sk-off = (15 - round) * 6
+                    -> sk-off
+                }
+            }
+
+            -> {
+                #{overflow=wrap}
+                sk-off-v = (15 - round) * 6
+                sk-off = sk-off-v: {
+                    ok -> it
+
+                    -> sk-off
+                }
+            }
         }
         sk = 0
 

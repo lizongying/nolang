@@ -12826,10 +12826,51 @@ func validateStmtTypesIn(stmt parser.Statement, funcNames map[string]bool, funcT
 		}
 
 	case *parser.ForStatement:
+		// 迴圈迭代變數必須進作用域表：`i <- [a..b]` 的 i 沒有 LetStatement，
+		// 下方 D6/D1 統一 option 規則（ovfOptionArithOperandType → varTypes）
+		// 查不到它 ⇒ 涉及迴圈變數的整數算術整體逃出規則：帶
+		// `#{overflow=...}` 的 plain 綁定靜默失去溢出保護，且頂層的
+		// `k = sum + i` + `k: { ok -> it -> 0 }` 會因 k 被推成 plain 而靜默走
+		// fallback 臂（實測累加恆為 0 而非 10 —— 靜默錯誤值）。型別口徑與
+		// checkPrintFormatInStmt 的 ForStatement 分支及 parser 的 iterVarType
+		// 一致：range → i64、字串 → char；切片 / 通道來源保守不登記（維持
+		// 既有行為，寧可漏報不可誤報）。
+		//
+		// 綁定以「記錄舊值 + 走訪後還原」實現，**不 Push 新幀**：函式幀的
+		// BoundHere 語意（結果參數等「本幀已宣告」判定）依賴迴圈體與函式共用
+		// 同一幀的既有行為，Push 會讓深層巢狀的 `val = err(...)` 之類賦值走進
+		// 不同的判定分支（src/std/str.no 實測 15w45dqk 誤報）。同名順序復用
+		// （先 `i <- [0..3)` 再 `i <- c`）也因此自然正確：第二個迴圈按自己的
+		// 迭代型別覆寫，走訪完還原舊值。
+		bindLoop := s.IterRange != nil && s.IterRange.Variable != "" && s.IterRange.Variable != "_" &&
+			(s.IterRange.RangeStr != "" || s.IterRange.Range != nil)
+		loopVar := ""
+		prevType := ""
+		hadPrev := false
+		if bindLoop {
+			loopVar = s.IterRange.Variable
+			// 舊值必須在 Bind **之前**捕獲：走訪完 Body 後 flat 裡已是本次的
+			// 綁定，那時再 Resolve 只會取到自己的值、把綁定永久泄漏到後續
+			// 語句（實測 _rsa-bn-div-mod 的 `i` 泄漏後，564 行
+			// `i = bits - 1` 的 plain 目標 Suddenly 可知，D1 誤報）。
+			prevType, hadPrev = st.Resolve(loopVar)
+			if s.IterRange.RangeStr != "" {
+				st.Bind(loopVar, "char")
+			} else {
+				st.Bind(loopVar, "i64")
+			}
+		}
 		if s.Body != nil {
 			for i, bStmt := range s.Body.Statements {
 				errs := validateStmtTypesIn(bStmt, funcNames, funcTypes, selfType, st, i == len(s.Body.Statements)-1, sem, overflowMode, view)
 				results = append(results, errs...)
+			}
+		}
+		if bindLoop {
+			if hadPrev {
+				st.Bind(loopVar, prevType)
+			} else {
+				st.Unbind(loopVar)
 			}
 		}
 

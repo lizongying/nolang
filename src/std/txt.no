@@ -728,8 +728,15 @@ txt.trim = () (val txt) {
         }
     }
 
+    ; D1：start 是迴圈迭代變數，`end - start + 1` 恒為 ?i64；兩段式解包
+    ; （wrap 語意下 err 臂不可達，fallback 取現值保持原行為）。
     #{overflow=wrap}
-    m = end - start + 1
+    m-v = end - start + 1
+    m = m-v: {
+        ok -> it
+
+        -> m
+    }
     m < 0 -> return
     i <- [0..m): {
 
@@ -1534,8 +1541,15 @@ txt.replace-char = (old-ch char, new-ch char) (val txt) {
                 }
                 enc <- [0..encw): {
 
+                    ; D1：enc 是迴圈迭代變數，`(encw - 1 - enc) * 6` 恒為 ?i64；
+                    ; 兩段式解包（wrap 語意下 err 臂不可達）。
                     #{overflow=wrap}
-                    shift = (encw - 1 - enc) * 6
+                    shift-v = (encw - 1 - enc) * 6
+                    shift = shift-v: {
+                        ok -> it
+
+                        -> shift
+                    }
                     bv = 0x80 | ((new-ch >> shift) & 0x3f)
                     enc == 0 -> {
                         bv = lead | (new-ch >> shift)
