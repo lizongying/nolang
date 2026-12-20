@@ -97,6 +97,22 @@ Los paquetes externos solo pueden acceder a los elementos exportados declarados 
 # package-name.utils.greet
 ```
 
+### Forma de dos segmentos: `# <nombre de paquete>.<símbolo>`
+
+Cuando el primer segmento después de `#` es exactamente una **clave de dependencia** (un nombre de paquete declarado en `package.noml`, no una ruta de módulo), el segundo segmento se trata como un **nombre de símbolo** en la tabla de exportación de `lib.no` de ese paquete. El compilador busca `@ path.fn [alias]`, resuelve el archivo de módulo real y fusiona el símbolo como un nombre sin calificar: la ruta interna del módulo no necesita exponerse.
+
+```no
+; core/lib.no declara @ /src/pure.pure
+# core.pure
+print(pure(41))          ; 42
+
+; si lib.no declara @ /src/pure.pure p (con alias)
+# core.p
+print(p(41))             ; 42
+```
+
+Equivale a escribir la ruta completa del módulo `# core/src/pure.pure`, salvo que la ruta interna no se escribe. `core` debe ser una clave de dependencia declarada. Tanto el alias como el nombre real de la función pueden usarse como segundo segmento. Un símbolo no encontrado en `lib.no` reporta `1qz0p808`. Las exportaciones de módulo (`@ path [alias]`) siguen usando la forma de ruta de módulo completa (`# core/src/pure.pure`); la forma de dos segmentos es solo para exportaciones de símbolos.
+
 ### Importaciones intencionalmente no usadas: alias `_`
 
 Algunos módulos deben importarse **directamente** desde el archivo de entrada para que

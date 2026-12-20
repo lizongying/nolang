@@ -245,13 +245,15 @@ is a compile error, not harmless redundancy. `#{overflow}` is the one restricted
 > upward through enclosing blocks, and `no fmt` / `no vet` / codegen rarely agree (they already
 > diverge today). It also does **not** change the type — the result stays `?T` — so a block-level
 > `wrap` merely turns "overflow → `err`" into a silent wrong value.
-> One line, one annotation; `no fmt --fix=overflow` and the LSP quick fixes emit exactly that form.
+> One line, one annotation; the LSP quick fixes emit exactly that form.
 > Writing it on a function head / block head is illegal. ⚠️ Current hole: a function-head annotation
 > still makes `no vet` skip the whole function (codegen keeps `err`), and a block-head one silences
 > `no vet` by downward inheritance. None of the three readers honour it for compilation — a `for`-head
 > annotation and its absence produce byte-identical `15w45dqk` errors, so L1/L2 `overflow` is pure
-> lint shadow. `no fmt --fix=overflow` therefore pushes it down: it strips the scope-level line and
-> re-emits one L3 annotation per statement the checker actually reports.
+> lint shadow. Existing scope-level annotations were pushed down by a one-off migration (the old
+> `no fmt --fix=overflow` was removed: the overflow mode is the author's semantic decision, not
+> something a formatter may choose): it stripped the scope-level line and re-emitted one L3
+> annotation per statement the checker actually reports.
 
 Full rules, the key×level matrix and the measured gaps: `docs/docs/lang/annotation-scope.md`.
 
@@ -408,7 +410,7 @@ All modes also support **type-prefixed forms** that pin the exact narrow-type bo
 
 Annotation granularity: `#{overflow=...}` is a **line annotation** — it applies only to the statement immediately following it. That is the only fully supported form: both the runtime semantics (codegen) and the `ovfhndld` hard error honour it. ⚠️ **An annotation above a function definition no longer covers the function body**: it only makes the `ovf-int-default` lint skip the whole function, while unannotated operations inside the body still raise the `ovfhndld` hard error (measured to behave exactly like writing no annotation at all).
 
-**LSP quick fix:** the language server (nolang-lsp) reports un-annotated integer arithmetic as an **error** (`nolang-overflow`, trace id `ovf-int-default`) and offers five code actions — **Add `#{overflow=wrap}`** / **`clamp0`** / **`min`** / **`max`** / **`saturate`** — that insert the annotation above the operation's enclosing statement at the matching indentation, switching the default `option<int>` result back to plain `int`. The command-line equivalent is `no fmt --fix=overflow`, which fixes a whole file or directory in place (`-w`), prints a diff (`-d`), or prints to stdout; it is precise (only lint-reported statements are touched) and idempotent.
+**LSP quick fix:** the language server (nolang-lsp) reports un-annotated integer arithmetic as an **error** (`nolang-overflow`, trace id `ovf-int-default`) and offers five code actions — **Add `#{overflow=wrap}`** / **`clamp0`** / **`min`** / **`max`** / **`saturate`** — that insert the annotation above the operation's enclosing statement at the matching indentation, switching the default `option<int>` result back to plain `int`. There is no command-line automatic fix for overflow: which overflow mode a statement uses is the author's semantic decision, so it must be chosen explicitly (via the LSP quick fix or by writing the annotation by hand).
 
 ```no
 sub-wrap = (a i64, b i64) (r i64) {

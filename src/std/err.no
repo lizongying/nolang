@@ -6,7 +6,7 @@
 ; 用法：
 ;   e = err.new('disk full', code.io)
 ;   yes = e.is(err.code.io)
-;   s = e.format()     ; => 'code.io: disk full'（含錯誤碼與位置）
+;   s = e.pretty()     ; => 'code.io: disk full'（含錯誤碼與位置）
 ;   c = e.with-context('write-config')
 ;   t = c.msg()        ; => 'write-config: disk full'（上下文鏈）
 ; [err](#err)
@@ -199,7 +199,7 @@ err.code = () (ec code) {
 ;   e = err.new('disk full', code.io)
 ;   e2 = e.with-context('write-config')
 ;   t = e2.msg()      ; => 'write-config: disk full'
-;   s = e2.format()   ; => 'code.io: write-config: disk full'
+;   s = e2.pretty()   ; => 'code.io: write-config: disk full'
 ; [with-context](#err.with-context)
 err.with-context = (ctx str) (e err) {
     c = .code
@@ -216,20 +216,21 @@ err.with-context = (ctx str) (e err) {
     }
 }
 
-; 格式化
+; pretty
 ...
 
-; 格式化錯誤為完整資訊字串
+; err.pretty: 字面量風格的錯誤，輸出完整資訊字串
 ; 返回 s: 'code.<變體名>: <msg>'，有位置資訊時附加 ' at <file>:<line>:<col>'
 ; msg 若經 with-context 附加過上下文，會完整呈現 'outer: inner: msg' 的鏈。
+; 也是 option 的 err 變體經由 .pretty() / print(?T) 呈現時所用的渲染。
 ; 用法：
-;   s = err.new('disk full', code.io).format()   ; => 'code.io: disk full'
+;   s = err.new('disk full', code.io).pretty()   ; => 'code.io: disk full'
 ;   e = err('no such file', code.not-found)      ; 位置由編譯器注入
-;   t = e.format()                               ; => 'code.not-found: no such file at main.no:12:3'
-;   u = e.with-context('read-config').format()   ; => 'code.not-found: read-config: no such file at main.no:12:3'
+;   t = e.pretty()                               ; => 'code.not-found: no such file at main.no:12:3'
+;   u = e.with-context('read-config').pretty()   ; => 'code.not-found: read-config: no such file at main.no:12:3'
 ; 純訊息（含上下文鏈）請用 err.msg()，只要錯誤碼請用 err.code()
-; [format](#err.format)
-err.format = () (s str) {
+; [pretty](#err.pretty)
+err.pretty = () (s str) {
     cn = .code.to-name()
 
     ; format() 的 {…} 欄位目前只認「簡單標識符」，不解析接收者的 `.field`

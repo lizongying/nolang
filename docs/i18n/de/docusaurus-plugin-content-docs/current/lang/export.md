@@ -90,6 +90,22 @@ Externe Pakete können beim Import über `#` nur auf die in `lib.no` deklarierte
 # package-name.utils.greet
 ```
 
+### Zwei-Segment-Form: `# <Paketname>.<Symbol>`
+
+Wenn das erste Segment nach `#` exakt ein **Abhängigkeitsschlüssel** ist (ein in `package.noml` deklarierter Paketname, kein Modulpfad), wird das zweite Segment als **Symbolname** in der `_Export-Tabelle_` von `lib.no` dieses Pakets behandelt. Der Compiler sucht `@ path.fn [alias]`, ermittelt die eigentliche Moduldatei und führt das Symbol als unqualifizierten Namen zusammen — der interne Modulpfad muss nicht offengelegt werden.
+
+```no
+; core/lib.no deklariert @ /src/pure.pure
+# core.pure
+print(pure(41))          ; 42
+
+; falls lib.no @ /src/pure.pure p (mit Alias) deklariert
+# core.p
+print(p(41))             ; 42
+```
+
+Äquivalent zum vollständigen Modulpfad `# core/src/pure.pure`, nur dass der interne Pfad nicht angegeben wird. `core` muss ein deklarierter Abhängigkeitsschlüssel sein. Sowohl der Alias als auch der echte Funktionsname können als zweites Segment dienen. Ein in `lib.no` nicht gefundenes Symbol meldet `1qz0p808`. Modul-Exporte (`@ path [alias]`) verwenden weiterhin die vollständige Modulpfad-Form (`# core/src/pure.pure`); die Zwei-Segment-Form ist nur für Symbol-Exporte.
+
 ### Bewusst ungenutzte Importe: `_`-Alias
 
 Manche Module müssen von der Einstecksdatei **direkt** importiert werden, damit ihre

@@ -49,9 +49,13 @@ t-slice = () {
 
 t-option = () {
     o ?i64 = 7
-    runner.str-eq(o.pretty(), 'some(7)', 'option.pretty ok')
+    runner.str-eq(o.pretty(), '7', 'option.pretty ok uses payload')
+    runner.str-eq(format('{o}'), '7', 'bare format option ok uses payload')
     n ?i64 = nil
     runner.str-eq(n.pretty(), 'nil', 'option.pretty nil')
+    runner.str-eq(format('{n}'), 'nil', 'bare format option nil')
+    s ?str = 'hi'
+    runner.str-eq(s.pretty(), 'hi', 'option.pretty str payload')
 }
 
 t-implicit-float = () {

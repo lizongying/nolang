@@ -374,6 +374,16 @@ func (t *Transpiler) resolveUseWithExportFilter(use *parser.UseStatement, filter
 	isURLStyle := strings.Contains(first, ".")
 	if t.pkg != nil && len(t.pkg.Dependencies) > 0 {
 		if key, ver, matched := t.pkg.MatchDependency(path); matched {
+			// `# <pkg>.<symbol>`：path 恰好等於依賴鍵（依賴鍵後沒有模組路徑），
+			// Function 是該包 lib.no 宣告的符號級匯出。先查匯出表定位真實模組，
+			// 再走與 `# <pkg>/<module>.<symbol>` 相同的過濾 / 合併路徑。
+			// 若不在於此（沒這別名 / lib.no 無此符號 / 模組檔不存在），才回落
+			// 到既有 ResolveDependencyModule 的 1qz0p808 診斷。
+			if use.Function != "" && path == key {
+				if symFile := checker.ResolvePackageExportSymbol(key, use.Function, t.workspaceRoot()); symFile != "" {
+					return t.resolveFileWithExportFilter(symFile, filterExports)
+				}
+			}
 			// 同上：預編 AST 依賴走 -ast.zip，不下載原始碼。
 			if prog, ok, err := t.resolveASTDependency(key, ver, path, use.Function); ok {
 				return prog, err

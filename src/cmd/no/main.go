@@ -316,7 +316,6 @@ func printUsage() {
 	fmt.Println("      -w    write result to source file (in-place)")
 	fmt.Println("      -d    output colored diff instead of formatted result")
 	fmt.Println("      -fix=<class>  apply automatic fixes for one problem class:")
-	fmt.Println("                      overflow    add #{overflow=wrap} to unannotated integer arithmetic")
 	fmt.Println("                      redundant   remove type annotations equal to the inferred type")
 	fmt.Println("                      match       add missing nil/err arms to non-exhaustive option matches")
 	fmt.Println("                      unwrap      consume option bindings never propagated or unwrapped")
@@ -332,7 +331,6 @@ func printUsage() {
 	fmt.Println("      no fmt src/                 list .no files in src/ needing formatting")
 	fmt.Println("      no fmt -w src/              format all .no files in src/ in-place")
 	fmt.Println("      no fmt -d src/              show diff for all .no files in src/")
-	fmt.Println("      no fmt -fix=overflow -w src/    add overflow annotations in src/ in-place")
 	fmt.Println("      no fmt -fix=redundant main.no   preview redundant annotation removal")
 	fmt.Println("      no fmt -fix=match -w src/       add missing match arms in src/ in-place")
 	fmt.Println("      echo 'x=1' | no fmt         format from stdin")
@@ -1451,7 +1449,7 @@ func fmtCommand(args []string) {
 	fs := flag.NewFlagSet("fmt", flag.ExitOnError)
 	writeInPlace := fs.Bool("w", false, i18n.P("e0r5thlw", "write result to source file"))
 	diffMode := fs.Bool("d", false, i18n.P("k3g4ofs4", "output colored diff instead of formatted result"))
-	fixClass := fs.String("fix", "", i18n.P("7usot77o", "apply automatic fixes for one problem class: 'overflow' (adds #{overflow=wrap} to unannotated integer arithmetic), 'redundant' (removes type annotations that equal the inferred type, e.g. `x str = ''` -> `x = ''`), 'match' (adds the missing nil/err arms to non-exhaustive option matches), or 'unwrap' (consumes option bindings that are never propagated or unwrapped: `x ?= expr` when the function already has a ?T result, otherwise `x-opt = expr` + a statement match `x-opt: { ok -> x = it -> }` on the following lines), or 'main' (omits a top-level `main = () { ... }` wrapper by hoisting its body statements to the top level; skipped when main has params/results or a direct return)"))
+	fixClass := fs.String("fix", "", i18n.P("7usot77o", "apply automatic fixes for one problem class: 'redundant' (removes type annotations that equal the inferred type, e.g. `x str = ''` -> `x = ''`), 'match' (adds the missing nil/err arms to non-exhaustive option matches), or 'unwrap' (consumes option bindings that are never propagated or unwrapped: `x ?= expr` when the function already has a ?T result, otherwise `x-opt = expr` + a statement match `x-opt: { ok -> x = it -> }` on the following lines), or 'main' (omits a top-level `main = () { ... }` wrapper by hoisting its body statements to the top level; skipped when main has params/results or a direct return)"))
 	loopStyle := fs.String("loop-style", "prefix", i18n.P("en9zq76f", "default loop spelling: 'prefix' -> '(cond) { }', 'N * { }', '!! { }', '! { }'; 'suffix' -> '{ } (cond)', '{ } * N', '{ } (true)', '{ } ()'"))
 	mdMode := fs.Bool("md", false, i18n.P("aze4pgle", "also format Nolang code blocks inside Markdown files (.md/.mdx)"))
 	fs.Usage = func() {
@@ -1485,7 +1483,6 @@ func fmtCommand(args []string) {
 		fmt.Println(i18n.P("nmke5ijp", "  no fmt -w src/              format all .no files in src/ in-place"))
 		fmt.Println(i18n.P("zlotlakj", "  no fmt -d src/              show diff for all .no files in src/"))
 		fmt.Println(i18n.P("djuq12bh", "  echo 'x=1' | no fmt         format from stdin"))
-		fmt.Println(i18n.P("jx1w7b52", "  no fmt -fix=overflow -w src/    add overflow annotations in src/ in-place"))
 		fmt.Println(i18n.P("lzgs7cds", "  no fmt -fix=redundant main.no   preview redundant annotation removal"))
 		fmt.Println(i18n.P("u3if6wak", "  no fmt -fix=match -w src/       add missing match arms in src/ in-place"))
 		fmt.Println(i18n.P("mh9jwcfu", "  no fmt -loop-style=suffix f.no  format loops as '{ } (cond)' / '{ } * N'"))
@@ -1956,7 +1953,7 @@ func fmtProcessDirectory(dirname string, writeInPlace bool, diffMode bool, fixCl
 }
 
 // fmtProcessFixFile 對單一檔案套用 --fix。修復集合以「package 目錄」的合併 vet
-// 為準（見 fmtOverflowFixes），故能修到單檔 vet 漏報的站點。
+// 為準（見 fmtApplyFix），故能修到單檔 vet 漏報的站點。
 func fmtProcessFixFile(filename string, writeInPlace bool, diffMode bool, fixClass string, sigCtx *fmtSigContext) error {
 	data, err := os.ReadFile(filename)
 	if err != nil {
@@ -1964,7 +1961,7 @@ func fmtProcessFixFile(filename string, writeInPlace bool, diffMode bool, fixCla
 	}
 	original := string(data)
 	result := original
-	fixes, ferr := fmtOverflowFixes(filename, fixClass, sigCtx)
+	fixes, ferr := fmtApplyFix(filename, fixClass, sigCtx)
 	if ferr != nil {
 		return ferr
 	}
@@ -1992,7 +1989,7 @@ func fmtProcessFixFile(filename string, writeInPlace bool, diffMode bool, fixCla
 // fmtProcessFixDirectory 對目錄套用 --fix：以合併 vet 取得全部修復（檔名 -> 修復後源碼），
 // 再依 -w / -d / 檢查模式處理每個有變動的檔案。
 func fmtProcessFixDirectory(dirname string, writeInPlace bool, diffMode bool, fixClass string, sigCtx *fmtSigContext) error {
-	fixes, err := fmtOverflowFixes(dirname, fixClass, sigCtx)
+	fixes, err := fmtApplyFix(dirname, fixClass, sigCtx)
 	if err != nil {
 		return err
 	}
@@ -2042,17 +2039,12 @@ func fmtProcessFixDirectory(dirname string, writeInPlace bool, diffMode bool, fi
 	return firstErr
 }
 
-// fmtOverflowFixes 對未標註 #{overflow} 的整數溢位運算做「手術式」文字插入，
-// 回傳「絕對檔名 -> 修復後源碼」。只有真正未標註的整數運算才會被插入
-// `#{overflow=wrap}`（若該陳述上方緊鄰已有其它單行註解，則合併為單行），
-// 不污染無溢出的陳述、不改排版、不改動其它註解。重跑冪等：已標註的陳述不再被報告。
+// fmtApplyFix 按 fixClass 分派 `no fmt -fix=<class>` 的自動修復，回傳
+// 「絕對檔名 -> 修復後源碼」。
 //
-// 分析來源是「磁碟檔案自身」：解析後跑 checker.ValidateIntOverflow。這與 `no vet`
-// 的實質報告一致（`no vet` 原始輸出會把同一站點因模組重複引用而印很多次，去重後
-// 的行號完全相同）。刻意不呼叫 `no vet <pkg>` 取行號：`no vet src/std` 對 std 模組
-// 走的是內嵌 StdFS，磁碟修改必須重編 bin/no 才會反映，否則報告行號與磁碟檔錯位，
-// 會把註解插到錯誤的陳述上。
-func fmtOverflowFixes(arg string, fixClass string, sigCtx *fmtSigContext) (map[string]string, error) {
+// overflow 不在支援之列：溢出行為（wrap / clamp0 / min / max / saturate）是作者
+// 的語義決定，不能由格式化工具代為挑選；請手寫 `#{overflow=...}` 或用 LSP quickfix。
+func fmtApplyFix(arg string, fixClass string, sigCtx *fmtSigContext) (map[string]string, error) {
 	if fixClass == "redundant" {
 		return fixRedundantTypeFixes(arg, sigCtx), nil
 	}
@@ -2066,44 +2058,7 @@ func fmtOverflowFixes(arg string, fixClass string, sigCtx *fmtSigContext) (map[s
 	if fixClass == "main" {
 		return fixMainFixes(arg), nil
 	}
-	if fixClass != "overflow" {
-		return nil, i18n.Errorf("hc3a6zzw", "unknown fix class %q (supported: overflow, redundant, match, unwrap, main)", fixClass)
-	}
-	info, err := os.Stat(arg)
-	if err != nil {
-		return nil, err
-	}
-	var files []string
-	if info.IsDir() {
-		walkErr := filepath.Walk(arg, func(path string, fi os.FileInfo, werr error) error {
-			if werr != nil || fi == nil || fi.IsDir() {
-				return nil
-			}
-			if strings.HasSuffix(path, ".no") {
-				files = append(files, path)
-			}
-			return nil
-		})
-		if walkErr != nil {
-			return nil, walkErr
-		}
-	} else {
-		files = append(files, arg)
-	}
-	sort.Strings(files)
-	fixes := map[string]string{}
-	for _, f := range files {
-		fixed, ok := fixOverflowInFile(f)
-		if !ok {
-			continue
-		}
-		abs, aerr := filepath.Abs(f)
-		if aerr != nil {
-			abs = f
-		}
-		fixes[filepath.Clean(abs)] = fixed
-	}
-	return fixes, nil
+	return nil, i18n.Errorf("hc3a6zzw", "unknown fix class %q (supported: redundant, match, unwrap, main)", fixClass)
 }
 
 // parseProgramForFmt 以與 formatter 內部一致的選項（S4 起為 SkipLowering，
@@ -2126,398 +2081,6 @@ func parseProgramForFmtWithConfig(src string, cfg nfmt.ParseConfig) *parser.Prog
 		return nil
 	}
 	return program
-}
-
-// fixOverflowInFile 讀入單檔（磁碟內容），將其未標註的整數運算所在陳述的首行上方
-// 插入 `#{overflow=wrap}`（或合併到緊鄰的 `#{...}` 行），回傳修復後源碼。
-// 若無任何可插入處則回傳 ok=false。
-//
-// 形態：S4 起翻到糖形態（SkipLowering），與 formatter 內部解析
-// （fmt/api.go）及 parseProgramForFmt 一致——`--fix=overflow` 的兩次解析
-// （這裡算目標行、formatter 算註解相關性）看到同一形狀的樹。翻轉前的量測：
-// 532 份語料上 fixOverflowSource 兩形態逐檔相同（見
-// no_fix_shape_gate_test.go 的 TestFixOverflowRuleIsShapeParityEndToEnd）。
-func fixOverflowInFile(filename string) (string, bool) {
-	data, err := os.ReadFile(filename)
-	if err != nil {
-		return "", false
-	}
-	return fixOverflowSource(string(data))
-}
-
-// fixOverflowSource 是 fixOverflowInFile 的純字串版（正式路徑，糖形態）。
-func fixOverflowSource(src string) (string, bool) {
-	return fixOverflowSourceShape(src)
-}
-
-// fixOverflowSourceShape 是 fixOverflowInFile 的純字串版（正式路徑，糖形態）。
-// §4.3 已刪除 SkipUnwrapLowering / SkipSafeIndexLowering 兩旗標與 surface 形態，
-// 糖形態（SkipLowering）是唯一形態。
-//
-// 兩步：① 先摘掉寫在作用域級宿主（函式頭 / 塊頭）上的 #{overflow=...}——codegen 與
-// 編譯期檢查都不認它，它只是讓 `no vet` 以為整棵子樹已標註（見
-// stripScopeOverflowAnnotations 的實測），留著會讓 ② 看不到塊內真正缺標的
-// 運算；② 再按逐條陳述補行注解（原邏輯）。
-func fixOverflowSourceShape(src string) (string, bool) {
-	stripped, removed := stripScopeOverflowAnnotations(src)
-	if removed > 0 {
-		src = stripped
-	}
-	if out, inserted := insertLineOverflowAnnotations(src); inserted {
-		return out, true
-	}
-	return stripped, removed > 0
-}
-
-// insertLineOverflowAnnotations 對未標註 #{overflow} 的整數溢位運算做「手術式」
-// 文字插入：在該陳述首行上方插入 `#{overflow=wrap}`（若上方緊鄰已有其它單行註解，
-// 則合併為單行）。無可插入處回傳 ok=false。
-func insertLineOverflowAnnotations(src string) (string, bool) {
-	lx := lexer.New(src)
-	p := parser.New(lx)
-	p.SkipLowering = true
-	program := p.ParseProgram()
-	if len(p.Errors()) > 0 {
-		return "", false
-	}
-	results := checker.ValidateIntOverflow(program)
-	if len(results) == 0 {
-		return "", false
-	}
-	targets := map[parser.Statement]bool{}
-	for _, r := range results {
-		if stmt := findFixTargetNode(program, r.Line); stmt != nil {
-			if os.Getenv("NOLANG_FIXDBG") != "" {
-				fmt.Fprintf(os.Stderr, "[FIXDBG] report line=%d col=%d -> %T span=%d..%d\n",
-					r.Line, r.Column, stmt, stmt.Pos().Line, stmt.EndPos().Line)
-			}
-			targets[stmt] = true
-		} else if os.Getenv("NOLANG_FIXDBG") != "" {
-			fmt.Fprintf(os.Stderr, "[FIXDBG] report line=%d col=%d -> NO TARGET\n", r.Line, r.Column)
-		}
-	}
-	if len(targets) == 0 {
-		return "", false
-	}
-	lines := strings.Split(src, "\n")
-	type insertOp struct {
-		beforeLine int
-		fullLine   string
-	}
-	inserts := []insertOp{}
-	merges := map[int]string{} // 原始行號(1-based) -> 要插入到該行 `#{...}` 的內容
-	for stmt := range targets {
-		firstLine := stmt.Pos().Line
-		if firstLine < 1 || firstLine > len(lines) {
-			continue
-		}
-		indent := leadingWhitespace(lines[firstLine-1])
-		// 尋找緊鄰上方（跳過空白行）的 `#{...}` 註解行，若有則合併為單行。
-		mergeAt := 0
-		for k := firstLine - 2; k >= 0; k-- {
-			t := strings.TrimSpace(lines[k])
-			if t == "" {
-				continue
-			}
-			if strings.HasPrefix(t, "#{") && !strings.Contains(t, "overflow") {
-				mergeAt = k + 1
-			}
-			break // 遇到第一個非空行即停止（無論是否為註解）
-		}
-		if mergeAt > 0 {
-			merges[mergeAt] = ", overflow=wrap"
-		} else {
-			inserts = append(inserts, insertOp{beforeLine: firstLine, fullLine: indent + "#{overflow=wrap}"})
-		}
-	}
-	if len(inserts) == 0 && len(merges) == 0 {
-		return "", false
-	}
-	build := func(ops []insertOp) (string, map[int]int) {
-		// lineOf：beforeLine（原始行號）-> 插入行在結果中的 1-based 行號。
-		lineOf := map[int]int{}
-		out := make([]string, 0, len(lines)+len(ops))
-		for i := 1; i <= len(lines); i++ {
-			for _, ins := range ops {
-				if ins.beforeLine == i {
-					out = append(out, ins.fullLine)
-					lineOf[i] = len(out)
-				}
-			}
-			if add, ok := merges[i]; ok {
-				out = append(out, mergeAnnotationLine(lines[i-1], add))
-			} else {
-				out = append(out, lines[i-1])
-			}
-		}
-		return strings.Join(out, "\n"), lineOf
-	}
-	out, lineOf := build(inserts)
-	// 自驗證：插完再解析一次，把「插了但沒附著上」的注解撤回。
-	//
-	// parser 只接受 IDENT / USE / IN / RARROW / DOT / 陣列型別方法起首的陳述為附加目標；
-	// findFixTargetNode 給回的目標可能起首是 `{`（語句位置裸塊、帶括號 match 的
-	// 臂組）或 `(`（`(cond) { }` 迴圈頭）。這兩種插了就是死行，而且它們本來就是
-	// L2 區塊宿主——`#{overflow}` 只認 L3，不該為了插得進去就把 L2 語義合法化
-	// （見 docs/docs/lang/annotation-scope.md §8 第 4b 步）。
-	if len(inserts) > 0 && out != src {
-		vp := parser.New(lexer.New(out))
-		vp.SkipLowering = true
-		vprog := vp.ParseProgram()
-		if len(vp.Errors()) == 0 {
-			if dead := overflowAnnotationDeadLines(vp, vprog, strings.Split(out, "\n")); len(dead) > 0 {
-				kept := make([]insertOp, 0, len(inserts))
-				for _, ins := range inserts {
-					if ln, ok := lineOf[ins.beforeLine]; ok && dead[ln] {
-						if os.Getenv("NOLANG_FIXDBG") != "" {
-							fmt.Fprintf(os.Stderr, "[FIXDBG] revert dead insert before=%d (result line %d)\n", ins.beforeLine, ln)
-						}
-						continue
-					}
-					kept = append(kept, ins)
-				}
-				if len(kept) != len(inserts) {
-					inserts = kept
-					if len(inserts) == 0 && len(merges) == 0 {
-						return "", false
-					}
-					out, _ = build(inserts)
-				}
-			}
-		}
-	}
-	return out, true
-}
-
-// scopeLevelOverflowHost 報告該陳述是否是「作用域級」的 overflow 宿主：
-// 函式/方法定義（L1），或塊頭陳述（L2：for、if 組、match、語句位置裸塊）。
-//
-// 只有**塊形式**才算——`cond -> 單條陳述` 的 body 與單行陳述等價（規範 §2.3），
-// 註解留在那裡是合法的 L3，摘掉再補會來回震盪（不冪等）。
-func scopeLevelOverflowHost(s parser.Statement) bool {
-	switch v := s.(type) {
-	case *parser.FunctionDefinition:
-		return true
-	case *parser.ForStatement:
-		return true
-	case *parser.BlockStatement:
-		return !v.IsInline // 語句位置裸塊（協程組）
-	case *parser.ExpressionStatement:
-		switch e := v.Expression.(type) {
-		case *parser.IfExpression:
-			return e.Consequence != nil && !e.Consequence.IsInline
-		case *parser.SurfaceMatch:
-			for i := range e.Arms {
-				if e.Arms[i].IsBlockBody {
-					return true
-				}
-			}
-			return false
-		}
-	}
-	return false
-}
-
-// visitNestedStatementLists 下鑽一條陳述所擁有的全部**語句列表**（不進運算式）。
-// 作用域級宿主（函式 / for / 裸塊 / if / match / `{ ... }: { ... }`）只出現在語句
-// 位置，所以不必遞迴任意運算式，覆蓋這幾類容器即可。
-func visitNestedStatementLists(s parser.Statement, visit func([]parser.Statement)) {
-	switch v := s.(type) {
-	case *parser.FunctionDefinition:
-		if v.Body != nil {
-			visit(v.Body.Statements)
-		}
-	case *parser.ForStatement:
-		if v.Init != nil {
-			visit([]parser.Statement{v.Init})
-		}
-		if v.Update != nil {
-			visit([]parser.Statement{v.Update})
-		}
-		if v.Body != nil {
-			visit(v.Body.Statements)
-		}
-	case *parser.BlockStatement:
-		visit(v.Statements)
-	case *parser.BlockMatchStatement:
-		// `{ ... }: { ... }`（try/catch 形態）：語句在 Body，臂在 Match。
-		// 漏掉它會讓「塊內死行」與「塊內運算」整段隱形（heap.no 的 push 即此）。
-		if v.Body != nil {
-			visit(v.Body.Statements)
-		}
-		if v.Match != nil {
-			for i := range v.Match.Arms {
-				if v.Match.Arms[i].Body != nil {
-					visit(v.Match.Arms[i].Body.Statements)
-				}
-			}
-		}
-	case *parser.ExpressionStatement:
-		switch e := v.Expression.(type) {
-		case *parser.IfExpression:
-			if e.Consequence != nil {
-				visit(e.Consequence.Statements)
-			}
-			if e.Alternative != nil {
-				visit(e.Alternative.Statements)
-			}
-		case *parser.SurfaceMatch:
-			for i := range e.Arms {
-				if e.Arms[i].Body != nil {
-					visit(e.Arms[i].Body.Statements)
-				}
-			}
-		}
-	}
-}
-
-// isSoleOverflowAnnotationLine 報告該行是否為「只有 overflow 一個鍵」的獨立注解行。
-// 多鍵同行（`#{overflow=wrap, mac-arm64}`）與尾隨寫法保守不動：刪整行會連帶丟掉
-// 別的鍵，而逐鍵改寫屬於另一種編輯。
-func isSoleOverflowAnnotationLine(line string) bool {
-	t := strings.TrimSpace(line)
-	if !strings.HasPrefix(t, "#{") || !strings.HasSuffix(t, "}") {
-		return false
-	}
-	inner := strings.TrimSpace(t[2 : len(t)-1])
-	if strings.Contains(inner, ",") {
-		return false
-	}
-	if i := strings.IndexByte(inner, '='); i >= 0 {
-		inner = inner[:i]
-	}
-	return strings.TrimSpace(inner) == "overflow"
-}
-
-// overflowAnnotationDeadLines 回傳「死行」的行號集合：注解退化成獨立的
-// `*parser.AnnotationStatement`，沒有附著到任何節點。
-//
-// 判據是**結構**而非位置猜測：parser 的 parseAnnotationStatement 只認
-// IDENT / USE / IN / RARROW / DOT / 陣列型別方法起首的陳述為附加目標。起首 token
-// 不在其中時（實測確認的兩種：語句位置裸塊 `{` 與帶括號 match 的 `{`、`(cond) { }`
-// 的 `(`），注解既沒掛到那條陳述上、也沒被丟棄，而是自成一條 AnnotationStatement。
-// 這種注解對 codegen、編譯期檢查、`no vet` 三者都是純死行：
-//
-//	#{overflow=wrap}      ; ← 死行（`{` 不在附加目標之列）
-//	{
-//	    .n = .n + 1
-//	}
-//
-// 反例（DOT 加入附加目標後已不再是死行，2026-11-12.1 起）：
-//
-//	#{overflow=wrap}      ; ← 掛得上 `.n = .n + 1`
-//	.n = .n + 1
-//
-// 驗證方式：把 `#{overflow=wrap}` 放在 `i + 1 >= n -> {` 上方（IDENT 起首，能掛）時
-// 站點閉嘴；同一個注解放在 `{` 上方時站點照報。故「獨立 AnnotationStatement +
-// 整行只有 overflow」⇒ 摘掉它不改變任何編譯/檢查結果。
-//
-// p 必須是解析出 program 的那個 parser（沿用其註解索引）；lines 是 src 的行切分。
-func overflowAnnotationDeadLines(p *parser.Parser, program *parser.Program, lines []string) map[int]bool {
-	dead := map[int]bool{}
-	if program == nil {
-		return dead
-	}
-	var visit func(stmts []parser.Statement)
-	visit = func(stmts []parser.Statement) {
-		for _, s := range stmts {
-			if s == nil {
-				continue
-			}
-			if as, ok := s.(*parser.AnnotationStatement); ok {
-				for _, e := range as.Entries {
-					if e == nil || e.Key != "overflow" || e.Trailing {
-						continue
-					}
-					ln := e.Pos().Line
-					if ln >= 1 && ln <= len(lines) && isSoleOverflowAnnotationLine(lines[ln-1]) {
-						dead[ln] = true
-					}
-				}
-			}
-			visitNestedStatementLists(s, visit)
-		}
-	}
-	visit(program.Statements)
-	return dead
-}
-
-// stripScopeOverflowAnnotations 移除**不起作用**的 #{overflow=...} 注解行，讓
-// --fix=overflow 的逐條插入成為唯一來源。兩類都摘：
-//
-//	① 掛在作用域級宿主上的（函式頭 L1、for 頭 / if 組頭 / match 臂頭 / 語句位置
-//	   裸塊 L2）。`#{overflow}` 只支持行作用域（單條陳述）。寫在函式頭（L1）或
-//	   塊頭（L2）時，codegen 不讀它、編譯期檢查也不認它——實測「`for` 頭加
-//	   #{overflow=wrap} 而體內寫 `x i8 = a + a`」與「刪掉那一行」報出逐字相同的
-//	   15w45dqk。它唯一的副作用是讓 `no vet` 的 stmtOverflowAnnotated →
-//	   effOverflow 一路閉嘴，即純遮蔽。不摘掉，逐條補齊那一步就看不到塊內真正
-//	   缺標的運算；摘掉之後塊內運算暴露出來，由逐條插入按 checker 的報告補回，
-//	   語意即作者在塊頭寫下的那個模式（wrap），而 codegen / vet / parser 自此
-//	   同一個答案。
-//
-//	② 死行：注解沒附著到任何節點、退化成獨立 `*parser.AnnotationStatement`
-//	   （`{` / `.` 起首的陳述不在 parser 的附加目標之列）。語意上與不存在等價，
-//	   留著只會讓「塊级注解下推」看起來沒做完。判據與實測見
-//	   overflowAnnotationDeadLines。
-//
-// 保守邊界：只刪「整行只有 overflow 一個鍵」的行（多鍵同行刪整行會連帶丟掉別的
-// 鍵），也不碰尾隨寫法（同一行後方的 `#{...}` 要就地改寫，屬另一種編輯；存量裡
-// 沒有作用域級尾隨注解）。
-//
-// 回傳（瘦身後源碼, 刪除條數）。解析失敗時原樣回傳。
-func stripScopeOverflowAnnotations(src string) (string, int) {
-	lx := lexer.New(src)
-	p := parser.New(lx)
-	p.SkipLowering = true
-	program := p.ParseProgram()
-	if len(p.Errors()) > 0 || program == nil {
-		return src, 0
-	}
-	lines := strings.Split(src, "\n")
-	// 形態②（死行）先併進來，形態①再補：兩者可能同時命中同一行（冗餘無害）。
-	drop := overflowAnnotationDeadLines(p, program, lines)
-	// markDrop 只刪「整行只有 overflow 一個鍵」的注解行；多鍵同行保守不動。
-	markDrop := func(e *parser.AnnotationEntry) {
-		if e == nil || e.Key != "overflow" || e.Trailing {
-			return
-		}
-		ln := e.Pos().Line
-		if ln < 1 || ln > len(lines) {
-			return
-		}
-		if isSoleOverflowAnnotationLine(lines[ln-1]) {
-			drop[ln] = true
-		}
-	}
-	var visit func([]parser.Statement)
-	visit = func(stmts []parser.Statement) {
-		for _, s := range stmts {
-			if s == nil {
-				continue
-			}
-			// 形態①：注解直接掛在作用域級宿主上（函式頭、for 頭、if 組頭、
-			// match 臂頭）。parseAnnotationStatement 的附加目標含 IDENT / IN /
-			// RARROW，這些頭的起首 token 都在其中。
-			if scopeLevelOverflowHost(s) {
-				for _, e := range p.RawAnnotationsOf(s) {
-					markDrop(e)
-				}
-			}
-			visitNestedStatementLists(s, visit)
-		}
-	}
-	visit(program.Statements)
-	if len(drop) == 0 {
-		return src, 0
-	}
-	out := make([]string, 0, len(lines)-len(drop))
-	for i := 1; i <= len(lines); i++ {
-		if drop[i] {
-			continue
-		}
-		out = append(out, lines[i-1])
-	}
-	return strings.Join(out, "\n"), len(drop)
 }
 
 // fixMatchArmsFixes 對 `no fmt --fix=match` 收集單檔/目錄下所有待修檔案的修復結果。
@@ -2584,8 +2147,8 @@ func fixMatchArmsInFile(filename string) (string, bool) {
 // Pos/End/主體/缺失變體與降糖路徑逐字段一致，fixer 只讀
 // NonExhaustiveMatch.Pos / .End 這兩個欄位，不再碰 Root。
 //
-// 與 --fix=overflow 一樣刻意以「磁碟檔案自身」為分析來源（不經 `no vet <pkg>`），
-// 避免內嵌 std / 合併模組造成行號錯位而把 arm 插到錯誤的區塊。
+// 刻意以「磁碟檔案自身」為分析來源（不經 `no vet <pkg>`），避免內嵌 std /
+// 合併模組造成行號錯位而把 arm 插到錯誤的區塊。
 func fixMatchArmsSource(src string) (string, bool) {
 	lx := lexer.New(src)
 	p := parser.New(lx)
@@ -2681,129 +2244,6 @@ func matchArmIndent(lines []string, startLine, endLine int, braceIndent string) 
 	return braceIndent + "    "
 }
 
-// isOverflowFixableType 報告該陳述型別是否可被 #{overflow} 註解標註
-// （checker.overflowAnnotatedNode 認可的型別：Let/Expression/Return/For/MultiAssign）。
-func isOverflowFixableType(s parser.Statement) bool {
-	switch s.(type) {
-	case *parser.LetStatement, *parser.ExpressionStatement, *parser.ReturnStatement,
-		*parser.ForStatement, *parser.MultiAssignStatement:
-		return true
-	}
-	return false
-}
-
-// findFixTargetNode 在程式中尋找「包含 line 行」的最小（最內層）可標註陳述節點。
-// 用 span 包含而非精確行號比對，可正確處理跨行陳述（算術在續行）與嵌套：
-// 例如 `val[j] = .byte(start + j)` 跨多行時，取其最小 span 的陳述。
-// 找不到可標註節點（如同行只有 break 等非運算陳述）時回傳 nil（該報告跳過）。
-//
-// 下鑽範圍：函式體、for 的 init/update/body、裸塊、if 的兩臂、函式字面量，
-// 以及 **塊形式臂體**（`cond -> {` 的 `{ ... }` 內）。最後一項是「把塊級註解
-// 下推進塊內」的前提：不下鑽時，臂體內的報告只能拿回整個 match/if 陳述，
-// 注解被插回塊頭（`cond -> {` 那行或裸塊的 `{` 那行）——那些位置 parser 無法
-// 附著，插了也是死行（實測：把 `#{overflow=wrap}` 放在 `i + 1 >= n -> {` 上方，
-// 該站點照樣被報告）。下鑽到臂體陳述後，注解落在真正的 L3 位置。
-//
-// ⚠️ **只下鑽塊形式臂**（IsBlockBody）。行內臂體（`w i64 -> w + 1`）的陳述與臂
-// 模式同一行，插到它上方等於插進 match、落在臂模式行之前，位置不可取；停在整個
-// match 陳述上方反而正確（語句級注解對整棵子樹生效，checker 的
-// overflowAnnotatedNode 提前返回即覆蓋臂體）。
-//
-// ⚠️ **臂條件**（`i + j >= n -> {` 的 `i + j`）仍拿不回可標註節點：它的行就是
-// 臂頭行，而臂模式不是陳述、parser 也不接受在臂頭上方附加注解。這類報告只能
-// 停在容器陳述上（現階段無解，需語言層放寬，見 docs/docs/lang/annotation-scope.md §7）。
-func findFixTargetNode(program *parser.Program, line int) parser.Statement {
-	var best parser.Statement
-	bestSpan := 1 << 30
-	var walk func(stmts []parser.Statement)
-	walk = func(stmts []parser.Statement) {
-		for _, s := range stmts {
-			if s == nil {
-				continue
-			}
-			pl, pe := s.Pos().Line, s.EndPos().Line
-			if line >= pl && line <= pe && isOverflowFixableType(s) {
-				span := pe - pl + 1
-				if span < bestSpan {
-					bestSpan = span
-					best = s
-				}
-			}
-			switch v := s.(type) {
-			case *parser.FunctionDefinition:
-				if v.Body != nil {
-					walk(v.Body.Statements)
-				}
-			case *parser.ForStatement:
-				if v.Init != nil {
-					walk([]parser.Statement{v.Init})
-				}
-				if v.Update != nil {
-					walk([]parser.Statement{v.Update})
-				}
-				if v.Body != nil {
-					walk(v.Body.Statements)
-				}
-			case *parser.BlockStatement:
-				walk(v.Statements)
-			case *parser.BlockMatchStatement:
-				// `{ ... }: { ... }`：Body 內的陳述照常是插入目標；臂只認塊形式。
-				if v.Body != nil {
-					walk(v.Body.Statements)
-				}
-				if v.Match != nil {
-					for i := range v.Match.Arms {
-						if v.Match.Arms[i].IsBlockBody && v.Match.Arms[i].Body != nil {
-							walk(v.Match.Arms[i].Body.Statements)
-						}
-					}
-				}
-			case *parser.ExpressionStatement:
-				walkFixNestedExprBody(v.Expression, walk)
-			case *parser.LetStatement:
-				if fl, ok := v.Value.(*parser.FunctionLiteral); ok && fl.Body != nil {
-					walk(fl.Body.Statements)
-				}
-				walkFixNestedExprBody(v.Value, walk)
-			}
-		}
-	}
-	walk(program.Statements)
-	return best
-}
-
-// walkFixNestedExprBody 下鑽一條「陳述位置運算式」所擁有的**塊形式**語句列表：
-// if 的兩臂、match 的塊形式臂體。行內臂體與行內 body 一律跳過（理由見
-// findFixTargetNode 註釋）。
-func walkFixNestedExprBody(e parser.Expression, walk func([]parser.Statement)) {
-	switch v := e.(type) {
-	case *parser.IfExpression:
-		if v.Consequence != nil && !v.Consequence.IsInline {
-			walk(v.Consequence.Statements)
-		}
-		if v.Alternative != nil && !v.Alternative.IsInline {
-			walk(v.Alternative.Statements)
-		}
-	case *parser.SurfaceMatch:
-		for i := range v.Arms {
-			if !v.Arms[i].IsBlockBody || v.Arms[i].Body == nil {
-				continue
-			}
-			walk(v.Arms[i].Body.Statements)
-		}
-	}
-}
-
-// mergeAnnotationLine 在 `#{...}` 行的最後一個 `}` 前插入 add（如 ", overflow=wrap"），
-// 實現「多註解合併成單行」。
-func mergeAnnotationLine(s, add string) string {
-	idx := strings.LastIndex(s, "}")
-	if idx < 0 {
-		return s + add
-	}
-	return s[:idx] + add + s[idx:]
-}
-
 // fixRedundantTypeFixes 對被 checker.ValidateRedundantTypeAnnotation 標記為「與推斷型別相同、
 // 可省略」的型別標註做「手術式」文本移除（如 `x str = ”` 的 `str`），回傳
 // 「絕對檔名 -> 修復後源碼」。只刪除型別標註本身及其前導空白，不重排、不動其它註解/排版，
@@ -2863,7 +2303,7 @@ type fmtRemoval struct {
 // S4：解析形態改為 SkipLowering，與隨後真正做格式化的 parseProgramForFmt 同一形態
 // （此前是 surface ⇒ 同一份源碼在一次 `no fmt` 裡被解析兩次、兩種形態，正是設計稿
 // §21.7 第 4 條記的不一致）。等價性已量測：ValidateRedundantTypeAnnotation 在 532
-// 份語料上兩形態逐條相同，且三個 fixture（overflow / redundant / match）都確認能
+// 份語料上兩形態逐條相同，且兩個 fixture（redundant / match）都確認能
 // 觸發對應 fix（尺子非空洞）。
 func fixRedundantTypeSource(src string) (string, bool) {
 	return fixRedundantTypeSourceWithConfig(src, nfmt.ParseConfig{})

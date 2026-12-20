@@ -6927,8 +6927,10 @@ test-s192-bare-tag-cmp = () {
 }
 
 ; s193：option 实参 print —— 镜像 Go printableValue → lowerOptionPrettyInline：
-;   nil tag(1) 印 "nil"，否则印 "some(" + 载荷 pretty + ")"。
-;   回归钉：unsup=0、OPTTAG + tag==1 判定、载荷 OPTGET/OPTGETSTR 与 PRINT。
+;   nil tag(1) 印 "nil"，err tag(2) 印 "err"（自举侧无 TY-ERR，无法 peel boxed
+;   err.err 呼叫 err.pretty，故仅印标签，绝不把 err box 指针当 ok 载荷印成垃圾），
+;   ok tag(0) 直接印载荷 pretty（不包 ok(...)）。
+;   回归钉：unsup=0、OPTTAG + tag==1/tag==2 判定、载荷 OPTGET/OPTGETSTR 与 PRINT。
 test-s193-option-print = () {
     src = 'cj-s193 = (s str) {\n    n = s.to-i64()\n    print(n)\n}\n'
     t = ast.make()
@@ -6941,6 +6943,7 @@ test-s193-option-print = () {
     runner.eq(ir.contains('define'), 1, 's193 opt print emits code')
     runner.eq(ir.contains('extractvalue %option %op'), 1, 's193 opt print OPTTAG')
     runner.eq(ir.contains('add i64 0, 1'), 1, 's193 opt print nil tag 1')
+    runner.eq(ir.contains('add i64 0, 2'), 1, 's193 opt print err tag 2')
     runner.eq(ir.contains('call void @print_i64'), 1, 's193 opt print payload i64')
 
     ; ?str 载荷：OPTGETSTR 取载荷 + print_str

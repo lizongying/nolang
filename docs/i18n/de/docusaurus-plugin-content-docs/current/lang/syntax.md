@@ -3274,12 +3274,12 @@ Darüber hinaus unterstützen alle Modi die **Typ-Präfix-Form**, mit der die S�
 > ⛔ **Über einer Funktionsdefinition, am Blockanfang oder am Dateianfang ist sie nicht zulässig**. Derzeit einziges Schlupfloch: Eine Funktions-Annotation lässt den
 > `ovf-int-default`-Lint die ganze Funktion überspringen (die Liste sieht „sauber“ aus), nicht annotierte Operationen im Funktionskörper lösen aber weiterhin
 > `ovfhndld` aus; eine Block-Annotation lässt den Lint nach unten erben und verstummen, codegen erkennt sie grundsätzlich nicht. Bitte pro Anweisung annotieren;
-> genau diese pro-Anweisung-Form erzeugt `no fmt --fix=overflow`.
+> genau diese pro-Anweisung-Form erzeugt der LSP-Quickfix.
 >
 > Das vollständige Modell (L0 Modul / L1 Deklaration / L2 Block / L3 einzelne Zeile, und welche Schlüssel welche Ebenen unterstützen) steht in
 > [〈Scope von Annotationen und Kommentaren〉](annotation-scope.md); §7 listet Bestand und Schlupflöcher, §8 die Reihenfolge der Verschärfung.
 
-> **LSP-Quickfix**: Der Editor (nolang-lsp) meldet bei nicht annotierten Integer-Operationen einen **Hinweis** (`nolang-overflow`, trace id `ovfhndld`) und bietet fünf Quickfixes — **Add `#{overflow=wrap}`** / **`clamp0`** / **`min`** / **`max`** / **`saturate`** —, die automatisch über der Anweisung der Operation mit derselben Einrückung wie diese Zeile die passende Annotation einfügen und das Überlaufverhalten festlegen (das Ergebnis bleibt `?T`, muss also zusätzlich mit match / `?=` konsumiert werden). Das Kommandozeilen-Äquivalent ist `no fmt --fix=overflow` (siehe unten).
+> **LSP-Quickfix**: Der Editor (nolang-lsp) meldet bei nicht annotierten Integer-Operationen einen **Hinweis** (`nolang-overflow`, trace id `ovfhndld`) und bietet fünf Quickfixes — **Add `#{overflow=wrap}`** / **`clamp0`** / **`min`** / **`max`** / **`saturate`** —, die automatisch über der Anweisung der Operation mit derselben Einrückung wie diese Zeile die passende Annotation einfügen und das Überlaufverhalten festlegen (das Ergebnis bleibt `?T`, muss also zusätzlich mit match / `?=` konsumiert werden). Das Überlaufverhalten muss der Autor selbst wählen: `no fmt -fix=overflow` wurde entfernt, es gibt keine automatische Kommandozeilen-Korrektur.
 
 ### Standard: `option<int>` zurückgeben
 
@@ -3426,19 +3426,11 @@ Gleitkomma-Division ist nicht betroffen: `1.0 / 0.0` ist durch IEEE-754 als `inf
 
 `no vet` meldet **nicht annotierte** Integer-Operationen als **Hinweis** (trace id `ovfhndld`, HINT). Grund: Das Standard-`?T` ist für den Benutzer unsichtbar, er muss davon erfahren — er kann `#{overflow=...}` hinzufügen, um das Überlaufverhalten festzulegen, oder `?T` + `?=` / match / expliziten plain-Typ zum Konsumieren verwenden. Was den Build wirklich blockieren sollte, ist `optunuse` (option weder hochgeworfen noch ausgepackt).
 
-### Automatische Reparatur: `no fmt --fix=overflow`
+### Überlaufverhalten entscheidet der Autor (keine automatische Reparatur)
 
-Annotations-Korrekturen en masse müssen nicht von Hand geschrieben werden, verwenden Sie den Reparatur-Klassenparameter von `no fmt`:
+Der `#{overflow=...}`-Modus (`wrap` / `clamp0` / `min` / `max` / `saturate`) ist eine **semantische Entscheidung**: verschiedene Wahlen liefern bei Überlauf völlig unterschiedliche Werte, daher darf ein Formatierer sie nicht für Sie treffen. Es gibt deshalb keine automatische Annotations-Korrektur auf der Kommandozeile; wählen Sie den Modus über den LSP-Quickfix des Editors oder schreiben Sie `#{overflow=...}` von Hand.
 
-```bash
-no fmt --fix=overflow -w src/std          # gesamtes Verzeichnis inplace reparieren
-no fmt --fix=overflow -d src/std/str.no   # nur Diff ausgeben, keine Datei schreiben
-no fmt --fix=overflow src/std/str.no      # reparierten Inhalt ausgeben
-```
-
-Die Reparatur ist **präzise und nicht verschmutzend**: Sie fügt `#{overflow=wrap}` nur über der Anweisung derjenigen Operation ein, die der Lint tatsächlich gemeldet hat, ändert keine anderen Anweisungen, formatiert nicht neu, rührt bestehende Annotationen nicht an und ist bei erneutem Lauf idempotent (bereits Annotiertes bleibt unverändert). Das unterscheidet sich von einem direkten `no fmt -w` — letzteres formatiert vollständig neu.
-
-> Führen Sie nach der Reparatur noch einmal `no vet` aus, um Null zu bestätigen. In den allermeisten Fällen ist die Liste nach einem Durchlauf leer (`src/std` von 4728 Einträgen auf 0). Die einzige bekannte Ausnahmeform: Der Treffer liegt in der **Bedingung** eines match-Arms, während der Arm-Körper keine annotierbare Anweisung enthält — eine Zeilenannotation wirkt nur auf die erste Anweisung danach und erfasst die Bedingungsoperation des Arms selbst nicht, daher meldet `no vet` erneut. Ziehen Sie in diesem Fall die Operation zuerst in eine eigenständige Anweisung heraus und annotieren Sie sie dann.
+> Nach dem Annotieren bitte erneut `no vet` ausführen, um Nullmeldungen zu bestätigen. Die einzige bekannte Ausnahme ist eine Operation in der **Bedingung** eines match-Arms, dessen Rumpf keine annotierbare Anweisung enthält — eine Zeilenannotation gilt nur für die unmittelbar folgende Anweisung und kann die Arm-Bedingung nicht abdecken; ziehen Sie die Operation in eine eigene Anweisung und annotieren Sie dort.
 
 ### Automatische Reparatur: redundante Typannotationen
 
@@ -3526,7 +3518,7 @@ i <- [0..16): {
 }
 ```
 
-Die obige Anweisung braucht gleichzeitig zwei Semantiken: „bei Bereichsüberschreitung einen Standardwert nehmen“ (`index-out`) und „Überlauf-Wrap-around“ (`overflow`). Auf zwei Zeilen geschrieben ist das Parsingergebnis identisch, aber `no fmt --fix=overflow` erzeugt die zusammengefasste einzeilige Form.
+Die obige Anweisung braucht gleichzeitig zwei Semantiken: „bei Bereichsüberschreitung einen Standardwert nehmen“ (`index-out`) und „Überlauf-Wrap-around“ (`overflow`). Auf zwei Zeilen geschrieben ist das Parsingergebnis identisch, aber `no fmt` erzeugt die zusammengefasste einzeilige Form.
 
 > **Gültigkeitsbereich von Zeilenannotationen**: `#{overflow=...}` wirkt nur auf die **unmittelbar darauf folgende Anweisung**. Dazwischen liegende, unverwandte Annotationen werden trotzdem korrekt auf die Anweisung angewendet. Sichere Index-Schreibzugriffe (`arr[base + i] = v`, `.buf[.pos + i] = v`) werden in eine match-Form desugart, und `#{overflow=wrap}` wird mit auf den Knoten nach dem Desugaring übertragen, daher fällt auch der Indexausdruck unter die Annotation und wird nicht fälschlich als nicht annotiert gemeldet.
 
@@ -3929,6 +3921,8 @@ utils/
 ```
 
 > **Path forms:** `# /mod` (with a space after `#`, immediately followed by `/`) is a module of the **current package**, resolved from the containing `package.noml`. It is distinct from `# mod/mod` (package-name path) and the no-space `#/mod` (rejected by the CLI). `@ /mod` follows the same rule for exports; `no fmt` preserves the spaced form.
+
+> **Two-segment `# <pkg>.<symbol>`:** when the first segment is exactly a dependency key (package name, not a module path), the second is a symbol exported by that package's `lib.no`; the compiler looks up `@ path.fn [alias]` to locate the real module and merges the symbol as a bare name. E.g. with `@ /src/pure.pure` in `lib.no`, use `# core.pure` to call `pure(41)`; with an alias `@ /src/pure.pure p`, use `# core.p`. Equivalent to `# core/src/pure.pure` without exposing the internal path. See [Export](./export).
 
 #### `.noml`-Konfigurationsdateien direkt einbinden
 

@@ -12072,7 +12072,10 @@ h2m-lower-print = (t ast, c h2m-ctx, sg h2m-sigs, n i64, name str) (r i64) {
                 aty == TY-I64 || aty == TY-U64 -> h2m-emit(c, OP-PRINT, 0, av, base, '', 0)
 
                 ; s193：option 实参——镜像 Go printableValue → lowerOptionPrettyInline：
-                ;   tag==nil(1) 印 "nil"；否则印 "some(" + 载荷 pretty + ")"。
+                ;   tag==nil(1) 印 "nil"；tag==err(2) 印 "err"（自举侧无 TY-ERR，
+                ;   无法 peel boxed err.err 呼叫 err.pretty，故仅印标签，不印载荷——
+                ;   绝不能把 err 的 box 指针当 ok 载荷印成垃圾）；
+                ;   tag==ok(0) 直接印载荷 pretty（不包 ok(...)）。
                 ;   只收载荷型别静态可判且本件可印的 ?i64/?u64/?str；其余计 unsup。
                 aty == TY-OPT -> {
                     pty = h2m-vpty-at(c, av)
@@ -12083,17 +12086,31 @@ h2m-lower-print = (t ast, c h2m-ctx, sg h2m-sigs, n i64, name str) (r i64) {
                         h2m-emit(c, OP-CONST, k1, 1, 0, '', TY-I64)
                         isnil = h2m-alloc(c, TY-I64)
                         h2m-emit(c, OP-CMPEQ, isnil, tg, k1, '', TY-I64)
+                        k2 = h2m-alloc(c, TY-I64)
+                        h2m-emit(c, OP-CONST, k2, 2, 0, '', TY-I64)
+                        iserr = h2m-alloc(c, TY-I64)
+                        h2m-emit(c, OP-CMPEQ, iserr, tg, k2, '', TY-I64)
                         opt-some = h2m-block-new(c)
                         opt-nil = h2m-block-new(c)
+                        opt-err = h2m-block-new(c)
                         opt-merge = h2m-block-new(c)
+
+                        ; CONDBR 參數序為 (falseblk, cond, trueblk)
+                        opt-okcheck = h2m-block-new(c)
+                        h2m-emit(c, OP-CONDBR, opt-okcheck, iserr, opt-err, '', 0)
+
+                        h2m-set-block(c, opt-okcheck)
                         h2m-emit(c, OP-CONDBR, opt-some, isnil, opt-nil, '', 0)
 
                         h2m-set-block(c, opt-nil)
                         h2m-print-lit(c, 'nil', base)
                         h2m-emit(c, OP-BR, 0, opt-merge, 0, '', 0)
 
+                        h2m-set-block(c, opt-err)
+                        h2m-print-lit(c, 'err', base)
+                        h2m-emit(c, OP-BR, 0, opt-merge, 0, '', 0)
+
                         h2m-set-block(c, opt-some)
-                        h2m-print-lit(c, 'some(', base)
                         pty == TY-STR -> {
                             pvs = h2m-alloc(c, TY-STR)
                             h2m-emit(c, OP-OPTGETSTR, pvs, av, 0, '', TY-STR)
@@ -12104,7 +12121,6 @@ h2m-lower-print = (t ast, c h2m-ctx, sg h2m-sigs, n i64, name str) (r i64) {
                             h2m-emit(c, OP-OPTGET, pvi, av, 0, '', TY-I64)
                             h2m-emit(c, OP-PRINT, 0, pvi, base, '', 0)
                         }
-                        h2m-print-lit(c, ')', base)
                         h2m-emit(c, OP-BR, 0, opt-merge, 0, '', 0)
 
                         h2m-set-block(c, opt-merge)

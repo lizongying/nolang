@@ -710,7 +710,7 @@ func (s *SemanticContext) AnnotationsOf(n Node) []*AnnotationEntry {
 }
 
 // SetAnnotations 直接設定節點的註解條目。
-// 供工具（如 `no fmt --fix=overflow`）在 ParseProgram 之後、不重跑
+// 供工具在 ParseProgram 之後、不重跑
 // ResolveProgram（重跑會把 #{generic=[K,V]} 等泛型參數重複附加到函式定義）
 // 的前提下，把新增的註解條目（如 overflow=wrap）寫入節點，使 formatter
 // 的 attachedAnnotations 能讀到並輸出。nil 節點安全。

@@ -97,6 +97,22 @@ Les paquets externes ne peuvent accéder qu'aux éléments exportés déclarés 
 # package-name.utils.greet
 ```
 
+### Forme à deux segments : `# <nom de paquet>.<symbole>`
+
+Lorsque le premier segment après `#` est exactement une **clé de dépendance** (nom de paquet déclaré dans `package.noml`, et non un chemin de module), le second segment est traité comme un **nom de symbole** dans la table d'export de `lib.no` de ce paquet. Le compilateur recherche `@ path.fn [alias]`, résout le fichier de module réel et fusionne le symbole sous un nom nu — le chemin interne du module n'a pas besoin d'être exposé.
+
+```no
+; core/lib.no déclare @ /src/pure.pure
+# core.pure
+print(pure(41))          ; 42
+
+; si lib.no déclare @ /src/pure.pure p (avec un alias)
+# core.p
+print(p(41))             ; 42
+```
+
+Équivalent au chemin de module complet `# core/src/pure.pure`, sauf que le chemin interne n'est pas écrit. `core` doit être une clé de dépendance déclarée. L'alias et le vrai nom de fonction peuvent tous deux servir de second segment. Un symbole introuvable dans `lib.no` rapporte `1qz0p808`. Les exports de module (`@ path [alias]`) utilisent toujours la forme du chemin de module complet (`# core/src/pure.pure`) ; la forme à deux segments est réservée aux exports de symboles.
+
 ### Importations volontairement inutilisées : alias `_`
 
 Certains modules doivent être importés **directement** par le fichier d'entrée pour que

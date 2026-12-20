@@ -3133,14 +3133,13 @@ All modes also support a **type-prefixed form** that pins the saturation bound t
 > ⚠️ **An annotation above a function definition no longer covers the function body.** It only makes the
 > `ovf-int-default` lint skip the whole function (so the report looks clean), while unannotated operations inside
 > the body **still raise the `ovfhndld` hard error** — measured to behave exactly like writing no annotation at
-> all. Annotate statement by statement; `no fmt --fix=overflow` emits exactly this per-statement form.
+> all. Annotate statement by statement; the LSP quickfix emits exactly this per-statement form.
 
 > **LSP quick fix**: the editor (nolang-lsp) reports unannotated integer arithmetic as a **hint**
 > (`nolang-overflow`, trace id `ovfhndld`) and offers five quickfixes — **Add `#{overflow=wrap}`** /
 > **`clamp0`** / **`min`** / **`max`** / **`saturate`** — which insert the corresponding annotation above the
 > statement holding the operation, using that line's indentation, pinning the overflow behaviour (the result is
-> still `?T`, so it must be consumed separately with a match / `?=` / an explicit plain type). The command-line
-> equivalent is `no fmt --fix=overflow`.
+> still `?T`, so it must be consumed separately with a match / `?=` / an explicit plain type). The overflow mode must be chosen by the author: `no fmt -fix=overflow` has been removed, and there is no command-line automatic fix.
 
 ### Default: returns `option<int>`
 
@@ -3311,26 +3310,11 @@ Floating-point division is out of scope: IEEE-754 defines `1.0 / 0.0` as `inf` /
 reason: the default `option<int>` silently drifts in meaning the moment it is used as a plain integer, so the choice
 must be explicit — add a `#{overflow=...}` annotation, or handle the overflow with `?T` plus `?=` / match.
 
-### Automatic fix: `no fmt --fix=overflow`
+### Overflow mode is decided by the author (no automatic fix)
 
-Instead of hand-writing annotations in bulk, use `no fmt`'s fix-class argument:
+The `#{overflow=...}` mode (`wrap` / `clamp0` / `min` / `max` / `saturate`) is a **semantic decision**: different choices produce completely different values on overflow, so a formatting tool must not pick one for you. There is therefore no command-line automatic annotation fix; use the editor's LSP quickfix to choose the mode, or write `#{overflow=...}` by hand.
 
-```bash
-no fmt --fix=overflow -w src/std          # fix a whole directory in place
-no fmt --fix=overflow -d src/std/str.no   # print the diff only, do not write
-no fmt --fix=overflow src/std/str.no      # print the fixed content
-```
-
-The fix is **precise and non-polluting**: it inserts `#{overflow=wrap}` only above the statement holding the
-operation the lint actually reported — no other statement is touched, nothing is re-laid-out, existing annotations
-are left alone, and re-running is idempotent (already-annotated statements never change). This differs from running
-`no fmt -w`, which reformats the entire file.
-
-> Re-run `no vet` after fixing to confirm it reaches zero. In the overwhelming majority of cases one pass clears
-> everything (`src/std` went from 4728 to 0). The one known exception: a report that lands on a match **arm
-> condition** while the arm body holds no annotatable statement — a line annotation applies only to the statement
-> immediately after it, so it cannot cover the arm's own condition arithmetic, and `no vet` reports it again. In
-> that case hoist the operation into its own statement first, then annotate it.
+> After annotating, re-run `no vet` to confirm it is clean. The one known exception is an operation in a match arm **condition** whose arm body has no annotatable statement — a line annotation only covers the statement that follows it, so it cannot cover the arm condition; extract that operation into its own statement and annotate it there.
 
 ### Automatic fix: redundant type annotations
 
@@ -3421,7 +3405,7 @@ i <- [0..16): {
 
 This one statement needs two meanings at once: "out-of-range access yields the default" (`index-out`) and "on
 overflow, wrap" (`overflow`). Writing them on two separate lines parses identically, but
-`no fmt --fix=overflow` produces the merged single-line form.
+`no fmt` produces the merged single-line form.
 
 > **Scope of a line annotation**: `#{overflow=...}` applies only to the **statement immediately following it**.
 > An unrelated annotation in between (such as `#{index-out = 0}`) does not stop it from reaching that statement.
@@ -3807,6 +3791,8 @@ utils/
 ```
 
 > **Path forms:** `# /mod` (with a space after `#`, immediately followed by `/`) is a module of the **current package**, resolved from the containing `package.noml`. It is distinct from `# mod/mod` (package-name path) and the no-space `#/mod` (rejected by the CLI). `@ /mod` follows the same rule for exports; `no fmt` preserves the spaced form.
+
+> **Two-segment `# <pkg>.<symbol>`:** when the first segment is exactly a dependency key (package name, not a module path), the second is a symbol exported by that package's `lib.no`; the compiler looks up `@ path.fn [alias]` to locate the real module and merges the symbol as a bare name. E.g. with `@ /src/pure.pure` in `lib.no`, use `# core.pure` to call `pure(41)`; with an alias `@ /src/pure.pure p`, use `# core.p`. Equivalent to `# core/src/pure.pure` without exposing the internal path. See [Export](./export).
 
 #### Importing `.noml` Configuration Files Directly
 

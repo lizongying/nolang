@@ -73,7 +73,7 @@ t-byte-pretty = () {
     values [1]byte = [0xc3]
     runner.str-eq(values.pretty(), '[0xc3]', '[n]byte.pretty uses byte.pretty')
     value ?byte = 0x0a
-    runner.str-eq(value.pretty(), 'some(0x0a)', '?byte.pretty uses byte.pretty')
+    runner.str-eq(value.pretty(), '0x0a', '?byte.pretty uses byte.pretty')
     data []byte = [0x00, 0x0a, 0xc3, 0xff]
     runner.str-eq(data.pretty(), '[0x00, 0x0a, 0xc3, 0xff]', '[]byte.pretty byte literals')
 }

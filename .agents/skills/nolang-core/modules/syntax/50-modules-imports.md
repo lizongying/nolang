@@ -30,6 +30,7 @@
 | Written | Meaning |
 | --- | --- |
 | `# mypkg/src/math` | package-name path, resolved via `package.noml` `name` / `workspace.noml` |
+| `# mypkg.greet` | exported symbol `greet` of dependency package `mypkg`: `mypkg` must be a declared dependency key, and `greet` is looked up in that package's `lib.no` `@` export table to locate the real module (internal module path hidden). Supports aliases — if `lib.no` says `@ /src/util.greet g`, use `# mypkg.g`. |
 | `# /src/math` | module `src/math.no` inside the **current package** (space after `#`, then `/`) |
 | `#/src/math` | no-space form — **rejected** by `no build/run/test/vet` |
 
@@ -517,6 +518,28 @@ External packages can only access exports declared in `lib.no` when importing vi
 ; Or use the function name directly
 # package-name.utils.greet
 ```
+
+**Two-segment form `# <pkg>.<symbol>`** — when the first segment is exactly a declared
+dependency key (the package name) rather than a module path, the second segment is
+treated as a symbol in that package's `lib.no` `@` export table. The compiler looks up
+`@ path.fn [alias]`, resolves the real module file, and merges the symbol as a bare
+name. The internal module path stays hidden:
+
+```no
+; core/lib.no: @ /src/pure.pure       → import as # core.pure
+# core.pure
+print(pure(41))                       ; 42
+
+; with an alias: @ /src/pure.pure p   → import as # core.p
+# core.p
+print(p(41))                          ; 42
+```
+
+This is equivalent to writing the full module path (`# core/src/pure.pure`) but does
+not expose it. `core` must be a declared dependency key; both the export alias and the
+real function name work as the symbol. A symbol not found in `lib.no` falls back to the
+`1qz0p808` diagnostic. Module-level exports (`@ path [alias]`) still use the full
+module path form (`# core/src/pure.pure`); the two-segment form is for symbol exports.
 
 #### LSP Support
 

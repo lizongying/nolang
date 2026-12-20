@@ -112,6 +112,27 @@ m = e.msg(); 'disk full'
 ok = assert.is-nil(0, 'msg')
 ```
 
+### 兩段式導入：`# <包名>.<符號>`
+
+當 `#` 後第一段**恰好是依賴鍵**（`package.noml` 宣告的依賴包名，而非模組路徑），
+第二段會被當成該包 `lib.no` 導出表中的**符號名**：編譯器查 `@ path.fn [alias]`
+定位真實模組檔，再把符號以裸名合入，內部模組路徑因此不必暴露。
+
+```no
+; core/lib.no 宣告 @ /src/pure.pure
+# core.pure
+print(pure(41))          ; 42
+
+; 若 lib.no 宣告的是 @ /src/pure.pure p（帶別名）
+# core.p
+print(p(41))             ; 42
+```
+
+等價於寫完整模組路徑 `# core/src/pure.pure`，差別只在於不寫出內部路徑。`core` 必須是
+已宣告的依賴鍵；別名與真實函數名都可作為第二段符號名。符號在 `lib.no` 中找不到時
+報 `1qz0p808`。模組級導出（`@ path [alias]`）仍用完整模組路徑形式
+（`# core/src/pure.pure`），兩段式只用於符號導出。
+
 ### 刻意未使用的導入：`_` 別名
 
 有些模組必須由入口檔**直接導入**才會生成其頂層綁定（常量 / 全域 / struct 定義）；

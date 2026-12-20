@@ -30,7 +30,6 @@ Opções globais:
       -w    gravar o resultado no arquivo-fonte (no local)
       -d    mostrar diff colorido em vez do resultado formatado
       -fix=<class>  aplicar correções automáticas para uma classe de problema:
-                      overflow    adicionar #{overflow=wrap} à aritmética inteira sem anotação
                       redundant   remover anotações de tipo iguais ao tipo inferido
                       match       adicionar ramos nil/err ausentes a matches de option não exaustivos
                       unwrap      consumir ligações option que nunca são propagadas nem desempacotadas
@@ -46,7 +45,6 @@ Opções globais:
       no fmt src/                listar os .no de src/ que precisam de formatação
       no fmt -w src/             formatar no local todos os .no de src/
       no fmt -d src/             mostrar diff de todos os .no de src/
-      no fmt -fix=overflow -w src/    adicionar no local as anotações de overflow em src/
       no fmt -fix=redundant main.no   pré-visualizar a remoção de anotações redundantes
       no fmt -fix=match -w src/       adicionar no local os ramos match ausentes em src/
       echo 'x=1' | no fmt         formatar a partir de stdin

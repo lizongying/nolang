@@ -287,7 +287,7 @@ und genau das sollte am wenigsten von einer weit entfernten Annotationszeile bes
 Daher ist es auf eine Annotation pro Zeile festgelegt:
 
 - Es wird nur die unmittelbar folgende Anweisung erkannt; die nachgestellte Form (`x = a + b #{overflow=wrap}`) ist gleichwertig.
-- Soll ein ganzer Bereich wirksam sein, schreibt man es für jede Anweisung einzeln — sowohl `no fmt --fix=overflow` als auch der LSP-Quickfix erzeugen diese Form.
+- Soll ein ganzer Bereich wirksam sein, schreibt man es für jede Anweisung einzeln — der LSP-Quickfix erzeugt diese Form.
 - Das Schreiben am Funktionskopf, Blockkopf oder Dateikopf führt zu einem **Kompilierungsfehler**, nicht zu „unwirksam, aber harmlos".
 
 Nebenvorteil: Die Annotation steht immer im selben Bildausschnitt wie die Anweisung, die sie steuert; beim Verschieben von Code trennen sie sich nicht voneinander;
@@ -386,7 +386,7 @@ Drei zu schließende Lücken (die Beschränkung von `overflow` auf L3 ist noch n
    selbst wenn Codegen es überhaupt nicht akzeptiert.
 3. **Parser / Codegen ignorieren `overflow` in L1/L2 stillschweigend**, ohne Fehler zu melden → der Autor erfährt nicht, dass es nicht wirkt.
 
-Bestandsaufnahme und Behandlung (`src/std`, drei Durchgänge mit `no fmt --fix=overflow` zur Herabsetzung):
+Bestandsaufnahme und Behandlung (`src/std`, drei Durchgänge mit einem einmaligen Migrationstool zur Herabsetzung; das Tool `no fmt --fix=overflow` wurde entfernt, weil das Überlaufverhalten der Autor entscheidet):
 
 | Kategorie | Vor Migration | Nach Runde 1 | Nach Runde 2 | Nach Runde 3 |
 | --- | --- | --- | --- | --- |
@@ -458,7 +458,7 @@ Regression dar; um sie auf null zu bringen, müssen zuerst die Schritte 1–2 in
 siehe Schritt 4b in §8.
 
 Bei stichprobenartiger Prüfung einer Stelle wie `archive/bzip2.no:315` finden sich **sowohl** am Blockkopf **als auch** im Block `#{overflow=wrap}`:
-Die Ebene am Blockkopf wirkt derzeit nicht; tatsächlich arbeitet die Ebene mit den Einzelannotationen im Block (bereits durch `--fix=overflow` ergänzt). Das Löschen
+Die Ebene am Blockkopf wirkt derzeit nicht; tatsächlich arbeitet die Ebene mit den Einzelannotationen im Block (bereits durch das einmalige Migrationstool ergänzt). Das Löschen
 der Block-Ebene ändert die Semantik also nicht; führt man danach `no vet` erneut aus, werden die Stellen sichtbar, die nur durch die äußere Annotation zum Schweigen gebracht wurden — genau
 das ist der Zweck der Verschärfung, kein Nebeneffekt. In der Messung stiegen die `ovfhndld`-Hinweise in `crypto/rsa.no` von 19 auf 22,
 alle auf Anweisungen vom Typ „an `?T` gebunden, aber keine Überlauf-Entnahme deklariert"; die Semantik blieb unverändert.
@@ -474,12 +474,8 @@ die sich innerhalb eines Funktionskörpers befinden und das L0-Kriterium nicht a
 
 1. **Zuerst `no vet` dahin bringen, `overflow` in L1/L2 nicht mehr zu akzeptieren**: Den Kurzschluss „gesamte Funktion bei Funktionsebene überspringen" entfernen,
    und `enclosingOverflow` auf den Teilbaum derselben Anweisung beschränken (keine Weitergabe über Blöcke hinweg).
-2. **Dann den Parser Fehler melden lassen**: `#{overflow}` in L0/L1/L2 → Kompilierungsfehler, mit einem Hinweis wie „Bitte für jede Anweisung einzeln annotieren,
-   oder `no fmt --fix=overflow` ausführen". Dieser Schritt legt den gesamten Bestand auf einmal offen.
-3. **Bestand bereinigen**: `no fmt --fix=overflow` beherrscht die Herabsetzung bereits (die Geltungsbereichs-Ebene entfernen, dann gemäß den Checker-
-   Meldungen einzeln L3 ergänzen); `src/std` wurde drei Runden durchlaufen (siehe Bestandstabelle in §7). Danach muss `make gen no` ausgeführt werden (Blob und
-   StdSigKey neu backen), und `no fmt -w` darf nicht auf `src/std` angewendet werden — die Migration betrifft nur Annotationszeilen und erfolgt dateiweise mit
-   `no fmt -fix=overflow -w <f>`; `diff` stellt sicher, dass es keine anderen Änderungen gibt.
+2. **Dann den Parser Fehler melden lassen**: `#{overflow}` in L0/L1/L2 → Kompilierungsfehler, mit einem Hinweis wie „Bitte für jede Anweisung einzeln annotieren". Dieser Schritt legt den gesamten Bestand auf einmal offen.
+3. **Bestand bereinigen**: Ein einmaliges Migrationstool (die Geltungsbereichs-Ebene entfernen, dann gemäß den Checker-Meldungen einzeln L3 ergänzen) hat `src/std` in drei Runden durchlaufen (siehe Bestandstabelle in §7); das Tool `no fmt --fix=overflow` wurde inzwischen entfernt. Danach muss `make gen no` ausgeführt werden (Blob und StdSigKey neu backen), und `no fmt -w` darf nicht auf `src/std` angewendet werden — die Migration betraf nur Annotationszeilen, `diff` stellte sicher, dass es keine anderen Änderungen gibt.
 4. **Anfügbare Ziele des Parsers lockern** (in Runde 3 zur Hälfte erledigt):
    - **4a erledigt**: `parseAnnotationStatement` akzeptiert Anweisungen, die mit **DOT** beginnen. `.n = .n + 1` /
      `.cnt == 0 -> …` gehören wie `x = …` zu den einzelnen Anweisungen (L3), konnten früher aber keine Annotation aufnehmen ⇒ in `src/std` waren 219 Stellen

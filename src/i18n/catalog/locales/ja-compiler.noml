@@ -30,7 +30,6 @@ Nolang プログラミング言語（バージョン %s）
       -w    結果をソースファイルに書き戻す（その場で変更）
       -d    整形結果ではなく色付き差分を出力
       -fix=<class>  特定の種類の問題に自動修正を適用:
-                      overflow    注釈のない整数演算に #{overflow=wrap} を追加
                       redundant  推論型と同じ型注釈を削除
                       match      網羅的でない option マッチに不足の nil/err アームを追加
                       unwrap      外へ伝播も展開もされない option バインディングを消費
@@ -46,7 +45,6 @@ Nolang プログラミング言語（バージョン %s）
       no fmt src/                src/ 内で整形が必要な .no ファイルを一覧
       no fmt -w src/             src/ 下の全 .no ファイルをその場で整形
       no fmt -d src/             src/ の全ファイルの差分を表示
-      no fmt -fix=overflow -w src/    src/ にその場で overflow 注釈を追加
       no fmt -fix=redundant main.no   冗長な注釈の削除をプレビュー
       no fmt -fix=match -w src/       src/ に不足の match アームをその場で追加
       echo 'x=1' | no fmt         stdin から整形

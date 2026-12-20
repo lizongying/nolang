@@ -3261,12 +3261,12 @@ De plus, tous les modes prennent en charge la **forme à préfixe de type**, qui
 > ⛔ **Il n'est pas valide de la placer au-dessus d'une définition de fonction, en tête de bloc ou en tête de fichier.** La seule faille actuelle : une annotation de niveau fonction fait
 > que le lint `ovf-int-default` saute toute la fonction (la liste paraît « propre »), tandis que les calculs non annotés dans le corps déclenchent quand même `ovfhndld` ; une annotation de niveau bloc
 > fait que le lint l'hérite vers le bas et se tait, mais le codegen ne la reconnaît jamais. Annotz instruction par instruction ;
-> `no fmt --fix=overflow` produit précisément cette forme par instruction.
+> le correctif rapide du LSP produit précisément cette forme par instruction.
 >
 > Le modèle complet (L0 module / L1 déclaration / L2 bloc / L3 ligne unique, et quelles clés sont prises en charge à quels niveaux) figure dans
 > [〈Portée des annotations et des commentaires〉](annotation-scope.md) ; sa §7 recense l'existant et les failles, sa §8 l'ordre de resserrement.
 
-> **Correctif rapide LSP** : l'éditeur (nolang-lsp) signale les calculs entiers non annotés par une **note** (`nolang-overflow`, trace id `ovfhndld`) et propose cinq quickfix — **Add `#{overflow=wrap}`** / **`clamp0`** / **`min`** / **`max`** / **`saturate`** — qui insèrent automatiquement l'annotation correspondante au-dessus de l'instruction concernée, avec la même indentation que la ligne, pour fixer le comportement en cas de débordement (le résultat reste `?T`, à consommer par match / `?=`). L'équivalent en ligne de commande est `no fmt --fix=overflow` (voir ci-dessous).
+> **Correctif rapide LSP** : l'éditeur (nolang-lsp) signale les calculs entiers non annotés par une **note** (`nolang-overflow`, trace id `ovfhndld`) et propose cinq quickfix — **Add `#{overflow=wrap}`** / **`clamp0`** / **`min`** / **`max`** / **`saturate`** — qui insèrent automatiquement l'annotation correspondante au-dessus de l'instruction concernée, avec la même indentation que la ligne, pour fixer le comportement en cas de débordement (le résultat reste `?T`, à consommer par match / `?=`). Le comportement en cas de débordement relève de l'auteur : `no fmt -fix=overflow` a été supprimé, il n'y a pas de correction automatique en ligne de commande.
 
 ### Défaut : renvoi de `option<int>`
 
@@ -3414,19 +3414,11 @@ La division en virgule flottante n'est pas concernée : `1.0 / 0.0` est défini 
 
 `no vet` signale les calculs entiers **non annotés** par une **note** (trace id `ovfhndld`, HINT). Raison : le `?T` par défaut est invisible pour l'utilisateur, qui doit en être informé — il peut ajouter `#{overflow=...}` pour fixer le comportement en cas de débordement, ou consommer avec `?T` + `?=` / match / type plain explicite. Ce qui doit réellement bloquer la compilation, c'est `optunuse` (option ni propagée ni déballée).
 
-### Correction automatique : `no fmt --fix=overflow`
+### Le comportement en cas de débordement relève de l'auteur (pas de correction automatique)
 
-Pour ajouter les annotations en masse, inutile de le faire à la main : utilisez le paramètre de catégorie de correction de `no fmt` :
+Le mode de `#{overflow=...}` (`wrap` / `clamp0` / `min` / `max` / `saturate`) est une **décision sémantique** : des choix différents produisent des valeurs complètement différentes en cas de débordement, un outil de formatage ne doit donc pas choisir à votre place. Il n'y a donc pas de correction automatique d'annotations en ligne de commande ; utilisez le quickfix LSP de l'éditeur pour choisir le mode, ou écrivez `#{overflow=...}` à la main.
 
-```bash
-no fmt --fix=overflow -w src/std          # correction sur place de tout un répertoire
-no fmt --fix=overflow -d src/std/str.no   # affiche seulement le diff, n'écrit pas
-no fmt --fix=overflow src/std/str.no      # affiche le contenu corrigé
-```
-
-La correction est **précise et non polluante** : elle insère `#{overflow=wrap}` uniquement au-dessus de l'instruction où le lint a effectivement signalé le calcul, sans toucher aux autres instructions, sans réordonner la mise en page, sans modifier les annotations existantes, et en restant idempotente à chaque nouvelle exécution (ce qui est déjà annoté ne change plus). C'est différent d'un simple `no fmt -w` — ce dernier est un reformatage complet.
-
-> Après correction, relancez `no vet` pour confirmer que tout est revenu à zéro. Dans la grande majorité des cas, une seule passe suffit (`src/std` est passé de 4728 occurrences à 0). Seul cas de figure connu : le signalement tombe sur la **condition** d'un arm de match, alors que le corps de cet arm ne contient aucune instruction annotable — une annotation de ligne ne s'appliquant qu'à la première instruction qui la suit, elle ne peut pas couvrir le calcul de la condition de l'arm lui-même ; `no vet` le signalera alors à nouveau. Dans ce cas, extrayez d'abord ce calcul en instruction distincte avant de l'annoter.
+> Après avoir annoté, relancez `no vet` pour vérifier qu'il ne reste rien. La seule exception connue est une opération dans la **condition** d'un bras match dont le corps ne contient aucune instruction annotable — une annotation de ligne ne couvre que l'instruction qui la suit et ne peut pas atteindre la condition du bras ; extrayez cette opération dans sa propre instruction et annotez-la là.
 
 ### Correction automatique : annotations de type redondantes
 
@@ -3514,7 +3506,7 @@ i <- [0..16): {
 }
 ```
 
-L'instruction ci-dessus a besoin à la fois de « prendre une valeur par défaut hors limites » (`index-out`) et de « retourner en cas de débordement » (`overflow`). Les écrire sur deux lignes donnerait le même résultat d'analyse, mais `no fmt --fix=overflow` produit la forme fusionnée sur une seule ligne.
+L'instruction ci-dessus a besoin à la fois de « prendre une valeur par défaut hors limites » (`index-out`) et de « retourner en cas de débordement » (`overflow`). Les écrire sur deux lignes donnerait le même résultat d'analyse, mais `no fmt` produit la forme fusionnée sur une seule ligne.
 
 > **Portée des annotations de ligne** : `#{overflow=...}` ne s'applique qu'à **l'instruction suivante immédiate**. Si une annotation sans rapport est intercalée, elle s'applique tout de même correctement à cette instruction. Une écriture d'indexation sûre (`arr[base + i] = v`, `.buf[.pos + i] = v`) est désugarée en forme de match, et `#{overflow=wrap}` est reporté sur le nœud issu du desugar ; le calcul d'index est donc lui aussi soumis à l'annotation et ne sera pas signalé à tort comme non annoté.
 
@@ -3914,6 +3906,8 @@ utils/
 ```
 
 > **Path forms:** `# /mod` (with a space after `#`, immediately followed by `/`) is a module of the **current package**, resolved from the containing `package.noml`. It is distinct from `# mod/mod` (package-name path) and the no-space `#/mod` (rejected by the CLI). `@ /mod` follows the same rule for exports; `no fmt` preserves the spaced form.
+
+> **Two-segment `# <pkg>.<symbol>`:** when the first segment is exactly a dependency key (package name, not a module path), the second is a symbol exported by that package's `lib.no`; the compiler looks up `@ path.fn [alias]` to locate the real module and merges the symbol as a bare name. E.g. with `@ /src/pure.pure` in `lib.no`, use `# core.pure` to call `pure(41)`; with an alias `@ /src/pure.pure p`, use `# core.p`. Equivalent to `# core/src/pure.pure` without exposing the internal path. See [Export](./export).
 
 #### Importer directement un fichier de configuration `.noml`
 

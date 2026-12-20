@@ -186,14 +186,17 @@ option {
     err(e error.err),
 }
 
-; option.pretty: 字面量風格的選項，ok → some(v)，nil/err → nil。
-; 不對 ok 承載做靜默 peel：呼叫端明確得到 'some(...)' 或 'nil'。
+; option.pretty: 字面量風格的選項，ok → 承載的具體值，err → 錯誤的 pretty，nil → nil。
+; ok 臂直接 peel 出承載值本身（不再包 'ok(...)'）；err 臂呼叫 err.pretty
+; （'code.<變體>: <msg> at ...'）；nil 臂得 'nil'。MIR 以同樣三態內聯渲染。
 ; [pretty](#option.pretty)
 option.pretty = () (out str) {
     .: {
-        ok -> out = 'some(' - it.pretty() - ')'
+        ok -> out = it.pretty()
 
-        nil || err -> out = 'nil'
+        err -> out = it.pretty()
+
+        nil -> out = 'nil'
     }
 }
 

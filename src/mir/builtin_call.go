@@ -1338,11 +1338,36 @@ func (c *codegen) emitBuiltinEqRaw(inst *Inst) error {
 	if n == "" {
 		n = nV
 	}
+	// An empty str literal is the zero value: len = 0, data = NULL. Calling
+	// memcmp(NULL, …, n) with n > 0 reads NULL and crashes (trace/BPT trap).
+	// Zero-length comparison is always equal; a NULL pointer with n > 0 is
+	// unequal. Only the all-non-NULL, n > 0 case reaches memcmp.
+	nZero := c.treg("eqz")
+	c.sb.WriteString(fmt.Sprintf("  %s = icmp eq i64 %s, 0\n", nZero, n))
+	apNull := c.treg("eqan")
+	c.sb.WriteString(fmt.Sprintf("  %s = icmp eq i8* %s, null\n", apNull, ap))
+	bpNull := c.treg("eqbn")
+	c.sb.WriteString(fmt.Sprintf("  %s = icmp eq i8* %s, null\n", bpNull, bp))
+	anyNull := c.treg("eqnn")
+	c.sb.WriteString(fmt.Sprintf("  %s = or i1 %s, %s\n", anyNull, apNull, bpNull))
+	skip := c.treg("eqsk")
+	c.sb.WriteString(fmt.Sprintf("  %s = or i1 %s, %s\n", skip, nZero, anyNull))
+	skipL := c.label("eq.skip")
+	cmpL := c.label("eq.cmp")
+	doneL := c.label("eq.done")
+	c.sb.WriteString(fmt.Sprintf("  br i1 %s, label %%%s, label %%%s\n", skip, skipL, cmpL))
+	c.sb.WriteString(skipL + ":\n")
+	c.sb.WriteString(fmt.Sprintf("  br label %%%s\n", doneL))
+	c.sb.WriteString(cmpL + ":\n")
 	c.decl("declare i32 @memcmp(i8*, i8*, i64)")
 	cmp := c.treg("eqc")
 	c.sb.WriteString(fmt.Sprintf("  %s = call i32 @memcmp(i8* %s, i8* %s, i64 %s)\n", cmp, ap, bp, n))
-	eq := c.treg("eqr")
-	c.sb.WriteString(fmt.Sprintf("  %s = icmp eq i32 %s, 0\n", eq, cmp))
+	cmpeq := c.treg("eqr")
+	c.sb.WriteString(fmt.Sprintf("  %s = icmp eq i32 %s, 0\n", cmpeq, cmp))
+	c.sb.WriteString(fmt.Sprintf("  br label %%%s\n", doneL))
+	c.sb.WriteString(doneL + ":\n")
+	eq := c.treg("eqp")
+	c.sb.WriteString(fmt.Sprintf("  %s = phi i1 [ %s, %%%s ], [ %s, %%%s ]\n", eq, nZero, skipL, cmpeq, cmpL))
 	if inst.Dst <= NoVal {
 		return nil
 	}

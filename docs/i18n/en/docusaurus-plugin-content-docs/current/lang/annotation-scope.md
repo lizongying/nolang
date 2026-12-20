@@ -310,7 +310,7 @@ So it is pinned to one line, one annotation:
 - It covers only the statement immediately after it; the trailing form
   (`x = a + b #{overflow=wrap}`) is equivalent.
 - To make a whole region apply, annotate statement by statement — that is what both
-  `no fmt --fix=overflow` and the LSP quickfix produce.
+  the LSP quickfix produces.
 - Writing it on a function head, block head or file head → **compile error**, not "ineffective but
   harmless".
 
@@ -421,8 +421,9 @@ Three holes to tighten (the "L3 only" rule for `overflow` is not enforced yet):
 3. **parser / codegen silently ignore L1/L2 `overflow`** instead of reporting it → the author has no
    way to learn it did not take effect.
 
-Inventory and handling of existing code (`src/std`, after three rounds of `no fmt --fix=overflow`
-down-pushing):
+Inventory and handling of existing code (`src/std`, after three rounds of down-pushing by a
+one-off migration tool; that tool, `no fmt --fix=overflow`, was removed because the overflow mode is
+the author's decision):
 
 | Category | Before migration | After round 1 | After round 2 | After round 3 |
 | --- | --- | --- | --- | --- |
@@ -511,7 +512,7 @@ withdrawing them is not a regression; zeroing them out requires steps 1–2 of �
 
 Spot-checking positions like `archive/bzip2.no:315`, where both the block head and the block interior
 carry `#{overflow=wrap}`: the block-head layer is currently ineffective and the per-statement layer
-inside the block is what actually works (`--fix=overflow` has already filled it in). So deleting the
+inside the block is what actually works (the one-off migration tool has already filled it in). So deleting the
 block-level layer changes no semantics; but after deleting it, a re-run of `no vet` exposes the
 positions that were "quiet only because of the outer annotation" — that is the point of tightening,
 not a side effect. Measured: the `ovfhndld` hints in `crypto/rsa.no` went from 19 to 22, all on
@@ -531,14 +532,9 @@ body, which do not trigger the L0 criterion.
    circuit, and restrict `enclosingOverflow` to the subtree of the same statement (no downward
    propagation across blocks).
 2. **Then make the parser report it**: `#{overflow}` at L0/L1/L2 → compile error, with a message
-   pointing at "annotate per statement, or run `no fmt --fix=overflow`". This step exposes the whole
+   pointing at "annotate per statement". This step exposes the whole
    existing corpus at once.
-3. **Clean up the existing corpus**: `no fmt --fix=overflow` already has the down-pushing ability
-   (strip the scope-level layer, then fill in L3 per statement following the checker's reports);
-   `src/std` has been through three rounds (see the inventory table in §7). After the change,
-   `make gen no` is mandatory (re-bake the blob and StdSigKey), and `no fmt -w` must not be run over
-   `src/std` — the migration only touches annotation lines, done per file with
-   `no fmt -fix=overflow -w <f>`, with `diff` guaranteeing no other changes.
+3. **Clean up the existing corpus**: a one-off migration tool (strip the scope-level layer, then fill in L3 per statement following the checker's reports) ran over `src/std` for three rounds (see the inventory table in §7); that tool, `no fmt --fix=overflow`, has since been removed. After the change, `make gen no` is mandatory (re-bake the blob and StdSigKey), and `no fmt -w` must not be run over `src/std` — the migration only touched annotation lines, with `diff` guaranteeing no other changes.
 4. **Relax the parser's attachable targets** (round 3 completed half of it):
    - **4a done**: `parseAnnotationStatement` accepts statements starting with **DOT**. `.n = .n + 1` /
      `.cnt == 0 -> …` are single statements (L3) just like `x = …`, but historically could not take an

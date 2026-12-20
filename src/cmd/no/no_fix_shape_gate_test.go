@@ -15,18 +15,19 @@ import (
 // ─────────────────────────────────────────────────────────────────────────────
 // S4 / §21.7 item 3: flipping `no fix` to the sugar AST.
 //
-// `no fix` is four separate fixers (overflow / match / redundant / unwrap), each
-// of which parses the file itself. §21.1's discipline applies to each one: a
-// ruler first, then the flip. Two things were measured before anything moved:
+// `no fmt -fix=<class>` runs several separate fixers (redundant / match /
+// unwrap / main), each of which parses the file itself. §21.1's discipline
+// applies to each one: a ruler first, then the flip. Two things were measured
+// before anything moved:
 //
-//   1. THE CORPUS CANNOT BE THE RULER. `checker.ValidateIntOverflow`,
-//      `CollectNonExhaustiveMatches` and `ValidateRedundantTypeAnnotation`
-//      report *nothing at all* on the 532-file tests/ corpus (measured: 532/532
-//      files have zero results under both shapes — the corpus's arithmetic is
-//      annotated, its matches are exhaustive, its annotations are not
-//      redundant). A "both shapes agree" result there would be 0 == 0, i.e.
-//      vacuous. The fixtures below exist to make each fixer actually fire.
-//   2. ONE OF THE FOUR WAS SHAPE-BROKEN. `CollectNonExhaustiveMatches`
+//   1. THE CORPUS CANNOT BE THE RULER. `CollectNonExhaustiveMatches` and
+//      `ValidateRedundantTypeAnnotation` report *nothing at all* on the
+//      532-file tests/ corpus (measured: 532/532 files have zero results under
+//      both shapes — the corpus's arithmetic is annotated, its matches are
+//      exhaustive, its annotations are not redundant). A "both shapes agree"
+//      result there would be 0 == 0, i.e. vacuous. The fixtures below exist to
+//      make each fixer actually fire.
+//   2. ONE OF THE FIXERS WAS SHAPE-BROKEN. `CollectNonExhaustiveMatches`
 //      (what `--fix=match` runs on) used to return 1 under surface and 0 under
 //      sugar: checker/match_exhaustive.go walked `collectMatchRoots`, which only
 //      knows the lowered if-chain shape, so every sugar match was invisible to
@@ -37,9 +38,6 @@ import (
 //
 // Status of the flip (see §21.11 for the full table):
 //
-//	--fix=overflow  FLIPPED to SkipLowering. Corpus-measured end-to-end parity
-//	                with two allowlisted divergences, both sugar being the
-//	                better side; see TestFixOverflowRuleIsShapeParityEndToEnd.
 //	--fix=redundant FLIPPED (fixRedundantTypeSource parses with SkipLowering,
 //	                and so does the vet path's findRedundantTypeNode parse —
 //	                measured corpus-inert: all 9 corpus files it would change
@@ -64,7 +62,6 @@ type fixShapeFixture struct {
 	name string
 	src  string
 	// which fixer must produce output on this source
-	wantOverflow  bool
 	wantMatch     bool
 	wantRedundant bool
 }
@@ -77,20 +74,6 @@ type fixShapeFixture struct {
 // the reverse order gives surface=0 / sugar=0, i.e. a vacuous ruler).
 func fixShapeFixtures() []fixShapeFixture {
 	return []fixShapeFixture{
-		{
-			// 2026-10-24 形狀更正：原本用 `b = a + 1`（裸賦值）。parser 的
-			// p.curFuncName 同步修復後，糖形態與 full 形態一致地把它推斷為
-			// `b ?i64`（inferOptionArith ⇒ sem.FuncVarTypes 正確分桶），
-			// walkStmtForOverflow 的「目標已是 ?T」豁免隨之生效——这与
-			// checker 的 option_capture_lint_test（plain_arith_assignment:
-			// ovf-int-default=0）钉住的 full 形态行为相同，是正确的一侧。
-			// 故改用一个**无 let 目标**的算术站点（call 引数），它在两种形态下
-			// 都确实触发 ovf-int-default（实测 sugar=1）。
-			name:          "overflow",
-			src:           "f = () () {\n    a i64 = 5\n    print(a + 1)\n}\n",
-			wantOverflow:  true,
-			wantRedundant: true, // `a i64 = 5` also has a redundant annotation
-		},
 		{
 			name:          "redundant",
 			src:           "a i64 = 5\nb str = \"x\"\nprint(a)\nprint(b)\n",
@@ -122,24 +105,18 @@ func parseWithShape(src string) *parser.Program {
 // on at least one fixture. Without this, "both shapes agree" can silently mean
 // "neither shape does anything".
 func TestNoFixFixturesTriggerTheirFix(t *testing.T) {
-	fired := map[string]int{"overflow": 0, "match": 0, "redundant": 0}
+	fired := map[string]int{"match": 0, "redundant": 0}
 	for _, f := range fixShapeFixtures() {
 		dir := t.TempDir()
 		path := filepath.Join(dir, f.name+".no")
 		if err := os.WriteFile(path, []byte(f.src), 0644); err != nil {
 			t.Fatal(err)
 		}
-		if got, ok := fixOverflowInFile(path); ok != f.wantOverflow || (ok && got == "") {
-			t.Errorf("%s: fixOverflowInFile ok=%v, want ok=%v", f.name, ok, f.wantOverflow)
-		}
 		if got, ok := fixMatchArmsInFile(path); ok != f.wantMatch || (ok && got == "") {
 			t.Errorf("%s: fixMatchArmsInFile ok=%v, want ok=%v", f.name, ok, f.wantMatch)
 		}
 		if got, ok := fixRedundantTypeSource(f.src); ok != f.wantRedundant || (ok && got == "") {
 			t.Errorf("%s: fixRedundantTypeSource ok=%v, want ok=%v", f.name, ok, f.wantRedundant)
-		}
-		if f.wantOverflow {
-			fired["overflow"]++
 		}
 		if f.wantMatch {
 			fired["match"]++
@@ -255,65 +232,23 @@ func TestFixMatchRuleCorpusShapeParity(t *testing.T) {
 	t.Logf("%d files: --fix=match sugar-shape end-to-end sweep fixed %d (corpus ruler is vacuous today, see matchShapeFixtures for the non-vacuous ruler)", len(files), fixed)
 }
 
-// TestFixOverflowAndRedundantRulesAreSugarParity covers the two fixers that were
-// cleared to flip: their rules must report the expected positions under the
-// (now sole) sugar shape on the fixtures that trigger them.
-func TestFixOverflowAndRedundantRulesAreShapeParity(t *testing.T) {
+// TestFixRedundantRuleIsShapeParity covers the redundant fixer: its rule must
+// report the expected positions under the (now sole) sugar shape on the
+// fixture that triggers it.
+func TestFixRedundantRuleIsShapeParity(t *testing.T) {
 	for _, f := range fixShapeFixtures() {
-		if !f.wantOverflow && !f.wantRedundant {
+		if !f.wantRedundant {
 			continue
 		}
 		sugar := parseWithShape(f.src)
 		if sugar == nil {
 			t.Fatalf("%s: fixture must parse cleanly under sugar shape", f.name)
 		}
-		if f.wantOverflow {
-			if n := len(checker.ValidateIntOverflow(sugar)); n == 0 {
-				t.Errorf("%s: ValidateIntOverflow sugar=%d, want >0", f.name, n)
-			}
-		}
-		if f.wantRedundant {
-			if n := len(checker.ValidateRedundantTypeAnnotation(sugar)); n == 0 {
-				t.Errorf("%s: ValidateRedundantTypeAnnotation sugar=%d, want >0", f.name, n)
-			}
+		if n := len(checker.ValidateRedundantTypeAnnotation(sugar)); n == 0 {
+			t.Errorf("%s: ValidateRedundantTypeAnnotation sugar=%d, want >0", f.name, n)
 		}
 	}
 }
-
-// ─────────────────────────────────────────────────────────────────────────────
-// `--fix=overflow` 翻轉後的端到端門禁（§21.11 第一行）。
-//
-// 翻轉前的量測（532 份語料，fixOverflowSourceShape 兩形態逐檔比對）：
-//
-//   - 報告差異 1/532：tests/type-match.no，surface 0 條 / sugar 2 條。
-//     方向是 sugar 補上 surface 的漏報——`w i64 -> w + 1` 的 w 型別只存在於
-//     糖節點 MatchArm.TypeBindingName/TypePattern，降糖後臂綁定失去型別、
-//     運算元「型別未知」本應保守報，卻因合成 let 帶 `?T` 而被豁免 ⇒ surface
-//     看不見這兩處。糖形態直接讀臂上的型別，報的是真的。
-//   - 輸出差異 2/532：
-//       · type-match.no：surface 不修、sugar 修（修的正是上述真漏報）；
-//       · enum-annotation.no：兩形態都修同一站點，粒度不同——surface 把註解
-//         插到臂行之前（match 區塊內部、臂模式行上方），sugar 插到整個 match
-//         語句上方。後者更安全：語句級註解對整棵子樹生效（walkStmtForOverflow
-//         的 overflowAnnotatedNode 提前返回覆蓋臂體），而「臂行上方」的位置
-//         是否能被 parser/lowering 認可取決於註解附著細節。
-//
-// sugar 插入位置的安全性已實測四項（tests/type-match.no）：
-//  ① `no build` 修復後檔案 EXIT=0；
-//  ② 運行輸出與原版逐位元相同（10/3/2.5/7/3/2.5/8/5/5.5）；
-//  ③ `no fmt` 保留該註解（StatementsWithIntOverflow 的 SurfaceMatch 分支讓
-//     臂體內運算對 relevant 集合可見）⇒ 不會出現「fmt 刪、fix 插」的 churn；
-//  ④ 重跑冪等（二次 fix 無目標）。
-//
-// 關鍵單向不變式：**sugar 絕不能比 surface 少修**。surface 修而 sugar 不修
-// 即是翻轉丟功能（靜默），這條在語料上逐檔斷言；輸出不同則必須在
-// overflowShapeKnownDivergence 白名單裡，且每條都必須仍然相異（防死豁免）。
-// ─────────────────────────────────────────────────────────────────────────────
-
-// §4.3 已刪除 surface 形態；舊的 overflowShapeKnownDivergence 白名單（記錄
-// surface 漏報、糖形態多修的語料檔，如 tests/type-match.no /
-// tests/enum-annotation.no）已隨之退休——糖形態是唯一形態，不再需要「surface vs
-// sugar」差異豁免。
 
 // noCorpusFiles walks the 532-file tests/ corpus. Refuses to return an empty
 // slice: a vacuous "0 == 0" sweep must fail loudly, not pass.
@@ -340,33 +275,13 @@ func noCorpusFiles(t *testing.T) []string {
 	return files
 }
 
-// TestFixOverflowRuleIsShapeParityEndToEnd sweeps the 532-file corpus end to end
-// under the (now sole) sugar shape. §4.3 已刪除 surface 形態，原「sugar 不得比
-// surface 少修」的單向不變式隨之退休（surface 在 type-match.no 等處本就漏報，
-// 糖形態才是正確形態）。本測試改為 regression net：確保 --fix=overflow 在整個
-// 語料上不崩潰、產出穩定；非空洞性由 TestNoFixFixturesTriggerTheirFix 承擔。
-func TestFixOverflowRuleIsShapeParityEndToEnd(t *testing.T) {
-	files := noCorpusFiles(t)
-	fixed := 0
-	for _, path := range files {
-		data, err := os.ReadFile(path)
-		if err != nil {
-			t.Fatalf("read %s: %v", path, err)
-		}
-		if _, ok := fixOverflowSourceShape(string(data)); ok {
-			fixed++
-		}
-	}
-	t.Logf("%d files: --fix=overflow sugar-shape end-to-end sweep fixed %d (corpus ruler is vacuous today, see fixShapeFixtures for the non-vacuous ruler)", len(files), fixed)
-}
-
 // ─────────────────────────────────────────────────────────────────────────────
 // `--fix=unwrap` 翻轉門禁（§21.11 表第四行的落地）。
 //
-// 與 overflow 不同，unwrap 的語料尺子是**空洞的**：`--fix=unwrap` 在 532 份語料上
-// 0 命中（實測 `no fmt --fix=overflow -d tests/` 同法跑 unwrap 得 0 檔）——語料的
-// option 要麼已被消費、要麼帶 expect: 標記。所以門禁只能立在 fixture 上，且每個
-// fixture 必須在**兩種形態下都真的觸發**（否則「兩形態一致」會退化成 0 == 0）。
+// unwrap 的語料尺子是**空洞的**：`--fix=unwrap` 在 532 份語料上
+// 0 命中——語料的 option 要麼已被消費、要麼帶 expect: 標記。所以門禁只能立在
+// fixture 上，且每個 fixture 必須在**兩種形態下都真的觸發**（否則「兩形態一致」
+// 會退化成 0 == 0）。
 //
 // 關鍵敏感點是「報告點在 match 臂內」：optunuse 判的是「option 綁定後有沒有被
 // 消費」，而臂體正是最常見的消費場所。surface 形態下 match 被降糖成 if 鏈，
@@ -407,5 +322,18 @@ func TestFixUnwrapRuleIsShapeParity(t *testing.T) {
 		if out == f.src || out == "" {
 			t.Errorf("%s: --fix=unwrap produced no change on a fixture that should be fixed", f.name)
 		}
+	}
+}
+
+// TestFmtFixRejectsOverflowClass pins the removal of `no fmt -fix=overflow`:
+// the overflow mode (wrap / clamp0 / min / max / saturate) is the author's
+// semantic decision, not something a formatter may choose on their behalf.
+func TestFmtFixRejectsOverflowClass(t *testing.T) {
+	_, err := fmtApplyFix(".", "overflow", nil)
+	if err == nil {
+		t.Fatal("fmtApplyFix accepted the removed overflow class")
+	}
+	if !strings.Contains(err.Error(), "unknown fix class") || !strings.Contains(err.Error(), "redundant, match, unwrap, main") {
+		t.Fatalf("unexpected error for -fix=overflow: %v", err)
 	}
 }

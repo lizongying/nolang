@@ -274,7 +274,7 @@ Además **no cambia el tipo**: el resultado siempre es `?T`. Un `wrap` de nivel 
 Por eso se fija en una anotación por línea:
 
 - Solo se reconoce la sentencia inmediatamente posterior; la forma final (`x = a + b #{overflow=wrap}`) es equivalente.
-- Para que surta efecto en todo un bloque hay que escribirla una por una: tanto `no fmt --fix=overflow` como el quickfix del LSP producen esa forma.
+- Para que surta efecto en todo un bloque hay que escribirla una por una: el quickfix del LSP produce esa forma.
 - Escrita en la cabecera de una función, de un bloque o en la cabecera del archivo → **error de compilación**, no «inactiva pero inofensiva».
 
 Ventaja añadida: la anotación siempre está en la misma pantalla que la sentencia que gobierna, así que al mover código no se separan; y `wrap` no acaba cubriendo por accidente una operación vecina tras un reajuste de indentación.
@@ -376,7 +376,7 @@ Tres agujeros que hay que cerrar (la regla «solo L3» para `overflow` aún no s
    error → el autor no tiene forma de saber que no surtió efecto.
 
 Inventario y tratamiento del código existente (`src/std`, tras tres rondas de empujar hacia abajo
-con `no fmt --fix=overflow`):
+con una herramienta de migración única; esa herramienta `no fmt --fix=overflow` se eliminó porque el comportamiento ante el desbordamiento lo decide el autor):
 
 | Categoría | Antes de la migración | Tras la ronda 1 | Tras la ronda 2 | Tras la ronda 3 |
 | --- | --- | --- | --- | --- |
@@ -478,7 +478,7 @@ decidir si L2 debe soportarse realmente — véase el paso 4b de §8.
 Muestreo de posiciones como `archive/bzip2.no:315`, donde la cabecera del bloque y su interior
 llevan **simultáneamente** `#{overflow=wrap}`: la capa de la cabecera del bloque no surte efecto
 actualmente y la que realmente funciona es la capa por sentencia dentro del bloque
-(`--fix=overflow` ya la ha rellenado). Así, eliminar la capa de nivel de bloque no cambia la
+(la herramienta de migración única ya la ha rellenado). Así, eliminar la capa de nivel de bloque no cambia la
 semántica; pero, tras eliminarla, una nueva ejecución de `no vet` expone las posiciones que «solo
 estaban silenciadas por la anotación externa» — ese es precisamente el objetivo del
 endurecimiento, no un efecto secundario. Medido: las sugerencias `ovfhndld` en `crypto/rsa.no`
@@ -500,14 +500,8 @@ criterio L0.
    la función» y restringir `enclosingOverflow` al subárbol de la misma sentencia (sin propagación
    hacia abajo entre bloques).
 2. **Luego hacer que el parser informe del error**: `#{overflow}` en L0/L1/L2 → error de
-   compilación, con un mensaje que apunte a «anote por sentencia, o ejecute
-   `no fmt --fix=overflow`». Este paso expone de una vez todo el corpus existente.
-3. **Limpiar el corpus existente**: `no fmt --fix=overflow` ya tiene la capacidad de empujar hacia
-   abajo (retirar la capa de nivel de ámbito y luego rellenar L3 por sentencia siguiendo los
-   informes del checker); `src/std` ha pasado por tres rondas (véase la tabla de inventario en
-   §7). Tras el cambio, `make gen no` es obligatorio (regenerar el blob y StdSigKey), y no debe
-   ejecutarse `no fmt -w` sobre `src/std` — la migración solo toca líneas de anotación, se realiza
-   por archivo con `no fmt -fix=overflow -w <f>`, y `diff` garantiza que no hay otros cambios.
+   compilación, con un mensaje que apunte a «anote por sentencia». Este paso expone de una vez todo el corpus existente.
+3. **Limpiar el corpus existente**: una herramienta de migración única (retirar la capa de nivel de ámbito y luego rellenar L3 por sentencia siguiendo los informes del checker) se ejecutó sobre `src/std` durante tres rondas (véase la tabla de inventario en §7); esa herramienta, `no fmt --fix=overflow`, ya se ha eliminado. Tras el cambio, `make gen no` es obligatorio (regenerar el blob y StdSigKey), y no debe ejecutarse `no fmt -w` sobre `src/std` — la migración solo tocó líneas de anotación, y `diff` garantizó que no hubo otros cambios.
 4. **Flexibilizar los objetivos adjuntables del parser** (la ronda 3 completó la mitad):
    - **4a hecha**: `parseAnnotationStatement` acepta sentencias que empiezan por **DOT**.
      `.n = .n + 1` / `.cnt == 0 -> …` son sentencias únicas (L3) al igual que `x = …`, pero

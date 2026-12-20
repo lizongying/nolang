@@ -3274,12 +3274,12 @@ Nolang 不支援 panic——任何可能溢出的操作都必须以 `option` 或
 > ⛔ **放在函数定义上方、块头或档案头都不合法**。目前唯一的漏洞是：函式级注解会让
 > `ovf-int-default` lint 跳过整个函式（清单看起来「干净」），函式体内的未标注运算照旧
 > 触发 `ovfhndld`；块级注解则让 lint 向下继承而闭嘴，codegen 一律不认。请逐陈述标注；
-> `no fmt --fix=overflow` 产生的正是这种逐陈述形式。
+> LSP quickfix 产生的正是这种逐陈述形式。
 >
 > 完整模型（L0 模组 / L1 宣告 / L2 区块 / L3 单行，以及哪些键支援哪几层）见
 > [〈注解与注释的作用域〉](annotation-scope.md)；该页 §7 列存量与漏洞，§8 是收紧顺序。
 
-> **LSP 快速修复**：编辑器（nolang-lsp）会对未标注的整数运算报出**提示**（`nolang-overflow`，trace id `ovfhndld`），并提供五个 quickfix——**Add `#{overflow=wrap}`** / **`clamp0`** / **`min`** / **`max`** / **`saturate`**——自动在该运算所在语句上方、以与该行一致的缩排插入对应注解，指定溢出行为（结果仍是 `?T`，需另用 match / `?=` 消费）。命令列等价物为 `no fmt --fix=overflow`（见下文）。
+> **LSP 快速修复**：编辑器（nolang-lsp）会对未标注的整数运算报出**提示**（`nolang-overflow`，trace id `ovfhndld`），并提供五个 quickfix——**Add `#{overflow=wrap}`** / **`clamp0`** / **`min`** / **`max`** / **`saturate`**——自动在该运算所在语句上方、以与该行一致的缩排插入对应注解，指定溢出行为（结果仍是 `?T`，需另用 match / `?=` 消费）。溢出行为须由作者自行选择：`no fmt -fix=overflow` 已移除，没有命令列自动修复。
 
 ### 默认：返回 `option<int>`
 
@@ -3426,19 +3426,11 @@ fast = (a i64, b i64) (r i64) {
 
 `no vet` 把**未标注**的整数运算回报为**提示**（trace id `ovfhndld`，HINT）。原因：预设的 `?T` 对使用者不可见，必须让他知情——可加 `#{overflow=...}` 指定溢出行为，或用 `?T` + `?=` / match / 显式 plain 型别消费。真正该阻断建置的是 `optunuse`（option 既没上抛也没解包）。
 
-### 自动修复：`no fmt --fix=overflow`
+### 溢出行为由作者决定（无自动修复）
 
-批量补注解不必手写，用 `no fmt` 的修复类别参数：
+`#{overflow=...}` 的模式（`wrap` / `clamp0` / `min` / `max` / `saturate`）是**语义决定**：不同选择在溢出时会得到完全不同的值，不能由格式化工具代选。因此不提供命令行自动补注解；请用编辑器的 LSP quickfix 选择模式，或手写 `#{overflow=...}`。
 
-```bash
-no fmt --fix=overflow -w src/std          # 就地修复整个目录
-no fmt --fix=overflow -d src/std/str.no   # 只印 diff，不写档
-no fmt --fix=overflow src/std/str.no      # 印出修复后的内容
-```
-
-修复是**精准且不污染**的：只在 lint 实际报告的那条运算所在陈述上方插入 `#{overflow=wrap}`，不改动其他陈述、不重排版、不动既有注解，且重跑幂等（已标注者不再变动）。这与直接跑 `no fmt -w` 不同——后者是完整重新格式化。
-
-> 修复后请再跑一次 `no vet` 确认归零。绝大多数情况一次即清空（`src/std` 由 4728 条降为 0）。已知的唯一例外形状：报告落在 match arm 的**条件**上，而该 arm 本体没有任何可标注陈述——行注解只作用于其后的第一条陈述，涵盖不到 arm 自己的条件运算，此时 `no vet` 会再次报出。这种情况请先把该运算抽成独立陈述再标注。
+> 补完注解后请再跑一次 `no vet` 确认归零。已知的唯一例外形状：报告落在 match arm 的**条件**上，而该 arm 本体没有任何可标注陈述——行注解只作用于其后的第一条陈述，涵盖不到 arm 自己的条件运算，此时请先把该运算抽成独立陈述再标注。
 
 ### 自动修复：冗余型别标注
 
@@ -3526,7 +3518,7 @@ i <- [0..16): {
 }
 ```
 
-上面这一条同时需要「越界取默认值」（`index-out`）与「溢出回绕」（`overflow`）两个语意。分成两行写解析结果相同，但 `no fmt --fix=overflow` 产出合并后的单行形式。
+上面这一条同时需要「越界取默认值」（`index-out`）与「溢出回绕」（`overflow`）两个语意。分成两行写解析结果相同，但 `no fmt` 产出合并后的单行形式。
 
 > **行注解的作用范围**：`#{overflow=...}` 只作用于**紧接其后的下一条陈述**。中间若夹著无关的注解仍会正确套用到该陈述。安全索引写入（`arr[base + i] = v`、`.buf[.pos + i] = v`）会被 desugar 成 match 形式，`#{overflow=wrap}` 会一并带到 desugar 之后的节点，故索引算式同样受注解管辖，不会被误报为未标注。
 
@@ -3929,6 +3921,8 @@ utils/
 ```
 
 > **Path forms:** `# /mod` (with a space after `#`, immediately followed by `/`) is a module of the **current package**, resolved from the containing `package.noml`. It is distinct from `# mod/mod` (package-name path) and the no-space `#/mod` (rejected by the CLI). `@ /mod` follows the same rule for exports; `no fmt` preserves the spaced form.
+
+> **Two-segment `# <pkg>.<symbol>`:** when the first segment is exactly a dependency key (package name, not a module path), the second is a symbol exported by that package's `lib.no`; the compiler looks up `@ path.fn [alias]` to locate the real module and merges the symbol as a bare name. E.g. with `@ /src/pure.pure` in `lib.no`, use `# core.pure` to call `pure(41)`; with an alias `@ /src/pure.pure p`, use `# core.p`. Equivalent to `# core/src/pure.pure` without exposing the internal path. See [Export](./export).
 
 #### 直接引入 `.noml` 设定档
 

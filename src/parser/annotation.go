@@ -245,8 +245,7 @@ func (p *Parser) parseAnnotationStatement() Statement {
 	// DOT 同理：`.n = .n + 1: { … }` / `.bit-cnt == 0 -> { … }` 這種以接收者
 	// 起首的陳述與 `x = …` 同一類（單條陳述），不把 `.` 當可附加目標時註解會
 	// 退化成獨立 AnnotationStatement（死行）：`src/std` 實測有 152 處
-	// `#{overflow=wrap}` 因此完全沒生效，`no fmt --fix=overflow` 也永遠插不進去
-	// （插了就被自檢撤回）。
+	// `#{overflow=wrap}` 因此完全沒生效。
 	// 形態上的把握：`{`（語句位置裸塊 / 帶括號 match）與 `(`（`(cond) { }` 迴圈頭）
 	// **刻意不列入**——它們是 L2 區塊宿主，而 `#{overflow}` 的設計是只認 L3
 	// （見 docs/docs/lang/annotation-scope.md §2.3/§4.1）。放它們進來會讓

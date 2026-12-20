@@ -4540,9 +4540,7 @@ func walkExprForIntOverflow(e parser.Expression, file string, line int, sem *par
 					// （`cond -> { … }` 的臂、語句位置裸塊、if 組），若一律用
 					// `stmt.Pos().Line`，塊內每個站點的報告都會塌到 header 行：
 					//   · 診斷指錯位置（`no vet` 顯示在 `cond -> {` 那行）；
-					//   · `no fmt --fix=overflow` 的 findFixTargetNode 取「包含該行
-					//     的最內層陳述」，只能拿回容器，注解被插回塊頭——於是
-					//     「塊級注解下推成逐條」永遠做不到（std 裡 162 處殘留即此故）。
+					//   · 讀者與工具只能看到容器行，看不出真正溢出的運算站點。
 					// Token 行號缺失時（少量合成節點）回退到容器行，保持舊行為。
 					emitLine := x.Token.Line
 					if emitLine == 0 {
@@ -4655,7 +4653,7 @@ func walkStmtForOverflow(stmt parser.Statement, file string, sem *parser.Semanti
 		// `t ?= a - b` 合成為 `__unwrap_N ?i64 = a - b`（見 lowerUnwrapAssign），
 		// 故同一豁免同時覆蓋 `?=` 形式。此處與編譯期檢查 ValidateUnhandledOverflow
 		// 的 declaredOption 豁免保持一致，否則 lint 會誤報、而 `no build` 卻通過。
-		if s.Type != nil && ty.IsOptionRaw(s.Type.String()) {
+		if s.Type != nil && ty.IsOptionRaw(s.Type.String()) && !isInferredType(s.Type) {
 			return
 		}
 		// When s.Type is nil the variable has no explicit annotation in the source

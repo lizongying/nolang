@@ -6,6 +6,19 @@ sidebar_position: 2
 
 本頁面收錄 Nolang 各版本的發布紀錄，與倉庫根目錄的 `HISTORY.md` 保持一致。
 
+## v0.4.82
+
+- feat(build): resolve package-level symbol exports written as `# <pkg>.<symbol>`
+- feat(checker): add ResolvePackageExportSymbol helpers for lib.no symbol-level exports
+- feat(mir): render option pretty by tag (ok payload, err.pretty, nil) instead of some(v)/nil
+- fix(mir): guard empty-string equality against memcmp on NULL pointers
+- fix(mir): stop bare dotless calls from resolving to method definitions
+- fix(parser): infer top-level index reads as ?elem so option arms are not lowered to value compares
+- refactor(fmt): drop `no fmt --fix=overflow`; overflow policy stays an author decision
+- refactor(std): rename err.format to err.pretty and align option.pretty with MIR rendering
+- docs(syntax): update annotation scope, export, and package import docs across all locales
+- test(mir): add regressions for bare method calls, symbol exports, and top-level index options
+
 ## v0.4.81
 
 - feat(checker): reject option patterns on plain match subjects with optmism1

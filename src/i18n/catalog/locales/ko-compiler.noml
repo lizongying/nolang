@@ -30,7 +30,6 @@ Nolang 프로그래밍 언어 (버전 %s)
       -w    결과를 소스 파일에 다시 쓰기 (제자리 수정)
       -d    서식 결과 대신 색상이 있는 diff 출력
       -fix=<class>  특정 문제 유형에 자동 수정 적용:
-                      overflow    주석 없는 정수 연산에 #{overflow=wrap} 추가
                       redundant   추론된 타입과 같은 타입 주석 제거
                       match       완전하지 않은 option 매치에 누락된 nil/err 분기 추가
                       unwrap      밖으로 전파도 언랩도 되지 않는 option 바인딩 소비
@@ -46,7 +45,6 @@ Nolang 프로그래밍 언어 (버전 %s)
       no fmt src/                src/에서 서식이 필요한 .no 파일 목록
       no fmt -w src/             src/ 아래 모든 .no 파일을 제자리에서 서식 지정
       no fmt -d src/             src/ 모든 파일의 diff 표시
-      no fmt -fix=overflow -w src/    src/에 제자리에서 overflow 주석 추가
       no fmt -fix=redundant main.no   중복 타입 주석 제거 미리보기
       no fmt -fix=match -w src/       src/에 누락된 match 분기를 제자리에서 추가
       echo 'x=1' | no fmt         stdin에서 서식 지정

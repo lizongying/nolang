@@ -14431,6 +14431,23 @@ func (l *lowerer) resolveCallee(n *hir.Node) (callee string, recvV ValueID) {
 				if !strings.HasSuffix(fn, "."+name) {
 					continue
 				}
+				// A bare (dotless) call must never match a METHOD definition
+				// (FlagMethod): methods exist only in their dot form
+				// (`recv.m(args)`). Without this skip, a bare `eq(s, 0)`
+				// matched the unique qualified `txt.eq` method and lowered to
+				// `call void @txt_eq(%txt* …)` with %str-long/i64 slots passed
+				// as %txt* — invalid IR that crashed with trace/BPT trap at
+				// runtime. The bare name must stay unresolved (codegen reports
+				// unknown callee) instead.
+				//
+				// Only dotless names: a QUALIFIED spelling like `err.is`
+				// (module-qualified method call whose registered definition is
+				// `err.err.is`) legitimately resolves to a method here.
+				if !strings.Contains(name, ".") {
+					if fnode := l.pkg.Node(l.funcNames[fn]); fnode != nil && fnode.Has(hir.FlagMethod) {
+						continue
+					}
+				}
 				dots := strings.Count(fn, ".")
 				if dots < qualifiedDots {
 					qualified, qualifiedDots, ambiguous = fn, dots, false
@@ -14650,11 +14667,12 @@ func (l *lowerer) resolveCallee(n *hir.Node) (callee string, recvV ValueID) {
 		// explicit here: without it `r.len()` on `r ?[]byte` reached
 		// emitBuiltinLen with a `%option___byte` receiver -> "unsupported receiver
 		// type %option___byte" (tests/fs-struct.no).
-		// `.pretty()` is the one option method that must NOT peel: it renders
-		// some(v)/nil. Route it to the std option.pretty method, whose body
-		// calls the generic option-pretty helper.
+		// `.pretty()` is the one option method that must NOT peel here: it
+		// needs the WHOLE option so the inline renderer can branch on the tag
+		// (ok -> payload value, nil/err -> nil). Route it to the std
+		// option.pretty method, whose body is rendered inline by lowerCall.
 		if method == "pretty" && ty.IsOptionRaw(recvTypeName) {
-			// Marker handled by lowerCall: emit the some(v)/nil shape inline
+			// Marker handled by lowerCall: emit the payload / nil shape inline
 			// against the ORIGINAL option receiver (no peeling, no std body).
 			return "$option.pretty", rv
 		}
@@ -15466,9 +15484,9 @@ func (l *lowerer) lowerFormatField(f *parser.FormatField) (ValueID, bool) {
 		return NoVal, false
 	}
 	// A bare field `{x}` (no `:spec`) renders through .pretty(), so str keeps
-	// its single quotes, char uses double quotes, and an option renders
-	// some(v)/nil instead of being silently peeled. A field WITH a spec keeps
-	// the fmt-* path below because numeric specs must see the raw value.
+	// its single quotes, char uses double quotes, and an option renders its
+	// payload value for ok / nil for nil-err. A field WITH a spec keeps the
+	// fmt-* path below because numeric specs must see the raw value.
 	if f.Parsed == nil && l.prettyAvailable(v) {
 		if pv := l.valueToPretty(v); pv != NoVal {
 			return pv, true
@@ -15940,7 +15958,7 @@ func (l *lowerer) lowerCall(n *hir.Node) ValueID {
 	// The checker rewrites `o.pretty()` on ?T straight to the PAYLOAD's
 	// concrete method (`int.int.pretty__i64`), so the KDot marker above never
 	// fires. Detect that shape by the first argument still carrying the option
-	// type and route it through the inline some(v)/nil renderer.
+	// type and route it through the inline payload / nil renderer.
 	if strings.Contains(callee, ".pretty") && !strings.HasPrefix(callee, "$") {
 		if args := l.slotArgs(n.Id, "arg"); len(args) > 0 {
 			if rv := l.lowerExpr(args[0]); rv != NoVal {
@@ -15964,8 +15982,8 @@ func (l *lowerer) lowerCall(n *hir.Node) ValueID {
 		}
 		// No implicit pretty callee (isolated lowering, or float whose print
 		// path is kept capture-stable). An explicit option .pretty() still
-		// owes the caller some(v)/nil, so render it with the fmt-* payload
-		// fallback instead of silently returning the bare payload.
+		// owes the caller the payload value / nil rendering, so render it with
+		// the fmt-* payload fallback instead of returning the raw option.
 		if pv := l.lowerOptionPrettyInline(recvV, l.valueTypeOf(recvV)); pv != NoVal {
 			return pv
 		}
@@ -17788,13 +17806,15 @@ func (l *lowerer) int128ToStr(v ValueID, raw string, strT TypeID) ValueID {
 	return v
 }
 
-// lowerOptionPrettyInline renders an option as `some(<payload pretty>)` or
-// `nil` without a std helper: global.no only declares option methods, so their
-// bodies never enter the merged HIR program. The shared sink slot mirrors the
-// no-phi convergence used by lowerNestedIndex.
+// lowerOptionPrettyInline renders an option by its discriminant: tag 0 (ok)
+// shows the payload's own pretty value, tag 1 (nil) renders "nil", and tag 2
+// (err) peels the error payload and calls its .pretty() (std err.pretty). It runs
+// without a std helper: global.no only declares option methods, so their bodies
+// never enter the merged HIR program. The shared sink slot mirrors the no-phi
+// convergence used by lowerNestedIndex.
 func (l *lowerer) lowerOptionPrettyInline(v ValueID, optT TypeID) ValueID {
 	strT := l.b.Type("str")
-	// `?no` — an option whose payload type is UNINHABITED. The `some(v)` arm is
+	// `?no` — an option whose payload type is UNINHABITED. The `ok(v)` arm is
 	// unreachable by construction (tag 1 cannot be built: no `no` value exists),
 	// and the payload word is never written, so peeling it and handing it to a
 	// `pretty`/`to-str` callee prints uninitialised bytes. Render the constant
@@ -17812,16 +17832,41 @@ func (l *lowerer) lowerOptionPrettyInline(v ValueID, optT TypeID) ValueID {
 	if sink == NoVal {
 		return NoVal
 	}
-	nilConst := l.b.EmitInt(OpConst, optT, 0, "")
 	boolT := l.b.Type("bool")
+	// Present test (tag-only): true for ok (0) and err (2), false for nil (1).
+	nilConst := l.b.EmitInt(OpConst, optT, 0, "")
 	present := l.b.Emit(OpNe, boolT, []ValueID{v, nilConst}, "")
 	if present != NoVal {
 		l.b.Mod.Insts[len(l.b.Mod.Insts)-1].TagOnly = true
 	}
+	// Err test (tag-only): tag 2. Use the same EmitOptionWrap pattern as
+	// lowerNestedIndex, which is proven for every element kind.
+	errPattern := l.b.EmitOptionWrap(optT, 2, NoVal)
+	isErr := NoVal
+	if errPattern != NoVal {
+		isErr = l.b.Emit(OpEq, boolT, []ValueID{v, errPattern}, "")
+		if isErr != NoVal {
+			l.b.Mod.Insts[len(l.b.Mod.Insts)-1].TagOnly = true
+		}
+	}
 	okBlk := l.b.NewBlock("optpretty.ok")
 	nilBlk := l.b.NewBlock("optpretty.nil")
 	mergeBlk := l.b.NewBlock("optpretty.merge")
-	l.b.Terminate(OpCondBr, []ValueID{present}, []BlockID{okBlk, nilBlk}, "")
+	errBlk := NoBlock
+	if isErr != NoVal && present != NoVal {
+		// optpretty.check is built only here: an unbuilt block with no
+		// predecessor and no terminator would get a stray `ret void` from
+		// ensureReturn and fail verification in non-void functions.
+		errBlk = l.b.NewBlock("optpretty.err")
+		checkBlk := l.b.NewBlock("optpretty.check")
+		l.b.Terminate(OpCondBr, []ValueID{isErr}, []BlockID{errBlk, checkBlk}, "")
+		l.b.SetBlock(checkBlk)
+		l.b.Terminate(OpCondBr, []ValueID{present}, []BlockID{okBlk, nilBlk}, "")
+	} else if present != NoVal {
+		l.b.Terminate(OpCondBr, []ValueID{present}, []BlockID{okBlk, nilBlk}, "")
+	} else {
+		l.b.Terminate(OpBr, nil, []BlockID{okBlk}, "")
+	}
 	l.b.SetBlock(okBlk)
 	if payload := l.unwrapOptionOperand(v); payload != NoVal {
 		ps := NoVal
@@ -17831,18 +17876,14 @@ func (l *lowerer) lowerOptionPrettyInline(v ValueID, optT TypeID) ValueID {
 		if ps == NoVal {
 			// Floats (and isolated lowerings) skip implicit pretty so that
 			// print keeps the capture-stable builtin renderer. An explicit
-			// option .pretty() must still render some(v), so fall back to the
-			// fmt-* path for the payload here.
+			// option .pretty() must still render the payload value, so fall
+			// back to the fmt-* path for the payload here.
 			ps = l.scalarOrStrToStr(payload, l.mod.Type(l.valueTypeOf(payload)))
 		}
 		if ps != NoVal {
-			prefix := l.b.EmitStr(OpConst, strT, "some(", "")
-			suffix := l.b.EmitStr(OpConst, strT, ")", "")
-			if s1 := l.concatStr(prefix, ps); s1 != NoVal {
-				if s2 := l.concatStr(s1, suffix); s2 != NoVal {
-					l.b.EmitMoveInto(sink, s2)
-				}
-			}
+			// ok renders the payload itself (no `ok(...)` wrapper): the
+			// caller sees the concrete value, e.g. `?i64 = 7` prints "7".
+			l.b.EmitMoveInto(sink, ps)
 		}
 	}
 	if cur := l.b.CurrentBlock(); l.mod.Block(cur).Term == nil {
@@ -17854,6 +17895,36 @@ func (l *lowerer) lowerOptionPrettyInline(v ValueID, optT TypeID) ValueID {
 			l.b.EmitMoveInto(sink, nv)
 		}
 		l.b.Terminate(OpBr, nil, []BlockID{mergeBlk}, "")
+	}
+	if errBlk != NoBlock {
+		// err renders the error payload's .pretty() (std err.pretty:
+		// 'code.<variant>: <msg> at <file>:<line>:<col>'). Peel the boxed
+		// err.err via TransferPeel, which CLONES its owned leaves — the
+		// option keeps its own payload and frees it once, so no double-free.
+		l.b.SetBlock(errBlk)
+		if l.mod.Block(errBlk).Term == nil {
+			errT := l.b.Type(l.mod.OptionErrRaw)
+			if errT == NoType || errT == l.voidType {
+				errT = l.b.Type("str")
+			}
+			if errT != NoType && errT != l.voidType {
+				peeled := l.b.Emit(OpMove, errT, []ValueID{v}, "")
+				if peeled != NoVal {
+					l.b.Mod.Insts[len(l.b.Mod.Insts)-1].Transfer = l.transferForMoveInto(peeled, v)
+					ps := NoVal
+					if l.prettyAvailable(peeled) {
+						ps = l.valueToPretty(peeled)
+					}
+					if ps == NoVal {
+						ps = l.scalarOrStrToStr(peeled, l.mod.Type(l.valueTypeOf(peeled)))
+					}
+					if ps != NoVal {
+						l.b.EmitMoveInto(sink, ps)
+					}
+				}
+			}
+			l.b.Terminate(OpBr, nil, []BlockID{mergeBlk}, "")
+		}
 	}
 	l.b.SetBlock(mergeBlk)
 	return sink
@@ -17902,9 +17973,8 @@ func (l *lowerer) prettyAvailable(v ValueID) bool {
 // calling its receiver's `.pretty()` method. It is the shared entry point for
 // bare format fields and for ordinary print-family arguments.
 //
-// Unlike valueToStr, an option is NOT peeled here: lowerOptionPrettyInline
-// renders `some(v)` / `nil`, so printing an option cannot silently turn into
-// its payload.
+// Unlike valueToStr, an option is rendered by lowerOptionPrettyInline: ok
+// shows the payload's own pretty value and nil/err show `nil`.
 func (l *lowerer) valueToPretty(v ValueID) ValueID {
 	if v == NoVal {
 		return v

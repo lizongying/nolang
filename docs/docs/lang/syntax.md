@@ -3614,12 +3614,12 @@ v = q: {
 > ⛔ **放在函數定義上方、塊頭或檔案頭都不合法**。目前唯一的漏洞是：函式級註解會讓
 > `ovf-int-default` lint 跳過整個函式（清單看起來「乾淨」），函式體內的未標註運算照舊
 > 觸發 `ovfhndld`；塊級註解則讓 lint 向下繼承而閉嘴，codegen 一律不認。請逐陳述標註；
-> `no fmt --fix=overflow` 產生的正是這種逐陳述形式。
+> LSP quickfix 產生的正是這種逐陳述形式。
 >
 > 完整模型（L0 模組 / L1 宣告 / L2 區塊 / L3 單行，以及哪些鍵支援哪幾層）見
 > [〈註解與註釋的作用域〉](annotation-scope.md)；該頁 §7 列存量與漏洞，§8 是收緊順序。
 
-> **LSP 快速修復**：編輯器（nolang-lsp）會對未標註的整數運算報出**提示**（`nolang-overflow`，trace id `ovfhndld`），並提供五個 quickfix——**Add `#{overflow=wrap}`** / **`clamp0`** / **`min`** / **`max`** / **`saturate`**——自動在該運算所在語句上方、以與該行一致的縮排插入對應註解，指定溢出行為（結果仍是 `?T`，需另用 match / `?=` 消費）。命令列等價物為 `no fmt --fix=overflow`（見下文）。
+> **LSP 快速修復**：編輯器（nolang-lsp）會對未標註的整數運算報出**提示**（`nolang-overflow`，trace id `ovfhndld`），並提供五個 quickfix——**Add `#{overflow=wrap}`** / **`clamp0`** / **`min`** / **`max`** / **`saturate`**——自動在該運算所在語句上方、以與該行一致的縮排插入對應註解，指定溢出行為（結果仍是 `?T`，需另用 match / `?=` 消費）。溢出行為須由作者自行選擇：`no fmt -fix=overflow` 已移除，沒有命令列自動修復。
 
 ### 默認：返回 `option<int>`
 
@@ -3766,19 +3766,11 @@ fast = (a i64, b i64) (r i64) {
 
 `no vet` 把**未標註**的整數運算回報為**提示**（trace id `ovfhndld`，HINT）。原因：預設的 `?T` 對使用者不可見，必須讓他知情——可加 `#{overflow=...}` 指定溢出行為，或用 `?T` + `?=` / match / 顯式 plain 型別消費。真正該阻斷建置的是 `optunuse`（option 既沒上拋也沒解包）。
 
-### 自動修復：`no fmt --fix=overflow`
+### 溢出行為由作者決定（無自動修復）
 
-批量補註解不必手寫，用 `no fmt` 的修復類別參數：
+`#{overflow=...}` 的模式（`wrap` / `clamp0` / `min` / `max` / `saturate`）是**語義決定**：不同選擇會讓溢出時得到完全不同的值，不能由格式化工具代為挑選。因此不提供命令列自動補註解；請用編輯器的 LSP quickfix 選擇模式，或手寫 `#{overflow=...}`。
 
-```bash
-no fmt --fix=overflow -w src/std          # 就地修復整個目錄
-no fmt --fix=overflow -d src/std/str.no   # 只印 diff，不寫檔
-no fmt --fix=overflow src/std/str.no      # 印出修復後的內容
-```
-
-修復是**精準且不污染**的：只在 lint 實際報告的那條運算所在陳述上方插入 `#{overflow=wrap}`，不改動其他陳述、不重排版、不動既有註解，且重跑冪等（已標註者不再變動）。這與直接跑 `no fmt -w` 不同——後者是完整重新格式化。
-
-> 修復後請再跑一次 `no vet` 確認歸零。絕大多數情況一次即清空（`src/std` 由 4728 條降為 0）。已知的唯一例外形狀：報告落在 match arm 的**條件**上，而該 arm 本體沒有任何可標註陳述——行注解只作用於其後的第一條陳述，涵蓋不到 arm 自己的條件運算，此時 `no vet` 會再次報出。這種情況請先把該運算抽成獨立陳述再標註。
+> 補完註解後請再跑一次 `no vet` 確認歸零。已知的唯一例外形狀：報告落在 match arm 的**條件**上，而該 arm 本體沒有任何可標註陳述——行注解只作用於其後的第一條陳述，涵蓋不到 arm 自己的條件運算，此時 `no vet` 會再次報出。這種情況請先把該運算抽成獨立陳述再標註。
 
 ### 自動修復：冗餘型別標註
 
@@ -3866,7 +3858,7 @@ i <- [0..16): {
 }
 ```
 
-上面這一條同時需要「越界取默認值」（`index-out`）與「溢出回繞」（`overflow`）兩個語意。分成兩行寫解析結果相同，但 `no fmt --fix=overflow` 產出合併後的單行形式。
+上面這一條同時需要「越界取默認值」（`index-out`）與「溢出回繞」（`overflow`）兩個語意。分成兩行寫解析結果相同，但 `no fmt` 會產出合併後的單行形式。
 
 > **行注解的作用範圍**：`#{overflow=...}` 只作用於**緊接其後的下一條陳述**。中間若夾著無關的註解仍會正確套用到該陳述。安全索引寫入（`arr[base + i] = v`、`.buf[.pos + i] = v`）會被 desugar 成 match 形式，`#{overflow=wrap}` 會一併帶到 desugar 之後的節點，故索引算式同樣受註解管轄，不會被誤報為未標註。
 
@@ -4271,6 +4263,8 @@ utils/
 ```
 
 > **路徑形式**：`# /mod`（`#` 後**有空格**、緊接 `/`）是目前包的模組，由含本檔的 `package.noml` 目錄解析；與 `# mod/mod`（包名路徑）及無空格的 `#/mod`（CLI 拒絕）不同。`@ /mod` 導出同理；`no fmt` 會保留有空格形式。
+
+> **兩段式 `# <包名>.<符號>`**：第一段恰好是依賴鍵（包名，非模組路徑）時，第二段是該包 `lib.no` 的導出符號，編譯器查 `@ path.fn [alias]` 定位真實模組並以裸名合入。例：`lib.no` 有 `@ /src/pure.pure` 時 `# core.pure` 即可呼叫 `pure(41)`；有別名 `@ /src/pure.pure p` 時用 `# core.p`。等價於 `# core/src/pure.pure` 但不暴露內部路徑。詳見[導出文檔](./export)。
 
 #### 直接引入 `.noml` 設定檔
 

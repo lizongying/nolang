@@ -557,6 +557,16 @@ func resolveModuleFilePath(use *parser.UseStatement, p *pkg.Package, rootDir str
 		}
 		return resolveModulePath(relPath)
 	} else if p != nil {
+		// `# <pkg>.<symbol>`：path 恰好是依賴鍵、Function 是包 lib.no 的符號級
+		// 匯出。先查匯出表定位真實模組，避免落到 ResolveDependencyModule 的
+		// 「依賴鍵後沒有模組路徑」錯誤。與 build 端 resolveUse 同口徑。
+		if use.Function != "" {
+			if _, _, matched := p.MatchDependency(path); matched {
+				if symFile := ResolvePackageExportSymbol(path, use.Function, wsRoot); symFile != "" {
+					return symFile
+				}
+			}
+		}
 		filePath, err := p.ResolveDependencyModule(path)
 		if err == nil && filePath != "" {
 			return filePath
@@ -651,6 +661,90 @@ func ResolvePackageExport(importPath, workspaceRoot string) string {
 		}
 	}
 	return ""
+}
+
+// ResolvePackageExportSymbol 解析 `# <pkg>.<symbol>` 形式：importPath 恰好是
+// 一個套件別名 / 依賴鍵（**沒有**模組路徑），symbol 是該包 lib.no 以
+// `@ path.fn [alias]` 宣告的符號級匯出。返回定義該符號的真實模組 .no 檔案
+// 絕對路徑；找不到（別名不存在 / lib.no 無此符號 / 模組檔不存在）時返回 ""。
+//
+// 這是「套件公開 API 面」的入口：外部只需寫包名 + 導出符號名，不必知道
+// 符號定義在哪個 src 子模組。呼叫端拿到檔案路徑後，仍照既有
+// `resolveFileWithExportFilter` / `filterByExports` 路徑過濾並以裸名合併，
+// 與 `# <pkg>/<module>.<symbol>` 的語義完全一致。
+//
+// 注意：只認符號級匯出（ExportStatement.Function != ""）。模組級匯出
+// （`@ path`）由 ResolvePackageExport 負責，兩者互不混淆。alias 存在時以
+// alias 作為外部可見名，否則用 Fn 本身。
+func ResolvePackageExportSymbol(importPath, symbol, workspaceRoot string) string {
+	file, _ := resolvePackageExportSymbolInfo(importPath, symbol, workspaceRoot)
+	return file
+}
+
+// ResolvePackageExportSymbolRealFn 解析 `# <pkg>.<symbol>` 中 symbol 對應的
+// lib.no 導出項，返回其**真實函式名**（ExportStatement.Function）。當 symbol
+// 是 alias 時此值與 symbol 不同，供 build 端把 use 正規化為 Function=真實名 /
+// Alias=外部符號名，讓既有的 fn→alias 合併機制正確生效。找不到返回 ""。
+func ResolvePackageExportSymbolRealFn(importPath, symbol, workspaceRoot string) string {
+	_, fn := resolvePackageExportSymbolInfo(importPath, symbol, workspaceRoot)
+	return fn
+}
+
+// resolvePackageExportSymbolInfo 返回 (真實模組檔, 真實函式名)。比對順序：
+// 先按外部可見名（alias 優先、否則 fn），再按裸 fn 名——後者讓 build 端能以
+// 真實 fn 名重新查詢同一導出項並取得 alias 映射。
+func resolvePackageExportSymbolInfo(importPath, symbol, workspaceRoot string) (string, string) {
+	if importPath == "" || symbol == "" || workspaceRoot == "" {
+		return "", ""
+	}
+	pkgDir, ok := pkg.ResolveWorkspaceAlias(importPath, workspaceRoot)
+	if !ok {
+		return "", ""
+	}
+	libPath := filepath.Join(pkgDir, "lib.no")
+	source, err := os.ReadFile(libPath)
+	if err != nil {
+		return "", ""
+	}
+	l := lexer.NewCached(libPath, string(source))
+	p := parser.New(l)
+	libProg := p.ParseProgram()
+	if len(p.Errors()) > 0 {
+		return "", ""
+	}
+	resolve := func(es *parser.ExportStatement) (string, string) {
+		modFile := resolveExportModuleFile(es.Path, pkgDir, workspaceRoot, es.CurrentPackage, libPath)
+		return modFile, es.Function
+	}
+	// pass 1：外部可見名（alias 優先）。
+	for _, stmt := range libProg.Statements {
+		es, ok := stmt.(*parser.ExportStatement)
+		if !ok || es.Function == "" {
+			continue
+		}
+		visible := es.Function
+		if es.Alias != "" {
+			visible = es.Alias
+		}
+		if visible == symbol {
+			if file, fn := resolve(es); file != "" {
+				return file, fn
+			}
+		}
+	}
+	// pass 2：裸 fn 名（僅在該項帶 alias 時才會與 pass 1 不同）。
+	for _, stmt := range libProg.Statements {
+		es, ok := stmt.(*parser.ExportStatement)
+		if !ok || es.Function == "" || es.Alias == "" {
+			continue
+		}
+		if es.Function == symbol {
+			if file, fn := resolve(es); file != "" {
+				return file, fn
+			}
+		}
+	}
+	return "", ""
 }
 
 // resolveExportModuleFile 把 lib.no 模組級匯出的 Path 轉成磁碟上的 .no 檔案。

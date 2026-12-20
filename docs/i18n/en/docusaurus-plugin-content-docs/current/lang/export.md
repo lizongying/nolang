@@ -106,6 +106,30 @@ External packages can only access exported items declared in `lib.no` when impor
 # package-name.utils.greet
 ```
 
+### Two-segment form: `# <pkg>.<symbol>`
+
+When the first segment after `#` is exactly a **dependency key** (a package name declared
+in `package.noml`, not a module path), the second segment is treated as a **symbol** in
+that package's `lib.no` export table: the compiler looks up `@ path.fn [alias]`, resolves
+the real module file, and merges the symbol as a bare name. The internal module path
+stays hidden.
+
+```no
+; core/lib.no declares @ /src/pure.pure
+# core.pure
+print(pure(41))          ; 42
+
+; if lib.no declares @ /src/pure.pure p (with an alias)
+# core.p
+print(p(41))             ; 42
+```
+
+Equivalent to writing the full module path `# core/src/pure.pure`, except the internal
+path is not exposed. `core` must be a declared dependency key; both the export alias and
+the real function name work as the symbol. A symbol not found in `lib.no` reports
+`1qz0p808`. Module-level exports (`@ path [alias]`) still use the full module path form
+(`# core/src/pure.pure`); the two-segment form is for symbol exports only.
+
 ### Deliberately unused imports: the `_` alias
 
 Some modules must be imported **directly** by the entry file for their top-level

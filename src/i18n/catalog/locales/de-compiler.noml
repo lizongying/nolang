@@ -30,7 +30,6 @@ Globale Optionen:
       -w    Ergebnis in die Quelldatei zurückschreiben (in-place)
       -d    farbigen Diff statt des formatierten Ergebnisses ausgeben
       -fix=<class>  automatische Korrekturen für eine Problemklasse anwenden:
-                      overflow    #{overflow=wrap} zu nicht annotierter Ganzzahlarithmetik hinzufügen
                       redundant   Typannotationen entfernen, die dem abgeleiteten Typ entsprechen
                       match       fehlende nil/err-Zweige zu unvollständigen option-Matches hinzufügen
                       unwrap      nie weitergegebene oder entpackte option-Bindings konsumieren
@@ -46,7 +45,6 @@ Globale Optionen:
       no fmt src/                .no-Dateien in src/ auflisten, die formatiert werden müssen
       no fmt -w src/             alle .no-Dateien unter src/ in-place formatieren
       no fmt -d src/             Diff für alle .no-Dateien in src/ anzeigen
-      no fmt -fix=overflow -w src/    Overflow-Annotationen in src/ in-place hinzufügen
       no fmt -fix=redundant main.no   Entfernen redundanter Annotationen als Vorschau
       no fmt -fix=match -w src/       fehlende Match-Zweige in src/ in-place ergänzen
       echo 'x=1' | no fmt         von stdin formatieren

@@ -30,7 +30,6 @@ Nolang 编程语言（版本 %s）
       -w    将结果写回源文件（原地修改）
       -d    输出带颜色的差异，而非格式化结果
       -fix=<class>  对某一类问题应用自动修复：
-                      overflow    为未标注的整数运算添加 #{overflow=wrap}
                       redundant  移除与推导类型相同的类型标注
                       match      为非穷尽 option 匹配补上缺失的 nil/err 分支
                       unwrap      消费从不向外传播、也从不解包的 option 绑定
@@ -46,7 +45,6 @@ Nolang 编程语言（版本 %s）
       no fmt src/                列出 src/ 中需要格式化的 .no 文件
       no fmt -w src/             原地格式化 src/ 下的所有 .no 文件
       no fmt -d src/             显示 src/ 所有文件的差异
-      no fmt -fix=overflow -w src/    为 src/ 原地添加溢出标注
       no fmt -fix=redundant main.no   预览冗余标注移除
       no fmt -fix=match -w src/       为 src/ 原地补上缺失的匹配分支
       echo 'x=1' | no fmt         从 stdin 格式化

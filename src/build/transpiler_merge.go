@@ -319,7 +319,23 @@ func (a *compileAssembly) processUseAndMerge(use *parser.UseStatement, direct bo
 	if moduleAlias != "" {
 		useModShort = moduleAlias
 	}
-	return a.mergeLoadedModule(use, modProg, useModShort, modFile, false)
+	// `# <pkg>.<symbol>`：symbol 可能是 lib.no 的導出 alias（如 `@ src/pure.pure p`
+	// 配 `# core.p`），此時 use.Function 是外部名 p、模組內真實函式名是 pure。
+	// mergeLoadedModule 靠 use.Function 找定義、use.Alias 改名，故正規化一份
+	// use 副本為 Function=真實名 / Alias=外部符號，套用既有 fn→alias 機制。
+	// 不修改原始 AST 節點（其他 pass 仍以原始 symbol 為準）。
+	mergeUse := use
+	if t.pkg != nil && use.Function != "" && use.Alias == "" {
+		if key, _, matched := t.pkg.MatchDependency(use.Path); matched && use.Path == key {
+			if realFn := checker.ResolvePackageExportSymbolRealFn(key, use.Function, t.workspaceRoot()); realFn != "" && realFn != use.Function {
+				normalized := *use
+				normalized.Function = realFn
+				normalized.Alias = use.Function
+				mergeUse = &normalized
+			}
+		}
+	}
+	return a.mergeLoadedModule(mergeUse, modProg, useModShort, modFile, false)
 }
 
 // useCacheKey 給去重集合用：`#/mod`（目前包模組）與 `# mod`（包名 mod）的

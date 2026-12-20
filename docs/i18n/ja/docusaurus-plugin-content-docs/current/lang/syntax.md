@@ -3382,12 +3382,12 @@ Nolang は panic をサポートしません。オーバーフローする可能
 > ⛔ **関数定義の上、ブロックの先頭、ファイルの先頭に置くのは不正です**。現在の唯一の抜け穴は、関数級アノテーションを付けると
 > `ovf-int-default` lint が関数全体をスキップし（一覧は「きれい」に見えます）、関数本体のアノテーションなしの演算は相変わらず
 > `ovfhndld` を発生させます。ブロック級アノテーションは lint が下方に継承して沈黙しますが、codegen は一切認識しません。一文ずつアノテーションを付けてください。
-> `no fmt --fix=overflow` が生成するのも、この一文単位の形式です。
+> LSP の quickfix が生成するのも、この一文単位の形式です。
 >
 > 完全なモデル（L0 モジュール / L1 宣言 / L2 ブロック / L3 単行、およびどのキーがどの階層をサポートするか）は
 > [〈アノテーションと注釈のスコープ〉](annotation-scope.md) を参照してください。同ページ §7 に既存品と抜け穴、§8 に締め付けの順序があります。
 
-> **LSP クイックフィックス**：エディター（nolang-lsp）はアノテーションなしの整数演算に対して**ヒント**（`nolang-overflow`、trace id `ovfhndld`）を報告し、5つの quickfix——**Add `#{overflow=wrap}`** / **`clamp0`** / **`min`** / **`max`** / **`saturate`**——を提供します。該当演算のある文の上に、その行と同じインデントで対応するアノテーションを自動挿入し、オーバーフロー動作を指定します（結果は依然として `?T` で、別途 match / `?=` での消費が必要です）。コマンドライン版は `no fmt --fix=overflow` です（後述）。
+> **LSP クイックフィックス**：エディター（nolang-lsp）はアノテーションなしの整数演算に対して**ヒント**（`nolang-overflow`、trace id `ovfhndld`）を報告し、5つの quickfix——**Add `#{overflow=wrap}`** / **`clamp0`** / **`min`** / **`max`** / **`saturate`**——を提供します。該当演算のある文の上に、その行と同じインデントで対応するアノテーションを自動挿入し、オーバーフロー動作を指定します（結果は依然として `?T` で、別途 match / `?=` での消費が必要です）。オーバーフロー動作は作者が選ぶものです。`no fmt -fix=overflow` は削除され、コマンドラインからの自動修正はありません。
 
 ### デフォルト：`option<int>` を返す
 
@@ -3534,19 +3534,11 @@ fast = (a i64, b i64) (r i64) {
 
 `no vet` は**アノテーションなし**の整数演算を**ヒント**として報告します（trace id `ovfhndld`、HINT）。理由：デフォルトの `?T` はユーザーから見えないため、そのことを認識させる必要があるからです。`#{overflow=...}` を付けてオーバーフロー動作を指定するか、`?T` + `?=` / match / 明示的な plain 型で消費します。本当にビルドをブロックすべきは `optunuse`（option が上拋も解包もされていない場合）です。
 
-### 自動修復：`no fmt --fix=overflow`
+### オーバーフロー動作は作者が決める（自動修正なし）
 
-アノテーションを一括で補うのに手書きは不要です。`no fmt` の修復カテゴリ引数を使います：
+`#{overflow=...}` のモード（`wrap` / `clamp0` / `min` / `max` / `saturate`）は**セマンティクスの決定**です。選択によってオーバーフロー時の値がまったく変わるため、フォーマッターが代わりに選ぶことはできません。したがってコマンドラインからのアノテーション自動補完はありません。エディターの LSP quickfix でモードを選ぶか、`#{overflow=...}` を手書きしてください。
 
-```bash
-no fmt --fix=overflow -w src/std          # 就地修復整個目錄
-no fmt --fix=overflow -d src/std/str.no   # 只印 diff，不寫檔
-no fmt --fix=overflow src/std/str.no      # 印出修復後的內容
-```
-
-修復は**正確で、他の部分を汚しません**。lint が実際に報告した演算のある文の上にだけ `#{overflow=wrap}` を挿入し、他の文は変更せず、再整形もせず、既存のアノテーションも触りません。再実行しても冪等です（すでにアノテーション済みのものは変化しません）。これは `no fmt -w` を直接実行するのとは異なります——後者は完全な再フォーマットです。
-
-> 修復後にもう一度 `no vet` を実行してゼロになったことを確認してください。ほとんどの場合1回でクリアされます（`src/std` は 4728 件から 0 になりました）。既知の唯一の例外形：報告が match arm の**条件**にあり、その arm 本体にアノテーション可能な文が一切ない場合です。行アノテーションは直後の最初の文にだけ作用するため、arm 自身の条件演算には届きません。このとき `no vet` が再び報告します。その場合はまずその演算を独立した文に抽出してからアノテーションを付けてください。
+> 注釈を付けた後は、再度 `no vet` を実行して警告がゼロであることを確認してください。既知の唯一の例外は、本体内に注釈可能な文がない match アームの**条件**にある演算です。行アノテーションは直後の文にしか効かずアームの条件を覆えないため、その演算を独立した文に取り出してから注釈してください。
 
 ### 自動修復：冗長な型アノテーション
 
@@ -3634,7 +3626,7 @@ i <- [0..16): {
 }
 ```
 
-上の一文は「範囲外のときデフォルト値を取る」（`index-out`）と「オーバーフロー時にラップアラウンドする」（`overflow`）という2つのセマンティクスを同時に必要とします。2行に分けて書いても解析結果は同じですが、`no fmt --fix=overflow` は統合後の単行形式を出力します。
+上の一文は「範囲外のときデフォルト値を取る」（`index-out`）と「オーバーフロー時にラップアラウンドする」（`overflow`）という2つのセマンティクスを同時に必要とします。2行に分けて書いても解析結果は同じですが、`no fmt` は統合後の単行形式を出力します。
 
 > **行アノテーションの作用範囲**：`#{overflow=...}` は**直後の次の一文**にだけ作用します。途中に関係のないアノテーションが挟まっていても、その文に正しく適用されます。安全な添字への書き込み（`arr[base + i] = v`、`.buf[.pos + i] = v`）は match 形式に desugar され、`#{overflow=wrap}` も desugar 後のノードに引き継がれるため、添字の算式もアノテーションの対象になり、アノテーションなしと誤報告されることはありません。
 
@@ -4037,6 +4029,8 @@ utils/
 ```
 
 > **Path forms:** `# /mod` (with a space after `#`, immediately followed by `/`) is a module of the **current package**, resolved from the containing `package.noml`. It is distinct from `# mod/mod` (package-name path) and the no-space `#/mod` (rejected by the CLI). `@ /mod` follows the same rule for exports; `no fmt` preserves the spaced form.
+
+> **Two-segment `# <pkg>.<symbol>`:** when the first segment is exactly a dependency key (package name, not a module path), the second is a symbol exported by that package's `lib.no`; the compiler looks up `@ path.fn [alias]` to locate the real module and merges the symbol as a bare name. E.g. with `@ /src/pure.pure` in `lib.no`, use `# core.pure` to call `pure(41)`; with an alias `@ /src/pure.pure p`, use `# core.p`. Equivalent to `# core/src/pure.pure` without exposing the internal path. See [Export](./export).
 
 #### `.noml` 設定ファイルの直接読み込み
 

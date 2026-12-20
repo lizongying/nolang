@@ -3274,12 +3274,12 @@ Nolang은 panic을 지원하지 않습니다. 오버플로가 가능한 모든 �
 > ⛔ **함수 정의 위, 블록 머리, 파일 머리에 두는 것은 불법입니다**. 현재 유일한 허점은 함수 수준 애노테이션이
 > `ovf-int-default` lint가 함수 전체를 건너뛰게 한다는 것입니다(목록이 "깨끗해" 보임). 함수 본문의 애노테이션 없는 연산은 그대로
 > `ovfhndld`를 발생시킵니다. 블록 수준 애노테이션은 lint가 아래로 상속해 조용해지게 하지만 codegen은 전혀 인식하지 않습니다. 문장마다 애노테이션을 붙이세요.
-> `no fmt --fix=overflow`가 생성하는 것도 바로 이 문장 단위 형태입니다.
+> LSP quickfix가 생성하는 것도 바로 이 문장 단위 형태입니다.
 >
 > 전체 모델(L0 모듈 / L1 선언 / L2 블록 / L3 단행, 그리고 어떤 키가 어떤 계층을 지원하는지)은
 > [〈애노테이션과 주석의 스코프〉](annotation-scope.md)을 참조하세요. 해당 페이지 §7은 기존 항목과 허점을, §8은 강화 순서를 다룹니다.
 
-> **LSP 빠른 수정**: 편집기(nolang-lsp)는 애노테이션 없는 정수 연산에 **힌트**(`nolang-overflow`, trace id `ovfhndld`)를 보고하고 다섯 가지 quickfix—**Add `#{overflow=wrap}`** / **`clamp0`** / **`min`** / **`max`** / **`saturate`**—를 제공합니다. 해당 연산이 있는 문장 위에 그 줄과 같은 들여쓰기로 애노테이션을 자동 삽입해 오버플로 동작을 지정합니다(결과는 여전히 `?T`이며, 별도로 match / `?=`로 소비해야 합니다). 명령줄 동등 명령은 `no fmt --fix=overflow`입니다(아래 참조).
+> **LSP 빠른 수정**: 편집기(nolang-lsp)는 애노테이션 없는 정수 연산에 **힌트**(`nolang-overflow`, trace id `ovfhndld`)를 보고하고 다섯 가지 quickfix—**Add `#{overflow=wrap}`** / **`clamp0`** / **`min`** / **`max`** / **`saturate`**—를 제공합니다. 해당 연산이 있는 문장 위에 그 줄과 같은 들여쓰기로 애노테이션을 자동 삽입해 오버플로 동작을 지정합니다(결과는 여전히 `?T`이며, 별도로 match / `?=`로 소비해야 합니다). 오버플로 동작은 작성자가 선택해야 합니다. `no fmt -fix=overflow`는 제거되었으며 명령줄 자동 수정은 없습니다.
 
 ### 기본값: `option<int>` 반환
 
@@ -3426,19 +3426,11 @@ fast = (a i64, b i64) (r i64) {
 
 `no vet`는 **애노테이션 없는** 정수 연산을 **힌트**(trace id `ovfhndld`, HINT)로 보고합니다. 이유: 기본 `?T`가 사용자에게 보이지 않으므로 알려야 하기 때문입니다. `#{overflow=...}`로 오버플로 동작을 지정하거나 `?T` + `?=` / match / 명시적 plain 타입으로 소비할 수 있습니다. 실제로 빌드를 막아야 하는 것은 `optunuse`(option이 상위 전파도 언패킹도 되지 않음)입니다.
 
-### 자동 수정: `no fmt --fix=overflow`
+### 오버플로 동작은 작성자가 결정한다 (자동 수정 없음)
 
-일괄로 애노테이션을 추가할 때 일일이 쓸 필요 없이 `no fmt`의 수정 범주 매개변수를 쓰세요:
+`#{overflow=...}` 모드(`wrap` / `clamp0` / `min` / `max` / `saturate`)는 **의미 결정**입니다. 선택에 따라 오버플로 시 전혀 다른 값이 나오므로 포매터가 대신 고를 수 없습니다. 따라서 명령줄에서 애노테이션을 자동으로 채워 넣는 기능은 없습니다. 편집기의 LSP quickfix로 모드를 선택하거나 `#{overflow=...}`를 직접 작성하세요.
 
-```bash
-no fmt --fix=overflow -w src/std          # 就地修復整個目錄
-no fmt --fix=overflow -d src/std/str.no   # 只印 diff，不寫檔
-no fmt --fix=overflow src/std/str.no      # 印出修復後的內容
-```
-
-수정은 **정확하고 오염되지 않습니다**. lint가 실제로 보고한 연산이 있는 문장 위에만 `#{overflow=wrap}`을 삽입하고, 다른 문장은 건드리지 않으며, 재배열하지 않고, 기존 애노테이션도 건드리지 않습니다. 다시 실행해도 멱등합니다(이미 표기된 것은 더 바뀌지 않음). `no fmt -w`를 직접 실행하는 것과 다릅니다. 후자는 전체 재포맷입니다.
-
-> 수정 후 `no vet`를 한 번 더 실행해 0이 되었는지 확인하세요. 대부분 한 번에 비워집니다(`src/std`가 4728건에서 0건으로 감소). 알려진 유일한 예외 형태: 보고가 match arm의 **조건**에 떨어졌는데 그 arm 본문에는 표기할 문장이 없는 경우—행 애노테이션은 바로 다음 문장에만 작용하므로 arm 자체의 조건 연산을 덮지 못하고, 이때 `no vet`가 다시 보고합니다. 이런 경우에는 먼저 해당 연산을 독립 문장으로 뽑아낸 뒤 표기하세요.
+> 애노테이션을 붙인 뒤 `no vet`를 다시 실행해 경고가 0인지 확인하세요. 알려진 유일한 예외는 본문에 애노테이션을 붙일 수 있는 문장이 없는 match arm의 **조건**에 있는 연산입니다. 줄 애노테이션은 바로 다음 문장에만 적용되어 arm 조건을 덮지 못하므로, 그 연산을 별도 문장으로 꺼내고 나서 애노테이션을 붙이세요.
 
 ### 자동 수정: 중복 타입 표기
 
@@ -3526,7 +3518,7 @@ i <- [0..16): {
 }
 ```
 
-위 문장은 "범위 밖 값 기본값 가져오기"(`index-out`)와 "오버플로 랩어라운드"(`overflow`) 두 의미를 동시에 필요로 합니다. 두 줄로 나눠 쓰면 해석 결과는 같지만, `no fmt --fix=overflow`는 병합된 한 줄 형태를 출력합니다.
+위 문장은 "범위 밖 값 기본값 가져오기"(`index-out`)와 "오버플로 랩어라운드"(`overflow`) 두 의미를 동시에 필요로 합니다. 두 줄로 나눠 쓰면 해석 결과는 같지만, `no fmt`는 병합된 한 줄 형태를 출력합니다.
 
 > **행 애노테이션의 적용 범위**: `#{overflow=...}`는 **바로 다음 문장에만** 작용합니다. 중간에 무관한 애노테이션이 있어도 해당 문장에 올바르게 적용됩니다. 안전 인덱스 쓰기(`arr[base + i] = v`, `.buf[.pos + i] = v`)는 match 형태로 desugar되는데, `#{overflow=wrap}`은 desugar 이후 노드에도 함께 전달되므로 인덱스 연산식도 애노테이션의 적용을 받아 미표기로 오진되지 않습니다.
 
@@ -3929,6 +3921,8 @@ utils/
 ```
 
 > **Path forms:** `# /mod` (with a space after `#`, immediately followed by `/`) is a module of the **current package**, resolved from the containing `package.noml`. It is distinct from `# mod/mod` (package-name path) and the no-space `#/mod` (rejected by the CLI). `@ /mod` follows the same rule for exports; `no fmt` preserves the spaced form.
+
+> **Two-segment `# <pkg>.<symbol>`:** when the first segment is exactly a dependency key (package name, not a module path), the second is a symbol exported by that package's `lib.no`; the compiler looks up `@ path.fn [alias]` to locate the real module and merges the symbol as a bare name. E.g. with `@ /src/pure.pure` in `lib.no`, use `# core.pure` to call `pure(41)`; with an alias `@ /src/pure.pure p`, use `# core.p`. Equivalent to `# core/src/pure.pure` without exposing the internal path. See [Export](./export).
 
 #### `.noml` 설정 파일 직접 가져오기
 

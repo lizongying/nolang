@@ -1724,10 +1724,16 @@ func (p *Parser) parseLetStatement() Statement {
 			// 不再推斷 SliceType。型別由 varLLVMType 從 RHS 推導（%vec 或 %str-long）。
 
 		case *IndexExpression:
-			// 陣列/切片索引：lines[i] → 元素型別
-			// 從 receiver 的 varType 推導元素型別
-			// 僅在變數首次宣告時推導，不覆蓋已有的顯式型別
-			// （如 ct i64 = buf[0] 不應被覆蓋為 byte/u8）
+			// 陣列/切片索引：lines[i] → ?元素型別（D11：索引讀取恆為 ?T，越界
+			// 即 nil）。從 receiver 的 varType 推導元素型別；僅在變數首次宣告時
+			// 推導，不覆蓋已有的顯式型別（如 ct i64 = buf[0] 不應被覆蓋）。
+			//
+			// 這裡必須帶 `?`：此分支只在基底命中全局 VarTypes 時觸發，也就是
+			// **頂層語句**（函式內基底在 FuncVarTypes，分支跳過，由 lowering 的
+			// synthesizeNullableType 補 ?elem）。若只標 inferred plain elem，
+			// HIR 的 KLet 型別會取 s.Type（plain）而非 InferredType（?elem），
+			// 後續 `v: { ok/nil/err }` 被降成值比較（元素 0 恰好 `v === nil` →
+			// 假性 nil，noterm 復現 04）。
 			if leftIdent, ok := v.Left.(*Identifier); ok {
 				if recvType, ok := p.sem.VarTypes[leftIdent.Value]; ok {
 					// 元素型別直接取自結構：切片、陣列、map 的 Elem 就是最外層括號之後
@@ -1742,8 +1748,8 @@ func (p *Parser) parseLetStatement() Statement {
 					if elemType != "" {
 						// 僅在變數尚未有型別時設定（避免覆蓋已有的顯式型別如 i64）
 						if existing, ok := p.sem.FuncVarType(p.curFuncName, stmt.Name.Value); !ok || existing == "" {
-							stmt.Type = markInferred(buildType(elemType, nameToken))
-							p.setVarType(stmt.Name.Value, elemType)
+							stmt.Type = markInferred(buildType("?"+elemType, nameToken))
+							p.setVarType(stmt.Name.Value, "?"+elemType)
 						}
 					}
 				}

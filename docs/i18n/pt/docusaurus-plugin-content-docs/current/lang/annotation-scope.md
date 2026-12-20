@@ -278,7 +278,7 @@ exatamente o que menos deveria ser decidido por uma anotação longínqua.
 Por isso fica fixado como uma anotação por linha:
 
 - Reconhece apenas a instrução imediatamente seguinte; a forma de cauda (`x = a + b #{overflow=wrap}`) é equivalente.
-- Para abranger uma área inteira, escreve-se instrução a instrução — tanto `no fmt --fix=overflow` como o quickfix do LSP geram essa forma.
+- Para abranger uma área inteira, escreve-se instrução a instrução — o quickfix do LSP gera essa forma.
 - Escrito no cabeçalho da função, no cabeçalho do bloco ou no cabeçalho do ficheiro → **erro de compilação**, não "ineficaz mas inofensivo".
 
 Benefício acessório: a anotação fica sempre no mesmo ecrã que a instrução que governa, não se separam ao mover código; e `wrap` não acaba
@@ -377,7 +377,7 @@ Três buracos a fechar (o "só para L3" de `overflow` ainda não é imposto):
    mesmo que o codegen não a reconheça.
 3. **parser / codegen ignoram silenciosamente `overflow` em L1/L2**, sem reportar erro → o autor não tem como saber que não teve efeito.
 
-Inventário e destino do legado (`src/std`, `no fmt --fix=overflow` executado em três rondas de descida):
+Inventário e destino do legado (`src/std`, três rondas de descida com uma ferramenta de migração única; essa ferramenta `no fmt --fix=overflow` foi removida porque o comportamento em caso de overflow é decidido pelo autor):
 
 | Categoria | Antes da migração | Após 1.ª ronda | Após 2.ª ronda | Após 3.ª ronda |
 | --- | --- | --- | --- | --- |
@@ -448,7 +448,7 @@ regressão; para chegar a zero é preciso primeiro fazer os passos 1–2 de §8 
 L2 — ver passo 4b de §8.
 
 Verificando posições como `archive/bzip2.no:315`, há `#{overflow=wrap}` **simultaneamente** na cabeça do bloco e dentro dele:
-a camada da cabeça do bloco não tem efeito atualmente, e a que realmente funciona é a camada instrução-a-instrução dentro do bloco (já acrescentada por `--fix=overflow`). Por isso eliminar
+a camada da cabeça do bloco não tem efeito atualmente, e a que realmente funciona é a camada instrução-a-instrução dentro do bloco (já acrescentada pela ferramenta de migração única). Por isso eliminar
 a camada de nível de bloco não altera a semântica; mas, após a eliminação, voltar a correr `no vet` vai expor as posições que "só se calavam por causa da anotação externa" — esse é exatamente
 o objetivo do endurecimento, não um efeito colateral. Medido: as hints `ovfhndld` de `crypto/rsa.no` passaram de 19 para 22,
 todas em instruções "vinculadas a `?T` sem declarar captação de transbordo", sem alteração semântica.
@@ -464,12 +464,8 @@ dentro do corpo de uma função, que não disparam o critério L0.
 
 1. **Primeiro fazer o `no vet` deixar de aceitar `overflow` em L1/L2**: eliminar o curto-circuito "saltar a função inteira",
    e limitar `enclosingOverflow` à subárvore da mesma instrução (sem propagação para baixo entre blocos).
-2. **Depois fazer o parser reportar erro**: `#{overflow}` em L0/L1/L2 → erro de compilação, com mensagem a apontar para "marca instrução a instrução,
-   ou corre `no fmt --fix=overflow`". Este passo expõe de uma vez todo o legado.
-3. **Limpar o legado**: `no fmt --fix=overflow` já tem capacidade de descida (retira a camada de âmbito e depois acrescenta L3 instrução a instrução
-   segundo os reportes do checker); `src/std` passou por três rondas (ver tabela de legado em §7). Após a alteração é obrigatório `make gen no` (recozer
-   os blobs e o StdSigKey), e não se deve correr `no fmt -w` em `src/std` — a migração só mexe em linhas de anotação, executando-se ficheiro a ficheiro com
-   `no fmt -fix=overflow -w <f>`, e o `diff` garante que não há outras alterações.
+2. **Depois fazer o parser reportar erro**: `#{overflow}` em L0/L1/L2 → erro de compilação, com mensagem a apontar para "marca instrução a instrução". Este passo expõe de uma vez todo o legado.
+3. **Limpar o legado**: uma ferramenta de migração única (retirar a camada de âmbito e depois acrescentar L3 instrução a instrução segundo os reportes do checker) correu sobre `src/std` em três rondas (ver tabela de legado em §7); essa ferramenta, `no fmt --fix=overflow`, foi entretanto removida. Após a alteração é obrigatório `make gen no` (recozer os blobs e o StdSigKey), e não se deve correr `no fmt -w` em `src/std` — a migração só mexeu em linhas de anotação, e o `diff` garante que não há outras alterações.
 4. **Alargar os alvos de anexação do parser** (terceira ronda concluiu metade):
    - **4a concluído**: `parseAnnotationStatement` aceita instruções que começam por **DOT**. `.n = .n + 1` /
      `.cnt == 0 -> …` pertencem à mesma classe de `x = …` (instrução única, L3), mas antes não admitiam anotação ⇒ `src/std` tinha 219 sítios com

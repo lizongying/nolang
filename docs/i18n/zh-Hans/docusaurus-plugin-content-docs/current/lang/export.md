@@ -100,6 +100,27 @@ m = e.msg(); 'disk full'
 # package-name.utils.greet
 ```
 
+### 两段式导入：`# <包名>.<符号>`
+
+当 `#` 后第一段**恰好是依赖键**（`package.noml` 声明的依赖包名，而非模块路径），
+第二段会被当成该包 `lib.no` 导出表中的**符号名**：编译器查 `@ path.fn [alias]`
+定位真实模块文件，再把符号以裸名合入，内部模块路径因此不必暴露。
+
+```no
+; core/lib.no 声明 @ /src/pure.pure
+# core.pure
+print(pure(41))          ; 42
+
+; 若 lib.no 声明的是 @ /src/pure.pure p（带别名）
+# core.p
+print(p(41))             ; 42
+```
+
+等价于写完整模块路径 `# core/src/pure.pure`，差别只在于不写出内部路径。`core` 必须是
+已声明的依赖键；别名与真实函数名都可作为第二段符号名。符号在 `lib.no` 中找不到时
+报 `1qz0p808`。模块级导出（`@ path [alias]`）仍用完整模块路径形式
+（`# core/src/pure.pure`），两段式只用于符号导出。
+
 ### 刻意未使用的导入：`_` 别名
 
 有些模块必须由入口文件**直接导入**才会生成其顶层绑定（常量 / 全局 / struct 定义）；
