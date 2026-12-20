@@ -289,14 +289,31 @@ var ownedVecLeafTiers = []string{"hashmap_", "static_hashmap_", "json_"}
 // which the drop analysis could not always release, turning a 5.5 MB leak into
 // 13 MB. Struct copies and field stores still deep-copy, so an alias never
 // outlives its owner; a read that only borrows stays cheap and refcounted.
-var ownedVecBorrowReadTiers = []string{
-	"ast_sql_program", "ast_sql_node", "parser_sql_parser", "token_tokenizer", "token_token",
-	"db_memory_db", "db_db_execution", "db_db_row",
-	"schema_db_row", "schema_db_table", "schema_db_catalog",
-	"analyzer_analysis_scope", "analyzer_bound_source", "analyzer_sql_analyzer",
-	"expr_exec_source", "expr_exec_context",
-	"select_exec_group", "select_exec_sort_row",
-}
+var ownedVecBorrowReadTiers = func() []string {
+	tiers := []string{
+		"ast_sql_program", "ast_sql_node", "parser_sql_parser", "token_tokenizer", "token_token",
+		"db_memory_db", "db_db_execution", "db_db_row",
+		"schema_db_row", "schema_db_table", "schema_db_catalog",
+		"analyzer_analysis_scope", "analyzer_bound_source", "analyzer_sql_analyzer",
+		"expr_exec_source", "expr_exec_context",
+		"select_exec_group", "select_exec_sort_row",
+		// bufio.reader owns the caller-supplied buffer it deep-copies in
+		// reader.init (`r.buf = buf`). Without this tier the %vec leaf is
+		// neither cloned on the drop walk nor freed by the struct destructor:
+		// the struct is classified owned=false, gets no drop, so the deep copy
+		// made at init leaks (measured 4112 B/call with a 4096-byte buffer,
+		// LSan stack in _nolang_main). Opting into the BORROW-READ tier (not
+		// ownedVecLeafTiers) keeps field reads cheap retain/release — cloning
+		// the whole 4 KB buffer on every `.buf` read in fill()/read-line() would
+		// be a large regression — while making the drop walk free the field.
+		// NOLANG_FIX_BUFIO_READER_OWNED=0 restores the pre-fix behaviour for A/B.
+		"bufio_reader",
+	}
+	if os.Getenv("NOLANG_FIX_BUFIO_READER_OWNED") == "0" {
+		tiers = tiers[:len(tiers)-1]
+	}
+	return tiers
+}()
 
 // ownedVecBorrowReadField narrows ownedVecBorrowRead to ONE field: only a
 // %vec leaf keeps the borrow-on-read behaviour. An owned `str` field read is
@@ -2074,6 +2091,22 @@ type Module struct {
 	// "Analyze has not run" and codegen falls back to the P0 deep copy, which
 	// is the safe default.
 	spawnArgMoves map[ValueID]bool
+
+	// peelAliasSuppressed holds the whole-option alias copies produced by
+	// binding a peeled match scrutinee as a whole on another arm (`let it =
+	// matched` on the nil arm). They are bitwise aliases of the option, whose
+	// drop is the single free site, so these copies must NOT be dropped.
+	// Decided ONCE in insertDrops and read back by checkDropCount so the two
+	// passes cannot drift (same discipline as spawnArgMoves). Nil means
+	// "Analyze has not run" ⇒ no suppression, the conservative default.
+	peelAliasSuppressed map[ValueID]bool
+
+	// peelSourceDrops holds the peeled option sources whose drop insertDrops
+	// deliberately KEPT despite a whole-option alias move. checkMoves must not
+	// read that alias move as an ownership transfer, or it rejects the compiler's
+	// own correct drop as a use-after-move. Nil means "Analyze has not run" ⇒
+	// no exemption, the conservative default.
+	peelSourceDrops map[ValueID]bool
 
 	// spawnArgRetains is the set of values that a `run` argument position
 	// SHARES with the spawned task instead of deep-copying it — the §4.2(b)

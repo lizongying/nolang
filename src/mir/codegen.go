@@ -2547,6 +2547,28 @@ func (c *codegen) ownedLeafDropCall(source string, ty *Type) string {
 	return fmt.Sprintf("call void %s(%s %s)", fn, lt, source)
 }
 
+// ownedLeafStoreCloneCall is the clone used when STORING an owned leaf into a
+// struct field. For a slice it must preserve capacity: the RHS may be a
+// caller-supplied buffer whose cap (not len) is what the receiver later reads
+// into — bufio.reader.init's `r.buf = buf` receives `with-cap(64)` at len 0,
+// and reader.fill does `fs.read(fd, buf, buf.cap)`. The value-list clone
+// (vecDeepClone) clamps cap to len and returns {0,0,0} for an empty buffer,
+// which turned every fill() into a 0-byte read and broke bufio correctness.
+// This is the same cap-preserving helper cloneIfBorrowedParamSlice uses on the
+// non-owned-leaf store path, so both paths agree on slice store semantics.
+// Non-slice leaves (str) keep the ordinary owned-leaf clone.
+func (c *codegen) ownedLeafStoreCloneCall(result, source string, ty *Type) string {
+	if ty != nil && ty.Owned && ty.Kind == KindSlice && ty.Elem != NoType {
+		fn := c.vecBufClone(ty.Elem, 0)
+		if fn == "" {
+			return ""
+		}
+		lt := c.llvmTypeOf(ty)
+		return fmt.Sprintf("  %s = call %s %s(%s %s)\n", result, lt, fn, lt, source)
+	}
+	return c.ownedLeafCloneCall(result, source, ty)
+}
+
 // emitOwnedLeafFieldStore clones an owned leaf before replacing the existing
 // field value, then frees the old leaf with the matching type-dispatched helper.
 // The caller must pass the declared field LLVM type; an RHS-derived type alone
@@ -2568,7 +2590,7 @@ func (c *codegen) emitOwnedLeafFieldStore(structKey string, idx int, fieldLT, va
 	old := c.treg("olf")
 	fmt.Fprintf(c.sb, "  %s = load %s, %s* %s\n", old, fieldLT, fieldLT, fieldAddr)
 	cloned := c.treg("olc")
-	call := c.ownedLeafCloneCall(cloned, valV, ty)
+	call := c.ownedLeafStoreCloneCall(cloned, valV, ty)
 	if call == "" {
 		return false
 	}

@@ -442,6 +442,10 @@ func (m *Module) Analyze() *Report {
 	// insertDrops below, and a stale entry would make emitAsyncRun skip a deep
 	// copy for a value whose drop was NOT suppressed this time — a double free.
 	m.spawnArgMoves = map[ValueID]bool{}
+	// Recomputed by insertDrops; stale entries would make checkDropCount skip a
+	// legitimate missing-drop check and checkMoves skip a real double-free.
+	m.peelAliasSuppressed = map[ValueID]bool{}
+	m.peelSourceDrops = map[ValueID]bool{}
 	// Same reasoning again for the spawn-argument SHARE set (§4.2 b): a stale
 	// entry would make emitAsyncRun skip the deep copy AND emit a retain for a
 	// value whose gate no longer holds — a double reference with no matching
@@ -2024,6 +2028,39 @@ func (m *Module) insertDrops(f *Function, rep *Report) {
 	// moves; lowerDeadSourceCopiesToMoves only handles owned-slice clones and does
 	// not alter enum option peels.
 	optionPeelEnums := map[ValueID]bool{}
+	// A `?str` (or any owned-payload option) used as a match scrutinee is read
+	// by TWO different shapes in different arms: the ok/err arms PEEL it
+	// (`ok(x)`, `err(e)` — codegen clones the payload into the binding while the
+	// option keeps its own buffer), and the nil arm binds the WHOLE option
+	// (`let it = matched` -> option->option OpMove). moveTransfersOwnership
+	// treats that whole-option move as a transfer and marks the scrutinee as a
+	// move source, which suppresses its drop on EVERY path — including the ok
+	// path that only peeled it, where the option is still the sole owner of the
+	// original payload. Measured: fs.get-line() leaked 4112 B/call (its 4096 B
+	// fgets buffer), a dynamic `?str` match leaked 26 B/call.
+	//
+	// Collect the peel sources and their whole-option alias copies so the
+	// droppable set below can keep the source's drop and suppress the alias's
+	// (otherwise both would free the same buffer -> double free).
+	// NOLANG_FIX_OPT_PEEL_SUBJECT=0 restores the pre-fix behaviour for A/B.
+	peeledOptionSrcs := map[ValueID]bool{}
+	peelAliasCopies := map[ValueID]bool{}
+	peelAliasOfSrc := map[ValueID]bool{}
+	if os.Getenv("NOLANG_FIX_OPT_PEEL_SUBJECT") != "0" {
+		for _, bid := range f.Blocks {
+			blk := m.Block(bid)
+			if blk == nil {
+				continue
+			}
+			for _, iid := range blk.Insts {
+				inst := m.Inst(iid)
+				if inst == nil || len(inst.Args) == 0 || !m.isOptionPeel(f, inst) {
+					continue
+				}
+				peeledOptionSrcs[inst.Args[0]] = true
+			}
+		}
+	}
 	for _, bid := range f.Blocks {
 		blk := m.Block(bid)
 		if blk == nil {
@@ -2269,6 +2306,45 @@ func (m *Module) insertDrops(f *Function, rep *Report) {
 		}
 	}
 
+	// A whole-option (option -> option) move of a peeled source is a bitwise
+	// alias: both names designate the same payload, so only the source drops.
+	// This scan MUST run after the moveSrc loop above: that loop promotes some
+	// option moves to OpClone (moveEnumSharesHeap), and a promoted destination
+	// owns its OWN payload and must keep its drop. Scanning earlier mistook
+	// `propagate`'s `out ?= c / d` clones in tests/option-2.no for aliases and
+	// stripped their drops, crashing at `prop: ok`.
+	if os.Getenv("NOLANG_FIX_OPT_PEEL_SUBJECT") != "0" {
+		for _, bid := range f.Blocks {
+			blk := m.Block(bid)
+			if blk == nil {
+				continue
+			}
+			for _, iid := range blk.Insts {
+				inst := m.Inst(iid)
+				if inst == nil || inst.Op != OpMove || len(inst.Args) == 0 {
+					continue
+				}
+				src := inst.Args[0]
+				dst := moveDst(inst)
+				if !peeledOptionSrcs[src] || dst <= NoVal || isParam[dst] {
+					// A move into a parameter (notably a result parameter, e.g.
+					// `out ?= ...` in json.pool.parse-str) is a REAL transfer:
+					// the caller owns the payload after return. It is not the
+					// nil-arm `let it = matched` whole-option alias this fix
+					// targets; treating it as one re-adds the source's drop and
+					// double-frees the payload.
+					continue
+				}
+				st := m.valueTypeOf(f, src)
+				dt := m.valueTypeOf(f, dst)
+				if st != nil && st.Kind == KindOption && dt != nil && dt.Kind == KindOption {
+					peelAliasCopies[dst] = true
+					peelAliasOfSrc[src] = true
+				}
+			}
+		}
+	}
+
 	// wouldDrop is the predicate that decides whether a value gets a drop at
 	// all, and droppable below is now literally "wouldDrop minus moveSrc" —
 	// where it used to be a second spelling of the same condition. A second
@@ -2422,6 +2498,24 @@ func (m *Module) insertDrops(f *Function, rep *Report) {
 		if !moveSrc[v] {
 			droppable[v] = true
 		}
+	}
+	// Peeled-option scrutinee: keep the source's drop (it still owns the
+	// original payload on the ok path) and suppress the whole-option alias
+	// copy's drop (same payload, would double-free). See the collection pass
+	// above for the measured leak this closes.
+	for v := range peeledOptionSrcs {
+		if wouldDrop[v] && peelAliasOfSrc[v] {
+			droppable[v] = true
+			// Record the exact source/alias pair so checkMoves ignores only
+			// THIS non-transferring move, not every move of a peeled value.
+			m.peelSourceDrops[v] = true
+		}
+	}
+	for v := range peelAliasCopies {
+		delete(droppable, v)
+		// Record the decision for checkDropCount, which must not demand a drop
+		// for this alias copy (same cross-layer discipline as spawnArgMoves).
+		m.peelAliasSuppressed[v] = true
 	}
 	if len(droppable) == 0 {
 		return
@@ -3258,6 +3352,21 @@ func (m *Module) isOptionPeelMove(f *Function, inst *Inst) bool {
 	return dt != nil && dt.Kind != KindOption
 }
 
+// isPeelAliasMove identifies the one whole-option OpMove that insertDrops
+// resolved as a bitwise alias of a peeled scrutinee: source keeps the drop,
+// destination is explicitly kept out of droppable. Reading it as an ownership
+// transfer in checkMoves makes the compiler reject its own correct drop.
+// Both sides come from insertDrops' recorded decision, so this exemption is
+// deliberately narrower than "any move of a peeled value".
+func (m *Module) isPeelAliasMove(inst *Inst) bool {
+	if inst == nil || !isTransferringMove(inst) || len(inst.Args) == 0 {
+		return false
+	}
+	src := inst.Args[0]
+	dst := moveDst(inst)
+	return src > NoVal && dst > NoVal && m.peelSourceDrops[src] && m.peelAliasSuppressed[dst]
+}
+
 // isOptionPeel is the ownership passes' reading of the peel fact. Lowering
 // writes TransferPeel at the peeling site; analysis must read that marker
 // instead of re-deriving the answer from source/destination types. TransferAuto
@@ -3559,7 +3668,7 @@ func (m *Module) checkMoves(f *Function, rep *Report) {
 				if inst == nil {
 					continue
 				}
-				if m.moveTransfersOwnership(f, inst) {
+				if m.moveTransfersOwnership(f, inst) && !m.isPeelAliasMove(inst) {
 					cur[inst.Args[0]] = true
 				}
 			}
@@ -3608,7 +3717,7 @@ func (m *Module) checkMoves(f *Function, rep *Report) {
 					})
 				}
 			}
-			if m.moveTransfersOwnership(f, inst) {
+			if m.moveTransfersOwnership(f, inst) && !m.isPeelAliasMove(inst) {
 				cur[inst.Args[0]] = true
 			}
 		}
@@ -4005,6 +4114,13 @@ func (m *Module) checkDropCount(f *Function, rep *Report) {
 						moveSrc[a] = true
 					}
 				}
+			}
+			// A whole-option alias copy of a peeled scrutinee has no drop by
+			// design (the option itself is the single free site). insertDrops
+			// decided this in m.peelAliasSuppressed; mirror it here so the leak
+			// verifier does not demand a drop that would double-free.
+			for v := range m.peelAliasSuppressed {
+				moveSrc[v] = true
 			}
 			// Keep the leak verifier aligned with insertDrops: a constructor
 			// call owns its transferred arguments through the returned enum.

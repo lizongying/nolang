@@ -6,6 +6,15 @@ sidebar_position: 2
 
 本頁面收錄 Nolang 各版本的發布紀錄，與倉庫根目錄的 `HISTORY.md` 保持一致。
 
+## v0.4.83
+
+- fix(mir): keep the option scrutinee's drop when match arms peel on ok/err but bind the whole option on nil, suppressing only the whole-option alias copy's drop to avoid a double free
+- fix(mir): stop `?str` match scrutinees from leaking their payload (26 B/call) and `fs.get-line()` from leaking its 4096-byte buffer (4112 B/call)
+- fix(mir): register `bufio.reader`'s deep-copied buffer as an owned vec leaf so the drop walk frees it, closing a 4112 B/call leak in `reader.init`
+- fix(mir): make owned `%vec` leaf field stores use the cap-preserving clone so `with-cap` buffers keep their capacity (bufio.fill reads into `buf.cap`)
+- refactor(mir): gate both leak fixes behind `NOLANG_FIX_OPT_PEEL_SUBJECT` / `NOLANG_FIX_BUFIO_READER_OWNED` env kill switches for A/B comparison
+- test(mir): add regressions for peeled-option scrutinee drop, result-parameter non-alias moves, and owned-vec-leaf field-store cap preservation
+
 ## v0.4.82
 
 - feat(build): resolve package-level symbol exports written as `# <pkg>.<symbol>`
