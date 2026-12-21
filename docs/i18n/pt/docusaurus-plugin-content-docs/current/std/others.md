@@ -120,7 +120,7 @@ e = err.from-errno(errno); cria a partir de um errno C
 yes = e.is(code.io); verifica o código de erro
 msg = e.msg(); obtém a mensagem de erro
 c = e.code(); obtém o código de erro
-s = e.format(); formata como string
+s = e.pretty(); formata como string
 ```
 
 Esta struct `err` é a carga da variante `err` da opção incorporada (`option { ok(v t), nil, err(e err.err) }`):

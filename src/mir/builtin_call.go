@@ -2115,12 +2115,27 @@ func (c *codegen) emitBuiltinLen(inst *Inst, ff string) error {
 	return nil
 }
 
-// strConst materializes a compile-time string literal as a heap %str-long via
-// @str_from_const (which mallocs). The module-level global is deduped by content
-// (a private constant may only be defined once), but the resulting VALUE register
-// is always fresh: LLVM registers are function-scoped, so reusing one across
-// functions would reference an undefined value in every function after the first.
-func (c *codegen) strConst(s string) string {
+// strConstLeakFix gates the fix for the strConst-temporary leaks (see
+// emitBuiltinBoolToStr and emitBuiltinStrToBool). @str_from_const heap-allocates
+// EVERY materialization, so a register that is materialized but never stored to
+// a slot nobody can reach later is a guaranteed leak:
+//
+//   - bool.to-str used to select between two materialized literals; the
+//     unselected operand's copy was unreachable the moment the select executed,
+//     and it cannot be freed without reintroducing a branch. ~16+len bytes leak
+//     per call (measured: LSan 20B for `ok = false; print(ok)`, 21B when true).
+//   - str.to-bool passed two fresh copies to @str_eq by value (borrowed — str_eq
+//     does not free its args) and dropped the registers on the floor.
+//
+// Default ON; NOLANG_FIX_STR_CONST_SELECT=0 restores both old shapes for A/B.
+var strConstLeakFix = os.Getenv("NOLANG_FIX_STR_CONST_SELECT") != "0"
+
+// strConstGlobal returns the private global's name for a literal's bytes,
+// registering it on first use. Emission of the (owning) heap copy is separate —
+// @str_from_const mallocs on every call, so an emitter that needs the static
+// address (e.g. to select BEFORE materializing) uses this, and one that needs
+// an owned %str-long register uses strConst.
+func (c *codegen) strConstGlobal(s string) string {
 	if c.strConsts == nil {
 		c.strConsts = map[string]string{}
 	}
@@ -2130,6 +2145,21 @@ func (c *codegen) strConst(s string) string {
 		c.strConsts[s] = name
 		c.global(fmt.Sprintf("%s = private constant [%d x i8] c\"%s\"", name, len(s), dataStr(s)))
 	}
+	return name
+}
+
+// strConst materializes a compile-time string literal as a heap %str-long via
+// @str_from_const (which mallocs). The module-level global is deduped by content
+// (a private constant may only be defined once), but the resulting VALUE register
+// is always fresh: LLVM registers are function-scoped, so reusing one across
+// functions would reference an undefined value in every function after the first.
+//
+// Because every call allocates, the returned register is an OWNED value: the
+// caller must either store it into a slot the drop walker tracks or release it
+// itself. Selecting between two strConst results leaks the loser (see
+// strConstLeakFix).
+func (c *codegen) strConst(s string) string {
+	name := c.strConstGlobal(s)
 	r := c.treg("csc")
 	c.sb.WriteString(fmt.Sprintf("  %s = call %%str-long @str_from_const(i8* getelementptr inbounds ([%d x i8], [%d x i8]* %s, i64 0, i64 0), i64 %d)\n", r, len(s), len(s), name, len(s)))
 	return r
@@ -2165,10 +2195,22 @@ func (c *codegen) emitBuiltinStrToBool(inst *Inst) error {
 		return i18n.Errorf("sm0xomza", "str.to-bool: no result slot")
 	}
 	rcvTy, rcvV := c.loadVal(inst.Args[0])
+	// Each strConst register is an OWNED heap copy (@str_from_const mallocs)
+	// and @str_eq only borrows its args, so without the releases below every
+	// comparison leaked its copy (strConstLeakFix;
+	// NOLANG_FIX_STR_CONST_SELECT=0 restores the leaking shape for A/B).
+	eqTrueSrc := c.strConst("true")
 	eqTrue := c.treg("stbt")
-	c.sb.WriteString(fmt.Sprintf("  %s = call i1 @str_eq(%s %s, %%str-long %s)\n", eqTrue, rcvTy, rcvV, c.strConst("true")))
+	c.sb.WriteString(fmt.Sprintf("  %s = call i1 @str_eq(%s %s, %%str-long %s)\n", eqTrue, rcvTy, rcvV, eqTrueSrc))
+	if strConstLeakFix {
+		c.sb.WriteString(fmt.Sprintf("  call void @str_free(%%str-long %s)\n", eqTrueSrc))
+	}
+	eqFalseSrc := c.strConst("false")
 	eqFalse := c.treg("stbf")
-	c.sb.WriteString(fmt.Sprintf("  %s = call i1 @str_eq(%s %s, %%str-long %s)\n", eqFalse, rcvTy, rcvV, c.strConst("false")))
+	c.sb.WriteString(fmt.Sprintf("  %s = call i1 @str_eq(%s %s, %%str-long %s)\n", eqFalse, rcvTy, rcvV, eqFalseSrc))
+	if strConstLeakFix {
+		c.sb.WriteString(fmt.Sprintf("  call void @str_free(%%str-long %s)\n", eqFalseSrc))
+	}
 	// Receiver length is the u32 len field of %str-long, widened to i64.
 	rcvLen := c.strLenI64(rcvV)
 	isEmpty := c.treg("stbe")
@@ -2226,10 +2268,32 @@ func (c *codegen) emitBuiltinBoolToStr(inst *Inst) error {
 		c.sb.WriteString(fmt.Sprintf("  %s = icmp ne %s %s, 0\n", cmp, rcvTy, rcvV))
 		cond = cmp
 	}
-	trueV := c.strConst("true")
-	falseV := c.strConst("false")
-	sel := c.treg("btss")
-	c.sb.WriteString(fmt.Sprintf("  %s = select i1 %s, %%str-long %s, %%str-long %s\n", sel, cond, trueV, falseV))
+	var sel string
+	if strConstLeakFix {
+		// Select the STATIC literal (ptr, len) BEFORE materializing.
+		// @str_from_const heap-allocates every call, so selecting between two
+		// materialized consts left the unselected operand's copy unreachable —
+		// a guaranteed ~16+len byte leak per call, unfixable after the fact
+		// because freeing the loser needs a branch, which defeats the
+		// branchless select. Selecting the static address and length first
+		// materializes exactly ONE owned copy (the selected literal); the
+		// normal drop path frees it. Also halves the allocs per call.
+		tp := c.treg("btsp")
+		c.sb.WriteString(fmt.Sprintf("  %s = getelementptr inbounds [4 x i8], [4 x i8]* %s, i64 0, i64 0\n", tp, c.strConstGlobal("true")))
+		fp := c.treg("btsp")
+		c.sb.WriteString(fmt.Sprintf("  %s = getelementptr inbounds [5 x i8], [5 x i8]* %s, i64 0, i64 0\n", fp, c.strConstGlobal("false")))
+		sp := c.treg("btsp")
+		c.sb.WriteString(fmt.Sprintf("  %s = select i1 %s, i8* %s, i8* %s\n", sp, cond, tp, fp))
+		sl := c.treg("btsl")
+		c.sb.WriteString(fmt.Sprintf("  %s = select i1 %s, i64 4, i64 5\n", sl, cond))
+		sel = c.treg("btss")
+		c.sb.WriteString(fmt.Sprintf("  %s = call %%str-long @str_from_const(i8* %s, i64 %s)\n", sel, sp, sl))
+	} else {
+		trueV := c.strConst("true")
+		falseV := c.strConst("false")
+		sel = c.treg("btss")
+		c.sb.WriteString(fmt.Sprintf("  %s = select i1 %s, %%str-long %s, %%str-long %s\n", sel, cond, trueV, falseV))
+	}
 	v := c.coerce("%str-long", sel, dstLT)
 	if v == "" {
 		return i18n.Errorf("wo778frg", "bool.to-str: cannot coerce %%str-long to %s", dstLT)

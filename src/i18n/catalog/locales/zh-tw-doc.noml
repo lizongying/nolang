@@ -2343,7 +2343,7 @@ err 結構體封裝錯誤碼、訊息與位置（file / line / col）；code 列
 用法：
 e = err.new('disk full', code.io)
 yes = e.is(err.code.io)
-s = e.format()     ; => 'code.io: disk full'（含錯誤碼與位置）
+s = e.pretty()     ; => 'code.io: disk full'（含錯誤碼與位置）
 `
   'err._errno-to-code': '將 C errno 對應為 code 列舉（模組內私有，僅 from-errno 使用）'
   'err.code': `

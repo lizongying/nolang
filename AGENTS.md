@@ -650,7 +650,7 @@ c = a + b #{overflow=wrap}
 | `txt` | `.len()`(码点数) `.len-bytes()` `.byte(i) ?byte` `.to-str()` `.to-bytes()` `.index()` `.contains()` `.slice()` `.fill()` **`.push(c char)` `.push-str(s)` `.push-txt(t)`**；`t[i]` 码点索引读；**`t[i] = v` 自 2026-11-12 起同样禁用**（增长只走 push 家族） |
 | `vec` / `arr` | `vec-create(n, val)`；`[]t.eq(b)`；原地排序 `.asc()` `.desc()`；切片视图 `v[a..b)` |
 | `int` / `float` / `num` | `int.to-str()` `div` `mod`；`f64.sin() cos() tan() degrees() radians()`；`math.PI` `math.E`；具体类型转换见 `number` |
-| `err` | `err.new(msg, code)` `from-errno(errno)`；`code` 必填（无默认参数，无错误码时传 `code.unknown`）；`code` 枚举（ok/not-found/permission/io/timeout/parse/invalid/overflow/unknown）；`e.is(ec)` `e.msg()` `e.code()` `e.format()`；**`?t` 的 `err ->` 臂绑定的 `it` 就是这个 `err.err`（消息靠 `it.msg()`）** |
+| `err` | `err.new(msg, code)` `from-errno(errno)`；`code` 必填（无默认参数，无错误码时传 `code.unknown`）；`code` 枚举（ok/not-found/permission/io/timeout/parse/invalid/overflow/unknown）；`e.is(ec)` `e.msg()` `e.code()` `e.pretty()`；**`?t` 的 `err ->` 臂绑定的 `it` 就是这个 `err.err`（消息靠 `it.msg()`）** |
 | `fmt` / `log` | `print(...)` `format('{x}')`（仅认简单标识符，不解析 `.field`）；`log.debug/info/warn/error(msg)` `log.fatal(msg, code)`（**无**裸 `log(x)` 调用） |
 | `json` / `yaml` / `toml` | `t.to-json()` `t.to-noml()` 等序列化方法（接口方法，由实现类型提供） |
 | `fs` / `io` / `os` | `file` 结构体、`fs.list-dir`（**含 `.`/`..`，递归删除须用 `fs.dir-entries` 或显式跳过**）、`os.strerror(errno)` |
@@ -804,7 +804,7 @@ sha1 = (data []byte) (hash [20]byte) {
 ### 5.4 惯用写法
 
 - 字符串拼接用 `-`；遍历用 `<-`（区间 / 容器）形态，不要用条件循环手动模拟索引递增；枚举 / option 解包用 `match`（`x: { ... }`）。
-- 方法链式调用：`e.format()`、`s.to-upper()`、`v.asc()`。
+- 方法链式调用：`e.pretty()`、`s.to-upper()`、`v.asc()`。
 - 需要预构建字符串缓冲时，先想清楚是「定长」还是「变长」：定长用 `x str = with-len-cap(n, n)`（len 已就位，可 place-match 写）；变长用 `x str = with-cap(n)` + `s.push(...)` / `s.push-str(...)`（原地扩容，倍增）。逐**字节**拼装仍推荐 `x []byte = with-len-cap(n, n)` + `x[i] = b` + `x.slice(0, k).to-bytes-str()`；原地覆写已有内容用 `s.fill(val byte)`；下标写只剩 place-match `s[i]: { ok -> it = v / -> _ }`（以「读」作闸门，`i >= len` 静默跳过，永不改长度）。
   - ⚠️ **place-match 的闸门是「码点」不是「字节」**（闸门就是 `s[i]` 这个读，而 `str` 下标读按码点计）。它只适合 ASCII、一格一码点的场景（打连字符 / 打数字 / hex 查表）；**任何可能非 ASCII 或 `>= 0x80` 的逐字节拼装一律走 `[]byte`**。实测 `f = with-len(8)` 后用 place-match 写 224..231，只有前 4 格落盘，其余被闸门静默跳过（`path.split` 的非 ASCII 文件名就是这样被截断的）。
   - **`str` 的 `with-cap` 下标直写豁免已于 2026-11-11 撤销**（全域禁 `s[i] = v`）。`idxwrite` 的 with-cap 豁免现在只服务 `[]byte` / `[]T` / 固定数组 —— 它们 len=0 时确实只能靠直写增长。

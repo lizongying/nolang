@@ -119,7 +119,7 @@ e = err.from-errno(errno); crée depuis un errno C
 yes = e.is(code.io); teste le code d'erreur
 msg = e.msg(); obtient le message d'erreur
 c = e.code(); obtient le code d'erreur
-s = e.format(); formate en chaîne
+s = e.pretty(); formate en chaîne
 ```
 
 Cette structure `err` est la charge utile de la variante `err` de l'option intégrée (`option { ok(v t), nil, err(e err.err) }`) :

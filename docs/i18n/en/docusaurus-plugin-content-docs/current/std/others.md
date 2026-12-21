@@ -133,7 +133,7 @@ e = err.from-errno(errno)         ; Create from C errno
 yes = e.is(code.io)                  ; Check error code
 msg = e.msg()                       ; Get error message
 c = e.code()                        ; Get error code
-s = e.format()                       ; Format as string
+s = e.pretty()                       ; Format as string
 ```
 
 This `err` struct **is** the payload of the builtin option's `err` variant

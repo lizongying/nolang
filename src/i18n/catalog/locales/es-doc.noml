@@ -2903,7 +2903,7 @@ la estructura err envuelve un código de error, un mensaje y una ubicación (arc
 Uso:
 e = err.new('disk full', code.io)
 yes = e.is(err.code.io)
-s = e.format()     ; => 'code.io: disk full' (con código de error y ubicación)
+s = e.pretty()     ; => 'code.io: disk full' (con código de error y ubicación)
 `
   'err._errno-to-code': `
 asigna un errno de C al enum code (privado del módulo, solo lo usa from-errno)

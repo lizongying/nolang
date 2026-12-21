@@ -2278,7 +2278,7 @@ err 结构体封装错误码、消息与位置（file / line / col）；code 枚
 用法：
 e = err.new('disk full', code.io)
 yes = e.is(err.code.io)
-s = e.format()     ; => 'code.io: disk full'（含错误码与位置）
+s = e.pretty()     ; => 'code.io: disk full'（含错误码与位置）
 `
   'err._errno-to-code': '将 C errno 映射为 code 枚举（模块内私有，仅 from-errno 使用）'
   'err.code': `

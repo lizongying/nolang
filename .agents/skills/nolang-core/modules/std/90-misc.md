@@ -115,7 +115,7 @@ c = err.errno-to-code(errno); Convert C errno to error code
 yes = e.is(code.io); Check error code (method)
 msg = e.msg(); Get error message (method)
 c = e.code(); Get error code (method)
-s = e.format(); Format as string (method)
+s = e.pretty(); Format as string (method)
 ```
 
 ### bool — Boolean Type

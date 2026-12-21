@@ -2889,7 +2889,7 @@ err — обработка ошибок
 Использование:
 e = err.new('disk full', code.io)
 yes = e.is(err.code.io)
-s = e.format()     ; => 'code.io: disk full' (с кодом ошибки и расположением)
+s = e.pretty()     ; => 'code.io: disk full' (с кодом ошибки и расположением)
 `
   'err._errno-to-code': `
 отображает C errno на перечисление code (приватно для модуля, используется только from-errno)

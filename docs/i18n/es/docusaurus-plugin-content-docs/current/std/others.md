@@ -121,7 +121,7 @@ e = err.from-errno(errno); Crear a partir de un errno de C
 yes = e.is(code.io); Comprobar el código de error
 msg = e.msg(); Obtener el mensaje de error
 c = e.code(); Obtener el código de error
-s = e.format(); Formatear como cadena
+s = e.pretty(); Formatear como cadena
 ```
 
 Esta estructura `err` es la carga de la variante `err` de la opción integrada (`option { ok(v t), nil, err(e err.err) }`):

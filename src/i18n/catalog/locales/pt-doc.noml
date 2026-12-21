@@ -2889,7 +2889,7 @@ a estrutura err encapsula um código de erro, uma mensagem e uma localização (
 Uso:
 e = err.new('disk full', code.io)
 yes = e.is(err.code.io)
-s = e.format()     ; => 'code.io: disk full' (com código de erro e localização)
+s = e.pretty()     ; => 'code.io: disk full' (com código de erro e localização)
 `
   'err._errno-to-code': `
 mapeia um errno C sobre o enum code (privado do módulo, usado apenas por from-errno)

@@ -2905,7 +2905,7 @@ la structure err encapsule un code d'erreur, un message et un emplacement (fichi
 Utilisation :
 e = err.new('disk full', code.io)
 yes = e.is(err.code.io)
-s = e.format()     ; => 'code.io: disk full' (avec le code d'erreur et l'emplacement)
+s = e.pretty()     ; => 'code.io: disk full' (avec le code d'erreur et l'emplacement)
 `
   'err._errno-to-code': `
 associe un errno C à l'énumération code (privé au module, utilisé seulement par from-errno)

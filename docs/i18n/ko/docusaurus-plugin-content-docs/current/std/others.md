@@ -119,7 +119,7 @@ e = err.from-errno(errno); 從 C errno 建立
 yes = e.is(code.io); 判斷錯誤碼
 msg = e.msg(); 取得錯誤訊息
 c = e.code(); 取得錯誤碼
-s = e.format(); 格式化為字串
+s = e.pretty(); 格式化為字串
 ```
 
 이 `err` 구조체가 바로 내장 option의 `err` 변형 페이로드입니다(`option { ok(v t), nil, err(e err.err) }`):

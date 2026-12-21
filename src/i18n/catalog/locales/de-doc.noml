@@ -2889,7 +2889,7 @@ Die err-Struktur kapselt einen Fehlercode, eine Nachricht und eine Position (Dat
 Verwendung:
 e = err.new('disk full', code.io)
 yes = e.is(err.code.io)
-s = e.format()     ; => 'code.io: disk full' (mit Fehlercode und Position)
+s = e.pretty()     ; => 'code.io: disk full' (mit Fehlercode und Position)
 `
   'err._errno-to-code': `
 Bildet ein C-errno auf das code-Enum ab (modulprivat, nur von from-errno verwendet)

@@ -2891,7 +2891,7 @@ err 構造体はエラーコード、メッセージ、位置（ファイル / �
 使い方:
 e = err.new('disk full', code.io)
 yes = e.is(err.code.io)
-s = e.format()     ; => 'code.io: disk full'（エラーコードと位置付き）
+s = e.pretty()     ; => 'code.io: disk full'（エラーコードと位置付き）
 `
   'err._errno-to-code': `
 C の errno を code 列挙に写す（モジュール内限定。from-errno だけが使う）

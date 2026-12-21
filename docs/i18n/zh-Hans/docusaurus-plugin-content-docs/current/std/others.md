@@ -119,7 +119,7 @@ e = err.from-errno(errno); 从 C errno 建立
 yes = e.is(code.io); 判断错误码
 msg = e.msg(); 取得错误讯息
 c = e.code(); 取得错误码
-s = e.format(); 格式化为字串
+s = e.pretty(); 格式化为字串
 ```
 
 这个 `err` 结构体就是内建 option 的 `err` 变体载荷（`option { ok(v t), nil, err(e err.err) }`）：

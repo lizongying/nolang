@@ -124,7 +124,7 @@ c: {
 省去手工拼接，也保证各处日志格式一致。
 `
       syntax: `
-e.format()
+e.pretty()
 `
       example: `
 c: {

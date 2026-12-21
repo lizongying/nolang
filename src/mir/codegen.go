@@ -12685,6 +12685,25 @@ func (c *codegen) emitIndexStore(inst *Inst) error {
 	elemEnumType := c.taggedEnumTypeByLLVM(elemT)
 	elemEnumOwned := elemEnumType != nil && c.mod.enumPayloadFreeable(elemEnumType)
 	elemOwned := elemT == "%str-long" || elemT == "%vec" || isOptionType(elemT) || elemEnumOwned
+	// STRUCT ELEMENT with inline owned leaves: cloneStructElemLeaves deep-copies
+	// the incoming value's leaves AFTER the store, so the overwritten element's
+	// leaves must be released BEFORE it — clone and drop must walk the same
+	// shape, exactly like vecDeepFree / emitStructDropHelper do for container
+	// drops. Without this `local[1]: { ok -> it = alt }` overwrote the old
+	// element's cloned str leaf and leaked it on every run (LSan 20 B after the
+	// rebind drop fix; the same shape is a heap-use-after-free on official
+	// v0.4.84). Gated on StructHasOwnedLeafFields — cloneStructElemLeaves'
+	// exact gate; pointer-field structs have their own clone walk.
+	// NOLANG_FIX_INDEXSTORE_STRUCT_DROP=0 restores the old shape for A/B.
+	elemStructKey := ""
+	elemStructOwned := false
+	if !elemOwned && indexStoreStructDropFix && elemT != "" {
+		if key := c.structKeyOfLLVM(elemT); key != "" && !isBuiltinContainerLT(elemT) &&
+			c.mod.StructHasOwnedLeafFields(key) {
+			elemStructKey = key
+			elemStructOwned = true
+		}
+	}
 	arrSlot := c.valSlot[inst.Args[0]]
 	if arrSlot == "" {
 		return c.failAbort(inst, codegenTraceID, "index-store of value with no slot in func %d", c.cf)
@@ -12777,7 +12796,7 @@ func (c *codegen) emitIndexStore(inst *Inst) error {
 		// is "proven" vs "assumed", not "read" vs "write".
 		c.ensureVecBuffer(arrSlot, inst.Args[0], idxV, elemT, true)
 		vecFast = true
-	} else if arrT == "%vec" && !elemOwned && optElemRaw == "" {
+	} else if arrT == "%vec" && !elemOwned && !elemStructOwned && optElemRaw == "" {
 		c.loadSeq++
 		lg := fmt.Sprintf("%%vflg.%d", c.loadSeq)
 		fmt.Fprintf(c.sb, "  %s = getelementptr inbounds %%vec, %%vec* %s, i32 0, i32 0\n", lg, arrSlot)
@@ -12880,6 +12899,36 @@ func (c *codegen) emitIndexStore(inst *Inst) error {
 		} else {
 			fmt.Fprintf(c.sb, "  call void @str_free(%s %s)\n", elemT, old)
 		}
+		if dropEnd != "" {
+			fmt.Fprintf(c.sb, "  br label %%%s\n", dropEnd)
+			fmt.Fprintf(c.sb, "%s:\n", dropEnd)
+		}
+	} else if elemStructOwned {
+		// Release the overwritten element's owned leaves (the symmetric half
+		// of cloneStructElemLeaves below). Only a LIVE slot (idx < len) may be
+		// dropped: [len, cap) is uninitialised capacity, and dropping a
+		// garbage %str-long / %vec leaf there hands free() a wild pointer.
+		// inst.InBounds proves idx < len; otherwise test it (a %vec only — a
+		// fixed array has every slot live). elemStructOwned elements bypass
+		// the in-bounds fast path above, so len here is still the OLD length
+		// (not yet extended by this write), which makes the test meaningful.
+		dropEnd := ""
+		if !inst.InBounds && arrT == "%vec" {
+			c.loadSeq++
+			lg := fmt.Sprintf("%%dlg.%d", c.loadSeq)
+			fmt.Fprintf(c.sb, "  %s = getelementptr inbounds %%vec, %%vec* %s, i32 0, i32 0\n", lg, arrSlot)
+			curLen := c.vecHeaderLoadI64(lg)
+			c.loadSeq++
+			live := fmt.Sprintf("%%dlv.%d", c.loadSeq)
+			fmt.Fprintf(c.sb, "  %s = icmp ult i64 %s, %s\n", live, idxV, curLen)
+			c.loadSeq++
+			dropBody := fmt.Sprintf("dld.%d", c.loadSeq)
+			dropEnd = fmt.Sprintf("dle.%d", c.loadSeq)
+			fmt.Fprintf(c.sb, "  br i1 %s, label %%%s, label %%%s\n", live, dropBody, dropEnd)
+			fmt.Fprintf(c.sb, "%s:\n", dropBody)
+		}
+		c.emitStructDropHelper(elemT, elemStructKey)
+		fmt.Fprintf(c.sb, "  call void @%s(%s* %s)\n", structDropName(elemT), elemT, ep)
 		if dropEnd != "" {
 			fmt.Fprintf(c.sb, "  br label %%%s\n", dropEnd)
 			fmt.Fprintf(c.sb, "%s:\n", dropEnd)
@@ -13045,7 +13094,7 @@ func (c *codegen) emitIndexStore(inst *Inst) error {
 		// `!inst.InBounds` (a PROVEN `0 <= idx < len`) skips all of it: len is
 		// already > idx, so max(len, idx+1) == len and the whole sequence is a
 		// load, a select and a store that writes back what it read.
-		c.emitExtendLen(arrT, arrSlot, idxV, elemT, elemOwned)
+		c.emitExtendLen(arrT, arrSlot, idxV, elemT, elemOwned || elemStructOwned)
 	}
 	return nil
 }

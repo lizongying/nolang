@@ -2883,7 +2883,7 @@ err 구조체는 오류 코드, 메시지, 위치(파일 / 줄 / 열)를 감쌉�
 사용법:
 e = err.new('disk full', code.io)
 yes = e.is(err.code.io)
-s = e.format()     ; => 'code.io: disk full' (오류 코드와 위치 포함)
+s = e.pretty()     ; => 'code.io: disk full' (오류 코드와 위치 포함)
 `
   'err._errno-to-code': `
 C errno 를 code 열거형에 매핑한다(모듈 비공개, from-errno 에서만 사용)

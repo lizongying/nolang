@@ -2883,7 +2883,7 @@ The err struct wraps an error code, message and location (file / line / col); th
 usage:
 e = err.new('disk full', code.io)
 yes = e.is(err.code.io)
-s = e.format()     ; => 'code.io: disk full' (with error code and location)
+s = e.pretty()     ; => 'code.io: disk full' (with error code and location)
 `
   'err._errno-to-code': `
 maps a C errno onto the code enum (module-private, used only by from-errno)

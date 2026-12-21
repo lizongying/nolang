@@ -16,6 +16,16 @@ import (
 	"github.com/lizongying/nolang/ty"
 )
 
+// rebindOwnedStructFix gates the owned-struct old-value drop on reassignment
+// (lowerAssignNode KIdent path). Default ON; NOLANG_FIX_REBIND_OWNED_STRUCT=0
+// restores the old isOwnedLocal-only predicate for A/B measurement.
+var rebindOwnedStructFix = os.Getenv("NOLANG_FIX_REBIND_OWNED_STRUCT") != "0"
+
+// indexStoreStructDropFix gates releasing the overwritten struct element's
+// owned leaves in emitIndexStore. Default ON;
+// NOLANG_FIX_INDEXSTORE_STRUCT_DROP=0 restores the pre-fix behaviour for A/B.
+var indexStoreStructDropFix = os.Getenv("NOLANG_FIX_INDEXSTORE_STRUCT_DROP") != "0"
+
 // byteArrayRe matches a `[N]byte` / `[N]i8` nolang global type, used to fold
 // module byte-array constants (SBOX, INV-SBOX) into compact c"..." data globals.
 var byteArrayRe = regexp.MustCompile(`^\[(\d+)\](byte|i8)$`)
@@ -19391,7 +19401,20 @@ func (l *lowerer) lowerAssignNode(assignID int32) ValueID {
 			// so skipping the manual drop+move entirely is sound.
 			return v
 		}
-		if l.isOwnedLocal(slot) {
+		// Use rebindOwnsHeap, not isOwnedLocal: a struct with owned leaves
+		// (`inner { text str }`) is deliberately NOT Type.Owned (Owned doubles
+		// as the lowerer's alias signal), but the DROP machinery owns it and
+		// emitDrop frees it via the recursive struct destructor. Testing
+		// isOwnedLocal here skipped the old-value drop on `it = alt` inside a
+		// match arm, leaking the previous binding's str leaf every time
+		// (measured: 40 B/2 on a `local[1]: { ok -> it = alt }` probe; the
+		// unboxed payload's str_clone was overwritten by the move and never
+		// freed). NOLANG_FIX_REBIND_OWNED_STRUCT=0 restores the old predicate.
+		rebindOwnsHeapSlot := l.isOwnedLocal(slot)
+		if !rebindOwnsHeapSlot && rebindOwnedStructFix {
+			rebindOwnsHeapSlot = l.rebindOwnsHeap(slot)
+		}
+		if rebindOwnsHeapSlot {
 			// Owned reassignment: the old value must be freed exactly once, then
 			// the new value is moved into the existing slot (ownership transfer,
 			// so the new value is exempt from the slot's own drop). The memory

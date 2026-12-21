@@ -119,7 +119,7 @@ e = err.from-errno(errno); создать из C errno
 yes = e.is(code.io); проверить код ошибки
 msg = e.msg(); получить сообщение об ошибке
 c = e.code(); получить код ошибки
-s = e.format(); отформатировать в строку
+s = e.pretty(); отформатировать в строку
 ```
 
 Эта структура `err` и есть нагрузка варианта `err` встроенного option (`option { ok(v t), nil, err(e err.err) }`):
