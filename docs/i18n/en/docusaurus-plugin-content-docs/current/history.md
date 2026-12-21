@@ -6,6 +6,18 @@ sidebar_position: 2
 
 This page collects Nolang release records for each version, kept consistent with the root `HISTORY.md`.
 
+## v0.4.85
+
+- fix(mir): select static literal addresses before materializing bool.to-str to avoid leaking heap string copies
+- fix(mir): free owned string copies after equality checks and drop old struct bindings before rebind moves
+- fix(mir): drop overwritten struct element leaves before index stores to prevent leaks
+- fix(mir): add a universal borrow-read tier for struct %vec leaf fields so deep-clone, retain and drop walks stay consistent
+- fix(mir): stop out-param borrow release obligations from being spent at callee scope exit
+- fix(mir): demote live-out downstream borrow releases to owned deep copies to avoid ownerless buffers
+- fix(mir): deep-clone owned struct elements in vecBufClone to prevent double-free on element drops
+- fix(checker): propagate arithmetic result types through loop-carried variables and match arms
+- test(mir): add regressions for bool rendering leaks, struct rebind/store drops, vec field ownership and struct-element clone independence
+
 ## v0.4.84
 
 - fix(i18n): regenerate stale en-doc/en-alias catalogs and drop the orphaned err.format anchor from all 10 locale catalogs, restoring the make test catalog gate
