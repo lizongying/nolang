@@ -709,7 +709,7 @@ le **sucre syntaxique des paramètres de sortie** (out-parameter) ; `return` (ai
 La forme d'une définition de fonction Nolang est `name = (in-params) (out-params) { body }` : le  
 deuxième groupe de parenthèses `(out-params)` déclare les paramètres de résultat nommés (sucre syntaxique). Le corps de la fonction leur  
 assigne des valeurs (comme pour les paramètres d'entrée ordinaires, ce sont des types référence) ; **la variable qui reçoit réellement le résultat doit être définie à l'appel** —  
-le nom du paramètre de résultat dans la définition n'est qu'un espace réservé ; le LHS de l'appelant (ou l'argument en fin de liste) détermine dans quelle  
+le nom du paramètre de résultat dans la définition n'est qu'un espace réservé ; le LHS de l'appelant détermine dans quelle  
 variable le résultat atterrit :
 
 ```no
@@ -723,8 +723,11 @@ fields = parse-line(line, nil)
 ; Plusieurs résultats sont liés dans l'ordre
 a, b = swap(x, y)
 
-; Ou forme à argument en fin de liste : res est passé comme paramètre de sortie supplémentaire
-add1(5, 3, res)
+; Si le résultat n'est pas nécessaire : le rejeter explicitement (`no vet` ne signale pas de lint)
+_ = parse-line(line, nil)
+
+; Un appel nu est aussi légal (la fonction s'exécute et toutes les sorties sont rejetées), mais `no vet` affiche l'indice [dscdcall]
+parse-line(line, nil)
 ```
 
 Les fonctions Nolang présentent les caractéristiques suivantes :
@@ -733,8 +736,7 @@ Les fonctions Nolang présentent les caractéristiques suivantes :
 - **Les paramètres d'entrée sont en lecture seule** : les scalaires sont passés par valeur, les types composites par référence en lecture seule ; il est interdit d'écrire dans un paramètre d'entrée ou ses sous-champs dans le corps.
 - **Les paramètres de sortie sont accessibles en écriture** : l'appelant peut lier une variable existante à un emplacement de sortie, que la fonction modifie directement en mémoire ; il peut aussi ne pas la lier, et la fonction génère alors une nouvelle valeur à livrer.
 - Les variables d'une fonction sont détruites automatiquement à sa sortie.
-- L'appel doit fournir une variable réceptrice (LHS ou argument en fin de liste) ; dire « la fonction n'a pas de valeur de retour » est imprécis —  
-  la formulation exacte est : le résultat est transmis via des paramètres de résultat nommés (sucre syntaxique de l'out-parameter), et lié par l'appelant.
+- **L'appelant lie la variable réceptrice via le LHS** : `x = f(...)`, `a, b = f(...)` ; si le résultat n'est pas nécessaire, écrivez `_ = f(...)` pour le rejeter explicitement. Une instruction d'appel nue `f(...)` est aussi légale — la fonction s'exécute et tous les emplacements de sortie sont rejetés — mais `no vet` émet l'indice `[dscdcall]` (trace id) pour vérifier que la valeur de retour n'a pas été perdue par accident ; utilisez `x ?= f(...)` pour propager une option renvoyée (la forme nue `?= f(...)` est une erreur de compilation `[barcal01]`). Passer la variable de sortie comme argument en fin de liste (`add1(5, 3, res)`) n'est pas pris en charge (`[uea62he5]`). Dire « la fonction n'a pas de valeur de retour » est imprécis — la formulation exacte est : le résultat est transmis via des paramètres de résultat nommés (sucre syntaxique de l'out-parameter), et lié ou rejeté par l'appelant.
 - **Règle d'alias** : une référence d'entrée en lecture seule et un emplacement de sortie peuvent pointer vers le même objet. Tant que les écritures ont lieu uniquement dans la zone de sortie et que l'entrée est seulement lue, c'est légal ; le compilateur n'effectue pas de vérification statique d'alias.
 
 ### Lier directement un emplacement de sortie à une variable existante (éviter les variables intermédiaires)
@@ -3518,6 +3520,7 @@ L'instruction ci-dessus a besoin à la fois de « prendre une valeur par défaut
 
 ```no
 v ?= expr
+?= expr
 ```
 
 **Sémantique :**
@@ -3546,6 +3549,8 @@ handle = (x i64) {
     }
 }
 ```
+
+La **forme nue** `?= expr` sans nom de variable à gauche ignore la `value` de `ok(value)` et continue l'exécution ; `nil` / `err` se propagent selon exactement les mêmes règles que `v ?= expr`. La partie droite doit être une **expression elle-même faillible** (`a[i]`, `x + 1`, écritures place, etc.) ; **un appel de fonction direct n'est pas accepté** : `?= f()` (y compris `?= obj.m()`, `?= (f())`) est une erreur de compilation `[barcal01]` — un appel ne « échoue » pas en soi, une option renvoyée est une valeur de retour normale. Liez-la (`x ?= f()`) ou traitez-la explicitement avec match.
 
 **Le paramètre de résultat n'a pas besoin d'être pré-affecté** : le prologue de la fonction ne fait pas d'initialisation à zéro, mais les paramètres de sortie non explicitement affectés au retour sont automatiquement remplis à zéro (entiers → `0`, `str` / structure → valeur zéro, option → `nil`) ; inutile donc d'écrire le modèle `result = nil`, il suffit d'écrire l'affectation du chemin de succès.
 

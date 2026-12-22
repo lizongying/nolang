@@ -140,10 +140,19 @@ The same holds for `?str`: the unwrapped string gets its own buffer via `str_clo
 
 Use the `?=` operator to automatically unwrap an option or propagate the error to the caller.
 
-**Syntax:** `v ?= expr`
+**Syntax:** `v ?= expr` (or the bare form `?= expr`)
 
 - If `expr` returns `ok(value)`, `v` is assigned the unwrapped inner value (auto-unwrap).
 - If `expr` returns `nil` or `err`, the current function's option result param is set to the option value and `return` is executed (auto-propagate).
+- The **bare form** `?= expr` (no variable name on the left) evaluates `expr` and discards the `ok` payload; `nil` / `err` propagate by the same rules. Use it for fallible expressions whose success value is not needed (`a[i]`, `x + 1`, place writes). The RHS must **not** be a direct call expression: `?= f()` (also `?= obj.m()`, `?= (f())`) is a compile error (`[barcal01]`) because a call itself does not fail — an option return is an ordinary return value. Bind it (`x ?= f()`) or match it explicitly to propagate the returned option:
+
+```no
+validate = (a []i64) (result ?i64) {
+    ?= a[0]     ; out of bounds → result = err; return; success value discarded
+    ?= a[1]
+    result = a.len()
+}
+```
 
 **When the `?=` shorthand is available — either one of these is enough:**
 

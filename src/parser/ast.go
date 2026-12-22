@@ -729,17 +729,20 @@ func (mas *MultiAssignStatement) EndPos() lexer.Position {
 // UnwrapAssignStatement represents an unwrap-and-propagate assignment:
 //
 //	v ?= expr
+//	?= expr        // bare form: no target; ok payload is discarded
 //
-// If expr evaluates to ok(value), v is assigned the unwrapped inner value.
-// If expr evaluates to nil or err, the current function's option result param
-// is set to the option value and an early return is executed (error propagation).
-// This is only valid inside a function that has an option-typed result param.
+// If expr evaluates to ok(value), v is assigned the unwrapped inner value
+// (in the bare form the payload is discarded). If expr evaluates to nil or
+// err, the current function's option result param is set to the option value
+// and an early return is executed (error propagation). This is only valid
+// inside a function that has an option-typed result param, or inside the body
+// of a statement-level block match.
 type UnwrapAssignStatement struct {
 	Token lexer.Token // the ?= token
-	Name  *Identifier // 簡單變數目標（IDENT ?= expr）；欄位/索引目標時為 nil
+	Name  *Identifier // 簡單變數目標（IDENT ?= expr）；欄位/索引目標或裸形態時為 nil
 	// Target 為廣義指派目標表達式（欄位 `d.year`、索引 `a[i]`），與 Name 互斥：
-	// 簡單變數走 Name，欄位/索引走 Target。lowering 的 ok 臂依此產生 `v = it`
-	// 或 `target = it`（AssignExpression）。
+	// 簡單變數走 Name，欄位/索引走 Target；裸形態（`?= expr`）兩者皆 nil。
+	// lowering 的 ok 臂依此產生 `v = it` 或 `target = it`（AssignExpression）。
 	Target Expression
 	Value  Expression
 	// DeprecatedOp 非空表示這條 `?=` 是由「複合賦值運算符」降糖而來 —— 用戶原本
@@ -769,6 +772,12 @@ func (uas *UnwrapAssignStatement) TargetName() string {
 	return ""
 }
 
+// IsBare reports the bare form `?= expr` (no target): evaluate expr, propagate
+// on nil/err, discard the ok payload.
+func (uas *UnwrapAssignStatement) IsBare() bool {
+	return uas.Name == nil && uas.Target == nil
+}
+
 // CompoundParts 拆出「複合賦算降糖」的三個部件：目標、二元運算符、使用者原本
 // 寫在運算符右側的算式。只對 DeprecatedOp != "" 的節點有意义（一般 `?=`
 // 的右式形態不定，無法這麼拆）。
@@ -795,7 +804,10 @@ func (uas *UnwrapAssignStatement) String() string {
 	if uas.Target != nil {
 		return exprToString(uas.Target) + " ?= " + exprToString(uas.Value)
 	}
-	return uas.Name.Value + " ?= " + exprToString(uas.Value)
+	if uas.Name != nil {
+		return uas.Name.Value + " ?= " + exprToString(uas.Value)
+	}
+	return "?= " + exprToString(uas.Value)
 }
 
 // a u8 = 8

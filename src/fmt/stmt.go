@@ -210,12 +210,16 @@ func (f *formatter) formatStatement(stmt parser.Statement) bool {
 	case *parser.UnwrapAssignStatement:
 		if s.Target != nil {
 			f.formatExpression(s.Target)
-		} else {
+			// lowering 只會為來源中顯式寫下的 `?=` 產生此節點（自動上拋的
+			// maybeAutoPropagateIndex 已移除），故一律渲染回 `?=`。
+			f.write(" ?= ")
+		} else if s.Name != nil {
 			f.formatExpression(s.Name)
+			f.write(" ?= ")
+		} else {
+			// 裸形態 `?= expr`：無目標，僅求值並上拋失敗。
+			f.write("?= ")
 		}
-		// lowering 只會為來源中顯式寫下的 `?=` 產生此節點（自動上拋的
-		// maybeAutoPropagateIndex 已移除），故一律渲染回 `?=`。
-		f.write(" ?= ")
 		f.formatExpression(s.Value)
 	case *parser.ExternStatement:
 		f.formatExternStatement(s)

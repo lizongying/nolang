@@ -1,0 +1,131 @@
+; bare-unwrap.no — 裸 `?= expr`（无目标变量）的语义
+;
+; 执行：no test test-std/src/bare-unwrap.no
+;
+; `?= expr` 左侧没有变量名时，只求值 expr：ok 的载荷被丢弃，nil/err 照常
+; 向上传播（函数 `?T` 结果参数或最近的块 match）。适合“这一步必须成功，但
+; 成功值不需要”的场景。
+
+# test/runner
+
+pick = (a []i64, i i64) (r ?i64) {
+    ?= a[i]
+    r = 42
+}
+
+empty = () (r ?i64) {
+}
+
+add-one = (x i64) (r ?i64) {
+    ?= x + 1
+    r = 99
+}
+
+in-match = (a []i64, i i64) (r i64) {
+    {
+        ?= a[i]
+        r = 7
+    }: {
+        err -> r = -1
+
+        nil -> r = -2
+
+        ok -> r = -3
+    }
+}
+
+guard = (cond bool, a []i64, i i64) (r ?i64) {
+    cond -> {
+        ?= a[i]
+    }
+    r = 5
+}
+
+t-ok-discards = () {
+    r = pick([1, 2], 0)
+    r: {
+        ok -> runner.eq(it, 42, 'ok path continues and discards the unwrapped payload')
+
+        nil -> runner.is-true(false, 'in-bounds pick must be ok, not nil')
+
+        err -> runner.is-true(false, 'in-bounds pick must be ok, not err')
+    }
+}
+
+t-propagates-err = () {
+    r = pick([1, 2], 9)
+    r: {
+        ok -> runner.is-true(false, 'out-of-bounds pick must not be ok')
+
+        nil -> runner.is-true(false, 'out-of-bounds pick propagates err, not nil')
+
+        err -> runner.is-true(true, 'out-of-bounds pick propagates err')
+    }
+}
+
+t-propagates-nil = () {
+    r = empty()
+    r: {
+        ok -> runner.is-true(false, 'empty must not be ok')
+
+        nil -> runner.is-true(true, 'bare ?= propagates nil')
+
+        err -> runner.is-true(false, 'empty propagates nil, not err')
+    }
+}
+
+t-propagates-overflow = () {
+    r = add-one(9223372036854775807)
+    r: {
+        ok -> runner.is-true(false, 'overflowing add must not be ok')
+
+        nil -> runner.is-true(false, 'overflowing add propagates err, not nil')
+
+        err -> runner.is-true(true, 'bare ?= propagates arithmetic overflow err')
+    }
+}
+
+t-block-match-captures = () {
+    ok-r = in-match([1, 2], 0)
+    runner.eq(ok-r, -2, 'block match sees nil after body completes')
+
+    err-r = in-match([1, 2], 9)
+    runner.eq(err-r, -1, 'block match captures the bare ?= failure')
+}
+
+t-inline-arrow = () {
+    a = guard(false, [1, 2], 0)
+    a: {
+        ok -> runner.eq(it, 5, 'inline arrow not taken still continues')
+
+        nil -> runner.is-true(false, 'guard false must be ok, not nil')
+
+        err -> runner.is-true(false, 'guard false must be ok, not err')
+    }
+    b = guard(true, [1, 2], 9)
+    b: {
+        ok -> runner.is-true(false, 'guard true oob must not be ok')
+
+        nil -> runner.is-true(false, 'guard true oob propagates err, not nil')
+
+        err -> runner.is-true(true, 'inline arrow bare ?= propagates err')
+    }
+}
+
+; 执行
+...
+
+p1, f1 = runner.test('ok-discards', t-ok-discards)
+p2, f2 = runner.test('propagates-err', t-propagates-err)
+p3, f3 = runner.test('propagates-nil', t-propagates-nil)
+p4, f4 = runner.test('propagates-overflow', t-propagates-overflow)
+p5, f5 = runner.test('block-match-captures', t-block-match-captures)
+p6, f6 = runner.test('inline-arrow', t-inline-arrow)
+
+total = runner.summary()
+f = runner.failed-count()
+{
+    f > 0 -> exit(1)
+
+    -> exit(0)
+}

@@ -365,6 +365,7 @@ var lintSteps = []lintStep{
 	{"use-alias", true, runLintUseAlias},
 	{"redundant-type-annot", true, runLintRedundantTypeAnnot},
 	{"blank-var-discard", true, runLintBlankVarDiscard},
+	{"discarded-call-result", true, runLintDiscardedCallResult},
 	{"duplicate-vars", true, runLintDuplicateVars},
 	{"dependency-imports", true, runLintDependencyImports},
 	{"export-symbols", true, runLintExportSymbols},
@@ -1037,6 +1038,27 @@ func runLintBlankVarDiscard(program *parser.Program, opts LintOptions) []LintRes
 			Line: u.Line, Column: u.Column, EndColumn: endCol, File: u.File,
 			Severity: LintError, Source: "nolang-lint",
 			Message: u.Message, TraceID: u.TraceID, Fixes: u.Fixes,
+		})
+	}
+	return results
+}
+
+// runLintDiscardedCallResult — 裸呼叫陳述 `f()` / `obj.method()` 丟棄了被呼叫端
+// 宣告的結果參數。陳述本身合法（結果槽由編譯器提供臨時槽並丟棄），但通常代表
+// 漏接返回值，故以 HINT 提醒；顯式丟棄寫 `_ = f(...)`，需要上拋失敗寫 `?= f()`。
+// 取 HINT 而非 WARNING：std 裡大量「關閉/清理/寫入」呼叫本來就合法忽略結果，
+// 不應讓既有基線出現 447 條 warning 或讓 --strict 直接失敗。
+func runLintDiscardedCallResult(program *parser.Program, opts LintOptions) []LintResult {
+	var results []LintResult
+	for _, u := range ValidateDiscardedCallResult(program) {
+		endCol := u.Column
+		if u.EndColumn > 0 {
+			endCol = u.EndColumn
+		}
+		results = append(results, LintResult{
+			Line: u.Line, Column: u.Column, EndColumn: endCol, File: u.File,
+			Severity: LintHint, Source: "nolang-lint",
+			Message: u.Message, TraceID: u.TraceID,
 		})
 	}
 	return results

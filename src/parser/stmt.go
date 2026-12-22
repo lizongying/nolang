@@ -31,6 +31,18 @@ func (p *Parser) parseStatement() Statement {
 	case lexer.ELLIPSIS3:
 		return p.parseEmptyStatement()
 
+	case lexer.QUESTION_ASSIGN:
+		// ?= expr — bare unwrap-and-propagate: evaluate expr, propagate on
+		// nil/err, discard the ok payload.
+		stmt := p.parseUnwrapAssignStatement()
+		if stmt == nil {
+			return nil
+		}
+		if !p.ctx.contains(CTX_MATCH_ARM) && !p.ctx.contains(CTX_FOR_COND) {
+			p.skipToStatementEnd()
+		}
+		return stmt
+
 	case lexer.IF:
 		stmt := p.parseExpressionStatement()
 		p.skipToStatementEnd()
@@ -1146,12 +1158,23 @@ func (p *Parser) flushCompoundAssigns(def *FunctionDefinition) {
 }
 
 func (p *Parser) parseUnwrapAssignStatement() Statement {
-	// currentToken = IDENT (variable name), peekToken = QUESTION_ASSIGN (?=)
-	nameTok := p.currentToken
-	p.warnReservedWordAsIdentifier(nameTok)
-	p.nextToken() // skip IDENT → current = ?=
-	tok := p.currentToken
-	p.nextToken() // skip ?= → current = start of expr
+	// Two surface forms:
+	//   currentToken = IDENT, peekToken = QUESTION_ASSIGN   → `v ?= expr`
+	//   currentToken = QUESTION_ASSIGN                     → `?= expr` (bare)
+	var name *Identifier
+	var tok lexer.Token
+	if p.currentToken.Type == lexer.QUESTION_ASSIGN {
+		tok = p.currentToken
+		p.nextToken() // skip ?= → current = start of expr
+	} else {
+		// currentToken = IDENT (variable name), peekToken = QUESTION_ASSIGN (?=)
+		nameTok := p.currentToken
+		p.warnReservedWordAsIdentifier(nameTok)
+		p.nextToken() // skip IDENT → current = ?=
+		tok = p.currentToken
+		p.nextToken() // skip ?= → current = start of expr
+		name = &Identifier{Token: nameTok, Value: nameTok.Literal}
+	}
 
 	p.ctx.push(CTX_EXPR)
 	val := p.parseExpression(LOWEST)
@@ -1161,11 +1184,42 @@ func (p *Parser) parseUnwrapAssignStatement() Statement {
 		return nil
 	}
 
+	// 裸形態 `?= expr` 只接受「本身可失敗的表達式」（下標讀寫 `a[i]`、
+	// 會溢出的算術 `x + 1` 等），不接受直接函數呼叫 `?= f()`：
+	// 呼叫本身不會失敗——即使 f 回傳 nil/err，那也是它的正常返回值，
+	// 不是這次求值出錯。裸 `?=` 若吃掉回傳的 option 並上拋、同時丟棄
+	// 成功載荷，讀起來像「f() 拋錯了」，與語言語義衝突。要傳播回傳的
+	// option 請綁定目標 `x ?= f()`，或顯式 match。
+	if name == nil {
+		if call := bareUnwrapCallOperand(val); call != nil {
+			p.saveErrorAt("barcal01", tok.Line, tok.Column,
+				"bare `?=` cannot take a call expression `%s`: a call returns a value (an option return is a normal value, not a failure) — bind it (`x ?= ...`) or match it explicitly",
+				exprToString(val))
+		}
+	}
+
 	return &UnwrapAssignStatement{
 		Token: tok,
-		Name:  &Identifier{Token: nameTok, Value: nameTok.Literal},
+		Name:  name,
 		Value: val,
 	}
+}
+
+// bareUnwrapCallOperand 回傳裸 `?= expr` 的右值若本質上是呼叫時的 CallExpression
+// （穿透括號 GroupedExpression），否則 nil。供 parseUnwrapAssignStatement 拒絕
+// `?= f()` / `?= (f())` / `?= obj.m()` 這類歧義寫法。
+func bareUnwrapCallOperand(e Expression) *CallExpression {
+	for {
+		g, ok := e.(*GroupedExpression)
+		if !ok {
+			break
+		}
+		e = g.Expression
+	}
+	if call, ok := e.(*CallExpression); ok {
+		return call
+	}
+	return nil
 }
 
 func (p *Parser) parseLetStatement() Statement {
@@ -2118,7 +2172,7 @@ func (p *Parser) parseStandaloneBody(tok lexer.Token) *BlockStatement {
 	}
 	if p.currentToken.Type == lexer.RETURN || p.currentToken.Type == lexer.BREAK ||
 		p.currentToken.Type == lexer.CONTINUE || p.currentToken.Type == lexer.MUL ||
-		p.currentToken.Type == lexer.STAR_STAR ||
+		p.currentToken.Type == lexer.STAR_STAR || p.currentToken.Type == lexer.QUESTION_ASSIGN ||
 		((p.currentToken.Type == lexer.IDENT || p.currentToken.Type == lexer.UNDERSCORE) &&
 			(p.peekToken.Type == lexer.ASSIGN || p.peekToken.Type == lexer.COMMA ||
 				// `cond -> x ?= rhs` 的 ?= 是**語句**運算子，parseExpression 不處理
@@ -2452,9 +2506,9 @@ func isStatementBoundary(t lexer.TokenType) bool {
 		lexer.RARROW,
 		// match can be used as a variable name (keyword used as ident)
 		lexer.MATCH,
-		// `?=` 是語句運算子（UnwrapAssignStatement）；雖然它總是緊接在 IDENT
-		// 之後而非真正出現在語句開頭，仍須視為邊界，避免 skipToStatementEnd
-		// 跨過換行把它連同右值一起吞掉。
+		// `?=` 是語句運算子（UnwrapAssignStatement）：它既可緊接在 IDENT 之後
+		// （`v ?= expr`），也可作為裸陳述的開頭（`?= expr`）。兩者都必須視為邊界，
+		// 避免 skipToStatementEnd 跨過換行把它連同右值一起吞掉。
 		lexer.QUESTION_ASSIGN,
 		// in can be used as a variable name (keyword used as ident), e.g.
 		// `f = (in []byte) (…) { … }` in std/crypto. Without this,

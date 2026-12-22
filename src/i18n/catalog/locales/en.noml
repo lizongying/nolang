@@ -377,6 +377,7 @@ Latest release of %s/%s: %s
   'b978wrdx': '  no run -target wasm32-wasi main.no'
   'b9cf2s8p': '\'x { ... }\' is deprecated, use \'x: { ... }\' instead'
   'b9iqtopl': '  - if workspace.noml exists, format all its project dirs;'
+  'barcal01': 'bare `?=` cannot take a call expression `%s`: a call returns a value (an option return is a normal value, not a failure) — bind it (`x ?= ...`) or match it explicitly'
   'bbv2nbtt': 'expected field type after %q, got %s instead'
   'beppq99h': 'builtin %s: no result slot'
   'bikq8xen': 'Output format: file:line:col: [SEVERITY] source: message'
@@ -459,6 +460,7 @@ Build successful: %s
   'dphrcd1a': 'net-accept: needs (listen-fd)'
   'dqrzfvyt': 'Usage: no pub [-o <file>]'
   'dre61zsd': 'Use JS backend (emit JavaScript, run with --js-runtime; default node)'
+  'dscdcall': 'call to `%s` returns a value that is discarded; bind it to a variable, or write `_ = %s(...)` to discard it explicitly (use `?=` to propagate an option failure)'
   'dt39zm0i': 'invalid install target %q: missing repository; want <tool>[:<version>]@<host>/<owner>/<repo>'
   'dtb82vgd': 'expected \')\' or \']\' to close range, got %s instead'
   'dufa8bnf': `

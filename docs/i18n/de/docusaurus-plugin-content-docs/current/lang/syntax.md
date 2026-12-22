@@ -709,7 +709,7 @@ Funktionen können Ergebnisse über **benannte Ergebnisparameter** (named result
 Nolangs Funktionsdefinition hat die Form `name = (in-params) (out-params) { body }`: die zweite  
 Klammerngruppe `(out-params)` deklariert benannte Ergebnisparameter (Syntaxzucker). Im Funktionskörper wird ihnen zugewiesen  
 (wie bei gewöhnlichen Eingangsparametern handelt es sich um Referenztypen); **die Variable, die das Ergebnis tatsächlich aufnimmt, muss am Aufrufer definiert werden** —  
-die Ergebnisparameternamen in der Definition sind nur Platzhalter; die LHS des Aufrufers (oder der nachgestellte Parameter) bestimmt, in welcher  
+die Ergebnisparameternamen in der Definition sind nur Platzhalter; die LHS des Aufrufers bestimmt, in welcher  
 Variable das Ergebnis landet:
 
 ```no
@@ -723,8 +723,11 @@ fields = parse-line(line, nil)
 ; Mehrere Ergebnisse werden der Reihe nach gebunden
 a, b = swap(x, y)
 
-; Oder als nachgestellte Argumente: res wird als zusätzliches Ausgabeargument übergeben
-add1(5, 3, res)
+; Wenn das Ergebnis nicht gebraucht wird: ausdrücklich verwerfen (`no vet` meldet keinen Lint)
+_ = parse-line(line, nil)
+
+; Ein nackter Aufruf ist ebenfalls zulässig (die Funktion läuft und alle Ausgabeslots werden verworfen), aber `no vet` gibt den Hinweis [dscdcall]
+parse-line(line, nil)
 ```
 
 Nolangs Funktionen haben folgende Eigenschaften:
@@ -734,8 +737,7 @@ Nolangs Funktionen haben folgende Eigenschaften:
 - **Eingangsparameter sind schreibgeschützt**: Skalare werden nach Wert übergeben, zusammengesetzte Typen als schreibgeschützte Referenz; das Beschreiben von Eingangsparametern und ihren Unterfeldern im Funktionskörper ist verboten.
 - **Ausgabeparameter sind beschreibbar**: Der Aufrufer kann eine vorhandene Variable an einen Ausgabeslot binden, die Funktion ändert direkt diesen Speicher; er kann ihn auch ungebunden lassen, sodass die Funktion einen neuen Wert erzeugt und übergibt.
 - Variablen innerhalb einer Funktion werden beim Verlassen der Funktion automatisch zerstört.
-- Am Aufrufer muss eine Empfängervariable angegeben werden (LHS oder nachgestelltes Argument); die Aussage „die Funktion hat keinen Rückgabewert“ ist ungenau —  
-  genauer: Das Ergebnis wird über benannte Ergebnisparameter (Syntaxzucker für out-parameter) übermittelt und vom Aufrufer gebunden.
+- **Der Aufrufer bindet die Empfängervariable per LHS**: `x = f(...)`, `a, b = f(...)`; wird das Ergebnis nicht gebraucht, schreibe `_ = f(...)`, um es ausdrücklich zu verwerfen. Eine nackte Anweisung `f(...)` ist ebenfalls zulässig — die Funktion läuft normal und alle Ausgabeslots werden verworfen —, aber `no vet` gibt den Hinweis `[dscdcall]` (trace id) aus, damit der Rückgabewert nicht versehentlich verloren geht; für das Weiterreichen eines zurückgegebenen option-Fehlers schreibe `x ?= f(...)` (die nackte Form `?= f(...)` ist ein Kompilierfehler `[barcal01]`). Die Ausgabevariable als nachgestelltes Argument zu übergeben (`add1(5, 3, res)`) wird nicht unterstützt (`[uea62he5]`). Die Aussage „die Funktion hat keinen Rückgabewert“ ist ungenau — genauer: Das Ergebnis wird über benannte Ergebnisparameter (Syntaxzucker für out-parameter) übermittelt und vom Aufrufer gebunden oder verworfen.
 - **Alias-Regel**: Eine schreibgeschützte Eingangsreferenz und ein Ausgabeslot dürfen auf dasselbe Objekt zeigen. Solange Schreibzugriffe nur im Ausgabebereich und Lesezugriffe nur im Eingabebereich erfolgen, ist es zulässig; der Compiler führt keine statische Aliasprüfung durch.
 
 ### Ausgabeslot direkt an vorhandene Variable binden (Zwischenvariable vermeiden)
@@ -3531,6 +3533,7 @@ daher kann auch eine Funktion, deren Rückgabewert kein option ist, `y ?= x + 1`
 
 ```no
 v ?= expr
+?= expr
 ```
 
 **Semantik:**
@@ -3561,6 +3564,8 @@ handle = (x i64) {
     }
 }
 ```
+
+Die **nackte Form** `?= expr` ohne Variablennamen links verwirft `value` aus `ok(value)` und setzt die Ausführung fort; `nil` / `err` werden nach denselben Regeln wie bei `v ?= expr` nach oben propagiert. Die rechte Seite muss ein **selbst fehlbarer Ausdruck** sein (wie `a[i]`, `x + 1`, place-Schreibzugriffe); **direkte Funktionsaufrufe werden nicht akzeptiert**: `?= f()` (auch `?= obj.m()`, `?= (f())`) ist ein Kompilierfehler `[barcal01]` — ein Aufruf selbst schlägt nicht fehl, eine option-Rückgabe ist ein normaler Rückgabewert. Binde sie (`x ?= f()`) oder behandle sie explizit mit match.
 
 **Ergebnisparameter müssen nicht vorab belegt werden:** Der Funktions-Prolog macht keine Nullinitialisierung, aber beim return werden nicht explizit belegte Output-Parameter automatisch mit Nullen gefüllt (Integer → `0`, `str` / Strukturen → Nullwert, option → `nil`), daher kann man im Beispiel das `result = nil`-Boilerplate weglassen und nur die Erfolgspfad-Zuweisung schreiben.
 

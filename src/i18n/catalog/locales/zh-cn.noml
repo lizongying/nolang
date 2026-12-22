@@ -379,6 +379,7 @@ import %q: 不再允许以 '/' 开头的本地路径；请改用 workspace.noml 
   'b978wrdx': '  no run -target wasm32-wasi main.no'
   'b9cf2s8p': '\'x { ... }\' 已废弃，请改用 \'x: { ... }\''
   'b9iqtopl': '  - 若存在 workspace.noml，则格式化其所有项目目录；'
+  'barcal01': '裸 `?=` 不能直接接函数调用 `%s`：调用本身不会失败（返回 option 只是正常返回值）——请绑定结果（`x ?= ...`）或显式 match'
   'bbv2nbtt': '%q 后应为字段类型，实际得到 %s'
   'beppq99h': 'builtin %s: 没有结果槽位'
   'bikq8xen': '输出格式：file:line:col: [SEVERITY] source: message'
@@ -461,6 +462,7 @@ import %q: 不再允许以 '/' 开头的本地路径；请改用 workspace.noml 
   'dphrcd1a': 'net-accept: 需要 (listen-fd)'
   'dqrzfvyt': '用法：no pub [-o <file>]'
   'dre61zsd': '使用 JS 后端（输出 JavaScript，用 --js-runtime 运行；默认 node）'
+  'dscdcall': '调用 `%s` 有返回值但被丢弃；请绑定到变量，或写 `_ = %s(...)` 显式丢弃（用 `?=` 上抛 option 失败）'
   'dt39zm0i': '非法的安装目标 %q: 缺少仓库；期望 <tool>[:<version>]@<host>/<owner>/<repo>'
   'dtb82vgd': '期望以 \')\' 或 \']\' 结束区间，实际得到 %s'
   'dufa8bnf': `

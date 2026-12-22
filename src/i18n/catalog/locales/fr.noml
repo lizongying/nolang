@@ -383,6 +383,7 @@ Dernière version de %s/%s : %s
   'b978wrdx': '  no run -target wasm32-wasi main.no'
   'b9cf2s8p': '« x { ... } » est obsolète, utilisez « x: { ... } » à la place'
   'b9iqtopl': '  - si workspace.noml existe, formate tous ses répertoires de projet ;'
+  'barcal01': 'la forme nue `?=` n\'accepte pas un appel de fonction `%s` : un appel n\'échoue pas par lui-même (une option renvoyée est une valeur de retour normale) — liez le résultat (`x ?= ...`) ou traitez-le explicitement avec match'
   'bbv2nbtt': 'type de champ attendu après %q, %s obtenu'
   'beppq99h': 'builtin %s : aucun emplacement de résultat'
   'bikq8xen': 'Format de sortie : file:line:col: [SEVERITY] source: message'
@@ -465,6 +466,7 @@ Compilation réussie : %s
   'dphrcd1a': 'net-accept : (listen-fd) requis'
   'dqrzfvyt': 'Usage : no pub [-o <file>]'
   'dre61zsd': 'Utiliser le backend JS (émettre du JavaScript, exécuté via --js-runtime ; node par défaut)'
+  'dscdcall': 'l\'appel à `%s` renvoie une valeur qui est ignorée ; affectez-la à une variable, ou écrivez `_ = %s(...)` pour l\'ignorer explicitement (utilisez `?=` pour propager un échec d\'option)'
   'dt39zm0i': 'cible d’installation invalide %q : dépôt manquant ; attendu <tool>[:<version>]@<host>/<owner>/<repo>'
   'dtb82vgd': '« ) » ou « ] » attendu pour fermer la plage, %s obtenu'
   'dufa8bnf': `

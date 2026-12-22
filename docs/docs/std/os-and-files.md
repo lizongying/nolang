@@ -653,6 +653,13 @@ resp.parse-headers()
 val = resp.get-header(name); 查詢標頭值（?str）
 ```
 
+每個 I/O 入口都有簽名相同的 `-async` 版本（`get-async`、`post-async`、`put-async`、
+`delete-async`、`patch-async`、`do-async`、`do-req-async`、`get-auth-async`、
+`post-auth-async`、`download-async`、`upload-put-async`、`download-to-file-async`、
+`ping-async`）。裸呼叫會被編譯成任務（`OpRun` + 立即 await），可與 `co` 協程組
+共用調度；底層使用非阻塞 `send-nb` / `recv-nb`，暫無資料時以 `async-yield()`
+讓出事件循環，因此等待回應期間其他協程仍可執行。
+
 ### net/http2 — HTTP/2.0 客戶端（RFC 7540）
 
 支援 HTTP/2 影格解析與連線管理，支援 h2c prior knowledge 模式：

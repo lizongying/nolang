@@ -113,3 +113,80 @@ main = () () {
 		t.Errorf("diagnostic does not render file:line: %s", d.Error())
 	}
 }
+
+// TestNonScalarConditionGetsSourceLocatedDiagnostic pins the fix for a str /
+// struct used as a branch condition. Such a value used to reach codegen as
+// `icmp ne %str-long %v, 0`, which clang rejected with the opaque "integer
+// constant must have integer type" and no source span. The two source shapes
+// that produce it are a value-match with its subject omitted (arm conditions
+// become raw `if 'literal'` guards) and a direct `if 'literal'`. Both must now
+// be reported by EmitLLVMDiagnostics at the condition's own source location,
+// with a fix hint, and must not emit IR.
+func TestNonScalarConditionGetsSourceLocatedDiagnostic(t *testing.T) {
+	cases := []struct {
+		name  string
+		src   string
+		wantL int32
+	}{
+		{
+			name: "bare value-match without subject",
+			src: `g = (s str) (out str) {
+  out = s
+}
+f = (mode str) (out str) {
+  out = {
+    'std' -> g(mode)
+    -> '_'
+  }
+}
+main = () () {
+  print(f('std'))
+}
+`,
+			wantL: 6,
+		},
+		{
+			name: "direct if with string literal",
+			src: `main = () () {
+  if 'std' { print('yes') }
+}
+`,
+			wantL: 2,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			l := lexer.New(tc.src)
+			p := parser.New(l)
+			prog := p.ParseProgram()
+			if errs := p.Errors(); len(errs) > 0 {
+				t.Fatalf("parse errors: %v", errs)
+			}
+			for _, st := range prog.Statements {
+				prog.Sem.SetSourceFileDeep(st, "cond.no")
+			}
+			pkg := parser.ASTToHIR(prog)
+			mod, _, _ := LowerHIR(pkg, nil)
+			if mod == nil {
+				t.Fatal("LowerHIR returned nil module")
+			}
+			_, diags := mod.EmitLLVMDiagnostics()
+			var found *CodegenDiag
+			for i := range diags {
+				if strings.Contains(diags[i].Message, "condition must be a bool or integer") {
+					found = &diags[i]
+					break
+				}
+			}
+			if found == nil {
+				t.Fatalf("no source-located condition diagnostic; got %v", diags)
+			}
+			if found.File != "cond.no" || found.Line != tc.wantL || found.Col <= 0 {
+				t.Errorf("diagnostic span = %s:%d:%d, want cond.no:%d:>0", found.File, found.Line, found.Col, tc.wantL)
+			}
+			if !strings.Contains(found.Message, "mode:") {
+				t.Errorf("diagnostic lacks value-match fix hint: %q", found.Message)
+			}
+		})
+	}
+}

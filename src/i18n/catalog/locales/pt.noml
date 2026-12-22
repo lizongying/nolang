@@ -379,6 +379,7 @@ Erro ao resolver a última versão: %v
   'b978wrdx': '  no run -target wasm32-wasi main.no'
   'b9cf2s8p': '\'x { ... }\' está obsoleto, use \'x: { ... }\' em vez disso'
   'b9iqtopl': '  - se workspace.noml existir, formata todos os seus diretórios de projeto;'
+  'barcal01': 'a forma nua `?=` não aceita uma chamada de função `%s`: uma chamada não falha por si só (uma option devolvida é um valor de retorno normal) — vincule o resultado (`x ?= ...`) ou trate-o explicitamente com match'
   'bbv2nbtt': 'esperado tipo de campo após %q, obtido %s em vez disso'
   'beppq99h': 'builtin %s: sem espaço de resultado'
   'bikq8xen': 'Formato de saída: file:line:col: [SEVERITY] source: message'
@@ -461,6 +462,7 @@ Compilação concluída: %s
   'dphrcd1a': 'net-accept: precisa de (listen-fd)'
   'dqrzfvyt': 'Uso: no pub [-o <file>]'
   'dre61zsd': 'Usar o backend JS (emitir JavaScript, executado com --js-runtime; node por padrão)'
+  'dscdcall': 'a chamada a `%s` retorna um valor que é descartado; atribua-o a uma variável ou escreva `_ = %s(...)` para descartá-lo explicitamente (use `?=` para propagar uma falha de option)'
   'dt39zm0i': 'alvo de instalação inválido %q: repositório ausente; desejado <tool>[:<version>]@<host>/<owner>/<repo>'
   'dtb82vgd': 'esperado \')\' ou \']\' para fechar o intervalo, obtido %s em vez disso'
   'dufa8bnf': `

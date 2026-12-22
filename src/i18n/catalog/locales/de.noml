@@ -379,6 +379,7 @@ Neuestes Release von %s/%s: %s
   'b978wrdx': '  no run -target wasm32-wasi main.no'
   'b9cf2s8p': '\'x { ... }\' ist veraltet, verwenden Sie stattdessen \'x: { ... }\''
   'b9iqtopl': '  - existiert workspace.noml, werden alle seine Projektdirs formatiert;'
+  'barcal01': 'die nackte Form `?=` akzeptiert keinen Funktionsaufruf `%s`: ein Aufruf schlägt nicht selbst fehl (eine option-Rückgabe ist ein normaler Rückgabewert) — binde das Ergebnis (`x ?= ...`) oder behandle es explizit mit match'
   'bbv2nbtt': 'Feld-Typ nach %q erwartet, stattdessen %s erhalten'
   'beppq99h': 'builtin %s: kein Ergebnis-Slot'
   'bikq8xen': 'Ausgabeformat: file:line:col: [SEVERITY] source: message'
@@ -461,6 +462,7 @@ Build erfolgreich: %s
   'dphrcd1a': 'net-accept: benötigt (listen-fd)'
   'dqrzfvyt': 'Aufruf: no pub [-o <file>]'
   'dre61zsd': 'JS-Backend verwenden (JavaScript ausgeben, mit --js-runtime ausführen; Standard node)'
+  'dscdcall': 'der Aufruf von `%s` liefert einen Wert, der verworfen wird; binden Sie ihn an eine Variable oder schreiben Sie `_ = %s(...)`, um ihn ausdrücklich zu verwerfen (verwenden Sie `?=`, um einen option-Fehler weiterzureichen)'
   'dt39zm0i': 'ungültiges Installationsziel %q: Repository fehlt; gewünscht <tool>[:<version>]@<host>/<owner>/<repo>'
   'dtb82vgd': '\')\' oder \']\' zum Schließen des Bereichs erwartet, stattdessen %s erhalten'
   'dufa8bnf': `

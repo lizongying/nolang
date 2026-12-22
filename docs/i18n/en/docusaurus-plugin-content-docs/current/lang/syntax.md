@@ -763,7 +763,7 @@ parenthesis group `(out-params)` declares the named result parameters (the sugar
 assigns to them (they are reference types just like ordinary input parameters);
 **the variable that actually receives the result must be defined at the call site** — the
 result parameter names in the definition are only placeholders, and the caller's LHS
-(or trailing argument) decides which variable the result lands in:
+decides which variable the result lands in:
 
 ```no
 #{fmt-skip}
@@ -775,8 +775,10 @@ parse-line = (s str, max-fields ?i64) (fields []str) {
 fields = parse-line(line, nil)
 ; Multiple results bind in order
 a, b = swap(x, y)
-; Or the trailing-argument form: res is passed in as an extra output argument
-add1(5, 3, res)
+; Discard the result explicitly (`no vet` reports no lint)
+_ = parse-line(line, nil)
+; A bare call is also legal (runs the function and discards all outputs), but `no vet` hints [dscdcall]
+parse-line(line, nil)
 ```
 
 Nolang functions have the following characteristics:
@@ -786,7 +788,7 @@ Nolang functions have the following characteristics:
 - **Input parameters are read-only**: scalars are passed by value; composite types are passed by read-only reference. Writing to input parameters or their sub-fields inside the function body is prohibited.
 - **Output parameters are writable**: the caller may bind an existing variable to an output slot, in which case the function modifies that memory directly; or leave the output unbound and let the function produce a fresh value.
 - Variables inside a function are automatically destroyed when the function exits.
-- The call site must supply a receiving variable (LHS or trailing argument). Saying "the function has no return value" is imprecise — precisely: results are passed through named result parameters (sugar for out-parameters) and are bound by the call site.
+- **The call site binds the receiving variable with an LHS**: `x = f(...)`, `a, b = f(...)`; when the result is not needed, write `_ = f(...)` to discard it explicitly. A bare `f(...)` statement is also legal — the function still runs and every output slot is discarded — but `no vet` emits a hint (`[dscdcall]`, trace id) to make sure the return value was not dropped by accident; use `x ?= f(...)` to propagate a returned option (a bare `?= f(...)` is a compile error `[barcal01]`). Passing the output variable as a trailing argument (`add1(5, 3, res)`) is not supported (`[uea62he5]`). Saying "the function has no return value" is imprecise — precisely: results are passed through named result parameters (sugar for out-parameters) and are bound or discarded at the call site.
 - **Alias rule**: an input read-only reference and an output slot may point to the same object. As long as writes occur only in the output area and inputs are only read, this is legal; the compiler does not perform static alias checking.
 
 ### Parameter Default Values
@@ -3424,6 +3426,7 @@ block match.
 
 ```no
 v ?= expr
+?= expr
 ```
 
 **Semantics:**
@@ -3432,6 +3435,12 @@ v ?= expr
   - with a `?T` result param → the option is written there and the function returns early;
   - inside a statement-level block match `{ ... }: { ... }` → the **nearest** block match captures
     it, the **whole body stops** and the arms run once (**not** a `return`); no `?T` result param needed.
+- The **bare form** `?= expr` (no variable name on the left): the `value` of `ok(value)` is discarded and
+  execution continues; `nil` / `err` propagate by exactly the same rules as `v ?= expr`. Use it for
+  fallible expressions that must succeed but whose success value is not needed (index reads `a[i]`,
+  arithmetic `x + 1`, place writes). The RHS must not be a direct call expression: `?= f()` (also
+  `?= obj.m()`, `?= (f())`) is a compile error (`[barcal01]`) because a call itself does not fail — an
+  option return is an ordinary return value. Bind it (`x ?= f()`) or match it explicitly instead.
 
 **Available under either condition:**
 1. The enclosing function has an option-typed result parameter; **or**
@@ -3452,6 +3461,16 @@ handle = (x i64) {
 
         -> _
     }
+}
+```
+
+The bare form follows the same two rules for choosing its propagation target:
+
+```no
+validate = (a []i64) (result ?i64) {
+    ?= a[0]; out of bounds → result = err; return; success value discarded
+    ?= a[1]
+    result = a.len()
 }
 ```
 

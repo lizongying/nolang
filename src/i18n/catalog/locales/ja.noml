@@ -382,6 +382,7 @@ import %q: '/' で始まるローカルパスは使用できません。workspac
   'b978wrdx': '  no run -target wasm32-wasi main.no'
   'b9cf2s8p': '\'x { ... }\' は非推奨です。代わりに \'x: { ... }\' を使用してください'
   'b9iqtopl': '  - workspace.noml があれば、その全プロジェクトディレクトリを整形し、'
+  'barcal01': '裸の `?=` は関数呼び出し `%s` を直接取れません：呼び出し自体は失敗せず、option を返すのは通常の戻り値です——`x ?= ...` で束縛するか、明示的に match してください'
   'bbv2nbtt': '%q の後にフィールド型を期待しましたが %s でした'
   'beppq99h': 'builtin %s: 結果スロットがありません'
   'bikq8xen': '出力形式: file:line:col: [SEVERITY] source: message'
@@ -464,6 +465,7 @@ import %q: '/' で始まるローカルパスは使用できません。workspac
   'dphrcd1a': 'net-accept: (listen-fd) が必要です'
   'dqrzfvyt': '使い方: no pub [-o <file>]'
   'dre61zsd': 'JS バックエンドを使用（JavaScript を出力し --js-runtime で実行。既定 node）'
+  'dscdcall': '`%s` の呼び出しは戻り値を持ちますが破棄されています。変数に代入するか、明示的に破棄するには `_ = %s(...)` と書いてください（option の失敗を伝播するには `?=` を使用します）'
   'dt39zm0i': 'インストール対象 %q が不正です: リポジトリがありません。<tool>[:<version>]@<host>/<owner>/<repo> の形式が必要です'
   'dtb82vgd': '範囲を閉じる \')\' または \']\' を期待しましたが %s でした'
   'dufa8bnf': `

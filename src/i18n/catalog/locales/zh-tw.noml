@@ -379,6 +379,7 @@ import %q: 不再允許以 '/' 開頭的本機路徑；請改用 workspace.noml 
   'b978wrdx': '  no run -target wasm32-wasi main.no'
   'b9cf2s8p': '\'x { ... }\' 已廢棄，請改用 \'x: { ... }\''
   'b9iqtopl': '  - 若存在 workspace.noml，則格式化其所有專案目錄；'
+  'barcal01': '裸 `?=` 不能直接接函式呼叫 `%s`：呼叫本身不會失敗（回傳 option 只是正常回傳值）——請綁定結果（`x ?= ...`）或顯式 match'
   'bbv2nbtt': '%q 後應為欄位型別，實際得到 %s'
   'beppq99h': 'builtin %s: 沒有結果槽位'
   'bikq8xen': '輸出格式：file:line:col: [SEVERITY] source: message'
@@ -461,6 +462,7 @@ import %q: 不再允許以 '/' 開頭的本機路徑；請改用 workspace.noml 
   'dphrcd1a': 'net-accept: 需要 (listen-fd)'
   'dqrzfvyt': '用法：no pub [-o <file>]'
   'dre61zsd': '使用 JS 後端（輸出 JavaScript，用 --js-runtime 執行；預設 node）'
+  'dscdcall': '呼叫 `%s` 有回傳值但被丟棄；請綁定到變數，或寫 `_ = %s(...)` 顯式丟棄（用 `?=` 上拋 option 失敗）'
   'dt39zm0i': '不合法的安裝目標 %q: 缺少儲存庫；預期 <tool>[:<version>]@<host>/<owner>/<repo>'
   'dtb82vgd': '預期以 \')\' 或 \']\' 結束區間，實際得到 %s'
   'dufa8bnf': `

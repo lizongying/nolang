@@ -1822,6 +1822,31 @@ func isOptionType(lt string) bool {
 	return strings.HasPrefix(lt, "%option_")
 }
 
+// isScalarCondLT reports whether lt is an LLVM type that `icmp ne <lt> %v, 0`
+// accepts — i.e. an integer scalar or a pointer. A struct / array / float there
+// makes clang reject the module with "integer constant must have integer type".
+// That is exactly what a non-bool source condition lowers to (e.g. `if 'text'`,
+// `while someStr`, or a value-match whose arm condition is a string literal
+// because the subject was omitted), so emitTerm diagnoses it instead of emitting
+// invalid IR. `?T` is handled separately (tag extract) before this is consulted.
+func isScalarCondLT(lt string) bool {
+	switch lt {
+	case "i1", "i8", "i16", "i32", "i64", "i128", "ptr":
+		return true
+	}
+	return strings.HasSuffix(lt, "*")
+}
+
+// condDiagInst returns the MIR instruction that defined v, for attaching the
+// source span of a bad branch condition. Nil when v has no single producer
+// (e.g. a parameter or a multiply-rebound value).
+func (c *codegen) condDiagInst(v ValueID) *Inst {
+	if iid, ok := c.defInst[v]; ok {
+		return c.mod.Inst(iid)
+	}
+	return nil
+}
+
 // peelOptionValue unwraps a by-value option into its payload field: it reads
 // the payload out of the payload area at byte offset 8 (dereferencing it first
 // when the payload is BOXED) and returns the payload's LLVM type plus the fresh
@@ -6500,6 +6525,16 @@ func (c *codegen) emitFunc(f *Function) error {
 	if coro {
 		c.emitCoroPrologue(f)
 	}
+	// Coroutine input parameters live in frame slots that the spawn site fills
+	// before enqueueing; allocaFor must not zero them again (see the coro
+	// branch below). Result params are excluded: they alias the spawn-provided
+	// result buffer and are never in f.Params.
+	isInputParam := map[ValueID]bool{}
+	for _, p := range f.Params {
+		if !c.resultParam[p] {
+			isInputParam[p] = true
+		}
+	}
 	slotIdx := 0
 	allocaFor := func(v ValueID) string {
 		if s, ok := c.valSlot[v]; ok {
@@ -6531,10 +6566,24 @@ func (c *codegen) emitFunc(f *Function) error {
 			c.valSlotLT[v] = lt
 			// The zero-initialisation is emitted into the state-0-only block:
 			// it must run once, when the frame is fresh, and never again.
-			saved := c.sb
-			c.sb = &c.coroInit
-			c.emitSlotZeroInit(lt, owned, v, s)
-			c.sb = saved
+			//
+			// INPUT PARAMETERS ARE SEEDED BY THE SPAWN SITE, NOT ZEROED HERE.
+			// emitCoroutineRun writes every argument into its frame slot right
+			// when the frame is allocated (sorted before enqueue). Running
+			// emitSlotZeroInit for those same slots on the fresh-task path
+			// overwrites the seeded value — for an owned parameter (str/vec/…)
+			// that meant the body started with an empty string: measured
+			// `f-async = (s str) (n i64) { n = s.len-bytes() }` returned 0,
+			// and the same happened after any await inside a function that took
+			// a str parameter. Scalars escaped it only because emitSlotZeroInit
+			// skips non-owned types. Result params are not in f.Params (self is
+			// the first ResultParam), so this check cannot disturb them.
+			if !isInputParam[v] {
+				saved := c.sb
+				c.sb = &c.coroInit
+				c.emitSlotZeroInit(lt, owned, v, s)
+				c.sb = saved
+			}
 			return s
 		}
 		s := fmt.Sprintf("%%v%d.s", slotIdx)
@@ -21123,6 +21172,24 @@ func (c *codegen) emitTerm(f *Function, t *Term) error {
 			// terminator instead; EmitLLVM surfaces c.errs as zodppsnm.
 			if vT == "void" {
 				c.diag(nil, codegenTraceID, "func %s: branch condition is void (no value produced); a multi-target assignment has more targets than the callee returns - consume the option with `x: { ok -> ... }` or `?=` instead of the legacy `(T, ok bool)` pair", c.fname[c.cf])
+				return nil
+			}
+			// A non-scalar condition (str / vec / struct / array / float) is a
+			// user source error, most often a value-match whose arm conditions
+			// are string literals because the subject was omitted:
+			//
+			//   out = { 'std' -> ... }   ; wrong: no subject
+			//   out = mode: { 'std' -> ... }  ; right
+			//
+			// Without a subject the parser lowers each arm's `'std'` literal to
+			// an `if` condition, so vT is %str-long. Emitting `icmp ne %str-long
+			// %v, 0` used to fail much later inside clang with the opaque
+			// "integer constant must have integer type" and no source span.
+			// Diagnose it here instead, at the condition's own source location.
+			// Only scalars can be `icmp`-tested against 0, so this never fires
+			// on valid code; `?T` was already reduced to i1 above.
+			if !isScalarCondLT(vT) {
+				c.diag(c.condDiagInst(t.Args[0]), codegenArgTraceID, "condition must be a bool or integer, got %s; a string/struct/array cannot be used as a condition - for a value match, give it a subject (`mode: { 'a' -> ... }`), otherwise compare explicitly (`s.len() > 0`)", vT)
 				return nil
 			}
 			// Nolang booleans ride on i64 (the HIR `bool` type), but LLVM `br`

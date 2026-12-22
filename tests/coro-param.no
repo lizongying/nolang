@@ -1,0 +1,70 @@
+; coro-param.no — 協程入參跨 spawn / await 保值
+;
+; 回归：協程幀在 state 0 的零初始化曾經覆蓋 spawn 端剛寫入的入參，
+; 導致 str 參數在函式入口就是空的（i64 因零初始化跳過非 owned 型別而倖免）。
+; 本檔釘住三件事：
+;   ① str 入參在協程入口可見；
+;   ② 跨 async-yield() 與 await 子任務後仍可見；
+;   ③ 把 str 入參再傳給另一個 -async 函式（嵌套 spawn）仍可見。
+
+# test/runner
+
+; 子任務：讓出一次後回傳輸入值
+; k: 輸入值
+; r: k
+child-async = (k i64) (r i64) {
+    async-yield()
+    r = k
+}
+
+; 讀取字串長度（本身也是協程：含 yield）
+; s: 待測字串
+; r: s 的位元組長度
+len-async = (s str) (r i64) {
+    async-yield()
+    r = s.len-bytes()
+}
+
+; 過程：跨 spawn / await / 嵌套呼叫讀取入參
+; ch: 結果通道（容量 3）
+; s: 待測字串
+; k: 待測整數
+probe-into = (ch chan[i64], s str, k i64) {
+    pre = s.len-bytes()
+    v = child-async(k)
+    ch <- pre
+    ch <- s.len-bytes()
+    ch <- v
+    ch <- len-async(s)
+    ch.close()
+}
+
+; 取一筆結果（生產者已 close）
+; ch: 結果通道
+; r: 取到的值；空通道回 0
+take1 = (ch chan[i64]) (r i64) {
+    r = 0
+    <- ch: {
+        ok -> {
+            r = it
+            break
+        }
+
+        -> {
+        }
+    }
+}
+
+; ① / ② / ③：入口、跨 await、嵌套 spawn
+t-params = () {
+    ch chan[i64] = with-cap(4)
+    awy {
+        co probe-into(ch, 'abcdef', 42)
+    }
+    runner.eq(take1(ch), 6, 'str 入參在協程入口可見')
+    runner.eq(take1(ch), 6, 'str 入參跨 await 保值')
+    runner.eq(take1(ch), 42, 'i64 入參跨 await 保值')
+    runner.eq(take1(ch), 6, 'str 入參傳給嵌套 -async 函式保值')
+}
+
+t-params()

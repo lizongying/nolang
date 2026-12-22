@@ -710,7 +710,7 @@ As funções podem produzir resultados através de **parâmetros de resultado no
 A forma de definição de função em Nolang é `name = (in-params) (out-params) { body }`: o segundo  
 grupo de parênteses `(out-params)` declara os parâmetros de resultado nomeados (açúcar sintático). Atribuir-lhes valores no corpo da função  
 (tal como os parâmetros de entrada normais, são todos tipos de referência); **a variável que realmente recebe o resultado tem de ser definida no local da chamada** —  
-o nome do parâmetro de resultado na definição é apenas um marcador de posição; o LHS da chamada (ou o argumento de cauda) determina em que  
+o nome do parâmetro de resultado na definição é apenas um marcador de posição; o LHS da chamada determina em que  
 variável o resultado vai parar:
 
 ```no
@@ -724,8 +724,11 @@ fields = parse-line(line, nil)
 ; Múltiplos resultados vinculados por ordem
 a, b = swap(x, y)
 
-; Ou na forma de argumento de cauda: res é passado como argumento de saída extra
-add1(5, 3, res)
+; Quando o resultado não é necessário: descartá-lo explicitamente (`no vet` não reporta lint)
+_ = parse-line(line, nil)
+
+; Uma chamada nua também é legal (executa a função e descarta todas as saídas), mas `no vet` mostra o aviso [dscdcall]
+parse-line(line, nil)
 ```
 
 As funções em Nolang têm as seguintes características:
@@ -734,8 +737,7 @@ As funções em Nolang têm as seguintes características:
 - **Parâmetros de entrada são só de leitura**: escalares são passados por valor, tipos compostos por referência só de leitura; é proibido escrever nos parâmetros de entrada e nos seus subcampos dentro do corpo da função.
 - **Parâmetros de saída são graváveis**: o chamador pode vincular uma variável existente ao slot de saída e a função modifica diretamente essa memória; também pode não vincular, cabendo à função gerar um novo valor.
 - As variáveis dentro da função são destruídas automaticamente quando a função termina.
-- O local da chamada tem de fornecer uma variável de receção (LHS ou argumento de cauda); dizer que «a função não tem valor de retorno» é impreciso —  
-  a formulação correta é: o resultado é transmitido através de parâmetros de resultado nomeados (açúcar sintático de out-parameter) e vinculado no local da chamada.
+- **O local da chamada vincula a variável de receção pelo LHS**: `x = f(...)`, `a, b = f(...)`; quando o resultado não é necessário, escreva `_ = f(...)` para o descartar explicitamente. Uma instrução de chamada nua `f(...)` também é legal — a função executa e todos os slots de saída são descartados —, mas `no vet` emite o aviso `[dscdcall]` (trace id) para confirmar que o valor de retorno não foi perdido por engano; use `x ?= f(...)` para propagar uma option devolvida (a forma nua `?= f(...)` é um erro de compilação `[barcal01]`). Passar a variável de saída como argumento de cauda (`add1(5, 3, res)`) não é suportado (`[uea62he5]`). Dizer que «a função não tem valor de retorno» é impreciso — a formulação correta é: o resultado é transmitido através de parâmetros de resultado nomeados (açúcar sintático de out-parameter) e vinculado ou descartado no local da chamada.
 - **Regra de alias**: é permitido que uma referência de entrada só de leitura e um slot de saída apontem para o mesmo objeto. Desde que as escritas ocorram apenas na zona de saída e a entrada seja apenas lida, é legal; o compilador não efetua verificação estática de alias.
 
 ### Vincular o slot de saída diretamente a uma variável existente (evitar variáveis intermédias)
@@ -3511,6 +3513,7 @@ por isso uma função cujo valor de retorno não é option pode igualmente escre
 
 ```no
 v ?= expr
+?= expr
 ```
 
 **Semântica:**
@@ -3541,6 +3544,8 @@ handle = (x i64) {
     }
 }
 ```
+
+A **forma nua** `?= expr` sem nome de variável à esquerda descarta o `value` de `ok(value)` e continua a execução; `nil` / `err` propagam-se pelas mesmas regras de `v ?= expr`. O lado direito deve ser uma **expressão que pode falhar por si só** (`a[i]`, `x + 1`, escritas place, etc.); **uma chamada de função direta não é aceite**: `?= f()` (incluindo `?= obj.m()`, `?= (f())`) é um erro de compilação `[barcal01]` — uma chamada não falha por si só, uma option devolvida é um valor de retorno normal. Vincule-a (`x ?= f()`) ou trate-a explicitamente com match.
 
 **Os parâmetros de resultado não precisam de atribuição prévia:** o prologo da função não faz inicialização a zero, mas no `return` os parâmetros de saída não atribuídos explicitamente são preenchidos a zero automaticamente (inteiros → `0`, `str` / structs → valor zero, option → `nil`), pelo que os exemplos não escrevem o boilerplate `result = nil`, bastando a atribuição no caminho de sucesso。
 

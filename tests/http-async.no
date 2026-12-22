@@ -1,0 +1,96 @@
+; http-async.no — HTTP 非同步入口（-async 後綴）API 面測試
+;
+; 只驗證 -async 入口存在、簽名與同步版一致、能安全回傳失敗路徑；
+; 真正的網路請求與其同步版一樣需要外部伺服器，這裡不連網。
+
+; 測試 1: ping-async
+s = http.ping-async()
+{
+    s == 'pong' -> print('ok: ping-async')
+
+    -> print('fail: ping-async')
+}
+
+; 測試 2: do-async 對非法 scheme 立即回 nil
+r1 = http.do-async('GET', 'ftp://example.com/x', '')
+r1: {
+    nil -> print('ok: do-async bad scheme')
+
+    err -> print('fail: do-async bad scheme (err)')
+
+    -> print('fail: do-async bad scheme (ok)')
+}
+
+; 測試 3: do-req-async 對非法 scheme 立即回 nil
+req = http.request{}
+req.init('GET', 'ftp://example.com/x', '')
+r2 = http.do-req-async(req)
+r2: {
+    nil -> print('ok: do-req-async bad scheme')
+
+    err -> print('fail: do-req-async bad scheme (err)')
+
+    -> print('fail: do-req-async bad scheme (ok)')
+}
+
+; 測試 4: 便捷函數 -async 入口
+r3 = http.get-async('ftp://example.com/x')
+r3: {
+    nil -> print('ok: get-async bad scheme')
+
+    -> print('fail: get-async bad scheme')
+}
+r4 = http.post-async('ftp://example.com/x', 'body')
+r4: {
+    nil -> print('ok: post-async bad scheme')
+
+    -> print('fail: post-async bad scheme')
+}
+r5 = http.put-async('ftp://example.com/x', 'body')
+r5: {
+    nil -> print('ok: put-async bad scheme')
+
+    -> print('fail: put-async bad scheme')
+}
+r6 = http.delete-async('ftp://example.com/x')
+r6: {
+    nil -> print('ok: delete-async bad scheme')
+
+    -> print('fail: delete-async bad scheme')
+}
+r7 = http.patch-async('ftp://example.com/x', 'body')
+r7: {
+    nil -> print('ok: patch-async bad scheme')
+
+    -> print('fail: patch-async bad scheme')
+}
+r8 = http.get-auth-async('ftp://example.com/x', 'u', 'p')
+r8: {
+    nil -> print('ok: get-auth-async bad scheme')
+
+    -> print('fail: get-auth-async bad scheme')
+}
+r9 = http.post-auth-async('ftp://example.com/x', 'body', 'u', 'p')
+r9: {
+    nil -> print('ok: post-auth-async bad scheme')
+
+    -> print('fail: post-auth-async bad scheme')
+}
+
+; 測試 5: 檔案類入口的失敗路徑（不連網）
+{
+    http.download-async('ftp://example.com/x', '/tmp/http-async-test.bin') == false -> print('ok: download-async bad scheme')
+
+    -> print('fail: download-async bad scheme')
+}
+{
+    http.download-to-file-async('ftp://example.com/x', '/tmp/http-async-test.bin') == false -> print('ok: download-to-file-async bad scheme')
+
+    -> print('fail: download-to-file-async bad scheme')
+}
+{
+    http.upload-put-async('ftp://example.com/x', '', '/no/such/http-async-file') == false -> print('ok: upload-put-async missing file')
+
+    -> print('fail: upload-put-async missing file')
+}
+print('ok: all tests done')

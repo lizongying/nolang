@@ -1201,9 +1201,10 @@ func (l *lowerer) walk(v reflect.Value) {
 			// 仍呼叫 lowerUnwrapAssign 執行校驗（resultName 檢查、rhsDefinitelyNonOption、
 			// 型別副表推斷），但**丟棄**展開結果——不 v.Set 回寫 AST。這是 S3 的核心：
 			// 側表推斷與診斷在 walk 進行，結構展開在 H0。
-			// 限簡單變數目標（Name != nil）：下標/欄位目標（Target != nil，D9 寫入側
-			// `a[i] ?= v`）H0 尚不支援，暫時仍走原展開。
-			if l.skipSugarExpand && uas.Name != nil {
+			// 限無廣義目標（Name != nil 或裸形態 `?= expr`，Target == nil）：
+			// 下標/欄位目標（Target != nil，D9 寫入側 `a[i] ?= v`）H0 尚不支援，
+			// 暫時仍走原展開。
+			if l.skipSugarExpand && uas.Target == nil {
 				l.walk(v.Elem())
 				// 執行 lowerUnwrapAssign 以收集診斷與型別副表事實，但不回寫。
 				l.lowerUnwrapAssign(uas)
@@ -7754,8 +7755,13 @@ func (l *lowerer) lowerUnwrapAssign(uas *UnwrapAssignStatement) Statement {
 	rhs := uas.Value
 	if resultName != "" {
 		if l.rhsDefinitelyNonOption(uas.Value) {
-			l.p.saveErrorf("5l952ztl", "line %d, column %d: `?=` RHS `%s` is not an option — use `=` instead",
-				tok.Line, tok.Column, uas.String())
+			if uas.IsBare() {
+				l.p.saveErrorf("5l952ztl", "line %d, column %d: `?=` RHS `%s` is not an option — remove `?=` and write the expression on its own",
+					tok.Line, tok.Column, exprToString(uas.Value))
+			} else {
+				l.p.saveErrorf("5l952ztl", "line %d, column %d: `?=` RHS `%s` is not an option — use `=` instead",
+					tok.Line, tok.Column, uas.String())
+			}
 			return nil
 		}
 		// `h ?= .names[i].to-lower()`：option 來自**鏈根的安全索引**，不是最外層
@@ -8080,69 +8086,74 @@ func (l *lowerer) lowerUnwrapAssign(uas *UnwrapAssignStatement) Statement {
 	// -> { v = okValue }（wildcard / ok 臂：r 已在 match 前寫入 __unwrap_N，
 	// 此處僅把內部值解箱給 v）。一般 okValue 就是 `it`；鏈式 RHS 則是
 	// `it.method(...)`。欄位/索引目標改用 AssignExpression（target = okValue）。
-	var okArm Statement
-	if uas.Target != nil {
-		okArm = &ExpressionStatement{
-			Token: tok,
-			Expression: &AssignExpression{
+	// 裸形態 `?= expr`（Name/Target 皆 nil）沒有目標：ok 臂直接留空，僅求值
+	// 並讓 nil/err 上拋。
+	var okStmts []Statement
+	if !uas.IsBare() {
+		var okArm Statement
+		if uas.Target != nil {
+			okArm = &ExpressionStatement{
 				Token: tok,
-				Left:  uas.Target,
-				Value: okValue,
-			},
-		}
-	} else if uas.Name != nil && uas.Name.Value != resultName {
-		// 非結果參數目標（v != result）：v 已在 match 前預宣告（見下方 stmts 組裝），
-		// 此處僅賦值 `v = okValue`（AssignExpression 寫入預宣告的 slot）。若用 LetStatement
-		// 會把 v 定義成臂內局部，臂外 `r = v` 讀不到 ⇒ MIR "move src slot"（bug #85 鄰域）。
-		okArm = &ExpressionStatement{
-			Token: tok,
-			Expression: &AssignExpression{
+				Expression: &AssignExpression{
+					Token: tok,
+					Left:  uas.Target,
+					Value: okValue,
+				},
+			}
+		} else if uas.Name != nil && uas.Name.Value != resultName {
+			// 非結果參數目標（v != result）：v 已在 match 前預宣告（見下方 stmts 組裝），
+			// 此處僅賦值 `v = okValue`（AssignExpression 寫入預宣告的 slot）。若用 LetStatement
+			// 會把 v 定義成臂內局部，臂外 `r = v` 讀不到 ⇒ MIR "move src slot"（bug #85 鄰域）。
+			okArm = &ExpressionStatement{
 				Token: tok,
-				Left:  uas.Name,
-				Value: okValue,
-			},
-		}
-	} else {
-		// 結果參數目標（`r ?= …`）：r 是 out-param，寫回它自己的槽。
-		//
-		// 形式必須是「賦值 + 顯式 ok(...)」，不能是帶載荷型別標註的 let
-		// （2026-12-05 修的靜默錯值）：那條 let 在 MIR 裡等於「把結果參數當
-		// 就地構造的載荷槽」（shadowedResults），MIR 會在**每個**函式出口
-		// 補一次 `r = ok(payload)`。一旦這條 `?=` 位於條件塊 / 迴圈內而未
-		// 執行，該出口讀到的是從未定義的載荷值 ⇒ `ok(0)`（實測
-		// `json.pool.get-key` 未命中回 ok(0) 而非 nil，10 個 std 測試檔轉紅）。
-		// 顯式 `ok(...)` 讓 RHS 型別就是 `?T`，走一般的「整值寫入 out-param」
-		// 路徑，三條臂各自把自己那份寫進去，不再依賴出口回寫。
-		var okVal Expression = okValue
-		if lhsType == "" || !ty.IsOptionRaw(lhsType) {
-			// okValue 是載荷（`it` 或鏈式 `it.method(...)` 的回傳值），
-			// 需要自己補上 ok 包裝；lhsType 已是 option（鏈式 RHS 回傳 ?T）
-			// 時直接整值寫入。
-			okVal = &CallExpression{
-				Token:     tok,
-				Function:  &Identifier{Token: tok, Value: "ok"},
-				Arguments: []Expression{okValue},
+				Expression: &AssignExpression{
+					Token: tok,
+					Left:  uas.Name,
+					Value: okValue,
+				},
+			}
+		} else {
+			// 結果參數目標（`r ?= …`）：r 是 out-param，寫回它自己的槽。
+			//
+			// 形式必須是「賦值 + 顯式 ok(...)」，不能是帶載荷型別標註的 let
+			// （2026-12-05 修的靜默錯值）：那條 let 在 MIR 裡等於「把結果參數當
+			// 就地構造的載荷槽」（shadowedResults），MIR 會在**每個**函式出口
+			// 補一次 `r = ok(payload)`。一旦這條 `?=` 位於條件塊 / 迴圈內而未
+			// 執行，該出口讀到的是從未定義的載荷值 ⇒ `ok(0)`（實測
+			// `json.pool.get-key` 未命中回 ok(0) 而非 nil，10 個 std 測試檔轉紅）。
+			// 顯式 `ok(...)` 讓 RHS 型別就是 `?T`，走一般的「整值寫入 out-param」
+			// 路徑，三條臂各自把自己那份寫進去，不再依賴出口回寫。
+			var okVal Expression = okValue
+			if lhsType == "" || !ty.IsOptionRaw(lhsType) {
+				// okValue 是載荷（`it` 或鏈式 `it.method(...)` 的回傳值），
+				// 需要自己補上 ok 包裝；lhsType 已是 option（鏈式 RHS 回傳 ?T）
+				// 時直接整值寫入。
+				okVal = &CallExpression{
+					Token:     tok,
+					Function:  &Identifier{Token: tok, Value: "ok"},
+					Arguments: []Expression{okValue},
+				}
+			}
+			okArm = &ExpressionStatement{
+				Token: tok,
+				Expression: &AssignExpression{
+					Token: tok,
+					Left:  uas.Name,
+					Value: okVal,
+				},
 			}
 		}
-		okArm = &ExpressionStatement{
-			Token: tok,
-			Expression: &AssignExpression{
-				Token: tok,
-				Left:  uas.Name,
-				Value: okVal,
-			},
-		}
-	}
-	okStmts := []Statement{okArm}
-	if resultName == "" {
-		// 無 result param（理論上不會發生，lowerUnwrapAssign 已報錯）：
-		// 僅解箱給 v。
-		okStmts = []Statement{
-			&LetStatement{
-				Token: tok,
-				Name:  uas.Name,
-				Value: itIdent,
-			},
+		okStmts = []Statement{okArm}
+		if resultName == "" {
+			// 無 result param（理論上不會發生，lowerUnwrapAssign 已報錯）：
+			// 僅解箱給 v。
+			okStmts = []Statement{
+				&LetStatement{
+					Token: tok,
+					Name:  uas.Name,
+					Value: itIdent,
+				},
+			}
 		}
 	}
 	okBody := &BlockStatement{
@@ -8150,10 +8161,11 @@ func (l *lowerer) lowerUnwrapAssign(uas *UnwrapAssignStatement) Statement {
 		Statements: okStmts,
 	}
 	arms = append(arms, MatchArm{
-		IsWildcard:  true,
-		Body:        okBody,
-		IsBlockBody: true,
-		Pos:         posFromToken(tok),
+		IsWildcard:    true,
+		Body:          okBody,
+		IsBlockBody:   true,
+		Pos:           posFromToken(tok),
+		SkipItBinding: uas.IsBare(),
 	})
 
 	// Build SurfaceMatch and desugar it.

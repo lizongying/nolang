@@ -643,6 +643,14 @@ resp.parse-headers()
 val = resp.get-header(name)                  ; Look up a header value (?str)
 ```
 
+Every I/O entry point has an `-async` variant with the same signature (`get-async`,
+`post-async`, `put-async`, `delete-async`, `patch-async`, `do-async`, `do-req-async`,
+`get-auth-async`, `post-auth-async`, `download-async`, `upload-put-async`,
+`download-to-file-async`, `ping-async`). A bare call is compiled into a task
+(`OpRun` + immediate await) and can share the scheduler with `co` coroutine groups.
+Underneath they use non-blocking `send-nb` / `recv-nb` and call `async-yield()` on
+would-block, so other coroutines keep running while the response is pending.
+
 ### net/http2 — HTTP/2.0 Client (RFC 7540)
 
 Supports HTTP/2 frame parsing and connection management, supporting h2c prior knowledge mode:
