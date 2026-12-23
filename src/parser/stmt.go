@@ -80,6 +80,21 @@ func (p *Parser) parseStatement() Statement {
 		// `<- ch: { ok -> ... }` — 接收迴圈並丟棄迴圈變數（body 直接是 match 臂）
 		return p.parseChanRecvSugar()
 	case lexer.IDENT, lexer.TRUE, lexer.FALSE, lexer.NIL, lexer.MATCH, lexer.UNDERSCORE:
+		// `th` 与 `pr` 同样是**上下文关键字**：语句开头 + `th f(...)` / `th { ... }`
+		// 形状才按 OS 线程 spawn 解析；其余位置的 `th`（`th = kk.kind`、
+		// `th.to-str()`、`'th'`）仍是普通标识符。自举 compiler/src/h2m.no 就有
+		// `th = kk.kind`，故绝不能把 `th` 变成词法关键字。
+		if p.currentToken.Type == lexer.IDENT && p.currentToken.Literal == "th" &&
+			(p.peekToken.Type == lexer.LBRACE ||
+				(p.peekToken.Type == lexer.IDENT &&
+					(p.look(0).Type == lexer.LPAREN || p.look(0).Type == lexer.DOT ||
+						p.look(0).Type == lexer.LBRACE))) {
+			tok := p.currentToken
+			return &ExpressionStatement{
+				Token:      tok,
+				Expression: p.parseCoOrThreadSpawn(true),
+			}
+		}
 		// `pr` 是**上下文关键字**：只有在语句开头、且形状是「调用」或「块」时才
 		// 按子进程启动解析（`pr worker(ep)` / `pr { ... }`）。其余位置的 `pr`
 		//（`pr = 0`、`x * pr`、`pr.to-str()`）仍是普通变量 —— std/tests 里就有
@@ -1517,8 +1532,13 @@ func (p *Parser) parseLetStatement() Statement {
 	// `x = co f()` — `co` 不是值，賦值右側沒有東西可綁。atStatementStart 在
 	// 同一行時已經攔下，這裡補的是「co 在下一行」的寫法（`x =\n    co f()`）。
 	if co, ok := stmt.Value.(*CoExpression); ok {
-		p.errorf(co.Token, "c0nostmt", "E_CO_NOT_STATEMENT",
-			"'co' spawns a procedure and produces no value; it must stand alone as a statement")
+		if co.IsThread {
+			p.errorf(co.Token, "thnostmt", "E_CO_NOT_STATEMENT",
+				"'th' spawns a procedure and produces no value; it must stand alone as a statement")
+		} else {
+			p.errorf(co.Token, "c0nostmt", "E_CO_NOT_STATEMENT",
+				"'co' spawns a procedure and produces no value; it must stand alone as a statement")
+		}
 	}
 	p.ctx.pop()
 

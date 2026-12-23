@@ -365,8 +365,8 @@ do = (method str, url str, body str) (resp ?response) {
             ok2 = tls-c.connect(host, port)
             ! ok2 -> {
 
-                ; 純 nolang TLS 目前不可用：顯式回報錯誤，避免靜默回傳 nil 掩蓋原因
-                resp = err('tls handshake failed: pure nolang TLS unavailable')
+                ; TLS 握手失敗：回報帶主機名的錯誤，避免靜默回傳 nil 掩蓋原因
+                resp = err('tls connect failed: ' - host)
                 return
             }
         }
@@ -409,7 +409,7 @@ do = (method str, url str, body str) (resp ?response) {
 
                 -> {
                     tls-c.close()
-                    resp = err('tls send failed: pure nolang TLS unavailable')
+                    resp = err('tls send failed: ' - host)
                     return
                 }
             }
@@ -447,7 +447,7 @@ do = (method str, url str, body str) (resp ?response) {
     }
     total == 0 -> {
         use-tls -> {
-            resp = err('tls recv failed: pure nolang TLS unavailable')
+            resp = err('tls recv failed: ' - host)
             return
         }
         return
@@ -598,8 +598,8 @@ do-req = (req request) (resp ?response) {
             ok2 = tls-c.connect(host, port)
             ! ok2 -> {
 
-                ; 純 nolang TLS 目前不可用：顯式回報錯誤，避免靜默回傳 nil 掩蓋原因
-                resp = err('tls handshake failed: pure nolang TLS unavailable')
+                ; TLS 握手失敗：回報帶主機名的錯誤，避免靜默回傳 nil 掩蓋原因
+                resp = err('tls connect failed: ' - host)
                 return
             }
         }
@@ -660,7 +660,7 @@ do-req = (req request) (resp ?response) {
 
                 -> {
                     tls-c.close()
-                    resp = err('tls send failed: pure nolang TLS unavailable')
+                    resp = err('tls send failed: ' - host)
                     return
                 }
             }
@@ -695,7 +695,7 @@ do-req = (req request) (resp ?response) {
     }
     total == 0 -> {
         use-tls -> {
-            resp = err('tls recv failed: pure nolang TLS unavailable')
+            resp = err('tls recv failed: ' - host)
             return
         }
         return
@@ -1986,8 +1986,8 @@ do-async = (method str, url str, body str) (resp ?response) {
             ok2 = tls-c.connect(host, port)
             ! ok2 -> {
 
-                ; 純 nolang TLS 目前不可用：顯式回報錯誤，避免靜默回傳 nil 掩蓋原因
-                resp = err('tls handshake failed: pure nolang TLS unavailable')
+                ; TLS 握手失敗：回報帶主機名的錯誤，避免靜默回傳 nil 掩蓋原因
+                resp = err('tls connect failed: ' - host)
                 return
             }
         }
@@ -2030,7 +2030,7 @@ do-async = (method str, url str, body str) (resp ?response) {
 
                 -> {
                     tls-c.close()
-                    resp = err('tls send failed: pure nolang TLS unavailable')
+                    resp = err('tls send failed: ' - host)
                     return
                 }
             }
@@ -2066,7 +2066,7 @@ do-async = (method str, url str, body str) (resp ?response) {
     }
     total == 0 -> {
         use-tls -> {
-            resp = err('tls recv failed: pure nolang TLS unavailable')
+            resp = err('tls recv failed: ' - host)
             return
         }
         return
@@ -2217,8 +2217,8 @@ do-req-async = (req request) (resp ?response) {
             ok2 = tls-c.connect(host, port)
             ! ok2 -> {
 
-                ; 純 nolang TLS 目前不可用：顯式回報錯誤，避免靜默回傳 nil 掩蓋原因
-                resp = err('tls handshake failed: pure nolang TLS unavailable')
+                ; TLS 握手失敗：回報帶主機名的錯誤，避免靜默回傳 nil 掩蓋原因
+                resp = err('tls connect failed: ' - host)
                 return
             }
         }
@@ -2279,7 +2279,7 @@ do-req-async = (req request) (resp ?response) {
 
                 -> {
                     tls-c.close()
-                    resp = err('tls send failed: pure nolang TLS unavailable')
+                    resp = err('tls send failed: ' - host)
                     return
                 }
             }
@@ -2314,7 +2314,7 @@ do-req-async = (req request) (resp ?response) {
     }
     total == 0 -> {
         use-tls -> {
-            resp = err('tls recv failed: pure nolang TLS unavailable')
+            resp = err('tls recv failed: ' - host)
             return
         }
         return

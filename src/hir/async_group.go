@@ -409,7 +409,16 @@ func (g *groupRewriter) desugarFlowArmSpawns(blockID int32) bool {
 		}
 		name := g.freshName()
 		runBinding := g.spawn(ref.stmt, ref.call, name)
-		push := g.callWithHandle("__join-push", runBinding, ref.stmt)
+		// `th` 的 handle 是 pthread_t，由专门的线程 join-set 在组尾
+		// pthread_join；绝不能塞进协程 join-set（__join-leave 会把它当
+		// task handle 去 drain/retire，触发 deadlock 或 use-after-free）。
+		pushName := "__join-push"
+		if let := g.p.Node(runBinding); let != nil {
+			if run := g.p.Node(let.First); run != nil && run.Flags&FlagThreadRun != 0 {
+				pushName = "__thread-join-push"
+			}
+		}
+		push := g.callWithHandle(pushName, runBinding, ref.stmt)
 		kids := g.p.Children(parent)
 		replaced := make([]int32, 0, len(kids)+1)
 		for _, kid := range kids {
@@ -520,14 +529,23 @@ func (g *groupRewriter) spawn(stmtID, call int32, name string) int32 {
 	if s.Kind == KLet && g.p.Str(s.S) != "" {
 		name = g.p.Str(s.S)
 	}
+	isThread := g.p.Node(call) != nil && g.p.Node(call).Flags&FlagThreadCall != 0
 	run := g.p.add(Node{Kind: KRun, First: call, Line: s.Line, Col: s.Col})
-	// The binding holds an opaque handle, never a result: `co` produces no
-	// value, so no result type is carried anywhere.
+	if isThread {
+		g.p.Nodes[run].Flags |= FlagThreadRun
+		// `#{timeout = ms}` 走 spawn 参数传给新线程（线程入口在调用用户函数前
+		// 写 TLS deadline），不能像 co 那样在父侧写 handle 字段。
+		if s.Val > 0 {
+			g.p.Nodes[run].Val = s.Val
+		}
+	}
+	// The binding holds an opaque handle, never a result: `co` / `th` produces
+	// no value, so no result type is carried anywhere.
 	handle := g.p.add(Node{Kind: KLet, S: g.p.intern(name), First: run, Line: s.Line, Col: s.Col})
 	// timeout 来自 `co` 语句上的 `#{timeout = ms}` 行注解（KLet.Val）
 	// （tohir 放在 KLet 的 Val 上）。记在 handle 上，由插入点紧跟绑定发射
-	// `__set-timeout`。
-	if s.Val > 0 {
+	// `__set-timeout`。`th` 走 KRun.Val，不需要这条合成调用。
+	if s.Val > 0 && !isThread {
 		g.timeout[handle] = s.Val
 	}
 	return handle
@@ -569,6 +587,11 @@ func (g *groupRewriter) awaitAt(handleID int32, at int32) int32 {
 	name := g.p.Str(g.p.Nodes[handleID].S)
 	h := g.p.add(Node{Kind: KIdent, S: g.p.intern(name), Line: line, Col: col})
 	awy := g.p.add(Node{Kind: KAwait, First: h, Line: line, Col: col})
+	if bind := g.p.Node(handleID); bind != nil {
+		if run := g.p.Node(bind.First); run != nil && run.Flags&FlagThreadRun != 0 {
+			g.p.Nodes[awy].Flags |= FlagThreadAwait
+		}
+	}
 	return g.p.add(Node{Kind: KExprStmt, First: awy, Line: line, Col: col})
 }
 
@@ -603,11 +626,15 @@ func (g *groupRewriter) spawnable(stmt *Node) int32 {
 	return call
 }
 
-// isAsyncCall reports whether the callee is spelled `-async`, the SAME rule
-// hir2mir uses to decide a bare call lowers to OpRun. Two layers, one
-// predicate: if they ever disagreed, a call would be spawned by one and awaited
-// by the other.
+// isAsyncCall reports whether the call is a spawn: either a `th` call
+// (FlagThreadCall) or a callee spelled `-async`, the SAME rule hir2mir uses to
+// decide a bare call lowers to OpRun / OpThreadRun. Two layers, one predicate:
+// if they ever disagreed, a call would be spawned by one and awaited by the
+// other.
 func (g *groupRewriter) isAsyncCall(call *Node) bool {
+	if call.Flags&FlagThreadCall != 0 {
+		return true
+	}
 	for _, c := range g.p.Children(call.Id) {
 		slot := g.p.Node(c)
 		if slot == nil || slot.Kind != KSlot || g.p.Str(slot.S) != "fn" {
@@ -746,6 +773,9 @@ func MonomorphizeGo(p *Package) int {
 	// have `-async` variants because they are launched as tasks.
 	asyncColored := map[string]bool{}
 	for _, callID := range p.GoSpawns {
+		if cn := p.Node(callID); cn != nil && cn.Flags&FlagThreadCall != 0 {
+			continue // `th` runs the plain function on a real OS thread
+		}
 		if f := calleeName(p, callID); f != "" {
 			asyncColored[f] = true
 		}
@@ -820,6 +850,9 @@ func MonomorphizeGo(p *Package) int {
 	// Rewrite every `go` spawn's callee from the uncolored name to its
 	// `-async` monomorph.
 	for _, callID := range p.GoSpawns {
+		if cn := p.Node(callID); cn != nil && cn.Flags&FlagThreadCall != 0 {
+			continue
+		}
 		f := calleeName(p, callID)
 		if f != "" && asyncColored[f] {
 			setCallee(p, callID, f+"-async")

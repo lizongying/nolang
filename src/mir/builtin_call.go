@@ -1222,6 +1222,8 @@ func (c *codegen) emitBuiltinForward(f *Function, inst *Inst, bm *builtin.Builti
 		return c.emitJoinEnter()
 	case "join-push":
 		return c.emitJoinPush(inst)
+	case "thread-join-push":
+		return c.emitThreadJoinPush(inst)
 	case "join-leave":
 		return c.emitJoinLeave()
 	case "write-file":
@@ -1615,6 +1617,14 @@ func (c *codegen) emitJoinEnter() error {
 }
 
 func (c *codegen) emitJoinPush(inst *Inst) error {
+	return c.emitJoinPushTo(inst, "nolang_join_push")
+}
+
+func (c *codegen) emitThreadJoinPush(inst *Inst) error {
+	return c.emitJoinPushTo(inst, "nolang_thjoin_push")
+}
+
+func (c *codegen) emitJoinPushTo(inst *Inst, runtimeName string) error {
 	if len(inst.Args) < 1 {
 		return i18n.Errorf("k7m2q9xa", "__join-push: missing task handle")
 	}
@@ -1630,11 +1640,11 @@ func (c *codegen) emitJoinPush(inst *Inst) error {
 	default:
 		// Handles are opaque i64 by construction. Anything else means a
 		// mismatch between the HIR pass and the lowerer; fail loudly instead
-		// of emitting `call void @nolang_join_push(i64 <i32 value>)`, which
+		// of emitting `call void @<runtime>(i64 <i32 value>)`, which
 		// LLVM would reject with an opaque diagnostic far from the cause.
 		return c.failAbort(inst, codegenTraceID, "__join-push: unsupported handle type %s", lt)
 	}
-	c.sb.WriteString(fmt.Sprintf("  call void @nolang_join_push(i64 %s)\n", h64))
+	c.sb.WriteString(fmt.Sprintf("  call void @%s(i64 %s)\n", runtimeName, h64))
 	return nil
 }
 

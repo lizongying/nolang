@@ -1358,13 +1358,25 @@ func (c *hirConv) exprNode(e Expression) int32 {
 		// call sits inside a coroutine group, lets DesugarAsyncGroups spawn it.
 		// The call node id is recorded in c.goSpawns so the pass can find it.
 		//
-		// `co { ... }` (closure form) has no callee yet: the block is lifted
-		// into a synthesized top-level function first (see coClosure).
+		// `th` shares this node but marks the call with FlagThreadCall and does
+		// NOT enter goSpawns: it runs on a real OS thread with its own native
+		// stack, so no `-async` coroutine clone is created.
+		//
+		// `co { ... }` / `th { ... }` (closure form) has no callee yet: the
+		// block is lifted into a synthesized top-level function first (see
+		// coClosure).
+		var callID int32
 		if fl, ok := e.Call.(*FunctionLiteral); ok {
-			return c.coClosure(fl, line, col)
+			callID = c.coClosure(fl, line, col)
+		} else {
+			callID = c.expr(e.Call)
+			if !e.IsThread {
+				c.goSpawns = append(c.goSpawns, callID)
+			}
 		}
-		callID := c.expr(e.Call)
-		c.goSpawns = append(c.goSpawns, callID)
+		if e.IsThread && callID != hir.NoID {
+			c.b.SetFlag(callID, hir.FlagThreadCall)
+		}
 		return callID
 
 	case *GroupedExpression:

@@ -1,0 +1,161 @@
+; thread-basic.no — `th` 真 OS 线程（pthread）端到端验收
+;
+; 运行：no test tests/thread-basic.no
+;
+; `th` 与 `co` / `pr` 一样是上下文关键字，只有两种匿名形态：
+;
+;   th f(args)    在独立 OS 线程上跑普通过程（同进程、共享内存、原生栈）
+;   th { ... }    把块提成一个零参过程再起线程
+;
+; 两者都只能写在 `awy { ... }` 组内，不产生返回值，结果走通道；组尾 join
+; 所有线程后才继续。本档覆盖：调用形态、块形态、spawn 边界的堆参数所有权、
+; 与 co 混跑、组尾 join、it.id() 组内共用序号、#{timeout} + it.cancelled()，
+; 以及 `th` 作为普通标识符时不与关键字冲突。
+
+# test/runner
+# std/time
+
+; 两数相加（显式解包 ?i64，供全文复用；`x = x + 1` 得到 ?i64，不能直接赋给 i64）
+; a: 左加数
+; b: 右加数
+; r: a + b；溢位时回 0
+add = (a i64, b i64) (r i64) {
+    s = a + b
+    r = s: {
+        ok -> it
+
+        -> 0
+    }
+}
+
+; 把一个 i64 送回通道。
+; ch: 结果通道
+; v: 值
+put1 = (ch chan[i64], v i64) {
+    ch <- v
+}
+
+; 把字符串长度送回通道。用 str 参数验证 spawn 边界深拷贝：
+; 调用方在 spawn 之后立刻改写 s，线程仍须看到旧串。
+; ch: 结果通道
+; s: 输入串
+str-len-into = (ch chan[i64], s str) {
+    ch <- s.len-bytes()
+}
+
+; 取通道首个值（通道已关闭）。
+; ch: 结果通道
+; r: 取到的值；空通道回 0
+take1 = (ch chan[i64]) (r i64) {
+    r = 0
+    <- ch: {
+        ok -> r = it
+
+        -> {
+        }
+    }
+}
+
+; ① 调用形态 + str 参数深拷贝（spawn 边界）
+t-call-arg-copy = () {
+    ch chan[i64] = with-cap(2)
+    s = 'AAAAAAAAAAAAAAAAAAAAAAAA'
+    awy {
+        th str-len-into(ch, s)
+    }
+    s = 'B'
+    ch.close()
+    n = take1(ch)
+    runner.eq(n, 24, 'th: str arg copied at spawn boundary')
+}
+
+; ② 块形态 + it.id()（与 co / pr 共用组内序号）
+; 三个任务各走独立通道，避免并发发送顺序不定影响断言。
+t-block-and-it-id = () {
+    ca chan[i64] = with-cap(1)
+    cb chan[i64] = with-cap(1)
+    cc chan[i64] = with-cap(1)
+    awy {
+        th {
+            ca <- it.id()
+        }
+        co {
+            cb <- it.id()
+        }
+        th {
+            cc <- it.id()
+        }
+    }
+    ca.close()
+    cb.close()
+    cc.close()
+    a = take1(ca)
+    b = take1(cb)
+    c = take1(cc)
+    runner.eq(a, 1, 'th: block it.id() = 1')
+    runner.eq(b, 2, 'th: co it.id() = 2')
+    runner.eq(c, 3, 'th: block it.id() = 3')
+}
+
+; ③ 组尾 join：12 条 th 全部落地后才继续，通道必有 12 笔
+t-join-at-group-tail = () {
+    ch chan[i64] = with-cap(16)
+    awy {
+        i <- [0..12): {
+            th put1(ch, i)
+        }
+    }
+    ch.close()
+    sum = 0
+    cnt = 0
+    <- ch: {
+        ok -> {
+            sum = add(sum, it)
+            cnt = add(cnt, 1)
+        }
+
+        -> {
+        }
+    }
+    runner.eq(cnt, 12, 'th: all 12 threads joined')
+    runner.eq(sum, 66, 'th: all 12 values delivered')
+}
+
+; ④ #{timeout} + it.cancelled()：新线程有独立的 TLS deadline
+t-timeout = () {
+    ch chan[i64] = with-cap(2)
+    awy {
+
+        #{timeout=40}
+        th {
+            seen = 0
+            i <- [0..80): {
+                it.cancelled() -> {
+                    seen = 1
+                }
+                seen == 0 -> time.sleep-ms(5)
+            }
+            ch <- seen
+        }
+    }
+    ch.close()
+    seen = take1(ch)
+    runner.eq(seen, 1, 'th: #{timeout} observed via it.cancelled()')
+}
+
+; ⑤ `th` 仍是普通标识符（自举 compiler/src/h2m.no 里有 `th = kk.kind`）
+t-th-as-identifier = () {
+    th = 41
+    runner.eq(th, 41, 'th: ordinary identifier kept')
+}
+
+t-call-arg-copy()
+t-block-and-it-id()
+t-join-at-group-tail()
+t-timeout()
+t-th-as-identifier()
+
+runner.summary()
+fails = runner.failed-count()
+fails > 0 -> exit(1)
+exit(0)

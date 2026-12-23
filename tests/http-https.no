@@ -1,0 +1,80 @@
+; http-https.no — HTTPS 端到端（本機 std TLS 伺服器）
+;
+; 回歸：
+;   ① http 曾把 https 分支寫死成「pure nolang TLS unavailable」，即使
+;      tls.conn.connect/send/recv 已可用也不會走通；
+;   ② tls.conn.send / tls.server-conn.send 曾把整段明文塞進單筆記錄，
+;      超過 2^14 就產生非法記錄、對端斷線（大檔 HTTPS 失敗）。
+;
+; 本檔用 tls.https-serve-once 在子進程起本機 HTTPS 伺服器，父進程分別走
+; 同步與 -async 入口，回應體 40000 位元組（跨多筆 TLS 記錄）。
+
+# test/runner
+# std/process
+
+; 造一段跨多筆 TLS 記錄的回應體（> 2^14 明文）
+; n: 位元組數
+; body: 由循環字符填滿的字串
+mk-body = (n i64) (body str) {
+    body = with-cap(n)
+    i <- [0..n): {
+        body.push("a")
+    }
+}
+
+; 伺服器回應體必須是模組級常量：fork 子的 `https-serve-once` 若直接收到
+; 呼叫端函式的 str 參數，實測會卡在握手/傳送（與本檔要釘的兩個回歸無關，
+; 是 fork + 字串參數的獨立問題），用全局值可穩定複現 TLS 記錄拆分路徑。
+BODY = mk-body(40000)
+
+; 一次 HTTPS 請求-回應
+; port: 本機監聽埠
+; want-async: true=走 http.get-async，false=走 http.get
+roundtrip = (port i64, want-async bool) {
+    listen-fd = net.net-listen('127.0.0.1', port)
+    listen-fd < 0 -> {
+        runner.is-true(false, 'https: listen 成功')
+        return
+    }
+    pid = process.process-fork()
+    pid < 0 -> {
+        fs.close(listen-fd)
+        runner.is-true(false, 'https: fork 成功')
+        return
+    }
+    pid == 0 -> {
+        code = 1
+        ok-srv = tls.https-serve-once(listen-fd, 200, BODY)
+        ok-srv -> code = 0
+        exit(code)
+    }
+
+    ; 子進程持有監聽 fd；父側關掉自己那份，子進程若早退會立刻 ECONNREFUSED
+    fs.close(listen-fd)
+
+    ; 注意：不要寫 '...:{port}/' —— 參數在格式插值裡實測會丟值，
+    ; 拼出 https://127.0.0.1:/ 而連不上（與本檔回歸無關的獨立缺陷）。
+    url = 'https://127.0.0.1:' - port.to-str() - '/'
+    resp ?http.response
+    {
+        want-async -> resp = http.get-async(url)
+
+        -> resp = http.get(url)
+    }
+    resp: {
+        ok -> runner.is-true(it.status-code == 200 && it.body == BODY, 'https: 回應正確')
+
+        nil -> runner.is-true(false, 'https: 回 nil')
+
+        err -> runner.is-true(false, 'https: 回 err')
+    }
+    code = process.process-waitpid(pid, 0)
+    runner.eq(code, 0, 'https: 伺服器正常退出')
+}
+
+t-https-local = () {
+    roundtrip(18768, false)
+    roundtrip(18769, true)
+}
+
+t-https-local()

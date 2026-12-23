@@ -1746,6 +1746,11 @@ func (ie *InfixExpression) EndPos() lexer.Position {
 // 它仍然不进 spawn 的句柄绑定：句柄由降糖另起合成名（`__agN`）。
 type CoExpression struct {
 	Token lexer.Token
+	// IsThread 标记 `th` 多线程 spawn（`th f(...)` / `th { ... }`）。
+	// 与 `co` 共用本节点与两形语法，仅执行边界不同：`co` 是同进程协作式
+	// 无栈协程（`-async` 克隆 + 协作调度器），`th` 是同进程 OS 线程
+	// （pthread，共享内存、组尾 join）。两者都只在 `awy { ... }` 组内合法。
+	IsThread bool
 	// Name 是已禁用的具名 `co <name> ...` 名字位；parser 报错时不清掉它，
 	// 便于内部测试继续钉死路径，不进 spawn 句柄绑定。
 	Name *Identifier

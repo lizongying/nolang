@@ -86,6 +86,17 @@ func init() {
 		Doc:          "internal: drain + retire all handles in the current join-set frame",
 		ForwardFunc:  "join-leave",
 	})
+	// `__thread-join-push(h)`: `th` handles are pthread_t values, not coroutine
+	// task handles. DesugarAsyncGroups emits this for `th` spawns inside
+	// control-flow arms; __join-leave joins them with pthread_join instead of
+	// draining them as coroutine tasks.
+	BuiltinMethodList = append(BuiltinMethodList, BuiltinMethod{
+		ReceiverType: ReceiverGlobal,
+		MethodName:   "__thread-join-push",
+		Params:       []parser.Type{&parser.PointerType{Type: parser.TypeI8}},
+		Doc:          "internal: record an OS thread handle for pthread_join at the group tail",
+		ForwardFunc:  "thread-join-push",
+	})
 
 	// __set-timeout(h, ms): compiler-internal. DesugarAsyncGroups emits it right
 	// after a `co` spawn whose statement carried `#{timeout = <ms>}`, so the

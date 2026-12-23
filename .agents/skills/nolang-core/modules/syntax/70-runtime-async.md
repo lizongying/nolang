@@ -2,18 +2,22 @@
 
 > 视图切分自原 `nolang-syntax/SKILL.md`，正文未改写；索引与加载判据见 [`../m10-syntax.md`](../m10-syntax.md)。
 
-### Coroutine groups: `awy { ... }` + anonymous `co`
+### Concurrency groups: `awy { ... }` + anonymous `co` / `pr` / `th`
 
-`awy { ... }` is the only construct that opens a coroutine group. Inside it,
-**exactly two anonymous shapes are allowed** (2026-12-10):
+`awy { ... }` is the only construct that opens a concurrency group. Inside it,
+three anonymous spawn shapes are available, each with **two forms** (call / block):
 
 ```no
-co worker(ch, 1)     ; spawn an existing function
-co { ch <- 7 }       ; spawn an inline block
+co worker(ch, 1)     ; same-process cooperative coroutine (-async clone)
+co { ch <- 7 }       ; inline coroutine
+pr worker(ep, 1)     ; separate OS process (fork + ipc)
+pr { ... }           ; inline child process
+th worker(ch, 1)     ; real OS thread (pthread, shared memory, native stack)
+th { ch <- 7 }       ; inline OS thread
 ```
 
-`co` has **no result value** and **no user-visible name**. Tasks exchange results
-or control through channels (`chan[T]` / `ipc` for cross-process):
+`co` / `pr` / `th` have **no result value** and **no user-visible name**. Tasks
+exchange results or control through channels (`chan[T]` / `ipc` for cross-process):
 
 ```no
 worker = (out chan[i64], n i64) {
@@ -30,20 +34,31 @@ t = () {
 }
 ```
 
-- 🔴 `co <name> ...` is **disabled** (`c0nm1a1a`). Do not bind a task to a
-  config by name; pass the result through a channel. The `coroutine(...)` config
-  struct was **deleted** (the old spelling is now an undefined identifier).
+- 🔴 `co <name> ...` / `th <name> ...` are **disabled** (`c0nm1a1a` / `thfrm1aa`).
+  Do not bind a task to a config by name; pass the result through a channel. The
+  `coroutine(...)` config struct was **deleted** (the old spelling is now an
+  undefined identifier). `th f(...)` targeting a function that declares a return
+  value is `thretval`; `co` uses `c0retval`.
+- **`th` is a real OS thread** (pthread): same address space, native stack,
+  group-tail `pthread_join`. Unlike `co`, its target is NOT monomorphized into
+  `-async` and has no coroutine state machine. `chan[T]` is spinlock-protected
+  when a module uses `th`, so `co` and `th` can share a channel. `th` is a
+  contextual keyword (statement-start only), so existing `th` identifiers keep
+  working; outside `awy` it is `thgrp1aa`, non-call/non-block is `thnotcal`.
+  End-to-end coverage: `tests/thread-basic.no`.
 - **Per-task timeout**: `#{timeout = <ms>}` is a line annotation placed directly
-  above a `co` or `pr` statement. It writes a deadline at that spawn only; the
-  task observes expiry at its own `it.cancelled()` check point (`it` is the
+  above a `co`, `pr` or `th` statement. It writes a deadline at that spawn only;
+  the task observes expiry at its own `it.cancelled()` check point (`it` is the
   in-group task context, same layer as `it.id()`; equivalent to
   `async.cancelled()`). Cooperative, not preemptive — the compiler never
   force-cancels or wakes a parked task. Omitting it (or `0`) means no deadline.
   `co` stores the deadline on the task handle; `pr` forks a process and stores it
-  in the child's process-local global (the parent only has a pid). Same surface
-  semantics, different storage.
+  in the child's process-local global (the parent only has a pid); `th` stores it
+  in the thread's TLS process-deadline slot. Same surface semantics, different
+  storage. `it.id()` numbers `co` / `pr` / `th` tasks with one shared counter.
 - `run` is no longer a keyword; `awy <handle>` is gone; a bare `{ ... }` block is
-  not a group. `co` outside an `awy { ... }` group is `E_CO_OUTSIDE_GROUP`.
+  not a group. `co` / `th` outside an `awy { ... }` group is `c0grp1aa` /
+  `thgrp1aa`.
 - **Colorless.** Write `worker`; the compiler synthesizes `worker-async` and
   retargets the spawn. No `go` keyword, no `-async` suffix in application code.
 - **Transitivity.** If a function itself spawns (e.g. `worker` contains
@@ -51,9 +66,10 @@ t = () {
 - **Barriers.** Any statement in the group that is not a `co` (plain assignment,
   `print`, loop, `if`, …) awaits all in-flight tasks before it runs.
 - **A function body is NOT a group.** Only `awy { ... }` introduces one.
-- **Every `co` is awaited** at group end, including discarded spawns, so no task
-  outlives the group. Under the hood this is `KRun`/`KAwait` → `OpRun`/`OpAwait`;
-  those are lowering artifacts and must not appear in source.
+- **Every `co` / `th` is awaited** at group end, including discarded spawns, so no
+  task outlives the group. Under the hood this is `KRun`/`KAwait` →
+  `OpRun`/`OpAwait` (`co`) or `OpThreadRun`/`OpThreadJoin` (`th`); those are
+  lowering artifacts and must not appear in source.
 
 Cancellation: `cancelled()` remains usable **inside** a coroutine body as a
 cooperative self-check. The old `cancel-on-leave` config inserted `cancel` before

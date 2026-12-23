@@ -622,6 +622,11 @@ type lowerer struct {
 	// lowering it, then restores the previous value; lowerCall consumes it by
 	// comparing against n.Id so nested calls (e.g. `run f(g())`) are unaffected.
 	forceRunCall int32
+	// forceThreadRun / forceThreadTimeout carry the `th` spawn context from
+	// lowerAsyncRun (KRun with FlagThreadRun) to lowerCall, so that exact KCall
+	// emits OpThreadRun with the statement's #{timeout = <ms>} instead of OpRun.
+	forceThreadRun    int32
+	forceThreadTimeout int64
 
 	// asyncResTypes maps the MIR value holding an async task handle to the
 	// TypeID of that task's RESULT. The handle itself is an opaque i64, so the
@@ -16196,6 +16201,12 @@ func (l *lowerer) lowerCall(n *hir.Node) ValueID {
 	// 4337147120). Pair the spawn with an IMMEDIATE await instead — correct,
 	// and no orphan task, at the cost of serial execution.
 	forced := l.forceRunCall != hir.NoID && n.Id == l.forceRunCall
+	if l.forceThreadRun == n.Id {
+		threadHandle := l.b.Type("i64")
+		v := l.b.Emit(OpThreadRun, threadHandle, argv, callee)
+		l.mod.Insts[len(l.mod.Insts)-1].Int = l.forceThreadTimeout
+		return v
+	}
 	if forced || strings.HasSuffix(callee, "-async") {
 		handleTyp := l.b.Type("i64")
 		v := l.b.Emit(OpRun, handleTyp, argv, callee)
@@ -16552,8 +16563,14 @@ func (l *lowerer) lowerAsyncRun(n *hir.Node) ValueID {
 	if cn != nil && cn.Kind == hir.KCall {
 		prev := l.forceRunCall
 		l.forceRunCall = child
+		prevThread, prevTimeout := l.forceThreadRun, l.forceThreadTimeout
+			if n.Flags&hir.FlagThreadRun != 0 {
+			l.forceThreadRun = child
+			l.forceThreadTimeout = n.Val
+		}
 		v := l.lowerExpr(child)
 		l.forceRunCall = prev
+		l.forceThreadRun, l.forceThreadTimeout = prevThread, prevTimeout
 		return v
 	}
 	return l.lowerExpr(child)
@@ -16581,6 +16598,9 @@ func (l *lowerer) lowerAsyncAwait(n *hir.Node) ValueID {
 	}
 	if h == NoVal {
 		return NoVal
+	}
+	if n.Flags&hir.FlagThreadAwait != 0 {
+		return l.b.Emit(OpThreadJoin, l.b.Type("i64"), []ValueID{h}, "")
 	}
 	resTyp := l.b.Type("i64")
 	if rt, ok := l.asyncResTypes[h]; ok {

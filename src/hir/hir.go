@@ -297,6 +297,17 @@ const (
 	// used by FlagSlice on StructField nodes; KUse/KExport never carry that
 	// flag (same reuse pattern as FlagQualifiedCall vs FlagAwaitGroup).
 	FlagCurrentPackage uint32 = 1 << 19
+	// FlagThreadCall marks a KCall originated by a `th` spawn. It is KCall-scoped
+	// (bit 23 is used only on place-match arms by FlagGrowWrite). MonomorphizeGo
+	// must NOT rewrite such a call to `-async` — `th` runs the plain function on
+	// an OS thread with its own native stack, not a cooperative coroutine clone.
+	FlagThreadCall uint32 = 1 << 23
+	// FlagThreadRun marks a KRun that spawns an OS thread (OpThreadRun), as
+	// opposed to a cooperative coroutine (OpRun). KRun-scoped.
+	FlagThreadRun uint32 = 1 << 23
+	// FlagThreadAwait marks a KAwait that joins an OS thread (OpThreadJoin).
+	// KAwait-scoped.
+	FlagThreadAwait uint32 = 1 << 23
 )
 
 // NoID marks an absent child, sibling, string or type reference.
@@ -921,6 +932,14 @@ func (b *Builder) Add(n Node) int32 {
 	b.nodes = append(b.nodes, n)
 	b.nodeFiles = append(b.nodeFiles, b.CurFile)
 	return id
+}
+
+// SetFlag ORs flag into an already-added node. Used by the parser's HIR
+// converter to tag a rewrite-sensitive call without rebuilding its subtree.
+func (b *Builder) SetFlag(id int32, flag uint32) {
+	if id > 0 && int(id) < len(b.nodes) {
+		b.nodes[id].Flags |= flag
+	}
 }
 
 // List ties ids together as a sibling chain and returns the head, dropping

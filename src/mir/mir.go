@@ -968,6 +968,17 @@ const (
 	// CoroParkChan), Args[0] = the awaited handle or the channel.
 	OpCoroPark
 
+	// OpThreadRun spawns a real OS thread (pthread) for a plain Nolang function.
+	// Sym carries the callee's LLVM name, Args are the already-lowered arguments,
+	// and TimeoutMs is the `#{timeout = <ms>}` deadline (0 = none) to install in
+	// the new thread's TLS before it calls the entry. Dst is an opaque i64 pthread
+	// handle, consumed by OpThreadJoin. Unlike OpRun, the callee is NOT an
+	// `-async` coroutine clone and shares the parent's memory.
+	OpThreadRun
+	// OpThreadJoin joins an OS thread handle produced by OpThreadRun. Args[0] is
+	// that handle; it blocks until the thread returns and releases its arg frame.
+	OpThreadJoin
+
 	opCount
 )
 
@@ -1036,6 +1047,8 @@ var opNames = [opCount]string{
 	OpChanClose:  "chan-close",
 	OpYield:      "yield",
 	OpCoroPark:   "coro-park",
+	OpThreadRun:  "thread-run",
+	OpThreadJoin: "thread-join",
 }
 
 func (o Op) String() string {

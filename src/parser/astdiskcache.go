@@ -492,7 +492,9 @@ import (
 // `scripts/gen_ast_spec.py` 能从 `kv("form", n.Form)` 机械抽出那一条 SCALAR ——
 // 局部变量形态会被抽取器记成 unclassified 丢掉，于是自举侧印不出 `{form: ...}`。
 // 旧 blob 解出的 Form 是空串，`no ast` 会印成 `ProcessSpawnStatement{form: }`，故必 bump。
-const ASTVersion = "2026-12-11.2"
+// 2026-12-23.1：`CoExpression` 新增 `IsThread`（`th` OS 线程 spawn）。旧 blob
+// 解出的 IsThread 恒为 false，`th` 会被当成 `co` 协程，故必 bump。
+const ASTVersion = "2026-12-23.1"
 
 // UserASTCache is Tier 1 of the incremental-build AST cache: an on-disk,
 // content-addressed store of parsed user-module Programs. It is independent

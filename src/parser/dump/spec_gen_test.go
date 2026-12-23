@@ -1019,15 +1019,19 @@ func (s *specState) node(node parser.Node, depth int) {
 					parts = append(parts, label+": "+val)
 				}
 			}
-			body := strings.Join(parts, ", ")
 			if nodeOf != "" {
 				cv := fieldOf(node, nodeOf)
+				var head string
 				if isNilVal(cv) {
-					body = absent
+					head = absent
 				} else {
-					body = s.renderScalar(node, ofNodeString, rNodeString, nodeOf, nodeFromValue(cv))
+					head = s.renderScalar(node, ofNodeString, rNodeString, nodeOf, nodeFromValue(cv))
 				}
+				// Inline summary and scalars coexist (e.g. ExpressionStatement
+				// with #{timeout}): emit the summary first, then the scalars.
+				parts = append([]string{head}, parts...)
 			}
+			body := strings.Join(parts, ", ")
 			if t.B&1 != 0 {
 				fmt.Fprintf(&s.buf, "%s%s{%s}\n", specIndent(depth), name, body)
 			} else {

@@ -104,7 +104,11 @@ func (f *formatter) formatExpression(expr parser.Expression) {
 		f.formatExpression(e.Expression)
 		f.write(")")
 	case *parser.CoExpression:
-		f.write("co ")
+		if e.IsThread {
+			f.write("th ")
+		} else {
+			f.write("co ")
+		}
 		// 具名形态：`co j work(ch)` / `co k { ... }`。名字后面的空格是必需的，
 		// 否则 `co j{` 会被读成一个 IDENT（`coj`）。
 		if e.Name != nil {

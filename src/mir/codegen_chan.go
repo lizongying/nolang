@@ -1,6 +1,10 @@
 package mir
 
-import "fmt"
+import (
+	"fmt"
+	"regexp"
+	"strings"
+)
 
 // codegen_chan.go — `chan[T]` 的运行时代码生成。
 //
@@ -688,5 +692,101 @@ done:
 }
 `
 
+	if c.usesThreads {
+		b = threadSafeChanRuntime(b)
+	}
 	c.extraGlobals = append(c.extraGlobals, b)
+}
+
+// threadSafeChanRuntime wraps the channel's EXTERNAL entry points in a single
+// global spinlock, so `th` threads and `co` coroutines can share a chan[T]
+// without tearing the ring buffer.
+//
+// Internal helpers (@nolang_chan_grow, @nolang_chan_wake) are called from
+// @nolang_chan_send / @nolang_chan_close while that lock is already held, so
+// locking them too would self-deadlock. @nolang_chan_recv is locked because it
+// is an external entry point; @nolang_chan_recv_block calls it (unlocked) and
+// then @nolang_async_drain_until, so it must stay unlocked as well.
+func threadSafeChanRuntime(ir string) string {
+	var out strings.Builder
+	out.WriteString(`
+@nolang_chan_lock = global i32 0
+
+define void @nolang_chan_lock_acquire() {
+entry:
+  br label %mspin
+mspin:
+  %cas = cmpxchg i32* @nolang_chan_lock, i32 0, i32 1 seq_cst seq_cst
+  %won = extractvalue { i32, i1 } %cas, 1
+  br i1 %won, label %done, label %mspin
+done:
+  ret void
+}
+
+define void @nolang_chan_lock_release() {
+  store atomic i32 0, i32* @nolang_chan_lock seq_cst, align 4
+  ret void
+}
+`)
+	lockedEntries := map[string]bool{
+		"@nolang_chan_send(":  true,
+		"@nolang_chan_recv(":  true,
+		"@nolang_chan_close(": true,
+		"@nolang_chan_len(":   true,
+		"@nolang_chan_cap(":   true,
+		"@nolang_chan_ready(": true,
+		"@nolang_chan_park(":  true,
+		"@nolang_chan_free(":  true,
+	}
+	defs := regexp.MustCompile(`(?m)^define `).Split(ir, -1)
+	for idx, def := range defs {
+		if idx == 0 {
+			// Preamble (type declarations, globals, comments) before the first
+			// `define`: emit verbatim, never prefix it with `define`.
+			out.WriteString(def)
+			continue
+		}
+		def = "define " + def
+		head := def
+		if i := strings.IndexByte(head, '\n'); i >= 0 {
+			head = head[:i]
+		}
+		lock := false
+		for entry := range lockedEntries {
+			if strings.Contains(head, entry) {
+				lock = true
+				break
+			}
+		}
+		if !lock {
+			// recv_block is a composite helper that calls nolang_chan_recv.
+			// Another OS thread may still send; yield and retry instead of
+			// declaring a deadlock while threads are running.
+			if strings.Contains(head, "@nolang_chan_recv_block(") {
+				def = strings.Replace(def, "dead:\n  call void @nolang_deadlock_abort()\n  unreachable",
+					"dead:\n  %act = load atomic i64, i64* @nolang_active_threads seq_cst, align 8\n"+
+						"  %more = icmp sgt i64 %act, 1\n  br i1 %more, label %yield, label %abort\n"+
+						"yield:\n  call i32 @sched_yield()\n  br label %pump\n"+
+						"abort:\n  call void @nolang_deadlock_abort()\n  unreachable", 1)
+			}
+			out.WriteString(def)
+			continue
+		}
+		lines := strings.Split(def, "\n")
+		var body strings.Builder
+		acquired := false
+		for _, ln := range lines {
+			if strings.HasPrefix(ln, "  ret ") || strings.TrimSpace(ln) == "unreachable" {
+				body.WriteString("  call void @nolang_chan_lock_release()\n")
+			}
+			body.WriteString(ln)
+			body.WriteByte('\n')
+			if !acquired && ln == "entry:" {
+				body.WriteString("  call void @nolang_chan_lock_acquire()\n")
+				acquired = true
+			}
+		}
+		out.WriteString(body.String())
+	}
+	return out.String()
 }

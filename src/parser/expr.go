@@ -328,14 +328,6 @@ func (p *Parser) parseExpression(precedence int) Expression {
 		leftExp = p.parseIfExpression()
 
 	case lexer.CO:
-		// `co` — colorless async spawn, ONLY valid inside an `awy { ... }`
-		// coroutine group. Two forms, both spawning a PROCEDURE (no result):
-		//
-		//	co f(args)   spawn the `-async` monomorph of `f`
-		//	co { ... }   spawn an anonymous zero-parameter closure
-		//
-		// spawn 的结果没有任何去处（`co` 不是值），所以它只能占满一个语句：
-		// 赋值右侧、实参位置等都会在下面被拒。
 		// When `co` is followed by `.`, it is a module-qualified name
 		// (e.g. a module literally named `co`), not the spawn keyword.
 		if p.peekToken.Type == lexer.DOT {
@@ -345,71 +337,7 @@ func (p *Parser) parseExpression(precedence int) Expression {
 			}
 			p.nextToken()
 		} else {
-			tok := p.currentToken
-			if p.awaitGroupDepth == 0 {
-				p.errorf(tok, "c0grp1aa", "E_CO_OUTSIDE_GROUP",
-					"co <call> is only allowed inside an 'awy { ... }' coroutine group")
-			}
-			// `co` 不是值：它左邊只能是語句邊界（換行 / 分號 / 塊的 `{` `}` /
-			// 匹配臂的 `->`）。`r = co f()`、`print(co f())` 都在這裡被拒，
-			// 而不是留到後面降成一個「假的同步呼叫」。
-			if !p.atStatementStart() {
-				p.errorf(tok, "c0nostmt", "E_CO_NOT_STATEMENT",
-					"'co' spawns a procedure and produces no value; it must stand alone as a statement")
-			}
-			p.nextToken() // consume 'co'
-			// 具名形态：`co j work(ch)`（名字 + 调用）与 `co k { ... }`（名字 + 块）。
-			// 两者都只在「`co` 后紧跟 IDENT」时成立，靠 peek 区分下一个 token：
-			// `{` = 块，IDENT = 另一个调用目标。这条判定用 peek 就够，不需要
-			// 更远的 lookahead —— 因为 current 已经站在 `co` 之后的第一个 token 上。
-			var coName *Identifier
-			if p.currentToken.Type == lexer.IDENT &&
-				(p.peekToken.Type == lexer.LBRACE || p.peekToken.Type == lexer.IDENT) {
-				coName = &Identifier{Token: p.currentToken, Value: p.currentToken.Literal}
-				// 2026-12-09 起暂时只开放匿名形态 `co f(...)` / `co { ... }`。
-				// 内部（配置折叠、deadline、按名字取策略）全部保留，只是不再
-				// 对用户开放：任务间通信走通道。这里**不清掉** coName —— AST
-				// 形状保持原样，parser 层测试仍能钉住内部折叠，编译期则因
-				// 这条诊断直接失败。
-				p.errorf(coName.Token, "c0nm1a1a", "E_CO_NAMED_DISABLED",
-					"'co <name> ...' is disabled for now; use 'co f(...)' or 'co { ... }' and pass results through a channel")
-				p.nextToken() // currentToken = '{' 或 调用目标
-			}
-			if p.currentToken.Type == lexer.LBRACE {
-				// 閉包形式：`co [name] { ... }` 等價於一個零參數匿名函式的 spawn。
-				// 區塊內是獨立的函式體，`co` 的組深度要歸零（與函式字面量一致）。
-				savedGroupDepth := p.awaitGroupDepth
-				p.awaitGroupDepth = 0
-				body := p.parseBlockStatement()
-				p.awaitGroupDepth = savedGroupDepth
-				// parseBlockStatement 停在 `}` 上而不消費它；表達式的位置約定是
-				// 「currentToken 停在最後一個 token 之後」，所以這裡跟
-				// parseFunctionLiteral 一樣補一次 nextToken。少了這一步，整個
-				// 外層塊會少算一層大括號（`co { ... }` 之後的語句會被擠出函式）。
-				if p.currentToken.Type == lexer.RBRACE {
-					p.nextToken()
-				}
-				leftExp = &CoExpression{
-					Token: tok,
-					Name:  coName,
-					Call: &FunctionLiteral{
-						Token:         tok,
-						FuncSignature: FuncSignature{Parameters: []*Parameter{}},
-						Body:          body,
-					},
-				}
-			} else {
-				callExpr := p.parseExpression(LOWEST)
-				if _, ok := callExpr.(*CallExpression); !ok {
-					p.errorf(tok, "c0notcal", "E_CO_NOT_CALL",
-						"'co' must be followed by a call ('co f(...)') or a block ('co { ... }')")
-				}
-				leftExp = &CoExpression{
-					Token: tok,
-					Name:  coName,
-					Call:  callExpr,
-				}
-			}
+			leftExp = p.parseCoOrThreadSpawn(false)
 		}
 
 	// case lexer.FUNC:
@@ -815,6 +743,90 @@ func (p *Parser) parseExpression(precedence int) Expression {
 	}
 
 	return leftExp
+}
+
+// parseCoOrThreadSpawn 解析 `co` / `th` 两种匿名 spawn，两者共用 CoExpression：
+//
+//	co f(args) / co { ... }   同进程协作式协程（-async 克隆 + 协作调度器）
+//	th f(args) / th { ... }   同进程 OS 线程（pthread，共享内存、组尾 join）
+//
+// 两者都只启动过程、无结果值，且只在 `awy { ... }` 组内合法。被调方不得声明
+// 返回值，结果走通道。具名形态 `<kw> <name> ...` 已禁用。
+//
+// 调用时 currentToken 停在关键字上，返回时停在 spawn 之后的 token 上。
+func (p *Parser) parseCoOrThreadSpawn(isThread bool) Expression {
+	tok := p.currentToken
+	if p.awaitGroupDepth == 0 {
+		if isThread {
+			p.errorf(tok, "thgrp1aa", "E_CO_OUTSIDE_GROUP",
+				"'th' starts an OS thread and is only allowed inside an 'awy { ... }' group")
+		} else {
+			p.errorf(tok, "c0grp1aa", "E_CO_OUTSIDE_GROUP",
+				"co <call> is only allowed inside an 'awy { ... }' coroutine group")
+		}
+	}
+	// spawn 不是值：左边只能是语句边界。`r = co f()`、`print(th f())` 在这里被拒。
+	if !p.atStatementStart() {
+		if isThread {
+			p.errorf(tok, "thnostmt", "E_CO_NOT_STATEMENT",
+				"'th' spawns a procedure and produces no value; it must stand alone as a statement")
+		} else {
+			p.errorf(tok, "c0nostmt", "E_CO_NOT_STATEMENT",
+				"'co' spawns a procedure and produces no value; it must stand alone as a statement")
+		}
+	}
+	p.nextToken() // consume 'co' / 'th'
+
+	// 具名形态 `<kw> j work(ch)` / `<kw> k { ... }` 已禁用（也不允许 th 具名）。
+	var coName *Identifier
+	if p.currentToken.Type == lexer.IDENT &&
+		(p.peekToken.Type == lexer.LBRACE || p.peekToken.Type == lexer.IDENT) {
+		coName = &Identifier{Token: p.currentToken, Value: p.currentToken.Literal}
+		if isThread {
+			p.errorf(coName.Token, "thfrm1aa", "E_CO_NAMED_DISABLED",
+				"'th <name> ...' is disabled; use 'th f(...)' or 'th { ... }' and pass results through a channel")
+		} else {
+			p.errorf(coName.Token, "c0nm1a1a", "E_CO_NAMED_DISABLED",
+				"'co <name> ...' is disabled for now; use 'co f(...)' or 'co { ... }' and pass results through a channel")
+		}
+		p.nextToken() // currentToken = '{' 或调用目标
+	}
+	if p.currentToken.Type == lexer.LBRACE {
+		// 闭包形式：块内是独立函数体，组深度归零（与函数字面量一致）。
+		savedGroupDepth := p.awaitGroupDepth
+		p.awaitGroupDepth = 0
+		body := p.parseBlockStatement()
+		p.awaitGroupDepth = savedGroupDepth
+		if p.currentToken.Type == lexer.RBRACE {
+			p.nextToken()
+		}
+		return &CoExpression{
+			Token:    tok,
+			IsThread: isThread,
+			Name:     coName,
+			Call: &FunctionLiteral{
+				Token:         tok,
+				FuncSignature: FuncSignature{Parameters: []*Parameter{}},
+				Body:          body,
+			},
+		}
+	}
+	callExpr := p.parseExpression(LOWEST)
+	if _, ok := callExpr.(*CallExpression); !ok {
+		if isThread {
+			p.errorf(tok, "thnotcal", "E_CO_NOT_CALL",
+				"'th' must be followed by a call ('th f(...)') or a block ('th { ... }')")
+		} else {
+			p.errorf(tok, "c0notcal", "E_CO_NOT_CALL",
+				"'co' must be followed by a call ('co f(...)') or a block ('co { ... }')")
+		}
+	}
+	return &CoExpression{
+		Token:    tok,
+		IsThread: isThread,
+		Name:     coName,
+		Call:     callExpr,
+	}
 }
 
 // parseAssignValueExpr 解析「欄位／索引目標賦值的右值」——`=` / `?=` 後面那一段。

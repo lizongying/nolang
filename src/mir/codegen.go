@@ -141,6 +141,8 @@ type codegen struct {
 	// wrapper LLVM name) and a monotonic sequence counter for fresh names.
 	asyncWrappers   map[string]string
 	asyncWrapperSeq int
+	threadWrappers   map[string]string
+	threadWrapperSeq int
 
 	// usesJoinSet is set by scanJoinSetUse before emitAsyncScheduler. It gates
 	// the join-set globals + functions (4 BSS globals incl. a 128 KiB table,
@@ -149,6 +151,12 @@ type codegen struct {
 	// and a 128 KiB BSS allocation on EVERY build. The core scheduler runtime
 	// is left unconditional — only the join-set leaf is gated.
 	usesJoinSet bool
+	// usesThreads is set before emitAsyncScheduler when any function contains
+	// OpThreadRun. It switches the emitted runtime to the thread-safe variant:
+	// TLS current-task / deadline / join-set, atomic RC, and mutex-protected
+	// ready queue and channels. Programs without `th` are byte-identical to
+	// before.
+	usesThreads bool
 
 	// coroFrameReg is the register holding the current coroutine's frame
 	// pointer (`%cs`, a %frame.N*). It is defined once in the function's
@@ -790,11 +798,14 @@ func (m *Module) emitLLVM() (out string, diags []CodegenDiag) {
 	// legal in LLVM. The %task type itself is declared in the prelude so it is
 	// visible to the function bodies that reference %task*.
 	c.asyncWrappers = map[string]string{}
+	c.threadWrappers = map[string]string{}
 	c.usesJoinSet = m.scanJoinSetUse()
+	c.usesThreads = m.scanThreadUse()
 	c.emitAsyncScheduler()
 	// Channel runtime (`chan[T]`): control block + new/send/recv/close/free.
 	// Also buffered into extraGlobals; %chancb is declared there.
 	c.emitChanRuntime()
+	c.emitThreadRuntime()
 	// Module globals resolve to their @name (a pointer); register the slot so
 	// any instruction referencing the global value emits `@name` directly.
 	c.globalSlots = map[ValueID]string{}
@@ -7223,6 +7234,10 @@ func (c *codegen) emitInst(f *Function, inst *Inst, allocaFor func(ValueID) stri
 		return c.emitAsyncRun(f, inst)
 	case OpAwait:
 		return c.emitAsyncAwait(f, inst)
+	case OpThreadRun:
+		return c.emitThreadRun(f, inst)
+	case OpThreadJoin:
+		return c.emitThreadJoin(f, inst)
 	case OpTaskRetain:
 		return c.emitTaskRetain(f, inst)
 	case OpChanMake:
@@ -18387,7 +18402,29 @@ func (m *Module) scanJoinSetUse() bool {
 					continue
 				}
 				switch inst.Sym {
-				case "__join-enter", "__join-push", "__join-leave":
+				case "__join-enter", "__join-push", "__join-leave", "__thread-join-push":
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+// scanThreadUse reports whether any function in the module contains OpThreadRun
+// or OpThreadJoin. It runs before emitAsyncScheduler so the whole runtime can
+// switch to its thread-safe variant (TLS globals, atomic RC, locked queues and
+// channels). Programs without `th` emit byte-identical IR to before.
+func (m *Module) scanThreadUse() bool {
+	for i := range m.Funcs {
+		for _, bid := range m.Funcs[i].Blocks {
+			blk := m.Block(bid)
+			if blk == nil {
+				continue
+			}
+			for _, iid := range blk.Insts {
+				inst := m.Inst(iid)
+				if inst != nil && (inst.Op == OpThreadRun || inst.Op == OpThreadJoin) {
 					return true
 				}
 			}
@@ -18421,12 +18458,24 @@ func (c *codegen) emitAsyncScheduler() {
 	b.WriteString("@nolang_ready_cap = global i32 0\n")
 	b.WriteString("@nolang_ready_head = global i32 0\n")
 	b.WriteString("@nolang_ready_tail = global i32 0\n")
-	b.WriteString("@nolang_current_task = global i8* null\n")
-	// Process-level deadline for `pr` tasks. fork() gives each child a private
-	// copy of this global, so __set-current-timeout in a child is invisible to
-	// its parent and siblings. cancelled() reads it even when current_task is
-	// null, which is the normal state inside a forked pr child.
-	b.WriteString("@nolang_process_deadline_ms = global i64 0\n")
+	if c.usesThreads {
+		b.WriteString("@nolang_sched_lock = global i32 0\n")
+		b.WriteString("@nolang_active_threads = global i64 0\n")
+	}
+	// With `th`, each OS thread has its own current task and deadline: a `th`
+	// body is a plain function on a native stack (current_task = null), while a
+	// `co` nested inside it runs on that thread's TLS slot. fork() also inherits
+	// the calling thread's TLS, so pr's child deadline semantics are unchanged.
+	tls := ""
+	if c.usesThreads {
+		tls = "thread_local "
+	}
+	b.WriteString("@nolang_current_task = " + tls + "global i8* null\n")
+	// Process-level deadline for `pr` / `th` tasks. fork() gives each child a
+	// private copy, so __set-current-timeout in a child is invisible to its
+	// parent and siblings. cancelled() reads it even when current_task is null,
+	// which is the normal state inside a forked pr child or a `th` thread.
+	b.WriteString("@nolang_process_deadline_ms = " + tls + "global i64 0\n")
 	// join-set runtime (compiler-internal, used by the `awy` group pass for
 	// `co` spawns in control-flow arms). A fixed stack of frames; each frame is
 	// a fixed array of task handles. sp is the current depth; nsp[i] is how many
@@ -18439,9 +18488,9 @@ func (c *codegen) emitAsyncScheduler() {
 	// below are emitted together (or not at all).
 	var joinMsg string
 	if c.usesJoinSet {
-		b.WriteString("@nolang_join_sp = global i32 0\n")
-		b.WriteString(fmt.Sprintf("@nolang_join_n = global [%d x i32] zeroinitializer\n", joinMaxFrames))
-		b.WriteString(fmt.Sprintf("@nolang_join_h = global [%d x [%d x i64]] zeroinitializer\n", joinMaxFrames, joinMaxHandles))
+		b.WriteString("@nolang_join_sp = " + tls + "global i32 0\n")
+		b.WriteString(fmt.Sprintf("@nolang_join_n = "+tls+"global [%d x i32] zeroinitializer\n", joinMaxFrames))
+		b.WriteString(fmt.Sprintf("@nolang_join_h = "+tls+"global [%d x [%d x i64]] zeroinitializer\n", joinMaxFrames, joinMaxHandles))
 		joinMsg = "join-set overflow: too many nested groups or spawns"
 		b.WriteString(fmt.Sprintf("@nolang_join_msg = private unnamed_addr constant [%d x i8] c\"%s\\0A\\00\"\n", len(joinMsg)+2, joinMsg))
 	}
@@ -18498,6 +18547,9 @@ func (c *codegen) emitAsyncScheduler() {
 	b.WriteString("\t%nulltask = icmp eq i8* %task, null\n")
 	b.WriteString("\tbr i1 %nulltask, label %out, label %live\n")
 	b.WriteString("live:\n")
+	if c.usesThreads {
+		b.WriteString("\tcall void @nolang_sched_lock_acquire()\n")
+	}
 	// The queue holds its own REFERENCE. A task stays queued across the
 	// awaiter's own `retire` (the awaiter releases the handle reference as soon
 	// as the result is read), and a stale pointer in the queue is a
@@ -18531,6 +18583,11 @@ func (c *codegen) emitAsyncScheduler() {
 	b.WriteString("\t%next2 = add i32 %tail2, 1\n")
 	b.WriteString("\t%mod = urem i32 %next2, %cap2\n")
 	b.WriteString("\tstore i32 %mod, i32* @nolang_ready_tail\n")
+	if c.usesThreads {
+		b.WriteString("\tbr label %unlock\n")
+		b.WriteString("unlock:\n")
+		b.WriteString("\tcall void @nolang_sched_lock_release()\n")
+	}
 	b.WriteString("\tbr label %out\n")
 	b.WriteString("out:\n")
 	b.WriteString("\tret void\n}\n")
@@ -18659,7 +18716,11 @@ func (c *codegen) emitAsyncScheduler() {
 	b.WriteString("\t; LIMIT is large enough that no finite drain hits it; only a\n")
 	b.WriteString("\t; livelock does. Non-null targets (the normal `awy` bridge) are\n")
 	b.WriteString("\t; unaffected: their bound is target.done, not this counter.\n")
-	b.WriteString("\t%steps = phi i32 [ 0, %entry ], [ %steps1, %rel ]\n")
+	if c.usesThreads {
+		b.WriteString("\t%steps = phi i32 [ 0, %entry ], [ %steps1, %rel ], [ 0, %yield ], [ 0, %yieldd ]\n")
+	} else {
+		b.WriteString("\t%steps = phi i32 [ 0, %entry ], [ %steps1, %rel ]\n")
+	}
 	b.WriteString("\t%isnull = icmp eq i8* %target, null\n")
 	b.WriteString("\t%over = icmp sge i32 %steps, 1000000\n")
 	b.WriteString("\t%spin = and i1 %isnull, %over\n")
@@ -18672,10 +18733,20 @@ func (c *codegen) emitAsyncScheduler() {
 	b.WriteString("\t%td = load i1, i1* %tg\n")
 	b.WriteString("\tbr i1 %td, label %exit, label %checkq\n")
 	b.WriteString("checkq:\n")
+	if c.usesThreads {
+		b.WriteString("\tcall void @nolang_sched_lock_acquire()\n")
+	}
 	b.WriteString("\t%head = load i32, i32* @nolang_ready_head\n")
 	b.WriteString("\t%tail = load i32, i32* @nolang_ready_tail\n")
 	b.WriteString("\t%empty = icmp eq i32 %head, %tail\n")
-	b.WriteString("\tbr i1 %empty, label %exit, label %runone\n")
+	if c.usesThreads {
+		b.WriteString("\tbr i1 %empty, label %emptyexit, label %runone\n")
+		b.WriteString("emptyexit:\n")
+		b.WriteString("\tcall void @nolang_sched_lock_release()\n")
+		b.WriteString("\tbr label %exit\n")
+	} else {
+		b.WriteString("\tbr i1 %empty, label %exit, label %runone\n")
+	}
 	b.WriteString("runone:\n")
 	b.WriteString("\t%cap = load i32, i32* @nolang_ready_cap\n")
 	b.WriteString("\t%q = load i8**, i8*** @nolang_ready_q\n")
@@ -18684,6 +18755,9 @@ func (c *codegen) emitAsyncScheduler() {
 	b.WriteString("\t%h1 = add i32 %head, 1\n")
 	b.WriteString("\t%hm = urem i32 %h1, %cap\n")
 	b.WriteString("\tstore i32 %hm, i32* @nolang_ready_head\n")
+	if c.usesThreads {
+		b.WriteString("\tcall void @nolang_sched_lock_release()\n")
+	}
 	b.WriteString("\tstore i8* %task, i8** @nolang_current_task\n")
 	b.WriteString("\t%rt = bitcast i8* %task to %task*\n")
 	b.WriteString("\t%fng = getelementptr inbounds %task, %task* %rt, i32 0, i32 0\n")
@@ -18714,8 +18788,33 @@ func (c *codegen) emitAsyncScheduler() {
 	b.WriteString("\t%xt = bitcast i8* %target to %task*\n")
 	b.WriteString("\t%xg = getelementptr inbounds %task, %task* %xt, i32 0, i32 2\n")
 	b.WriteString("\t%xv = load i1, i1* %xg\n")
-	b.WriteString("\tbr i1 %xv, label %out, label %dead\n")
+	if c.usesThreads {
+		// Another OS thread may still enqueue a task or send on a channel that
+		// wakes this target. Yield and re-check the queue instead of aborting.
+		b.WriteString("\tbr i1 %xv, label %out, label %waitth\n")
+		b.WriteString("waitth:\n")
+		b.WriteString("\t%act = load atomic i64, i64* @nolang_active_threads seq_cst, align 8\n")
+		b.WriteString("\t%more = icmp sgt i64 %act, 1\n")
+		b.WriteString("\tbr i1 %more, label %yield, label %dead\n")
+		b.WriteString("yield:\n")
+		b.WriteString("\tcall i32 @sched_yield()\n")
+		b.WriteString("\tbr label %loop\n")
+	} else {
+		b.WriteString("\tbr i1 %xv, label %out, label %dead\n")
+	}
 	b.WriteString("dead:\n")
+	if c.usesThreads {
+		// The null-target step limit can also be hit while a `th` thread is
+		// still working (recv_block's drain mode). Never report a deadlock
+		// while another OS thread is alive; yield and restart the drain.
+		b.WriteString("\t%actd = load atomic i64, i64* @nolang_active_threads seq_cst, align 8\n")
+		b.WriteString("\t%mored = icmp sgt i64 %actd, 1\n")
+		b.WriteString("\tbr i1 %mored, label %yieldd, label %abort\n")
+		b.WriteString("yieldd:\n")
+		b.WriteString("\tcall i32 @sched_yield()\n")
+		b.WriteString("\tbr label %loop\n")
+		b.WriteString("abort:\n")
+	}
 	b.WriteString("\tcall void @nolang_deadlock_abort()\n")
 	b.WriteString("\tunreachable\n")
 	b.WriteString("out:\n")
@@ -18867,13 +18966,18 @@ func (c *codegen) emitAsyncScheduler() {
 	b.WriteString("\tbr i1 %ours, label %chk, label %out\n")
 	b.WriteString("chk:\n")
 	b.WriteString("\t%rcp = bitcast i8* %base to i64*\n")
-	b.WriteString("\t%rc = load i64, i64* %rcp\n")
-	b.WriteString("\t%borrowed = icmp eq i64 %rc, 0\n")
-	b.WriteString("\tbr i1 %borrowed, label %out, label %inc\n")
-	b.WriteString("inc:\n")
-	b.WriteString("\t%rc1 = add i64 %rc, 1\n")
-	b.WriteString("\tstore i64 %rc1, i64* %rcp\n")
-	b.WriteString("\tbr label %out\n")
+	if c.usesThreads {
+		b.WriteString("\t%rc1 = atomicrmw add i64* %rcp, i64 1 seq_cst\n")
+		b.WriteString("\tbr label %out\n")
+	} else {
+		b.WriteString("\t%rc = load i64, i64* %rcp\n")
+		b.WriteString("\t%borrowed = icmp eq i64 %rc, 0\n")
+		b.WriteString("\tbr i1 %borrowed, label %out, label %inc\n")
+		b.WriteString("inc:\n")
+		b.WriteString("\t%rc1 = add i64 %rc, 1\n")
+		b.WriteString("\tstore i64 %rc1, i64* %rcp\n")
+		b.WriteString("\tbr label %out\n")
+	}
 	b.WriteString("out:\n")
 	b.WriteString("\tret void\n}\n")
 
@@ -18917,6 +19021,23 @@ func (c *codegen) emitAsyncScheduler() {
 		b.WriteString("\tbr label %no\n")
 		b.WriteString("no:\n")
 		b.WriteString("\t%r = phi i1 [ false, %entry ], [ false, %dup ], [ false, %dec ], [ true, %zerob ]\n")
+	} else if c.usesThreads {
+		// Atomic release: the header-tag guard must precede the decrement,
+		// otherwise a borrowed (rc == 0) block would wrap to -1.
+		b.WriteString("\t%fp = getelementptr inbounds i8, i8* %base, i64 8\n")
+		b.WriteString("\t%fpi = bitcast i8* %fp to i64*\n")
+		b.WriteString("\t%flags = load i64, i64* %fpi\n")
+		b.WriteString(fmt.Sprintf("\t%%ours = icmp eq i64 %%flags, %d\n", nolangHdrMagic))
+		b.WriteString("\tbr i1 %ours, label %dec, label %no\n")
+		b.WriteString("dec:\n")
+		b.WriteString("\t%old = atomicrmw sub i64* %base, i64 1 seq_cst\n")
+		b.WriteString("\t%zero = icmp eq i64 %old, 1\n")
+		b.WriteString("\tbr i1 %zero, label %free, label %no\n")
+		b.WriteString("free:\n")
+		b.WriteString("\tcall void @free(i8* %base)\n")
+		b.WriteString("\tbr label %no\n")
+		b.WriteString("no:\n")
+		b.WriteString("\t%r = phi i1 [ false, %entry ], [ false, %go ], [ false, %dec ], [ true, %free ]\n")
 	} else {
 		b.WriteString("\t%rc = load i64, i64* %base\n")
 		b.WriteString("\t%borrowed = icmp eq i64 %rc, 0\n")
@@ -18981,6 +19102,14 @@ func (c *codegen) emitAsyncScheduler() {
 			b.WriteString("\tcall void @nolang_debug_stack(i64* %zsp)\n")
 		}
 		emitDebugStackStore(&b, "%zsp", "%fh", "z", nolangDebugRel1Field)
+		b.WriteString("\tbr label %out\n")
+	} else if c.usesThreads {
+		b.WriteString("\t%rcp = bitcast i8* %base to i64*\n")
+		b.WriteString("\t%old = atomicrmw sub i64* %rcp, i64 1 seq_cst\n")
+		b.WriteString("\t%zero = icmp eq i64 %old, 1\n")
+		b.WriteString("\tbr i1 %zero, label %freeit, label %out\n")
+		b.WriteString("freeit:\n")
+		b.WriteString("\tcall void @free(i8* %base)\n")
 		b.WriteString("\tbr label %out\n")
 	} else {
 		b.WriteString("\t%rcp = bitcast i8* %base to i64*\n")
@@ -19151,6 +19280,10 @@ func (c *codegen) emitAsyncScheduler() {
 		// @nolang_join_leave: reap BY TARGET (deadlock check), then pop. The root
 		// path still uses the globals; a task pops its own chained frame and frees
 		// it. A null frame in a task is a no-op (nothing to join).
+		thReap := ""
+		if c.usesThreads {
+			thReap = "\tcall void @nolang_thjoin_reap()\n"
+		}
 		b.WriteString("define void @nolang_join_leave() {\n")
 		b.WriteString("entry:\n")
 		b.WriteString("\t%t = load i8*, i8** @nolang_current_task\n")
@@ -19162,6 +19295,7 @@ func (c *codegen) emitAsyncScheduler() {
 		b.WriteString("\t%rneg = icmp slt i32 %rtop, 0\n")
 		b.WriteString("\tbr i1 %rneg, label %rdone, label %rcnt\n")
 		b.WriteString("rdone:\n")
+		b.WriteString(thReap)
 		b.WriteString("\tret void\n")
 		b.WriteString("rcnt:\n")
 		b.WriteString("\t%rnp = getelementptr inbounds [" + itoaI(joinMaxFrames) + " x i32], [" + itoaI(joinMaxFrames) + " x i32]* @nolang_join_n, i32 0, i32 %rtop\n")
@@ -19170,6 +19304,7 @@ func (c *codegen) emitAsyncScheduler() {
 		b.WriteString("\t%rslots = getelementptr inbounds [" + itoaI(joinMaxHandles) + " x i64], [" + itoaI(joinMaxHandles) + " x i64]* %rrow, i32 0, i32 0\n")
 		b.WriteString("\tcall void @nolang_join_reap(i32 %rn, i64* %rslots)\n")
 		b.WriteString("\tstore i32 %rtop, i32* @nolang_join_sp\n")
+		b.WriteString(thReap)
 		b.WriteString("\tret void\n")
 		b.WriteString("task:\n")
 		b.WriteString("\t%tt = bitcast i8* %t to %task*\n")
@@ -19178,6 +19313,7 @@ func (c *codegen) emitAsyncScheduler() {
 		b.WriteString("\t%fnull = icmp eq i8* %frraw, null\n")
 		b.WriteString("\tbr i1 %fnull, label %tdone, label %tcnt\n")
 		b.WriteString("tdone:\n")
+		b.WriteString(thReap)
 		b.WriteString("\tret void\n")
 		b.WriteString("tcnt:\n")
 		b.WriteString("\t%fr = bitcast i8* %frraw to %joinframe*\n")
@@ -19189,6 +19325,7 @@ func (c *codegen) emitAsyncScheduler() {
 		b.WriteString("\t%jprev = load i8*, i8** %jpp\n")
 		b.WriteString("\tstore i8* %jprev, i8** %tp\n")
 		b.WriteString("\tcall void @nolang_free(i8* %frraw)\n")
+		b.WriteString(thReap)
 		b.WriteString("\tret void\n")
 		b.WriteString("}\n")
 
@@ -19230,6 +19367,294 @@ func itoaI(n int) string {
 // pointer and then loading through the result is undefined even on the branch
 // that was not taken. Both arms must be real blocks so the load is dominated by
 // the null check.
+// emitThreadRuntime declares the pthread API used by `th` and defines the
+// scheduler spinlock plus a thread-creation failure reporter. Only called when
+// c.usesThreads is true; modules without `th` never mention pthread at all.
+//
+// pthread_t is i64 on both LP64 Linux (unsigned long) and Darwin (a pointer to
+// an opaque struct): both are 8 bytes passed in one integer register, so the
+// same declaration works on both platforms.
+func (c *codegen) emitThreadRuntime() {
+	if !c.usesThreads {
+		return
+	}
+	c.decl("declare i32 @pthread_create(i64*, i8*, i8* (i8*)*, i8*)")
+	c.decl("declare i32 @pthread_join(i64, i8**)")
+	c.decl("declare i32 @sched_yield()")
+
+	var b strings.Builder
+	b.WriteString(`
+define void @nolang_sched_lock_acquire() {
+entry:
+  br label %spin
+spin:
+  %cas = cmpxchg i32* @nolang_sched_lock, i32 0, i32 1 seq_cst seq_cst
+  %won = extractvalue { i32, i1 } %cas, 1
+  br i1 %won, label %done, label %spin
+done:
+  ret void
+}
+
+define void @nolang_sched_lock_release() {
+  store atomic i32 0, i32* @nolang_sched_lock seq_cst, align 4
+  ret void
+}
+
+define i64 @nolang_active_threads_inc() {
+  %old = atomicrmw add i64* @nolang_active_threads, i64 1 seq_cst
+  ret i64 %old
+}
+
+define i64 @nolang_active_threads_dec() {
+  %old = atomicrmw sub i64* @nolang_active_threads, i64 1 seq_cst
+  ret i64 %old
+}
+
+@nolang_msg_thread_create = private unnamed_addr constant [49 x i8] c"nolang: pthread_create failed (OS thread limit)\0A\00"
+
+define void @nolang_thread_abort() {
+  call i64 @nolang_write(i32 2, i8* getelementptr inbounds ([49 x i8], [49 x i8]* @nolang_msg_thread_create, i64 0, i64 0), i64 48)
+  call void @nolang_deadlock_abort()
+  unreachable
+}
+`)
+	// TLS join-set for `th` spawns inside control-flow arms (loops/if/match),
+	// where a static per-spawn handle binding cannot survive cross-iteration
+	// rebinding. pthread_t values are NOT coroutine task handles, so they must
+	// never enter @nolang_join_h (which @nolang_join_leave drains as tasks).
+	// `__join-leave` calls @nolang_thjoin_reap to pthread_join every recorded
+	// thread at the group tail.
+	fmt.Fprintf(&b, `
+@nolang_thjoin_sp = thread_local global i32 0
+@nolang_thjoin_h = thread_local global [%d x i64] zeroinitializer
+
+define void @nolang_thjoin_push(i64 %%h) {
+entry:
+  %%sp = load i32, i32* @nolang_thjoin_sp
+  %%full = icmp sge i32 %%sp, %d
+  br i1 %%full, label %%bad, label %%ok
+bad:
+  call void @nolang_join_abort()
+  unreachable
+ok:
+  %%p = getelementptr inbounds [%d x i64], [%d x i64]* @nolang_thjoin_h, i32 0, i32 %%sp
+  store i64 %%h, i64* %%p
+  %%sp1 = add i32 %%sp, 1
+  store i32 %%sp1, i32* @nolang_thjoin_sp
+  ret void
+}
+
+define void @nolang_thjoin_reap() {
+entry:
+  br label %%loop
+loop:
+  %%i = phi i32 [ 0, %%entry ], [ %%i1, %%next ]
+  %%sp = load i32, i32* @nolang_thjoin_sp
+  %%more = icmp slt i32 %%i, %%sp
+  br i1 %%more, label %%body, label %%done
+body:
+  %%p = getelementptr inbounds [%d x i64], [%d x i64]* @nolang_thjoin_h, i32 0, i32 %%i
+  %%h = load i64, i64* %%p
+  %%rc = call i32 @pthread_join(i64 %%h, i8** null)
+  %%bad = icmp ne i32 %%rc, 0
+  br i1 %%bad, label %%fail, label %%next
+fail:
+  call void @nolang_thread_abort()
+  unreachable
+next:
+  %%i1 = add i32 %%i, 1
+  br label %%loop
+done:
+  store i32 0, i32* @nolang_thjoin_sp
+  ret void
+}
+`, joinMaxHandles, joinMaxHandles, joinMaxHandles, joinMaxHandles, joinMaxHandles, joinMaxHandles)
+	c.extraGlobals = append(c.extraGlobals, b.String())
+}
+
+// threadWrapperFor returns (generating if necessary) the LLVM name of the
+// thread_wrapper.N entry point passed to pthread_create. Its single argument is
+// a heap `{ i8* args_struct, i64 timeout_ms }` pair, where args_struct has the
+// exact `{ result_ptr, arg0_ptr, ... }` layout produced by packAsyncArgs. The
+// wrapper writes the thread-local deadline, calls the plain (non-`-async`)
+// target, frees the spawn-boundary copies, decrements @nolang_active_threads,
+// and returns null.
+func (c *codegen) threadWrapperFor(calleeName, targetName string, argTypes []string, argKinds []string, resLT string) string {
+	if w, ok := c.threadWrappers[calleeName]; ok {
+		return w
+	}
+	c.threadWrapperSeq++
+	wname := fmt.Sprintf("thread_wrapper.%d", c.threadWrapperSeq)
+	numFields := len(argTypes) + 1
+	argsTypeStr := "{ "
+	for i := 0; i < numFields; i++ {
+		if i > 0 {
+			argsTypeStr += ", "
+		}
+		argsTypeStr += "i8*"
+	}
+	argsTypeStr += " }"
+
+	var b strings.Builder
+	fmt.Fprintf(&b, "define i8* @%s(i8* %%ta_ptr) {\n", wname)
+	b.WriteString("entry:\n")
+	b.WriteString("\t%ta.typed = bitcast i8* %ta_ptr to { i8*, i64 }*\n")
+	b.WriteString("\t%to.gep = getelementptr inbounds { i8*, i64 }, { i8*, i64 }* %ta.typed, i32 0, i32 1\n")
+	b.WriteString("\t%timeout = load i64, i64* %to.gep\n")
+	b.WriteString("\t%to.pos = icmp sgt i64 %timeout, 0\n")
+	b.WriteString("\t%to.now = call i64 @nolang.now_ms()\n")
+	b.WriteString("\t%to.dl = add i64 %to.now, %timeout\n")
+	b.WriteString("\t%to.set = select i1 %to.pos, i64 %to.dl, i64 0\n")
+	b.WriteString("\tstore i64 %to.set, i64* @nolang_process_deadline_ms\n")
+	b.WriteString("\t%args.ptr.gep = getelementptr inbounds { i8*, i64 }, { i8*, i64 }* %ta.typed, i32 0, i32 0\n")
+	b.WriteString("\t%args.i8 = load i8*, i8** %args.ptr.gep\n")
+	fmt.Fprintf(&b, "\t%%args.typed = bitcast i8* %%args.i8 to %s*\n", argsTypeStr)
+	b.WriteString("\t%result.ptr.gep = getelementptr inbounds " + argsTypeStr + ", " + argsTypeStr + "* %args.typed, i32 0, i32 0\n")
+	b.WriteString("\t%result.ptr = load i8*, i8** %result.ptr.gep\n")
+	fmt.Fprintf(&b, "\t%%result.typed = bitcast i8* %%result.ptr to %s*\n", resLT)
+	var callArgs []string
+	for i, at := range argTypes {
+		fmt.Fprintf(&b, "\t%%warg.%d.gep = getelementptr inbounds %s, %s* %%args.typed, i32 0, i32 %d\n", i, argsTypeStr, argsTypeStr, i+1)
+		fmt.Fprintf(&b, "\t%%warg.%d.ptr = load i8*, i8** %%warg.%d.gep\n", i, i)
+		fmt.Fprintf(&b, "\t%%warg.%d.typed = bitcast i8* %%warg.%d.ptr to %s*\n", i, i, at)
+		if isScalarLLVM(at) {
+			fmt.Fprintf(&b, "\t%%warg.%d.val = load %s, %s* %%warg.%d.typed\n", i, at, at, i)
+			callArgs = append(callArgs, fmt.Sprintf("%s %%warg.%d.val", at, i))
+		} else {
+			callArgs = append(callArgs, fmt.Sprintf("%s* %%warg.%d.typed", at, i))
+		}
+	}
+	callArgs = append(callArgs, fmt.Sprintf("%s* %%result.typed", resLT))
+	fmt.Fprintf(&b, "\tcall void @%s(%s)\n", targetName, strings.Join(callArgs, ", "))
+	// Mirror of asyncWrapperFor's w_free: release the spawn-boundary payload
+	// and container for every argument, then the args struct and the pair.
+	for i, at := range argTypes {
+		fmt.Fprintf(&b, "\t%%f.%d.gep = getelementptr inbounds %s, %s* %%args.typed, i32 0, i32 %d\n", i, argsTypeStr, argsTypeStr, i+1)
+		fmt.Fprintf(&b, "\t%%f.%d.ptr = load i8*, i8** %%f.%d.gep\n", i, i)
+		kind := ""
+		if i < len(argKinds) {
+			kind = argKinds[i]
+		}
+		if (kind == "str" && at == "%str-long") || (kind == "vec" && at == "%vec") {
+			fmt.Fprintf(&b, "\t%%f.%d.typed = bitcast i8* %%f.%d.ptr to %s*\n", i, i, at)
+			fmt.Fprintf(&b, "\t%%f.%d.desc = load %s, %s* %%f.%d.typed\n", i, at, at, i)
+			fmt.Fprintf(&b, "\tcall void @%s_free(%s %%f.%d.desc)\n", kind, at, i)
+		}
+		if kind == "struct" {
+			if key := c.structKeyOfLLVM(at); key != "" &&
+				(c.mod.StructHasPtrFields(key) || c.mod.StructHasOwnedLeafFields(key)) {
+				fmt.Fprintf(&b, "\t%%f.%d.typed = bitcast i8* %%f.%d.ptr to %s*\n", i, i, at)
+				c.emitStructDropHelper(at, key)
+				fmt.Fprintf(&b, "\tcall void @%s(%s* %%f.%d.typed)\n", structDropName(at), at, i)
+			}
+		}
+		fmt.Fprintf(&b, "\tcall void @nolang_free(i8* %%f.%d.ptr)\n", i)
+	}
+	b.WriteString("\tcall void @nolang_free(i8* %args.i8)\n")
+	b.WriteString("\tcall void @nolang_free(i8* %ta_ptr)\n")
+	b.WriteString("\tcall i64 @nolang_active_threads_dec()\n")
+	b.WriteString("\tret i8* null\n}\n\n")
+	c.extraGlobals = append(c.extraGlobals, b.String())
+	c.threadWrappers[calleeName] = wname
+	return wname
+}
+
+// emitThreadRun emits caller code for OpThreadRun: pack the spawn-boundary
+// arguments with packAsyncArgs, wrap them with the timeout, publish a thread
+// entry, and create a real OS thread via pthread_create. The resulting i64
+// pthread_t handle is consumed by OpThreadJoin at the group tail.
+func (c *codegen) emitThreadRun(f *Function, inst *Inst) error {
+	calleeName := inst.Sym
+	if calleeName == "" {
+		return c.failAbort(inst, codegenTraceID, "OpThreadRun: missing callee")
+	}
+	cid, ok := c.mod.FuncByName[calleeName]
+	if !ok {
+		return c.failAbort(inst, codegenTraceID, "OpThreadRun: unknown callee %q", calleeName)
+	}
+	cf := c.mod.Func(cid)
+	targetName := c.fname[cid]
+	argsI8, argTypes, argKinds, resLT, err := c.packAsyncArgs(f, inst, cid, cf, targetName)
+	if err != nil {
+		return err
+	}
+	wrapperName := c.threadWrapperFor(calleeName, targetName, argTypes, argKinds, resLT)
+
+	c.loadSeq++
+	taBuf := fmt.Sprintf("%%thrun.ta.%d", c.loadSeq)
+	fmt.Fprintf(c.sb, "  %s = call i8* @nolang_rc_alloc(i64 16)\n", taBuf)
+	c.loadSeq++
+	taT := fmt.Sprintf("%%thrun.ta.t.%d", c.loadSeq)
+	fmt.Fprintf(c.sb, "  %s = bitcast i8* %s to { i8*, i64 }*\n", taT, taBuf)
+	c.loadSeq++
+	f0 := fmt.Sprintf("%%thrun.f0.%d", c.loadSeq)
+	fmt.Fprintf(c.sb, "  %s = getelementptr inbounds { i8*, i64 }, { i8*, i64 }* %s, i32 0, i32 0\n", f0, taT)
+	fmt.Fprintf(c.sb, "  store i8* %s, i8** %s\n", argsI8, f0)
+	c.loadSeq++
+	f1 := fmt.Sprintf("%%thrun.f1.%d", c.loadSeq)
+	fmt.Fprintf(c.sb, "  %s = getelementptr inbounds { i8*, i64 }, { i8*, i64 }* %s, i32 0, i32 1\n", f1, taT)
+	fmt.Fprintf(c.sb, "  store i64 %d, i64* %s\n", inst.Int, f1)
+
+	// Count the thread BEFORE pthread_create so the scheduler's deadlock check
+	// sees a live peer even before the OS has scheduled the new thread.
+	c.sb.WriteString("  call i64 @nolang_active_threads_inc()\n")
+	c.loadSeq++
+	tidSlot := fmt.Sprintf("%%thrun.tid.%d", c.loadSeq)
+	fmt.Fprintf(c.sb, "  %s = alloca i64\n", tidSlot)
+	c.loadSeq++
+	rc := fmt.Sprintf("%%thrun.rc.%d", c.loadSeq)
+	fmt.Fprintf(c.sb, "  %s = call i32 @pthread_create(i64* %s, i8* null, i8* (i8*)* @%s, i8* %s)\n", rc, tidSlot, wrapperName, taBuf)
+	c.loadSeq++
+	bad := fmt.Sprintf("%%thrun.bad.%d", c.loadSeq)
+	failBlk := fmt.Sprintf("thrun.fail.%d", c.loadSeq)
+	okBlk := fmt.Sprintf("thrun.ok.%d", c.loadSeq)
+	fmt.Fprintf(c.sb, "  %s = icmp ne i32 %s, 0\n", bad, rc)
+	fmt.Fprintf(c.sb, "  br i1 %s, label %%%s, label %%%s\n", bad, failBlk, okBlk)
+	fmt.Fprintf(c.sb, "%s:\n", failBlk)
+	c.sb.WriteString("  call i64 @nolang_active_threads_dec()\n")
+	c.sb.WriteString("  call void @nolang_thread_abort()\n")
+	c.sb.WriteString("  unreachable\n")
+	fmt.Fprintf(c.sb, "%s:\n", okBlk)
+	c.loadSeq++
+	tid := fmt.Sprintf("%%thrun.tidv.%d", c.loadSeq)
+	fmt.Fprintf(c.sb, "  %s = load i64, i64* %s\n", tid, tidSlot)
+	slot := c.valSlot[inst.Dst]
+	if slot == "" {
+		return c.failAbort(inst, codegenTraceID, "OpThreadRun: no slot for destination")
+	}
+	fmt.Fprintf(c.sb, "  store i64 %s, i64* %s\n", tid, slot)
+	return nil
+}
+
+// emitThreadJoin blocks until the OS thread named by inst.Args[0] exits. The
+// thread wrapper has already released its arg frame and decremented
+// @nolang_active_threads by the time pthread_join returns.
+func (c *codegen) emitThreadJoin(f *Function, inst *Inst) error {
+	if len(inst.Args) == 0 {
+		return c.failAbort(inst, codegenTraceID, "OpThreadJoin: missing handle")
+	}
+	lt, hreg := c.loadVal(inst.Args[0])
+	if lt != "i64" {
+		return c.failAbort(inst, codegenTraceID, "OpThreadJoin: handle is %s, want i64", lt)
+	}
+	c.loadSeq++
+	rc := fmt.Sprintf("%%thjoin.rc.%d", c.loadSeq)
+	fmt.Fprintf(c.sb, "  %s = call i32 @pthread_join(i64 %s, i8** null)\n", rc, hreg)
+	c.loadSeq++
+	bad := fmt.Sprintf("%%thjoin.bad.%d", c.loadSeq)
+	fmt.Fprintf(c.sb, "  %s = icmp ne i32 %s, 0\n", bad, rc)
+	ok := fmt.Sprintf("thjoin.ok.%d", c.loadSeq)
+	fmt.Fprintf(c.sb, "  br i1 %s, label %%%s, label %%%s\n", bad, "thjoin.fail."+strconv.Itoa(c.loadSeq), ok)
+	fmt.Fprintf(c.sb, "thjoin.fail.%d:\n", c.loadSeq)
+	c.sb.WriteString("  call void @nolang_thread_abort()\n")
+	c.sb.WriteString("  unreachable\n")
+	fmt.Fprintf(c.sb, "%s:\n", ok)
+	if slot := c.valSlot[inst.Dst]; slot != "" {
+		fmt.Fprintf(c.sb, "  store i64 0, i64* %s\n", slot)
+	}
+	return nil
+}
+
 func (c *codegen) emitSpawnDepthCheck() string {
 	n := c.loadSeq
 	cur := fmt.Sprintf("%%sd.cur.%d", n)
@@ -19613,30 +20038,11 @@ func (c *codegen) asyncArgKinds(fid FuncID, cf *Function) ([]string, []TypeID, [
 	return kinds, elems, keys
 }
 
-// emitAsyncRun emits caller code for OpRun: it resolves the `-async` callee,
-// builds a heap %task (resume_fn = a generated wrapper, data = an args struct
-// {result_ptr, arg0_ptr, ...}, done/cancelled = false), enqueues it, and stores
-// the opaque task handle (i8* bitcast to i64) into inst.Dst. Each argument is
-// copied into its own heap buffer so the value survives until the wrapper runs.
-func (c *codegen) emitAsyncRun(f *Function, inst *Inst) error {
-	calleeName := inst.Sym
-	if calleeName == "" {
-		// run <handle-var>: the operand is already a handle; forward it.
-		hlt, hreg := c.loadVal(inst.Args[0])
-		slot := c.valSlot[inst.Dst]
-		fmt.Fprintf(c.sb, "  store %s %s, %s* %s\n", hlt, hreg, hlt, slot)
-		return nil
-	}
-	cid, ok := c.mod.FuncByName[calleeName]
-	if !ok {
-		return c.failAbort(inst, codegenTraceID, "OpRun: unknown async callee %q", calleeName)
-	}
-	cf := c.mod.Func(cid)
-	targetName := c.fname[cid]
-	if cf.IsCoro && cf.Coro != nil {
-		return c.emitCoroRun(f, inst, cid, cf)
-	}
-
+// packAsyncArgs builds the heap args struct shared by OpRun (co) and OpThreadRun
+// (th): { result_ptr, arg0_ptr, ... }, with each argument deep-copied into its
+// own heap buffer at the spawn boundary. Both wrappers consume this exact layout,
+// so the ownership protocol (moved / retained / copied) lives in ONE place.
+func (c *codegen) packAsyncArgs(f *Function, inst *Inst, cid FuncID, cf *Function, targetName string) (string, []string, []string, string, error) {
 	isResult := map[ValueID]bool{}
 	for _, rp := range cf.ResultParams {
 		isResult[rp] = true
@@ -19661,7 +20067,7 @@ func (c *codegen) emitAsyncRun(f *Function, inst *Inst) error {
 	if len(cf.ResultParams) > 0 {
 		resLT, _ = c.ptypeIn(cid, cf.ResultParams[0])
 	}
-	wrapperName := c.asyncWrapperFor(calleeName, targetName, argTypes, argKinds, resLT)
+	// wrapperName is chosen by the caller (co: async_wrapper, th: thread_wrapper).
 
 	numFields := len(argTypes) + 1
 	argsTypeStr := "{ "
@@ -19722,7 +20128,7 @@ func (c *codegen) emitAsyncRun(f *Function, inst *Inst) error {
 		// only trace. The known producer is a spawn argument whose identifier
 		// bound to nothing (see parser.parseChanLoopBody's bare-arm note).
 		if alt == "void" {
-			return c.failAbort(inst, codegenTraceID, "OpRun: argument %d of %s lowered to void in func %s", i, calleeName, f.Name)
+			return "", nil, nil, "", c.failAbort(inst, codegenTraceID, "OpRun: argument %d of %s lowered to void in func %s", i, targetName, f.Name)
 		}
 		// SPAWN-BOUNDARY DEEP COPY. The argbuf below is a bitwise copy of the
 		// descriptor, so an argument that still aliases the caller's binding
@@ -19847,6 +20253,41 @@ func (c *codegen) emitAsyncRun(f *Function, inst *Inst) error {
 	c.loadSeq++
 	argsI64 := fmt.Sprintf("%%arun.argsi64.%d", c.loadSeq)
 	fmt.Fprintf(c.sb, "  %s = ptrtoint i8* %s to i64\n", argsI64, argsI8)
+	return argsI8, argTypes, argKinds, resLT, nil
+}
+
+// emitAsyncRun emits caller code for OpRun: it resolves the `-async` callee,
+// builds a heap %task (resume_fn = a generated wrapper, data = an args struct
+// {result_ptr, arg0_ptr, ...}, done/cancelled = false), enqueues it, and stores
+// the opaque task handle (i8* bitcast to i64) into inst.Dst. Each argument is
+// copied into its own heap buffer so the value survives until the wrapper runs.
+func (c *codegen) emitAsyncRun(f *Function, inst *Inst) error {
+	calleeName := inst.Sym
+	if calleeName == "" {
+		// run <handle-var>: the operand is already a handle; forward it.
+		hlt, hreg := c.loadVal(inst.Args[0])
+		slot := c.valSlot[inst.Dst]
+		fmt.Fprintf(c.sb, "  store %s %s, %s* %s\n", hlt, hreg, hlt, slot)
+		return nil
+	}
+	cid, ok := c.mod.FuncByName[calleeName]
+	if !ok {
+		return c.failAbort(inst, codegenTraceID, "OpRun: unknown async callee %q", calleeName)
+	}
+	cf := c.mod.Func(cid)
+	targetName := c.fname[cid]
+	if cf.IsCoro && cf.Coro != nil {
+		return c.emitCoroRun(f, inst, cid, cf)
+	}
+
+	argsI8, argTypes, argKinds, resLT, err := c.packAsyncArgs(f, inst, cid, cf, targetName)
+	if err != nil {
+		return err
+	}
+	c.loadSeq++
+	argsI64 := fmt.Sprintf("%%arun.argsi64.%d", c.loadSeq)
+	fmt.Fprintf(c.sb, "  %s = ptrtoint i8* %s to i64\n", argsI64, argsI8)
+	wrapperName := c.asyncWrapperFor(calleeName, targetName, argTypes, argKinds, resLT)
 
 	// 3. task struct (heap). 80 bytes: %task = { resume_fn, data, done,
 	// cancelled, waiters, frame, next, waitnext, depth, pad, join_top, deadline_ms }. Must stay

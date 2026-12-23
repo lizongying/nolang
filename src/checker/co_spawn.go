@@ -7,12 +7,13 @@ import (
 	"github.com/lizongying/nolang/parser"
 )
 
-// ValidateCoSpawn enforces what a `co` spawn is allowed to target.
+// ValidateCoSpawn enforces what a `co` / `th` spawn is allowed to target.
 //
-// `co` is a COLORLESS SPAWN OF A PROCEDURE, not a parallel value constructor:
+// `co` and `th` are COLORLESS SPAWNS OF A PROCEDURE, not parallel value
+// constructors:
 //
-//	co f(args)    -- f must not declare a return value
-//	co { ... }    -- the block is a procedure body, so it has none either
+//	co f(args) / th f(args)  -- f must not declare a return value
+//	co { ... }   / th { ... } -- the block is a procedure body, so it has none either
 //
 // A method's implicit `self` result does not count (parser.DeclaredResults
 // strips it), because `self` is the receiver out-param every method carries so
@@ -83,13 +84,19 @@ func ValidateCoSpawn(program *parser.Program) []ValidateResult {
 				return
 			}
 		}
+		id, msg := "c0retval", i18n.T("c0retval",
+			"'co' spawns a procedure, but '%s' declares a return value; send the result through a channel instead",
+			calleeLabel(call.Function))
+		if co.IsThread {
+			id, msg = "thretval", i18n.T("thretval",
+				"'th' spawns a procedure, but '%s' declares a return value; send the result through a channel instead",
+				calleeLabel(call.Function))
+		}
 		results = append(results, ValidateResult{
-			TraceID: "c0retval",
+			TraceID: id,
 			Line:    co.Token.Line,
 			Column:  co.Token.Column,
-			Message: i18n.T("c0retval",
-				"'co' spawns a procedure, but '%s' declares a return value; send the result through a channel instead",
-				calleeLabel(call.Function)),
+			Message: msg,
 		})
 	})
 	return results
