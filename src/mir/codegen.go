@@ -19418,6 +19418,21 @@ define void @nolang_thread_abort() {
   unreachable
 }
 `)
+	// Dedicated overflow reporter: @nolang_join_abort is gated on
+	// c.usesJoinSet (control-flow-arm `co` spawns), which is false for a
+	// program with only static `th` spawns. Calling it here used to leave an
+	// undefined @nolang_join_abort symbol at link time.
+	thJoinMsg := "nolang: thread join-set overflow"
+	fmt.Fprintf(&b, `
+@nolang_thjoin_msg = private unnamed_addr constant [%d x i8] c"%s\0A\00"
+define void @nolang_thjoin_abort() {
+entry:
+  %%p = getelementptr inbounds [%[1]d x i8], [%[1]d x i8]* @nolang_thjoin_msg, i64 0, i64 0
+  %%n = call i64 @nolang_write(i32 2, i8* %%p, i64 %[3]d)
+  call void @llvm.trap()
+  unreachable
+}
+`, len(thJoinMsg)+2, thJoinMsg, len(thJoinMsg)+1)
 	// TLS join-set for `th` spawns inside control-flow arms (loops/if/match),
 	// where a static per-spawn handle binding cannot survive cross-iteration
 	// rebinding. pthread_t values are NOT coroutine task handles, so they must
@@ -19434,7 +19449,7 @@ entry:
   %%full = icmp sge i32 %%sp, %d
   br i1 %%full, label %%bad, label %%ok
 bad:
-  call void @nolang_join_abort()
+  call void @nolang_thjoin_abort()
   unreachable
 ok:
   %%p = getelementptr inbounds [%d x i64], [%d x i64]* @nolang_thjoin_h, i32 0, i32 %%sp

@@ -856,10 +856,10 @@ func (p *Parser) parseAssignValueExpr() Expression {
 // 的就是原字元（`→`），不會再是 `\u0086` 這種半顆位元組。
 func (p *Parser) reportIllegalToken(tok lexer.Token) {
 	key := fmt.Sprintf("%d:%d", tok.Line, tok.Column)
-	if p.reportedIllegal[key] {
+	if _, reported := p.reportedIllegal[key]; reported {
 		return
 	}
-	p.reportedIllegal[key] = true
+	p.reportedIllegal[key] = len(p.diags)
 	if tok.ErrMsg != "" {
 		p.saveErrorf("1gybkrrq", "line %d, column %d: %s", tok.Line, tok.Column, tok.ErrMsg)
 		return

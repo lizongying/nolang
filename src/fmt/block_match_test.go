@@ -61,6 +61,24 @@ func TestFormatBlockMatchAfterH0IsUnchanged(t *testing.T) {
 	}
 }
 
+// `awy { ... }: { arms }` 必須由 formatter 原樣往返，不能拆成
+// `awy {}` + 独立 match（那會把捕獲 `?=` 的語意改成匹配外層值）。
+const awaitGroupBlockMatchCanonical = `awy {}: {
+    -> print('arms-ran')
+}
+`
+
+func TestFormatAwaitGroupBlockMatchRoundTrip(t *testing.T) {
+	if out := FormatFile(awaitGroupBlockMatchCanonical); out != awaitGroupBlockMatchCanonical {
+		t.Fatalf("awy block match did not round-trip:\n--- got ---\n%s\n--- want ---\n%s", out, awaitGroupBlockMatchCanonical)
+	}
+	// 带空格的 `} : {` 应归一为 `}: {`。
+	withSpace := "awy {\n} : {\n    -> print('arms-ran')\n}\n"
+	if out := FormatFile(withSpace); out != awaitGroupBlockMatchCanonical {
+		t.Fatalf("awy block match normalization:\n--- got ---\n%s\n--- want ---\n%s", out, awaitGroupBlockMatchCanonical)
+	}
+}
+
 // 三種主語形態並存時，只有塊主語該印成 `}: {`。
 func TestFormatBlockMatchKeepsOtherSubjectForms(t *testing.T) {
 	src := `f = () {

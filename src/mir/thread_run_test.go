@@ -1,6 +1,7 @@
 package mir
 
 import (
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -60,6 +61,45 @@ func TestThreadRunEmitsPthreadRuntime(t *testing.T) {
 	// 循环里的 th handle 走线程 join-set，不能 push 进协程 join-set。
 	if strings.Contains(ir, "call void @nolang_join_push(") {
 		t.Error("`th` handle must not enter the coroutine join-set (@nolang_join_push)")
+	}
+}
+
+// Regression: the `th` TLS join-set overflow path used to call
+// @nolang_join_abort, whose definition is gated on c.usesJoinSet (only set by
+// control-flow-arm `co` spawns). A `th` program with no such spawn therefore
+// produced an undefined @nolang_join_abort symbol and failed at link time.
+func TestThreadRunCallsOnlyDefinedRuntimeHelpers(t *testing.T) {
+	// Static `th` groups (no control-flow-arm spawns) set usesThreads but not
+	// usesJoinSet; their IR must not reference join-set-only helpers.
+	const src = `
+ch chan[i64] = with-cap(2)
+{
+    awy {
+        th { ch <- 22 }
+    }
+}
+<- ch: {
+    ok -> print(it)
+}
+`
+	ir, err := lowerSourceForTest(t, src).EmitLLVM()
+	if err != nil {
+		t.Fatalf("emit thread run: %v", err)
+	}
+	defined := map[string]bool{}
+	for _, m := range regexp.MustCompile(`(?m)^(?:define|declare) [^\n]*@([A-Za-z0-9_.]+)\(`).FindAllStringSubmatch(ir, -1) {
+		defined[m[1]] = true
+	}
+	callRe := regexp.MustCompile(`\bcall\s+[^\n@]*@(nolang_[A-Za-z0-9_.]+)\(`)
+	found := 0
+	for _, m := range callRe.FindAllStringSubmatch(ir, -1) {
+		found++
+		if !defined[m[1]] {
+			t.Errorf("thread IR calls undefined runtime helper @%s", m[1])
+		}
+	}
+	if found == 0 {
+		t.Error("expected thread runtime calls in IR")
 	}
 }
 

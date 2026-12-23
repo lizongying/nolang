@@ -249,6 +249,20 @@ func (t *Transpiler) programUsesPrint(progs ...*parser.Program) bool {
 					}
 					walkStmt(st2)
 				}
+			case *parser.BlockMatchStatement:
+				// `{ body }: { arms }`（含 `awy { ... }: { arms }`）的 body / 臂體
+				// 都可能是 print 家族的唯一落點：`pr` 的組尾降糖就把 eprint 放進
+				// awy 組的 Statements 尾巴。漏掉時 fmt/io/str/byte 不會被按需載入，
+				// codegen 發出的裸 @fmt-int 會讓 opt 報 undefined。
+				if st.Body != nil {
+					for _, st2 := range st.Body.Statements {
+						if used {
+							return
+						}
+						walkStmt(st2)
+					}
+				}
+				walkExpr(st.Match)
 			case *parser.ForStatement:
 				walkStmt(st.Init)
 				walkExpr(st.Condition)
@@ -845,6 +859,18 @@ func (t *Transpiler) collectReferencedStdModules(prog *parser.Program) map[strin
 			for _, bs := range st.Statements {
 				walkStmt(bs)
 			}
+		case *parser.BlockMatchStatement:
+			// `{ body }: { arms }`（含 `awy { ... }: { arms }`）的 body 內可能藏著
+			// 合成呼叫（如 `pr` 組尾的 `task-group.wait-all`），臂體也可能引用
+			// std 模組函式。漏掉這一支 ⇒ 對應 std 模組本體不進 merged ⇒
+			// ResolveModuleCalls 不敢把 module.fn() 攤平 ⇒ `__acworstN` 的初始化
+			// 提到的格式欄位解析不到（interp: unresolved format field）。
+			if st.Body != nil {
+				for _, bs := range st.Body.Statements {
+					walkStmt(bs)
+				}
+			}
+			walkExpr(st.Match)
 		case *parser.ForStatement:
 			if st.Init != nil {
 				walkStmt(st.Init)

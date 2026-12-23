@@ -129,9 +129,27 @@ func expandBlockMatch(p *Parser, bm *BlockMatchStatement, resultName string) Sta
 	}
 	body := e.rewriteList(bm.Body.Statements, subject)
 
-	all := make([]Statement, 0, len(body)+3)
+	all := make([]Statement, 0, len(body)+4)
 	all = append(all, decl, halt)
-	all = append(all, body...)
+	if bm.Body.IsAwaitGroup {
+		// `awy { ... }: { arms }`：協程組本體必須維持獨立的 FlagAwaitGroup
+		// 區塊，讓 DesugarAsyncGroups 仍把組內 co / pr / th 當成協程組展開；
+		// subject 宣告與 match 臂則留在外層，於組尾全部等待完畢後才分派。
+		all = append(all, &BlockStatement{
+			Token:               bm.Body.Token,
+			RBrace:              bm.Body.RBrace,
+			Statements:          body,
+			IsAwaitGroup:        true,
+			IsInline:            bm.Body.IsInline,
+			IsWrapper:           bm.Body.IsWrapper,
+			CommentedNode:       bm.Body.CommentedNode,
+			TrailingComments:    bm.Body.TrailingComments,
+			ClosingBraceComment: bm.Body.ClosingBraceComment,
+			BetweenComments:     bm.Body.BetweenComments,
+		})
+	} else {
+		all = append(all, body...)
+	}
 	if bm.Match != nil {
 		// 糖 AST 的 Match.Matched 必須保持 nil（no fmt 才會印 bare `{`），
 		// 這裡只用 shallow copy 掛上 subject，不改原節點、不改 arms。

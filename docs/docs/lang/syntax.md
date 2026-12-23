@@ -1606,6 +1606,27 @@ f = (d i64) {
 > **收斂成一條 match**、並停止主體剩餘部分。需要「失敗後仍繼續」時用 `=` +
 > 後續 match；需要「失敗就跳到清理臂」時用 `}: {`。
 
+協程組也能接塊 match：`awy { ... }: { arms }` 是同一個塊 match（只是主體自帶
+`IsAwaitGroup`），捕捉組內 `?=` 的上拋； arm 在組尾全部任務等待完畢之後才分派，
+`co` / `pr` / `th` 仍按協程組調度。`no fmt` 把它原樣往返成 `awy {}: { ... }`：
+
+```no
+names = [
+    'a',
+    'b',
+]
+awy {
+    co {
+        print('worker')
+    }
+    v ?= names[9].to-lower()
+}: {
+    err -> print('caught-err')
+
+    -> _
+}
+```
+
 ##### 塊 match 與值位 match 的取捨
 
 同一件事——把一條 option 算術的結果拉回 plain 變數——有兩種寫法。**塊主體只有這一條陳述

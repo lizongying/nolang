@@ -2731,6 +2731,12 @@ func (p *Parser) parseAwaitGroupStatement() Statement {
 	if p.currentToken.Type == lexer.RBRACE {
 		p.nextToken()
 	}
+	// `awy { ... }: { arms }` — 协程组后接块 match 尾，捕捉组内 `?=` 的上抛。
+	// 与 `{ body }: { arms }` 共用 BlockMatchStatement；Body 保留 IsAwaitGroup
+	// 让下游 HIR 仍把它识别为协程组。
+	if bm := p.parseBlockMatchTail(block); bm != nil {
+		return bm
+	}
 	return block
 }
 

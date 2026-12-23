@@ -928,8 +928,8 @@ func (p *Parser) isFunctionTypeAlias() bool {
 	p.parseFunctionType()
 	parseFailed := len(p.diags) > errCount
 	if parseFailed {
-		// 回滾試解析期間產生的錯誤
-		p.diags = p.diags[:errCount]
+		// 回滾試解析期間產生的錯誤（連同 reportedIllegal 去重表）
+		p.discardDiagnosticsRecordsSince(errCount)
 	}
 	p.restoreState(state)
 	return !parseFailed

@@ -62,7 +62,7 @@ type Parser struct {
 	// 模組註解」用，不是語義資訊，故不入 Sem。見 takeModuleDoc。
 	moduleDocEndLine int
 	warnedSemiEat    map[int]bool     // 已警告過的「; 註釋疑似吞代碼」token 絕對索引（回溯重放去重）
-	reportedIllegal  map[string]bool  // 已報告的 ILLEGAL token 位置（避免重複）
+	reportedIllegal  map[string]int   // 已報告的 ILLEGAL token 位置 → 報告時 len(p.diags)（回溯丟棄診斷時同步撤銷）
 	sem              *SemanticContext // 語義副表（類型推斷 + 註解/平台鍵/embed/泛型）
 	// fmtTrivia 是 formatter 專用的表層 trivia 表（RTFlags / `{` 同行註釋）。
 	// 與 sem 並列的第二張副表：sem 服務編譯管線，fmtTrivia 只服務 fmt / LSP。
@@ -1242,7 +1242,7 @@ func New(lx *lexer.Lexer) *Parser {
 		peek:            -1,
 		ctx:             contextStack{CTX_GLOBAL},
 		warnedSemiEat:   map[int]bool{},
-		reportedIllegal: map[string]bool{},
+		reportedIllegal: map[string]int{},
 		sem:             NewSemanticContext(),
 		fmtTrivia:       NewFmtTrivia(),
 	}
@@ -1466,6 +1466,15 @@ func (p *Parser) restoreState(state parserState) {
 func (p *Parser) discardDiagnosticsRecordsSince(snapshot int) {
 	if snapshot >= 0 && snapshot < len(p.diags) {
 		p.diags = p.diags[:snapshot]
+	}
+	// reportedIllegal is a deduplication side table for reportIllegalToken.
+	// Roll back its entries alongside the diagnostics they guarded, otherwise
+	// the fallback re-parse sees the same ILLEGAL token again and suppresses
+	// the only report (e.g. `__x = 5` inside a bare block).
+	for key, at := range p.reportedIllegal {
+		if at >= snapshot {
+			delete(p.reportedIllegal, key)
+		}
 	}
 }
 

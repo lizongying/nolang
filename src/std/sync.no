@@ -10,7 +10,6 @@
 ; 调度器）；协程间协作请用 `chan[T]`。
 ;
 ; 用法：
-;   use std/sync
 ;   m = sync.new-mutex()
 ;   c = sync.new-cond()
 ;   rw = sync.new-rwlock()
@@ -18,6 +17,7 @@
 ;   awy {
 ;       th {
 ;           m.lock()
+;
 ;           ; 临界区
 ;           m.unlock()
 ;       }

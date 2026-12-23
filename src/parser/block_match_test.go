@@ -221,6 +221,73 @@ func TestBlockMatchDesugarPlainRemovesNode(t *testing.T) {
 	}
 }
 
+// `awy { ... }: { arms }` 复用 *BlockMatchStatement：Body 保留 IsAwaitGroup，
+// 让下游 DesugarAsyncGroups 仍把组内 co / pr / th 当协程组展开；match 臂匹配
+// 的是组内 `?=` 上抛的 `__bm_N`，而不是外层作用域。
+func TestAwaitGroupBlockMatchParsesAndExpands(t *testing.T) {
+	src := `f = (d i64) {
+    out = 'init'
+    awy {
+        h ?= 6 / d
+        out = h.to-str()
+    }: {
+        err -> out = 'caught'
+
+        -> _
+    }
+    print(out)
+}
+`
+	prog, errs := parseSugar(t, src)
+	if len(errs) != 0 {
+		t.Fatalf("unexpected parse errors: %v", errs)
+	}
+	stmts := bodyOf(t, prog)
+	if len(stmts) != 3 {
+		t.Fatalf("want 3 body statements (let + block match + print), got %d", len(stmts))
+	}
+	bm, ok := stmts[1].(*BlockMatchStatement)
+	if !ok {
+		t.Fatalf("body[1] is %T, want *BlockMatchStatement", stmts[1])
+	}
+	if bm.Body == nil || !bm.Body.IsAwaitGroup {
+		t.Fatal("block-match Body lost IsAwaitGroup")
+	}
+	if bm.Match == nil || bm.Match.Matched != nil {
+		t.Fatal("sugar Match must be a bare match for `no fmt`")
+	}
+	if len(bm.Match.Arms) != 2 {
+		t.Fatalf("want 2 arms, got %d", len(bm.Match.Arms))
+	}
+
+	// H0 展开（copy-on-write）必须把 awy 组本体包回独立的 IsAwaitGroup 块，
+	// 并把 subject 宣告 / halt 与 match 臂留在外层（组尾等待完成后再分派）。
+	expanded := expandBlockMatch(New(lexer.New(src)), bm, bm.Subject)
+	seq, ok := expanded.(*BlockStatement)
+	if !ok {
+		t.Fatalf("expandBlockMatch returned %T, want *BlockStatement", expanded)
+	}
+	var innerAwait, subjectDecl, matchArm bool
+	for _, s := range seq.Statements {
+		if bs, ok := s.(*BlockStatement); ok && bs.IsAwaitGroup {
+			innerAwait = true
+		}
+		if ls, ok := s.(*LetStatement); ok && ls.Name != nil && ls.Name.Value == bm.Subject {
+			subjectDecl = true
+		}
+		if _, ok := s.(*ExpressionStatement); ok {
+			matchArm = true
+		}
+	}
+	if !innerAwait || !subjectDecl || !matchArm {
+		t.Errorf("expanded sequence missing pieces: innerAwait=%v subjectDecl=%v matchArm=%v", innerAwait, subjectDecl, matchArm)
+	}
+	// 原糖 AST 不能被展开改动（no fmt / ASTToHIR 多次调用依赖这一点）。
+	if len(bm.Body.Statements) != 2 {
+		t.Errorf("sugar body was mutated: got %d statements, want 2", len(bm.Body.Statements))
+	}
+}
+
 func countBlockMatchNodes(v reflect.Value, seen map[uintptr]bool) int {
 	switch v.Kind() {
 	case reflect.Interface:
@@ -254,4 +321,42 @@ func countBlockMatchNodes(v reflect.Value, seen map[uintptr]bool) int {
 		return n
 	}
 	return 0
+}
+
+// Regression: a leading double underscore inside a bare block used to be
+// silently swallowed. The speculative bare-match parse reported the lexer's
+// ILLEGAL token and recorded it in reportedIllegal, then
+// discardDiagnosticsRecordsSince dropped the diagnostic but left the
+// deduplication entry behind, so the fallback parse could not report it again.
+func TestIllegalDoubleUnderscoreInBareBlock(t *testing.T) {
+	cases := []struct {
+		name string
+		src  string
+		want string
+	}{
+		{"top level", "__x = 5\n", "1gybkrrq"},
+		{"function body", "f = () {\n    __acworst0 = 5\n}\n", "1gybkrrq"},
+		{"bare block", "{\n    __acworst0 = 5\n}\n", "1gybkrrq"},
+		{"bare block with print", "{\n    __acworst0 = 5\n    print(__acworst0)\n}\n", "1gybkrrq"},
+		{"bare block tail", "print('before')\n{\n    __acworst0 = 5\n}\n", "1gybkrrq"},
+		{"block match body", "{\n    __acworst0 = 5\n}: {\n    err -> _\n}\n", "1gybkrrq"},
+		{"single underscore still legal", "{\n    _x = 5\n}\n", ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			p := New(lexer.New(tc.src))
+			p.SkipLowering = true
+			p.ParseProgram()
+			errs := strings.Join(p.Errors(), "\n")
+			if tc.want == "" {
+				if errs != "" {
+					t.Fatalf("unexpected errors: %s", errs)
+				}
+				return
+			}
+			if !strings.Contains(errs, tc.want) {
+				t.Fatalf("expected %s for %q, got errors: %q", tc.want, tc.src, errs)
+			}
+		})
+	}
 }

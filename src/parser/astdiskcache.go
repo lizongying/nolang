@@ -494,7 +494,10 @@ import (
 // 旧 blob 解出的 Form 是空串，`no ast` 会印成 `ProcessSpawnStatement{form: }`，故必 bump。
 // 2026-12-23.1：`CoExpression` 新增 `IsThread`（`th` OS 线程 spawn）。旧 blob
 // 解出的 IsThread 恒为 false，`th` 会被当成 `co` 协程，故必 bump。
-const ASTVersion = "2026-12-23.1"
+// 2026-12-23.3：`awy { ... }: { ... }` 解析为带 Body.IsAwaitGroup 的
+// `*BlockMatchStatement`（旧 blob 会解成 awy 块 + 独立 match 两条语句）；
+// 同时避开 HIRVersion `2026-12-23.2`，保持 AST/HIR 两条版本轴独立。
+const ASTVersion = "2026-12-23.3"
 
 // UserASTCache is Tier 1 of the incremental-build AST cache: an on-disk,
 // content-addressed store of parsed user-module Programs. It is independent
