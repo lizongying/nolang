@@ -1,0 +1,274 @@
+; sync — 跨 `th` OS 线程的互斥锁、条件变量与读写锁
+;
+; 基于 `std/atomic` 的顺序一致原子原语实现，全部状态保存在堆上的原子字里：
+;   - 锁对象结构体本身只携带 `atomic.word` 的地址锚点与地址，跨 `th`
+;     传参 / 块捕获时深拷贝切片字段但原样复制地址，所有线程命中同一把锁；
+;   - 不可跨 `pr` 子进程使用（fork 后仅剩当前线程，锁状态不一致）。
+;
+; 面向 `th` 真 OS 线程的共享内存同步。`co` 协程是单线程协作调度，不需要
+; 互斥（也不应在 `co` 里争抢这些锁：持有者不是抢占式的，等待方空转会卡死
+; 调度器）；协程间协作请用 `chan[T]`。
+;
+; 用法：
+;   use std/sync
+;   m = sync.new-mutex()
+;   c = sync.new-cond()
+;   rw = sync.new-rwlock()
+;
+;   awy {
+;       th {
+;           m.lock()
+;           ; 临界区
+;           m.unlock()
+;       }
+;   }
+;
+; 等待 / 唤醒（条件变量）必须在持锁循环里检查谓词：
+;   m.lock()
+;   (ready == false) {
+;       c.wait(m)
+;   }
+;   ; 消费 ready ...
+;   m.unlock()
+;
+; 注意：本实现用原子字 + 自适应退避（短暂自旋后 sleep）等待，不依赖额外
+; 的系统锁；`cond.signal` 与 `cond.broadcast` 都递增同一个代数计数器，
+; 因此 signal 可能唤醒多于一个等待者（Mesa 语义允许虚假唤醒，调用方必须
+; 在循环中重新检查谓词）。
+;
+; [sync](#sync)
+
+; 互斥锁的未占用状态
+; [MUTEX-FREE](#sync.mutex-free)
+MUTEX-FREE = 0
+
+; 互斥锁的已占用状态
+; [MUTEX-HELD](#sync.mutex-held)
+MUTEX-HELD = 1
+
+; 读锁计数 / 写者状态的初始值
+; [RW-FREE](#sync.rw-free)
+RW-FREE = 0
+
+; 写者持有标志（位 62）
+; [WRITER-BIT](#sync.writer-bit)
+WRITER-BIT = 4611686018427387904
+
+; 有写者等待标志（位 61）
+; [WAITING-BIT](#sync.waiting-bit)
+WAITING-BIT = 2305843009213693952
+
+; 加一（防溢出回退原值；仅在计数远未接近上限的锁状态上使用）
+; v: 原值
+; r: v + 1；溢出时为 v
+; [sync._inc](#sync._inc)
+_inc = (v i64) (r i64) {
+
+    #{overflow=wrap}
+    r = v + 1: {
+        ok -> it
+
+        -> v
+    }
+}
+
+; mutex: 非重入互斥锁
+;
+; 同一时刻至多一个参与者持有。必须由持锁者本人解锁；不检查所有权，
+; 也不支持重入（重复 lock 会自旋等待自己）。
+;
+; w: 内部原子状态字（0=未占用，1=已占用；勿直接访问）
+; [sync.mutex](#sync.mutex)
+mutex {
+    w atomic.word
+}
+
+; new-mutex: 创建一把未占用的互斥锁
+; m: 新的互斥锁
+; [sync.new-mutex](#sync.new-mutex)
+new-mutex = () (m mutex) {
+    m.w = atomic.new(MUTEX-FREE)
+}
+
+; mutex.try-lock: 尝试取得互斥锁，不等待
+; ok: true=成功取得，false=锁已被占用
+; [sync.mutex.try-lock](#sync.mutex.try-lock)
+mutex.try-lock = () (self, ok bool) {
+    ok = atomic.compare-exchange(.w, MUTEX-FREE, MUTEX-HELD)
+}
+
+; mutex.lock: 取得互斥锁（阻塞直到成功）
+;
+; 短暂自旋后以 sleep-us 退避，避免多线程争抢时烧满 CPU。
+; [sync.mutex.lock](#sync.mutex.lock)
+mutex.lock = () (self) {
+    !! {
+        ok = atomic.compare-exchange(.w, MUTEX-FREE, MUTEX-HELD)
+        ok -> return
+        32 * {
+            won = atomic.compare-exchange(.w, MUTEX-FREE, MUTEX-HELD)
+            won -> return
+        }
+        sleep-us(4)
+    }
+}
+
+; mutex.unlock: 释放互斥锁
+; [sync.mutex.unlock](#sync.mutex.unlock)
+mutex.unlock = () (self) {
+    atomic.store(.w, MUTEX-FREE)
+}
+
+; cond: 条件变量（与 mutex 配合使用）
+;
+; 等待者持有 mutex 时调用 wait：先释放 mutex 并睡在代数计数器上，被唤醒后
+; 重新取得 mutex 再返回（Mesa 语义，谓词需由调用方在循环中检查）。
+; signal / broadcast 递增代数计数器；本实现中两者等价，均可能唤醒全部等待者。
+;
+; gen: 内部代数计数器（勿直接访问）
+; [sync.cond](#sync.cond)
+cond {
+    gen atomic.word
+}
+
+; new-cond: 创建条件变量
+; c: 新的条件变量
+; [sync.new-cond](#sync.new-cond)
+new-cond = () (c cond) {
+    c.gen = atomic.new(0)
+}
+
+; cond.wait: 原子地释放 mutex 并等待唤醒，返回前重新取得 mutex
+; m: 调用方已持有的互斥锁
+; [sync.cond.wait](#sync.cond.wait)
+cond.wait = (m mutex) (self) {
+    e = atomic.load(.gen)
+    m.unlock()
+    (atomic.load(.gen) == e) {
+        sleep-us(4)
+    }
+    m.lock()
+}
+
+; cond.signal: 唤醒等待者（可能多于一个，允许虚假唤醒）
+; [sync.cond.signal](#sync.cond.signal)
+cond.signal = () (self) {
+    _ = atomic.add(.gen, 1)
+}
+
+; cond.broadcast: 唤醒所有等待者
+; [sync.cond.broadcast](#sync.cond.broadcast)
+cond.broadcast = () (self) {
+    _ = atomic.add(.gen, 1)
+}
+
+; rwlock: 读写锁（写者优先，非重入）
+;
+; 多个读者可同时持有读锁；写锁独占。状态字布局：
+;   - 低 61 位：当前读者计数
+;   - 位 61：有写者等待（此后新读者排队，避免写者饿死）
+;   - 位 62：写者持有
+; 读锁与写锁均需成对调用；写锁不检查所有权。
+;
+; w: 内部原子状态字（勿直接访问）
+; [sync.rwlock](#sync.rwlock)
+rwlock {
+    w atomic.word
+}
+
+; new-rwlock: 创建读写锁
+; rw: 新的读写锁
+; [sync.new-rwlock](#sync.new-rwlock)
+new-rwlock = () (rw rwlock) {
+    rw.w = atomic.new(RW-FREE)
+}
+
+; rwlock.try-read-lock: 尝试取得读锁，不等待
+; ok: true=成功取得读锁，false=当前有写者持有或等待
+; [sync.rwlock.try-read-lock](#sync.rwlock.try-read-lock)
+rwlock.try-read-lock = () (self, ok bool) {
+    s = atomic.load(.w)
+    blocked = ((s & (WRITER-BIT | WAITING-BIT)) != 0)
+    blocked -> {
+        ok = false
+        return
+    }
+    nxt = _inc(s)
+    ok = atomic.compare-exchange(.w, s, nxt)
+}
+
+; rwlock.read-lock: 取得读锁（阻塞直到成功）
+;
+; 有写者正在等待时新读者排队，写者不会饿死。
+; [sync.rwlock.read-lock](#sync.rwlock.read-lock)
+rwlock.read-lock = () (self) {
+    !! {
+        s = atomic.load(.w)
+        blocked = ((s & (WRITER-BIT | WAITING-BIT)) != 0)
+        blocked -> {
+            sleep-us(4)
+            continue
+        }
+        nxt = _inc(s)
+        ok = atomic.compare-exchange(.w, s, nxt)
+        ok -> return
+    }
+}
+
+; rwlock.read-unlock: 释放读锁
+; [sync.rwlock.read-unlock](#sync.rwlock.read-unlock)
+rwlock.read-unlock = () (self) {
+    _ = atomic.sub(.w, 1)
+}
+
+; rwlock.try-write-lock: 尝试取得写锁，不等待
+; ok: true=成功取得写锁，false=仍有读者 / 写者 / 等待中的写者
+; [sync.rwlock.try-write-lock](#sync.rwlock.try-write-lock)
+rwlock.try-write-lock = () (self, ok bool) {
+    s = atomic.load(.w)
+    ok = false
+    s == 0 -> {
+        ok = atomic.compare-exchange(.w, 0, WRITER-BIT)
+        return
+    }
+}
+
+; rwlock.write-lock: 取得写锁（阻塞直到所有读者释放）
+;
+; 先置等待标志阻止新读者，再等读者计数归零后占有写标志。
+; [sync.rwlock.write-lock](#sync.rwlock.write-lock)
+rwlock.write-lock = () (self) {
+    !! {
+        s = atomic.load(.w)
+        ((s & WRITER-BIT) != 0) -> {
+            ((s & WAITING-BIT) == 0) -> {
+                nxt = s | WAITING-BIT
+                _ = atomic.compare-exchange(.w, s, nxt)
+            }
+            sleep-us(4)
+            continue
+        }
+        ((s & WAITING-BIT) == 0) -> {
+            (s == 0) -> {
+                ok = atomic.compare-exchange(.w, 0, WRITER-BIT)
+                ok -> return
+                continue
+            }
+            nxt = s | WAITING-BIT
+            _ = atomic.compare-exchange(.w, s, nxt)
+            continue
+        }
+        (s == WAITING-BIT) -> {
+            ok = atomic.compare-exchange(.w, WAITING-BIT, WRITER-BIT)
+            ok -> return
+            continue
+        }
+        sleep-us(4)
+    }
+}
+
+; rwlock.write-unlock: 释放写锁
+; [sync.rwlock.write-unlock](#sync.rwlock.write-unlock)
+rwlock.write-unlock = () (self) {
+    _ = atomic.xor(.w, WRITER-BIT)
+}

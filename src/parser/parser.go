@@ -53,7 +53,10 @@ type Parser struct {
 	// awaitGroupDepth 是当前词法嵌套的 `awy { ... }` 协程组深度；co <call> 只允许
 	// 在深度 > 0 处出现。进入函数字面量时须临时归零（函数体不是组的直接语句）。
 	awaitGroupDepth int
-	comments        []lexer.Token // collected comment tokens
+	// spawnScopes 是当前词法上处于哪些 spawn 块体内（co/th/pr { ... }），
+	// 用于 co 下禁 th/pr、th 下禁 pr 的层级诊断。函数体须清空，见 resetGroupContext。
+	spawnScopes []spawnKind
+	comments    []lexer.Token // collected comment tokens
 	// moduleDocEndLine 是模組 doc 最後一行（0 = 本檔沒有模組 doc）。由
 	// takeModuleDoc 在 ParseProgram 開頭寫入，只給「剔除首個宣告 Doc 裡的
 	// 模組註解」用，不是語義資訊，故不入 Sem。見 takeModuleDoc。

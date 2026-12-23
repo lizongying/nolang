@@ -1260,6 +1260,14 @@ func runTypesCore(program *parser.Program, view *THIRView) []ValidateResult {
 	// 語句位置由 parser 保證（co 不是值），這裡只管被呼叫者。
 	results = append(results, ValidateCoSpawn(program)...)
 
+	// spawn 层级：co 目标函数体内不得再 th / pr，th 目标函数体内不得再 pr。
+	// 块形态（co { ... } / th { ... }）由 parser 词法作用域栈拦截。
+	results = append(results, ValidateSpawnHierarchy(program)...)
+
+	// `th` 引入的外部变量安全：只能是线程安全类型（atomic.word /
+	// sync.mutex / sync.rwlock / sync.cond / chan[T]）或只读的。
+	results = append(results, ValidateThreadCapture(program, view)...)
+
 	// `no` 是無居民的型別：它只能作為 `?` 的載荷（`?no` = nil / err），
 	// 不能當變數 / 參數 / 回傳 / 欄位的值型別；`?no` 也只能賦 nil 與 err。
 	results = append(results, ValidateNoType(program)...)

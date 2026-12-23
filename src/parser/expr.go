@@ -756,7 +756,11 @@ func (p *Parser) parseExpression(precedence int) Expression {
 // 调用时 currentToken 停在关键字上，返回时停在 spawn 之后的 token 上。
 func (p *Parser) parseCoOrThreadSpawn(isThread bool) Expression {
 	tok := p.currentToken
-	if p.awaitGroupDepth == 0 {
+	kind := spawnCo
+	if isThread {
+		kind = spawnTh
+	}
+	if !p.reportNestedSpawn(tok, kind) && p.awaitGroupDepth == 0 {
 		if isThread {
 			p.errorf(tok, "thgrp1aa", "E_CO_OUTSIDE_GROUP",
 				"'th' starts an OS thread and is only allowed inside an 'awy { ... }' group")
@@ -792,11 +796,8 @@ func (p *Parser) parseCoOrThreadSpawn(isThread bool) Expression {
 		p.nextToken() // currentToken = '{' 或调用目标
 	}
 	if p.currentToken.Type == lexer.LBRACE {
-		// 闭包形式：块内是独立函数体，组深度归零（与函数字面量一致）。
-		savedGroupDepth := p.awaitGroupDepth
-		p.awaitGroupDepth = 0
-		body := p.parseBlockStatement()
-		p.awaitGroupDepth = savedGroupDepth
+		// 闭包形式：块内是这个 spawn 自己的执行体，组深度归零并压入层级栈。
+		body := p.withSpawnScope(kind, func() *BlockStatement { return p.parseBlockStatement() })
 		if p.currentToken.Type == lexer.RBRACE {
 			p.nextToken()
 		}
@@ -2463,10 +2464,9 @@ func (p *Parser) parseFunctionLiteral() Expression {
 
 	// 函数体不是外层协程组的直接语句：`co worker()` 出现在函数字面量内部时
 	// 不属于任何 awy 组，临时归零深度让 expr.go 的 CO 分支正确报错。
-	savedGroupDepth := p.awaitGroupDepth
-	p.awaitGroupDepth = 0
+	restoreGroup := p.resetGroupContext()
 	lit.Body = p.parseBlockStatement()
-	p.awaitGroupDepth = savedGroupDepth
+	restoreGroup()
 
 	if p.currentToken.Type == lexer.RBRACE {
 		p.nextToken()

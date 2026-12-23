@@ -46,6 +46,16 @@ t = () {
   contextual keyword (statement-start only), so existing `th` identifiers keep
   working; outside `awy` it is `thgrp1aa`, non-call/non-block is `thnotcal`.
   End-to-end coverage: `tests/thread-basic.no`.
+- 🔴 **`th` external variables must be thread-safe or read-only**: allowed
+  shared types are `atomic.word`, `sync.mutex`, `sync.rwlock`, `sync.cond`,
+  `chan[T]` (a copy still points at the same synchronized state). Captured
+  locals of any other type are deep-copied at the spawn boundary and may only be
+  read inside `th { ... }`; writing / mutating them (assignment, field/index
+  write, mutable method call) is `thcapw01`. Writable module-level globals of
+  non-thread-safe types referenced by a `th` block or by a `th f(...)` target
+  body are `thcapg01` (OS threads share module storage); read-only module
+  constants pass. Direct target body only, no transitive closure (same scope as
+  the spawn-hierarchy check).
 - **Per-task timeout**: `#{timeout = <ms>}` is a line annotation placed directly
   above a `co`, `pr` or `th` statement. It writes a deadline at that spawn only;
   the task observes expiry at its own `it.cancelled()` check point (`it` is the
@@ -70,6 +80,15 @@ t = () {
   task outlives the group. Under the hood this is `KRun`/`KAwait` →
   `OpRun`/`OpAwait` (`co`) or `OpThreadRun`/`OpThreadJoin` (`th`); those are
   lowering artifacts and must not appear in source.
+- 🔴 **Spawn hierarchy:** the three shapes are peers inside one `awy { ... }`
+  group, but a spawn body cannot derive a heavier execution boundary:
+  `co` cannot spawn `th` or `pr` (`c0thnest` / `c0prnest`), and `th` cannot
+  spawn `pr` (`thprnest`). Group-tail `pthread_join` / `task-group.wait-all`
+  would block the cooperative scheduler that runs a `co`, and `fork` from a
+  multithreaded `th` process leaves only the calling thread alive in the child.
+  This applies both to nested blocks (`co { ... th ... }`) and to the body of a
+  call-form target (`co f()` where `f` opens its own `awy { ... }` group). Put
+  `th` / `pr` directly in the `awy { ... }` group alongside `co` instead.
 
 Cancellation: `cancelled()` remains usable **inside** a coroutine body as a
 cooperative self-check. The old `cancel-on-leave` config inserted `cancel` before

@@ -1,0 +1,332 @@
+; sync.no — `std/sync` 端到端验收
+;
+; 运行：no test tests/sync.no
+;
+; 覆盖：mutex 基本语义 / try-lock / 8 线程互斥计数 / 块捕获共享；
+;       cond 等待与唤醒（signal / broadcast）；
+;       rwlock 基本语义 / 多读者并行 / 写者排他 / 写者优先。
+
+# test/runner
+# std/sync
+# std/atomic
+
+; 两数相加（显式解包 ?i64，供全文复用）
+; a: 左加数
+; b: 右加数
+; r: a + b；溢出时回 0
+add = (a i64, b i64) (r i64) {
+    s = a + b
+    r = s: {
+        ok -> it
+
+        -> 0
+    }
+}
+
+; ① mutex 单线程基本语义
+t-mutex-basic = () {
+    m = sync.new-mutex()
+    ok1 = m.try-lock()
+    runner.is-true(ok1, 'mutex: first try-lock succeeds')
+    ok2 = m.try-lock()
+    runner.is-false(ok2, 'mutex: second try-lock fails while held')
+    m.unlock()
+    ok3 = m.try-lock()
+    runner.is-true(ok3, 'mutex: try-lock succeeds after unlock')
+    m.unlock()
+    m.lock()
+    m.unlock()
+    ok4 = m.try-lock()
+    runner.is-true(ok4, 'mutex: lock/unlock releases lock')
+    m.unlock()
+}
+
+; ② mutex 8 线程互斥：锁内 read-modify-write 计数，不得丢更新
+lock-inc = (m sync.mutex, data atomic.word, n i64) {
+    i <- [0..n): {
+        m.lock()
+        v = atomic.load(data)
+        atomic.store(data, add(v, 1))
+        m.unlock()
+    }
+}
+
+t-mutex-exclusion = () {
+    m = sync.new-mutex()
+    data = atomic.new(0)
+    awy {
+        i <- [0..8): {
+            th lock-inc(m, data, 500)
+        }
+    }
+    runner.eq(atomic.load(data), 4000, 'mutex: 8 threads x 500 locked increments')
+}
+
+; ③ mutex 块捕获共享：`th { ... }` 深拷贝结构体但保留原子地址
+t-mutex-block-capture = () {
+    m = sync.new-mutex()
+    data = atomic.new(0)
+    awy {
+        8 * {
+            th {
+                250 * {
+                    m.lock()
+                    v = atomic.load(data)
+                    atomic.store(data, add(v, 1))
+                    m.unlock()
+                }
+            }
+        }
+    }
+    runner.eq(atomic.load(data), 2000, 'mutex: block-captured mutex is shared')
+}
+
+; ④ mutex try-lock 跨线程：持锁期间别的线程必须失败
+; result: 1=取得并已释放，2=失败
+try-worker = (m sync.mutex, result atomic.word) {
+    ok = m.try-lock()
+    ok -> {
+        atomic.store(result, 1)
+        m.unlock()
+    }
+    ok == false -> atomic.store(result, 2)
+}
+
+t-mutex-try-threads = () {
+    m = sync.new-mutex()
+    m.lock()
+    r1 = atomic.new(0)
+    awy {
+        th try-worker(m, r1)
+    }
+    runner.eq(atomic.load(r1), 2, 'mutex: try-lock fails while held by another thread')
+    m.unlock()
+
+    r2 = atomic.new(0)
+    awy {
+        th try-worker(m, r2)
+    }
+    runner.eq(atomic.load(r2), 1, 'mutex: try-lock succeeds after unlock')
+    ok = m.try-lock()
+    runner.is-true(ok, 'mutex: worker released the lock it took')
+    m.unlock()
+}
+
+; ⑤ cond wait + signal：等待者持锁进入 wait，唤醒后重新持锁返回
+wait-worker = (m sync.mutex, c sync.cond, ready atomic.word, go atomic.word, done atomic.word) {
+    m.lock()
+    atomic.store(ready, 1)
+    (atomic.load(go) == 0) {
+        c.wait(m)
+    }
+    seen = atomic.load(go)
+    m.unlock()
+    atomic.store(done, seen)
+}
+
+t-cond-wait-signal = () {
+    m = sync.new-mutex()
+    c = sync.new-cond()
+    ready = atomic.new(0)
+    go = atomic.new(0)
+    done = atomic.new(0)
+    awy {
+        th wait-worker(m, c, ready, go, done)
+        th {
+            (atomic.load(ready) == 0) {
+                sleep-us(200)
+            }
+            m.lock()
+            atomic.store(go, 1)
+            c.signal()
+            m.unlock()
+        }
+    }
+    runner.eq(atomic.load(go), 1, 'cond: predicate becomes true')
+    runner.eq(atomic.load(done), 1, 'cond: wait woke with predicate visible')
+}
+
+; ⑥ cond broadcast：两个等待者都被唤醒
+broadcast-worker = (m sync.mutex, c sync.cond, ready atomic.word, go atomic.word, done atomic.word) {
+    m.lock()
+    _ = atomic.add(ready, 1)
+    (atomic.load(go) == 0) {
+        c.wait(m)
+    }
+    m.unlock()
+    _ = atomic.add(done, 1)
+}
+
+t-cond-broadcast = () {
+    m = sync.new-mutex()
+    c = sync.new-cond()
+    ready = atomic.new(0)
+    go = atomic.new(0)
+    done = atomic.new(0)
+    awy {
+        th broadcast-worker(m, c, ready, go, done)
+        th broadcast-worker(m, c, ready, go, done)
+        th {
+            (atomic.load(ready) < 2) {
+                sleep-us(200)
+            }
+            m.lock()
+            atomic.store(go, 1)
+            c.broadcast()
+            m.unlock()
+        }
+    }
+    runner.eq(atomic.load(done), 2, 'cond: broadcast wakes both waiters')
+}
+
+; ⑦ rwlock 单线程基本语义
+t-rwlock-basic = () {
+    rw = sync.new-rwlock()
+    rw.read-lock()
+    rw.read-lock()
+    okw = rw.try-write-lock()
+    runner.is-false(okw, 'rwlock: write blocked while readers hold')
+    rw.read-unlock()
+    rw.read-unlock()
+    okw2 = rw.try-write-lock()
+    runner.is-true(okw2, 'rwlock: write acquired after readers release')
+    okr = rw.try-read-lock()
+    runner.is-false(okr, 'rwlock: read blocked while writer holds')
+    rw.write-unlock()
+    okr2 = rw.try-read-lock()
+    runner.is-true(okr2, 'rwlock: read acquired after writer releases')
+    rw.read-unlock()
+}
+
+; ⑧ rwlock 多读者并行：4 个读者全部进入后才有人退出，证明读锁不互斥
+read-hold = (rw sync.rwlock, active atomic.word, done atomic.word) {
+    rw.read-lock()
+    _ = atomic.add(active, 1)
+    (atomic.load(active) < 4) {
+        sleep-us(100)
+    }
+    _ = atomic.add(done, 1)
+    rw.read-unlock()
+}
+
+t-rwlock-readers-share = () {
+    rw = sync.new-rwlock()
+    active = atomic.new(0)
+    done = atomic.new(0)
+    awy {
+        4 * {
+            th read-hold(rw, active, done)
+        }
+    }
+    runner.eq(atomic.load(done), 4, 'rwlock: 4 readers hold read lock concurrently')
+}
+
+; ⑨ rwlock 写者排他：写者持锁期间 try-read-lock 必须失败
+hold-writer = (rw sync.rwlock, wrote atomic.word, checked atomic.word) {
+    rw.write-lock()
+    atomic.store(wrote, 1)
+    (atomic.load(checked) == 0) {
+        sleep-us(100)
+    }
+    rw.write-unlock()
+}
+
+probe-reader = (rw sync.rwlock, wrote atomic.word, checked atomic.word, result atomic.word) {
+    (atomic.load(wrote) == 0) {
+        sleep-us(100)
+    }
+    ok = rw.try-read-lock()
+    ok -> {
+        atomic.store(result, 1)
+        rw.read-unlock()
+    }
+    ok == false -> atomic.store(result, 0)
+    atomic.store(checked, 1)
+}
+
+t-rwlock-writer-excludes = () {
+    rw = sync.new-rwlock()
+    wrote = atomic.new(0)
+    checked = atomic.new(0)
+    result = atomic.new(9)
+    awy {
+        th hold-writer(rw, wrote, checked)
+        th probe-reader(rw, wrote, checked, result)
+    }
+    runner.eq(atomic.load(result), 0, 'rwlock: reader blocked while writer holds')
+}
+
+; ⑩ rwlock 写者优先：有写者等待时新读者排队，且写者等已有读者退出后取得锁
+hold-reader-wait = (rw sync.rwlock, started atomic.word, attempted atomic.word, bdone atomic.word) {
+    rw.read-lock()
+    atomic.store(started, 1)
+    (atomic.load(attempted) == 0) {
+        sleep-us(100)
+    }
+    (atomic.load(bdone) == 0) {
+        sleep-us(100)
+    }
+    rw.read-unlock()
+}
+
+writer-wait = (rw sync.rwlock, started atomic.word, attempted atomic.word, wrote atomic.word) {
+    (atomic.load(started) == 0) {
+        sleep-us(100)
+    }
+    atomic.store(attempted, 1)
+    rw.write-lock()
+    atomic.store(wrote, 1)
+    rw.write-unlock()
+}
+
+probe-new-reader = (rw sync.rwlock, attempted atomic.word, blocked atomic.word, bdone atomic.word) {
+    (atomic.load(attempted) == 0) {
+        sleep-us(100)
+    }
+    got = false
+    i <- [0..2000): {
+        ok = rw.try-read-lock()
+        ok -> {
+            rw.read-unlock()
+            sleep-us(100)
+        }
+        ok == false -> {
+            got = true
+            break
+        }
+    }
+    got -> atomic.store(blocked, 1)
+    atomic.store(bdone, 1)
+}
+
+t-rwlock-writer-priority = () {
+    rw = sync.new-rwlock()
+    started = atomic.new(0)
+    attempted = atomic.new(0)
+    blocked = atomic.new(0)
+    bdone = atomic.new(0)
+    wrote = atomic.new(0)
+    awy {
+        th hold-reader-wait(rw, started, attempted, bdone)
+        th writer-wait(rw, started, attempted, wrote)
+        th probe-new-reader(rw, attempted, blocked, bdone)
+    }
+    runner.eq(atomic.load(blocked), 1, 'rwlock: waiting writer blocks new readers')
+    runner.eq(atomic.load(wrote), 1, 'rwlock: writer acquires after readers drain')
+}
+
+t-mutex-basic()
+t-mutex-exclusion()
+t-mutex-block-capture()
+t-mutex-try-threads()
+t-cond-wait-signal()
+t-cond-broadcast()
+t-rwlock-basic()
+t-rwlock-readers-share()
+t-rwlock-writer-excludes()
+t-rwlock-writer-priority()
+
+runner.summary()
+fails = runner.failed-count()
+fails > 0 -> exit(1)
+exit(0)

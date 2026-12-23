@@ -593,10 +593,9 @@ func (p *Parser) parseArrayTypeMethodDefinition() Statement {
 	prevCompound := p.pendingCompoundAssigns
 	p.pendingCompoundAssigns = nil
 	// 函数定义体不是外层协程组的直接语句；co 在函数体内须报错。
-	savedGroupDepth := p.awaitGroupDepth
-	p.awaitGroupDepth = 0
+	restoreGroup := p.resetGroupContext()
 	def.Body = p.parseBlockStatement()
-	p.awaitGroupDepth = savedGroupDepth
+	restoreGroup()
 	p.curFuncName = prevFuncName
 	p.flushCompoundAssigns(def)
 	p.pendingCompoundAssigns = prevCompound
@@ -1995,10 +1994,9 @@ func (p *Parser) parseFunctionBody(def *FunctionDefinition) {
 	prevCompound := p.pendingCompoundAssigns
 	p.pendingCompoundAssigns = nil
 	// 函数定义体不是外层协程组的直接语句；co 在函数体内须报错。
-	savedGroupDepth := p.awaitGroupDepth
-	p.awaitGroupDepth = 0
+	restoreGroup := p.resetGroupContext()
 	def.Body = p.parseBlockStatement()
-	p.awaitGroupDepth = savedGroupDepth
+	restoreGroup()
 	p.curFuncName = prevFuncName
 	p.flushCompoundAssigns(def)
 	p.pendingCompoundAssigns = prevCompound

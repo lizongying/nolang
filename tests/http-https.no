@@ -52,8 +52,8 @@ roundtrip = (port i64, want-async bool) {
     ; 子進程持有監聽 fd；父側關掉自己那份，子進程若早退會立刻 ECONNREFUSED
     fs.close(listen-fd)
 
-    ; 注意：不要寫 '...:{port}/' —— 參數在格式插值裡實測會丟值，
-    ; 拼出 https://127.0.0.1:/ 而連不上（與本檔回歸無關的獨立缺陷）。
+    ; 注意：'{port}' 是 print/format 的具名格式串，賦值/傳參時字串本身
+    ; 保持字面量；URL 必須用 - 拼接，否則會去連字面量 "{port}"。
     url = 'https://127.0.0.1:' - port.to-str() - '/'
     resp ?http.response
     {

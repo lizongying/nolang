@@ -1,0 +1,133 @@
+; test-std/src/sync.no — sync 模組測試（mutex / cond / rwlock）
+;
+; 執行：no test test-std/src/sync.no
+; 覆蓋：new-mutex / new-cond / new-rwlock；
+;       mutex.lock / unlock / try-lock；
+;       cond.wait / signal / broadcast；
+;       rwlock.read-lock / read-unlock / try-read-lock /
+;              write-lock / write-unlock / try-write-lock
+;
+; 說明：sync 原語面向 `th` OS 執行緒共享記憶體；本檔單執行緒驗證狀態機，
+;       條件變數與跨執行緒互斥另用 awy/th 的最小案例覆蓋。
+
+# test/runner
+# std/sync
+# std/atomic
+
+; ① mutex：未占用可搶、重複 try-lock 失敗、unlock 後可再取得
+t-mutex = () {
+    m = sync.new-mutex()
+    ok1 = m.try-lock()
+    runner.is-true(ok1, 'mutex.try-lock first succeeds')
+    ok2 = m.try-lock()
+    runner.is-false(ok2, 'mutex.try-lock second fails')
+    m.unlock()
+    ok3 = m.try-lock()
+    runner.is-true(ok3, 'mutex.try-lock after unlock succeeds')
+    m.unlock()
+    m.lock()
+    m.unlock()
+    ok4 = m.try-lock()
+    runner.is-true(ok4, 'mutex.lock/unlock releases lock')
+    m.unlock()
+}
+
+; ② cond：signal / broadcast 在無等待者時可安全呼叫
+t-cond-no-waiter = () {
+    c = sync.new-cond()
+    c.signal()
+    c.broadcast()
+}
+
+; ③ cond.wait：持鎖等待，另一個執行緒接管鎖、放行並喚醒
+cond-waiter = (m sync.mutex, c sync.cond, ready atomic.word, go atomic.word) {
+    m.lock()
+    atomic.store(ready, 1)
+    (atomic.load(go) == 0) {
+        c.wait(m)
+    }
+    m.unlock()
+}
+
+t-cond-wait = () {
+    m = sync.new-mutex()
+    c = sync.new-cond()
+    ready = atomic.new(0)
+    go = atomic.new(0)
+    awy {
+        th cond-waiter(m, c, ready, go)
+        th {
+            (atomic.load(ready) == 0) {
+                sleep-us(200)
+            }
+            m.lock()
+            atomic.store(go, 1)
+            c.signal()
+            m.unlock()
+        }
+    }
+    runner.eq(atomic.load(go), 1, 'cond.wait wakes after signal')
+}
+
+; ④ rwlock：讀鎖共享、寫鎖排他、排空後寫者可取得
+t-rwlock = () {
+    rw = sync.new-rwlock()
+    rw.read-lock()
+    rw.read-lock()
+    okw = rw.try-write-lock()
+    runner.is-false(okw, 'rwlock.try-write-lock blocked by readers')
+    rw.read-unlock()
+    rw.read-unlock()
+    okw2 = rw.try-write-lock()
+    runner.is-true(okw2, 'rwlock.try-write-lock succeeds after readers')
+    okr = rw.try-read-lock()
+    runner.is-false(okr, 'rwlock.try-read-lock blocked by writer')
+    rw.write-unlock()
+    okr2 = rw.try-read-lock()
+    runner.is-true(okr2, 'rwlock.try-read-lock succeeds after writer')
+    rw.read-unlock()
+    rw.write-lock()
+    rw.write-unlock()
+    okw3 = rw.try-write-lock()
+    runner.is-true(okw3, 'rwlock.write-lock/unlock releases writer')
+    rw.write-unlock()
+}
+
+; ⑤ 跨執行緒 mutex 互斥：鎖內計數不丟更新
+mutex-inc = (m sync.mutex, data atomic.word) {
+    m.lock()
+    v = atomic.load(data)
+    nv = v + 1: {
+        ok -> it
+
+        -> v
+    }
+    atomic.store(data, nv)
+    m.unlock()
+}
+
+t-mutex-threaded = () {
+    m = sync.new-mutex()
+    data = atomic.new(0)
+    awy {
+        4 * {
+            th mutex-inc(m, data)
+        }
+    }
+    runner.eq(atomic.load(data), 4, 'mutex serializes 4 threads')
+}
+
+; 執行
+p1, f1 = runner.test('sync.mutex', t-mutex)
+p2, f2 = runner.test('sync.cond idle signal/broadcast', t-cond-no-waiter)
+p3, f3 = runner.test('sync.cond.wait', t-cond-wait)
+p4, f4 = runner.test('sync.rwlock', t-rwlock)
+p5, f5 = runner.test('sync.mutex threaded', t-mutex-threaded)
+
+total = runner.summary()
+f = runner.failed-count()
+{
+    f > 0 -> exit(1)
+
+    -> exit(0)
+}

@@ -2665,20 +2665,17 @@ func (p *Parser) parseBlockMatchTail(body *BlockStatement) Statement {
 // `pr []i64 = ...` 这类用法）。
 func (p *Parser) parseProcessSpawnStatement() Statement {
 	tok := p.currentToken // the `pr` token
-	if p.awaitGroupDepth == 0 {
+	if !p.reportNestedSpawn(tok, spawnPr) && p.awaitGroupDepth == 0 {
 		p.errorf(tok, "acgrp01a", "E_AC_OUTSIDE_GROUP",
 			"'pr' starts a process and is only allowed inside an 'awy { ... }' group")
 	}
 	p.nextToken() // currentToken = '{' 或调用起点
 
-	// ① `pr { ... }`：块正文是一个独立函数体，组深度归零（与 `co { ... }` 一致）。
+	// ① `pr { ... }`：块正文是一个独立函数体，组深度归零并压入层级栈。
 	//    parseBlockStatement 停在 `}` 上不消费，这里补一次 nextToken，位置约定
 	//    与 co 闭包、parseFunctionLiteral 相同。
 	if p.currentToken.Type == lexer.LBRACE {
-		savedGroupDepth := p.awaitGroupDepth
-		p.awaitGroupDepth = 0
-		body := p.parseBlockStatement()
-		p.awaitGroupDepth = savedGroupDepth
+		body := p.withSpawnScope(spawnPr, func() *BlockStatement { return p.parseBlockStatement() })
 		if p.currentToken.Type == lexer.RBRACE {
 			p.nextToken()
 		}

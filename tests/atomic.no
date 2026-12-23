@@ -1,0 +1,138 @@
+; atomic.no — `std/atomic` 端到端验收
+;
+; 运行：no test tests/atomic.no
+;
+; 覆盖：单线程全部原语语义、8 线程 `th` 块捕获共享、显式传参共享、
+; 无锁 CAS 自旋递增、并发位运算、多原子字独立，以及内存栅栏。
+
+# test/runner
+# std/atomic
+
+; 单线程逐项核对每个原语的返回值与内存效果
+t-scalar-primitives = () {
+    w = atomic.new(10)
+    runner.eq(atomic.load(w), 10, 'atomic: new + load')
+
+    atomic.store(w, 20)
+    runner.eq(atomic.load(w), 20, 'atomic: store')
+
+    runner.eq(atomic.swap(w, 30), 20, 'atomic: swap returns old value')
+    runner.eq(atomic.load(w), 30, 'atomic: swap writes new value')
+
+    runner.eq(atomic.compare-exchange(w, 30, 40), true, 'atomic: cas succeeds on match')
+    runner.eq(atomic.compare-exchange(w, 30, 50), false, 'atomic: cas fails on mismatch')
+    runner.eq(atomic.load(w), 40, 'atomic: failed cas leaves value unchanged')
+
+    runner.eq(atomic.add(w, 5), 40, 'atomic: add returns old value')
+    runner.eq(atomic.load(w), 45, 'atomic: add updates value')
+    runner.eq(atomic.sub(w, 2), 45, 'atomic: sub returns old value')
+    runner.eq(atomic.load(w), 43, 'atomic: sub updates value')
+
+    runner.eq(atomic.and(w, 7), 43, 'atomic: and returns old value')
+    runner.eq(atomic.load(w), 3, 'atomic: and updates value')
+    runner.eq(atomic.or(w, 8), 3, 'atomic: or returns old value')
+    runner.eq(atomic.load(w), 11, 'atomic: or updates value')
+    runner.eq(atomic.xor(w, 3), 11, 'atomic: xor returns old value')
+    runner.eq(atomic.load(w), 8, 'atomic: xor updates value')
+
+    atomic.fence()
+    runner.eq(atomic.load(w), 8, 'atomic: fence preserves value')
+}
+
+; 8 条 `th` 块各做 1000 次原子加，共享同一个原子字
+t-thread-block-add = () {
+    counter = atomic.new(0)
+    awy {
+        i <- [0..8): {
+            th {
+                1000 * {
+                    atomic.add(counter, 1)
+                }
+            }
+        }
+    }
+    runner.eq(atomic.load(counter), 8000, 'atomic: 8 th blocks x 1000 atomic.add')
+}
+
+; 显式传参形态：4 条 `th` 过程各做 500 次原子减
+add-worker = (w atomic.word) {
+    500 * {
+        atomic.sub(w, 1)
+    }
+}
+
+t-thread-arg-sub = () {
+    counter = atomic.new(2000)
+    awy {
+        i <- [0..4): {
+            th add-worker(counter)
+        }
+    }
+    runner.eq(atomic.load(counter), 0, 'atomic: 4 th args x 500 atomic.sub')
+}
+
+; 无锁 CAS 循环递增：争用下不允许丢失更新
+cas-inc = (w atomic.word) {
+    !! {
+        old = atomic.load(w)
+
+        #{overflow=wrap}
+        next = old + 1
+        ok = atomic.compare-exchange(w, old, next)
+        ok -> return
+    }
+}
+
+t-thread-cas-loop = () {
+    counter = atomic.new(0)
+    awy {
+        i <- [0..8): {
+            th {
+                200 * {
+                    cas-inc(counter)
+                }
+            }
+        }
+    }
+    runner.eq(atomic.load(counter), 1600, 'atomic: 8 th x 200 cas increments')
+}
+
+; 并发位或：每个线程置一个独立位，最终 8 位全为 1
+or-bit = (w atomic.word, k i64) {
+    mask = 1 << k
+    atomic.or(w, mask)
+}
+
+t-thread-bitwise = () {
+    bits = atomic.new(0)
+    awy {
+        i <- [0..8): {
+            th or-bit(bits, i)
+        }
+    }
+    runner.eq(atomic.load(bits), 255, 'atomic: 8 th concurrent atomic.or')
+    runner.eq(atomic.and(bits, 15), 255, 'atomic: old value before and')
+    runner.eq(atomic.load(bits), 15, 'atomic: and clears upper bits')
+}
+
+; 两个原子字彼此独立，互不影响
+t-independent-words = () {
+    a = atomic.new(1)
+    b = atomic.new(2)
+    atomic.add(a, 10)
+    atomic.store(b, 20)
+    runner.eq(atomic.load(a), 11, 'atomic: first word')
+    runner.eq(atomic.load(b), 20, 'atomic: second word')
+}
+
+t-scalar-primitives()
+t-thread-block-add()
+t-thread-arg-sub()
+t-thread-cas-loop()
+t-thread-bitwise()
+t-independent-words()
+
+runner.summary()
+fails = runner.failed-count()
+fails > 0 -> exit(1)
+exit(0)

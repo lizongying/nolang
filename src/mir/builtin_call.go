@@ -1226,6 +1226,11 @@ func (c *codegen) emitBuiltinForward(f *Function, inst *Inst, bm *builtin.Builti
 		return c.emitThreadJoinPush(inst)
 	case "join-leave":
 		return c.emitJoinLeave()
+	case "atomic-addr",
+		"atomic-load", "atomic-store", "atomic-swap", "atomic-cas",
+		"atomic-add", "atomic-sub", "atomic-and", "atomic-or", "atomic-xor",
+		"atomic-fence":
+		return c.emitBuiltinAtomic(inst, bm.ForwardFunc)
 	case "write-file":
 		return c.emitBuiltinWriteFile(inst)
 	case "read-dir":

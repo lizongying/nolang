@@ -538,7 +538,9 @@ func (p *Parser) expandProcessSpawns(prog *Program) {
 				//
 				// 不往 body 里走：这条语句在 tohir 里本来就是丢弃的，它体内
 				// 的组也永远不会执行；再展开只会多出一堆用户看不懂的产物。
-				if !p.hasDiagAt(n.Token.Line, n.Token.Column, "acgrp01a") {
+				if !p.hasDiagAt(n.Token.Line, n.Token.Column, "acgrp01a") &&
+					!p.hasDiagAt(n.Token.Line, n.Token.Column, "c0prnest") &&
+					!p.hasDiagAt(n.Token.Line, n.Token.Column, "thprnest") {
 					p.errorf(n.Token, "acnest01", "E_AC_NESTED",
 						"'pr' must be a direct statement of its 'awy { ... }' group: inside a conditional or a loop, open its own 'awy { ... }' group")
 				}

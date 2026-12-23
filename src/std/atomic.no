@@ -1,0 +1,228 @@
+; atomic — 原子操作（配合 `th` 真 OS 线程共享内存）
+;
+; 原子字由 `atomic.word` 承载：
+;   - `a` 持有底层 `[]i64` 缓冲，决定生命周期；
+;   - `p` 是该 i64 字的地址（ptrtoint 编码的 i64 标量）。
+;
+; `th` 的 spawn 边界会对切片字段深拷贝，但标量地址原样传递；因此把地址
+; 与生命周期锚点分开存放后，跨 `th` 传参或块捕获都能命中同一块原子内存，
+; 既不需要暴露 `&x` 取地址语法，也不需要手动 malloc/free。
+;
+; 所有原语采用顺序一致性（seq_cst）内存序，直接落到 LLVM 原子指令
+; （load atomic / store atomic / atomicrmw / cmpxchg / fence），
+; 不依赖任何外部 C 运行时库。
+;
+; 用法：
+;   counter = atomic.new(0)
+;   awy {
+;       th {
+;           1000 * {
+;               atomic.add(counter, 1)
+;           }
+;       }
+;   }
+;   print(atomic.load(counter))   ; 1000
+;
+; [atomic](#atomic)
+...
+
+; word: 原子字对象
+;
+; 结构体可按值传给 `th` 过程或被 `th` 块捕获：`a` 被深拷贝，而 `p` 仍指向
+; 同一原子字，故所有线程共享同一个 64 位存储单元。
+;
+; a: 底层缓冲（只读锚点，勿在线程间改写或重新赋值）
+; p: 底层 i64 字地址（只读，仅供 atomic 原语内部使用）
+; [atomic.word](#atomic.word)
+word {
+    a []i64
+    p i64
+}
+
+; _atomic-addr: 取 a[i] 的地址（内部）
+; a: 原子字切片
+; i: 元素下标
+; p: ptrtoint 编码的 i64 地址
+; [atomic._atomic-addr](#atomic._atomic-addr)
+#{buildin}
+_atomic-addr = (a []i64, i i64) (p i64) {
+}
+
+; _atomic-load: 顺序一致地读（内部）
+; p: 原子字地址
+; v: 读到的当前值
+; [atomic._atomic-load](#atomic._atomic-load)
+#{buildin}
+_atomic-load = (p i64) (v i64) {
+}
+
+; _atomic-store: 顺序一致地写（内部）
+; p: 原子字地址
+; v: 要写入的值
+; [atomic._atomic-store](#atomic._atomic-store)
+#{buildin}
+_atomic-store = (p i64, v i64) {
+}
+
+; _atomic-swap: 原子交换（内部）
+; p: 原子字地址
+; v: 要写入的新值
+; old: 交换前的旧值
+; [atomic._atomic-swap](#atomic._atomic-swap)
+#{buildin}
+_atomic-swap = (p i64, v i64) (old i64) {
+}
+
+; _atomic-cas: 原子比较并交换（内部）
+; p: 原子字地址
+; expected: 期望值
+; desired: 新值
+; ok: 是否写入成功
+; [atomic._atomic-cas](#atomic._atomic-cas)
+#{buildin}
+_atomic-cas = (p i64, expected i64, desired i64) (ok bool) {
+}
+
+; _atomic-add: 原子加（内部）
+; p: 原子字地址
+; v: 加数
+; old: 运算前的旧值
+; [atomic._atomic-add](#atomic._atomic-add)
+#{buildin}
+_atomic-add = (p i64, v i64) (old i64) {
+}
+
+; _atomic-sub: 原子减（内部）
+; p: 原子字地址
+; v: 减数
+; old: 运算前的旧值
+; [atomic._atomic-sub](#atomic._atomic-sub)
+#{buildin}
+_atomic-sub = (p i64, v i64) (old i64) {
+}
+
+; _atomic-and: 原子按位与（内部）
+; p: 原子字地址
+; v: 掩码
+; old: 运算前的旧值
+; [atomic._atomic-and](#atomic._atomic-and)
+#{buildin}
+_atomic-and = (p i64, v i64) (old i64) {
+}
+
+; _atomic-or: 原子按位或（内部）
+; p: 原子字地址
+; v: 掩码
+; old: 运算前的旧值
+; [atomic._atomic-or](#atomic._atomic-or)
+#{buildin}
+_atomic-or = (p i64, v i64) (old i64) {
+}
+
+; _atomic-xor: 原子按位异或（内部）
+; p: 原子字地址
+; v: 掩码
+; old: 运算前的旧值
+; [atomic._atomic-xor](#atomic._atomic-xor)
+#{buildin}
+_atomic-xor = (p i64, v i64) (old i64) {
+}
+
+; new: 创建单字原子对象（初值 v）
+; v: 初始值
+; w: 可跨 `th` 线程共享的原子字
+; [atomic.new](#atomic.new)
+new = (v i64) (w atomic.word) {
+    w.a = with-len(1)
+    w.p = _atomic-addr(w.a, 0)
+    _atomic-store(w.p, v)
+}
+
+; load: 顺序一致地读取原子字
+; w: 原子字
+; v: 读到的当前值
+; [atomic.load](#atomic.load)
+load = (w atomic.word) (v i64) {
+    v = _atomic-load(w.p)
+}
+
+; store: 顺序一致地写入原子字
+; w: 原子字
+; v: 要写入的值
+; [atomic.store](#atomic.store)
+store = (w atomic.word, v i64) {
+    _atomic-store(w.p, v)
+}
+
+; swap: 原子交换，返回交换前的旧值
+; w: 原子字
+; v: 要写入的新值
+; old: 交换前的旧值
+; [atomic.swap](#atomic.swap)
+swap = (w atomic.word, v i64) (old i64) {
+    old = _atomic-swap(w.p, v)
+}
+
+; compare-exchange: 原子比较并交换（CAS）
+;
+; 若当前值等于 expected 则写入 desired 并回 true，否则不改内存并回 false。
+; 可配合循环实现无锁自旋原语。
+; w: 原子字
+; expected: 期望的当前值
+; desired: 满足条件时写入的新值
+; ok: 是否成功写入
+; [atomic.compare-exchange](#atomic.compare-exchange)
+compare-exchange = (w atomic.word, expected i64, desired i64) (ok bool) {
+    ok = _atomic-cas(w.p, expected, desired)
+}
+
+; add: 原子加，返回加法前的旧值
+; w: 原子字
+; v: 加数
+; old: 运算前的旧值
+; [atomic.add](#atomic.add)
+add = (w atomic.word, v i64) (old i64) {
+    old = _atomic-add(w.p, v)
+}
+
+; sub: 原子减，返回减法前的旧值
+; w: 原子字
+; v: 减数
+; old: 运算前的旧值
+; [atomic.sub](#atomic.sub)
+sub = (w atomic.word, v i64) (old i64) {
+    old = _atomic-sub(w.p, v)
+}
+
+; and: 原子按位与，返回运算前的旧值
+; w: 原子字
+; v: 掩码
+; old: 运算前的旧值
+; [atomic.and](#atomic.and)
+and = (w atomic.word, v i64) (old i64) {
+    old = _atomic-and(w.p, v)
+}
+
+; or: 原子按位或，返回运算前的旧值
+; w: 原子字
+; v: 掩码
+; old: 运算前的旧值
+; [atomic.or](#atomic.or)
+or = (w atomic.word, v i64) (old i64) {
+    old = _atomic-or(w.p, v)
+}
+
+; xor: 原子按位异或，返回运算前的旧值
+; w: 原子字
+; v: 掩码
+; old: 运算前的旧值
+; [atomic.xor](#atomic.xor)
+xor = (w atomic.word, v i64) (old i64) {
+    old = _atomic-xor(w.p, v)
+}
+
+; fence: 顺序一致的内存栅栏，约束前后读写不跨越此点重排
+; [atomic.fence](#atomic.fence)
+#{buildin}
+fence = () {
+}
