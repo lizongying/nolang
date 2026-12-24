@@ -758,7 +758,7 @@ func itoa(n int) string {
 // call graph and rewrites the `go` spawn sites to target them. It returns the
 // number of functions cloned (0 means nothing changed).
 func MonomorphizeGo(p *Package) int {
-	if p == nil || len(p.GoSpawns) == 0 || os.Getenv("NOLANG_ASYNC_GO") == "0" {
+	if p == nil || os.Getenv("NOLANG_ASYNC_GO") == "0" {
 		return 0
 	}
 	// funcByName maps a function name to its KFuncDef id (top-level only).
@@ -767,6 +767,37 @@ func MonomorphizeGo(p *Package) int {
 		n := p.Node(id)
 		if n != nil && n.Kind == KFuncDef {
 			funcByName[p.Str(n.S)] = id
+		}
+	}
+	// Suspension-point inference (colorless async). A function whose body
+	// calls `async-yield` suspends by construction, no `-async` name suffix
+	// and no `co` spawn required; `suspends` is the transitive closure over
+	// calls, so `get2` (which calls the yielding `_http-recv-all2`) counts as
+	// suspending too. Only functions reachable from a spawn are actually
+	// cloned (see the down-closure below), so an unused async helper costs
+	// nothing.
+	suspends := map[string]bool{}
+	for name, fid := range funcByName {
+		for _, callee := range calleesOf(p, fid) {
+			if strings.HasSuffix(callee, "async-yield") {
+				suspends[name] = true
+				break
+			}
+		}
+	}
+	for changed := true; changed; {
+		changed = false
+		for name, fid := range funcByName {
+			if suspends[name] {
+				continue
+			}
+			for _, callee := range calleesOf(p, fid) {
+				if suspends[callee] {
+					suspends[name] = true
+					changed = true
+					break
+				}
+			}
 		}
 	}
 	// Base async-colored set: the direct callees of `go` spawns. These MUST
@@ -780,11 +811,27 @@ func MonomorphizeGo(p *Package) int {
 			asyncColored[f] = true
 		}
 	}
-	// Fixpoint: any function that calls an async-colored function is itself
-	// async-colored ("lower async → upper also gets -async"). This lifts the
-	// coloring up every caller to the program entry.
+	// Fixpoint in BOTH directions:
+	//
+	//	down — a colored function's suspending callees must be colored too, so
+	//	       its `-async` clone can spawn+await them instead of calling the
+	//	       plain copy that would busy-wait (get2 → _http-recv-all2);
+	//	up   — any caller of a colored function is itself colored, lifting the
+	//	       coloring up every caller so a `co` deep in the tree turns its
+	//	       ancestors into coroutines without naming them `-async`.
 	for changed := true; changed; {
 		changed = false
+		for name, fid := range funcByName {
+			if !asyncColored[name] {
+				continue
+			}
+			for _, callee := range calleesOf(p, fid) {
+				if suspends[callee] && !asyncColored[callee] {
+					asyncColored[callee] = true
+					changed = true
+				}
+			}
+		}
 		for name, fid := range funcByName {
 			if asyncColored[name] {
 				continue
@@ -858,7 +905,93 @@ func MonomorphizeGo(p *Package) int {
 			setCallee(p, callID, f+"-async")
 		}
 	}
+	// Global call-site rewrite (colorless async). ANY call to a function that
+	// suspends — whether it sits in a coroutine body, an ordinary function, or
+	// straight-line top-level code — targets that function's `-async` clone.
+	// hir2mir lowers a bare `-async` call to OpRun + Await: inside a coroutine
+	// that is a park point (siblings run), and in a synchronous caller it is a
+	// plain blocking call that drives the task to completion. So `http.get(...)`
+	// reads exactly like Go: call it synchronously, and it is async underneath.
+	for _, id := range p.Top {
+		n := p.Node(id)
+		if n == nil {
+			continue
+		}
+		if n.Kind == KFuncDef {
+			rewriteSuspendingCalls(p, id, asyncColored, suspends, funcByName)
+			continue
+		}
+		rewriteSuspendingTop(p, id, asyncColored, suspends, funcByName)
+	}
 	return n
+}
+
+// rewriteSuspendingCalls retargets every direct call inside function fid whose
+// callee SUSPENDS (and is async-colored) to that callee's `-async` variant.
+// The suspension filter is deliberate: a callee colored only because it spawns
+// (a `co` group) keeps the existing direct-call shape, so this pass changes
+// exactly the call sites that would otherwise busy-wait on `async-yield`.
+// Thread spawns (`th`, FlagThreadCall) keep calling the plain function, nested
+// function definitions are opaque boundaries, and only callees present in
+// funcByName are rewritten (so an extern can never leave a dangling `-async`).
+func rewriteSuspendingCalls(p *Package, fid int32, colored, suspends map[string]bool, funcByName map[string]int32) {
+	var walk func(id int32)
+	walk = func(id int32) {
+		for c := id; c != NoID; c = p.Nodes[c].Next {
+			n := p.Node(c)
+			if n == nil {
+				continue
+			}
+			if n.Kind == KFuncDef {
+				continue
+			}
+			rewriteSuspendingNode(p, c, n, colored, suspends, funcByName)
+			walk(n.First)
+		}
+	}
+	walk(p.Node(fid).First)
+}
+
+// rewriteSuspendingTop is rewriteSuspendingCalls for a straight-line top-level
+// statement: the statement node itself is visited before its children (a
+// KFuncDef root is skipped because functions go through the other entry point).
+func rewriteSuspendingTop(p *Package, id int32, colored, suspends map[string]bool, funcByName map[string]int32) {
+	n := p.Node(id)
+	if n == nil {
+		return
+	}
+	if n.Kind == KFuncDef {
+		return
+	}
+	var walk func(id int32)
+	walk = func(cid int32) {
+		cn := p.Node(cid)
+		if cn == nil {
+			return
+		}
+		if cn.Kind == KFuncDef {
+			return
+		}
+		rewriteSuspendingNode(p, cid, cn, colored, suspends, funcByName)
+		for c := cn.First; c != NoID; c = p.Nodes[c].Next {
+			walk(c)
+		}
+	}
+	walk(id)
+}
+
+func rewriteSuspendingNode(p *Package, callID int32, n *Node, colored, suspends map[string]bool, funcByName map[string]int32) {
+	if n == nil || n.Kind != KCall || n.Flags&FlagThreadCall != 0 {
+		return
+	}
+	name := calleeName(p, callID)
+	if name == "" || !colored[name] || !suspends[name] {
+		return
+	}
+	if _, ok := funcByName[name]; !ok {
+		return
+	}
+	setCallee(p, callID, name+"-async")
 }
 
 // calleeName returns the function name a KCall invokes, or "" if it is not a

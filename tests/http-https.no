@@ -7,7 +7,7 @@
 ;      超過 2^14 就產生非法記錄、對端斷線（大檔 HTTPS 失敗）。
 ;
 ; 本檔用 tls.https-serve-once 在子進程起本機 HTTPS 伺服器，父進程分別走
-; 同步與 -async 入口，回應體 40000 位元組（跨多筆 TLS 記錄）。
+; 同步與 2 後綴入口，回應體 40000 位元組（跨多筆 TLS 記錄）。
 
 # test/runner
 # std/process
@@ -29,7 +29,7 @@ BODY = mk-body(40000)
 
 ; 一次 HTTPS 請求-回應
 ; port: 本機監聽埠
-; want-async: true=走 http.get-async，false=走 http.get
+; want-async: true=走 http.get，false=走 http.get
 roundtrip = (port i64, want-async bool) {
     listen-fd = net.net-listen('127.0.0.1', port)
     listen-fd < 0 -> {
@@ -57,7 +57,7 @@ roundtrip = (port i64, want-async bool) {
     url = 'https://127.0.0.1:' - port.to-str() - '/'
     resp ?http.response
     {
-        want-async -> resp = http.get-async(url)
+        want-async -> resp = http.get(url)
 
         -> resp = http.get(url)
     }

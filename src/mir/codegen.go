@@ -139,8 +139,8 @@ type codegen struct {
 
 	// async task runtime: per-callee wrapper define blocks (callee raw name ->
 	// wrapper LLVM name) and a monotonic sequence counter for fresh names.
-	asyncWrappers   map[string]string
-	asyncWrapperSeq int
+	asyncWrappers    map[string]string
+	asyncWrapperSeq  int
 	threadWrappers   map[string]string
 	threadWrapperSeq int
 

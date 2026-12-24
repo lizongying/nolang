@@ -270,878 +270,8 @@ response.get-header = (name str) (val ?str) {
 ; 主要 API
 ...
 
-; 執行 HTTP 請求
-; method: HTTP 方法（GET、POST、PUT、DELETE 等）
-; url: 完整 URL（如 http://host:port/path）
-; body: 請求主體（GET 應傳空字串）
-; 返回 resp: ok=回應, nil=失敗
-; [do](#http.do)
-do = (method str, url str, body str) (resp ?response) {
-    resp = nil
-    r response
-
-    ; ── 字串變數（頂層宣告，供 if 區塊內使用）──
-    ; scheme 初始化為空字串，在 URL 解析分支中只賦值一次（避免重新賦值觸發 double-free）
-    scheme-len = 7
-    rest = ''
-    host = ''
-    port = HTTP-DEFAULT-PORT
-    path str
-    host-only = ''
-    port-str = ''
-    cr = '\r'
-    lf = '\n'
-
-    crlf = cr - lf
-    req = ''
-    len-str = ''
-    buf str = with-len(HTTP-BUF-SIZE)
-    raw = ''
-    total = 0
-    recv-raw = ''
-
-    separator = crlf - crlf
-    head = ''
-    status-line = ''
-    after-code = ''
-    code-str = ''
-    use-tls = false
-    fd fd = -1
-    tls-c tls.conn
-    written = 0
-    n = 0
-
-    ; ── 解析 URL ──
-    {
-        url.starts-with('https://') -> {
-            use-tls = true
-            scheme-len = 8
-            port = HTTPS-DEFAULT-PORT
-        }
-
-        url.starts-with('http://') == false && url.starts-with('https://') == false -> return
-    }
-    rest = url.slice(scheme-len, url.len-bytes())
-
-    ; 分離 host[:port] 與 path（找到第一個 /）
-    slash-pos = rest.index('/')
-    {
-        slash-pos < 0 -> {
-            host = rest
-            path = '/'
-        }
-
-        -> {
-            host = rest.slice(0, slash-pos)
-            path = rest.slice(slash-pos, rest.len-bytes())
-        }
-    }
-
-    ; 檢查 host 是否含 :port
-    colon-pos = host.index(':')
-
-    colon-pos >= 0 -> {
-        host-only = host.slice(0, colon-pos)
-
-        #{overflow=wrap}
-        port-str = host.slice(colon-pos + 1, host.len-bytes())
-        p = 0
-        i <- [0..port-str.len-bytes()): {
-            c = port-str[i]
-            c < 48 || c > 57 -> return
-
-            #{overflow=wrap}
-            p = p * 10 + c - 48
-        }
-        port = p
-        host = host-only
-    }
-    host.len-bytes() == 0 -> return
-
-    ; ── 建立連接 ──
-    {
-        use-tls -> {
-            tls-c.init()
-            ok2 = tls-c.connect(host, port)
-            ! ok2 -> {
-
-                ; TLS 握手失敗：回報帶主機名的錯誤，避免靜默回傳 nil 掩蓋原因
-                resp = err('tls connect failed: ' - host)
-                return
-            }
-        }
-
-        -> {
-            fd = net.net-dial(host, port)
-            fd < 0 -> return
-        }
-    }
-
-    ; ── 建構請求 ──
-    req = method
-    req = req - ' '
-    req = req - path
-    req = req - ' HTTP/1.1'
-    req = req - crlf
-    req = req - 'Host: '
-    req = req - host
-    req = req - crlf
-    req = req - 'Connection: close'
-    req = req - crlf
-    req = req - 'User-Agent: nolang-http/1.0'
-    req = req - crlf
-    body.len-bytes() > 0 -> {
-        body-len i64 = body.len-bytes()
-        len-str = body-len.to-str()
-        req = req - 'Content-Length: '
-        req = req - len-str
-        req = req - crlf
-    }
-    req = req - crlf
-    body.len-bytes() > 0 -> req = req - body
-
-    ; ── 發送請求 ──
-    {
-        use-tls -> {
-            w = tls-c.send(req)
-            w: {
-                ok ->
-
-                -> {
-                    tls-c.close()
-                    resp = err('tls send failed: ' - host)
-                    return
-                }
-            }
-        }
-
-        -> {
-            written = net.net-send(fd, req, req.len-bytes())
-            written < 0 -> {
-                fs.close(fd)
-                return
-            }
-        }
-    }
-
-    ; ── 接收回應 ──
-    ; net-recv 從 offset 0 覆寫，不更新 len；用 buf 暫存再複製到 raw
-    !! {
-        {
-            use-tls -> n = tls-c.recv(buf, HTTP-BUF-SIZE)
-
-            -> n = net.net-recv(fd, buf, HTTP-BUF-SIZE)
-        }
-        n <= 0 -> break
-
-        #{overflow=wrap}
-        total ?= total + n
-
-        ; 動態累積到 raw（不再受限於 HTTP-MAX-RESPONSE，避免大回應被截斷）
-        raw = raw - buf.slice(0, n)
-    }
-    {
-        use-tls -> tls-c.close()
-
-        -> fs.close(fd)
-    }
-    total == 0 -> {
-        use-tls -> {
-            resp = err('tls recv failed: ' - host)
-            return
-        }
-        return
-    }
-
-    ; 取得實際接收的資料（raw.len 仍為 HTTP-MAX-RESPONSE，用 slice 擷取）
-    recv-raw = raw.slice(0, total)
-
-    ; ── 解析回應 ──
-    sep-pos = recv-raw.index(separator)
-    sep-pos < 0 -> return
-    head = recv-raw.slice(0, sep-pos)
-
-    #{overflow=wrap}
-    r.body = recv-raw.slice(sep-pos + separator.len-bytes(), recv-raw.len-bytes())
-
-    ; 解析狀態行（第一行）
-    first-line-end = head.index(crlf)
-
-    {
-        first-line-end < 0 -> {
-            status-line = head
-            r.headers = ''
-        }
-
-        -> {
-            status-line = head.slice(0, first-line-end)
-
-            #{overflow=wrap}
-            r.headers = head.slice(first-line-end + crlf.len-bytes(), head.len-bytes())
-        }
-    }
-
-    ; 狀態行格式：HTTP/1.1 200 OK
-    sp1 = status-line.index(' ')
-    sp1 < 0 -> return
-
-    #{overflow=wrap}
-    after-code = status-line.slice(sp1 + 1, status-line.len-bytes())
-    sp2 = after-code.index(' ')
-    sp2 < 0 -> return
-    code-str = after-code.slice(0, sp2)
-
-    #{overflow=wrap}
-    r.status-text = after-code.slice(sp2 + 1, after-code.len-bytes())
-
-    ; 解析狀態碼
-    code = 0
-    i <- [0..code-str.len-bytes()): {
-        c = code-str[i]
-        c < 48 || c > 57 -> return
-
-        #{overflow=wrap}
-        code = code * 10 + c - 48
-    }
-    r.status-code = code
-    r.parse-headers()
-    resp = r
-}
-
-; 用 request 發送請求（支援自訂標頭）
-; req: 已初始化的 request（含自訂標頭）
-; 返回 resp: ok=回應, nil=失敗
-; [do-req](#http.do-req)
-do-req = (req request) (resp ?response) {
-    resp = nil
-    r response
-
-    ; ── 字串變數 ──
-    scheme-len = 7
-    rest = ''
-    host = ''
-    port = HTTP-DEFAULT-PORT
-    path str
-    host-only = ''
-    port-str = ''
-    cr = '\r'
-    lf = '\n'
-    crlf = cr - lf
-    req-str = ''
-    len-str = ''
-    buf str = with-len(HTTP-BUF-SIZE)
-    raw = ''
-    total = 0
-    recv-raw = ''
-
-    separator = crlf - crlf
-    head = ''
-    status-line = ''
-    after-code = ''
-    code-str = ''
-    body = req.body
-    method = req.method
-    url = req.url
-    use-tls = false
-    fd fd = -1
-    tls-c tls.conn
-    written = 0
-    n = 0
-
-    ; ── 解析 URL ──
-    {
-        url.starts-with('https://') -> {
-            use-tls = true
-            scheme-len = 8
-            port = HTTPS-DEFAULT-PORT
-        }
-
-        url.starts-with('http://') == false && url.starts-with('https://') == false -> return
-    }
-    rest = url.slice(scheme-len, url.len-bytes())
-    slash-pos = rest.index('/')
-    {
-        slash-pos < 0 -> {
-            host = rest
-            path = '/'
-        }
-
-        -> {
-            host = rest.slice(0, slash-pos)
-            path = rest.slice(slash-pos, rest.len-bytes())
-        }
-    }
-    colon-pos = host.index(':')
-
-    colon-pos >= 0 -> {
-        host-only = host.slice(0, colon-pos)
-
-        #{overflow=wrap}
-        port-str = host.slice(colon-pos + 1, host.len-bytes())
-        p = 0
-        i <- [0..port-str.len-bytes()): {
-            c = port-str[i]
-            c < 48 || c > 57 -> return
-
-            #{overflow=wrap}
-            p = p * 10 + c - 48
-        }
-        port = p
-        host = host-only
-    }
-    host.len-bytes() == 0 -> return
-
-    ; ── 建立連接 ──
-    {
-        use-tls -> {
-            tls-c.init()
-            ok2 = tls-c.connect(host, port)
-            ! ok2 -> {
-
-                ; TLS 握手失敗：回報帶主機名的錯誤，避免靜默回傳 nil 掩蓋原因
-                resp = err('tls connect failed: ' - host)
-                return
-            }
-        }
-
-        -> {
-            fd = net.net-dial(host, port)
-            fd < 0 -> return
-        }
-    }
-
-    ; ── 建構請求（含自訂標頭）──
-    req-str = method
-    req-str = req-str - ' '
-
-    req-str = req-str - path
-
-    req-str = req-str - ' HTTP/1.1'
-
-    req-str = req-str - crlf
-
-    req-str = req-str - 'Host: '
-
-    req-str = req-str - host
-
-    req-str = req-str - crlf
-
-    req-str = req-str - 'Connection: close'
-
-    req-str = req-str - crlf
-
-    req-str = req-str - 'User-Agent: nolang-http/1.0'
-
-    req-str = req-str - crlf
-
-    ; 附加自訂標頭
-    hi <- [0..req.header-count): {
-        h ?= req.headers[hi]
-        req-str = req-str - h
-        req-str = req-str - crlf
-    }
-    body.len-bytes() > 0 -> {
-        body-len i64 = body.len-bytes()
-        len-str = body-len.to-str()
-        req-str = req-str - 'Content-Length: '
-        req-str = req-str - len-str
-        req-str = req-str - crlf
-    }
-    req-str = req-str - crlf
-
-    body.len-bytes() > 0 -> req-str = req-str - body
-
-    ; ── 發送請求 ──
-    {
-        use-tls -> {
-            w = tls-c.send(req-str)
-            w: {
-                ok ->
-
-                -> {
-                    tls-c.close()
-                    resp = err('tls send failed: ' - host)
-                    return
-                }
-            }
-        }
-
-        -> {
-            written = net.net-send(fd, req-str, req-str.len-bytes())
-            written < 0 -> {
-                fs.close(fd)
-                return
-            }
-        }
-    }
-
-    ; ── 接收回應 ──
-    !! {
-        {
-            use-tls -> n = tls-c.recv(buf, HTTP-BUF-SIZE)
-
-            -> n = net.net-recv(fd, buf, HTTP-BUF-SIZE)
-        }
-        n <= 0 -> break
-
-        #{overflow=wrap}
-        total ?= total + n
-        raw = raw - buf.slice(0, n)
-    }
-    {
-        use-tls -> tls-c.close()
-
-        -> fs.close(fd)
-    }
-    total == 0 -> {
-        use-tls -> {
-            resp = err('tls recv failed: ' - host)
-            return
-        }
-        return
-    }
-    recv-raw = raw.slice(0, total)
-
-    ; ── 解析回應 ──
-    sep-pos = recv-raw.index(separator)
-    sep-pos < 0 -> return
-    head = recv-raw.slice(0, sep-pos)
-
-    #{overflow=wrap}
-    r.body = recv-raw.slice(sep-pos + separator.len-bytes(), recv-raw.len-bytes())
-    first-line-end = head.index(crlf)
-
-    {
-        first-line-end < 0 -> {
-            status-line = head
-            r.headers = ''
-        }
-
-        -> {
-            status-line = head.slice(0, first-line-end)
-
-            #{overflow=wrap}
-            r.headers = head.slice(first-line-end + crlf.len-bytes(), head.len-bytes())
-        }
-    }
-    sp1 = status-line.index(' ')
-    sp1 < 0 -> return
-
-    #{overflow=wrap}
-    after-code = status-line.slice(sp1 + 1, status-line.len-bytes())
-    sp2 = after-code.index(' ')
-    sp2 < 0 -> return
-    code-str = after-code.slice(0, sp2)
-
-    #{overflow=wrap}
-    r.status-text = after-code.slice(sp2 + 1, after-code.len-bytes())
-    code = 0
-    i <- [0..code-str.len-bytes()): {
-        c = code-str[i]
-        c < 48 || c > 57 -> return
-
-        #{overflow=wrap}
-        code = code * 10 + c - 48
-    }
-    r.status-code = code
-
-    ; 解析回應標頭
-    r.parse-headers()
-    resp = r
-}
-
 ; 便捷函數
 ...
-
-; 執行 HTTP GET 請求
-; url: 完整 URL
-; 返回 resp: ok=回應, nil=失敗
-; [get](#http.get)
-get = (url str) (resp ?response) {
-    resp = do('GET', url, '')
-}
-
-; ping — temporary probe to detect source vs embedded std loading
-; s: 固定回傳 pong 字串，用於辨識載入的是來源檔還是內嵌標準庫
-; [ping](#http.ping)
-ping = () (s str) {
-    s = 'pong'
-}
-
-; 執行 HTTP POST 請求
-; url: 完整 URL
-; body: 請求主體
-; 返回 resp: ok=回應, nil=失敗
-; [post](#http.post)
-post = (url str, body str) (resp ?response) {
-    resp = do('POST', url, body)
-}
-
-; 執行 HTTP PUT 請求
-; url: 完整 URL
-; body: 請求主體
-; 返回 resp: ok=回應, nil=失敗
-; [put](#http.put)
-put = (url str, body str) (resp ?response) {
-    resp = do('PUT', url, body)
-}
-
-; 執行 HTTP DELETE 請求
-; url: 完整 URL
-; 返回 resp: ok=回應, nil=失敗
-; [delete](#http.delete)
-delete = (url str) (resp ?response) {
-    resp = do('DELETE', url, '')
-}
-
-; 執行 HTTP PATCH 請求
-; url: 完整 URL
-; body: 請求主體
-; 返回 resp: ok=回應, nil=失敗
-; [patch](#http.patch)
-patch = (url str, body str) (resp ?response) {
-    resp = do('PATCH', url, body)
-}
-
-; 串流下載（支援任意大小，直接寫入檔案）
-; 使用原生 TLS/net，不依賴任何外部元件（curl 等）。
-; url: 完整 URL（http:// 走明文、https:// 走原生 TLS，其他 scheme 直接失敗）
-; dest: 目的地檔案路徑；成功時寫入回應內文，失敗時若已存在會被刪除
-; ok: true=取得回應且 HTTP 狀態碼為 2xx，內文已寫入 dest
-; [download](#http.download)
-download = (url str, dest str) (ok bool) {
-    ok = false
-    scheme-len = 7
-    rest = ''
-    host = ''
-    port = HTTP-DEFAULT-PORT
-    path str
-    host-only = ''
-    port-str = ''
-    cr = '\r'
-    lf = '\n'
-    crlf = cr - lf
-    sep-str = crlf - crlf
-    req = ''
-    use-tls = false
-    fd fd = -1
-    tls-c tls.conn
-    written = 0
-    n = 0
-    buf str = with-len(HTTP-BUF-SIZE)
-
-    ; 解析 URL
-    {
-        url.starts-with('https://') -> {
-            use-tls = true
-            scheme-len = 8
-            port = HTTPS-DEFAULT-PORT
-        }
-
-        url.starts-with('http://') == false && url.starts-with('https://') == false -> return
-    }
-    rest = url.slice(scheme-len, url.len-bytes())
-    slash-pos = rest.index('/')
-    {
-        slash-pos < 0 -> {
-            host = rest
-            path = '/'
-        }
-
-        -> {
-            host = rest.slice(0, slash-pos)
-            path = rest.slice(slash-pos, rest.len-bytes())
-        }
-    }
-    colon-pos = host.index(':')
-    colon-pos >= 0 -> {
-        host-only = host.slice(0, colon-pos)
-
-        #{overflow=wrap}
-        port-str = host.slice(colon-pos + 1, host.len-bytes())
-        p = 0
-        i <- [0..port-str.len-bytes()): {
-            c = port-str[i]
-            c < 48 || c > 57 -> return
-
-            #{overflow=wrap}
-            p = p * 10 + c - 48
-        }
-        port = p
-        host = host-only
-    }
-    host.len-bytes() == 0 -> return
-
-    ; 建立連線
-    {
-        use-tls -> {
-            tls-c.init()
-            ok2 = tls-c.connect(host, port)
-            ! ok2 -> return
-        }
-
-        -> {
-            fd = net.net-dial(host, port)
-            fd < 0 -> return
-        }
-    }
-
-    ; 建構 GET 請求（不帶 Accept-Encoding，取得原始位元組）
-    req = 'GET '
-    req = req - path
-    req = req - ' HTTP/1.1'
-    req = req - crlf
-    req = req - 'Host: '
-    req = req - host
-    req = req - crlf
-    req = req - 'Connection: close'
-    req = req - crlf
-    req = req - 'User-Agent: nolang-http/1.0'
-    req = req - crlf
-    req = req - crlf
-
-    ; 發送請求
-    {
-        use-tls -> {
-            w = tls-c.send(req)
-            w: {
-                ok ->
-
-                -> {
-                    tls-c.close()
-                    return
-                }
-            }
-        }
-
-        -> {
-            written = net.net-send(fd, req, req.len-bytes())
-            written < 0 -> {
-                fs.close(fd)
-                return
-            }
-        }
-    }
-
-    ; 接收並累積全部回應
-    all-str = ''
-    !! {
-        {
-            use-tls -> n = tls-c.recv(buf, HTTP-BUF-SIZE)
-
-            -> n = net.net-recv(fd, buf, HTTP-BUF-SIZE)
-        }
-        n <= 0 -> break
-        all-str = all-str - buf.slice(0, n)
-    }
-    {
-        use-tls -> tls-c.close()
-
-        -> fs.close(fd)
-    }
-
-    ; 基本檢查 + 狀態碼必須為 2xx（'HTTP/1.x 2xx' 在第 9 位元組）
-    total = all-str.len-bytes()
-    total < 12 -> {
-        fs.remove(dest)
-        return
-    }
-    all-str[9] != 50 -> {
-        fs.remove(dest)
-        return
-    }
-    sep = all-str.index(sep-str)
-    sep < 0 -> {
-        fs.remove(dest)
-        return
-    }
-
-    #{overflow=wrap}
-    body-str = all-str.slice(sep + 4, all-str.len-bytes())
-    fs.write-bytes(dest, body-str.to-bytes())
-    ok = true
-}
-
-; 串流上傳檔案（PUT，原始二進位 body）
-; 使用原生 TLS/net，不依賴任何外部元件（curl 等）。
-; url: 完整 URL（http:// 或 https://）
-; token: Bearer token，非空時附加 Authorization: Bearer 標頭
-; file-path: 要上傳的檔案路徑（先整讀為內容再發送）
-; ok: true=上傳完成且 HTTP 狀態碼為 2xx；檔案讀不到或狀態非 2xx 為 false
-; [upload-put](#http.upload-put)
-upload-put = (url str, token str, file-path str) (ok bool) {
-    ok = false
-    content = ''
-
-    ; ⚠️ err/nil 臂要 return，只能用语句 match（`?=` 块的臂内 return 不生效）
-    content-result = fs.read-str(file-path)
-    content-result: {
-        ok -> content = it
-
-        nil -> return
-
-        err -> return
-    }
-    fsize = content.len-bytes()
-
-    scheme-len = 7
-    rest = ''
-    host = ''
-    port = HTTP-DEFAULT-PORT
-    path str
-    host-only = ''
-    port-str = ''
-    cr = '\r'
-    lf = '\n'
-    crlf = cr - lf
-    req = ''
-    use-tls = false
-    fd fd = -1
-    tls-c tls.conn
-    written = 0
-    n = 0
-    buf str = with-len(HTTP-BUF-SIZE)
-
-    {
-        url.starts-with('https://') -> {
-            use-tls = true
-            scheme-len = 8
-            port = HTTPS-DEFAULT-PORT
-        }
-
-        url.starts-with('http://') == false && url.starts-with('https://') == false -> return
-    }
-    rest = url.slice(scheme-len, url.len-bytes())
-    slash-pos = rest.index('/')
-    {
-        slash-pos < 0 -> {
-            host = rest
-            path = '/'
-        }
-
-        -> {
-            host = rest.slice(0, slash-pos)
-            path = rest.slice(slash-pos, rest.len-bytes())
-        }
-    }
-    colon-pos = host.index(':')
-    colon-pos >= 0 -> {
-        host-only = host.slice(0, colon-pos)
-
-        #{overflow=wrap}
-        port-str = host.slice(colon-pos + 1, host.len-bytes())
-        p = 0
-        i <- [0..port-str.len-bytes()): {
-            c = port-str[i]
-            c < 48 || c > 57 -> return
-
-            #{overflow=wrap}
-            p = p * 10 + c - 48
-        }
-        port = p
-        host = host-only
-    }
-    host.len-bytes() == 0 -> return
-
-    {
-        use-tls -> {
-            tls-c.init()
-            ok2 = tls-c.connect(host, port)
-            ! ok2 -> return
-        }
-
-        -> {
-            fd = net.net-dial(host, port)
-            fd < 0 -> return
-        }
-    }
-
-    ; 建構 PUT 請求（含 body）
-    req = 'PUT '
-    req = req - path
-    req = req - ' HTTP/1.1'
-    req = req - crlf
-    req = req - 'Host: '
-    req = req - host
-    req = req - crlf
-    req = req - 'Connection: close'
-    req = req - crlf
-    req = req - 'User-Agent: nolang-http/1.0'
-    req = req - crlf
-    req = req - 'Content-Type: application/octet-stream'
-    req = req - crlf
-    token.len-bytes() > 0 -> {
-        req = req - 'Authorization: Bearer '
-        req = req - token
-        req = req - crlf
-    }
-    clen = fsize.to-str()
-    req = req - 'Content-Length: '
-    req = req - clen
-    req = req - crlf
-    req = req - crlf
-    req = req - content
-
-    ; 發送
-    {
-        use-tls -> {
-            w = tls-c.send(req)
-            w: {
-                ok ->
-
-                -> {
-                    tls-c.close()
-                    return
-                }
-            }
-        }
-
-        -> {
-            written = net.net-send(fd, req, req.len-bytes())
-            written < 0 -> {
-                fs.close(fd)
-                return
-            }
-        }
-    }
-
-    ; 讀取回應狀態
-    resp-str = ''
-    !! {
-        {
-            use-tls -> n = tls-c.recv(buf, HTTP-BUF-SIZE)
-
-            -> n = net.net-recv(fd, buf, HTTP-BUF-SIZE)
-        }
-        n <= 0 -> break
-        resp-str = resp-str - buf.slice(0, n)
-        resp-str.index(crlf) >= 0 -> break
-    }
-    {
-        use-tls -> tls-c.close()
-
-        -> fs.close(fd)
-    }
-
-    ; 狀態碼解析
-    sp1 = resp-str.index(' ')
-    sp1 < 0 -> return
-
-    #{overflow=wrap}
-    after-code = resp-str.slice(sp1 + 1, resp-str.len-bytes())
-    sp2 = after-code.index(' ')
-    sp2 < 0 -> return
-    code-str = after-code.slice(0, sp2)
-    code = 0
-    i <- [0..code-str.len-bytes()): {
-        c = code-str[i]
-        c < 48 || c > 57 -> return
-
-        #{overflow=wrap}
-        code = code * 10 + c - 48
-    }
-    code >= 200 && code < 300 -> ok = true
-}
 
 ; 認證便捷函數
 ...
@@ -1180,35 +310,6 @@ request.set-api-key = (header-name str, api-key str) (self, ok bool) {
     ok = .add-header(header-name, api-key)
 }
 
-; 執行帶 Basic 認證的 HTTP GET 請求
-; url: 完整 URL
-; user: 用戶名
-; password: 密碼
-; 返回 resp: ok=回應, nil=失敗
-; [get-auth](#http.get-auth)
-get-auth = (url str, user str, password str) (resp ?response) {
-    resp = nil
-    r request
-    r.init('GET', url, '')
-    r.set-basic-auth(user, password)
-    resp = do-req(r)
-}
-
-; 執行帶 Basic 認證的 HTTP POST 請求
-; url: 完整 URL
-; body: 請求主體
-; user: 用戶名
-; password: 密碼
-; 返回 resp: ok=回應, nil=失敗
-; [post-auth](#http.post-auth)
-post-auth = (url str, body str, user str, password str) (resp ?response) {
-    resp = nil
-    r request
-    r.init('POST', url, body)
-    r.set-basic-auth(user, password)
-    resp = do-req(r)
-}
-
 ; download-to-file: 純 Nolang 二進位下載到檔案
 ; 與 do/do-req 不同：以 []byte 累積整個回應（不受 HTTP-MAX-RESPONSE 限制），
 ; 在位元組層級切分標頭與主旨（避免 str 碼點 slice 損壞二進位資料），
@@ -1217,348 +318,6 @@ post-auth = (url str, body str, user str, password str) (resp ?response) {
 ; dest: 本地寫入路徑
 ; 返回 ok: true=成功
 ...
-
-; 下載 URL 內容到本地檔案（公開入口）：委託 http-dl-open，重定向計數從 0 起
-; url: 完整 URL（http/https）
-; dest: 目的地檔案路徑（寫入成功時建立或覆蓋）
-; ok: true=寫入成功且 HTTP 狀態為 2xx, false=失敗或重定向超過 5 次
-; [download-to-file](#http.download-to-file)
-download-to-file = (url str, dest str) (ok bool) {
-    ok = http-dl-open(url, dest, 0)
-}
-
-; 實際下載（含 3xx 重定向遞迴，depth 為已跳轉次數）
-; url: 當前請求的完整 URL
-; dest: 目的地檔案路徑（串流寫入，支援任意大小）
-; depth: 已經過的 3xx 重定向次數（超過 5 次直接失敗）
-; ok: true=寫入成功且最終響應為 2xx
-; [http-dl-open](#http.http-dl-open)
-http-dl-open = (url str, dest str, depth i64) (ok bool) {
-    ok = false
-    depth > 5 -> return
-
-    ; ── 解析 URL ──
-    use-tls = false
-    scheme-len = 7
-    port = HTTP-DEFAULT-PORT
-    {
-        url.starts-with('https://') -> {
-            use-tls = true
-            scheme-len = 8
-            port = HTTPS-DEFAULT-PORT
-        }
-
-        url.starts-with('http://') == false && url.starts-with('https://') == false -> return
-    }
-    rest = ''
-    rest-opt = url.slice-bytes(scheme-len, url.len-bytes()).to-str()
-    rest = ''
-    rest-opt: {
-        ok -> rest = it
-
-        -> _
-    }
-    host = ''
-    path = '/'
-    slash-pos = rest.index('/')
-    {
-        slash-pos < 0 -> host = rest
-
-        -> {
-            host-opt = rest.slice-bytes(0, slash-pos).to-str()
-            host str = ''
-            host-opt: {
-                ok -> host = it
-
-                -> _
-            }
-            path-opt = rest.slice-bytes(slash-pos, rest.len-bytes()).to-str()
-            path str = ''
-            path-opt: {
-                ok -> path = it
-
-                -> _
-            }
-        }
-    }
-    host-only = ''
-    port-str = ''
-    colon-pos = host.index(':')
-
-    colon-pos >= 0 -> {
-        host-only-opt = host.slice-bytes(0, colon-pos).to-str()
-        host-only str = ''
-        host-only-opt: {
-            ok -> host-only = it
-
-            -> _
-        }
-
-        #{overflow=wrap}
-        port-str-opt = host.slice-bytes(colon-pos + 1, host.len-bytes()).to-str()
-        port-str str = ''
-        port-str-opt: {
-            ok -> port-str = it
-
-            -> _
-        }
-        p = 0
-        pi <- [0..port-str.len-bytes()): {
-            cb = port-str.byte(pi)
-            c byte = 0
-            cb: {
-                ok -> c = it
-
-                -> _
-            }
-            c < 48 || c > 57 -> return
-
-            #{overflow=wrap}
-            p = p * 10 + c - 48
-        }
-        port = p
-        host = host-only
-    }
-    host.len-bytes() == 0 -> return
-
-    ; ── 建立連線 ──
-    fd fd = -1
-    tls-c tls.conn
-    {
-        use-tls -> {
-            tls-c.init()
-            okc = tls-c.connect(host, port)
-            ! okc -> return
-        }
-
-        -> {
-            fd = net.net-dial(host, port)
-            fd < 0 -> return
-        }
-    }
-
-    ; ── 送出 GET（Connection: close，讀到 EOF 為止）──
-    crlf = '\r\n'
-    req-str = ''
-    req-str = 'GET ' - path - ' HTTP/1.1'
-    req-str = req-str - crlf - 'Host: ' - host
-    req-str = req-str - crlf - 'Connection: close'
-    req-str = req-str - crlf - 'User-Agent: nolang-http/1.0'
-    req-str = req-str - crlf - crlf
-    {
-        use-tls -> {
-            w = tls-c.send(req-str)
-            w: {
-                ok ->
-
-                -> {
-                    tls-c.close()
-                    return
-                }
-            }
-        }
-
-        -> {
-            written = net.net-send(fd, req-str, req-str.len-bytes())
-            written < 0 -> {
-                fs.close(fd)
-                return
-            }
-        }
-    }
-
-    ; ── 接收全部位元組（vec 累積，無 16KB 上限）──
-    acc []byte
-    buf str = with-len(HTTP-BUF-SIZE)
-    !! {
-        n = 0
-        {
-            use-tls -> n = tls-c.recv(buf, HTTP-BUF-SIZE)
-
-            -> n = net.net-recv(fd, buf, HTTP-BUF-SIZE)
-        }
-        n <= 0 -> break
-        bi <- [0..n): {
-
-            ; ⚠️ 2026-11-12 修：`.byte(i)` 回的是 `?byte`，直接當實參傳給
-            ; `push` 會被當成「有值但內容不是那個位元組」→ 每個元素都寫成 0
-            ; （len 照樣增長，所以只看長度看不出來）。必須先解包。
-            ; 這也是本檔 http-dl-open 一直回 false 的根因：acc 全是 0，
-            ; 掃不到 CRLFCRLF ⇒ sep = -1 ⇒ 早退。
-            bv = buf.byte(bi): {
-                ok -> it
-
-                -> 0
-            }
-            acc.push(bv)
-        }
-    }
-    {
-        use-tls -> tls-c.close()
-
-        -> fs.close(fd)
-    }
-    alen = acc.len()
-    alen == 0 -> return
-
-    ; ── 找標頭/主旨分界（CR LF CR LF，位元組層級）──
-    sep = -1
-    scan = 0
-
-    (sep < 0 && (scan + 3) < alen) {
-        {
-            b0 = acc[scan]: {
-                ok -> it
-
-                -> 0
-            }
-
-            #{overflow=wrap}
-            b1 = acc[scan + 1]: {
-                ok -> it
-
-                -> 0
-            }
-
-            #{overflow=wrap}
-            b2 = acc[scan + 2]: {
-                ok -> it
-
-                -> 0
-            }
-
-            #{overflow=wrap}
-            b3 = acc[scan + 3]: {
-                ok -> it
-
-                -> 0
-            }
-
-            ; CR LF CR LF 才是標頭結束
-            b0 == 13 && b1 == 10 && b2 == 13 && b3 == 10 -> sep = scan
-        }: {
-            err -> _
-
-            -> _
-        }
-
-        {
-
-            #{overflow=wrap}
-            scan ?= scan + 1
-        }: {
-            err -> _
-
-            -> _
-        }
-    }
-    sep < 0 -> return
-
-    #{overflow=wrap}
-    body-start = sep + 4: {
-        ok -> it
-
-        -> 0
-    }
-
-    ; ── 標頭文字（ASCII，取 [0..sep) 逐位元組）──
-    hdr []byte
-    hi <- [0..sep): {
-        acc-hi = acc[hi]: {
-            ok -> it
-
-            -> 0
-        }
-
-        hdr.push(acc-hi)
-    }
-    head-str-opt = hdr.to-str()
-    head-str = ''
-    head-str-opt: {
-        ok -> head-str = it
-
-        -> _
-    }
-
-    ; 狀態碼（狀態行 "HTTP/1.1 200 OK"）
-    first-line = head-str
-    nl = head-str.index(crlf)
-    nl >= 0 -> {
-        first-line-opt = head-str.slice-bytes(0, nl).to-str()
-        first-line str = ''
-        first-line-opt: {
-            ok -> first-line = it
-
-            -> _
-        }
-    }
-    sp1 = first-line.index(' ')
-    sp1 < 0 -> return
-
-    #{overflow=wrap}
-    code-str-opt = first-line.slice-bytes(sp1 + 1, sp1 + 4).to-str()
-    code-str = ''
-    code-str-opt: {
-        ok -> code-str = it
-
-        -> _
-    }
-    code = 0
-    ci <- [0..code-str.len-bytes()): {
-        c = code-str.byte(ci): {
-            ok -> it
-
-            -> 0
-        }
-        c < 48 || c > 57 -> return
-
-        #{overflow=wrap}
-        code = code * 10 + c - 48
-    }
-
-    ; ── 3xx 重定向 ──
-    code >= 300 && code < 400 -> {
-        loc = http-dl-location(head-str)
-        loc: {
-            ok -> {
-                target = http-dl-resolve(use-tls, host, port, it)
-
-                #{overflow=wrap}
-                ok = http-dl-open(target, dest, depth + 1)
-            }
-
-            -> ok = false
-        }
-        return
-    }
-    code < 200 || code >= 300 -> return
-
-    ; ── 主旨位元組 [body-start..alen) ──
-    body []byte
-    body-start < alen -> {
-        yi <- [body-start..alen): {
-            acc-yi = acc[yi]: {
-                ok -> it
-
-                -> 0
-            }
-
-            body.push(acc-yi)
-        }
-    }
-
-    ; ── chunked 解框 ──
-    data []byte
-    is-chunked = head-str.to-lower().contains('chunked')
-    {
-        is-chunked -> data = http-dl-dechunk(body)
-
-        -> data = body
-    }
-
-    ; ── 寫入檔案 ──
-    ok = http-write-ok(dest, data)
-}
 
 ; 寫入位元組並把 ?no 結果折疊為 bool 成功旗標
 ; p: 目標檔案路徑
@@ -1779,15 +538,15 @@ http-dl-dechunk = (b []byte) (out []byte) {
     }
 }
 
-; 非同步 API（-async 後綴）
-;
-; 與同名同步函式簽名、返回值完全相同，名字多 -async 後綴。底層改用非阻塞
-; send-nb / recv-nb：暫無資料時以 async-yield() 讓出事件循環，因此可在
-; `awy { co ... }` 協程組裡與其他任務交錯，而不是卡住整個調度器。
-; 裸呼叫本身會被編譯器當作任務（OpRun + 立即 await）執行。
-...
-
 ; 非同步實現
+;
+; 只有一套 API：get / post / do / download … 就是非同步版本，沒有 -async
+; 或 2 之類的後綴。底層用非阻塞 send-nb / recv-nb，暫無資料時以
+; async-yield() 明確標出掛起點；編譯器按掛起點推斷協程鏈，把呼叫它的
+; 上層函式自動提升為協程並 spawn+await，因此：
+;   - 在 `awy { co ... }` 內呼叫時，等待期間其他協程照常執行；
+;   - 在普通同步語境直接呼叫時，編譯器仍以任務（OpRun + await）驅動它，
+;     對呼叫方而言就是一次普通的阻塞呼叫（和 Go 裡直接調用函式一樣）。
 ...
 
 ; 非阻塞發送全部內容（短寫自動推進；would-block 時退回一次阻塞寫入）
@@ -1828,8 +587,8 @@ _http-send-all = (fd fd, data str) (written i64) {
 ; fd: 已連接的 socket 檔案描述符
 ; size: 單次最多接收的位元組數
 ; raw: 已接收的全部內容（對端關閉或出錯前的資料）
-; [_http-recv-all-async](#http._http-recv-all-async)
-_http-recv-all-async = (fd fd, size i64) (raw str) {
+; [_http-recv-all](#http._http-recv-all)
+_http-recv-all = (fd fd, size i64) (raw str) {
     buf str = with-len(size)
     raw = ''
     done = false
@@ -1845,8 +604,8 @@ _http-recv-all-async = (fd fd, size i64) (raw str) {
 ; fd: 已連接的 socket 檔案描述符
 ; size: 單次最多接收的位元組數
 ; raw: 已接收的內容（含首個 CRLF）
-; [_http-recv-status-async](#http._http-recv-status-async)
-_http-recv-status-async = (fd fd, size i64) (raw str) {
+; [_http-recv-status](#http._http-recv-status)
+_http-recv-status = (fd fd, size i64) (raw str) {
     buf str = with-len(size)
     marker = '\r\n'
     raw = ''
@@ -1866,8 +625,8 @@ _http-recv-status-async = (fd fd, size i64) (raw str) {
 ; fd: 已連接的 socket 檔案描述符
 ; size: 單次最多接收的位元組數
 ; data: 已接收的全部位元組
-; [_http-recv-all-bytes-async](#http._http-recv-all-bytes-async)
-_http-recv-all-bytes-async = (fd fd, size i64) (data []byte) {
+; [_http-recv-all-bytes](#http._http-recv-all-bytes)
+_http-recv-all-bytes = (fd fd, size i64) (data []byte) {
     buf str = with-len(size)
     data []byte
     done = false
@@ -1888,6 +647,214 @@ _http-recv-all-bytes-async = (fd fd, size i64) (data []byte) {
     }
 }
 
+; 連線池（keep-alive）
+;
+; `get` / `post` / `do` 等共用一個模組內的小型連線池：同一 host:port 的連續
+; 請求會重用同一條 TCP/TLS 連線，省掉反覆建連（HTTPS 尤其省掉握手）。
+; 池操作全是同步的（不讓出），所以協程交錯不會在掃描/占用槽位時插入；
+; `busy` 槽位表示正被某個請求使用，其他請求會另開一條連線而不是排隊。
+; 模組級可變狀態只用在這一個池上，並以固定槽位數組表示（無 map 分配）。
+...
+
+; 連線池容量（同時保留的空閒/使用中連線上限）
+; [HTTP-POOL-SIZE](#http.http-pool-size)
+HTTP-POOL-SIZE = 8
+
+; 池槽位：key='scheme://host:port'；tls 與 fd 只會有一個有效
+; [http-conn](#http.http-conn)
+http-conn {
+    key str
+    use-tls bool
+    fd fd
+    tls tls.conn
+    busy bool
+    valid bool
+}
+
+; 模組私有池
+_HTTP-POOL [8]http-conn
+
+; 關閉並清空一個槽位（重複呼叫安全）
+; i: 槽位下標
+; [_pool-close-slot](#http._pool-close-slot)
+_pool-close-slot = (i i64) {
+    _HTTP-POOL[i].valid == false -> return
+    {
+        _HTTP-POOL[i].use-tls -> _HTTP-POOL[i].tls.close()
+
+        -> {
+            _HTTP-POOL[i].fd >= 0 -> {
+                fs.close(_HTTP-POOL[i].fd)
+            }
+        }
+    }
+    _HTTP-POOL[i].valid = false
+    _HTTP-POOL[i].busy = false
+    _HTTP-POOL[i].fd = -1
+    _HTTP-POOL[i].key = ''
+}
+
+; 找一條同 key、空閒且有效的連線
+; key: scheme://host:port
+; idx: 找到的槽位，-1=沒有
+; [_pool-find](#http._pool-find)
+_pool-find = (key str) (idx i64) {
+    idx = -1
+    i <- [0..HTTP-POOL-SIZE): {
+        (_HTTP-POOL[i].valid && _HTTP-POOL[i].busy == false && _HTTP-POOL[i].key == key) -> {
+            idx = i
+            break
+        }
+    }
+}
+
+; 找一個可用的槽位：先空槽，再從空閒槽裡挑（會關閉舊連線）
+; idx: 槽位下標，-1=全忙
+; [_pool-free](#http._pool-free)
+_pool-free = () (idx i64) {
+    idx = -1
+    i <- [0..HTTP-POOL-SIZE): {
+        _HTTP-POOL[i].valid == false -> {
+            idx = i
+            break
+        }
+    }
+    idx >= 0 -> return
+    i <- [0..HTTP-POOL-SIZE): {
+        _HTTP-POOL[i].busy == false -> {
+            idx = i
+            break
+        }
+    }
+}
+
+; 檢查空閒連線是否已被對端關閉/殘留資料（idle keep-alive 逾時很常見）
+; idx: 槽位下標
+; stale: true=不要重用，應關閉後重建
+; [_pool-stale](#http._pool-stale)
+_pool-stale = (idx i64) (stale bool) {
+    stale = false
+    f fd = -1
+    {
+        _HTTP-POOL[idx].use-tls -> f = _HTTP-POOL[idx].tls.get-fd()
+
+        -> f = _HTTP-POOL[idx].fd
+    }
+    f < 0 -> {
+        stale = true
+        return
+    }
+    fds []i64 = with-cap(1)
+    fds.push(f)
+    evs []i64 = with-cap(1)
+    evs.push(net.POLLIN)
+    ready, _ = net.poll(fds, evs, 0)
+    ready >= 0 -> stale = true
+}
+
+; 取得一條可用連線（重用或新建），並標記為 busy
+; key: scheme://host:port
+; host: 主機名
+; port: 埠號
+; use-tls: true=建立 TLS 連線
+; idx: 槽位下標，-1=失敗（池全忙或連線失敗）
+; [_pool-acquire](#http._pool-acquire)
+_pool-acquire = (key str, host str, port i64, use-tls bool) (idx i64) {
+    idx = _pool-find(key)
+    {
+        idx >= 0 && _pool-stale(idx) -> {
+            _pool-close-slot(idx)
+            idx = -1
+        }
+    }
+    idx >= 0 -> {
+        _HTTP-POOL[idx].busy = true
+        return
+    }
+    idx = _pool-free()
+    idx < 0 -> return
+    _pool-close-slot(idx)
+
+    ok = false
+    {
+        use-tls -> {
+            _HTTP-POOL[idx].tls.init()
+            ok = _HTTP-POOL[idx].tls.connect(host, port)
+        }
+
+        -> {
+            f = net.net-dial(host, port)
+            f >= 0 -> {
+                _HTTP-POOL[idx].fd = f
+                ok = true
+            }
+        }
+    }
+    ok == false -> {
+        _pool-close-slot(idx)
+        idx = -1
+        return
+    }
+    _HTTP-POOL[idx].key = key
+    _HTTP-POOL[idx].use-tls = use-tls
+    _HTTP-POOL[idx].valid = true
+    _HTTP-POOL[idx].busy = true
+}
+
+; 歸還槽位；keep=false 時關閉連線（對端已關、格式未知、出錯）
+; idx: 槽位下標
+; keep: 連線是否還能繼續重用
+; [_pool-release](#http._pool-release)
+_pool-release = (idx i64, keep bool) {
+    idx < 0 || idx >= HTTP-POOL-SIZE -> return
+    ! keep -> {
+        _pool-close-slot(idx)
+        return
+    }
+    _HTTP-POOL[idx].busy = false
+}
+
+; 送出全部資料
+; idx: 槽位下標
+; data: 待發送內容
+; w: 實際寫出位元組數（-1=失敗）
+; [_pool-send](#http._pool-send)
+_pool-send = (idx i64, data str) (w i64) {
+    w = -1
+    _HTTP-POOL[idx].use-tls -> {
+        res = _HTTP-POOL[idx].tls.send(data)
+        w = res: {
+            ok -> it
+
+            -> -1
+        }
+        return
+    }
+    w = _http-send-all(_HTTP-POOL[idx].fd, data)
+}
+
+; 非阻塞接收（池連線版）
+; idx: 槽位下標
+; buf: 接收緩衝區
+; n: 單次最多接收位元組數
+; r: >0=位元組數, 0=would-block, -1=對端關閉或錯誤
+; [_pool-recv](#http._pool-recv)
+_pool-recv = (idx i64, buf str, n i64) (r i64) {
+    r = -1
+    _HTTP-POOL[idx].use-tls -> {
+        r = _HTTP-POOL[idx].tls.recv-nb(buf, n)
+        return
+    }
+    m = net.net-recv-nb(_HTTP-POOL[idx].fd, buf, n)
+    {
+        m > 0 -> r = m
+
+        m == -2 -> r = 0
+
+        -> r = -1
+    }
+}
+
 ; 主要 API（非同步）
 ...
 
@@ -1896,41 +863,30 @@ _http-recv-all-bytes-async = (fd fd, size i64) (data []byte) {
 ; url: 完整 URL（如 http://host:port/path）
 ; body: 請求主體（GET 應傳空字串）
 ; 返回 resp: ok=回應, nil=失敗
-; [do-async](#http.do-async)
-do-async = (method str, url str, body str) (resp ?response) {
+; [do](#http.do)
+do = (method str, url str, body str) (resp ?response) {
     resp = nil
     r response
-
-    ; ── 字串變數（頂層宣告，供 if 區塊內使用）──
-    ; scheme 初始化為空字串，在 URL 解析分支中只賦值一次（避免重新賦值觸發 double-free）
+    use-tls = false
     scheme-len = 7
+    port = HTTP-DEFAULT-PORT
     rest = ''
     host = ''
-    port = HTTP-DEFAULT-PORT
-    path str
+    path = '/'
     host-only = ''
     port-str = ''
     cr = '\r'
     lf = '\n'
-
     crlf = cr - lf
+    separator = crlf - crlf
     req = ''
     len-str = ''
     buf str = with-len(HTTP-BUF-SIZE)
-    raw = ''
-    total = 0
-    recv-raw = ''
-
-    separator = crlf - crlf
-    head = ''
-    status-line = ''
-    after-code = ''
-    code-str = ''
-    use-tls = false
-    fd fd = -1
-    tls-c tls.conn
-    written = 0
-    n = 0
+    rx = ''
+    head-end = -1
+    body-start = 0
+    keep = true
+    idx = -1
 
     ; ── 解析 URL ──
     {
@@ -1943,24 +899,16 @@ do-async = (method str, url str, body str) (resp ?response) {
         url.starts-with('http://') == false && url.starts-with('https://') == false -> return
     }
     rest = url.slice(scheme-len, url.len-bytes())
-
-    ; 分離 host[:port] 與 path（找到第一個 /）
     slash-pos = rest.index('/')
     {
-        slash-pos < 0 -> {
-            host = rest
-            path = '/'
-        }
+        slash-pos < 0 -> host = rest
 
         -> {
             host = rest.slice(0, slash-pos)
             path = rest.slice(slash-pos, rest.len-bytes())
         }
     }
-
-    ; 檢查 host 是否含 :port
     colon-pos = host.index(':')
-
     colon-pos >= 0 -> {
         host-only = host.slice(0, colon-pos)
 
@@ -1979,24 +927,15 @@ do-async = (method str, url str, body str) (resp ?response) {
     }
     host.len-bytes() == 0 -> return
 
-    ; ── 建立連接 ──
+    ; ── 取得連線（keep-alive 池）──
+    key = host - ':' - port.to-str()
     {
-        use-tls -> {
-            tls-c.init()
-            ok2 = tls-c.connect(host, port)
-            ! ok2 -> {
+        use-tls -> key = 'https://' - key
 
-                ; TLS 握手失敗：回報帶主機名的錯誤，避免靜默回傳 nil 掩蓋原因
-                resp = err('tls connect failed: ' - host)
-                return
-            }
-        }
-
-        -> {
-            fd = net.net-dial(host, port)
-            fd < 0 -> return
-        }
+        -> key = 'http://' - key
     }
+    idx = _pool-acquire(key, host, port, use-tls)
+    idx < 0 -> return
 
     ; ── 建構請求 ──
     req = method
@@ -2006,8 +945,12 @@ do-async = (method str, url str, body str) (resp ?response) {
     req = req - crlf
     req = req - 'Host: '
     req = req - host
+    port != 80 && port != 443 -> {
+        req = req - ':'
+        req = req - port.to-str()
+    }
     req = req - crlf
-    req = req - 'Connection: close'
+    req = req - 'Connection: keep-alive'
     req = req - crlf
     req = req - 'User-Agent: nolang-http/1.0'
     req = req - crlf
@@ -2021,76 +964,37 @@ do-async = (method str, url str, body str) (resp ?response) {
     req = req - crlf
     body.len-bytes() > 0 -> req = req - body
 
-    ; ── 發送請求 ──
-    {
-        use-tls -> {
-            w = tls-c.send(req)
-            w: {
-                ok ->
-
-                -> {
-                    tls-c.close()
-                    resp = err('tls send failed: ' - host)
-                    return
-                }
-            }
-        }
-
-        -> {
-            written = _http-send-all(fd, req)
-            written < 0 -> {
-                fs.close(fd)
-                return
-            }
-        }
-    }
-
-    ; ── 接收回應 ──
-    ; net-recv 從 offset 0 覆寫，不更新 len；用 buf 暫存再複製到 raw
-    {
-        use-tls -> {
-            !! {
-                n = tls-c.recv(buf, HTTP-BUF-SIZE)
-                n <= 0 -> break
-                raw = raw - buf.slice(0, n)
-            }
-        }
-
-        -> raw = _http-recv-all-async(fd, HTTP-BUF-SIZE)
-    }
-    total = raw.len-bytes()
-    {
-        use-tls -> tls-c.close()
-
-        -> fs.close(fd)
-    }
-    total == 0 -> {
-        use-tls -> {
-            resp = err('tls recv failed: ' - host)
-            return
-        }
+    written = _pool-send(idx, req)
+    written < 0 -> {
+        _pool-release(idx, false)
         return
     }
 
-    ; 取得實際接收的資料（raw.len 仍為 HTTP-MAX-RESPONSE，用 slice 擷取）
-    recv-raw = raw.slice(0, total)
+    ; ── 讀標頭（非阻塞 + 讓出）──
+    eof = false
+    (head-end < 0 && ! eof) {
+        n = _pool-recv(idx, buf, HTTP-BUF-SIZE)
+        {
+            n > 0 -> {
+                rx = rx - buf.slice(0, n)
+                head-end = rx.index(separator)
+            }
 
-    ; ── 解析回應 ──
-    sep-pos = recv-raw.index(separator)
-    sep-pos < 0 -> return
-    head = recv-raw.slice(0, sep-pos)
+            n == 0 -> async-yield()
 
-    #{overflow=wrap}
-    r.body = recv-raw.slice(sep-pos + separator.len-bytes(), recv-raw.len-bytes())
-
-    ; 解析狀態行（第一行）
-    first-line-end = head.index(crlf)
-
-    {
-        first-line-end < 0 -> {
-            status-line = head
-            r.headers = ''
+            -> eof = true
         }
+    }
+    head-end < 0 -> {
+        _pool-release(idx, false)
+        return
+    }
+    head = rx.slice(0, head-end)
+    first-line-end = head.index(crlf)
+    status-line = head
+    r.headers = ''
+    {
+        first-line-end < 0 -> _
 
         -> {
             status-line = head.slice(0, first-line-end)
@@ -2099,39 +1003,175 @@ do-async = (method str, url str, body str) (resp ?response) {
             r.headers = head.slice(first-line-end + crlf.len-bytes(), head.len-bytes())
         }
     }
-
-    ; 狀態行格式：HTTP/1.1 200 OK
     sp1 = status-line.index(' ')
-    sp1 < 0 -> return
+    sp1 < 0 -> {
+        _pool-release(idx, false)
+        return
+    }
 
     #{overflow=wrap}
     after-code = status-line.slice(sp1 + 1, status-line.len-bytes())
     sp2 = after-code.index(' ')
-    sp2 < 0 -> return
+    sp2 < 0 -> {
+        _pool-release(idx, false)
+        return
+    }
     code-str = after-code.slice(0, sp2)
 
     #{overflow=wrap}
     r.status-text = after-code.slice(sp2 + 1, after-code.len-bytes())
-
-    ; 解析狀態碼
     code = 0
     i <- [0..code-str.len-bytes()): {
         c = code-str[i]
-        c < 48 || c > 57 -> return
+        c < 48 || c > 57 -> {
+            _pool-release(idx, false)
+            return
+        }
 
         #{overflow=wrap}
         code = code * 10 + c - 48
     }
     r.status-code = code
     r.parse-headers()
+
+    ; ── 回應框架：Content-Length / chunked / 讀到關閉 ──
+    ; HTTP/1.0 預設短連線（除非明確 keep-alive）；HTTP/1.1 預設長連線。
+    status-line.starts-with('HTTP/1.0') -> keep = false
+    conn-hdr = r.get-header('Connection')
+    conn-hdr: {
+        ok -> {
+            low-conn = it.to-lower()
+            low-conn.contains('close') -> keep = false
+            low-conn.contains('keep-alive') -> keep = true
+        }
+
+        -> _
+    }
+    te-hdr = r.get-header('Transfer-Encoding')
+    chunked = false
+    te-hdr: {
+        ok -> {
+            it.to-lower().contains('chunked') -> chunked = true
+        }
+
+        -> _
+    }
+    cl = -1
+    cl-ok = false
+    cl-hdr = r.get-header('Content-Length')
+    cl-hdr: {
+        ok -> {
+            v = it.to-i64()
+            v: {
+                ok -> {
+                    iv = it
+                    iv >= 0 -> {
+                        cl = iv
+                        cl-ok = true
+                    }
+                }
+
+                -> _
+            }
+        }
+
+        -> _
+    }
+
+    #{overflow=wrap}
+    body-start = head-end + separator.len-bytes()
+    body-str = ''
+
+    {
+        chunked -> {
+
+            ; chunked 流以 0 長度塊結束；不能等 EOF（keep-alive 連線不會關）。
+            ; 終止序列：首塊前是 "0\r\n\r\n"，其後是 "\r\n0\r\n"。
+            found = false
+            term-head = '0' - crlf - crlf
+            term-tail = crlf - '0' - crlf
+            (! found && ! eof) {
+                n2 = _pool-recv(idx, buf, HTTP-BUF-SIZE)
+                {
+                    n2 > 0 -> {
+                        rx = rx - buf.slice(0, n2)
+                        part = rx.slice(body-start, rx.len-bytes())
+                        found = part.contains(term-head) || part.contains(term-tail)
+                    }
+
+                    n2 == 0 -> async-yield()
+
+                    -> eof = true
+                }
+            }
+            ! found -> {
+                keep = false
+            }
+            body-b-opt = rx.slice-bytes(body-start, rx.len-bytes())
+            body-b []byte
+            body-b-opt: {
+                ok -> body-b = it
+
+                -> _
+            }
+            body-out = http-dl-dechunk(body-b)
+            body-s-opt = body-out.to-str()
+            body-s-opt: {
+                ok -> body-str = it
+
+                -> _
+            }
+        }
+
+        cl-ok -> {
+            need = cl + body-start: {
+                ok -> it
+
+                -> 0
+            }
+            (rx.len-bytes() < need && ! eof) {
+                n3 = _pool-recv(idx, buf, HTTP-BUF-SIZE)
+                {
+                    n3 > 0 -> rx = rx - buf.slice(0, n3)
+
+                    n3 == 0 -> async-yield()
+
+                    -> eof = true
+                }
+            }
+            rx.len-bytes() < need -> {
+                _pool-release(idx, false)
+                return
+            }
+            body-str = rx.slice(body-start, need)
+        }
+
+        -> {
+            keep = false
+            (! eof) {
+                n4 = _pool-recv(idx, buf, HTTP-BUF-SIZE)
+                {
+                    n4 > 0 -> rx = rx - buf.slice(0, n4)
+
+                    n4 == 0 -> async-yield()
+
+                    -> eof = true
+                }
+            }
+            body-str = rx.slice(body-start, rx.len-bytes())
+        }
+    }
+    _pool-release(idx, keep)
+
+    r.body = body-str
     resp = r
 }
 
 ; 用 request 發送請求（非同步，支援自訂標頭）
 ; req: 已初始化的 request（含自訂標頭）
 ; 返回 resp: ok=回應, nil=失敗
-; [do-req-async](#http.do-req-async)
-do-req-async = (req request) (resp ?response) {
+; [do-req](#http.do-req)
+do-req = (req request) (resp ?response) {
     resp = nil
     r response
 
@@ -2297,14 +1337,20 @@ do-req-async = (req request) (resp ?response) {
     ; ── 接收回應 ──
     {
         use-tls -> {
-            !! {
-                n = tls-c.recv(buf, HTTP-BUF-SIZE)
-                n <= 0 -> break
-                raw = raw - buf.slice(0, n)
+            done = false
+            (! done) {
+                n = tls-c.recv-nb(buf, HTTP-BUF-SIZE)
+                {
+                    n > 0 -> raw = raw - buf.slice(0, n)
+
+                    n == 0 -> async-yield()
+
+                    -> done = true
+                }
             }
         }
 
-        -> raw = _http-recv-all-async(fd, HTTP-BUF-SIZE)
+        -> raw = _http-recv-all(fd, HTTP-BUF-SIZE)
     }
     total = raw.len-bytes()
     {
@@ -2373,8 +1419,8 @@ do-req-async = (req request) (resp ?response) {
 ; url: 完整 URL（http:// 走明文、https:// 走原生 TLS）
 ; dest: 目的地檔案路徑；成功時寫入回應內文
 ; ok: true=取得回應且 HTTP 狀態碼為 2xx，內文已寫入 dest
-; [download-async](#http.download-async)
-download-async = (url str, dest str) (ok bool) {
+; [download](#http.download)
+download = (url str, dest str) (ok bool) {
     ok = false
     scheme-len = 7
     rest = ''
@@ -2492,14 +1538,20 @@ download-async = (url str, dest str) (ok bool) {
     all-str = ''
     {
         use-tls -> {
-            !! {
-                n = tls-c.recv(buf, HTTP-BUF-SIZE)
-                n <= 0 -> break
-                all-str = all-str - buf.slice(0, n)
+            done = false
+            (! done) {
+                n = tls-c.recv-nb(buf, HTTP-BUF-SIZE)
+                {
+                    n > 0 -> all-str = all-str - buf.slice(0, n)
+
+                    n == 0 -> async-yield()
+
+                    -> done = true
+                }
             }
         }
 
-        -> all-str = _http-recv-all-async(fd, HTTP-BUF-SIZE)
+        -> all-str = _http-recv-all(fd, HTTP-BUF-SIZE)
     }
     {
         use-tls -> tls-c.close()
@@ -2534,8 +1586,8 @@ download-async = (url str, dest str) (ok bool) {
 ; token: Bearer token，非空時附加 Authorization: Bearer 標頭
 ; file-path: 要上傳的檔案路徑（先整讀為內容再發送）
 ; ok: true=上傳完成且 HTTP 狀態碼為 2xx
-; [upload-put-async](#http.upload-put-async)
-upload-put-async = (url str, token str, file-path str) (ok bool) {
+; [upload-put](#http.upload-put)
+upload-put = (url str, token str, file-path str) (ok bool) {
     ok = false
     content = ''
 
@@ -2675,15 +1727,23 @@ upload-put-async = (url str, token str, file-path str) (ok bool) {
     resp-str = ''
     {
         use-tls -> {
-            !! {
-                n = tls-c.recv(buf, HTTP-BUF-SIZE)
-                n <= 0 -> break
-                resp-str = resp-str - buf.slice(0, n)
-                resp-str.index(crlf) >= 0 -> break
+            done = false
+            (! done) {
+                n = tls-c.recv-nb(buf, HTTP-BUF-SIZE)
+                {
+                    n > 0 -> {
+                        resp-str = resp-str - buf.slice(0, n)
+                        resp-str.index(crlf) >= 0 -> done = true
+                    }
+
+                    n == 0 -> async-yield()
+
+                    -> done = true
+                }
             }
         }
 
-        -> resp-str = _http-recv-status-async(fd, HTTP-BUF-SIZE)
+        -> resp-str = _http-recv-status(fd, HTTP-BUF-SIZE)
     }
     {
         use-tls -> tls-c.close()
@@ -2716,8 +1776,8 @@ upload-put-async = (url str, token str, file-path str) (ok bool) {
 ; dest: 目的地檔案路徑（串流寫入，支援任意大小）
 ; depth: 已經過的 3xx 重定向次數（超過 5 次直接失敗）
 ; ok: true=寫入成功且最終響應為 2xx
-; [http-dl-open-async](#http.http-dl-open-async)
-http-dl-open-async = (url str, dest str, depth i64) (ok bool) {
+; [http-dl-open](#http.http-dl-open)
+http-dl-open = (url str, dest str, depth i64) (ok bool) {
     ok = false
     depth > 5 -> return
 
@@ -2856,21 +1916,29 @@ http-dl-open-async = (url str, dest str, depth i64) (ok bool) {
     buf str = with-len(HTTP-BUF-SIZE)
     {
         use-tls -> {
-            !! {
-                n = tls-c.recv(buf, HTTP-BUF-SIZE)
-                n <= 0 -> break
-                bi <- [0..n): {
-                    bv = buf.byte(bi): {
-                        ok -> it
+            done = false
+            (! done) {
+                n = tls-c.recv-nb(buf, HTTP-BUF-SIZE)
+                {
+                    n > 0 -> {
+                        bi <- [0..n): {
+                            bv = buf.byte(bi): {
+                                ok -> it
 
-                        -> 0
+                                -> 0
+                            }
+                            acc.push(bv)
+                        }
                     }
-                    acc.push(bv)
+
+                    n == 0 -> async-yield()
+
+                    -> done = true
                 }
             }
         }
 
-        -> acc = _http-recv-all-bytes-async(fd, HTTP-BUF-SIZE)
+        -> acc = _http-recv-all-bytes(fd, HTTP-BUF-SIZE)
     }
     {
         use-tls -> tls-c.close()
@@ -3003,7 +2071,7 @@ http-dl-open-async = (url str, dest str, depth i64) (ok bool) {
                 target = http-dl-resolve(use-tls, host, port, it)
 
                 #{overflow=wrap}
-                ok = http-dl-open-async(target, dest, depth + 1)
+                ok = http-dl-open(target, dest, depth + 1)
             }
 
             -> ok = false
@@ -3045,15 +2113,15 @@ http-dl-open-async = (url str, dest str, depth i64) (ok bool) {
 ; 執行 HTTP GET 請求（非同步）
 ; url: 完整 URL
 ; 返回 resp: ok=回應, nil=失敗
-; [get-async](#http.get-async)
-get-async = (url str) (resp ?response) {
-    resp = do-async('GET', url, '')
+; [get](#http.get)
+get = (url str) (resp ?response) {
+    resp = do('GET', url, '')
 }
 
 ; ping（非同步入口）
 ; s: 固定回傳 pong 字串
-; [ping-async](#http.ping-async)
-ping-async = () (s str) {
+; [ping](#http.ping)
+ping = () (s str) {
     s = 'pong'
 }
 
@@ -3061,35 +2129,35 @@ ping-async = () (s str) {
 ; url: 完整 URL
 ; body: 請求主體
 ; 返回 resp: ok=回應, nil=失敗
-; [post-async](#http.post-async)
-post-async = (url str, body str) (resp ?response) {
-    resp = do-async('POST', url, body)
+; [post](#http.post)
+post = (url str, body str) (resp ?response) {
+    resp = do('POST', url, body)
 }
 
 ; 執行 HTTP PUT 請求（非同步）
 ; url: 完整 URL
 ; body: 請求主體
 ; 返回 resp: ok=回應, nil=失敗
-; [put-async](#http.put-async)
-put-async = (url str, body str) (resp ?response) {
-    resp = do-async('PUT', url, body)
+; [put](#http.put)
+put = (url str, body str) (resp ?response) {
+    resp = do('PUT', url, body)
 }
 
 ; 執行 HTTP DELETE 請求（非同步）
 ; url: 完整 URL
 ; 返回 resp: ok=回應, nil=失敗
-; [delete-async](#http.delete-async)
-delete-async = (url str) (resp ?response) {
-    resp = do-async('DELETE', url, '')
+; [delete](#http.delete)
+delete = (url str) (resp ?response) {
+    resp = do('DELETE', url, '')
 }
 
 ; 執行 HTTP PATCH 請求（非同步）
 ; url: 完整 URL
 ; body: 請求主體
 ; 返回 resp: ok=回應, nil=失敗
-; [patch-async](#http.patch-async)
-patch-async = (url str, body str) (resp ?response) {
-    resp = do-async('PATCH', url, body)
+; [patch](#http.patch)
+patch = (url str, body str) (resp ?response) {
+    resp = do('PATCH', url, body)
 }
 
 ; 執行帶 Basic 認證的 HTTP GET 請求（非同步）
@@ -3097,13 +2165,13 @@ patch-async = (url str, body str) (resp ?response) {
 ; user: 用戶名
 ; password: 密碼
 ; 返回 resp: ok=回應, nil=失敗
-; [get-auth-async](#http.get-auth-async)
-get-auth-async = (url str, user str, password str) (resp ?response) {
+; [get-auth](#http.get-auth)
+get-auth = (url str, user str, password str) (resp ?response) {
     resp = nil
     r request
     r.init('GET', url, '')
     r.set-basic-auth(user, password)
-    resp = do-req-async(r)
+    resp = do-req(r)
 }
 
 ; 執行帶 Basic 認證的 HTTP POST 請求（非同步）
@@ -3112,20 +2180,20 @@ get-auth-async = (url str, user str, password str) (resp ?response) {
 ; user: 用戶名
 ; password: 密碼
 ; 返回 resp: ok=回應, nil=失敗
-; [post-auth-async](#http.post-auth-async)
-post-auth-async = (url str, body str, user str, password str) (resp ?response) {
+; [post-auth](#http.post-auth)
+post-auth = (url str, body str, user str, password str) (resp ?response) {
     resp = nil
     r request
     r.init('POST', url, body)
     r.set-basic-auth(user, password)
-    resp = do-req-async(r)
+    resp = do-req(r)
 }
 
 ; 下載 URL 內容到本地檔案（非同步，支援 3xx 重定向）
 ; url: 完整 URL（http/https）
 ; dest: 目的地檔案路徑
 ; ok: true=寫入成功且 HTTP 狀態為 2xx, false=失敗或重定向超過 5 次
-; [download-to-file-async](#http.download-to-file-async)
-download-to-file-async = (url str, dest str) (ok bool) {
-    ok = http-dl-open-async(url, dest, 0)
+; [download-to-file](#http.download-to-file)
+download-to-file = (url str, dest str) (ok bool) {
+    ok = http-dl-open(url, dest, 0)
 }

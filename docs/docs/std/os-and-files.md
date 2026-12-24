@@ -653,12 +653,14 @@ resp.parse-headers()
 val = resp.get-header(name); 查詢標頭值（?str）
 ```
 
-每個 I/O 入口都有簽名相同的 `-async` 版本（`get-async`、`post-async`、`put-async`、
-`delete-async`、`patch-async`、`do-async`、`do-req-async`、`get-auth-async`、
-`post-auth-async`、`download-async`、`upload-put-async`、`download-to-file-async`、
-`ping-async`）。裸呼叫會被編譯成任務（`OpRun` + 立即 await），可與 `co` 協程組
-共用調度；底層使用非阻塞 `send-nb` / `recv-nb`，暫無資料時以 `async-yield()`
-讓出事件循環，因此等待回應期間其他協程仍可執行。
+這些入口本身就是非同步實現：底層用非阻塞 `send-nb` / `recv-nb`，暫無資料時
+以 `async-yield()` 標出掛起點。編譯器按掛起點推斷協程鏈並自動把上層函式提升
+為協程；因此在 `awy { co ... }` 裡等待回應時其他協程照常執行，而直接同步呼叫
+（如 `resp = http.get(url)`）也完全合法，體驗與 Go 直接調用函式一致。
+
+客戶端內建 keep-alive 連線池：同一 `scheme://host:port` 的連續請求會重用同一條
+TCP/TLS 連線（HTTPS 因此只握手一次），`Connection: close` 或 HTTP/1.0 回應會
+自動關閉並在下次重新建連。
 
 ### net/http2 — HTTP/2.0 客戶端（RFC 7540）
 

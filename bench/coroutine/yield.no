@@ -1,0 +1,27 @@
+worker-into = (ch chan[i64], y i64) {
+    i <- [0..y): {
+        async-yield()
+    }
+    ch <- 1
+}
+
+run = () {
+    n = 50
+    y = 2000
+    ch chan[i64] = with-cap(n)
+    t0 = os.now-us()
+    awy {
+        i <- [0..n): {
+            co worker-into(ch, y)
+        }
+    }
+    t1 = os.now-us()
+    dt = t1 - t0: {
+        ok -> it
+
+        -> 0
+    }
+    print('no-yield us={dt}')
+}
+
+run()

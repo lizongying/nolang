@@ -1,0 +1,70 @@
+; http-keepalive.no — HTTP/1.1 連線池重用
+;
+; 子進程只 accept 一條連線，並在同一條連線上服務兩個請求；父進程連續兩次
+; http.get 必須都成功。若客戶端沒有重用連線（第二次另開新連線），第二個
+; 請求會等不到 accept 而超時——這正是本檔要釘住的回歸。
+
+# test/runner
+# std/process
+
+; 子進程：一條連線上處理 n 個請求後關閉
+; listen-fd: 監聽 fd
+; n: 要服務的請求數
+serve-keep = (listen-fd fd, n i64) (ok bool) {
+    ok = false
+    c = net.net-accept(listen-fd)
+    c < 0 -> return
+    buf str = with-len(4096)
+    resp = 'HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok'
+    rlen = resp.len-bytes()
+    i <- [0..n): {
+        got = net.net-recv(c, buf, 4096)
+        got <= 0 -> {
+            fs.close(c)
+            return
+        }
+        net.net-send(c, resp, rlen)
+    }
+    fs.close(c)
+    ok = true
+}
+
+t-keepalive = () {
+    port = 18770
+    listen-fd = net.net-listen('127.0.0.1', port)
+    listen-fd < 0 -> {
+        runner.is-true(false, 'keepalive: listen 成功')
+        return
+    }
+    pid = process.process-fork()
+    pid < 0 -> {
+        fs.close(listen-fd)
+        runner.is-true(false, 'keepalive: fork 成功')
+        return
+    }
+    pid == 0 -> {
+        code = 1
+        ok-srv = serve-keep(listen-fd, 2)
+        ok-srv -> code = 0
+        exit(code)
+    }
+    fs.close(listen-fd)
+
+    url = 'http://127.0.0.1:' - port.to-str() - '/'
+    r1 = http.get(url)
+    r1: {
+        ok -> runner.is-true(it.body == 'ok', 'keepalive: 第一個請求成功')
+
+        -> runner.is-true(false, 'keepalive: 第一個請求失敗')
+    }
+    r2 = http.get(url)
+    r2: {
+        ok -> runner.is-true(it.body == 'ok', 'keepalive: 第二個請求重用同一連線')
+
+        -> runner.is-true(false, 'keepalive: 第二個請求失敗')
+    }
+    code = process.process-waitpid(pid, 0)
+    runner.eq(code, 0, 'keepalive: 伺服器正常退出')
+}
+
+t-keepalive()

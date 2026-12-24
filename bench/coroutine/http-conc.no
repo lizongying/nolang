@@ -1,0 +1,56 @@
+add = (a i64, b i64) (r i64) {
+    s = a + b
+    r = s: {
+        ok -> it
+
+        -> 0
+    }
+}
+
+worker-into = (ch chan[i64], n i64) {
+    url = 'http://127.0.0.1:18912/'
+    okn = 0
+    i <- [0..n): {
+        r = http.get(url)
+        r: {
+            ok -> okn = add(okn, 1)
+
+            -> {
+            }
+        }
+    }
+    ch <- okn
+}
+
+run = () {
+    ch chan[i64] = with-cap(4)
+    t0 = time.now-ms()
+    awy {
+        co worker-into(ch, 150)
+        co worker-into(ch, 150)
+        co worker-into(ch, 150)
+        co worker-into(ch, 150)
+    }
+    total = 0
+    got = 0
+    <- ch: {
+        ok -> {
+            total = add(total, it)
+            got = add(got, 1)
+            got >= 4 -> break
+        }
+
+        nil -> break
+
+        -> break
+    }
+    t1 = time.now-ms()
+    dt = t1 - t0: {
+        ok -> it
+
+        -> 0
+    }
+    print('no-http ok={total} ms={dt}')
+}
+
+run()
