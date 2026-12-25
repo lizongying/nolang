@@ -30,30 +30,31 @@ work = (n i64) (r i64) {
 }
 
 ; 過程版：把 work(n) 寫進通道再關閉
-; ch: 結果通道（呼叫方建，容量 1）
 ; n: 來源數值
-work-into = (ch chan[i64], n i64) {
+; ch: 結果通道（輸出參數；本函式建立並關閉）
+work-into = (n i64) (ch chan[i64]) {
+    ch = with-cap(1)
     ch <- work(n)
     ch.close()
 }
 
-; 從單值通道取一筆
-; ch: 已關閉的結果通道
-; r: 取到的值；一筆都沒有時回 0
-take-i64 = (ch chan[i64]) (r i64) {
-    r = 0
-    <- ch: {
-        ok -> r = it
+; 讀回內聯 `<- ch`。
+...
+
+; 模块级协程组：触发模块级 async 包装
+ch chan[i64] = with-cap(1)
+awy {
+    co {
+        ch = work-into(21)
+    }
+}
+result = 0
+got <- ch: {
+    got: {
+        ok -> result = got
 
         -> {
         }
     }
 }
-
-; 模块级协程组：触发模块级 async 包装
-ch chan[i64] = with-cap(1)
-awy {
-    co work-into(ch, 21)
-}
-result = take-i64(ch)
 print(result)

@@ -175,6 +175,15 @@ conn {
     hs-plain-buf []byte
     hs-plain-pos i64
     hs-plain-len i64
+    ; 1.3 交握讀取暫存：next-record-nb 寫入整筆記錄，read-* 從這裡取。
+    ; 這些函式因此只回一個 bool（協程 async ABI 目前只支持單顯式結果）。
+    hs-rec []byte
+    hs-rec-ct i64
+    hs-rec-rlen i64
+    hs-dec-ct i64
+    hs-dec-out []byte
+    hs-msg-type i64
+    hs-msg-data []byte
     hs-c-secret [32]byte
     hs-prk-field [32]byte
     master-secret []byte
@@ -4107,10 +4116,11 @@ conn.send-client-hello-13 = () (self, ok bool) {
 ; [read-server-hello-13](#tls.conn.read-server-hello-13)
 conn.read-server-hello-13 = () (self, ok bool) {
     ok = false
-    buf []byte = with-len(16400)
-    ct = 0
-    rlen = 0
-    buf, ct, rlen = read-record(.fd)
+    hs-ok = .hs-read-nb()
+    ! hs-ok -> return
+    buf = .hs-rec
+    ct = .hs-rec-ct
+    rlen = .hs-rec-rlen
     ct != TLS-CT-HANDSHAKE -> {
         ct == 21 -> {
 
@@ -4838,17 +4848,18 @@ conn.decrypt-record-13 = (rec []byte, key [16]byte, iv [12]byte, seq i64) (ct i6
 ; key: AEAD 金鑰
 ; iv: AEAD IV
 ; seq: 序號（讀取後自動遞增）
-; 返回 ct: 原始 content type（-1=錯誤）
-; 返回 out: 解密後的明文
+; 解密結果寫入 .hs-dec-ct / .hs-dec-out（單顯式結果以符合 async ABI）。
+; ok: true=讀到記錄（ct 可能為 -1 表示解密失敗）
 ; [read-encrypted-record-13](#tls.conn.read-encrypted-record-13)
-conn.read-encrypted-record-13 = (key [16]byte, iv [12]byte, seq i64) (ct i64, out []byte) {
-    ct = -1
+conn.read-encrypted-record-13 = (key [16]byte, iv [12]byte, seq i64) (self, ok bool) {
+    ok = false
+    .hs-dec-ct = -1
+    .hs-dec-out = with-cap(0)
 
     ; 讀取記錄（跳過 TLS 1.3 middlebox compatibility 的 CCS 記錄）
-    rec []byte = with-len(16640)
-    r-ct = 0
-    rlen = 0
-    rec, r-ct, rlen = read-record(.fd)
+    rec-ok = .hs-read-nb()
+    ! rec-ok -> return
+    r-ct = .hs-rec-ct
     r-ct < 0 -> return
 
     ; CCS (content type 20) 是 TLS 1.3 middlebox compatibility 的 dummy 記錄，
@@ -4856,10 +4867,17 @@ conn.read-encrypted-record-13 = (key [16]byte, iv [12]byte, seq i64) (ct i64, ou
     ; 注意：使用 break-if 模式避免在沒有 CCS 時多讀一筆記錄
     (r-ct == TLS-CT-CCS) {
         r-ct != TLS-CT-CCS -> break
-        rec, r-ct, rlen = read-record(.fd)
+        rec-ok = .hs-read-nb()
+        ! rec-ok -> return
+        r-ct = .hs-rec-ct
         r-ct < 0 -> return
     }
-    ct, out = .decrypt-record-13(rec, key, iv, seq)
+    ct = 0
+    out []byte
+    ct, out = .decrypt-record-13(.hs-rec, key, iv, seq)
+    .hs-dec-ct = ct
+    .hs-dec-out = out
+    ok = true
 }
 
 ; 讀取加密的交握訊息
@@ -4867,16 +4885,20 @@ conn.read-encrypted-record-13 = (key [16]byte, iv [12]byte, seq i64) (ct i64, ou
 ; 返回 msg-type: 訊息類型（-1=錯誤）
 ; 返回 msg-data: 訊息資料（不含標頭）
 ; [read-encrypted-handshake-13](#tls.conn.read-encrypted-handshake-13)
-conn.read-encrypted-handshake-13 = () (self, msg-type i64, msg-data []byte) {
+conn.read-encrypted-handshake-13 = () (self, ok bool) {
+    ok = false
     msg-type = -1
+    .hs-msg-type = -1
+    .hs-msg-data = with-cap(0)
 
     ; 若緩衝區中沒有足夠的資料，讀取新的加密記錄
     ; 一個 handshake 訊息標頭至少 4 bytes（1 byte type + 3 bytes length）
     #{overflow=wrap}
     .hs-plain-pos + 4 > .hs-plain-len -> {
-        ct = 0
-        plain []byte
-        ct, plain = .read-encrypted-record-13(.hs-server-key, .hs-server-iv, .hs-read-seq)
+        rec-ok = .read-encrypted-record-13(.hs-server-key, .hs-server-iv, .hs-read-seq)
+        ! rec-ok -> return
+        ct = .hs-dec-ct
+        plain = .hs-dec-out
 
         #{overflow=wrap}
         .hs-read-seq = .hs-read-seq + 1: {
@@ -4916,14 +4938,23 @@ conn.read-encrypted-handshake-13 = () (self, msg-type i64, msg-data []byte) {
 
     #{overflow=wrap}
     pos + 4 + msg-len > .hs-plain-len -> return
-    msg-data = with-len(msg-len)
+    msg-data []byte = with-len(msg-len)
     i <- [0..msg-len): {
-
         #{overflow=wrap}
-        msg-data[i] = .hs-plain-buf[pos + 4 + i]: {
-            ok -> it
+        pb ?byte = .hs-plain-buf[pos + 4 + i]
 
-            -> _
+        pb: {
+            ok(pbv) -> {
+                msg-data[i]: {
+                    ok -> it = pbv
+
+                    -> _
+                }
+            }
+
+            nil -> _
+
+            err -> _
         }
     }
     msg-data.truncate(msg-len)
@@ -4958,10 +4989,15 @@ conn.read-encrypted-handshake-13 = () (self, msg-type i64, msg-data []byte) {
         -> _
     }
     i <- [0..msg-len): {
+        mv = msg-data[i]: {
+            ok -> it
+
+            -> 0
+        }
 
         #{overflow=wrap}
         full-msg[4 + i]: {
-            ok -> it = msg-data[i]
+            ok -> it = mv
 
             -> _
         }
@@ -4980,6 +5016,9 @@ conn.read-encrypted-handshake-13 = () (self, msg-type i64, msg-data []byte) {
 
         ->
     }
+    .hs-msg-type = msg-type
+    .hs-msg-data = msg-data
+    ok = true
 }
 
 ; TLS 1.3 完整交握
@@ -4999,15 +5038,17 @@ conn.connect-13 = () (self, ok bool) {
     .derive-handshake-keys-13()
 
     ; 5. 讀取 EncryptedExtensions
-    ee-type = 0
-    ee-data []byte
-    ee-type, ee-data = .read-encrypted-handshake-13()
+    ee-ok = .read-encrypted-handshake-13()
+    ! ee-ok -> return
+    ee-type = .hs-msg-type
+    ee-data = .hs-msg-data
     ee-type != TLS-HS-ENCRYPTED-EXTENSIONS -> return
 
     ; 6. 讀取 Certificate
-    cert-type = 0
-    cert-data []byte
-    cert-type, cert-data = .read-encrypted-handshake-13()
+    cert-ok = .read-encrypted-handshake-13()
+    ! cert-ok -> return
+    cert-type = .hs-msg-type
+    cert-data = .hs-msg-data
     cert-type != TLS-HS-CERTIFICATE -> return
 
     ; TLS 1.3 Certificate body:
@@ -5093,9 +5134,10 @@ conn.connect-13 = () (self, ok bool) {
     }
 
     ; 7. 讀取 CertificateVerify（跳過Verify（跳過驗證，僅讀取）
-    cv-type = 0
-    cv-data []byte
-    cv-type, cv-data = .read-encrypted-handshake-13()
+    cv-ok = .read-encrypted-handshake-13()
+    ! cv-ok -> return
+    cv-type = .hs-msg-type
+    cv-data = .hs-msg-data
     cv-type != TLS-HS-CERTIFICATE-VERIFY -> {
 
         ; 某些伺服器可能不發送 CertificateVerify，嘗試當作 Finished
@@ -5116,9 +5158,10 @@ conn.connect-13 = () (self, ok bool) {
     }
 
     ; 8. 讀取 server Finished
-    sf-type = 0
-    sf-data []byte
-    sf-type, sf-data = .read-encrypted-handshake-13()
+    sf-ok = .read-encrypted-handshake-13()
+    ! sf-ok -> return
+    sf-type = .hs-msg-type
+    sf-data = .hs-msg-data
     sf-type != TLS-HS-FINISHED -> return
 
     ; 9. 推導應用金鑰
@@ -5585,6 +5628,105 @@ conn.rx-append = (tmp str, got i64) (self) {
                 -> 0
             }
             .rx.push(bv)
+        }
+    }
+}
+
+; 非阻塞讀取一筆 TLS 記錄（交握階段用，不解密）
+;
+; 與 recv-nb 同一套分幀狀態（.rx）：暫無資料回 status=0，不輪詢、不睡眠；
+; 完整記錄回 status=1，buf 為整筆記錄（5-byte 標頭 + body）、ct/rlen 已解析。
+; 剩餘位元組留在 .rx，交握結束後由 recv-nb 接著消費。
+; 記錄寫入 .hs-rec / .hs-rec-ct / .hs-rec-rlen（含 5-byte 標頭）。
+; status: 1=記錄就緒, 0=would-block, -1=錯誤或連線關閉
+; [next-record-nb](#tls.conn.next-record-nb)
+conn.next-record-nb = () (self, status i64) {
+    .hs-rec-ct = -1
+    .hs-rec-rlen = 0
+    status = -1
+
+    ; 1) 湊齊 5 位元組記錄標頭
+    (.rx.len() < 5) {
+        want = 5 - .rx.len(): {
+            ok -> it
+
+            -> 0
+        }
+        tmp str = with-len(want)
+        got = net.net-recv-nb(.fd, tmp, want)
+        {
+            got > 0 -> .rx-append(tmp, got)
+
+            got == -2 -> {
+                status = 0
+                return
+            }
+
+            -> return
+        }
+    }
+
+    ; 2) 依標頭長度湊齊 body
+    rlen = get-u16(.rx, 3)
+    rlen > 16640 -> return
+    .hs-rec-rlen = rlen
+    total = 5 + rlen: {
+        ok -> it
+
+        -> 0
+    }
+    (.rx.len() < total) {
+        want2 = total - .rx.len(): {
+            ok -> it
+
+            -> 0
+        }
+        tmp2 str = with-len(want2)
+        got2 = net.net-recv-nb(.fd, tmp2, want2)
+        {
+            got2 > 0 -> .rx-append(tmp2, got2)
+
+            got2 == -2 -> {
+                status = 0
+                return
+            }
+
+            -> return
+        }
+    }
+
+    ; 3) 取走整筆記錄，剩餘位元組（若有）留在 .rx
+    .hs-rec = .rx.slice(0, total)
+    .rx = .rx.slice(total, .rx.len())
+    .hs-rec-ct = .hs-rec[0]: {
+        ok -> it
+
+        -> -1
+    }
+    status = 1
+}
+
+; 交握階段阻塞讀取一筆記錄（協作式）
+;
+; 內部迴圈在 would-block 時 async-yield()：協程語境下這是真掛起，
+; 事件迴圈可排程其他任務；同步語境（無 task）async-yield 為 no-op，
+; 隨後 50us 短睡避免空轉。
+; 記錄暫存於 .hs-rec / .hs-rec-ct / .hs-rec-rlen。
+; ok: true=拿到記錄
+; [hs-read-nb](#tls.conn.hs-read-nb)
+conn.hs-read-nb = () (self, ok bool) {
+    ok = false
+    (! ok) {
+        st = .next-record-nb()
+        {
+            st == 1 -> ok = true
+
+            st == 0 -> {
+                async-yield()
+                sleep-us(50)
+            }
+
+            -> return
         }
     }
 }
@@ -8105,14 +8247,23 @@ server-conn.read-encrypted-handshake-13 = () (self, msg-type i64, msg-data []byt
 
     #{overflow=wrap}
     pos + 4 + msg-len > .hs-plain-len -> return
-    msg-data = with-len(msg-len)
+    msg-data []byte = with-len(msg-len)
     i <- [0..msg-len): {
-
         #{overflow=wrap}
-        msg-data[i] = .hs-plain-buf[pos + 4 + i]: {
-            ok -> it
+        pb ?byte = .hs-plain-buf[pos + 4 + i]
 
-            -> _
+        pb: {
+            ok(pbv) -> {
+                msg-data[i]: {
+                    ok -> it = pbv
+
+                    -> _
+                }
+            }
+
+            nil -> _
+
+            err -> _
         }
     }
     msg-data.truncate(msg-len)
@@ -8145,10 +8296,15 @@ server-conn.read-encrypted-handshake-13 = () (self, msg-type i64, msg-data []byt
         -> _
     }
     i <- [0..msg-len): {
+        mv = msg-data[i]: {
+            ok -> it
+
+            -> 0
+        }
 
         #{overflow=wrap}
         full-msg[4 + i]: {
-            ok -> it = msg-data[i]
+            ok -> it = mv
 
             -> _
         }

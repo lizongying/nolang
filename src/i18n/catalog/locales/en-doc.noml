@@ -1368,6 +1368,26 @@ result: true when the receiver is an upper-case letter (A-Z)
 converts to the UTF-8 encoded byte array
 out: the 1~4 byte sequence of the code point's UTF-8 encoding
 `
+  'char.to-i128': `
+widens to i128 (cannot overflow)
+out: i128 numeric value of the code point
+`
+  'char.to-i16': `
+converts the code point to i16 (succeeds when <= 32767)
+val: ok=i16 value of the code point (0~32767), err=code point out of i16 range
+`
+  'char.to-i32': `
+converts to i32 (char is itself an i32 code point, identity)
+out: i32 numeric value of the code point
+`
+  'char.to-i64': `
+widens to i64 (cannot overflow)
+out: i64 numeric value of the code point
+`
+  'char.to-i8': `
+converts the code point to i8 (succeeds when <= 127)
+val: ok=i8 value of the code point (0~127), err=code point out of i8 range
+`
   'char.to-lower': `
 converts to lower case (ASCII only)
 result: the character converted upper→lower (non A-Z returned unchanged)
@@ -1383,6 +1403,26 @@ Consistent with str.to-txt / []byte.to-txt it returns a plain txt (converting a 
 With it, txt.to-upper / to-lower and friends can be rewritten as "take a char -> char.to-lower -> char.to-txt",
 no longer depending on indexed writes through txt[i], which returns a char.
 out: txt loaded with the code point's UTF-8 sequence (remaining bytes zero-filled)
+`
+  'char.to-u128': `
+widens to u128 (cannot overflow)
+out: u128 numeric value of the code point
+`
+  'char.to-u16': `
+converts the code point to u16 (succeeds when <= 65535)
+val: ok=u16 value of the code point (0~65535), err=code point out of u16 range
+`
+  'char.to-u32': `
+widens to u32 (cannot overflow)
+out: u32 numeric value of the code point
+`
+  'char.to-u64': `
+widens to u64 (cannot overflow)
+out: u64 numeric value of the code point
+`
+  'char.to-u8': `
+converts the code point to u8 (succeeds when <= 255)
+val: ok=u8 value of the code point (0~255), err=code point out of u8 range
 `
   'char.to-upper': `
 converts to upper case (ASCII only)

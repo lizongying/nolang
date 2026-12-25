@@ -23,6 +23,12 @@ func IntConvMethodName(srcRaw, dstRaw string, funcNames map[string]bool) string 
 	if srcRaw == "" || dstRaw == "" || srcRaw == dstRaw {
 		return ""
 	}
+	// char 不在 MIR 的 intConvCallee 整數車道內（intBitsOfRaw("char") == 0），
+	// 因此即便 std 定義了 char.to-i8 / char.to-i16 / ... 也不能拿來放行
+	// `x i8 = c` 這類隱式窄化——那些方法要顯式呼叫（窄型別還回傳 option）。
+	if srcRaw == "char" || dstRaw == "char" {
+		return ""
+	}
 	if _, _, ok := intTypeRange(srcRaw); !ok {
 		return ""
 	}

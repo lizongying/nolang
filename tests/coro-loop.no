@@ -31,9 +31,10 @@ add = (a i64, b i64) (r i64) {
 }
 
 ; 子过程：把 n 送进通道再关闭
-; ch: 结果通道
 ; n: 要送回的值
-put1 = (ch chan[i64], n i64) {
+; ch: 结果通道（输出参数；本函数建立并关闭）
+put1 = (n i64) (ch chan[i64]) {
+    ch = with-cap(1)
     ch <- n
     ch.close()
 }
@@ -42,13 +43,16 @@ put1 = (ch chan[i64], n i64) {
 ; ch: 结果通道
 ; k: 轮数（本档传 4）
 ; 送回 0 + 1 + … + k-1
-sum-await = (ch chan[i64], k i64) {
+sum-await = (k i64) (ch chan[i64]) {
+    ch = with-cap(1)
     total = 0
     i = 0
     (i < k) {
-        one chan[i64] = with-cap(1)
+        one chan[i64]
         awy {
-            co put1(one, i)
+            co {
+                one = put1(i)
+            }
         }
         v = 0
         <- one: {
@@ -60,14 +64,16 @@ sum-await = (ch chan[i64], k i64) {
         total = add(total, v)
         i = add(i, 1)
     }
-    put1(ch, total)
+    ch <- total
+    ch.close()
 }
 
 ; 循环体内 yield：每轮主动让出一次再累加
 ; ch: 结果通道
 ; k: 上界（本档传 4，累加 1..4）
 ; 送回 1 + … + k
-sum-yield = (ch chan[i64], k i64) {
+sum-yield = (k i64) (ch chan[i64]) {
+    ch = with-cap(1)
     total = 0
     i = 1
     (i <= k) {
@@ -75,21 +81,25 @@ sum-yield = (ch chan[i64], k i64) {
         total = add(total, i)
         i = add(i, 1)
     }
-    put1(ch, total)
+    ch <- total
+    ch.close()
 }
 
 ; 循环体内 await + yield 混合：先让出，再等子任务
 ; ch: 结果通道
 ; k: 轮数（本档传 3）
 ; 送回 每轮加 2 的和 = 6
-sum-mixed = (ch chan[i64], k i64) {
+sum-mixed = (k i64) (ch chan[i64]) {
+    ch = with-cap(1)
     total = 0
     i = 0
     (i < k) {
         async-yield()
-        one chan[i64] = with-cap(1)
+        one chan[i64]
         awy {
-            co put1(one, 2)
+            co {
+                one = put1(2)
+            }
         }
         v = 0
         <- one: {
@@ -101,7 +111,8 @@ sum-mixed = (ch chan[i64], k i64) {
         total = add(total, v)
         i = add(i, 1)
     }
-    put1(ch, total)
+    ch <- total
+    ch.close()
 }
 
 ; 双层循环：只在内层挂起（外层循环变量也要跨挂起活着）
@@ -109,15 +120,18 @@ sum-mixed = (ch chan[i64], k i64) {
 ; outer: 外层轮数
 ; inner: 内层轮数
 ; 送回 outer * inner
-sum-nested = (ch chan[i64], outer i64, inner i64) {
+sum-nested = (outer i64, inner i64) (ch chan[i64]) {
+    ch = with-cap(1)
     total = 0
     a = 0
     (a < outer) {
         b i64 = 0
         (b < inner) {
-            one chan[i64] = with-cap(1)
+            one chan[i64]
             awy {
-                co put1(one, 1)
+                co {
+                    one = put1(1)
+                }
             }
             v = 0
             <- one: {
@@ -131,75 +145,131 @@ sum-nested = (ch chan[i64], outer i64, inner i64) {
         }
         a = add(a, 1)
     }
-    put1(ch, total)
+    ch <- total
+    ch.close()
 }
 
-; 取回通道里的唯一值（读完即关，循环随后自然结束）
-; ch: 结果通道
-; def: 一个都没取到时的值
-; out: 取到的值，或 def
-take1 = (ch chan[i64], def i64) (out i64) {
-    out = def
-    <- ch: {
-        ok -> out = it
-
-        -> {
-        }
-    }
-}
+; 读回内联 `<- ch`（def 为默认值）。
+...
 
 ; ① 每轮挂起/恢复，结果正确
 t-await-loop = () {
-    ch chan[i64] = with-cap(1)
+    ch chan[i64]
     awy {
-        co sum-await(ch, 4)
+        co {
+            ch = sum-await(4)
+        }
     }
-    runner.eq(take1(ch, -1), 6, 'loop-await: 每轮恢复后累加正确（0+1+2+3）')
+    r = -1
+    got <- ch: {
+        got: {
+            ok -> r = got
+
+            -> {
+            }
+        }
+    }
+    runner.eq(r, 6, 'loop-await: 每轮恢复后累加正确（0+1+2+3）')
 }
 
 ; ② 循环变量跨挂起保值：轮数翻倍，和随之翻倍（若被清零会算出别的值）
 t-loop-var-survives = () {
-    ch chan[i64] = with-cap(1)
+    ch chan[i64]
     awy {
-        co sum-await(ch, 5)
+        co {
+            ch = sum-await(5)
+        }
     }
-    runner.eq(take1(ch, -1), 10, 'loop-await: 循环变量在恢复后仍是新一轮的值')
+    r = -1
+    got <- ch: {
+        got: {
+            ok -> r = got
+
+            -> {
+            }
+        }
+    }
+    runner.eq(r, 10, 'loop-await: 循环变量在恢复后仍是新一轮的值')
 }
 
 ; ③ 循环体内 yield 多轮
 t-yield-loop = () {
-    ch chan[i64] = with-cap(1)
+    ch chan[i64]
     awy {
-        co sum-yield(ch, 4)
+        co {
+            ch = sum-yield(4)
+        }
     }
-    runner.eq(take1(ch, -1), 10, 'loop-yield: 每轮让出后累加不丢（1+2+3+4）')
+    r = -1
+    got <- ch: {
+        got: {
+            ok -> r = got
+
+            -> {
+            }
+        }
+    }
+    runner.eq(r, 10, 'loop-yield: 每轮让出后累加不丢（1+2+3+4）')
 }
 
 ; ④ yield 与 await 在同一循环体里交替
 t-mixed-loop = () {
-    ch chan[i64] = with-cap(1)
+    ch chan[i64]
     awy {
-        co sum-mixed(ch, 3)
+        co {
+            ch = sum-mixed(3)
+        }
     }
-    runner.eq(take1(ch, -1), 6, 'loop-mixed: yield/await 交替仍累加正确')
+    r = -1
+    got <- ch: {
+        got: {
+            ok -> r = got
+
+            -> {
+            }
+        }
+    }
+    runner.eq(r, 6, 'loop-mixed: yield/await 交替仍累加正确')
 }
 
 ; ⑤ 双层循环 + 内层挂起
 t-nested-loop = () {
-    ch chan[i64] = with-cap(1)
+    ch chan[i64]
     awy {
-        co sum-nested(ch, 3, 4)
+        co {
+            ch = sum-nested(3, 4)
+        }
     }
-    runner.eq(take1(ch, -1), 12, 'loop-nested: 外层 3 轮 × 内层 4 轮')
+    r = -1
+    got <- ch: {
+        got: {
+            ok -> r = got
+
+            -> {
+            }
+        }
+    }
+    runner.eq(r, 12, 'loop-nested: 外层 3 轮 × 内层 4 轮')
 }
 
 ; ⑥ 零轮循环：一次都不挂起，帧只在 state 0 初始化后直接返回
 t-zero-iter = () {
-    ch chan[i64] = with-cap(1)
+    ch chan[i64]
     awy {
-        co sum-await(ch, 0)
+        co {
+            ch = sum-await(0)
+        }
     }
-    runner.eq(take1(ch, -1), 0, 'loop-zero: 零轮时直接返回 0（不 park）')
+    r = -1
+    got <- ch: {
+        got: {
+            ok -> r = got
+
+            -> {
+            }
+        }
+    }
+    runner.eq(r, 0, 'loop-zero: 零轮时直接返回 0（不 park）')
 }
 
 t-await-loop()

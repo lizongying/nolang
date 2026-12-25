@@ -13,34 +13,34 @@
 
 # test/runner
 
-signal chan[i64] = with-cap(1)
-done chan[i64] = with-cap(1)
-trigger chan[i64] = with-cap(1)
-trigger <- 1
-trigger.close()
+_SIGNAL chan[i64] = with-cap(1)
+_DONE chan[i64] = with-cap(1)
+_TRIGGER chan[i64] = with-cap(1)
+_TRIGGER <- 1
+_TRIGGER.close()
 
-waiter = (s chan[i64], d chan[i64]) {
-    <- s: {
+waiter = () {
+    <- _SIGNAL: {
         ok -> {
         }
 
         -> {
         }
     }
-    d <- 7
-    d.close()
+    _DONE <- 7
+    _DONE.close()
 }
 
-signaler = (s chan[i64]) {
-    s <- 1
-    s.close()
+signaler = () {
+    _SIGNAL <- 1
+    _SIGNAL.close()
 }
 
 awy {
-    <- trigger: {
+    <- _TRIGGER: {
         ok -> {
-            co waiter(signal, done)
-            co signaler(signal)
+            co waiter()
+            co signaler()
         }
 
         nil -> {
@@ -53,7 +53,7 @@ awy {
 
 ; With join-all the waiter is woken and closes `done` before the group ends.
 n = 0
-<- done: {
+<- _DONE: {
     ok -> n = 1
 
     nil -> {

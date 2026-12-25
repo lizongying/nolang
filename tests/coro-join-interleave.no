@@ -5,21 +5,27 @@
 
 # test/runner
 
-wake-a chan[i64] = with-cap(1)
-wake-b chan[i64] = with-cap(1)
+_WAKE-A chan[i64] = with-cap(1)
+_WAKE-B chan[i64] = with-cap(1)
 
-helper = (c chan[i64]) {
-    c <- 1
-    c.close()
+; 每个任务一条模块私有全局通道（通道不是函数参数）
+helper-a = () {
+    _WAKE-A <- 1
+    _WAKE-A.close()
 }
 
-a = (c chan[i64]) {
+helper-b = () {
+    _WAKE-B <- 1
+    _WAKE-B.close()
+}
+
+a = () {
     one = 1
     awy {
         one == 1 -> {
-            co helper(c)
+            co helper-a()
         }
-        <- c: {
+        <- _WAKE-A: {
             ok -> {
             }
 
@@ -29,13 +35,13 @@ a = (c chan[i64]) {
     }
 }
 
-b = (c chan[i64]) {
+b = () {
     one = 1
     awy {
         one == 1 -> {
-            co helper(c)
+            co helper-b()
         }
-        <- c: {
+        <- _WAKE-B: {
             ok -> {
             }
 
@@ -46,8 +52,8 @@ b = (c chan[i64]) {
 }
 
 awy {
-    co a(wake-a)
-    co b(wake-b)
+    co a()
+    co b()
 }
 runner.eq(1, 1, 'two suspended groups did not corrupt each other')
 runner.summary()

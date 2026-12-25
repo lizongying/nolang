@@ -2,7 +2,9 @@
 ;
 ; 執行：no test test-std/src/char.no
 ; 覆蓋：is-digit / is-letter / is-alpha / is-alnum / is-space / is-upper / is-lower /
-;       to-upper / to-lower / to-str / to-txt / to-bytes
+;       to-upper / to-lower / to-str / to-txt / to-bytes /
+;       to-i8 / to-i16 / to-u8 / to-u16 / to-i32 / to-i64 / to-i128 /
+;       to-u32 / to-u64 / to-u128
 ;
 ; ⚠️ 本檔原本只是佔位（只斷言 runner.eq(1,1)），檔頭寫著
 ;    「char 方法全部存在特化問題（@char.xxx 未定義），無法測試」。
@@ -284,6 +286,110 @@ t-slice-char-literal = () {
     runner.eq(fixed.len(), 3, '[3]char len == 3')
 }
 
+; 數值轉換：窄型別（i8/i16/u8/u16）回 option，越界 err；
+;           寬型別（i32/i64/i128/u32/u64/u128）直接回普通值
+t-to-int = () {
+    c0 char = 0
+    c65 char = 65
+    c127 char = 127
+    c128 char = 128
+    c255 char = 255
+    c256 char = 256
+    c32767 char = 32767
+    c32768 char = 32768
+    c65535 char = 65535
+    c65536 char = 65536
+    cmax char = 1114111
+
+    ; to-i8: 0~127 ok，128 起 err
+    o = c0.to-i8()
+    o: {
+        ok(n) -> runner.eq(n, 0, 'to-i8 0 == 0')
+
+        nil || err -> runner.is-true(false, 'to-i8 0 ok')
+    }
+    o = c127.to-i8()
+    o: {
+        ok(n) -> runner.eq(n, 127, 'to-i8 127 == 127')
+
+        nil || err -> runner.is-true(false, 'to-i8 127 ok')
+    }
+    o = c128.to-i8()
+    o: {
+        ok -> runner.is-true(false, 'to-i8 128 must be err')
+
+        nil || err -> runner.is-true(true, 'to-i8 128 err')
+    }
+    o = cmax.to-i8()
+    o: {
+        ok -> runner.is-true(false, 'to-i8 max must be err')
+
+        nil || err -> runner.is-true(true, 'to-i8 max err')
+    }
+
+    ; to-i16: 0~32767 ok，32768 起 err
+    o16 = c32767.to-i16()
+    o16: {
+        ok(n) -> runner.eq(n, 32767, 'to-i16 32767 == 32767')
+
+        nil || err -> runner.is-true(false, 'to-i16 32767 ok')
+    }
+    o16 = c32768.to-i16()
+    o16: {
+        ok -> runner.is-true(false, 'to-i16 32768 must be err')
+
+        nil || err -> runner.is-true(true, 'to-i16 32768 err')
+    }
+
+    ; to-u8: 0~255 ok，256 起 err（233 這類非 ASCII 不得被當有號截斷）
+    ou8 = c255.to-u8()
+    ou8: {
+        ok(n) -> runner.eq(n, 255, 'to-u8 255 == 255')
+
+        nil || err -> runner.is-true(false, 'to-u8 255 ok')
+    }
+    ou8 = c256.to-u8()
+    ou8: {
+        ok -> runner.is-true(false, 'to-u8 256 must be err')
+
+        nil || err -> runner.is-true(true, 'to-u8 256 err')
+    }
+
+    ; to-u16: 0~65535 ok，65536 起 err
+    ou16 = c65535.to-u16()
+    ou16: {
+        ok(n) -> runner.eq(n, 65535, 'to-u16 65535 == 65535')
+
+        nil || err -> runner.is-true(false, 'to-u16 65535 ok')
+    }
+    ou16 = c65536.to-u16()
+    ou16: {
+        ok -> runner.is-true(false, 'to-u16 65536 must be err')
+
+        nil || err -> runner.is-true(true, 'to-u16 65536 err')
+    }
+
+    ; 寬型別：皆為等值拓寬，回普通值
+    runner.eq(c0.to-i32(), 0, 'to-i32 0 == 0')
+    runner.eq(c65.to-i32(), 65, 'to-i32 65 == 65')
+    runner.is-true(cmax.to-i32() == 1114111, 'to-i32 max == 0x10FFFF')
+    runner.eq(c0.to-i64(), 0, 'to-i64 0 == 0')
+    runner.eq(c65.to-i64(), 65, 'to-i64 65 == 65')
+    runner.is-true(cmax.to-i64() == 1114111, 'to-i64 max')
+    runner.is-true(c0.to-i128() == 0, 'to-i128 0')
+    runner.is-true(c65.to-i128() == 65, 'to-i128 65')
+    runner.is-true(cmax.to-i128() == 1114111, 'to-i128 max')
+    runner.is-true(c0.to-u32() == 0, 'to-u32 0')
+    runner.is-true(c65.to-u32() == 65, 'to-u32 65')
+    runner.is-true(cmax.to-u32() == 1114111, 'to-u32 max')
+    runner.is-true(c0.to-u64() == 0, 'to-u64 0')
+    runner.is-true(c65.to-u64() == 65, 'to-u64 65')
+    runner.is-true(cmax.to-u64() == 1114111, 'to-u64 max')
+    runner.is-true(c0.to-u128() == 0, 'to-u128 0')
+    runner.is-true(c65.to-u128() == 65, 'to-u128 65')
+    runner.is-true(cmax.to-u128() == 1114111, 'to-u128 max')
+}
+
 ; 執行
 ...
 
@@ -299,6 +405,7 @@ p9, f9 = runner.test('char.to-str', t-to-str)
 p10, f10 = runner.test('char.to-bytes', t-to-bytes)
 p11, f11 = runner.test('char.to-txt', t-to-txt)
 p12, f12 = runner.test('char.slice-char-literal', t-slice-char-literal)
+p13, f13 = runner.test('char.to-int', t-to-int)
 
 total = runner.summary()
 f = runner.failed-count()

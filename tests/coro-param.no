@@ -1,13 +1,18 @@
 ; coro-param.no — 協程入參跨 spawn / await 保值
 ;
-; 回归：協程幀在 state 0 的零初始化曾經覆蓋 spawn 端剛寫入的入參，
-; 導致 str 參數在函式入口就是空的（i64 因零初始化跳過非 owned 型別而倖免）。
-; 本檔釘住三件事：
+; 参数规约：结果通道是输出参数（第二个括号），过程只接收只读入参；结果通过
+; 模块私有全局 _PCH 交回组外（测试专用）。
+;
+; 回归：協程幀在 state 0 的零初始化曾经覆盖 spawn 端刚写入的入参，
+; 導致 str 參數在函式入口就是空的。本檔釘住：
 ;   ① str 入參在協程入口可見；
 ;   ② 跨 async-yield() 與 await 子任務後仍可見；
 ;   ③ 把 str 入參再傳給另一個 -async 函式（嵌套 spawn）仍可見。
 
 # test/runner
+
+; 測試專用結果通道（模組私有）
+_PCH chan[i64]
 
 ; 子任務：讓出一次後回傳輸入值
 ; k: 輸入值
@@ -26,23 +31,31 @@ len-async = (s str) (r i64) {
 }
 
 ; 過程：跨 spawn / await / 嵌套呼叫讀取入參
-; ch: 結果通道（容量 3）
-; s: 待測字串
-; k: 待測整數
-probe-into = (ch chan[i64], s str, k i64) {
+; s: 待測字串（只讀）
+; k: 待測整數（只讀）
+; c: 結果通道（輸出參數；本函式建立）
+probe = (s str, k i64) (c chan[i64]) {
+    c = with-cap(4)
     pre = s.len-bytes()
     v = child-async(k)
-    ch <- pre
-    ch <- s.len-bytes()
-    ch <- v
-    ch <- len-async(s)
-    ch.close()
+    c <- pre
+    c <- s.len-bytes()
+    c <- v
+    c <- len-async(s)
+    c.close()
 }
 
-; 取一筆結果（生產者已 close）
-; ch: 結果通道
+; 過程：只讀入參，結果通道經全局交回
+; s: 待測字串
+; k: 待測整數
+worker = (s str, k i64) {
+    _PCH = probe(s, k)
+}
+
+; 取一筆結果（取到即 break）
+; ch: 結果通道（輸出參數：接收會消費通道狀態）
 ; r: 取到的值；空通道回 0
-take1 = (ch chan[i64]) (r i64) {
+take1 = () (ch chan[i64], r i64) {
     r = 0
     <- ch: {
         ok -> {
@@ -57,14 +70,18 @@ take1 = (ch chan[i64]) (r i64) {
 
 ; ① / ② / ③：入口、跨 await、嵌套 spawn
 t-params = () {
-    ch chan[i64] = with-cap(4)
     awy {
-        co probe-into(ch, 'abcdef', 42)
+        co worker('abcdef', 42)
     }
-    runner.eq(take1(ch), 6, 'str 入參在協程入口可見')
-    runner.eq(take1(ch), 6, 'str 入參跨 await 保值')
-    runner.eq(take1(ch), 42, 'i64 入參跨 await 保值')
-    runner.eq(take1(ch), 6, 'str 入參傳給嵌套 -async 函式保值')
+    ch = _PCH
+    ch, v1 = take1()
+    runner.eq(v1, 6, 'str 入参在协程入口可见')
+    ch, v2 = take1()
+    runner.eq(v2, 6, 'str 入参跨 await 保值')
+    ch, v3 = take1()
+    runner.eq(v3, 42, 'i64 入参跨 await 保值')
+    ch, v4 = take1()
+    runner.eq(v4, 6, 'str 入参传给嵌套 -async 函式保值')
 }
 
 t-params()

@@ -35,6 +35,19 @@ func TestIntConvMethodName(t *testing.T) {
 			map[string]bool{"u16.to-i64": true},
 			"",
 		},
+		{
+			// char.to-i8 等方法是顯式呼叫（窄型別回傳 option），不得放行程式隱式窄化。
+			"char conversion methods never authorize implicit narrowing",
+			"char", "i8",
+			map[string]bool{"char.to-i8": true, "char.to-i32": true},
+			"",
+		},
+		{
+			"char target never uses implicit conversion",
+			"i64", "char",
+			map[string]bool{"i64.to-char": true},
+			"",
+		},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

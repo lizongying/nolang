@@ -1,0 +1,107 @@
+; coro-method.no — 協程方法呼叫（借用 receiver + 單一顯式結果）
+;
+; 參數規約：會被寫入/關閉的通道一律放第二個括號（輸出參數）；worker 的
+; 入參只讀，結果通道暫存在模組私有全局 _CH 供組外讀取（測試專用）。
+;
+;   ① receiver 在原地被修改；
+;   ② 方法鏈（twice → inc）自動染色並逐層 await；
+;   ③ `x = b.plus(k)` 綁定第一個顯式結果，不是 self；
+;   ④ 方法自身含 async-yield，跨掛起點 receiver 不丟。
+
+# test/runner
+
+; 測試專用的結果通道（模組私有）
+_CH chan[i64]
+
+box {
+    n i64
+}
+
+; 讓出一次後原地累加
+; k: 增量
+box.inc = (k i64) (self) {
+    async-yield()
+    .n = .n + k: {
+        ok -> it
+
+        -> .n
+    }
+}
+
+; 方法鏈：內部兩次 await inc
+; k: 增量
+box.twice = (k i64) (self) {
+    .inc(k)
+    .inc(k)
+}
+
+; 顯式結果：返回 n*10，同時原地更新 self
+; k: 增量
+; r: 更新後的 n * 10
+box.plus = (k i64) (self, r i64) {
+    async-yield()
+    .n = .n + k: {
+        ok -> it
+
+        -> .n
+    }
+    r = .n * 10: {
+        ok -> it
+
+        -> 0
+    }
+}
+
+; 在協程裡跑方法鏈並把結果寫進 _CH
+; c: 結果通道（輸出參數；本函式建立）
+; n0: 初始 n
+; k: 增量
+step = (n0 i64, k i64) (c chan[i64]) {
+    c = with-cap(4)
+    b box
+    b.n = n0
+    b.twice(k)
+    c <- b.n
+    x = b.plus(k)
+    c <- x
+    c <- b.n
+    c.close()
+}
+
+; 過程：沒有通道入參（結果經全局 _CH 交回）
+; n0: 初始 n
+; k: 增量
+worker = (n0 i64, k i64) {
+    _CH = step(n0, k)
+}
+
+; 取一筆（取到即 break，通道未關也能用）
+; ch: 結果通道（輸出參數：接收會消費通道狀態）
+; r: 取到的值；空通道回 0
+take1 = () (ch chan[i64], r i64) {
+    r = 0
+    <- ch: {
+        ok -> {
+            r = it
+            break
+        }
+
+        -> {
+        }
+    }
+}
+
+t-method = () {
+    awy {
+        co worker(1, 2)
+    }
+    c = _CH
+    c, v = take1()
+    runner.eq(v, 5, 'async method: in-place mutation')
+    c, v = take1()
+    runner.eq(v, 70, 'async method: explicit result')
+    c, v = take1()
+    runner.eq(v, 7, 'async method: state after explicit-result call')
+}
+
+t-method()

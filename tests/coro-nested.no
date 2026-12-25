@@ -29,138 +29,251 @@ add = (a i64, b i64) (r i64) {
 }
 
 ; 只写通道的辅助过程
-; ch: 结果通道
 ; v: 要送回的值
-put1 = (ch chan[i64], v i64) {
+; ch: 结果通道（输出参数；本函数建立并关闭）
+put1 = (v i64) (ch chan[i64]) {
+    ch = with-cap(1)
     ch <- v
     ch.close()
 }
 
-; 读回通道里的唯一值
-; ch: 结果通道
-; def: 一个都没取到时的值
-; out: 取到的值，或 def
-take1 = (ch chan[i64], def i64) (out i64) {
-    out = def
-    <- ch: {
-        ok -> out = it
-
-        -> {
-        }
-    }
-}
+; 读回内联 `<- ch`（def 为默认值）。
+...
 
 ; 最内层：让出一次，回来再 +1
-; ch: 结果通道
 ; n: 输入
-; 送回 n + 1
-leaf = (ch chan[i64], n i64) {
+; ch: 结果通道（输出参数）；值为 n + 1
+leaf = (n i64) (ch chan[i64]) {
+    ch = with-cap(1)
     async-yield()
-    put1(ch, add(n, 1))
+    ch <- add(n, 1)
+    ch.close()
 }
 
 ; 中间层：先让出，再 spawn leaf 并等它
-; ch: 结果通道
 ; n: 输入
-; 送回 leaf 的结果 + 1 = n + 2
-mid = (ch chan[i64], n i64) {
+; ch: 结果通道（输出参数）；值为 leaf 的结果 + 1 = n + 2
+mid = (n i64) (ch chan[i64]) {
+    ch = with-cap(1)
     async-yield()
-    inner chan[i64] = with-cap(1)
+    inner chan[i64]
     awy {
-        co leaf(inner, n)
+        co {
+            inner = leaf(n)
+        }
     }
-    put1(ch, add(take1(inner, 0), 1))
+    v = 0
+    got <- inner: {
+        got: {
+            ok -> v = got
+
+            -> {
+            }
+        }
+    }
+    ch <- add(v, 1)
+    ch.close()
 }
 
 ; 外层：把 mid 当子任务等回来
-; ch: 结果通道
 ; n: 输入
-; 送回 mid 的结果 + 1 = n + 3
-outer = (ch chan[i64], n i64) {
-    inner chan[i64] = with-cap(1)
+; ch: 结果通道（输出参数）；值为 mid 的结果 + 1 = n + 3
+outer = (n i64) (ch chan[i64]) {
+    ch = with-cap(1)
+    inner chan[i64]
     awy {
-        co mid(inner, n)
+        co {
+            inner = mid(n)
+        }
     }
-    put1(ch, add(take1(inner, 0), 1))
+    v = 0
+    got <- inner: {
+        got: {
+            ok -> v = got
+
+            -> {
+            }
+        }
+    }
+    ch <- add(v, 1)
+    ch.close()
 }
 
 ; 父协程在「让出 → 等子 → 再让出」之间反复穿过挂起点
-; ch: 结果通道
 ; n: 输入
-; 送回 leaf(n) + n = 2n + 1
-pingpong = (ch chan[i64], n i64) {
+; ch: 结果通道（输出参数）；值为 leaf(n) + n = 2n + 1
+pingpong = (n i64) (ch chan[i64]) {
+    ch = with-cap(1)
     async-yield()
-    inner chan[i64] = with-cap(1)
+    inner chan[i64]
     awy {
-        co leaf(inner, n)
+        co {
+            inner = leaf(n)
+        }
     }
-    v = take1(inner, 0)
+    v = 0
+    got <- inner: {
+        got: {
+            ok -> v = got
+
+            -> {
+            }
+        }
+    }
     async-yield()
-    put1(ch, add(v, n))
+    ch <- add(v, n)
+    ch.close()
 }
 
 ; 一个协程里先后 spawn 两个子任务：两个子帧同时在飞
-; ch: 结果通道
 ; a: 第一个输入
 ; b: 第二个输入
-; 送回 (a + 1) + (b + 2)
-siblings = (ch chan[i64], a i64, b i64) {
-    ca chan[i64] = with-cap(1)
-    cb chan[i64] = with-cap(1)
+; ch: 结果通道（输出参数）；值为 (a + 1) + (b + 2)
+siblings = (a i64, b i64) (ch chan[i64]) {
+    ch = with-cap(1)
+    ca chan[i64]
+    cb chan[i64]
     awy {
-        co leaf(ca, a)
-        co mid(cb, b)
+        co {
+            ca = leaf(a)
+        }
+        co {
+            cb = mid(b)
+        }
     }
-    x = take1(ca, 0)
-    y = take1(cb, 0)
-    put1(ch, add(x, y))
+    x = 0
+    gx <- ca: {
+        gx: {
+            ok -> x = gx
+
+            -> {
+            }
+        }
+    }
+    y = 0
+    gy <- cb: {
+        gy: {
+            ok -> y = gy
+
+            -> {
+            }
+        }
+    }
+    ch <- add(x, y)
+    ch.close()
 }
 
 ; ① 三层嵌套：outer → mid → leaf
 t-three-level = () {
-    ch chan[i64] = with-cap(1)
+    ch chan[i64]
     awy {
-        co outer(ch, 1)
+        co {
+            ch = outer(1)
+        }
     }
-    runner.eq(take1(ch, -1), 4, 'nested: outer→mid→leaf 每层 +1')
+    r = -1
+    got <- ch: {
+        got: {
+            ok -> r = got
+
+            -> {
+            }
+        }
+    }
+    runner.eq(r, 4, 'nested: outer→mid→leaf 每层 +1')
 }
 
 ; ② 换一个输入再验一次（确认帧槽不是靠巧合初值对上）
 t-three-level-2 = () {
-    ch chan[i64] = with-cap(1)
+    ch chan[i64]
     awy {
-        co outer(ch, 10)
+        co {
+            ch = outer(10)
+        }
     }
-    runner.eq(take1(ch, -1), 13, 'nested: 输入 10 时结果 13')
+    r = -1
+    got <- ch: {
+        got: {
+            ok -> r = got
+
+            -> {
+            }
+        }
+    }
+    runner.eq(r, 13, 'nested: 输入 10 时结果 13')
 }
 
 ; ③ 父协程多次穿过挂起点
 t-pingpong = () {
-    ch chan[i64] = with-cap(1)
+    ch chan[i64]
     awy {
-        co pingpong(ch, 5)
+        co {
+            ch = pingpong(5)
+        }
     }
-    runner.eq(take1(ch, -1), 11, 'nested: 父协程让出→等子→再让出后算对（2*5+1）')
+    r = -1
+    got <- ch: {
+        got: {
+            ok -> r = got
+
+            -> {
+            }
+        }
+    }
+    runner.eq(r, 11, 'nested: 父协程让出→等子→再让出后算对（2*5+1）')
 }
 
 ; ④ 两个子任务同时在飞（子帧彼此独立）
 t-siblings = () {
-    ch chan[i64] = with-cap(1)
+    ch chan[i64]
     awy {
-        co siblings(ch, 3, 4)
+        co {
+            ch = siblings(3, 4)
+        }
     }
-    runner.eq(take1(ch, -1), 10, 'nested: 两个子任务结果 (3+1) + (4+2)')
+    r = -1
+    got <- ch: {
+        got: {
+            ok -> r = got
+
+            -> {
+            }
+        }
+    }
+    runner.eq(r, 10, 'nested: 两个子任务结果 (3+1) + (4+2)')
 }
 
 ; ⑤ 外层 spawn 两个协程，各自又 spawn 子任务：帧数量最多的一档
 t-wide = () {
-    ca chan[i64] = with-cap(1)
-    cb chan[i64] = with-cap(1)
+    ca chan[i64]
+    cb chan[i64]
     awy {
-        co outer(ca, 0)
-        co outer(cb, 0)
+        co {
+            ca = outer(0)
+        }
+        co {
+            cb = outer(0)
+        }
     }
-    runner.eq(add(take1(ca, 0), take1(cb, 0)), 6, 'nested: 两棵子树并发，各 3')
+    a = 0
+    ga <- ca: {
+        ga: {
+            ok -> a = ga
+
+            -> {
+            }
+        }
+    }
+    b = 0
+    gb <- cb: {
+        gb: {
+            ok -> b = gb
+
+            -> {
+            }
+        }
+    }
+    runner.eq(add(a, b), 6, 'nested: 两棵子树并发，各 3')
 }
 
 t-three-level()

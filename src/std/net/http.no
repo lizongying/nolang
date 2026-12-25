@@ -714,7 +714,7 @@ _pool-find = (key str) (idx i64) {
 _pool-free = () (idx i64) {
     idx = -1
     i <- [0..HTTP-POOL-SIZE): {
-        _HTTP-POOL[i].valid == false -> {
+        (_HTTP-POOL[i].valid == false && _HTTP-POOL[i].busy == false) -> {
             idx = i
             break
         }
@@ -774,6 +774,10 @@ _pool-acquire = (key str, host str, port i64, use-tls bool) (idx i64) {
     idx = _pool-free()
     idx < 0 -> return
     _pool-close-slot(idx)
+    ; 立刻佔位（須在 close-slot 之後，否則會被它清掉）：connect 現在是
+    ; 協程掛起點，若等到握手完成才設 busy，併發請求會同時選中同一個空槽
+    ; 並互相覆寫 fd/.rx，兩個握手一起卡死。
+    _HTTP-POOL[idx].busy = true
 
     ok = false
     {

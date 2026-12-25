@@ -399,6 +399,8 @@ var lintSteps = []lintStep{
 	{"index-write", false, runLintIndexWrite},
 	{"value-match-position", true, runLintValueMatchPosition},
 	{"match-subject-parens", true, runLintMatchSubjectParens},
+	{"redundant-parens", true, runLintRedundantParens},
+	{"nested-ternary", true, runLintNestedTernary},
 	{"parser-warnings", true, runLintParserWarnings},
 	{"trailing-comments", true, runLintTrailingComments},
 	{"self-mutation", true, runLintSelfMutation},
@@ -834,6 +836,43 @@ func runLintMatchSubjectParens(program *parser.Program, opts LintOptions) []Lint
 		results = append(results, LintResult{
 			Line: r.Line, Column: r.Column,
 			Severity: LintHint, Source: "nolang-value-match",
+			File:    file,
+			Message: r.Message, TraceID: r.TraceID,
+		})
+	}
+	return results
+}
+
+// runLintRedundantParens — 可安全省略的括號 → HINT `rdnparen`。
+// 判定與 no fmt 共用 parser.ParensRedundant（fmt 會自動移除的才提示）。
+func runLintRedundantParens(program *parser.Program, opts LintOptions) []LintResult {
+	var results []LintResult
+	for _, r := range ValidateRedundantParens(program, opts.SourcePath) {
+		file := r.File
+		if file == "" {
+			file = opts.SourcePath
+		}
+		results = append(results, LintResult{
+			Line: r.Line, Column: r.Column,
+			Severity: LintHint, Source: "nolang-style",
+			File:    file,
+			Message: r.Message, TraceID: r.TraceID,
+		})
+	}
+	return results
+}
+
+// runLintNestedTernary — 嵌套三元可讀性警告（nsttern1）。
+func runLintNestedTernary(program *parser.Program, opts LintOptions) []LintResult {
+	var results []LintResult
+	for _, r := range ValidateNestedTernary(program, opts.SourcePath) {
+		file := r.File
+		if file == "" {
+			file = opts.SourcePath
+		}
+		results = append(results, LintResult{
+			Line: r.Line, Column: r.Column,
+			Severity: LintWarning, Source: "nolang-style",
 			File:    file,
 			Message: r.Message, TraceID: r.TraceID,
 		})

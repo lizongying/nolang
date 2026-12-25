@@ -29,55 +29,70 @@ vec-producer = () (v []i64) {
 ...
 
 ; ch: 結果通道（呼叫方建，容量 1）
-str-producer-into = (ch chan[str]) {
+str-producer-into = () (ch chan[str]) {
+    ch = with-cap(1)
     ch <- str-producer()
     ch.close()
 }
 
 ; ch: 結果通道（呼叫方建，容量 1）
-str-producer2-into = (ch chan[str]) {
+str-producer2-into = () (ch chan[str]) {
+    ch = with-cap(1)
     ch <- str-producer2()
     ch.close()
 }
 
 ; ch: 結果通道（呼叫方建，容量 1）
-vec-producer-into = (ch chan[[]i64]) {
+vec-producer-into = () (ch chan[[]i64]) {
+    ch = with-cap(1)
     ch <- vec-producer()
     ch.close()
 }
 
-; 從單值通道取一筆
-; ch: 已關閉的結果通道
-; r: 取到的字串；一筆都沒有時回空字串
-take-str = (ch chan[str]) (r str) {
-    r = ''
-    <- ch: {
-        ok -> r = it
-
-        -> {
-        }
-    }
-}
+; 讀回內聯 `<- ch`。
+...
 
 ; 場景 4：多個 co 連續調用
 consumer = () {
-    c1 chan[str] = with-cap(1)
+    c1 chan[str]
     awy {
-        co str-producer-into(c1)
+        co {
+            c1 = str-producer-into()
+        }
     }
-    s1 = take-str(c1)
+    s1 = ''
+    gs1 <- c1: {
+        gs1: {
+            ok -> s1 = gs1
+
+            -> {
+            }
+        }
+    }
     print(s1)
 
-    c2 chan[str] = with-cap(1)
+    c2 chan[str]
     awy {
-        co str-producer2-into(c2)
+        co {
+            c2 = str-producer2-into()
+        }
     }
-    s2 = take-str(c2)
+    s2 = ''
+    gs2 <- c2: {
+        gs2: {
+            ok -> s2 = gs2
+
+            -> {
+            }
+        }
+    }
     print(s2)
 
-    c3 chan[[]i64] = with-cap(1)
+    c3 chan[[]i64]
     awy {
-        co vec-producer-into(c3)
+        co {
+            c3 = vec-producer-into()
+        }
     }
     v = [0]
     <- c3: {

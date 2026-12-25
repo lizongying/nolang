@@ -1,0 +1,90 @@
+; 嵌套三元运行期回归：内层 `? :` 的合并块必须接回外层合并块，
+; 否则后面的语句全部被静默截掉（退出码 0、结果参数停留在 0）。
+; 可读性警告由 checker 的 nsttern1 负责，此处只验证运行期语义。
+
+; a: 外层条件
+; b: 内层条件
+; x: 真真分支
+; y: 真假分支
+; z: 外层假分支
+; r: 选择结果
+pick-conseq = (a i64, b i64, x i64, y i64, z i64) (r i64) {
+    r = a ? (b ? x : y) : z
+    print('conseq-reached')
+}
+
+; a: 外层条件
+; b: 内层条件
+; x: 外层真分支
+; y: 内层真分支
+; z: 内层假分支
+; r: 选择结果
+pick-alt = (a i64, b i64, x i64, y i64, z i64) (r i64) {
+    r = a ? x : (b ? y : z)
+    print('alt-reached')
+}
+
+; a: 外层条件
+; b: 内层条件
+; x: 内层假分支
+; y: 条件真分支
+; z: 条件假分支
+; r: 选择结果
+pick-cond = (a i64, b i64, x i64, y i64, z i64) (r i64) {
+    r = (a ? b : x) ? y : z
+    print('cond-reached')
+}
+
+; a: 外层条件
+; b: 中层条件
+; c: 内层条件
+; x: 真真真分支
+; y: 真真分支
+; z: 真分支
+; w: 外层假分支
+; r: 选择结果
+pick-deep = (a i64, b i64, c i64, x i64, y i64, z i64, w i64) (r i64) {
+    r = a ? (b ? (c ? x : y) : z) : w
+    print('deep-reached')
+}
+
+; a: 外层条件
+; b: 内层条件
+; s0: 真真分支
+; s1: 真假分支
+; s2: 外层假分支
+; r: 选择结果
+pick-str = (a i64, b i64, s0 str, s1 str, s2 str) (r str) {
+    r = a ? (b ? s0 : s1) : s2
+}
+
+r1 = pick-conseq(1, 1, 10, 20, 30)
+r1 != 10 -> exit(1)
+r2 = pick-conseq(1, 0, 10, 20, 30)
+r2 != 20 -> exit(2)
+r3 = pick-conseq(0, 1, 10, 20, 30)
+r3 != 30 -> exit(3)
+
+r4 = pick-alt(0, 0, 10, 20, 30)
+r4 != 30 -> exit(4)
+r5 = pick-alt(0, 1, 10, 20, 30)
+r5 != 20 -> exit(5)
+r6 = pick-alt(1, 0, 10, 20, 30)
+r6 != 10 -> exit(6)
+
+r7 = pick-cond(1, 1, 0, 7, 8)
+r7 != 7 -> exit(7)
+r8 = pick-cond(1, 0, 0, 7, 8)
+r8 != 8 -> exit(8)
+
+r9 = pick-deep(1, 1, 0, 1, 2, 3, 4)
+r9 != 2 -> exit(9)
+r10 = pick-deep(0, 1, 1, 1, 2, 3, 4)
+r10 != 4 -> exit(10)
+
+r11 = pick-str(1, 1, 'aa', 'bb', 'cc')
+r11 != 'aa' -> exit(11)
+r12 = pick-str(0, 0, 'aa', 'bb', 'cc')
+r12 != 'cc' -> exit(12)
+
+print('done')

@@ -252,6 +252,101 @@ char.to-txt = () (out txt) {
     out = b.to-txt()
 }
 
+; 數值轉換
+; char 本質為 i32 Unicode 碼點（0~0x10FFFF）：
+;   - 窄型別 i8/i16/u8/u16 需範圍檢查，超出回 err('out of range for ...')；
+;   - i32/i64/i128/u32/u64/u128 皆為拓寬，碼點必落在範圍內，直接回傳普通值。
+; 注意：這些方法不會被 `x i8 = c` 之類的隱式窄化自動調用，必須明確寫 `.to-i8()`。
+; 寬型別方法用 `. & 4294967295` 而非直接 `out = .`：char 是 i32 槽，直接 move
+; 到攤平的 i64 結果槽會發 `load i64, i32*` 讀到相鄰槽位的高 32 位（如 option tag）。
+...
+
+; 轉為 i8（碼點不超過 127 時成功）
+; val: ok=碼點對應的 i8（0~127），err=超出 i8 範圍
+; [to-i8](#char.to-i8)
+char.to-i8 = () (val ?i8) {
+    {
+        . >= 0 && . <= 127 -> val = .
+
+        -> val = err('out of range for i8')
+    }
+}
+
+; 轉為 i16（碼點不超過 32767 時成功）
+; val: ok=碼點對應的 i16（0~32767），err=超出 i16 範圍
+; [to-i16](#char.to-i16)
+char.to-i16 = () (val ?i16) {
+    {
+        . >= 0 && . <= 32767 -> val = .
+
+        -> val = err('out of range for i16')
+    }
+}
+
+; 轉為 u8（碼點不超過 255 時成功）
+; val: ok=碼點對應的 u8（0~255），err=超出 u8 範圍
+; [to-u8](#char.to-u8)
+char.to-u8 = () (val ?u8) {
+    {
+        . >= 0 && . <= 255 -> val = .
+
+        -> val = err('out of range for u8')
+    }
+}
+
+; 轉為 u16（碼點不超過 65535 時成功）
+; val: ok=碼點對應的 u16（0~65535），err=超出 u16 範圍
+; [to-u16](#char.to-u16)
+char.to-u16 = () (val ?u16) {
+    {
+        . >= 0 && . <= 65535 -> val = .
+
+        -> val = err('out of range for u16')
+    }
+}
+
+; 轉為 i32（char 本質即 i32 碼點，等值）
+; out: 碼點的 i32 數值
+; [to-i32](#char.to-i32)
+char.to-i32 = () (out i32) {
+    out = . & 4294967295
+}
+
+; 轉為 i64（拓寬，不溢出）
+; out: 碼點的 i64 數值
+; [to-i64](#char.to-i64)
+char.to-i64 = () (out i64) {
+    out = . & 4294967295
+}
+
+; 轉為 i128（拓寬，不溢出）
+; out: 碼點的 i128 數值
+; [to-i128](#char.to-i128)
+char.to-i128 = () (out i128) {
+    out = . & 4294967295
+}
+
+; 轉為 u32（拓寬，不溢出）
+; out: 碼點的 u32 數值
+; [to-u32](#char.to-u32)
+char.to-u32 = () (out u32) {
+    out = . & 4294967295
+}
+
+; 轉為 u64（拓寬，不溢出）
+; out: 碼點的 u64 數值
+; [to-u64](#char.to-u64)
+char.to-u64 = () (out u64) {
+    out = . & 4294967295
+}
+
+; 轉為 u128（拓寬，不溢出）
+; out: 碼點的 u128 數值
+; [to-u128](#char.to-u128)
+char.to-u128 = () (out u128) {
+    out = . & 4294967295
+}
+
 ; []char 切片 → 字符串
 ...
 

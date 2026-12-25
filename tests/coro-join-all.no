@@ -22,34 +22,35 @@ add = (a i64, b i64) (r i64) {
     }
 }
 
-signal chan[i64] = with-cap(1)
-done chan[i64] = with-cap(1)
+_SIGNAL chan[i64] = with-cap(1)
+_DONE chan[i64] = with-cap(1)
 
-waiter = (s chan[i64], d chan[i64]) {
-    <- s: {
+; 通道用模块私有全局（不是参数），避免“输入参数被 send/recv/close”
+waiter = () {
+    <- _SIGNAL: {
         ok -> {
         }
 
         -> {
         }
     }
-    d <- 7
-    d.close()
+    _DONE <- 7
+    _DONE.close()
 }
 
-signaler = (s chan[i64]) {
-    s <- 1
-    s.close()
+signaler = () {
+    _SIGNAL <- 1
+    _SIGNAL.close()
 }
 
 i = 0
 awy {
     (i < 2) {
         i == 0 -> {
-            co waiter(signal, done)
+            co waiter()
         }
         i == 1 -> {
-            co signaler(signal)
+            co signaler()
         }
         i = add(i, 1)
     }
@@ -58,7 +59,7 @@ awy {
 ; With join-all, the waiter has already been woken and closed `done`.
 ; The receive loop below therefore terminates with `ok` (not `nil`).
 n = 0
-<- done: {
+<- _DONE: {
     ok -> n = 1
 
     -> {

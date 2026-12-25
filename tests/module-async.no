@@ -23,30 +23,31 @@ compute = (n i64) (r i64) {
 }
 
 ; 過程版：把 compute(n) 寫進通道再關閉
-; ch: 結果通道（呼叫方建，容量 1）
 ; n: 來源數值
-compute-into = (ch chan[i64], n i64) {
+; ch: 結果通道（輸出參數；本函式建立並關閉）
+compute-into = (n i64) (ch chan[i64]) {
+    ch = with-cap(1)
     ch <- compute(n)
     ch.close()
 }
 
-; 從單值通道取一筆
-; ch: 已關閉的結果通道
-; r: 取到的值；一筆都沒有時回 0
-take-i64 = (ch chan[i64]) (r i64) {
-    r = 0
-    <- ch: {
-        ok -> r = it
+; 讀回內聯 `<- ch`。
+...
+
+; 模組級協程組：在頂層 awy 組內 co
+ch chan[i64] = with-cap(1)
+awy {
+    co {
+        ch = compute-into(21)
+    }
+}
+r = 0
+got <- ch: {
+    got: {
+        ok -> r = got
 
         -> {
         }
     }
 }
-
-; 模組級協程組：在頂層 awy 組內 co
-ch chan[i64] = with-cap(1)
-awy {
-    co compute-into(ch, 21)
-}
-r = take-i64(ch)
 print(r); expect: 42

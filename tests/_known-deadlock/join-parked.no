@@ -6,15 +6,15 @@
 ; `drain_until(null)` shape retired the still-suspended task and the later send
 ; SIGSEGV'd. Underscore prefix keeps this fixture out of the passing corpus.
 
-signal chan[i64] = with-cap(1)
-res chan[i64] = with-cap(1)
+_SIGNAL chan[i64] = with-cap(1)
+_RES chan[i64] = with-cap(1)
 
-waiter = (s chan[i64], r chan[i64]) {
-    <- s: {
+waiter = () {
+    <- _SIGNAL: {
         ok -> { }
     }
-    r <- 99
-    r.close()
+    _RES <- 99
+    _RES.close()
 }
 
 add = (a i64, b i64) (r i64) {
@@ -29,16 +29,16 @@ i i64 = 0
 awy {
     for i < 1 {
         i == 0 -> {
-            co waiter(signal, res)
+            co waiter()
         }
         i = add(i, 1)
     }
 }
 
 ; Must NOT be reached: join-leave already aborted at the group tail.
-signal <- 1
+_SIGNAL <- 1
 n i64 = 0
-<- res: {
+<- _RES: {
     ok -> n = 1
 }
 print(n)

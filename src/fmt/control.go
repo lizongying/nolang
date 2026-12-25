@@ -670,13 +670,15 @@ func (f *formatter) formatForStatement(s *parser.ForStatement) {
 
 	// Counted loop: N * { body }（前置式，預設）或 { body } * N（後置式）
 	if s.CountExpr != nil && s.Token.Type != lexer.FOR {
+		// 計數表達式後面緊跟 ` * {`：只允許後綴級（CALL）運算元省括號，
+		// 否則 `(n + 1) * { }` 會變成 `n + 1 * { }` 破壞計數循環語法。
 		if f.loopStyle == LoopStyleSuffix {
 			f.writeLoopBodyBlock(s)
 			f.write(" * ")
-			f.formatExpression(s.CountExpr)
+			f.formatExprIn(s.CountExpr, parser.CALL, false, false)
 			return
 		}
-		f.formatExpression(s.CountExpr)
+		f.formatExprIn(s.CountExpr, parser.CALL, false, false)
 		f.write(" * ")
 		f.writeLoopBodyBlock(s)
 		return

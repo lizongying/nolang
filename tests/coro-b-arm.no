@@ -1,0 +1,61 @@
+; coro-b-arm.no — `co { x = f(...) }` 在控制流臂内的写回
+;
+; 控制流臂（循环 / if / match）走运行时 join-set，组尾 join 没有静态写回点。
+; 对 B 形态，编译器在源位置运行 `x = <await run f-async(...)>`：结果正确、
+; 该 spawn 串行执行（不与同臂兄弟并发）。普通 `co f()` 仍是 join-all。
+
+# test/runner
+
+f = (n i64) (r i64) {
+    async-yield()
+    r = n
+}
+
+; 循环臂：每次迭代写回，最后一次值为 2
+t-loop = () {
+    x = 0
+    awy {
+        i <- [0..3): {
+            co {
+                x = f(i)
+            }
+        }
+    }
+    runner.eq(x, 2, 'B-arm: loop 最后一次写回')
+}
+
+; if 臂
+t-if = () {
+    y = 0
+    awy {
+        1 == 1 -> {
+            co {
+                y = f(7)
+            }
+        }
+    }
+    runner.eq(y, 7, 'B-arm: if 臂写回')
+}
+
+; match 臂
+t-match = () {
+    z = 0
+    awy {
+        1: {
+            1 -> {
+                co {
+                    z = f(9)
+                }
+            }
+
+            -> {
+            }
+        }
+    }
+    runner.eq(z, 9, 'B-arm: match 臂写回')
+}
+
+t-loop()
+t-if()
+t-match()
+runner.summary()

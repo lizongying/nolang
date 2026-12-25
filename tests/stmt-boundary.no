@@ -25,7 +25,8 @@
 ; `co` 只啟動過程、結果走通道，所以呼叫方在組外排空。
 ; out: 結果通道（呼叫方建，容量 1）
 ; n: 輸入值
-dbl-into = (out chan[i64], n i64) {
+dbl-into = (n i64) (out chan[i64]) {
+    out = with-cap(1)
 
     #{overflow=wrap}
     {
@@ -78,10 +79,12 @@ print(x-top); expect: 2
 ; if 鏈臂體包含 awy 組，臂尾是組內的 co（非臂內首條語句）
 test-awy-in-ifchain = () {
     x = true -> {
-        out chan[i64] = with-cap(1)
+        out chan[i64]
         y = 1
         awy {
-            co dbl-into(out, 21)
+            co {
+                out = dbl-into(21)
+            }
         }
         r = 0
         <- out: {
@@ -100,10 +103,12 @@ test-awy-in-match = () {
     v = 1
     x = v: {
         1 -> {
-            out chan[i64] = with-cap(1)
+            out chan[i64]
             y = 1
             awy {
-                co dbl-into(out, 21)
+                co {
+                    out = dbl-into(21)
+                }
             }
             r = 0
             <- out: {
@@ -122,12 +127,14 @@ test-awy-in-match = () {
 
 ; awy 組不是第一條語句，且組內 co 也不是組內第一條語句
 test-co-nonfirst = () {
-    out chan[i64] = with-cap(1)
+    out chan[i64]
     y = 1
     z i64
     awy {
         z = 2
-        co dbl-into(out, 21)
+        co {
+            out = dbl-into(21)
+        }
     }
     print(y + z); expect: 3
     r = 0
@@ -142,10 +149,12 @@ test-co-nonfirst = () {
 
 ; 過度修正守門員：非首條 awy 組之後的語句仍要正常解析
 test-awy-nonfirst-then-use = () {
-    out chan[i64] = with-cap(1)
+    out chan[i64]
     y = 1
     awy {
-        co dbl-into(out, 21)
+        co {
+            out = dbl-into(21)
+        }
     }
     print(y); expect: 1
     r = 0

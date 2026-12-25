@@ -68,101 +68,148 @@ echo-holder = (h holder) (r str) {
 
 ; out: 結果通道（呼叫方建，容量 1）
 ; s: 要搬過去的字串
-echo-into = (out chan[str], s str) {
+echo-into = (s str) (out chan[str]) {
+    out = with-cap(1)
     out <- echo(s)
     out.close()
 }
 
 ; out: 結果通道
 ; v: 取首元素用的向量
-first-into = (out chan[i64], v []i64) {
+first-into = (v []i64) (out chan[i64]) {
+    out = with-cap(1)
     out <- first(v)
     out.close()
 }
 
 ; out: 結果通道
 ; n: 要乘二的數
-double-into = (out chan[i64], n i64) {
+double-into = (n i64) (out chan[i64]) {
+    out = with-cap(1)
     out <- double(n)
     out.close()
 }
 
 ; out: 結果通道（str 版）
 ; h: 內聯持有 str 的結構體
-echo-holder-into = (out chan[str], h holder) {
+echo-holder-into = (h holder) (out chan[str]) {
+    out = with-cap(1)
     out <- echo-holder(h)
     out.close()
 }
 
-; 從單值通道取一筆
-; ch: 已關閉的結果通道
-; r: 取到的值；一筆都沒有時回 0
-take-i64 = (ch chan[i64]) (r i64) {
-    r = 0
-    <- ch: {
-        ok -> r = it
-
-        -> {
-        }
-    }
-}
-
-; ch: 已關閉的結果通道
-; r: 取到的字串；一筆都沒有時回空字串
-take-str = (ch chan[str]) (r str) {
-    r = ''
-    <- ch: {
-        ok -> r = it
-
-        -> {
-        }
-    }
-}
+; 讀回一律內聯 `<- ch`。
+...
 
 ; 1. str 參數：spawn 後重賦值 -> 任務必須持有自己的副本
 test-str-arg-reassign = () {
     s = 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA'
-    ch chan[str] = with-cap(1)
+    ch chan[str]
     awy {
-        co echo-into(ch, s)
+        co {
+            ch = echo-into(s)
+        }
     }
     s = 'BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB'
-    v = take-str(ch)
+    v = ''
+    gotv <- ch: {
+        gotv: {
+            ok -> {
+                v = gotv
+                break
+            }
+
+            -> {
+            }
+        }
+    }
     print(v); expect: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
 }
 
 ; 2. []i64 參數：同上（元素指標型別走不同的克隆 helper）
 test-vec-arg-reassign = () {
     a = [7, 8, 9]
-    ch chan[i64] = with-cap(1)
+    ch chan[i64]
     awy {
-        co first-into(ch, a)
+        co {
+            ch = first-into(a)
+        }
     }
     a = [1, 2, 3]
-    n = take-i64(ch)
+    n = 0
+    gotn <- ch: {
+        gotn: {
+            ok -> {
+                n = gotn
+                break
+            }
+
+            -> {
+            }
+        }
+    }
     print(n); expect: 7
 }
 
 ; 3. 單一 co 不受影響（防止過度修正）
 test-single-await = () {
-    ch chan[i64] = with-cap(1)
+    ch chan[i64]
     awy {
-        co double-into(ch, 5)
+        co {
+            ch = double-into(5)
+        }
     }
-    r = take-i64(ch)
+    r = 0
+    gotr <- ch: {
+        gotr: {
+            ok -> {
+                r = gotr
+                break
+            }
+
+            -> {
+            }
+        }
+    }
     print(r); expect: 10
 }
 
 ; 4. 同組兩個 co 各自等待一次
 test-two-handles = () {
-    c1 chan[i64] = with-cap(1)
-    c2 chan[i64] = with-cap(1)
+    c1 chan[i64]
+    c2 chan[i64]
     awy {
-        co double-into(c1, 10)
-        co double-into(c2, 20)
+        co {
+            c1 = double-into(10)
+        }
+        co {
+            c2 = double-into(20)
+        }
     }
-    r1 = take-i64(c1)
-    r2 = take-i64(c2)
+    r1 = 0
+    gotr1 <- c1: {
+        gotr1: {
+            ok -> {
+                r1 = gotr1
+                break
+            }
+
+            -> {
+            }
+        }
+    }
+    r2 = 0
+    gotr2 <- c2: {
+        gotr2: {
+            ok -> {
+                r2 = gotr2
+                break
+            }
+
+            -> {
+            }
+        }
+    }
     print(r1); expect: 20
     print(r2); expect: 40
 }
@@ -172,14 +219,27 @@ test-struct-arg-reassign = () {
     h = holder{
         s: 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA'
     }
-    ch chan[str] = with-cap(1)
+    ch chan[str]
     awy {
-        co echo-holder-into(ch, h)
+        co {
+            ch = echo-holder-into(h)
+        }
     }
     h = holder{
         s: 'BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB'
     }
-    v = take-str(ch)
+    v = ''
+    gotv <- ch: {
+        gotv: {
+            ok -> {
+                v = gotv
+                break
+            }
+
+            -> {
+            }
+        }
+    }
     print(v); expect: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
 }
 

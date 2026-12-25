@@ -59,32 +59,39 @@ classify = (n i64) (r i64) {
 ; 過程形態：`co` 的目標（寫入結果通道後 close）
 ...
 
-; ch: 結果通道（呼叫方建，容量 1）
 ; n: 輸入值
-compute-into = (ch chan[i64], n i64) {
+; ch: 結果通道（輸出參數；本函式建立並關閉）
+compute-into = (n i64) (ch chan[i64]) {
+    ch = with-cap(1)
     ch <- compute(n)
     ch.close()
 }
 
-; ch: 結果通道
 ; a: 第一個加數
 ; b: 第二個加數
-add-into = (ch chan[i64], a i64, b i64) {
+; ch: 結果通道（輸出參數；本函式建立並關閉）
+add-into = (a i64, b i64) (ch chan[i64]) {
+    ch = with-cap(1)
     ch <- add(a, b)
     ch.close()
 }
 
-; ch: 結果通道
 ; n: 待分類的數值
-classify-into = (ch chan[i64], n i64) {
+; ch: 結果通道（輸出參數；本函式建立並關閉）
+classify-into = (n i64) (ch chan[i64]) {
+    ch = with-cap(1)
     ch <- classify(n)
     ch.close()
 }
 
-; 從單值通道取一筆（生產者已 close，一輪 ok 之後落到 nil 收尾）
-; ch: 已關閉的結果通道
-; r: 取到的值；一筆都沒有時回 0
-take1 = (ch chan[i64]) (r i64) {
+; 1. 單一 spawn（最簡）— awy 組內 co f()
+test-serial = () {
+    ch chan[i64]
+    awy {
+        co {
+            ch = compute-into(21)
+        }
+    }
     r = 0
     <- ch: {
         ok -> r = it
@@ -92,41 +99,64 @@ take1 = (ch chan[i64]) (r i64) {
         -> {
         }
     }
-}
-
-; 1. 單一 spawn（最簡）— awy 組內 co f()
-test-serial = () {
-    ch chan[i64] = with-cap(1)
-    awy {
-        co compute-into(ch, 21)
-    }
-    r = take1(ch)
     print(r); expect: 42
 }
 
 ; 2. 多參數
 test-multi-params = () {
-    ch chan[i64] = with-cap(1)
+    ch chan[i64]
     awy {
-        co add-into(ch, 15, 27)
+        co {
+            ch = add-into(15, 27)
+        }
     }
-    r = take1(ch)
+    r = 0
+    <- ch: {
+        ok -> r = it
+
+        -> {
+        }
+    }
     print(r); expect: 42
 }
 
 ; 3. 條件邏輯
 test-conditional = () {
-    c1 chan[i64] = with-cap(1)
-    c2 chan[i64] = with-cap(1)
-    c3 chan[i64] = with-cap(1)
+    c1 chan[i64]
+    c2 chan[i64]
+    c3 chan[i64]
     awy {
-        co classify-into(c1, 5)
-        co classify-into(c2, -3)
-        co classify-into(c3, 0)
+        co {
+            c1 = classify-into(5)
+        }
+        co {
+            c2 = classify-into(-3)
+        }
+        co {
+            c3 = classify-into(0)
+        }
     }
-    r1 = take1(c1)
-    r2 = take1(c2)
-    r3 = take1(c3)
+    r1 = 0
+    <- c1: {
+        ok -> r1 = it
+
+        -> {
+        }
+    }
+    r2 = 0
+    <- c2: {
+        ok -> r2 = it
+
+        -> {
+        }
+    }
+    r3 = 0
+    <- c3: {
+        ok -> r3 = it
+
+        -> {
+        }
+    }
     print(r1); expect: 1
     print(r2); expect: -1
     print(r3); expect: 0
@@ -134,14 +164,30 @@ test-conditional = () {
 
 ; 4. 並發：協程組內兩個 co 並發 spawn，最後一起 await
 test-concurrent = () {
-    c1 chan[i64] = with-cap(1)
-    c2 chan[i64] = with-cap(1)
+    c1 chan[i64]
+    c2 chan[i64]
     awy {
-        co compute-into(c1, 10)
-        co compute-into(c2, 20)
+        co {
+            c1 = compute-into(10)
+        }
+        co {
+            c2 = compute-into(20)
+        }
     }
-    r1 = take1(c1)
-    r2 = take1(c2)
+    r1 = 0
+    <- c1: {
+        ok -> r1 = it
+
+        -> {
+        }
+    }
+    r2 = 0
+    <- c2: {
+        ok -> r2 = it
+
+        -> {
+        }
+    }
 
     #{overflow=wrap}
     print(r1 + r2); expect: 60
@@ -149,16 +195,32 @@ test-concurrent = () {
 
 ; 5. 順序執行：兩個獨立的 awy 組先後 spawn + await
 test-statement-level = () {
-    c1 chan[i64] = with-cap(1)
-    c2 chan[i64] = with-cap(1)
+    c1 chan[i64]
+    c2 chan[i64]
     awy {
-        co compute-into(c1, 10)
+        co {
+            c1 = compute-into(10)
+        }
     }
     awy {
-        co compute-into(c2, 20)
+        co {
+            c2 = compute-into(20)
+        }
     }
-    r = take1(c1)
-    s = take1(c2)
+    r = 0
+    <- c1: {
+        ok -> r = it
+
+        -> {
+        }
+    }
+    s = 0
+    <- c2: {
+        ok -> s = it
+
+        -> {
+        }
+    }
 
     #{overflow=wrap}
     print(r + s); expect: 60
@@ -166,10 +228,19 @@ test-statement-level = () {
 
 ; 6. 協程組內讀取結果：讀通道是屏障，值必須先落地才讀得到
 test-group-read = () {
-    ch chan[i64] = with-cap(1)
+    ch chan[i64]
     awy {
-        co compute-into(ch, 25)
-        print(take1(ch)); expect: 50
+        co {
+            ch = compute-into(25)
+        }
+        r = 0
+        <- ch: {
+            ok -> r = it
+
+            -> {
+            }
+        }
+        print(r); expect: 50
     }
 }
 test-serial()

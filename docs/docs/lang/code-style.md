@@ -170,6 +170,26 @@ cond -> {
   實作仍對非原子運算元保留括號防護（`! (a + b)` 而非 `! a + b`），
   以備日後放寬判定。
 
+## 冗餘括號（Redundant Parentheses）
+
+括號（`GroupedExpression`）只釘住運算分組，本身沒有語意。**不影響分組、詞法或語法的括號一律省略**：
+
+- `no fmt` 自動移除冗餘括號：`t1 = ((s0) - ("."))` → `t1 = s0 - "."`、`x = a + (b * c)` → `x = a + b * c`、`(a) - b` → `a - b`、`((x))` → `x`。
+- `no vet` 對同樣的位置發 `rdnparen` HINT，建議直接去掉；`no fmt -w` 之後此類提示必為 0。
+
+判定與 `no fmt` 共用 `parser.ParensRedundant`（單一來源），下列括號**會保留**：
+
+| 情境 | 例子（括號不可省） |
+| --- | --- |
+| 優先序 / 結合性 | `(a + b) * c`、`a - (b - c)`、`a && (b \|\| c)`、`(a ? b : c) + d` |
+| 前綴運算元 | `-(a + b)`、`! (a == b)`、`- (-x)` |
+| 後綴接收者 | `(a + b).x`、`(a + b)[0]`、`(a + b)()` |
+| 數值字面量作 `.` 接收者 | `(5).to-str()`（否則 `5.` 會重詞法化成浮點） |
+| 計數循環計數 | 計數循環只接受整數字面量，前綴式 `N * { }` 不接受任意表達式 |
+| 未建模的形態 | `if` / match / 閉包 / map 字面量等周圍的括號保守保留 |
+
+value-match 主語外層括號由 `msubjprn` HINT 負責（見上方 value-match 規範），`rdnparen` 不重複提示同一對括號。
+
 ## 返回值變數延遲零值（Deferred Zero-Init for Return Values）
 
 Nolang 函式的具名結果參數（out 參數）採用**延遲零值**策略：函式 prologue **不會**對 out 參數做任何零值初始化，編譯器改以一個 bitmap `%__ret_init_bitmap` 追蹤每個 out 參數是否在函式體內被顯式賦值過。當函式返回時，任何**未被顯式賦值**的 out 參數會自動補上對應型別的零值 store（整數 → `0`、str-long → `zeroinitializer`、struct → `zeroinitializer`、option → `nil`）。此機制與既有的 `%__move_bitmap` 延遲釋放機制對稱。

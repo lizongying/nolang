@@ -625,7 +625,7 @@ type lowerer struct {
 	// forceThreadRun / forceThreadTimeout carry the `th` spawn context from
 	// lowerAsyncRun (KRun with FlagThreadRun) to lowerCall, so that exact KCall
 	// emits OpThreadRun with the statement's #{timeout = <ms>} instead of OpRun.
-	forceThreadRun    int32
+	forceThreadRun     int32
 	forceThreadTimeout int64
 
 	// asyncResTypes maps the MIR value holding an async task handle to the
@@ -2688,6 +2688,21 @@ func (l *lowerer) typeOfNode(n *hir.Node) TypeID {
 		if raw := l.globalTypes[name]; raw != "" && raw != "void" {
 			return l.b.Type(raw)
 		}
+	case hir.KCond:
+		// Ternary `c ? a : b`: derive the result type from its arms. A nested
+		// ternary has no inferred type on its HIR node, so falling through to
+		// inferredTypeOf would report void and pin the outer result slot to i64
+		// even when both arms are str/option/struct.
+		i := 0
+		for _, c := range l.pkg.Children(n.Id) {
+			if i == 1 || i == 2 {
+				if t := l.typeOfNode(l.pkg.Node(c)); t != NoType && t != l.voidType {
+					return t
+				}
+			}
+			i++
+		}
+		return l.inferredTypeOf(n)
 	case hir.KIndex:
 		// array/vec/str element read `a[i]`. The element type is the indexed
 		// value's element type (vec -> i64, [N]T -> T, str -> i8) — exactly what
@@ -4731,8 +4746,24 @@ func (l *lowerer) lowerStmtInner(id int32) {
 		// Recover the option type from the arm condition so the repeated safe
 		// index is wrapped, then peel its payload below.
 		armOptionType := NoType
+		itDeclared := l.pkg.Type(n.Type)
+		itPayload := ""
+		if itDeclared != "" && itDeclared != "err" && itDeclared != "nil" {
+			if ot := l.mod.Type(l.armOptionType); ot != nil && ot.Kind == KindOption && ot.T != nil {
+				itPayload = ot.T.ElemRaw()
+			}
+		}
 		if name == "it" && (n.Flags&hir.FlagArmBinding != 0 || n.Flags&hir.FlagSynthetic != 0) &&
-			l.pkg.Type(n.Type) == "" && l.armOptionType != NoType {
+			l.armOptionType != NoType && (itDeclared == "" || (itDeclared != "err" && itDeclared != "nil" && itDeclared != itPayload)) {
+			// The arm's subject option type WINS over a declared type on the
+			// synthetic `let it`. The parser records `it` once per function, so
+			// a second `<- ch:` with a different element type carries the FIRST
+			// loop's payload spelling (`str` for a `?i64` subject). Trusting it
+			// bit-cast the option instead of peeling it, and the bound value
+			// read as 0 (tests/chan-it-types.no). The peel below re-derives the
+			// real payload from the subject value; err/nil arms never reach here
+			// (l.armOptionType is NoType for them, so their `err`/`nil` markers
+			// still apply).
 			armOptionType = l.armOptionType
 			l.typeHint = armOptionType
 			l.hintDeclared = true
@@ -6758,7 +6789,12 @@ func (l *lowerer) lowerCond(id int32) ValueID {
 	if v := l.lowerExpr(thenID); v != NoVal {
 		l.captureArmValue(v)
 	}
-	if l.mod.Block(thenBlk).Term == nil {
+	// Terminate the block lowering actually ended in, not `thenBlk`: a nested
+	// ternary moves the cursor to its own inner merge block, so checking
+	// `thenBlk.Term` sees the inner cond-br and never branches the inner merge
+	// to `mergeBlk`. Finalization then seals the inner merge with `return`,
+	// silently truncating every statement after the ternary.
+	if cur := l.b.CurrentBlock(); cur != NoBlock && l.mod.Block(cur).Term == nil {
 		l.b.Terminate(OpBr, nil, []BlockID{mergeBlk}, "")
 	}
 
@@ -6768,7 +6804,7 @@ func (l *lowerer) lowerCond(id int32) ValueID {
 			l.captureArmValue(v)
 		}
 	}
-	if l.mod.Block(elseBlk).Term == nil {
+	if cur := l.b.CurrentBlock(); cur != NoBlock && l.mod.Block(cur).Term == nil {
 		l.b.Terminate(OpBr, nil, []BlockID{mergeBlk}, "")
 	}
 
@@ -8503,7 +8539,7 @@ func (l *lowerer) emptySliceConstGlobal(n *hir.Node, raw string) bool {
 
 // sliceLitNeedsRuntimeInit reports whether n is a top-level KLet whose
 // initializer is a NON-EMPTY slice literal that cannot be folded into a fixed
-// array constant (e.g. `S []str = ['']` — a string element has no LLVM
+// array constant (e.g. `S []str = [”]` — a string element has no LLVM
 // constant fold, so fixedArrayConstGlobalType returns "").
 //
 // Such a binding must be registered as module storage AND keep its initializer
@@ -16564,7 +16600,7 @@ func (l *lowerer) lowerAsyncRun(n *hir.Node) ValueID {
 		prev := l.forceRunCall
 		l.forceRunCall = child
 		prevThread, prevTimeout := l.forceThreadRun, l.forceThreadTimeout
-			if n.Flags&hir.FlagThreadRun != 0 {
+		if n.Flags&hir.FlagThreadRun != 0 {
 			l.forceThreadRun = child
 			l.forceThreadTimeout = n.Val
 		}

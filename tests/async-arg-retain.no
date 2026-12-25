@@ -40,58 +40,51 @@ echo = (s str) (r str) {
 ; 過程形態（`co` 的目標）
 ...
 
-; out: 結果通道（呼叫方建，容量 1）
 ; v: 取首元素用的向量
-first-into = (out chan[i64], v []i64) {
+; out: 結果通道（輸出參數；本函式建立並關閉）
+first-into = (v []i64) (out chan[i64]) {
+    out = with-cap(1)
     out <- first(v)
     out.close()
 }
 
-; out: 結果通道（str 版）
 ; s: 要搬過去的字串
-echo-into = (out chan[str], s str) {
+; out: 結果通道（輸出參數；本函式建立並關閉）
+echo-into = (s str) (out chan[str]) {
+    out = with-cap(1)
     out <- echo(s)
     out.close()
 }
 
-; 從單值通道取一筆
-; ch: 已關閉的結果通道
-; r: 取到的值；一筆都沒有時回 0
-take-i64 = (ch chan[i64]) (r i64) {
-    r = 0
-    <- ch: {
-        ok -> r = it
-
-        -> {
-        }
-    }
-}
-
-; ch: 已關閉的結果通道
-; r: 取到的字串；一筆都沒有時回空字串
-take-str = (ch chan[str]) (r str) {
-    r = ''
-    <- ch: {
-        ok -> r = it
-
-        -> {
-        }
-    }
-}
+; 讀回一律內聯 `<- ch`。
+...
 
 ; 1. vec 參數在 spawn 之後只被「直接索引讀取」、從未被寫 -> 共享（retain）。
 test-vec-share = () {
     a = [7, 8, 9]
-    ch chan[i64] = with-cap(1)
+    ch chan[i64]
     awy {
-        co first-into(ch, a)
+        co {
+            ch = first-into(a)
+        }
     }
     m = a[1]: {
         ok -> it
 
         -> 0
     }
-    n = take-i64(ch)
+    n = 0
+    gotn <- ch: {
+        gotn: {
+            ok -> {
+                n = gotn
+                break
+            }
+
+            -> {
+            }
+        }
+    }
     print(n); expect: 7
     print(m); expect: 8
 }
@@ -99,12 +92,25 @@ test-vec-share = () {
 ; 2. str 參數同理：直接索引讀取 -> 共享。
 test-str-share = () {
     s = 'ABC'
-    ch chan[str] = with-cap(1)
+    ch chan[str]
     awy {
-        co echo-into(ch, s)
+        co {
+            ch = echo-into(s)
+        }
     }
     c = s[0]
-    v = take-str(ch)
+    v = ''
+    gotv <- ch: {
+        gotv: {
+            ok -> {
+                v = gotv
+                break
+            }
+
+            -> {
+            }
+        }
+    }
     print(v); expect: ABC
     print(c); expect: 65
 }
@@ -113,16 +119,29 @@ test-str-share = () {
 ;    閘門若失效（無條件 retain）這一例就會印 99。
 test-inplace-keeps-copy = () {
     a = [1, 2, 3]
-    ch chan[i64] = with-cap(1)
+    ch chan[i64]
     awy {
-        co first-into(ch, a)
+        co {
+            ch = first-into(a)
+        }
     }
     a[0]: {
         ok -> it = 99
 
         -> _
     }
-    n = take-i64(ch)
+    n = 0
+    gotn <- ch: {
+        gotn: {
+            ok -> {
+                n = gotn
+                break
+            }
+
+            -> {
+            }
+        }
+    }
     print(n); expect: 1
 }
 
@@ -131,12 +150,25 @@ test-share-loop = () {
     total = 0
     i <- [0..20): {
         a []i64 = [i, i + 1]
-        ch chan[i64] = with-cap(1)
+        ch chan[i64]
         awy {
-            co first-into(ch, a)
+            co {
+                ch = first-into(a)
+            }
         }
 
-        n = take-i64(ch)
+        n = 0
+        gotn <- ch: {
+            gotn: {
+                ok -> {
+                    n = gotn
+                    break
+                }
+
+                -> {
+                }
+            }
+        }
 
         #{overflow=wrap}
         {

@@ -43,28 +43,32 @@ mul10 = (n i64) (r i64) {
 }
 
 ; 過程：把 add1(n) 送回通道再關閉。同一個過程既能同步呼叫、也能被 co 啟動。
-; out: 結果通道（呼叫方建，容量 1）
 ; n: 來源數值
-bump-into = (out chan[i64], n i64) {
+; out: 結果通道（輸出參數；本函式建立並關閉）
+bump-into = (n i64) (out chan[i64]) {
+    out = with-cap(1)
     out <- add1(n)
     out.close()
 }
 
 ; 過程：把 mul10(n) 送回通道
-; out: 結果通道（呼叫方建，容量 1）
 ; n: 來源數值
-child-into = (out chan[i64], n i64) {
+; out: 結果通道（輸出參數；本函式建立並關閉）
+child-into = (n i64) (out chan[i64]) {
+    out = with-cap(1)
     out <- mul10(n)
     out.close()
 }
 
 ; 過程內部再 spawn 一個過程：本函式因此也被單態為 pair-into-async（傳遞性）
-; out: 結果通道（呼叫方建，容量 1）
-; n: 來源數值；送回 n + n*10
-pair-into = (out chan[i64], n i64) {
-    inner chan[i64] = with-cap(1)
+; n: 來源數值；結果通道送回 n + n*10
+pair-into = (n i64) (out chan[i64]) {
+    out = with-cap(1)
+    inner chan[i64]
     awy {
-        co child-into(inner, n)
+        co {
+            inner = child-into(n)
+        }
     }
     cv = 0
     <- inner: {
@@ -90,18 +94,8 @@ pair-into = (out chan[i64], n i64) {
     out.close()
 }
 
-; 從單值通道取一筆（生產者已 close，所以一輪 ok 後落到 nil 收尾）
-; ch: 已關閉的結果通道
-; r: 取到的值；一筆都沒有時回 0
-take1 = (ch chan[i64]) (r i64) {
-    r = 0
-    <- ch: {
-        ok -> r = it
-
-        -> {
-        }
-    }
-}
+; 讀回內聯 `<- ch`。
+...
 
 a i64
 b i64
@@ -113,19 +107,57 @@ ch2 chan[i64] = with-cap(1)
 ch3 chan[i64] = with-cap(1)
 ch4 chan[i64] = with-cap(1)
 
-bump-into(ch1, 10); 同步呼叫同一過程 -> 11
-a = take1(ch1)
+ch1 = bump-into(10); 同步呼叫同一過程 -> 11
+a = 0
+got <- ch1: {
+    got: {
+        ok -> a = got
+
+        -> {
+        }
+    }
+}
 
 awy {
-    co bump-into(ch2, 20); 單態 bump-into-async -> 21
-    co bump-into(ch3, 30); 單態 bump-into-async -> 31
+    co {
+        ch2 = bump-into(20); 單態 bump-into-async -> 21
+    }
+    co {
+        ch3 = bump-into(30); 單態 bump-into-async -> 31
+    }
 }
-b = take1(ch2)
-c = take1(ch3)
+b = 0
+got2 <- ch2: {
+    got2: {
+        ok -> b = got2
+
+        -> {
+        }
+    }
+}
+c = 0
+got3 <- ch3: {
+    got3: {
+        ok -> c = got3
+
+        -> {
+        }
+    }
+}
 
 awy {
-    co pair-into(ch4, 5); 5 + (5*10) = 55
+    co {
+        ch4 = pair-into(5); 5 + (5*10) = 55
+    }
 }
-d = take1(ch4)
+d = 0
+got4 <- ch4: {
+    got4: {
+        ok -> d = got4
+
+        -> {
+        }
+    }
+}
 
 print('a=' - a.to-str() - ' b=' - b.to-str() - ' c=' - c.to-str() - ' d=' - d.to-str())

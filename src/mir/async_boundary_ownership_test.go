@@ -252,13 +252,13 @@ main = () {
 	// payload. %task grew to 12 fields (frame/next for the coroutine scheduler,
 	// waitnext for the waiter chain, depth/pad for the nesting guard, join_top
 	// for per-task join-set frames, and deadline_ms for `coroutine(_, ms)`
-	// timeouts): 10 words plus two i32s = 80 bytes.
+	// timeouts): 11 words plus two i32s + self_ptr = 88 bytes.
 	// Pin the exact shape and the exact request so a field added without a
 	// matching re-size fails here rather than as a heap overrun at run time.
-	if !strings.Contains(ir, "%task = type { void (i8*)*, i64, i1, i1, i8*, i8*, i8*, i8*, i32, i32, i8*, i64 }") {
+	if !strings.Contains(ir, "%task = type { void (i8*)*, i64, i1, i1, i8*, i8*, i8*, i8*, i32, i32, i8*, i64, i8* }") {
 		t.Errorf("%%task does not carry the waiters/frame/next/waitnext/depth/deadline fields:\n%s", ir)
 	}
-	if !strings.Contains(ir, "@nolang_rc_alloc(i64 80)") && !strings.Contains(ir, "@malloc(i64 80)") {
+	if !strings.Contains(ir, "@nolang_rc_alloc(i64 88)") && !strings.Contains(ir, "@malloc(i64 88)") {
 		t.Errorf("task allocation is not sized for the 12-field %%task (want an 80-byte request)")
 	}
 	for _, bad := range []string{"@malloc(i64 24)", "@nolang_rc_alloc(i64 24)", "@malloc(i64 32)", "@nolang_rc_alloc(i64 32)", "@malloc(i64 48)", "@nolang_rc_alloc(i64 48)", "@malloc(i64 72)", "@nolang_rc_alloc(i64 72)"} {

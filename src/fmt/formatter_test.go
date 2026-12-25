@@ -388,7 +388,7 @@ func TestFormatBasic(t *testing.T) {
         -> {
 
             ; 部分區塊：設置對應位元
-            t0 = t0 | (1 << (n * 8))
+            t0 = t0 | 1 << (n * 8)
         }
     }
 }`,
@@ -1007,21 +1007,21 @@ aes-key-expand = (key str, ek str) {
 
         ; 讀取前一個字
         off = (i - 1) * 4
-        w = (ek[off] << 24) | (ek[off + 1] << 16) | (ek[off + 2] << 8) | ek[off + 3]
+        w = ek[off] << 24 | ek[off + 1] << 16 | ek[off + 2] << 8 | ek[off + 3]
         if i % 4 == 0 {
             rot-word(w, rw)
             sub-word(rw, sw)
             rcon-val(i / 4, rc)
-            w = (ek[(i-4) * 4] << 24) | (ek[(i-4) * 4 + 1] << 16) | (ek[(i-4) * 4 + 2] << 8) | ek[(i-4) * 4 + 3]
-            w = (w ^ sw ^ (rc << 24)) & 4294967295
+            w = ek[i-4 * 4] << 24 | ek[i-4 * 4 + 1] << 16 | ek[i-4 * 4 + 2] << 8 | ek[i-4 * 4 + 3]
+            w = (w ^ sw ^ rc << 24) & 4294967295
         } else {
-            w-prev4 = (ek[(i-4) * 4] << 24) | (ek[(i-4) * 4 + 1] << 16) | (ek[(i-4) * 4 + 2] << 8) | ek[(i-4) * 4 + 3]
+            w-prev4 = ek[i-4 * 4] << 24 | ek[i-4 * 4 + 1] << 16 | ek[i-4 * 4 + 2] << 8 | ek[i-4 * 4 + 3]
             w = (w-prev4 ^ w) & 4294967295
         }
     }
-    ek[i * 4] = (w >> 24) & 255
-    ek[i * 4 + 1] = (w >> 16) & 255
-    ek[i * 4 + 2] = (w >> 8) & 255
+    ek[i * 4] = w >> 24 & 255
+    ek[i * 4 + 1] = w >> 16 & 255
+    ek[i * 4 + 2] = w >> 8 & 255
     ek[i * 4 + 3] = w & 255
     i = i + 1
 }`),
@@ -1388,12 +1388,12 @@ sha1-block = (s str, h0 u32, h1 u32, h2 u32, h3 u32, h4 u32) {
     ; ---- 第 0-19 輪 (K = 0x5A827999 = 1518500249) ----
     ; f = (b & c) | (~b & d)
 
-    f = (b & c) | ((MASK ^ b) & d)
-    temp = ((a << 5) | (a >> 27)) & MASK
+    f = b & c | (MASK ^ b) & d
+    temp = (a << 5 | a >> 27) & MASK
     temp = (temp + f + e + 1518500249 + s[0]) & MASK
     e = d
     d = c
-    c = ((b << 30) | (b >> 2)) & MASK
+    c = (b << 30 | b >> 2) & MASK
     b = a
     a = temp
 
@@ -1401,37 +1401,37 @@ sha1-block = (s str, h0 u32, h1 u32, h2 u32, h3 u32, h4 u32) {
 
     ; w16 = rotl(w13 ^ w8 ^ w2 ^ w0, 1)
     w = s[13] ^ s[8] ^ s[2] ^ s[0]
-    w = ((w << 1) | (w >> 31)) & MASK
-    f = (b & c) | ((MASK ^ b) & d)
-    temp = ((a << 5) | (a >> 27)) & MASK
+    w = (w << 1 | w >> 31) & MASK
+    f = b & c | (MASK ^ b) & d
+    temp = (a << 5 | a >> 27) & MASK
     temp = (temp + f + e + 1518500249 + w) & MASK
     e = d
     d = c
-    c = ((b << 30) | (b >> 2)) & MASK
+    c = (b << 30 | b >> 2) & MASK
     b = a
     a = temp
 
     ; w17 = rotl(w14 ^ w9 ^ w3 ^ w1, 1)
     w = s[14] ^ s[9] ^ s[3] ^ s[1]
-    w = ((w << 1) | (w >> 31)) & MASK
-    f = (b & c) | ((MASK ^ b) & d)
-    temp = ((a << 5) | (a >> 27)) & MASK
+    w = (w << 1 | w >> 31) & MASK
+    f = b & c | (MASK ^ b) & d
+    temp = (a << 5 | a >> 27) & MASK
     temp = (temp + f + e + 1518500249 + w) & MASK
     e = d
     d = c
-    c = ((b << 30) | (b >> 2)) & MASK
+    c = (b << 30 | b >> 2) & MASK
     b = a
     a = temp
 
     ; w18 = rotl(w15 ^ w10 ^ w4 ^ w2, 1)
     w = s[15] ^ s[10] ^ s[4] ^ s[2]
-    w = ((w << 1) | (w >> 31)) & MASK
-    f = (b & c) | ((MASK ^ b) & d)
-    temp = ((a << 5) | (a >> 27)) & MASK
+    w = (w << 1 | w >> 31) & MASK
+    f = b & c | (MASK ^ b) & d
+    temp = (a << 5 | a >> 27) & MASK
     temp = (temp + f + e + 1518500249 + w) & MASK
     e = d
     d = c
-    c = ((b << 30) | (b >> 2)) & MASK
+    c = (b << 30 | b >> 2) & MASK
     b = a
     a = temp
 
@@ -1556,12 +1556,12 @@ sha512-block = (s str, h0 u64, h1 u64, h2 u64, h3 u64, h4 u64, h5 u64, h6 u64, h
     h = h7
 
     ; 第 0 輪 (K0 = 0x428A2F98D728AE22)
-    S1 = ((e >> 14) | (e << 50))
-    S1 = S1 ^ ((e >> 18) | (e << 46)) ^ ((e >> 41) | (e << 23))
-    Ch = (e & f) ^ ((MASK64 ^ e) & g)
-    S0 = ((a >> 28) | (a << 36))
-    S0 = S0 ^ ((a >> 34) | (a << 30)) ^ ((a >> 39) | (a << 25))
-    Maj = (a & b) ^ (a & c) ^ (b & c)
+    S1 = e >> 14 | e << 50
+    S1 = S1 ^ (e >> 18 | e << 46) ^ (e >> 41 | e << 23)
+    Ch = e & f ^ (MASK64 ^ e) & g
+    S0 = a >> 28 | a << 36
+    S0 = S0 ^ (a >> 34 | a << 30) ^ (a >> 39 | a << 25)
+    Maj = a & b ^ a & c ^ b & c
     T1 = h + S1 + Ch + 4794697086780616226 + s[0]
     T2 = S0 + Maj
     h = g
@@ -1574,12 +1574,12 @@ sha512-block = (s str, h0 u64, h1 u64, h2 u64, h3 u64, h4 u64, h5 u64, h6 u64, h
     a = T1 + T2
 
     ; 第 1 輪 (K1 = 0x7137449123EF65CD)
-    S1 = ((e >> 14) | (e << 50))
-    S1 = S1 ^ ((e >> 18) | (e << 46)) ^ ((e >> 41) | (e << 23))
-    Ch = (e & f) ^ ((MASK64 ^ e) & g)
-    S0 = ((a >> 28) | (a << 36))
-    S0 = S0 ^ ((a >> 34) | (a << 30)) ^ ((a >> 39) | (a << 25))
-    Maj = (a & b) ^ (a & c) ^ (b & c)
+    S1 = e >> 14 | e << 50
+    S1 = S1 ^ (e >> 18 | e << 46) ^ (e >> 41 | e << 23)
+    Ch = e & f ^ (MASK64 ^ e) & g
+    S0 = a >> 28 | a << 36
+    S0 = S0 ^ (a >> 34 | a << 30) ^ (a >> 39 | a << 25)
+    Maj = a & b ^ a & c ^ b & c
     T1 = h + S1 + Ch + 8158064640168781261 + s[1]
     T2 = S0 + Maj
     h = g

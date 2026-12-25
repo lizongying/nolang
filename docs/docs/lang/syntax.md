@@ -2123,14 +2123,17 @@ Nolang 只有一種表面並發語法：`awy { ... }` 協程組，組內用 `co`
 
 ```no
 ; 過程：只寫通道，沒有宣告回傳值
-produce = (ch chan[i64], v i64) {
+produce = (v i64) (ch chan[i64]) {
+    ch = with-cap(1)
     ch <- v
     ch.close()
 }
 
 ch chan[i64] = with-cap(2)
 awy {
-    co produce(ch, 1)          ; ① 過程 spawn：co f(args)
+    co {
+        ch = produce(1)        ; ① 單條賦值的 co 塊：分叉 + 結果寫回
+    }
     co {                       ; ② 閉包 spawn：co { ... }
         ch <- 2
         ch.close()
@@ -2142,6 +2145,51 @@ i <- ch: {
 }
 print(sum.to-str())            ; => 3
 ```
+
+#### ⓪ 單條賦值的 `co { }`：分叉 + 結果寫回
+
+```no
+ag-echo-into = (s str) (ch chan[str]) {
+    ch = with-cap(1)
+    ch <- s
+    ch.close()
+}
+
+ca chan[str] = with-cap(1)
+awy {
+    co {
+        ca = ag-echo-into(a)
+    }
+    co {
+        cb = ag-echo-into(b)
+    }
+}
+print(take-str(ca))
+```
+
+規則（2026-12-24）：
+
+- 塊內**恰好一條** `x = f(...)`（右值是直接呼叫）時，`f(...)` 被啟動為一個
+  **新的協程任務**，當前協程繼續執行；任務完成後，結果在組尾（或依賴屏障的
+  await 點）寫回 `x`。`awy` 退出前會 join，所以離開組時 `x` 已就緒。
+- 兩個相鄰的這種 `co` 塊會真正並發；中間出現普通語句時，該語句是屏障：
+  先等在飛任務落地，再執行它。
+- 這**不是** `x = f(...)` 的語法糖：後者是同一條協程鏈內的呼叫；前者多了
+  協程創建、join 與寫回三個調度點。
+- 右值不是呼叫、塊內多條語句、引用 `it`（`it.id()` / `it.cancelled()` 只在
+  塊內有定義）、或塊內是多目標賦值時，仍按普通 spawn 過程處理。
+- 只支援單個顯式結果；多個結果請用結構體打包。
+- 控制流臂（迴圈 / `if` / `match` 內）的寫回暫未支援（走 join-set，無靜態
+  寫回點）。
+
+通道參數的分組是硬性規則：輸入參數位只讀，`ch <- v`、`<- ch`、`ch.close()`
+都會改變通道狀態，必須把該通道放進第二個括號（輸出參數）；需要多個任務共享
+同一條通道時，用模組私有全局或由調用方內聯接收。`no vet` 會以 `inparmut`
+診斷報錯。
+
+輸出通道建議寫成輸出參數（如 `ag-echo-into`），這樣 `co { ca = f(a) }` 的
+寫回目標與 `f` 的結果型別自然對上；`ca = f(a)` 的普通呼叫形態（C）同樣可用，
+由無色 async 推断決定是否以任務執行。
 
 #### ① 過程 spawn：`co f(args)`
 

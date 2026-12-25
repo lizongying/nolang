@@ -120,6 +120,8 @@ func ASTToHIRWithMap(prog *Program) (*hir.Package, map[Node]int32) {
 	// `co` is only legal inside `awy { ... }` (parser enforces this), so there
 	// is no group-external inline-await path any more.
 	pkg.GoSpawns = c.goSpawns
+	pkg.CoAssign = c.coAssign
+	pkg.MethodCallees = c.methodCallees
 	hir.MonomorphizeGo(pkg)
 	// Record the owning module of every top-level free function so backends
 	// can validate module-qualified bare-name resolution (see
@@ -162,6 +164,12 @@ type hirConv struct {
 	// CoExpression nodes, so ASTToHIRWithMap can hand them to the
 	// monomorphization pass via hir.Package.GoSpawns.
 	goSpawns []int32
+	// coAssign maps a `co { x = f(...) }` call id to x, so the group pass writes
+	// the awaited result back after the task completes.
+	coAssign map[int32]string
+	// methodCallees records the static receiver type of `recv.m(...)` calls so
+	// async coloring can key on `Type.m` instead of a unique-base heuristic.
+	methodCallees map[int32]hir.MethodRef
 	// coSeq numbers the synthesized functions behind `co { ... }` (__co0,
 	// __co1, ...). One lowering pass covers the whole merged program, so the
 	// counter alone is enough to keep the names unique.
@@ -1367,6 +1375,14 @@ func (c *hirConv) exprNode(e Expression) int32 {
 		// coClosure).
 		var callID int32
 		if fl, ok := e.Call.(*FunctionLiteral); ok {
+			if id, target, ok := c.coAssignForm(fl, line, col); ok {
+				if c.coAssign == nil {
+					c.coAssign = map[int32]string{}
+				}
+				c.coAssign[id] = target
+				c.goSpawns = append(c.goSpawns, id)
+				return id
+			}
 			callID = c.coClosure(fl, line, col)
 		} else {
 			callID = c.expr(e.Call)
@@ -1563,7 +1579,19 @@ func (c *hirConv) exprNode(e Expression) int32 {
 		if c.sem != nil && c.sem.CalleeOf(e) == CalleeModuleFn {
 			flags |= hir.FlagQualifiedCall
 		}
-		return c.b.Add(hir.Node{Kind: hir.KCall, First: c.kids(nodes), Line: line, Col: col, S2: file, Flags: flags})
+		callID := c.b.Add(hir.Node{Kind: hir.KCall, First: c.kids(nodes), Line: line, Col: col, S2: file, Flags: flags})
+		// Record the receiver's static type for METHOD calls. This is the only
+		// place with AST + sem side tables at hand; MonomorphizeGo later uses it
+		// to pick `Type.m` when the bare method name is ambiguous.
+		if dot, ok := e.Function.(*DotExpression); ok && dot != nil && dot.Property != "" {
+			if rt := c.receiverStaticType(dot.Receiver); rt != "" {
+				if c.methodCallees == nil {
+					c.methodCallees = map[int32]hir.MethodRef{}
+				}
+				c.methodCallees[callID] = hir.MethodRef{Type: rt, Method: dot.Property}
+			}
+		}
+		return callID
 
 	case *DotExpression:
 		return c.b.Add(hir.Node{
@@ -2352,4 +2380,67 @@ func isNil(v interface{}) bool {
 		return rv.IsNil()
 	}
 	return false
+}
+
+// coAssignForm recognizes the "fork + write-back" closure shape:
+//
+//	co { x = f(...) }
+//
+// with EXACTLY one assignment statement whose right-hand side is a direct call.
+// The call is lowered in the ENCLOSING function (so x and the arguments resolve
+// to the outer bindings) and registered as a normal spawn; DesugarAsyncGroups
+// then emits `x = <await handle>` at the group tail. This is deliberately not
+// sugar for `x = f(...)`: the call runs in a NEW coroutine, the parent keeps
+// running, and the assignment happens when the task completes (the group tail
+// joins first, so x is ready after `awy`).
+//
+// Everything else (multi-statement blocks, non-call right-hand sides, `it.*`,
+// multi-target assignments) keeps the closure-spawn path.
+func (c *hirConv) coAssignForm(fl *FunctionLiteral, line, col int32) (int32, string, bool) {
+	if fl == nil || fl.Body == nil || len(fl.Body.Statements) != 1 {
+		return hir.NoID, "", false
+	}
+	ls, ok := fl.Body.Statements[0].(*LetStatement)
+	if !ok || ls.Name == nil || ls.Name.Value == "" || ls.Value == nil {
+		return hir.NoID, "", false
+	}
+	if _, ok := ls.Value.(*CallExpression); !ok {
+		return hir.NoID, "", false
+	}
+	if tohirReferencesIdent(ls.Value, "it") {
+		return hir.NoID, "", false
+	}
+	return c.expr(ls.Value), ls.Name.Value, true
+}
+
+// tohirReferencesIdent reports whether an expression mentions name anywhere in
+// its subtree (used to keep it.id()/it.cancelled() inside their co block).
+func tohirReferencesIdent(e Expression, name string) bool {
+	found := false
+	walkValue(reflect.ValueOf(e), func(n Node) {
+		if id, ok := n.(*Identifier); ok && id.Value == name {
+			found = true
+		}
+	}, map[Node]bool{})
+	return found
+}
+
+// receiverStaticType resolves the declared/inferred type of a method receiver
+// when it is a plain identifier or `self`. Field/index/call receivers are left
+// unresolved; MonomorphizeGo then falls back to the unique-base heuristic.
+func (c *hirConv) receiverStaticType(e Expression) string {
+	switch x := e.(type) {
+	case *Identifier:
+		if x.Value == "self" && c.curSelfType != "" {
+			return c.curSelfType
+		}
+		if c.sem != nil {
+			if ts, ok := c.sem.FuncVarType(c.curFunc, x.Value); ok && ts != "" {
+				return ts
+			}
+		}
+	case *GroupedExpression:
+		return c.receiverStaticType(x.Expression)
+	}
+	return ""
 }

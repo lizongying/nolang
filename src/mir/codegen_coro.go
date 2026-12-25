@@ -76,10 +76,55 @@ func (c *codegen) emitCoroPrologue(f *Function) {
 	fmt.Fprintf(c.sb, "  %s = getelementptr %%%s, %%%s* %s, i32 0, i32 0\n",
 		"%cs.statep", ci.FrameName, ci.FrameName, c.coroFrameReg)
 	c.coroStateReg = "%cs.statep"
-	// The result pointer: the spawn site put it in the args struct's field 0,
-	// and emitReturn writes it back through paramPtr exactly as for a normal
-	// out-param.
-	if len(f.ResultParams) > 0 {
+	// Out-params. A METHOD's self is borrowed from the caller (task.self_ptr,
+	// field 12) and mutated in place; its explicit result comes from the args
+	// struct field 0. A free function keeps the old single-result mapping.
+	if f.IsMethod && len(f.ResultParams) > 0 {
+		selfVal := f.ResultParams[0]
+		selfLT, _ := c.ptypeIn(f.ID, selfVal)
+		if selfLT == "" || selfLT == "void" {
+			selfLT = "i64"
+		}
+		c.loadSeq++
+		sg := fmt.Sprintf("%%cs.selfg.%d", c.loadSeq)
+		fmt.Fprintf(c.sb, "  %s = getelementptr inbounds %%task, %%task* %%task_ptr, i32 0, i32 12\n", sg)
+		c.loadSeq++
+		sp := fmt.Sprintf("%%cs.selfp.%d", c.loadSeq)
+		fmt.Fprintf(c.sb, "  %s = load i8*, i8** %s\n", sp, sg)
+		selfReg := "%cs.self.t"
+		fmt.Fprintf(c.sb, "  %s = bitcast i8* %s to %s*\n", selfReg, sp, selfLT)
+		c.paramPtr[selfVal] = selfReg
+		c.valSlot[selfVal] = selfReg
+
+		if len(f.ResultParams) > 1 {
+			resVal := f.ResultParams[1]
+			resLT, _ := c.ptypeIn(f.ID, resVal)
+			if resLT == "" || resLT == "void" {
+				resLT = "i64"
+			}
+			c.loadSeq++
+			dg := fmt.Sprintf("%%cs.rdg.%d", c.loadSeq)
+			fmt.Fprintf(c.sb, "  %s = getelementptr inbounds %%task, %%task* %%task_ptr, i32 0, i32 1\n", dg)
+			c.loadSeq++
+			di := fmt.Sprintf("%%cs.rd.%d", c.loadSeq)
+			fmt.Fprintf(c.sb, "  %s = load i64, i64* %s\n", di, dg)
+			c.loadSeq++
+			dp := fmt.Sprintf("%%cs.rdp.%d", c.loadSeq)
+			fmt.Fprintf(c.sb, "  %s = inttoptr i64 %s to i8*\n", dp, di)
+			c.loadSeq++
+			at := fmt.Sprintf("%%cs.rat.%d", c.loadSeq)
+			fmt.Fprintf(c.sb, "  %s = bitcast i8* %s to { i8* }*\n", at, dp)
+			c.loadSeq++
+			pg := fmt.Sprintf("%%cs.rpg.%d", c.loadSeq)
+			fmt.Fprintf(c.sb, "  %s = getelementptr inbounds { i8* }, { i8* }* %s, i32 0, i32 0\n", pg, at)
+			c.loadSeq++
+			rp := fmt.Sprintf("%%cs.rp.%d", c.loadSeq)
+			fmt.Fprintf(c.sb, "  %s = load i8*, i8** %s\n", rp, pg)
+			resReg := "%cs.res.t"
+			fmt.Fprintf(c.sb, "  %s = bitcast i8* %s to %s*\n", resReg, rp, resLT)
+			c.paramPtr[resVal] = resReg
+		}
+	} else if len(f.ResultParams) > 0 {
 		resLT, _ := c.ptypeIn(f.ID, f.ResultParams[0])
 		if resLT == "" || resLT == "void" {
 			resLT = "i64"
@@ -106,12 +151,6 @@ func (c *codegen) emitCoroPrologue(f *Function) {
 		fmt.Fprintf(c.sb, "  %s = bitcast i8* %s to %s*\n", resReg, rp, resLT)
 		for _, rp2 := range f.ResultParams {
 			c.paramPtr[rp2] = resReg
-		}
-		// A method's `self` IS its first result param: it keeps aliasing the
-		// result buffer so in-body mutations propagate, exactly like the
-		// non-coroutine path aliases it to the caller's out-pointer.
-		if f.IsMethod && len(f.ResultParams) > 0 {
-			c.valSlot[f.ResultParams[0]] = resReg
 		}
 	}
 }
@@ -383,11 +422,45 @@ func (c *codegen) emitCoroRun(f *Function, inst *Inst, cid FuncID, cf *Function)
 		argParams = append(argParams, p)
 	}
 	argKinds, argElems, argKeys := c.asyncArgKinds(cid, cf)
+	// A method's receiver is borrowed (task.self_ptr) and mutated in place; the
+	// async result is the first EXPLICIT result, not self. Mirrors packAsyncArgs.
+	isMethod := cf.IsMethod && len(cf.ResultParams) > 0
 	resLT := "i64"
-	if len(cf.ResultParams) > 0 {
+	if isMethod {
+		if len(cf.ResultParams) > 2 {
+			return c.failAbort(inst, codegenTraceID,
+				"async method %s has %d explicit results; bundle them into one struct", cf.Name, len(cf.ResultParams)-1)
+		}
+		if len(cf.ResultParams) == 2 {
+			if lt, _ := c.ptypeIn(cid, cf.ResultParams[1]); lt != "" {
+				resLT = lt
+			}
+		}
+	} else if len(cf.ResultParams) > 0 {
 		if lt, _ := c.ptypeIn(cid, cf.ResultParams[0]); lt != "" {
 			resLT = lt
 		}
+	}
+	// Receiver lvalue address (caller storage). A plain writable local uses its
+	// slot; a projection (`pool[i].tls`) is addressed through lvalueAddrOf so
+	// the task mutates the real storage instead of a by-value field copy.
+	selfPtr := ""
+	if isMethod {
+		if len(inst.Args) == 0 {
+			return c.failAbort(inst, codegenTraceID, "async method %s: missing receiver", cf.Name)
+		}
+		selfLT, _ := c.ptypeIn(cid, cf.ResultParams[0])
+		recvSlot := c.valSlot[inst.Args[0]]
+		if p, _, projected := c.lvalueAddrOf(inst.Args[0], inst); projected && p != "" {
+			recvSlot = p
+		}
+		if recvSlot == "" {
+			return c.failAbort(inst, codegenTraceID,
+				"async method %s: receiver must be a writable local or an addressable projection, not a temporary", cf.Name)
+		}
+		c.loadSeq++
+		selfPtr = fmt.Sprintf("%%cr.self.%d", c.loadSeq)
+		fmt.Fprintf(c.sb, "  %s = bitcast %s* %s to i8*\n", selfPtr, selfLT, recvSlot)
 	}
 
 	// 1. result buffer (heap), zero-initialized so an owned payload slot is valid.
@@ -418,7 +491,7 @@ func (c *codegen) emitCoroRun(f *Function, inst *Inst, cid FuncID, cf *Function)
 	argsI64 := fmt.Sprintf("%%cr.argsi64.%d", c.loadSeq)
 	fmt.Fprintf(c.sb, "  %s = ptrtoint i8* %s to i64\n", argsI64, argsStruct)
 
-	// 3. task (80 bytes: resume_fn, data, done, cancelled, waiters, frame,
+	// 3. task (88 bytes: resume_fn, data, done, cancelled, waiters, frame,
 	// next, waitnext, depth, pad, join_top, deadline_ms). depth inherits from @nolang_current_task —
 	// a recursively spawning coroutine must abort before it allocates another
 	// frame, not after it has exhausted the heap.
@@ -426,7 +499,7 @@ func (c *codegen) emitCoroRun(f *Function, inst *Inst, cid FuncID, cf *Function)
 	depthVal := c.emitSpawnDepthCheck()
 	c.loadSeq++
 	taskBuf := fmt.Sprintf("%%cr.task.%d", c.loadSeq)
-	c.sb.WriteString("  " + taskBuf + " = call i8* @nolang_rc_alloc(i64 80)\n")
+	c.sb.WriteString("  " + taskBuf + " = call i8* @nolang_rc_alloc(i64 88)\n")
 	c.loadSeq++
 	taskT := fmt.Sprintf("%%cr.task.t.%d", c.loadSeq)
 	fmt.Fprintf(c.sb, "  %s = bitcast i8* %s to %%task*\n", taskT, taskBuf)
@@ -496,10 +569,28 @@ func (c *codegen) emitCoroRun(f *Function, inst *Inst, cid FuncID, cf *Function)
 	dlg := fmt.Sprintf("%%cr.fdl.%d", c.loadSeq)
 	fmt.Fprintf(c.sb, "  %s = getelementptr inbounds %%task, %%task* %s, i32 0, i32 11\n", dlg, taskT)
 	fmt.Fprintf(c.sb, "  store i64 0, i64* %s\n", dlg)
+	// field 12 = self_ptr: borrowed receiver for an async method call (null for
+	// a free function). The caller owns it; task_retire never frees it.
+	c.loadSeq++
+	spg := fmt.Sprintf("%%cr.fself.%d", c.loadSeq)
+	fmt.Fprintf(c.sb, "  %s = getelementptr inbounds %%task, %%task* %s, i32 0, i32 12\n", spg, taskT)
+	if isMethod {
+		fmt.Fprintf(c.sb, "  store i8* %s, i8** %s\n", selfPtr, spg)
+	} else {
+		fmt.Fprintf(c.sb, "  store i8* null, i8** %s\n", spg)
+	}
 
 	// 5. parameter slots. The deep-copy protocol is the same one emitAsyncRun
 	// applies to its per-argument heap buffers; only the destination changed.
-	for i, av := range inst.Args {
+	recvSkip := 0
+	if isMethod {
+		recvSkip = 1
+	}
+	for ai, av := range inst.Args {
+		if ai < recvSkip {
+			continue
+		}
+		i := ai - recvSkip
 		if i >= len(argParams) {
 			break
 		}

@@ -53,114 +53,148 @@ echo-holder = (h holder) (r str) {
 ; 過程形態（`co` 的目標）
 ...
 
-; out: 結果通道（呼叫方建，容量 1）
 ; s: 要搬過去的字串
-echo-into = (out chan[str], s str) {
+; out: 結果通道（輸出參數；本函式建立並關閉）
+echo-into = (s str) (out chan[str]) {
+    out = with-cap(1)
     out <- echo(s)
     out.close()
 }
 
-; out: 結果通道
 ; v: 取首元素用的向量
-first-into = (out chan[i64], v []i64) {
+; out: 結果通道（輸出參數；本函式建立並關閉）
+first-into = (v []i64) (out chan[i64]) {
+    out = with-cap(1)
     out <- first(v)
     out.close()
 }
 
-; out: 結果通道（str 版）
 ; h: 內聯持有 str 的結構體
-echo-holder-into = (out chan[str], h holder) {
+; out: 結果通道（輸出參數；本函式建立並關閉）
+echo-holder-into = (h holder) (out chan[str]) {
+    out = with-cap(1)
     out <- echo-holder(h)
     out.close()
 }
 
-; 從單值通道取一筆
-; ch: 已關閉的結果通道
-; r: 取到的值；一筆都沒有時回 0
-take-i64 = (ch chan[i64]) (r i64) {
-    r = 0
-    <- ch: {
-        ok -> r = it
-
-        -> {
-        }
-    }
-}
-
-; ch: 已關閉的結果通道
-; r: 取到的字串；一筆都沒有時回空字串
-take-str = (ch chan[str]) (r str) {
-    r = ''
-    <- ch: {
-        ok -> r = it
-
-        -> {
-        }
-    }
-}
+; 讀回一律內聯 `<- ch`（接收會消費通道狀態，不能把通道當輸入參數）。
+...
 
 ; 1. str 參數在 spawn 之後已死 -> 轉移。任務必須讀到完整內容，
 ;    而且呼叫端不得再釋放它（否則就是 double free）。
 test-str-move = () {
-    ch chan[str] = with-cap(1)
+    ch chan[str]
     s = 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA'
     awy {
-        co echo-into(ch, s)
+        co {
+            ch = echo-into(s)
+        }
     }
-    v = take-str(ch)
+    v = ''
+    <- ch: {
+        ok -> v = it
+
+        -> {
+        }
+    }
     print(v); expect: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
 }
 
 ; 2. 同一個形狀，但字串夠大：double free 在大塊上比較容易被配置器抓到。
 ;    印長度而不是內容，只是為了讓 expect 短一點——轉移後長度必須原樣送達。
 test-str-move-large = () {
-    ch chan[str] = with-cap(1)
+    ch chan[str]
     s = 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA'
     awy {
-        co echo-into(ch, s)
+        co {
+            ch = echo-into(s)
+        }
     }
-    v = take-str(ch)
+    v = ''
+    <- ch: {
+        ok -> v = it
+
+        -> {
+        }
+    }
     print(v.len()); expect: 100
 }
 
 ; 3. []i64 參數已死 -> 轉移（元素指標走另一條克隆 helper）。
 test-vec-move = () {
-    ch chan[i64] = with-cap(1)
+    ch chan[i64]
     a = [7, 8, 9]
     awy {
-        co first-into(ch, a)
+        co {
+            ch = first-into(a)
+        }
     }
-    n = take-i64(ch)
+    n = 0
+    <- ch: {
+        ok -> n = it
+
+        -> {
+        }
+    }
     print(n); expect: 7
 }
 
 ; 4. struct 參數已死 -> 轉移。struct 的深拷貝是「ptr 欄位遞迴 + 內聯葉子」
 ;    兩段走訪，轉移則整段省掉，改由 wrapper 的遞迴解構子釋放。
 test-struct-move = () {
-    ch chan[str] = with-cap(1)
+    ch chan[str]
     h = holder{
         s: 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA'
     }
     awy {
-        co echo-holder-into(ch, h)
+        co {
+            ch = echo-holder-into(h)
+        }
     }
-    v = take-str(ch)
+    v = ''
+    <- ch: {
+        ok -> v = it
+
+        -> {
+        }
+    }
     print(v); expect: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
 }
 
 ; 5. 一次 spawn 兩個已死參數（str + vec）都走轉移，且互不干擾。
 ;    （`co` 必須獨立成句：結果一律由組外的通道讀回，不能直接作為 print 引數。）
 test-two-moves = () {
-    cs chan[str] = with-cap(1)
-    cn chan[i64] = with-cap(1)
+    cs chan[str]
+    cn chan[i64]
     s = 'hello'
     a = [42]
     awy {
-        co echo-into(cs, s)
-        co first-into(cn, a)
+        co {
+            cs = echo-into(s)
+        }
+        co {
+            cn = first-into(a)
+        }
     }
-    v1 = take-str(cs)
-    v2 = take-i64(cn)
+    v1 = ''
+    <- cs: {
+        ok -> v1 = it
+
+        -> {
+        }
+    }
+    v2 = 0
+    got <- cn: {
+        got: {
+            ok -> {
+                v2 = got
+                break
+            }
+
+            -> {
+            }
+        }
+    }
     print(v1); expect: hello
     print(v2); expect: 42
 }
@@ -168,39 +202,63 @@ test-two-moves = () {
 ; 6. 反向（防止過度修正）：參數在 spawn 之後仍被**讀取** -> 必須維持深拷貝。
 ;    這裡若改成轉移，任務就會在呼叫端釋放之後才讀，印出垃圾。
 test-str-live-copy = () {
-    ch chan[str] = with-cap(1)
+    ch chan[str]
     s = 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA'
     awy {
-        co echo-into(ch, s)
+        co {
+            ch = echo-into(s)
+        }
     }
     print(s); expect: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
-    v = take-str(ch)
+    v = ''
+    <- ch: {
+        ok -> v = it
+
+        -> {
+        }
+    }
     print(v); expect: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
 }
 
 ; 7. 反向：§2.3.2 的重賦值形狀（重賦值會釋放舊 buffer）-> 必須維持深拷貝。
 test-arg-reassign = () {
-    ch chan[str] = with-cap(1)
+    ch chan[str]
     s = 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA'
     awy {
-        co echo-into(ch, s)
+        co {
+            ch = echo-into(s)
+        }
     }
     s = 'BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB'
-    v = take-str(ch)
+    v = ''
+    <- ch: {
+        ok -> v = it
+
+        -> {
+        }
+    }
     print(v); expect: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
 }
 
 ; 8. 反向：struct 參數在 spawn 之後仍被讀取 -> 必須維持深拷貝。
 test-struct-live-copy = () {
-    ch chan[str] = with-cap(1)
+    ch chan[str]
     h = holder{
         s: 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA'
     }
     awy {
-        co echo-holder-into(ch, h)
+        co {
+            ch = echo-holder-into(h)
+        }
     }
     print(h.s); expect: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
-    v = take-str(ch)
+    v = ''
+    <- ch: {
+        ok -> v = it
+
+        -> {
+        }
+    }
     print(v); expect: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
 }
 
@@ -209,17 +267,25 @@ test-struct-live-copy = () {
 ;    這同時是 §4.2(b)「無條件 retain」的守門員：retain 會共用 buffer ⇒ 這例會印 99。
 ;    ⚠️ 第 6–8 例（重賦值／讀取）兩種做法都得到舊值，無法區分；只有**原位寫入**會分歧。
 test-arg-inplace-mutation = () {
-    ch chan[i64] = with-cap(1)
+    ch chan[i64]
     a = [1, 2, 3]
     awy {
-        co first-into(ch, a)
+        co {
+            ch = first-into(a)
+        }
     }
     a[0]: {
         ok -> it = 99
 
         -> _
     }
-    n = take-i64(ch)
+    n = 0
+    <- ch: {
+        ok -> n = it
+
+        -> {
+        }
+    }
     print(n); expect: 1
 }
 

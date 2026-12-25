@@ -403,3 +403,53 @@ func TestGroupKillSwitch(t *testing.T) {
 `
 	wantShape(t, shapeOf(t, hirOf(t, src), "main"), "expr-stmt")
 }
+
+// TestMethodColoringUsesReceiverType pins the type-directed resolution: two
+// types share the bare method name `run`, only box.run suspends. The color key
+// must be `box.run` (not the unique-base fallback, which is ambiguous here), so
+// only box.run is cloned; other.run stays a plain call.
+func TestMethodColoringUsesReceiverType(t *testing.T) {
+	src := `box {
+    n i64
+}
+
+other {
+    n i64
+}
+
+box.run = (k i64) (self) {
+    async-yield()
+    .n = k
+}
+
+other.run = (k i64) (self) {
+    .n = k
+}
+
+step = () {
+    b box
+    o other
+    b.run(1)
+    o.run(1)
+}
+
+main = () {
+    awy {
+        co step()
+    }
+}
+`
+	pkg := hirOf(t, src)
+	funcs := map[string]bool{}
+	for _, id := range pkg.Top {
+		if n := pkg.Node(id); n != nil && n.Kind == hir.KFuncDef {
+			funcs[pkg.Str(n.S)] = true
+		}
+	}
+	if !funcs["box.run-async"] {
+		t.Fatalf("box.run-async missing; funcs=%v", funcs)
+	}
+	if funcs["other.run-async"] {
+		t.Fatalf("other.run-async should not be cloned; funcs=%v", funcs)
+	}
+}

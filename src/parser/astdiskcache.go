@@ -497,7 +497,7 @@ import (
 // 2026-12-23.3：`awy { ... }: { ... }` 解析为带 Body.IsAwaitGroup 的
 // `*BlockMatchStatement`（旧 blob 会解成 awy 块 + 独立 match 两条语句）；
 // 同时避开 HIRVersion `2026-12-23.2`，保持 AST/HIR 两条版本轴独立。
-const ASTVersion = "2026-12-23.3"
+const ASTVersion = "2026-12-24.2"
 
 // UserASTCache is Tier 1 of the incremental-build AST cache: an on-disk,
 // content-addressed store of parsed user-module Programs. It is independent

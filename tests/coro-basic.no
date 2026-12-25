@@ -30,38 +30,36 @@ add = (a i64, b i64) (r i64) {
     }
 }
 
-; 送回一个值并关闭通道。`co` 只启动过程、不产生值，结果一律走通道，
-; 所以每个测试自带一条容量 1 的通道，一个生产者一条（close 只由它做）。
-; ch: 结果通道（调用方建，容量 1）
-; v: 要送回的值
-put1 = (ch chan[i64], v i64) {
-    ch <- v
-    ch.close()
-}
-
 ; 恒等过程：只用来产生一个「一定会跑完」的子任务
-; ch: 结果通道
 ; n: 任意整数
-ident-into = (ch chan[i64], n i64) {
-    put1(ch, n)
+; ch: 结果通道（输出参数；本函数建立并关闭）
+ident-into = (n i64) (ch chan[i64]) {
+    ch = with-cap(1)
+    ch <- n
+    ch.close()
 }
 
 ; 让出一次再送回：恢复后才产生结果
 ; n: 输入
-; r: 2 * n（借 add 拼出）
-after-yield-into = (ch chan[i64], n i64) {
+; ch: 结果通道（输出参数）；值为 2 * n（借 add 拼出）
+after-yield-into = (n i64) (ch chan[i64]) {
+    ch = with-cap(1)
     async-yield()
-    put1(ch, add(n, n))
+    ch <- add(n, n)
+    ch.close()
 }
 
 ; 跨挂起点的局部变量：x 在 await 之前落地，await 之后还要读
 ; n: 输入值（本档传 7）
 ; 送回 n + 2（= x + y，y 来自子任务）
-keep-local-into = (ch chan[i64], n i64) {
+keep-local-into = (n i64) (ch chan[i64]) {
+    ch = with-cap(1)
     x = n
-    inner chan[i64] = with-cap(1)
+    inner chan[i64]
     awy {
-        co ident-into(inner, 2)
+        co {
+            inner = ident-into(2)
+        }
     }
     y = 0
     <- inner: {
@@ -70,28 +68,37 @@ keep-local-into = (ch chan[i64], n i64) {
         -> {
         }
     }
-    put1(ch, add(x, y))
+    ch <- add(x, y)
+    ch.close()
 }
 
 ; 恢复后重新绑定「当前任务」：`async.cancelled()` 读的是 @nolang_current_task，
 ; 挂起时它指向别人，恢复时必须换回来
 ; n: 正常返回的输入值
 ; 未取消时送回 n；若取消状态读错则送回 999
-after-yield-cancel-into = (ch chan[i64], n i64) {
+after-yield-cancel-into = (n i64) (ch chan[i64]) {
+    ch = with-cap(1)
     async-yield()
     c = async.cancelled()
     {
-        c -> put1(ch, 999)
+        c -> {
+            ch <- 999
+        }
 
-        -> put1(ch, n)
+        -> {
+            ch <- n
+        }
     }
+    ch.close()
 }
 
 ; ① 最简 await：单个 spawn，组尾 await，结果经通道回传
 t-await = () {
-    ch chan[i64] = with-cap(1)
+    ch chan[i64]
     awy {
-        co ident-into(ch, 42)
+        co {
+            ch = ident-into(42)
+        }
     }
     r = 0
     <- ch: {
@@ -105,9 +112,11 @@ t-await = () {
 
 ; ② 协程内让出后恢复，且恢复后继续执行到 return
 t-yield-resume = () {
-    ch chan[i64] = with-cap(1)
+    ch chan[i64]
     awy {
-        co after-yield-into(ch, 5)
+        co {
+            ch = after-yield-into(5)
+        }
     }
     r = 0
     <- ch: {
@@ -121,9 +130,11 @@ t-yield-resume = () {
 
 ; ③ 跨挂起点保值的局部变量
 t-local-across-await = () {
-    ch chan[i64] = with-cap(1)
+    ch chan[i64]
     awy {
-        co keep-local-into(ch, 7)
+        co {
+            ch = keep-local-into(7)
+        }
     }
     r = 0
     <- ch: {
@@ -137,11 +148,15 @@ t-local-across-await = () {
 
 ; ④ 双实例帧隔离：同一个 after-yield 克隆跑两份任务
 t-two-instances = () {
-    ca chan[i64] = with-cap(1)
-    cb chan[i64] = with-cap(1)
+    ca chan[i64]
+    cb chan[i64]
     awy {
-        co after-yield-into(ca, 3)
-        co after-yield-into(cb, 4)
+        co {
+            ca = after-yield-into(3)
+        }
+        co {
+            cb = after-yield-into(4)
+        }
     }
     p = 0
     <- ca: {
@@ -164,13 +179,17 @@ t-two-instances = () {
 
 ; ⑤ 同一协程体内两个 awy 组先后 await（帧在同一次运行里复用）
 t-two-groups = () {
-    ca chan[i64] = with-cap(1)
-    cb chan[i64] = with-cap(1)
+    ca chan[i64]
+    cb chan[i64]
     awy {
-        co ident-into(ca, 3)
+        co {
+            ca = ident-into(3)
+        }
     }
     awy {
-        co ident-into(cb, 4)
+        co {
+            cb = ident-into(4)
+        }
     }
     a = 0
     <- ca: {
@@ -191,9 +210,11 @@ t-two-groups = () {
 
 ; ⑥ await 之后再做一次同步调用（恢复后栈上状态可用）
 t-after-await-call = () {
-    ch chan[i64] = with-cap(1)
+    ch chan[i64]
     awy {
-        co ident-into(ch, 20)
+        co {
+            ch = ident-into(20)
+        }
     }
     r = 0
     <- ch: {
@@ -208,11 +229,15 @@ t-after-await-call = () {
 
 ; ⑦ 恢复后 @nolang_current_task 被重新绑定（两个实例各自读到自己的状态）
 t-cancelled-after-resume = () {
-    ca chan[i64] = with-cap(1)
-    cb chan[i64] = with-cap(1)
+    ca chan[i64]
+    cb chan[i64]
     awy {
-        co after-yield-cancel-into(ca, 7)
-        co after-yield-cancel-into(cb, 8)
+        co {
+            ca = after-yield-cancel-into(7)
+        }
+        co {
+            cb = after-yield-cancel-into(8)
+        }
     }
     p = 0
     <- ca: {
@@ -263,7 +288,8 @@ coro-box {
     n i64
 }
 
-coro-box.send-n = (ch chan[i64]) {
+coro-box.send-n = () (ch chan[i64]) {
+    ch = with-cap(1)
     awy {
         co {
             ch <- .n
@@ -277,7 +303,7 @@ t-self-capture = () {
     b = coro-box{
         n: 44
     }
-    b.send-n(ch)
+    ch = b.send-n()
     r = 0
     <- ch: {
         ok -> r = it

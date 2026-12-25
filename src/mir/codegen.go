@@ -4372,7 +4372,7 @@ func (c *codegen) emitPrelude() {
 ; async task runtime (mirrors legacy build/llvm cooperative scheduler).
 ; %task = { resume_fn, data(i64 ptr), done, cancelled, waiters, frame, next,
 ;           waitnext, depth, pad, join_top, deadline_ms };
-; 80 bytes. deadline_ms = absolute ms (0 = none), set by __set-timeout for co
+; 88 bytes (field 12 = borrowed self for async methods). deadline_ms = absolute ms (0 = none), set by __set-timeout for co
 ; and read by cancelled(); pr uses @nolang_process_deadline_ms instead because
 ; a forked child has no task handle. Both are cooperative, check-point timeouts.
 ;
@@ -4405,7 +4405,7 @@ func (c *codegen) emitPrelude() {
 ; it per-task is what makes a cooperative suspend inside an awy group safe:
 ; another task entering a group must not pop this task's frame. A plain top-level
 ; main has no %task, so the root frames still live in the globals below.
-%task = type { void (i8*)*, i64, i1, i1, i8*, i8*, i8*, i8*, i32, i32, i8*, i64 }
+%task = type { void (i8*)*, i64, i1, i1, i8*, i8*, i8*, i8*, i32, i32, i8*, i64, i8* }
 
 ; One join-set frame: prev link, handle count, nesting depth, handle array.
 ; 16 + joinMaxHandles*8 bytes, allocated with @nolang_rc_alloc and freed with
@@ -19718,7 +19718,7 @@ func (c *codegen) emitSpawnDepthCheck() string {
 // target MIR function with the arg/result pointers packed in the args struct,
 // then marks the task done. argTypes are the callee's non-result (input)
 // parameter LLVM types in order; resLT is the single result type.
-func (c *codegen) asyncWrapperFor(calleeName, targetName string, argTypes []string, argKinds []string, resLT string) string {
+func (c *codegen) asyncWrapperFor(calleeName, targetName string, argTypes []string, argKinds []string, resLT string, isMethod bool, selfLT string, hasResult bool) string {
 	if w, ok := c.asyncWrappers[calleeName]; ok {
 		return w
 	}
@@ -19758,11 +19758,23 @@ func (c *codegen) asyncWrapperFor(calleeName, targetName string, argTypes []stri
 	b.WriteString("\t%data.i64 = load i64, i64* %data.gep\n")
 	b.WriteString("\t%data.i8 = inttoptr i64 %data.i64 to i8*\n")
 	fmt.Fprintf(&b, "\t%%args.typed = bitcast i8* %%data.i8 to %s*\n", argsTypeStr)
-	// result ptr (args field 0)
-	fmt.Fprintf(&b, "\t%%result.ptr.gep = getelementptr inbounds %s, %s* %%args.typed, i32 0, i32 0\n", argsTypeStr, argsTypeStr)
-	b.WriteString("\t%result.ptr = load i8*, i8** %result.ptr.gep\n")
-	fmt.Fprintf(&b, "\t%%result.typed = bitcast i8* %%result.ptr to %s*\n", resLT)
+	// result ptr (args field 0); a method with no explicit result has no
+	// result pointer and the wrapper passes none.
+	if hasResult {
+		fmt.Fprintf(&b, "\t%%result.ptr.gep = getelementptr inbounds %s, %s* %%args.typed, i32 0, i32 0\n", argsTypeStr, argsTypeStr)
+		b.WriteString("\t%result.ptr = load i8*, i8** %result.ptr.gep\n")
+		fmt.Fprintf(&b, "\t%%result.typed = bitcast i8* %%result.ptr to %s*\n", resLT)
+	}
 	var callArgs []string
+	// Method self: a borrowed out-pointer carried in task.self_ptr (field 12).
+	// It is the caller's storage, so mutations are in place and the wrapper
+	// must never free it.
+	if isMethod {
+		b.WriteString("\t%self.gep = getelementptr inbounds %task, %task* %t, i32 0, i32 12\n")
+		b.WriteString("\t%self.ptr = load i8*, i8** %self.gep\n")
+		fmt.Fprintf(&b, "\t%%self.typed = bitcast i8* %%self.ptr to %s*\n", selfLT)
+		callArgs = append(callArgs, fmt.Sprintf("%s* %%self.typed", selfLT))
+	}
 	for i, at := range argTypes {
 		fmt.Fprintf(&b, "\t%%warg.%d.gep = getelementptr inbounds %s, %s* %%args.typed, i32 0, i32 %d\n", i, argsTypeStr, argsTypeStr, i+1)
 		fmt.Fprintf(&b, "\t%%warg.%d.ptr = load i8*, i8** %%warg.%d.gep\n", i, i)
@@ -19778,7 +19790,9 @@ func (c *codegen) asyncWrapperFor(calleeName, targetName string, argTypes []stri
 			callArgs = append(callArgs, fmt.Sprintf("%s* %%warg.%d.typed", at, i))
 		}
 	}
-	callArgs = append(callArgs, fmt.Sprintf("%s* %%result.typed", resLT))
+	if hasResult {
+		callArgs = append(callArgs, fmt.Sprintf("%s* %%result.typed", resLT))
+	}
 	fmt.Fprintf(&b, "\tcall void @%s(%s)\n", targetName, strings.Join(callArgs, ", "))
 	b.WriteString("\tstore i1 true, i1* %done.gep\n")
 	b.WriteString("\tbr label %w_free\n")
@@ -20078,8 +20092,21 @@ func (c *codegen) packAsyncArgs(f *Function, inst *Inst, cid FuncID, cf *Functio
 	// deep copy emitted below and the free emitted inside the wrapper agree on
 	// every call site (the wrapper is generated once and cached).
 	argKinds, argElems, argKeys := c.asyncArgKinds(cid, cf)
+	// For a METHOD the receiver is not an argument: it travels separately as a
+	// borrowed out-pointer (task.self_ptr) and is mutated in place. The async
+	// call's result is the first EXPLICIT result (ResultParams[1]); self is not
+	// returned. resultTypeOfCallee already skips self for the same reason.
+	isMethod := cf.IsMethod && len(cf.ResultParams) > 0
 	resLT := "i64"
-	if len(cf.ResultParams) > 0 {
+	if isMethod {
+		if len(cf.ResultParams) > 2 {
+			return "", nil, nil, "", c.failAbort(inst, codegenTraceID,
+				"async method %s has %d explicit results; bundle them into one struct", cf.Name, len(cf.ResultParams)-1)
+		}
+		if len(cf.ResultParams) == 2 {
+			resLT, _ = c.ptypeIn(cid, cf.ResultParams[1])
+		}
+	} else if len(cf.ResultParams) > 0 {
 		resLT, _ = c.ptypeIn(cid, cf.ResultParams[0])
 	}
 	// wrapperName is chosen by the caller (co: async_wrapper, th: thread_wrapper).
@@ -20129,7 +20156,15 @@ func (c *codegen) packAsyncArgs(f *Function, inst *Inst, cid FuncID, cf *Functio
 	// %vec{len,cap,data} header and dereference an integer as a data pointer ->
 	// SIGSEGV (async-shared-race / test-slot-rebind-unsafe family). Mirrors
 	// emitCallBody's array->slice coercion.
-	for i, av := range inst.Args {
+	recvSkip := 0
+	if isMethod {
+		recvSkip = 1
+	}
+	for ai, av := range inst.Args {
+		if ai < recvSkip {
+			continue
+		}
+		i := ai - recvSkip
 		plt := "i64"
 		if i < len(argTypes) {
 			plt = argTypes[i]
@@ -20299,12 +20334,33 @@ func (c *codegen) emitAsyncRun(f *Function, inst *Inst) error {
 	if err != nil {
 		return err
 	}
+	// Async METHOD: borrow the receiver lvalue as self_ptr. It must be an
+	// addressable local (alloca / frame slot); mutations land in the caller.
+	isMethod := cf.IsMethod && len(cf.ResultParams) > 0
+	hasResult := true
+	selfLT := ""
+	selfPtr := ""
+	if isMethod {
+		hasResult = len(cf.ResultParams) > 1
+		selfLT, _ = c.ptypeIn(cid, cf.ResultParams[0])
+		if len(inst.Args) == 0 {
+			return c.failAbort(inst, codegenTraceID, "async method %s: missing receiver", cf.Name)
+		}
+		recvSlot := c.valSlot[inst.Args[0]]
+		if recvSlot == "" {
+			return c.failAbort(inst, codegenTraceID,
+				"async method %s: receiver must be a writable local (variable), not a temporary/projection", cf.Name)
+		}
+		c.loadSeq++
+		selfPtr = fmt.Sprintf("%%arun.self.%d", c.loadSeq)
+		fmt.Fprintf(c.sb, "  %s = bitcast %s* %s to i8*\n", selfPtr, selfLT, recvSlot)
+	}
 	c.loadSeq++
 	argsI64 := fmt.Sprintf("%%arun.argsi64.%d", c.loadSeq)
 	fmt.Fprintf(c.sb, "  %s = ptrtoint i8* %s to i64\n", argsI64, argsI8)
-	wrapperName := c.asyncWrapperFor(calleeName, targetName, argTypes, argKinds, resLT)
+	wrapperName := c.asyncWrapperFor(calleeName, targetName, argTypes, argKinds, resLT, isMethod, selfLT, hasResult)
 
-	// 3. task struct (heap). 80 bytes: %task = { resume_fn, data, done,
+	// 3. task struct (heap). 88 bytes: %task = { resume_fn, data, done,
 	// cancelled, waiters, frame, next, waitnext, depth, pad, join_top, deadline_ms }. Must stay
 	// in sync with the `%task` type in the prelude — a short malloc would leave the
 	// trailing fields pointing past the block.
@@ -20321,7 +20377,7 @@ func (c *codegen) emitAsyncRun(f *Function, inst *Inst) error {
 	depthVal := c.emitSpawnDepthCheck()
 	c.loadSeq++
 	taskBuf := fmt.Sprintf("%%arun.task.%d", c.loadSeq)
-	c.sb.WriteString("  " + taskBuf + " = call i8* @nolang_rc_alloc(i64 80)\n")
+	c.sb.WriteString("  " + taskBuf + " = call i8* @nolang_rc_alloc(i64 88)\n")
 	c.loadSeq++
 	taskT := fmt.Sprintf("%%arun.task.t.%d", c.loadSeq)
 	fmt.Fprintf(c.sb, "  %s = bitcast i8* %s to %%task*\n", taskT, taskBuf)
@@ -20388,6 +20444,17 @@ func (c *codegen) emitAsyncRun(f *Function, inst *Inst) error {
 	tf11 := fmt.Sprintf("%%arun.tf11.%d", c.loadSeq)
 	fmt.Fprintf(c.sb, "  %s = getelementptr inbounds %%task, %%task* %s, i32 0, i32 11\n", tf11, taskT)
 	fmt.Fprintf(c.sb, "  store i64 0, i64* %s\n", tf11)
+	// field 12 = self_ptr: the borrowed receiver of an async METHOD call.
+	// Owned by the caller's frame; task_retire never frees it. Null for free
+	// functions.
+	c.loadSeq++
+	tf12 := fmt.Sprintf("%%arun.tf12.%d", c.loadSeq)
+	fmt.Fprintf(c.sb, "  %s = getelementptr inbounds %%task, %%task* %s, i32 0, i32 12\n", tf12, taskT)
+	if isMethod {
+		fmt.Fprintf(c.sb, "  store i8* %s, i8** %s\n", selfPtr, tf12)
+	} else {
+		fmt.Fprintf(c.sb, "  store i8* null, i8** %s\n", tf12)
+	}
 
 	// ENQUEUE. The ready queue is the ONLY thing that ever runs a task: an
 	// awaiter drives it through @nolang_async_drain_until, which pops whatever

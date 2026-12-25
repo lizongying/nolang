@@ -37,7 +37,8 @@
 ;   真正停止。因此取消是“及时”而非“瞬时”的——这正是协作式调度模型的固有特性。
 ;
 ; 用法示例：
-;   produce = (ch chan[i64], n i64) {
+;   produce = (n i64) (ch chan[i64]) {
+;       ch = with-cap(1)
 ;       ch <- n
 ;       ch.close()
 ;   }

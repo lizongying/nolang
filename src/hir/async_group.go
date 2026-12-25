@@ -409,6 +409,31 @@ func (g *groupRewriter) desugarFlowArmSpawns(blockID int32) bool {
 		}
 		name := g.freshName()
 		runBinding := g.spawn(ref.stmt, ref.call, name)
+		// `co { x = f(...) }` inside a control-flow arm: the join-set can only
+		// join at the group tail, so there is no static write-back point. Emit
+		// the awaited assignment at the source position instead — correct
+		// (x gets the result) and serialized (this one arm spawn does not
+		// overlap with its siblings). Plain `co f()` keeps join-all.
+		if target := g.p.CoAssign[ref.call]; target != "" {
+			assign := g.awaitAssignAt(runBinding, ref.call, ref.stmt)
+			kids := g.p.Children(parent)
+			replaced := make([]int32, 0, len(kids)+2)
+			for _, kid := range kids {
+				if kid == ref.stmt {
+					replaced = append(replaced, runBinding)
+					if t := g.setTimeoutStmt(runBinding, ref.stmt); t != NoID {
+						replaced = append(replaced, t)
+					}
+					if assign != NoID {
+						replaced = append(replaced, assign)
+					}
+				} else {
+					replaced = append(replaced, kid)
+				}
+			}
+			g.p.Nodes[parent].First = g.p.link(replaced)
+			continue
+		}
 		// `th` 的 handle 是 pthread_t，由专门的线程 join-set 在组尾
 		// pthread_join；绝不能塞进协程 join-set（__join-leave 会把它当
 		// task handle 去 drain/retire，触发 deadlock 或 use-after-free）。
@@ -490,7 +515,7 @@ func (g *groupRewriter) group(blockID int32) bool {
 	for i, sid := range stmts {
 		st := plan.Steps[i]
 		for _, j := range st.Flush {
-			out = append(out, g.awaitAt(handle[j], sid))
+			out = append(out, g.awaitAssignAt(handle[j], plan.Handles[j].call, sid))
 		}
 		if st.Spawn {
 			out = append(out, handle[st.Handle])
@@ -506,7 +531,7 @@ func (g *groupRewriter) group(blockID int32) bool {
 		// 组尾只等，不取消：`awy` 的语义是「等全部子任务真正结束」，先 cancel
 		// 会把还没轮到的任务直接丢掉（曾由 cancel-on-leave 引入，2026-12-09 移除）。
 		// barrier 的 Flush 同理，只等不取消。
-		out = append(out, g.awaitAt(h, stmts[len(stmts)-1]))
+		out = append(out, g.awaitAssignAt(h, plan.Handles[j].call, stmts[len(stmts)-1]))
 	}
 	g.p.Nodes[blockID].First = g.p.link(out)
 	// Control-flow-arm `co`s (loops/if/match) cannot use static slots; route
@@ -593,6 +618,35 @@ func (g *groupRewriter) awaitAt(handleID int32, at int32) int32 {
 		}
 	}
 	return g.p.add(Node{Kind: KExprStmt, First: awy, Line: line, Col: col})
+}
+
+// awaitAssignAt is awaitAt plus the `co { x = f(...) }` write-back: when the
+// spawn's call is registered in CoAssign, the awaited value is bound to x
+// instead of being discarded. The write happens at the same join point a plain
+// await would use (group tail or a dependency barrier), so by the time `awy`
+// exits x is ready — the task itself still ran concurrently.
+func (g *groupRewriter) awaitAssignAt(handleID int32, callID int32, at int32) int32 {
+	target := g.p.CoAssign[callID]
+	if target == "" {
+		return g.awaitAt(handleID, at)
+	}
+	src := g.p.Node(at)
+	line, col := int32(0), int32(0)
+	if src != nil {
+		line, col = src.Line, src.Col
+	}
+	if handleID == NoID {
+		return NoID
+	}
+	name := g.p.Str(g.p.Nodes[handleID].S)
+	h := g.p.add(Node{Kind: KIdent, S: g.p.intern(name), Line: line, Col: col})
+	awy := g.p.add(Node{Kind: KAwait, First: h, Line: line, Col: col})
+	if bind := g.p.Node(handleID); bind != nil {
+		if run := g.p.Node(bind.First); run != nil && run.Flags&FlagThreadRun != 0 {
+			g.p.Nodes[awy].Flags |= FlagThreadAwait
+		}
+	}
+	return g.p.add(Node{Kind: KLet, S: g.p.intern(target), First: awy, Line: line, Col: col})
 }
 
 // spawnable reports whether stmt is a bare `co <call>` statement. It returns
@@ -769,6 +823,90 @@ func MonomorphizeGo(p *Package) int {
 			funcByName[p.Str(n.S)] = id
 		}
 	}
+	// Method calls are written `obj.m(...)`; their callee ident is the BARE
+	// method name while the definition is registered as `Type.m`. Resolve a
+	// bare name to its unique method definition so coloring and call-site
+	// rewriting use the same key as funcByName. Ambiguous base names (many
+	// types define `init`/`send`/...) resolve to "" and stay synchronous.
+	methodFull := map[string]string{}
+	ambiguous := map[string]bool{}
+	for name := range funcByName {
+		dot := strings.LastIndex(name, ".")
+		if dot <= 0 || dot == len(name)-1 {
+			continue
+		}
+		base := name[dot+1:]
+		if prev, ok := methodFull[base]; ok && prev != name {
+			ambiguous[base] = true
+			continue
+		}
+		methodFull[base] = name
+	}
+	methodBase := map[string]string{}
+	for base, full := range methodFull {
+		methodBase[full] = base
+	}
+	resolve := func(name string) (string, bool) {
+		if name == "" {
+			return "", false
+		}
+		if _, ok := funcByName[name]; ok {
+			return name, false
+		}
+		if !ambiguous[name] {
+			if full, ok := methodFull[name]; ok {
+				return full, true
+			}
+		}
+		return "", false
+	}
+	// Type-directed method resolution: prefer the receiver type recorded by the
+	// lowering (local variable / self). Candidate spellings cover std module
+	// prefixes (`tls.conn.send` vs `conn.send`) and option receivers.
+	funcNamesSorted := make([]string, 0, len(funcByName))
+	for name := range funcByName {
+		funcNamesSorted = append(funcNamesSorted, name)
+	}
+	sort.Strings(funcNamesSorted)
+	// Key match only (no type parsing): compare the receiver spelling against
+	// the type part of each `Type.method` key, allowing a std module prefix on
+	// either side (`tls.conn` vs `conn`) and an option receiver (`?tls.conn`).
+	methodKeyForType := func(typeStr, method string) string {
+		if typeStr == "" || method == "" {
+			return ""
+		}
+		suffix := "." + method
+		exact, loose := "", ""
+		for _, k := range funcNamesSorted {
+			if !strings.HasSuffix(k, suffix) {
+				continue
+			}
+			tp := k[:len(k)-len(suffix)]
+			if tp == typeStr {
+				exact = k
+				break
+			}
+			if loose == "" && (strings.HasSuffix(typeStr, "."+tp) || strings.HasSuffix(tp, "."+typeStr)) {
+				loose = k
+			}
+		}
+		if exact != "" {
+			return exact
+		}
+		return loose
+	}
+	resolveCall := func(callID int32, name string) (string, bool) {
+		if ref, ok := p.MethodCallees[callID]; ok && ref.Method != "" {
+			if key := methodKeyForType(ref.Type, ref.Method); key != "" {
+				return key, true
+			}
+		}
+		return resolve(name)
+	}
+	callees := func(fid int32) []string {
+		return calleesOf(p, fid, resolveCall)
+	}
+
 	// Suspension-point inference (colorless async). A function whose body
 	// calls `async-yield` suspends by construction, no `-async` name suffix
 	// and no `co` spawn required; `suspends` is the transitive closure over
@@ -778,7 +916,7 @@ func MonomorphizeGo(p *Package) int {
 	// nothing.
 	suspends := map[string]bool{}
 	for name, fid := range funcByName {
-		for _, callee := range calleesOf(p, fid) {
+		for _, callee := range callees(fid) {
 			if strings.HasSuffix(callee, "async-yield") {
 				suspends[name] = true
 				break
@@ -791,7 +929,7 @@ func MonomorphizeGo(p *Package) int {
 			if suspends[name] {
 				continue
 			}
-			for _, callee := range calleesOf(p, fid) {
+			for _, callee := range callees(fid) {
 				if suspends[callee] {
 					suspends[name] = true
 					changed = true
@@ -808,7 +946,11 @@ func MonomorphizeGo(p *Package) int {
 			continue // `th` runs the plain function on a real OS thread
 		}
 		if f := calleeName(p, callID); f != "" {
-			asyncColored[f] = true
+			if key, _ := resolveCall(callID, f); key != "" {
+				asyncColored[key] = true
+			} else {
+				asyncColored[f] = true
+			}
 		}
 	}
 	// Fixpoint in BOTH directions:
@@ -825,7 +967,7 @@ func MonomorphizeGo(p *Package) int {
 			if !asyncColored[name] {
 				continue
 			}
-			for _, callee := range calleesOf(p, fid) {
+			for _, callee := range callees(fid) {
 				if suspends[callee] && !asyncColored[callee] {
 					asyncColored[callee] = true
 					changed = true
@@ -836,7 +978,7 @@ func MonomorphizeGo(p *Package) int {
 			if asyncColored[name] {
 				continue
 			}
-			for _, callee := range calleesOf(p, fid) {
+			for _, callee := range callees(fid) {
 				if asyncColored[callee] {
 					asyncColored[name] = true
 					changed = true
@@ -892,6 +1034,27 @@ func MonomorphizeGo(p *Package) int {
 		for _, oldID := range goSpawns {
 			p.GoSpawns = append(p.GoSpawns, oldToNew[oldID])
 		}
+		// `co { x = f(...) }` write-back is keyed by the spawn CALL id. A clone
+		// of an async-colored function carries cloned call nodes, so the tail
+		// assignment would be missed on the clone that actually runs. Mirror the
+		// GoSpawns remap for CoAssign. Collect first: iterating a map while
+		// inserting into it is legal but makes the added set order-dependent.
+		if len(p.CoAssign) > 0 {
+			type remap struct {
+				id int32
+				to string
+			}
+			adds := make([]remap, 0, 4)
+			for oldID, target := range p.CoAssign {
+				if nid, ok := oldToNew[oldID]; ok {
+					adds = append(adds, remap{nid, target})
+				}
+			}
+			sort.Slice(adds, func(a, b int) bool { return adds[a].id < adds[b].id })
+			for _, a := range adds {
+				p.CoAssign[a.id] = a.to
+			}
+		}
 		n++
 	}
 	// Rewrite every `go` spawn's callee from the uncolored name to its
@@ -901,8 +1064,20 @@ func MonomorphizeGo(p *Package) int {
 			continue
 		}
 		f := calleeName(p, callID)
-		if f != "" && asyncColored[f] {
-			setCallee(p, callID, f+"-async")
+		if f == "" {
+			continue
+		}
+		key, isMethod := resolveCall(callID, f)
+		if key == "" {
+			key = f
+		}
+		if !asyncColored[key] {
+			continue
+		}
+		if isMethod {
+			setCallee(p, callID, methodBase[key]+"-async")
+		} else {
+			setCallee(p, callID, key+"-async")
 		}
 	}
 	// Global call-site rewrite (colorless async). ANY call to a function that
@@ -918,10 +1093,10 @@ func MonomorphizeGo(p *Package) int {
 			continue
 		}
 		if n.Kind == KFuncDef {
-			rewriteSuspendingCalls(p, id, asyncColored, suspends, funcByName)
+			rewriteSuspendingCalls(p, id, asyncColored, suspends, funcByName, resolveCall, methodBase)
 			continue
 		}
-		rewriteSuspendingTop(p, id, asyncColored, suspends, funcByName)
+		rewriteSuspendingTop(p, id, asyncColored, suspends, funcByName, resolveCall, methodBase)
 	}
 	return n
 }
@@ -934,7 +1109,7 @@ func MonomorphizeGo(p *Package) int {
 // Thread spawns (`th`, FlagThreadCall) keep calling the plain function, nested
 // function definitions are opaque boundaries, and only callees present in
 // funcByName are rewritten (so an extern can never leave a dangling `-async`).
-func rewriteSuspendingCalls(p *Package, fid int32, colored, suspends map[string]bool, funcByName map[string]int32) {
+func rewriteSuspendingCalls(p *Package, fid int32, colored, suspends map[string]bool, funcByName map[string]int32, resolve func(int32, string) (string, bool), methodBase map[string]string) {
 	var walk func(id int32)
 	walk = func(id int32) {
 		for c := id; c != NoID; c = p.Nodes[c].Next {
@@ -945,7 +1120,7 @@ func rewriteSuspendingCalls(p *Package, fid int32, colored, suspends map[string]
 			if n.Kind == KFuncDef {
 				continue
 			}
-			rewriteSuspendingNode(p, c, n, colored, suspends, funcByName)
+			rewriteSuspendingNode(p, c, n, colored, suspends, funcByName, resolve, methodBase)
 			walk(n.First)
 		}
 	}
@@ -955,7 +1130,7 @@ func rewriteSuspendingCalls(p *Package, fid int32, colored, suspends map[string]
 // rewriteSuspendingTop is rewriteSuspendingCalls for a straight-line top-level
 // statement: the statement node itself is visited before its children (a
 // KFuncDef root is skipped because functions go through the other entry point).
-func rewriteSuspendingTop(p *Package, id int32, colored, suspends map[string]bool, funcByName map[string]int32) {
+func rewriteSuspendingTop(p *Package, id int32, colored, suspends map[string]bool, funcByName map[string]int32, resolve func(int32, string) (string, bool), methodBase map[string]string) {
 	n := p.Node(id)
 	if n == nil {
 		return
@@ -972,7 +1147,7 @@ func rewriteSuspendingTop(p *Package, id int32, colored, suspends map[string]boo
 		if cn.Kind == KFuncDef {
 			return
 		}
-		rewriteSuspendingNode(p, cid, cn, colored, suspends, funcByName)
+		rewriteSuspendingNode(p, cid, cn, colored, suspends, funcByName, resolve, methodBase)
 		for c := cn.First; c != NoID; c = p.Nodes[c].Next {
 			walk(c)
 		}
@@ -980,18 +1155,29 @@ func rewriteSuspendingTop(p *Package, id int32, colored, suspends map[string]boo
 	walk(id)
 }
 
-func rewriteSuspendingNode(p *Package, callID int32, n *Node, colored, suspends map[string]bool, funcByName map[string]int32) {
+func rewriteSuspendingNode(p *Package, callID int32, n *Node, colored, suspends map[string]bool, funcByName map[string]int32, resolve func(int32, string) (string, bool), methodBase map[string]string) {
 	if n == nil || n.Kind != KCall || n.Flags&FlagThreadCall != 0 {
 		return
 	}
 	name := calleeName(p, callID)
-	if name == "" || !colored[name] || !suspends[name] {
+	if name == "" {
 		return
 	}
-	if _, ok := funcByName[name]; !ok {
+	key, isMethod := resolve(callID, name)
+	if key == "" {
+		key = name
+	}
+	if !colored[key] || !suspends[key] {
 		return
 	}
-	setCallee(p, callID, name+"-async")
+	if _, ok := funcByName[key]; !ok {
+		return
+	}
+	if isMethod {
+		setCallee(p, callID, methodBase[key]+"-async")
+	} else {
+		setCallee(p, callID, key+"-async")
+	}
 }
 
 // calleeName returns the function name a KCall invokes, or "" if it is not a
@@ -1006,8 +1192,13 @@ func calleeName(p *Package, callID int32) string {
 		if slot == nil || slot.Kind != KSlot || p.Str(slot.S) != "fn" {
 			continue
 		}
-		if ident := p.Node(slot.First); ident != nil && ident.Kind == KIdent {
-			return p.Str(ident.S)
+		if callee := p.Node(slot.First); callee != nil {
+			// Bare calls and module-flattened calls use an ident; a method call
+			// that the checker did not flatten (ASTToHIR without sem) keeps the
+			// `recv.m` shape, whose property name is the bare method name.
+			if callee.Kind == KIdent || callee.Kind == KDot {
+				return p.Str(callee.S)
+			}
 		}
 	}
 	return ""
@@ -1024,8 +1215,12 @@ func setCallee(p *Package, callID int32, newName string) {
 		if slot == nil || slot.Kind != KSlot || p.Str(slot.S) != "fn" {
 			continue
 		}
-		if ident := p.Node(slot.First); ident != nil && ident.Kind == KIdent {
-			ident.S = p.intern(newName)
+		if callee := p.Node(slot.First); callee != nil {
+			// Keep a `recv.m` callee a dot and rename only its property, so the
+			// receiver still lowers as the implicit self argument.
+			if callee.Kind == KIdent || callee.Kind == KDot {
+				callee.S = p.intern(newName)
+			}
 		}
 	}
 }
@@ -1033,7 +1228,7 @@ func setCallee(p *Package, callID int32, newName string) {
 // calleesOf returns the names of every function a KFuncDef calls (transitively
 // through its body), stopping at nested KFuncDef boundaries so a nested
 // function literal is treated as opaque.
-func calleesOf(p *Package, fid int32) []string {
+func calleesOf(p *Package, fid int32, resolve func(int32, string) (string, bool)) []string {
 	var out []string
 	seen := map[int32]bool{}
 	var walk func(id int32)
@@ -1053,7 +1248,11 @@ func calleesOf(p *Package, fid int32) []string {
 			}
 			if node.Kind == KCall {
 				if name := calleeName(p, c); name != "" {
-					out = append(out, name)
+					if key, _ := resolve(c, name); key != "" {
+						out = append(out, key)
+					} else {
+						out = append(out, name) // async-yield and other builtins
+					}
 				}
 			}
 			walk(node.First)

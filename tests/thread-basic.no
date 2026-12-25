@@ -28,44 +28,44 @@ add = (a i64, b i64) (r i64) {
     }
 }
 
+; 线程结果通道（模块私有全局；通道不是函数参数）
+_TH-CH chan[i64]
+
 ; 把一个 i64 送回通道。
-; ch: 结果通道
 ; v: 值
-put1 = (ch chan[i64], v i64) {
-    ch <- v
+put1 = (v i64) {
+    _TH-CH <- v
 }
 
 ; 把字符串长度送回通道。用 str 参数验证 spawn 边界深拷贝：
 ; 调用方在 spawn 之后立刻改写 s，线程仍须看到旧串。
-; ch: 结果通道
 ; s: 输入串
-str-len-into = (ch chan[i64], s str) {
-    ch <- s.len-bytes()
+str-len-into = (s str) {
+    _TH-CH <- s.len-bytes()
 }
 
-; 取通道首个值（通道已关闭）。
-; ch: 结果通道
-; r: 取到的值；空通道回 0
-take1 = (ch chan[i64]) (r i64) {
-    r = 0
-    <- ch: {
-        ok -> r = it
-
-        -> {
-        }
-    }
-}
+; 读回内联 `<- ch`。
+...
 
 ; ① 调用形态 + str 参数深拷贝（spawn 边界）
 t-call-arg-copy = () {
     ch chan[i64] = with-cap(2)
+    _TH-CH = ch
     s = 'AAAAAAAAAAAAAAAAAAAAAAAA'
     awy {
-        th str-len-into(ch, s)
+        th str-len-into(s)
     }
     s = 'B'
     ch.close()
-    n = take1(ch)
+    n = 0
+    got <- ch: {
+        got: {
+            ok -> n = got
+
+            -> {
+            }
+        }
+    }
     runner.eq(n, 24, 'th: str arg copied at spawn boundary')
 }
 
@@ -89,9 +89,33 @@ t-block-and-it-id = () {
     ca.close()
     cb.close()
     cc.close()
-    a = take1(ca)
-    b = take1(cb)
-    c = take1(cc)
+    a = 0
+    ga <- ca: {
+        ga: {
+            ok -> a = ga
+
+            -> {
+            }
+        }
+    }
+    b = 0
+    gb <- cb: {
+        gb: {
+            ok -> b = gb
+
+            -> {
+            }
+        }
+    }
+    c = 0
+    gc <- cc: {
+        gc: {
+            ok -> c = gc
+
+            -> {
+            }
+        }
+    }
     runner.eq(a, 1, 'th: block it.id() = 1')
     runner.eq(b, 2, 'th: co it.id() = 2')
     runner.eq(c, 3, 'th: block it.id() = 3')
@@ -100,9 +124,10 @@ t-block-and-it-id = () {
 ; ③ 组尾 join：12 条 th 全部落地后才继续，通道必有 12 笔
 t-join-at-group-tail = () {
     ch chan[i64] = with-cap(16)
+    _TH-CH = ch
     awy {
         i <- [0..12): {
-            th put1(ch, i)
+            th put1(i)
         }
     }
     ch.close()
@@ -139,7 +164,15 @@ t-timeout = () {
         }
     }
     ch.close()
-    seen = take1(ch)
+    seen = 0
+    gs <- ch: {
+        gs: {
+            ok -> seen = gs
+
+            -> {
+            }
+        }
+    }
     runner.eq(seen, 1, 'th: #{timeout} observed via it.cancelled()')
 }
 

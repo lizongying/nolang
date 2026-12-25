@@ -95,7 +95,8 @@ print(q); expect 9 (rebind disabled: p reassigned after move)
 print('---')
 
 ; slot-rebind-unsafe：協程捕獲棧變數，slot-rebind 必須禁用
-double-into = (out chan[i64], n i64) {
+double-into = (n i64) (out chan[i64]) {
+    out = with-cap(1)
 
     #{overflow=wrap}
     {
@@ -116,9 +117,11 @@ double-into = (out chan[i64], n i64) {
 coro-capture = () {
     x = 7
     y = x; 若誤重綁定：y 別名 x
-    out chan[i64] = with-cap(1)
+    out chan[i64]
     awy {
-        co double-into(out, x); 協程捕獲 x（跨線程）
+        co {
+            out = double-into(x)
+        }
     }
     print(y); expect: 7
     r = 0

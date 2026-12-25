@@ -207,7 +207,21 @@ HTTPS 串行没有额外开销。只做非阻塞收发的版本（无池）已�
 理论下限是 `150 × 5ms = 750ms`（4 个 worker 完全重叠），三者都已接近；
 剩余差异主要是 HTTP 客户端本身的实现开销。
 
-### 4.5 分析
+### 4.5 fresh-connection（每次新建 TLS 连接）
+
+服务器对每个响应加 `Connection: close`，客户端每次请求都重新 TCP+TLS 握手
+（`bench/coroutine/run_https_fresh.sh`）。
+
+| 场景 | 实测 | 对照 |
+|---|---:|---:|
+| 4 worker × 150 GET @5ms，每次 fresh | **3.68 s** | 串行估算 5.04 s（0.42s/50） |
+| 4 worker × 5 GET @200ms 握手延迟 | **1.09 s** | 理论 1.025 s（5×200ms+25ms） |
+
+200ms 握手延迟下仍只有 5 个串行槽位，说明 1.3 握手确实在 `hs-read-nb`
+的 would-block 处挂起并被 4 个 worker 重叠；@5ms 场景的余量主要来自单线程
+握手 CPU（X25519/SHA-256），不是 I/O 串行。
+
+### 4.6 分析
 
 - **让出成本**：Nolang 是状态机 + 直接入队，没有栈切换，也没有 tokio 的
   Waker/动态分配路径，因此最低；Go 居中；tokio 最贵。
@@ -236,11 +250,10 @@ HTTPS 串行没有额外开销。只做非阻塞收发的版本（无池）已�
 
 ## 6. 限制与后续工作
 
-1. **TLS 握手本身仍阻塞**：keep-alive 池已把握手从稳态请求中移除（HTTPS 并发
-   5.5×），但第一条连接（或频繁换 host/短连接场景）仍会阻塞事件循环。要让
-   “握手过程也协作”，需要把握手改写成记录级可挂起的协程状态机；直接让阻塞函数
-   重入调度器（`async-pump`）已实测会导致 waiter/join 状态丢失而死锁，已回滚。
-   下一步计划：异步方法 ABI（单结果）+ 握手阶段拆分。
+1. **TLS 握手已协程化（M3, 2026-12-25）**：1.3 交握读走 `conn.hs-read-nb`
+   （`.rx` 分帧 + `async-yield`，1.2 保留阻塞回退）；fresh 连接可被 4 个
+   worker 重叠（200ms 握手延迟下 1.09s）。剩余瓶颈是单线程握手 CPU，
+   若要进一步提速需并行/缓存，而不是调度改造。
 2. **单个 `awy` 组上限 256 个 handle**（join-set 上限），大规模任务需要分批。
 3. **更大规模下存在崩溃**：实测约 100 任务 × 1000 次让出会间歇性
    `SIGSEGV`/`SIGBUS`，属于协程帧/调度器的独立缺陷；基准测试暂用安全规模，
@@ -258,6 +271,9 @@ python3 bench/coroutine/run.py 5
 
 # HTTPS keep-alive 池（4×150，5ms 延迟）
 bench/coroutine/run_https_keepalive.sh
+
+# HTTPS fresh-connection（每次新握手）+ 200ms 握手延迟重叠检查
+bench/coroutine/run_https_fresh.sh
 ```
 
 第 4.2 / 4.3 节的“旧同步实现”数据用同一份 bench 源码对异步化前的

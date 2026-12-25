@@ -34,7 +34,7 @@ failed = 0
 
 ; 三個值全部取到，取空後落到 nil 臂（而不是 err）。
 t-drain = () {
-    c chan[i64] = with-cap(4)
+    c chan[i64] = mk-c(4)
     c <- 1
     c <- 1
     c <- 1
@@ -183,7 +183,7 @@ t-bare-decl = () {
 ; 這裡刻意不 close：break 在通道還是「打開且空」之前就跳出了，
 ; 因此不會走到需要等待的那一輪。
 t-break = () {
-    c chan[i64] = with-cap(4)
+    c chan[i64] = mk-c(4)
     c <- 1
     c <- 2
     c <- 3
@@ -205,12 +205,22 @@ t-break = () {
 ; 協程組內收發
 ...
 
+; 測試專用的共享通道（模組私有全局，不是函數參數）
+_C chan[i64]
+_OUT chan[i64]
+
+; 建立指定容量的 i64 通道（with-cap 需要顯式型別上下文）
+mk-c = (n i64) (c chan[i64]) {
+    c = with-cap(n)
+}
+
 ; `awy { }` 組內的 co 是無棧協程：producer 先把值放進環並關閉，consumer 再排空。
 t-awy = () {
-    c chan[i64] = with-cap(4)
+    c chan[i64] = mk-c(4)
+    _C = c
     awy {
-        co produce(c)
-        co consume(c)
+        co produce()
+        co consume()
     }
     runner.eq(c.len(), 0, 'awy: producer 兩個值已全部入隊並被消費光')
 }
@@ -223,10 +233,11 @@ t-awy = () {
 ; 這個檔能通過本身就證明 consumer 真的被掛起又恢復了——若它只是「讀空就
 ; 返回」，consumer 會在 producer 發送之前結束，sum 只會是 0。
 t-park = () {
-    c chan[i64] = with-cap(0)
+    c chan[i64] = mk-c(0)
+    _C = c
     awy {
-        co consume-sum(c)
-        co produce-close(c)
+        co consume-sum()
+        co produce-close()
     }
     runner.eq(c.len(), 0, 'park: 兩個值都被取走')
 }
@@ -237,10 +248,11 @@ t-park = () {
 ; producer 先讓出一次才發送：consumer 的恢復因此排在自己 park 之後的第二輪
 ; 排程，證明恢復不依賴「生產者緊接在後」這個巧合。
 t-park-after-yield = () {
-    c chan[i64] = with-cap(0)
+    c chan[i64] = mk-c(0)
+    _C = c
     awy {
-        co consume-sum(c)
-        co produce-slow(c)
+        co consume-sum()
+        co produce-slow()
     }
     runner.eq(c.len(), 0, 'park-yield: 讓出後再發送仍能喚醒等待者')
 }
@@ -251,68 +263,70 @@ t-park-after-yield = () {
 ; 一個 send 會喚醒整條等待鏈，但只有一個能拿到值；另一個恢復後重新判斷
 ; 可讀性（此時是「已關閉且空」）⇒ 走 nil 臂正常結束，而不是誤判成拿到值。
 t-two-waiters = () {
-    c chan[i64] = with-cap(0)
-    out chan[i64] = with-cap(4)
+    c chan[i64] = mk-c(0)
+    out chan[i64] = mk-c(4)
+    _C = c
+    _OUT = out
     awy {
-        co wait-one(c, out)
-        co wait-one(c, out)
-        co produce-one(c)
+        co wait-one()
+        co wait-one()
+        co produce-one()
     }
-    out.close()
+    _OUT.close()
     sum = 0
-    i <- out: {
+    i <- _OUT: {
         sum = sum + i
     }
     runner.eq(sum, 7, 'waiters: 兩個等待者裡只有一個拿到 7')
 }
 
-produce = (c chan[i64]) {
-    c <- 10
-    c <- 20
-    c.close()
+produce = () {
+    _C <- 10
+    _C <- 20
+    _C.close()
 }
 
-consume = (c chan[i64]) {
+consume = () {
     n = 0
-    i <- c: {
+    i <- _C: {
         n = n + i
     }
     runner.eq(n, 30, 'awy: consumer 拿到 producer 送出的兩個值')
 }
 
-consume-sum = (c chan[i64]) {
+consume-sum = () {
     n = 0
-    i <- c: {
+    i <- _C: {
         n = n + i
     }
     runner.eq(n, 30, 'park: consumer 拿到 producer 送出的兩個值')
 }
 
-produce-close = (c chan[i64]) {
-    c <- 10
-    c <- 20
-    c.close()
+produce-close = () {
+    _C <- 10
+    _C <- 20
+    _C.close()
 }
 
-produce-slow = (c chan[i64]) {
+produce-slow = () {
     async-yield()
-    c <- 10
-    c <- 20
-    c.close()
+    _C <- 10
+    _C <- 20
+    _C.close()
 }
 
 ; 收到 0 或 1 個值：把收到的值（沒收到就是 0）轉發到 out。
-wait-one = (c chan[i64], out chan[i64]) {
+wait-one = () {
     last = 0
-    i <- c: {
+    i <- _C: {
         last = i
     }
-    out <- last
+    _OUT <- last
 }
 
-produce-one = (c chan[i64]) {
-    c <- 7
-    c.close()
+produce-one = () {
+    _C <- 7
+    _C.close()
 }
 
 t-drain()

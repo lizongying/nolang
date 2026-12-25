@@ -7,6 +7,35 @@ import (
 	"github.com/lizongying/nolang/ty"
 )
 
+// formatExprIn 在「允許未加括號的表達式綁定力至少為 minPrec」的上下文中
+// 輸出 e。若 e 是 GroupedExpression，交由 formatGrouped 判定括號是否可省。
+// rightOperand / dotReceiver 的語意見 parser.ParensRedundant。
+func (f *formatter) formatExprIn(e parser.Expression, minPrec int, rightOperand, dotReceiver bool) {
+	if g, ok := e.(*parser.GroupedExpression); ok {
+		f.formatGrouped(g, minPrec, rightOperand, dotReceiver)
+		return
+	}
+	f.formatExpression(e)
+}
+
+// formatGrouped 輸出一個括號表達式：上下文允許省括號時直接展開內部表達式
+// （遞迴沿用同一上下文，`((x))` 這類多層括號會一次剝乾淨），否則保留括號。
+// 括號內的子表達式回到頂層上下文（LOWEST），其內部冗餘括號照常剝除。
+func (f *formatter) formatGrouped(g *parser.GroupedExpression, minPrec int, rightOperand, dotReceiver bool) {
+	if g == nil || g.Expression == nil {
+		f.write("(")
+		f.write(")")
+		return
+	}
+	if parser.ParensRedundant(g.Expression, minPrec, rightOperand, dotReceiver) {
+		f.formatExprIn(g.Expression, minPrec, rightOperand, dotReceiver)
+		return
+	}
+	f.write("(")
+	f.formatExpression(g.Expression)
+	f.write(")")
+}
+
 func (f *formatter) formatExpression(expr parser.Expression) {
 	switch e := expr.(type) {
 	case *parser.Identifier:
@@ -100,9 +129,7 @@ func (f *formatter) formatExpression(expr parser.Expression) {
 			f.write(e.Type.String())
 		}
 	case *parser.GroupedExpression:
-		f.write("(")
-		f.formatExpression(e.Expression)
-		f.write(")")
+		f.formatGrouped(e, parser.LOWEST, false, false)
 	case *parser.CoExpression:
 		if e.IsThread {
 			f.write("th ")
@@ -130,7 +157,7 @@ func (f *formatter) formatExpression(expr parser.Expression) {
 		}
 		f.formatExpression(e.Call)
 	case *parser.CastExpression:
-		f.formatExpression(e.Expr)
+		f.formatExprIn(e.Expr, parser.CONDITIONAL, true, false)
 		f.write(" as ")
 		if e.Type != nil {
 			f.write(e.Type.String())
@@ -164,7 +191,9 @@ func (f *formatter) formatPrefixExpression(e *parser.PrefixExpression) {
 	if e.Operator == "!" {
 		f.write(" ")
 	}
-	f.formatExpression(e.Right)
+	// 前綴運算元的解析下限是 PREFIX；同級前綴（`- (-x)`）保留括號以免拼出
+	// `--` 之類的詞法單元。
+	f.formatExprIn(e.Right, parser.PREFIX, true, false)
 }
 
 // maxInlineInfixWidth 是中缀表达式「摊平到单行」时允许的最大宽度。超过它的
@@ -204,7 +233,16 @@ func (f *formatter) formatInfixExpression(e *parser.InfixExpression) {
 	if f.tryFormatBoolComparison(e) {
 		return
 	}
-	f.formatExpression(e.Left)
+	opPrec, opKnown := parser.InfixPrecedence(e.Operator)
+	if e.Right == nil {
+		// 後綴 `++` / `--`：不涉及運算符優先序，運算元只需是後綴級。
+		opPrec, opKnown = parser.CALL, true
+	}
+	if opKnown {
+		f.formatExprIn(e.Left, opPrec, false, false)
+	} else {
+		f.formatExpression(e.Left)
+	}
 
 	// Detect multi-line expressions (right operand starts on a different line)
 	rightLine := stmtExprEndLine(e.Right)
@@ -236,12 +274,20 @@ func (f *formatter) formatInfixExpression(e *parser.InfixExpression) {
 		} else {
 			f.write("\n")
 		}
-		f.formatExpression(e.Right)
+		if opKnown {
+			f.formatExprIn(e.Right, opPrec, true, false)
+		} else {
+			f.formatExpression(e.Right)
+		}
 	} else {
 		f.write(" ")
 		f.write(e.Operator)
 		f.write(" ")
-		f.formatExpression(e.Right)
+		if opKnown {
+			f.formatExprIn(e.Right, opPrec, true, false)
+		} else {
+			f.formatExpression(e.Right)
+		}
 	}
 }
 
@@ -616,7 +662,7 @@ func boolOperandIsAtomic(e parser.Expression) bool {
 }
 
 func (f *formatter) formatCallExpression(e *parser.CallExpression) {
-	f.formatExpression(e.Function)
+	f.formatExprIn(e.Function, parser.CALL, false, false)
 	if len(e.GenericArgs) > 0 {
 		f.write("<")
 		for i, ga := range e.GenericArgs {
@@ -658,7 +704,7 @@ func (f *formatter) formatDotExpression(e *parser.DotExpression) {
 			return
 		}
 	}
-	f.formatExpression(e.Receiver)
+	f.formatExprIn(e.Receiver, parser.CALL, false, true)
 	f.write(".")
 	f.write(e.Property)
 }
@@ -677,22 +723,24 @@ func (f *formatter) formatAssignExpression(e *parser.AssignExpression) {
 }
 
 func (f *formatter) formatConditionalExpression(e *parser.ConditionalExpression) {
-	f.formatExpression(e.Condition)
+	// 三段都按 CONDITIONAL 的右運算元處理（要求嚴格高於）：嵌套三元保留括號，
+	// 避免 `a ? (b ? c : d) : e` 變成一串難以分辨的 `? :`。
+	f.formatExprIn(e.Condition, parser.CONDITIONAL, true, false)
 	f.write(" ? ")
-	f.formatExpression(e.Consequence)
+	f.formatExprIn(e.Consequence, parser.CONDITIONAL, true, false)
 	f.write(" : ")
-	f.formatExpression(e.Alternative)
+	f.formatExprIn(e.Alternative, parser.CONDITIONAL, true, false)
 }
 
 func (f *formatter) formatIndexExpression(e *parser.IndexExpression) {
-	f.formatExpression(e.Left)
+	f.formatExprIn(e.Left, parser.CALL, false, false)
 	f.write("[")
 	f.formatExpression(e.Index)
 	f.write("]")
 }
 
 func (f *formatter) formatSliceExpression(e *parser.SliceExpression) {
-	f.formatExpression(e.Left)
+	f.formatExprIn(e.Left, parser.CALL, false, false)
 	if e.Range != nil {
 		f.formatRangeBrackets(e.Range)
 	} else {

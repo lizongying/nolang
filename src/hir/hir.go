@@ -389,6 +389,12 @@ type Ann struct {
 	Node  int32 // KAnnotation node id
 }
 
+// MethodRef is the receiver type + method name recorded for `recv.m(...)`.
+type MethodRef struct {
+	Type   string
+	Method string
+}
+
 // Package is a fully built, immutable HIR unit: plain data slices plus an
 // optional symbol table. It owns no maps, so copying and caching it is cheap.
 //
@@ -454,6 +460,17 @@ type Package struct {
 	// then treats the rewritten bare `-async` calls as spawnable. It is empty
 	// for programs that never use `co`, which keeps MonomorphizeGo a no-op.
 	GoSpawns []int32
+	// CoAssign maps a `co { x = f(...) }` spawn's KCall id to the target name
+	// x. MonomorphizeGo treats the call as a normal spawn; DesugarAsyncGroups
+	// emits `x = <await handle>` at the group tail (and at barrier flushes)
+	// instead of a bare await, so the result is written back only after the
+	// task finishes. A missing entry is a plain `co` spawn.
+	CoAssign map[int32]string
+	// MethodCallees records, for a KCall written as `recv.m(...)`, the static
+	// receiver type the lowering could establish (local variable or `self`).
+	// MonomorphizeGo uses it to resolve the async color key `Type.m` even when
+	// the bare method name is shared by many types (send/recv/init/...).
+	MethodCallees map[int32]MethodRef
 	// Inferred holds the checker's inferred types, keyed by node id, as
 	// structured *ty.Type values. HIR nodes only carry *declared* types in
 	// Node.Type; the rich inferred types (which the checker computes by

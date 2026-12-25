@@ -1,0 +1,41 @@
+; coro-scale.no — 中等规模协程调度压力回归
+;
+; 200 个任务 × 每个 1000 次 async-yield = 20 万次 park/resume，全部在单个
+; awy 组内（join-set 上限 256）。曾观察到更大规模下的间歇 SIGSEGV/SIGBUS，
+; 本档作为稳定性回归；同时钉住 join-set 容量边界之内的正常完成。
+
+# test/runner
+
+worker-into = (ch chan[i64], y i64) {
+    i <- [0..y): {
+        async-yield()
+    }
+    ch <- 1
+}
+
+t-scale = () {
+    n = 200
+    y = 1000
+    ch chan[i64] = with-cap(n)
+    awy {
+        i <- [0..n): {
+            co worker-into(ch, y)
+        }
+    }
+    ch.close()
+    got = 0
+    <- ch: {
+        ok -> got = got + 1: {
+            ok -> it
+
+            -> got
+        }
+
+        -> {
+        }
+    }
+    runner.eq(got, n, 'scale: 200 任务 × 1000 次让出全部完成')
+}
+
+t-scale()
+runner.summary()

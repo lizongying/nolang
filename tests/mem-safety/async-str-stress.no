@@ -11,7 +11,8 @@ str-producer = () (s str) {
 }
 
 ; ch: 結果通道（呼叫方建，容量 1）
-str-producer-into = (ch chan[str]) {
+str-producer-into = () (ch chan[str]) {
+    ch = with-cap(1)
     ch <- str-producer()
     ch.close()
 }
@@ -19,9 +20,11 @@ str-producer-into = (ch chan[str]) {
 ; 連續 spawn 100 個協程並取回結果，每輪字串長度都應是 5（無累積洩漏、無懸空）
 stress = () {
     i <- [0..100): {
-        ch chan[str] = with-cap(1)
+        ch chan[str]
         awy {
-            co str-producer-into(ch)
+            co {
+                ch = str-producer-into()
+            }
         }
         s = ''
         <- ch: {

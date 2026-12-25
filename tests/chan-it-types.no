@@ -1,0 +1,42 @@
+; chan-it-types.no — 同一函式內多個不同元素型別的 `<- ch:` 迴圈
+;
+; 回歸：合成迴圈變數 `__chan_in` 曾在整個函式共用，第二個接收迴圈的 match
+; 臂 `it` 沿用第一個迴圈的元素型別（str），把 ?i64 當 ?str 剝皮，綁定值讀成 0。
+; 現在每次 `<- ch:` 都有獨立合成變數並登記 ?T 型別。
+
+# test/runner
+
+t-mixed = () {
+    cs chan[str] = with-cap(1)
+    ci chan[i64] = with-cap(1)
+    awy {
+        co {
+            cs <- 'hello'
+            cs.close()
+        }
+        co {
+            ci <- 42
+            ci.close()
+        }
+    }
+    s = ''
+    <- cs: {
+        ok -> s = it
+
+        nil -> _
+
+        err -> _
+    }
+    n = 0
+    <- ci: {
+        ok -> n = it
+
+        nil -> _
+
+        err -> _
+    }
+    runner.is-true(s == 'hello', 'chan: str 元素正確')
+    runner.eq(n, 42, 'chan: i64 元素不被前一個 it 型別污染')
+}
+
+t-mixed()

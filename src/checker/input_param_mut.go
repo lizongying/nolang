@@ -141,6 +141,11 @@ func ValidateInputParamMutation(program *parser.Program) []InputParamMutViolatio
 			if d, ok := x.Function.(*parser.DotExpression); ok && d != nil {
 				name = d.Property
 				// `.push(x)` / `v.push(x)` — receiver 是輸入參數且方法可變
+				if d.Receiver != nil && name == "close" {
+					if rn := paramRootIdent(d.Receiver); rn != "" && inputs[rn] {
+						report(x.Token, fd, file, rn, "chan-close", "")
+					}
+				}
 				if d.Receiver != nil && isMutatingMethodName(name, mutable) {
 					rn := paramRootIdent(d.Receiver)
 					if rn != "" && inputs[rn] {
@@ -150,6 +155,11 @@ func ValidateInputParamMutation(program *parser.Program) []InputParamMutViolatio
 			} else if id, ok := x.Function.(*parser.Identifier); ok && id != nil {
 				name = id.Value
 				// merged 形態：`[]i64.push(v, x)` / `str.fill(v, b)` — 首參是接收者
+				if len(x.Arguments) > 0 && name == "close" {
+					if rn := paramRootIdent(x.Arguments[0]); rn != "" && inputs[rn] {
+						report(x.Token, fd, file, rn, "chan-close", "")
+					}
+				}
 				if len(x.Arguments) > 0 && isMutatingMethodName(name, mutable) {
 					rn := paramRootIdent(x.Arguments[0])
 					if rn != "" && inputs[rn] {
@@ -248,6 +258,11 @@ func ValidateInputParamMutation(program *parser.Program) []InputParamMutViolatio
 				walkStmt(blockMatchChildStatements(x), inputs, fd, file)
 			case *parser.ForStatement:
 				if x.IterRange != nil {
+					if x.IterRange.IsChan {
+						if rn := paramRootIdent(x.IterRange.RangeExpr); rn != "" && inputs[rn] {
+							report(x.IterRange.Token, fd, file, rn, "chan-recv", "")
+						}
+					}
 					walkExpr(x.IterRange.Range, inputs, fd, file)
 					walkExpr(x.IterRange.RangeExpr, inputs, fd, file)
 				}
@@ -257,6 +272,9 @@ func ValidateInputParamMutation(program *parser.Program) []InputParamMutViolatio
 				walkStmt([]parser.Statement{x.Update}, inputs, fd, file)
 				walkBlock(x.Body, inputs, fd, file)
 			case *parser.ChanSendStatement:
+				if rn := paramRootIdent(x.Chan); rn != "" && inputs[rn] {
+					report(x.Token, fd, file, rn, "chan-send", "")
+				}
 				walkExpr(x.Value, inputs, fd, file)
 			}
 		}
@@ -344,6 +362,8 @@ func isCompositeParamType(t parser.Type) bool {
 		return true
 	case *parser.NullableType:
 		return isCompositeParamType(x.Type)
+	case *parser.ChanType:
+		return true // 通道：send / recv / close 都會改變通道狀態
 	case *parser.MapType:
 		return false // map 是引用語義但從不釋放，不屬所有權寫入
 	case *parser.NamedType:
