@@ -1,0 +1,86 @@
+; slice-literal-elem-type.no — 未标注切片字面量的元素型别推断回归
+;
+; 运行：no test tests/slice-literal-elem-type.no
+;
+; 覆盖：`eps = [b1, b2]`（ipc.ep 多值绑定）、参数型 ipc.ep、str 标识符、
+; 调用返回的结构体、显式标注与既有标量/嵌套推断不被破坏。
+; 旧行为把字面量推成 []i64，codegen 报
+; `[m1rcg000] index-store of a '%ipc_ep' value into a 'i64' element`。
+
+# test/runner
+# std/ipc
+# std/str
+
+box {
+    v i64
+}
+
+mk-box = (n i64) (b box) {
+    b.v = n
+}
+
+send-to = (eps []ipc.ep) (sent i64) {
+    sent = ipc.all(eps, 'hi')
+}
+
+t-multi-return-ep = () {
+    a1, b1 = ipc.pair()
+    a2, b2 = ipc.pair()
+    eps = [b1, b2]
+    sent = ipc.all(eps, 'hello')
+    runner.is-true(sent == 2, 'multi-return: eps = [b1, b2] 推成 []ipc.ep')
+    a1.close()
+    a2.close()
+}
+
+t-param-ep = () {
+    a1, b1 = ipc.pair()
+    a2, b2 = ipc.pair()
+    eps = [b1, b2]
+    sent = send-to(eps)
+    runner.is-true(sent == 2, 'param: 函数内 eps = [b1, b2] 推成 []ipc.ep')
+    a1.close()
+    a2.close()
+}
+
+t-str-ident = () {
+    s1 = 'alpha'
+    s2 = 'beta'
+    ss = [s1, s2]
+    runner.is-true(ss.len() == 2, 'str: [s1, s2] 推成 []str')
+    ss[0]: {
+        ok -> runner.is-true(it == 'alpha', 'str: 首元素内容正确')
+
+        -> runner.is-true(false, 'str: 首元素内容正确')
+    }
+}
+
+t-call-elem = () {
+    xs = [mk-box(3), mk-box(4)]
+    runner.is-true(xs.len() == 2, 'call: [mk-box(3), mk-box(4)] 推成 []box')
+}
+
+t-explicit-and-literals = () {
+    a1, b1 = ipc.pair()
+    a2, b2 = ipc.pair()
+    eps []ipc.ep = [b1, b2]
+    runner.is-true(eps.len() == 2, '显式 []ipc.ep 标注保留')
+    a1.close()
+    a2.close()
+
+    bs []byte = [0x61, 0x62]
+    runner.is-true(bs.len() == 2, '显式 []byte 标注保留')
+    m = [[1, 2], [3, 4]]
+    runner.is-true(m.len() == 2, '嵌套字面量推断保留')
+}
+
+t-multi-return-ep()
+t-param-ep()
+t-str-ident()
+t-call-elem()
+t-explicit-and-literals()
+
+runner.summary()
+fails = runner.failed-count()
+fails > 0 -> exit(1)
+exit(0)

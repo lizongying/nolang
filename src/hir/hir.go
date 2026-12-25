@@ -308,6 +308,14 @@ const (
 	// FlagThreadAwait marks a KAwait that joins an OS thread (OpThreadJoin).
 	// KAwait-scoped.
 	FlagThreadAwait uint32 = 1 << 23
+	// FlagPrStep marks a KLet / KExprStmt synthesised by `pr` expansion
+	// (process_ep.go / expandOneProcess). Such steps are pure parent-side
+	// bookkeeping around the fork and must NOT act as barriers for in-flight
+	// `co` / `th` spawns in the enclosing `awy` group: AsyncGroupPlan passes
+	// them through without flushing `pending`. Bit 1 is FlagVariadic, which is
+	// only ever read on KFuncDef / KInterfaceMethod nodes, so reusing it on
+	// KLet / KExprStmt is safe.
+	FlagPrStep uint32 = 1 << 1
 )
 
 // NoID marks an absent child, sibling, string or type reference.

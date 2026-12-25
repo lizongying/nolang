@@ -307,7 +307,14 @@ func (p *Parser) inferTypeFromCallExpr(call *CallExpression) string {
 //
 // 查找規則同 inferTypeFromCallExpr。
 func (p *Parser) returnTypeFromCallExpr(call *CallExpression) string {
-	if call.Function == nil {
+	return p.returnTypeFromCallExprWithReceiver(call, "")
+}
+
+// returnTypeFromCallExprWithReceiver 與 returnTypeFromCallExpr 相同，但允許呼叫端
+// 指定方法接收者的型別（如 `?=` 索引接收者鏈 `s[i].to-i64()` 降糖後接收者變成
+// 未標型別的 `it`，resolveReceiverType 查不到；由鏈根索引的元素型別提供）。
+func (p *Parser) returnTypeFromCallExprWithReceiver(call *CallExpression, receiverOverride string) string {
+	if call == nil || call.Function == nil {
 		return ""
 	}
 	if ident, ok := call.Function.(*Identifier); ok {
@@ -351,7 +358,10 @@ func (p *Parser) returnTypeFromCallExpr(call *CallExpression) string {
 		return ""
 	}
 	if dot, ok := call.Function.(*DotExpression); ok {
-		receiverType := p.resolveReceiverType(dot.Receiver)
+		receiverType := receiverOverride
+		if receiverType == "" {
+			receiverType = p.resolveReceiverType(dot.Receiver)
+		}
 		if receiverType != "" {
 			// Map types are stored as [K]V in varDeclTypes but function
 			// signatures use hashmap-K-V. Convert for lookup.

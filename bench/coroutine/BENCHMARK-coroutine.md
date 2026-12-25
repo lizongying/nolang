@@ -37,6 +37,42 @@
 理論下限：`150 × 5ms = 750ms`（4 個 worker 完全重疊）；三者都已接近，
 剩下是 TLS 無關的 TCP/連線與客戶端開銷。Nolang 略快，主要是客戶端路徑更薄。
 
+### 3. 2026-12-25 复测（本机 load ≈3.7；与上表不同场次，只看同场相对值）
+
+| 项目 | Nolang | Go | Rust (tokio) |
+|---|---:|---:|---:|
+| 100,000 次让出 | **557 µs**（≈5.6 ns/次） | 5817 µs | 28364 µs |
+| 600 次 HTTP（4×150，5ms，Connection: close） | **1056 ms** | 1150 ms | 1187 ms |
+| HTTPS keep-alive 600 次（Nolang only） | ≈1.1 s | — | — |
+| HTTPS fresh 600 次（Nolang only） | ≈3.8 s | — | — |
+| HTTPS 4×5 + 200ms 握手延迟（Nolang only） | ≈1.12 s（≈3.7× 重叠） | — | — |
+
+复测包含 M3（TLS 握手协程化）、多结果异步 ABI、取消检查与整程序推断根。
+HTTPS 仍只有 Nolang 客户端：Rust 侧未引入 tokio-rustls 依赖，Go 侧未单独
+写 TLS bench；调度器对比由同一份明文 HTTP 负载承担。
+机器上有并行编译/基准进程时 HTTPS 数字会抖动 10–50%，比较请在同空闲时段重跑。
+
+### 4. HTTPS fresh-connection（2026-12-25，4×150，每请求完整 TCP+TLS 握手）
+
+服务器 `https_server.py`（`CLOSE=1`，5ms 延迟），三个客户端都起 4 个 worker，
+单线程调度（Go `GOMAXPROCS=1`、tokio `current_thread`、Nolang 单线程事件循环）。
+
+| 语言 | 中位数 | 吞吐 |
+|---|---:|---:|
+| Go `crypto/tls` | **1193 ms** | ≈503 req/s |
+| Rust tokio-rustls(ring) | 1236 ms | ≈486 req/s |
+| Nolang 原生 TLS | 3606 ms | ≈166 req/s |
+
+复现：`bench/coroutine/run_https_compare.sh`（5 轮；脚本自动设置 `SDKROOT`，
+否则 ring/aws-lc 的 C 构建在这台机器的 CommandLineTools 下找不到
+`TargetConditionals.h`）。
+
+解读：三者 I/O 并发相同，差距来自**握手实现**。Go/Rust 使用高度优化的汇编
+密码学（AES-GCM/X25519/SHA-256）；Nolang 的 TLS 是纯 Nolang 实现（含 DER
+证书解析与 X25519），每握手约 5–6ms CPU，单线程下 600 次 ≈3.6s。
+这与协程调度无关：Nolang 的 keep-alive 热路径已接近 Go/Rust（§2），
+fresh-connection 的瓶颈是客户端密码学，而不是挂起/唤醒。
+
 ## 分析
 
 - **讓出成本**：Nolang 是無棧協程（狀態機 + 直接入隊），沒有 goroutine 的棧切換，

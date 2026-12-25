@@ -778,16 +778,25 @@ func (c *hirConv) stmtNode(s Statement) int32 {
 				typ = typeFromInferredString(inf)
 			}
 		}
+		// `pr` 展开的合成 let 借 ItArmType 携带 pr-step 标记（见 process_ep.go）：
+		// 译成 HIR FlagPrStep，且不把内部标记泄漏进 HIR 的 S2。
+		itArmType := s.ItArmType
+		var prFlags uint32
+		if itArmType == prStepLetMarker {
+			itArmType = ""
+			prFlags |= hir.FlagPrStep
+		}
 		return c.b.Add(hir.Node{
 			Kind: hir.KLet,
 			S:    c.b.Intern(idValue(s.Name)),
-			S2:   c.b.Intern(s.ItArmType),
+			S2:   c.b.Intern(itArmType),
 			Type: c.typeID(typ),
 			Flags: hir.FlagSynthetic*u32(s.IsSynthetic) |
 				hir.FlagArmBinding*u32(s.IsArmBinding) |
 				hir.FlagModuleConst*u32(c.sem.ModuleConstOf(s)) |
 				hir.FlagPropagation*u32(s.IsPropagation) |
-				overflowModeFlags(s.OverflowMode),
+				overflowModeFlags(s.OverflowMode) |
+				prFlags,
 			First: c.expr(s.Value),
 			Line:  line, Col: col,
 		})
@@ -816,7 +825,13 @@ func (c *hirConv) stmtNode(s Statement) int32 {
 				Val:   ms,
 			})
 		}
-		return c.b.Add(hir.Node{Kind: hir.KExprStmt, First: c.expr(s.Expression), Line: line, Col: col, Flags: overflowModeFlags(s.OverflowMode)})
+		// `pr` 展开的合成非 co 语句借 TimeoutMs == prStepExprTimeout 携带
+		// pr-step 标记（见 process_ep.go）：译成 HIR FlagPrStep。
+		exprFlags := overflowModeFlags(s.OverflowMode)
+		if s.TimeoutMs == prStepExprTimeout {
+			exprFlags |= hir.FlagPrStep
+		}
+		return c.b.Add(hir.Node{Kind: hir.KExprStmt, First: c.expr(s.Expression), Line: line, Col: col, Flags: exprFlags})
 
 	case *ChanSendStatement:
 		// ch <- value：具名 slot 讓 MIR 不必按位置猜（與 KFor 同一慣例）。

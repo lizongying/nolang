@@ -219,6 +219,13 @@ func (p *Package) AsyncGroupPlan(blockID int32) (plan GroupPlan, ok bool) {
 	}
 	for i, sid := range stmts {
 		s := p.Node(sid)
+		if s != nil && s.Flags&FlagPrStep != 0 {
+			// `pr` 展开出的步骤（参数快照 / keep / drop 表 / fork / 分支匹配）
+			// 只做父侧簿记，既不依赖也不产出 co/th 的 handle：原样透传，
+			// 不 flush `pending` —— 让在飞的 co/th 与 pr 的 fork 段重叠，
+			// 组尾未标记的 wait-all 仍是最后一道屏障。
+			continue
+		}
 		call := NoID
 		if s != nil {
 			call = g.spawnable(s)
@@ -906,6 +913,52 @@ func MonomorphizeGo(p *Package) int {
 	callees := func(fid int32) []string {
 		return calleesOf(p, fid, resolveCall)
 	}
+	// PROCESS BOUNDARIES ARE CLONE BARRIERS. `pr` lowers to process-fork /
+	// child-reset / exit calls, and running any of those inside a coroutine
+	// task duplicates a live scheduler (current task, ready queue, frames) into
+	// the child — measured as trace/BPT trap when a top-level function wrapping
+	// fork+exit was colored and rewritten into a task. A function that can
+	// reach a process primitive is therefore NEVER cloned; the barrier
+	// propagates UPWARD (its callers are barriers too), because calling it from
+	// a task would enter the same unsafe state. Callers may still be colored:
+	// a call to a barrier function from a task stays a plain synchronous call.
+	isProcessPrimitive := func(callee string) bool {
+		switch {
+		case callee == "process-fork", strings.HasSuffix(callee, ".process-fork"):
+			return true
+		case callee == "child-reset", strings.HasSuffix(callee, ".child-reset"):
+			return true
+		case callee == "exit", callee == "_exit", callee == "quick-exit":
+			return true
+		case callee == "abort":
+			return true
+		}
+		return false
+	}
+	barrier := map[string]bool{}
+	for name, fid := range funcByName {
+		for _, callee := range callees(fid) {
+			if isProcessPrimitive(callee) {
+				barrier[name] = true
+				break
+			}
+		}
+	}
+	for changed := true; changed; {
+		changed = false
+		for name, fid := range funcByName {
+			if barrier[name] {
+				continue
+			}
+			for _, callee := range callees(fid) {
+				if barrier[callee] {
+					barrier[name] = true
+					changed = true
+					break
+				}
+			}
+		}
+	}
 
 	// Suspension-point inference (colorless async). A function whose body
 	// calls `async-yield` suspends by construction, no `-async` name suffix
@@ -946,10 +999,32 @@ func MonomorphizeGo(p *Package) int {
 			continue // `th` runs the plain function on a real OS thread
 		}
 		if f := calleeName(p, callID); f != "" {
-			if key, _ := resolveCall(callID, f); key != "" {
-				asyncColored[key] = true
-			} else {
-				asyncColored[f] = true
+			key, _ := resolveCall(callID, f)
+			if key == "" {
+				key = f
+			}
+			if barrier[key] {
+				// `co` of a process-boundary function cannot be a task; leave it
+				// uncolored so the group runs it inline as a plain call.
+				continue
+			}
+			asyncColored[key] = true
+		}
+	}
+	// INFERENCE ROOT: straight-line top-level calls (whole-program colorless
+	// model). Seed every direct top-level callee that can suspend, so a program
+	// with no `co` still runs `tls.dial` / `http.get` as run+await tasks (the
+	// top level itself stays a sync driver). Process-boundary functions are
+	// excluded; their bodies are never cloned, so they cannot drag fork/exit
+	// into a task.
+	for _, id := range p.Top {
+		n := p.Node(id)
+		if n == nil || n.Kind == KFuncDef {
+			continue
+		}
+		for _, callee := range calleesOf(p, id, resolveCall) {
+			if suspends[callee] && !barrier[callee] {
+				asyncColored[callee] = true
 			}
 		}
 	}
@@ -968,14 +1043,14 @@ func MonomorphizeGo(p *Package) int {
 				continue
 			}
 			for _, callee := range callees(fid) {
-				if suspends[callee] && !asyncColored[callee] {
+				if suspends[callee] && !asyncColored[callee] && !barrier[callee] {
 					asyncColored[callee] = true
 					changed = true
 				}
 			}
 		}
 		for name, fid := range funcByName {
-			if asyncColored[name] {
+			if asyncColored[name] || barrier[name] {
 				continue
 			}
 			for _, callee := range callees(fid) {
@@ -1008,6 +1083,9 @@ func MonomorphizeGo(p *Package) int {
 	}
 	sort.Strings(names)
 	for _, name := range names {
+		if barrier[name] {
+			continue
+		}
 		if _, ok := funcByName[name+"-async"]; ok {
 			continue
 		}
@@ -1247,11 +1325,19 @@ func calleesOf(p *Package, fid int32, resolve func(int32, string) (string, bool)
 				continue
 			}
 			if node.Kind == KCall {
-				if name := calleeName(p, c); name != "" {
-					if key, _ := resolve(c, name); key != "" {
-						out = append(out, key)
-					} else {
-						out = append(out, name) // async-yield and other builtins
+				// A `co` SPAWN is not a call edge for suspension propagation: the
+				// group is the driver, so its spawner does not become a coroutine
+				// just because the spawned procedure suspends. The spawn TARGET is
+				// still colored through p.GoSpawns. Counting the edge here made a
+				// top-level `run()` that only opens an `awy` group get cloned into
+				// an extra task layer (measured ~14% slower HTTPS keep-alive).
+				if goSpawnIndex(p, c) < 0 {
+					if name := calleeName(p, c); name != "" {
+						if key, _ := resolve(c, name); key != "" {
+							out = append(out, key)
+						} else {
+							out = append(out, name) // async-yield and other builtins
+						}
 					}
 				}
 			}

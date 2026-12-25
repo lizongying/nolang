@@ -8423,6 +8423,20 @@ func (l *lowerer) lowerArrayElems(elems []int32, asSlice bool) ValueID {
 			} else if elemRaw == "" && ty.Raw != "" && ty.Raw != "void" {
 				elemRaw = ty.Raw
 			}
+			// An unannotated literal's element type can still be the coarse
+			// `[]i64` default when the frontend could not resolve the first
+			// element at parse time (e.g. `eps = [b1, b2]` with `ipc.ep` values
+			// from a multi-return call). Trust the DECLARED hint over the
+			// inferred one, but widen an INFERRED coarse i64 to the real
+			// materialized element type so the OpIndexStore loop below never
+			// tries to store an aggregate / str / option into an i64 slot
+			// (`m1rcg000 index-store of a '%ipc_ep' value into a 'i64' element`).
+			if !l.hintDeclared && elemRaw == "i64" && ty.Raw != "" && ty.Raw != "void" {
+				switch ty.Kind {
+				case KindStr, KindSlice, KindArray, KindMap, KindOption, KindStruct, KindEnum, KindChan:
+					elemRaw = ty.Raw
+				}
+			}
 		}
 	}
 	if elemRaw == "" || elemRaw == "void" {

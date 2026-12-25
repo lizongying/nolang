@@ -500,7 +500,14 @@ import (
 // 2026-12-25.1：複合條件前置循環 `(a) && (b) { ... }` 由「表達式語句 + 裸區塊」
 // 改為 `*ForStatement`（條件為整條二元鏈），且 Program.Warnings 新增 cmpndw01
 // 歧義警告（W_COND_LOOP_PARENS）；舊 blob 會繼續提供一次迭代的壞 AST，故必 bump。
-const ASTVersion = "2026-12-25.1"
+// 2026-12-25.2：`pr` 展開改形（實參父側預求值、keep/drop 分離 + last-handover、
+// fork 失敗分支、子進程 __raw-exit、pr-step 哨兵），且 acmved01 判据改為裸重綁
+// + 分支作用域、acfrzn01 補可變方法；舊 blob 會解出舊 fork 序列（仍用 libc exit、
+// 無 last-handover）且不會重跑 expandProcessSpawns，故必 bump。
+// 2026-12-25.3：未標註切片字面量的元素型別推斷（refineSliceLiteralElemType）
+// 會把 `eps = [b1, b2]` 的 ls.Type 與 Sem 從默認 []i64 收窄成真實元素型別
+// （如 []ipc.ep）；屬 parse-time 推斷形狀改變，舊 blob 仍帶 []i64 ⇒ 必 bump。
+const ASTVersion = "2026-12-25.3"
 
 // UserASTCache is Tier 1 of the incremental-build AST cache: an on-disk,
 // content-addressed store of parsed user-module Programs. It is independent

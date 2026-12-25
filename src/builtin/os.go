@@ -61,6 +61,22 @@ func init() {
 		CLibCall:     &CLibCall{FuncName: "exit", ArgTypes: []LLVMArgType{LLVMI32}, RetType: LLVMI32, TruncArgs: map[int]LLVMArgType{0: LLVMI32}},
 	})
 
+	// __raw-exit: internal, immediate _exit without stdio flush / atexit handlers.
+	// Used by `pr` children so a forked child never re-flushes the parent's
+	// inherited stdio buffers or runs the parent's atexit handlers. The `__`
+	// prefix is lexer-illegal for user identifiers, so it cannot be shadowed.
+	// Windows has no `_exit` in the UCRT allowlist (and `pr` rejects Windows
+	// anyway) — route it to the plain `exit` there so the cross-compile symbol
+	// audit stays clean.
+	BuiltinMethodList = append(BuiltinMethodList, BuiltinMethod{
+		ReceiverType: ReceiverGlobal,
+		MethodName:   "__raw-exit",
+		Params:       []parser.Type{parser.TypeI64},
+		Return:       []parser.Type{},
+		Doc:          "internal: exit immediately via _exit without flushing stdio or running atexit handlers (pr children)",
+		CLibCall:     &CLibCall{FuncName: "_exit", AltFuncs: altWin("exit"), ArgTypes: []LLVMArgType{LLVMI32}, RetType: LLVMI32, TruncArgs: map[int]LLVMArgType{0: LLVMI32}},
+	})
+
 	// get-pid: get process ID
 	BuiltinMethodList = append(BuiltinMethodList, BuiltinMethod{
 		ReceiverType: ReceiverGlobal,

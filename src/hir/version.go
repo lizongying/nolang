@@ -27,4 +27,4 @@ package hir
 //
 // Bump rule: any change that alters the HIR tree produced from an unchanged
 // AST. Not required for MIR/LLVM changes (those are downstream of HIR).
-const HIRVersion = "2026-12-23.2"
+const HIRVersion = "2026-12-25.1"

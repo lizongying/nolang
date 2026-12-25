@@ -27,7 +27,7 @@
 ; 寫法備註：
 ;   - 裸下標 `b[i]`/`s[i]` 當實參會被 `no vet` 判 idxbruse ⇒ 一律經 by/sb 取值。
 ;   - `str.byte(i)` 回 `?byte`，取值也要先落變數或走 sb。
-;   - 每個 TEST 用**獨立端口**（39101+），避免上一個 TEST 的 TIME_WAIT 撞車。
+;   - 每個 TEST 用**獨立端口**（port(1)..port(11)，由 pid 派生，見下方），避免上一個 TEST 的 TIME_WAIT 撞車。
 ;   - `runner.eq` 只吃 i64；bool 用 runner.is-true / is-false；字串用 runner.str-eq。
 ;   - `co` 是保留字（與 run/awy/chan/use/as/ptr 同組），當變數名會讓**後續某個**
 ;     參數列表報 "expected comma or right parenthesis, got INT"，與真正原因無關。
@@ -35,6 +35,35 @@
 ;     載荷型別（實測 got 變成 ?enc-conn）⇒ 把斷言搬進獨立函式（chk-plain）。
 
 # test/runner
+
+; ── 並發端口隔離 ─────────────────────────────────────────────────────────
+; 本檔 11 個 loopback 端口原本寫死 39101..39132：本機若有其它服務佔用或兩套
+; 測試同時跑，listen 直接失敗造成大量假紅。改為以行程 pid 派生專屬端口段：
+; 56000 + (pid % 120) * 40 + offset（與 server.no/ws.no 的 50000 段、
+; tls.no 的 61000 段完全錯開）。port() 統一處理 ?i64 解包。
+base-port = () (base i64) {
+    pid = os.get-pid()
+    slot = pid % 120: {
+        ok -> it
+
+        -> 0
+    }
+    raw = 56000 + slot * 40
+    base = raw: {
+        ok -> it
+
+        -> 56000
+    }
+}
+
+port = (offset i64) (p i64) {
+    sum = base-port() + offset
+    p = sum: {
+        ok -> it
+
+        -> 56000
+    }
+}
 
 ; 取 []byte 元素（越界 -1）
 by = (b []byte, i i64) (v i64) {
@@ -80,7 +109,7 @@ chk-plain = (d ?str) (r i64) {
 
 ; 完整一輪：綁定 → 撥號 → 送 → accept → 收 → 各自關閉
 t-tcp-basic = () {
-    l = net.listen-on('127.0.0.1', 39101)
+    l = net.listen-on('127.0.0.1', port(1))
     lo = 0
     lo = l: {
         ok -> 1
@@ -93,7 +122,7 @@ t-tcp-basic = () {
         ok -> {
             lst = it
 
-            c = net.dial-to('127.0.0.1', 39101)
+            c = net.dial-to('127.0.0.1', port(1))
             cv = 0
             cv = c: {
                 ok -> 1
@@ -147,11 +176,11 @@ t-tcp-basic = () {
 
 ; recv-line（單次 recv 內容）與 recv-all（收到對端關閉為止）
 t-tcp-recv = () {
-    l = net.listen-on('127.0.0.1', 39102)
+    l = net.listen-on('127.0.0.1', port(2))
     l: {
         ok -> {
             lst = it
-            c = net.dial-to('127.0.0.1', 39102)
+            c = net.dial-to('127.0.0.1', port(2))
 
             c: {
                 ok -> {
@@ -216,7 +245,7 @@ t-tcp-recv = () {
 
 ; accept-nb 在沒有待連線時必須立刻回 nil（不能阻塞）
 t-accept-nb = () {
-    l = net.listen-on('127.0.0.1', 39103)
+    l = net.listen-on('127.0.0.1', port(3))
     l: {
         ok -> {
             lst = it
@@ -252,11 +281,11 @@ t-accept-nb = () {
 
 ; set-recv-timeout / set-timeout / recv-with-timeout 都要能設上並在無資料時回 0
 t-timeout = () {
-    l = net.listen-on('127.0.0.1', 39104)
+    l = net.listen-on('127.0.0.1', port(4))
     l: {
         ok -> {
             lst = it
-            c = net.dial-to('127.0.0.1', 39104)
+            c = net.dial-to('127.0.0.1', port(4))
 
             c: {
                 ok -> {
@@ -309,7 +338,7 @@ t-timeout = () {
 
 ; listener.set-timeout + 關閉後的連線操作要安全
 t-listener-timeout = () {
-    l = net.listen-on('127.0.0.1', 39105)
+    l = net.listen-on('127.0.0.1', port(5))
     l: {
         ok -> {
             lst = it
@@ -323,7 +352,7 @@ t-listener-timeout = () {
 
 ; dial-timeout 打一個沒人監聽的埠必須回 nil（不是崩）
 t-dial-timeout = () {
-    c = net.dial-timeout('127.0.0.1', 39106, 100)
+    c = net.dial-timeout('127.0.0.1', port(6), 100)
     cv = 0
     cv = c: {
         ok -> 1
@@ -338,7 +367,7 @@ t-dial-timeout = () {
 
 ; UDP 沒有 bind API，所以只能測「送出成功」與「無資料時逾時回 0」兩條路徑
 t-udp = () {
-    u = net.udp-dial-to('127.0.0.1', 39111)
+    u = net.udp-dial-to('127.0.0.1', port(7))
     uv = 0
     uv = u: {
         ok -> 1
@@ -379,7 +408,7 @@ t-udp = () {
     fd = net.net-udp-open()
     runner.eq(net.net-set-recv-timeout(fd, 50), 0, 'net-set-recv-timeout: 回 0 = 成功')
 
-    w2 = net.net-udp-sendto(fd, 'abc', 3, '127.0.0.1', 39112)
+    w2 = net.net-udp-sendto(fd, 'abc', 3, '127.0.0.1', port(8))
     runner.eq(w2, 3, 'net-udp-sendto: 送出 3 位元組')
 
     rbuf str = with-len(64)
@@ -401,12 +430,12 @@ t-enc = () {
         25, 26, 27, 28, 29, 30, 31, 32,
     ]
 
-    l = net.listen-on('127.0.0.1', 39121)
+    l = net.listen-on('127.0.0.1', port(9))
     l: {
         ok -> {
             lst = it
 
-            e = net.enc-dial('127.0.0.1', 39121, key)
+            e = net.enc-dial('127.0.0.1', port(9), key)
             ev = 0
             ev = e: {
                 ok -> 1
@@ -503,9 +532,9 @@ t-gen-iv = () {
 
 ; net-listen / net-dial / net-accept / net-send / net-recv / net-accept-nb / close
 t-raw-sock = () {
-    lfd = net.net-listen('127.0.0.1', 39131)
+    lfd = net.net-listen('127.0.0.1', port(10))
 
-    cfd = net.net-dial('127.0.0.1', 39131)
+    cfd = net.net-dial('127.0.0.1', port(10))
     w = net.net-send(cfd, 'raw', 3)
     runner.eq(w, 3, 'net-send: 送出 3 位元組')
 
@@ -528,12 +557,12 @@ t-raw-sock = () {
 ; listener.listen / conn.dial / udp-conn.open 這幾個「在裸結構體上直接調」的入口
 t-ctors = () {
     lst = net.listener{}
-    ok1 = lst.listen('127.0.0.1', 39132)
+    ok1 = lst.listen('127.0.0.1', port(11))
     runner.is-true(ok1, 'listener.listen: 綁定成功')
     runner.is-true(lst.fd-of() >= 0, 'listener.fd-of: 回有效 fd')
 
     cn = net.conn{}
-    ok2 = cn.dial('127.0.0.1', 39132)
+    ok2 = cn.dial('127.0.0.1', port(11))
     runner.is-true(ok2, 'conn.dial: 撥號成功')
     runner.is-true(cn.fd-of() >= 0, 'conn.fd-of: 回有效 fd')
 

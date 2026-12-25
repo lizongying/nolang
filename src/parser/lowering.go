@@ -623,17 +623,23 @@ func foldGroupItIDs(stmts []Statement) {
 //
 // 展开形状（每条 pr；G = 组号、K = 组内序号）：
 //
-//	__ackeepG_K []ipc.ep = with-cap(m)          ; 被捕获/传入的端点
-//	__ackeepG_K.push(EP)                        ; m 条
+//	__acargG_K_i = ARG_i                        ; 调用形态：实参在父侧按序预求值
+//	__ackeepG_K []ipc.ep = with-cap(m)          ; 子进程保留的端点（捕获/传入）
+//	__ackeepG_K.push(EP)                        ; m 条（含 []ipc.ep 逐元素 / struct 逐字段）
+//	__acdropG_K []ipc.ep = with-cap(d)          ; 父侧交出的端点（仅 last-handover）
+//	__acdropG_K.push(EP)                        ; d 条
 //	__acpidG_K = process.process-fork()
 //	__acpidG_K == 0 -> {                        ; 子进程
 //	    ipc.child-reset(__ackeepG_K)            ; 义务 ①：关掉父侧端点
 //	    __set-current-timeout(ms)               ; 可选：#{timeout} 在子进程写 deadline
 //	    __acN(caps)  /  f(args)                 ; 跑执行体
-//	    exit(0)                                 ; 义务 ②：就地退出
+//	    __raw-exit(0)                           ; 义务 ②：就地退出（_exit，不冲 stdio）
 //	}
-//	ipc.parent-drop(__ackeepG_K)                ; 父侧交出（义务 ①的另一半）
-//	__acpidsG.push(__acpidG_K)
+//	__acpidG_K > 0 -> {                         ; 父侧（fork 成功才交出）
+//	    ipc.parent-drop(__acdropG_K)            ; 父侧交出（义务 ①的另一半）
+//	    __acpidsG.push(__acpidG_K)
+//	}
+//	__acpidG_K < 0 -> { eprint('…fork failed') } ; fork 失败：不 drop、不登记
 //	…组内其它语句…
 //	__acworstG = task-group.wait-all(__acpidsG) ; 义务 ③：组尾回收 + 取最坏退出码
 //	__acworstG != 0 -> { eprint(…) }            ; 义务 ④：子进程崩了要留一行痕迹
@@ -643,9 +649,13 @@ func foldGroupItIDs(stmts []Statement) {
 // 的组尾替父进程 waitpid；漏 ③ 留一堆僵尸；漏 ④ 时子进程崩溃完全静默（pid
 // 非 0 退出没人报，档还是绿的）。
 //
-// fork 失败（pid < 0）不单独分支：父侧照常 drop + 登记，`wait-all` 会跳过
-// 非正数 pid（`tests/pr-basic.no` 的 t-dead 锁住了这条）。少一条分支就少一处
-// 「子进程里误执行父侧语句」的机会。
+// 端点交接的两条细化（2026-12-25）：
+//   - keep 与 drop 解耦：keep 是「子进程保留的全部端点」（裸 ipc.ep、[]ipc.ep
+//     逐元素、含 ep 字段 struct 逐字段、以及调用形态的实参快照），drop 只含
+//     **按移动语义交出**的裸 ipc.ep 名字，且只在「该名字最后一次交接」的 pr
+//     上 drop（同组 `pr a(b); pr b(b)` 由后者负责，避免前者提前关掉 fd）。
+//   - 调用形态实参在 fork 之前由父侧从左到右求值一次；fork 后父子各求值一次
+//     会让副作用翻倍、两边拿到不同值。
 func (p *Parser) expandProcessGroup(bs *BlockStatement, curFunc string, fn *FunctionDefinition, defs *[]Statement) {
 	if bs == nil || len(bs.Statements) == 0 {
 		return
@@ -666,13 +676,48 @@ func (p *Parser) expandProcessGroup(bs *BlockStatement, curFunc string, fn *Func
 	p.acGroupSeq++
 	pidsName := fmt.Sprintf("__acpids%d", g)
 
-	kept := make([]Statement, 0, len(bs.Statements)+count*5+2)
+	// last-handover：反向扫描组内顶层语句，只有「后面既没有同名 pr 交接、
+	// 也没有裸重绑」的交接点才由父侧 parent-drop；否则提前关掉 fd 会让后续
+	// 交接拿到已关闭/被复用的描述符。
+	spawns := make([]*ProcessSpawnStatement, 0, count)
+	for _, st := range bs.Statements {
+		if as, ok := st.(*ProcessSpawnStatement); ok {
+			spawns = append(spawns, as)
+		}
+	}
+	dropAt := make([][]string, len(spawns))
+	laterMove := map[string]bool{}
+	si := len(spawns) - 1
+	for i := len(bs.Statements) - 1; i >= 0; i-- {
+		st := bs.Statements[i]
+		if as, ok := st.(*ProcessSpawnStatement); ok {
+			if si >= 0 && spawns[si] == as {
+				var caps []*Parameter
+				if as.Body != nil {
+					caps = p.closureCaptures(as.Body, curFunc, selfTypeOfFunc(fn))
+				}
+				for _, name := range p.prMoveNames(as, curFunc, fn, caps) {
+					if !laterMove[name] {
+						dropAt[si] = append(dropAt[si], name)
+					}
+					laterMove[name] = true
+				}
+				si--
+			}
+			continue
+		}
+		for _, name := range prBareRebindNames(st) {
+			delete(laterMove, name)
+		}
+	}
+
+	kept := make([]Statement, 0, len(bs.Statements)+count*10+2)
 	// pid 表是**组局部**的：组结束就回收，不需要跨组共用一张。
-	kept = append(kept, p.synthSliceCapLet(bs.Token, pidsName, "i64", count))
+	kept = append(kept, prStepMarkLet(p.synthSliceCapLet(bs.Token, pidsName, "i64", count)))
 	k := 0
 	for _, st := range bs.Statements {
 		if as, ok := st.(*ProcessSpawnStatement); ok {
-			kept = append(kept, p.expandOneProcess(as, curFunc, fn, g, k, pidsName, defs)...)
+			kept = append(kept, p.expandOneProcess(as, curFunc, fn, g, k, pidsName, dropAt[k], defs)...)
 			k++
 			continue
 		}
@@ -723,16 +768,28 @@ func (p *Parser) expandProcessGroup(bs *BlockStatement, curFunc string, fn *Func
 }
 
 // expandOneProcess 把一条 `pr` 展开成 fork 序列（形状见 expandProcessGroup）。
-func (p *Parser) expandOneProcess(as *ProcessSpawnStatement, curFunc string, fn *FunctionDefinition, g, k int, pidsName string, defs *[]Statement) []Statement {
+// dropNames 是 expandProcessGroup 按 last-handover 算出的、本条 pr 负责在父侧
+// parent-drop 的移动端点名字（已按源码序去重）。
+func (p *Parser) expandOneProcess(as *ProcessSpawnStatement, curFunc string, fn *FunctionDefinition, g, k int, pidsName string, dropNames []string, defs *[]Statement) []Statement {
 	tok := as.Token
-	out := make([]Statement, 0, 6)
+	out := make([]Statement, 0, 12)
+	selfType := selfTypeOfFunc(fn)
 
-	// ① 执行体。块形态先提升成顶层函数，捕获规则与 `co { ... }` 完全一致
-	//   （tohir 的 coClosure 是同一套判据）；调用形态直接调。
+	// ① 执行体与端点来源。keep 与 drop 分开收集：
+	//   - 裸 `ipc.ep`（调用形态标识符实参 / 块形态捕获）：移动，进 keep 也进 drop；
+	//   - 非标识符 `ipc.ep` 实参（h.e / eps[0] / 调用结果）：父侧仍持有其 fd，
+	//     只进 keep（实参快照进子进程 child-reset 的保留集），不进 drop；
+	//   - `[]ipc.ep` 与含 ep 字段的 struct：共享，逐元素/逐字段进 keep，不进 drop。
+	// 调用形态的所有实参先在父侧按从左到右预求值到 __acargG_K_i：fork 之后
+	// 父子各求值一次会让副作用翻倍、两边拿到的值还可能不同。
+	type prKeepItem struct {
+		expr Expression
+		typ  string
+	}
+	var keepItems []prKeepItem
 	var callExp Expression
-	var caps []*Parameter
 	if as.Body != nil {
-		caps = p.checkProcessCaptureBlock(as.Body, curFunc, fn, as.Token)
+		caps := p.checkProcessCaptureBlock(as.Body, curFunc, fn, as.Token)
 		fname := fmt.Sprintf("__ac%d", p.acFuncSeq)
 		p.acFuncSeq++
 		*defs = append(*defs, &FunctionDefinition{
@@ -744,69 +801,89 @@ func (p *Parser) expandOneProcess(as *ProcessSpawnStatement, curFunc string, fn 
 		})
 		args := make([]Expression, 0, len(caps))
 		for _, c := range caps {
+			if c == nil {
+				continue
+			}
 			args = append(args, &Identifier{Token: c.Token, Value: c.Name})
+			if c.Name == "" || c.Type == nil {
+				continue
+			}
+			t := c.Type.String()
+			if prIsEpType(t) || prIsEpSliceType(t) || len(p.prStructEpFields(t)) > 0 {
+				keepItems = append(keepItems, prKeepItem{expr: &Identifier{Token: c.Token, Value: c.Name}, typ: t})
+			}
 		}
 		callExp = p.synthCall(tok, &Identifier{Token: tok, Value: fname}, args)
+	} else if ce, ok := as.Call.(*CallExpression); ok && ce != nil {
+		newArgs := make([]Expression, 0, len(ce.Arguments))
+		for i, a := range ce.Arguments {
+			at := p.prExprTypeString(a, curFunc, fn, selfType)
+			tmpName := fmt.Sprintf("__acarg%d_%d_%d", g, k, i)
+			out = append(out, prStepMarkLet(&LetStatement{
+				Token:       tok,
+				Name:        &Identifier{Token: tok, Value: tmpName},
+				Value:       a,
+				IsSynthetic: true,
+			}))
+			tmp := &Identifier{Token: tok, Value: tmpName}
+			newArgs = append(newArgs, tmp)
+			if id, ok := a.(*Identifier); ok && id.Value != "" && prIsEpType(at) {
+				keepItems = append(keepItems, prKeepItem{expr: tmp, typ: at})
+				continue
+			}
+			if prIsEpType(at) || prIsEpSliceType(at) || len(p.prStructEpFields(at)) > 0 {
+				keepItems = append(keepItems, prKeepItem{expr: tmp, typ: at})
+			}
+		}
+		callCopy := *ce
+		callCopy.Arguments = newArgs
+		callExp = &callCopy
 	} else {
+		// parser 已保证 Call 是调用；走到这里只可能是 AST 被别处改写，
+		// 与其静默生成一个空分支，不如让展开退回「无端点」。
 		callExp = as.Call
-	}
-
-	// ② 端点交接。这些是 `ipc.ep`：子侧保留、父侧交出，两边都做完一条链路的
-	//   引用计数才回到 1。块形态从捕获里筛，调用形态从实参里筛 —— 判定都看
-	//   解析期的型别表，不看拼写。
-	var eps []Expression
-	if as.Body != nil {
-		for _, c := range caps {
-			if c.Type != nil && c.Type.String() == "ipc.ep" {
-				eps = append(eps, &Identifier{Token: c.Token, Value: c.Name})
-			}
-		}
-	} else {
-		ce, ok := as.Call.(*CallExpression)
-		if !ok {
-			// parser 已保证 Call 是调用；走到这里只可能是 AST 被别处改写，
-			// 与其静默生成一个空分支，不如让展开退回「无端点」。
-			ce = nil
-		}
-		if ce != nil {
-			for _, a := range ce.Arguments {
-				id, ok := a.(*Identifier)
-				if !ok || id.Value == "" {
-					continue
-				}
-				if t, hit := p.funcVarType(curFunc, id.Value); hit && t == "ipc.ep" {
-					eps = append(eps, id)
-				}
-			}
-		}
 	}
 
 	keepName := fmt.Sprintf("__ackeep%d_%d", g, k)
 	pidName := fmt.Sprintf("__acpid%d_%d", g, k)
+	dropName := fmt.Sprintf("__acdrop%d_%d", g, k)
 
-	// ③ keep 表。空表也建：`child-reset` 要靠它表达「一个都不留」，
+	// ② keep 表。空表也建：`child-reset` 要靠它表达「一个都不留」，
 	//   缺了这一步子进程会攥着父侧全部端点。
-	out = append(out, p.synthSliceCapLet(tok, keepName, "ipc.ep", len(eps)))
-	for _, e := range eps {
-		out = append(out, &ExpressionStatement{
-			Token:      tok,
-			Expression: p.synthCall(tok, p.synthDot(tok, keepName, "push"), []Expression{e}),
-		})
+	out = append(out, prStepMarkLet(p.synthSliceCapLet(tok, keepName, "ipc.ep", len(keepItems))))
+	for _, ki := range keepItems {
+		out = append(out, p.prKeepStmtsFor(tok, keepName, ki.expr, ki.typ, g, k, len(out))...)
+	}
+
+	// ③ drop 表（父侧要 parent-drop 的移动端点）。在 fork 之前建好，避免
+	//   fork 之后变量被重绑/求值时两边看到不同的表。
+	if len(dropNames) > 0 {
+		out = append(out, prStepMarkLet(p.synthSliceCapLet(tok, dropName, "ipc.ep", len(dropNames))))
+		for _, dn := range dropNames {
+			out = append(out, prStepMarkExpr(&ExpressionStatement{
+				Token: tok,
+				Expression: p.synthCall(tok, p.synthDot(tok, dropName, "push"),
+					[]Expression{&Identifier{Token: tok, Value: dn}}),
+			}))
+		}
 	}
 
 	// ④ fork
-	out = append(out, &LetStatement{
+	out = append(out, prStepMarkLet(&LetStatement{
 		Token:       tok,
 		Name:        &Identifier{Token: tok, Value: pidName},
 		Value:       p.synthCall(tok, p.synthDot(tok, "process", "process-fork"), nil),
 		IsSynthetic: true,
-	})
+	}))
 
 	// ⑤ 子进程分支：清场 → 写 deadline（可选）→ 跑执行体 → 就地退出。
 	//
 	// timeout 必须写在 fork 之后：父侧拿到的是 pid，不是 task handle；而且 fork
 	// 之后的进程内存已分叉，父侧写 deadline 子进程根本看不到。这里写的进程级
 	// 槽由 it.cancelled() / async.cancelled() 读取，与 co 的 task deadline 等价。
+	//
+	// 退出必须走 `_exit`（__raw-exit）：libc `exit` 会 flush 从父进程继承来的
+	// stdio 缓冲、跑 atexit 处理器 —— 子进程会把父侧未刷出的输出再吐一遍。
 	childStmts := []Statement{
 		&ExpressionStatement{
 			Token: tok,
@@ -826,11 +903,11 @@ func (p *Parser) expandOneProcess(as *ProcessSpawnStatement, curFunc string, fn 
 		&ExpressionStatement{Token: tok, Expression: callExp},
 		&ExpressionStatement{
 			Token: tok,
-			Expression: p.synthCall(tok, &Identifier{Token: tok, Value: "exit"},
+			Expression: p.synthCall(tok, &Identifier{Token: tok, Value: "__raw-exit"},
 				[]Expression{&IntegerLiteral{Token: tok, Value: 0}}),
 		},
 	)
-	out = append(out, &ExpressionStatement{
+	out = append(out, prStepMarkExpr(&ExpressionStatement{
 		Token: tok,
 		Expression: &SurfaceMatch{
 			Token: tok,
@@ -846,19 +923,64 @@ func (p *Parser) expandOneProcess(as *ProcessSpawnStatement, curFunc string, fn 
 				Pos:         posFromToken(tok),
 			}},
 		},
-	})
+	}))
 
-	// ⑥ 父侧：交出端点 + 登记 pid（组尾 wait-all 用）。
-	out = append(out, &ExpressionStatement{
-		Token: tok,
-		Expression: p.synthCall(tok, p.synthDot(tok, "ipc", "parent-drop"),
-			[]Expression{&Identifier{Token: tok, Value: keepName}}),
-	})
-	out = append(out, &ExpressionStatement{
+	// ⑥ 父侧分支：fork 成功（pid > 0）才交出移动端点并登记 pid；fork 失败
+	//   （pid < 0）时没有子进程接管任何 fd，父侧绝不能 drop，也不能把负 pid
+	//   登记进 pid 表 —— 留一行 stderr 痕迹。
+	parentStmts := make([]Statement, 0, 2)
+	if len(dropNames) > 0 {
+		parentStmts = append(parentStmts, &ExpressionStatement{
+			Token: tok,
+			Expression: p.synthCall(tok, p.synthDot(tok, "ipc", "parent-drop"),
+				[]Expression{&Identifier{Token: tok, Value: dropName}}),
+		})
+	}
+	parentStmts = append(parentStmts, &ExpressionStatement{
 		Token: tok,
 		Expression: p.synthCall(tok, p.synthDot(tok, pidsName, "push"),
 			[]Expression{&Identifier{Token: tok, Value: pidName}}),
 	})
+	out = append(out, prStepMarkExpr(&ExpressionStatement{
+		Token: tok,
+		Expression: &SurfaceMatch{
+			Token: tok,
+			Arms: []MatchArm{
+				{
+					Condition: &InfixExpression{
+						Token:    tok,
+						Left:     &Identifier{Token: tok, Value: pidName},
+						Operator: ">",
+						Right:    &IntegerLiteral{Token: tok, Value: 0},
+					},
+					Body:        &BlockStatement{Token: tok, Statements: parentStmts},
+					IsBlockBody: true,
+					Pos:         posFromToken(tok),
+				},
+				{
+					Condition: &InfixExpression{
+						Token:    tok,
+						Left:     &Identifier{Token: tok, Value: pidName},
+						Operator: "<",
+						Right:    &IntegerLiteral{Token: tok, Value: 0},
+					},
+					Body: &BlockStatement{Token: tok, Statements: []Statement{
+						&ExpressionStatement{
+							Token: tok,
+							Expression: p.synthCall(tok,
+								&Identifier{Token: tok, Value: "eprint"},
+								[]Expression{&StringLiteral{
+									Token: tok,
+									Value: "nolang: pr group: fork failed",
+								}}),
+						},
+					}},
+					IsBlockBody: true,
+					Pos:         posFromToken(tok),
+				},
+			},
+		},
+	}))
 	return out
 }
 
@@ -1355,6 +1477,14 @@ func (l *lowerer) walk(v reflect.Value) {
 				if mas, ok := stmt.(*MultiAssignStatement); ok {
 					l.registerMultiAssignTargetTypes(mas)
 				}
+				// 未标注切片字面量的元素型别补推断：parseLetStatement 当时只认
+				// 标量字面量，标识符（尤其 `a, b = f()` 这类多值绑定的目标，型别
+				// 要到上面的 registerMultiAssignTargetTypes 才齐备）一律退回 i64。
+				// `eps = [b1, b2]` 于是被记成 []i64，codegen 把 %ipc_ep 存进 i64
+				// 元素槽报 m1rcg000。必须在源序 walk 中靠近多值绑定登记之后执行。
+				if ls, ok := stmt.(*LetStatement); ok {
+					l.refineSliceLiteralElemType(ls)
+				}
 			}
 			l.walk(v.Index(i))
 			_ = replaced
@@ -1566,6 +1696,62 @@ func (l *lowerer) registerMultiAssignTargetTypes(mas *MultiAssignStatement) {
 		l.p.setVarType(id.Value, rets[i])
 		l.declaredLocals[id.Value] = true
 	}
+}
+
+// refineSliceLiteralElemType 在 lowerProgram 的源序走查中補推未標註切片字面量
+// 的元素型別。parseLetStatement 解析 `eps = [b1, b2]` 時只能從標量字面量推斷，
+// 對識別符一律退回 `[]i64`；而 `a1, b1 = ipc.pair()` 這類多值綁定的目標型別要
+// 到 registerMultiAssignTargetTypes 才寫進語義副表。結果 codegen 把 `%ipc_ep`
+// 存進 i64 元素槽，報 `[m1rcg000] index-store of a '%ipc_ep' value into a 'i64'
+// element`。這裡在適當的源序位置把 ls.Type 與語義表收窄成真實元素型別。
+//
+// 只處理 parser 推斷出的 `[]i64` 預設值：標量字面量（[]byte / []str / [][]i64 等）
+// 與顯式標註一律保留原樣，冪等（重跑 lowerProgram 不會再改）。
+func (l *lowerer) refineSliceLiteralElemType(ls *LetStatement) {
+	if ls == nil || ls.Name == nil || ls.Value == nil || ls.Type == nil || ls.IsSynthetic {
+		return
+	}
+	st, ok := ls.Type.(*SliceType)
+	if !ok || !st.IsInferred || typeString(st.Elem) != "i64" {
+		return
+	}
+	sl, ok := ls.Value.(*SliceLiteral)
+	if !ok || len(sl.Elements) == 0 {
+		return
+	}
+	saved := l.p.curFuncName
+	l.p.curFuncName = l.curFuncName
+	defer func() { l.p.curFuncName = saved }()
+	elemRaw := l.inferSliceElemFromExpr(sl.Elements[0])
+	if elemRaw == "" || elemRaw == "i64" {
+		return
+	}
+	ls.Type = markInferred(&SliceType{Token: st.Token, Elem: buildType(elemRaw, st.Token)})
+	l.p.setVarType(ls.Name.Value, "[]"+elemRaw)
+}
+
+// inferSliceElemFromExpr 從切片字面量首元素推斷元素型別字串；只接受「不會與
+// 整數/浮點字面量寬度推斷打架」的已定型別（與 filterInferableType 同口徑）。
+func (l *lowerer) inferSliceElemFromExpr(e Expression) string {
+	e = unwrapLowerExpr(e)
+	switch el := e.(type) {
+	case *Identifier:
+		if t, ok := l.p.funcVarType(l.curFuncName, el.Value); ok && t != "" {
+			return l.p.filterInferableType(t)
+		}
+		if t := l.p.astLocalVarType(l.curFuncName, el.Value); t != "" {
+			return l.p.filterInferableType(t)
+		}
+	case *CallExpression:
+		if t := l.p.filterInferableType(l.p.returnTypeFromCallExpr(el)); t != "" {
+			return t
+		}
+	case *DotExpression:
+		if t := l.p.filterInferableType(l.p.resolveReceiverType(el)); t != "" {
+			return t
+		}
+	}
+	return ""
 }
 
 // collectLocalTypes 預掃描函數體，將「未標型別、但可由 RHS 推導容器型別」的
@@ -7718,8 +7904,62 @@ func SplitIndexReceiverChain(e Expression) (*IndexExpression, func(Expression) E
 // The result param name is found from the current function definition's Results.
 // If no option-typed result param is found, the desugar produces a parse error
 // (the checker will report it).
+// seedUnwrapIndexBaseTypes 在**單條 `?=` 降糖期間**為基底是純別名的安全索引補上
+// 容器型別，回傳還原函式（nil 表示無需補）。
+//
+// r47：`ct = num`（num 為 str 參數）的型別未進 idxLocalTypes（2c 只收位置型容器，
+// 避免把 str 別名註冊成全域安全索引基底而改動 `c = code-str[i]` 的既有行為），
+// 也未進 sem.VarTypes（parse 期純別名只登記純量）。深層嵌套塊內 `ci3 ?= ct[t]`
+// 的 indexBaseContainerRaw 查不到 ct ⇒ __unwrap_N 無型別 ⇒ ci3 退化為 void ⇒
+// 後續 `ci3.to-i64()` 報 unknown callee / LLVM void。
+//
+// 由 astLocalVarType 回放「參數 / 顯式標註 / 已知呼叫回傳 / 純識別符別名鏈」補出
+// ct 的 str，且只寫入本次 lowerer 自己的 idxLocalTypes 副本（H0 共用 c.sem.IdxLocalTypes，
+// 直接改會污染整次編譯）；降糖結束即還原，不影響 `=` 索引與其他陳述。
+func (l *lowerer) seedUnwrapIndexBaseTypes(uas *UnwrapAssignStatement) func() {
+	if uas == nil || l.p == nil || l.curFuncName == "" {
+		return nil
+	}
+	idx, ok := unwrapLowerExpr(uas.Value).(*IndexExpression)
+	if !ok || idx.Left == nil {
+		return nil
+	}
+	id, ok := idx.Left.(*Identifier)
+	if !ok || id.Value == "" {
+		return nil
+	}
+	fname := l.curFuncName
+	if _, exists := l.p.idxLocalTypes[fname][id.Value]; exists {
+		return nil
+	}
+	t := l.p.astLocalVarType(fname, id.Value)
+	if t == "" {
+		return nil
+	}
+	raw := ty.StripOptionRaw(t)
+	if IsMapTypeString(raw) || containerElemType(raw) == "" {
+		return nil
+	}
+	saved := l.p.idxLocalTypes
+	updated := make(map[string]map[string]*ty.Type, len(saved)+1)
+	for k, v := range saved {
+		updated[k] = v
+	}
+	inner := make(map[string]*ty.Type, len(saved[fname])+1)
+	for k, v := range saved[fname] {
+		inner[k] = v
+	}
+	inner[id.Value] = tyPool.Parse(raw)
+	updated[fname] = inner
+	l.p.idxLocalTypes = updated
+	return func() { l.p.idxLocalTypes = saved }
+}
+
 func (l *lowerer) lowerUnwrapAssign(uas *UnwrapAssignStatement) Statement {
 	tok := uas.Token
+	if restore := l.seedUnwrapIndexBaseTypes(uas); restore != nil {
+		defer restore()
+	}
 
 	// ok 臂要寫給 LHS 的值。一般情形是解箱後的 `it`；當 RHS 是「以安全索引
 	// 為接收者的方法鏈」（如 `h ?= .names[i].to-lower()`）時改成 `it.to-lower()`
@@ -7876,7 +8116,20 @@ func (l *lowerer) lowerUnwrapAssign(uas *UnwrapAssignStatement) Statement {
 			rhs = root
 			okValue = rebuild(itIdent)
 			if call, ok := uas.Value.(*CallExpression); ok {
-				if t := l.p.inferTypeFromCallExpr(call); t != "" {
+				// `x ?= s[0].to-i64()`：降糖後 ok 臂是 `it.to-i64()`，
+				// resolveReceiverType(it) 查不到接收者型別，須由鏈根索引的
+				// 元素型別提供（char）。另須用 returnTypeFromCallExpr 而非
+				// inferTypeFromCallExpr：後者會把 plain i64 濾成 ""，令 x
+				// 退回鏈根元素型別 char（r45：結果槽仍是 char、print 出 'b'）。
+				recv := ""
+				if dot, ok := call.Function.(*DotExpression); ok {
+					if _, isRoot := dot.Receiver.(*IndexExpression); isRoot {
+						if elem := l.p.inferIndexElemType(root); elem != "" {
+							recv = ty.StripOptionRaw(elem)
+						}
+					}
+				}
+				if t := l.p.returnTypeFromCallExprWithReceiver(call, recv); t != "" {
 					lhsTypeOverride = ty.StripOptionRaw(t)
 				}
 			} else if t := l.chainOuterType(uas.Value); t != "" {
@@ -8647,7 +8900,19 @@ func (l *lowerer) rhsDefinitelyNonOption(e Expression) bool {
 		}
 		return false
 	case *CallExpression:
-		return false // 回傳型別解析期不可判定，交由檢查器
+		// `x ?= s[i].to-i64()` 的 option 來自鏈根索引，不是呼叫本身 —— 交回
+		// SplitIndexReceiverChain 分支處理，不可在此誤拒。
+		if root, _ := SplitIndexReceiverChain(v); root != nil {
+			return false
+		}
+		// 已知回傳 plain（非 option）的呼叫遇到 ?= 沒有可解包的 option：
+		// 舊版一律放行，降糖出的 `__unwrap_N` 無 option 型別 ⇒ MIR 比對
+		// tag 恆失敗、ok 臂不執行，目標靜默得 0（r46：`cw ?= ci9.to-i64()`）。
+		// 復用既有 5l952ztl 報錯提示改用 `=`；推不出回傳型別時維持保守放行。
+		if ret := l.p.returnTypeFromCallExpr(v); ret != "" && !ty.IsOptionRaw(ret) {
+			return true
+		}
+		return false
 	}
 	return false
 }

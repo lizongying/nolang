@@ -207,6 +207,24 @@ HTTPS 串行没有额外开销。只做非阻塞收发的版本（无池）已�
 理论下限是 `150 × 5ms = 750ms`（4 个 worker 完全重叠），三者都已接近；
 剩余差异主要是 HTTP 客户端本身的实现开销。
 
+2026-12-25 复测（load ≈3.7，含 M3/多结果/取消/推断根）：让出 Nolang 557µs、
+Go 5817µs、tokio 28364µs；600 次明文 HTTP Nolang 1056ms、Go 1150ms、
+tokio 1187ms。
+
+### 4.7 HTTPS fresh-connection 三语言（2026-12-25）
+
+每请求完整 TCP+TLS 握手（服务器 `CLOSE=1`），4×150，5ms 延迟，单线程：
+
+| 语言 | 中位数 |
+|---|---:|
+| Go crypto/tls | **1193 ms** |
+| Rust tokio-rustls | 1236 ms |
+| Nolang 原生 TLS | 3606 ms |
+
+Nolang keep-alive 热路径（≈1.1s）与 Go/Rust 同量级；fresh 的 3× 差距来自
+纯 Nolang 密码学/DER 解析（每握手 ~5–6ms CPU），不是调度器。
+复现：`bench/coroutine/run_https_compare.sh`。
+
 ### 4.5 fresh-connection（每次新建 TLS 连接）
 
 服务器对每个响应加 `Connection: close`，客户端每次请求都重新 TCP+TLS 握手
@@ -254,12 +272,19 @@ HTTPS 串行没有额外开销。只做非阻塞收发的版本（无池）已�
    （`.rx` 分帧 + `async-yield`，1.2 保留阻塞回退）；fresh 连接可被 4 个
    worker 重叠（200ms 握手延迟下 1.09s）。剩余瓶颈是单线程握手 CPU，
    若要进一步提速需并行/缓存，而不是调度改造。
-2. **单个 `awy` 组上限 256 个 handle**（join-set 上限），大规模任务需要分批。
-3. **更大规模下存在崩溃**：实测约 100 任务 × 1000 次让出会间歇性
-   `SIGSEGV`/`SIGBUS`，属于协程帧/调度器的独立缺陷；基准测试暂用安全规模，
-   修复后可放大测试。
-4. Go/tokio 的对比口径已尽量对齐单线程主动让出，但仍非完全同构（有栈 vs 无栈、
-   Waker vs 直接入队）。
+2. **join-set 单组上限 1024 个 handle**（2026-12-25 由 256 扩容），超出直接
+   abort；超大扇出仍需分批。
+3. **大规模崩溃未再复现**：200 任务 × 1000 次让出、连续多轮通过；若复现仍需
+   帧/任务生命周期审计。
+4. **无 `co` 也能自动异步**：染色根从顶层语句的直接被调出发（整程序推断）；
+   进程边界（`process-fork`/`child-reset`/`exit`/`pr`）是不可克隆屏障，
+   含这些原语的函数永不被改成任务（避免把调度器 fork 进子进程）。
+5. **取消/超时是协作式的**：std HTTP/TLS 收包循环检查 `async.cancelled()`；
+   spawn 出的子任务继承父任务 deadline（`__set-timeout` 取较早者）。
+   `cancelled()` 在无 deadline 时不读时钟，收包热路径无额外 syscall。
+6. Go/tokio 的对比口径已尽量对齐单线程主动让出，但仍非完全同构（有栈 vs 无栈、
+   Waker vs 直接入队）。本机同时有其它编译/基准进程时，HTTPS 数字会有
+   10–50% 抖动，比较请在同一空闲时段重跑。
 
 ---
 

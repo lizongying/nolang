@@ -286,7 +286,7 @@ func ValidateInputParamMutation(program *parser.Program) []InputParamMutViolatio
 	// 只檢查頂層函式定義（含帶 package 前綴者）。方法定義的接收者由 selfmut 管。
 	for _, st := range program.Statements {
 		fd, ok := st.(*parser.FunctionDefinition)
-		if !ok || fd == nil || fd.IsMethodDef || fd.Body == nil {
+		if !ok || fd == nil || fd.IsMethodDef || fd.Body == nil || isSyntheticPrLiftedFunc(fd) {
 			continue
 		}
 		inputs := map[string]bool{}
@@ -412,6 +412,13 @@ func inputParamMutMessage(v InputParamMutViolation) string {
 // mutatedParams 是函式名 → 被寫入的輸入參數位置集合。
 type mutatedParams map[string]map[int]bool
 
+// isSyntheticPrLiftedFunc 识别 `pr { ... }` 展开时提升出来的顶层函数 `__acN`。
+// 它们的形参是父侧捕获值的快照（每个子进程一份），对形参的写入只影响子进程
+// 私有副本，不是对调用方只读借用的写入 —— inparmut 不该对合成函数报。
+func isSyntheticPrLiftedFunc(fd *parser.FunctionDefinition) bool {
+	return fd != nil && strings.HasPrefix(baseName(fd.Name), "__ac")
+}
+
 // baseName 取函式名的最後一段（去掉模組前綴），供 surface/merged 形態比對。
 func baseName(name string) string {
 	if i := strings.LastIndex(name, "."); i >= 0 {
@@ -434,7 +441,7 @@ func computeMutatedParams(program *parser.Program) mutatedParams {
 	var order []string
 	for _, st := range program.Statements {
 		fd, ok := st.(*parser.FunctionDefinition)
-		if !ok || fd == nil || fd.Body == nil {
+		if !ok || fd == nil || fd.Body == nil || isSyntheticPrLiftedFunc(fd) {
 			continue
 		}
 		key := baseName(fd.Name)

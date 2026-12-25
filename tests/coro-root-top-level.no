@@ -1,0 +1,44 @@
+; coro-root-top-level.no — 无 `co` 程序的推断根
+;
+; 顶层语句直接 `http.get(url)` 时，整程序染色从入口调用出发：http.get 被
+; 克隆为 -async 并在顶层以 run+await 驱动（真正的挂起实现，不是同步降级）。
+; 进程边界（fork/exit/pr）是不可克隆屏障：本文件的子进程分支走 process-fork
+; + exit，父进程顶层请求仍能被推断为根，但含 fork 的函数不会被改成任务。
+
+# test/runner
+# std/process
+
+serve = (listen-fd fd) {
+    c = net.net-accept(listen-fd)
+    c < 0 -> return
+    buf str = with-len(4096)
+    got = net.net-recv(c, buf, 4096)
+    resp = 'HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok'
+    got > 0 -> net.net-send(c, resp, resp.len-bytes())
+    fs.close(c)
+}
+
+PORT = 18920
+lf = net.net-listen('127.0.0.1', PORT)
+runner.is-true(lf >= 0, 'root: listen 成功')
+
+pid = process.process-fork()
+runner.is-true(pid >= 0, 'root: fork 成功')
+{
+    pid == 0 -> {
+        serve(lf)
+        exit(0)
+    }
+}
+fs.close(lf)
+
+url = 'http://127.0.0.1:' - PORT.to-str() - '/'
+r = http.get(url)
+r: {
+    ok -> runner.is-true(it.status-code == 200 && it.body == 'ok', 'root: 顶层请求成功')
+
+    -> runner.is-true(false, 'root: 顶层请求失败')
+}
+
+code = process.process-waitpid(pid, 0)
+runner.eq(code, 0, 'root: 伺服器正常退出')

@@ -388,6 +388,11 @@ func (v *discardedCallVisitor) checkCall(call *parser.CallExpression, file strin
 // `ipc.parent-drop(keep)`（它們回傳 i64 狀態）。這些節點不是使用者寫的，糖形態
 // （SkipLowering）根本不存在，若照報會在每個 `pr` 組上冒出指向 `pr` 行的提示，
 // 且造成 checker 糖/降糖漂移門禁失敗。使用者手寫同名裸呼叫時少一條 HINT 也無害。
-func isSyntheticGroupTailCall(full, _ string) bool {
-	return full == "ipc.child-reset" || full == "ipc.parent-drop"
+func isSyntheticGroupTailCall(full, base string) bool {
+	if full == "ipc.child-reset" || full == "ipc.parent-drop" {
+		return true
+	}
+	// 合并/摊平路径下模块限定名会被剥成裸名（full == base == "child-reset"），
+	// 只认 full 会漏掉这一类合成调用。
+	return base == "child-reset" || base == "parent-drop"
 }

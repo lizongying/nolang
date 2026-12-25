@@ -1,0 +1,53 @@
+; unwrap-char-chain.no — ?= 索引接收者方法链与 str 别名索引的回归
+;
+; 运行：no test tests/unwrap-char-chain.no
+;
+; 覆盖 r45（`x ?= s[0].to-i64()` 结果槽须为 i64 而非 char）与
+; r47（深层嵌套块内 `ci3 ?= ct[t]` 的 ct 为 str 参数别名，须推成 ?char）。
+; r46（`?=` 误用于 plain 回传值）由 parser 单测断言 5l952ztl 编译期拦截。
+
+# test/runner
+
+chain-to-i64 = (s str) (out i64, e ?no) {
+    x ?= s[0].to-i64()
+    out = x
+}
+
+nested-alias = (num str) (out i64, e ?no) {
+    good = 1
+    ct = num
+    cl = ct.len-bytes()
+    t = 0
+    acc = 0
+    (t < cl) {
+        good == 1 -> {
+            good == 1 -> {
+                (t < cl) {
+                    ci3 ?= ct[t]
+                    x = ci3.to-i64()
+                    acc ?= acc + x
+                    t ?= t + 1
+                }
+            }
+        }
+    }
+    out = acc
+}
+
+t-chain = () {
+    v, _ = chain-to-i64('b')
+    runner.is-true(v == 98, 'r45: s[0].to-i64() 结果槽为 i64 (98)')
+}
+
+t-nested = () {
+    v, _ = nested-alias('ab')
+    runner.is-true(v == 195, 'r47: str 别名索引在嵌套块中解包为 char (195)')
+}
+
+t-chain()
+t-nested()
+
+runner.summary()
+fails = runner.failed-count()
+fails > 0 -> exit(1)
+exit(0)

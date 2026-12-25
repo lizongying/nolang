@@ -1,0 +1,145 @@
+; pr-handover.no — `pr` 端点交接与实参求值的回归验收
+;
+; 运行：no test tests/pr-handover.no
+;
+; 覆盖四项：
+;   ① 调用形态传字段里的 ipc.ep（h.e）：子进程能收发，父侧仍持有自己的副本
+;   ② 调用实参在 fork 之前由父侧按序求值一次（子进程不重复求值）
+;   ③ 同一端点交给两条 pr（抢单）：只有最后一次交接才 parent-drop，两条都能用
+;   ④ pr 步骤不是 co/th 的屏障：co、th 与 pr 可以真正重叠（旧行为串行约 600ms）
+
+# test/runner
+# std/ipc
+# std/str
+# std/time
+
+holder {
+    e ipc.ep
+}
+
+; ① 收一条、按 tag 回一条。
+; [answer-field](#answer-field)
+answer-field = (ep ipc.ep, tag str) {
+    body, st = ipc.recv(ep, 1500)
+    st == ipc.OK -> ipc.send(ep, tag)
+}
+
+t-field-arg = () {
+    a, b = ipc.pair()
+    h = holder{
+        e: b
+    }
+
+    awy {
+        pr answer-field(h.e, 'pong')
+
+        s = ipc.send(a, 'ping')
+        runner.is-true(s, 'field: 父侧发出去了')
+
+        body, st = ipc.recv(a, 1500)
+        runner.eq(st, ipc.OK, 'field: 子进程通过字段里的端点回话')
+        runner.str-eq(str.from-bytes(body), 'pong', 'field: 载荷完整')
+    }
+
+    a.close()
+}
+
+; ② 父侧计数器：每个 pr 实参调用它一次。
+EVALS = 0
+
+next-n = () (n i64) {
+    EVALS = EVALS + 1: {
+        ok -> it
+
+        -> 0
+    }
+    n = EVALS
+}
+
+echo-num = (x i64, ep ipc.ep) {
+    ipc.send(ep, x.to-str())
+}
+
+t-arg-eval = () {
+    a1, b1 = ipc.pair()
+    a2, b2 = ipc.pair()
+
+    awy {
+        pr echo-num(next-n(), b1)
+        pr echo-num(next-n(), b2)
+
+        r1, st1 = ipc.recv(a1, 1500)
+        runner.eq(st1, ipc.OK, 'arg-eval: 收到第一支')
+        runner.str-eq(str.from-bytes(r1), '1', 'arg-eval: 第一个实参在父侧求值为 1')
+
+        r2, st2 = ipc.recv(a2, 1500)
+        runner.eq(st2, ipc.OK, 'arg-eval: 收到第二支')
+        runner.str-eq(str.from-bytes(r2), '2', 'arg-eval: 第二个实参在父侧求值为 2')
+
+        runner.eq(EVALS, 2, 'arg-eval: 每个实参只在父侧求值一次')
+    }
+
+    a1.close()
+    a2.close()
+}
+
+; ③ 抢单：同一个 b 交给两条 pr，两条都必须拿到有效端点。
+; [worker-race](#worker-race)
+worker-race = (ep ipc.ep, tag str) {
+    body, st = ipc.recv(ep, 1500)
+    st == ipc.OK -> ipc.send(ep, tag)
+}
+
+t-race-handover = () {
+    a, b = ipc.pair()
+
+    awy {
+        pr worker-race(b, 'w1')
+        pr worker-race(b, 'w2')
+
+        s1 = ipc.send(a, 'job1')
+        s2 = ipc.send(a, 'job2')
+        runner.is-true(s1, 'race: 第一条任务发出去了')
+        runner.is-true(s2, 'race: 第二条任务发出去了')
+
+        r1, st1 = ipc.recv(a, 2000)
+        r2, st2 = ipc.recv(a, 2000)
+        runner.eq(st1, ipc.OK, 'race: 第一个回话到了')
+        runner.eq(st2, ipc.OK, 'race: 第二个回话到了')
+
+        ok1 = str.from-bytes(r1)
+        ok2 = str.from-bytes(r2)
+        both = ok1 == 'w1' && ok2 == 'w2' || ok1 == 'w2' && ok2 == 'w1'
+        runner.is-true(both, 'race: 两条回话都回来了（w1 / w2 各一）')
+    }
+
+    a.close()
+}
+
+; ④ pr 步骤不得成为 co/th 的屏障。
+slow = () {
+    time.sleep-ms(300)
+}
+
+t-non-barrier = () {
+    t0 = time.now-ns()
+
+    awy {
+        co slow()
+        th slow()
+        pr slow()
+    }
+
+    dt = (time.now-ns() - t0) / 1000000
+    runner.is-true(dt < 480, 'non-barrier: co/th 与 pr 重叠（旧行为约 600ms）')
+}
+
+t-field-arg()
+t-arg-eval()
+t-race-handover()
+t-non-barrier()
+
+runner.summary()
+fails = runner.failed-count()
+fails > 0 -> exit(1)
+exit(0)

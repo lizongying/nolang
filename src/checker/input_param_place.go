@@ -40,7 +40,7 @@ func ValidateInputParamPlaceMutation(program *parser.Program) []InputParamMutVio
 	var out []InputParamMutViolation
 	for _, st := range program.Statements {
 		fd, ok := st.(*parser.FunctionDefinition)
-		if !ok || fd == nil || fd.IsMethodDef || fd.Body == nil {
+		if !ok || fd == nil || fd.IsMethodDef || fd.Body == nil || isSyntheticPrLiftedFunc(fd) {
 			continue
 		}
 		inputs := map[string]bool{}

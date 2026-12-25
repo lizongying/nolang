@@ -437,6 +437,26 @@ func (p *Parser) checkProcessCaptureBlock(body *BlockStatement, curFunc string, 
 		case *UnwrapAssignStatement:
 			reportWrite(s.Name)
 			reportWrite(leftMostIdent(s.Target))
+		case *CallExpression:
+			// 可变方法调用同样是对捕获的原地修改：`xs.push(1)`、`box.mutate()`。
+			// 方法名要带接收者型别查（`Box.inc`），裸方法名分不清是哪个型别的。
+			d, ok := s.Function.(*DotExpression)
+			if !ok || d == nil || d.Property == "" {
+				break
+			}
+			root := leftMostIdent(d.Receiver)
+			if root == nil || !outer[root.Value] {
+				break
+			}
+			mut := builtinMutatingCaptureMethods[d.Property]
+			if !mut {
+				if rt := p.prExprTypeString(d.Receiver, curFunc, fn, selfTypeOfFunc(fn)); rt != "" {
+					mut = p.isSelfMutableMethod(rt, d.Property)
+				}
+			}
+			if mut {
+				reportWrite(root)
+			}
 		}
 	})
 
@@ -511,6 +531,40 @@ func (p *Parser) isSnapshotStruct(name string, depth int) bool {
 		}
 	}
 	return true
+}
+
+// builtinMutatingCaptureMethods 是无需 .no 定义的内建可变方法：它们原地修改
+// 接收者（push 增长、fill 改位元组）。与 checker 的 builtinMutatingMethods 同集。
+var builtinMutatingCaptureMethods = map[string]bool{
+	"push": true, "push-str": true, "push-txt": true,
+	"fill": true, "fill-range": true,
+}
+
+// isSelfMutableMethod 判断 (recvType, method) 是否对应程序里声明的 (self) 可变方法。
+// 方法全名可能是 `Box.inc` 或 `mod.Box.inc`；接收者型别也可能带模块前缀。
+func (p *Parser) isSelfMutableMethod(recvType, method string) bool {
+	if p == nil || p.prog == nil || method == "" {
+		return false
+	}
+	rt := prTypeBare(recvType)
+	if rt == "" {
+		return false
+	}
+	for _, st := range p.prog.Statements {
+		fd, ok := st.(*FunctionDefinition)
+		if !ok || fd == nil || !fd.SelfMutable || !fd.IsMethodDef {
+			continue
+		}
+		i := strings.LastIndex(fd.Name, ".")
+		if i <= 0 || fd.Name[i+1:] != method {
+			continue
+		}
+		typ := fd.Name[:i]
+		if typ == rt || strings.HasSuffix(typ, "."+rt) {
+			return true
+		}
+	}
+	return false
 }
 
 // structFieldTable 按名字找 struct 字段表，允许模块限定名逐层剥前缀

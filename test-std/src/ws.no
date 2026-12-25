@@ -23,9 +23,39 @@
 ;   - 裸下標 `s[i]` 當實參會被 `no vet` 判 idxbruse ⇒ 經 sb() 取值。
 ;   - `s.byte(i)` 回 `?byte`；`runner.eq` 只吃 i64；字串用 runner.str-eq(a,b,n,msg)。
 ;   - std 結構體 option（`?message` 等）取值一律「先落變數 + 獨立函式內 match」。
-;   - 每個 TEST 用獨立端口（39151+）。
+;   - 每個 TEST 用獨立端口（port(21)..port(25)，由 pid 派生，見下方）。
 
 # test/runner
+
+; ── 並發端口隔離 ─────────────────────────────────────────────────────────
+; 本檔 5 個 loopback 測試原本寫死 39151..39155：本機若有其它服務（例如 IDE
+; 的 editor_sdk 就常佔 39151）或兩套測試同時跑，listen 直接失敗造成大量假紅。
+; 改為以行程 pid 派生專屬端口段：50000 + (pid % 150) * 40 + offset
+; （與 server.no 同套路；offset 21..25 與 server.no 的 11..18 錯開，
+; 即使 pid 撞槽也不重疊）。port() 統一處理 ?i64 解包。
+base-port = () (base i64) {
+    pid = os.get-pid()
+    slot = pid % 150: {
+        ok -> it
+
+        -> 0
+    }
+    raw = 50000 + slot * 40
+    base = raw: {
+        ok -> it
+
+        -> 50000
+    }
+}
+
+port = (offset i64) (p i64) {
+    sum = base-port() + offset
+    p = sum: {
+        ok -> it
+
+        -> 50000
+    }
+}
 
 ; 取 str 的位元組（str.byte 回 ?byte，這裡收成裸 i64）
 sb = (s str, i i64) (v i64) {
@@ -144,9 +174,9 @@ handshake-req = () (req str) {
 
 t-server-conn = () {
     lst = net.listener{}
-    ok-l = lst.listen('127.0.0.1', 39151)
-    runner.is-true(ok-l, 'listener: 綁定 39151')
-    cfd = net.net-dial('127.0.0.1', 39151)
+    ok-l = lst.listen('127.0.0.1', port(21))
+    runner.is-true(ok-l, 'listener: 綁定 port(21)')
+    cfd = net.net-dial('127.0.0.1', port(21))
     afd = net.net-accept(lst.fd-of())
 
     ; 先把升級請求塞進 socket 緩衝，再讓 handshake 去讀
@@ -242,9 +272,9 @@ t-server-conn = () {
 ; send-close 單獨測（要一對新連線，因為 close 會終止連線）
 t-send-close = () {
     lst = net.listener{}
-    ok-l = lst.listen('127.0.0.1', 39152)
-    runner.is-true(ok-l, 'listener: 綁定 39152')
-    cfd = net.net-dial('127.0.0.1', 39152)
+    ok-l = lst.listen('127.0.0.1', port(22))
+    runner.is-true(ok-l, 'listener: 綁定 port(22)')
+    cfd = net.net-dial('127.0.0.1', port(22))
     afd = net.net-accept(lst.fd-of())
 
     req = handshake-req()
@@ -275,9 +305,9 @@ t-send-close = () {
 ; recv-nb：非阻塞收
 t-recv-nb = () {
     lst = net.listener{}
-    ok-l = lst.listen('127.0.0.1', 39153)
-    runner.is-true(ok-l, 'listener: 綁定 39153')
-    cfd = net.net-dial('127.0.0.1', 39153)
+    ok-l = lst.listen('127.0.0.1', port(23))
+    runner.is-true(ok-l, 'listener: 綁定 port(23)')
+    cfd = net.net-dial('127.0.0.1', port(23))
     afd = net.net-accept(lst.fd-of())
 
     req = handshake-req()
@@ -334,9 +364,10 @@ t-recv-nb = () {
 
 t-client = () {
     lst = net.listener{}
-    ok-l = lst.listen('127.0.0.1', 39154)
-    runner.is-true(ok-l, 'listener: 綁定 39154')
-    cfd = net.net-dial('127.0.0.1', 39154)
+    pp = port(24)
+    ok-l = lst.listen('127.0.0.1', pp)
+    runner.is-true(ok-l, 'listener: 綁定 port(24)')
+    cfd = net.net-dial('127.0.0.1', pp)
     afd = net.net-accept(lst.fd-of())
 
     rbuf str = with-len(4096)
@@ -346,7 +377,7 @@ t-client = () {
         tls-c: tls.conn{}
         connected: true
         host: '127.0.0.1'
-        port: 39154
+        port: pp
         path: '/'
         recv-buf: rbuf
         recv-buf-len: 0
@@ -420,7 +451,7 @@ t-client = () {
 ; 交握會阻塞讀 HTTP 請求，所以請求必須在 accept 之前就送進 socket 緩衝。
 t-listen-accept = () {
     srv = ws.server{}
-    srv-opt = ws.listen-on('127.0.0.1', 39155)
+    srv-opt = ws.listen-on('127.0.0.1', port(25))
     bound = 0
     srv-opt: {
         ok -> {
@@ -430,9 +461,9 @@ t-listen-accept = () {
 
         -> bound = -1
     }
-    runner.eq(bound, 1, 'ws.listen-on: 綁定 39155 回 ok')
+    runner.eq(bound, 1, 'ws.listen-on: 綁定 port(25) 回 ok')
 
-    cfd = net.net-dial('127.0.0.1', 39155)
+    cfd = net.net-dial('127.0.0.1', port(25))
     req = handshake-req()
     net.net-send(cfd, req, req.len-bytes())
 

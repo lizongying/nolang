@@ -1533,62 +1533,81 @@ func (c *codegen) emitBuiltinAsyncCancelled(inst *Inst) error {
 	if dstSlot == "" {
 		return i18n.Errorf("7t8ke5g1", "cancelled: no result slot")
 	}
-	// Process deadline: written by the CHILD side of `pr { ... }` / `pr f(...)`
-	// with __set-current-timeout(ms). It must be checked before the null-task
-	// branch too — a forked child runs a plain call, so @nolang_current_task
-	// is usually null there and would otherwise mask the timeout entirely.
+	// Deadline flags first: the common case (no timeout anywhere) must NOT call
+	// now_ms() — this is a per-check-point primitive in every std receive loop,
+	// and a clock call on each would-block iteration cost ~14% on HTTPS
+	// keep-alive. The clock is fetched only inside the arms that have a deadline.
 	pdl := c.treg("acur.pdl")
 	c.sb.WriteString(fmt.Sprintf("  %s = load i64, i64* @nolang_process_deadline_ms\n", pdl))
-	pnow := c.treg("acur.pnow")
-	c.sb.WriteString(fmt.Sprintf("  %s = call i64 @nolang.now_ms()\n", pnow))
 	phas := c.treg("acur.phas")
 	c.sb.WriteString(fmt.Sprintf("  %s = icmp ne i64 %s, 0\n", phas, pdl))
-	pexp := c.treg("acur.pexp")
-	c.sb.WriteString(fmt.Sprintf("  %s = icmp sge i64 %s, %s\n", pexp, pnow, pdl))
-	ptime := c.treg("acur.ptime")
-	c.sb.WriteString(fmt.Sprintf("  %s = and i1 %s, %s\n", ptime, phas, pexp))
 	cur := c.treg("acur.cur")
 	c.sb.WriteString(fmt.Sprintf("  %s = load i8*, i8** @nolang_current_task\n", cur))
 	isNull := c.treg("acur.isnull")
 	c.sb.WriteString(fmt.Sprintf("  %s = icmp eq i8* %s, null\n", isNull, cur))
-	nullDef := c.label("acur.null")
-	loadDef := c.label("acur.load")
-	doneDef := c.label("acur.done")
-	c.sb.WriteString(fmt.Sprintf("  br i1 %s, label %%%s, label %%%s\n", isNull, nullDef, loadDef))
-	c.sb.WriteString(nullDef + ":\n")
-	c.sb.WriteString(fmt.Sprintf("  br label %%%s\n", doneDef))
-	c.sb.WriteString(loadDef + ":\n")
+
+	nullL := c.label("acur.null")
+	loadL := c.label("acur.load")
+	nullNowL := c.label("acur.nullnow")
+	nullFalseL := c.label("acur.nullfalse")
+	loadNowL := c.label("acur.loadnow")
+	loadNoClockL := c.label("acur.loadnoclk")
+	doneL := c.label("acur.done")
+
+	c.sb.WriteString(fmt.Sprintf("  br i1 %s, label %%%s, label %%%s\n", isNull, nullL, loadL))
+
+	// NULL arm: only the process-level deadline can apply.
+	c.sb.WriteString(nullL + ":\n")
+	c.sb.WriteString(fmt.Sprintf("  br i1 %s, label %%%s, label %%%s\n", phas, nullNowL, nullFalseL))
+	c.sb.WriteString(nullNowL + ":\n")
+	pnow1 := c.treg("acur.pnow1")
+	c.sb.WriteString(fmt.Sprintf("  %s = call i64 @nolang.now_ms()\n", pnow1))
+	pexp := c.treg("acur.pexp")
+	c.sb.WriteString(fmt.Sprintf("  %s = icmp sge i64 %s, %s\n", pexp, pnow1, pdl))
+	c.sb.WriteString(fmt.Sprintf("  br label %%%s\n", doneL))
+	c.sb.WriteString(nullFalseL + ":\n")
+	c.sb.WriteString(fmt.Sprintf("  br label %%%s\n", doneL))
+
+	// LIVE TASK arm: own cancelled flag plus both deadlines.
+	c.sb.WriteString(loadL + ":\n")
 	cast := c.treg("acur.cast")
 	c.sb.WriteString(fmt.Sprintf("  %s = bitcast i8* %s to %%task*\n", cast, cur))
 	gep := c.treg("acur.gep")
 	c.sb.WriteString(fmt.Sprintf("  %s = getelementptr inbounds %%task, %%task* %s, i32 0, i32 3\n", gep, cast))
-	loaded := c.treg("acur.can")
-	c.sb.WriteString(fmt.Sprintf("  %s = load i1, i1* %s\n", loaded, gep))
-	// Deadline arm: a `coroutine(_, ms)` spawn wrote %task.deadline_ms at the
-	// spawn site. Expired counts as cancelled — that is the whole implementation
-	// of `timeout`: no timer queue, no wakeup, the task sees it at its next
-	// check point. deadline_ms == 0 means "no deadline", so the compare is
-	// guarded by a non-zero test rather than by a magic timestamp. `pr` uses the
-	// process-level deadline computed above instead of %task.deadline_ms.
+	flag := c.treg("acur.can")
+	c.sb.WriteString(fmt.Sprintf("  %s = load i1, i1* %s\n", flag, gep))
 	dgep := c.treg("acur.dgep")
 	c.sb.WriteString(fmt.Sprintf("  %s = getelementptr inbounds %%task, %%task* %s, i32 0, i32 11\n", dgep, cast))
 	dl := c.treg("acur.dl")
 	c.sb.WriteString(fmt.Sprintf("  %s = load i64, i64* %s\n", dl, dgep))
-	hasDL := c.treg("acur.hasdl")
-	c.sb.WriteString(fmt.Sprintf("  %s = icmp ne i64 %s, 0\n", hasDL, dl))
-	// Reuse pnow from above; it dominates both arms after the branch split.
-	expired := c.treg("acur.exp")
-	c.sb.WriteString(fmt.Sprintf("  %s = icmp sge i64 %s, %s\n", expired, pnow, dl))
-	timed := c.treg("acur.timed")
-	c.sb.WriteString(fmt.Sprintf("  %s = and i1 %s, %s\n", timed, hasDL, expired))
-	taskNow := c.treg("acur.tasknow")
-	c.sb.WriteString(fmt.Sprintf("  %s = or i1 %s, %s\n", taskNow, loaded, timed))
-	canNow := c.treg("acur.now2")
-	c.sb.WriteString(fmt.Sprintf("  %s = or i1 %s, %s\n", canNow, taskNow, ptime))
-	c.sb.WriteString(fmt.Sprintf("  br label %%%s\n", doneDef))
-	c.sb.WriteString(doneDef + ":\n")
+	dhas := c.treg("acur.hasdl")
+	c.sb.WriteString(fmt.Sprintf("  %s = icmp ne i64 %s, 0\n", dhas, dl))
+	anyDL := c.treg("acur.anydl")
+	c.sb.WriteString(fmt.Sprintf("  %s = or i1 %s, %s\n", anyDL, phas, dhas))
+	c.sb.WriteString(fmt.Sprintf("  br i1 %s, label %%%s, label %%%s\n", anyDL, loadNowL, loadNoClockL))
+	c.sb.WriteString(loadNowL + ":\n")
+	pnow2 := c.treg("acur.pnow2")
+	c.sb.WriteString(fmt.Sprintf("  %s = call i64 @nolang.now_ms()\n", pnow2))
+	pexp2 := c.treg("acur.pexp2")
+	c.sb.WriteString(fmt.Sprintf("  %s = icmp sge i64 %s, %s\n", pexp2, pnow2, pdl))
+	ptime := c.treg("acur.ptime")
+	c.sb.WriteString(fmt.Sprintf("  %s = and i1 %s, %s\n", ptime, phas, pexp2))
+	dexp := c.treg("acur.exp")
+	c.sb.WriteString(fmt.Sprintf("  %s = icmp sge i64 %s, %s\n", dexp, pnow2, dl))
+	dtime := c.treg("acur.timed")
+	c.sb.WriteString(fmt.Sprintf("  %s = and i1 %s, %s\n", dtime, dhas, dexp))
+	timedAny := c.treg("acur.tany")
+	c.sb.WriteString(fmt.Sprintf("  %s = or i1 %s, %s\n", timedAny, ptime, dtime))
+	canNow := c.treg("acur.cannow")
+	c.sb.WriteString(fmt.Sprintf("  %s = or i1 %s, %s\n", canNow, flag, timedAny))
+	c.sb.WriteString(fmt.Sprintf("  br label %%%s\n", doneL))
+	c.sb.WriteString(loadNoClockL + ":\n")
+	c.sb.WriteString(fmt.Sprintf("  br label %%%s\n", doneL))
+
+	c.sb.WriteString(doneL + ":\n")
 	phi := c.treg("acur.phi")
-	c.sb.WriteString(fmt.Sprintf("  %s = phi i1 [ %s, %%%s ], [ %s, %%%s ]\n", phi, canNow, loadDef, ptime, nullDef))
+	c.sb.WriteString(fmt.Sprintf("  %s = phi i1 [ %s, %%%s ], [ false, %%%s ], [ %s, %%%s ], [ %s, %%%s ]\n",
+		phi, pexp, nullNowL, nullFalseL, canNow, loadNowL, flag, loadNoClockL))
 	v := c.coerce("i1", phi, dstLT)
 	if v == "" {
 		return i18n.Errorf("p215kqvl", "cancelled: cannot store i1 into %s", dstLT)
@@ -6083,21 +6102,47 @@ func (c *codegen) emitBuiltinWaitpid(inst *Inst) error {
 		return err
 	}
 	c.decl("declare i32 @waitpid(i32, i32*, i32)")
+	efn := c.errnoFnName()
+	c.decl(fmt.Sprintf("declare i32* @%s()", efn))
 	st := c.treg("wp.st")
 	c.sb.WriteString(fmt.Sprintf("  %s = alloca i32, align 4\n", st))
+	retSlot := c.treg("wp.retslot")
+	c.sb.WriteString(fmt.Sprintf("  %s = alloca i32, align 4\n", retSlot))
+	loopL := c.label("wp.loop")
+	doneL := c.label("wp.done")
+	c.sb.WriteString(fmt.Sprintf("  br label %%%s\n", loopL))
+	c.sb.WriteString(loopL + ":\n")
 	// Zero the out-parameter BEFORE the call. libc waitpid does not write it on
 	// failure (ECHILD / EINTR / bad pid), and reading it then would be a read of
 	// an uninitialised alloca — which optimises to poison and, in practice, made
 	// `process-waitpid` report exit code 0 for a pid that was never waited on.
 	// That silently turned "wait failed" into "child exited cleanly".
-	c.sb.WriteString(fmt.Sprintf("  store i32 0, i32* %s, align 4\n", st))
+	c.sb.WriteString(fmt.Sprintf("  store i32 0, i32* %s\n", st))
 	ret := c.treg("wp.ret")
 	c.sb.WriteString(fmt.Sprintf("  %s = call i32 @waitpid(i32 %s, i32* %s, i32 %s)\n", ret, pid, st, opt))
+	c.sb.WriteString(fmt.Sprintf("  store i32 %s, i32* %s\n", ret, retSlot))
+	// EINTR (a signal arrived while blocked in waitpid) is a retry, not a
+	// failure: reporting -1 there would make a parent think the wait itself
+	// broke. EINTR == 4 on both Linux and Darwin.
+	neg := c.treg("wp.neg")
+	c.sb.WriteString(fmt.Sprintf("  %s = icmp slt i32 %s, 0\n", neg, ret))
+	ep := c.treg("wp.errp")
+	c.sb.WriteString(fmt.Sprintf("  %s = call i32* @%s()\n", ep, efn))
+	ev := c.treg("wp.errv")
+	c.sb.WriteString(fmt.Sprintf("  %s = load i32, i32* %s\n", ev, ep))
+	eintr := c.treg("wp.eintr")
+	c.sb.WriteString(fmt.Sprintf("  %s = icmp eq i32 %s, 4\n", eintr, ev))
+	retry := c.treg("wp.retry")
+	c.sb.WriteString(fmt.Sprintf("  %s = and i1 %s, %s\n", retry, neg, eintr))
+	c.sb.WriteString(fmt.Sprintf("  br i1 %s, label %%%s, label %%%s\n", retry, loopL, doneL))
+	c.sb.WriteString(doneL + ":\n")
+	retLoad := c.treg("wp.retload")
+	c.sb.WriteString(fmt.Sprintf("  %s = load i32, i32* %s\n", retLoad, retSlot))
 	// A negative return means waitpid itself failed and st was not updated.
 	// Report -1 instead of decoding whatever stale value st holds, matching the
 	// process.waitpid-nohang contract and process.shell's documented `-1`.
 	rext := c.treg("wp.retext")
-	c.sb.WriteString(fmt.Sprintf("  %s = sext i32 %s to i64\n", rext, ret))
+	c.sb.WriteString(fmt.Sprintf("  %s = sext i32 %s to i64\n", rext, retLoad))
 	fail := c.treg("wp.fail")
 	c.sb.WriteString(fmt.Sprintf("  %s = icmp slt i64 %s, 0\n", fail, rext))
 	code := c.decodeWaitStatus(st, "wp")
@@ -6161,16 +6206,39 @@ func (c *codegen) emitBuiltinWaitpidNohang(inst *Inst) error {
 		return err
 	}
 	c.decl("declare i32 @waitpid(i32, i32*, i32)")
+	efn := c.errnoFnName()
+	c.decl(fmt.Sprintf("declare i32* @%s()", efn))
 	st := c.treg("wn.st")
 	c.sb.WriteString(fmt.Sprintf("  %s = alloca i32, align 4\n", st))
+	retSlot := c.treg("wn.retslot")
+	c.sb.WriteString(fmt.Sprintf("  %s = alloca i32, align 4\n", retSlot))
+	loopL := c.label("wn.loop")
+	doneL := c.label("wn.done")
+	c.sb.WriteString(fmt.Sprintf("  br label %%%s\n", loopL))
+	c.sb.WriteString(loopL + ":\n")
 	// Same reason as emitBuiltinWaitpid: on failure libc leaves st untouched, and
 	// the select below only masks the result — the uninitialised load would still
-	// be UB. Zero it first.
-	c.sb.WriteString(fmt.Sprintf("  store i32 0, i32* %s, align 4\n", st))
+	// be UB. Zero it first. Retry on EINTR (4) rather than reporting "still running".
+	c.sb.WriteString(fmt.Sprintf("  store i32 0, i32* %s\n", st))
 	ret := c.treg("wn.ret")
 	c.sb.WriteString(fmt.Sprintf("  %s = call i32 @waitpid(i32 %s, i32* %s, i32 1)\n", ret, pid, st))
+	c.sb.WriteString(fmt.Sprintf("  store i32 %s, i32* %s\n", ret, retSlot))
+	neg := c.treg("wn.neg")
+	c.sb.WriteString(fmt.Sprintf("  %s = icmp slt i32 %s, 0\n", neg, ret))
+	ep := c.treg("wn.errp")
+	c.sb.WriteString(fmt.Sprintf("  %s = call i32* @%s()\n", ep, efn))
+	ev := c.treg("wn.errv")
+	c.sb.WriteString(fmt.Sprintf("  %s = load i32, i32* %s\n", ev, ep))
+	eintr := c.treg("wn.eintr")
+	c.sb.WriteString(fmt.Sprintf("  %s = icmp eq i32 %s, 4\n", eintr, ev))
+	retry := c.treg("wn.retry")
+	c.sb.WriteString(fmt.Sprintf("  %s = and i1 %s, %s\n", retry, neg, eintr))
+	c.sb.WriteString(fmt.Sprintf("  br i1 %s, label %%%s, label %%%s\n", retry, loopL, doneL))
+	c.sb.WriteString(doneL + ":\n")
+	retLoad := c.treg("wn.retload")
+	c.sb.WriteString(fmt.Sprintf("  %s = load i32, i32* %s\n", retLoad, retSlot))
 	rext := c.treg("wn.retext")
-	c.sb.WriteString(fmt.Sprintf("  %s = sext i32 %s to i64\n", rext, ret))
+	c.sb.WriteString(fmt.Sprintf("  %s = sext i32 %s to i64\n", rext, retLoad))
 	still := c.treg("wn.still")
 	c.sb.WriteString(fmt.Sprintf("  %s = icmp sle i64 %s, 0\n", still, rext))
 	code := c.decodeWaitStatus(st, "wn")
