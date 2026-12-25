@@ -6,20 +6,18 @@
 
 # test/runner
 
-worker-into = (ch chan[i64], y i64) {
-    i <- [0..y): {
-        async-yield()
-    }
-    ch <- 1
-}
-
 t-scale = () {
     n = 200
     y = 1000
     ch chan[i64] = with-cap(n)
     awy {
         i <- [0..n): {
-            co worker-into(ch, y)
+            co {
+                j <- [0..y): {
+                    async-yield()
+                }
+                ch <- 1
+            }
         }
     }
     ch.close()
