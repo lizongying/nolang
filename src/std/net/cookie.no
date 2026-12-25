@@ -105,22 +105,38 @@ parse-set = (set-cookie-str str) (c cookie) {
     rest = ''
 
     semi-pos >= 0 -> {
-        first-pair = set-cookie-str.slice(0, semi-pos)
+        first-pair = set-cookie-str.slice(0, semi-pos): {
+            ok -> it
+
+            -> ''
+        }
 
         #{overflow=wrap}
-        rest = set-cookie-str.slice(semi-pos + 1, set-cookie-str.len-bytes())
+        rest = set-cookie-str.slice(semi-pos + 1, set-cookie-str.len-bytes()): {
+            ok -> it
+
+            -> ''
+        }
     }
 
     ; 解析 name=value
     eq-pos = first-pair.index('=')
     eq-pos < 0 -> return
-    c.name = first-pair.slice(0, eq-pos)
+    c.name = first-pair.slice(0, eq-pos): {
+        ok -> it
+
+        -> ''
+    }
 
     ; 去除前後空格
     c.name = c.name.trim()
 
     #{overflow=wrap}
-    c.value = first-pair.slice(eq-pos + 1, first-pair.len-bytes())
+    c.value = first-pair.slice(eq-pos + 1, first-pair.len-bytes()): {
+        ok -> it
+
+        -> ''
+    }
     c.value = c.value.trim()
 
     c.name.len-bytes() == 0 -> return
@@ -149,7 +165,11 @@ parse-set = (set-cookie-str str) (c cookie) {
         next-semi = rest.index-from(';', pos)
         attr-end = next-semi
         attr-end < 0 -> attr-end = rest.len-bytes()
-        attr = rest.slice(pos, attr-end)
+        attr = rest.slice(pos, attr-end): {
+            ok -> it
+
+            -> ''
+        }
         attr = attr.trim()
 
         ; 解析屬性
@@ -157,7 +177,11 @@ parse-set = (set-cookie-str str) (c cookie) {
 
         {
             attr-eq >= 0 -> {
-                attr-name = attr.slice(0, attr-eq)
+                attr-name = attr.slice(0, attr-eq): {
+                    ok -> it
+
+                    -> ''
+                }
                 attr-name = attr-name.trim()
                 attr-name-lower = attr-name.to-lower()
 
@@ -169,7 +193,11 @@ parse-set = (set-cookie-str str) (c cookie) {
 
                     -> 0
                 }
-                attr-val = attr.slice(ofs, attr.len-bytes())
+                attr-val = attr.slice(ofs, attr.len-bytes()): {
+                    ok -> it
+
+                    -> ''
+                }
                 attr-val = attr-val.trim()
 
                 {
@@ -262,15 +290,27 @@ parse-header = (cookie-header str) (names [16]str, values [16]str, count i64) {
         next-semi = cookie-header.index-from(';', pos)
         pair-end = next-semi
         pair-end < 0 -> pair-end = cookie-header.len-bytes()
-        pair = cookie-header.slice(pos, pair-end)
+        pair = cookie-header.slice(pos, pair-end): {
+            ok -> it
+
+            -> ''
+        }
         pair = pair.trim()
         eq-pos = pair.index('=')
 
         eq-pos >= 0 && count < 16 -> {
-            names[count] = pair.slice(0, eq-pos)
+            names[count] = pair.slice(0, eq-pos): {
+                ok -> it
+
+                -> ''
+            }
 
             #{overflow=wrap}
-            values[count] = pair.slice(eq-pos + 1, pair.len-bytes())
+            values[count] = pair.slice(eq-pos + 1, pair.len-bytes()): {
+                ok -> it
+
+                -> ''
+            }
             {
                 count ?= count + 1
             }: {
@@ -579,7 +619,11 @@ jar.parse-response = (set-cookie-str str, domain str, path str) (self) {
             slash-pos >= 0 -> {
 
                 #{overflow=wrap}
-                c.path = path.slice(0, slash-pos + 1)
+                c.path = path.slice(0, slash-pos + 1): {
+                    ok -> it
+
+                    -> ''
+                }
             }
 
             -> c.path = '/'
@@ -673,17 +717,29 @@ cookie-verify = (name str, signed-value str, key []byte) (ok bool, value str) {
     dot-pos < 0 -> return
 
     ; 提取原始值和簽名
-    value = signed-value.slice(0, dot-pos)
+    value = signed-value.slice(0, dot-pos): {
+        ok -> it
+
+        -> ''
+    }
 
     #{overflow=wrap}
-    provided-hex = signed-value.slice(dot-pos + 1, signed-value.len-bytes())
+    provided-hex = signed-value.slice(dot-pos + 1, signed-value.len-bytes()): {
+        ok -> it
+
+        -> ''
+    }
 
     ; 計算期望的簽名
     expected-signed = cookie-sign(name, value, key)
 
     ; 提取期望的 hex 部分
     #{overflow=wrap}
-    expected-hex = expected-signed.slice(value.len-bytes() + 1, expected-signed.len-bytes())
+    expected-hex = expected-signed.slice(value.len-bytes() + 1, expected-signed.len-bytes()): {
+        ok -> it
+
+        -> ''
+    }
 
     ; 比較簽名（常數時間比較）
     provided-hex.len-bytes() != expected-hex.len-bytes() -> {

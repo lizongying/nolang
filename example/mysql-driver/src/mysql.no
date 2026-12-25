@@ -450,23 +450,43 @@ open = (dsn str) (d db-mysql) {
     {
         colon-pos > at-pos -> return
     }
-    user = dsn.slice(0, colon-pos)
+    user = dsn.slice(0, colon-pos): {
+        ok -> it
+
+        -> ''
+    }
 
     #{overflow=wrap}
-    password = dsn.slice(colon-pos + 1, at-pos)
+    password = dsn.slice(colon-pos + 1, at-pos): {
+        ok -> it
+
+        -> ''
+    }
 
     ; 解析 host:port/dbname
 
     #{overflow=wrap}
-    rest = dsn.slice(at-pos + 1, dsn.len-bytes())
+    rest = dsn.slice(at-pos + 1, dsn.len-bytes()): {
+        ok -> it
+
+        -> ''
+    }
     slash-pos = rest.index('/')
     {
         slash-pos < 0 -> return
     }
-    host-port = rest.slice(0, slash-pos)
+    host-port = rest.slice(0, slash-pos): {
+        ok -> it
+
+        -> ''
+    }
 
     #{overflow=wrap}
-    dbname = rest.slice(slash-pos + 1, rest.len-bytes())
+    dbname = rest.slice(slash-pos + 1, rest.len-bytes()): {
+        ok -> it
+
+        -> ''
+    }
 
     ; 解析 host:port
     port = MYSQL-DEFAULT-PORT
@@ -474,11 +494,19 @@ open = (dsn str) (d db-mysql) {
     hp-colon = host-port.index(':')
     {
         hp-colon >= 0 -> {
-            host = host-port.slice(0, hp-colon)
+            host = host-port.slice(0, hp-colon): {
+                ok -> it
+
+                -> ''
+            }
 
             #{overflow=wrap}
             port-next = hp-colon + 1
-            port-str = host-port.slice(port-next, host-port.len-bytes())
+            port-str = host-port.slice(port-next, host-port.len-bytes()): {
+                ok -> it
+
+                -> ''
+            }
             p = 0
             i = 0
             (i < port-str.len-bytes()) {
@@ -1517,7 +1545,11 @@ rows-mysql.scan-str = (col i64) (self, v str) {
     row-str = .row-data
 
     #{overflow=wrap}
-    v = row-str.slice(.row-pos, .row-pos + field-len)
+    v = row-str.slice(.row-pos, .row-pos + field-len): {
+        ok -> it
+
+        -> ''
+    }
 
     #{overflow=wrap}
     .row-pos = .row-pos + field-len
@@ -1654,10 +1686,18 @@ stmt-mysql.bind-int = (idx i64, v i64) (self, ok bool) {
         }
     }
     vstr = v.to-str()
-    before = cur.slice(0, pos)
+    before = cur.slice(0, pos): {
+        ok -> it
+
+        -> ''
+    }
 
     #{overflow=wrap}
-    after = cur.slice(pos + 1, cur.len-bytes())
+    after = cur.slice(pos + 1, cur.len-bytes()): {
+        ok -> it
+
+        -> ''
+    }
 
     .bound = before - vstr - after
     ok = true
@@ -1680,10 +1720,18 @@ stmt-mysql.bind-str = (idx i64, sval str) (self, ok bool) {
 
     ; 單引號 '（ASCII 39）
     q = '\''
-    before = cur.slice(0, pos)
+    before = cur.slice(0, pos): {
+        ok -> it
+
+        -> ''
+    }
 
     #{overflow=wrap}
-    after = cur.slice(pos + 1, cur.len-bytes())
+    after = cur.slice(pos + 1, cur.len-bytes()): {
+        ok -> it
+
+        -> ''
+    }
 
     .bound = before - q - sval - q - after
     ok = true
@@ -1706,10 +1754,18 @@ stmt-mysql.bind-bool = (idx i64, v bool) (self, ok bool) {
     {
         v -> bstr = '1'
     }
-    before = cur.slice(0, pos)
+    before = cur.slice(0, pos): {
+        ok -> it
+
+        -> ''
+    }
 
     #{overflow=wrap}
-    after = cur.slice(pos + 1, cur.len-bytes())
+    after = cur.slice(pos + 1, cur.len-bytes()): {
+        ok -> it
+
+        -> ''
+    }
     .bound = before - bstr - after
     ok = true
 }

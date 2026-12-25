@@ -3492,6 +3492,22 @@ func (p *Parser) isBoolLiteralLoopFirst() bool {
 // 與既有後綴式 `{ } (cond)` 的同行約定一致）。
 // 匿名函式字面量 `(a i64, b) { }` 不算循環，由 isFunctionLiteral 排除。
 func (p *Parser) isCondLoopPrefix() bool {
+	isLoop, _ := p.condLoopPrefixScan()
+	return isLoop
+}
+
+// condLoopPrefixScan 判斷 currentToken(`(`) 是否為前置條件循環，並回報條件
+// 是否為「複合條件」（第一個括號組之後尚有二元運算子鏈）。
+//
+// 除了簡單條件 `(cond) { ... }`，也支援 compound 寫法：
+//
+//	(i < 3) && (i >= 0) { i ?= i + 1 }
+//
+// 等價於 `((i < 3) && (i >= 0)) { i ?= i + 1 }`：整條二元運算鏈都是循環條件，
+// 而不是「一個被丟棄的表達式語句 + 一個只執行一次的裸區塊」。
+// 後續 `{` 必須與條件最後一個 token 同行（與既有前綴式約定一致），
+// 換行後的 `{` 仍視為獨立裸區塊。
+func (p *Parser) condLoopPrefixScan() (bool, bool) {
 	// token at index k: k==0 → currentToken; k==1 → peekToken; k>=2 → look(k-2)
 	tokAt := func(k int) lexer.Token {
 		switch k {
@@ -3509,7 +3525,7 @@ func (p *Parser) isCondLoopPrefix() bool {
 	for {
 		t := tokAt(k)
 		if t.Type == lexer.EOF {
-			return false
+			return false, false
 		}
 		if t.Type == lexer.LPAREN {
 			depth++
@@ -3523,10 +3539,7 @@ func (p *Parser) isCondLoopPrefix() bool {
 		}
 		k++
 	}
-	// k 在匹配的 ) 處；下一個 token (k+1) 必須是 {
-	if tokAt(k+1).Type != lexer.LBRACE {
-		return false
-	}
+	// k 現在在匹配的 ) 處；接著可能是 `{`（簡單條件）或二元運算子鏈（複合條件）。
 	// 排除匿名函式字面量 `(a i64, b) { }` / `(a, b) { }`。
 	// 這裡不能用 isFunctionLiteral：它對 `(n < 3) { }` 也回傳 true（它只掃到
 	// 匹配的 `)` 再看後面是否 `{`，不檢查括號內容是否像參數列），會把條件循環
@@ -3549,14 +3562,97 @@ func (p *Parser) isCondLoopPrefix() bool {
 	// option match 與 ws.no 的填緩衝迴圈也一併變成死碼。
 	for _, t := range inner {
 		if t.Type == lexer.COMMA {
-			return false
+			return false, false
 		}
 	}
 	if len(inner) == 2 && inner[0].Type == lexer.IDENT && inner[1].Type == lexer.IDENT {
-		return false
+		return false, false
 	}
-	return true
+
+	// 複合條件：第一個 ) 之後接二元運算子 + 運算元，直到遇到同行 `{`。
+	// 遇到 -> / : / NEWLINE / EOF 等非二元運算子即放棄（交還給地表達式 /
+	// 單次 if 語句解析），避免把 `(a) && (b) -> { ... }` 誤判成循環。
+	compound := false
+	for k < 512 {
+		next := tokAt(k + 1)
+		if next.Type == lexer.LBRACE {
+			return true, compound
+		}
+		if !isBinaryOp(next.Type) {
+			return false, false
+		}
+		compound = true
+		k++ // 消耗二元運算子
+		// 右運算元允許前綴一元運算子（! / - / + / ~）
+		for {
+			ut := tokAt(k + 1).Type
+			if ut == lexer.NOT || ut == lexer.SUB || ut == lexer.ADD || ut == lexer.TILDE {
+				k++
+				continue
+			}
+			break
+		}
+		op := tokAt(k + 1)
+		switch op.Type {
+		case lexer.LPAREN:
+			d := 1
+			k++
+			for d > 0 {
+				k++
+				t := tokAt(k)
+				if t.Type == lexer.EOF {
+					return false, false
+				}
+				if t.Type == lexer.LPAREN {
+					d++
+				} else if t.Type == lexer.RPAREN {
+					d--
+				}
+			}
+		case lexer.IDENT, lexer.INT, lexer.FLOAT, lexer.STRING, lexer.CHAR,
+			lexer.TRUE, lexer.FALSE, lexer.NIL, lexer.QUESTION:
+			k++
+			// 運算元後綴：.field / [idx] / (args)
+		operandLoop:
+			for {
+				switch tokAt(k + 1).Type {
+				case lexer.DOT:
+					if tokAt(k+2).Type != lexer.IDENT {
+						return false, false
+					}
+					k += 2
+				case lexer.LBRACKET, lexer.LPAREN:
+					open, close := lexer.LBRACKET, lexer.RBRACKET
+					if tokAt(k+1).Type == lexer.LPAREN {
+						open, close = lexer.LPAREN, lexer.RPAREN
+					}
+					d := 1
+					k++
+					for d > 0 {
+						k++
+						t := tokAt(k)
+						if t.Type == lexer.EOF {
+							return false, false
+						}
+						if t.Type == open {
+							d++
+						} else if t.Type == close {
+							d--
+						}
+					}
+				default:
+					break operandLoop
+				}
+			}
+		default:
+			return false, false
+		}
+	}
+	return false, false
 }
+
+// WarnCondLoopParens 是「複合條件前置循環缺少外層括號」警告的穩定診斷碼。
+const WarnCondLoopParens = "W_COND_LOOP_PARENS"
 
 // parseCondLoopPrefix 解析 `(cond) { body }` 前置條件循環。
 // 前提：p.currentToken.Type == LPAREN，且 isCondLoopPrefix() 為 true。
@@ -3564,7 +3660,26 @@ func (p *Parser) isCondLoopPrefix() bool {
 // 語義與後綴式 `{ body } (cond)` 完全相同（皆為先測條件再執行主體）。
 func (p *Parser) parseCondLoopPrefix() Statement {
 	stmt := &ForStatement{Token: p.currentToken} // (
-	p.nextToken()                                // skip (
+	if _, compound := p.condLoopPrefixScan(); compound {
+		// 複合條件 `(a) && (b) { ... }`：從 `(` 開始解析整條條件表達式，
+		// 語義等同 `((a) && (b)) { ... }`。CTX_FOR_COND 避免把 `{` 當 match/struct。
+		// 警告使用者把整個條件括起來，避免被誤讀成「表達式語句 + 裸區塊」；
+		// 警告字串隨 Program.Warnings 進 AST 快取，replay 時仍能提示。
+		p.warnf(stmt.Token, "cmpndw01", WarnCondLoopParens,
+			"compound condition in prefix loop is ambiguous; wrap the whole condition in parentheses, e.g. `(a && b) { ... }` or `((a) && (b)) { ... }`")
+		p.ctx.push(CTX_FOR_COND)
+		stmt.Condition = p.parseExpression(LOWEST)
+		p.ctx.pop()
+		if p.currentToken.Type != lexer.LBRACE {
+			p.saveErrorf("irnz2m56", "line %d, column %d: expected '{' to open loop body, got %s",
+				p.currentToken.Line, p.currentToken.Column, p.currentToken.Type.String())
+			return stmt
+		}
+		stmt.Body = p.parseBlockStatement()
+		p.nextToken() // skip body's }
+		return stmt
+	}
+	p.nextToken() // skip (
 	// 空括號 () → 視為 false（不執行）
 	if p.currentToken.Type == lexer.RPAREN {
 		stmt.Condition = &BooleanLiteral{Token: p.currentToken, Value: false}

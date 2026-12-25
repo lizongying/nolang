@@ -533,19 +533,37 @@ server-conn.handshake = () (self) {
 
         #{overflow=wrap}
         total = total + n
-        data = raw.slice(0, total)
+        data = raw.slice(0, total): {
+            ok -> it
+
+            -> ''
+        }
         sep-pos = data.index(separator)
         sep-pos >= 0 -> break
     }
-    head = raw.slice(0, sep-pos)
+    head = raw.slice(0, sep-pos): {
+        ok -> it
+
+        -> ''
+    }
 
     ; 解析請求行，驗證方法為 GET
     first-line-end = head.index(crlf)
     request-line = head
-    first-line-end >= 0 -> request-line = head.slice(0, first-line-end)
+    first-line-end >= 0 -> {
+        request-line = head.slice(0, first-line-end): {
+            ok -> it
+
+            -> ''
+        }
+    }
     sp1 = request-line.index(' ')
     sp1 < 0 -> return
-    method = request-line.slice(0, sp1)
+    method = request-line.slice(0, sp1): {
+        ok -> it
+
+        -> ''
+    }
 
     method != 'GET' -> {
         resp = 'HTTP/1.1 405 Method Not Allowed' - crlf
@@ -579,7 +597,11 @@ server-conn.handshake = () (self) {
     ;   這裡改成「切完再 trim」，不依賴那條語意，行為確定。
     val-end = head.index-from(crlf, val-start)
     val-end < 0 -> val-end = head.len-bytes()
-    client-key = head.slice(val-start, val-end)
+    client-key = head.slice(val-start, val-end): {
+        ok -> it
+
+        -> ''
+    }
     client-key = client-key.trim()
 
     ; 驗證 Upgrade: websocket
@@ -600,7 +622,11 @@ server-conn.handshake = () (self) {
     ; 同上：切完再 trim，不在條件塊裡改寫游標
     up-val-end = head.index-from(crlf, up-val-start)
     up-val-end < 0 -> up-val-end = head.len-bytes()
-    up-val = head.slice(up-val-start, up-val-end)
+    up-val = head.slice(up-val-start, up-val-end): {
+        ok -> it
+
+        -> ''
+    }
     up-val = up-val.trim()
     up-low = up-val.to-lower()
     up-low != 'websocket' -> return
@@ -625,7 +651,11 @@ server-conn.handshake = () (self) {
     #{overflow=wrap}
     body-start = sep-pos + separator.len-bytes()
     total > body-start -> {
-        remaining = raw.slice(body-start, total)
+        remaining = raw.slice(body-start, total): {
+            ok -> it
+
+            -> ''
+        }
         {
 
             ; str 下標寫已禁用；整條深拷貝等價於逐 byte 複製
@@ -1793,24 +1823,44 @@ connect = (url str) (c ?client) {
         c = err('invalid URL: must start with ws:// or wss://')
         return
     }
-    rest = url.slice(scheme.len-bytes(), url.len-bytes())
+    rest = url.slice(scheme.len-bytes(), url.len-bytes()): {
+        ok -> it
+
+        -> ''
+    }
 
     slash-pos = rest.index('/')
     {
         slash-pos < 0 -> host = rest
 
         slash-pos >= 0 -> {
-            host = rest.slice(0, slash-pos)
-            path = rest.slice(slash-pos, rest.len-bytes())
+            host = rest.slice(0, slash-pos): {
+                ok -> it
+
+                -> ''
+            }
+            path = rest.slice(slash-pos, rest.len-bytes()): {
+                ok -> it
+
+                -> ''
+            }
         }
     }
     colon-pos = host.index(':')
 
     colon-pos >= 0 -> {
-        host-only = host.slice(0, colon-pos)
+        host-only = host.slice(0, colon-pos): {
+            ok -> it
+
+            -> ''
+        }
 
         #{overflow=wrap}
-        port-str = host.slice(colon-pos + 1, host.len-bytes())
+        port-str = host.slice(colon-pos + 1, host.len-bytes()): {
+            ok -> it
+
+            -> ''
+        }
         p = 0
         i <- [0..port-str.len-bytes()): {
 
@@ -1989,16 +2039,30 @@ connect = (url str) (c ?client) {
             -> total
         }
         total = ntotal
-        data = raw.slice(0, total)
+        data = raw.slice(0, total): {
+            ok -> it
+
+            -> ''
+        }
         sep-pos = data.index(separator)
         sep-pos >= 0 -> break
     }
 
     ; 驗證狀態碼為 101
-    head = raw.slice(0, sep-pos)
+    head = raw.slice(0, sep-pos): {
+        ok -> it
+
+        -> ''
+    }
     first-line-end = head.index(crlf)
     status-line = head
-    first-line-end >= 0 -> status-line = head.slice(0, first-line-end)
+    first-line-end >= 0 -> {
+        status-line = head.slice(0, first-line-end): {
+            ok -> it
+
+            -> ''
+        }
+    }
     sp1 = status-line.index(' ')
     sp1 < 0 -> {
         {
@@ -2011,10 +2075,20 @@ connect = (url str) (c ?client) {
     }
 
     #{overflow=wrap}
-    after-code = status-line.slice(sp1 + 1, status-line.len-bytes())
+    after-code = status-line.slice(sp1 + 1, status-line.len-bytes()): {
+        ok -> it
+
+        -> ''
+    }
     sp2 = after-code.index(' ')
     code-str = after-code
-    sp2 >= 0 -> code-str = after-code.slice(0, sp2)
+    sp2 >= 0 -> {
+        code-str = after-code.slice(0, sp2): {
+            ok -> it
+
+            -> ''
+        }
+    }
     status-code = 0
     i <- [0..code-str.len-bytes()): {
         dg = code-str.byte(i): {
@@ -2079,7 +2153,11 @@ connect = (url str) (c ?client) {
     ; 同上：切完再 trim，不依賴「條件塊內改游標是否寫回」那條語意（見 §5.2 #92 ③）
     val-end = head.index-from(crlf, val-start)
     val-end < 0 -> val-end = head.len-bytes()
-    server-accept = head.slice(val-start, val-end)
+    server-accept = head.slice(val-start, val-end): {
+        ok -> it
+
+        -> ''
+    }
     server-accept = server-accept.trim()
     expected-accept = compute-accept(client-key)
     server-accept != expected-accept -> {
@@ -2097,14 +2175,22 @@ connect = (url str) (c ?client) {
     body-start = sep-pos + separator.len-bytes()
     remaining-len = 0
     total > body-start -> {
-        remaining = raw.slice(body-start, total)
+        remaining = raw.slice(body-start, total): {
+            ok -> it
+
+            -> ''
+        }
         remaining-len = remaining.len-bytes()
     }
 
     ; str 下標寫已禁用；整條深拷貝（逐 byte 等價）
     rb = ''
     remaining-len > 0 -> {
-        remaining = raw.slice(body-start, total)
+        remaining = raw.slice(body-start, total): {
+            ok -> it
+
+            -> ''
+        }
         rb = remaining
     }
     cli = client{

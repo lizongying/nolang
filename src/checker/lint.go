@@ -401,6 +401,7 @@ var lintSteps = []lintStep{
 	{"match-subject-parens", true, runLintMatchSubjectParens},
 	{"redundant-parens", true, runLintRedundantParens},
 	{"nested-ternary", true, runLintNestedTernary},
+	{"cond-loop-parens", true, runLintCondLoopParens},
 	{"parser-warnings", true, runLintParserWarnings},
 	{"trailing-comments", true, runLintTrailingComments},
 	{"self-mutation", true, runLintSelfMutation},
@@ -866,6 +867,24 @@ func runLintRedundantParens(program *parser.Program, opts LintOptions) []LintRes
 func runLintNestedTernary(program *parser.Program, opts LintOptions) []LintResult {
 	var results []LintResult
 	for _, r := range ValidateNestedTernary(program, opts.SourcePath) {
+		file := r.File
+		if file == "" {
+			file = opts.SourcePath
+		}
+		results = append(results, LintResult{
+			Line: r.Line, Column: r.Column,
+			Severity: LintWarning, Source: "nolang-style",
+			File:    file,
+			Message: r.Message, TraceID: r.TraceID,
+		})
+	}
+	return results
+}
+
+// runLintCondLoopParens — 複合條件前置循環缺少外層括號（cmpndw01）的歧義警告。
+func runLintCondLoopParens(program *parser.Program, opts LintOptions) []LintResult {
+	var results []LintResult
+	for _, r := range ValidateCondLoopParens(program, opts.SourcePath) {
 		file := r.File
 		if file == "" {
 			file = opts.SourcePath
@@ -1382,6 +1401,10 @@ func runLintRangeSelfEllipsis(program *parser.Program, opts LintOptions) []LintR
 func runLintParserWarnings(program *parser.Program, opts LintOptions) []LintResult {
 	var results []LintResult
 	for _, warnMsg := range program.Warnings {
+		// cmpndw01 由 cond-loop-parens 以 WARNING 呈現，避免在 vet 裡再刷一條 HINT。
+		if strings.Contains(warnMsg, "["+condLoopParensTraceID+"]") {
+			continue
+		}
 		var line, col int
 		// Strip optional "filename:" prefix so Sscanf can match "line N, column M:"
 		stripped := warnMsg

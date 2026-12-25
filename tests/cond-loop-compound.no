@@ -1,0 +1,61 @@
+; cond-loop-compound.no — 複合條件前置 while：`(a) && (b) { ... }`
+; 等價於 `((a) && (b)) { ... }`，而不是「一個被丟棄的表達式 + 只跑一次的裸區塊」。
+; 單元測試見 src/parser/cond_loop_compound_test.go。
+
+# test/runner
+
+inc = (x i64) (out i64) {
+    y = x + 1
+    out = y: {
+        ok -> it
+
+        -> x
+    }
+}
+
+; 1) r06-compound-while 回歸：複合 && 條件必須跑滿迴圈（i=3，不是 i=1）
+t-and = () {
+    i = 0
+    (i < 3 && i >= 0) {
+        i = inc(i)
+    }
+    runner.eq(i, 3, 'compound && condition loops to completion')
+}
+
+; 2) 第一個條件為假 → 一次都不執行（while 語義，不是 do-while）
+t-and-false = () {
+    i = 5
+    (i < 3 && i >= 0) {
+        i = inc(i)
+    }
+    runner.eq(i, 5, 'compound && condition false skips body')
+}
+
+; 3) 複合 || 條件
+t-or = () {
+    i = 0
+    j = 0
+    (i < 2 || j < 3) {
+        j = inc(j)
+        i < 2 -> i = inc(i)
+    }
+    runner.eq(i, 2, 'compound || condition: left reaches 2')
+    runner.eq(j, 3, 'compound || condition: right reaches 3')
+}
+
+; 4) 帶標籤的複合條件迴圈
+t-labeled = () {
+    i = 0
+    #1 (i < 10 && i >= 0) {
+        i = inc(i)
+        i >= 4 -> break #1
+    }
+    runner.eq(i, 4, 'labeled compound && loop breaks at label')
+}
+
+runner.test('compound && while', t-and)
+runner.test('compound && while false', t-and-false)
+runner.test('compound || while', t-or)
+runner.test('labeled compound while', t-labeled)
+
+total = runner.summary()

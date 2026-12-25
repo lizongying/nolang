@@ -126,7 +126,11 @@ client.next-event = () (self, ev ?event) {
     !! {
 
         ; 建立緩衝區視圖（slice 會複製，安全）
-        data = .recv-buf.slice(0, .recv-buf-len)
+        data = .recv-buf.slice(0, .recv-buf-len): {
+            ok -> it
+
+            -> ''
+        }
 
         ; 搜尋事件分隔符（\n\n 或 \r\n\r\n）
         pos1 = data.index(lf-lf)
@@ -163,11 +167,19 @@ client.next-event = () (self, ev ?event) {
             sep-pos >= 0 -> {
 
                 ; 找到事件邊界
-                event-block = data.slice(0, sep-pos)
+                event-block = data.slice(0, sep-pos): {
+                    ok -> it
+
+                    -> ''
+                }
 
                 #{overflow=wrap}
                 remaining-start = sep-pos + sep-len
-                remaining = data.slice(remaining-start, data.len-bytes())
+                remaining = data.slice(remaining-start, data.len-bytes()): {
+                    ok -> it
+
+                    -> ''
+                }
 
                 ; 將剩餘資料移到緩衝區開頭（str 下標寫已禁用，整條指派）
                 .recv-buf = remaining
@@ -184,7 +196,11 @@ client.next-event = () (self, ev ?event) {
                     nl = event-block.index-from(lf, pos)
                     line-end = nl
                     line-end < 0 -> line-end = event-block.len-bytes()
-                    line = event-block.slice(pos, line-end)
+                    line = event-block.slice(pos, line-end): {
+                        ok -> it
+
+                        -> ''
+                    }
 
                     ; 去除行尾 \r
                     line.len-bytes() > 0 -> {
@@ -193,7 +209,11 @@ client.next-event = () (self, ev ?event) {
                         line[line.len-bytes() - 1] == 13 -> {
 
                             #{overflow=wrap}
-                            line = line.slice(0, line.len-bytes() - 1)
+                            line = line.slice(0, line.len-bytes() - 1): {
+                                ok -> it
+
+                                -> ''
+                            }
                         }
                     }
 
@@ -206,7 +226,11 @@ client.next-event = () (self, ev ?event) {
                             field = line
                             value = ''
                             colon >= 0 -> {
-                                field = line.slice(0, colon)
+                                field = line.slice(0, colon): {
+                                    ok -> it
+
+                                    -> ''
+                                }
 
                                 #{overflow=wrap}
                                 val-start = colon + 1
@@ -215,7 +239,11 @@ client.next-event = () (self, ev ?event) {
                                         val-start ?= val-start + 1
                                     }
                                 }
-                                value = line.slice(val-start, line.len-bytes())
+                                value = line.slice(val-start, line.len-bytes()): {
+                                    ok -> it
+
+                                    -> ''
+                                }
                             }
                             {
                                 field == 'data' -> {
@@ -480,16 +508,30 @@ client.reconnect = () (self, ok bool) {
 
             -> _
         }
-        data = raw.slice(0, total)
+        data = raw.slice(0, total): {
+            ok -> it
+
+            -> ''
+        }
         sep-pos = data.index(separator)
         sep-pos >= 0 -> break
     }
 
     ; 驗證狀態碼
-    head = raw.slice(0, sep-pos)
+    head = raw.slice(0, sep-pos): {
+        ok -> it
+
+        -> ''
+    }
     first-line-end = head.index(crlf)
     status-line = head
-    first-line-end >= 0 -> status-line = head.slice(0, first-line-end)
+    first-line-end >= 0 -> {
+        status-line = head.slice(0, first-line-end): {
+            ok -> it
+
+            -> ''
+        }
+    }
     sp1 = status-line.index(' ')
     sp1 < 0 -> {
         .close()
@@ -505,10 +547,20 @@ client.reconnect = () (self, ok bool) {
     ; 都過不了 codegen 階段）。
     #{overflow=wrap}
     code-start = sp1 + 1
-    after-code = status-line.slice(code-start, status-line.len-bytes())
+    after-code = status-line.slice(code-start, status-line.len-bytes()): {
+        ok -> it
+
+        -> ''
+    }
     sp2 = after-code.index(' ')
     code-str = after-code
-    sp2 >= 0 -> code-str = after-code.slice(0, sp2)
+    sp2 >= 0 -> {
+        code-str = after-code.slice(0, sp2): {
+            ok -> it
+
+            -> ''
+        }
+    }
     status-code = 0
     i <- [0..code-str.len-bytes()): {
         c = code-str[i]
@@ -528,7 +580,11 @@ client.reconnect = () (self, ok bool) {
     ; 儲存標頭後的剩餘資料
     #{overflow=wrap}
     body-start = sep-pos + separator.len-bytes()
-    remaining = raw.slice(body-start, total)
+    remaining = raw.slice(body-start, total): {
+        ok -> it
+
+        -> ''
+    }
 
     ; str 下標寫已禁用；整條深拷貝（等價於逐 byte 複製 remaining）
     .recv-buf = remaining
@@ -576,24 +632,44 @@ sse-connect = (url str) (client ?client) {
         client = err('invalid URL: must start with http:// or https://')
         return
     }
-    rest = url.slice(scheme.len-bytes(), url.len-bytes())
+    rest = url.slice(scheme.len-bytes(), url.len-bytes()): {
+        ok -> it
+
+        -> ''
+    }
 
     slash-pos = rest.index('/')
     {
         slash-pos < 0 -> host = rest
 
         slash-pos >= 0 -> {
-            host = rest.slice(0, slash-pos)
-            path = rest.slice(slash-pos, rest.len-bytes())
+            host = rest.slice(0, slash-pos): {
+                ok -> it
+
+                -> ''
+            }
+            path = rest.slice(slash-pos, rest.len-bytes()): {
+                ok -> it
+
+                -> ''
+            }
         }
     }
     colon-pos = host.index(':')
 
     colon-pos >= 0 -> {
-        host-only = host.slice(0, colon-pos)
+        host-only = host.slice(0, colon-pos): {
+            ok -> it
+
+            -> ''
+        }
 
         #{overflow=wrap}
-        port-str = host.slice(colon-pos + 1, host.len-bytes())
+        port-str = host.slice(colon-pos + 1, host.len-bytes()): {
+            ok -> it
+
+            -> ''
+        }
         p = 0
         i <- [0..port-str.len-bytes()): {
             c = port-str[i]
@@ -745,16 +821,30 @@ sse-connect = (url str) (client ?client) {
 
         #{overflow=wrap}
         total ?= total + n
-        data = raw.slice(0, total)
+        data = raw.slice(0, total): {
+            ok -> it
+
+            -> ''
+        }
         sep-pos = data.index(separator)
         sep-pos >= 0 -> break
     }
 
     ; ── 驗證狀態碼 ──
-    head = raw.slice(0, sep-pos)
+    head = raw.slice(0, sep-pos): {
+        ok -> it
+
+        -> ''
+    }
     first-line-end = head.index(crlf)
     status-line = head
-    first-line-end >= 0 -> status-line = head.slice(0, first-line-end)
+    first-line-end >= 0 -> {
+        status-line = head.slice(0, first-line-end): {
+            ok -> it
+
+            -> ''
+        }
+    }
     sp1 = status-line.index(' ')
     sp1 < 0 -> {
         use-tls -> tls-c.close()
@@ -772,10 +862,20 @@ sse-connect = (url str) (client ?client) {
     ; 都過不了 codegen 階段）。
     #{overflow=wrap}
     code-start = sp1 + 1
-    after-code = status-line.slice(code-start, status-line.len-bytes())
+    after-code = status-line.slice(code-start, status-line.len-bytes()): {
+        ok -> it
+
+        -> ''
+    }
     sp2 = after-code.index(' ')
     code-str = after-code
-    sp2 >= 0 -> code-str = after-code.slice(0, sp2)
+    sp2 >= 0 -> {
+        code-str = after-code.slice(0, sp2): {
+            ok -> it
+
+            -> ''
+        }
+    }
     status-code = 0
     i <- [0..code-str.len-bytes()): {
         c = code-str[i]
@@ -801,7 +901,11 @@ sse-connect = (url str) (client ?client) {
     ; ── 建立客戶端，儲存標頭後的剩餘資料 ──
     #{overflow=wrap}
     body-start = sep-pos + separator.len-bytes()
-    remaining = raw.slice(body-start, total)
+    remaining = raw.slice(body-start, total): {
+        ok -> it
+
+        -> ''
+    }
 
     ; str 下標寫已禁用；整條深拷貝（剩餘資料即為 recv-buf 初值）
     rb = remaining
@@ -934,21 +1038,39 @@ server-conn.handshake = () (self, ok bool) {
 
         #{overflow=wrap}
         total = total + n
-        data = raw.slice(0, total)
+        data = raw.slice(0, total): {
+            ok -> it
+
+            -> ''
+        }
         sep-pos = data.index(separator)
         sep-pos >= 0 -> break
     }
 
     ; 解析請求行
-    head = raw.slice(0, sep-pos)
+    head = raw.slice(0, sep-pos): {
+        ok -> it
+
+        -> ''
+    }
     first-line-end = head.index(crlf)
     request-line = head
-    first-line-end >= 0 -> request-line = head.slice(0, first-line-end)
+    first-line-end >= 0 -> {
+        request-line = head.slice(0, first-line-end): {
+            ok -> it
+
+            -> ''
+        }
+    }
 
     ; 驗證方法為 GET
     sp1 = request-line.index(' ')
     sp1 < 0 -> return
-    method = request-line.slice(0, sp1)
+    method = request-line.slice(0, sp1): {
+        ok -> it
+
+        -> ''
+    }
 
     method != 'GET' -> {
         resp = 'HTTP/1.1 405 Method Not Allowed' - crlf
@@ -1001,7 +1123,11 @@ server-conn.send-event = (event str, data str, id str, retry i64) (self, ok bool
                 nl = data.index-from(lf, pos)
                 line-end = nl
                 nl < 0 -> line-end = data.len-bytes()
-                line = data.slice(pos, line-end)
+                line = data.slice(pos, line-end): {
+                    ok -> it
+
+                    -> ''
+                }
                 msg = msg - 'data: ' - line - lf
                 nl < 0 -> break
 

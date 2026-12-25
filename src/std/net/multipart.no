@@ -276,7 +276,11 @@ multipart-reader.parse-headers = (header-block str, part multipart-part) {
         next-crlf = header-block.index-from(crlf, pos)
         line-end = header-block.len-bytes()
         next-crlf >= 0 -> line-end = next-crlf
-        line = header-block.slice(pos, line-end)
+        line = header-block.slice(pos, line-end): {
+            ok -> it
+
+            -> ''
+        }
         .parse-header-line(line, part)
         next-crlf < 0 -> break
 
@@ -303,7 +307,13 @@ multipart-reader.parse-header-line = (line str, part multipart-part) {
                 #{overflow=wrap}
                 name-start = name-pos + name-marker.len-bytes()
                 name-end = line.index-from('"', name-start)
-                name-end >= 0 -> part.name = line.slice(name-start, name-end)
+                name-end >= 0 -> {
+                    part.name = line.slice(name-start, name-end): {
+                        ok -> it
+
+                        -> ''
+                    }
+                }
             }
 
             ; 提取 filename
@@ -314,13 +324,23 @@ multipart-reader.parse-header-line = (line str, part multipart-part) {
                 #{overflow=wrap}
                 file-start = file-pos + file-marker.len-bytes()
                 file-end = line.index-from('"', file-start)
-                file-end >= 0 -> part.filename = line.slice(file-start, file-end)
+                file-end >= 0 -> {
+                    part.filename = line.slice(file-start, file-end): {
+                        ok -> it
+
+                        -> ''
+                    }
+                }
             }
         }
 
         line.starts-with('Content-Type:') -> {
             ct-start = 13
-            part.content-type = line.slice(ct-start, line.len-bytes())
+            part.content-type = line.slice(ct-start, line.len-bytes()): {
+                ok -> it
+
+                -> ''
+            }
             part.content-type = part.content-type.trim()
         }
     }
@@ -378,7 +398,11 @@ multipart-reader.next = () (self, has-part bool) {
     header-end < 0 -> return
 
     ; 解析標頭
-    header-block = .data.slice(header-start, header-end)
+    header-block = .data.slice(header-start, header-end): {
+        ok -> it
+
+        -> ''
+    }
     part multipart-part
     .parse-headers(header-block, part)
 
@@ -394,7 +418,11 @@ multipart-reader.next = () (self, has-part bool) {
     #{overflow=wrap}
     data-end = next-boundary - 2
     data-end < data-start -> data-end = data-start
-    part.data = .data.slice(data-start, data-end)
+    part.data = .data.slice(data-start, data-end): {
+        ok -> it
+
+        -> ''
+    }
     .current = part
     .has-current = true
     .pos = next-boundary
@@ -492,7 +520,11 @@ multipart-parse = (content-type str, body str) (r ?multipart-reader) {
                 bstart ?= bstart + 1
                 bend = content-type.index-from('"', bstart)
                 bend < 0 -> return
-                boundary = content-type.slice(bstart, bend)
+                boundary = content-type.slice(bstart, bend): {
+                    ok -> it
+
+                    -> ''
+                }
             }
 
             -> {
@@ -500,7 +532,11 @@ multipart-parse = (content-type str, body str) (r ?multipart-reader) {
                 ; 無引號，取到行尾或分號
                 bend = content-type.index-from(';', bstart)
                 bend < 0 -> bend = content-type.len-bytes()
-                boundary = content-type.slice(bstart, bend)
+                boundary = content-type.slice(bstart, bend): {
+                    ok -> it
+
+                    -> ''
+                }
                 boundary = boundary.trim()
             }
         }
@@ -542,13 +578,21 @@ multipart-extract-boundary = (content-type str) (boundary str) {
                 }
                 bend = content-type.index-from('"', bstart)
                 bend < 0 -> return
-                boundary = content-type.slice(bstart, bend)
+                boundary = content-type.slice(bstart, bend): {
+                    ok -> it
+
+                    -> ''
+                }
             }
 
             -> {
                 bend = content-type.index-from(';', bstart)
                 bend < 0 -> bend = content-type.len-bytes()
-                boundary = content-type.slice(bstart, bend)
+                boundary = content-type.slice(bstart, bend): {
+                    ok -> it
+
+                    -> ''
+                }
                 boundary = boundary.trim()
             }
         }

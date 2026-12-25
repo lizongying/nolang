@@ -1,10 +1,12 @@
 package build
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // TestCheckOnlyWritesNoArtifacts pins the contract of `no build --check`: the
@@ -83,5 +85,75 @@ func TestCheckOnlyJSWritesNoArtifacts(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Dir(out)); !os.IsNotExist(err) {
 		t.Fatalf("--check --js created the output directory %s", filepath.Dir(out))
+	}
+}
+
+// TestDeletedHelperUndefinedCallReportedWithWarmASTCache 钉住 r43：
+// 删除 helper 定义后残留的调用必须在 --check 与正常编译（no test / no run 共用
+// 的管线）两条路径上稳定报 [4bek3xc6]，不能因 Tier-1 磁盘 AST 缓存命中而漏报。
+//
+// 缓存目录优先隔离到 t.TempDir()；parser.DefaultUserASTCache 是 sync.Once
+// 单例（同包先跑的测试可能已锁定别的目录），故源码带唯一注释标记避免跨测试
+// 键碰撞。首轮写盘、删 helper 后按新源码键编译，正是历史上「增量缓存/符号
+// 残留」导致漏报的触发条件。
+func TestDeletedHelperUndefinedCallReportedWithWarmASTCache(t *testing.T) {
+	skipWithoutStdSigKey(t)
+	t.Setenv("NOLANG_AST_CACHE_DIR", t.TempDir())
+	t.Setenv("NOLANG_AST_CACHE_OFF", "")
+	marker := fmt.Sprintf("; r43-cache-probe %s %d\n", t.Name(), time.Now().UnixNano())
+
+	dir := t.TempDir()
+	src := filepath.Join(dir, "main.no")
+	good := marker + "sub-str = (s str, lo i64, hi i64) (out str, e ?no) {\n" +
+		"    out = 'a'\n" +
+		"}\n" +
+		"f = () (out str, e ?no) {\n" +
+		"    out, _ = sub-str('abcd', 0, 1)\n" +
+		"}\n" +
+		"g = () {\n" +
+		"    v, _ = f()\n" +
+		"    print('v=[{v}]')\n" +
+		"}\n" +
+		"g()\n"
+	if err := os.WriteFile(src, []byte(good), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := BuildFile(src, BuildOptions{CheckOnly: true}); err != nil {
+		t.Fatalf("--check on valid helper call failed (cache warm-up): %v", err)
+	}
+
+	// 删掉 helper 定义，留下未改的调用点（保留同一 marker，保证两轮只在定义上分叉）。
+	bad := marker + "f = () (out str, e ?no) {\n" +
+		"    out, _ = sub-str('abcd', 0, 1)\n" +
+		"}\n" +
+		"g = () {\n" +
+		"    v, _ = f()\n" +
+		"    print('v=[{v}]')\n" +
+		"}\n" +
+		"g()\n"
+	if err := os.WriteFile(src, []byte(bad), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, tc := range []struct {
+		name string
+		opts BuildOptions
+	}{
+		{"check", BuildOptions{CheckOnly: true}},
+		{"build", BuildOptions{Output: filepath.Join(dir, "out")}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := BuildFile(src, tc.opts)
+			if err == nil {
+				t.Fatalf("%s tolerated undefined call 'sub-str' after helper deletion", tc.name)
+			}
+			msg := err.Error()
+			if !strings.Contains(msg, "4bek3xc6") {
+				t.Fatalf("%s reported an unexpected diagnostic instead of [4bek3xc6]: %v", tc.name, err)
+			}
+			if !strings.Contains(msg, "'sub-str' is not defined") {
+				t.Fatalf("%s lost the undefined callee name: %v", tc.name, err)
+			}
+		})
 	}
 }

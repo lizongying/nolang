@@ -83,7 +83,11 @@ url-parse = (url-str str) (u url-info) {
         u.ok = true
         return
     }
-    u.scheme = url-str.slice(0, scheme-end)
+    u.scheme = url-str.slice(0, scheme-end): {
+        ok -> it
+
+        -> ''
+    }
 
     {
 
@@ -101,7 +105,11 @@ url-parse = (url-str str) (u url-info) {
     frag-pos >= 0 -> {
 
         #{overflow=wrap}
-        u.fragment = url-str.slice(frag-pos + 1, n)
+        u.fragment = url-str.slice(frag-pos + 1, n): {
+            ok -> it
+
+            -> ''
+        }
         n = frag-pos
     }
 
@@ -111,35 +119,63 @@ url-parse = (url-str str) (u url-info) {
     query-pos >= 0 && query-pos < n -> {
 
         #{overflow=wrap}
-        u.query = url-str.slice(query-pos + 1, n)
+        u.query = url-str.slice(query-pos + 1, n): {
+            ok -> it
+
+            -> ''
+        }
         n = query-pos
     }
 
     ; 解析 path（/）
     path-pos = url-str.index-from('/', pos)
     path-pos >= 0 && path-pos < n -> {
-        u.path = url-str.slice(path-pos, n)
+        u.path = url-str.slice(path-pos, n): {
+            ok -> it
+
+            -> ''
+        }
         n = path-pos
     }
 
     ; 剩餘部分為 authority (host[:port] 或 user:pass@host:port)
-    authority = url-str.slice(pos, n)
+    authority = url-str.slice(pos, n): {
+        ok -> it
+
+        -> ''
+    }
 
     ; 解析 user:pass@
     at-pos = authority.index('@')
 
     at-pos >= 0 -> {
-        userinfo = authority.slice(0, at-pos)
+        userinfo = authority.slice(0, at-pos): {
+            ok -> it
+
+            -> ''
+        }
 
         #{overflow=wrap}
-        authority = authority.slice(at-pos + 1, authority.len-bytes())
+        authority = authority.slice(at-pos + 1, authority.len-bytes()): {
+            ok -> it
+
+            -> ''
+        }
         colon-pos = userinfo.index(':')
         {
             colon-pos >= 0 -> {
-                u.user = userinfo.slice(0, colon-pos)
+                u.user = userinfo.slice(0, colon-pos): {
+                    ok -> it
+
+                    -> ''
+                }
 
                 #{overflow=wrap}
-                u.password = userinfo.slice(colon-pos + 1, userinfo.len-bytes())
+                u.password = userinfo.slice(colon-pos + 1, userinfo.len-bytes()): {
+                    ok -> it
+
+                    -> ''
+                }
             }
 
             -> u.user = userinfo
@@ -151,7 +187,11 @@ url-parse = (url-str str) (u url-info) {
 
     {
         colon-pos >= 0 -> {
-            u.host = authority.slice(0, colon-pos)
+            u.host = authority.slice(0, colon-pos): {
+                ok -> it
+
+                -> ''
+            }
 
             #{overflow=wrap}
             ofs = colon-pos + 1: {
@@ -159,7 +199,11 @@ url-parse = (url-str str) (u url-info) {
 
                 -> 0
             }
-            port-str = authority.slice(ofs, authority.len-bytes())
+            port-str = authority.slice(ofs, authority.len-bytes()): {
+                ok -> it
+
+                -> ''
+            }
             p = 0
             valid = true
             i <- [0..port-str.len-bytes()): {
@@ -205,15 +249,27 @@ url-info.get-query = (key str) (val ?str) {
         next-amp = q.index-from('&', pos)
         pair-end = next-amp
         pair-end < 0 -> pair-end = q.len-bytes()
-        pair = q.slice(pos, pair-end)
+        pair = q.slice(pos, pair-end): {
+            ok -> it
+
+            -> ''
+        }
         eq-pos = pair.index('=')
 
         {
             eq-pos >= 0 -> {
-                k = pair.slice(0, eq-pos)
+                k = pair.slice(0, eq-pos): {
+                    ok -> it
+
+                    -> ''
+                }
 
                 #{overflow=wrap}
-                v = pair.slice(eq-pos + 1, pair.len-bytes())
+                v = pair.slice(eq-pos + 1, pair.len-bytes()): {
+                    ok -> it
+
+                    -> ''
+                }
                 k == key -> {
                     val = url-decode(v)
                     return
@@ -254,11 +310,19 @@ url-info.set-query = (key str, value str) (self) {
         next-amp = q.index-from('&', pos)
         pair-end = next-amp
         pair-end < 0 -> pair-end = q.len-bytes()
-        pair = q.slice(pos, pair-end)
+        pair = q.slice(pos, pair-end): {
+            ok -> it
+
+            -> ''
+        }
         eq-pos = pair.index('=')
 
         eq-pos >= 0 -> {
-            k = pair.slice(0, eq-pos)
+            k = pair.slice(0, eq-pos): {
+                ok -> it
+
+                -> ''
+            }
             k == key -> {
                 pair = key - '=' - value
                 found = true
@@ -804,7 +868,12 @@ url-join = (base str, path-str str) (out str) {
                 -> {
 
                     #{overflow=wrap}
-                    out = base.slice(0, slash-pos + 1) - path-str
+        part = base.slice(0, slash-pos + 1): {
+            ok -> it
+
+            -> ''
+        }
+        out = part - path-str
                 }
             }
         }
@@ -843,7 +912,11 @@ url-parse-basic-auth = (header str) (user str, password str) {
     ; 檢查 'Basic ' 前綴
     prefix = 'Basic '
     header.starts-with(prefix) == false -> return
-    b64 = header.slice(prefix.len-bytes(), header.len-bytes())
+    b64 = header.slice(prefix.len-bytes(), header.len-bytes()): {
+        ok -> it
+
+        -> ''
+    }
     raw []byte
     dec = base64.decode(b64, base64.BASE64-STD)
     dec: {

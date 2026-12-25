@@ -166,7 +166,14 @@ readn = (f i64, want i64) (s str) {
         tmp str = with-len(4096)
         n = net.net-recv(f, tmp, 4096)
         n <= 0 -> break
-        s = s - tmp.slice(0, n)
+        chunk-opt = tmp.slice(0, n)
+        chunk = ''
+        chunk-opt: {
+            ok -> chunk = it
+
+            -> _
+        }
+        s = s - chunk
         got = got + n
         got >= want -> break
     }
@@ -504,7 +511,14 @@ t-accept = () {
     ; 交握回應必須是 200，且帶 SSE 標頭
     head = readn(cf, 12)
     runner.is-true(head.len-bytes() >= 12, 'handshake: 回應至少 12 位元組')
-    seq(head.slice(0, 12), 'HTTP/1.1 200', 'handshake: 回應 200')
+    prefix-opt = head.slice(0, 12)
+    prefix = ''
+    prefix-opt: {
+        ok -> prefix = it
+
+        -> _
+    }
+    seq(prefix, 'HTTP/1.1 200', 'handshake: 回應 200')
     tail-head = readn(cf, 120)
     whole-head = head - tail-head
     runner.is-true(whole-head.index('text/event-stream') >= 0, 'handshake: Content-Type: text/event-stream')

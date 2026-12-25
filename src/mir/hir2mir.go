@@ -77,6 +77,13 @@ type LowerDiag struct {
 	Func string
 	Kind string
 	Msg  string
+	// ID is an optional 8-char base36 trace ID for user-facing diagnostics.
+	// When set, the build layer renders a dedicated structured diagnostic
+	// instead of the generic "unsupported construct in MIR backend" fallback.
+	ID   string
+	File string
+	Line int32
+	Col  int32
 }
 
 // ovfFlagMask is the union of the five `#{overflow=...}` HIR flag bits (see
@@ -2869,7 +2876,56 @@ func (l *lowerer) userFuncBody(name string) bool {
 }
 
 func (l *lowerer) unsupported(funcName, kind, msg string) {
-	l.diags = append(l.diags, LowerDiag{Func: funcName, Kind: kind, Msg: msg})
+	d := LowerDiag{Func: funcName, Kind: kind, Msg: msg, Line: l.srcLine, Col: l.srcCol}
+	if l.mod != nil {
+		d.File = l.mod.SourceFile(l.srcFile)
+	}
+	l.diags = append(l.diags, d)
+}
+
+// Trace IDs for user-facing format-interpolation diagnostics. They are
+// distinct from the generic s8gh6opt compilation-error ID so looking up the
+// code in the catalog points directly at interpolation rules.
+const (
+	interpExprTraceID = "intpexpr" // expression / call inside `{...}`
+	interpVarTraceID  = "intpvar1" // unresolved simple variable or path
+	interpFailTraceID = "intpfail" // other interpolation lowering gaps
+)
+
+// fmtExprMinusRe matches '-' used as subtraction or unary minus, as opposed to
+// the hyphen inside identifiers such as `len-bytes` or `to-str`.
+var fmtExprMinusRe = regexp.MustCompile(`(?:^|[\s)\]])-`)
+
+// fmtExprOpRe matches operators that cannot appear in an identifier, so an
+// interpolation field containing one is an expression rather than a variable.
+var fmtExprOpRe = regexp.MustCompile(`[+*/%&|^!~]|<<|>>|==|!=|<=|>=|&&|\|\|`)
+
+// formatFieldDiagID classifies an unresolved format field for diagnostics.
+// Supported path shapes (`a.b`, `hash[i]`, `x.len()`) are treated as unresolved
+// variables/paths; arithmetic expressions and calls get the expression code.
+func formatFieldDiagID(name string) string {
+	trimmed := strings.TrimSpace(name)
+	if trimmed == "" {
+		return interpFailTraceID
+	}
+	// A zero-argument method call (`x.len()`) is lowered by lookupFormatValue;
+	// if it failed, the receiver/path is the problem, not the call syntax.
+	if fmtMethodFieldRe.MatchString(trimmed) {
+		return interpVarTraceID
+	}
+	if strings.Contains(trimmed, "(") || fmtExprMinusRe.MatchString(trimmed) || fmtExprOpRe.MatchString(trimmed) {
+		return interpExprTraceID
+	}
+	return interpVarTraceID
+}
+
+// unsupportedFormatField records a user-fixable interpolation error with its
+// dedicated trace ID and source span, so the build layer can render an
+// actionable message instead of the generic "unsupported construct in MIR
+// backend" fallback.
+func (l *lowerer) unsupportedFormatField(name string) {
+	l.unsupported(l.curFuncName(), "interp-field", name)
+	l.diags[len(l.diags)-1].ID = formatFieldDiagID(name)
 }
 
 // interpPreview returns a short, safe-to-log snippet of an interpolated string
@@ -15465,44 +15521,6 @@ func (l *lowerer) lowerNamedFormatResult(segs []parser.FormatSegment, src string
 	return true, acc
 }
 
-// uninhabitedFormatValue reports whether v's type has no payload to render:
-// the uninhabited `no` itself, or an option whose payload is `no` (`?no`).
-// Such a value only ever holds a nil / err tag, so its rendering is the
-// constant "nil" (the same text option.pretty produces for nil and err).
-func (l *lowerer) uninhabitedFormatValue(v ValueID) bool {
-	if v == NoVal {
-		return false
-	}
-	return uninhabitedOptionType(l.mod.Type(l.valueTypeOf(v)))
-}
-
-// formatFieldCallHint returns a friendlier diagnostic for a format field whose
-// source text is a call expression (`{add(1, 2)}`, `{s.slice(0)}`). The
-// interpolation lowering resolves fields by name/path and never re-parses them
-// as expressions, so such a field can never resolve; saying so explicitly (and
-// suggesting the assign-to-a-variable workaround) is much more actionable than
-// the generic "unresolved format field". It returns "" for non-call fields.
-func formatFieldCallHint(name string) string {
-	trimmed := strings.TrimSpace(name)
-	if !strings.Contains(trimmed, "(") || !strings.HasSuffix(trimmed, ")") {
-		return ""
-	}
-	// Zero-argument method calls (`recv.method()`) are lowered by
-	// lookupFormatValue; if one still fails to resolve, the receiver/path is
-	// the problem, so keep the generic unresolved-field message.
-	if fmtMethodFieldRe.MatchString(trimmed) {
-		return ""
-	}
-	// `recv.method(args...)`: a method call WITH arguments. Zero-argument
-	// method calls (`recv.method()`) are lowered by lookupFormatValue, so they
-	// are not matched here and keep the generic message when the receiver
-	// itself is unresolved.
-	if m := fmtMethodWithArgsRe.FindStringSubmatch(trimmed); m != nil {
-		return "format field " + name + " is a method call with arguments, which is not supported in string interpolation (only zero-argument method calls like '{x.method()}' are supported); assign the result to a variable first, e.g. 'v = " + trimmed + "' then interpolate '{v}'"
-	}
-	return "format field " + name + " is a function call, which is not supported in string interpolation; assign the result to a variable first, e.g. 't = " + trimmed + "' then interpolate '{t}'"
-}
-
 // lowerFormatField renders one {name[:spec]} field into a str value by calling
 // the matching std fmt-* helper. It handles only fields whose name is a simple
 // identifier bound in the current function or as a module global — an
@@ -15515,29 +15533,15 @@ func (l *lowerer) lowerFormatField(f *parser.FormatField) (ValueID, bool) {
 	}
 	v, ok := l.lookupFormatValue(f.Name)
 	if !ok {
-		msg := "unresolved format field " + f.Name
-		if hint := formatFieldCallHint(f.Name); hint != "" {
-			msg = hint
-		}
-		l.unsupported(l.curFuncName(), "interp", msg)
-		return NoVal, false
-	}
-	// `?no` — an option whose payload type is UNINHABITED. It has no ok state,
-	// so there is no payload to render: both of its reachable variants are
-	// nil/err, and option.pretty renders both as "nil". Handle it before the
-	// pretty/fmt dispatch: neither can serve an uninhabited payload (there is
-	// no `no.pretty`, and the fmt-* helpers are typed on the payload).
-	if l.uninhabitedFormatValue(v) {
-		if s := l.b.EmitStr(OpConst, l.b.Type("str"), "nil", ""); s != NoVal {
-			return s, true
-		}
-		l.unsupported(l.curFuncName(), "interp", "cannot materialise the 'nil' literal for '?no'")
+		l.unsupportedFormatField(f.Name)
 		return NoVal, false
 	}
 	// A bare field `{x}` (no `:spec`) renders through .pretty(), so str keeps
 	// its single quotes, char uses double quotes, and an option renders its
-	// payload value for ok / nil for nil-err. A field WITH a spec keeps the
-	// fmt-* path below because numeric specs must see the raw value.
+	// payload value for ok / "nil" for nil / err.pretty() for err — including
+	// `?no`, whose ok arm is unreachable but whose err box is very much real.
+	// A field WITH a spec keeps the fmt-* path below because numeric specs
+	// must see the raw value.
 	if f.Parsed == nil && l.prettyAvailable(v) {
 		if pv := l.valueToPretty(v); pv != NoVal {
 			return pv, true
@@ -15683,11 +15687,6 @@ var fmtIndexFieldRe = regexp.MustCompile(`^(.+)\[(?:'[^']*'|"[^"]*"|[A-Za-z_][A-
 // The trailing `()` keeps this pattern disjoint from fmtDotFieldRe (a field name
 // never contains `(`), so the order the caller tries them in does not matter.
 var fmtMethodFieldRe = regexp.MustCompile(`^(.+)\.([A-Za-z_][A-Za-z0-9_-]*)\(\)$`)
-
-// fmtMethodWithArgsRe matches a method call WITH a non-empty argument list on
-// a path (`s.slice(0)`, `it.msg.slice(0, 1)`). It only feeds the friendlier
-// diagnostic in formatFieldCallHint; lowering itself never accepts it.
-var fmtMethodWithArgsRe = regexp.MustCompile(`^(.+)\.([A-Za-z_][A-Za-z0-9_-]*)\(.+\)$`)
 
 // fmtDotFieldRe matches a single property/field read on a path: `ident.field`
 // (e.g. `{img.width}`, `{resolved.len}`) and chained reads (`{a.b.c}`,
@@ -17880,20 +17879,14 @@ func (l *lowerer) int128ToStr(v ValueID, raw string, strT TypeID) ValueID {
 // convergence used by lowerNestedIndex.
 func (l *lowerer) lowerOptionPrettyInline(v ValueID, optT TypeID) ValueID {
 	strT := l.b.Type("str")
-	// `?no` — an option whose payload type is UNINHABITED. The `ok(v)` arm is
-	// unreachable by construction (tag 1 cannot be built: no `no` value exists),
-	// and the payload word is never written, so peeling it and handing it to a
-	// `pretty`/`to-str` callee prints uninitialised bytes. Render the constant
-	// "nil" for the whole option instead — the answer option.pretty documents for
-	// nil and err, and the same one the format-field path gives, so `{r}` and
-	// `r.pretty()` agree. (The built-in `print(r)` is a different renderer: it
-	// branches on the tag and prints "nil" / "err" — it never reads the payload.)
-	if uninhabitedOptionType(l.mod.Type(optT)) {
-		if nv := l.b.EmitStr(OpConst, strT, "nil", ""); nv != NoVal {
-			return nv
-		}
-		return NoVal
-	}
+	// `?no` — an option whose payload type is UNINHABITED. Its `ok` (tag 0)
+	// arm is unreachable by construction (no `no` value exists), so skip the
+	// payload peel below. The `err` (tag 2) arm IS reachable and its payload
+	// is a boxed err.err — it must be rendered by the tag dispatch below, not
+	// short-circuited to the constant "nil" (which hid err returns behind a
+	// false nil in `{e}` / `e.pretty()` and contradicted option.pretty's
+	// "err → err.pretty" contract). See uninhabitedOptionType.
+	noPayload := uninhabitedOptionType(l.mod.Type(optT))
 	sink := l.b.EmitStr(OpConst, strT, "", "")
 	if sink == NoVal {
 		return NoVal
@@ -17934,22 +17927,24 @@ func (l *lowerer) lowerOptionPrettyInline(v ValueID, optT TypeID) ValueID {
 		l.b.Terminate(OpBr, nil, []BlockID{okBlk}, "")
 	}
 	l.b.SetBlock(okBlk)
-	if payload := l.unwrapOptionOperand(v); payload != NoVal {
-		ps := NoVal
-		if l.prettyAvailable(payload) {
-			ps = l.valueToPretty(payload)
-		}
-		if ps == NoVal {
-			// Floats (and isolated lowerings) skip implicit pretty so that
-			// print keeps the capture-stable builtin renderer. An explicit
-			// option .pretty() must still render the payload value, so fall
-			// back to the fmt-* path for the payload here.
-			ps = l.scalarOrStrToStr(payload, l.mod.Type(l.valueTypeOf(payload)))
-		}
-		if ps != NoVal {
-			// ok renders the payload itself (no `ok(...)` wrapper): the
-			// caller sees the concrete value, e.g. `?i64 = 7` prints "7".
-			l.b.EmitMoveInto(sink, ps)
+	if !noPayload {
+		if payload := l.unwrapOptionOperand(v); payload != NoVal {
+			ps := NoVal
+			if l.prettyAvailable(payload) {
+				ps = l.valueToPretty(payload)
+			}
+			if ps == NoVal {
+				// Floats (and isolated lowerings) skip implicit pretty so that
+				// print keeps the capture-stable builtin renderer. An explicit
+				// option .pretty() must still render the payload value, so fall
+				// back to the fmt-* path for the payload here.
+				ps = l.scalarOrStrToStr(payload, l.mod.Type(l.valueTypeOf(payload)))
+			}
+			if ps != NoVal {
+				// ok renders the payload itself (no `ok(...)` wrapper): the
+				// caller sees the concrete value, e.g. `?i64 = 7` prints "7".
+				l.b.EmitMoveInto(sink, ps)
+			}
 		}
 	}
 	if cur := l.b.CurrentBlock(); l.mod.Block(cur).Term == nil {
@@ -18026,6 +18021,11 @@ func (l *lowerer) prettyAvailable(v ValueID) bool {
 		return false
 	}
 	if ty.Kind == KindOption {
+		// `?no` has an uninhabited ok payload, but lowerOptionPrettyInline
+		// renders its nil / boxed-err tag without ever peeling a payload.
+		if uninhabitedOptionType(ty) {
+			return true
+		}
 		if ty.Elem == NoType {
 			return false
 		}
@@ -18040,7 +18040,8 @@ func (l *lowerer) prettyAvailable(v ValueID) bool {
 // bare format fields and for ordinary print-family arguments.
 //
 // Unlike valueToStr, an option is rendered by lowerOptionPrettyInline: ok
-// shows the payload's own pretty value and nil/err show `nil`.
+// shows the payload's own pretty value, nil shows "nil", and err shows the
+// error's pretty value (including for `?no`, whose ok arm is unreachable).
 func (l *lowerer) valueToPretty(v ValueID) ValueID {
 	if v == NoVal {
 		return v
@@ -18117,10 +18118,8 @@ func (l *lowerer) prettyCalleeFor(ty *Type) string {
 		// exist and no `no.pretty` can be defined (methods live on values).
 		// Answering `int.pretty` here is a PROBE, not a call: it makes
 		// prettyAvailable report "this option knows how to render itself", after
-		// which lowerOptionPrettyInline short-circuits to the constant "nil"
-		// without emitting a call. `no` shares the i64 payload word
-		// (optionPayloadLLVMType), so the callee would even be type-compatible
-		// if a future path did reach it.
+		// which lowerOptionPrettyInline dispatches on the tag (nil → "nil",
+		// err → boxed err.err pretty), skipping the unreachable ok payload peel.
 		cands = append(cands, "int.pretty")
 	}
 	// Do NOT fall back to the bare `[]t.pretty` / `[n]t.pretty` templates:

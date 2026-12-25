@@ -72,7 +72,13 @@ first-line = (head str) (v str) {
     pos = head.index('\r\n')
     hit = pos >= 0
     hit: {
-        true -> v = head.slice(0, pos)
+        true -> {
+            v = head.slice(0, pos): {
+                ok -> it
+
+                -> ''
+            }
+        }
 
         false -> _
     }
@@ -100,9 +106,17 @@ nth-field = (s str, k i64) (out str) {
         hit = p >= 0
         hit: {
             true -> {
-                cur = rest.slice(0, p)
+                cur = rest.slice(0, p): {
+                    ok -> it
+
+                    -> ''
+                }
                 nxt = add(p, 1)
-                rest = rest.slice(nxt, rest.len-bytes())
+                rest = rest.slice(nxt, rest.len-bytes()): {
+                    ok -> it
+
+                    -> ''
+                }
             }
 
             false -> {
@@ -131,7 +145,11 @@ content-length-of = (head str) (cl i64) {
                 is-cl = ln.starts-with('content-length:')
                 is-cl: {
                     true -> {
-                        tail = ln.slice(15, ln.len-bytes())
+                        tail = ln.slice(15, ln.len-bytes()): {
+                            ok -> it
+
+                            -> ''
+                        }
                         cl = int-of(tail.trim(), 0)
                     }
 
@@ -214,7 +232,11 @@ pull = (c conn, acc []byte) (got i64) {
     chunk str = with-len(HBUF)
     n = c.recv(chunk, HBUF)
     n <= 0 -> return
-    part = chunk.slice(0, n)
+    part = chunk.slice(0, n): {
+        ok -> it
+
+        -> ''
+    }
     j <- [0..n): {
         bc = part.byte(j)
         bc: {
@@ -329,7 +351,11 @@ write-str = (c conn, s str) (ok bool) {
 
             false -> _
         }
-        rest = s.slice(sent, total)
+        rest = s.slice(sent, total): {
+            ok -> it
+
+            -> ''
+        }
         w = c.send(rest)
         w <= 0 -> break
         sent = add(sent, w)
@@ -465,9 +491,17 @@ serve-spec = (spec str) (code i64) {
     hit = p >= 0
     hit: {
         true -> {
-            h = spec.slice(0, p)
+            h = spec.slice(0, p): {
+                ok -> it
+
+                -> ''
+            }
             nxt = add(p, 1)
-            ptxt = spec.slice(nxt, spec.len-bytes())
+            ptxt = spec.slice(nxt, spec.len-bytes()): {
+                ok -> it
+
+                -> ''
+            }
             host = h
             port = int-of(ptxt.trim(), DEFAULT-PORT)
         }

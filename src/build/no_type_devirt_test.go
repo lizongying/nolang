@@ -17,7 +17,7 @@ import (
 //	nolang-codegen: unknown callee no.pretty in func f [m1rc000]
 //
 // 所以 `?no` 必須保留 DotExpression 原樣，交給 MIR 的 `$option.pretty` 內聯
-// 渲染（恆為 "nil"，與插值 / option.pretty 對 nil·err 的約定一致）。
+// 渲染（nil → "nil"、err → boxed err.pretty），與插值 / option.pretty 一致。
 func TestResolveMethodCallSkipsUninhabitedOptionReceiver(t *testing.T) {
 	call := func(recvType string) (*parser.DotExpression, *parser.CallExpression, bool) {
 		dot := &parser.DotExpression{

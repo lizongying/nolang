@@ -1063,18 +1063,35 @@ func checkCallArgsInStmtWithResultParams(stmt parser.Statement, sigs map[string]
 		if s.Value != nil {
 			results = append(results, checkCallArgsInExpr(s.Value, sigs, varTypes, structFields, underUnwrap, view)...)
 			// #5: Validate that the number of assignment targets matches the
-			// number of return values of the called function.  A mismatch
-			// causes silent memory corruption / SIGTRAP at runtime.
-			if callExpr, ok := s.Value.(*parser.CallExpression); ok {
-				expectedReturns := lookupReturnCount(callExpr, sigs, varTypes)
-				if expectedReturns >= 0 && len(s.Targets) != expectedReturns {
-					results = append(results, ValidateResult{
-						TraceID: "rfzrw1nh",
-						Line:    s.Token.Line,
-						Column:  s.Token.Column,
-						Message: i18n.T("rfzrw1nh", "function returns %d value(s) but %d target(s) provided", expectedReturns, len(s.Targets)),
-					})
+			// number of values produced by the RHS. A mismatch causes silent
+			// memory corruption / SIGTRAP at runtime, or MIR dropping the
+			// extra target and binding a wrong value.
+			// Parentheses are transparent (`a, b = (two())`).
+			rhs := s.Value
+			for {
+				g, ok := rhs.(*parser.GroupedExpression)
+				if !ok {
+					break
 				}
+				rhs = g.Expression
+			}
+			expectedReturns := -1
+			if callExpr, ok := rhs.(*parser.CallExpression); ok {
+				expectedReturns = lookupReturnCount(callExpr, sigs, varTypes)
+			} else if len(s.Targets) > 1 {
+				// A non-call expression yields exactly one value, so any
+				// multi-target destructure over it is a signature mismatch.
+				// e.g. `b, _ = ('x' - 'y')` previously passed the checker and
+				// MIR silently dropped `_`, producing a bogus `b`.
+				expectedReturns = 1
+			}
+			if expectedReturns >= 0 && len(s.Targets) != expectedReturns {
+				results = append(results, ValidateResult{
+					TraceID: "rfzrw1nh",
+					Line:    s.Token.Line,
+					Column:  s.Token.Column,
+					Message: i18n.T("rfzrw1nh", "function returns %d value(s) but %d target(s) provided", expectedReturns, len(s.Targets)),
+				})
 			}
 		}
 		return results

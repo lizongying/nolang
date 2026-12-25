@@ -318,7 +318,9 @@ func (p *Parser) parseExpression(precedence int) Expression {
 
 	case lexer.LPAREN:
 		// Detect anonymous function: (a i64, b i64) { ... }
-		if p.isFunctionLiteral() {
+		// CTX_FOR_COND 下不可能是函式字面量；若不禁掉，複合循環條件
+		// `(a) || (b) { ... }` 的右運算元 `(b) { ... }` 會被吃成函式字面量。
+		if !p.ctx.contains(CTX_FOR_COND) && p.isFunctionLiteral() {
 			leftExp = p.parseFunctionLiteral()
 		} else {
 			leftExp = p.parseGroupedExpression()

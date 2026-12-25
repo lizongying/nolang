@@ -924,13 +924,25 @@ ps-doc-link-anchor = (s str) (anchor str, ok i64) {
     t.byte(n - 1) != 41 -> return
     sep = t.index('](')
     sep < 0 -> return
-    label = t.slice(1, sep)
+    label = t.slice(1, sep): {
+        ok -> it
+
+        -> ''
+    }
     label.contains('[') -> return
     label.contains(']') -> return
-    target = t.slice(sep + 2, n - 1)
+    target = t.slice(sep + 2, n - 1): {
+        ok -> it
+
+        -> ''
+    }
     target.len-bytes() < 2 -> return
     target.byte(0) != 35 -> return
-    a = target.slice(1, target.len-bytes())
+    a = target.slice(1, target.len-bytes()): {
+        ok -> it
+
+        -> ''
+    }
     good = 1
     i = 0
     (i < a.len-bytes()) {

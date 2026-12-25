@@ -196,10 +196,18 @@ response.parse-headers = () (self) {
             cnt < HTTP-MAX-RESP-HEADERS -> {
 
                 ; 用 slice 複製 name/value（建立獨立緩衝區，避免逐位元組寫入溢出）
-                name-str = hs.slice(pos, colon-pos)
+                name-str = hs.slice(pos, colon-pos): {
+                    ok -> it
+
+                    -> ''
+                }
 
                 #{overflow=wrap}
-                val-str = hs.slice(colon-pos + 2, line-end)
+                val-str = hs.slice(colon-pos + 2, line-end): {
+                    ok -> it
+
+                    -> ''
+                }
 
                 {
                     .header-names[cnt] ?= name-str
@@ -259,7 +267,11 @@ response.get-header = (name str) (val ?str) {
                     hv ?= .header-values[i]
                     vlen = hv.len-bytes()
 
-                    val = hv.slice(0, vlen)
+                    val = hv.slice(0, vlen): {
+                        ok -> it
+
+                        -> ''
+                    }
                     return
                 }
             }
@@ -902,22 +914,42 @@ do = (method str, url str, body str) (resp ?response) {
 
         url.starts-with('http://') == false && url.starts-with('https://') == false -> return
     }
-    rest = url.slice(scheme-len, url.len-bytes())
+    rest = url.slice(scheme-len, url.len-bytes()): {
+        ok -> it
+
+        -> ''
+    }
     slash-pos = rest.index('/')
     {
         slash-pos < 0 -> host = rest
 
         -> {
-            host = rest.slice(0, slash-pos)
-            path = rest.slice(slash-pos, rest.len-bytes())
+            host = rest.slice(0, slash-pos): {
+                ok -> it
+
+                -> ''
+            }
+            path = rest.slice(slash-pos, rest.len-bytes()): {
+                ok -> it
+
+                -> ''
+            }
         }
     }
     colon-pos = host.index(':')
     colon-pos >= 0 -> {
-        host-only = host.slice(0, colon-pos)
+        host-only = host.slice(0, colon-pos): {
+            ok -> it
+
+            -> ''
+        }
 
         #{overflow=wrap}
-        port-str = host.slice(colon-pos + 1, host.len-bytes())
+        port-str = host.slice(colon-pos + 1, host.len-bytes()): {
+            ok -> it
+
+            -> ''
+        }
         p = 0
         i <- [0..port-str.len-bytes()): {
             c = port-str[i]
@@ -984,7 +1016,13 @@ do = (method str, url str, body str) (resp ?response) {
                 head-end = rx.index(separator)
             }
 
-            n == 0 -> async-yield()
+            n == 0 -> {
+                {
+                    cancelled() -> eof = true
+
+                    -> async-yield()
+                }
+            }
 
             -> eof = true
         }
@@ -993,7 +1031,11 @@ do = (method str, url str, body str) (resp ?response) {
         _pool-release(idx, false)
         return
     }
-    head = rx.slice(0, head-end)
+    head = rx.slice(0, head-end): {
+        ok -> it
+
+        -> ''
+    }
     first-line-end = head.index(crlf)
     status-line = head
     r.headers = ''
@@ -1001,10 +1043,18 @@ do = (method str, url str, body str) (resp ?response) {
         first-line-end < 0 -> _
 
         -> {
-            status-line = head.slice(0, first-line-end)
+            status-line = head.slice(0, first-line-end): {
+                ok -> it
+
+                -> ''
+            }
 
             #{overflow=wrap}
-            r.headers = head.slice(first-line-end + crlf.len-bytes(), head.len-bytes())
+            r.headers = head.slice(first-line-end + crlf.len-bytes(), head.len-bytes()): {
+                ok -> it
+
+                -> ''
+            }
         }
     }
     sp1 = status-line.index(' ')
@@ -1014,16 +1064,28 @@ do = (method str, url str, body str) (resp ?response) {
     }
 
     #{overflow=wrap}
-    after-code = status-line.slice(sp1 + 1, status-line.len-bytes())
+    after-code = status-line.slice(sp1 + 1, status-line.len-bytes()): {
+        ok -> it
+
+        -> ''
+    }
     sp2 = after-code.index(' ')
     sp2 < 0 -> {
         _pool-release(idx, false)
         return
     }
-    code-str = after-code.slice(0, sp2)
+    code-str = after-code.slice(0, sp2): {
+        ok -> it
+
+        -> ''
+    }
 
     #{overflow=wrap}
-    r.status-text = after-code.slice(sp2 + 1, after-code.len-bytes())
+    r.status-text = after-code.slice(sp2 + 1, after-code.len-bytes()): {
+        ok -> it
+
+        -> ''
+    }
     code = 0
     i <- [0..code-str.len-bytes()): {
         c = code-str[i]
@@ -1099,7 +1161,11 @@ do = (method str, url str, body str) (resp ?response) {
                 {
                     n2 > 0 -> {
                         rx = rx - buf.slice(0, n2)
-                        part = rx.slice(body-start, rx.len-bytes())
+                        part = rx.slice(body-start, rx.len-bytes()): {
+                            ok -> it
+
+                            -> ''
+                        }
                         found = part.contains(term-head) || part.contains(term-tail)
                     }
 
@@ -1147,7 +1213,11 @@ do = (method str, url str, body str) (resp ?response) {
                 _pool-release(idx, false)
                 return
             }
-            body-str = rx.slice(body-start, need)
+            body-str = rx.slice(body-start, need): {
+                ok -> it
+
+                -> ''
+            }
         }
 
         -> {
@@ -1162,7 +1232,11 @@ do = (method str, url str, body str) (resp ?response) {
                     -> eof = true
                 }
             }
-            body-str = rx.slice(body-start, rx.len-bytes())
+            body-str = rx.slice(body-start, rx.len-bytes()): {
+                ok -> it
+
+                -> ''
+            }
         }
     }
     _pool-release(idx, keep)
@@ -1221,7 +1295,11 @@ do-req = (req request) (resp ?response) {
 
         url.starts-with('http://') == false && url.starts-with('https://') == false -> return
     }
-    rest = url.slice(scheme-len, url.len-bytes())
+    rest = url.slice(scheme-len, url.len-bytes()): {
+        ok -> it
+
+        -> ''
+    }
     slash-pos = rest.index('/')
     {
         slash-pos < 0 -> {
@@ -1230,17 +1308,33 @@ do-req = (req request) (resp ?response) {
         }
 
         -> {
-            host = rest.slice(0, slash-pos)
-            path = rest.slice(slash-pos, rest.len-bytes())
+            host = rest.slice(0, slash-pos): {
+                ok -> it
+
+                -> ''
+            }
+            path = rest.slice(slash-pos, rest.len-bytes()): {
+                ok -> it
+
+                -> ''
+            }
         }
     }
     colon-pos = host.index(':')
 
     colon-pos >= 0 -> {
-        host-only = host.slice(0, colon-pos)
+        host-only = host.slice(0, colon-pos): {
+            ok -> it
+
+            -> ''
+        }
 
         #{overflow=wrap}
-        port-str = host.slice(colon-pos + 1, host.len-bytes())
+        port-str = host.slice(colon-pos + 1, host.len-bytes()): {
+            ok -> it
+
+            -> ''
+        }
         p = 0
         i <- [0..port-str.len-bytes()): {
             c = port-str[i]
@@ -1339,6 +1433,7 @@ do-req = (req request) (resp ?response) {
     }
 
     ; ── 接收回應 ──
+    canceled = false
     {
         use-tls -> {
             done = false
@@ -1347,7 +1442,16 @@ do-req = (req request) (resp ?response) {
                 {
                     n > 0 -> raw = raw - buf.slice(0, n)
 
-                    n == 0 -> async-yield()
+                    n == 0 -> {
+                        {
+                            cancelled() -> {
+                                canceled = true
+                                done = true
+                            }
+
+                            -> async-yield()
+                        }
+                    }
 
                     -> done = true
                 }
@@ -1362,6 +1466,10 @@ do-req = (req request) (resp ?response) {
 
         -> fs.close(fd)
     }
+    canceled -> {
+        resp = err('request cancelled')
+        return
+    }
     total == 0 -> {
         use-tls -> {
             resp = err('tls recv failed: ' - host)
@@ -1369,15 +1477,27 @@ do-req = (req request) (resp ?response) {
         }
         return
     }
-    recv-raw = raw.slice(0, total)
+    recv-raw = raw.slice(0, total): {
+        ok -> it
+
+        -> ''
+    }
 
     ; ── 解析回應 ──
     sep-pos = recv-raw.index(separator)
     sep-pos < 0 -> return
-    head = recv-raw.slice(0, sep-pos)
+    head = recv-raw.slice(0, sep-pos): {
+        ok -> it
+
+        -> ''
+    }
 
     #{overflow=wrap}
-    r.body = recv-raw.slice(sep-pos + separator.len-bytes(), recv-raw.len-bytes())
+    r.body = recv-raw.slice(sep-pos + separator.len-bytes(), recv-raw.len-bytes()): {
+        ok -> it
+
+        -> ''
+    }
     first-line-end = head.index(crlf)
 
     {
@@ -1387,23 +1507,43 @@ do-req = (req request) (resp ?response) {
         }
 
         -> {
-            status-line = head.slice(0, first-line-end)
+            status-line = head.slice(0, first-line-end): {
+                ok -> it
+
+                -> ''
+            }
 
             #{overflow=wrap}
-            r.headers = head.slice(first-line-end + crlf.len-bytes(), head.len-bytes())
+            r.headers = head.slice(first-line-end + crlf.len-bytes(), head.len-bytes()): {
+                ok -> it
+
+                -> ''
+            }
         }
     }
     sp1 = status-line.index(' ')
     sp1 < 0 -> return
 
     #{overflow=wrap}
-    after-code = status-line.slice(sp1 + 1, status-line.len-bytes())
+    after-code = status-line.slice(sp1 + 1, status-line.len-bytes()): {
+        ok -> it
+
+        -> ''
+    }
     sp2 = after-code.index(' ')
     sp2 < 0 -> return
-    code-str = after-code.slice(0, sp2)
+    code-str = after-code.slice(0, sp2): {
+        ok -> it
+
+        -> ''
+    }
 
     #{overflow=wrap}
-    r.status-text = after-code.slice(sp2 + 1, after-code.len-bytes())
+    r.status-text = after-code.slice(sp2 + 1, after-code.len-bytes()): {
+        ok -> it
+
+        -> ''
+    }
     code = 0
     i <- [0..code-str.len-bytes()): {
         c = code-str[i]
@@ -1455,7 +1595,11 @@ download = (url str, dest str) (ok bool) {
 
         url.starts-with('http://') == false && url.starts-with('https://') == false -> return
     }
-    rest = url.slice(scheme-len, url.len-bytes())
+    rest = url.slice(scheme-len, url.len-bytes()): {
+        ok -> it
+
+        -> ''
+    }
     slash-pos = rest.index('/')
     {
         slash-pos < 0 -> {
@@ -1464,16 +1608,32 @@ download = (url str, dest str) (ok bool) {
         }
 
         -> {
-            host = rest.slice(0, slash-pos)
-            path = rest.slice(slash-pos, rest.len-bytes())
+            host = rest.slice(0, slash-pos): {
+                ok -> it
+
+                -> ''
+            }
+            path = rest.slice(slash-pos, rest.len-bytes()): {
+                ok -> it
+
+                -> ''
+            }
         }
     }
     colon-pos = host.index(':')
     colon-pos >= 0 -> {
-        host-only = host.slice(0, colon-pos)
+        host-only = host.slice(0, colon-pos): {
+            ok -> it
+
+            -> ''
+        }
 
         #{overflow=wrap}
-        port-str = host.slice(colon-pos + 1, host.len-bytes())
+        port-str = host.slice(colon-pos + 1, host.len-bytes()): {
+            ok -> it
+
+            -> ''
+        }
         p = 0
         i <- [0..port-str.len-bytes()): {
             c = port-str[i]
@@ -1540,6 +1700,7 @@ download = (url str, dest str) (ok bool) {
 
     ; 接收並累積全部回應
     all-str = ''
+    canceled = false
     {
         use-tls -> {
             done = false
@@ -1548,7 +1709,16 @@ download = (url str, dest str) (ok bool) {
                 {
                     n > 0 -> all-str = all-str - buf.slice(0, n)
 
-                    n == 0 -> async-yield()
+                    n == 0 -> {
+                        {
+                            cancelled() -> {
+                                canceled = true
+                                done = true
+                            }
+
+                            -> async-yield()
+                        }
+                    }
 
                     -> done = true
                 }
@@ -1561,6 +1731,11 @@ download = (url str, dest str) (ok bool) {
         use-tls -> tls-c.close()
 
         -> fs.close(fd)
+    }
+
+    canceled -> {
+        fs.remove(dest)
+        return
     }
 
     ; 基本檢查 + 狀態碼必須為 2xx（'HTTP/1.x 2xx' 在第 9 位元組）
@@ -1580,7 +1755,11 @@ download = (url str, dest str) (ok bool) {
     }
 
     #{overflow=wrap}
-    body-str = all-str.slice(sep + 4, all-str.len-bytes())
+    body-str = all-str.slice(sep + 4, all-str.len-bytes()): {
+        ok -> it
+
+        -> ''
+    }
     fs.write-bytes(dest, body-str.to-bytes())
     ok = true
 }
@@ -1633,7 +1812,11 @@ upload-put = (url str, token str, file-path str) (ok bool) {
 
         url.starts-with('http://') == false && url.starts-with('https://') == false -> return
     }
-    rest = url.slice(scheme-len, url.len-bytes())
+    rest = url.slice(scheme-len, url.len-bytes()): {
+        ok -> it
+
+        -> ''
+    }
     slash-pos = rest.index('/')
     {
         slash-pos < 0 -> {
@@ -1642,16 +1825,32 @@ upload-put = (url str, token str, file-path str) (ok bool) {
         }
 
         -> {
-            host = rest.slice(0, slash-pos)
-            path = rest.slice(slash-pos, rest.len-bytes())
+            host = rest.slice(0, slash-pos): {
+                ok -> it
+
+                -> ''
+            }
+            path = rest.slice(slash-pos, rest.len-bytes()): {
+                ok -> it
+
+                -> ''
+            }
         }
     }
     colon-pos = host.index(':')
     colon-pos >= 0 -> {
-        host-only = host.slice(0, colon-pos)
+        host-only = host.slice(0, colon-pos): {
+            ok -> it
+
+            -> ''
+        }
 
         #{overflow=wrap}
-        port-str = host.slice(colon-pos + 1, host.len-bytes())
+        port-str = host.slice(colon-pos + 1, host.len-bytes()): {
+            ok -> it
+
+            -> ''
+        }
         p = 0
         i <- [0..port-str.len-bytes()): {
             c = port-str[i]
@@ -1729,6 +1928,7 @@ upload-put = (url str, token str, file-path str) (ok bool) {
 
     ; 讀取回應狀態
     resp-str = ''
+    canceled = false
     {
         use-tls -> {
             done = false
@@ -1740,7 +1940,16 @@ upload-put = (url str, token str, file-path str) (ok bool) {
                         resp-str.index(crlf) >= 0 -> done = true
                     }
 
-                    n == 0 -> async-yield()
+                    n == 0 -> {
+                        {
+                            cancelled() -> {
+                                canceled = true
+                                done = true
+                            }
+
+                            -> async-yield()
+                        }
+                    }
 
                     -> done = true
                 }
@@ -1755,15 +1964,25 @@ upload-put = (url str, token str, file-path str) (ok bool) {
         -> fs.close(fd)
     }
 
+    canceled -> return
+
     ; 狀態碼解析
     sp1 = resp-str.index(' ')
     sp1 < 0 -> return
 
     #{overflow=wrap}
-    after-code = resp-str.slice(sp1 + 1, resp-str.len-bytes())
+    after-code = resp-str.slice(sp1 + 1, resp-str.len-bytes()): {
+        ok -> it
+
+        -> ''
+    }
     sp2 = after-code.index(' ')
     sp2 < 0 -> return
-    code-str = after-code.slice(0, sp2)
+    code-str = after-code.slice(0, sp2): {
+        ok -> it
+
+        -> ''
+    }
     code = 0
     i <- [0..code-str.len-bytes()): {
         c = code-str[i]
@@ -1918,6 +2137,7 @@ http-dl-open = (url str, dest str, depth i64) (ok bool) {
     ; ── 接收全部位元組（vec 累積，無 16KB 上限）──
     acc []byte
     buf str = with-len(HTTP-BUF-SIZE)
+    canceled = false
     {
         use-tls -> {
             done = false
@@ -1935,7 +2155,16 @@ http-dl-open = (url str, dest str, depth i64) (ok bool) {
                         }
                     }
 
-                    n == 0 -> async-yield()
+                    n == 0 -> {
+                        {
+                            cancelled() -> {
+                                canceled = true
+                                done = true
+                            }
+
+                            -> async-yield()
+                        }
+                    }
 
                     -> done = true
                 }
@@ -1948,6 +2177,10 @@ http-dl-open = (url str, dest str, depth i64) (ok bool) {
         use-tls -> tls-c.close()
 
         -> fs.close(fd)
+    }
+    canceled -> {
+        fs.remove(dest)
+        return
     }
     alen = acc.len()
     alen == 0 -> return

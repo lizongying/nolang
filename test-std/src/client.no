@@ -170,7 +170,14 @@ t-send-recv = () {
     rbuf str = with-len(64)
     rn = net.net-recv(af, rbuf, 64)
     runner.eq(rn, 5, 'send: 對端收到 5 位元組')
-    seq(rbuf.slice(0, rn), 'hello', 'send: 對端內容 = hello')
+    rb-opt = rbuf.slice(0, rn)
+    rb = ''
+    rb-opt: {
+        ok -> rb = it
+
+        -> _
+    }
+    seq(rb, 'hello', 'send: 對端內容 = hello')
 
     ; recv：對端寫、被測方讀
     pong = 'pong'
@@ -178,7 +185,14 @@ t-send-recv = () {
     buf str = with-len(64)
     n = cl.recv(buf, 64)
     runner.eq(n, 4, 'recv: 回實際位元組數 4')
-    seq(buf.slice(0, n), 'pong', 'recv: 內容 = pong')
+    pb-opt = buf.slice(0, n)
+    pb = ''
+    pb-opt: {
+        ok -> pb = it
+
+        -> _
+    }
+    seq(pb, 'pong', 'recv: 內容 = pong')
 
     ; recv-line：單次 net-recv 的結果（不做行切分），行尾一併帶回
     payload = 'l1' - '\n'
@@ -194,7 +208,14 @@ t-send-recv = () {
     n2 = net.net-recv(af, buf2, 64)
     runner.eq(n2, 4, 'send-line: 對端收到 4 位元組')
     expect-abc = 'abc' - '\n'
-    seq(buf2.slice(0, n2), expect-abc, 'send-line: 內容 = abc + 換行')
+    pb2-opt = buf2.slice(0, n2)
+    pb2 = ''
+    pb2-opt: {
+        ok -> pb2 = it
+
+        -> _
+    }
+    seq(pb2, expect-abc, 'send-line: 內容 = abc + 換行')
 
     ; close 之後全部回到早退值
     cl.close()
@@ -236,7 +257,14 @@ t-request = () {
     net.net-set-recv-timeout(af, 300)
     rn = net.net-recv(af, rbuf, 64)
     runner.eq(rn, 4, 'request: 請求已送出 4 位元組')
-    seq(rbuf.slice(0, rn), 'ping', 'request: 請求內容 = ping')
+    rb3-opt = rbuf.slice(0, rn)
+    rb3 = ''
+    rb3-opt: {
+        ok -> rb3 = it
+
+        -> _
+    }
+    seq(rb3, 'ping', 'request: 請求內容 = ping')
 
     net.close(af)
     net.close(lf)

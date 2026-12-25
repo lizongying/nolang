@@ -642,20 +642,36 @@ parse-url = (url str) (host str, port i64, path str, ok bool) {
     path = '/'
 
     url.starts-with('https://') == false -> return
-    rest = url.slice(8, url.len-bytes())
+    rest = url.slice(8, url.len-bytes()): {
+        ok -> it
+
+        -> ''
+    }
 
     slash-pos = rest.index('/')
     {
         slash-pos < 0 -> host = rest
 
         -> {
-            host = rest.slice(0, slash-pos)
-            path = rest.slice(slash-pos, rest.len-bytes())
+            host = rest.slice(0, slash-pos): {
+                ok -> it
+
+                -> ''
+            }
+            path = rest.slice(slash-pos, rest.len-bytes()): {
+                ok -> it
+
+                -> ''
+            }
         }
     }
     colon-pos = host.index(':')
     colon-pos >= 0 -> {
-        host-only = host.slice(0, colon-pos)
+        host-only = host.slice(0, colon-pos): {
+            ok -> it
+
+            -> ''
+        }
 
         #{overflow=wrap}
         ofs = colon-pos + 1: {
@@ -663,7 +679,11 @@ parse-url = (url str) (host str, port i64, path str, ok bool) {
 
             -> 0
         }
-        port-str = host.slice(ofs, host.len-bytes())
+        port-str = host.slice(ofs, host.len-bytes()): {
+            ok -> it
+
+            -> ''
+        }
         p = 0
         i <- [0..port-str.len-bytes()): {
             c = port-str[i]

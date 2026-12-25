@@ -50,7 +50,8 @@ box.get-slot = (i i64) (r ?i64) {
 
 ; 兩層鏈 + 引數
 box.get-head = (i i64) (r ?str) {
-    r ?= .names[i].to-upper().slice(0, 1)
+    nm ?= .names[i]
+    r = nm.to-upper().slice(0, 1)
 }
 
 t-chain-direct = () {

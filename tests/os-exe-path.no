@@ -14,7 +14,11 @@ t-absolute = () {
     runner.is-true(p.len-bytes() > 0, 'exe-path: 非空（no test 的临时二进制可被解析）')
     p.len-bytes() == 0 -> return
 
-    first = p.slice(0, 1)
+    first = p.slice(0, 1): {
+        ok -> it
+
+        -> ''
+    }
     runner.str-eq(first, '/', 'exe-path: 是绝对路径')
     runner.is-true(fs.exists(p), 'exe-path: 指向的文件真实存在')
 }

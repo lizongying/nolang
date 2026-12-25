@@ -457,7 +457,11 @@ parse-name = (data []byte, offset i64) (name str, next-pos i64) {
 
         nil || err -> ''
     }
-    name = name.slice(0, buf-pos)
+    name = name.slice(0, buf-pos): {
+        ok -> it
+
+        -> ''
+    }
     {
         jumped -> next-pos = end-pos
 

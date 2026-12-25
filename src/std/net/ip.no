@@ -98,7 +98,11 @@ ip-addr.parse = (s str) (self, ok bool) {
     n == 0 -> return
 
     ; 解析第一個 octet
-    r-s = r-s.slice(0, n)
+    r-s = r-s.slice(0, n): {
+        ok -> it
+
+        -> ''
+    }
     dot-count = 0
     octet = 0
     octet-idx = 0

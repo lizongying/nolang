@@ -159,6 +159,17 @@ func (t *Transpiler) emitMIR(hirPkg *hir.Package) (out string, err error) {
 		if d.Kind == "outparam" {
 			return "", fmt.Errorf("%s %s", i18n.T("outprmsl", "out-parameter read at a call site that cannot lend its slot:"), d.Msg)
 		}
+		// Interpolation failures are user-fixable source errors (an expression
+		// or call in `{...}`, an undefined variable, or an unsupported spec).
+		// Render them as a source-located diagnostic with dedicated trace IDs
+		// instead of the generic "unsupported construct in MIR backend" [s8gh6opt]
+		// fallback, which collides with unrelated compile errors.
+		if d.Kind == "interp" || d.Kind == "interp-field" {
+			return "", &DiagnosticError{
+				Lints:  []checker.LintResult{lowerDiagToInterpLint(d)},
+				Prefix: "interpolation errors",
+			}
+		}
 		return "", fmt.Errorf("unsupported construct in MIR backend: %s: %s", d.Kind, d.Msg)
 	}
 	if os.Getenv("NOLANG_MIR_DUMP_MIR") != "" {
@@ -264,12 +275,44 @@ func firstFatalLowerDiag(diags []mir.LowerDiag) (mir.LowerDiag, bool) {
 		//   dropped. Dropping a run-time RHS would also drop its side effects
 		//   (a call, a print), so only a constant RHS may be elided — anything
 		//   else is refused here instead of vanishing silently.
-		if d.Kind == "interp" || d.Kind == "deprecated" || d.Kind == "map-index" || d.Kind == "cabi" ||
+		if d.Kind == "interp" || d.Kind == "interp-field" || d.Kind == "deprecated" || d.Kind == "map-index" || d.Kind == "cabi" ||
 			d.Kind == "outparam" || d.Kind == "typeconst" {
 			return d, true
 		}
 	}
 	return mir.LowerDiag{}, false
+}
+
+// lowerDiagToInterpLint turns a fatal interpolation lowering diagnostic into a
+// source-located lint with its own trace ID, so no interpolation error has to
+// reuse the generic s8gh6opt compilation-error ID.
+func lowerDiagToInterpLint(d mir.LowerDiag) checker.LintResult {
+	id := d.ID
+	if id == "" {
+		id = "intpfail"
+	}
+	var msg string
+	switch id {
+	case "intpexpr":
+		msg = i18n.T("intpexpr",
+			"format interpolation only accepts simple variables; bind `%s` to a local variable first (e.g. `v = %s` then `{v}`), or concatenate the strings with `-`",
+			d.Msg, d.Msg)
+	case "intpvar1":
+		msg = i18n.T("intpvar1",
+			"format interpolation only accepts simple variables or paths in scope; `%s` is undefined — declare it first or check the spelling",
+			d.Msg)
+	default:
+		msg = i18n.T("intpfail", "format interpolation could not be compiled: %s", d.Msg)
+	}
+	return checker.LintResult{
+		File:     d.File,
+		Line:     int(d.Line),
+		Column:   int(d.Col),
+		Severity: checker.LintError,
+		Source:   "nolang-compile",
+		Message:  msg,
+		TraceID:  id,
+	}
 }
 
 // lowerToIR 將已檢查的 AST（merged）降級為 LLVM IR。The checked AST is lowered

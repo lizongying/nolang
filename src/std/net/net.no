@@ -1456,10 +1456,18 @@ ifconfig-list = () (ifs []if-info) {
         line.len-bytes() == 0 -> break
         colon-pos = line.index(':')
         colon-pos < 0 -> break
-        name = line.slice(0, colon-pos).trim()
+        name = line.slice(0, colon-pos): {
+            ok -> it.trim()
+
+            -> ''
+        }
 
         #{overflow=wrap}
-        stats-str = line.slice(colon-pos + 1, line.len-bytes()).trim()
+        stats-str = line.slice(colon-pos + 1, line.len-bytes()): {
+            ok -> it.trim()
+
+            -> ''
+        }
         fields = split-ws(stats-str)
         fields.len-bytes() >= 10 -> {
             info = if-info{}
@@ -1741,6 +1749,13 @@ split-ws = (s str) (out []str) {
                 }
             }
         }
-        out.push(s.slice(start, i))
+        part-opt = s.slice(start, i)
+        part = ''
+        part-opt: {
+            ok -> part = it
+
+            -> _
+        }
+        out.push(part)
     }
 }

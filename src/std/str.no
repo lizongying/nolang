@@ -659,16 +659,23 @@ str.repeat = (times i64) (val str) {
 ; 與 s[i] 碼點索引語義一致；要按字節偏移切片請用 s.slice-bytes()
 ; start: 起始碼點下標（含）
 ; end: 結束碼點下標（不含）
-; val: 按碼點範圍 [start,end) 截取的子串副本
+; val: 按碼點範圍 [start,end) 截取的子串副本；空區間為 ok('')，start > end 為 err
 ; [slice](#str.slice)
-str.slice = (start i64, end i64) (val str) {
+str.slice = (start i64, end i64) (val ?str) {
     r-start = start
     r-end = end
 
     ncp = .len()
     r-start < 0 -> r-start = 0
     r-end > ncp -> r-end = ncp
-    r-start >= r-end -> return
+    r-start == r-end -> {
+        val = ''
+        return
+    }
+    r-start > r-end -> {
+        val = err('slice: start > end')
+        return
+    }
     sb = .byte-index(r-start)
     eb = .byte-index(r-end)
 
@@ -680,20 +687,14 @@ str.slice = (start i64, end i64) (val str) {
         #{overflow=wrap}
         buf[i] = .byte(sb + i)
     }
-    val-opt = buf.to-str()
-    val = ''
-    val-opt: {
-        ok -> val = it
-
-        -> _
-    }
+    val = buf.to-str()
 }
 
 ; 按「字節偏移」截取子串 [start, end)（內部位元組級使用）
 ; 與 s.byte(i) 語義一致；標準庫 split/replace 等內部按字節切片時使用
 ; start: 起始位元組偏移（含）
 ; end: 結束位元組偏移（不含）
-; val: 按位元組範圍 [start,end) 截取的位元組副本；範圍無效時 nil
+; val: 按位元組範圍 [start,end) 截取的位元組副本；空區間為 ok(空切片)，start > end 為 err
 ; [slice-bytes](#str.slice-bytes)
 str.slice-bytes = (start i64, end i64) (val ?[]byte) {
     r-start = start
@@ -701,7 +702,15 @@ str.slice-bytes = (start i64, end i64) (val ?[]byte) {
 
     r-start < 0 -> r-start = 0
     r-end > .len-bytes() -> r-end = .len-bytes()
-    r-start >= r-end -> return
+    r-start == r-end -> {
+        empty []byte
+        val = empty
+        return
+    }
+    r-start > r-end -> {
+        val = err('slice-bytes: start > end')
+        return
+    }
 
     ; 一次 @llvm.memcpy（_slice-bytes-raw 内建）；旧实现是逐字节
     ; `buf[i] = .byte(r-start + i)`，实测占载荷往返成本的一大块。

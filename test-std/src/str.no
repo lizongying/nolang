@@ -350,11 +350,46 @@ t-repeat = () {
 ; 驗證 slice(start, end) 取出子字串檢視，其長度與內容正確
 t-slice = () {
     s = 'hello world'
-    v = s.slice(6, 11)
+    v = s.slice(6, 11): {
+        ok -> it
+
+        -> ''
+    }
     runner.eq(v.len(), 5, 'slice len')
     runner.str-eq(v, 'world', 'slice content')
-    v2 = s.slice(0, 5)
+    v2 = s.slice(0, 5): {
+        ok -> it
+
+        -> ''
+    }
     runner.str-eq(v2, 'hello', 'slice from 0')
+
+    ; 空區間 → ok('')
+    empty-opt = s.slice(4, 4)
+    empty-ok = false
+    empty-val = 'x'
+    empty-opt: {
+        ok -> {
+            empty-ok = true
+            empty-val = it
+        }
+
+        nil || err -> _
+    }
+    runner.is-true(empty-ok, 'slice: start==end 返回 ok')
+    runner.str-eq(empty-val, '', 'slice: 空區間內容為空串')
+
+    ; start > end → err
+    bad-opt = s.slice(7, 2)
+    bad-err = false
+    bad-opt: {
+        ok -> _
+
+        nil -> _
+
+        err -> bad-err = true
+    }
+    runner.is-true(bad-err, 'slice: start>end 返回 err')
 }
 
 ; 驗證 to-bytes 將字串轉為位元組陣列，首尾位元組值與來源對應

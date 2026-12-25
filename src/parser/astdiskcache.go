@@ -497,7 +497,10 @@ import (
 // 2026-12-23.3：`awy { ... }: { ... }` 解析为带 Body.IsAwaitGroup 的
 // `*BlockMatchStatement`（旧 blob 会解成 awy 块 + 独立 match 两条语句）；
 // 同时避开 HIRVersion `2026-12-23.2`，保持 AST/HIR 两条版本轴独立。
-const ASTVersion = "2026-12-24.2"
+// 2026-12-25.1：複合條件前置循環 `(a) && (b) { ... }` 由「表達式語句 + 裸區塊」
+// 改為 `*ForStatement`（條件為整條二元鏈），且 Program.Warnings 新增 cmpndw01
+// 歧義警告（W_COND_LOOP_PARENS）；舊 blob 會繼續提供一次迭代的壞 AST，故必 bump。
+const ASTVersion = "2026-12-25.1"
 
 // UserASTCache is Tier 1 of the incremental-build AST cache: an on-disk,
 // content-addressed store of parsed user-module Programs. It is independent

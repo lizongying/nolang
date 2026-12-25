@@ -21,7 +21,14 @@ diff-split-lines = (content str) (lines []str) {
     start = 0
     i <- [0..src.len-bytes()): {
         src[i] == 10 -> {
-            lines.push(content.slice(start, i))
+            part-opt = content.slice(start, i)
+            part = ''
+            part-opt: {
+                ok -> part = it
+
+                -> _
+            }
+            lines.push(part)
 
             ; D1：i 是迴圈迭代變數，`i + 1` 恒為 ?i64；兩段式解包。
             #{overflow=wrap}
@@ -33,7 +40,16 @@ diff-split-lines = (content str) (lines []str) {
             }
         }
     }
-    start < content.len-bytes() -> lines.push(content.slice(start, content.len-bytes()))
+    start < content.len-bytes() -> {
+        tail-opt = content.slice(start, content.len-bytes())
+        tail = ''
+        tail-opt: {
+            ok -> tail = it
+
+            -> _
+        }
+        lines.push(tail)
+    }
     ll = lines.len()
     eprint('SPLIT: done, lines.len={ll}')
 }

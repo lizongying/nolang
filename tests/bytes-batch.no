@@ -5,7 +5,7 @@
 ;   1. **`[]byte.to-str` 是 1:1 字节拷贝**：0x00..0xff 全 256 个值原样过去，
 ;      包括非法 UTF-8 序列 —— 它是字节搬运，不是编码转换。
 ;   2. **`str.slice-bytes` 的边界策略仍在 std 层**：左负夹 0、右超夹 len、
-;      空区间返回 nil。内建 `_slice-bytes-raw` 只做 memcpy，夹取是可见的
+;      空区间返回 ok(空切片)、start > end 返回 err。内建 `_slice-bytes-raw` 只做 memcpy，夹取是可见的
 ;      std 代码（str.no），所以这些断言其实是在钉「夹取没有被搬进内建后
 ;      走样」。
 ;
@@ -123,14 +123,32 @@ t-slice-range = () {
     }
     runner.eq(r.len(), 6, 'slice: end>len 夹到 len')
 
-    ; 空区间 → nil
+    ; 空区间 → ok(空切片)
     z-opt = s.slice-bytes(5, 5)
-    z = z-opt: {
-        ok -> it
+    z-ok = false
+    z-len = -1
+    z-opt: {
+        ok -> {
+            z-ok = true
+            z-len = it.len()
+        }
 
-        nil || err -> []
+        nil || err -> _
     }
-    runner.eq(z.len(), 0, 'slice: start>=end 返回 nil')
+    runner.is-true(z-ok, 'slice: start==end 返回 ok')
+    runner.eq(z-len, 0, 'slice: 空切片长度为 0')
+
+    ; start > end → err
+    bad-opt = s.slice-bytes(9, 4)
+    bad-err = false
+    bad-opt: {
+        ok -> _
+
+        nil -> _
+
+        err -> bad-err = true
+    }
+    runner.is-true(bad-err, 'slice: start>end 返回 err')
 }
 
 t-large = () {

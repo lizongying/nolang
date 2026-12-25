@@ -515,6 +515,16 @@ func (t *Transpiler) CompileTarget(source string, _ Target) (string, error) {
 		// consumed by module merging. Run the unused-import hint on the
 		// original entry program so `# path` / `# path _` are visible.
 		t.vetLints = append(t.vetLints, checker.UnusedImportLints(program)...)
+		// cmpndw01 的解析期警告字串保存在 entry program.Warnings（merged 不帶），
+		// 故與 UnusedImportLints 一樣對原始 entry program 跑一次，讓 no vet 以
+		// WARNING 呈現（AST 快取命中時也保留）。
+		for _, r := range checker.ValidateCondLoopParens(program, t.sourcePath) {
+			t.vetLints = append(t.vetLints, checker.LintResult{
+				Line: r.Line, Column: r.Column, File: r.File,
+				Severity: checker.LintWarning, Source: "nolang-style",
+				Message: r.Message, TraceID: r.TraceID,
+			})
+		}
 		// 補上 `#` 導入模組的函數體型別錯誤。必須 append 而非提前回傳，
 		// 否則 RunAllLints 的 overflow / 未用變數等診斷會被截斷。
 		// optunuse 跳過：RunAllLints 的 unhandled-overflow 已對 merged 報告，

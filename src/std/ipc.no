@@ -546,11 +546,23 @@ _parse-addr = (addr str) (ak i64, host str, port i64, path str, yes bool) {
     path = ''
     yes = false
     addr.starts-with('tcp://') -> {
-        rest = addr.slice(6, addr.len())
+        rest = addr.slice(6, addr.len()): {
+            ok -> it
+
+            -> ''
+        }
         pos = rest.find-byte-from(':', 0)
         pos <= 0 -> return
-        host = rest.slice(0, pos)
-        ps = rest.slice(pos + 1, rest.len())
+        host = rest.slice(0, pos): {
+            ok -> it
+
+            -> ''
+        }
+        ps = rest.slice(pos + 1, rest.len()): {
+            ok -> it
+
+            -> ''
+        }
         pv = ps.to-i64()
         pv: {
             ok -> {
@@ -570,7 +582,11 @@ _parse-addr = (addr str) (ak i64, host str, port i64, path str, yes bool) {
     }
 
     addr.starts-with('unix://') -> {
-        path = addr.slice(7, addr.len())
+        path = addr.slice(7, addr.len()): {
+            ok -> it
+
+            -> ''
+        }
         path.len-bytes() > 0 -> {
             ak = A-UNIX
             yes = true

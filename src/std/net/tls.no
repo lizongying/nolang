@@ -5722,6 +5722,8 @@ conn.hs-read-nb = () (self, ok bool) {
             st == 1 -> ok = true
 
             st == 0 -> {
+                ; 協作式取消：`#{timeout}` 到期後握手不再無限等待。
+                cancelled() -> return
                 async-yield()
                 sleep-us(50)
             }

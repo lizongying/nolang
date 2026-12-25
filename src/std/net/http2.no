@@ -405,8 +405,16 @@ conn.send-headers = (stream-id i64, names [64]str, values [64]str, count i64, en
             nlen = name-sw.len-bytes()
             vlen = value-sw.len-bytes()
 
-            n str = name-sw.slice(0, nlen)
-            v str = value-sw.slice(0, vlen)
+            n str = name-sw.slice(0, nlen): {
+                ok -> it
+
+                -> ''
+            }
+            v str = value-sw.slice(0, vlen): {
+                ok -> it
+
+                -> ''
+            }
             hdr-out = ' '
             hdr-out = .hpack.encode-header(n, v)
 
@@ -768,8 +776,16 @@ conn.request = (method str, path str, host str, body str) (self, names [32]str, 
                         name-sw ?= dec-names[i]
                         value-sw ?= dec-values[i]
 
-                        names[i] = name-sw.slice(0, name-sw.len-bytes())
-                        values[i] = value-sw.slice(0, value-sw.len-bytes())
+                        names[i] = name-sw.slice(0, name-sw.len-bytes()): {
+                            ok -> it
+
+                            -> ''
+                        }
+                        values[i] = value-sw.slice(0, value-sw.len-bytes()): {
+                            ok -> it
+
+                            -> ''
+                        }
                     }: {
                         err -> _
 
@@ -984,7 +1000,11 @@ do-req = (method str, url str, body str) (resp ?http.response) {
                         }
                     }
 
-                    r.status-text = value-sw.slice(0, vlen)
+                    r.status-text = value-sw.slice(0, vlen): {
+                        ok -> it
+
+                        -> ''
+                    }
                 }
             }
         }: {
@@ -995,7 +1015,13 @@ do-req = (method str, url str, body str) (resp ?http.response) {
     }
 
     ; 複製 body
-    body-n > 0 -> r.body = raw-body.slice(0, body-n)
+    body-n > 0 -> {
+        r.body = raw-body.slice(0, body-n): {
+            ok -> it
+
+            -> ''
+        }
+    }
     resp = r
 }
 

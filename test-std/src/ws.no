@@ -41,7 +41,13 @@ rd = (fd fd, n i64) (out str) {
     out = ''
     buf str = with-len(n)
     got = net.net-recv(fd, buf, n)
-    got > 0 -> out = buf.slice(0, got)
+    got > 0 -> {
+        out = buf.slice(0, got): {
+            ok -> it
+
+            -> ''
+        }
+    }
 }
 
 ; 斷言一個 WebSocket 訊框的頭：byte0 = FIN|opcode，byte1 = mask 位 + len
@@ -85,7 +91,14 @@ t-pure = () {
     ; gen-client-key：16 位元組的 base64 ⇒ 24 字元含 padding
     ck = ws.gen-client-key(42)
     runner.eq(ck.len-bytes(), 24, 'gen-client-key: base64 長度 24')
-    runner.str-eq(ck.slice(22, 24), '==', 'gen-client-key: 以 == 結尾')
+    ck-tail-opt = ck.slice(22, 24)
+    ck-tail = ''
+    ck-tail-opt: {
+        ok -> ck-tail = it
+
+        -> _
+    }
+    runner.str-eq(ck-tail, '==', 'gen-client-key: 以 == 結尾')
 
     ; build-frame：不 mask 的文字幀 'hi'
     f1 = ws.build-frame(1, 'hi', false, '')
@@ -154,7 +167,14 @@ t-server-conn = () {
     ; 客戶端這一側必須收到 101
     resp = rd(cfd, 512)
     runner.eq(resp.len-bytes() > 12, 1, 'handshake: 收到 101 回應')
-    runner.str-eq(resp.slice(0, 12), 'HTTP/1.1 101', 'handshake: 狀態行是 101')
+    resp-head-opt = resp.slice(0, 12)
+    resp-head = ''
+    resp-head-opt: {
+        ok -> resp-head = it
+
+        -> _
+    }
+    runner.str-eq(resp-head, 'HTTP/1.1 101', 'handshake: 狀態行是 101')
     runner.eq(resp.index('Sec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=') > 0, 1, 'handshake: Accept 值正確')
 
     ; send-text：server 不加 mask

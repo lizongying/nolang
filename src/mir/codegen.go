@@ -20443,7 +20443,41 @@ func (c *codegen) emitAsyncRun(f *Function, inst *Inst) error {
 	c.loadSeq++
 	tf11 := fmt.Sprintf("%%arun.tf11.%d", c.loadSeq)
 	fmt.Fprintf(c.sb, "  %s = getelementptr inbounds %%task, %%task* %s, i32 0, i32 11\n", tf11, taskT)
-	fmt.Fprintf(c.sb, "  store i64 0, i64* %s\n", tf11)
+	// Inherit the SPAWNER's deadline. `#{timeout}` is set on the co statement,
+	// but the colorless rewrite turns every suspendable call inside that task
+	// into its own spawned task (run + await), so `cancelled()` inside the
+	// nested task would read deadline 0 and the timeout would never fire —
+	// exactly the documented "嵌套任务 deadline 不继承" gap. Absolute ms, so a
+	// straight copy is right; __set-timeout below takes the MIN of the two when
+	// the spawn itself also carries a timeout.
+	c.loadSeq++
+	dlCur := fmt.Sprintf("%%arun.dlcur.%d", c.loadSeq)
+	fmt.Fprintf(c.sb, "  %s = load i8*, i8** @nolang_current_task\n", dlCur)
+	c.loadSeq++
+	dlNull := fmt.Sprintf("%%arun.dlnull.%d", c.loadSeq)
+	fmt.Fprintf(c.sb, "  %s = icmp eq i8* %s, null\n", dlNull, dlCur)
+	dlCopy := c.label("arun.dlcopy")
+	dlZero := c.label("arun.dlzero")
+	dlJoin := c.label("arun.dljoin")
+	fmt.Fprintf(c.sb, "  br i1 %s, label %%%s, label %%%s\n", dlNull, dlZero, dlCopy)
+	fmt.Fprintf(c.sb, "%s:\n", dlCopy)
+	c.loadSeq++
+	dlCast := fmt.Sprintf("%%arun.dlcast.%d", c.loadSeq)
+	fmt.Fprintf(c.sb, "  %s = bitcast i8* %s to %%task*\n", dlCast, dlCur)
+	c.loadSeq++
+	dlGep := fmt.Sprintf("%%arun.dlgep.%d", c.loadSeq)
+	fmt.Fprintf(c.sb, "  %s = getelementptr inbounds %%task, %%task* %s, i32 0, i32 11\n", dlGep, dlCast)
+	c.loadSeq++
+	dlVal := fmt.Sprintf("%%arun.dlval.%d", c.loadSeq)
+	fmt.Fprintf(c.sb, "  %s = load i64, i64* %s\n", dlVal, dlGep)
+	fmt.Fprintf(c.sb, "  br label %%%s\n", dlJoin)
+	fmt.Fprintf(c.sb, "%s:\n", dlZero)
+	fmt.Fprintf(c.sb, "  br label %%%s\n", dlJoin)
+	fmt.Fprintf(c.sb, "%s:\n", dlJoin)
+	c.loadSeq++
+	dlFinal := fmt.Sprintf("%%arun.dlfinal.%d", c.loadSeq)
+	fmt.Fprintf(c.sb, "  %s = phi i64 [ %s, %%%s ], [ 0, %%%s ]\n", dlFinal, dlVal, dlCopy, dlZero)
+	fmt.Fprintf(c.sb, "  store i64 %s, i64* %s\n", dlFinal, tf11)
 	// field 12 = self_ptr: the borrowed receiver of an async METHOD call.
 	// Owned by the caller's frame; task_retire never frees it. Null for free
 	// functions.

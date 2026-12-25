@@ -217,7 +217,11 @@ pem.decode = (pem-str str) (result ?block) {
     label-end < 0 -> return
 
     ; 提取標籤
-    label = pem-str.slice(label-start, label-end)
+    label = pem-str.slice(label-start, label-end): {
+        ok -> it
+
+        -> ''
+    }
 
     ; 跳過 '-----\n'
     #{overflow=wrap}

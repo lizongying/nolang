@@ -165,3 +165,58 @@ func TestMultiReturnBuiltinCorrect(t *testing.T) {
 		}
 	}
 }
+
+// TestMultiReturnNonCallValueRejected pins that a multi-target assignment whose
+// RHS is NOT a call (e.g. `b, _ = ('x' - 'y')`) is rejected with the same
+// return-count diagnostic as a call with too few results. A plain expression
+// produces exactly one value, so destructuring it into two targets is a
+// signature mismatch; previously the checker skipped the check entirely and
+// MIR silently dropped the extra target, yielding a wrong runtime value.
+func TestMultiReturnNonCallValueRejected(t *testing.T) {
+	for _, src := range []string{
+		"f = () {\n    b, _ = ('x' - 'y')\n    c = b - 'z'\n    print('{c}')\n}\nf()\n",
+		"main = () {\n    b, _ = ('x' - 'y')\n}\n",
+		"main = () {\n    a, b = 'x' - 'y'\n}\n",
+		"main = () {\n    a, b = 1\n}\n",
+	} {
+		l := lexer.New(src)
+		p := parser.New(l)
+		prog := p.ParseProgram()
+		if errs := p.Errors(); len(errs) > 0 {
+			t.Fatalf("parse errors for %q: %v", src, errs)
+		}
+		found := false
+		for _, r := range ValidateFuncArgs(prog, "") {
+			if r.TraceID == "rfzrw1nh" && strings.Contains(r.Message, "returns 1 value(s) but 2 target(s)") {
+				found = true
+			}
+		}
+		if !found {
+			t.Fatalf("expected rfzrw1nh (1 return, 2 targets) for %q, got %v", src, ValidateFuncArgs(prog, ""))
+		}
+	}
+}
+
+// TestMultiReturnParenthesizedCallOK ensures unwrapping parentheses around a
+// call does not reject a legitimate multi-value destructure.
+func TestMultiReturnParenthesizedCallOK(t *testing.T) {
+	src := `two = () (p i64, q i64) {
+    p = 1
+    q = 2
+}
+main = () {
+    a, b = (two())
+}
+`
+	l := lexer.New(src)
+	p := parser.New(l)
+	prog := p.ParseProgram()
+	if errs := p.Errors(); len(errs) > 0 {
+		t.Fatalf("parse errors: %v", errs)
+	}
+	for _, r := range ValidateFuncArgs(prog, "") {
+		if r.TraceID == "rfzrw1nh" {
+			t.Fatalf("parenthesized call wrongly rejected: %s", r.Message)
+		}
+	}
+}
