@@ -6,6 +6,12 @@ sidebar_position: 2
 
 本頁面收錄 Nolang 各版本的發布紀錄，與倉庫根目錄的 `HISTORY.md` 保持一致。
 
+## v0.4.87
+
+- perf(tls): optimize Nolang TLS handshake performance by 2.7x
+- feat(coroutine): add HTTPS fresh-connection benchmarks and enhance coroutine task handling
+- fix(coro): inline shared channel send in coro-scale.no to satisfy inparmut
+
 ## v0.4.86
 
 - feat(concurrency): add OS threads (`th`) with thread-safe capture and spawn hierarchy enforcement

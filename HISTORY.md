@@ -1,5 +1,11 @@
 # 更新日誌
 
+## v0.4.87
+
+- perf(tls): optimize Nolang TLS handshake performance by 2.7x
+- feat(coroutine): add HTTPS fresh-connection benchmarks and enhance coroutine task handling
+- fix(coro): inline shared channel send in coro-scale.no to satisfy inparmut
+
 ## v0.4.86
 
 - feat(concurrency): add OS threads (`th`) with thread-safe capture and spawn hierarchy enforcement
