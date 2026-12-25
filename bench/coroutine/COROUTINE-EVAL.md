@@ -218,11 +218,13 @@ tokio 1187ms。
 | 语言 | 中位数 |
 |---|---:|
 | Go crypto/tls | **1193 ms** |
-| Rust tokio-rustls | 1236 ms |
-| Nolang 原生 TLS | 3606 ms |
+| Rust tokio-rustls | 1232 ms |
+| Nolang 原生 TLS | **1327 ms** |
 
-Nolang keep-alive 热路径（≈1.1s）与 Go/Rust 同量级；fresh 的 3× 差距来自
-纯 Nolang 密码学/DER 解析（每握手 ~5–6ms CPU），不是调度器。
+Nolang 从 3606ms 优化到 **1327ms**：移除握手轮询的 50µs 睡眠（主因）；
+GHASH 改为每记录建一次 4-bit 表、块内查表；X25519 域乘的中间 scratch
+改为栈数组。与 Go/Rust 差距缩到 ~10%。更强的一步（域元素全部用定长数组、
+彻底去掉每步分配）需要重写 x25519 API，暂未做。keep-alive ≈0.97s。
 复现：`bench/coroutine/run_https_compare.sh`。
 
 ### 4.5 fresh-connection（每次新建 TLS 连接）

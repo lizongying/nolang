@@ -181,6 +181,224 @@ ghash-mul = (x [16]byte, h [16]byte) (out [16]byte) {
     }
 }
 
+ghash-mul-tbl = (x [16]byte, tbl [256]byte) (out [16]byte) {
+    z [16]byte
+    ; nibble 從 LSB 端開始：Z = Z·x^4 ⊕ (nibble·H)
+    rev <- [0..32): {
+        #{overflow=wrap}
+        gi = 31 - rev
+        #{overflow=wrap}
+        bi = gi / 2
+        xb = x[bi]: {
+            ok -> it
+
+            -> 0
+        }
+        {
+            #{overflow=wrap}
+            gi % 2 == 0 -> nib = xb >> 4
+
+            -> nib = xb & 15
+        }
+
+        ; Z *= x^4（4 次 xtime，等價於 4-bit 右移 + 條件約減）
+        r <- [0..4): {
+            lsb = z[15]: {
+                ok -> (it & 1)
+
+                -> 0
+            }
+            pos = 15
+            (pos > 0) {
+                {
+                    hi ?= z[pos]
+                    lo ?= z[pos - 1]
+                    z[pos] ?= (hi >> 1) | ((lo & 1) << 7)
+                }: {
+                    err -> _
+
+                    -> _
+                }
+                {
+                    #{overflow=wrap}
+                    pos ?= pos - 1
+                }: {
+                    err -> _
+
+                    -> _
+                }
+            }
+            {
+                first ?= z[0]
+                z[0] ?= first >> 1
+            }: {
+                err -> _
+
+                -> _
+            }
+            lsb == 1 -> {
+                {
+                    top ?= z[0]
+                    z[0] ?= top ^ 225
+                }: {
+                    err -> _
+
+                    -> _
+                }
+            }
+        }
+
+        j <- [0..16): {
+            {
+                zv = z[j]: {
+                    ok -> it
+
+                    -> 0
+                }
+                tv = tbl[nib * 16 + j]: {
+                    ok -> it
+
+                    -> 0
+                }
+                z[j] ?= zv ^ tv
+            }: {
+                err -> _
+
+                -> _
+            }
+        }
+    }
+
+    i <- [0..16): {
+        {
+            zv = z[i]: {
+                ok -> it
+
+                -> 0
+            }
+            out[i] ?= zv
+        }: {
+            err -> _
+
+            -> _
+        }
+    }
+}
+
+; 4-bit GHASH 表：T[n] = n(x)·H（nibble 的 MSB 對應 x^0）
+; h: GHASH 子金鑰
+; tbl: 16 行 × 16 bytes
+; [ghash-tbl-build](#aes-gcm.ghash-tbl-build)
+ghash-tbl-build = (h [16]byte) (tbl [256]byte) {
+    hx0 [16]byte
+    hx1 [16]byte
+    hx2 [16]byte
+    hx3 [16]byte
+    k <- [0..16): {
+        {
+            hv = h[k]: {
+                ok -> it
+
+                -> 0
+            }
+            hx0[k] ?= hv
+        }: {
+            err -> _
+
+            -> _
+        }
+    }
+    hx1 = ghash-xtime(hx0)
+    hx2 = ghash-xtime(hx1)
+    hx3 = ghash-xtime(hx2)
+
+    n <- [1..16): {
+        low = n & (0 - n)
+        src [16]byte
+        {
+            low == 8 -> src = hx0
+
+            low == 4 -> src = hx1
+
+            low == 2 -> src = hx2
+
+            low == 1 -> src = hx3
+
+            -> src = hx0
+        }
+        base = n ^ low
+        j <- [0..16): {
+            {
+                a = tbl[base * 16 + j]: {
+                    ok -> it
+
+                    -> 0
+                }
+                b = src[j]: {
+                    ok -> it
+
+                    -> 0
+                }
+                tbl[n * 16 + j] ?= a ^ b
+            }: {
+                err -> _
+
+                -> _
+            }
+        }
+    }
+}
+
+; GF(2^128) 乘 x（GHASH 的 xtime）：右移 1 位，移出的位為 1 時 XOR R=0xE1。
+; v: 輸入域元素（大端序位元）
+; out: v·x mod P
+; [ghash-xtime](#aes-gcm.ghash-xtime)
+ghash-xtime = (v [16]byte) (out [16]byte) {
+    lsb = v[15]: {
+        ok -> (it & 1)
+
+        -> 0
+    }
+    pos = 15
+    (pos > 0) {
+        {
+            hi ?= v[pos]
+            lo ?= v[pos - 1]
+            out[pos] ?= (hi >> 1) | ((lo & 1) << 7)
+        }: {
+            err -> _
+
+            -> _
+        }
+        {
+            #{overflow=wrap}
+            pos ?= pos - 1
+        }: {
+            err -> _
+
+            -> _
+        }
+    }
+    {
+        first ?= v[0]
+        out[0] ?= first >> 1
+    }: {
+        err -> _
+
+        -> _
+    }
+    lsb == 1 -> {
+        {
+            top ?= out[0]
+            out[0] ?= top ^ 225
+        }: {
+            err -> _
+
+            -> _
+        }
+    }
+}
+
 ; 計算 GHASH
 ; h: 雜湊子金鑰（AES-enc(0^128)）
 ; aad: 額外認證資料
@@ -199,6 +417,9 @@ ghash = (h [16]byte, aad []byte, cipher []byte) (out [16]byte) {
             -> _
         }
     }
+
+    ; 4-bit 表只建一次，整筆記錄（AAD + cipher + 長度）共用。
+    tbl [256]byte = ghash-tbl-build(h)
 
     ; 處理 AAD（每 16 位元組一區塊）
     pos = 0
@@ -237,7 +458,7 @@ ghash = (h [16]byte, aad []byte, cipher []byte) (out [16]byte) {
             }
         }
 
-        y = ghash-mul(y, h)
+        y = ghash-mul-tbl(y, tbl)
 
         {
 
@@ -289,7 +510,7 @@ ghash = (h [16]byte, aad []byte, cipher []byte) (out [16]byte) {
             }
         }
 
-        y = ghash-mul(y, h)
+        y = ghash-mul-tbl(y, tbl)
     }
 
     ; 處理密文
@@ -324,7 +545,7 @@ ghash = (h [16]byte, aad []byte, cipher []byte) (out [16]byte) {
             }
         }
 
-        y = ghash-mul(y, h)
+        y = ghash-mul-tbl(y, tbl)
 
         {
 
@@ -375,7 +596,7 @@ ghash = (h [16]byte, aad []byte, cipher []byte) (out [16]byte) {
             }
         }
 
-        y = ghash-mul(y, h)
+        y = ghash-mul-tbl(y, tbl)
     }
 
     ; 最後區塊: len(AAD)_64bit || len(cipher)_64bit（以位元為單位）
@@ -509,7 +730,7 @@ ghash = (h [16]byte, aad []byte, cipher []byte) (out [16]byte) {
             -> _
         }
     }
-    y = ghash-mul(y, h)
+    y = ghash-mul-tbl(y, tbl)
 
     i <- [0..16): {
         out[i] = y[i]: {

@@ -59,19 +59,24 @@ HTTPS 仍只有 Nolang 客户端：Rust 侧未引入 tokio-rustls 依赖，Go �
 
 | 语言 | 中位数 | 吞吐 |
 |---|---:|---:|
-| Go `crypto/tls` | **1193 ms** | ≈503 req/s |
-| Rust tokio-rustls(ring) | 1236 ms | ≈486 req/s |
-| Nolang 原生 TLS | 3606 ms | ≈166 req/s |
+| Go `crypto/tls` | **1181 ms** | ≈508 req/s |
+| Rust tokio-rustls(ring) | 1216 ms | ≈493 req/s |
+| Nolang 原生 TLS | **1327 ms** | ≈452 req/s |
+
+Nolang 从 3606ms 优化到 **1327ms（2.7×）**：
+1. `hs-read-nb` 的 would-block 不再 `sleep-us(50)`，只 `async-yield()`；
+2. GHASH 每个记录只建一次 4-bit 表（`ghash-tbl-build`），块内用查表；
+3. X25519 的 `fe-mul` / `fe-mul121665` 中间 scratch 改为栈上 `[10]i64`。
+keep-alive 同步从 ≈0.99s 降到 ≈0.97s。
 
 复现：`bench/coroutine/run_https_compare.sh`（5 轮；脚本自动设置 `SDKROOT`，
 否则 ring/aws-lc 的 C 构建在这台机器的 CommandLineTools 下找不到
 `TargetConditionals.h`）。
 
-解读：三者 I/O 并发相同，差距来自**握手实现**。Go/Rust 使用高度优化的汇编
-密码学（AES-GCM/X25519/SHA-256）；Nolang 的 TLS 是纯 Nolang 实现（含 DER
-证书解析与 X25519），每握手约 5–6ms CPU，单线程下 600 次 ≈3.6s。
-这与协程调度无关：Nolang 的 keep-alive 热路径已接近 Go/Rust（§2），
-fresh-connection 的瓶颈是客户端密码学，而不是挂起/唤醒。
+解读：优化后 Nolang 与 Go/Rust 只差 ~15%，剩余差距是纯 Nolang 密码学
+（X25519 域乘、GHASH、DER 解析；采样里 `fe_mul`/`ghash_mul` 约各占 CPU 15%）
+与分配开销（每握手多次小 buffer malloc）。协程调度已不是瓶颈：keep-alive
+热路径三者同量级。
 
 ## 分析
 

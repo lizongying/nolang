@@ -5724,8 +5724,10 @@ conn.hs-read-nb = () (self, ok bool) {
             st == 0 -> {
                 ; 協作式取消：`#{timeout}` 到期後握手不再無限等待。
                 async.cancelled() -> return
+                ; 只讓出、不睡：協程語境下調度器會立刻重排本任務，睡眠只會把
+                ; 「本機對端已在數微秒內回包」變成 50us×輪詢次數的延遲；
+                ; 同步語境下 async-yield 是 no-op，睡眠反而拖慢單線程握手。
                 async-yield()
-                sleep-us(50)
             }
 
             -> return

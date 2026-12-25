@@ -264,7 +264,7 @@ fe-mul = (f []i64, g []i64) (h []i64) {
     f9-doubled = 2 * f9
 
     ; 使用陣列儲存未進位的輸出 limb（避免編譯器最佳化問題）
-    t []i64 = with-len(10)
+    t [10]i64
 
     ; 計算各輸出 limb（未進位）— ref10 交叉項展開
     ; 規則：h_k 中，若 shift_i+shift_j = shift_k+255（wrap 19）或 = shift_k+256（wrap 38=2*19）
@@ -606,7 +606,7 @@ fe-sq = (f []i64) (h []i64) {
 fe-mul121665 = (f []i64) (h []i64) {
     h = with-len-cap(10, 10)
 
-    t []i64 = with-len(10)
+    t [10]i64
 
     c0 i64
     c1 i64
