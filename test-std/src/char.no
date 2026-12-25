@@ -390,6 +390,63 @@ t-to-int = () {
     runner.is-true(cmax.to-u128() == 1114111, 'to-u128 max')
 }
 
+; char 算術範圍（2026-12-25 語義裁定）：
+;   - `s[i] - 0` 結果仍是 char，不會「轉成 i64」；
+;   - `a - b`（a < b）走 option 路徑回 err，char 不能是負數；
+;   - 要取得可為負的字元差，用 char.to-i64() 顯式轉換後再做整數算術。
+t-char-sub = (x char, y char) (out char, e ?no) {
+    d ?= x - y
+    out = d
+}
+
+t-char-diff-i64 = (x char, y char) (d i64, e ?no) {
+    xi = x.to-i64()
+    yi = y.to-i64()
+    d ?= xi - yi
+}
+
+t-arith-range = () {
+    s = 'ab'
+    a = s[0]: {
+        ok(c) -> c - 0
+
+        -> _
+    }
+
+    b = s[1]: {
+        ok(c) -> c - 0
+
+        -> _
+    }
+
+    runner.is-true(a == "a", 's[i] - 0 stays char (97)')
+    runner.is-true(b == "b", 's[i] - 0 stays char (98)')
+
+    ; a - b = 97 - 98 < 0 ⇒ char 不能為負，option 路徑回 err
+    _, e1 = t-char-sub(a, b)
+    e1: {
+        err -> runner.is-true(true, 'char minus larger char reports err')
+
+        nil -> runner.is-true(false, 'char minus larger char must not be ok')
+    }
+
+    ; b - a = 1，仍為 char
+    v2, e2 = t-char-sub(b, a)
+    e2: {
+        nil -> runner.eq(v2, 1, 'char minus smaller char == 1')
+
+        err -> runner.is-true(false, 'char minus smaller char ok')
+    }
+
+    ; 顯式 char.to-i64() ⇒ 合法整數差值，可供 num.abs 使用
+    diff, e3 = t-char-diff-i64(a, b)
+    e3: {
+        nil -> runner.eq(num.abs(diff), 1, 'char.to-i64 + num.abs == 1')
+
+        err -> runner.is-true(false, 'i64 char diff ok')
+    }
+}
+
 ; 執行
 ...
 
@@ -406,6 +463,7 @@ p10, f10 = runner.test('char.to-bytes', t-to-bytes)
 p11, f11 = runner.test('char.to-txt', t-to-txt)
 p12, f12 = runner.test('char.slice-char-literal', t-slice-char-literal)
 p13, f13 = runner.test('char.to-int', t-to-int)
+p14, f14 = runner.test('char.arith-range', t-arith-range)
 
 total = runner.summary()
 f = runner.failed-count()

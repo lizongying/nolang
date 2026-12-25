@@ -1,5 +1,15 @@
 # 更新日誌
 
+## v0.4.86
+
+- feat(concurrency): add OS threads (`th`) with thread-safe capture and spawn hierarchy enforcement
+- feat(coroutine): enforce strict input/output channel parameter rules and async result handling
+- feat(parser): support `awy { ... }: { arms }` await group block match
+- perf(vec): replace in-place slice sorting with stable merge sort
+- fix(mysql): guard DSN parsing slice access to prevent panics
+- feat(bench/coroutine): add coroutine benchmarks and async HTTP/HTTPS implementations
+- docs(syntax): document bare form of '?=' operator for option propagation
+
 ## v0.4.85
 
 - fix(mir): select static literal addresses before materializing bool.to-str to avoid leaking heap string copies

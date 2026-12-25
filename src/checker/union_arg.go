@@ -246,12 +246,61 @@ func checkUnionMemberArg(arg parser.Expression, paramType, argType, callDesc str
 	if p := arg.Pos(); p.Line > 0 {
 		line, col = p.Line, p.Column
 	}
+	msg := fmt.Sprintf("argument %d of '%s': type '%s' is not a member of union '%s' (%s); "+
+		"the union dispatches per member at compile time, so convert the argument explicitly first",
+		argIdx, callDesc, argType, paramType, strings.Join(names, " | "))
+	if argTail == "char" {
+		msg += " (char is a Unicode code point, not a num; use `c.to-i64()` / `c.to-i32()` etc. to convert)"
+	}
 	return []ValidateResult{{
 		TraceID: "unionarg",
 		Line:    line,
 		Column:  col,
-		Message: fmt.Sprintf("argument %d of '%s': type '%s' is not a member of union '%s' (%s); "+
-			"the union dispatches per member at compile time, so convert the argument explicitly first",
-			argIdx, callDesc, argType, paramType, strings.Join(names, " | ")),
+		Message: msg,
 	}}
+}
+
+// checkUnionMethodSelfArg checks the explicit-first-argument form of a union
+// method (`num.abs(d)`, `num.sign(d)`, `int.div(a, b)`, ...) against the
+// union's members. Unlike `d.method(...)`, the receiver is a union/module name
+// (`num` in `num.abs(d)`, parsed as a DotExpression callee) and the real value
+// is passed as argument 1, so checkStdMethodCallArgs never sees it.
+func checkUnionMethodSelfArg(e *parser.CallExpression, varTypes map[string]string, structFields map[string]map[string]string) []ValidateResult {
+	if e == nil || len(e.Arguments) == 0 {
+		return nil
+	}
+	var owner, calleeDesc string
+	switch fn := ungroupExpr(e.Function).(type) {
+	case *parser.Identifier:
+		dot := strings.LastIndex(fn.Value, ".")
+		if dot <= 0 {
+			return nil
+		}
+		owner, calleeDesc = fn.Value[:dot], fn.Value
+	case *parser.DotExpression:
+		ident, ok := ungroupExpr(fn.Receiver).(*parser.Identifier)
+		if !ok {
+			return nil
+		}
+		owner, calleeDesc = ident.Value, ident.Value+"."+fn.Property
+	default:
+		return nil
+	}
+	aliases := validationUnionTypeAliases
+	if aliases == nil {
+		aliases = CollectStdUnionAliases()
+	}
+	ta, ok := aliases[owner]
+	if !ok || ta == nil || !ta.IsUnion() {
+		return nil
+	}
+	// A local/parameter may shadow a union alias name (e.g. `big http2.frame`
+	// followed by `big.serialize(bbuf, 0)`): that is a struct method call on
+	// the value, NOT a union method with an explicit self argument. Requiring
+	// the owner to be unbound prevents false unionarg errors on such calls.
+	if _, shadowed := varTypes[owner]; shadowed {
+		return nil
+	}
+	arg := ungroupExpr(e.Arguments[0])
+	return checkUnionMemberArg(arg, owner, resolveArgType(arg, varTypes, structFields), calleeDesc, 1)
 }

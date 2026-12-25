@@ -7917,6 +7917,23 @@ func (c *codegen) emitArith(f *Function, inst *Inst) error {
 	if !useIntrinsic {
 		fmt.Fprintf(c.sb, "  %%c%d = %s %s %s, %s\n", inst.Dst, op, resLT, aV, bV)
 	}
+	// char 是 0..0x10FFFF 的碼點，不是有符號整數：char 算術結果越界（尤其
+	// `a - b` 在 a < b 時為負）在 option 路徑上必須是 err，而不是像 byte
+	// 那樣回繞或鉗成 -1。與溢位 / 除零條件合併，讓 `?=` 上拋結構化 err.err。
+	if wrapResult && !isFloat && (elemRaw == "char" || dstRaw == "char") {
+		rng := c.emitCharOutOfRangeCheck(resVal, resLT)
+		if errCond != "" {
+			c.loadSeq++
+			both := fmt.Sprintf("%%chcb.%d", c.loadSeq)
+			fmt.Fprintf(c.sb, "  %s = or i1 %s, %s\n", both, errCond, rng)
+			errCond = both
+		} else {
+			errCond = rng
+		}
+		errCode = 6 // code.invalid
+		errMsg = c.emitErrMsgGlobal("nolang_errmsg_char_range",
+			"char arithmetic result outside valid code point range (0..0x10FFFF); char cannot be negative")
+	}
 	// 浮點 option 路徑：目的地是 `?f64` / `?f32` 只可能來自
 	// `#{overflow=error}`（或作者直接把目標標成 option）。浮點算術預設是
 	// IEEE——inf / NaN 是「值」不是「錯誤」；一旦要求 option，含義就是
@@ -7990,25 +8007,10 @@ func (c *codegen) emitArith(f *Function, inst *Inst) error {
 			outV = zr
 			c.sb.WriteString("  " + c.divZeroReport(zeroDiv) + "\n")
 		}
-		// char sentinel clamp: char arithmetic outside [0, 0x10FFFF] becomes -1
-		// (the invalid-code-point sentinel). Unlike i64-family overflow, this is
-		// a defined plain result — byte silently wraps, char silently clamps to -1.
-		// char is i32 at the LLVM level, so signed slt/sgt with the i32-wide
-		// constant 1114111 (0x10FFFF) catches both underflow and overflow.
+		// char cannot be negative: a plain char arithmetic result outside
+		// [0, 0x10FFFF] is a runtime error, not a -1 sentinel or a wrap.
 		if dstRaw == "char" {
-			c.loadSeq++
-			loCk := fmt.Sprintf("%%clo.%d", c.loadSeq)
-			fmt.Fprintf(c.sb, "  %s = icmp slt %s %s, 0\n", loCk, resLT, outV)
-			c.loadSeq++
-			hiCk := fmt.Sprintf("%%chi.%d", c.loadSeq)
-			fmt.Fprintf(c.sb, "  %s = icmp sgt %s %s, 1114111\n", hiCk, resLT, outV)
-			c.loadSeq++
-			outRng := fmt.Sprintf("%%crn.%d", c.loadSeq)
-			fmt.Fprintf(c.sb, "  %s = or i1 %s, %s\n", outRng, loCk, hiCk)
-			c.loadSeq++
-			sentinel := fmt.Sprintf("%%cse.%d", c.loadSeq)
-			fmt.Fprintf(c.sb, "  %s = select i1 %s, %s -1, %s %s\n", sentinel, outRng, resLT, resLT, outV)
-			outV = sentinel
+			c.emitCharRangePanic(c.emitCharOutOfRangeCheck(outV, resLT))
 		}
 		fmt.Fprintf(c.sb, "  store %s %s, %s* %s\n", lt, c.wrapIntForStore(lt, dstRaw, outV), lt, slot)
 	}
@@ -8083,26 +8085,46 @@ func (c *codegen) emitNeg(inst *Inst) error {
 		c.optStoreValuePayload(slot, declLT, resLT, c.wrapIntToStorage(storageRaw, resVal))
 	} else {
 		outV := resVal
-		// char sentinel: negating a non-zero char always yields a negative
-		// (out-of-range) result, so clamp to -1. Zero stays zero (in-range).
+		// Negating a non-zero char always yields a negative (out-of-range)
+		// result, which is a runtime error — char cannot be negative.
 		if dstRaw == "char" {
-			c.loadSeq++
-			loCk := fmt.Sprintf("%%nclo.%d", c.loadSeq)
-			fmt.Fprintf(c.sb, "  %s = icmp slt %s %s, 0\n", loCk, resLT, outV)
-			c.loadSeq++
-			hiCk := fmt.Sprintf("%%nchi.%d", c.loadSeq)
-			fmt.Fprintf(c.sb, "  %s = icmp sgt %s %s, 1114111\n", hiCk, resLT, outV)
-			c.loadSeq++
-			outRng := fmt.Sprintf("%%ncrn.%d", c.loadSeq)
-			fmt.Fprintf(c.sb, "  %s = or i1 %s, %s\n", outRng, loCk, hiCk)
-			c.loadSeq++
-			sentinel := fmt.Sprintf("%%ncse.%d", c.loadSeq)
-			fmt.Fprintf(c.sb, "  %s = select i1 %s, %s -1, %s %s\n", sentinel, outRng, resLT, resLT, outV)
-			outV = sentinel
+			c.emitCharRangePanic(c.emitCharOutOfRangeCheck(outV, resLT))
 		}
 		fmt.Fprintf(c.sb, "  store %s %s, %s* %s\n", lt, c.wrapIntForStore(lt, dstRaw, outV), lt, slot)
 	}
 	return nil
+}
+
+// emitCharOutOfRangeCheck emits an i1 flag that is true when val (of LLVM
+// integer type lt) is outside a Unicode code point's range [0, 0x10FFFF].
+func (c *codegen) emitCharOutOfRangeCheck(val, lt string) string {
+	c.loadSeq++
+	lo := fmt.Sprintf("%%clo.%d", c.loadSeq)
+	fmt.Fprintf(c.sb, "  %s = icmp slt %s %s, 0\n", lo, lt, val)
+	c.loadSeq++
+	hi := fmt.Sprintf("%%chi.%d", c.loadSeq)
+	fmt.Fprintf(c.sb, "  %s = icmp sgt %s %s, 1114111\n", hi, lt, val)
+	c.loadSeq++
+	rng := fmt.Sprintf("%%crn.%d", c.loadSeq)
+	fmt.Fprintf(c.sb, "  %s = or i1 %s, %s\n", rng, lo, hi)
+	return rng
+}
+
+// emitCharRangePanic branches to @nolang_char_panic() when cond holds, and
+// falls through to the next instruction otherwise. Used by plain char
+// arithmetic, which has no option error channel to report into.
+func (c *codegen) emitCharRangePanic(cond string) {
+	if cond == "" {
+		return
+	}
+	c.loadSeq++
+	panicBB := fmt.Sprintf("charpanic.%d", c.loadSeq)
+	c.loadSeq++
+	okBB := fmt.Sprintf("charok.%d", c.loadSeq)
+	fmt.Fprintf(c.sb, "  br i1 %s, label %%%s, label %%%s%s\n", cond, panicBB, okBB, c.coldProfFirst(!branchWeightsOff))
+	fmt.Fprintf(c.sb, "%s:\n", panicBB)
+	c.sb.WriteString("  call void @nolang_char_panic()\n  unreachable\n")
+	fmt.Fprintf(c.sb, "%s:\n", okBB)
 }
 
 // emitCharClamp clamps a scalar value into valid char range [0, 0x10FFFF].

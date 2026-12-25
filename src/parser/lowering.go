@@ -3644,8 +3644,67 @@ func (l *lowerer) inferOptionFloatArith(s *LetStatement) bool {
 	return true
 }
 
+// charOperandType 回報算術運算元是否為 char（含 ?char）。Nolang 的 char 是
+// 0..0x10FFFF 的碼點，不是 i64 的別名：char 算術保持 char 型別，結果越界
+// （包括負數）由 option 路徑回 err，而不是悄悄拓寬成 i64 回繞。
+// 與 floatOperandType 同構：型別未知時不猜，避免把 i64 誤判成 char。
+func (l *lowerer) charOperandType(e Expression) bool {
+	switch x := unwrapLowerExpr(e).(type) {
+	case *CharLiteral:
+		return true
+	case *Identifier:
+		name := x.Value
+		typ := ""
+		if name == "self" || name == "." {
+			if l.curFuncDef != nil && len(l.curFuncDef.Results) > 0 {
+				if r := l.curFuncDef.Results[0]; r != nil && r.Name == "self" && r.Type != nil {
+					typ = typeString(r.Type)
+				}
+			}
+		} else {
+			if l.p.sem != nil {
+				if t, has := l.p.sem.FuncVarType(l.curFuncName, name); has {
+					_, fnHasTable := l.p.sem.FuncVarTypes[l.curFuncName]
+					_, exact := l.p.sem.FuncVarTypes[l.curFuncName][name]
+					if !fnHasTable || exact {
+						typ = t
+					}
+				}
+			}
+			if typ == "" {
+				typ = l.p.astLocalVarType(l.curFuncName, name)
+			}
+		}
+		return typ != "" && ty.StripOptionRaw(typ) == "char"
+	case *IndexExpression:
+		if elem := l.p.inferIndexElemType(x); elem != "" {
+			return ty.StripOptionRaw(elem) == "char"
+		}
+		return false
+	case *DotExpression:
+		if ft := l.p.astFieldAccessType(l.curFuncName, x); ft != "" {
+			return ty.StripOptionRaw(ft) == "char"
+		}
+		return false
+	case *CallExpression:
+		if rt := l.p.returnTypeFromCallExpr(x); rt != "" {
+			return ty.StripOptionRaw(rt) == "char"
+		}
+		return false
+	case *CastExpression:
+		return x.Type != nil && typeString(x.Type) == "char"
+	case *PrefixExpression:
+		return l.charOperandType(x.Right)
+	case *InfixExpression:
+		return isOptionArithOperator(x.Operator) &&
+			(l.charOperandType(x.Left) || l.charOperandType(x.Right))
+	}
+	return false
+}
+
 // infixOptionElemType 回報算術 Infix 在 ?= 語境下應產生的 option payload 型別：
-// 任一側是浮點 ⇒ f64/f32（非有限檢查），兩側皆非浮點 ⇒ i64（溢位檢查）。
+// 任一側是浮點 ⇒ f64/f32（非有限檢查），任一側是 char ⇒ char（碼點範圍檢查），
+// 其餘 ⇒ i64（溢位檢查）。
 // 位元/比較/邏輯運算子不是 option，但它們不會走到 ?= 的算術 payload 分支
 // （rhsDefinitelyNonOption / infixMayOverflow 已擋），在此回 i64 不影響行為。
 //
@@ -3665,6 +3724,9 @@ func (l *lowerer) infixOptionElemType(v *InfixExpression) string {
 	lt, okL := l.floatOperandType(v.Left)
 	rt, okR := l.floatOperandType(v.Right)
 	if !okL && !okR {
+		if l.charOperandType(v.Left) || l.charOperandType(v.Right) {
+			return "char"
+		}
 		return "i64"
 	}
 	if lt == "f64" || rt == "f64" {

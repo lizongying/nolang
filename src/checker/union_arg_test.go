@@ -169,3 +169,72 @@ print(f(bigint.zero()))
 		})
 	}
 }
+
+// TestUnionArgRejectsCharForNum pins the r24 ruling:
+//   - `s[i] - 0` stays char (never widens to i64);
+//   - `num.abs(d)` with d:char must be rejected (char is not a num member);
+//   - `char.to-i64()` is the explicit conversion that makes `num.abs` legal.
+func TestUnionArgRejectsCharForNum(t *testing.T) {
+	if StdSigKey == "" {
+		t.Skip("std signature tables not baked; run via `make test`")
+	}
+	bad := `need-adjacent = (s str) (out bool, e ?no) {
+    i = 0
+    (i + 1 < s.len-bytes()) {
+        a ?= s[i] - 0
+        j ?= i + 1
+        b ?= s[j] - 0
+        d ?= a - b
+        ad = num.abs(d)
+        ad > 2 -> out = true
+        i ?= i + 1
+    }
+}
+`
+	n, msgs := countTraceIDErrors(t, bad, "unionarg")
+	if n != 1 {
+		t.Fatalf("expected 1 unionarg error for num.abs(char), got %d: %v", n, msgs)
+	}
+	for _, want := range []string{"char", "num", "to-i64"} {
+		if !strings.Contains(msgs[0], want) {
+			t.Errorf("unionarg message should mention %q, got %q", want, msgs[0])
+		}
+	}
+
+	good := `need-adjacent = (s str) (out bool, e ?no) {
+    i = 0
+    (i + 1 < s.len-bytes()) {
+        a ?= s[i] - 0
+        j ?= i + 1
+        b ?= s[j] - 0
+        ai = a.to-i64()
+        bi = b.to-i64()
+        d ?= ai - bi
+        ad = num.abs(d)
+        ad > 2 -> out = true
+        i ?= i + 1
+    }
+}
+`
+	if n, msgs := countTraceIDErrors(t, good, "unionarg"); n != 0 {
+		t.Fatalf("expected no unionarg after char.to-i64(), got %d: %v", n, msgs)
+	}
+}
+
+// TestUnionArgShadowedAliasNotFlagged pins the guard against a local variable
+// shadowing a union alias name (e.g. `big http2.frame` + `big.serialize(buf, 0)`
+// in test-std/src/http2.no, or `big str` + `big.eq('x', 1)`): that is a method
+// call on the local value, not a union function with an explicit self argument.
+func TestUnionArgShadowedAliasNotFlagged(t *testing.T) {
+	if StdSigKey == "" {
+		t.Skip("std signature tables not baked; run via `make test`")
+	}
+	src := `f = () {
+    big str = 'abc'
+    yes = big.eq('a', 1)
+}
+`
+	if n, msgs := countTraceIDErrors(t, src, "unionarg"); n != 0 {
+		t.Fatalf("expected no unionarg when local shadows union alias, got %d: %v", n, msgs)
+	}
+}

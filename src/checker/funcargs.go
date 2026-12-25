@@ -1058,6 +1058,23 @@ func checkCallArgsInStmtWithResultParams(stmt parser.Statement, sigs map[string]
 		if s.Name != nil && s.Type != nil {
 			varTypes[s.Name.Value] = declTypeOfRaw(view, s, s.Type.String())
 		}
+	case *parser.UnwrapAssignStatement:
+		// `?=` 是糖節點，checker 階段仍以 UnwrapAssignStatement 存在（H0 才降成
+		// 基礎 HIR）。右式是 option 運算，目標變數的型別是右式的 payload 型別；
+		// 不登記的話，後續 `num.abs(d)` 這類 union 實參守衛就看不到 `d: char`
+		// （即使 Sem.FuncVarTypes 已記下 d:char），從而在完整程式裡漏報 unionarg。
+		var results []ValidateResult
+		if s.Value != nil {
+			results = append(results, checkCallArgsInExpr(s.Value, sigs, varTypes, structFields, true, view)...)
+			if s.Name != nil && !resultParamNames[s.Name.Value] {
+				if _, exists := varTypes[s.Name.Value]; !exists {
+					if inferred := inferExprType(s.Value, varTypes, nil, ""); inferred != "" {
+						varTypes[s.Name.Value] = ty.StripOptionRaw(inferred)
+					}
+				}
+			}
+		}
+		return results
 	case *parser.MultiAssignStatement:
 		var results []ValidateResult
 		if s.Value != nil {
@@ -2821,6 +2838,10 @@ func checkCallArgsInExpr(expr parser.Expression, sigs map[string]*funcSig, varTy
 	switch e := expr.(type) {
 	case *parser.CallExpression:
 		var results []ValidateResult
+		// Union methods called in function form (`num.abs(d)`, `int.div(a, b)`):
+		// arg 1 is the explicit self receiver and must belong to the union's
+		// member set (char is not a num — convert with char.to-i64()).
+		results = append(results, checkUnionMethodSelfArg(e, varTypes, structFields)...)
 		if ident, ok := e.Function.(*parser.Identifier); ok {
 			// Skip type checking for built-in option constructors err(x) and ok(x).
 			// These are language keywords that accept any type (str for error

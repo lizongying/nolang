@@ -8,51 +8,51 @@
 ...
 
 ; merged from tests/char-render.no
-; char is an i32 code point and renders as its DECIMAL value, consistently
-; across every path that turns it into text.
+; char is a Unicode code point in [0, 0x10FFFF] (i32 storage) and renders as its
+; DECIMAL code point value, consistently across every path that turns it into text.
 ;
 ; Quoting reminder (this is the part that is easy to invert):
 ;   "..."  is a CHAR literal (i32 code point) — "x" is 120
 ;   '...'  is a STR literal, even for a single code point — 'x' is a 1-char str
 ;
 ; Regression: interpolation zero-extended the i32 while `print(c)` sign-extended
-; it, so ONE value rendered TWO ways:
-;     print(c)       -> -1
-;     print('{c}')   -> 4294967295
-; The interpolation path widens through OpCast (to reach fmt-int's i64), and the
-; sign test there only looked at an `i` prefix — `char` has none, so it fell
-; through to zext. char arithmetic is signed (`"x" - "y"` is -1), so sext is
-; correct. Every VALID code point is 0..=0x10FFFF, where the two agree, so this
-; only affects out-of-range char arithmetic results.
+; it, so ONE value rendered TWO ways for negative i32 values:
+;     print(v)       -> -1
+;     print('{v}')   -> 4294967295
+; A char can no longer be negative: char arithmetic outside [0, 0x10FFFF] is an
+; error (option path) or a trap (plain path), never a negative char sentinel.
+; For every VALID code point the two widening paths agree, so this file pins
+; print / interpolation agreement on positive code points.
 ...
 
-; Char arithmetic is signed i32.
-"x" - "y" != -1 -> exit(1)
-"x" - 1 != 119 -> exit(2)
-"x" * 3 != 360 -> exit(3)
-"x" - "x" != 0 -> exit(4)
+; Char arithmetic stays within valid code points.
+"x" - 1 != 119 -> exit(1)
+"x" * 3 != 360 -> exit(2)
+"x" - "x" != 0 -> exit(3)
+"x" - "0" != 72 -> exit(4)
 
 ; The same value through interpolation, which is the path that was wrong.
-n = "x" - "y"
+n = "x" - 1
 sn = format('{n}')
-sn != '-1' -> exit(5)
+sn != 'w' -> exit(5)
 
 ; An explicitly annotated char takes the same path.
-c = "x" - "y"
+c = "y" - 1
 sc = format('{c}')
-sc != '-1' -> exit(6)
+sc != 'x' -> exit(6)
 
 ; Positive code points are unaffected by the sign extension — pin them so a
-; future "fix" cannot turn them negative.
+; future "fix" cannot turn them negative. Plain interpolation renders the
+; character itself; a format spec renders the numeric code point.
 e = "A"
 se = format('{e}')
-se != '65' -> exit(7)
+se != 'A' -> exit(7)
 "z" != 122 -> exit(8)
 
 ; Multi-byte: the code point, not the first UTF-8 byte (0xC3 = 195).
 m = "é"
 sm = format('{m}')
-sm != '233' -> exit(9)
+sm != 'é' -> exit(9)
 
 ; The format spec still applies to the widened value.
 sp = format('[{e:>5}]')

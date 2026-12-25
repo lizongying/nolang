@@ -332,6 +332,19 @@ entry:
   unreachable
 }
 
+@nolang_char_msg_range = private unnamed_addr constant [59 x i8] c"nolang: char arithmetic result out of range (0..0x10FFFF)\0A\00"
+
+; char is a non-negative Unicode code point (0..0x10FFFF). A plain char
+; arithmetic result outside that range (e.g. a - b with a < b) is a runtime
+; error — never a negative char or a wrapped/clamped sentinel.
+define void @nolang_char_panic() {
+entry:
+  %p = getelementptr inbounds [59 x i8], [59 x i8]* @nolang_char_msg_range, i64 0, i64 0
+  %n = call i64 @nolang_write(i32 2, i8* %p, i64 58)
+  call void @llvm.trap()
+  unreachable
+}
+
 define i8* @nolang_chan_new(i64 %elemsize, i64 %capin) {
 entry:
   %raw = call i8* @nolang_rc_alloc(i64 56)

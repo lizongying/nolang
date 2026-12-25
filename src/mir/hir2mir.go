@@ -2964,7 +2964,7 @@ func (l *lowerer) isNumericValue(v ValueID) bool {
 		return true
 	}
 	if ty := l.mod.Type(l.valueTypeOf(v)); ty != nil {
-		return ty.Kind == KindInt || ty.Kind == KindFloat
+		return ty.Kind == KindInt || ty.Kind == KindChar || ty.Kind == KindFloat
 	}
 	return false
 }
@@ -9976,8 +9976,8 @@ func comptimeEnabled() bool {
 // byte/i8/u16/.../char; guarded=false for the i64 family and unknown types —
 // those fold in the i64 domain where no wrap occurs. NOTE: char's "range"
 // [0, 0x10FFFF] is a valid-code-point guard, NOT a wrap guard — char folds
-// that land outside must emit the sentinel -1, not refuse to fold (see
-// evalInfix / comptimeFold callers).
+// that land outside must refuse to fold (and let the runtime option path
+// report err), not emit the old -1 sentinel (see evalInfix).
 func narrowIntRange(raw string) (lo, hi int64, guarded bool) {
 	switch raw {
 	case "byte", "u8":
@@ -10638,12 +10638,11 @@ func (l *lowerer) evalInfix(op string, lv, rv comptimeVal, n *hir.Node) (comptim
 		// that can leave the narrow range are guarded: & | ^ of in-range
 		// operands stay in range, and / % cannot exceed the dividend's range.
 		//
-		// char is the exception: its "range" guard [0, 0x10FFFF] is a
-		// valid-code-point check, not an overflow guard. When the folded
-		// char result lands outside, we FOLD it to the sentinel -1 instead of
-		// refusing to fold (char arithmetic never produces an option — the
-		// runtime path also clamps to -1, so folding early is semantically
-		// identical and more efficient).
+		// char is a valid-code-point type in [0, 0x10FFFF]: a negative or
+		// too-large result is an ERROR (err on the option path), never a
+		// sentinel value. Refuse to fold out-of-range char arithmetic so the
+		// runtime option check reports err instead of materialising an invalid
+		// char constant.
 		var lo, hi int64
 		guarded := false
 		isChar := resKind == cvChar
@@ -10656,10 +10655,6 @@ func (l *lowerer) evalInfix(op string, lv, rv comptimeVal, n *hir.Node) (comptim
 		}
 		fold := func(v int64) (comptimeVal, bool) {
 			if guarded && (v < lo || v > hi) {
-				if isChar {
-					// char out-of-range → sentinel -1 (compile-time fold)
-					return comptimeVal{kind: cvChar, i: -1}, true
-				}
 				return comptimeVal{}, false
 			}
 			return comptimeVal{kind: resKind, i: v}, true
