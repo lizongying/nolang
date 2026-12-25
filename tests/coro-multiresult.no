@@ -1,0 +1,60 @@
+; coro-multiresult.no — 多结果异步调用（`a, b = f()` 的协程形态）
+;
+; 回歸：M1 的 async ABI 只支持單顯式結果，超過就要求「打包成 struct」。
+; 現在任務結果區用 asyncResLayout 的 16-byte 對齊槽存放每個顯式結果：
+;   - `run` 端算一次布局，coroutine prologue 把每個結果參數綁到對應槽；
+;   - `await` 依同一布局把每個結果讀回呼叫方槽位；
+;   - 自由函式與方法（self 由 self_ptr 借用）都支援；str 等 owned 結果可轉移。
+
+# test/runner
+
+GA = 0
+GB = false
+GS = ''
+MA = 0
+MS = ''
+
+tri = () (a i64, b bool, s str) {
+    async-yield()
+    a = 3
+    b = true
+    s = 'tri'
+}
+
+box {
+    n i64
+}
+
+box.two = (k i64) (self, a i64, s str) {
+    async-yield()
+    .n = k
+    a = k
+    s = 'meth'
+}
+
+w = () {
+    a, b, s = tri()
+    GA = a
+    GB = b
+    GS = s
+
+    bx box
+    bx.n = 0
+    ma, ms = bx.two(9)
+    MA = ma
+    MS = ms
+    runner.eq(bx.n, 9, 'multiresult: 方法 receiver 就地更新')
+}
+
+run = () {
+    awy {
+        co w()
+    }
+    runner.eq(GA, 3, 'multiresult: 自由函式 i64 結果')
+    runner.is-true(GB, 'multiresult: 自由函式 bool 結果')
+    runner.is-true(GS == 'tri', 'multiresult: 自由函式 str 結果')
+    runner.eq(MA, 9, 'multiresult: 方法 i64 結果')
+    runner.is-true(MS == 'meth', 'multiresult: 方法 str 結果')
+}
+
+run()

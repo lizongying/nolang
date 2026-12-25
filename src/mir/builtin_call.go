@@ -1470,9 +1470,9 @@ func (c *codegen) emitBuiltinAsyncSetTimeout(inst *Inst) error {
 	oldDl := c.treg("asto.old")
 	c.sb.WriteString(fmt.Sprintf("  %s = load i64, i64* %s\n", oldDl, gep))
 	hasOld := c.treg("asto.hasold")
-	c.sb.WriteString(fmt.Sprintf("  %s = icmp ne i64 %s, i64 0\n", hasOld, oldDl))
+	c.sb.WriteString(fmt.Sprintf("  %s = icmp ne i64 %s, 0\n", hasOld, oldDl))
 	hasNew := c.treg("asto.hasnew")
-	c.sb.WriteString(fmt.Sprintf("  %s = icmp ne i64 %s, i64 0\n", hasNew, dl))
+	c.sb.WriteString(fmt.Sprintf("  %s = icmp ne i64 %s, 0\n", hasNew, dl))
 	both := c.treg("asto.both")
 	c.sb.WriteString(fmt.Sprintf("  %s = and i1 %s, %s\n", both, hasOld, hasNew))
 	earlier := c.treg("asto.earlier")
@@ -1615,8 +1615,8 @@ func (c *codegen) emitBuiltinAsyncYield(inst *Inst) error {
 // drains the ready queue and retires exactly one reference per recorded handle.
 // The declarations below are emitted once by emitAsyncScheduler.
 const (
-	joinMaxFrames  = 64  // max nested join sets
-	joinMaxHandles = 256 // max deferred spawns per group
+	joinMaxFrames  = 64   // max nested join sets
+	joinMaxHandles = 1024 // max deferred spawns per group
 	// %joinframe = { i8* prev, i32 n, i32 depth, [joinMaxHandles x i64] }:
 	// 8 + 4 + 4 padding/fields, then the handle array.
 	joinFrameBytes = 16 + joinMaxHandles*8

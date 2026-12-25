@@ -782,6 +782,18 @@ func (p *Parser) indexBaseContainerRaw(idx *IndexExpression) string {
 func (p *Parser) inferIndexElemType(idx *IndexExpression) string {
 	raw := p.indexBaseContainerRaw(idx)
 	if raw == "" {
+		// 直接索引函式回傳容器（`v ?= make-slice()[0]`）：indexBaseContainerRaw
+		// 只認區域變數 / 欄位基底，查不到呼叫基底的回傳型別。讀側 `?=` 降糖
+		// 仍需要元素型別才能把 `__unwrap_N` 標成 `?T`、預宣告局部目標 `v`、
+		// 並讓 nil/err 傳播臂生效；缺了它時 __unwrap_N 退化為裸 T、match
+		// 條件被折成常量 false、`v = it` 下落空，後續 `out = v` 讀到 0。
+		if call, ok := unwrapLowerExpr(idx.Left).(*CallExpression); ok {
+			if cr := p.returnTypeFromCallExpr(call); cr != "" {
+				raw = ty.StripOptionRaw(cr)
+			}
+		}
+	}
+	if raw == "" {
 		return ""
 	}
 	return containerElemType(raw)

@@ -282,6 +282,126 @@ t-i64-gt = () {
     runner.is-false(yes3, '5.gt(5) == false')
 }
 
+; 大切片（n=200，走 O(n log n) 歸併路徑）升／降冪與穩定性
+t-slice-sort-large = () (e ?no) {
+    v []i64 = with-cap(0)
+    i = 0
+    (i < 200) {
+        x = i * 7919 % 10007: {
+            ok -> it
+
+            -> _
+        }
+        v.push(x)
+        i ?= i + 1
+    }
+    v.asc()
+    ok = true
+    i = 1
+    (i < 200) {
+        j = i - 1
+        p ?= v[j]
+        c ?= v[i]
+        p > c -> {
+            ok = false
+        }
+        i ?= i + 1
+    }
+    runner.is-true(ok, 'sort-large asc ordered')
+    first ?= v[0]
+    last ?= v[199]
+    runner.eq(first, 0, 'sort-large asc [0] == 0')
+    runner.eq(last, 9978, 'sort-large asc [199] == 9978')
+    v.desc()
+    ok = true
+    i = 1
+    (i < 200) {
+        j = i - 1
+        p ?= v[j]
+        c ?= v[i]
+        p < c -> {
+            ok = false
+        }
+        i ?= i + 1
+    }
+    runner.is-true(ok, 'sort-large desc ordered')
+    d-first ?= v[0]
+    runner.eq(d-first, 9978, 'sort-large desc [0] == 9978')
+}
+
+; 相等鍵跨歸併段時保持原有順序
+t-slice-sort-stable = () (e ?no) {
+    v []i64 = with-cap(0)
+    i = 0
+    (i < 128) {
+        k = i % 7
+        x = k * 10 + i: {
+            ok -> it
+
+            -> _
+        }
+        v.push(x)
+        i ?= i + 1
+    }
+    v.asc()
+    ok = true
+    i = 1
+    (i < 128) {
+        j = i - 1
+        p ?= v[j]
+        c ?= v[i]
+        pk = p / 10
+        ck = c / 10
+        ps = p % 10
+        cs = c % 10
+        pk == ck -> {
+            ps > cs -> {
+                ok = false
+            }
+        }
+        pk > ck -> {
+            ok = false
+        }
+        i ?= i + 1
+    }
+    runner.is-true(ok, 'sort-stable equal keys keep order')
+}
+
+; 固定陣列堆排序（含重複元素的下沉終止）
+t-array-sort-heap-dups = () {
+    a = [3, 1, 4, 1, 5]
+    a.asc()
+    a-0 = a[0]: {
+        ok -> it
+
+        -> _
+    }
+
+    runner.eq(a-0, 1, 'array heap-asc [0] == 1')
+    a-4 = a[4]: {
+        ok -> it
+
+        -> _
+    }
+
+    runner.eq(a-4, 5, 'array heap-asc [4] == 5')
+    a.desc()
+    d-0 = a[0]: {
+        ok -> it
+
+        -> _
+    }
+
+    runner.eq(d-0, 5, 'array heap-desc [0] == 5')
+    d-4 = a[4]: {
+        ok -> it
+
+        -> _
+    }
+
+    runner.eq(d-4, 1, 'array heap-desc [4] == 1')
+}
+
 ; 執行
 ...
 
@@ -293,6 +413,9 @@ p5, f5 = runner.test('sort.slice-duplicates', t-slice-sort-duplicates)
 p6, f6 = runner.test('sort.array-asc', t-array-sort-asc)
 p7, f7 = runner.test('sort.array-desc', t-array-sort-desc)
 p8, f8 = runner.test('sort.i64-gt', t-i64-gt)
+p9, f9 = runner.test('sort.slice-large', t-slice-sort-large)
+p10, f10 = runner.test('sort.slice-stable', t-slice-sort-stable)
+p11, f11 = runner.test('sort.array-heap-dups', t-array-sort-heap-dups)
 
 total = runner.summary()
 f = runner.failed-count()

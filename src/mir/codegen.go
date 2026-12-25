@@ -4410,7 +4410,7 @@ func (c *codegen) emitPrelude() {
 ; One join-set frame: prev link, handle count, nesting depth, handle array.
 ; 16 + joinMaxHandles*8 bytes, allocated with @nolang_rc_alloc and freed with
 ; @nolang_free. The fixed array preserves the old per-group spawn cap.
-%joinframe = type { i8*, i32, i32, [256 x i64] }
+%joinframe = type { i8*, i32, i32, [1024 x i64] }
 
 ; R-tier block header (NOLANG-OWNERSHIP-MODEL.md §3.4).
 ;
@@ -19589,9 +19589,12 @@ func (c *codegen) emitThreadRun(f *Function, inst *Inst) error {
 	}
 	cf := c.mod.Func(cid)
 	targetName := c.fname[cid]
-	argsI8, argTypes, argKinds, resLT, err := c.packAsyncArgs(f, inst, cid, cf, targetName)
+	argsI8, argTypes, argKinds, resLT, resLTs, err := c.packAsyncArgs(f, inst, cid, cf, targetName)
 	if err != nil {
 		return err
+	}
+	if len(resLTs) > 1 {
+		return c.failAbort(inst, codegenTraceID, "th multi-result callee %s is not supported; bundle the results into one struct", cf.Name)
 	}
 	wrapperName := c.threadWrapperFor(calleeName, targetName, argTypes, argKinds, resLT)
 
@@ -19718,7 +19721,7 @@ func (c *codegen) emitSpawnDepthCheck() string {
 // target MIR function with the arg/result pointers packed in the args struct,
 // then marks the task done. argTypes are the callee's non-result (input)
 // parameter LLVM types in order; resLT is the single result type.
-func (c *codegen) asyncWrapperFor(calleeName, targetName string, argTypes []string, argKinds []string, resLT string, isMethod bool, selfLT string, hasResult bool) string {
+func (c *codegen) asyncWrapperFor(calleeName, targetName string, argTypes []string, argKinds []string, resLT string, resLTs []string, isMethod bool, selfLT string, hasResult bool) string {
 	if w, ok := c.asyncWrappers[calleeName]; ok {
 		return w
 	}
@@ -19763,7 +19766,9 @@ func (c *codegen) asyncWrapperFor(calleeName, targetName string, argTypes []stri
 	if hasResult {
 		fmt.Fprintf(&b, "\t%%result.ptr.gep = getelementptr inbounds %s, %s* %%args.typed, i32 0, i32 0\n", argsTypeStr, argsTypeStr)
 		b.WriteString("\t%result.ptr = load i8*, i8** %result.ptr.gep\n")
-		fmt.Fprintf(&b, "\t%%result.typed = bitcast i8* %%result.ptr to %s*\n", resLT)
+		if len(resLTs) <= 1 {
+			fmt.Fprintf(&b, "\t%%result.typed = bitcast i8* %%result.ptr to %s*\n", resLT)
+		}
 	}
 	var callArgs []string
 	// Method self: a borrowed out-pointer carried in task.self_ptr (field 12).
@@ -19791,7 +19796,16 @@ func (c *codegen) asyncWrapperFor(calleeName, targetName string, argTypes []stri
 		}
 	}
 	if hasResult {
-		callArgs = append(callArgs, fmt.Sprintf("%s* %%result.typed", resLT))
+		if len(resLTs) > 1 {
+			offs, _ := c.asyncResLayout(resLTs)
+			for i, lt := range resLTs {
+				fmt.Fprintf(&b, "\t%%result.rp.%d = getelementptr i8, i8* %%result.ptr, i64 %d\n", i, offs[i])
+				fmt.Fprintf(&b, "\t%%result.rt.%d = bitcast i8* %%result.rp.%d to %s*\n", i, i, lt)
+				callArgs = append(callArgs, fmt.Sprintf("%s* %%result.rt.%d", lt, i))
+			}
+		} else {
+			callArgs = append(callArgs, fmt.Sprintf("%s* %%result.typed", resLT))
+		}
 	}
 	fmt.Fprintf(&b, "\tcall void @%s(%s)\n", targetName, strings.Join(callArgs, ", "))
 	b.WriteString("\tstore i1 true, i1* %done.gep\n")
@@ -20067,11 +20081,86 @@ func (c *codegen) asyncArgKinds(fid FuncID, cf *Function) ([]string, []TypeID, [
 	return kinds, elems, keys
 }
 
+// emitInheritDeadline stores the SPAWNER's deadline (absolute ms, 0 = none)
+// into a fresh task's field 11. `#{timeout}` is set on the co statement, but
+// the colorless rewrite turns every suspendable call inside that task into its
+// own spawned task (run + await); without inheritance `cancelled()` inside the
+// nested task reads 0 and the timeout never fires. Both task emitters
+// (non-coroutine and coroutine) call this, then `__set-timeout` takes the MIN
+// of inherited and requested when the spawn itself carries a timeout.
+func (c *codegen) emitInheritDeadline(taskT, dlSlot string) {
+	c.loadSeq++
+	cur := fmt.Sprintf("%%arun.dlcur.%d", c.loadSeq)
+	fmt.Fprintf(c.sb, "  %s = load i8*, i8** @nolang_current_task\n", cur)
+	c.loadSeq++
+	isNull := fmt.Sprintf("%%arun.dlnull.%d", c.loadSeq)
+	fmt.Fprintf(c.sb, "  %s = icmp eq i8* %s, null\n", isNull, cur)
+	copyL := c.label("arun.dlcopy")
+	zeroL := c.label("arun.dlzero")
+	joinL := c.label("arun.dljoin")
+	fmt.Fprintf(c.sb, "  br i1 %s, label %%%s, label %%%s\n", isNull, zeroL, copyL)
+	fmt.Fprintf(c.sb, "%s:\n", copyL)
+	c.loadSeq++
+	cast := fmt.Sprintf("%%arun.dlcast.%d", c.loadSeq)
+	fmt.Fprintf(c.sb, "  %s = bitcast i8* %s to %%task*\n", cast, cur)
+	c.loadSeq++
+	gep := fmt.Sprintf("%%arun.dlgep.%d", c.loadSeq)
+	fmt.Fprintf(c.sb, "  %s = getelementptr inbounds %%task, %%task* %s, i32 0, i32 11\n", gep, cast)
+	c.loadSeq++
+	val := fmt.Sprintf("%%arun.dlval.%d", c.loadSeq)
+	fmt.Fprintf(c.sb, "  %s = load i64, i64* %s\n", val, gep)
+	fmt.Fprintf(c.sb, "  br label %%%s\n", joinL)
+	fmt.Fprintf(c.sb, "%s:\n", zeroL)
+	fmt.Fprintf(c.sb, "  br label %%%s\n", joinL)
+	fmt.Fprintf(c.sb, "%s:\n", joinL)
+	c.loadSeq++
+	final := fmt.Sprintf("%%arun.dlfinal.%d", c.loadSeq)
+	fmt.Fprintf(c.sb, "  %s = phi i64 [ %s, %%%s ], [ 0, %%%s ]\n", final, val, copyL, zeroL)
+	fmt.Fprintf(c.sb, "  store i64 %s, i64* %s\n", final, dlSlot)
+}
+
 // packAsyncArgs builds the heap args struct shared by OpRun (co) and OpThreadRun
 // (th): { result_ptr, arg0_ptr, ... }, with each argument deep-copied into its
 // own heap buffer at the spawn boundary. Both wrappers consume this exact layout,
 // so the ownership protocol (moved / retained / copied) lives in ONE place.
-func (c *codegen) packAsyncArgs(f *Function, inst *Inst, cid FuncID, cf *Function, targetName string) (string, []string, []string, string, error) {
+// asyncResLTs returns the LLVM types of a callee's EXPLICIT results (a
+// method's implicit `self` is excluded: it is written through self_ptr).
+func (c *codegen) asyncResLTs(cid FuncID, cf *Function) []string {
+	isMethod := cf.IsMethod && len(cf.ResultParams) > 0
+	skip := 0
+	if isMethod {
+		skip = 1
+	}
+	var out []string
+	for i, rp := range cf.ResultParams {
+		if i < skip {
+			continue
+		}
+		lt, _ := c.ptypeIn(cid, rp)
+		out = append(out, lt)
+	}
+	return out
+}
+
+// asyncResLayout places each multi-result value at a 16-byte aligned offset in
+// one heap block. The same layout is used by the wrapper (writes), the
+// synchronous await and the coroutine await (reads).
+func (c *codegen) asyncResLayout(lts []string) ([]int64, int64) {
+	offs := make([]int64, 0, len(lts))
+	var off int64
+	for _, lt := range lts {
+		off = (off + 15) &^ 15
+		offs = append(offs, off)
+		sz := c.mallocBytesFor(lt)
+		if sz < 8 {
+			sz = 8
+		}
+		off += sz
+	}
+	return offs, (off + 15) &^ 15
+}
+
+func (c *codegen) packAsyncArgs(f *Function, inst *Inst, cid FuncID, cf *Function, targetName string) (string, []string, []string, string, []string, error) {
 	isResult := map[ValueID]bool{}
 	for _, rp := range cf.ResultParams {
 		isResult[rp] = true
@@ -20097,17 +20186,18 @@ func (c *codegen) packAsyncArgs(f *Function, inst *Inst, cid FuncID, cf *Functio
 	// call's result is the first EXPLICIT result (ResultParams[1]); self is not
 	// returned. resultTypeOfCallee already skips self for the same reason.
 	isMethod := cf.IsMethod && len(cf.ResultParams) > 0
+	resLTs := c.asyncResLTs(cid, cf)
 	resLT := "i64"
-	if isMethod {
-		if len(cf.ResultParams) > 2 {
-			return "", nil, nil, "", c.failAbort(inst, codegenTraceID,
-				"async method %s has %d explicit results; bundle them into one struct", cf.Name, len(cf.ResultParams)-1)
-		}
-		if len(cf.ResultParams) == 2 {
-			resLT, _ = c.ptypeIn(cid, cf.ResultParams[1])
-		}
-	} else if len(cf.ResultParams) > 0 {
-		resLT, _ = c.ptypeIn(cid, cf.ResultParams[0])
+	switch len(resLTs) {
+	case 0:
+		// no explicit result: the wrapper still needs a pointer; i64 is the
+		// historical placeholder and nothing reads it.
+	case 1:
+		resLT = resLTs[0]
+	default:
+		// MULTI-RESULT: one heap block, each result at a 16-byte aligned
+		// offset (asyncResLayout). resLT stays empty to mark the layout mode.
+		resLT = ""
 	}
 	// wrapperName is chosen by the caller (co: async_wrapper, th: thread_wrapper).
 
@@ -20124,11 +20214,30 @@ func (c *codegen) packAsyncArgs(f *Function, inst *Inst, cid FuncID, cf *Functio
 	// 1. result buffer (heap), zero-initialized so an owned payload slot is valid.
 	c.loadSeq++
 	resBuf := fmt.Sprintf("%%arun.resbuf.%d", c.loadSeq)
-	fmt.Fprintf(c.sb, "  %s = call i8* @nolang_rc_alloc(i64 %d)\n", resBuf, c.mallocBytesFor(resLT))
-	c.loadSeq++
-	resBufT := fmt.Sprintf("%%arun.resbuf.t.%d", c.loadSeq)
-	fmt.Fprintf(c.sb, "  %s = bitcast i8* %s to %s*\n", resBufT, resBuf, resLT)
-	fmt.Fprintf(c.sb, "  store %s zeroinitializer, %s* %s\n", resLT, resLT, resBufT)
+	resI8 := ""
+	if len(resLTs) > 1 {
+		offs, total := c.asyncResLayout(resLTs)
+		fmt.Fprintf(c.sb, "  %s = call i8* @nolang_rc_alloc(i64 %d)\n", resBuf, total)
+		for i, lt := range resLTs {
+			c.loadSeq++
+			rp := fmt.Sprintf("%%arun.resp.%d", c.loadSeq)
+			fmt.Fprintf(c.sb, "  %s = getelementptr i8, i8* %s, i64 %d\n", rp, resBuf, offs[i])
+			c.loadSeq++
+			rt := fmt.Sprintf("%%arun.rest.%d", c.loadSeq)
+			fmt.Fprintf(c.sb, "  %s = bitcast i8* %s to %s*\n", rt, rp, lt)
+			fmt.Fprintf(c.sb, "  store %s zeroinitializer, %s* %s\n", lt, lt, rt)
+		}
+		resI8 = resBuf
+	} else {
+		fmt.Fprintf(c.sb, "  %s = call i8* @nolang_rc_alloc(i64 %d)\n", resBuf, c.mallocBytesFor(resLT))
+		c.loadSeq++
+		resBufT := fmt.Sprintf("%%arun.resbuf.t.%d", c.loadSeq)
+		fmt.Fprintf(c.sb, "  %s = bitcast i8* %s to %s*\n", resBufT, resBuf, resLT)
+		fmt.Fprintf(c.sb, "  store %s zeroinitializer, %s* %s\n", resLT, resLT, resBufT)
+		c.loadSeq++
+		resI8 = fmt.Sprintf("%%arun.resi8.%d", c.loadSeq)
+		fmt.Fprintf(c.sb, "  %s = bitcast %s* %s to i8*\n", resI8, resLT, resBufT)
+	}
 
 	// 2. args struct (heap): { i8*, i8*, ... }
 	c.loadSeq++
@@ -20139,9 +20248,6 @@ func (c *codegen) packAsyncArgs(f *Function, inst *Inst, cid FuncID, cf *Functio
 	fmt.Fprintf(c.sb, "  %s = bitcast i8* %s to %s*\n", argsStructT, argsStruct, argsTypeStr)
 
 	// field 0 = result buffer (as i8*)
-	c.loadSeq++
-	resI8 := fmt.Sprintf("%%arun.resi8.%d", c.loadSeq)
-	fmt.Fprintf(c.sb, "  %s = bitcast %s* %s to i8*\n", resI8, resLT, resBufT)
 	c.loadSeq++
 	f0 := fmt.Sprintf("%%arun.f0.%d", c.loadSeq)
 	fmt.Fprintf(c.sb, "  %s = getelementptr inbounds %s, %s* %s, i32 0, i32 0\n", f0, argsTypeStr, argsTypeStr, argsStructT)
@@ -20178,7 +20284,7 @@ func (c *codegen) packAsyncArgs(f *Function, inst *Inst, cid FuncID, cf *Functio
 		// only trace. The known producer is a spawn argument whose identifier
 		// bound to nothing (see parser.parseChanLoopBody's bare-arm note).
 		if alt == "void" {
-			return "", nil, nil, "", c.failAbort(inst, codegenTraceID, "OpRun: argument %d of %s lowered to void in func %s", i, targetName, f.Name)
+			return "", nil, nil, "", nil, c.failAbort(inst, codegenTraceID, "OpRun: argument %d of %s lowered to void in func %s", i, targetName, f.Name)
 		}
 		// SPAWN-BOUNDARY DEEP COPY. The argbuf below is a bitwise copy of the
 		// descriptor, so an argument that still aliases the caller's binding
@@ -20303,7 +20409,7 @@ func (c *codegen) packAsyncArgs(f *Function, inst *Inst, cid FuncID, cf *Functio
 	c.loadSeq++
 	argsI64 := fmt.Sprintf("%%arun.argsi64.%d", c.loadSeq)
 	fmt.Fprintf(c.sb, "  %s = ptrtoint i8* %s to i64\n", argsI64, argsI8)
-	return argsI8, argTypes, argKinds, resLT, nil
+	return argsI8, argTypes, argKinds, resLT, resLTs, nil
 }
 
 // emitAsyncRun emits caller code for OpRun: it resolves the `-async` callee,
@@ -20330,7 +20436,7 @@ func (c *codegen) emitAsyncRun(f *Function, inst *Inst) error {
 		return c.emitCoroRun(f, inst, cid, cf)
 	}
 
-	argsI8, argTypes, argKinds, resLT, err := c.packAsyncArgs(f, inst, cid, cf, targetName)
+	argsI8, argTypes, argKinds, resLT, resLTs, err := c.packAsyncArgs(f, inst, cid, cf, targetName)
 	if err != nil {
 		return err
 	}
@@ -20358,7 +20464,7 @@ func (c *codegen) emitAsyncRun(f *Function, inst *Inst) error {
 	c.loadSeq++
 	argsI64 := fmt.Sprintf("%%arun.argsi64.%d", c.loadSeq)
 	fmt.Fprintf(c.sb, "  %s = ptrtoint i8* %s to i64\n", argsI64, argsI8)
-	wrapperName := c.asyncWrapperFor(calleeName, targetName, argTypes, argKinds, resLT, isMethod, selfLT, hasResult)
+	wrapperName := c.asyncWrapperFor(calleeName, targetName, argTypes, argKinds, resLT, resLTs, isMethod, selfLT, hasResult)
 
 	// 3. task struct (heap). 88 bytes: %task = { resume_fn, data, done,
 	// cancelled, waiters, frame, next, waitnext, depth, pad, join_top, deadline_ms }. Must stay
@@ -20443,41 +20549,7 @@ func (c *codegen) emitAsyncRun(f *Function, inst *Inst) error {
 	c.loadSeq++
 	tf11 := fmt.Sprintf("%%arun.tf11.%d", c.loadSeq)
 	fmt.Fprintf(c.sb, "  %s = getelementptr inbounds %%task, %%task* %s, i32 0, i32 11\n", tf11, taskT)
-	// Inherit the SPAWNER's deadline. `#{timeout}` is set on the co statement,
-	// but the colorless rewrite turns every suspendable call inside that task
-	// into its own spawned task (run + await), so `cancelled()` inside the
-	// nested task would read deadline 0 and the timeout would never fire —
-	// exactly the documented "嵌套任务 deadline 不继承" gap. Absolute ms, so a
-	// straight copy is right; __set-timeout below takes the MIN of the two when
-	// the spawn itself also carries a timeout.
-	c.loadSeq++
-	dlCur := fmt.Sprintf("%%arun.dlcur.%d", c.loadSeq)
-	fmt.Fprintf(c.sb, "  %s = load i8*, i8** @nolang_current_task\n", dlCur)
-	c.loadSeq++
-	dlNull := fmt.Sprintf("%%arun.dlnull.%d", c.loadSeq)
-	fmt.Fprintf(c.sb, "  %s = icmp eq i8* %s, null\n", dlNull, dlCur)
-	dlCopy := c.label("arun.dlcopy")
-	dlZero := c.label("arun.dlzero")
-	dlJoin := c.label("arun.dljoin")
-	fmt.Fprintf(c.sb, "  br i1 %s, label %%%s, label %%%s\n", dlNull, dlZero, dlCopy)
-	fmt.Fprintf(c.sb, "%s:\n", dlCopy)
-	c.loadSeq++
-	dlCast := fmt.Sprintf("%%arun.dlcast.%d", c.loadSeq)
-	fmt.Fprintf(c.sb, "  %s = bitcast i8* %s to %%task*\n", dlCast, dlCur)
-	c.loadSeq++
-	dlGep := fmt.Sprintf("%%arun.dlgep.%d", c.loadSeq)
-	fmt.Fprintf(c.sb, "  %s = getelementptr inbounds %%task, %%task* %s, i32 0, i32 11\n", dlGep, dlCast)
-	c.loadSeq++
-	dlVal := fmt.Sprintf("%%arun.dlval.%d", c.loadSeq)
-	fmt.Fprintf(c.sb, "  %s = load i64, i64* %s\n", dlVal, dlGep)
-	fmt.Fprintf(c.sb, "  br label %%%s\n", dlJoin)
-	fmt.Fprintf(c.sb, "%s:\n", dlZero)
-	fmt.Fprintf(c.sb, "  br label %%%s\n", dlJoin)
-	fmt.Fprintf(c.sb, "%s:\n", dlJoin)
-	c.loadSeq++
-	dlFinal := fmt.Sprintf("%%arun.dlfinal.%d", c.loadSeq)
-	fmt.Fprintf(c.sb, "  %s = phi i64 [ %s, %%%s ], [ 0, %%%s ]\n", dlFinal, dlVal, dlCopy, dlZero)
-	fmt.Fprintf(c.sb, "  store i64 %s, i64* %s\n", dlFinal, tf11)
+	c.emitInheritDeadline(taskT, tf11)
 	// field 12 = self_ptr: the borrowed receiver of an async METHOD call.
 	// Owned by the caller's frame; task_retire never frees it. Null for free
 	// functions.
@@ -20628,6 +20700,26 @@ func (c *codegen) emitAsyncAwait(f *Function, inst *Inst) error {
 	if slot == "" {
 		return c.failAbort(inst, codegenTraceID, "OpAwait: no slot for destination")
 	}
+	multi := len(inst.Results) > 1
+	var mLTs, mSlots []string
+	if multi {
+		for _, rv := range inst.Results {
+			lt, _ := c.ptype(rv)
+			mLTs = append(mLTs, lt)
+			mSlots = append(mSlots, c.valSlot[rv])
+		}
+	}
+	zeroAll := func() {
+		if multi {
+			for i, lt := range mLTs {
+				if i < len(mSlots) && mSlots[i] != "" {
+					fmt.Fprintf(c.sb, "  store %s zeroinitializer, %s* %s\n", lt, lt, mSlots[i])
+				}
+			}
+			return
+		}
+		fmt.Fprintf(c.sb, "  store %s zeroinitializer, %s* %s\n", resLT, resLT, slot)
+	}
 	// load handle (i64) -> %task*
 	_, hreg := c.loadVal(inst.Args[0])
 
@@ -20654,7 +20746,7 @@ func (c *codegen) emitAsyncAwait(f *Function, inst *Inst) error {
 	fmt.Fprintf(c.sb, "  br i1 %s, label %s, label %s\n", isNull, nullRef, okRef)
 	c.sb.WriteString(nullDef + ":\n")
 	c.sb.WriteString("  " + c.awaitConsumedMsg() + "\n")
-	fmt.Fprintf(c.sb, "  store %s zeroinitializer, %s* %s\n", resLT, resLT, slot)
+	zeroAll()
 	fmt.Fprintf(c.sb, "  br label %s\n", finRef)
 	c.sb.WriteString(okDef + ":\n")
 
@@ -20716,13 +20808,17 @@ func (c *codegen) emitAsyncAwait(f *Function, inst *Inst) error {
 	c.loadSeq++
 	resPtr := fmt.Sprintf("%%aawy.rp.%d", c.loadSeq)
 	fmt.Fprintf(c.sb, "  %s = load i8*, i8** %s\n", resPtr, resPtrGep)
-	c.loadSeq++
-	resTyped := fmt.Sprintf("%%aawy.resT.%d", c.loadSeq)
-	fmt.Fprintf(c.sb, "  %s = bitcast i8* %s to %s*\n", resTyped, resPtr, resLT)
-	c.loadSeq++
-	resVal := fmt.Sprintf("%%aawy.res.%d", c.loadSeq)
-	fmt.Fprintf(c.sb, "  %s = load %s, %s* %s\n", resVal, resLT, resLT, resTyped)
-	fmt.Fprintf(c.sb, "  store %s %s, %s* %s\n", resLT, resVal, resLT, slot)
+	if multi {
+		c.emitAwaitResultSlots(resPtr, mLTs, mSlots)
+	} else {
+		c.loadSeq++
+		resTyped := fmt.Sprintf("%%aawy.resT.%d", c.loadSeq)
+		fmt.Fprintf(c.sb, "  %s = bitcast i8* %s to %s*\n", resTyped, resPtr, resLT)
+		c.loadSeq++
+		resVal := fmt.Sprintf("%%aawy.res.%d", c.loadSeq)
+		fmt.Fprintf(c.sb, "  %s = load %s, %s* %s\n", resVal, resLT, resLT, resTyped)
+		fmt.Fprintf(c.sb, "  store %s %s, %s* %s\n", resLT, resVal, resLT, slot)
+	}
 
 	// RELEASE the handle's reference (correction B, NOLANG-OWNERSHIP-MODEL.md
 	// §1.3/§4.4). The %task is an R-tier block: `run` created it with rc = 1 for

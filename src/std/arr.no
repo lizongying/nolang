@@ -169,49 +169,193 @@ arr {
     val = .[0]
 }
 
-; [n]t.asc: 升序原地排序（插入排序）
+; [n]t.asc: 升序原地排序（最大堆排序，O(n log n) 时间、O(1) 额外空间）
 ; [asc](#arr.asc)
 [n]t.asc = () {
-    i <- [1..n): {
-        key = .[i]
 
-        #{overflow=wrap}
-        j = i - 1
-        (j >= 0) {
-            .[j] <= key -> break
-
-            #{overflow=wrap}
-            .[j + 1] = .[j]
+    ; 建最大堆：从最后一个非叶节点向前下沉
+    #{overflow=wrap}
+    start = n / 2 - 1
+    (start >= 0) {
+        root = start
+        !! {
 
             #{overflow=wrap}
-            j = j - 1
+            child = root * 2 + 1
+            {
+                child < n -> {
+
+                    #{overflow=wrap}
+                    right = child + 1
+                    right < n -> {
+                        .[right] > .[child] -> {
+                            child = right
+                        }
+                    }
+                    {
+                        .[child] > .[root] -> {
+                            tmp = .[root]
+                            .[root] = .[child]
+                            .[child] = tmp
+                            k = child: {
+                                ok -> it
+
+                                -> _
+                            }
+                            root = k
+                        }
+
+                        -> break
+                    }
+                }
+
+                -> break
+            }
         }
 
         #{overflow=wrap}
-        .[j + 1] = key
+        start = start - 1
+    }
+
+    ; 反复把堆顶最大值换到末尾，再对缩小的堆下沉
+    #{overflow=wrap}
+    end = n - 1
+    (end > 0) {
+        tmp = .[0]
+        .[0] = .[end]
+        .[end] = tmp
+        root = 0
+        !! {
+
+            #{overflow=wrap}
+            child = root * 2 + 1
+            {
+                child < end -> {
+
+                    #{overflow=wrap}
+                    right = child + 1
+                    right < end -> {
+                        .[right] > .[child] -> {
+                            child = right
+                        }
+                    }
+                    {
+                        .[child] > .[root] -> {
+                            tmp = .[root]
+                            .[root] = .[child]
+                            .[child] = tmp
+                            k = child: {
+                                ok -> it
+
+                                -> _
+                            }
+                            root = k
+                        }
+
+                        -> break
+                    }
+                }
+
+                -> break
+            }
+        }
+
+        #{overflow=wrap}
+        end = end - 1
     }
 }
 
-; [n]t.desc: 降序原地排序（插入排序）
+; [n]t.desc: 降序原地排序（最小堆排序，O(n log n) 时间、O(1) 额外空间）
 ; [desc](#arr.desc)
 [n]t.desc = () {
-    i <- [1..n): {
-        key = .[i]
 
-        #{overflow=wrap}
-        j = i - 1
-        (j >= 0) {
-            .[j] >= key -> break
-
-            #{overflow=wrap}
-            .[j + 1] = .[j]
+    #{overflow=wrap}
+    start = n / 2 - 1
+    (start >= 0) {
+        root = start
+        !! {
 
             #{overflow=wrap}
-            j = j - 1
+            child = root * 2 + 1
+            {
+                child < n -> {
+
+                    #{overflow=wrap}
+                    right = child + 1
+                    right < n -> {
+                        .[child] < .[right] -> {
+                            child = right
+                        }
+                    }
+                    {
+                        .[root] > .[child] -> {
+                            tmp = .[root]
+                            .[root] = .[child]
+                            .[child] = tmp
+                            k = child: {
+                                ok -> it
+
+                                -> _
+                            }
+                            root = k
+                        }
+
+                        -> break
+                    }
+                }
+
+                -> break
+            }
         }
 
         #{overflow=wrap}
-        .[j + 1] = key
+        start = start - 1
+    }
+
+    #{overflow=wrap}
+    end = n - 1
+    (end > 0) {
+        tmp = .[0]
+        .[0] = .[end]
+        .[end] = tmp
+        root = 0
+        !! {
+
+            #{overflow=wrap}
+            child = root * 2 + 1
+            {
+                child < end -> {
+
+                    #{overflow=wrap}
+                    right = child + 1
+                    right < end -> {
+                        .[child] < .[right] -> {
+                            child = right
+                        }
+                    }
+                    {
+                        .[root] > .[child] -> {
+                            tmp = .[root]
+                            .[root] = .[child]
+                            .[child] = tmp
+                            k = child: {
+                                ok -> it
+
+                                -> _
+                            }
+                            root = k
+                        }
+
+                        -> break
+                    }
+                }
+
+                -> break
+            }
+        }
+
+        #{overflow=wrap}
+        end = end - 1
     }
 }
 

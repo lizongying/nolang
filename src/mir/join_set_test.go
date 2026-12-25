@@ -32,14 +32,14 @@ func TestJoinSetRuntimeIR(t *testing.T) {
 	for _, want := range []string{
 		"@nolang_join_sp = global i32 0",
 		"@nolang_join_n = global [64 x i32] zeroinitializer",
-		"@nolang_join_h = global [64 x [256 x i64]] zeroinitializer",
+		"@nolang_join_h = global [64 x [1024 x i64]] zeroinitializer",
 		"define void @nolang_join_reap(i32 %n, i64* %slots)",
 		"define void @nolang_join_enter()",
 		"define void @nolang_join_push(i64 %h)",
 		"define void @nolang_join_leave()",
 		"define void @nolang_join_abort()",
 		"define void @nolang_task_retire(i8* %task)",
-		"%joinframe = type { i8*, i32, i32, [256 x i64] }",
+		"%joinframe = type { i8*, i32, i32, [1024 x i64] }",
 		"call void @nolang_async_drain_until(i8* %hp)",
 		"call void @nolang_task_retire(i8* %hp)",
 	} {

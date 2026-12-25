@@ -1,0 +1,74 @@
+; call-return-container-unwrap.no — 函式回傳容器的下標 ?= 解包
+;
+; r28：直接下標呼叫回傳容器（v ?= f()[0]）與先存局部再下標
+; （s = f(); v ?= s[0]）都必須解出真實元素。元素型別推不出時
+; __unwrap_N 退化為無型別，ok 臂的 `v = it` 下落空，後續 `out = v`
+; 靜默讀到 0。本檔把這兩種形態、[]str 與越界傳播一起釘住。
+
+; name: 檢查名稱
+; got: 實際值
+; want: 期望值
+check = (name str, got str, want str) {
+    {
+        got == want -> print('ok: {name}')
+
+        -> {
+            print('fail: {name} got=[{got}] want=[{want}]')
+            exit(1)
+        }
+    }
+}
+
+mk-nums = () (out []i64) {
+    out = with-len(2)
+    out[0] = 7
+    out[1] = 8
+}
+
+mk-words = () (out []str) {
+    out = with-len(2)
+    out[0] = 'hello'
+    out[1] = 'world'
+}
+
+; out: 直接下標呼叫回傳容器
+direct-call = () (out i64, e ?no) {
+    v ?= mk-nums()[0]
+    out = v
+}
+
+; out: 先存局部容器再下標
+local-call = () (out i64, e ?no) {
+    s = mk-nums()
+    v ?= s[0]
+    out = v
+}
+
+; out: 直接下標呼叫回傳 []str
+str-call = () (out str, e ?no) {
+    v ?= mk-words()[1]
+    out = v
+}
+
+; out: 越界必須經由 e 上拋 err，而非靜默回 0
+oob-call = () (out i64, e ?no) {
+    v ?= mk-nums()[9]
+    out = v
+}
+
+a, _ = direct-call()
+check('direct-call', a.to-str(), '7')
+b, _ = local-call()
+check('local-call', b.to-str(), '7')
+c, _ = str-call()
+check('str-call', c, 'world')
+d, de = oob-call()
+check('oob-call-value', d.to-str(), '0')
+is-err = false
+de: {
+    err -> is-err = true
+
+    -> _
+}
+check('oob-call-err', is-err.to-str(), 'true')
+print('call-return-container-unwrap: all ok')

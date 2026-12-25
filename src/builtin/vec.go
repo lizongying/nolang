@@ -68,7 +68,7 @@ func init() {
 		MethodName:   "asc",
 		Params:       []parser.Type{},
 		Return:       []parser.Type{},
-		Doc:          "Sort the slice in ascending order in-place (insertion sort)",
+		Doc:          "Sort the slice in ascending order in-place (stable merge sort (insertion sort for small slices))",
 		ForwardFunc:  "vec-sort-asc",
 	})
 
@@ -78,7 +78,7 @@ func init() {
 		MethodName:   "desc",
 		Params:       []parser.Type{},
 		Return:       []parser.Type{},
-		Doc:          "Sort the slice in descending order in-place (insertion sort)",
+		Doc:          "Sort the slice in descending order in-place (stable merge sort (insertion sort for small slices))",
 		ForwardFunc:  "vec-sort-desc",
 	})
 
@@ -108,8 +108,8 @@ func init() {
 		BuiltinMethod{ReceiverType: ReceiverVec, MethodName: "[]t.reverse", Params: []parser.Type{}, Return: []parser.Type{}, Doc: "Reverse the slice in-place", ForwardFunc: "vec-reverse"},
 		BuiltinMethod{ReceiverType: ReceiverVec, MethodName: "[]t.insert", Params: []parser.Type{parser.TypeI64, parser.TypeI64}, ElemParams: []bool{false, true}, Return: []parser.Type{}, Doc: "Insert element at index (shifts right)", ForwardFunc: "vec-insert"},
 		BuiltinMethod{ReceiverType: ReceiverVec, MethodName: "[]t.remove", Params: []parser.Type{parser.TypeI64}, Return: []parser.Type{parser.TypeI64}, Doc: "Remove element at index (shifts left, returns it)", ForwardFunc: "vec-remove"},
-		BuiltinMethod{ReceiverType: ReceiverVec, MethodName: "[]t.asc", Params: []parser.Type{}, Return: []parser.Type{}, Doc: "Sort the slice in ascending order in-place (insertion sort)", ForwardFunc: "vec-sort-asc"},
-		BuiltinMethod{ReceiverType: ReceiverVec, MethodName: "[]t.desc", Params: []parser.Type{}, Return: []parser.Type{}, Doc: "Sort the slice in descending order in-place (insertion sort)", ForwardFunc: "vec-sort-desc"},
+		BuiltinMethod{ReceiverType: ReceiverVec, MethodName: "[]t.asc", Params: []parser.Type{}, Return: []parser.Type{}, Doc: "Sort the slice in ascending order in-place (stable merge sort (insertion sort for small slices))", ForwardFunc: "vec-sort-asc"},
+		BuiltinMethod{ReceiverType: ReceiverVec, MethodName: "[]t.desc", Params: []parser.Type{}, Return: []parser.Type{}, Doc: "Sort the slice in descending order in-place (stable merge sort (insertion sort for small slices))", ForwardFunc: "vec-sort-desc"},
 		BuiltinMethod{ReceiverType: ReceiverVec, MethodName: "[]t.truncate", Params: []parser.Type{parser.TypeI64}, Return: []parser.Type{}, Doc: "Truncate slice in-place to at most n elements (len = min(len, n))", ForwardFunc: "vec-truncate"},
 	)
 }

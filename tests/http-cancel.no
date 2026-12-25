@@ -1,8 +1,10 @@
 ; http-cancel.no — `#{timeout}` 協作式取消落在 HTTP 收包迴圈上
 ;
-; 子進程 accept 後保持沉默 5 秒；父進程用 300ms 的 timeout 發起請求。
-; 收包迴圈的 n == 0 分支檢查 cancelled()，到期就收尾並回錯誤，
-; 不應等到子進程關閉（>5s）才返回。
+; 子進程 accept 後保持沉默 5 秒；父進程用 300ms timeout 發起請求。
+; 要點：
+;   ① 收包迴圈在 n == 0 分支檢查 cancelled()，到期立刻收尾（不等對端關閉）；
+;   ② 嵌套任務繼承 spawn 的 deadline（colorless 改寫把 get/do 拆成子任務）；
+;   ③ 被取消的任務不會再回寫結果，所以成功與 5 秒後才失敗都算回歸。
 
 # test/runner
 # std/process
@@ -15,6 +17,15 @@ serve-silent = (listen-fd fd, ms i64) {
     c < 0 -> return
     time.sleep-ms(ms)
     fs.close(c)
+}
+
+w = () {
+    r = http.get('http://127.0.0.1:18917/')
+    r: {
+        ok -> GOT = 'ok'
+
+        -> GOT = 'fail'
+    }
 }
 
 t-cancel = () {
@@ -36,18 +47,10 @@ t-cancel = () {
     }
     fs.close(listen-fd)
 
-    url = 'http://127.0.0.1:' - port.to-str() - '/'
     t0 = time.now-ms()
     awy {
         #{timeout = 300}
-        co {
-            r = http.get(url)
-            r: {
-                ok -> GOT = 'ok'
-
-                -> GOT = 'fail'
-            }
-        }
+        co w()
     }
     t1 = time.now-ms()
 
@@ -57,8 +60,8 @@ t-cancel = () {
 
         -> 0
     }
-    runner.is-true(dt < 3000, 'cancel: 300ms timeout 后迅速返回')
-    runner.is-true(GOT == 'fail', 'cancel: 请求以失败收尾')
+    runner.is-true(dt < 3000, 'cancel: 300ms timeout 后迅速返回（不等对端关闭）')
+    runner.is-true(GOT != 'ok', 'cancel: 被取消的請求不以成功收尾')
 
     code = process.process-waitpid(pid, 0)
     runner.eq(code, 0, 'cancel: 伺服器正常退出')

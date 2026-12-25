@@ -96,62 +96,63 @@ func (c *codegen) emitCoroPrologue(f *Function) {
 		c.paramPtr[selfVal] = selfReg
 		c.valSlot[selfVal] = selfReg
 
-		if len(f.ResultParams) > 1 {
-			resVal := f.ResultParams[1]
-			resLT, _ := c.ptypeIn(f.ID, resVal)
-			if resLT == "" || resLT == "void" {
-				resLT = "i64"
-			}
-			c.loadSeq++
-			dg := fmt.Sprintf("%%cs.rdg.%d", c.loadSeq)
-			fmt.Fprintf(c.sb, "  %s = getelementptr inbounds %%task, %%task* %%task_ptr, i32 0, i32 1\n", dg)
-			c.loadSeq++
-			di := fmt.Sprintf("%%cs.rd.%d", c.loadSeq)
-			fmt.Fprintf(c.sb, "  %s = load i64, i64* %s\n", di, dg)
-			c.loadSeq++
-			dp := fmt.Sprintf("%%cs.rdp.%d", c.loadSeq)
-			fmt.Fprintf(c.sb, "  %s = inttoptr i64 %s to i8*\n", dp, di)
-			c.loadSeq++
-			at := fmt.Sprintf("%%cs.rat.%d", c.loadSeq)
-			fmt.Fprintf(c.sb, "  %s = bitcast i8* %s to { i8* }*\n", at, dp)
-			c.loadSeq++
-			pg := fmt.Sprintf("%%cs.rpg.%d", c.loadSeq)
-			fmt.Fprintf(c.sb, "  %s = getelementptr inbounds { i8* }, { i8* }* %s, i32 0, i32 0\n", pg, at)
-			c.loadSeq++
-			rp := fmt.Sprintf("%%cs.rp.%d", c.loadSeq)
-			fmt.Fprintf(c.sb, "  %s = load i8*, i8** %s\n", rp, pg)
-			resReg := "%cs.res.t"
-			fmt.Fprintf(c.sb, "  %s = bitcast i8* %s to %s*\n", resReg, rp, resLT)
-			c.paramPtr[resVal] = resReg
+		resExplicit := f.ResultParams[1:]
+		if len(resExplicit) > 0 {
+			c.emitCoroResultPtrs(f, resExplicit)
 		}
 	} else if len(f.ResultParams) > 0 {
-		resLT, _ := c.ptypeIn(f.ID, f.ResultParams[0])
-		if resLT == "" || resLT == "void" {
-			resLT = "i64"
+		c.emitCoroResultPtrs(f, f.ResultParams)
+	}
+}
+
+// emitCoroResultPtrs binds every explicit result parameter of a coroutine
+// clone to its slot in the caller's result block. One result keeps the old
+// `%cs.res.t` mapping; multiple results use the asyncResLayout offsets the
+// caller (emitCoroRun) allocated.
+func (c *codegen) emitCoroResultPtrs(f *Function, params []ValueID) {
+	lts := c.asyncResLTs(f.ID, f)
+	c.loadSeq++
+	dg := fmt.Sprintf("%%cs.rdg.%d", c.loadSeq)
+	fmt.Fprintf(c.sb, "  %s = getelementptr inbounds %%task, %%task* %%task_ptr, i32 0, i32 1\n", dg)
+	c.loadSeq++
+	di := fmt.Sprintf("%%cs.rd.%d", c.loadSeq)
+	fmt.Fprintf(c.sb, "  %s = load i64, i64* %s\n", di, dg)
+	c.loadSeq++
+	dp := fmt.Sprintf("%%cs.rdp.%d", c.loadSeq)
+	fmt.Fprintf(c.sb, "  %s = inttoptr i64 %s to i8*\n", dp, di)
+	c.loadSeq++
+	at := fmt.Sprintf("%%cs.rat.%d", c.loadSeq)
+	fmt.Fprintf(c.sb, "  %s = bitcast i8* %s to { i8* }*\n", at, dp)
+	c.loadSeq++
+	pg := fmt.Sprintf("%%cs.rpg.%d", c.loadSeq)
+	fmt.Fprintf(c.sb, "  %s = getelementptr inbounds { i8* }, { i8* }* %s, i32 0, i32 0\n", pg, at)
+	c.loadSeq++
+	rp := fmt.Sprintf("%%cs.rp.%d", c.loadSeq)
+	fmt.Fprintf(c.sb, "  %s = load i8*, i8** %s\n", rp, pg)
+	if len(lts) > 1 {
+		offs, _ := c.asyncResLayout(lts)
+		for i, v := range params {
+			if i >= len(lts) {
+				break
+			}
+			c.loadSeq++
+			rpi := fmt.Sprintf("%%cs.rpi.%d", c.loadSeq)
+			fmt.Fprintf(c.sb, "  %s = getelementptr i8, i8* %s, i64 %d\n", rpi, rp, offs[i])
+			c.loadSeq++
+			rti := fmt.Sprintf("%%cs.rti.%d", c.loadSeq)
+			fmt.Fprintf(c.sb, "  %s = bitcast i8* %s to %s*\n", rti, rpi, lts[i])
+			c.paramPtr[v] = rti
 		}
-		c.loadSeq++
-		dg := fmt.Sprintf("%%cs.rdg.%d", c.loadSeq)
-		fmt.Fprintf(c.sb, "  %s = getelementptr inbounds %%task, %%task* %%task_ptr, i32 0, i32 1\n", dg)
-		c.loadSeq++
-		di := fmt.Sprintf("%%cs.rd.%d", c.loadSeq)
-		fmt.Fprintf(c.sb, "  %s = load i64, i64* %s\n", di, dg)
-		c.loadSeq++
-		dp := fmt.Sprintf("%%cs.rdp.%d", c.loadSeq)
-		fmt.Fprintf(c.sb, "  %s = inttoptr i64 %s to i8*\n", dp, di)
-		c.loadSeq++
-		at := fmt.Sprintf("%%cs.rat.%d", c.loadSeq)
-		fmt.Fprintf(c.sb, "  %s = bitcast i8* %s to { i8* }*\n", at, dp)
-		c.loadSeq++
-		pg := fmt.Sprintf("%%cs.rpg.%d", c.loadSeq)
-		fmt.Fprintf(c.sb, "  %s = getelementptr inbounds { i8* }, { i8* }* %s, i32 0, i32 0\n", pg, at)
-		c.loadSeq++
-		rp := fmt.Sprintf("%%cs.rp.%d", c.loadSeq)
-		fmt.Fprintf(c.sb, "  %s = load i8*, i8** %s\n", rp, pg)
-		resReg := "%cs.res.t"
-		fmt.Fprintf(c.sb, "  %s = bitcast i8* %s to %s*\n", resReg, rp, resLT)
-		for _, rp2 := range f.ResultParams {
-			c.paramPtr[rp2] = resReg
-		}
+		return
+	}
+	lt := "i64"
+	if len(lts) > 0 {
+		lt = lts[0]
+	}
+	resReg := "%cs.res.t"
+	fmt.Fprintf(c.sb, "  %s = bitcast i8* %s to %s*\n", resReg, rp, lt)
+	for _, v := range params {
+		c.paramPtr[v] = resReg
 	}
 }
 
@@ -272,6 +273,29 @@ func (c *codegen) emitCoroPark(f *Function, p CoroPark) error {
 	return nil
 }
 
+// emitAwaitResultSlots reads every result of a multi-result async call out of
+// the task's result block (asyncResLayout offsets) and stores it into the
+// caller's destination slots. Result ownership moves with the store: the block
+// container is freed by task_retire, the payload now belongs to the slot.
+func (c *codegen) emitAwaitResultSlots(resPtr string, lts []string, slots []string) {
+	offs, _ := c.asyncResLayout(lts)
+	for i, lt := range lts {
+		if i >= len(slots) || slots[i] == "" {
+			continue
+		}
+		c.loadSeq++
+		rp := fmt.Sprintf("%%awar.rp.%d", c.loadSeq)
+		fmt.Fprintf(c.sb, "  %s = getelementptr i8, i8* %s, i64 %d\n", rp, resPtr, offs[i])
+		c.loadSeq++
+		rt := fmt.Sprintf("%%awar.rt.%d", c.loadSeq)
+		fmt.Fprintf(c.sb, "  %s = bitcast i8* %s to %s*\n", rt, rp, lt)
+		c.loadSeq++
+		rv := fmt.Sprintf("%%awar.rv.%d", c.loadSeq)
+		fmt.Fprintf(c.sb, "  %s = load %s, %s* %s\n", rv, lt, lt, rt)
+		fmt.Fprintf(c.sb, "  store %s %s, %s* %s\n", lt, rv, lt, slots[i])
+	}
+}
+
 // emitCoroAwaitRead emits OpAwait inside a coroutine: the parking (if any)
 // already happened at the terminator of the preceding block, so all that is
 // left is to lift the result out of the child's result buffer.
@@ -285,8 +309,28 @@ func (c *codegen) emitCoroAwaitRead(f *Function, inst *Inst) error {
 	if slot == "" {
 		return c.failAbort(inst, codegenTraceID, "OpAwait: no slot for destination")
 	}
-	if len(inst.Args) == 0 {
+	multi := len(inst.Results) > 1
+	var mLTs, mSlots []string
+	if multi {
+		for _, rv := range inst.Results {
+			lt, _ := c.ptype(rv)
+			mLTs = append(mLTs, lt)
+			mSlots = append(mSlots, c.valSlot[rv])
+		}
+	}
+	zeroAll := func() {
+		if multi {
+			for i, lt := range mLTs {
+				if i < len(mSlots) && mSlots[i] != "" {
+					fmt.Fprintf(c.sb, "  store %s zeroinitializer, %s* %s\n", lt, lt, mSlots[i])
+				}
+			}
+			return
+		}
 		fmt.Fprintf(c.sb, "  store %s zeroinitializer, %s* %s\n", resLT, resLT, slot)
+	}
+	if len(inst.Args) == 0 {
+		zeroAll()
 		return nil
 	}
 	_, hReg := c.loadVal(inst.Args[0])
@@ -298,7 +342,7 @@ func (c *codegen) emitCoroAwaitRead(f *Function, inst *Inst) error {
 	fmt.Fprintf(c.sb, "  %s = icmp eq i64 %s, 0\n", isNull, hReg)
 	fmt.Fprintf(c.sb, "  br i1 %s, label %%%s, label %%%s\n", isNull, nullLbl, read)
 	fmt.Fprintf(c.sb, "%s:\n", nullLbl)
-	fmt.Fprintf(c.sb, "  store %s zeroinitializer, %s* %s\n", resLT, resLT, slot)
+	zeroAll()
 	fmt.Fprintf(c.sb, "  br label %%%s\n", after)
 	fmt.Fprintf(c.sb, "%s:\n", read)
 	c.loadSeq++
@@ -325,13 +369,17 @@ func (c *codegen) emitCoroAwaitRead(f *Function, inst *Inst) error {
 	c.loadSeq++
 	rp := fmt.Sprintf("%%cs.awrp.%d", c.loadSeq)
 	fmt.Fprintf(c.sb, "  %s = load i8*, i8** %s\n", rp, rpGep)
-	c.loadSeq++
-	resT := fmt.Sprintf("%%cs.awrs.%d", c.loadSeq)
-	fmt.Fprintf(c.sb, "  %s = bitcast i8* %s to %s*\n", resT, rp, resLT)
-	c.loadSeq++
-	resV := fmt.Sprintf("%%cs.awv.%d", c.loadSeq)
-	fmt.Fprintf(c.sb, "  %s = load %s, %s* %s\n", resV, resLT, resLT, resT)
-	fmt.Fprintf(c.sb, "  store %s %s, %s* %s\n", resLT, resV, resLT, slot)
+	if multi {
+		c.emitAwaitResultSlots(rp, mLTs, mSlots)
+	} else {
+		c.loadSeq++
+		resT := fmt.Sprintf("%%cs.awrs.%d", c.loadSeq)
+		fmt.Fprintf(c.sb, "  %s = bitcast i8* %s to %s*\n", resT, rp, resLT)
+		c.loadSeq++
+		resV := fmt.Sprintf("%%cs.awv.%d", c.loadSeq)
+		fmt.Fprintf(c.sb, "  %s = load %s, %s* %s\n", resV, resLT, resLT, resT)
+		fmt.Fprintf(c.sb, "  store %s %s, %s* %s\n", resLT, resV, resLT, slot)
+	}
 	// Release the handle's reference. Done BEFORE the null branch closes so both
 	// paths converge on `after` with the slot already written.
 	fmt.Fprintf(c.sb, "  call void @nolang_task_retire(i8* %s)\n", taskI8)
@@ -425,21 +473,15 @@ func (c *codegen) emitCoroRun(f *Function, inst *Inst, cid FuncID, cf *Function)
 	// A method's receiver is borrowed (task.self_ptr) and mutated in place; the
 	// async result is the first EXPLICIT result, not self. Mirrors packAsyncArgs.
 	isMethod := cf.IsMethod && len(cf.ResultParams) > 0
+	resLTs := c.asyncResLTs(cid, cf)
 	resLT := "i64"
-	if isMethod {
-		if len(cf.ResultParams) > 2 {
-			return c.failAbort(inst, codegenTraceID,
-				"async method %s has %d explicit results; bundle them into one struct", cf.Name, len(cf.ResultParams)-1)
-		}
-		if len(cf.ResultParams) == 2 {
-			if lt, _ := c.ptypeIn(cid, cf.ResultParams[1]); lt != "" {
-				resLT = lt
-			}
-		}
-	} else if len(cf.ResultParams) > 0 {
-		if lt, _ := c.ptypeIn(cid, cf.ResultParams[0]); lt != "" {
-			resLT = lt
-		}
+	switch len(resLTs) {
+	case 0:
+		// no explicit result; i64 placeholder (the buffer is unreachable).
+	case 1:
+		resLT = resLTs[0]
+	default:
+		resLT = ""
 	}
 	// Receiver lvalue address (caller storage). A plain writable local uses its
 	// slot; a projection (`pool[i].tls`) is addressed through lvalueAddrOf so
@@ -466,11 +508,30 @@ func (c *codegen) emitCoroRun(f *Function, inst *Inst, cid FuncID, cf *Function)
 	// 1. result buffer (heap), zero-initialized so an owned payload slot is valid.
 	c.loadSeq++
 	resBuf := fmt.Sprintf("%%cr.resbuf.%d", c.loadSeq)
-	fmt.Fprintf(c.sb, "  %s = call i8* @nolang_rc_alloc(i64 %d)\n", resBuf, c.mallocBytesFor(resLT))
-	c.loadSeq++
-	resBufT := fmt.Sprintf("%%cr.resbuf.t.%d", c.loadSeq)
-	fmt.Fprintf(c.sb, "  %s = bitcast i8* %s to %s*\n", resBufT, resBuf, resLT)
-	fmt.Fprintf(c.sb, "  store %s zeroinitializer, %s* %s\n", resLT, resLT, resBufT)
+	resI8 := ""
+	if len(resLTs) > 1 {
+		offs, total := c.asyncResLayout(resLTs)
+		fmt.Fprintf(c.sb, "  %s = call i8* @nolang_rc_alloc(i64 %d)\n", resBuf, total)
+		for i, lt := range resLTs {
+			c.loadSeq++
+			rp := fmt.Sprintf("%%cr.resp.%d", c.loadSeq)
+			fmt.Fprintf(c.sb, "  %s = getelementptr i8, i8* %s, i64 %d\n", rp, resBuf, offs[i])
+			c.loadSeq++
+			rt := fmt.Sprintf("%%cr.rest.%d", c.loadSeq)
+			fmt.Fprintf(c.sb, "  %s = bitcast i8* %s to %s*\n", rt, rp, lt)
+			fmt.Fprintf(c.sb, "  store %s zeroinitializer, %s* %s\n", lt, lt, rt)
+		}
+		resI8 = resBuf
+	} else {
+		fmt.Fprintf(c.sb, "  %s = call i8* @nolang_rc_alloc(i64 %d)\n", resBuf, c.mallocBytesFor(resLT))
+		c.loadSeq++
+		resBufT := fmt.Sprintf("%%cr.resbuf.t.%d", c.loadSeq)
+		fmt.Fprintf(c.sb, "  %s = bitcast i8* %s to %s*\n", resBufT, resBuf, resLT)
+		fmt.Fprintf(c.sb, "  store %s zeroinitializer, %s* %s\n", resLT, resLT, resBufT)
+		c.loadSeq++
+		resI8 = fmt.Sprintf("%%cr.resi8.%d", c.loadSeq)
+		fmt.Fprintf(c.sb, "  %s = bitcast %s* %s to i8*\n", resI8, resLT, resBufT)
+	}
 
 	// 2. args struct: ONE field, the result pointer. The parameters do not go
 	// through it any more — the frame owns them.
@@ -480,9 +541,6 @@ func (c *codegen) emitCoroRun(f *Function, inst *Inst, cid FuncID, cf *Function)
 	c.loadSeq++
 	argsT := fmt.Sprintf("%%cr.args.t.%d", c.loadSeq)
 	fmt.Fprintf(c.sb, "  %s = bitcast i8* %s to { i8* }*\n", argsT, argsStruct)
-	c.loadSeq++
-	resI8 := fmt.Sprintf("%%cr.resi8.%d", c.loadSeq)
-	fmt.Fprintf(c.sb, "  %s = bitcast %s* %s to i8*\n", resI8, resLT, resBufT)
 	c.loadSeq++
 	f0 := fmt.Sprintf("%%cr.f0.%d", c.loadSeq)
 	fmt.Fprintf(c.sb, "  %s = getelementptr inbounds { i8* }, { i8* }* %s, i32 0, i32 0\n", f0, argsT)
@@ -568,7 +626,7 @@ func (c *codegen) emitCoroRun(f *Function, inst *Inst, cid FuncID, cf *Function)
 	c.loadSeq++
 	dlg := fmt.Sprintf("%%cr.fdl.%d", c.loadSeq)
 	fmt.Fprintf(c.sb, "  %s = getelementptr inbounds %%task, %%task* %s, i32 0, i32 11\n", dlg, taskT)
-	fmt.Fprintf(c.sb, "  store i64 0, i64* %s\n", dlg)
+	c.emitInheritDeadline(taskT, dlg)
 	// field 12 = self_ptr: borrowed receiver for an async method call (null for
 	// a free function). The caller owns it; task_retire never frees it.
 	c.loadSeq++

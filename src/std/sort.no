@@ -2,7 +2,8 @@
 ;
 ; ord 只要求一個方法：`.gt(b) bool`（接收者大於 b 時為 true）。本檔同時提供
 ; 內建型別（i8…u64、f32/f64、byte、char、str）的 gt 實作，以及元素為 ord 的
-; 陣列／切片視圖上的原地插入排序：`[n]ord.asc` / `.desc` 與 `[]ord.asc` / `.desc`。
+; 陣列／切片視圖上的原地堆排序（O(n log n) 時間、O(1) 額外空間）：
+; `[n]ord.asc` / `.desc` 與 `[]ord.asc` / `.desc`。
 ; [sort](#sort)
 
 ord {
@@ -116,96 +117,380 @@ str.gt = (b str) (res bool) {
     res = .compare(b) > 0
 }
 
-; [n]ord.asc: 升序原地排序（插入排序）
+; [n]ord.asc: 升序原地排序（最大堆排序）
 ; [asc](#arrords.asc)
 [n]ord.asc = () {
-    i <- [1..n): {
-        key = .[i]
 
-        #{overflow=wrap}
-        j = i - 1
-        (j >= 0) {
-            .[j] <= key -> break
-
-            #{overflow=wrap}
-            .[j + 1] = .[j]
+    #{overflow=wrap}
+    start = n / 2 - 1
+    (start >= 0) {
+        root = start
+        !! {
 
             #{overflow=wrap}
-            j = j - 1
+            child = root * 2 + 1
+            {
+                child < n -> {
+
+                    #{overflow=wrap}
+                    right = child + 1
+                    right < n -> {
+                        .[right].gt(.[child]) -> {
+                            child = right
+                        }
+                    }
+                    {
+                        .[child].gt(.[root]) -> {
+                            tmp = .[root]
+                            .[root] = .[child]
+                            .[child] = tmp
+                            k = child: {
+                                ok -> it
+
+                                -> _
+                            }
+                            root = k
+                        }
+
+                        -> break
+                    }
+                }
+
+                -> break
+            }
         }
 
         #{overflow=wrap}
-        .[j + 1] = key
+        start = start - 1
+    }
+
+    #{overflow=wrap}
+    end = n - 1
+    (end > 0) {
+        tmp = .[0]
+        .[0] = .[end]
+        .[end] = tmp
+        root = 0
+        !! {
+
+            #{overflow=wrap}
+            child = root * 2 + 1
+            {
+                child < end -> {
+
+                    #{overflow=wrap}
+                    right = child + 1
+                    right < end -> {
+                        .[right].gt(.[child]) -> {
+                            child = right
+                        }
+                    }
+                    {
+                        .[child].gt(.[root]) -> {
+                            tmp = .[root]
+                            .[root] = .[child]
+                            .[child] = tmp
+                            k = child: {
+                                ok -> it
+
+                                -> _
+                            }
+                            root = k
+                        }
+
+                        -> break
+                    }
+                }
+
+                -> break
+            }
+        }
+
+        #{overflow=wrap}
+        end = end - 1
     }
 }
 
-; [n]ord.desc: 降序原地排序（插入排序）
+; [n]ord.desc: 降序原地排序（最小堆排序）
 ; [desc](#arrords.desc)
 [n]ord.desc = () {
-    i <- [1..n): {
-        key = .[i]
 
-        #{overflow=wrap}
-        j = i - 1
-        (j >= 0) {
-            .[j] >= key -> break
-
-            #{overflow=wrap}
-            .[j + 1] = .[j]
+    #{overflow=wrap}
+    start = n / 2 - 1
+    (start >= 0) {
+        root = start
+        !! {
 
             #{overflow=wrap}
-            j = j - 1
+            child = root * 2 + 1
+            {
+                child < n -> {
+
+                    #{overflow=wrap}
+                    right = child + 1
+                    right < n -> {
+                        .[child].gt(.[right]) -> {
+                            child = right
+                        }
+                    }
+                    {
+                        .[root].gt(.[child]) -> {
+                            tmp = .[root]
+                            .[root] = .[child]
+                            .[child] = tmp
+                            k = child: {
+                                ok -> it
+
+                                -> _
+                            }
+                            root = k
+                        }
+
+                        -> break
+                    }
+                }
+
+                -> break
+            }
         }
 
         #{overflow=wrap}
-        .[j + 1] = key
+        start = start - 1
+    }
+
+    #{overflow=wrap}
+    end = n - 1
+    (end > 0) {
+        tmp = .[0]
+        .[0] = .[end]
+        .[end] = tmp
+        root = 0
+        !! {
+
+            #{overflow=wrap}
+            child = root * 2 + 1
+            {
+                child < end -> {
+
+                    #{overflow=wrap}
+                    right = child + 1
+                    right < end -> {
+                        .[child].gt(.[right]) -> {
+                            child = right
+                        }
+                    }
+                    {
+                        .[root].gt(.[child]) -> {
+                            tmp = .[root]
+                            .[root] = .[child]
+                            .[child] = tmp
+                            k = child: {
+                                ok -> it
+
+                                -> _
+                            }
+                            root = k
+                        }
+
+                        -> break
+                    }
+                }
+
+                -> break
+            }
+        }
+
+        #{overflow=wrap}
+        end = end - 1
     }
 }
 
-; []ord.asc: 升序原地排序（插入排序）
+; []ord.asc: 升序原地排序（最大堆排序）
 ; [asc](#ords.asc)
 []ord.asc = () {
     sz = .len()
-    i <- [1..sz): {
-        key = .[i]
 
-        #{overflow=wrap}
-        j = i - 1
-        (j >= 0) {
-            .[j] <= key -> break
-
-            #{overflow=wrap}
-            .[j + 1] = .[j]
+    #{overflow=wrap}
+    start = sz / 2 - 1
+    (start >= 0) {
+        root = start
+        !! {
 
             #{overflow=wrap}
-            j = j - 1
+            child = root * 2 + 1
+            {
+                child < sz -> {
+
+                    #{overflow=wrap}
+                    right = child + 1
+                    right < sz -> {
+                        .[right].gt(.[child]) -> {
+                            child = right
+                        }
+                    }
+                    {
+                        .[child].gt(.[root]) -> {
+                            tmp = .[root]
+                            .[root] = .[child]
+                            .[child] = tmp
+                            k = child: {
+                                ok -> it
+
+                                -> _
+                            }
+                            root = k
+                        }
+
+                        -> break
+                    }
+                }
+
+                -> break
+            }
         }
 
         #{overflow=wrap}
-        .[j + 1] = key
+        start = start - 1
+    }
+
+    #{overflow=wrap}
+    end = sz - 1
+    (end > 0) {
+        tmp = .[0]
+        .[0] = .[end]
+        .[end] = tmp
+        root = 0
+        !! {
+
+            #{overflow=wrap}
+            child = root * 2 + 1
+            {
+                child < end -> {
+
+                    #{overflow=wrap}
+                    right = child + 1
+                    right < end -> {
+                        .[right].gt(.[child]) -> {
+                            child = right
+                        }
+                    }
+                    {
+                        .[child].gt(.[root]) -> {
+                            tmp = .[root]
+                            .[root] = .[child]
+                            .[child] = tmp
+                            k = child: {
+                                ok -> it
+
+                                -> _
+                            }
+                            root = k
+                        }
+
+                        -> break
+                    }
+                }
+
+                -> break
+            }
+        }
+
+        #{overflow=wrap}
+        end = end - 1
     }
 }
 
-; []ord.desc: 降序原地排序（插入排序）
+; []ord.desc: 降序原地排序（最小堆排序）
 ; [desc](#ords.desc)
 []ord.desc = () {
     sz = .len()
-    i <- [1..sz): {
-        key = .[i]
 
-        #{overflow=wrap}
-        j = i - 1
-        (j >= 0) {
-            .[j] >= key -> break
-
-            #{overflow=wrap}
-            .[j + 1] = .[j]
+    #{overflow=wrap}
+    start = sz / 2 - 1
+    (start >= 0) {
+        root = start
+        !! {
 
             #{overflow=wrap}
-            j = j - 1
+            child = root * 2 + 1
+            {
+                child < sz -> {
+
+                    #{overflow=wrap}
+                    right = child + 1
+                    right < sz -> {
+                        .[child].gt(.[right]) -> {
+                            child = right
+                        }
+                    }
+                    {
+                        .[root].gt(.[child]) -> {
+                            tmp = .[root]
+                            .[root] = .[child]
+                            .[child] = tmp
+                            k = child: {
+                                ok -> it
+
+                                -> _
+                            }
+                            root = k
+                        }
+
+                        -> break
+                    }
+                }
+
+                -> break
+            }
         }
 
         #{overflow=wrap}
-        .[j + 1] = key
+        start = start - 1
+    }
+
+    #{overflow=wrap}
+    end = sz - 1
+    (end > 0) {
+        tmp = .[0]
+        .[0] = .[end]
+        .[end] = tmp
+        root = 0
+        !! {
+
+            #{overflow=wrap}
+            child = root * 2 + 1
+            {
+                child < end -> {
+
+                    #{overflow=wrap}
+                    right = child + 1
+                    right < end -> {
+                        .[child].gt(.[right]) -> {
+                            child = right
+                        }
+                    }
+                    {
+                        .[root].gt(.[child]) -> {
+                            tmp = .[root]
+                            .[root] = .[child]
+                            .[child] = tmp
+                            k = child: {
+                                ok -> it
+
+                                -> _
+                            }
+                            root = k
+                        }
+
+                        -> break
+                    }
+                }
+
+                -> break
+            }
+        }
+
+        #{overflow=wrap}
+        end = end - 1
     }
 }

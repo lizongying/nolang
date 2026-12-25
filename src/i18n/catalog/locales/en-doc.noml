@@ -568,7 +568,7 @@ s: the stack state
 val: the value to push
 returns ok: true = success, false = the stack is full
 `
-  'arr.asc': '[n]t.asc: sorts ascending in place (insertion sort)'
+  'arr.asc': '[n]t.asc: sorts ascending in place (max-heap sort, O(n log n) time, O(1) extra space)'
   'arr.at': `
 [deprecated] [n]t.at: safe indexed access — use a[i] instead (native indexing, returns ?t; out of range yields err)
 i: the index
@@ -581,7 +581,7 @@ returns val: nil when out of range
 val: the value to count
 returns cnt: the number of occurrences
 `
-  'arr.desc': '[n]t.desc: sorts descending in place (insertion sort)'
+  'arr.desc': '[n]t.desc: sorts descending in place (min-heap sort, O(n log n) time, O(1) extra space)'
   'arr.eq': '[n]t.eq: compares two arrays for equality'
   'arr.fill': '[n]t.fill: fills everything with val'
   'arr.first': '[n]t.first: the first element'
@@ -626,8 +626,8 @@ returns out: formatted like '[1, 2, 3]'
 Elements are stringified by calling each one's own .to-str() (see number.no for the concrete types)
 `
   'arr.to-vec': '[n]t.to-vec: an array method that converts to a []t vec'
-  'arrords.asc': '[n]ord.asc: sorts ascending in place (insertion sort)'
-  'arrords.desc': '[n]ord.desc: sorts descending in place (insertion sort)'
+  'arrords.asc': '[n]ord.asc: sorts ascending in place (max-heap sort)'
+  'arrords.desc': '[n]ord.desc: sorts descending in place (min-heap sort)'
   'async': `
 async — coroutines / async tasks and cancellation primitives (D10)
 
@@ -7747,8 +7747,8 @@ out: decimal representation (formatted after widening to u64)
 u8 to u64 (unsigned zero-extension)
 out: the equivalent u64
 `
-  'ords.asc': '[]ord.asc: sorts ascending in place (insertion sort)'
-  'ords.desc': '[]ord.desc: sorts descending in place (insertion sort)'
+  'ords.asc': '[]ord.asc: sorts ascending in place (max-heap sort)'
+  'ords.desc': '[]ord.desc: sorts descending in place (min-heap sort)'
   'os': `
 os — operating system interface standard library
 
@@ -10079,8 +10079,9 @@ hex: 128-character lowercase hexadecimal digest
 sort — ord comparison interface and ascending/descending in-place sort
 
 ord requires only one method: `.gt(b) bool` (true when the receiver is greater than b). This file also provides
-gt implementations for built-in types (i8…u64, f32/f64, byte, char, str), and in-place insertion sort
-on array/slice views whose elements are ord: `[n]ord.asc` / `.desc` and `[]ord.asc` / `.desc`.
+gt implementations for built-in types (i8…u64, f32/f64, byte, char, str), and in-place heapsort
+(O(n log n) time, O(1) extra space) on array/slice views whose elements are ord:
+the `[n]ord.asc` / `.desc` and `[]ord.asc` / `.desc` methods.
 `
   'sort.byte.gt': `
 byte.gt: ord interface implementation — determines whether the receiver is greater than b

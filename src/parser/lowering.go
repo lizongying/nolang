@@ -1704,6 +1704,45 @@ func (l *lowerer) collectLocalTypes(fd *FunctionDefinition) {
 				continue
 			}
 		}
+		// 2d) RHS 為回傳位置型容器的函式呼叫（`s = make-slice()`，
+		// make-slice 為跨模組函式、回傳 []i64）：與 r28 的
+		// `v ?= make-slice()[0]` 同源 —— s 沒有標註型別，parse 期沒有把
+		// 呼叫回傳型別記入 sem.VarTypes，indexBaseVarType 三層查表全 miss ⇒
+		// `v ?= s[0]` 的 __unwrap_N 退化為無型別、ok 臂 `v = it` 下落空，
+		// 後續 `out = v` 讀到 0。同 2b/2c，只補 idxLocalTypes（安全索引專用），
+		// 不改 stmt.Type / sem.VarTypes，故不影響 codegen 的 clone/ownership 判定；
+		// 僅限位置型容器、排除 map（map 寫側另有 mapIndexBaseType 路徑）。
+		if call, isCall := ls.Value.(*CallExpression); isCall {
+			cr := l.p.returnTypeFromCallExpr(call)
+			// collectLocalTypes 跑在降糖前，跨模組呼叫的 callee 仍是裸識別符
+			// （`make-slice`），而 funcSignatures 以「模組.函式」為鍵
+			// （`repro-mod-slice.make-slice`）；returnTypeFromCallExpr 的
+			// 裸名 + 目前模組兩次查表都會落空。此處僅在唯一後綴匹配時回退，
+			// 多於一個候選就不猜（與 structFieldsOf 同名消歧策略一致）。
+			if cr == "" {
+				if id, isID := call.Function.(*Identifier); isID && id.Value != "" {
+					suffix := "." + id.Value
+					matches := 0
+					for k, rets := range l.p.funcSignatures {
+						if strings.HasSuffix(k, suffix) && len(rets) == 1 {
+							matches++
+							cr = rets[0]
+						}
+					}
+					if matches != 1 {
+						cr = ""
+					}
+				}
+			}
+			if cr != "" {
+				srcRaw := ty.StripOptionRaw(cr)
+				if isPositionContainerRaw(srcRaw) && !IsMapTypeString(srcRaw) && containerElemType(srcRaw) != "" {
+					localTypes[name] = srcRaw
+					l.recordIndexLocalType(fd.Name, name, srcRaw)
+					continue
+				}
+			}
+		}
 		// 3) RHS 為方法 receiver self（源碼 `parts = .`，parser 把獨立 `.` 解析成
 		// Identifier("self")）：登记方法 receiver 的容器型別。方法名形如
 		// `[]txt.join` / `str.upper`，最後一個 '.' 之前即 receiver 型別。

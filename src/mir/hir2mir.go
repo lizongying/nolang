@@ -16842,6 +16842,41 @@ func (l *lowerer) lowerMultiAssign(id int32) {
 		}
 		targetSlots = append(targetSlots, slot)
 	}
+	// ASYNC MULTI-RESULT: `a, b = f(...)` where f was cloned to `-async` by the
+	// colorless pass. There is no synchronous out-param call to emit — launch a
+	// task and await every result into the caller's slots. The task's result
+	// block layout (asyncResLayout) is derived from the same signature on both
+	// sides, so the stores land in the right slots.
+	if strings.HasSuffix(callee, "-async") {
+		// Owned/aggregate results have no pre-existing caller slot and
+		// freshBorrowTarget only mints scalars, so give every missing target its
+		// own zero-init temporary. The await writes each result into that slot
+		// and bindTarget below publishes it under the target's name.
+		for i := range targetSlots {
+			if targetSlots[i] == NoVal && i < len(resTypes) {
+				targetSlots[i] = l.b.EmitStr(OpConst, resTypes[i], "", "")
+			}
+		}
+		i64T := l.b.Type("i64")
+		h := l.b.Emit(OpRun, i64T, argv, callee)
+		l.asyncHandles[h] = true
+		resT := i64T
+		if len(resTypes) > 0 {
+			resT = resTypes[0]
+		}
+		l.b.Emit(OpAwait, resT, []ValueID{h}, "")
+		ai := &l.mod.Insts[len(l.mod.Insts)-1]
+		ai.Results = targetSlots
+		if len(targetSlots) > 0 {
+			ai.Dst = targetSlots[0]
+		}
+		for i, t := range targets {
+			if i < len(targetSlots) {
+				l.bindTarget(t, targetSlots[i])
+			}
+		}
+		return
+	}
 	l.setCallOutTarget(valueID, targetSlots...)
 	dsts := l.emitCallWithTargets(valueID, resTypes, argv, callee)
 	for i, t := range targets {

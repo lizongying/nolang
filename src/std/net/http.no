@@ -1017,11 +1017,8 @@ do = (method str, url str, body str) (resp ?response) {
             }
 
             n == 0 -> {
-                {
-                    cancelled() -> eof = true
-
-                    -> async-yield()
-                }
+                async.cancelled() -> eof = true
+                async-yield()
             }
 
             -> eof = true
@@ -1443,14 +1440,11 @@ do-req = (req request) (resp ?response) {
                     n > 0 -> raw = raw - buf.slice(0, n)
 
                     n == 0 -> {
-                        {
-                            cancelled() -> {
-                                canceled = true
-                                done = true
-                            }
-
-                            -> async-yield()
+                        async.cancelled() -> {
+                            canceled = true
+                            done = true
                         }
+                        async-yield()
                     }
 
                     -> done = true
@@ -1710,14 +1704,11 @@ download = (url str, dest str) (ok bool) {
                     n > 0 -> all-str = all-str - buf.slice(0, n)
 
                     n == 0 -> {
-                        {
-                            cancelled() -> {
-                                canceled = true
-                                done = true
-                            }
-
-                            -> async-yield()
+                        async.cancelled() -> {
+                            canceled = true
+                            done = true
                         }
+                        async-yield()
                     }
 
                     -> done = true
@@ -1941,14 +1932,11 @@ upload-put = (url str, token str, file-path str) (ok bool) {
                     }
 
                     n == 0 -> {
-                        {
-                            cancelled() -> {
-                                canceled = true
-                                done = true
-                            }
-
-                            -> async-yield()
+                        async.cancelled() -> {
+                            canceled = true
+                            done = true
                         }
+                        async-yield()
                     }
 
                     -> done = true
@@ -2156,14 +2144,11 @@ http-dl-open = (url str, dest str, depth i64) (ok bool) {
                     }
 
                     n == 0 -> {
-                        {
-                            cancelled() -> {
-                                canceled = true
-                                done = true
-                            }
-
-                            -> async-yield()
+                        async.cancelled() -> {
+                            canceled = true
+                            done = true
                         }
+                        async-yield()
                     }
 
                     -> done = true
