@@ -396,6 +396,10 @@ Erro ao resolver a última versão: %v
   'bvxzv6u0': 'net-udp-recvfrom: sem espaço de resultado'
   'c0grp1aa': 'co <call> só é permitido dentro de um grupo de corrotinas \'awy { ... }\''
   'c0grp1ab': 'expected \'{\' after \'awy\' to start a coroutine group'
+  'c0nlc001': '\'%s\' / \'??\' não podem ser aninhados; escreva apenas um valor de fallback por expressão (ou um match explícito) para legibilidade'
+  'c0nlc002': '`?=` não pode ser aplicado a `??` — `%s` já trata nil e err e produz um valor simples sem erro para propagar; use `=` (ou `?` se quiser manter err)'
+  'c0nlc003': 'O operando esquerdo de \'%s\' deve ser uma option `?T`, obtido `%s`'
+  'c0nlc004': 'O fallback de \'%s\' deve ser um valor simples `T`, não uma option `%s` — \'%s\' substitui apenas nil, \'??\' substitui nil e err; ambos produzem um valor simples'
   'c0nm1a1a': '\'co <name> ...\' está desativado por enquanto; use \'co f(...)\' ou \'co { ... }\' e passe os resultados por um canal'
   'c0nostmt': '\'co\' dispara um procedimento e não produz valor; precisa ficar sozinho como instrução'
   'c0notcal': '\'co\' deve ser seguido de uma chamada (\'co f(...)\') ou de um bloco (\'co { ... }\')'
@@ -438,6 +442,11 @@ Dependência removida: %s
   'crange01': 'não é possível atribuir literal inteiro à variável char \'%s\': valor fora do intervalo de pontos de código Unicode (0..0x10FFFF)'
   'cuhyyetq': 'esperada vírgula ou colchete de fechamento no literal de fatia, obtido %s em vez disso'
   'cvl8rf8s': 'esperado tipo após \'|\''
+  'cvrbadan': 'anotação de contrato inválida: %s'
+  'cvrpars1': 'não é possível analisar a expressão de contrato %s da função \'%s\': %s'
+  'cvrprv01': 'não é possível provar estaticamente o contrato %s da função \'%s\': %s'
+  'cvrtype1': 'a expressão de contrato %s da função \'%s\' deve ser uma expressão booleana: %s'
+  'cvrunsp1': 'não é possível verificar o contrato da função \'%s\': %s'
   'cw348wnl': 'eq-raw: não é possível obter o ponteiro de dados do argumento 1'
   'cw8xkrj9': `
 Erro ao escrever o arquivo principal: %v

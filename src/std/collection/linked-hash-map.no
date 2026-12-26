@@ -169,6 +169,7 @@ linked-hash-map.get = (key i64) (result ?i64) {
 ; found: true=存在, false=不存在
 ; [contains](#linked-hash-map.linked-hash-map.contains)
 linked-hash-map.contains = (key i64) (found bool) {
+    found = false
     val = .get(key)
     val: {
         ok -> found = true
@@ -185,6 +186,7 @@ linked-hash-map.contains = (key i64) (found bool) {
 ; removed: true=找到並刪除, false=鍵不存在
 ; [remove](#linked-hash-map.linked-hash-map.remove)
 linked-hash-map.remove = (key i64) (self, removed bool) {
+    removed = false
     idx = .hash(key)
 
     {

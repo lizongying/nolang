@@ -397,6 +397,10 @@ Error al resolver la última versión: %v
   'bvxzv6u0': 'net-udp-recvfrom: no hay ranura para el resultado'
   'c0grp1aa': 'co <call> solo se permite dentro de un grupo de corutinas \'awy { ... }\''
   'c0grp1ab': 'se esperaba \'{\' después de \'awy\' para iniciar un grupo de corutinas'
+  'c0nlc001': '\'%s\' / \'??\' no se pueden anidar; escribe un único valor de respaldo por expresión (o un match explícito) para mayor legibilidad'
+  'c0nlc002': '`?=` no puede aplicarse a `??` — `%s` ya maneja nil y err y produce un valor simple sin error que propagar; usa `=` (o `?` si quieres conservar err)'
+  'c0nlc003': 'El operando izquierdo de \'%s\' debe ser una opción `?T`, se obtuvo `%s`'
+  'c0nlc004': 'El valor de respaldo de \'%s\' debe ser un valor simple `T`, no una opción `%s` — \'%s\' reemplaza solo nil, \'??\' reemplaza nil y err; ambos producen un valor simple'
   'c0nm1a1a': '\'co <name> ...\' está deshabilitado por ahora; usa \'co f(...)\' o \'co { ... }\' y pasa los resultados por un canal'
   'c0nostmt': '\'co\' lanza un procedimiento y no produce ningún valor; debe ir solo como sentencia'
   'c0notcal': 'tras \'co\' debe venir una llamada (\'co f(...)\') o un bloque (\'co { ... }\')'
@@ -439,6 +443,11 @@ Dependencia eliminada: %s
   'crange01': 'no se puede asignar un literal entero a la variable char \'%s\': valor fuera del rango de puntos de código Unicode (0..0x10FFFF)'
   'cuhyyetq': 'se esperaba una coma o un corchete derecho en el literal de slice, se obtuvo %s'
   'cvl8rf8s': 'se esperaba un tipo después de \'|\''
+  'cvrbadan': 'anotación de contrato no válida: %s'
+  'cvrpars1': 'no se puede analizar la expresión de contrato %s de la función \'%s\': %s'
+  'cvrprv01': 'no se puede demostrar estáticamente el contrato %s de la función \'%s\': %s'
+  'cvrtype1': 'la expresión de contrato %s de la función \'%s\' debe ser una expresión booleana: %s'
+  'cvrunsp1': 'no se puede verificar el contrato de la función \'%s\': %s'
   'cw348wnl': 'eq-raw: no se puede obtener el puntero de datos del argumento 1'
   'cw8xkrj9': `
 Error al escribir el archivo principal: %v

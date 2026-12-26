@@ -97,7 +97,9 @@ ok = s.contains(sub)          ; contient la sous-chaîne
 ok = s.starts-with(sub)       ; test de préfixe
 ok = s.ends-with(sub)         ; test de suffixe
 s.to-upper()                  ; convertir en majuscules
+s.upper()                     ; in-place uppercase
 s.to-lower()                  ; convertir en minuscules
+s.lower()                     ; in-place lowercase
 out = s.trim()                ; supprimer les espaces en début/fin
 out = s.repeat(n)             ; répéter
 out = s.slice(start, end)     ; découper (indices en positions de points de code)
@@ -115,7 +117,7 @@ v = s.to-byte()               ; chaîne vers byte（retourne ?byte）
 v = s.to-f64()                ; chaîne vers f64（retourne ?f64）
 v = s.to-bool()               ; chaîne "true"/"false" vers bool（retourne ?bool）
 s = v.to-str()                ; i64 vers chaîne（méthode）
-out = s.reverse()             ; inverser
+s.reverse()                  ; in-place (copy first for a new value)
 c = s.compare(b)              ; comparaison lexicographique
 n = s.count()                 ; nombre total de points de code
 val = s.replace-char(old, new) ; remplacer un caractère (retourne la chaîne résultante)

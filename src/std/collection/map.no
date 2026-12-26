@@ -89,6 +89,7 @@ hashmap-str-tmpl.str-eq = (a str, b str) (eq bool) {
 ; is-new: true=插入新鍵, false=覆寫既有值
 ; [put](#map.hashmap-str-tmpl.put)
 hashmap-str-tmpl.put = (key str, val v) (self, is-new bool) {
+    is-new = false
 
     ; 若未初始化，自動初始化
     .cap == 0 -> .init()
@@ -199,6 +200,7 @@ hashmap-str-tmpl.get = (key str) (result ?v) {
 ; found: 表中是否存在該鍵
 ; [contains](#map.hashmap-str-tmpl.contains)
 hashmap-str-tmpl.contains = (key str) (found bool) {
+    found = false
     val = .get(key)
     val: {
         ok -> found = true
@@ -214,6 +216,7 @@ hashmap-str-tmpl.contains = (key str) (found bool) {
 ; removed: 是否實際刪除（鍵不存在時不變）
 ; [remove](#map.hashmap-str-tmpl.remove)
 hashmap-str-tmpl.remove = (key str) (self, removed bool) {
+    removed = false
     .size == 0 -> return
     idx = .hash(key)
 
@@ -431,6 +434,7 @@ hashmap-int-tmpl.hash = (key k) (idx i64) {
 ; is-new: true=插入新鍵, false=覆寫既有值
 ; [put](#map.hashmap-int-tmpl.put)
 hashmap-int-tmpl.put = (key k, val v) (self, is-new bool) {
+    is-new = false
 
     ; 若未初始化，自動初始化
     .cap == 0 -> .init()
@@ -537,6 +541,7 @@ hashmap-int-tmpl.get = (key k) (result ?v) {
 ; found: 表中是否存在該鍵
 ; [contains](#map.hashmap-int-tmpl.contains)
 hashmap-int-tmpl.contains = (key k) (found bool) {
+    found = false
     val = .get(key)
     val: {
         ok -> found = true
@@ -552,6 +557,7 @@ hashmap-int-tmpl.contains = (key k) (found bool) {
 ; removed: 是否實際刪除（鍵不存在時不變）
 ; [remove](#map.hashmap-int-tmpl.remove)
 hashmap-int-tmpl.remove = (key k) (self, removed bool) {
+    removed = false
     .size == 0 -> return
     idx = .hash(key)
 
@@ -756,6 +762,7 @@ hashmap-bool-tmpl.hash = (key bool) (idx i64) {
 ; is-new: true=插入新鍵, false=覆寫既有值
 ; [put](#map.hashmap-bool-tmpl.put)
 hashmap-bool-tmpl.put = (key bool, val v) (self, is-new bool) {
+    is-new = false
     .cap == 0 -> .init()
 
     idx = .hash(key)
@@ -824,6 +831,7 @@ hashmap-bool-tmpl.get = (key bool) (result ?v) {
 ; found: 表中是否存在該鍵
 ; [contains](#map.hashmap-bool-tmpl.contains)
 hashmap-bool-tmpl.contains = (key bool) (found bool) {
+    found = false
     val = .get(key)
     val: {
         ok -> found = true
@@ -839,6 +847,7 @@ hashmap-bool-tmpl.contains = (key bool) (found bool) {
 ; removed: 是否實際刪除（鍵不存在時不變）
 ; [remove](#map.hashmap-bool-tmpl.remove)
 hashmap-bool-tmpl.remove = (key bool) (self, removed bool) {
+    removed = false
     .size == 0 -> return
     idx = .hash(key)
 

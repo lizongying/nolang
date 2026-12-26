@@ -314,25 +314,25 @@ print(15)
 ...
 test-str-reverse = () {
     s1 = 'abc'
-    r1 = s1.reverse()
-    print(r1.len-bytes()); expect: 3
-    c0 = r1[0]
-    c1 = r1[1]
-    c2 = r1[2]
+    s1.reverse()
+    print(s1.len-bytes()); expect: 3
+    c0 = s1[0]
+    c1 = s1[1]
+    c2 = s1[2]
     print(c0); expect: 99 (c)
     print(c1); expect: 98 (b)
     print(c2); expect: 97 (a)
 
     s2 = 'a'
-    r2 = s2.reverse()
-    print(r2.len-bytes()); expect: 1
-    c3 = r2[0]
+    s2.reverse()
+    print(s2.len-bytes()); expect: 1
+    c3 = s2[0]
     print(c3); expect: 97 (a)
 
     s3 = 'abcd'
-    r3 = s3.reverse()
-    c4 = r3[0]
-    c5 = r3[3]
+    s3.reverse()
+    c4 = s3[0]
+    c5 = s3[3]
     print(c4); expect: 100 (d)
     print(c5); expect: 97 (a)
 }

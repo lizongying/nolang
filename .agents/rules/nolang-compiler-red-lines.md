@@ -70,6 +70,13 @@ enabled: true
 改完必须 `./bin/no vet src/std` 仍是 **0 error**（`no fmt` 会删它判定「无效」的 `#{overflow}`，
 `warning` / `hint` 会漂移，不作门槛）。
 
+### 5.1 std API 返回值模式（复用优先）
+
+- 新增 / 修改 std 函数与方法时，按 `docs/docs/lang/return-value-patterns.md`（及 `AGENTS.md` §3.5）选型：
+  纯建构 / 查找 → `(c ?T)`；确定性纯值 → `(c T)`；**就地更新既有缓冲 / 累加器 / 状态机 → `(c T, r ?no)`（方法 `(self, r ?no)`）**，`c` 本身可读可写、借用调用方存储，让调用端把同一变量反复绑回输出槽复用，减少额外内存分配。
+- 🔴 `?no` 状态槽入口 `r = nil` 重置，避免复用 `r` 时残留上次 `err`。
+- **MIR 结果参数统一借用**：`src/mir/hir2mir.go` 已移除纯量入口补零，所有结果参数一律借用调用方槽；新绑定 `%cres` 由 `emitBorrowSafeZero` 零初始化，复用槽保留旧值。故模式 B 函数必须每条路径写满输出槽；std 示范 `str.to-upper` / `str.to-lower` / `str.to-hex`（1:1 等長不可能失敗，複用輸出槽，500k 次 2.04×）、`str.upper` / `str.lower` / `str.reverse`（`(self)` 原地）与 `err.is`。
+
 ## 6. 版本闸：`parser.ASTVersion` 双向
 
 - **必须 bump**：`ParseProgram` 的返回变了，或树的序列化变了——Surface AST 节点/字段、由源码或

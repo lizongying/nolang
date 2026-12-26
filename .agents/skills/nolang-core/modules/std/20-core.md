@@ -93,8 +93,10 @@ pos = s.rindex-from(sub, from) ; Reverse index from position
 ok = s.contains(sub)          ; Contains
 ok = s.starts-with(sub)       ; Prefix check
 ok = s.ends-with(sub)         ; Suffix check
-s.to-upper()                  ; Convert to uppercase
-s.to-lower()                  ; Convert to lowercase
+s.to-upper()                  ; Convert to uppercase (reuses output slot)
+s.upper()                     ; Convert to uppercase in place (self)
+s.to-lower()                  ; Convert to lowercase (reuses output slot)
+s.lower()                     ; Convert to lowercase in place (self)
 out = s.trim()                ; Trim leading/trailing whitespace
 out = s.repeat(n)             ; Repeat
 out = s.slice(start, end)     ; Slice
@@ -115,7 +117,7 @@ v = s.to-f64()                ; String to f64 (returns ?f64)
 v = s.to-f32()                ; String to f32 (returns ?f32)
 v = s.to-bool()               ; String "true"/"false" to bool (returns ?bool)
 s = v.to-str()                ; i64 to string (method)
-out = s.reverse()             ; Reverse
+s.reverse()                   ; Reverse in place (copy first for a new value)
 c = s.compare(b)              ; Lexicographic comparison
 n = s.count()                 ; Total code point count
 cp = s.decode-cp()            ; Decode first Unicode code point (method)

@@ -106,6 +106,7 @@ duration-between = (start i64, end i64) (diff i64) {
 ; diff: end - start（毫秒，溢出回繞）
 ; [duration-ms-between](#time.duration-ms-between)
 duration-ms-between = (start i64, end i64) (diff i64) {
+    diff = 0
     {
 
         #{overflow=wrap}
@@ -123,6 +124,7 @@ duration-ms-between = (start i64, end i64) (diff i64) {
 ; diff: end - start（微秒，溢出回繞）
 ; [duration-us-between](#time.duration-us-between)
 duration-us-between = (start i64, end i64) (diff i64) {
+    diff = 0
     {
 
         #{overflow=wrap}
@@ -150,6 +152,7 @@ since-s = (start i64) (diff i64) {
 ; diff: 到現在經過的毫秒數
 ; [since-ms](#time.since-ms)
 since-ms = (start i64) (diff i64) {
+    diff = 0
     end = now-ms()
 
     {
@@ -168,6 +171,7 @@ since-ms = (start i64) (diff i64) {
 ; diff: 到現在經過的微秒數
 ; [since-us](#time.since-us)
 since-us = (start i64) (diff i64) {
+    diff = 0
     end = now-us()
 
     {

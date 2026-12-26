@@ -121,8 +121,8 @@ print(n)
 // Unlike []byte (len is a pure builtin field access), str.len is BOTH a builtin
 // and a user-defined function in str.no; the current backend resolves
 // `.len()` on a str receiver to the genuine @str_len function. The guard here is
-// behavioural: the call must COMPILE and the body must obtain the length via an
-// i64 load — it must not fall through to a phantom/unresolved symbol.
+// behavioural: the call must COMPILE and dispatch to @str_len — it must not fall
+// through to a phantom/unresolved symbol.
 func TestSliceMethodLenCallOnStr(t *testing.T) {
 	src := `str.test-len = () (n i64) {
     n = .len()
@@ -137,10 +137,11 @@ print(n)
 	if !ok {
 		t.Fatalf("test-len function not emitted in LLVM IR")
 	}
-	// The length must be obtained (an i64 load from either the inline field or
-	// the @str_len result). A broken dispatch would reference an undefined callee
-	// and never reach a valid load.
-	if !strings.Contains(body, "load") {
-		t.Errorf("test-len body does not contain a 'load' for the len value:\n%s", body)
+	// With borrowed result slots, `n = .len()` passes the caller's i64* straight
+	// into @str_len (`call void @str_len(%str-long* %p0, i64* %p1)`), so no
+	// intermediate load/store is expected. A broken dispatch would reference an
+	// undefined callee and never reach @str_len.
+	if !strings.Contains(body, "call void @str_len(") {
+		t.Errorf("test-len body does not dispatch to @str_len:\n%s", body)
 	}
 }

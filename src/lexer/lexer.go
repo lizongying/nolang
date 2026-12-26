@@ -966,7 +966,11 @@ func (l *Lexer) scanToken() (tok Token) {
 			tok.Raw = "#/"
 		}
 	case '?':
-		if l.peekChar() == '=' {
+		if l.peekChar() == '?' {
+			l.readChar()
+			tok.Type = QUESTION_QUESTION
+			tok.Literal = "??"
+		} else if l.peekChar() == '=' {
 			l.readChar()
 			tok.Type = QUESTION_ASSIGN
 			tok.Literal = "?="

@@ -443,6 +443,7 @@ tree-set.successor = (idx i64) (succ i64) {
 ; 返回 ok: true=新增, false=已存在或池已滿
 ; [add](#tree-set.tree-set.add)
 tree-set.add = (key i64) (self, ok bool) {
+    ok = false
     {
 
         ; 空樹
@@ -530,6 +531,7 @@ tree-set.add = (key i64) (self, ok bool) {
 ; 返回 yes: true=存在, false=不存在
 ; [contains](#tree-set.tree-set.contains)
 tree-set.contains = (key i64) (yes bool) {
+    yes = false
     idx = .root
     {
         (idx >= 0) {
@@ -568,6 +570,7 @@ tree-set.contains = (key i64) (yes bool) {
 ; 返回 ok: true=已刪除, false=未找到
 ; [remove](#tree-set.tree-set.remove)
 tree-set.remove = (key i64) (self, ok bool) {
+    ok = false
     {
 
         ; BST 搜尋

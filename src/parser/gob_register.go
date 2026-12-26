@@ -65,6 +65,7 @@ var gobNodeTypes = []any{
 	&IndexExpression{},
 	&AssignExpression{},
 	&ConditionalExpression{},
+	&CoalesceExpression{},
 	&CastExpression{},
 	&IterationExpr{},
 	&ArrayLiteral{},

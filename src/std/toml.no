@@ -1224,6 +1224,7 @@ get = (doc toml, key str) (value ?str) {
 ; found: 文件中是否含該鍵
 ; [has](#toml.has)
 has = (doc toml, key str) (found bool) {
+    found = false
     i <- [0..doc.count): {
         {
             e ?= doc.entries[i]

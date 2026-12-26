@@ -586,6 +586,12 @@ func (d *dumper) node(node parser.Node, depth int) {
 		d.node(n.Consequence, depth+1)
 		d.node(n.Alternative, depth+1)
 
+	case *parser.CoalesceExpression:
+		fmt.Fprintf(&d.buf, "%sCoalesceExpression{%s}\n", indent(depth),
+			fields(kv("op", n.Operator)))
+		d.node(n.Left, depth+1)
+		d.node(n.Right, depth+1)
+
 	case *parser.CastExpression:
 		fmt.Fprintf(&d.buf, "%sCastExpression{%s}\n", indent(depth),
 			fields(kvs("type", typeString(n.Type))))

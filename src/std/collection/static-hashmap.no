@@ -106,6 +106,7 @@ static-hashmap-str-tmpl.str-eq = (a str, b str) (eq bool) {
 ; is-new: true=插入新鍵, false=覆寫既有值
 ; [put](#static-hashmap.static-hashmap-str-tmpl.put)
 static-hashmap-str-tmpl.put = (key str, val v) (self, is-new bool) {
+    is-new = false
     .cap == 0 -> .init()
 
     idx = .hash(key)
@@ -197,6 +198,7 @@ static-hashmap-str-tmpl.get = (key str) (result ?v) {
 ; found: 表中是否存在該鍵
 ; [contains](#static-hashmap.static-hashmap-str-tmpl.contains)
 static-hashmap-str-tmpl.contains = (key str) (found bool) {
+    found = false
     val = .get(key)
     val: {
         ok -> found = true
@@ -212,6 +214,7 @@ static-hashmap-str-tmpl.contains = (key str) (found bool) {
 ; removed: 是否實際刪除（僅標記墓碑，鍵不存在時不變）
 ; [remove](#static-hashmap.static-hashmap-str-tmpl.remove)
 static-hashmap-str-tmpl.remove = (key str) (self, removed bool) {
+    removed = false
     .size == 0 -> return
     idx = .hash(key)
 
@@ -379,6 +382,7 @@ static-hashmap-int-tmpl.hash = (key k) (idx i64) {
 ; is-new: true=插入新鍵, false=覆寫既有值
 ; [put](#static-hashmap.static-hashmap-int-tmpl.put)
 static-hashmap-int-tmpl.put = (key k, val v) (self, is-new bool) {
+    is-new = false
     .cap == 0 -> .init()
 
     idx = .hash(key)
@@ -466,6 +470,7 @@ static-hashmap-int-tmpl.get = (key k) (result ?v) {
 ; found: 表中是否存在該鍵
 ; [contains](#static-hashmap.static-hashmap-int-tmpl.contains)
 static-hashmap-int-tmpl.contains = (key k) (found bool) {
+    found = false
     val = .get(key)
     val: {
         ok -> found = true
@@ -481,6 +486,7 @@ static-hashmap-int-tmpl.contains = (key k) (found bool) {
 ; removed: 是否實際刪除（僅標記墓碑）
 ; [remove](#static-hashmap.static-hashmap-int-tmpl.remove)
 static-hashmap-int-tmpl.remove = (key k) (self, removed bool) {
+    removed = false
     .size == 0 -> return
     idx = .hash(key)
 
@@ -633,6 +639,7 @@ static-hashmap-bool-tmpl.hash = (key bool) (idx i64) {
 ; is-new: true=插入新鍵, false=覆寫既有值
 ; [put](#static-hashmap.static-hashmap-bool-tmpl.put)
 static-hashmap-bool-tmpl.put = (key bool, val v) (self, is-new bool) {
+    is-new = false
     .cap == 0 -> .init()
 
     idx = .hash(key)
@@ -685,6 +692,7 @@ static-hashmap-bool-tmpl.get = (key bool) (result ?v) {
 ; found: 表中是否存在該鍵
 ; [contains](#static-hashmap.static-hashmap-bool-tmpl.contains)
 static-hashmap-bool-tmpl.contains = (key bool) (found bool) {
+    found = false
     val = .get(key)
     val: {
         ok -> found = true
@@ -700,6 +708,7 @@ static-hashmap-bool-tmpl.contains = (key bool) (found bool) {
 ; removed: 是否實際刪除
 ; [remove](#static-hashmap.static-hashmap-bool-tmpl.remove)
 static-hashmap-bool-tmpl.remove = (key bool) (self, removed bool) {
+    removed = false
     .size == 0 -> return
     idx = .hash(key)
 

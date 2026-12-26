@@ -3839,34 +3839,16 @@ func (l *lowerer) lowerFunction(name string, hirID int32) {
 		}
 	}
 
-	// Zero-initialize scalar result parameters so a result that is only assigned
-	// inside a conditional branch still holds its type's default (false/0/null)
-	// on the fall-through path. Without this, `error.is` (which sets
-	// `yes = true` only in the true branch) reads uninitialized memory in the
-	// else path and can return the wrong answer (e.g. `e.is(code.not-found)`
-	// reporting true).
+	// A result parameter IS the caller's storage — readable AND writable for
+	// EVERY type, scalar included (`f ≈ (args..., c mut T)`; `z = f()` lends z).
+	// Do NOT zero-initialize result params in the prologue: that would clobber
+	// the caller's old value on a borrowed call and break in-place reuse of
+	// scalar accumulators/flags (`c, _ = f()` repeatedly).
 	//
-	// Only scalar kinds (int/bool/char/pointer) are safe to zero here with an
-	// integer constant. Aggregate result types (str, struct, slice, array,
-	// option, map) must keep the caller-allocated slot untouched — a "constant 0
-	// of aggregate type" store would corrupt the returned value (see str.fields).
-	//
-	// For a method, the first KResult is `self` (the out-param receiver). Its
-	// value comes from the caller and must NOT be zero-initialized — doing so
-	// overwrites the receiver with 0 before the method body runs (e.g.
-	// `i64.to-str` always saw self=0 and printed "0" regardless of the actual
-	// integer value).
-	isMethod := n.Has(hir.FlagMethod)
-	for i := range resultNames {
-		if isMethod && i == 0 {
-			continue // skip self
-		}
-		switch l.mod.Type(results[i]).Kind {
-		case KindInt, KindBool, KindChar, KindPtr:
-			zero := l.b.EmitInt(OpConst, results[i], 0, "")
-			l.b.EmitMoveInto(resultVals[i], zero)
-		}
-	}
+	// Deterministic zero on a fresh binding is the CALLER's job: emitCall's
+	// non-borrowing `%cres` temporary is zeroed by emitBorrowSafeZero before
+	// the call (codegen.go), so a result only assigned in one branch still
+	// reads as the type's default (false/0/null) on the fall-through path.
 
 	bodyID := l.slot(hirID, "body")
 	// Pre-scan the function body for reassignments so that a local whose first

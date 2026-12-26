@@ -396,6 +396,10 @@ Neuestes Release von %s/%s: %s
   'bvxzv6u0': 'net-udp-recvfrom: kein Ergebnis-Slot'
   'c0grp1aa': 'co <call> ist nur innerhalb einer \'awy { ... }\'-Koroutinengruppe erlaubt'
   'c0grp1ab': 'expected \'{\' after \'awy\' to start a coroutine group'
+  'c0nlc001': '\'%s\' / \'??\' dürfen nicht verschachtelt werden; schreibe pro Ausdruck nur einen Fallback (oder ein explizites match) für Lesbarkeit'
+  'c0nlc002': '`?=` kann nicht auf `??` angewendet werden — `%s` behandelt nil und err und ergibt einen einfachen Wert ohne weiterzuleitenden Fehler; verwende `=` (oder `?`, wenn err erhalten bleiben soll)'
+  'c0nlc003': 'Linker Operand von \'%s\' muss eine Option `?T` sein, erhalten `%s`'
+  'c0nlc004': 'Fallback von \'%s\' muss ein einfacher Wert `T` sein, keine Option `%s` — \'%s\' ersetzt nur nil, \'??\' ersetzt nil und err; beide ergeben einen einfachen Wert'
   'c0nm1a1a': '\'co <name> ...\' ist vorerst deaktiviert; verwende \'co f(...)\' oder \'co { ... }\' und gib Ergebnisse über einen Channel weiter'
   'c0nostmt': '\'co\' startet eine Prozedur und liefert keinen Wert; es muss allein als Anweisung stehen'
   'c0notcal': 'auf \'co\' muss ein Aufruf (\'co f(...)\') oder ein Block (\'co { ... }\') folgen'
@@ -438,6 +442,11 @@ Abhängigkeit entfernt: %s
   'crange01': 'Ganzzahl-Literal kann der char-Variable \'%s\' nicht zugewiesen werden: Wert außerhalb des Unicode-Codepoint-Bereichs (0..0x10FFFF)'
   'cuhyyetq': 'Komma oder schließende Klammer im Slice-Literal erwartet, stattdessen %s erhalten'
   'cvl8rf8s': 'Typ nach \'|\' erwartet'
+  'cvrbadan': 'ungültige Vertragsanmerkung: %s'
+  'cvrpars1': 'Vertragsausdruck %s der Funktion \'%s\' kann nicht geparst werden: %s'
+  'cvrprv01': 'Vertrag %s der Funktion \'%s\' kann nicht statisch bewiesen werden: %s'
+  'cvrtype1': 'Vertragsausdruck %s der Funktion \'%s\' muss ein boolescher Ausdruck sein: %s'
+  'cvrunsp1': 'Vertrag der Funktion \'%s\' kann nicht verifiziert werden: %s'
   'cw348wnl': 'eq-raw: Datenzeiger von Argument 1 kann nicht genommen werden'
   'cw8xkrj9': `
 Fehler beim Schreiben der Hauptdatei: %v

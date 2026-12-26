@@ -97,7 +97,9 @@ ok = s.contains(sub)          ; 是否包含
 ok = s.starts-with(sub)       ; 前綴判斷
 ok = s.ends-with(sub)         ; 後綴判斷
 s.to-upper()                  ; 轉大寫
+s.upper()                     ; 原地轉大寫
 s.to-lower()                  ; 轉小寫
+s.lower()                     ; 原地轉小寫
 out = s.trim()                ; 去首尾空白
 out = s.repeat(n)             ; 重複
 out = s.slice(start, end)     ; 切片（下標為碼點位置）
@@ -115,7 +117,7 @@ v = s.to-byte()               ; 字串轉 byte（回傳 ?byte）
 v = s.to-f64()                ; 字串轉 f64（回傳 ?f64）
 v = s.to-bool()               ; 字串 "true"/"false" 轉 bool（回傳 ?bool）
 s = v.to-str()                ; i64 轉字串（方法）
-out = s.reverse()             ; 反轉
+s.reverse()                  ; 原地反轉（要新變數先 s.copy()，再 reverse）
 c = s.compare(b)              ; 字典序比較
 n = s.count()                 ; code point 總數
 val = s.replace-char(old, new) ; 取代字元（返回結果字串）

@@ -1941,6 +1941,8 @@ func (p *Parser) ParseProgram() *Program {
 	//
 	// 安全索引的證明與局部型別表是解析期 side-table，不是 lowering 產物。
 	// 兩條路徑都先建立同一份資料，確保 SkipLowering→ASTToHIR 不會丟掉 HIR 標記。
+	// `?` / `??` 兜底展开放在 LowerSurface 内：fmt / LSP 走 SkipLowering 保留
+	// 糖节点，编译路径与 SkipLowering+LowerSurface 双路径必须逐位元一致。
 	p.prepareInBoundsMetadata(program)
 	// LetStatement 推斷型別（`x = a + b` → `?int`、`x = arr[i]` → `?elem`）
 	// 同樣是 side-table 事實而非 AST 寫入。兩條路徑都先準備，使 ASTToHIR /

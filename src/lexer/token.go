@@ -119,6 +119,9 @@ const (
 	// 2026-12-10：常量名随语言关键字由 `ac` 改 `pr`（`ac` 时代它叫 AC）。
 	// 名字只是锚点的标签，编号不变；自举侧 `tok.no` 的 `PR = 93` 同此意。
 	PR
+
+	// QUESTION_QUESTION (`??`) 追加在锚点之后，避免挪动 iota 编号影响自举 tok.no。
+	QUESTION_QUESTION // ??
 )
 
 func (t TokenType) String() string {
@@ -207,23 +210,24 @@ var tokenNames = map[TokenType]string{
 	ELLIPSIS:       "ELLIPSIS(..)",
 	ELLIPSIS3:      "ELLIPSIS3(...)",
 
-	ADD_ASSIGN:      "ADD_ASSIGN(+=)",
-	SUB_ASSIGN:      "SUB_ASSIGN(-=)",
-	MUL_ASSIGN:      "MUL_ASSIGN(*=)",
-	QUO_ASSIGN:      "QUO_ASSIGN(/=)",
-	MOD_ASSIGN:      "MOD_ASSIGN(%=)",
-	AND_ASSIGN:      "AND_ASSIGN(&=)",
-	OR_ASSIGN:       "OR_ASSIGN(|=)",
-	XOR_ASSIGN:      "XOR_ASSIGN(^=)",
-	SHL_ASSIGN:      "SHL_ASSIGN(<<=)",
-	SHR_ASSIGN:      "SHR_ASSIGN(>>=)",
-	AND_NOT_ASSIGN:  "AND_NOT_ASSIGN(&^=)",
-	QUESTION_ASSIGN: "QUESTION_ASSIGN(?=)",
-	TILDE:           "TILDE(~)",
-	RUN:             "RUN", // 保留占位（数值锚点）；run 关键字已移除，永不产出
-	AWY:             "AWY",
-	CO:              "CO",
-	PR:              "PR",
+	ADD_ASSIGN:        "ADD_ASSIGN(+=)",
+	SUB_ASSIGN:        "SUB_ASSIGN(-=)",
+	MUL_ASSIGN:        "MUL_ASSIGN(*=)",
+	QUO_ASSIGN:        "QUO_ASSIGN(/=)",
+	MOD_ASSIGN:        "MOD_ASSIGN(%=)",
+	AND_ASSIGN:        "AND_ASSIGN(&=)",
+	OR_ASSIGN:         "OR_ASSIGN(|=)",
+	XOR_ASSIGN:        "XOR_ASSIGN(^=)",
+	SHL_ASSIGN:        "SHL_ASSIGN(<<=)",
+	SHR_ASSIGN:        "SHR_ASSIGN(>>=)",
+	AND_NOT_ASSIGN:    "AND_NOT_ASSIGN(&^=)",
+	QUESTION_ASSIGN:   "QUESTION_ASSIGN(?=)",
+	TILDE:             "TILDE(~)",
+	RUN:               "RUN", // 保留占位（数值锚点）；run 关键字已移除，永不产出
+	AWY:               "AWY",
+	CO:                "CO",
+	PR:                "PR",
+	QUESTION_QUESTION: "QUESTION_QUESTION(??)",
 }
 
 // lookupKeyword 以 switch 實現關鍵字查找，替代原 map[string]TokenType。

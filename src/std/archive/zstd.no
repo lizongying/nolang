@@ -355,6 +355,7 @@ bits-for-count = (count i64) (n i64) {
 ; new-state: 轉移到下一代後的狀態（由 next-state[state] 加上讀出的額外位元值合成）
 ; [decode](#zstd.fse-table.decode)
 fse-table.decode = (br zs-bit-reader, state i64) (sym i64, new-state i64) {
+    new-state = 0
 
     ; 從當前狀態讀取符號
     sym = .symbol[state]: {

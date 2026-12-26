@@ -158,6 +158,7 @@ func BuildSemViews(prog *Program, cfg SemRebuildConfig) {
 	// 該旗標現在只決定寫主體多一個合法位置（append 位 `i == len`），但仍要
 	// 逐位元還原：HIR 是內容定址的，少一位就與 fresh parse 對不上。
 	rebuildGrowWriteFacts(prog)
+	rebuildCoalesceTypes(p, prog)
 
 	// `?T` 推斷（`TypeFacts.InferredType` + `FuncVarTypes`）。與 ParseProgram
 	// 的 `prepareInferredTypes` 是同一個 analysisOnly 走查。
@@ -190,6 +191,9 @@ func BuildSemViews(prog *Program, cfg SemRebuildConfig) {
 		cfg.Apply(q)
 		q.mergeLocalStructFields(collectStructFieldsFromProg(prog))
 		q.rebuildLocalSignatures(prog)
+		// `?` / `??` 展开产生的合成 `__co_N` / `__co_out_N` 型别不在 gob
+		// 解析期快照里，须在 lowerProgram 前补回（见 coalesce.go）。
+		rebuildCoalesceTypes(q, prog)
 		q.lowerProgram(prog)
 	}
 }

@@ -211,6 +211,7 @@ regexp.clear-class-bit = (cls-idx i64, c i64) {
 ; 返回 yes: true=在類別中
 ; [in-class](#regexp.in-class)
 regexp.in-class = (cls-idx i64, c i64) (yes bool) {
+    yes = false
 
     #{overflow=wrap}
     base = cls-idx * RE-CLS-SIZE

@@ -316,13 +316,53 @@ t-starts-ends = () {
 ; 轉換
 ...
 
-; 驗證 to-upper / to-lower 只轉換字母大小寫、不影響數字
+; 驗證 to-upper / to-lower / upper / lower 只轉換字母大小寫、不影響數字
 t-case = () {
     s = 'Hello42'
     up = s.to-upper()
     runner.str-eq(up, 'HELLO42', 'to-upper')
     low = s.to-lower()
     runner.str-eq(low, 'hello42', 'to-lower')
+
+    ; 1:1 輸出槽複用（不可能失敗，無 ?no）
+    buf = str.with-len-cap(s.len-bytes(), s.len-bytes())
+    buf = s.to-upper()
+    runner.str-eq(buf, 'HELLO42', 'to-upper reuse')
+    buf = s.to-lower()
+    runner.str-eq(buf, 'hello42', 'to-lower reuse')
+    short = str.with-len-cap(1, 1)
+    short = s.to-upper()
+    runner.str-eq(short, 'HELLO42', 'to-upper auto-grow')
+
+    ; (self) 原地大小寫轉換：要新變數先複製再 upper / lower
+    u = s.copy()
+    u.upper()
+    runner.str-eq(u, 'HELLO42', 'upper self')
+    runner.str-eq(s, 'Hello42', 'upper keeps original')
+    u.lower()
+    runner.str-eq(u, 'hello42', 'lower self')
+
+    ; 原地反轉（(self)）：要新變數先複製再 reverse
+    rev = s.copy()
+    rev.reverse()
+    runner.str-eq(rev, '24olleH', 'reverse self')
+    runner.str-eq(s, 'Hello42', 'reverse keeps original')
+    rev = 'Abcd321'
+    rev.reverse()
+    runner.str-eq(rev, '123dcbA', 'reverse reuse')
+
+    ; to-hex 複用輸出槽，容量不足時自動配置，不回傳狀態
+    hex = 'Hi!'
+    hm = hex.len-bytes() * 2
+    hbuf = str.with-len-cap(hm, hm)
+    hbuf = hex.to-hex()
+    runner.str-eq(hbuf, '486921', 'to-hex reuse')
+    hex2 = 'Bye'
+    hbuf = hex2.to-hex()
+    runner.str-eq(hbuf, '427965', 'to-hex reuse 2')
+    hshort = str.with-len-cap(1, 1)
+    hshort = hex.to-hex()
+    runner.str-eq(hshort, '486921', 'to-hex auto-grow')
 }
 
 ; 驗證 trim 去除首尾空白，且無首尾空白的字串保持不變
@@ -596,10 +636,14 @@ t-slice-bytes-to-str = () {
     runner.str-eq(s.to-str(), 'hello world', 'to-str keeps content')
 }
 
-; 驗證 reverse 依位元組逆序（ASCII 正確；多字節 UTF-8 的碼點級反轉見 README §5.2）
+; 驗證 reverse 依位元組逆序（原地修改 self；ASCII 正確，多字節 UTF-8 的碼點級反轉見 README §5.2）
 t-reverse = () {
-    runner.str-eq('abc'.reverse(), 'cba', 'reverse abc')
-    runner.str-eq(''.reverse(), '', 'reverse empty')
+    s1 = 'abc'
+    s1.reverse()
+    runner.str-eq(s1, 'cba', 'reverse abc')
+    s2 = ''
+    s2.reverse()
+    runner.str-eq(s2, '', 'reverse empty')
 }
 
 ; 驗證 compare 的字典序結果 -1 / 0 / 1

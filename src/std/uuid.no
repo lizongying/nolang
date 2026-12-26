@@ -721,6 +721,7 @@ uuid.validate = () (ok bool) {
 ; v: UUID 版本號（取 byte6 高 4 位，v4 為 4）
 ; [version](#uuid.version)
 uuid.version = () (v i64) {
+    v = 0
     {
         b6 ?= .bytes[6]
         v = (b6 >> 4) & 15
@@ -735,6 +736,7 @@ uuid.version = () (v i64) {
 ; v: 變體標識（取 byte8 高 2 位，RFC 4122 為 2）
 ; [variant](#uuid.variant)
 uuid.variant = () (v i64) {
+    v = 0
     {
         b8 ?= .bytes[8]
         v = (b8 >> 6) & 3

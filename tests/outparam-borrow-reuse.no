@@ -1,0 +1,95 @@
+; test-outparam-borrow-reuse — 輸出槽借用語義與三種返回值模式回歸
+;
+; 期望輸出（每行一個）：
+; 7
+; 0
+; 11
+; 12
+; false
+; 1
+; 2
+; false
+; true
+; false
+; false
+; false
+; false
+
+; 借用：標量輸出槽入口讀到呼叫方目前值，新綁定則由 %cres 零初始化
+peek = () (v i64) {
+    print('{v}')
+}
+x = 7
+x = peek()
+y = peek()
+
+; 在舊值上更新：反覆把同一變數綁回輸出槽
+bump = () (v i64) {
+    v = v + 1: {
+        ok -> it
+
+        -> _
+    }
+}
+b = 10
+b = bump()
+print('{b}')
+b = bump()
+print('{b}')
+
+; 模式 B：每條路徑寫滿，反覆複用同一輸出變數不殘留舊值
+bool-pred = (n i64) (yes bool) {
+    yes = n > 0
+}
+flag = true
+flag = bool-pred(0)
+print('{flag}')
+
+; 模式 C：複用呼叫方 struct 緩衝 + ?no 狀態槽（nil 成功 / err 失敗）
+box {
+    v i64
+}
+inc-into = (limit i64) (b box, r ?no) {
+    r = nil
+    b.v < limit -> {
+        b.v = b.v + 1: {
+            ok -> it
+
+            -> _
+        }
+    }
+    b.v >= limit -> {
+        r = err('limit reached')
+    }
+}
+bx = box{
+    v: 0
+}
+bx, r = inc-into(2)
+print('{bx.v}')
+bx, r = inc-into(2)
+print('{bx.v}')
+bx, r = inc-into(2)
+
+; 標準庫模式 B：複用布林輸出槽，未命中路徑不殘留舊值
+flag = true
+flag = 'abc'.contains('z')
+print('{flag}')
+
+flag = true
+flag = "5".is-digit()
+print('{flag}')
+flag = "A".is-digit()
+print('{flag}')
+
+m [str]i64 = { }
+m.put('a', 1)
+is-new = true
+is-new = m.put('a', 2)
+print('{is-new}')
+found = true
+found = m.contains('zzz')
+print('{found}')
+removed = true
+removed = m.remove('zzz')
+print('{removed}')

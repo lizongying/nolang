@@ -255,11 +255,13 @@ ok  = s.empty()                ; está vazia
 
 ; Conversão
 out = s.to-upper()             ; converter em maiúsculas
+s.upper()                     ; in-place uppercase
 out = s.to-lower()             ; converter em minúsculas
+s.lower()                     ; in-place lowercase
 out = s.trim()                 ; remover espaços em branco no início e no fim
 out = s.trim-char(c)           ; remover um carácter especificado
 out = s.repeat(n)              ; repetir
-out = s.reverse()              ; inverter
+s.reverse()                   ; in-place (copy first for a new value)
 out = s.slice(start, end)      ; slice (índices são posições de ponto de código, consistentes com s[i])
 out = s.slice-bytes(b, e)      ; slice (índices são deslocações em bytes, uso interno)
 val = s.replace-char(old, new) ; substituir carácter

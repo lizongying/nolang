@@ -81,6 +81,9 @@ var sugarTiers = map[string]sugarTier{
 	// 位置。代价是 ParseProgram 返回的 AST 不再镜像源码；补偿手段是 `no fmt`
 	// 走 SkipLowering（fmt/api.go），拿到的仍是带 `pr` 的糖 AST。
 	"ProcessSpawnStatement": removedByParser,
+	// `?` / `??` 同 `pr`：必须在 parser 侧展开成前置语句序列（H0 逐语句
+	// 转换够不到插入位置），fmt / LSP 走 SkipLowering 保留糖节点。
+	"CoalesceExpression": removedByParser,
 }
 
 // TestSugarTierClassificationIsComplete keeps sugarTiers and sugarASTTypes in

@@ -99,6 +99,7 @@ hash-set.add = (key i64) (self, is-new bool) {
 ; found: true=集合中存在該元素, false=不存在（集合為空時直接回 false）
 ; [contains](#hash-set.hash-set.contains)
 hash-set.contains = (key i64) (found bool) {
+    found = false
     .size == 0 -> return
     idx = .hash(key)
 
@@ -137,6 +138,7 @@ hash-set.contains = (key i64) (found bool) {
 ; removed: true=找到並刪除, false=不存在
 ; [remove](#hash-set.hash-set.remove)
 hash-set.remove = (key i64) (self, removed bool) {
+    removed = false
     .size == 0 -> return
     idx = .hash(key)
 

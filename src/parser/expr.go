@@ -26,28 +26,29 @@ const (
 )
 
 var precedences = map[lexer.TokenType]int{
-	lexer.COMMA:          COMMA,
-	lexer.QUESTION:       CONDITIONAL,
-	lexer.AS:             CONDITIONAL, // `as` cast: lower than arithmetic, higher than assignment
-	lexer.LOR:            LOGICAL_OR,
-	lexer.LAND:           LOGICAL_AND,
-	lexer.EQUALS:         EQUALS,
-	lexer.NOT_EQUALS:     EQUALS,
-	lexer.LESS:           LESSGREATER,
-	lexer.LESS_EQUALS:    LESSGREATER,
-	lexer.GREATER:        LESSGREATER,
-	lexer.GREATER_EQUALS: LESSGREATER,
-	lexer.SHL:            PRODUCT,
-	lexer.SHR:            PRODUCT,
-	lexer.AND:            PRODUCT,
-	lexer.OR:             SUM,
-	lexer.XOR:            SUM,
-	lexer.ADD:            SUM,
-	lexer.SUB:            SUM,
-	lexer.MUL:            PRODUCT,
-	lexer.QUO:            PRODUCT,
-	lexer.MOD:            PRODUCT,
-	lexer.LPAREN:         CALL,
+	lexer.COMMA:             COMMA,
+	lexer.QUESTION:          CONDITIONAL,
+	lexer.AS:                CONDITIONAL, // `as` cast: lower than arithmetic, higher than assignment
+	lexer.LOR:               LOGICAL_OR,
+	lexer.LAND:              LOGICAL_AND,
+	lexer.EQUALS:            EQUALS,
+	lexer.NOT_EQUALS:        EQUALS,
+	lexer.LESS:              LESSGREATER,
+	lexer.LESS_EQUALS:       LESSGREATER,
+	lexer.GREATER:           LESSGREATER,
+	lexer.GREATER_EQUALS:    LESSGREATER,
+	lexer.SHL:               PRODUCT,
+	lexer.SHR:               PRODUCT,
+	lexer.AND:               PRODUCT,
+	lexer.OR:                SUM,
+	lexer.XOR:               SUM,
+	lexer.ADD:               SUM,
+	lexer.SUB:               SUM,
+	lexer.MUL:               PRODUCT,
+	lexer.QUO:               PRODUCT,
+	lexer.MOD:               PRODUCT,
+	lexer.LPAREN:            CALL,
+	lexer.QUESTION_QUESTION: CONDITIONAL, // ?? 兜底（nil + err），優先級同三元
 }
 
 // infixOperators 是 precedences map 中真正的中綴二元運算符集合。
@@ -601,6 +602,14 @@ func (p *Parser) parseExpression(precedence int) Expression {
 			continue
 		}
 
+		// `?`（nil 兜底）與 `??`（nil+err 兜底）：`?` 與三元 `cond ? a : b` 同字形，
+		// 用有界前瞻判別是否存在同層 `:`（有 ⇒ 三元；無 ⇒ nil 兜底）。
+		if p.currentToken.Type == lexer.QUESTION_QUESTION ||
+			(p.currentToken.Type == lexer.QUESTION && !p.isTernaryQuestion()) {
+			leftExp = p.parseCoalesceExpression(leftExp)
+			continue
+		}
+
 		// 一般中綴運算符 — 用 infixOperators set 判斷，消除與 precedences map 的雙源問題。
 		// precedences map 中的非中綴 token（COMMA/QUESTION/AS/LPAREN）不在 set 中，自動跳過。
 		if !infixOperators[p.currentToken.Type] {
@@ -648,10 +657,18 @@ func (p *Parser) parseExpression(precedence int) Expression {
 		}
 	}
 
+	// 优先级与 CONDITIONAL 相等时 Pratt 循环不进入（如 `a ? b ? c` 的右操作数），
+	// 但此处仍可能是 coalesce（无同层 `:`）；在此收尾才能报嵌套禁令 c0nlc001，
+	// 而不是误落到三元解析报 `expected colon`。
+	if p.currentToken.Type == lexer.QUESTION_QUESTION ||
+		(p.currentToken.Type == lexer.QUESTION && !p.isTernaryQuestion()) {
+		leftExp = p.parseCoalesceExpression(leftExp)
+	}
+
 	// 处理三元表达式（最低优先级）
-	// 只有当当前 precedence 允许时才处理 `?`，否则 `?` 属于外层表达式
-	// （如 `a > 5 ? b : c` 中 `?` 不应绑定到 `5`，而应绑定到 `a > 5`）
-	if p.currentToken.Type == lexer.QUESTION && precedence <= CONDITIONAL {
+	// 只有当当前 precedence 允许且前瞻确实找到同层 `:` 时才处理 `?`，
+	// 否则 `?` 属于 nil 兜底（见 isTernaryQuestion）。
+	if p.currentToken.Type == lexer.QUESTION && precedence <= CONDITIONAL && p.isTernaryQuestion() {
 		return p.parseConditionalExpression(leftExp)
 	}
 

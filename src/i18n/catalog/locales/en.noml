@@ -394,6 +394,10 @@ Latest release of %s/%s: %s
   'bvxzv6u0': 'net-udp-recvfrom: no result slot'
   'c0grp1aa': 'co <call> is only allowed inside an \'awy { ... }\' coroutine group'
   'c0grp1ab': 'expected \'{\' after \'awy\' to start a coroutine group'
+  'c0nlc001': '\'%s\' / \'??\' cannot be nested; write a single fallback per expression (or use an explicit match) for readability'
+  'c0nlc002': '`?=` cannot be applied to `??` — `%s` already handles both nil and err and yields a plain value with no error to propagate; use `=` instead (or `?` if you want to keep err)'
+  'c0nlc003': '\'%s\' left operand must be an option `?T`, got `%s`'
+  'c0nlc004': '\'%s\' fallback must be a plain value `T`, not an option `%s` — \'%s\' replaces only nil, \'??\' replaces nil and err; both yield a bare value'
   'c0nm1a1a': '\'co <name> ...\' is disabled for now; use \'co f(...)\' or \'co { ... }\' and pass results through a channel'
   'c0nostmt': '\'co\' spawns a procedure and produces no value; it must stand alone as a statement'
   'c0notcal': '\'co\' must be followed by a call (\'co f(...)\') or a block (\'co { ... }\')'
@@ -436,6 +440,11 @@ Removed dependency: %s
   'crange01': 'cannot assign integer literal to char variable \'%s\': value out of Unicode code point range (0..0x10FFFF)'
   'cuhyyetq': 'expected comma or right bracket in slice literal, got %s instead'
   'cvl8rf8s': 'expected type after \'|\''
+  'cvrbadan': 'invalid contract annotation: %s'
+  'cvrpars1': 'cannot parse contract %s expression of function \'%s\': %s'
+  'cvrprv01': 'cannot statically prove %s contract of function \'%s\': %s'
+  'cvrtype1': 'contract %s expression of function \'%s\' must be a boolean expression: %s'
+  'cvrunsp1': 'cannot verify contract on function \'%s\': %s'
   'cw348wnl': 'eq-raw: cannot take data pointer of arg 1'
   'cw8xkrj9': `
 Error writing main file: %v

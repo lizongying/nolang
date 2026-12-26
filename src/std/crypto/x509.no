@@ -39,6 +39,7 @@ der-tag = (data []byte, pos i64) (tag i64) {
 ; adv: 長度字段本身消耗的位元組數（短格式為 1，長格式為 1 + 長度位元組數，呼叫端以 pos+adv 跳到值域）
 ; [der-len](#x509.der-len)
 der-len = (data []byte, pos i64) (len i64, adv i64) {
+    adv = 0
     b = data[pos]: {
         ok -> it
 
@@ -457,6 +458,14 @@ x509-rsa-n = (data []byte) (out []byte) {
 ; h7: 最低的 32 位元字（全部填 0 表示該憑證沒有可解析的 TBSCertificate）
 ; [x509-fingerprint](#x509.x509-fingerprint)
 x509-fingerprint = (data []byte) (h0 i64, h1 i64, h2 i64, h3 i64, h4 i64, h5 i64, h6 i64, h7 i64) {
+    h0 = 0
+    h1 = 0
+    h2 = 0
+    h3 = 0
+    h4 = 0
+    h5 = 0
+    h6 = 0
+    h7 = 0
     tbs-start, tbs-end = x509-tbs-range(data)
 
     tbs-start == 0 -> return

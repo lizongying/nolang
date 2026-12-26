@@ -92,7 +92,9 @@ ok = s.contains(sub)          ; si la contiene
 ok = s.starts-with(sub)       ; comprobación de prefijo
 ok = s.ends-with(sub)         ; comprobación de sufijo
 s.to-upper()                  ; a mayúsculas
+s.upper()                     ; in-place uppercase
 s.to-lower()                  ; a minúsculas
+s.lower()                     ; in-place lowercase
 out = s.trim()                ; quita espacios al inicio y al final
 out = s.repeat(n)             ; repetición
 out = s.slice(start, end)     ; rebanada (índices de punto de código)
@@ -110,7 +112,7 @@ v = s.to-byte()               ; cadena a byte (devuelve ?byte)
 v = s.to-f64()                ; cadena a f64 (devuelve ?f64)
 v = s.to-bool()               ; cadena "true"/"false" a bool (devuelve ?bool)
 s = v.to-str()                ; i64 a cadena (método)
-out = s.reverse()             ; inversión
+s.reverse()                  ; in-place (copy first for a new value)
 c = s.compare(b)              ; comparación lexicográfica
 n = s.count()                 ; total de puntos de código
 val = s.replace-char(old, new) ; sustituye un carácter (devuelve la cadena resultante)

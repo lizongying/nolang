@@ -266,11 +266,13 @@ ok  = s.empty()                 ; Is empty
 
 ; Conversion
 out = s.to-upper()             ; Convert to uppercase
+s.upper()                     ; in-place uppercase
 out = s.to-lower()             ; Convert to lowercase
+s.lower()                     ; in-place lowercase
 out = s.trim()                 ; Trim leading/trailing whitespace
 out = s.trim-char(c)           ; Trim specified character
 out = s.repeat(n)              ; Repeat
-out = s.reverse()              ; Reverse
+s.reverse()                   ; in-place reverse (copy first for a new value)
 out = s.slice(start, end)      ; Slice (start/end are code-point positions)
 out = s.slice-bytes(b, e)      ; Slice (start/end are byte offsets; internal use)
 val = s.replace-char(old, new) ; Replace character

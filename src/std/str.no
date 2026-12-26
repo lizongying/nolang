@@ -474,6 +474,7 @@ str.index-from = (target str, from i64) (pos i64) {
 ; yes: s 是否含有 target
 ; [contains](#str.contains)
 str.contains = (target str) (yes bool) {
+    yes = false
     pos = .index(target)
     pos >= 0 -> yes = true
 }
@@ -528,63 +529,97 @@ str.ends-with = (target str) (yes bool) {
 ; 轉換
 ...
 
-; 將字串轉為大寫
-; 返回新字串
-; val: 英文小寫轉大寫後的副本（其餘碼點原樣保留）
+; 將字串轉為大寫（1:1 等長，不可能失敗）
+; val 為呼叫方的輸出槽：長度已達 .len-bytes() 時直接原地複用、不額外配置；
+; 否則自動配置所需大小，無 ?no 狀態回傳。
+; 想原地改寫自身請用 .upper()；想複用緩衝先
+; `val = str.with-len-cap(n, n)`，之後反覆 `val = s.to-upper()`。
+; val: 英文小寫轉大寫後的結果（其餘碼點原樣保留）
 ; [to-upper](#str.to-upper)
 str.to-upper = () (val str) {
     n = .len-bytes()
-    buf []byte = with-len-cap(n, n)
+    val.len-bytes() != n -> {
+        val = with-len-cap(n, n)
+    }
     i <- [0..n): {
-        c = .byte(i)
+        c = .byte(i): {
+            ok -> it
+
+            -> _
+        }
         {
             c >= 97 && c <= 122 -> {
-
-                #{overflow=wrap}
-                buf[i] = c - 32
+                _ = val._set-byte(i, c & 223)
             }
 
             -> {
-                buf[i] = c
+                _ = val._set-byte(i, c)
             }
         }
-    }
-    val-opt = buf.to-str()
-    val = ''
-    val-opt: {
-        ok -> val = it
-
-        -> _
     }
 }
 
-; 將字串轉為小寫
-; 返回新字串
-; val: 英文大寫轉小寫後的副本（其餘碼點原樣保留）
+; 原地將字串轉為大寫（(self) 借用呼叫方儲存槽，1:1 等長、不配置、不回傳狀態）
+; 想要新變數時先複製再 upper：`out = s.copy()`（或直接 `out = s`）後 `out.upper()`。
+; [upper](#str.upper)
+str.upper = () (self) {
+    n = .len-bytes()
+    i <- [0..n): {
+        c = .byte(i): {
+            ok -> it
+
+            -> _
+        }
+        c >= 97 && c <= 122 -> {
+            _ = ._set-byte(i, c & 223)
+        }
+    }
+}
+
+; 將字串轉為小寫（1:1 等長，不可能失敗）
+; val 為呼叫方的輸出槽：長度已達 .len-bytes() 時直接原地複用、不額外配置；
+; 否則自動配置所需大小，無 ?no 狀態回傳。
+; 想原地改寫自身請用 .lower()；想複用緩衝先
+; `val = str.with-len-cap(n, n)`，之後反覆 `val = s.to-lower()`。
+; val: 英文大寫轉小寫後的結果（其餘碼點原樣保留）
 ; [to-lower](#str.to-lower)
 str.to-lower = () (val str) {
     n = .len-bytes()
-    buf []byte = with-len-cap(n, n)
+    val.len-bytes() != n -> {
+        val = with-len-cap(n, n)
+    }
     i <- [0..n): {
-        c = .byte(i)
+        c = .byte(i): {
+            ok -> it
+
+            -> _
+        }
         {
             c >= 65 && c <= 90 -> {
-
-                #{overflow=wrap}
-                buf[i] = c + 32
+                _ = val._set-byte(i, c | 32)
             }
 
             -> {
-                buf[i] = c
+                _ = val._set-byte(i, c)
             }
         }
     }
-    val-opt = buf.to-str()
-    val = ''
-    val-opt: {
-        ok -> val = it
+}
 
-        -> _
+; 原地將字串轉為小寫（(self) 借用呼叫方儲存槽，1:1 等長、不配置、不回傳狀態）
+; 想要新變數時先複製再 lower：`out = s.copy()`（或直接 `out = s`）後 `out.lower()`。
+; [lower](#str.lower)
+str.lower = () (self) {
+    n = .len-bytes()
+    i <- [0..n): {
+        c = .byte(i): {
+            ok -> it
+
+            -> _
+        }
+        c >= 65 && c <= 90 -> {
+            _ = ._set-byte(i, c | 32)
+        }
     }
 }
 
@@ -1765,25 +1800,30 @@ str.to-bool = () (val ?bool) {
 ; 反轉與比較
 ...
 
-; 反轉字串
-; 將 s 反轉後寫入 val
-; val: 反轉後的副本（按位元組逆序寫入）
+; 原地反轉字串（按位元組逆序，長度不變，不配置新緩衝）
+; 方法結果即自身（(self) 借用呼叫方儲存槽），故不會失敗，也沒有狀態回傳。
+; 想要新變數時先複製再反轉：`out = s.copy()`（或直接 `out = s`）後 `out.reverse()`。
 ; [reverse](#str.reverse)
-str.reverse = () (val str) {
+str.reverse = () (self) {
     n = .len-bytes()
-    buf []byte = with-len-cap(n, n)
     i <- [0..n): {
 
         #{overflow=wrap}
         j = n - 1 - i
-        buf[i] = .byte(j)
-    }
-    val-opt = buf.to-str()
-    val = ''
-    val-opt: {
-        ok -> val = it
+        i < j -> {
+            a = .byte(i): {
+                ok -> it
 
-        -> _
+                -> _
+            }
+            b = .byte(j): {
+                ok -> it
+
+                -> _
+            }
+            _ = ._set-byte(i, b)
+            _ = ._set-byte(j, a)
+        }
     }
 }
 
@@ -3250,40 +3290,41 @@ str.lines = () (out []str) {
 ...
 
 ; 字串轉十六進制編碼
-; 每字節轉兩個十六進制字符（小寫）
-; 返回 out: 十六進制字串
+; 每字節轉兩個十六進制字符（小寫）；out 為呼叫方的輸出槽：
+; 長度已達 2 * .len-bytes() 時直接原地複用、不額外配置；
+; 否則自動配置所需大小，因此編碼不可能失敗（無 ?no 狀態回傳）。
+; 想複用緩衝：`out = str.with-len-cap(n * 2, n * 2)`，之後反覆 `out = s.to-hex()`。
 ; [to-hex](#str.to-hex)
 str.to-hex = () (out str) {
     nb = .len-bytes()
-    nb == 0 -> return
 
     #{overflow=wrap}
-    m = nb * 2
-    buf []byte = with-len-cap(m, m)
+    need = nb * 2
+    out.len-bytes() != need -> {
+        out = with-len-cap(need, need)
+    }
     hex = '0123456789abcdef'
     i <- [0..nb): {
-        b = .byte(i)
-
-        #{overflow=wrap}
-        buf[i * 2] = hex[b >> 4]: {
+        b = .byte(i): {
             ok -> it
 
             -> _
         }
 
         #{overflow=wrap}
-        buf[i * 2 + 1] = hex[b & 15]: {
+        p = i * 2
+        hi = hex[b >> 4]: {
             ok -> it
 
             -> _
         }
-    }
-    out-opt = buf.to-str()
-    out = ''
-    out-opt: {
-        ok -> out = it
+        lo = hex[b & 15]: {
+            ok -> it
 
-        -> _
+            -> _
+        }
+        _ = out._set-byte(p, hi & 255)
+        _ = out._set-byte(p + 1, lo & 255)
     }
 }
 

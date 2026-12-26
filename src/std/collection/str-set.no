@@ -142,6 +142,7 @@ str-set.add = (key str) (self, is-new bool) {
 ; found: true=集合中存在該字串, false=不存在（集合為空時直接返回）
 ; [contains](#str-set.str-set.contains)
 str-set.contains = (key str) (found bool) {
+    found = false
     .size == 0 -> return
     idx = .hash(key)
 
@@ -181,6 +182,7 @@ str-set.contains = (key str) (found bool) {
 ; removed: true=找到並刪除, false=不存在
 ; [remove](#str-set.str-set.remove)
 str-set.remove = (key str) (self, removed bool) {
+    removed = false
     .size == 0 -> return
     idx = .hash(key)
 

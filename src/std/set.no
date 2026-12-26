@@ -146,6 +146,7 @@ set.remove = (val t) (self, new-size i64) {
 ; 返回 yes: true=存在, false=不存在
 ; [contains](#set.contains)
 set.contains = (val t) (yes bool) {
+    yes = false
     sz = .size
     i <- [0..sz): {
         e = .data[i]: {

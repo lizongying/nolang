@@ -864,6 +864,7 @@ encode-str = (s str) (out str) {
 ; next-pos: 下一個未讀位元組偏移（-1=錯誤或資料不足）
 ; [decode-str](#hpack.decode-str)
 decode-str = (data str, pos i64) (out str, next-pos i64) {
+    next-pos = -1
     pos >= data.len-bytes() -> {
         next-pos = -1
         return

@@ -92,6 +92,7 @@ lzma-rd.normalize = () (self) {
 ; new-prob: 自適應更新後的機率值（供下次解碼續用）
 ; [decode-bit](#xz.lzma-rd.decode-bit)
 lzma-rd.decode-bit = (prob i64) (self, bit i64, new-prob i64) {
+    new-prob = 0
     .normalize()
 
     #{overflow=wrap}
@@ -451,6 +452,7 @@ lzma-decoder.decode-literal = () (self) {
 ; length: 解出的匹配長度（含選擇器與低位/對齊位元組合）
 ; [decode-length](#xz.lzma-decoder.decode-length)
 lzma-decoder.decode-length = (probs []i64) (length i64) {
+    length = 0
 
     ; 選擇低位/中位/高位
     selector-prob = probs[0]: {

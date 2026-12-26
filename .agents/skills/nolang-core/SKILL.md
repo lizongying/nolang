@@ -61,7 +61,7 @@ Nolang 是**无 GC、内存安全、语法极简**的系统语言：deferred mov
 | `build` → [`m30-build.md`](modules/m30-build.md) | `true` 常驻 | `make`、`build`、`bin/no`、`stdsig`、`构建`、`编译` | — | 93 行 |
 | `verify` → [`m40-verify.md`](modules/m40-verify.md) | `true` 常驻 | `vet`、`验收`、`ERROR` | requires `build` | 146 行 |
 | `syntax` → [`m10-syntax.md`](modules/m10-syntax.md) | `auto` 按需 | `.no`、`语法`、`syntax`、`parser`、`fmt`、`类型` …（12 项） | — | 82 行 |
-| `std` → [`m20-std.md`](modules/m20-std.md) | `auto` 按需 | `std/`、`标准库`、`API`、`函数签名`、`模块` | — | 166 行 |
+| `std` → [`m20-std.md`](modules/m20-std.md) | `auto` 按需 | `std/`、`标准库`、`API`、`函数签名`、`模块` | — | 167 行 |
 | `cli` → [`m93-cli.md`](modules/m93-cli.md) | `false` 点名 | `no build`、`no run`、`no test`、`no install`、`workspace`、`package.noml` …（7 项） | requires `build` | 379 行 |
 | `debug` → [`m50-debug.md`](modules/m50-debug.md) | `false` 点名 | `bug`、`调试`、`debug`、`复现`、`诊断`、`LSP` …（7 项） | requires `build` + `verify` | 461 行 |
 | `builtin` → [`m70-builtin.md`](modules/m70-builtin.md) | `false` 点名 | `builtin`、`内建`、`src/builtin` | requires `std` | 312 行 |
@@ -78,14 +78,14 @@ Nolang 是**无 GC、内存安全、语法极简**的系统语言：deferred mov
 | 子视图 | 触发 | 篇幅 |
 |---|---|---|
 | [`10-data-types.md`](modules/syntax/10-data-types.md) | `类型`、`变量`、`命名`、`代码风格`、`格式化`、`str`、`字符串`、`转换` | 895 行 |
-| [`20-functions-control.md`](modules/syntax/20-functions-control.md) | `函数`、`fn`、`循环`、`for`、`while`、`return`、`多赋值` | 698 行 |
+| [`20-functions-control.md`](modules/syntax/20-functions-control.md) | `函数`、`fn`、`循环`、`for`、`while`、`return`、`多赋值` | 684 行 |
 | [`30-match-branch.md`](modules/syntax/30-match-branch.md) | `match`、`it`、`option`、`解包`、`if`、`else` | 502 行 |
 | [`40-structs-enums.md`](modules/syntax/40-structs-enums.md) | `struct`、`enum`、`接口`、`interface`、`泛型`、`slice`、`索引`、`方法` | 822 行 |
 | [`50-modules-imports.md`](modules/syntax/50-modules-imports.md) | `import`、`use`、`模块`、`package.noml`、`导出`、`export` | 525 行 |
 | [`60-annotations-ffi.md`](modules/syntax/60-annotations-ffi.md) | `#{`、`注解`、`FFI`、`#{c}`、`overflow`、`embed`、`运算符` | 461 行 |
 | [`70-runtime-async.md`](modules/syntax/70-runtime-async.md) | `async`、`awy`、匿名 `co`、`协程`、`并发`、`JS`、`wasm`、`browser`（具名 `co` 已禁，结果走通道） | — |
 | [`10-base.md`](modules/std/10-base.md) | `types`、`option`、`布局` | 52 行 |
-| [`20-core.md`](modules/std/20-core.md) | `fmt`、`math`、`str`、`number`、`num`、`int`、`float`、`byte` | 336 行 |
+| [`20-core.md`](modules/std/20-core.md) | `fmt`、`math`、`str`、`number`、`num`、`int`、`float`、`byte` | 338 行 |
 | [`30-os-io.md`](modules/std/30-os-io.md) | `os`、`fs`、`file`、`env`、`args`、`path`、`bufio`、`io` | 483 行 |
 | [`40-net.md`](modules/std/40-net.md) | `net`、`http`、`tcp`、`tls`、`ws`、`websocket`、`quic`、`dns` | 631 行 |
 | [`50-time-log.md`](modules/std/50-time-log.md) | `time`、`log`、`时间`、`日志` | 108 行 |

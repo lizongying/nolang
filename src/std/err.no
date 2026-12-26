@@ -166,7 +166,7 @@ from-errno = (errno i64) (e err) {
 ; 返回 yes: 是否匹配
 ; [is](#err.is)
 err.is = (ec code) (yes bool) {
-    .code == ec -> yes = true
+    yes = .code == ec
 }
 
 ; 取得錯誤訊息

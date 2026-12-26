@@ -507,7 +507,10 @@ import (
 // 2026-12-25.3：未標註切片字面量的元素型別推斷（refineSliceLiteralElemType）
 // 會把 `eps = [b1, b2]` 的 ls.Type 與 Sem 從默認 []i64 收窄成真實元素型別
 // （如 []ipc.ep）；屬 parse-time 推斷形狀改變，舊 blob 仍帶 []i64 ⇒ 必 bump。
-const ASTVersion = "2026-12-25.3"
+// 2026-12-26.1：新增 `?`（nil 兜底、err 保留）與 `??`（nil+err 兜底）的
+// CoalesceExpression 糖節點及 QUESTION_QUESTION token；gob 節點集合與解析shape
+// 改變，舊 blob 不解出新節點 ⇒ 必 bump。
+const ASTVersion = "2026-12-26.1"
 
 // UserASTCache is Tier 1 of the incremental-build AST cache: an on-disk,
 // content-addressed store of parsed user-module Programs. It is independent

@@ -333,6 +333,7 @@ path.ext = () (out str) {
 ; yes: true=.p 為絕對路徑, false=相對路徑
 ; [is-abs](#path.is-abs)
 path.is-abs = () (yes bool) {
+    yes = false
     .p.len-bytes() > 0 -> {
         c = .p.byte(0)
         c == SEP-BYTE -> yes = true

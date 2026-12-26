@@ -461,6 +461,7 @@ multipart-reader.field-data = () (data str) {
 ; 返回 yes: true=檔案
 ; [is-file](#multipart.multipart-reader.is-file)
 multipart-reader.is-file = () (yes bool) {
+    yes = false
     .current.filename.len-bytes() > 0 -> yes = true
 }
 

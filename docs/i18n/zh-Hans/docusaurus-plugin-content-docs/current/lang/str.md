@@ -261,11 +261,13 @@ ok  = s.empty()                ; 是否为空
 
 ; 转换
 out = s.to-upper()             ; 转大写
+s.upper()                     ; 原地转大写
 out = s.to-lower()             ; 转小写
+s.lower()                     ; 原地转小写
 out = s.trim()                 ; 去首尾空白
 out = s.trim-char(c)           ; 去指定字元
 out = s.repeat(n)              ; 重复
-out = s.reverse()              ; 反转
+s.reverse()                   ; 原地反转（要新变量先 s.copy()，再 reverse）
 out = s.slice(start, end)      ; 切片（下标为码点位置，与 s[i] 一致）
 out = s.slice-bytes(b, e)      ; 切片（下标为字节偏移，内部使用）
 val = s.replace-char(old, new) ; 取代字元

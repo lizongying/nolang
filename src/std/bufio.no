@@ -33,6 +33,7 @@ reader.init = (fd fd, buf []byte) (r reader) {
 ; ok: true=緩衝區內有新資料可讀；false=EOF、讀取錯誤或 fd 位置無效
 ; [fill](#bufio.reader.fill)
 reader.fill = () (self, ok bool) {
+    ok = false
     .pos < 0 -> return
     .avail > 0 -> {
         ok = true

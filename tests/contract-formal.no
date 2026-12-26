@@ -1,0 +1,44 @@
+; test-contract-formal — 形式驗證註解 #{in='...'} / #{out='...'} 的端到端正向樣本。
+;
+; 合約在編譯期靜態證明（入口假設 in，對函式體符號執行，每個出口證明 out 為真），
+; 證明失敗即編譯錯誤；正向案例必須零執行期開銷、正常建置並輸出預期值。
+; 不可證明 / 解析錯誤 / 型別錯誤 / 不支援構件的診斷由 src/checker/contract_verify_test.go 覆蓋。
+
+valid-limit = (src str, max-len u32) (ok bool) {
+    ok = src.len-bytes() <= max-len
+}
+
+#{in='src.len-bytes() <= max-len', out='valid-limit(r, max-len)'}
+truncate = (src str, max-len u32) (r str) {
+    r = src
+}
+
+#{in='n >= 0', out='r >= 0'}
+abs-n = (n i64) (r i64) {
+    {
+        n >= 0 -> {
+            r = n
+        }
+
+        -> {
+            r = 0
+        }
+    }
+}
+
+box {
+    v i64
+}
+
+#{in='self.v >= 0', out='r >= self.v'}
+box.get = () (r i64) {
+    r = .v
+}
+
+t = truncate('abcde', 10)
+print(t.len-bytes())
+print(abs-n(-7))
+b = box{
+    v: 3
+}
+print(b.get())

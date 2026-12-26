@@ -92,7 +92,9 @@ ok = s.contains(sub)          ; содержит ли
 ok = s.starts-with(sub)       ; проверка префикса
 ok = s.ends-with(sub)         ; проверка суффикса
 s.to-upper()                  ; перевести в верхний регистр
+s.upper()                     ; in-place uppercase
 s.to-lower()                  ; перевести в нижний регистр
+s.lower()                     ; in-place lowercase
 out = s.trim()                ; удалить начальные и конечные пробелы
 out = s.repeat(n)             ; повторить
 out = s.slice(start, end)     ; срез (индексы — позиции кодовых точек)
@@ -110,7 +112,7 @@ v = s.to-byte()               ; строка в byte (возвращает ?byte
 v = s.to-f64()                ; строка в f64 (возвращает ?f64)
 v = s.to-bool()               ; строка "true"/"false" в bool (возвращает ?bool)
 s = v.to-str()                ; i64 в строку (метод)
-out = s.reverse()             ; обратить
+s.reverse()                  ; in-place (copy first for a new value)
 c = s.compare(b)              ; лексикографическое сравнение
 n = s.count()                 ; общее число кодовых точек
 val = s.replace-char(old, new) ; замена символа (возвращает строку-результат)

@@ -1615,6 +1615,7 @@ wait = (pid i64) (status i64) {
 ; [shell](#process.shell)
 #{mac-amd64, mac-arm64, linux-amd64, linux-arm64, wasi-wasm32}
 shell = (cmd str) (code i64) {
+    code = 0
     pid = spawn(cmd)
     {
         pid > 0 -> code = process-waitpid(pid, 0)

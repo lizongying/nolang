@@ -156,6 +156,8 @@ func exprToString(e Expression) string {
 	case *ConditionalExpression:
 		return exprToString(ex.Condition) + " ? " +
 			exprToString(ex.Consequence) + " : " + exprToString(ex.Alternative)
+	case *CoalesceExpression:
+		return exprToString(ex.Left) + " " + ex.Operator + " " + exprToString(ex.Right)
 	case *RegexLiteral:
 		return "/" + ex.Pattern + "/" + ex.Flags
 	case *CoExpression:
@@ -1963,6 +1965,32 @@ func (ce *ConditionalExpression) EndPos() lexer.Position {
 		return ce.Consequence.EndPos()
 	}
 	return posFromToken(ce.Token)
+}
+
+// CoalesceExpression 是 option 兜底糖：
+//
+//	value ? default   只補 nil、保留 err，結果仍是 ?T（可再 ?= 上拋 err）
+//	value ?? default  同時補 nil 與 err，結果是裸 T（不可再 ?=）
+//
+// 禁止 ?/?? 互相嵌套：解析期直接報錯（c0nlc001）。
+type CoalesceExpression struct {
+	Token    lexer.Token // QUESTION 或 QUESTION_QUESTION
+	Operator string      // "?" 或 "??"
+	Left     Expression
+	Right    Expression
+	CommentedNode
+}
+
+func (ce *CoalesceExpression) expressionNode()     {}
+func (ce *CoalesceExpression) Pos() lexer.Position { return ce.Left.Pos() }
+func (ce *CoalesceExpression) EndPos() lexer.Position {
+	if ce.Right != nil {
+		return ce.Right.EndPos()
+	}
+	return posFromToken(ce.Token)
+}
+func (ce *CoalesceExpression) String() string {
+	return exprToString(ce.Left) + " " + ce.Operator + " " + exprToString(ce.Right)
 }
 
 // CastExpression represents a type cast: expr as Type

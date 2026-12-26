@@ -1,0 +1,273 @@
+; coalesce.no — `?`（nil 兜底、err 保留）與 `??`（nil + err 全兜底）端到端回歸。
+;
+; 語義矩陣：
+;   a = value ? 0     ; ok(v) -> ok(v), nil -> ok(0), err -> err
+;   a = value ?? 0    ; ok(v) -> v,      nil -> 0,      err -> 0
+;   a ?= value        ; 傳播 nil 與 err
+;   a ?= value ? 0    ; 先補 nil，再把剩餘 err 上拋
+;   a ?= value ?? 0   ; 型別錯誤（c0nlc002），見 tests/coalesce-errors.no
+
+f-i64 = (d i64) (r ?i64) {
+    d == 0 -> {
+        r = err('zero')
+        return
+    }
+    d == 1 -> {
+        r = nil
+        return
+    }
+    r = ok(d)
+}
+
+f-str = (d i64) (r ?str) {
+    d == 0 -> {
+        r = err('str-zero')
+        return
+    }
+    d == 1 -> {
+        r = nil
+        return
+    }
+    r = ok('v')
+}
+
+f-vec = (d i64) (r ?[]i64) {
+    d == 0 -> {
+        r = err('vec-zero')
+        return
+    }
+    d == 1 -> {
+        r = nil
+        return
+    }
+    v []i64 = with-cap(2)
+    v.push(d)
+    v.push(d * 10)
+    r = ok(v)
+}
+
+; `a ?= f(d) ? 0`：nil 補 0，err 上拋，ok 保留載荷
+g-i64 = (d i64) (r ?i64) {
+    a ?= f-i64(d) ? 0
+    r = ok(a)
+}
+
+g-str = (d i64) (r ?str) {
+    a ?= f-str(d) ? 'fallback'
+    r = ok(a)
+}
+
+g-vec = (d i64) (r ?[]i64) {
+    a ?= f-vec(d) ? [0]
+    r = ok(a)
+}
+
+; `?=` 直接傳播原始 option（nil 也上拋）
+g-prop = (d i64) (r ?i64) {
+    a ?= f-i64(d)
+    r = ok(a)
+}
+
+; 三元仍照常解析
+pick = (c i64) (r i64) {
+    r = c == 1 ? (2 == 2 ? 10 : 20) : 30
+}
+
+test-i64 = () {
+    x = f-i64(2) ? 0
+    x: {
+        ok -> it == 2 -> return
+
+        -> exit(1)
+    }
+    x = f-i64(1) ? 0
+    x: {
+        ok -> it == 0 -> return
+
+        -> exit(2)
+    }
+    x = f-i64(0) ? 0
+    x: {
+        err -> it.msg().eq('zero', 4) -> return
+
+        -> exit(3)
+    }
+}
+
+test-question-question = () {
+    y = f-i64(2) ?? 99
+    y == 99 -> exit(4)
+    y = f-i64(1) ?? 99
+    y != 99 -> exit(5)
+    y = f-i64(0) ?? 99
+    y != 99 -> exit(6)
+}
+
+test-unwrap-with-fallback = () {
+    r = g-i64(2)
+    r: {
+        ok -> it == 2 -> return
+
+        -> exit(7)
+    }
+    r = g-i64(1)
+    r: {
+        ok -> it == 0 -> return
+
+        -> exit(8)
+    }
+    r = g-i64(0)
+    r: {
+        err -> it.msg().eq('zero', 4) -> return
+
+        -> exit(9)
+    }
+
+    ; 直接 ?= 連 nil 也上拋
+    p = g-prop(1)
+    p: {
+        nil -> return
+
+        -> exit(10)
+    }
+
+    ; 同一函式內多次 coalesce，序號互不干擾
+    u = f-i64(2) ? 5
+    v = f-i64(1) ?? 6
+    w = f-i64(0) ?? 7
+    u: {
+        ok -> it == 2 -> return
+
+        -> exit(11)
+    }
+    v == 6 -> exit(12)
+    w == 7 -> exit(13)
+}
+
+test-str-and-vec = () {
+    s = f-str(1) ? 'none'
+    s: {
+        ok -> it.eq('none', 4) -> return
+
+        -> exit(14)
+    }
+    s = f-str(0) ? 'none'
+    s: {
+        err -> it.msg().eq('str-zero', 8) -> return
+
+        -> exit(15)
+    }
+    t = f-str(0) ?? 'safe'
+    t.eq('safe', 4) == false -> exit(16)
+    gs = g-str(1)
+    gs: {
+        ok -> it.eq('fallback', 8) -> return
+
+        -> exit(17)
+    }
+    gs = g-str(0)
+    gs: {
+        err -> it.msg().eq('str-zero', 8) -> return
+
+        -> exit(18)
+    }
+    vec = f-vec(2) ?? [99]
+    vec.len() == 2 -> exit(19)
+    vec[0]: {
+        ok -> it == 2 -> return
+
+        -> exit(20)
+    }
+    gv = g-vec(1)
+    gv: {
+        ok -> it.len() == 1 -> return
+
+        -> exit(21)
+    }
+    gv = g-vec(0)
+    gv: {
+        err -> it.msg().eq('vec-zero', 8) -> return
+
+        -> exit(22)
+    }
+}
+
+test-nested-context = () {
+
+    ; 迴圈 / 區塊 / match 臂內的 coalesce，前置語句必須落在最近語句序列
+    i = 0
+    !! {
+        i < 3 == false -> return
+        x = f-i64(i) ? 100
+        i == 0 -> {
+            x: {
+                err -> it.msg().eq('zero', 4) -> return
+
+                -> exit(23)
+            }
+        }
+        i == 1 -> {
+            x: {
+                ok -> it == 100 -> return
+
+                -> exit(24)
+            }
+        }
+        i == 2 -> {
+            x: {
+                ok -> it == 2 -> return
+
+                -> exit(25)
+            }
+        }
+        i = i + 1: {
+            ok -> it
+
+            -> exit(28)
+        }
+    }
+
+    ; 三元不受影響
+    pick(1) == 10 -> exit(26)
+    pick(0) == 30 -> exit(27)
+}
+
+add-plain = (a i64, b i64) (r i64) {
+    r = a + b: {
+        ok -> it
+
+        -> 0
+    }
+}
+
+test-multiple-and-args = () {
+
+    ; 同一表達式裡兩個**非嵌套** coalesce
+    s = add-plain(f-i64(2) ? 10, f-i64(1) ? 20)
+    s != 22 -> exit(29)
+
+    ; 作函式實參
+    v = f-i64(2) ? 7
+    v != 2 -> exit(30)
+
+    ; 塊 match 主體內的 ?= ?，nil 補 42 後主體正常走完匹配 nil
+    {
+        a ?= f-i64(1) ? 42
+        a == 42 -> return
+    }: {
+        ok -> exit(31)
+
+        nil -> return
+
+        err -> exit(32)
+    }
+    exit(33)
+}
+
+test-i64()
+test-question-question()
+test-unwrap-with-fallback()
+test-str-and-vec()
+test-nested-context()
+test-multiple-and-args()
+print('ALL COALESCE TESTS PASSED')

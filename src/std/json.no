@@ -236,6 +236,7 @@ pool.add-child = (node-idx i64, child-idx i64, key str) {
 ; ok: true=解析成功
 ; [parse](#json.pool.parse)
 pool.parse = (s str, pos i64) (self, node-idx i64, next-pos i64, ok bool) {
+    next-pos = 0
     ok = false
     node-idx = -1
     sn = s.len-bytes()
@@ -594,6 +595,7 @@ pool.parse = (s str, pos i64) (self, node-idx i64, next-pos i64, ok bool) {
 ; p: 第一個非空白（空格/Tab/LF/CR）字元的位置；全為空白時為字串尾
 ; [skip-ws](#json.pool.skip-ws)
 pool.skip-ws = (s str, pos i64) (p i64) {
+    p = 0
     p <- [pos..s.len-bytes()): {
         c = s.byte(p)
         c != 32 && c != 9 && c != 10 && c != 13 -> return
@@ -839,6 +841,7 @@ pool.parse-num = (node-idx i64, s str, pos i64) (next-pos ?i64) {
 ; eq: 1=相等, 0=不相等
 ; [str-eq](#json.pool.str-eq)
 pool.str-eq = (a str, b str) (eq i64) {
+    eq = 0
     a.eq-full(b) -> eq = 1
 }
 

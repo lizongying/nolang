@@ -1482,6 +1482,12 @@ func (c *hirConv) exprNode(e Expression) int32 {
 			Line:  line, Col: col,
 		})
 
+	case *CoalesceExpression:
+		// `?` / `??` 是 parser 期糖节点：ParseProgram 在 LowerSurface 前已用
+		// expandCoalesce 展开为核心 AST；若手工构造的未降糖 Program 仍抵达 H0，
+		// 退回左操作数以避免静默 KUnknown。
+		return c.expr(e.Left)
+
 	case *ConditionalExpression:
 		return c.b.Add(hir.Node{
 			Kind: hir.KCond,

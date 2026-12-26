@@ -1681,6 +1681,15 @@ func validateEntryProgram(program *parser.Program, sourcePath string, varTypes m
 			lints = append(lints, validateResultToLint(e))
 		}
 	}
+	// 形式驗證註解（#{in='...'} / #{out='...'}）：編譯期靜態證明。
+	// 入口程式（合併前）保留原始函式體與註解，最適合做符號執行；證明失敗
+	// 或註解不合法一律是編譯硬錯誤（不變式：絕不誤證）。導入模組的函式由
+	// 各自編譯單元校驗。
+	if contractErrs := checker.ValidateContracts(program); len(contractErrs) > 0 {
+		for _, e := range contractErrs {
+			lints = append(lints, validateResultToLint(e))
+		}
+	}
 	// value-match 只能作赋值右值顶层（纯语法，不依赖 THIR）。出现在操作数/实参/
 	// 比较等表达式位置时 MIR 不产出值、codegen 报 NoVal（zodppsnm），故在此
 	// 按 TraceID 汇入硬错误，越早报越不易被后续 codegen 症状掩盖。
@@ -2018,6 +2027,12 @@ func (t *Transpiler) checkImportedModuleHardErrors(prog *parser.Program, modFile
 	}
 	// `_ = <bare local>` 是 no-op，語法已移除：導入模組同樣是硬錯誤。
 	for _, e := range checker.ValidateBlankVarDiscard(prog) {
+		t.appendImportDiagnostic(e, modFile)
+	}
+	// 形式驗證註解（#{in=...} / #{out=...}）：與入口程式同一口徑，在模組
+	// AST 尚未合併 / 加前綴前對原始函式體做靜態證明；證明失敗或註解不合法
+	// 一律是硬錯誤。
+	for _, e := range checker.ValidateContracts(prog) {
 		t.appendImportDiagnostic(e, modFile)
 	}
 	// option 未消費（optunuse）自 2026-12-04 起是 HINT，不再作為導入模組的

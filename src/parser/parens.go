@@ -53,6 +53,8 @@ func ExprPrecedence(e Expression) (int, bool) {
 		return InfixPrecedence(n.Operator)
 	case *ConditionalExpression:
 		return CONDITIONAL, true
+	case *CoalesceExpression:
+		return CONDITIONAL, true
 	case *CastExpression:
 		return CONDITIONAL, true
 	}

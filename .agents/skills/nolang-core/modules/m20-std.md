@@ -40,6 +40,7 @@
 - 只想知道**函数签名**：加载对应视图即可，不需要 `m10-syntax`。
 - 要判断**语言语义**（类型规则、运算符重载、注解、布局）：回 [`m10-syntax.md`](m10-syntax.md)，std 只描述 API 面。
 - 改 std 源码（`src/std/**`，注释也算）⇒ 必须 `make no`，见 [`m30-build.md`](m30-build.md) 与 [`m40-verify.md`](m40-verify.md)。
+- 设计 std API 的返回值 / 失败通道 / 结果复用形态 ⇒ 见 `docs/docs/lang/return-value-patterns.md`（简表在 `AGENTS.md` §3.5 与 [`syntax/20-functions-control.md`](syntax/20-functions-control.md)）：纯建构用 `(c ?T)`，就地更新既有缓冲 / 累加器优先 `(c T, r ?no)` 或方法 `(self, r ?no)`（`c` 本身是可读可写的借用槽，不额外拆只读输入），让调用端复用同一变量、减少额外内存分配；`?no` 入口 `r = nil` 重置。
 
 ## Module List（原名索引）
 

@@ -1199,6 +1199,16 @@ func (p *Parser) parseUnwrapAssignStatement() Statement {
 		return nil
 	}
 
+	// `a ?= value ?? 0` 在类型上非法：?? 已同时兜底 nil 与 err，结果是无错误的普通值，
+	// ?= 没有可传播的错误。相比之下 `a ?= value ? 0` 合法：? 只补 nil、err 保留。
+	if ce := unwrapCoalesceExpr(val); ce != nil && ce.Operator == "??" {
+		p.saveErrorf("c0nlc002",
+			"line %d, column %d: `?=` cannot be applied to `??` — `%s` already handles both nil and err and yields a plain value with no error to propagate; use `=` instead (or `?` if you want to keep err)",
+			tok.Line, tok.Column, exprToString(val))
+		// 不再产生 ?= 語句，避免降糖期再報一條多餘的 5l952ztl。
+		return &EmptyStatement{Token: tok}
+	}
+
 	// 裸形態 `?= expr` 只接受「本身可失敗的表達式」（下標讀寫 `a[i]`、
 	// 會溢出的算術 `x + 1` 等），不接受直接函數呼叫 `?= f()`：
 	// 呼叫本身不會失敗——即使 f 回傳 nil/err，那也是它的正常返回值，

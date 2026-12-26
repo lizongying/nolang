@@ -1,5 +1,15 @@
 # 更新日誌
 
+## v0.4.88
+
+- feat(parser): add option coalescing operators `?` and `??` with localized diagnostics
+- feat(checker): add compile-time formal contract verification via `#{in}` and `#{out}` annotations
+- refactor(mir): borrow all result parameters uniformly and remove scalar entry zero-initialization
+- feat(std): unify in-place string case, reverse and hex APIs for output-slot reuse
+- feat(std): initialize scalar result parameters across std modules for deterministic reuse
+- docs(lang): document return-value patterns and option coalescing semantics
+- test(std): add regressions for output-parameter reuse, option coalescing and formal contracts
+
 ## v0.4.87
 
 - perf(tls): optimize Nolang TLS handshake performance by 2.7x

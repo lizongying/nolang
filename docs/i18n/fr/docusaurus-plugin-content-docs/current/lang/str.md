@@ -253,11 +253,13 @@ ok  = s.empty()                ; Est vide
 
 ; Conversion
 out = s.to-upper()             ; Convertir en majuscules
+s.upper()                     ; in-place uppercase
 out = s.to-lower()             ; Convertir en minuscules
+s.lower()                     ; in-place lowercase
 out = s.trim()                 ; Supprimer les espaces en début/fin
 out = s.trim-char(c)           ; Supprimer un caractère donné
 out = s.repeat(n)              ; Répéter
-out = s.reverse()              ; Inverser
+s.reverse()                   ; in-place (copy first for a new value)
 out = s.slice(start, end)      ; Découper（indices en positions de points de code, cohérent avec s[i]）
 out = s.slice-bytes(b, e)      ; Découper（indices en décalages d'octets, usage interne）
 val = s.replace-char(old, new) ; Remplacer un caractère

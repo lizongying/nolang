@@ -310,6 +310,7 @@ build-query = (domain str, qtype i64) (query []byte, qlen i64) {
 ; 返回 next-pos: 跳過本域名後的位置（有壓縮指標時為指標之後的位置）
 ; [parse-name](#dns.parse-name)
 parse-name = (data []byte, offset i64) (name str, next-pos i64) {
+    next-pos = 0
 
     ; Use a byte buffer for building the name (str indexed assignment requires cap>0)
     buf []byte = with-len(256)

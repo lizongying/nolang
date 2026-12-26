@@ -96,7 +96,9 @@ ok = s.contains(sub)          ; Whether it contains substring
 ok = s.starts-with(sub)       ; Prefix check
 ok = s.ends-with(sub)         ; Suffix check
 s.to-upper()                  ; Convert to uppercase
+s.upper()                     ; in-place uppercase
 s.to-lower()                  ; Convert to lowercase
+s.lower()                     ; in-place lowercase
 out = s.trim()                ; Trim leading/trailing whitespace
 out = s.repeat(n)             ; Repeat
 out = s.slice(start, end)     ; Slice (code-point indices)
@@ -114,7 +116,7 @@ v = s.to-byte()               ; String to byte (returns ?byte)
 v = s.to-f64()                ; String to f64 (returns ?f64)
 v = s.to-bool()               ; String "true"/"false" to bool (returns ?bool)
 s = v.to-str()                ; i64 to string (method)
-out = s.reverse()             ; Reverse
+s.reverse()                  ; in-place reverse (copy first for a new value)
 c = s.compare(b)              ; Lexicographic comparison
 n = s.count()                 ; Total number of code points
 val = s.replace-char(old, new) ; Replace character (returns resulting string)

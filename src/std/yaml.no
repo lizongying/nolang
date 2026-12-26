@@ -2085,6 +2085,7 @@ parser.parse-block-scalar = (cont-min i64) (self, idx i64) {
 ; idx: 解析出的節點池索引
 ; [parse-flow-node](#yaml.parser.parse-flow-node)
 parser.parse-flow-node = (cont-min i64, key-mode bool, flow bool) (self, idx i64) {
+    idx = 0
     tag = ''
     anchor = ''
     tag, anchor = .parse-props()
@@ -2213,6 +2214,7 @@ parser.parse-flow-seq = () (self, idx i64) {
 ; idx: 新建映射節點的池索引
 ; [parse-flow-map](#yaml.parser.parse-flow-map)
 parser.parse-flow-map = () (self, idx i64) {
+    idx = 0
     .advance()
     keys []i64 = with-len(0)
     vals []i64 = with-len(0)

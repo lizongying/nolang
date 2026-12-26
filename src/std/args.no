@@ -38,6 +38,7 @@ program = () (name ?str) {
 ; yes: true=argv 中存在與 flag 完全相同的元素, false=不存在
 ; [has-flag](#args.has-flag)
 has-flag = (flag str) (yes bool) {
+    yes = false
     flagn = flag.len-bytes()
     n = count()
     i <- [1..n): {

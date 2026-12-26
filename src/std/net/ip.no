@@ -274,6 +274,7 @@ ip-addr.is-private = () (yes bool) {
 ; yes: true 表示四個分段全為 0（可綁定到所有網卡）
 ; [is-zero](#ip.ip-addr.is-zero)
 ip-addr.is-zero = () (yes bool) {
+    yes = false
     .a == 0 -> .b == 0 -> .c == 0 -> .d == 0 -> yes = true
 }
 
@@ -281,6 +282,7 @@ ip-addr.is-zero = () (yes bool) {
 ; yes: true 表示四個分段全為 255
 ; [is-broadcast](#ip.ip-addr.is-broadcast)
 ip-addr.is-broadcast = () (yes bool) {
+    yes = false
     .a == 255 -> .b == 255 -> .c == 255 -> .d == 255 -> yes = true
 }
 
@@ -288,6 +290,7 @@ ip-addr.is-broadcast = () (yes bool) {
 ; yes: true 表示第一段落在 224~239
 ; [is-multicast](#ip.ip-addr.is-multicast)
 ip-addr.is-multicast = () (yes bool) {
+    yes = false
     .a >= 224 -> .a <= 239 -> yes = true
 }
 
@@ -295,6 +298,7 @@ ip-addr.is-multicast = () (yes bool) {
 ; yes: true 表示 a==169 且 b==254（IPv4 自動組態失敗時使用）
 ; [is-link-local](#ip.ip-addr.is-link-local)
 ip-addr.is-link-local = () (yes bool) {
+    yes = false
     .a == 169 -> .b == 254 -> yes = true
 }
 
@@ -302,6 +306,7 @@ ip-addr.is-link-local = () (yes bool) {
 ; yes: true 表示第一段落在 1~126（不含環回段 127）
 ; [is-class-a](#ip.ip-addr.is-class-a)
 ip-addr.is-class-a = () (yes bool) {
+    yes = false
     .a >= 1 -> .a <= 126 -> yes = true
 }
 
@@ -309,6 +314,7 @@ ip-addr.is-class-a = () (yes bool) {
 ; yes: true 表示第一段落在 128~191
 ; [is-class-b](#ip.ip-addr.is-class-b)
 ip-addr.is-class-b = () (yes bool) {
+    yes = false
     .a >= 128 -> .a <= 191 -> yes = true
 }
 
@@ -316,6 +322,7 @@ ip-addr.is-class-b = () (yes bool) {
 ; yes: true 表示第一段落在 192~223
 ; [is-class-c](#ip.ip-addr.is-class-c)
 ip-addr.is-class-c = () (yes bool) {
+    yes = false
     .a >= 192 -> .a <= 223 -> yes = true
 }
 
@@ -327,6 +334,7 @@ ip-addr.is-class-c = () (yes bool) {
 ; yes: true=兩地址的 32 位數值完全相等
 ; [equal](#ip.ip-addr.equal)
 ip-addr.equal = (other ip-addr) (yes bool) {
+    yes = false
     .a == other.a -> .b == other.b -> .c == other.c -> .d == other.d -> yes = true
 }
 
@@ -400,6 +408,7 @@ ip-parse = (s str) (addr ?ip-addr) {
 ; yes: true=解析成功且為 127.0.0.0/8 環回地址
 ; [ip-is-loopback](#ip.ip-is-loopback)
 ip-is-loopback = (s str) (yes bool) {
+    yes = false
     addr = ip-addr{}
     ok = addr.parse(s)
     ok -> yes = addr.is-loopback()
@@ -410,6 +419,7 @@ ip-is-loopback = (s str) (yes bool) {
 ; yes: true=解析成功且落在 10/8、172.16/12、192.168/16 私有網段之一
 ; [ip-is-private](#ip.ip-is-private)
 ip-is-private = (s str) (yes bool) {
+    yes = false
     addr = ip-addr{}
     ok = addr.parse(s)
     ok -> yes = addr.is-private()

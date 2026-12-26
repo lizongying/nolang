@@ -14,6 +14,7 @@ const sidebars: SidebarsConfig = {
         "lang/syntax",
         "lang/annotation-scope",
         "lang/code-style",
+        "lang/return-value-patterns",
         "lang/str",
         "lang/symbol",
         "lang/export",

@@ -400,6 +400,10 @@ Dernière version de %s/%s : %s
   'bvxzv6u0': 'net-udp-recvfrom : aucun emplacement de résultat'
   'c0grp1aa': 'co <call> n\'est autorisé qu\'à l\'intérieur d\'un groupe de coroutines \'awy { ... }\''
   'c0grp1ab': 'expected \'{\' after \'awy\' to start a coroutine group'
+  'c0nlc001': '\'%s\' / \'??\' ne peuvent pas être imbriqués ; écrivez un seul repli par expression (ou un match explicite) pour la lisibilité'
+  'c0nlc002': '`?=` ne peut pas être appliqué à `??` — `%s` gère déjà nil et err et produit une valeur simple sans erreur à propager ; utilisez `=` (ou `?` pour conserver err)'
+  'c0nlc003': 'L\'opérande gauche de \'%s\' doit être une option `?T`, obtenu `%s`'
+  'c0nlc004': 'Le repli de \'%s\' doit être une valeur simple `T`, pas une option `%s` — \'%s\' remplace uniquement nil, \'??\' remplace nil et err ; les deux produisent une valeur simple'
   'c0nm1a1a': '\'co <name> ...\' est désactivé pour l\'instant ; utilisez \'co f(...)\' ou \'co { ... }\' et transmettez les résultats via un canal'
   'c0nostmt': '\'co\' lance une procédure et ne produit aucune valeur ; il doit constituer une instruction à lui seul'
   'c0notcal': '\'co\' doit être suivi d\'un appel (\'co f(...)\') ou d\'un bloc (\'co { ... }\')'
@@ -442,6 +446,11 @@ Dépendance supprimée : %s
   'crange01': 'impossible d’affecter un littéral entier à la variable char « %s » : valeur hors de la plage des points de code Unicode (0..0x10FFFF)'
   'cuhyyetq': 'virgule ou crochet fermant attendu dans le littéral de slice, %s obtenu'
   'cvl8rf8s': 'type attendu après « | »'
+  'cvrbadan': 'annotation de contrat invalide : %s'
+  'cvrpars1': 'impossible d\'analyser l\'expression de contrat %s de la fonction \'%s\' : %s'
+  'cvrprv01': 'impossible de prouver statiquement le contrat %s de la fonction \'%s\' : %s'
+  'cvrtype1': 'l\'expression de contrat %s de la fonction \'%s\' doit être une expression booléenne : %s'
+  'cvrunsp1': 'impossible de vérifier le contrat de la fonction \'%s\' : %s'
   'cw348wnl': 'eq-raw : impossible de prendre le pointeur de données de l’argument 1'
   'cw8xkrj9': `
 Erreur d'écriture du fichier principal : %v

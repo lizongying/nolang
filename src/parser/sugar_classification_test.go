@@ -68,6 +68,8 @@ var sugarASTTypes = map[string]string{
 		"since 2026-10-21 (G3 gate pins the count at 0)",
 	"ProcessSpawnStatement": "`pr worker(ep)` / `pr { ... }` — 展开成 fork 序列 " +
 		"（process-fork + child-reset + parent-drop + 组尾 wait-all）；never reaches HIR",
+	"CoalesceExpression": "`?` / `??` — nil / (nil|err) fallback; expanded by " +
+		"expandCoalesce into core AST before H0, never reaches HIR",
 }
 
 // baseASTTypes names every remaining AST node type: nodes H0 emits 1:1 with a

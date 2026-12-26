@@ -582,6 +582,7 @@ tree-map.get = (key i64) (val ?i64) {
 ; 返回 yes: true=存在, false=不存在
 ; [contains](#tree-map.tree-map.contains)
 tree-map.contains = (key i64) (yes bool) {
+    yes = false
     idx = .root
     {
         (idx >= 0) {

@@ -261,11 +261,13 @@ ok  = s.empty()                ; пуста ли
 
 ; преобразование
 out = s.to-upper()             ; upper case
+s.upper()                     ; in-place uppercase
 out = s.to-lower()             ; lower case
+s.lower()                     ; in-place lowercase
 out = s.trim()                 ; удалить начальные и конечные пробелы
 out = s.trim-char(c)           ; удалить указанный символ
 out = s.repeat(n)              ; повторить
-out = s.reverse()              ; обратить
+s.reverse()                   ; in-place (copy first for a new value)
 out = s.slice(start, end)      ; срез (индексы — позиции кодовых точек, как у s[i])
 out = s.slice-bytes(b, e)      ; срез (индексы — байтовые смещения, внутреннее использование)
 val = s.replace-char(old, new) ; замена символа

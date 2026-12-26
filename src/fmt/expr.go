@@ -112,6 +112,8 @@ func (f *formatter) formatExpression(expr parser.Expression) {
 		f.formatAssignExpression(e)
 	case *parser.ConditionalExpression:
 		f.formatConditionalExpression(e)
+	case *parser.CoalesceExpression:
+		f.formatCoalesceExpression(e)
 	case *parser.NullableType:
 		f.write("?")
 		if e.Type != nil {
@@ -730,6 +732,12 @@ func (f *formatter) formatConditionalExpression(e *parser.ConditionalExpression)
 	f.formatExprIn(e.Consequence, parser.CONDITIONAL, true, false)
 	f.write(" : ")
 	f.formatExprIn(e.Alternative, parser.CONDITIONAL, true, false)
+}
+
+func (f *formatter) formatCoalesceExpression(e *parser.CoalesceExpression) {
+	f.formatExprIn(e.Left, parser.CONDITIONAL, true, false)
+	f.write(" " + e.Operator + " ")
+	f.formatExprIn(e.Right, parser.CONDITIONAL, true, false)
 }
 
 func (f *formatter) formatIndexExpression(e *parser.IndexExpression) {

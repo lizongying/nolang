@@ -15,6 +15,7 @@
 ; result: 接收者為數字字符（0-9）時回 true
 ; [is-digit](#char.is-digit)
 char.is-digit = () (result bool) {
+    result = false
     . >= 48 && . <= 57 -> result = true
 }
 
@@ -22,6 +23,7 @@ char.is-digit = () (result bool) {
 ; result: 接收者為英文字母（A-Z 或 a-z）時回 true
 ; [is-letter](#char.is-letter)
 char.is-letter = () (result bool) {
+    result = false
     . >= 65 && . <= 90 -> {
         result = true
         return
@@ -34,6 +36,7 @@ char.is-letter = () (result bool) {
 ; result: 接收者為英文字母時回 true（語義同 is-letter）
 ; [is-alpha](#char.is-alpha)
 char.is-alpha = () (result bool) {
+    result = false
     . >= 65 && . <= 90 -> {
         result = true
         return
@@ -45,6 +48,7 @@ char.is-alpha = () (result bool) {
 ; result: 接收者為字母或數字時回 true
 ; [is-alnum](#char.is-alnum)
 char.is-alnum = () (result bool) {
+    result = false
     .is-digit() || .is-alpha() -> result = true
 }
 
@@ -52,6 +56,7 @@ char.is-alnum = () (result bool) {
 ; result: 接收者為空白類字符（空格/Tab/換行/回車）時回 true
 ; [is-space](#char.is-space)
 char.is-space = () (result bool) {
+    result = false
     . == 32 || . == 9 || . == 10 || . == 13 -> result = true
 }
 
@@ -59,6 +64,7 @@ char.is-space = () (result bool) {
 ; result: 接收者為大寫字母（A-Z）時回 true
 ; [is-upper](#char.is-upper)
 char.is-upper = () (result bool) {
+    result = false
     . >= 65 && . <= 90 -> result = true
 }
 
@@ -66,6 +72,7 @@ char.is-upper = () (result bool) {
 ; result: 接收者為小寫字母（a-z）時回 true
 ; [is-lower](#char.is-lower)
 char.is-lower = () (result bool) {
+    result = false
     . >= 97 && . <= 122 -> result = true
 }
 

@@ -970,8 +970,10 @@ func (p *Parser) parseAnnotationBody() []*AnnotationEntry {
 			break
 		}
 
-		// 鍵名（IDENT）
-		if p.currentToken.Type != lexer.IDENT {
+		// 鍵名（IDENT）。`in` 是語言關鍵字（`in []byte` 參數等），但合約註解
+		// 使用 `#{in='<expr>'}` / `#{out='<expr>'}`，故在註解鍵位置同時接受
+		// IN token（其 Literal 即 "in"）；其他關鍵字仍不接受。
+		if p.currentToken.Type != lexer.IDENT && p.currentToken.Type != lexer.IN {
 			p.saveErrorf("95a27ccb", "line %d, column %d: expected annotation key, got %s instead",
 				p.currentToken.Line, p.currentToken.Column, p.currentToken.Type.String())
 			return entries

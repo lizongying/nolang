@@ -117,6 +117,12 @@ func (p *Parser) LowerSurface(program *Program) {
 	// 放在它之后是安全的：lowerProgram 不动 `awy` 组本身，而块体里的糖
 	// （SurfaceMatch / `?=`）现在都保留到 H0 处理（S1 flip），不需要「先展开
 	// 再让本轮 lowerProgram 看见」。
+	// `?` / `??` 兜底展开必须在 lowerProgram 之前：它产生核心 AST 前置语句
+	// （__co_N / __co_out_N + 语句级 match），并登记合成局部的 FuncVarTypes，
+	// 供后续 lowerUnwrapAssign 与 H0 的 match desugar 推导 ?T。
+	// 放在 LowerSurface 而非 ParseProgram 的 !SkipLowering 分支，是为了让
+	// SkipLowering + LowerSurface 与默认路径逐位元一致（fmt/LSP 仍保留糖节点）。
+	p.expandCoalesce(program)
 	p.lowerProgram(program)
 	p.expandProcessSpawns(program)
 	// 折叠之后还活着的 `it.id()` 没有任何组能兑现它（见 checkOrphanItIDs）：

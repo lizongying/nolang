@@ -190,71 +190,47 @@ cond -> {
 
 value-match 主語外層括號由 `msubjprn` HINT 負責（見上方 value-match 規範），`rdnparen` 不重複提示同一對括號。
 
-## 返回值變數延遲零值（Deferred Zero-Init for Return Values）
+## 結果參數（輸出槽）的借用與零值
 
-Nolang 函式的具名結果參數（out 參數）採用**延遲零值**策略：函式 prologue **不會**對 out 參數做任何零值初始化，編譯器改以一個 bitmap `%__ret_init_bitmap` 追蹤每個 out 參數是否在函式體內被顯式賦值過。當函式返回時，任何**未被顯式賦值**的 out 參數會自動補上對應型別的零值 store（整數 → `0`、str-long → `zeroinitializer`、struct → `zeroinitializer`、option → `nil`）。此機制與既有的 `%__move_bitmap` 延遲釋放機制對稱。
+Nolang 的具名結果參數（out 參數）是**呼叫方儲存空間的借用**：`z = f()` 把 `z` 借給 `f`，
+函式內的結果參數直接指向 `z` 的記憶體，入口讀到 `z` 的**目前值**，寫入直接落回 `z`
+（見[返回值與錯誤處理模式](./return-value-patterns)）。因此在 MIR 後端，函式 prologue
+**不對結果參數做任何零值初始化**：既保留呼叫方舊值以支援就地複用，也省去被函式體覆蓋的冗餘 store。
 
-### 為什麼這樣設計
+### 新綁定與複用呼叫的差別
 
-- **效能**：避免 prologue 對每個 out 參數都做一次 `store zeroinitializer`，再被函式體內的賦值覆蓋掉——這是純粹的冗餘 store。延遲策略只在「真的沒賦值」時才補一次零。
-- **可讀性**：不需要在函式開頭寫樣板 `found = false` / `result = nil` 等提前賦零值的程式碼，讀者可以直接看到「成功路徑才會賦值」的意圖。
-- **一致性**：與 `%__move_bitmap` 的延遲釋放機制採用相同的 bitmap 追蹤模式，編譯器內部實作對稱。
+- **新綁定**（`yes = e.is(...)`，此前沒有 `yes`）：編譯器配置一個已零初始化的 `%cres` 暫存再交給被調函式，
+  因此未被顯式賦值的結果仍得到型別預設值（`0` / `false` / `nil`）。
+- **複用綁定**（`yes = e.is(...)`，`yes` 已有舊值）：傳入的是 `yes` 的槽，入口讀到舊值；
+  **未被顯式賦值的結果會殘留舊值**，不會自動補零。
 
-### 推薦寫法
+### 推薦寫法：每條路徑都寫滿輸出槽
 
-不要在函式開頭對 out 參數做提前賦零值——編譯器會在返回時自動補零。只寫「成功路徑」的賦值即可：
+模式 B `(c T)` 適用於「確定不會失敗」的純值函式：不論走哪一條分支，都必須對 `c` 顯式賦值，
+不能依賴「沒賦值就自動補零」：
 
 ```no
-; Good：不寫提前賦零值，編譯器自動處理
-hashmap-str-tmpl.contains = (key str) (found bool) {
-    val ?v = .get(key)
-    val: {
-        ok -> found = true
-
-        err -> {
-        }
-
-        nil -> {
-        }
-    }
+; Good：每條路徑都寫滿 found，複用 found 也不會殘留舊值
+err.is = (ec code) (yes bool) {
+    yes = .code == ec
 }
 ```
 
 ### 反模式（避免）
 
-不要寫冗餘的提前賦零值——這只是被後續賦值覆蓋掉的無效 store：
-
 ```no
 #{fmt-skip}
-; Bad：冗餘的提前賦零值
-hashmap-str-tmpl.contains = (key str) (found bool) {
-    found = false              ; 冗餘——編譯器會在返回時自動補零
-    val ?v = .get(key)
-    val: {
-        ok -> found = true
-        err -> {}
-        nil -> {}
-    }
+; Bad：只在条件臂写 found；复用 found 时残留上次 true
+err.is = (ec code) (yes bool) {
+    .code == ec -> yes = true
 }
 ```
 
-### Option 預設為 nil
-
-對 `?T` option 型別的 out 參數，編譯器在補零時直接寫入 `nil`（tag=1, data=0），等同於 `result = nil`。因此「找不到 / 空集合 / EOF」這類路徑只需裸 `return`，不需要在原始碼寫 `result = nil`：
-
-```no
-#{fmt-skip}
-; Good：未命中路徑用裸 return，編譯器自動補 result = nil
-hashmap-str-tmpl.get = (key str) (result ?v) {
-    .size == 0 -> return        ; 編譯器補 result = nil
-    ...
-    ; fall-through：編譯器補 result = nil
-}
-```
-
-### 除錯提示
-
-若函式返回了非預期的零值（例如 `found` 應為 `true` 卻得到 `false`，或 `result` 應有值卻是 `nil`），檢查函式體內**所有應返回非零值的路徑**是否都對 out 參數做了顯式賦值。編譯器不會猜測意圖——它只會對未被賦值的 out 參數補零。詳見 `.agents/skills/nolang-debug/SKILL.md` 的除錯提示。
+- 結果是**全新值**且可能失敗 → 模式 A `(c ?T)`，未命中路徑回 `nil`。
+- 需要**就地更新既有變數**且可能失敗 → 模式 C `(c T, r ?no)`，入口 `r = nil` 重置；
+  失敗路徑不寫 `c` 時，呼叫方仍持有更新前的舊值。
+- 除錯提示：若複用輸出時讀到非預期舊值，檢查被調函式是否有一條路徑忘了寫輸出槽，
+  或 `?no` 狀態槽是否忘了 `r = nil` 重置。
 
 ## 輸出槽直接綁回既有變數（避免中繼變數）
 
@@ -277,6 +253,8 @@ r = msq
   即同一種就地更新，單一輸出也適用。
 - 這是**新寫程式碼**的推薦寫法，不是重構令：既有合法程式碼不要為了風格改寫（見〈黃金法則〉）。
 - 完整語意、實測結果與適用範圍見[語言參考：函數定義](./syntax)。
+- 需要同時傳達失敗與複用結果時，採用「輸出槽本身可讀可寫（借用呼叫方變數）+ `?no` 狀態槽」
+  的定型寫法，詳見[返回值與錯誤處理模式](./return-value-patterns)。
 
 ## Markdown 代碼塊（`no fmt -md`）
 
