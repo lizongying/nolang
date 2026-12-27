@@ -50,6 +50,7 @@ docs/.docusaurus
 *.wasm
 /*.no
 __pycache__
+.homegraph
 
 src/checker/stdastembed/std_ast.bin
 src/checker/stdastembed/std-ast.bin

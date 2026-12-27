@@ -41,6 +41,8 @@ sidebar_position: 4.3
 | enter               | 核心   | 启动钩子         |
 | leave               | 核心   | 退出钩子         |
 | async               | 核心   | 异步协程/取消     |
+| sync                | 核心   | 线程同步（锁/条件变量/信号量）|
+| atomic              | 核心   | 原子操作         |
 | global              | 核心   | 全域内建函数     |
 | magic               | 核心   | 档案类型检测     |
 | net                 | 核心   | TCP 网路操作     |

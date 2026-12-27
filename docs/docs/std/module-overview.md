@@ -41,6 +41,8 @@ sidebar_position: 4.3
 | enter               | 核心   | 啟動鉤子         |
 | leave               | 核心   | 退出鉤子         |
 | async               | 核心   | 異步協程/取消     |
+| sync                | 核心   | 執行緒同步（鎖/條件變數/信號量）|
+| atomic              | 核心   | 原子操作         |
 | global              | 核心   | 全域內建函數     |
 | magic               | 核心   | 檔案類型檢測     |
 | net                 | 核心   | TCP 網路操作     |

@@ -41,6 +41,8 @@ sidebar_position: 4.3
 | enter               | Núcleo   | Hook de arranque       |
 | leave               | Núcleo   | Hook de saída          |
 | async               | Núcleo   | Corrotinas/cancelamento assíncronos |
+| sync                | Núcleo   | Sincronização de threads (mutex/cond/semáforo) |
+| atomic              | Núcleo   | Operações atômicas                  |
 | global              | Núcleo   | Funções incorporadas globais |
 | magic               | Núcleo   | Deteção de tipo de ficheiro |
 | net                 | Núcleo   | Operações de rede TCP  |

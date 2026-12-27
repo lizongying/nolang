@@ -1,0 +1,236 @@
+; thread-channel-regressions.no — `th` 与通道/协程混跑的回归验收
+;
+; 运行：no test tests/thread-channel-regressions.no
+;
+; 覆盖 2026-12-26 修复的五类缺陷：
+;   ① `th` 等通道、`co` 负责唤醒（组尾 await 必须先把 co 排空，否则阻塞 join 死锁）
+;   ② `co` 等通道、`th` 负责唤醒（反向：th 的 send 要能被 co 的 park 观察到）
+;   ③ `th` 目标是方法（接收者与参数按精确签名传入，方法内改字段并写通道）
+;   ④ 控制流臂内 `th { ch <- i }`（迭代变量按循环变量类型捕获，走线程 join-set）
+;   ⑤ 多 `co` 消费者 + 单 `th` 生产者压测（通道锁 / 唤醒 / 原子 done）
+
+# test/runner
+# std/time
+
+; ① `th` 等通道，`co` 延迟发送后关闭
+t-th-waits-co-send = () {
+    ch chan[i64] = with-cap(1)
+    res chan[i64] = with-cap(1)
+    awy {
+        th {
+            <- ch: {
+                ok -> {
+                    res <- it
+                }
+
+                -> {
+                }
+            }
+        }
+        co {
+            time.sleep-ms(50)
+            ch <- 42
+            ch.close()
+        }
+    }
+    res.close()
+    got = 0
+    <- res: {
+        ok -> got = it
+
+        -> {
+        }
+    }
+    runner.eq(got, 42, 'th: thread waiting on chan woken by co')
+}
+
+; ② `co` 等通道，`th` 延迟发送后关闭
+t-co-waits-th-send = () {
+    ch chan[i64] = with-cap(1)
+    res chan[i64] = with-cap(1)
+    awy {
+        co {
+            <- ch: {
+                ok -> {
+                    res <- it
+                }
+
+                -> {
+                }
+            }
+        }
+        th {
+            time.sleep-ms(50)
+            ch <- 99
+            ch.close()
+        }
+    }
+    res.close()
+    got = 0
+    <- res: {
+        ok -> got = it
+
+        -> {
+        }
+    }
+    runner.eq(got, 99, 'th: co waiting on chan woken by th')
+}
+
+box {
+    n i64
+}
+
+box.work = (ch chan[i64]) (self) {
+    s = .n + 1
+    .n = s: {
+        ok -> it
+
+        -> .n
+    }
+    ch <- .n
+    ch.close()
+}
+
+; ③ 方法作为 `th` 目标：接收者与参数按精确签名传入，方法内改字段
+t-th-method-target = () {
+    b box = {
+        n: 10
+    }
+    ch chan[i64] = with-cap(2)
+    awy {
+        th b.work(ch)
+    }
+    got = 0
+    <- ch: {
+        ok -> got = it
+
+        -> {
+        }
+    }
+    runner.eq(got, 11, 'th: method target sends updated field')
+    runner.eq(b.n, 11, 'th: method target writes receiver field')
+}
+
+; ④ 循环臂内 `th { ch <- i }`：闭包按循环变量类型捕获 i
+t-th-loop-capture = () {
+    ch chan[i64] = with-cap(8)
+    awy {
+        i <- [0..4): {
+            th {
+                ch <- i
+            }
+        }
+    }
+    ch.close()
+    s = 0
+    <- ch: {
+        ok -> {
+            s = s + it: {
+                ok -> it
+
+                -> s
+            }
+        }
+
+        -> {
+        }
+    }
+    runner.eq(s, 6, 'th: loop closure captures iteration variable')
+}
+
+prod-loop = (ch chan[i64], n i64) {
+    k <- [0..n): {
+        ch <- 1
+    }
+    ch.close()
+}
+
+cons-loop = (ch chan[i64], res chan[i64]) {
+    c = 0
+    <- ch: {
+        ok -> {
+            c = c + 1: {
+                ok -> it
+
+                -> c
+            }
+        }
+
+        -> {
+        }
+    }
+    res <- c
+}
+
+; ⑤ 8 个 `co` 消费者 + 1 个 `th` 生产者，3 轮
+t-co-th-stress = () {
+    k <- [0..3): {
+        ch chan[i64] = with-cap(64)
+        res chan[i64] = with-cap(8)
+        awy {
+            co cons-loop(ch, res)
+            co cons-loop(ch, res)
+            co cons-loop(ch, res)
+            co cons-loop(ch, res)
+            co cons-loop(ch, res)
+            co cons-loop(ch, res)
+            co cons-loop(ch, res)
+            co cons-loop(ch, res)
+            th prod-loop(ch, 20000)
+        }
+        res.close()
+        tot = 0
+        <- res: {
+            ok -> {
+                tot = tot + it: {
+                    ok -> it
+
+                    -> tot
+                }
+            }
+
+            -> {
+            }
+        }
+        runner.eq(tot, 20000, 'th/co: all produced items consumed')
+    }
+}
+
+; ⑥ 单组超过旧 1024 静态 join-set 上限（动态增长）
+t-th-many-in-group = () {
+    ch chan[i64] = with-cap(2048)
+    awy {
+        i <- [0..1050): {
+            th {
+                ch <- 1
+            }
+        }
+    }
+    ch.close()
+    n = 0
+    <- ch: {
+        ok -> {
+            n = n + 1: {
+                ok -> it
+
+                -> n
+            }
+        }
+
+        -> {
+        }
+    }
+    runner.eq(n, 1050, 'th: 1050 threads in one group all joined')
+}
+
+t-th-waits-co-send()
+t-co-waits-th-send()
+t-th-method-target()
+t-th-loop-capture()
+t-co-th-stress()
+t-th-many-in-group()
+
+runner.summary()
+fails = runner.failed-count()
+fails > 0 -> exit(1)
+exit(0)

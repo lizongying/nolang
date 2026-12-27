@@ -58,8 +58,8 @@ func TestCompletionProviderWithNilProgram(t *testing.T) {
 
 	cp := NewCompletionProvider(doc, nil)
 	items := cp.getKeywordCompletions()
-	if len(items) != 19 {
-		t.Errorf("expected 19 keyword completions, got %d", len(items))
+	if len(items) != 23 {
+		t.Errorf("expected 23 keyword completions, got %d", len(items))
 	}
 }
 
@@ -675,6 +675,24 @@ func TestGetKeywordCompletionsNewSyntax(t *testing.T) {
 	for _, kw := range expected {
 		if !found[kw] {
 			t.Errorf("expected new-syntax keyword %q not found", kw)
+		}
+	}
+}
+
+// 並發關鍵字補全（上下文關鍵字）
+func TestGetKeywordCompletionsConcurrency(t *testing.T) {
+	doc := createTestDocument("x = 10")
+	cp := NewCompletionProvider(doc, nil)
+	items := cp.getKeywordCompletions()
+
+	expected := []string{"awy", "th", "co", "pr"}
+	found := make(map[string]bool)
+	for _, item := range items {
+		found[item.Label] = true
+	}
+	for _, kw := range expected {
+		if !found[kw] {
+			t.Errorf("expected concurrency keyword %q not found", kw)
 		}
 	}
 }

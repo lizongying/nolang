@@ -1533,14 +1533,21 @@ lx-scan-token = (lx lxst, t tk) {
 
         c == B-QM -> {
             pk = lx-peek(lx)
-            pk == B-EQ -> {
+            pk == B-QM -> {
                 lx-read-char(lx)
-                typ = tok.QUESTION-ASSIGN
-                lit = '?='
+                typ = tok.QUESTION-QUESTION
+                lit = '??'
             }
-            pk != B-EQ -> {
-                typ = tok.QUESTION
-                lit = '?'
+            pk != B-QM -> {
+                pk == B-EQ -> {
+                    lx-read-char(lx)
+                    typ = tok.QUESTION-ASSIGN
+                    lit = '?='
+                }
+                pk != B-EQ -> {
+                    typ = tok.QUESTION
+                    lit = '?'
+                }
             }
         }
 

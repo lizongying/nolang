@@ -44,4 +44,26 @@ func init() {
 		Doc:          "Close the channel (idempotent; send after close aborts)",
 		ForwardFunc:  "chan-close",
 	})
+
+	// chan.try-recv: 非阻塞接收，結果型別由 LHS 推斷（?T）。
+	// ok = 取到值、nil = 已關閉且排空、err = 空（會阻塞）或零值句柄。
+	BuiltinMethodList = append(BuiltinMethodList, BuiltinMethod{
+		ReceiverType: ReceiverChan,
+		MethodName:   "chan.try-recv",
+		Params:       []parser.Type{},
+		Return:       []parser.Type{},
+		Doc:          "Non-blocking receive into ?T (err = empty or uninitialized channel)",
+		ForwardFunc:  "chan-try-recv",
+	})
+
+	// chan.recv-timeout: 最多等 ms 毫秒的接收，結果型別由 LHS 推斷（?T）。
+	// ok = 取到值、nil = 已關閉且排空、err = 超時或零值句柄。
+	BuiltinMethodList = append(BuiltinMethodList, BuiltinMethod{
+		ReceiverType: ReceiverChan,
+		MethodName:   "chan.recv-timeout",
+		Params:       []parser.Type{parser.TypeI64},
+		Return:       []parser.Type{},
+		Doc:          "Receive with timeout in ms into ?T (err = timeout or uninitialized channel)",
+		ForwardFunc:  "chan-recv-timeout",
+	})
 }

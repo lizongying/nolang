@@ -224,13 +224,16 @@ func (c *codegen) emitCoroPark(f *Function, p CoroPark) error {
 		if p.Handle > NoVal {
 			ch = c.chanHandle(p.Handle)
 		}
-		c.loadSeq++
-		ready := fmt.Sprintf("%%cs.chr.%d", c.loadSeq)
-		fmt.Fprintf(c.sb, "  %s = call i1 @nolang_chan_ready(i8* %s)\n", ready, ch)
-		fmt.Fprintf(c.sb, "  br i1 %s, label %%%s, label %%%s\n", ready, cont, park)
-		fmt.Fprintf(c.sb, "%s:\n", park)
+		// Record the state BEFORE publishing ourselves on the waiter chain:
+		// a concurrent sender can wake (and another thread can resume) this
+		// coroutine the instant try_park links it, so the frame must already
+		// say where to continue.
 		fmt.Fprintf(c.sb, "  store i32 %d, i32* %s\n", p.State, c.coroStateReg)
-		fmt.Fprintf(c.sb, "  call void @nolang_chan_park(i8* %s)\n", ch)
+		c.loadSeq++
+		parked := fmt.Sprintf("%%cs.cht.%d", c.loadSeq)
+		fmt.Fprintf(c.sb, "  %s = call i1 @nolang_chan_try_park(i8* %s)\n", parked, ch)
+		fmt.Fprintf(c.sb, "  br i1 %s, label %%%s, label %%%s\n", parked, cont, park)
+		fmt.Fprintf(c.sb, "%s:\n", park)
 		c.sb.WriteString("  ret void\n")
 		return nil
 	}
@@ -263,12 +266,23 @@ func (c *codegen) emitCoroPark(f *Function, p CoroPark) error {
 	doneGep := fmt.Sprintf("%%cs.hdg.%d", c.loadSeq)
 	fmt.Fprintf(c.sb, "  %s = getelementptr inbounds %%task, %%task* %s, i32 0, i32 2\n", doneGep, taskT)
 	c.loadSeq++
+	doneI8 := fmt.Sprintf("%%cs.hdgi.%d", c.loadSeq)
+	fmt.Fprintf(c.sb, "  %s = bitcast i1* %s to i8*\n", doneI8, doneGep)
+	c.loadSeq++
+	doneV8 := fmt.Sprintf("%%cs.hdv8.%d", c.loadSeq)
+	fmt.Fprintf(c.sb, "  %s = load atomic i8, i8* %s seq_cst, align 1\n", doneV8, doneI8)
+	c.loadSeq++
 	doneVal := fmt.Sprintf("%%cs.hdv.%d", c.loadSeq)
-	fmt.Fprintf(c.sb, "  %s = load i1, i1* %s\n", doneVal, doneGep)
+	fmt.Fprintf(c.sb, "  %s = icmp ne i8 %s, 0\n", doneVal, doneV8)
 	fmt.Fprintf(c.sb, "  br i1 %s, label %%%s, label %%%s\n", doneVal, cont, park)
 	fmt.Fprintf(c.sb, "%s:\n", park)
 	fmt.Fprintf(c.sb, "  store i32 %d, i32* %s\n", p.State, c.coroStateReg)
-	fmt.Fprintf(c.sb, "  call void @nolang_async_wait(i8* %s)\n", taskI8)
+	c.loadSeq++
+	linked := fmt.Sprintf("%%cs.haw.%d", c.loadSeq)
+	fmt.Fprintf(c.sb, "  %s = call i1 @nolang_async_wait(i8* %s)\n", linked, taskI8)
+	parkRet := fmt.Sprintf("cs.parkret%d.%d", p.State, f.ID)
+	fmt.Fprintf(c.sb, "  br i1 %s, label %%%s, label %%%s\n", linked, cont, parkRet)
+	fmt.Fprintf(c.sb, "%s:\n", parkRet)
 	c.sb.WriteString("  ret void\n")
 	return nil
 }
@@ -438,7 +452,10 @@ func (c *codegen) emitCoroReturn(f *Function) error {
 	c.loadSeq++
 	doneGep := fmt.Sprintf("%%cs.doneg.%d", c.loadSeq)
 	fmt.Fprintf(c.sb, "  %s = getelementptr inbounds %%task, %%task* %%task_ptr, i32 0, i32 2\n", doneGep)
-	fmt.Fprintf(c.sb, "  store i1 true, i1* %s\n", doneGep)
+	c.loadSeq++
+	doneI8 := fmt.Sprintf("%%cs.donegi.%d", c.loadSeq)
+	fmt.Fprintf(c.sb, "  %s = bitcast i1* %s to i8*\n", doneI8, doneGep)
+	fmt.Fprintf(c.sb, "  store atomic i8 1, i8* %s seq_cst, align 1\n", doneI8)
 	c.sb.WriteString("  call void @nolang_async_done(i8* %task_ptr)\n")
 	c.sb.WriteString("  ret void\n")
 	return nil

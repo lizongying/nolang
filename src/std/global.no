@@ -25,6 +25,14 @@
 with-cap = (cap i64) {
 }
 
+; 建立固定容量的有界通道（滿時 send 阻塞形成背壓），元素型別由賦值左侧推斷
+;   ch chan[i64] = with-bound(4)
+; cap: 緩衝槽數，必須 > 0；有界通道不再自動擴容
+; [with-bound](#global.with-bound)
+#{buildin}
+with-bound = (cap i64) {
+}
+
 ; 建立指定長度的字串或切片，型别由賦值左侧推斷
 ;   s str = with-len(10)        → 長度為 10 的 str
 ;   v []i64 = with-len(100)     → 長度為 100 的切片

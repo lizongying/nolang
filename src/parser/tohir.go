@@ -167,6 +167,12 @@ type hirConv struct {
 	// coAssign maps a `co { x = f(...) }` call id to x, so the group pass writes
 	// the awaited result back after the task completes.
 	coAssign map[int32]string
+	// loopVarTypes is the lexical stack of active ForStatement iteration
+	// variable types while lowering loop bodies. The parser's FuncVarTypes
+	// entry for an iteration variable is restored on loop exit, so a closure
+	// lowered later inside the loop body would otherwise fail to find its type
+	// and drop the capture (leaving `i` unbound in the lifted function).
+	loopVarTypes []map[string]string
 	// methodCallees records the static receiver type of `recv.m(...)` calls so
 	// async coloring can key on `Type.m` instead of a unique-base heuristic.
 	methodCallees map[int32]hir.MethodRef
@@ -519,6 +525,11 @@ func (c *hirConv) closureCaptures(body *BlockStatement) []*Parameter {
 					local[id.Value] = true
 				}
 			}
+		case *ForStatement:
+			// 块内自己开的内层循环变量也是局部绑定，不能从外层捕获。
+			if s.IterRange != nil && s.IterRange.Variable != "" {
+				local[s.IterRange.Variable] = true
+			}
 		}
 	}, map[Node]bool{})
 	var out []*Parameter
@@ -543,7 +554,16 @@ func (c *hirConv) closureCaptures(body *BlockStatement) []*Parameter {
 			selfSeen = true
 			return
 		}
-		ts, found := c.sem.FuncVarType(c.curFunc, id.Value)
+		ts, found := "", false
+		for i := len(c.loopVarTypes) - 1; i >= 0; i-- {
+			if t, ok := c.loopVarTypes[i][id.Value]; ok && t != "" {
+				ts, found = t, true
+				break
+			}
+		}
+		if !found {
+			ts, found = c.sem.FuncVarType(c.curFunc, id.Value)
+		}
 		if !found || ts == "" {
 			return
 		}
@@ -560,6 +580,34 @@ func (c *hirConv) closureCaptures(body *BlockStatement) []*Parameter {
 		}
 	}
 	return out
+}
+
+// loopIterTypeScope builds the lexical binding table for a ForStatement's
+// iteration variable (or nil when the statement binds no typed variable). Uses
+// the same iterVarType rule as parser/lowering.go so the closure parameter's
+// type matches what the loop body sees.
+func (c *hirConv) loopIterTypeScope(ie *IterationExpr) map[string]string {
+	if ie == nil || ie.Variable == "" || ie.Variable == "_" {
+		return nil
+	}
+	types := map[string]string{}
+	if c.sem != nil {
+		for k, t := range c.sem.VarTypes {
+			if t != nil {
+				types[k] = t.Raw()
+			}
+		}
+		for k, t := range c.sem.FuncVarTypes[c.curFunc] {
+			if t != nil {
+				types[k] = t.Raw()
+			}
+		}
+	}
+	t := iterVarType(ie, types)
+	if t == "" {
+		return nil
+	}
+	return map[string]string{ie.Variable: t}
 }
 
 // hasAnnotation reports whether the parser filed a `#{key}` annotation on n.
@@ -911,11 +959,22 @@ func (c *hirConv) stmtNode(s Statement) int32 {
 		return c.b.Add(hir.Node{Kind: hir.KAnnotation, First: c.kids(nodes), Line: line, Col: col})
 
 	case *ForStatement:
+		initID := c.slot("init", c.stmt(s.Init))
+		condID := c.slot("cond", c.expr(s.Condition))
+		updID := c.slot("update", c.stmt(s.Update))
+		scope := c.loopIterTypeScope(s.IterRange)
+		if scope != nil {
+			c.loopVarTypes = append(c.loopVarTypes, scope)
+		}
+		bodyID := c.slot("body", c.stmt(s.Body))
+		if scope != nil {
+			c.loopVarTypes = c.loopVarTypes[:len(c.loopVarTypes)-1]
+		}
 		nodes := []int32{
-			c.slot("init", c.stmt(s.Init)),
-			c.slot("cond", c.expr(s.Condition)),
-			c.slot("update", c.stmt(s.Update)),
-			c.slot("body", c.stmt(s.Body)),
+			initID,
+			condID,
+			updID,
+			bodyID,
 			c.slot("iter", c.expr(s.IterRange)),
 			c.slot("count", c.expr(s.CountExpr)),
 		}
@@ -1390,13 +1449,17 @@ func (c *hirConv) exprNode(e Expression) int32 {
 		// coClosure).
 		var callID int32
 		if fl, ok := e.Call.(*FunctionLiteral); ok {
-			if id, target, ok := c.coAssignForm(fl, line, col); ok {
-				if c.coAssign == nil {
-					c.coAssign = map[int32]string{}
+			// `co { x = f() }` 是结果回写糖；`th` 只启动过程不回写值，同名写法
+			// 只是线程内的一次局部赋值，必须走普通块闭包并打上 FlagThreadCall。
+			if !e.IsThread {
+				if id, target, ok := c.coAssignForm(fl, line, col); ok {
+					if c.coAssign == nil {
+						c.coAssign = map[int32]string{}
+					}
+					c.coAssign[id] = target
+					c.goSpawns = append(c.goSpawns, id)
+					return id
 				}
-				c.coAssign[id] = target
-				c.goSpawns = append(c.goSpawns, id)
-				return id
 			}
 			callID = c.coClosure(fl, line, col)
 		} else {

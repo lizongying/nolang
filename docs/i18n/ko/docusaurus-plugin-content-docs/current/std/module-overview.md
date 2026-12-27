@@ -41,6 +41,8 @@ sidebar_position: 4.3
 | enter               | 핵심   | 시작 훅         |
 | leave               | 핵심   | 종료 훅         |
 | async               | 핵심   | 비동기 코루틴/취소     |
+| sync                | 핵심   | 스레드 동기화(뮤텍스/조건 변수/세마포어) |
+| atomic              | 핵심   | 원자적 연산            |
 | global              | 핵심   | 전역 내장 함수     |
 | magic               | 핵심   | 파일 유형 감지     |
 | net                 | 핵심   | TCP 네트워크 조작     |

@@ -43,6 +43,709 @@
 # compiler/src/ck-sig
 # compiler/src/ck-sup
 # compiler/src/ix
+# compiler/src/util/sb.sb
+
+; ── 2dhoris2：命名规范（lowercase + hyphen）────────────────────────────
+; 镜像 Go checker.ValidateNaming / namingViolation / kebabSuggestion 的
+;   LetStatement 子集（顶层与嵌套 let 都查；synthetic / `__` / `_` / ALL-CAPS
+;   常量豁免）。位置取 Let 槽 7 的 packed ln*16777216+cl（ps-parse-let 预存）；
+;   槽 0（未存坐标）时跳过——宁可少报，不拿 0:0 造错位。
+; nm: 名字
+; r: 违规消息（'' = 合法）
+ck-name-msg = (nm str) (r str) {
+    r = ''
+    n = nm.len-bytes()
+    n <= 0 -> return
+    nm.eq-full('_') -> return
+    nm.starts-with('__') -> return
+    ; isAllCapsConst：仅大写/数字/连字符且至少一个大写
+    has-up = 0
+    all-caps-ok = 1
+    k = 0
+    (k < n) {
+        c = nm.byte(k): {
+            ok -> it
+
+            -> 0
+        }
+        c >= 65 && c <= 90 -> has-up = 1
+        c >= 48 && c <= 57 -> {
+        }
+        c == 45 -> {
+        }
+        c != 45 && (c < 65 || c > 90) && (c < 48 || c > 57) -> all-caps-ok = 0
+
+        k = ix.inc(k)
+    }
+    all-caps-ok == 1 && has-up == 1 -> return
+    ; 单个前导下划线的私有名：去掉后仍合法（或 ALL-CAPS）则豁免
+    nm.starts-with('_') -> {
+        bare = nm.slice-bytes(1, n).to-str()
+        b str = ''
+        bare-op: {
+            ok -> b = it
+
+            -> _
+        }
+        b-ok = ck-name-valid(b)
+        b-ok == 1 -> return
+    }
+    okv = ck-name-valid(nm)
+    okv == 1 -> return
+    sug = ck-kebab(nm)
+    sug != '' -> r = '\'' - nm - '\' should use only lowercase letters and hyphens; write \'' - sug - '\' instead'
+    sug == '' -> r = '\'' - nm - '\' should use only lowercase letters and hyphens'
+}
+
+; lowercase/digit/hyphen，首位非数字。
+; nm: 名字
+; r: 1 = 合法
+ck-name-valid = (nm str) (r i64) {
+    r = 1
+    n = nm.len-bytes()
+    n <= 0 -> return
+    k = 0
+    (k < n) {
+        c = nm.byte(k): {
+            ok -> it
+
+            -> 0
+        }
+        k == 0 && c >= 48 && c <= 57 -> r = 0
+        c != 45 && (c < 97 || c > 122) && (c < 48 || c > 57) -> r = 0
+
+        k = ix.inc(k)
+    }
+}
+
+; 把违规名转成 kebab 建议（ASCII）：大写转小写、驼峰/缩写边界补 '-'、
+;   下划线与连续连字符折叠成单个 '-'；遇到非 ASCII 放弃建议（''）。
+; nm: 名字
+; r: 建议（'' = 放弃）
+ck-kebab = (nm str) (r str) {
+    r = ''
+    n = nm.len-bytes()
+    b = sb.init(n)
+    changed = 0
+    lastb = 0
+    k = 0
+    (k < n) {
+        c = nm.byte(k): {
+            ok -> it
+
+            -> 0
+        }
+        prev = 32
+        k > 0 -> {
+            pv = nm.byte(k - 1): {
+                ok -> it
+
+                -> 32
+            }
+            prev = pv
+        }
+        nxt = 32
+        k + 1 < n -> {
+            nv = nm.byte(k + 1): {
+                ok -> it
+
+                -> 32
+            }
+            nxt = nv
+        }
+        is-up = 0
+        c >= 65 && c <= 90 -> is-up = 1
+        is-lo = 0
+        c >= 97 && c <= 122 -> is-lo = 1
+        is-di = 0
+        c >= 48 && c <= 57 -> is-di = 1
+        is-up == 1 -> {
+            need-dash = 0
+            prev-lo = 0
+            prev >= 97 && prev <= 122 -> prev-lo = 1
+            prev-di = 0
+            prev >= 48 && prev <= 57 -> prev-di = 1
+            prev-up = 0
+            prev >= 65 && prev <= 90 -> prev-up = 1
+            nxt-lo = 0
+            nxt >= 97 && nxt <= 122 -> nxt-lo = 1
+            prev-lo == 1 || prev-di == 1 -> need-dash = 1
+            prev-up == 1 && nxt-lo == 1 -> need-dash = 1
+            need-dash == 1 && lastb != 0 -> {
+                b.push-byte(45)
+                lastb = 45
+            }
+            lc = c + 32
+            b.push-byte(lc)
+            lastb = lc
+            changed = 1
+        }
+        is-up == 0 && (is-lo == 1 || is-di == 1) -> {
+            b.push-byte(c)
+            lastb = c
+        }
+        is-up == 0 && is-lo == 0 && is-di == 0 && (c == 95 || c == 45) -> {
+            lastb != 45 -> b.push-byte(45)
+            lastb = 45
+            changed = 1
+        }
+        is-up == 0 && is-lo == 0 && is-di == 0 && c != 95 && c != 45 -> return
+
+        k = ix.inc(k)
+    }
+    v = b.str()
+    v != '' -> {
+        ck-name-valid(v) == 1 && v != nm && changed == 1 -> r = v
+    }
+}
+
+}
+
+; ── inparmut：写输入通道参数（chan-send / chan-recv）──────────────────
+; 镜像 Go checker.ValidateInputParamMutation 的通道子集：普通函数的输入参数若为
+;   chan[T]，函数体内 `ch <- v`（chan-send）或 `<- ch: { … }`（chan-recv）即报错。
+;   方法定义（含 self）与合成 pr 提升函数不在此列（Go selfmut/隔离口径）。
+;   坐标：ChanSend 槽 0 / IterationExpr 槽 4（packed ln*16777216+cl 的字串 id）。
+; t: 輸入
+; out: 診斷容器
+ck-inparmut = (t ast, out []str) {
+    kfd = asp.K-FUNCTION-DEFINITION
+    kfl = asp.K-FUNCTION-LITERAL
+    kcsp = asp.K-CHAN-SEND-STATEMENT
+    kiter = asp.K-ITERATION-EXPR
+    n-all = t.n
+    i = 0
+    (i < n-all) {
+        d = ast.nd-at(t, i)
+        d.kind == kfd -> {
+            meth = ast.str-at(t, d.s2)
+            fname = ast.str-at(t, d.s0)
+            fname-skip = 0
+            meth == 'true' -> fname-skip = 1; 方法接收者由 selfmut 管，这里跳过
+            ng = d.c3
+            npar = d.c4
+            fname-skip == 1 -> {
+                fname = ''
+                npar = 0
+            }
+            names []str = with-cap(4)
+            j = 0
+            (j < npar) {
+                pnode = ast.kid-at(t, d.kid0 + ng + j)
+                pnode > 0 -> {
+                    pd = ast.nd-at(t, pnode)
+                    pn = ast.str-at(t, pd.s0)
+                    pt = ast.kid-at(t, pd.kid0)
+                    pt > 0 && ast.kind-at(t, pt) == asp.K-CHAN-TYPE -> {
+                        pn != '' -> names.push(pn)
+                    }
+                }
+
+                j = ix.inc(j)
+            }
+            names.len() > 0 && d.nkid > 0 -> {
+                #{overflow=wrap}
+                boff = d.kid0 + d.nkid
+                #{overflow=wrap}
+                boff = boff - 1
+                body = ast.kid-at(t, boff)
+                body > 0 -> ck-scan-chan(t, body, names, fname, out)
+            }
+        }
+
+        i = ix.inc(i)
+    }
+}
+
+; 递归扫描函数体：命中的通道写操作按 ChanSend/Iteration 自带坐标报出。
+; t: 輸入
+; node: 節點
+; names: 輸入通道參數名
+; fname: 函式名
+; out: 診斷容器
+ck-scan-chan = (t ast, node i64, names []str, fname str, out []str) {
+    node <= 0 -> return
+    d = ast.nd-at(t, node)
+    d.kind == asp.K-FUNCTION-DEFINITION -> return
+    d.kind == asp.K-FUNCTION-LITERAL -> return
+    d.kind == asp.K-CHAN-SEND-STATEMENT -> {
+        c = ast.kid-at(t, d.kid0)
+        c > 0 && ast.kind-at(t, c) == asp.K-IDENTIFIER -> {
+            cd = ast.nd-at(t, c)
+            nm = ast.str-at(t, cd.s0)
+            ps-vec-has-str2(names, nm) == 1 -> {
+                pk = ck-decode-pos(t, ast.slot-at(t, node, 0))
+                pk > 0 -> ck-push-inparmut(out, pk, fname, nm, 'chan-send')
+            }
+        }
+    }
+    d.kind == asp.K-ITERATION-EXPR -> {
+        isch = ast.str-at(t, ast.slot-at(t, node, 2))
+        isch == 'true' -> {
+            rc = 0
+            d.kid0 > 0 && d.nkid > 1 -> {
+                #{overflow=wrap}
+                roff = d.kid0 + 1
+                rc = ast.kid-at(t, roff)
+            }
+            rc > 0 && ast.kind-at(t, rc) == asp.K-IDENTIFIER -> {
+                rd = ast.nd-at(t, rc)
+                nm2 = ast.str-at(t, rd.s0)
+                ps-vec-has-str2(names, nm2) == 1 -> {
+                    pk2 = ck-decode-pos(t, ast.slot-at(t, node, 4))
+                    pk2 > 0 -> ck-push-inparmut(out, pk2, fname, nm2, 'chan-recv')
+                }
+            }
+        }
+    }
+    j = 0
+    (j < d.nkid) {
+        c2 = ast.kid-at(t, d.kid0 + j)
+        c2 > 0 -> ck-scan-chan(t, c2, names, fname, out)
+
+        j = ix.inc(j)
+    }
+}
+
+; []str 包含判断（ck 内局部版，避免跨模块 std 依赖）
+; xs: 容器
+; v: 字串
+; r: 1 = 命中
+ps-vec-has-str2 = (xs []str, v str) (r i64) {
+    r = 0
+    j = 0
+    (j < xs.len()) {
+        x = xs[j]: {
+            ok -> it
+
+            -> ''
+        }
+        x.eq-full(v) -> r = 1
+
+        j = ix.inc(j)
+    }
+}
+
+; 槽里的 packed 坐标（字串 id）→ i64；0 = 无坐标。
+; t: 輸入
+; sv: 槽值
+; r: packed 值
+ck-decode-pos = (t ast, sv i64) (r i64) {
+    r = 0
+    sv > 0 -> {
+        s = ast.str-at(t, sv)
+        v = s.to-i64()
+        v: {
+            ok -> r = it
+
+            -> _
+        }
+    }
+}
+
+; 按 inparmut 的固定文案压入一条 ERROR。
+; out: 容器
+; pk: packed 坐标
+; fname: 函式名
+; pnm: 参数名
+; kind: chan-send / chan-recv
+ck-push-inparmut = (out []str, pk i64, fname str, pnm str, kind str) {
+    msg = 'function \'' - fname - '\' writes to input parameter \'' - pnm - '\' (' - kind - '), but the read-only parameter group is a read-only borrow; move the modified container into the writable output parameter group so the caller lends its own slot: \'f = (off i64, src []T) (p []T) { p []T = with-len-cap(n, n) ... }\' and bind at the call site \'p = f(off, src)\', or declare a mutable method with \'(self)\'. Do not pass the container in and copy/clone it back out.'
+    out.push((pk / 16777216).to-str() - '|' - (pk % 16777216).to-str() - '|2|nolang-lint|inparmut|' - msg)
+}
+
+
+ck-str-int = (s str) (r i64) {
+    r = 0
+    v = s.to-i64()
+    v: {
+        ok -> r = it
+
+        -> _
+    }
+}
+
+; ── dscdcall: discarded call result (HINT) ─────────────────────────────
+; Statement-position bare call whose callee declares result params. Exempt: bound,
+; `_ =`, `?=`, no-result, unknown signature. Positions come from the callee-root
+; Identifier slot 8 (packed ln*2^24+cl, set by ps primary); synthetic callees
+; without a position are skipped (conservative).
+; sig: baked std signature tables
+; out: diagnostics container
+ck-dscdcall = (t ast, sig ck-sig, out []str) {
+    kfd = asp.K-FUNCTION-DEFINITION
+    n-all = t.n
+    i = 0
+    (i < n-all) {
+        d = ast.nd-at(t, i)
+        d.kind == kfd -> {
+            names0 []str = with-cap(8)
+            types0 []str = with-cap(8)
+            ng = d.c3
+            np = d.c4
+            j = 0
+            (j < np) {
+                pn = ast.kid-at(t, d.kid0 + ng + j)
+                pn > 0 -> {
+                    pd = ast.nd-at(t, pn)
+                    nm = ast.str-at(t, pd.s0)
+                    ty = ''
+                    pt = ast.kid-at(t, pd.kid0)
+                    pt > 0 -> ty = ast.type-string(t, pt)
+                    nm != '' && ty != '' -> {
+                        ck-map-put(names0, types0, nm, ty)
+                    }
+                }
+
+                j = ix.inc(j)
+            }
+            ; collect all Let/MultiAssign types in this function subtree first
+            body = 0
+            d.nkid > 0 -> {
+                #{overflow=wrap}
+                bo = d.kid0 + d.nkid
+                #{overflow=wrap}
+                bo = bo - 1
+                body = ast.kid-at(t, bo)
+            }
+            body > 0 -> ck-dc-collect(t, sig, body, names0, types0)
+            body > 0 -> ck-dc-walk(t, sig, body, names0, types0, out)
+        }
+
+        i = ix.inc(i)
+    }
+
+    ; top-level statements (globals) with an empty-local map
+    names1 []str = with-cap(4)
+    types1 []str = with-cap(4)
+    prog = 0
+    i2 = 0
+    (i2 < n-all) {
+        d2 = ast.nd-at(t, i2)
+        d2.kind == asp.K-PROGRAM -> prog = i2
+
+        i2 = ix.inc(i2)
+    }
+    prog > 0 -> {
+        pd2 = ast.nd-at(t, prog)
+        ck-dc-collect(t, sig, prog, names1, types1)
+        ck-dc-walk(t, sig, prog, names1, types1, out)
+    }
+}
+
+; name/type map helpers (parallel vectors; linear update).
+ck-map-put = (names []str, types []str, nm str, ty str) {
+    hit = 0
+    j = 0
+    (j < names.len()) {
+        x = names[j]: {
+            ok -> it
+
+            -> ''
+        }
+        x.eq-full(nm) -> {
+            hit = 1
+            types[j]: {
+                ok -> it = ty
+
+                -> _
+            }
+        }
+
+        j = ix.inc(j)
+    }
+    hit == 0 && nm != '' && ty != '' -> {
+        names.push(nm)
+        types.push(ty)
+    }
+}
+
+ck-map-get = (names []str, types []str, nm str) (ty str) {
+    ty = ''
+    j = 0
+    (j < names.len()) {
+        x = names[j]: {
+            ok -> it
+
+            -> ''
+        }
+        x.eq-full(nm) -> {
+            ty = types[j]: {
+                ok -> it
+
+                -> ''
+            }
+        }
+
+        j = ix.inc(j)
+    }
+}
+
+; split CSV count ('' => 0, 'a' => 1, 'a,b' => 2).
+ck-csv-count = (s str) (r i64) {
+    r = 0
+    n = s.len-bytes()
+    n <= 0 -> return
+    r = 1
+    j = 0
+    (j < n) {
+        c = s.byte(j): {
+            ok -> it
+
+            -> 0
+        }
+        c == 44 -> r = ix.inc(r)
+
+        j = ix.inc(j)
+    }
+}
+
+; first CSV segment ('' if empty).
+ck-csv-first = (s str) (r str) {
+    r = ''
+    n = s.len-bytes()
+    n <= 0 -> return
+    e = 0
+    go = 1
+    (go == 1 && e < n) {
+        c = s.byte(e): {
+            ok -> it
+
+            -> 0
+        }
+        c == 44 -> go = 0
+        c != 44 -> e = ix.inc(e)
+    }
+    v = s.slice-bytes(0, e).to-str()
+    v: {
+        ok -> r = it
+
+        -> _
+    }
+}
+
+; result count / first result type for a callee key (dot or bare).
+; is-method: key form 'type.name' (ck-sig mk/mr first, user method defs too).
+ck-result-count = (t ast, sig ck-sig, key str, is-method i64) (r i64) {
+    r = 0
+    ifi = ck-sig.ck-sig-find-func(sig, key)
+    ifi >= 0 -> r = ck-csv-count(ck-sig.ck-sig-str-at(sig.fr, ifi))
+    ifi < 0 -> {
+        imi = ck-sig.ck-sig-find-method(sig, key)
+        imi >= 0 -> r = ck-csv-count(ck-sig.ck-sig-str-at(sig.mr, imi))
+        imi < 0 -> {
+            ; user definitions in this program
+            n = t.n
+            i = 0
+            (i < n) {
+                d = ast.nd-at(t, i)
+                d.kind == asp.K-FUNCTION-DEFINITION -> {
+                    nm = ast.str-at(t, d.s0)
+                    nm.eq-full(key) -> {
+                        c5 = d.c5
+                        mt = ast.str-at(t, d.s2)
+                        mt == 'true' && c5 > 0 -> r = c5 - 1
+                        mt != 'true' -> r = c5
+                    }
+                }
+
+                i = ix.inc(i)
+            }
+        }
+    }
+}
+
+ck-result-first = (t ast, sig ck-sig, key str) (r str) {
+    r = ''
+    ifi = ck-sig.ck-sig-find-func(sig, key)
+    ifi >= 0 -> r = ck-csv-first(ck-sig.ck-sig-str-at(sig.fr, ifi))
+    ifi < 0 -> {
+        imi = ck-sig.ck-sig-find-method(sig, key)
+        imi >= 0 -> r = ck-csv-first(ck-sig.ck-sig-str-at(sig.mr, imi))
+    }
+}
+
+; infer type of a Let/MultiAssign value expression:
+;   Identifier -> map; StructLiteral -> s0; CallExpression -> first result type.
+ck-dc-valtype = (t ast, sig ck-sig, node i64, names []str, types []str) (ty str) {
+    ty = ''
+    node > 0 -> {
+        d = ast.nd-at(t, node)
+        d.kind == asp.K-IDENTIFIER -> ty = ck-map-get(names, types, ast.str-at(t, d.s0))
+        d.kind == asp.K-STRUCT-LITERAL -> ty = ast.str-at(t, d.s0)
+        d.kind == asp.K-CALL-EXPRESSION -> {
+            fn = ast.kid-at(t, d.kid0)
+            key = ck-callee-key(t, fn)
+            key != '' -> ty = ck-result-first(t, sig, key)
+        }
+    }
+}
+
+; callee display key: Identifier -> name; DotExpression -> recv.name (recursive).
+ck-callee-key = (t ast, node i64) (r str) {
+    r = ''
+    node <= 0 -> return
+    d = ast.nd-at(t, node)
+    d.kind == asp.K-IDENTIFIER -> r = ast.str-at(t, d.s0)
+    d.kind == asp.K-DOT-EXPRESSION -> {
+        rn = ast.kid-at(t, d.kid0)
+        base = ck-callee-key(t, rn)
+        prop = ast.str-at(t, d.s0)
+        base != '' -> r = base - '.' - prop
+    }
+}
+
+; leftmost identifier packed position of a callee expression (0 if synthetic).
+ck-callee-pos = (t ast, node i64) (r i64) {
+    r = 0
+    node <= 0 -> return
+    d = ast.nd-at(t, node)
+    d.kind == asp.K-IDENTIFIER -> r = ck-decode-pos2(t, ast.slot-at(t, node, 8))
+    d.kind == asp.K-DOT-EXPRESSION -> {
+        rn = ast.kid-at(t, d.kid0)
+        r = ck-callee-pos(t, rn)
+    }
+}
+
+ck-decode-pos2 = (t ast, v i64) (r i64) {
+    r = 0
+    v > 0 -> r = v
+}
+
+; collect Let/MultiAssign name->type into the map (whole subtree, source order).
+ck-dc-collect = (t ast, sig ck-sig, node i64, names []str, types []str) {
+    node <= 0 -> return
+    d = ast.nd-at(t, node)
+    d.kind == asp.K-LET-STATEMENT -> {
+        nm = ast.str-at(t, d.s0)
+        ty = ''
+        tn = ast.kid-at(t, d.kid0)
+        tn > 0 -> ty = ast.type-string(t, tn)
+        ty == '' -> {
+            vn = ast.kid-at(t, d.kid0 + 1)
+            ty = ck-dc-valtype(t, sig, vn, names, types)
+        }
+        ck-map-put(names, types, nm, ty)
+    }
+    d.kind == asp.K-MULTI-ASSIGN-STATEMENT -> {
+        cnt = ck-str-int(ast.str-at(t, d.s0))
+        vn2 = ast.kid-at(t, d.kid0 + cnt)
+        csv = ''
+        vn2 > 0 -> {
+            vd = ast.nd-at(t, vn2)
+            vd.kind == asp.K-CALL-EXPRESSION -> {
+                fn2 = ast.kid-at(t, vd.kid0)
+                key2 = ck-callee-key(t, fn2)
+                key2 != '' -> csv = ck-result-csv(t, sig, key2)
+            }
+        }
+        segs []str = with-cap(4)
+        ck-csv-split(csv, segs)
+        j = 0
+        (j < cnt) {
+            ti = ast.kid-at(t, d.kid0 + j)
+            ti > 0 && ast.kind-at(t, ti) == asp.K-IDENTIFIER -> {
+                td = ast.nd-at(t, ti)
+                nm2 = ast.str-at(t, td.s0)
+                ty2 = ''
+                j < segs.len() -> ty2 = ck-str-at2(segs, j)
+                ck-map-put(names, types, nm2, ty2)
+            }
+
+            j = ix.inc(j)
+        }
+    }
+    j2 = 0
+    (j2 < d.nkid) {
+        c = ast.kid-at(t, d.kid0 + j2)
+        c > 0 -> ck-dc-collect(t, sig, c, names, types)
+
+        j2 = ix.inc(j2)
+    }
+}
+
+ck-str-at2 = (xs []str, i i64) (r str) {
+    r = ''
+    i >= 0 && i < xs.len() -> {
+        r = xs[i]: {
+            ok -> it
+
+            -> ''
+        }
+    }
+}
+
+ck-result-csv = (t ast, sig ck-sig, key str) (r str) {
+    r = ''
+    ifi = ck-sig.ck-sig-find-func(sig, key)
+    ifi >= 0 -> r = ck-sig.ck-sig-str-at(sig.fr, ifi)
+    ifi < 0 -> {
+        imi = ck-sig.ck-sig-find-method(sig, key)
+        imi >= 0 -> r = ck-sig.ck-sig-str-at(sig.mr, imi)
+    }
+}
+
+ck-csv-split = (s str, out []str) {
+    n = s.len-bytes()
+    n <= 0 -> return
+    st = 0
+    j = 0
+    (j <= n) {
+        c = 0
+        j < n -> {
+            cv = s.byte(j): {
+                ok -> it
+
+                -> 0
+            }
+            c = cv
+        }
+        c == 44 || j == n -> {
+            seg = s.slice-bytes(st, j).to-str()
+            v = ''
+            seg: {
+                ok -> v = it
+
+                -> _
+            }
+            out.push(v)
+            st = ix.inc(j)
+        }
+
+        j = ix.inc(j)
+    }
+}
+
+; walk statements; report ExpressionStatement{CALL} with result count > 0.
+ck-dc-walk = (t ast, sig ck-sig, node i64, names []str, types []str, out []str) {
+    node <= 0 -> return
+    d = ast.nd-at(t, node)
+    d.kind == asp.K-EXPRESSION-STATEMENT -> {
+        e = ast.kid-at(t, d.kid0)
+        e > 0 && ast.kind-at(t, e) == asp.K-CALL-EXPRESSION -> {
+            ed = ast.nd-at(t, e)
+            fn = ast.kid-at(t, ed.kid0)
+            key = ck-callee-key(t, fn)
+            key != '' -> {
+                ism = 0
+                fn > 0 && ast.kind-at(t, fn) == asp.K-DOT-EXPRESSION -> ism = 1
+                rn = ck-result-count(t, sig, key, ism)
+                pos = ck-callee-pos(t, fn)
+                pos > 0 && rn > 0 -> {
+                    msg = 'call to `' - key - '` returns a value that is discarded; bind it to a variable, or write `_ = ' - key - '(...)` to discard it explicitly (use `?=` to propagate an option failure)'
+                    out.push((pos / 16777216).to-str() - '|' - (pos % 16777216).to-str() - '|0|nolang-lint|dscdcall|' - msg)
+                }
+            }
+        }
+    }
+    j = 0
+    (j < d.nkid) {
+        c = ast.kid-at(t, d.kid0 + j)
+        c > 0 -> ck-dc-walk(t, sig, c, names, types, out)
+
+        j = ix.inc(j)
+    }
+}
 
 ; 对 parse 产物执行 not-defined 族检查（drv.cmd-vet 在 ps 错误数==0 时调用）。
 ;   正主 runParseGate 语义（p90 实证）：有 parse 错 ⇒ 整族跳过，此处同。
@@ -125,6 +828,27 @@ check = (t ast, path str) (packed str) {
                 calle.push(c)
             }
         }
+        ; 2dhoris2：Let 名命名规范（synthetic 豁免；位置取槽 7 的 packed 坐标）
+        dk == kl && s0 > 0 -> {
+            syn = ast.str-at(t, s1)
+            syn != 'true' -> {
+                nm9 = ast.str-at(t, s0)
+                msg9 = ck-name-msg(nm9)
+                ifl = msg9.len-bytes()
+                sv9 = ast.slot-at(t, i, 7)
+                p9 = 0
+                sv9 > 0 -> {
+                    ps9 = ast.str-at(t, sv9)
+                    pq9 = ps9.to-i64()
+                    pq9: {
+                        ok -> p9 = it
+
+                        -> _
+                    }
+                }
+                ifl > 0 && p9 > 0 -> out.push((p9 / 16777216).to-str() - '|' - (p9 % 16777216).to-str() - '|2|nolang-lint|2dhoris2|' - msg9)
+            }
+        }
         dk == km -> {
             ntag = ast.count-at(t, i, 0)
             mc = 0
@@ -169,7 +893,7 @@ check = (t ast, path str) (packed str) {
             hba = hhb
             ac = 0
             (ac < narm) {
-                hb = hba + 13 * ac
+                hb = hba + 14 * ac
                 bnd = ast.aux-at(t, hb)
                 bnd > 0 && ck-def-has(defs, bnd) == 0 -> {
                     defs.push(bnd)
@@ -460,6 +1184,12 @@ check = (t ast, path str) (packed str) {
         }
     }
 
+    ; inparmut（输入通道参数写）：追加到同一诊断容器，由 drv 统一排序。
+    ck-inparmut(t, out)
+
+    ; dscdcall（裸调用丢弃返回值）
+    ck-dscdcall(t, sig, out)
+
     ; s174：把條目 vec 打成單串（'\n' 分隔）。drv 端再切開渲染。
     packed = ''
     j8 = 0
@@ -525,7 +1255,7 @@ ck-ref-collect = (t ast, n i64, refs []i64) {
         (ra < hc9) {
 
             #{overflow=wrap}
-            ab = hb9 + 13 * ra
+            ab = hb9 + 14 * ra
             ck-ref-collect(t, ast.aux-at(t, ab + 10), refs)
             ck-ref-collect(t, ast.aux-at(t, ab + 11), refs)
 

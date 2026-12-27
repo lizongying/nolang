@@ -11,26 +11,29 @@ import (
 // 句柄是一个不透明的 i8*：指向堆上的控制块 %chancb。元素宽度存在控制块里
 // （elemsize），所以 LLVM 侧的 chan 类型与 T 无关，send/recv 一律按字节搬。
 //
-// 控制块（56 字节）：
+// 控制块（72 字节）：
 //
 //	field 0  len       当前排队元素数
-//	field 1  cap       当前缓冲容量（初始容量按需倍增；send 永不阻塞）
+//	field 1  cap       当前缓冲容量（with-cap 可增长；with-bound 固定）
 //	field 2  head      环形缓冲读游标
 //	field 3  elemsize  元素字节宽度
 //	field 4  buf       环形缓冲（i8*，cap*elemsize 字节）
 //	field 5  closed    关闭标志（1 = 已关闭；close 幂等）
 //	field 6  waiters   等待者链（i8*，串 %task 的 field 6 `next`）
+//	field 7  lock      每通道自旋锁（i32；仅含 `th` 的模块使用）
+//	field 8  bounded   1 = 固定容量背压（满时 send 阻塞）；0 = 按需倍增
 //
-// 读语义（三态，codegen 直接折成 ?T 的 tag）：
+// 读语义（运行期状态，codegen 折成 ?T 的 tag）：
 //
 //	0 = ok        取到一个元素
-//	1 = closed    已关闭且排空
-//	2 = empty     打开但空；未初始化的通道（零值句柄）也折成 2
+//	1 = closed    已关闭且排空（?T 的 nil）
+//	2 = empty     打开但空；未初始化的通道（零值句柄）也折成 2（?T 的 err）
+//	3 = timeout   recv-timeout 到时（折成 ?T 的 err，同 2）
 //
-// 2 永远不会被用户代码「静默」看到：协程在 recv 前有 park 块（见
+// 2 在循环接收里永远不会被用户代码「静默」看到：协程在 recv 前有 park 块（见
 // CoroParkChan），非协程走 @nolang_chan_recv_block 反复驱动就绪队列。
-// 因此 `err` 臂在正常程序里只剩「未初始化的通道」这一种真错误，
-// 「暂时没有数据」不再是错误而是等待（见 docs/docs/lang/syntax.md §chan）。
+// 只有显式的 try-recv / recv-timeout 会把「暂时没有数据」折进 err。
+// 「暂时没有数据」在循环接收里不再是错误而是等待（见 docs/docs/lang/syntax.md §chan）。
 //
 // 等待者链是唯一的挂起登记处：park 的协程把自己串进去，send/close 把整条链
 // 摘下并逐个入队。唤醒只表示「状态变了」，被唤醒的协程必须重新检查可读性。
@@ -44,24 +47,34 @@ const (
 	chanFieldBuf      = 4
 	chanFieldClosed   = 5
 	chanFieldWaiters  = 6
+	chanFieldLock     = 7
+	chanFieldBounded  = 8
 )
 
-// chanCBSize is the malloc size of the control block: seven 8-byte fields.
-const chanCBSize = 56
+// chanCBSize is the malloc size of the control block: eight 8-byte fields
+// (including the bounded flag after the 4-byte spinlock) padded to 72 bytes.
+const chanCBSize = 72
 
 // deadlockMsg is the diagnostic for "nothing can make progress". It is written
 // with a Go-computed length, so the constant's array size and the write count
 // cannot drift apart.
 const deadlockMsg = "nolang: deadlock: no runnable task and all tasks are blocked"
 
+// boundedSendTimeoutMsg is the diagnostic when a `th` thread (or the main
+// thread) stays blocked on a full bounded channel until its deadline expires.
+// Unlike a receive, `ch <- v` has no result arm to report cancellation, so a
+// silently dropped send would lose data without any sign: fail loudly instead.
+const boundedSendTimeoutMsg = "nolang: bounded channel send blocked: no receiver freed a slot before deadline"
+
 // chanStatus* 是 @nolang_chan_recv 的返回码。它们与 ?T 的 tag 取值一致
 // （0 ok / 1 nil / 2 err），codegen 因此可以把返回值直接当判别式写入 option，
 // 而「未初始化的通道」折进 err（打开但空）—— 单线程顺序模型下两者对使用者
 // 是同一件事：没有值可取。
 const (
-	chanStatusOK     = 0
-	chanStatusClosed = 1
-	chanStatusEmpty  = 2
+	chanStatusOK      = 0
+	chanStatusClosed  = 1
+	chanStatusEmpty   = 2
+	chanStatusTimeout = 3
 )
 
 // chanElemLTOf 返回通道载荷的 LLVM 类型（`chan[i64]` → i64）。
@@ -90,21 +103,27 @@ func (c *codegen) chanHandle(v ValueID) string {
 // initial capacity (grown later on demand) and store the handle.
 func (c *codegen) emitChanMake(inst *Inst) error {
 	_, capV := c.loadVal(inst.Args[0])
-	return c.emitChanMakeCap(inst, capV)
+	return c.emitChanMakeCap(inst, capV, false)
 }
 
-// emitChanMakeCap is the shared body, for the `with-cap(n)` builtin whose size
-// operand has already been peeled out of a possible %option.
-func (c *codegen) emitChanMakeCap(inst *Inst, capV string) error {
+// emitChanMakeCap is the shared body, for the `with-cap(n)` / `with-bound(n)`
+// builtins whose size operand has already been peeled out of a possible %option.
+// bounded=true freezes the ring capacity and turns a full channel into
+// backpressure instead of growth.
+func (c *codegen) emitChanMakeCap(inst *Inst, capV string, bounded bool) error {
 	slot := c.valSlot[inst.Dst]
 	if slot == "" {
 		return fmt.Errorf("chan-make: no result slot")
 	}
 	elemLT := c.chanElemLTOf(inst.Dst)
 	elemSize := c.typeSizeOperand(elemLT)
+	boundV := "0"
+	if bounded {
+		boundV = "1"
+	}
 	c.loadSeq++
 	h := fmt.Sprintf("%%chnew.%d", c.loadSeq)
-	fmt.Fprintf(c.sb, "  %s = call i8* @nolang_chan_new(i64 %s, i64 %s)\n", h, elemSize, capV)
+	fmt.Fprintf(c.sb, "  %s = call i8* @nolang_chan_new(i64 %s, i64 %s, i64 %s)\n", h, elemSize, capV, boundV)
 	c.loadSeq++
 	hi := fmt.Sprintf("%%chnewi.%d", c.loadSeq)
 	fmt.Fprintf(c.sb, "  %s = ptrtoint i8* %s to i64\n", hi, h)
@@ -164,7 +183,7 @@ func (c *codegen) emitChanSend(inst *Inst) error {
 	c.loadSeq++
 	addr := fmt.Sprintf("%%chsa.%d", c.loadSeq)
 	fmt.Fprintf(c.sb, "  %s = bitcast %s* %s to i8*\n", addr, lt, tmp)
-	fmt.Fprintf(c.sb, "  call void @nolang_chan_send(i8* %s, i8* %s)\n", ch, addr)
+	fmt.Fprintf(c.sb, "  call void @nolang_chan_send_block(i8* %s, i8* %s)\n", ch, addr)
 	return nil
 }
 
@@ -217,25 +236,37 @@ func (c *codegen) emitChanRecv(f *Function, inst *Inst, allocaFor func(ValueID) 
 		recvFn = "nolang_chan_recv"
 	}
 	fmt.Fprintf(c.sb, "  %s = call i64 @%s(i8* %s, i8* %s)\n", st, recvFn, ch, scratchI8)
+	c.emitChanRecvOption(optSlot, payloadLT, scratch, scratchI8, st, statusSlot)
+	return nil
+}
 
-	// Discriminant: the runtime's status IS the option tag (0 ok, 1 closed,
-	// 2 open-but-empty). Zero the payload area first so a `nil` / `err` option
-	// never exposes the previous round's bytes, then overwrite the tag.
-	c.optStoreTag(optSlot, payloadLT, 0)
-	c.optStoreTagValue(optSlot, payloadLT, st)
-
+// emitChanRecvOption folds a runtime receive status into the destination ?T.
+// Statuses 0/1/2 are the ?T tags (ok / nil / err); status 3 (timeout from
+// recv-timeout) is folded into err, the same "no value available" arm as an
+// empty try-recv.
+func (c *codegen) emitChanRecvOption(optSlot, payloadLT, scratch, scratchI8, st, statusSlot string) {
+	// Zero the payload area first so a `nil` / `err` option never exposes the
+	// previous round's bytes, then overwrite the tag. Timeout (3) becomes err (2).
+	isTimeout := fmt.Sprintf("%%chto.%d", c.loadSeq)
 	c.loadSeq++
+	tag := fmt.Sprintf("%%chtag.%d", c.loadSeq)
+	c.loadSeq++
+	fmt.Fprintf(c.sb, "  %s = icmp eq i64 %s, 3\n", isTimeout, st)
+	fmt.Fprintf(c.sb, "  %s = select i1 %s, i64 2, i64 %s\n", tag, isTimeout, st)
+	c.optStoreTag(optSlot, payloadLT, 0)
+	c.optStoreTagValue(optSlot, payloadLT, tag)
+
 	isok := fmt.Sprintf("%%chok.%d", c.loadSeq)
-	fmt.Fprintf(c.sb, "  %s = icmp eq i64 %s, 0\n", isok, st)
 	c.loadSeq++
 	okBlk := fmt.Sprintf("chrok.%d", c.loadSeq)
 	c.loadSeq++
 	doneBlk := fmt.Sprintf("chrdn.%d", c.loadSeq)
+	fmt.Fprintf(c.sb, "  %s = icmp eq i64 %s, 0\n", isok, st)
 	fmt.Fprintf(c.sb, "  br i1 %s, label %%%s, label %%%s\n", isok, okBlk, doneBlk)
 	fmt.Fprintf(c.sb, "%s:\n", okBlk)
 	if c.optionPayloadInline(payloadLT) {
-		c.loadSeq++
 		v := fmt.Sprintf("%%chv.%d", c.loadSeq)
+		c.loadSeq++
 		fmt.Fprintf(c.sb, "  %s = load %s, %s* %s\n", v, payloadLT, payloadLT, scratch)
 		c.optStoreInlinePayload(optSlot, payloadLT, payloadLT, v)
 	} else {
@@ -244,15 +275,15 @@ func (c *codegen) emitChanRecv(f *Function, inst *Inst, allocaFor func(ValueID) 
 		// slot are being MOVED out, so the box takes over the references the ring
 		// held. Cloning would leak the originals.
 		sz := c.typeSizeOperand(payloadLT)
-		c.loadSeq++
 		box := fmt.Sprintf("%%chbox.%d", c.loadSeq)
+		c.loadSeq++
 		fmt.Fprintf(c.sb, "  %s = call i8* @nolang_rc_alloc(i64 %s)\n", box, sz)
 		c.emitMemcpy(box, scratchI8, sz)
-		c.loadSeq++
 		pi := fmt.Sprintf("%%chboxi.%d", c.loadSeq)
-		fmt.Fprintf(c.sb, "  %s = ptrtoint i8* %s to i64\n", pi, box)
 		c.loadSeq++
+		fmt.Fprintf(c.sb, "  %s = ptrtoint i8* %s to i64\n", pi, box)
 		p0 := fmt.Sprintf("%%chbox0.%d", c.loadSeq)
+		c.loadSeq++
 		fmt.Fprintf(c.sb, "  %s = bitcast i8* %s to i64*\n", p0, c.optPayloadI8(optSlot, payloadLT))
 		fmt.Fprintf(c.sb, "  store i64 %s, i64* %s\n", pi, p0)
 	}
@@ -262,6 +293,49 @@ func (c *codegen) emitChanRecv(f *Function, inst *Inst, allocaFor func(ValueID) 
 	if statusSlot != "" {
 		fmt.Fprintf(c.sb, "  store i64 %s, i64* %s\n", st, statusSlot)
 	}
+}
+
+// emitChanTryRecv lowers `ch.try-recv()` / `ch.recv-timeout(ms)` into a single
+// non-parking receive that stores a ?T into inst.Dst. The receiver type is on
+// inst.Args[0]; the optional timeout argument is on inst.Args[1].
+func (c *codegen) emitChanTryRecv(inst *Inst, ff string) error {
+	if len(inst.Args) == 0 {
+		return fmt.Errorf("%s: missing receiver", ff)
+	}
+	optSlot := c.valSlot[inst.Dst]
+	if optSlot == "" {
+		return fmt.Errorf("%s: no result slot", ff)
+	}
+	payloadLT := c.optPayloadLTOf(inst.Dst)
+	if payloadLT == "" {
+		return fmt.Errorf("%s: cannot resolve the payload type of the destination option", ff)
+	}
+	// The receive memcpy is driven by the channel's element stride, so a
+	// mismatched ?T LHS would either read garbage or overflow the option slot.
+	chElemLT := c.chanElemLTOf(inst.Args[0])
+	if c.typeSizeOperand(chElemLT) != c.typeSizeOperand(payloadLT) {
+		return fmt.Errorf("%s: result payload type %s does not match channel element type %s",
+			ff, payloadLT, chElemLT)
+	}
+	ch := c.chanHandle(inst.Args[0])
+	scratch := fmt.Sprintf("%%chsc.%d", c.loadSeq)
+	c.loadSeq++
+	fmt.Fprintf(c.sb, "  %s = alloca %s\n", scratch, payloadLT)
+	scratchI8 := fmt.Sprintf("%%chscp.%d", c.loadSeq)
+	c.loadSeq++
+	fmt.Fprintf(c.sb, "  %s = bitcast %s* %s to i8*\n", scratchI8, payloadLT, scratch)
+	st := fmt.Sprintf("%%chst.%d", c.loadSeq)
+	c.loadSeq++
+	if ff == "chan-try-recv" {
+		fmt.Fprintf(c.sb, "  %s = call i64 @nolang_chan_recv(i8* %s, i8* %s)\n", st, ch, scratchI8)
+	} else {
+		if len(inst.Args) < 2 {
+			return fmt.Errorf("%s: missing timeout argument", ff)
+		}
+		_, msV := c.loadVal(inst.Args[1])
+		fmt.Fprintf(c.sb, "  %s = call i64 @nolang_chan_recv_timeout_block(i8* %s, i8* %s, i64 %s)\n", st, ch, scratchI8, msV)
+	}
+	c.emitChanRecvOption(optSlot, payloadLT, scratch, scratchI8, st, "")
 	return nil
 }
 
@@ -286,6 +360,9 @@ func (c *codegen) emitBuiltinChanMethod(inst *Inst, ff string) error {
 		fmt.Fprintf(c.sb, "  call void @nolang_chan_close(i8* %s)\n", ch)
 		return nil
 	}
+	if ff == "chan-try-recv" || ff == "chan-recv-timeout" {
+		return c.emitChanTryRecv(inst, ff)
+	}
 	fn := "nolang_chan_len"
 	if ff == "chan-cap" {
 		fn = "nolang_chan_cap"
@@ -309,11 +386,12 @@ func (c *codegen) emitChanRuntime() {
 
 	b += fmt.Sprintf(`
 ; ---- channel runtime (chan[T]) ----
-; control block: len, cap, head, elemsize, buf, closed, waiters (%d bytes)
-%%chancb = type { i64, i64, i64, i64, i8*, i64, i8* }
+; control block: len, cap, head, elemsize, buf, closed, waiters, lock, bounded (%d bytes)
+%%chancb = type { i64, i64, i64, i64, i8*, i64, i8*, i32, i64 }
 `, chanCBSize)
 	b += `
 @nolang_chan_msg_send = private unnamed_addr constant [41 x i8] c"nolang: send on a closed or nil channel\0A\00"
+@nolang_chan_msg_bound = private unnamed_addr constant [47 x i8] c"nolang: with-bound: capacity must be positive\0A\00"
 
 ; Terminate a panicking program with an LLVM intrinsic, never with libc @exit:
 ; std declares @exit(i32) itself for the exit builtin, and this clang rejects
@@ -332,6 +410,24 @@ entry:
   unreachable
 }
 
+define void @nolang_chan_bound_panic() {
+entry:
+  %p = getelementptr inbounds [47 x i8], [47 x i8]* @nolang_chan_msg_bound, i64 0, i64 0
+  %n = call i64 @nolang_write(i32 2, i8* %p, i64 46)
+  call void @llvm.trap()
+  unreachable
+}
+` + fmt.Sprintf(`
+@nolang_chan_msg_bfull = private unnamed_addr constant [%d x i8] c"%s\0A\00"
+define void @nolang_chan_send_timeout_panic() {
+entry:
+  %%p = getelementptr inbounds [%[1]d x i8], [%[1]d x i8]* @nolang_chan_msg_bfull, i64 0, i64 0
+  %%n = call i64 @nolang_write(i32 2, i8* %%p, i64 %[3]d)
+  call void @llvm.trap()
+  unreachable
+}
+`, len(boundedSendTimeoutMsg)+2, boundedSendTimeoutMsg, len(boundedSendTimeoutMsg)+1) + `
+
 @nolang_char_msg_range = private unnamed_addr constant [59 x i8] c"nolang: char arithmetic result out of range (0..0x10FFFF)\0A\00"
 
 ; char is a non-negative Unicode code point (0..0x10FFFF). A plain char
@@ -345,9 +441,18 @@ entry:
   unreachable
 }
 
-define i8* @nolang_chan_new(i64 %elemsize, i64 %capin) {
+define i8* @nolang_chan_new(i64 %elemsize, i64 %capin, i64 %bounded) {
 entry:
-  %raw = call i8* @nolang_rc_alloc(i64 56)
+  %bis = icmp ne i64 %bounded, 0
+  br i1 %bis, label %bcheck, label %alloccb
+bcheck:
+  %bpos = icmp sgt i64 %capin, 0
+  br i1 %bpos, label %alloccb, label %badbound
+badbound:
+  call void @nolang_chan_bound_panic()
+  unreachable
+alloccb:
+  %raw = call i8* @nolang_rc_alloc(i64 72)
   %cb = bitcast i8* %raw to %chancb*
   %f0 = getelementptr inbounds %chancb, %chancb* %cb, i32 0, i32 0
   store i64 0, i64* %f0
@@ -363,6 +468,10 @@ entry:
   store i64 0, i64* %f5
   %f6 = getelementptr inbounds %chancb, %chancb* %cb, i32 0, i32 6
   store i8* null, i8** %f6
+  %f7 = getelementptr inbounds %chancb, %chancb* %cb, i32 0, i32 7
+  store i32 0, i32* %f7
+  %f8 = getelementptr inbounds %chancb, %chancb* %cb, i32 0, i32 8
+  store i64 %bounded, i64* %f8
   %has = icmp sgt i64 %capin, 0
   br i1 %has, label %alloc, label %done
 alloc:
@@ -422,7 +531,11 @@ store:
   ret void
 }
 
-define void @nolang_chan_send(i8* %raw, i8* %val) {
+; nolang_chan_send(raw, val) -> i1: enqueue one element. Returns 0 when a
+; BOUNDED channel is full (backpressure: the caller must wait and retry); a
+; growable channel doubles its ring instead. Send on a closed/nil channel
+; still aborts as before.
+define i1 @nolang_chan_send(i8* %raw, i8* %val) {
 entry:
   %isnull = icmp eq i8* %raw, null
   br i1 %isnull, label %bad, label %chk
@@ -438,9 +551,17 @@ bad:
 room:
   %pl = getelementptr inbounds %chancb, %chancb* %cb, i32 0, i32 0
   %pc = getelementptr inbounds %chancb, %chancb* %cb, i32 0, i32 1
+  %pb = getelementptr inbounds %chancb, %chancb* %cb, i32 0, i32 8
   %len0 = load i64, i64* %pl
   %cap0 = load i64, i64* %pc
+  %bounded = load i64, i64* %pb
   %full = icmp sge i64 %len0, %cap0
+  %isbd = icmp ne i64 %bounded, 0
+  %bfull = and i1 %full, %isbd
+  br i1 %bfull, label %backpressure, label %growchk
+backpressure:
+  ret i1 0
+growchk:
   br i1 %full, label %grow, label %store
 grow:
   call void @nolang_chan_grow(%chancb* %cb)
@@ -452,8 +573,8 @@ store:
   %head = load i64, i64* %ph
   %pe = getelementptr inbounds %chancb, %chancb* %cb, i32 0, i32 3
   %esz = load i64, i64* %pe
-  %pb = getelementptr inbounds %chancb, %chancb* %cb, i32 0, i32 4
-  %buf = load i8*, i8** %pb
+  %pbuf = getelementptr inbounds %chancb, %chancb* %cb, i32 0, i32 4
+  %buf = load i8*, i8** %pbuf
   %idx0 = add i64 %head, %len1
   %wrap = icmp sge i64 %idx0, %cap1
   %idx1 = select i1 %wrap, i64 0, i64 %idx0
@@ -463,8 +584,10 @@ store:
   %len2 = add i64 %len1, 1
   store i64 %len2, i64* %pl
   call void @nolang_chan_wake(i8* %raw)
-  ret void
+  ret i1 1
 }
+
+;__CHAN_SEND_BLOCK__
 
 define i64 @nolang_chan_recv(i8* %raw, i8* %out) {
 entry:
@@ -603,6 +726,46 @@ out:
   ret void
 }
 
+; nolang_chan_try_park(raw) -> i1: atomically decide whether a receive can
+; proceed right now; if it cannot, link the current task into the channel's
+; waiter chain. Returns true when the caller should continue (null channel,
+; readable element, closed channel, or no current task), false when the task
+; was linked and must return to the scheduler.
+;
+; The readiness check and the link happen in one critical section (the
+; thread-safe wrapper puts @nolang_chan_lock around this function), so a send
+; or close on another OS thread cannot slip between them and lose the wake-up.
+define i1 @nolang_chan_try_park(i8* %raw) {
+entry:
+  %isnull = icmp eq i8* %raw, null
+  br i1 %isnull, label %yes, label %chk
+chk:
+  %cb = bitcast i8* %raw to %chancb*
+  %pl = getelementptr inbounds %chancb, %chancb* %cb, i32 0, i32 0
+  %len = load i64, i64* %pl
+  %has = icmp sgt i64 %len, 0
+  br i1 %has, label %yes, label %chkc
+chkc:
+  %pf = getelementptr inbounds %chancb, %chancb* %cb, i32 0, i32 5
+  %closed = load i64, i64* %pf
+  %isc = icmp ne i64 %closed, 0
+  br i1 %isc, label %yes, label %cur
+cur:
+  %task = load i8*, i8** @nolang_current_task
+  %cnull = icmp eq i8* %task, null
+  br i1 %cnull, label %yes, label %push
+push:
+  %pw = getelementptr inbounds %chancb, %chancb* %cb, i32 0, i32 6
+  %old = load i8*, i8** %pw
+  %ct = bitcast i8* %task to %task*
+  %ng = getelementptr inbounds %task, %task* %ct, i32 0, i32 6
+  store i8* %old, i8** %ng
+  store i8* %task, i8** %pw
+  ret i1 false
+yes:
+  ret i1 true
+}
+
 ; nolang_chan_wake(raw): detach the whole waiter chain and enqueue every task in
 ; it.
 ;
@@ -638,32 +801,9 @@ out:
   ret void
 }
 
-; nolang_chan_recv_block(raw, out) -> status: the receive for code that has no
-; frame to park on.
-;
-; It retries: receive, and if the channel is open and empty, drive the ready
-; queue (@nolang_async_drain_until with a null target runs it dry) and try
-; again. When the queue is exhausted and the channel is STILL empty, no task can
-; ever send — this program cannot make progress, so it aborts with a deadlock
-; diagnostic instead of spinning or returning a value nobody sent.
-define i64 @nolang_chan_recv_block(i8* %raw, i8* %out) {
-entry:
-  %st = call i64 @nolang_chan_recv(i8* %raw, i8* %out)
-  %empty = icmp eq i64 %st, 2
-  br i1 %empty, label %pump, label %done
-pump:
-  call void @nolang_async_drain_until(i8* null)
-  %st2 = call i64 @nolang_chan_recv(i8* %raw, i8* %out)
-  %empty2 = icmp eq i64 %st2, 2
-  br i1 %empty2, label %dead, label %done2
-done:
-  ret i64 %st
-done2:
-  ret i64 %st2
-dead:
-  call void @nolang_deadlock_abort()
-  unreachable
-}
+;__CHAN_RECV_BLOCK__
+
+;__CHAN_RECV_TIMEOUT_BLOCK__
 
 ; nolang_chan_free(cb): release the ring. Elements still queued keep their own
 ; heap (they were cloned on send) and are intentionally not walked — dropping a
@@ -705,51 +845,370 @@ done:
 }
 `
 
+	b = strings.Replace(b, ";__CHAN_RECV_BLOCK__\n", c.chanRecvBlockIR(), 1)
+	b = strings.Replace(b, ";__CHAN_SEND_BLOCK__\n", c.chanSendBlockIR(), 1)
+	b = strings.Replace(b, ";__CHAN_RECV_TIMEOUT_BLOCK__\n", c.chanRecvTimeoutBlockIR(), 1)
 	if c.usesThreads {
 		b = threadSafeChanRuntime(b)
 	}
 	c.extraGlobals = append(c.extraGlobals, b)
 }
 
-// threadSafeChanRuntime wraps the channel's EXTERNAL entry points in a single
-// global spinlock, so `th` threads and `co` coroutines can share a chan[T]
-// without tearing the ring buffer.
+// chanRecvBlockIR returns the blocking receive helper for code that has no
+// coroutine frame to park on. Without threads it keeps the historical
+// pump-the-ready-queue-then-deadlock behaviour byte for byte. With threads the
+// two callers are separated:
+//
+//   - a `th` OS thread only polls the channel (and checks its deadline) — it
+//     must NEVER drive the coroutine ready queue, because that would execute
+//     other threads' coroutines on this thread's stack;
+//   - the main thread still drives the ready queue, but yields and retries
+//     while any `th` thread is alive (and honours its own deadline) instead of
+//     declaring a deadlock the moment the queue runs dry.
+func (c *codegen) chanRecvBlockIR() string {
+	if !c.usesThreads {
+		return `; nolang_chan_recv_block(raw, out) -> status: the receive for code that has no
+; frame to park on.
+;
+; It retries: receive, and if the channel is open and empty, drive the ready
+; queue (@nolang_async_drain_until with a null target runs it dry) and try
+; again. When the queue is exhausted and the channel is STILL empty, no task can
+; ever send — this program cannot make progress, so it aborts with a deadlock
+; diagnostic instead of spinning or returning a value nobody sent.
+define i64 @nolang_chan_recv_block(i8* %raw, i8* %out) {
+entry:
+  %st = call i64 @nolang_chan_recv(i8* %raw, i8* %out)
+  %empty = icmp eq i64 %st, 2
+  br i1 %empty, label %pump, label %done
+pump:
+  call void @nolang_async_drain_until(i8* null)
+  %st2 = call i64 @nolang_chan_recv(i8* %raw, i8* %out)
+  %empty2 = icmp eq i64 %st2, 2
+  br i1 %empty2, label %dead, label %done2
+done:
+  ret i64 %st
+done2:
+  ret i64 %st2
+dead:
+  call void @nolang_deadlock_abort()
+  unreachable
+}
+`
+	}
+	return `; nolang_chan_recv_block(raw, out) -> status: the receive for code that has no
+; frame to park on. Thread-aware variant: see chanRecvBlockIR.
+define i64 @nolang_chan_recv_block(i8* %raw, i8* %out) {
+entry:
+  %isnull = icmp eq i8* %raw, null
+  br i1 %isnull, label %ret_err, label %checkth
+ret_err:
+  ret i64 2
+checkth:
+  %inth = load i1, i1* @nolang_in_th_thread
+  br i1 %inth, label %thstart, label %mainstart
+mainstart:
+  %st = call i64 @nolang_chan_recv(i8* %raw, i8* %out)
+  %ready = icmp ne i64 %st, 2
+  br i1 %ready, label %mainret, label %mainpump
+mainret:
+  ret i64 %st
+mainpump:
+  call void @nolang_async_drain_until(i8* null)
+  %st2 = call i64 @nolang_chan_recv(i8* %raw, i8* %out)
+  %ready2 = icmp ne i64 %st2, 2
+  br i1 %ready2, label %mainret2, label %maincheck
+mainret2:
+  ret i64 %st2
+maincheck:
+  %act = load atomic i64, i64* @nolang_active_threads seq_cst, align 8
+  %hasth = icmp sgt i64 %act, 0
+  br i1 %hasth, label %mainwait, label %maindead
+mainwait:
+  %dexp = call i1 @nolang_deadline_expired()
+  br i1 %dexp, label %mainexp, label %mainyield
+mainexp:
+  ret i64 1
+mainyield:
+  call i32 @sched_yield()
+  br label %mainpump
+maindead:
+  %dexp2 = call i1 @nolang_deadline_expired()
+  br i1 %dexp2, label %mainexp2, label %mainabort
+mainexp2:
+  ret i64 1
+mainabort:
+  call void @nolang_deadlock_abort()
+  unreachable
+thstart:
+  %tst = call i64 @nolang_chan_recv(i8* %raw, i8* %out)
+  %tready = icmp ne i64 %tst, 2
+  br i1 %tready, label %thret, label %thcheck
+thret:
+  ret i64 %tst
+thcheck:
+  %tdexp = call i1 @nolang_deadline_expired()
+  br i1 %tdexp, label %thexp, label %thwait
+thexp:
+  ret i64 1
+thwait:
+  call i32 @sched_yield()
+  br label %thstart
+}
+`
+}
+
+// chanSendBlockIR returns the blocking send used by every `ch <- v`.
+// For a growable channel the first @nolang_chan_send always succeeds. For a
+// bounded one it returns 0 when the ring is full, and this helper applies
+// backpressure: drive the coroutine ready queue (or yield in a `th` thread)
+// until a receiver frees a slot. If no task can ever make progress, abort with
+// the same deadlock diagnostic as a blocking receive. If a deadline expires
+// while still blocked, abort with a dedicated diagnostic instead of silently
+// dropping the unsent value (`ch <- v` has no failure arm).
+func (c *codegen) chanSendBlockIR() string {
+	if !c.usesThreads {
+		return `define void @nolang_chan_send_block(i8* %raw, i8* %val) {
+entry:
+  %ok = call i1 @nolang_chan_send(i8* %raw, i8* %val)
+  br i1 %ok, label %done, label %pump
+pump:
+  call void @nolang_async_drain_until(i8* null)
+  %ok2 = call i1 @nolang_chan_send(i8* %raw, i8* %val)
+  br i1 %ok2, label %done, label %dead
+dead:
+  call void @nolang_deadlock_abort()
+  unreachable
+done:
+  ret void
+}
+`
+	}
+	return `define void @nolang_chan_send_block(i8* %raw, i8* %val) {
+entry:
+  %isnull = icmp eq i8* %raw, null
+  br i1 %isnull, label %done, label %loop
+loop:
+  %ok = call i1 @nolang_chan_send(i8* %raw, i8* %val)
+  br i1 %ok, label %done, label %checkth
+checkth:
+  %inth = load i1, i1* @nolang_in_th_thread
+  br i1 %inth, label %thwait, label %mainpump
+thwait:
+  %tdexp = call i1 @nolang_deadline_expired()
+  br i1 %tdexp, label %thtimeout, label %thyield
+thtimeout:
+  call void @nolang_chan_send_timeout_panic()
+  unreachable
+thyield:
+  call i32 @sched_yield()
+  br label %loop
+mainpump:
+  call void @nolang_async_drain_until(i8* null)
+  %ok2 = call i1 @nolang_chan_send(i8* %raw, i8* %val)
+  br i1 %ok2, label %done, label %act
+act:
+  %na = load atomic i64, i64* @nolang_active_threads seq_cst, align 8
+  %has = icmp sgt i64 %na, 0
+  br i1 %has, label %mainyield, label %dead
+mainyield:
+  call i32 @sched_yield()
+  br label %loop
+dead:
+  %dexp = call i1 @nolang_deadline_expired()
+  br i1 %dexp, label %maintimeout, label %abort
+maintimeout:
+  call void @nolang_chan_send_timeout_panic()
+  unreachable
+abort:
+  call void @nolang_deadlock_abort()
+  unreachable
+done:
+  ret void
+}
+`
+}
+
+// chanRecvTimeoutBlockIR returns the receive-with-timeout helper behind
+// `ch.recv-timeout(ms)`. Unlike `@nolang_chan_recv_block` it NEVER declares a
+// deadlock: an empty channel simply waits until the deadline and returns status
+// 3 (timeout, folded into `err` in the ?T result). Each round pumps the
+// coroutine ready queue so other tasks can send, then sleeps 1ms before the
+// next attempt to avoid spinning on an idle channel.
+func (c *codegen) chanRecvTimeoutBlockIR() string {
+	if !c.usesThreads {
+		return `define i64 @nolang_chan_recv_timeout_block(i8* %raw, i8* %out, i64 %ms) {
+entry:
+  %isnull = icmp eq i8* %raw, null
+  br i1 %isnull, label %ret_empty, label %chkms
+chkms:
+  %nonpos = icmp sle i64 %ms, 0
+  br i1 %nonpos, label %once, label %deadline
+once:
+  %st0 = call i64 @nolang_chan_recv(i8* %raw, i8* %out)
+  %empty0 = icmp eq i64 %st0, 2
+  br i1 %empty0, label %ret_timeout, label %ret_st0
+deadline:
+  %now0 = call i64 @nolang.now_ms()
+  %dl = add i64 %now0, %ms
+  br label %loop
+loop:
+  %st = call i64 @nolang_chan_recv(i8* %raw, i8* %out)
+  %empty = icmp eq i64 %st, 2
+  br i1 %empty, label %tcheck, label %ret_st
+tcheck:
+  %now = call i64 @nolang.now_ms()
+  %exp = icmp sge i64 %now, %dl
+  br i1 %exp, label %ret_timeout, label %pump
+pump:
+  call void @nolang_async_drain_until(i8* null)
+  %st2 = call i64 @nolang_chan_recv(i8* %raw, i8* %out)
+  %empty2 = icmp eq i64 %st2, 2
+  br i1 %empty2, label %tcheck2, label %ret_st2
+tcheck2:
+  %now2 = call i64 @nolang.now_ms()
+  %exp2 = icmp sge i64 %now2, %dl
+  br i1 %exp2, label %ret_timeout, label %sleep
+sleep:
+  %ts = alloca [16 x i8]
+  %ts.ptr = bitcast [16 x i8]* %ts to i8*
+  %ts.i64 = bitcast [16 x i8]* %ts to i64*
+  store i64 0, i64* %ts.i64
+  %ts.nsec = getelementptr i64, i64* %ts.i64, i64 1
+  store i64 1000000, i64* %ts.nsec
+  %sl = call i32 @nanosleep(i8* %ts.ptr, i8* null)
+  br label %loop
+ret_st0:
+  ret i64 %st0
+ret_st:
+  ret i64 %st
+ret_st2:
+  ret i64 %st2
+ret_timeout:
+  ret i64 3
+ret_empty:
+  ret i64 2
+}
+`
+	}
+	return `define i64 @nolang_chan_recv_timeout_block(i8* %raw, i8* %out, i64 %ms) {
+entry:
+  %isnull = icmp eq i8* %raw, null
+  br i1 %isnull, label %ret_empty, label %chkms
+chkms:
+  %nonpos = icmp sle i64 %ms, 0
+  br i1 %nonpos, label %once, label %deadline
+once:
+  %st0 = call i64 @nolang_chan_recv(i8* %raw, i8* %out)
+  %empty0 = icmp eq i64 %st0, 2
+  br i1 %empty0, label %ret_timeout, label %ret_st0
+deadline:
+  %now0 = call i64 @nolang.now_ms()
+  %dl = add i64 %now0, %ms
+  br label %loop
+loop:
+  %st = call i64 @nolang_chan_recv(i8* %raw, i8* %out)
+  %empty = icmp eq i64 %st, 2
+  br i1 %empty, label %tcheck, label %ret_st
+tcheck:
+  %now = call i64 @nolang.now_ms()
+  %exp = icmp sge i64 %now, %dl
+  br i1 %exp, label %ret_timeout, label %pump
+pump:
+  %inth = load i1, i1* @nolang_in_th_thread
+  br i1 %inth, label %sleep, label %dodrain
+dodrain:
+  call void @nolang_async_drain_until(i8* null)
+  %st2 = call i64 @nolang_chan_recv(i8* %raw, i8* %out)
+  %empty2 = icmp eq i64 %st2, 2
+  br i1 %empty2, label %tcheck2, label %ret_st2
+tcheck2:
+  %now2 = call i64 @nolang.now_ms()
+  %exp2 = icmp sge i64 %now2, %dl
+  br i1 %exp2, label %ret_timeout, label %sleep
+sleep:
+  %ts = alloca [16 x i8]
+  %ts.ptr = bitcast [16 x i8]* %ts to i8*
+  %ts.i64 = bitcast [16 x i8]* %ts to i64*
+  store i64 0, i64* %ts.i64
+  %ts.nsec = getelementptr i64, i64* %ts.i64, i64 1
+  store i64 1000000, i64* %ts.nsec
+  %sl = call i32 @nanosleep(i8* %ts.ptr, i8* null)
+  br label %loop
+ret_st0:
+  ret i64 %st0
+ret_st:
+  ret i64 %st
+ret_st2:
+  ret i64 %st2
+ret_timeout:
+  ret i64 3
+ret_empty:
+  ret i64 2
+}
+`
+}
+
+// threadSafeChanRuntime wraps the channel's EXTERNAL entry points in a
+// per-channel spinlock (control-block field 7), so `th` threads and `co`
+// coroutines can share a chan[T] without tearing the ring buffer, while
+// operations on DIFFERENT channels no longer serialize against each other.
 //
 // Internal helpers (@nolang_chan_grow, @nolang_chan_wake) are called from
-// @nolang_chan_send / @nolang_chan_close while that lock is already held, so
-// locking them too would self-deadlock. @nolang_chan_recv is locked because it
-// is an external entry point; @nolang_chan_recv_block calls it (unlocked) and
+// @nolang_chan_send / @nolang_chan_close while that channel's lock is already
+// held, so locking them too would self-deadlock. @nolang_chan_recv is locked
+// because it is an external entry point; @nolang_chan_recv_block calls it and
 // then @nolang_async_drain_until, so it must stay unlocked as well.
+//
+// @nolang_chan_free is deliberately NOT wrapped: its body releases the control
+// block itself, so a trailing unlock would write into freed memory. Freeing a
+// channel concurrently with send/recv is a use-after-free in user code anyway;
+// the documented contract is that the channel outlives every user.
+//
+// Lock order: channel lock -> @nolang_sched_lock (via @nolang_chan_wake ->
+// @nolang_async_enqueue). Nothing holding @nolang_sched_lock acquires a channel
+// lock, so the order is acyclic.
 func threadSafeChanRuntime(ir string) string {
 	var out strings.Builder
-	out.WriteString(`
-@nolang_chan_lock = global i32 0
-
-define void @nolang_chan_lock_acquire() {
+	lockDefs := `
+define void @nolang_chan_lock_acquire(i8* %raw) {
 entry:
-  br label %mspin
-mspin:
-  %cas = cmpxchg i32* @nolang_chan_lock, i32 0, i32 1 seq_cst seq_cst
+  %isnull = icmp eq i8* %raw, null
+  br i1 %isnull, label %done, label %spin
+spin:
+  %cb = bitcast i8* %raw to %chancb*
+  %pl = getelementptr inbounds %chancb, %chancb* %cb, i32 0, i32 7
+  %cas = cmpxchg i32* %pl, i32 0, i32 1 seq_cst seq_cst
   %won = extractvalue { i32, i1 } %cas, 1
-  br i1 %won, label %done, label %mspin
+  br i1 %won, label %done, label %wait
+wait:
+  call i32 @sched_yield()
+  br label %spin
 done:
   ret void
 }
 
-define void @nolang_chan_lock_release() {
-  store atomic i32 0, i32* @nolang_chan_lock seq_cst, align 4
+define void @nolang_chan_lock_release(i8* %raw) {
+entry:
+  %isnull = icmp eq i8* %raw, null
+  br i1 %isnull, label %done, label %rel
+rel:
+  %cb = bitcast i8* %raw to %chancb*
+  %pl = getelementptr inbounds %chancb, %chancb* %cb, i32 0, i32 7
+  store atomic i32 0, i32* %pl seq_cst, align 4
+  br label %done
+done:
   ret void
 }
-`)
+`
 	lockedEntries := map[string]bool{
-		"@nolang_chan_send(":  true,
-		"@nolang_chan_recv(":  true,
-		"@nolang_chan_close(": true,
-		"@nolang_chan_len(":   true,
-		"@nolang_chan_cap(":   true,
-		"@nolang_chan_ready(": true,
-		"@nolang_chan_park(":  true,
-		"@nolang_chan_free(":  true,
+		"@nolang_chan_send(":     true,
+		"@nolang_chan_recv(":     true,
+		"@nolang_chan_close(":    true,
+		"@nolang_chan_len(":      true,
+		"@nolang_chan_cap(":      true,
+		"@nolang_chan_ready(":    true,
+		"@nolang_chan_park(":     true,
+		"@nolang_chan_try_park(": true,
 	}
 	defs := regexp.MustCompile(`(?m)^define `).Split(ir, -1)
 	for idx, def := range defs {
@@ -772,16 +1231,6 @@ define void @nolang_chan_lock_release() {
 			}
 		}
 		if !lock {
-			// recv_block is a composite helper that calls nolang_chan_recv.
-			// Another OS thread may still send; yield and retry instead of
-			// declaring a deadlock while threads are running.
-			if strings.Contains(head, "@nolang_chan_recv_block(") {
-				def = strings.Replace(def, "dead:\n  call void @nolang_deadlock_abort()\n  unreachable",
-					"dead:\n  %act = load atomic i64, i64* @nolang_active_threads seq_cst, align 8\n"+
-						"  %more = icmp sgt i64 %act, 1\n  br i1 %more, label %yield, label %abort\n"+
-						"yield:\n  call i32 @sched_yield()\n  br label %pump\n"+
-						"abort:\n  call void @nolang_deadlock_abort()\n  unreachable", 1)
-			}
 			out.WriteString(def)
 			continue
 		}
@@ -790,16 +1239,19 @@ define void @nolang_chan_lock_release() {
 		acquired := false
 		for _, ln := range lines {
 			if strings.HasPrefix(ln, "  ret ") || strings.TrimSpace(ln) == "unreachable" {
-				body.WriteString("  call void @nolang_chan_lock_release()\n")
+				body.WriteString("  call void @nolang_chan_lock_release(i8* %raw)\n")
 			}
 			body.WriteString(ln)
 			body.WriteByte('\n')
 			if !acquired && ln == "entry:" {
-				body.WriteString("  call void @nolang_chan_lock_acquire()\n")
+				body.WriteString("  call void @nolang_chan_lock_acquire(i8* %raw)\n")
 				acquired = true
 			}
 		}
 		out.WriteString(body.String())
 	}
+	// The lock helpers reference %chancb, so they must follow its definition
+	// (emitted by emitChanRuntime after the wrapped entry points' text).
+	out.WriteString(lockDefs)
 	return out.String()
 }

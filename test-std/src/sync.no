@@ -1,11 +1,13 @@
-; test-std/src/sync.no — sync 模組測試（mutex / cond / rwlock）
+; test-std/src/sync.no — sync 模組測試（mutex / cond / rwlock / semaphore / once）
 ;
 ; 執行：no test test-std/src/sync.no
-; 覆蓋：new-mutex / new-cond / new-rwlock；
+; 覆蓋：new-mutex / new-cond / new-rwlock / new-semaphore / new-once；
 ;       mutex.lock / unlock / try-lock；
 ;       cond.wait / signal / broadcast；
 ;       rwlock.read-lock / read-unlock / try-read-lock /
-;              write-lock / write-unlock / try-write-lock
+;              write-lock / write-unlock / try-write-lock；
+;       semaphore.acquire / try-acquire / release / count；
+;       once.do / is-done
 ;
 ; 說明：sync 原語面向 `th` OS 執行緒共享記憶體；本檔單執行緒驗證狀態機，
 ;       條件變數與跨執行緒互斥另用 awy/th 的最小案例覆蓋。
@@ -117,12 +119,100 @@ t-mutex-threaded = () {
     runner.eq(atomic.load(data), 4, 'mutex serializes 4 threads')
 }
 
+; ⑥ semaphore：初始許可數、耗盡失敗、歸還恢復、負值夾 0
+t-semaphore = () {
+    s = sync.new-semaphore(2)
+    runner.eq(s.count(), 2, 'semaphore initial count')
+    ok1 = s.try-acquire()
+    runner.is-true(ok1, 'semaphore try-acquire first succeeds')
+    ok2 = s.try-acquire()
+    runner.is-true(ok2, 'semaphore try-acquire second succeeds')
+    ok3 = s.try-acquire()
+    runner.is-false(ok3, 'semaphore try-acquire fails when exhausted')
+    s.release()
+    runner.eq(s.count(), 1, 'semaphore release increments count')
+    s.acquire()
+    runner.eq(s.count(), 0, 'semaphore acquire decrements count')
+    s.release()
+    s.release()
+    runner.eq(s.count(), 2, 'semaphore all permits restored')
+    s0 = sync.new-semaphore(-1)
+    runner.eq(s0.count(), 0, 'semaphore negative initial count clamps to zero')
+}
+
+; ⑦ semaphore 跨執行緒：許可耗盡後阻塞，release 後放行
+sem-worker = (s sync.semaphore, done atomic.word) {
+    s.acquire()
+    atomic.store(done, 1)
+    s.release()
+}
+
+t-semaphore-threaded = () {
+    s = sync.new-semaphore(1)
+    s.acquire()
+    done = atomic.new(0)
+    awy {
+        th sem-worker(s, done)
+        th {
+            sleep-us(2000)
+            s.release()
+        }
+    }
+    runner.eq(atomic.load(done), 1, 'semaphore blocked acquire wakes after release')
+    runner.eq(s.count(), 1, 'semaphore permit returned')
+}
+
+; ⑧ once：單執行緒只執行一次
+ONCE_RUNS = atomic.new(0)
+
+once-init = () {
+    _ = atomic.add(ONCE_RUNS, 1)
+}
+
+t-once = () {
+    o = sync.new-once()
+    runner.is-false(o.is-done(), 'once initially not done')
+    ran1 = o.do(once-init)
+    runner.is-true(ran1, 'once first do runs callback')
+    ran2 = o.do(once-init)
+    runner.is-false(ran2, 'once second do skips callback')
+    runner.eq(atomic.load(ONCE_RUNS), 1, 'once callback executed once')
+    runner.is-true(o.is-done(), 'once is-done after do')
+}
+
+; ⑨ once 跨執行緒：4 個執行緒並發只執行一次
+ONCE_MANY_RUNS = atomic.new(0)
+
+once-init-many = () {
+    _ = atomic.add(ONCE_MANY_RUNS, 1)
+    sleep-us(300)
+}
+
+once-worker = (o sync.once) {
+    o.do(once-init-many)
+}
+
+t-once-threaded = () {
+    o = sync.new-once()
+    awy {
+        4 * {
+            th once-worker(o)
+        }
+    }
+    runner.eq(atomic.load(ONCE_MANY_RUNS), 1, 'once callback runs once across 4 threads')
+    runner.is-true(o.is-done(), 'once is-done after concurrent do')
+}
+
 ; 執行
 p1, f1 = runner.test('sync.mutex', t-mutex)
 p2, f2 = runner.test('sync.cond idle signal/broadcast', t-cond-no-waiter)
 p3, f3 = runner.test('sync.cond.wait', t-cond-wait)
 p4, f4 = runner.test('sync.rwlock', t-rwlock)
 p5, f5 = runner.test('sync.mutex threaded', t-mutex-threaded)
+p6, f6 = runner.test('sync.semaphore', t-semaphore)
+p7, f7 = runner.test('sync.semaphore threaded', t-semaphore-threaded)
+p8, f8 = runner.test('sync.once', t-once)
+p9, f9 = runner.test('sync.once threaded', t-once-threaded)
 
 total = runner.summary()
 f = runner.failed-count()

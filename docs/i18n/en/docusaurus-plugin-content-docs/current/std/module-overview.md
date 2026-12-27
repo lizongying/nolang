@@ -35,6 +35,8 @@ sidebar_position: 4.5
 | regexp              | Core   | Regular expressions                          |
 | process             | Core   | Process operations                           |
 | async              | Core   | Async coroutines/cancellation                |
+| sync               | Core   | Thread sync (mutex/cond/semaphore)           |
+| atomic             | Core   | Atomic operations                            |
 | global             | Core   | Global built-in functions                    |
 | magic              | Core   | File type detection                          |
 | uuid                | Core   | UUID v4                                      |

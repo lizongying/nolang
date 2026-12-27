@@ -29,5 +29,7 @@ Nolang 標準ライブラリ（`src/std/`）は 80 個以上のモジュール�
 - [アーカイブ](archives)
 - [暗号学とハッシュ](crypto)
 - [データ交換](data-exchange)
+- [スレッド同期](sync)
+- [アトミック操作](atomic)
 - [その他](others)
 - [モジュール一覧](module-overview)

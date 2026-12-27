@@ -1085,16 +1085,17 @@ rtn
 
 ## Kanäle (`chan[T]`)
 
-Ein Kanal ist eine **begrenzte, wachsende Werteschlange, bei der Senden nicht blockiert und Warten empfängt**; die Empfängerseite entnimmt Werte einzeln als dreiwertiges `?T`.
+Ein Kanal ist eine **wachsende oder kapazitätsfest begrenzte Werteschlange, bei der der Empfang wartet**; die Empfängerseite entnimmt Werte einzeln als dreiwertiges `?T`.
 Er behält nur ein syntaxisches Symbol: `<-` (weitere Verwendungen siehe die `i <- range:`-Iteration unter „Ablaufsteuerung“).
 
 ```no
-ch chan[i64] = with-cap(8)   ; explizite Anfangskapazität
+ch chan[i64] = with-cap(8)    ; wachsender Kanal: explizite Anfangskapazität, verdoppelt sich bei Überlauf
+b  chan[i64] = with-bound(2)  ; begrenzter Kanal: feste Kapazität, send blockiert bei Überlauf (Rückdruck)
 buf chan[i64]                 ; bloße Deklaration: entspricht with-cap(0), wächst bei Bedarf beim Senden
 
 ch <- 1                       ; Senden (nur wenn der Typ links chan[T] ist, zählt es als Senden)
 n = ch.len()                  ; aktuelle Anzahl ausstehender Werte
-c = ch.cap()                  ; Anfangskapazität
+c = ch.cap()                  ; aktuelle Kapazität (bei with-bound stets gleich dem Argument)
 ch.close()                    ; Schließen: keine Sendungen mehr akzeptiert, vorhandene Werte können noch entnommen werden
 ```
 
@@ -1165,16 +1166,39 @@ die dreiwertigen Arme degenerierten zu unabhängigen Guards (in jeder Runde alle
 
  | Aspekt | Regel |
 |---|---|
- | Kapazität | Das `n` in `with-cap(n)` ist die **Anfangs**kapazität; bei Überlauf verdoppelt sie sich, `send` **blockiert nie und verliert keine Werte** |
- | Leerer Lesevorgang | **Warten**: Coroutine parkt, gewöhnliche Funktion blockiert und bearbeitet die Bereitschaftswarteschlange; `err` bleibt nur für echte Fehler wie einen Nullwert-Handle reserviert |
+ | Kapazität | Das `n` in `with-cap(n)` ist die **Anfangs**kapazität; bei Überlauf verdoppelt sie sich, `send` blockiert nicht. `with-bound(n)` verlangt `n > 0` (sonst Processabbruch), die Kapazität bleibt fest und `send` **blockiert bei Überlauf und erzeugt Rückdruck** |
+ | Leerer Lesevorgang | **Warten**: Coroutine parkt, gewöhnliche Funktion blockiert und bearbeitet die Bereitschaftswarteschlange; `err` bleibt für Nullwert-Handles sowie für nicht blockierende / abgelaufene Empfänge reserviert |
  | Schließen | Nach `close()` beendet `send` den Prozess; bereits eingereihte Werte können weiterhin in Reihenfolge entnommen werden, danach wird `nil` gemeldet; das Schließen weckt zugleich alle Wartenden |
  | Nutzdaten | Beim Senden erfolgt eine **tiefe Kopie** (`str` / `%vec` werden geklont), der Empfänger erhält eine unabhängige Kopie; man muss sich keine Sorge um Überschreiben oder vorzeitiges Freigeben der Quellvariablen machen |
- | Nebenläufigkeit | Der Kanal selbst verwendet keine Sperre (einzelne Thread, kooperatives Scheduling): Wartende hängen an der `waiters`-Liste des Kontrollblocks; `send` / `close` nehmen die gesamte Liste ab und reihen sie einzeln wieder ein. **Aufgeweckt zu werden bedeutet nicht, einen Wert zu erhalten**; nach dem Fortsetzen muss die Lesbarkeitsprüfung erneut erfolgen, daher ist der Wiederaufnahmepunkt einer Coroutine der park-Block selbst |
+ | Nebenläufigkeit | Der Kanal selbst verwendet keine Sperre (einzelne Thread, kooperatives Scheduling): Wartende hängen an der `waiters`-Liste des Kontrollblocks; `send` / `close` nehmen die gesamte Liste ab und reihen sie einzeln wieder ein. **Aufgeweckt zu werden bedeutet nicht, einen Wert zu erhalten**; nach dem Fortsetzen muss die Lesbarkeitsprüfung erneut erfolgen, daher ist der Wiederaufnahmepunkt einer Coroutine der park-Block selbst. Module mit `th` erhalten zusätzlich pro Kanal ein Spinlock, damit OS-Threads und Coroutines den Kanal sicher teilen |
  | Deadlock | Ist die Bereitschaftswarteschlange leer und die ZIElaufgabe noch nicht abgeschlossen ⇒ kein Fortschritt möglich: Die Laufzeit gibt `nolang: deadlock: …` auf stderr aus und bricht ab, statt einen nie gesendeten Wert zurückzugeben oder im Leerlauf zu drehen |
 
 > Eine direkte Folge des Anhaltens bei leerem Lesen: **Die Entleerungsschleife muss über `close()` beendet werden**. Frühere Versionen meldeten „geöffnet, aber leer“
 > als `err`, sodass die Schleife natürlich endete und die `for`-Form den Kanal nicht schließen musste; heute ist dieser Pfad ein Warten,
 > und ein Programm, das `close()` vergisst, bleibt in der letzten Runde stehen (Coroutine hält an, gewöhnliche Funktion wird als Deadlock erkannt).
+
+### Feste Kapazität mit Rückdruck, nicht blockierender Empfang und Timeout-Empfang
+
+```no
+b chan[i64] = with-bound(2)     ; feste Kapazität 2, send blockiert bis ein Empfänger Platz schafft
+
+v ?i64 = b.try-recv()           ; nicht blockierend: Wert -> ok, leer / Nullwert-Handle -> err, geschlossen -> nil
+w ?i64 = b.recv-timeout(100)    ; mit Timeout (ms): Timeout -> err, übrige Fälle wie oben
+
+b <- 1
+b <- 2
+; ein weiteres b <- 3 blockiert, bis eine andere Aufgabe einen Wert aus b entnimmt
+```
+
+| Methode | blockiert | leerer Kanal | geschlossen und leer | Ergebnistyp |
+|---|---|---|---|---|
+| `ch.try-recv()` | nein | `err` | `nil` | `?T` (linke Seite muss explizit annotiert sein) |
+| `ch.recv-timeout(ms)` | höchstens `ms` ms (`ms <= 0`: ein Versuch) | `err` (einschl. Timeout) | `nil` | `?T` (linke Seite muss explizit annotiert sein) |
+| `v <- ch:` / `<- ch:` | ja (wartet) | wartet | `nil` beendet die Schleife | `?T` / `T` |
+
+- `with-bound(n)` erfordert `n > 0`; andernfalls gibt die Laufzeit `nolang: with-bound: capacity must be positive` aus und bricht ab.
+- Der Ergebnistyp von `try-recv` / `recv-timeout` wird aus dem Kanalelementtyp abgeleitet; die linke Seite **muss** `?T` sein (z. B. `v ?i64 = c.try-recv()`). Stimmt die Nutzdatenbreite nicht mit dem Elementtyp überein, meldet der Compiler einen Fehler.
+- Ein begrenzter Kanal benötigt einen **gleichzeitig laufenden Empfänger**: da `awy { ... }` am Gruppenende joinet, kann ein blockierter Sender ohne Empfänger den Rückdruck nicht auflösen. Läuft in diesem Fall `#{timeout}` ab, gibt die Laufzeit `nolang: bounded channel send blocked: no receiver freed a slot before deadline` aus und bricht ab, statt den nicht gesendeten Wert stillschweigend zu verwerfen.
 
 ### Einschränkungen
 
@@ -1182,6 +1206,7 @@ die dreiwertigen Arme degenerierten zu unabhängigen Guards (in jeder Runde alle
   (`[chbkn001]`) statt still unvollständigen Code zu erzeugen.
 - Ein Kanal ist ein **Werttyp** (ein Handle von einem Maschinenwort Breite) und kann als Parameter, Ergebnis oder Element übergeben werden;
   `chan[chan[T]]` und `?chan[T]` lassen sich ebenfalls deklarieren (noch nicht in der Abdeckung von `tests/chan.no` enthalten).
+- `recv-timeout` und begrenztes `send` warten über „Bereitschaftswarteschlange bearbeiten + kurzes Sleep / Yield“ und registrieren keinen eigenen Timer bzw. keine Sender-Warteliste; das Verhalten ist korrekt, die Wartegenauigkeit liegt jedoch im Millisekundenbereich und der Scheduling-Aufwand bei vollen Kanälen ist höher als bei einer dedizierten park-Kette.
 
 ## Platzhalteranweisung (`...`)
 
@@ -1946,25 +1971,31 @@ git-dispatch = (cmd str) {
 }
 ```
 
-### Asynchrone Programmierung: `awy { ... }`-Coroutinengruppe + `co`
+### Asynchrone Programmierung: `awy { ... }`-Coroutinengruppe + `co` / `pr` / `th`
 
-Nolang hat nur eine Oberflächensyntax für Nebenläufigkeit: die Coroutinengruppe `awy { ... }`, in der Aufgaben mit `co` gespawnt werden.
-Das Schlüsselwort `run` wurde entfernt (`run` ist jetzt ein gewöhnlicher Bezeichner); die Wait-Präfixform `awy <handle>` und nackte Blöcke als Coroutinengruppe an Anweisungsposition
-sind ebenfalls abgeschafft. **`co` außerhalb einer Gruppe ist ein Kompilierungsfehler** (`E_CO_OUTSIDE_GROUP`).
+Nolang hat nur eine Oberflächensyntax für Nebenläufigkeit: die Coroutinengruppe `awy { ... }`, in
+der Aufgaben mit `co` (Coroutine), `pr` (Kindprozess) oder `th` (OS-Thread) gespawnt werden.
+Das Schlüsselwort `run` wurde entfernt (`run` ist jetzt ein gewöhnlicher Bezeichner); das
+Wait-Präfix `awy <handle>` und nackte Blöcke als Coroutinengruppe an Anweisungsposition sind
+abgeschafft. **`co` / `th` außerhalb einer Gruppe ist ein Compile-Fehler** (`c0grp1aa` /
+`thgrp1aa`).
 
-`co` hat zwei Formen, beide starten nur einen **Prozess** und liefern keinen Wert:
+`co` hat zwei Formen; beide starten nur **Prozeduren** und erzeugen keinen Wert:
 
 ```no
-; Prozess: schreibt nur in den Kanal, keine Rückgabe deklariert
-produce = (ch chan[i64], v i64) {
+; eine Prozedur: sie schreibt nur in den Kanal, sie deklariert kein Ergebnis
+produce = (v i64) (ch chan[i64]) {
+    ch = with-cap(1)
     ch <- v
     ch.close()
 }
 
 ch chan[i64] = with-cap(2)
 awy {
-    co produce(ch, 1)          ; ① Prozess-spawn: co f(args)
-    co {                       ; ② Closure-spawn: co { ... }
+    co {
+        ch = produce(1)        ; ① co-Block mit Einzelzuweisung: Fork + Rückschreiben
+    }
+    co {                       ; ② Closure-Spawn: co { ... }
         ch <- 2
         ch.close()
     }
@@ -1976,37 +2007,91 @@ i <- ch: {
 print(sum.to-str())            ; => 3
 ```
 
-#### ① Prozess-spawn: `co f(args)`
-
-`f` **darf keine Rückgabe deklarieren**. Das Ergebnis eines Spawns hat keinen Empfänger (`co` ist kein Wert), daher meldet eine
-mit `co` aufgerufene Funktion mit Rückgabewert `c0retval`:
+#### ⓪ `co { }` mit Einzelzuweisung: Fork + Rückschreiben
 
 ```no
-worker = (n i64) (r i64) { r = n }   ; Rückgabewert deklariert
+ag-echo-into = (s str) (ch chan[str]) {
+    ch = with-cap(1)
+    ch <- s
+    ch.close()
+}
+
+ca chan[str] = with-cap(1)
+awy {
+    co {
+        ca = ag-echo-into(a)
+    }
+    co {
+        cb = ag-echo-into(b)
+    }
+}
+print(take-str(ca))
+```
+
+Regeln (2026-12-24):
+
+- Enthält der Block **genau eine** `x = f(...)` (rechte Seite ist ein direkter Aufruf), wird
+  `f(...)` als **neue Coroutine-Aufgabe** gestartet, während die aktuelle Coroutine weiterläuft;
+  nach Abschluss wird das Ergebnis am Gruppenende (oder an einem barrierabhängigen Await-Punkt)
+  nach `x` zurückgeschrieben. `awy` joint vor dem Verlassen, daher ist `x` beim Verlassen der
+  Gruppe bereit.
+- Zwei solche `co`-Blöcke nebeneinander laufen wirklich nebenläufig; eine gewöhnliche Anweisung
+  dazwischen ist eine Barriere: sie wartet auf laufende Aufgaben, bevor sie ausgeführt wird.
+- Das ist **kein** Zucker für `x = f(...)`: Letzteres ist ein Aufruf innerhalb derselben
+  Coroutine-Kette; Ersteres fügt drei Planungspunkte hinzu — Coroutine-Erzeugung, Join und
+  Rückschreiben.
+- Ist die rechte Seite kein Aufruf, enthält der Block mehrere Anweisungen, referenziert er `it`
+  (`it.id()` / `it.cancelled()` sind nur innerhalb von Blöcken definiert), oder ist es eine
+  Mehrfachzuweisung, wird er weiterhin als gewöhnliche Spawn-Prozedur behandelt.
+- Nur ein einzelnes explizites Ergebnis wird unterstützt; mehrere Ergebnisse in eine Struktur
+  packen.
+- Rückschreiben in Steuerflussarmen (Schleifen / `if` / `match`) wird noch nicht unterstützt
+  (geht über das Join-Set, ohne statischen Rückschreibpunkt).
+
+Die Gruppierung von Kanalparametern ist eine harte Regel: Eingabeparameter sind schreibgeschützt,
+während `ch <- v`, `<- ch` und `ch.close()` den Kanalzustand ändern, also muss ein solcher Kanal
+in die zweite Klammer (Ausgabeparameter); um einen Kanal über mehrere Aufgaben zu teilen, nutzt
+man ein modulprivates Global oder empfängt inline im Aufrufer. `no vet` meldet `inparmut`.
+
+Schreibe den Ausgabekanal als Ausgabeparameter (wie `ag-echo-into`), damit das Rückschreibziel
+von `co { ca = f(a) }` natürlich zum Ergebnistyp von `f` passt; die gewöhnliche Aufrufform (C)
+von `ca = f(a)` funktioniert ebenfalls — die farblose async-Inferenz entscheidet, ob es als
+Aufgabe läuft.
+
+#### ① Prozedur-Spawn: `co f(args)`
+
+`f` **darf kein Ergebnis deklarieren**. Ein Spawn hat keinen Platz dafür (`co` ist kein Wert),
+daher wird eine Funktion mit Rückgabewert bei `co` mit `c0retval` abgelehnt:
+
+```no
+worker = (n i64) (r i64) { r = n }   ; deklariert ein Ergebnis
 awy { co worker(1) }                  ; ✗ c0retval
 ```
 
-Das implizite `self` einer Methode zählt **nicht** als Rückgabewert — es ist der bei jeder Methode vorhandene Empfänger-Ausgabeparameter, dessen Zweck es ist,
-Aufrufe verkettbar zu machen, daher ist `co obj.flush()` völlig normal:
+Das implizite `self` einer Methode **zählt nicht**: Es ist der Empfänger-Ausgabeparameter, den
+jede Methode trägt, damit Aufrufe verkettet werden können, daher ist `co obj.flush()` ein
+gewöhnlicher Spawn:
 
 ```no
 queue {
     n i64
 }
-queue.flush = () {          ; implizit (self queue), keine weiteren Rückgaben
+queue.flush = () {          ; implizit (self queue), kein weiteres Ergebnis
     self.n = 0
 }
 awy { co q.flush() }        ; ✓
 ```
 
-Wenn du ein Ergebnis brauchst, verwende einen Kanal: Der Prozess sendet den Wert in den Kanal und ruft `close()` auf, der Aufrufer leert ihn außerhalb der Gruppe. Das ist keine Stilempfehlung,
-sondern eine Regel — das Ergebnis eines gespawnten Aufrufs ist erst nach dem Join der Gruppe lesbar, und der Lesepunkt liegt nicht am Join-Punkt;
-genau dafür gibt es `chan`.
+Wenn du den Wert brauchst, nutze einen Kanal: Die Prozedur sendet ihn und `close()`t, der
+Aufrufer leert den Kanal nach der Gruppe. Das ist eine Regel, keine Stilfrage — der Wert eines
+gespawnten Aufrufs ist erst nach dem Join der Gruppe lesbar, und der Leser sitzt nicht am
+Join-Punkt; `chan` ist genau die Übergabe dafür.
 
-#### ② Closure-spawn: `co { ... }`
+#### ② Closure-Spawn: `co { ... }`
 
-`co { ... }` übergibt einen Prozess direkt an eine Coroutine. **Freie Variablen im Block werden nach Wert eingefangen**
-(eine Momentaufnahme zum Zeitpunkt des Spawns, dieselbe Semantik wie die Deep-Copy der Argumente bei normalem Spawn):
+`co { ... }` übergibt einen Block als Prozedur an eine Coroutine. Die **freien Variablen des
+Blocks werden per Wert erfasst** (ein Schnappschuss beim Spawn, dieselbe Semantik wie die
+Tiefkopie eines Spawn-Arguments):
 
 ```no
 seed = 33
@@ -2022,59 +2107,285 @@ r = 0
 print(r.to-str())          ; => 33
 ```
 
-#### `co` ist kein Wert: nur als eigenständige Anweisung
+#### Coroutinen, Prozesse und Threads: `co` / `pr` / `th` (nur anonyme Formen)
 
-`co` liefert void und muss daher eine ganze Anweisung ausfüllen. Rechte Seite einer Zuweisung, Argumentposition, Rückgabeposition — überall
-`E_CO_NOT_STATEMENT` (`c0nostmt`):
+Derzeit sind **nur die anonymen Formen offen**; Aufgaben tauschen Ergebnisse oder Kontrolle
+ausschließlich über Kanäle aus:
+
+```no
+awy {
+    co work(ch)        ; Coroutine im selben Prozess: Ergebnis in den Kanal schreiben
+    co { ch <- 7 }     ; Inline-Coroutine
+    th work(ch)        ; OS-Thread im selben Prozess (pthread, gemeinsamer Speicher)
+}
+r = 0
+<- ch: { ok -> r = it }
+```
+
+| Schreibweise | Bedeutung |
+|---|---|
+| `co f(...)` / `co { ... }` | anonyme Coroutine, bestehende Funktion aufrufen / Code inline |
+| `pr f(...)` / `pr { ... }` | eigener Prozess, prozessübergreifende Bytes über `ipc`-Kanal |
+| `th f(...)` / `th { ... }` | echter OS-Thread (pthread), gemeinsamer Speicher, nativer Stack, `pthread_join` am Gruppenende |
+
+`th` ist symmetrisch zu `co`; nur die Ausführungsgrenze unterscheidet sich:
+
+- `th f(args)` führt eine **gewöhnliche Funktion** auf einem eigenen pthread aus (keine
+  `-async`-Monomorphisierung, keine Coroutine-Zustandsmaschine); `th { ... }` hebt den Block in
+  eine Prozedur ohne Argumente und startet einen Thread. Beide Formen starten nur **Prozeduren**
+  und erzeugen keinen Wert; ein Aufgerufener, der ein Ergebnis deklariert, wird mit `thretval`
+  abgelehnt, Ergebnisse laufen immer über Kanäle.
+- Wie `co` / `pr` ist `th` ein **kontextuelles Schlüsselwort in Anweisungsposition** (kein
+  lexikalisches Schlüsselwort), daher bleiben gewöhnliche Bezeichner wie `th = kk.kind` in
+  bestehendem Code unberührt; `th` außerhalb einer Gruppe meldet `thgrp1aa`, benanntes
+  `th <name> ...` meldet `thfrm1aa`, und alles andere als ein Aufruf oder ein Block nach `th`
+  meldet `thnotcal`.
+- Das Gruppenende `pthread_join`t alle `th`-Threads, bevor es weitergeht; Kanäle `chan[T]` sind
+  durch einen Spinlock pro Kanal geschützt (nur aktiv, wenn das Modul `th` nutzt; andere
+  Programme behalten ihr IR unverändert), und `co` und `th` können sich einen Kanal teilen.
+- 🔴 **Von `th` referenzierte externe Variablen müssen threadsichere Typen sein oder
+  schreibgeschützt**: sicher sind `atomic.word`, `sync.mutex` / `sync.rwlock` / `sync.cond`,
+  `chan[T]` (Übergabe oder Erfassung zeigt weiterhin auf denselben Synchronisationszustand).
+  Äußere Variablen, die `th { ... }` erfasst, werden an der Spawn-Grenze tiefkopiert; Zuweisungen
+  / Feld- oder Index-Schreibzugriffe / mutierende Methodenaufrufe auf andere Typen im Block melden
+  `thcapw01` (der Schreibzugriff landet nur in der thread-privaten Kopie, für den Eltern unsichtbar);
+  beschreibbare modulglobale Variablen unsicherer Typen melden `thcapg01` (OS-Threads teilen den
+  Modulspeicher und können sich überholen). Schreibgeschützte Verwendungen (schreibgeschützte
+  lokale Erfassung, Lesen eines konstanten Globals) sind erlaubt. Die Aufrufform `th f(...)`
+  prüft Modulvariablen-Referenzen im Ziel-Funktionsrumpf direkt, ohne
+  funktionsübergreifende Closure-Weitergabe (gleicher Umfang wie die Spawn-Ebenenprüfungen).
+- `#{timeout = <ms>}` und `it.id()` gelten auch für `th`: Die Deadline liegt im eigenen
+  TLS-Slot des Threads, und `it.cancelled()` liefert nach Ablauf `true`; `it.id()` teilt sich den
+  gruppenweiten 1-basierten Zähler mit `co` / `pr`.
+
+```no
+ch chan[i64] = with-cap(2)
+awy {
+    #{timeout = 40}
+    th {
+        ch <- it.id()
+    }
+}
+ch.close()
+```
+
+Vollständige End-to-End-Abdeckung siehe `tests/thread-basic.no`.
+
+- 🔴 **Spawn-Ebenen-Beschränkung**: Die drei Spawns sind innerhalb einer `awy`-Gruppe
+  gleichrangig, aber ein Spawn-Rumpf darf keine schwereren Ausführungsgrenzen ableiten — `co`
+  darf kein `th`, `pr` enthalten (`c0thnest` / `c0prnest`), `th` kein `pr` (`thprnest`). Der
+  Grund ist, dass das Warten am Gruppenende den umgebenden Ausführungskontext blockiert: `co`
+  läuft auf dem kooperativen Scheduler, ein `th`-`pthread_join` oder `pr`-`task-group.wait-all`
+  würde den Scheduler blockieren (und `fork` würde den Coroutine-Zustand kopieren); `th` ist ein
+  echter OS-Thread, nach dem `fork` eines Mehrthread-Prozesses bleibt im Kind nur der aufrufende
+  Thread, der Sperrzustand ist inkonsistent. Sowohl `co { ... }` / `th { ... }`-Blöcke als auch
+  Ziel-Funktionsrümpfe von `co f()` / `th f()` (samt innerer `awy`-Gruppe) unterliegen dem;
+  brauchst du eine schwerere Grenze, schreibe `th` / `pr` direkt in der `awy { ... }`-Gruppe
+  gleichrangig zu `co`.
+
+- 🔴 `co <Name> ...` ist **deaktiviert** (`c0nm1a1a`); die `coroutine(...)`-Konfigurationsstruktur
+  ist **entfernt** (die alte Schreibweise ist jetzt ein undefinierter Bezeichner). Ergebnisse und
+  Handles laufen über Kanäle.
+- **`#{timeout = <ms>}`**: Eine **Zeilenannotation** auf der Zeile über einer `co`-, `pr`- oder
+  `th`-Anweisung, die dieser einen Aufgabe eine Frist gibt (pro Spawn, gezählt ab ihrer eigenen
+  Spawn-Zeit; 0 / weggelassen = unbegrenzt). Nach Ablauf sieht die Aufgabe an ihrem eigenen
+  `it.cancelled()`-Prüfpunkt `true` und muss sich selbst beenden — **kooperativ**, nie präemptiv
+  und nie eine auf einem Kanal parkende Aufgabe weckend.
+
+  ```no
+  awy {
+      #{timeout = 5000}
+      co work(ch)
+
+      #{timeout = 500}
+      pr work-in-process(ep)
+  }
+  ```
+
+  Aufgaben prüfen im Rumpf mit **`it.cancelled()`** (`it` ist der Aufgabenkontext in der Gruppe,
+  dieselbe Ebene wie `it.id()`), äquivalent zu `async.cancelled()`; nach Ablauf liefert es `true`
+  und die Aufgabe beendet sich selbst. Der Compiler bricht nicht aktiv ab und weckt keine
+  parkenden Aufgaben. Bei `co` liegt die Deadline im Task-Handle, bei `pr` im eigenen
+  Prozess-Slot des Kindprozesses (nach `fork` hat der Eltern nur die pid), bei `th` im eigenen
+  TLS-Prozess-Slot des Threads; alle drei sind semantisch gleich.
+- 🔴 Die `pr`-Konfigurationsblöcke / -Templates (`pool = actor(...)`, `pr h { it.meta = ... }`,
+  `pr w pool { }`) sind zusammen mit `#{actor}` Methode-als-Nachricht zurückgetreten (`entgone1` /
+  `acform01`); der Handle-Typ `actor[T]` selbst wird nicht mehr geparst (`actgone1`). Für `pr`
+  bleiben nur die beiden obigen Formen. Der vollständige Kanon steht in
+  `docs/design/nolang-ipc-task.md`.
+- **`it.id()` ist nur in Blockform verfügbar**: Es ist „welche Aufgabe in der Gruppe", zur
+  Compile-Zeit zu einem Integer-Literal gefaltet (`pr` / `co` / `th` teilen einen 1-basierten
+  Zähler), daher nur im Rumpf von `pr { ... }` / `co { ... }` / `th { ... }` schreibbar. In eine
+  gewöhnliche Funktion extrahiert oder in der Gruppe ohne Block meldet es `acitid01` — eine
+  Funktion weiß nicht, von wo sie aufgerufen wird, also hat sie keine Nummer. Um die Nummer in
+  eine Funktion zu bringen, übergib sie als Argument:
+
+  ```no
+  print-task = (id i64) { print(id) }
+  awy {
+      co { print-task(1) }        ; ✓ die Nummer steht am Aufrufpunkt fest
+  }
+  ```
+
+  `it` ist kein reserviertes Wort (`it = 5` ist legal), und das `it` in einem match-Arm ist der
+  gematchte Wert — `it.id()` an diesen beiden Stellen ist ein gewöhnlicher Methodenaufruf und
+  unterliegt nicht dieser Beschränkung.
+- `co` / `th` müssen innerhalb einer `awy { ... }`-Gruppe stehen; außerhalb ist unzulässig
+  (`c0grp1aa` / `thgrp1aa`). `awy` ist die einzige Syntax, die eine Nebenläufigkeitsgruppe
+  einführt; Funktionsrümpfe, `if`-Arme und Schleifenrümpfe sind keine Gruppen.
+
+Das **Gruppenende wartet nur, es bricht nicht ab** (seit 2026-12-09):
+
+```no
+awy {
+    co work(ch)
+}
+⇒ __ag0 = run __co0-async()
+   __set-timeout(__ag0, 5000)   ; nur bei `#{timeout=5000}`: Deadline am Spawn-Punkt schreiben
+   awy __ag0                    ; warten, bis die Aufgabe wirklich fertig ist
+```
+
+Das frühere `cancel-on-leave` fügte `cancel` **vor** dem Await am Gruppenende ein und verwarf
+Aufgaben, die noch nicht dran waren (kompiliert, aber der Kanal blieb leer); es ist entfernt.
+Timeouts werden jetzt durch die `#{timeout=...}`-Zeilenannotation am Spawn-Punkt geschrieben, und
+Aufgaben prüfen kooperativ über `cancelled()`.
+
+Die `pr`-Deadline kann nicht auf der Elternseite liegen (dort ist nur die pid, und nach `fork`
+ist der Speicher getrennt): Das Lowering fügt `__set-current-timeout(ms)` nach `ipc.child-reset`
+im Kindzweig ein, gelesen vom eigenen `it.cancelled()` dieses Prozesses.
+
+**`pr` ist eine Anweisung, kein Ausdruck**: Es hat keinen Ergebnisplatz und darf nur in einer
+`awy { ... }`-Gruppe erscheinen; Kindprozesse werden vom Gruppenende-Lowering einheitlich mit
+`waitpid` geerntet, Handles entkommen nicht aus der Gruppe. Prozessübergreifende Kommunikation
+läuft über `ipc`-Endpunkte; es gibt keinen `actor.spawn`-artigen Handle-Wert mehr, der in einem
+Feld gespeichert werden kann.
+
+**`pr` muss außerdem eine direkte Anweisung der Gruppe sein**: Die pid-Tabelle der Gruppe und das
+`wait-all` am Gruppenende hängen an der Gruppe, und die Einheit der Expansion ist die Gruppe. Ein
+`pr` in einem Bedingungsblock oder Schleifenrumpf meldet `acnest01` — es wurde früher **still
+verworfen** (Prozess startete nicht, Programm lief weiter, Exit-Code blieb 0). Um Prozesse
+bedingt oder in einer Schleife zu starten, lege eine `awy { ... }` in diese Bedingung / Schleife:
+
+```no
+ready -> { awy { pr worker(ep) } }   ; ✓ die innere Gruppe hat eigene pid-Tabelle und Ernte
+
+awy { ready -> { pr worker(ep) } }   ; ✗ acnest01: keine direkte Anweisung der Gruppe
+```
+
+**`pr` existiert nur auf Zielen mit `fork(2)`**: Die erste Anweisung des Lowering-Produkts ist
+`process.process-fork()`, und weder Windows noch wasi hat `fork(2)`. Beim Bau für diese beiden
+Ziele meldet `pr` zur **Compile-Zeit** `eacpsx01` (an der Zeile, wo du `pr` geschrieben hast),
+statt später als Linker-Fehler `undefined symbol: fork` aufzutauchen. Windows hat ein
+Win32-Backend, wo `process.spawn` einspringen kann; wasi hat gar keine Prozesserzeugung, die
+Gruppe muss entfallen.
+
+**Für pid, Exit-Code oder Einzelpunkt-Kill nimm `std/process`**: Die `pr`-pid-Tabelle ist eine
+**gruppenlokale Variable**, und Benutzercode hat keinen Namen dafür (daher ist
+`task-group.wait-all` für `pr`-Nutzer unerreichbar). Handle-Level-Operationen startet man selbst:
+
+```no
+pid = process.spawn('sh -c "exit 3"')   ; pid holen (Windows-Variante derzeit immer -1)
+code = process.wait(pid)                ; Exit-Code
+ok = process.process-kill(pid, 15)      ; Einzelpunkt-Kill (POSIX kill(2))
+```
+
+Arbeitsteilung der beiden Spuren: `pr` startet „eine Gruppe von Nolang-Kindprozessen", die das
+Gruppenende einheitlich erntet und den schlechtesten Exit-Code zusammenfasst; `process.spawn`
+startet „ein externes Kommando", dessen Handle du selbst hältst — und du musst es selbst `wait`en,
+sonst bleibt ein Zombie. Ein per Signal getötetes Kind liefert von `wait` `128+signo` (die
+Shell-`$?`-Konvention: `SIG-KILL` ⇒ 137, `SIG-TERM` ⇒ 143), daher bedeutet `code == 0` nur
+„sauberer Exit"; ob der Kill selbst ankam, siehst du weiterhin am Rückgabewert von
+`process-kill`.
+
+
+**Warum `pr` kein lexikalisches Schlüsselwort ist**: `pr` wird in bestehendem Code auch als
+lokaler Variablenname verwendet (`pr = ...`, `pr []i64 = ...`) — als lexikalisches Schlüsselwort
+würde es sie alle auf einmal unkompilierbar machen. Wie `match` ist es ein **kontextuelles
+Schlüsselwort in Anweisungsposition**, mit noch engerer Schwelle: Nur wenn „am Anweisungsanfang
+auf `pr` ein `{` folgt, oder ein Bezeichner gefolgt von `(` / `.` / `{`", wird es als
+Prozess-Spawn geparst; eine Deklaration mit Typ-Präfix wie `pr i64 = 0` bleibt daher eine
+gewöhnliche Variablendeklaration.
+
+> Umbenennung 2026-12-10: Dieses Schlüsselwort hieß früher `ac` (ein Überbleibsel des
+> Actor-Modells). Nach dem Rücktritt des Actor-Modells startet es einen **Kindprozess**, daher
+> passt `pr` (process) zur Semantik; altes `ac ...` in bestehendem Code muss zu `pr ...` werden.
+
+Das vollständige Design (die vier Syntaxformen, `ipc`-Kanäle, Rücktrittsliste) steht in
+`docs/design/nolang-ipc-task.md`.
+
+#### `co` ist kein Wert: nur eigenständige Anweisung
+
+`co` erzeugt void, daher muss es eine ganze Anweisung ausfüllen. Rechte Seite einer Bindung,
+Argumentposition und Rückgabeposition werden alle mit `E_CO_NOT_STATEMENT` (`c0nostmt`)
+abgelehnt:
 
 ```no
 r = co produce(ch, 1)      ; ✗ c0nostmt
 print(co produce(ch, 1))   ; ✗ c0nostmt
 ```
 
-Außerdem darf auf `co` nur ein „Aufruf“ oder ein „Block“ folgen, andere Formen melden `E_CO_NOT_CALL` (`c0notcal`).
+Außerdem darf auf `co` / `th` nur ein Aufruf oder ein Block folgen; alles andere meldet
+`E_CO_NOT_CALL` (`c0notcal` / `thnotcal`); `th` an einer Nicht-Anweisungsposition meldet
+`thnostmt`.
 
-#### Farbloses async: automatische Monomorphisierung
+#### `co` (farbloses async)
 
-`co` ist farblos (colorless): Du schreibst den unmarkierten Funktionsnamen `produce`, der Compiler erzeugt automatisch die
-Variante `produce-async` und führt sie intern als markierte stapellose Coroutine aus. Schreibe das Suffix `-async` nicht von Hand in Anwendungscode.
+`co` ist farblose Syntax: Du schreibst den ungefärbten Namen `produce`, und der Compiler
+synthetisiert eine `produce-async`-Variante, die auf der darunterliegenden stapellosen
+Coroutine-Maschinerie läuft. Schreibe das `-async`-Suffix nicht von Hand.
 
 Regeln:
 
-- **Monomorphisierung**: `co produce(ch, 1)` erzeugt automatisch `produce-async` (Kopie des Rumpfes von `produce`, umbenannt). Wird `produce` auch synchron aufgerufen, koexistieren beide.
-- **Transitivität**: Enthält ein Prozess selbst `awy { co child(n) }`, wird auch er zu `-async` monomorphisiert, die asynchrone Markierung wandert die Aufrufkette hinauf.
-- **Barriere**: Anweisungen in der Gruppe, die kein `co` sind (normale Zuweisung, `print`, Schleifen, `if`, **Kanal lesen** …), warten zuerst auf alle laufenden Aufgaben. Datenabhängigkeiten innerhalb der Gruppe werden daher als „zuerst Kanal lesen, dann mit dem gelesenen Wert spawnen“ geschrieben — das Kanallesen ist selbst eine Barriere und besser lesbar als eine implizite Variablenabhängigkeit.
-- **Funktionskörper ist keine Coroutinengruppe**: Nur `awy { ... }` führt eine Gruppe ein. `co` im Funktionskörper, in `if`-Branches oder in Schleifenkörpern wird immer abgelehnt.
-- **Auch verworfene Ergebnisse warten**: `awy { co side(5) }` spawnt und awaitet trotzdem, es bleiben keine unerwarteten Aufgaben übrig.
+- **Monomorphisierung.** `co produce(ch, 1)` erzeugt `produce-async` (ein umbenannter Klon von
+  `produce`). Wird `produce` auch synchron aufgerufen, koexistieren beide Varianten.
+- **Transitivität.** Enthält eine Prozedur selbst `awy { co child(n) }`, wird auch sie in
+  `-async` monomorphisiert; die Färbung pflanzt sich die Aufrufkette hinauf fort.
+- **Barrieren.** Anweisungen in der Gruppe, die kein `co` sind (gewöhnliche Zuweisungen, `print`,
+  Schleifen, `if`, **Kanal-Lesen**, ...), warten zuerst auf alle laufenden Aufgaben.
+  Datenabhängigkeiten in der Gruppe schreibt man daher als „zuerst den Kanal lesen, dann mit dem
+  gelesenen Wert spawnen" — ein Kanal-Lesen ist selbst eine Barriere und lesbarer als eine
+  implizite Variablenabhängigkeit.
+- **Ein Funktionsrumpf ist keine Coroutinengruppe.** Nur `awy { ... }` führt eine Gruppe ein.
+  `co` in Funktionsrümpfen, `if`-Zweigen und Schleifenrümpfen wird abgelehnt.
+- **Verworfene Ergebnisse warten trotzdem.** `awy { co side(5) }` spawnt und awaitt weiterhin und
+  lässt keine unerwartete Aufgabe zurück.
 
-#### Scheduling-Modell: echtes Suspendieren
+#### Planungsmodell: echtes Suspendieren
 
-Der `-async`-Klon läuft nicht „in einem Stück durch und meldet dann“, sondern ist eine **fortsetzbare Zustandsmaschine**: Lokale Variablen wandern in einen Heap-Frame, der an `%task.frame` hängt,
-jeder Suspendierungspunkt wird zum Terminator des Blocks (Zustandsnummer in den Frame schreiben und zurückkehren),
-der Funktionsbeginn wird zu einer Kette von Zustandsvergleichen (`__state == k` ⇒ direkt zum k-ten Fortsetzungspunkt springen).
+Ein `-async`-Klon „läuft nicht in einem Zug durch und meldet zurück", sondern ist eine
+**wiederaufnehmbare Zustandsmaschine**: Lokale wandern in einen Heap-Rahmen, der an
+`%task.frame` hängt, jeder Suspendierungspunkt wird zum Terminator seines Blocks (Zustandsnummer
+in den Rahmen schreiben und zurückkehren), und der Funktionseingang wird zu einer
+Zustandsvergleichskette (`__state == k` ⇒ direkt zum k-ten Wiederaufnahmepunkt springen).
 
-Daher **suspendieren** diese drei Stellen, statt zu blockieren:
+Daher **suspendieren** drei Stellen, statt zu blockieren:
 
-| Suspendierungspunkt | Fortsetzungsbedingung 
+| Suspendierungspunkt | Wiederaufnahmebedingung |
 |---|---|
-| `async-yield()` | reiht sich selbst hinten in die Queue ein und wartet, bis es vorne steht 
-| `awy` eines noch unfertigen Unterauftrags | wird bei Fertigstellung des Unterauftrags geweckt (in der Kette `%task.waiters` registriert, ein Wecken weckt die ganze Kette) 
-| leerer Kanalempfang (`v <- ch:` / `<- ch:`) | `send` / `close` nimmt die ganze Wait-Kette herab und reiht sie einzeln wieder ein 
+| `async-yield()` | sich selbst wieder ans Ende einreihen, warten bis man an den Kopf kommt |
+| `awy` auf eine noch nicht fertige Kindaufgabe | beim Abschluss des Kindes wecken (registriert an der `%task.waiters`-Kette, die ganze Kette auf einmal wecken) |
+| leerer Kanal-Empfang (`v <- ch:` / `<- ch:`) | `send` / `close` löst die ganze Wartekette ab und reiht jeden einzeln wieder ein |
 
-Das Scheduling ist single-threaded, kooperativ mit FIFO-Ready-Queue, daher ist die **Reihenfolge vollständig vorhersagbar**, ohne sleeps:
-Zwei Aufgaben, die jeweils einmal abgeben, ergeben stets `a1 b1 a2 b2` (`tests/coro-yield.no` nagelt die Ereigniscodes fest).
-Ein geweckter Wartender **bedeutet nicht, dass er einen Wert bekommt** — ein `send` fügt nur ein Element hinzu, kann aber mehrere Wartende wecken,
-daher ist der Fortsetzungspunkt einer Channel-Operation der Park-Block selbst: Er prüft die Lesbarkeit erneut und entscheidet dann, ob er nimmt oder weiter wartet.
+Die Planung ist einthreadig kooperativ mit FIFO-Bereitschaftsqueue, daher ist **die Reihenfolge
+vollständig assertionstauglich**, ohne Schlafen: Zwei Aufgaben, die je einmal nachgeben, ergeben
+immer `a1 b1 a2 b2` (`tests/coro-yield.no` nagelt die Ereigniscodes fest). Ein geweckter
+Wartender **ist nicht gleichbedeutend mit einem erhaltenen Wert** — ein `send` fügt nur ein
+Element hinzu, kann aber mehrere Wartende wecken, daher ist der Wiederaufnahmepunkt eines Kanals
+der Park-Block selbst, der die Lesbarkeit neu prüft und dann entscheidet, ob er nimmt oder
+weiter wartet.
 
-> Deadlocks sind erkennbar: Ist die Ready-Queue leer und der Zielauftrag noch unfertig ⇒ gibt die Laufzeit
-> `nolang: deadlock: …` auf stderr aus und bricht ab. Das ist ehrlicher als „einen Nullwert zurückzugeben, den niemand gesendet hat“.
+> Deadlock ist erkennbar: Bereitschaftsqueue leer, während eine Zielaufgabe noch nicht fertig ist
+> ⇒ die Laufzeit druckt `nolang: deadlock: …` nach stderr und bricht ab. Das ist weit ehrlicher
+> als „einen Nullwert zurückgeben, den niemand gesendet hat".
 
-> **Low-Level-Lowering** (keine Benutzersyntax): Jedes `co` wird zu `OpRun`, am Gruppenende wird für jede Aufgabe `OpAwait` eingefügt;
-> `KRun` / `KAwait` / `OpRun` / `OpAwait` existieren nur in HIR/MIR. Die Coroutinen-Transformation führt MIRs
-> `PlanCoroutines` nach `Analyze` durch (`src/mir/coro.go`).
+> **Unterliegendes Lowering** (nicht Benutzersyntax): Jedes `co` wird zu `OpRun`, und das
+> Gruppenende fügt für jede Aufgabe `OpAwait` ein; `KRun` / `KAwait` / `OpRun` / `OpAwait`
+> existieren nur in HIR/MIR. Die Coroutine-Transformation erledigt MIRs `PlanCoroutines` nach
+> `Analyze` (`src/mir/coro.go`).
 
-Abbruch: `cancelled()` ermöglicht eine kooperative Selbstprüfung innerhalb einer Coroutine-Funktion; `cancel(h)` ist eine Low-Level-Handle-Operation,
-die neue Syntax stellt kein Task-Handle bereit, Anwendungscode verwendet sie nicht.
+Abbruch: `cancelled()` kann innerhalb einer Coroutine-Funktion als kooperative Selbstprüfung
+dienen; `cancel(h)` ist eine Low-Level-Handle-Operation — die neue Syntax legt keine Task-Handles
+offen, und Anwendungscode nutzt sie nicht.
 
 ### Mehrfachzuweisung
 

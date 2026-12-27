@@ -2333,27 +2333,17 @@ h2m-struct-resolve = (c h2m-ctx, t ast) {
                 ; 切片 6 ②：字段型别不支持的 mark 带上「所属结构体名.字段名」与型别节点 kind，
                 ;   使模块级日志从 ":K" 升级为 "Struct.field:K"（K=型别节点码，slice 字段即 62）。
                 {
-                    snm-opt = c.stn[i]: {
+                    snm = c.stn[i]: {
                         ok -> it
 
                         -> ''
-                    }
-                    snm-opt: {
-                        ok -> snm = it
-
-                        ->
                     }
                 }
                 {
-                    fldn-opt = c.stfldn[off + j]: {
+                    fldn = c.stfldn[off + j]: {
                         ok -> it
 
                         -> ''
-                    }
-                    fldn-opt: {
-                        ok -> fldn = it
-
-                        ->
                     }
                 }
                 c.cur-fn = snm - '.' - fldn
@@ -2396,27 +2386,17 @@ h2m-struct-resolve-range = (c h2m-ctx, t ast, from i64, to i64) {
                 ; 切片 6 ②：字段型别不支持的 mark 带上「所属结构体名.字段名」与型别节点 kind，
                 ;   使模块级日志从 ":K" 升级为 "Struct.field:K"（K=型别节点码，slice 字段即 62）。
                 {
-                    snm-opt2 = c.stn[i]: {
+                    snm = c.stn[i]: {
                         ok -> it
 
                         -> ''
-                    }
-                    snm-opt2: {
-                        ok -> snm = it
-
-                        ->
                     }
                 }
                 {
-                    fldn-opt2 = c.stfldn[off + j]: {
+                    fldn = c.stfldn[off + j]: {
                         ok -> it
 
                         -> ''
-                    }
-                    fldn-opt2: {
-                        ok -> fldn = it
-
-                        ->
                     }
                 }
                 c.cur-fn = snm - '.' - fldn
@@ -2612,7 +2592,7 @@ h2m-smv-ty = (t ast, sg h2m-sigs, l h2m-lst, agg h2m-ctx, n i64) (ty i64) {
             (j < arms && ok == 1) {
 
                 #{overflow=wrap}
-                hb = d.hbase + 13 * j
+                hb = d.hbase + 14 * j
                 bn = ast.aux-at(t, hb + 11)
 
                 ; s131：`_` 丟棄臂跳過——型別由其餘產值臂決定（② 让 `str` 主體的槽型別不再回退 I64）
@@ -4402,7 +4382,7 @@ h2m-lift-opt-consumers = (t ast, sg h2m-sigs, l h2m-lst, agg h2m-ctx, n i64) {
                             var-arm-185 = 0
                             aj185 = 0
                             (aj185 < d.hcount) {
-                                hb185 = d.hbase + 13 * aj185
+                                hb185 = d.hbase + 14 * aj185
                                 bvx185 = ast.aux-at(t, hb185 + 1)
                                 dotv185 = ast.aux-at(t, hb185 + 5)
                                 cn185 = ast.aux-at(t, hb185 + 10)
@@ -4439,7 +4419,7 @@ h2m-lift-opt-consumers = (t ast, sg h2m-sigs, l h2m-lst, agg h2m-ctx, n i64) {
         d.kind == asp.K-SURFACE-MATCH -> {
             jj185 = 0
             (jj185 < d.hcount) {
-                ahb185 = d.hbase + 13 * jj185
+                ahb185 = d.hbase + 14 * jj185
                 ac185 = ast.aux-at(t, ahb185 + 10)
                 ab185 = ast.aux-at(t, ahb185 + 11)
                 ac185 > 0 -> h2m-lift-opt-consumers(t, sg, l, agg, ac185)
@@ -4468,7 +4448,7 @@ h2m-scan-arms = (t ast, sg h2m-sigs, l h2m-lst, agg h2m-ctx, n i64) (flow i64) {
         (j < d.hcount) {
 
             #{overflow=wrap}
-            hb = d.hbase + 13 * j
+            hb = d.hbase + 14 * j
             cn = ast.aux-at(t, hb + 10)
             bn = ast.aux-at(t, hb + 11)
             cf = 0
@@ -9100,7 +9080,7 @@ h2m-subtree-uses-it = (t ast, n i64) (u i64) {
                 arms = d.hcount
                 j = 0
                 (j < arms && u == 0) {
-                    hb = d.hbase + 13 * j
+                    hb = d.hbase + 14 * j
                     cn = ast.aux-at(t, hb + 10)
                     bn = ast.aux-at(t, hb + 11)
                     u = h2m-subtree-uses-it(t, cn)
@@ -9611,7 +9591,7 @@ h2m-lower-surface = (t ast, c h2m-ctx, sg h2m-sigs, n i64, snm str) (r i64) {
                     (aj < arms) {
 
                         #{overflow=wrap}
-                        ahb = d.hbase + 13 * aj
+                        ahb = d.hbase + 14 * aj
                         abvx = ast.aux-at(t, ahb + 1)
                         adotv = ast.aux-at(t, ahb + 5)
                         acn = ast.aux-at(t, ahb + 10)
@@ -9689,7 +9669,7 @@ h2m-lower-surface = (t ast, c h2m-ctx, sg h2m-sigs, n i64, snm str) (r i64) {
         (j < arms && bad == 0) {
 
             #{overflow=wrap}
-            hb = d.hbase + 13 * j
+            hb = d.hbase + 14 * j
             cn = ast.aux-at(t, hb + 10)
             bn = ast.aux-at(t, hb + 11)
             wi = ast.aux-at(t, hb + 4)
@@ -9859,7 +9839,7 @@ h2m-lower-surface = (t ast, c h2m-ctx, sg h2m-sigs, n i64, snm str) (r i64) {
             (j < arms && stop == 0) {
 
                 #{overflow=wrap}
-                hb = d.hbase + 13 * j
+                hb = d.hbase + 14 * j
                 cn = ast.aux-at(t, hb + 10)
                 bn = ast.aux-at(t, hb + 11)
                 wi = ast.aux-at(t, hb + 4)

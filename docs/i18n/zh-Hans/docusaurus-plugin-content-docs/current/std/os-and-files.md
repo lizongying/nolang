@@ -25,6 +25,7 @@ pid = os.get-pid()
 ; 系统资讯
 name = os.host-name()
 arch = os.get-arch()
+cpus = os.num-cpu(); 获取在线 CPU 核数
 msg = os.strerror(errnum)
 errno = os.get-errno()
 

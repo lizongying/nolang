@@ -29,5 +29,7 @@ Nolang 표준 라이브러리(`src/std/`)는 80개 이상의 모듈을 포함하
 - [아카이브](archives)
 - [암호학과 해시](crypto)
 - [데이터 교환](data-exchange)
+- [스레드 동기화](sync)
+- [원자적 연산](atomic)
 - [기타](others)
 - [모듈 개요](module-overview)

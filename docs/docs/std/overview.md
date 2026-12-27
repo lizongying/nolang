@@ -29,5 +29,7 @@ Nolang 標準庫（`src/std/`）包含 80+ 個模組，涵蓋格式化、數學�
 - [歸檔](archives)
 - [密碼學與雜湊](crypto)
 - [資料交換](data-exchange)
+- [執行緒同步](sync)
+- [原子操作](atomic)
 - [其他](others)
 - [模組一覽](module-overview)

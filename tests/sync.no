@@ -4,7 +4,9 @@
 ;
 ; 覆盖：mutex 基本语义 / try-lock / 8 线程互斥计数 / 块捕获共享；
 ;       cond 等待与唤醒（signal / broadcast）；
-;       rwlock 基本语义 / 多读者并行 / 写者排他 / 写者优先。
+;       rwlock 基本语义 / 多读者并行 / 写者排他 / 写者优先；
+;       semaphore 许可计数 / 阻塞唤醒 / 并发上限；
+;       once 单次执行 / 并发只执行一次且等待完成。
 
 # test/runner
 # std/sync
@@ -179,6 +181,55 @@ t-cond-broadcast = () {
     runner.eq(atomic.load(done), 2, 'cond: broadcast wakes both waiters')
 }
 
+; ⑥b cond signal：只唤醒一个等待者，再次 signal 才唤醒另一个
+signal-worker = (m sync.mutex, c sync.cond, ready atomic.word, go atomic.word, done atomic.word) {
+    m.lock()
+    _ = atomic.add(ready, 1)
+    (atomic.load(go) == 0) {
+        c.wait(m)
+    }
+    m.unlock()
+    _ = atomic.add(done, 1)
+}
+
+t-cond-signal-one = () {
+    m = sync.new-mutex()
+    c = sync.new-cond()
+    ready = atomic.new(0)
+    go = atomic.new(0)
+    done = atomic.new(0)
+    awy {
+        th signal-worker(m, c, ready, go, done)
+        th signal-worker(m, c, ready, go, done)
+        th {
+            !! {
+                atomic.load(ready) >= 2 -> break
+                sleep-us(50)
+            }
+            m.lock()
+            atomic.store(go, 1)
+            c.signal()
+            m.unlock()
+            i <- [0..20000): {
+                atomic.load(done) >= 1 -> break
+                sleep-us(100)
+            }
+            runner.eq(atomic.load(done), 1, 'cond: signal wakes exactly one waiter')
+            sleep-us(5000)
+            runner.eq(atomic.load(done), 1, 'cond: second waiter stays blocked')
+            m.lock()
+            c.signal()
+            m.unlock()
+            j <- [0..20000): {
+                atomic.load(done) >= 2 -> break
+                sleep-us(100)
+            }
+            runner.eq(atomic.load(done), 2, 'cond: second signal wakes remaining waiter')
+        }
+    }
+    runner.eq(atomic.load(done), 2, 'cond: both waiters eventually woken')
+}
+
 ; ⑦ rwlock 单线程基本语义
 t-rwlock-basic = () {
     rw = sync.new-rwlock()
@@ -315,16 +366,146 @@ t-rwlock-writer-priority = () {
     runner.eq(atomic.load(wrote), 1, 'rwlock: writer acquires after readers drain')
 }
 
+; ⑧ semaphore：许可计数、耗尽失败、归还恢复
+t-semaphore-basic = () {
+    sem = sync.new-semaphore(2)
+    runner.eq(sem.count(), 2, 'semaphore: initial count')
+    ok1 = sem.try-acquire()
+    runner.is-true(ok1, 'semaphore: first try-acquire succeeds')
+    ok2 = sem.try-acquire()
+    runner.is-true(ok2, 'semaphore: second try-acquire succeeds')
+    ok3 = sem.try-acquire()
+    runner.is-false(ok3, 'semaphore: try-acquire fails when exhausted')
+    runner.eq(sem.count(), 0, 'semaphore: count zero when exhausted')
+    sem.release()
+    runner.eq(sem.count(), 1, 'semaphore: release increments count')
+    sem.acquire()
+    runner.eq(sem.count(), 0, 'semaphore: acquire decrements count')
+    sem.release()
+    sem.release()
+    runner.eq(sem.count(), 2, 'semaphore: all permits restored')
+    s0 = sync.new-semaphore(-3)
+    runner.eq(s0.count(), 0, 'semaphore: negative initial count clamps to zero')
+    ok4 = s0.try-acquire()
+    runner.is-false(ok4, 'semaphore: zero-permit try-acquire fails')
+}
+
+; ⑨ semaphore 阻塞唤醒：许可被占满后 acquire 阻塞，release 后继续
+sem-blocked-worker = (sem sync.semaphore, done atomic.word) {
+    sem.acquire()
+    atomic.store(done, 1)
+    sem.release()
+}
+
+t-semaphore-blocks = () {
+    sem = sync.new-semaphore(1)
+    sem.acquire()
+    done = atomic.new(0)
+    awy {
+        th sem-blocked-worker(sem, done)
+        th {
+            sleep-us(5000)
+            sem.release()
+        }
+    }
+    runner.eq(atomic.load(done), 1, 'semaphore: blocked acquire proceeds after release')
+    runner.eq(sem.count(), 1, 'semaphore: permit returned after worker finishes')
+}
+
+; ⑩ semaphore 并发上限：8 线程争 2 个许可，峰值恰好为 2
+sem-limit-worker = (sem sync.semaphore, act atomic.word, pk atomic.word) {
+    sem.acquire()
+    cur = atomic.add(act, 1)
+    cur1 = add(cur, 1)
+    !! {
+        p = atomic.load(pk)
+        cur1 <= p -> break
+        ok = atomic.compare-exchange(pk, p, cur1)
+        ok -> break
+    }
+    sleep-us(5000)
+    _ = atomic.sub(act, 1)
+    sem.release()
+}
+
+t-semaphore-limit = () {
+    sem = sync.new-semaphore(2)
+    act = atomic.new(0)
+    pk = atomic.new(0)
+    awy {
+        8 * {
+            th sem-limit-worker(sem, act, pk)
+        }
+    }
+    runner.eq(atomic.load(pk), 2, 'semaphore: at most 2 concurrent holders')
+    runner.eq(atomic.load(act), 0, 'semaphore: active count back to zero')
+    runner.eq(sem.count(), 2, 'semaphore: all permits returned after contention')
+}
+
+; ⑪ once 单线程：首次 do 执行回调，之后跳过
+ONCE_SINGLE_RUNS = atomic.new(0)
+
+once-single-cb = () {
+    _ = atomic.add(ONCE_SINGLE_RUNS, 1)
+}
+
+t-once-single = () {
+    o = sync.new-once()
+    runner.is-false(o.is-done(), 'once: initially not done')
+    ran1 = o.do(once-single-cb)
+    runner.is-true(ran1, 'once: first do runs callback')
+    ran2 = o.do(once-single-cb)
+    runner.is-false(ran2, 'once: second do skips callback')
+    runner.eq(atomic.load(ONCE_SINGLE_RUNS), 1, 'once: callback executed once')
+    runner.is-true(o.is-done(), 'once: is-done after first do')
+}
+
+; ⑫ once 并发：8 线程只执行一次，且所有调用者等初始化完成后才返回
+ONCE_RUNS = atomic.new(0)
+ONCE_READY = atomic.new(0)
+ONCE_EARLY = atomic.new(0)
+
+once-init = () {
+    _ = atomic.add(ONCE_RUNS, 1)
+    sleep-us(1000)
+    atomic.store(ONCE_READY, 1)
+}
+
+once-worker = (o sync.once) {
+    o.do(once-init)
+    atomic.load(ONCE_READY) == 0 -> {
+        _ = atomic.add(ONCE_EARLY, 1)
+    }
+}
+
+t-once-concurrent = () {
+    o = sync.new-once()
+    awy {
+        8 * {
+            th once-worker(o)
+        }
+    }
+    runner.eq(atomic.load(ONCE_RUNS), 1, 'once: callback runs once across 8 threads')
+    runner.eq(atomic.load(ONCE_EARLY), 0, 'once: do returns only after init completed')
+    runner.is-true(o.is-done(), 'once: is-done true after concurrent do')
+}
+
 t-mutex-basic()
 t-mutex-exclusion()
 t-mutex-block-capture()
 t-mutex-try-threads()
 t-cond-wait-signal()
 t-cond-broadcast()
+t-cond-signal-one()
 t-rwlock-basic()
 t-rwlock-readers-share()
 t-rwlock-writer-excludes()
 t-rwlock-writer-priority()
+t-semaphore-basic()
+t-semaphore-blocks()
+t-semaphore-limit()
+t-once-single()
+t-once-concurrent()
 
 runner.summary()
 fails = runner.failed-count()

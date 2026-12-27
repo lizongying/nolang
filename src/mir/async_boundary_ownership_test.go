@@ -2,6 +2,7 @@ package mir
 
 import (
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -261,13 +262,21 @@ main = () {
 	if !strings.Contains(ir, "@nolang_rc_alloc(i64 88)") && !strings.Contains(ir, "@malloc(i64 88)") {
 		t.Errorf("task allocation is not sized for the 12-field %%task (want an 80-byte request)")
 	}
-	for _, bad := range []string{"@malloc(i64 24)", "@nolang_rc_alloc(i64 24)", "@malloc(i64 32)", "@nolang_rc_alloc(i64 32)", "@malloc(i64 48)", "@nolang_rc_alloc(i64 48)", "@malloc(i64 72)", "@nolang_rc_alloc(i64 72)"} {
-		if strings.Contains(ir, bad) {
-			t.Errorf("task allocation is smaller than %%task (%s)", bad)
+	// Scope the "too small" check to task allocations specifically: other
+	// runtime control blocks (e.g. the 72-byte %chancb with its bounded flag)
+	// legitimately allocate 72 bytes from @nolang_rc_alloc in the same module.
+	taskAlloc := regexp.MustCompile(`%arun\.task\.\d+ = call i8\* @nolang_rc_alloc\(i64 (\d+)\)`)
+	for _, m := range taskAlloc.FindAllStringSubmatch(ir, -1) {
+		size, err := strconv.Atoi(m[1])
+		if err != nil {
+			t.Fatalf("parse task allocation size %q: %v", m[1], err)
+		}
+		if size < 88 {
+			t.Errorf("task allocation (%d bytes) is smaller than 12-field %%task (88 bytes)", size)
 		}
 	}
 	for _, want := range []string{
-		"define void @nolang_async_wait(i8* %waited)",
+		"define i1 @nolang_async_wait(i8* %waited)",
 		"define void @nolang_async_done(i8* %task)",
 		"i32 0, i32 4",
 		"i32 0, i32 7",

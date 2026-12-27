@@ -29,5 +29,7 @@ sidebar_position: 3
 - [Архивы](archives)
 - [Криптография и хэширование](crypto)
 - [Обмен данными](data-exchange)
+- [Синхронизация потоков](sync)
+- [Атомарные операции](atomic)
 - [Прочее](others)
 - [Обзор модулей](module-overview)

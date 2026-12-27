@@ -31,5 +31,7 @@ Usage: `# std/xxx` (core modules require no import).
 - [Data Exchange](data-exchange)
 - [Async](async)
 - [Global](global)
+- [Thread Synchronization](sync)
+- [Atomic Operations](atomic)
 - [Others](others)
 - [Module Overview](module-overview)

@@ -13624,22 +13624,29 @@ var lhsInferredBuiltins = map[string]bool{
 	"with-len":     true,
 	"with-cap":     true,
 	"with-len-cap": true,
+	"with-bound":   true,
 }
 
 // isLHSInferredBuiltinCall checks whether expr is a call to a builtin
 // whose type is inferred from the assignment LHS (with-len, with-cap,
-// with-len-cap). Returns the function name if true, "" otherwise.
+// with-len-cap, with-bound, chan.try-recv, chan.recv-timeout). Returns the
+// function name if true, "" otherwise.
 func isLHSInferredBuiltinCall(expr parser.Expression) string {
 	call, ok := expr.(*parser.CallExpression)
 	if !ok {
 		return ""
 	}
-	ident, ok := call.Function.(*parser.Identifier)
-	if !ok {
-		return ""
-	}
-	if lhsInferredBuiltins[ident.Value] {
-		return ident.Value
+	switch fn := call.Function.(type) {
+	case *parser.Identifier:
+		if lhsInferredBuiltins[fn.Value] {
+			return fn.Value
+		}
+	case *parser.DotExpression:
+		// chan.try-recv() / chan.recv-timeout(ms) return ?T whose element type
+		// comes from the assignment LHS, same contract as with-cap.
+		if fn.Property == "try-recv" || fn.Property == "recv-timeout" {
+			return fn.Property
+		}
 	}
 	return ""
 }

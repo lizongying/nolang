@@ -125,6 +125,10 @@ ELLIPSIS3 = 92
 ; 排在最後：已有編號一個都不動，自舉編譯器與 Go 側的差分靠這條紀律。
 PR = 93
 
+; `??` —— option 兜底（nil + err）运算符。追加在锚点之后，与 Go 侧
+; lexer/token.go 的 QUESTION_QUESTION 同序（编号只作锚点，dump 不读）。
+QUESTION-QUESTION = 94
+
 ; str-eq：逐位元組比較
 ...
 
@@ -350,6 +354,8 @@ name = (c i64) (r str) {
         AT -> 'AT'
 
         QUESTION -> 'QUESTION'
+
+        QUESTION-QUESTION -> 'QUESTION_QUESTION'
 
         TILDE -> 'TILDE'
 

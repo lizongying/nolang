@@ -29,5 +29,7 @@ Nolang 标准库（`src/std/`）包含 80+ 个模组，涵盖格式化、数学�
 - [归档](archives)
 - [密码学与杂凑](crypto)
 - [资料交换](data-exchange)
+- [线程同步](sync)
+- [原子操作](atomic)
 - [其他](others)
 - [模组一览](module-overview)

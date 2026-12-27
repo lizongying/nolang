@@ -29,5 +29,7 @@ Uso: `# std/xxx` (los módulos principales no requieren importación).
 - [Archivos comprimidos](archives)
 - [Criptografía y hash](crypto)
 - [Intercambio de datos](data-exchange)
+- [Sincronización de hilos](sync)
+- [Operaciones atómicas](atomic)
 - [Otros](others)
 - [Resumen de módulos](module-overview)

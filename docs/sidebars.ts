@@ -45,6 +45,8 @@ const sidebars: SidebarsConfig = {
         "std/crypto",
         "std/data-exchange",
         "std/async",
+        "std/sync",
+        "std/atomic",
         "std/global",
         "std/others",
         "std/module-overview",

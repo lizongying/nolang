@@ -29,5 +29,7 @@ Utilisation : `# std/xxx` (les modules centraux ne nécessitent aucun import).
 - [Archives](archives)
 - [Cryptographie et hachage](crypto)
 - [Échange de données](data-exchange)
+- [Synchronisation de threads](sync)
+- [Opérations atomiques](atomic)
 - [Autres](others)
 - [Aperçu des modules](module-overview)

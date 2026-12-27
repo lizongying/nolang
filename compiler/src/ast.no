@@ -266,6 +266,28 @@ kid-add = (t ast, i i64, c i64) {
     ast.nd-put(t, i, d)
 }
 
+; 改写节点 i 的第 ord 个子节点（0 起；ord < nkid）。用于降糖把表达式槽
+;   替换成合成节点（如组内 `it.id()` → 序数字面量）。
+; t: 輸入
+; i: 索引
+; ord: 子節點序號
+; c: 新的子節點索引
+set-kid = (t ast, i i64, ord i64, c i64) {
+    d = ast.nd-at(t, i)
+    ord < 0 -> return
+    ord >= d.nkid -> return
+
+    #{overflow=wrap}
+    pos = d.kid0 + ord
+    pos < 0 -> return
+    pos >= t.kids.len() -> return
+    t.kids[pos]: {
+        ok -> it = c
+
+        -> _
+    }
+}
+
 ; 第 slot 個 KIDS 指令的元素數（slot 從 0 起）
 ; t: 輸入
 ; i: 索引
@@ -1833,7 +1855,7 @@ signature = (t ast, o sb, d nd, depth i64) {
 ;   taggedEnumField: 2 個 aux 值 / 元素
 ;       aux[hbase + 2j]     = name 的 str id
 ;       aux[hbase + 2j + 1] = Type 節點索引（0 = 無 Type，-1 = 元素本身為 nil）
-;   matchArm:        13 個 aux 值 / 臂（0..12，槽 12 = multiOption；見下方 s66 註解）
+;   matchArm:        14 個 aux 值 / 臂（0..13，槽 12 = multiOption、槽 13 = skipIt；見下方 s66 註解）
 ; t: 輸入
 ; o: 輸入
 ; d: 輸入
@@ -1846,7 +1868,7 @@ helper = (t ast, o sb, d nd, hname str, base i64, depth i64) {
     ;   （dump.go:876-877 明言：非 Node、無 dumpNode case、只經 SurfaceMatch 的
     ;   HELPER 到達）⇒ 資料全部走 aux，不佔 kid 區。
     ;   ⚠️ 元素寬度 **13**（taggedEnumField 是 2；s145 把 multiOption 加在槽 12）：
-    ;      4 個字串 + 7 個 bool/字串 + 2 個節點索引；跨步見 `hb = d.hbase + 13 * j`。
+    ;      4 個字串 + 7 個 bool/字串 + 2 個節點索引；跨步見 `hb = d.hbase + 14 * j`。
     ;      因只有 SurfaceMatch 用 matchArm，按 hname 分派不會與 2-值編碼衝突；
     ;      HELPER 是 SurfaceMatch 的最後一條指令，故「cur += hcount」的過度前進
     ;      不影響任何後續輸出（無需改動 hcount/hbase 預掃）。
@@ -1864,7 +1886,7 @@ helper = (t ast, o sb, d nd, hname str, base i64, depth i64) {
             (j < d.hcount) {
 
                 #{overflow=wrap}
-                hb = d.hbase + 13 * j; s145：寬 13（槽 12=multiOption）
+                hb = d.hbase + 14 * j; s185：寬 14（槽 12=multiOption、槽 13=skipIt）
 
                 mbind = ast.str-at(t, ast.aux-at(t, hb))
 
@@ -1909,6 +1931,9 @@ helper = (t ast, o sb, d nd, hname str, base i64, depth i64) {
                 #{overflow=wrap}
                 mmulti = ast.str-at(t, ast.aux-at(t, hb + 12))
 
+                #{overflow=wrap}
+                mskip = ast.str-at(t, ast.aux-at(t, hb + 13))
+
                 ast.indent(o, depth + 1)
                 o.push('MatchArm{')
                 mfirst = 1
@@ -1952,6 +1977,12 @@ helper = (t ast, o sb, d nd, hname str, base i64, depth i64) {
                     mfirst == 0 -> o.push(', ')
                     o.push('typeBinding: ')
                     o.push(mtbnd)
+                    mfirst = 0
+                }
+                mskip.len-bytes() > 0 -> {
+                    mfirst == 0 -> o.push(', ')
+                    o.push('skipIt: ')
+                    o.push(mskip)
                     mfirst = 0
                 }
                 mvctx.len-bytes() > 0 -> {

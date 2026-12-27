@@ -1,6 +1,6 @@
 # Nolang 自舉（Self-Hosting）技術方案：`compiler` 子項目
 
-> **文檔定位**：前向設計（§0–§4／§7–§11）＋ as-built 實施日誌的活文檔。**最新一輪為 §176**：`xmicjezl`（整數溢出標注提示）首輪實作——`ps-ovf-*` 走查＋首次綁定抑制狀態表＋內建回傳型別補斷＋點呼叫來源表；L3 FIXED 13／REGRESSED **0**、DIFF-vs-ctl 89→**76**（xmicjezl 站點 ctl=151／SUT=105、交集 90）、self-parse 16 模組逐位元相同、180 矩陣 SAME、L1／L2 PASS、smoke SAME。**§175**：6kryrbsq 收官——格式串 spec 尾綴型別字元、expr 點號分隔、merged 閉包抑制表（base+fs 548 名）、泛型模板體略過；L3 FIXED 25／REGRESSED 0（326/364 逐字相同，非環境性多報清零）、self-parse 16 模組逐位元相同、180 矩陣 SAME、L1／L2 PASS、smoke SAME。**§174**：`pvma2wsn`（map 基底 `?=` 不支援）收官＋6kryrbsq 兩大機械修正（格式串引用、同名 let 末者去重）——L3 FIXED 22／REGRESSED 0（250/364）。**§173**：`5l952ztl`（`?=` RHS 非 option，含 `exprToString`／常數摺疊呈現）與 g3 語句位裸 `{}`（應為 `ExpressionStatement{StructLiteral}`）收官——定向探針 SAME 13/13、180 矩陣全綠、L2／L1 PASS、self-parse 52,984 行逐位元相同、smoke 逐字相同；L3 MASS-NOOP、L4 UNAVAILABLE（golden 漂移）。**§172**：泛用 `?=` 降糖收官——D9 失敗後走 Go `__unwrap_<line>` 泛用路徑（含型別推斷），標準 180 支矩陣首次全綠，L3／L4 首測記錄 MASS-NOOP／FAIL。**§171**：`return <value>` 禁止語意——RETURN 臂補 Go `isReturnTerminator` 檢查（跳 COMMENT 後非 {NEWLINE, EOF, RBRACE, SEMICOLON} 即報 `tfwxqucs`）；FIXED 11／REGRESSED 0，self-parse 50,742 行逐位元相同、L2／L1 PASS、smoke 逐字相同。**§170**：前綴運算元起首陳述家族收官（`?`＝NilLiteral／`!` standalone／`!!`＝true，前綴 Right 缺席改 0 佔位，消除裸 `-`／`~`／`!` 的 SIGSEGV）。§157 以前的逐輪追記（⑰–㊻ 與 §①–§156）已歸檔至 [`nolang-selfhost-history.md`](nolang-selfhost-history.md)。
+> **文檔定位**：前向設計（§0–§4／§7–§11）＋ as-built 實施日誌的活文檔。**最新一輪為 §184（续）**：`xmicjezl`（整數溢出標注提示）首輪實作——`ps-ovf-*` 走查＋首次綁定抑制狀態表＋內建回傳型別補斷＋點呼叫來源表；L3 FIXED 13／REGRESSED **0**、DIFF-vs-ctl 89→**76**（xmicjezl 站點 ctl=151／SUT=105、交集 90）、self-parse 16 模組逐位元相同、180 矩陣 SAME、L1／L2 PASS、smoke SAME。**§175**：6kryrbsq 收官——格式串 spec 尾綴型別字元、expr 點號分隔、merged 閉包抑制表（base+fs 548 名）、泛型模板體略過；L3 FIXED 25／REGRESSED 0（326/364 逐字相同，非環境性多報清零）、self-parse 16 模組逐位元相同、180 矩陣 SAME、L1／L2 PASS、smoke SAME。**§174**：`pvma2wsn`（map 基底 `?=` 不支援）收官＋6kryrbsq 兩大機械修正（格式串引用、同名 let 末者去重）——L3 FIXED 22／REGRESSED 0（250/364）。**§173**：`5l952ztl`（`?=` RHS 非 option，含 `exprToString`／常數摺疊呈現）與 g3 語句位裸 `{}`（應為 `ExpressionStatement{StructLiteral}`）收官——定向探針 SAME 13/13、180 矩陣全綠、L2／L1 PASS、self-parse 52,984 行逐位元相同、smoke 逐字相同；L3 MASS-NOOP、L4 UNAVAILABLE（golden 漂移）。**§172**：泛用 `?=` 降糖收官——D9 失敗後走 Go `__unwrap_<line>` 泛用路徑（含型別推斷），標準 180 支矩陣首次全綠，L3／L4 首測記錄 MASS-NOOP／FAIL。**§171**：`return <value>` 禁止語意——RETURN 臂補 Go `isReturnTerminator` 檢查（跳 COMMENT 後非 {NEWLINE, EOF, RBRACE, SEMICOLON} 即報 `tfwxqucs`）；FIXED 11／REGRESSED 0，self-parse 50,742 行逐位元相同、L2／L1 PASS、smoke 逐字相同。**§170**：前綴運算元起首陳述家族收官（`?`＝NilLiteral／`!` standalone／`!!`＝true，前綴 Right 缺席改 0 佔位，消除裸 `-`／`~`／`!` 的 SIGSEGV）。§157 以前的逐輪追記（⑰–㊻ 與 §①–§156）已歸檔至 [`nolang-selfhost-history.md`](nolang-selfhost-history.md)。
 >
 > **一句話目標**：在 `compiler/` 子項目中用 **Nolang 自身**實現一個完整編譯器 `noc`，使它能夠**編譯自己**，並以S0 → S1 → S2 → S3 定點的方式證明自舉成立；同時用**五級差分門禁**保證它與現有 Go 實作 `no` 的行為一致
 >
@@ -3266,3 +3266,99 @@ wall-clock 量的整包 A/B（5.08 s → 2.55 s），不经过这套累加。
 
 
 
+### 184. 对齐 Go 实现 src（v0.4.88 后）：显式 self / ChanType inferred / 索引 ?T / 切片元素收窄 / Doc / `th` / `?`·`??`（2026-12-27 第八十二轮）
+
+**目标**：把 `compiler/`（noc）对齐到当前 Go 实现 `src/`（v0.4.88 之后的语言行为），
+以 L2（`no ast`）全语料逐位元组一致为判据。起点是 **`compiler/src` 已无法被当前
+`bin/no` 构建**（`h2m.no` 4 处 `optmism1`），L2 结果 `SAME 252 / DIFF 50 / SUT 解析失败 4`。
+
+**本轮落地**
+
+1. **自举构建恢复**：`h2m.no` 的 `snm-opt`/`fldn-opt` 两段「值位 match 之后再 option match」
+   改为单段值位 match —— 值位 match 结果是 **plain `T`**（Go 2026-12 起的语义），
+   旧写法依赖「结果仍是 `?T`」的过期推断。改后 `./bin/no build -o OUT compiler` 恢复成功。
+2. **显式方法接收者 `(self)`**（`ps-parse-method-func`）：Go `finalizeMethodSelf`
+   找 `Results` 中 `Name=='self' && Type==nil` 的项、补接收者型别并移到首位，**不再**额外
+   合成第二个 self；noc 之前固定合成 ⇒ dump 多一条 `Parameter{name: self}`（chain-copy 等）。
+3. **`ChanType` 推断标记**（`ps-mark-inferred`）：补 `K-CHAN-TYPE` 分支（头 `inferred: true`
+   + 下钻 Elem），对齐 Go `markInferred` 的 `*ChanType` 臂（async/coro 族 10+ 档）。
+4. **索引读恒为 `?T`**（D11，`ps-parse-let` 的 IndexExpression 臂）：元素型别再包一层
+   `NullableType` 并把 `?elem`（嵌套索引即 `??T`）写进型别表，对齐 Go `stmt.go:1810-1838`。
+5. **未标注切片字面量元素收窄**：空字面量继承上下文切片型别（`base = []item`）；
+   首元素为识别符/裸名调用且解析期仍是 `[]i64` 时用真实型别收窄（`[s1, s2]` → `[]str`）。
+   镜像 Go `stmt.go:1779-1797` + `lowering.go::refineSliceLiteralElemType`。
+6. **Doc 不再被 `skipToStatementEnd` 吞掉**：Go 的 `advanceCollect` 在 skip 期间仍把注释收进
+   `p.comments`；noc 的 `ps-bump` 不收集。`ps-skip-to-stmt-end` 现在在「换行后的下一行是
+   注释」时停在换行前，让下一轮 `ps-skip-trivia-doc` 正常挂 Doc（misc1/http3 等 5 档）。
+7. **`th` 语句**（Go 2026-12-23/24）：上下文关键字，语句位 `th f(...)` / `th { ... }` 产
+   `ExpressionStatement{CoExpression}`（与 `co` 同节点，`IsThread` 不参与 dump）；组外合法、
+   不做 `c0nostmt` 检查。
+8. **`?` / `??` 兜底运算符**（Go v0.4.88）：`tok.no` 增 `QUESTION-QUESTION`、`lx.no` 识别 `??`；
+   `ps-is-ternary-question` 用有界前瞻区分三元与 nil 兜底；表达式循环在中缀前先收
+   coalesce（优先级 2），产 `CoalesceExpression{op}`。`asp.no` 由
+   `scripts/gen_ast_spec.py` 重新生成（新增 `CoalesceExpression`，kind 23 起顺延 +1）。
+9. **字面量主语的裸 match**：`1: { 1 -> … }` 这类语句位 match 的 whitelist 原先只有
+   识别符族，补 `IntegerLiteral`/`FloatLiteral`/`StringLiteral`/`BooleanLiteral`/`CharLiteral`
+   （Go `expr.go` 对非 Identifier/Index/Call 主语走 `classifyBlockAtCurrent`）。
+10. **`?=` 算术的 f64 型别**：`ps-d9-rhs-inner` 的 Infix 臂不再硬编码 `i64`，按两侧操作数
+    （浮点字面量 / `f32|f64` 识别符 / 裸名调用回传）给出 `f64`/`f32`（镜像 `infixOptionElemType`）。
+11. **组内 `it.id()` 折叠**（Go `foldGroupItIDs`）：`awy { ... }` 组解析完成时，对直接子语句里的
+    `co`/`th`/`pr` 从 1 起编号，把任务块体内的 `it.id()` 递归替换成序数字面量（新增
+    `ast.set-kid` 以改写子节点槽；`th` 与 `co` 同为 `CoExpression`）。
+12. **全局赋值的 FuncVarType 遮蔽**（Go `resolver.go:864`）：名字一旦被当前函数的含值 let 声明，
+    查型别时在全局 VarTypes **之前**返回 not-found。新增 `ps-var-type-strict-eff` /
+    `ps-is-fn-declared`，修 `GI64 = a; GI64 = b` 第二句才推断、`b = GN` 不再误推。
+13. **`coalesce` 降糖**（Go `expandCoalesce`）：`ps-co-expand` 在**最近的语句序列**（程序顶层 /
+    块 / 臂体）把 `CoalesceExpression` 换成 `__co_N` / `__co_out_N` 合成语句；`?` 用三臂
+    (`ok`/`nil`/`err`) match 就地写回，`??` 用 `ok -> it` + wildcard 两臂。为此 matchArm 的
+    aux 宽度由 13 扩到 **14**（槽 13 = `skipIt`），`ast.no` 的 emitter 与两处 `ps-parse-match`
+    同步补 0。
+14. **`pr` 降糖**（Go `expandProcessGroup` / `expandOneProcess` / `process_ep.go`）：
+    - `ps-expand-pr-group` 在 `awy { ... }` 组解析完成时展开：pid 表、fork、子/父分支 match、
+      组尾 `task-group.wait-all` + 非零退出 `eprint`，合成 let/expr 分别打 `__prstep`
+      （ItArmType 槽 5）与 `TimeoutMs=-1`（ExpressionStatement 槽 0）。
+    - 块形态执行体提升为顶层 `__acN`（`skipNamingCheck`），捕获按源序做成形参
+      （`ps-pr-captures`：块内 Let/MultiAssign 本地名遮蔽，型别只查解析期表，
+      查不到即丢弃——与 Go 的 `sem.FuncVarType` 口径一致）。
+    - 端点交接：`ipc.ep` / `[]ipc.ep` / 含 ep 字段 struct 进 keep；裸 `ipc.ep` 名字按
+      last-handover 反向扫描决定 drop（`ps-pr-move-names` + `ps-pr-rebind-names`）。
+    - 调用形态实参在 fork 前由父侧预求值成 `__acargG_K_i`。
+    - 提升函数在 `ps.parse` 尾部追加到 Program 语句末尾（`p.ac-defs`）。
+
+**门禁结果**
+
+- L2（`scripts/selfhost_diff.sh --levels L2 --corpus tests`）：
+  `files=302  ctl_ok=302  sut_ok=302  SAME=302  DIFF=0`（**PASS**；起点 252/50/4）。
+- 自举构建：`./bin/no build -o tmp/noc-align/compiler12 compiler` 成功。
+- L0：`tok-test 62/62`、`lx-test 81/81`、`util-test 27/27`、`ps-test 61/61`、`ast-test 48/48`。
+  `ck-test` 首个 FAIL 后 SIGSEGV 为 **HEAD 预存**（用 `tmp/` 隔离 worktree 复现，与本轮无关）。
+- Go 侧：`cd src && go test ./parser/...` 通过（含重新生成的 `spec_gen_test.go`）。
+- L3（`no vet`）：仍是 `FAIL`（归一化后 295 档不同）——诊断体系属 checker（`ck.no`）的独立
+  工程，本轮只对齐了 L2（AST）；不要把 L2 PASS 读成 L3 可用。
+
+**L2 剩余 0 档（全语料逐字节一致）**
+
+| 档 | 缺口 |
+| --- | --- |
+| — | 无（302/302 逐字节一致） |
+
+> 其中 `coalesce` 降糖与 `pr` 降糖都不是「解析器补一个节点」：需要在语句序列层插入前置
+> 合成语句（Go 在 `LowerSurface` 做），noc 目前单趟解析 + arena 结构尚无可用的插入点，
+> 属于下一轮的前置改造。
+### 185. L3 vet alignment round 1 (2026-12-27)
+
+- Harness: L3 now runs both vet binaries under L3_LANG (default C); added --l3-lang.
+- matchArm aux stride bug: coalesce lowering widened matchArm aux 13 -> 14, but ck.no and
+  h2m.no still used 13. Fixed to 14. This cleared noc's false not-defined reports on
+  enum-annotation / enum-owning-str / enum-tight-union and cut ERROR-set diffs 8 -> 3.
+- 2dhoris2 naming (Let subset): LetStatement names must be [a-z0-9-]; kebab suggestion
+  emitted; synthetic / __ / _ / ALL-CAPS exempt. Position from Let slot 7 (packed string).
+- inparmut (input channel params): non-method functions with chan[T] input params report
+  chan-send / chan-recv at ChanSend slot 0 / IterationExpr slot 4 packed positions.
+
+Result on stable tree: normalized-different files 153; ERROR-set differences 0.
+L2 still PASS 303/303; selfhost units tok/lx/util/ps/ast all green.
+
+Remaining diffs are HINT/WARNING families: dscdcall 742, chbx2waz 154, rdnparen 101,
+ovfhndld 50, fltovflw 38, tcpoxtfd 21, others <10. Next target: dscdcall (needs call
+positions, ck-sig fr/mr result counts, receiver type resolution).

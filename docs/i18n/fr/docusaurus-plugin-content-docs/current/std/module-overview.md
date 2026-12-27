@@ -41,6 +41,8 @@ sidebar_position: 4.3
 | enter | Noyau | Hook de démarrage |
 | leave | Noyau | Hook de sortie |
 | async | Noyau | Coroutines asynchrones / annulation |
+| sync | Noyau | Synchronisation de threads (mutex/cond/sémaphore) |
+| atomic | Noyau | Opérations atomiques |
 | global | Noyau | Fonctions intégrées globales |
 | magic | Noyau | Détection du type de fichier |
 | net | Noyau | Opérations réseau TCP |

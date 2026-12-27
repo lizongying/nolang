@@ -41,6 +41,8 @@ sidebar_position: 4.3
 | enter               | Kern   | Start-Hook         |
 | leave               | Kern   | Exit-Hook         |
 | async               | Kern   | Asynchrone Coroutinen/Abbruch     |
+| sync                | Kern   | Thread-Synchronisation (Mutex/Cond/Semaphor) |
+| atomic              | Kern   | Atomare Operationen                          |
 | global              | Kern   | Globale Builtins     |
 | magic               | Kern   | Dateityp-Erkennung     |
 | net                 | Kern   | TCP-Netzwerkoperationen     |

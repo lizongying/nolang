@@ -102,6 +102,10 @@ L4_UNSTABLE=${L4_UNSTABLE-"tests/number.no tests/number-3.no"}
 # 目前用一個 repo 之外的只讀 dumper（直接 import src/lexer，見文檔 §7.1.1）。
 # 預設＝$CTL ⇒ 若它不支援 `tokens`，L1 會誠實地報 UNAVAILABLE。
 L1_CTL=${L1_CTL:-}
+# L3 的兩側 vet 統一語言：noc 的訊息固定英文，Go 的 i18n 跟隨系統 locale。
+# 不固定時 295 檔差異全部來自翻譯文案，掩蓋真正的語義缺口（見
+# .agents/plans/l3-checker-alignment.md）。可用 --l3-lang / L3_LANG 覆蓋。
+L3_LANG=${L3_LANG:-C}
 SELF_TEST=0
 VERBOSE=0
 TIMEOUT_SET=0
@@ -125,6 +129,7 @@ while [ $# -gt 0 ]; do
     --l4-selfcheck) L4_SELFCHECK="$2"; shift 2 ;;
     --l4-unstable) L4_UNSTABLE="$2"; shift 2 ;;
     --l1-ctl)    L1_CTL="$2"; shift 2 ;;
+    --l3-lang)   L3_LANG="$2"; shift 2 ;;
     --self-test) SELF_TEST=1; shift ;;
     -v)          VERBOSE=1; shift ;;
     -h|--help)   usage ;;
@@ -545,8 +550,8 @@ if echo ",$LEVELS," | grep -q ',L3,'; then
     for f in $probe; do
       nprobe=$((nprobe + 1))
       tag=$(echo "stab.$f" | tr '/ ' '__')
-      run_to "$TMO" "$CTL" vet "$f" </dev/null >"$WORKDIR/o.$tag.1" 2>/dev/null
-      run_to "$TMO" "$CTL" vet "$f" </dev/null >"$WORKDIR/o.$tag.2" 2>/dev/null
+      run_to "$TMO" env LANG="$L3_LANG" LC_ALL="$L3_LANG" "$CTL" vet "$f" </dev/null >"$WORKDIR/o.$tag.1" 2>/dev/null
+      run_to "$TMO" env LANG="$L3_LANG" LC_ALL="$L3_LANG" "$CTL" vet "$f" </dev/null >"$WORKDIR/o.$tag.2" 2>/dev/null
       h1=$(norm_diag "$WORKDIR/o.$tag.1" | shasum -a 256 | awk '{print $1}')
       h2=$(norm_diag "$WORKDIR/o.$tag.2" | shasum -a 256 | awk '{print $1}')
       if [ "$h1" != "$h2" ]; then
@@ -567,9 +572,9 @@ if echo ",$LEVELS," | grep -q ',L3,'; then
       errdiff=0
       while IFS= read -r f; do
         tag=$(echo "L3.$f" | tr '/ ' '__')
-        run_to "$TMO" "$CTL" vet "$f" </dev/null >"$WORKDIR/o.$tag" 2>/dev/null
+        run_to "$TMO" env LANG="$L3_LANG" LC_ALL="$L3_LANG" "$CTL" vet "$f" </dev/null >"$WORKDIR/o.$tag" 2>/dev/null
         norm_diag "$WORKDIR/o.$tag" | sort > "$WORKDIR/n.ctl"
-        run_to "$TMO" "$SUT" vet "$f" </dev/null >"$WORKDIR/o.s.$tag" 2>/dev/null
+        run_to "$TMO" env LANG="$L3_LANG" LC_ALL="$L3_LANG" "$SUT" vet "$f" </dev/null >"$WORKDIR/o.s.$tag" 2>/dev/null
         norm_diag "$WORKDIR/o.s.$tag" | sort > "$WORKDIR/n.sut"
         if ! cmp -s "$WORKDIR/n.ctl" "$WORKDIR/n.sut"; then
           l3diff=$((l3diff + 1))

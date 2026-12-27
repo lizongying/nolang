@@ -1,0 +1,252 @@
+; chan-features.no — 通道三项能力：`with-bound` 背压、`try-recv`、`recv-timeout`
+;
+; 執行：no test tests/chan-features.no
+;
+;   with-bound(n)      固定容量通道（n > 0），滿時 `ch <- v` 阻塞直到有接收者騰出槽位
+;   ch.try-recv()      非阻塞接收，結果 ?T；空 / 零值句柄 -> err，已關閉且排空 -> nil
+;   ch.recv-timeout(ms)帶超時接收，結果 ?T；超時 -> err，已關閉且排空 -> nil
+;
+; 兩個接收方法都要求左側明確標註 `?T`（元素型別由通道推斷，不能靠返回值反推）。
+; 有界通道必須有並發消費者：若 `th` 或主執行緒在滿通道上一直阻塞到超時，
+; 執行期印 `nolang: bounded channel send blocked: …` 並 abort，而不是靜默丟值。
+
+# test/runner
+# std/time
+
+; ① try-recv 三態：空 -> err，有值 -> ok，關閉排空 -> nil，零值句柄 -> err
+t-try-recv = () {
+    c chan[i64] = with-cap(2)
+    v ?i64 = c.try-recv()
+    v: {
+        ok -> runner.eq(1, 0, 'try-recv: empty must not be ok')
+
+        nil -> runner.eq(1, 0, 'try-recv: empty must not be nil')
+
+        err -> runner.eq(1, 1, 'try-recv: empty -> err')
+    }
+    c <- 42
+    v = c.try-recv()
+    v: {
+        ok -> runner.eq(it, 42, 'try-recv: got 42')
+
+        nil -> runner.eq(1, 0, 'try-recv: value must not be nil')
+
+        err -> runner.eq(1, 0, 'try-recv: value must not be err')
+    }
+    c.close()
+    v = c.try-recv()
+    v: {
+        ok -> runner.eq(1, 0, 'try-recv: closed must not be ok')
+
+        nil -> runner.eq(1, 1, 'try-recv: closed -> nil')
+
+        err -> runner.eq(1, 0, 'try-recv: closed must not be err')
+    }
+    var_zero chan[i64]
+    v = var_zero.try-recv()
+    v: {
+        ok -> runner.eq(1, 0, 'try-recv: zero handle must not be ok')
+
+        nil -> runner.eq(1, 0, 'try-recv: zero handle must not be nil')
+
+        err -> runner.eq(1, 1, 'try-recv: zero handle -> err')
+    }
+}
+
+; ② try-recv 深拷貝載荷（str）：接收端拿到的是獨立字串
+t-try-recv-str = () {
+    c chan[str] = with-cap(1)
+    c <- 'hello'
+    v ?str = c.try-recv()
+    v: {
+        ok -> runner.str-eq(it, 'hello', 'try-recv: str payload')
+
+        -> runner.eq(1, 0, 'try-recv: str payload missing')
+    }
+    c.close()
+}
+
+; ③ recv-timeout：超時 -> err，有值 -> ok，關閉 -> nil，ms<=0 立即探測
+t-recv-timeout = () {
+    c chan[i64] = with-cap(2)
+    v ?i64 = c.recv-timeout(10)
+    v: {
+        ok -> runner.eq(1, 0, 'recv-timeout: empty must not be ok')
+
+        nil -> runner.eq(1, 0, 'recv-timeout: empty must not be nil')
+
+        err -> runner.eq(1, 1, 'recv-timeout: timeout -> err')
+    }
+    c <- 7
+    v = c.recv-timeout(100)
+    v: {
+        ok -> runner.eq(it, 7, 'recv-timeout: got 7')
+
+        nil -> runner.eq(1, 0, 'recv-timeout: value must not be nil')
+
+        err -> runner.eq(1, 0, 'recv-timeout: value must not be err')
+    }
+    c.close()
+    v = c.recv-timeout(0)
+    v: {
+        ok -> runner.eq(1, 0, 'recv-timeout: closed must not be ok')
+
+        nil -> runner.eq(1, 1, 'recv-timeout: closed -> nil')
+
+        err -> runner.eq(1, 0, 'recv-timeout: closed must not be err')
+    }
+    var_zero chan[i64]
+    v = var_zero.recv-timeout(10)
+    v: {
+        ok -> runner.eq(1, 0, 'recv-timeout: zero handle must not be ok')
+
+        nil -> runner.eq(1, 0, 'recv-timeout: zero handle must not be nil')
+
+        err -> runner.eq(1, 1, 'recv-timeout: zero handle -> err')
+    }
+}
+
+; ④ recv-timeout 的 str 載荷
+t-recv-timeout-str = () {
+    c chan[str] = with-cap(1)
+    c <- 'world'
+    v ?str = c.recv-timeout(100)
+    v: {
+        ok -> runner.str-eq(it, 'world', 'recv-timeout: str payload')
+
+        -> runner.eq(1, 0, 'recv-timeout: str payload missing')
+    }
+    c.close()
+}
+
+; ⑤ 協程內 recv-timeout：等待 peer 的延遲發送
+t-recv-timeout-coro = () {
+    c chan[i64] = with-cap(1)
+    out chan[i64] = with-cap(1)
+    awy {
+        co {
+            time.sleep-ms(20)
+            c <- 99
+            c.close()
+        }
+        co {
+            v ?i64 = c.recv-timeout(1000)
+            v: {
+                ok -> {
+                    out <- it
+                }
+
+                -> {
+                    out <- -1
+                }
+            }
+            out.close()
+        }
+    }
+    got ?i64 = out.try-recv()
+    got: {
+        ok -> runner.eq(it, 99, 'recv-timeout: co got delayed value')
+
+        -> runner.eq(1, 0, 'recv-timeout: co got no value')
+    }
+}
+
+; ⑥ with-bound 固定容量：不擴容，取出後可再寫入
+t-bounded-basic = () {
+    c chan[i64] = with-bound(2)
+    runner.eq(c.cap(), 2, 'bounded: initial cap = 2')
+    c <- 1
+    c <- 2
+    runner.eq(c.len(), 2, 'bounded: len = 2')
+    a ?i64 = c.try-recv()
+    a: {
+        ok -> runner.eq(it, 1, 'bounded: try-recv got 1')
+
+        -> runner.eq(1, 0, 'bounded: missing 1')
+    }
+    c <- 3
+    runner.eq(c.cap(), 2, 'bounded: cap stays fixed')
+    runner.eq(c.len(), 2, 'bounded: len stays 2')
+    b ?i64 = c.try-recv()
+    b: {
+        ok -> runner.eq(it, 2, 'bounded: try-recv got 2')
+
+        -> runner.eq(1, 0, 'bounded: missing 2')
+    }
+    d ?i64 = c.try-recv()
+    d: {
+        ok -> runner.eq(it, 3, 'bounded: try-recv got 3')
+
+        -> runner.eq(1, 0, 'bounded: missing 3')
+    }
+    runner.eq(c.len(), 0, 'bounded: drained')
+    c.close()
+}
+
+_BG chan[i64]
+_BO chan[i64]
+
+bound-prod = () {
+    i <- [0..6): {
+        _BG <- i
+    }
+    _BG.close()
+}
+
+bound-cons = () {
+    s = 0
+    i <- _BG: {
+        s = s + i
+    }
+    _BO <- s
+    _BO.close()
+}
+
+; ⑦ `co` 生產者 + `co` 消費者，with-bound(1) 背壓（6 筆全送達）
+t-bounded-co = () {
+    c chan[i64] = with-bound(1)
+    out chan[i64] = with-cap(1)
+    _BG = c
+    _BO = out
+    awy {
+        co bound-prod()
+        co bound-cons()
+    }
+    got ?i64 = out.try-recv()
+    got: {
+        ok -> runner.eq(it, 15, 'bounded co: sum = 15')
+
+        -> runner.eq(1, 0, 'bounded co: missing result')
+    }
+}
+
+; ⑧ `th` 生產者 + `co` 消費者，with-bound(2) 跨執行緒背壓
+t-bounded-th-co = () {
+    c chan[i64] = with-bound(2)
+    out chan[i64] = with-cap(1)
+    _BG = c
+    _BO = out
+    awy {
+
+        #{timeout=5000}
+        th bound-prod()
+        co bound-cons()
+    }
+    got ?i64 = out.try-recv()
+    got: {
+        ok -> runner.eq(it, 15, 'bounded th/co: sum = 15')
+
+        -> runner.eq(1, 0, 'bounded th/co: missing result')
+    }
+}
+
+t-try-recv()
+t-try-recv-str()
+t-recv-timeout()
+t-recv-timeout-str()
+t-recv-timeout-coro()
+t-bounded-basic()
+t-bounded-co()
+t-bounded-th-co()
+
+total = runner.summary()

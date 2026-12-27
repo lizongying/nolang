@@ -41,6 +41,8 @@ sidebar_position: 4.3
 | enter               | Núcleo | Gancho de inicio                             |
 | leave               | Núcleo | Gancho de salida                             |
 | async               | Núcleo | Corrutinas/cancelación asíncronas            |
+| sync                | Núcleo | Sincronización de hilos (mutex/cond/semáforo)|
+| atomic              | Núcleo | Operaciones atómicas                         |
 | global              | Núcleo | Funciones integradas globales                |
 | magic               | Núcleo | Detección de tipos de archivo                |
 | net                 | Núcleo | Operaciones de red TCP                       |

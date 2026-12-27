@@ -529,6 +529,10 @@ str.ends-with = (target str) (yes bool) {
 ; 轉換
 ...
 
+_ensure-cap = () {
+
+}
+
 ; 將字串轉為大寫（1:1 等長，不可能失敗）
 ; val 為呼叫方的輸出槽：長度已達 .len-bytes() 時直接原地複用、不額外配置；
 ; 否則自動配置所需大小，無 ?no 狀態回傳。
@@ -536,6 +540,7 @@ str.ends-with = (target str) (yes bool) {
 ; `val = str.with-len-cap(n, n)`，之後反覆 `val = s.to-upper()`。
 ; val: 英文小寫轉大寫後的結果（其餘碼點原樣保留）
 ; [to-upper](#str.to-upper)
+; #{in='val.cap() >= self.cap()'}
 str.to-upper = () (val str) {
     n = .len-bytes()
     val.len-bytes() != n -> {

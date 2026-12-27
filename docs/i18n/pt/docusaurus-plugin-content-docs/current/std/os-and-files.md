@@ -25,6 +25,7 @@ pid = os.get-pid()
 ; Informações do sistema
 name = os.host-name()
 arch = os.get-arch()
+cpus = os.num-cpu(); número de CPUs online
 msg = os.strerror(errnum)
 errno = os.get-errno()
 

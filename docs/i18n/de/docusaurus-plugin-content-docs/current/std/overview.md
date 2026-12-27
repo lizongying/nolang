@@ -29,5 +29,7 @@ Verwendung: `# std/xxx` (Kernmodule benötigen keinen Import).
 - [Archive](archives)
 - [Kryptografie und Hashing](crypto)
 - [Datenaustausch](data-exchange)
+- [Thread-Synchronisation](sync)
+- [Atomare Operationen](atomic)
 - [Sonstiges](others)
 - [Modulübersicht](module-overview)

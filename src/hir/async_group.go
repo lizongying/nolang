@@ -519,9 +519,33 @@ func (g *groupRewriter) group(blockID int32) bool {
 		}
 		g.p.Nodes[ref.block].First = g.p.link(replaced)
 	}
+	// Await coroutine/process handles BEFORE `th` handles. A `th` join is a
+	// blocking pthread_join on the current OS thread; if it came first, a `co`
+	// task that is supposed to send on a channel to unblock that thread would
+	// never get a chance to run on this thread, and the group would deadlock
+	// even though it is schedulable. Draining the ready queue first mirrors
+	// what __join-leave does for control-flow-arm spawns (join_reap, then
+	// nolang_thjoin_reap).
+	awaitOrder := func(ids []int) []int {
+		if len(ids) <= 1 {
+			return ids
+		}
+		out := make([]int, 0, len(ids))
+		for _, j := range ids {
+			if !g.handleIsThread(handle[j]) {
+				out = append(out, j)
+			}
+		}
+		for _, j := range ids {
+			if g.handleIsThread(handle[j]) {
+				out = append(out, j)
+			}
+		}
+		return out
+	}
 	for i, sid := range stmts {
 		st := plan.Steps[i]
-		for _, j := range st.Flush {
+		for _, j := range awaitOrder(st.Flush) {
 			out = append(out, g.awaitAssignAt(handle[j], plan.Handles[j].call, sid))
 		}
 		if st.Spawn {
@@ -533,7 +557,7 @@ func (g *groupRewriter) group(blockID int32) bool {
 			out = append(out, sid)
 		}
 	}
-	for _, j := range plan.Tail {
+	for _, j := range awaitOrder(plan.Tail) {
 		h := handle[j]
 		// 组尾只等，不取消：`awy` 的语义是「等全部子任务真正结束」，先 cancel
 		// 会把还没轮到的任务直接丢掉（曾由 cancel-on-leave 引入，2026-12-09 移除）。
@@ -546,6 +570,17 @@ func (g *groupRewriter) group(blockID int32) bool {
 	// rewritten) children and wraps them with enter/leave if any are found.
 	g.desugarFlowArmSpawns(blockID)
 	return true
+}
+
+// handleIsThread reports whether the spawn handle was produced by a `th`
+// statement (KRun flagged FlagThreadRun), whose await is a blocking join.
+func (g *groupRewriter) handleIsThread(handleID int32) bool {
+	n := g.p.Node(handleID)
+	if n == nil {
+		return false
+	}
+	run := g.p.Node(n.First)
+	return run != nil && run.Flags&FlagThreadRun != 0
 }
 
 // spawn builds `__agN = run <call>`, reusing the original call node so argument

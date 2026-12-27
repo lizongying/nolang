@@ -950,6 +950,11 @@ var keywords = []keywordDef{
 	{"nil", CompletionItemKindKeyword, "null value", "nil"},
 	{"match", CompletionItemKindKeyword, "match expression (deprecated)", "match ${1:expr} {\n\t${2:pattern} => ${3:value},\n\t_ => ${4:default},\n}"},
 	{"fn", CompletionItemKindKeyword, "function literal", "fn(${1:params}) {\n\t$0\n}"},
+	// 並發關鍵字（上下文關鍵字；th/co/pr 只能寫在 awy 組內）
+	{"awy", CompletionItemKindKeyword, "coroutine/thread group", "awy {\n\t$0\n}"},
+	{"th", CompletionItemKindKeyword, "OS thread spawn (inside awy; th f(...) or th { ... })", "th {\n\t$0\n}"},
+	{"co", CompletionItemKindKeyword, "coroutine spawn (inside awy; co f(...) or co { ... })", "co {\n\t$0\n}"},
+	{"pr", CompletionItemKindKeyword, "process spawn (inside awy; pr f(...) or pr { ... })", "pr {\n\t$0\n}"},
 }
 
 func hasPrefixIgnoreCase(s, prefix string) bool {

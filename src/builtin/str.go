@@ -194,6 +194,18 @@ func init() {
 		ForwardFunc:  "with-cap",
 	})
 
+	// with-bound: create a bounded chan[T] with fixed capacity (backpressure)
+	// Builtin syntax: with-bound(cap) — channel element type inferred from LHS
+	//   ch chan[i64] = with-bound(4)  → fixed capacity 4; send blocks when full
+	BuiltinMethodList = append(BuiltinMethodList, BuiltinMethod{
+		ReceiverType: ReceiverGlobal,
+		MethodName:   "with-bound",
+		Params:       []parser.Type{parser.TypeI64},
+		Return:       []parser.Type{},
+		Doc:          "Create a bounded chan[T] with fixed capacity (type inferred from LHS)",
+		ForwardFunc:  "with-bound",
+	})
+
 	// with-len: create a new str or vec with specified length (len=cap=n)
 	// Builtin syntax: with-len(len) — type inferred from assignment LHS
 	//   v []i64 = with-len(100) → vec with len=100, cap=100

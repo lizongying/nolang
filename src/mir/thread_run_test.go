@@ -49,10 +49,18 @@ func TestThreadRunEmitsPthreadRuntime(t *testing.T) {
 		"@nolang_thjoin_push(i64 %h)",
 		"@nolang_thjoin_reap()",
 		"call void @nolang_thjoin_reap()",
+		"@nolang_thjoin_h = thread_local global i64* null",
+		"declare i8* @realloc(i8*, i64)",
+		"@nolang_thjoin_cap = thread_local global i32 0",
 	} {
 		if !strings.Contains(ir, want) {
 			t.Errorf("thread runtime must contain %q", want)
 		}
+	}
+	// The thread join-set grows on demand; it must not fall back to a fixed
+	// static table that traps once a group exceeds joinMaxHandles threads.
+	if strings.Contains(ir, "@nolang_thjoin_h = thread_local global [") {
+		t.Error("thread join-set must grow dynamically, not use a fixed array")
 	}
 	// 目标函数保持普通调用，不得被改写成 -async 克隆。
 	if strings.Contains(ir, "@put-async") {
