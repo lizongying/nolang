@@ -49,16 +49,19 @@ func refreshSumAfterChange(deps map[string]string) {
 }
 
 // astZipSHA256 回傳 AST 依賴 <key>@<version> 的 **原始 release zip** SHA256。
-// 版本尚未解析（""/"*"）時回傳空字串；快取命中直接從解壓目錄的 meta 讀，
+// 浮動版本（""/"*"/"latest"）先解析為具體 release tag；解析失敗時回傳空字串
+// （離線不阻斷 add/remove/update）。快取命中直接從解壓目錄的 meta 讀，
 // 不重複解碼 gob。sum.noml 記錄的仍是 zip 位元組的 hash，與快取格式無關。
 func astZipSHA256(key, version string) (string, error) {
-	if version == "" || version == "*" {
-		return "", nil
-	}
 	spec, err := pkg.ParseToolSpec(key)
 	if err != nil {
 		return "", err
 	}
+	resolved, err := mmast.ResolveASTVersion(spec, version)
+	if err != nil {
+		return "", nil
+	}
+	version = resolved
 	hash, cacheErr := mmast.ASTCacheZipSHA256(spec, version)
 	if cacheErr != nil {
 		// FetchModuleSet 內部處理快取目錄、下載、解壓與寫入；這裡只處理 miss。

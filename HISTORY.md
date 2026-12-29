@@ -1,5 +1,11 @@
 # 更新日誌
 
+## v0.4.90
+
+- feat(package): 無版本預編 AST 依賴（`<tool>@<host>/<owner>/<repo>`）自動解析為最近一個含 `<tool>-ast.zip` 的 release tag，相容 monorepo 按變更子項目發布資產的模式
+- feat(mmast): AST 版本解析進程內快取，`no build` / `no sync` / `sum.noml` 共用同一解析路徑
+- feat(config): `.workspace.noml` 本地私有覆寫 `workspace.noml`（是自 v0.4.80 起既有能力），與無版本 AST 依賴一起構成「本地原始碼 / 線上 AST」三層配置
+
 ## v0.4.89
 
 - fix(parser): 修正 `??` / `?` 合成綁定的捕獲與型別推斷，解決跨模組全域池 `ARR[0] ?? 0` 恆取兜底值的問題

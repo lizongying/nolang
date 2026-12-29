@@ -128,3 +128,27 @@ func TestReleaseAssetNameAndURL(t *testing.T) {
 		t.Errorf("ReleaseAssetURL = %q, want %q", got, want)
 	}
 }
+
+func TestPickASTReleaseTag(t *testing.T) {
+	// monorepo 按变更子项目发资产：最新 release 只有 nouv-ast.zip，
+	// 无版本 noimg 依赖应回退到最近含 noimg-ast.zip 的 v0.1.66。
+	body := []byte(`[
+		{"tag_name":"v0.1.67","assets":[{"name":"nouv-ast.zip"}]},
+		{"tag_name":"v0.1.66","assets":[{"name":"noimg-ast.zip"},{"name":"nogit-ast.zip"}]},
+		{"tag_name":"v0.1.65","assets":[{"name":"notools-ast.zip"}]}
+	]`)
+	got, err := pickASTReleaseTag(body, "noimg")
+	if err != nil {
+		t.Fatalf("pickASTReleaseTag: unexpected error: %v", err)
+	}
+	if got != "v0.1.66" {
+		t.Errorf("pickASTReleaseTag(noimg) = %q, want v0.1.66", got)
+	}
+	got, err = pickASTReleaseTag(body, "nouv")
+	if err != nil || got != "v0.1.67" {
+		t.Errorf("pickASTReleaseTag(nouv) = %q, %v; want v0.1.67", got, err)
+	}
+	if _, err := pickASTReleaseTag(body, "nojq"); err == nil {
+		t.Error("pickASTReleaseTag(nojq): expected error for missing asset")
+	}
+}

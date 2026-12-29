@@ -17,8 +17,28 @@ import (
 // 之所以放在 mmast（而不是 package/parser）：package 被 parser 依賴、parser 又需要
 // package，只有 mmast 能同時握住兩者而不成環。
 var (
-	moduleASTs sync.Map // key -> *ASTZip（Modules: map[modulePath]*Program）
+	moduleASTs        sync.Map // key -> *ASTZip（Modules: map[modulePath]*Program）
+	latestASTVersions sync.Map // depKey -> 已解析的具體 release tag（避免 repeatedly 打 GitHub API）
 )
+
+// ResolveASTVersion 把預編 AST 依賴的浮動版本（"" / "*" / "latest"）解析成具體
+// release tag；已是具體版本則原樣返回。進程內快取解析結果，讓同一個依賴在
+// 多次 use / sync 中只打一次 GitHub Releases API。
+func ResolveASTVersion(spec pkgspec.ToolSpec, version string) (string, error) {
+	if version != "" && version != "*" && version != "latest" {
+		return version, nil
+	}
+	key := spec.DepKey()
+	if cached, ok := latestASTVersions.Load(key); ok {
+		return cached.(string), nil
+	}
+	tag, err := pkgspec.LatestASTReleaseTag(spec.Host, spec.Owner, spec.Repo, spec.Name)
+	if err != nil {
+		return "", err
+	}
+	latestASTVersions.Store(key, tag)
+	return tag, nil
+}
 
 // RegisterModuleAST 註冊一個包的全部模組（key 為依賴鍵，同時可用工具名取用）。
 func RegisterModuleAST(key string, set *ASTZip) {
@@ -110,9 +130,11 @@ func ensureModuleSet(depKey, version string) (*ASTZip, error) {
 	if err != nil {
 		return nil, fmt.Errorf("mmast: bad dependency key %q: %w", depKey, err)
 	}
-	if version == "" || version == "*" {
-		return nil, fmt.Errorf("mmast: dependency %s has no concrete version (got %q)", depKey, version)
+	resolved, err := ResolveASTVersion(spec, version)
+	if err != nil {
+		return nil, fmt.Errorf("mmast: resolving latest release for %s: %w", depKey, err)
 	}
+	version = resolved
 	set, err := FetchModuleSet(spec, version)
 	if err != nil {
 		return nil, fmt.Errorf("mmast: loading %s (%s): %w", depKey, version, err)

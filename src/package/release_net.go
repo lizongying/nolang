@@ -43,6 +43,46 @@ func LatestReleaseTag(host, owner, repo string) (string, error) {
 	return info.TagName, nil
 }
 
+// LatestASTReleaseTag 查詢倉庫最近一個包含 <tool>-ast.zip 的 release tag。
+//
+// monorepo（如 lizongying/notools）常只為本次有變更的子項目產出 <tool>-ast.zip：
+// 最新的 release 可能只有某個工具的包，若 AST 依賴無版本時直接取
+// releases/latest，其它未變更工具的 <tool>-ast.zip 會 404。這裡按发布時間倒序
+// 掃描 releases，取第一個含目標資產的 tag（最多 30 個）。
+func LatestASTReleaseTag(host, owner, repo, tool string) (string, error) {
+	if host != defaultToolHost {
+		return "", i18n.Errorf("1m1ocf8t", "unsupported host %q (only github.com is supported)", host)
+	}
+	apiURL := fmt.Sprintf("https://api.github.com/repos/%s/%s/releases?per_page=30", owner, repo)
+	body, err := githubGET(apiURL)
+	if err != nil {
+		return "", err
+	}
+	return pickASTReleaseTag(body, tool)
+}
+
+// pickASTReleaseTag 從 GitHub releases API 回應中挑出第一個含 <tool>-ast.zip 的 tag。
+func pickASTReleaseTag(body []byte, tool string) (string, error) {
+	asset := ReleaseASTAssetName(tool)
+	var releases []struct {
+		TagName string `json:"tag_name"`
+		Assets  []struct {
+			Name string `json:"name"`
+		} `json:"assets"`
+	}
+	if err := json.Unmarshal(body, &releases); err != nil {
+		return "", i18n.Errorf("3owkeirf", "parsing release info for %s: %w", tool, err)
+	}
+	for _, rel := range releases {
+		for _, a := range rel.Assets {
+			if a.Name == asset {
+				return rel.TagName, nil
+			}
+		}
+	}
+	return "", i18n.Errorf("ectmoin3", "no release found for %s (%s)", tool, asset)
+}
+
 // DownloadReleaseAsset 下載 url 指向的 release 資產，回傳其內容。
 // GitHub 資產先試 NOLANG_MIRRORS 中的鏡像（依優先順序），全部失敗再回退源站；
 // 查询 latest 版本的 API 不走这里（LatestReleaseTag 直接打 api.github.com）。

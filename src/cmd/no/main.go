@@ -1410,6 +1410,12 @@ func syncDependencies() {
 			fmt.Printf(i18n.P("dupns7pb", "Error syncing AST dependency %s: %v\n"), key, err)
 			return
 		}
+		// 無版本依賴（""/"*"/"latest"）解析為倉庫最新 release tag。
+		ver, err = mmast.ResolveASTVersion(spec, ver)
+		if err != nil {
+			fmt.Printf(i18n.P("dupns7pb", "Error syncing AST dependency %s: %v\n"), key, err)
+			return
+		}
 		set, err := mmast.FetchModuleSet(spec, ver)
 		if err != nil {
 			fmt.Printf(i18n.P("dupns7pb", "Error syncing AST dependency %s: %v\n"), key, err)

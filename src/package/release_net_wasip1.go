@@ -21,6 +21,10 @@ func LatestReleaseTag(host, owner, repo string) (string, error) {
 	return "", fmt.Errorf("network access is not available in WASM build (browser playground)")
 }
 
+func LatestASTReleaseTag(host, owner, repo, tool string) (string, error) {
+	return "", fmt.Errorf("network access is not available in WASM build (browser playground)")
+}
+
 func DownloadReleaseAsset(url string) ([]byte, error) {
 	return nil, fmt.Errorf("network access is not available in WASM build (browser playground)")
 }
