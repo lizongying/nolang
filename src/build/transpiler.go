@@ -83,6 +83,7 @@ type Transpiler struct {
 	externFuncSigs     map[string][]string
 	externMethodSigs   map[string][]string
 	externStructFields map[string]map[string]string
+	externVarTypes     map[string]string
 	// targetGoos/targetGoarch: 編譯目標平台，用於平台變體過濾。
 	// 空字串表示 fallback 到 runtime.GOOS/GOARCH（編譯主機平台）。
 	targetGoos    string

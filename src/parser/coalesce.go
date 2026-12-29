@@ -437,8 +437,59 @@ func (p *Parser) coalesceExprType(funcName string, e Expression) string {
 		if inner := p.optionSubjectElemType(funcName, v.Matched); inner != "" {
 			return "?" + inner
 		}
+	case *InfixExpression:
+		// 有號整數算術（+ - * / %）的結果是 ?T（溢出走 err），
+		// 與 inferOptionArith 的發布型別同口徑；位元/移位是 plain。
+		if isOptionArithOperator(v.Operator) {
+			if base, ok := p.coalesceSignedIntBase(funcName, v); ok {
+				return "?" + base
+			}
+		}
 	}
 	return ""
+}
+
+// coalesceSignedIntBase 推导表达式的有符号整数基型别（不区分 option 包装），
+// 供 coalesceExprType 判断算术后缀 `??` 的左侧是否为 `?T`。
+func (p *Parser) coalesceSignedIntBase(funcName string, e Expression) (string, bool) {
+	switch x := e.(type) {
+	case *IntegerLiteral:
+		return "i64", true
+	case *GroupedExpression:
+		return p.coalesceSignedIntBase(funcName, x.Expression)
+	case *Identifier:
+		t := ""
+		if tt, ok := p.funcVarType(funcName, x.Value); ok {
+			t = tt
+		}
+		if t == "" {
+			t = p.astLocalVarType(funcName, x.Value)
+		}
+		return lowerSignedIntName(ty.StripOptionRaw(t))
+	case *InfixExpression:
+		if isBitwiseOperator(x.Operator) {
+			return p.coalesceSignedIntBase(funcName, x.Left)
+		}
+		if !isOptionArithOperator(x.Operator) {
+			return "", false
+		}
+		lt, ok1 := p.coalesceSignedIntBase(funcName, x.Left)
+		rt, ok2 := p.coalesceSignedIntBase(funcName, x.Right)
+		if !ok1 || !ok2 {
+			return "", false
+		}
+		if len(rt) > len(lt) {
+			return rt, true
+		}
+		return lt, true
+	case *CallExpression:
+		rt := p.returnTypeFromCallExpr(x)
+		return lowerSignedIntName(ty.StripOptionRaw(rt))
+	case *DotExpression:
+		ft := p.astFieldAccessType(funcName, x)
+		return lowerSignedIntName(ty.StripOptionRaw(ft))
+	}
+	return "", false
 }
 
 // coalesceSubjectType 推导 `ce.Left` 的 option 型别（`?T`）。合成 `__co_N` /
@@ -479,7 +530,7 @@ func (p *Parser) validateCoalesceTypes(funcName string, ce *CoalesceExpression) 
 }
 
 func (e *coalesceExpander) registerType(name, typeStr string) {
-	if typeStr == "" || e.p == nil || e.p.sem == nil || e.curFunc == "" {
+	if typeStr == "" || e.p == nil || e.p.sem == nil {
 		return
 	}
 	e.p.sem.SetFuncVarType(e.curFunc, name, typeStr)
@@ -516,9 +567,12 @@ func (e *coalesceExpander) emit(ce *CoalesceExpression, pre *[]Statement) *Ident
 
 	if ce.Operator == "??" {
 		// __co_out_N = __co_N: { ok -> it  -> <right> }
+		// ok 臂与真实解析器保持一致：用 IsWildcard+IsDotVal 表示 val 臂，
+		// 不能留 Identifier{"ok"}，否则会被当成对顶层 `ok` 的引用。
 		arms := []MatchArm{
 			{
-				Condition:   &Identifier{Token: tok, Value: "ok"},
+				IsWildcard:  true,
+				IsDotVal:    true,
 				Body:        &BlockStatement{Token: tok, IsInline: true, Statements: []Statement{&ExpressionStatement{Token: tok, Expression: &Identifier{Token: tok, Value: "it"}}}},
 				IsBlockBody: true,
 				Pos:         posFromToken(tok),
@@ -561,13 +615,21 @@ func (e *coalesceExpander) emit(ce *CoalesceExpression, pre *[]Statement) *Ident
 		}
 	}
 	arm := func(cond string, val Expression, skipIt bool) MatchArm {
-		return MatchArm{
-			Condition:     &Identifier{Token: tok, Value: cond},
+		ma := MatchArm{
 			Body:          &BlockStatement{Token: tok, IsInline: true, Statements: []Statement{assignOut(val)}},
 			IsBlockBody:   true,
 			Pos:           posFromToken(tok),
 			SkipItBinding: skipIt,
 		}
+		if cond == "ok" {
+			// 与真实解析器一致：ok 臂是 val 臂（IsWildcard+IsDotVal），
+			// 不留 Identifier{"ok"} 以免被当成顶层 `ok` 引用。
+			ma.IsWildcard = true
+			ma.IsDotVal = true
+		} else {
+			ma.Condition = &Identifier{Token: tok, Value: cond}
+		}
+		return ma
 	}
 	arms := []MatchArm{
 		arm("ok", subjIdent(), true),

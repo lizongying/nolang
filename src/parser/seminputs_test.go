@@ -22,7 +22,8 @@ func TestNewSemRebuildConfigCoversEveryField(t *testing.T) {
 		FuncSigs:     map[string][]string{"mod.fn": {"?bool"}},
 		MethodSigs:   map[string][]string{"str.starts-with": {"bool"}},
 		StructFields: map[string]map[string]string{"resp": {"status": "i64"}},
-		EnumVariants: map[string][]string{"file-mode": {"read", "write"}},
+		EnumVariants:   map[string][]string{"file-mode": {"read", "write"}},
+		ExternVarTypes: map[string]string{"MOD-BUF": "[]i64"},
 	}
 	cfg := NewSemRebuildConfig("probe.no", CompilerSwitches{AnonymousFnType: true}, ext)
 

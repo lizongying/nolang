@@ -1,5 +1,12 @@
 # 更新日誌
 
+## v0.4.89
+
+- fix(parser): 修正 `??` / `?` 合成綁定的捕獲與型別推斷，解決跨模組全域池 `ARR[0] ?? 0` 恆取兜底值的問題
+- fix(parser): `x = opt ?? fallback` 登記裸 `T` 型別，補上算術結果 `?T` 推斷，並以 `IsWildcard/IsDotVal` 合成 `ok` 臂避免與頂層 `ok` 變數衝突
+- feat(build): 預載直接依賴模組的頂層全域變數型別（`externVarTypes`），以隔離 probe 收集跨模組全域型別且不污染主模組函式／方法簽名
+- fix(checker): 放行 `??` 合成索引中間變數的未使用索引檢查
+
 ## v0.4.88
 
 - feat(parser): add option coalescing operators `?` and `??` with localized diagnostics

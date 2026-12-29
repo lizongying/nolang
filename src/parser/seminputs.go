@@ -50,6 +50,8 @@ type SigTableSet struct {
 	StructFields map[string]map[string]string
 	// EnumVariants 是跨模块枚举变体表（match desugar 需要）。
 	EnumVariants map[string][]string
+	// ExternVarTypes 是导入模块的顶层全局变量型别（裸名与 module.name 键）。
+	ExternVarTypes map[string]string
 }
 
 // NewSemRebuildConfig 是 SemRebuildConfig 的**唯一**构造点。
@@ -64,5 +66,6 @@ func NewSemRebuildConfig(filename string, sw CompilerSwitches, ext SigTableSet) 
 		MethodSigs:           ext.MethodSigs,
 		StructFields:         ext.StructFields,
 		EnumVariants:         ext.EnumVariants,
+		ExternVarTypes:       ext.ExternVarTypes,
 	}
 }

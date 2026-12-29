@@ -125,9 +125,10 @@ func (t *Transpiler) computeASTSalt() string {
 		FuncSigs     map[string][]string          `json:"f"`
 		MethodSigs   map[string][]string          `json:"m"`
 		StructFields map[string]map[string]string `json:"s"`
+		VarTypes     map[string]string            `json:"v"`
 		AllowAnon    bool                         `json:"a"`
 		StdKey       string                       `json:"k"`
-	}{t.externFuncSigs, t.externMethodSigs, t.externStructFields, t.switches.AnonymousFnType, checker.StdSigKey})
+	}{t.externFuncSigs, t.externMethodSigs, t.externStructFields, t.externVarTypes, t.switches.AnonymousFnType, checker.StdSigKey})
 	return string(b)
 }
 
@@ -157,8 +158,9 @@ func (t *Transpiler) astParseConfig(filePath string) parser.SemRebuildConfig {
 	return parser.NewSemRebuildConfig(name, t.switches, parser.SigTableSet{
 		FuncSigs:     t.externFuncSigs,
 		MethodSigs:   t.externMethodSigs,
-		StructFields: t.externStructFields,
-		EnumVariants: checker.CollectStdEnumVariants(),
+		StructFields:   t.externStructFields,
+		EnumVariants:   checker.CollectStdEnumVariants(),
+		ExternVarTypes: t.externVarTypes,
 	})
 }
 
@@ -197,6 +199,104 @@ func (t *Transpiler) parseEmbeddedProgramWrapped(filename string, data []byte) (
 	return prog, nil
 }
 
+// collectModuleVarTypes 從已解析模組收集頂層非函數全域變數的型別（裸名 +
+// modShort 限定名），供跨模組安全索引推斷使用。
+func collectModuleVarTypes(modProg *parser.Program, modShort string, varTypes map[string]string) {
+	if modProg == nil {
+		return
+	}
+	for _, ms := range modProg.Statements {
+		ls, ok := ms.(*parser.LetStatement)
+		if !ok || ls.Name == nil || ls.Name.Value == "" {
+			continue
+		}
+		if _, isFn := ls.Value.(*parser.FunctionLiteral); isFn {
+			continue
+		}
+		vt := ""
+		if ls.Type != nil {
+			vt = ls.Type.String()
+		} else if ls.Value != nil {
+			vt = inferTypeFromExpr(ls.Value)
+		}
+		if vt == "" {
+			continue
+		}
+		if _, exists := varTypes[ls.Name.Value]; !exists {
+			varTypes[ls.Name.Value] = vt
+		}
+		qualified := modShort + "." + ls.Name.Value
+		if _, exists := varTypes[qualified]; !exists {
+			varTypes[qualified] = vt
+		}
+	}
+}
+
+// probeExternVarTypes 用隔離的 Transpiler 預掃 use 傳遞閉包，先拿齊所有導入模組
+// 的頂層全域變數型別。正式解析（下方 preloadModuleSignatures 的單遍掃描）仍以
+// 原本的 std-only 簽名配置解析各模組，只多注入這張 varTypes 表，不改變既有
+// 名稱修飾 / 合併語義。
+func (t *Transpiler) probeExternVarTypes(source string) map[string]string {
+	probe := NewTranspiler(t.pkg)
+	probe.sourcePath = t.sourcePath
+	probe.switches = t.switches
+	probe.externFuncSigs, probe.externStructFields = checker.CollectStdModuleSignatures()
+	probe.externMethodSigs = stdMethodSigsForParser()
+	varTypes := make(map[string]string)
+	loadedPaths := make(map[string]bool)
+	matches := moduleUseRe.FindAllStringSubmatch(source, -1)
+	rawPaths := make([]string, 0, len(matches))
+	for _, m := range matches {
+		if len(m) >= 2 {
+			rawPaths = append(rawPaths, m[1])
+		}
+	}
+	for len(rawPaths) > 0 {
+		rawPath := rawPaths[0]
+		rawPaths = rawPaths[1:]
+		if rawPath == "std" || strings.HasPrefix(rawPath, "std/") {
+			continue
+		}
+		candidates := []string{rawPath}
+		if idx := strings.LastIndex(rawPath, "."); idx > 0 {
+			candidates = append(candidates, rawPath[:idx])
+		}
+		var modProg *parser.Program
+		var matchedPath string
+		for _, usePath := range candidates {
+			if loadedPaths[usePath] {
+				break
+			}
+			prog, err := probe.resolveUse(&parser.UseStatement{Path: usePath})
+			if err == nil && prog != nil {
+				modProg = prog
+				matchedPath = usePath
+				loadedPaths[usePath] = true
+				break
+			}
+		}
+		if modProg == nil {
+			continue
+		}
+		modShort := matchedPath
+		if idx := strings.LastIndex(matchedPath, "/"); idx >= 0 {
+			modShort = matchedPath[idx+1:]
+		}
+		if idx := strings.LastIndex(modShort, "."); idx > 0 {
+			modShort = modShort[:idx]
+		}
+		if modProg.ModulePath != astPackageModulePath {
+			collectModuleVarTypes(modProg, modShort, varTypes)
+		}
+		for _, sub := range modProg.Statements {
+			if u, ok := sub.(*parser.UseStatement); ok && u.Path != "" {
+				rawPaths = append(rawPaths, u.Path)
+			}
+		}
+	}
+	return varTypes
+}
+
 // preloadModuleSignatures 掃描源碼中的 use 語句，預載入模組的函數簽名和 struct 欄位型別。
 // 這些簽名會注入到 parser 中，使 let 型別推斷能處理跨文件方法調用。
 // 也預載入所有已知 std 模組的簽名，因為 transpiler 會自動載入這些模組。
@@ -204,6 +304,10 @@ func (t *Transpiler) preloadModuleSignatures(source string) (map[string][]string
 	funcSigs := make(map[string][]string)
 	methodSigs := make(map[string][]string)
 	structFields := make(map[string]map[string]string)
+	// 先在隔離的 probe 上預掃傳遞閉包拿齊全域變數型別；正式單遍解析只多注入
+	// 這張表，其餘配置與從前完全一致（std-only 簽名 → 本地簽名合併）。
+	varTypes := t.probeExternVarTypes(source)
+	t.externVarTypes = varTypes
 	loadedPaths := make(map[string]bool) // 避免重複載入同一模組
 	// 0. 合併 std 模組簽名快取，並掛到 t.externFuncSigs：
 	// 本地子模組（如 # /agent/agent）在下方步驟 1 就會被 parseFile 解析並
@@ -247,6 +351,12 @@ func (t *Transpiler) preloadModuleSignatures(source string) (map[string][]string
 	// 正则与 FmtSigLoader 共用包级 moduleUseRe：两条管道必须看到同一组
 	// use / # 陈述，且不能再每文件重编一次。
 	matches := moduleUseRe.FindAllStringSubmatch(source, -1)
+	seedPaths := make([]string, 0, len(matches))
+	for _, m := range matches {
+		if len(m) >= 2 {
+			seedPaths = append(seedPaths, m[1])
+		}
+	}
 	for _, m := range matches {
 		if len(m) < 2 {
 			continue
@@ -317,6 +427,10 @@ func (t *Transpiler) preloadModuleSignatures(source string) (map[string][]string
 				}
 			} else {
 				collectSignaturesFromProg(modProg, modShort)
+				// 導入模組的頂層全域變數型別也要讓主模組解析期可見，
+				// 否則 `IMPORTED-ARR[0]` 在 parse/lowering 期被視為無型別
+				// 索引，生成零值讀取（模組內函數卻正常）。
+				collectModuleVarTypes(modProg, modShort, varTypes)
 			}
 		}
 	}

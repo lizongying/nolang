@@ -7862,7 +7862,11 @@ func runUnhandledIndexCore(program *parser.Program, mainFile string, view *THIRV
 			// idxhndld），故放給 walkExpr 報 idxbruse 不會雙重上報，且兩形狀一致。
 			if !s.IsSynthetic {
 				markHandled(s.Value)
-			} else if s.Name != nil && strings.HasPrefix(s.Name.Value, "__match_subj_") {
+			} else if s.Name != nil && (strings.HasPrefix(s.Name.Value, "__match_subj_") || strings.HasPrefix(s.Name.Value, "__co_")) {
+				// coalesce 糖（`??` / `?`）合成的 `__co_N = <left>`：紧接其后的
+				// `__co_out_N = __co_N: { ok -> it … }` 就是这次索引读取的消费者，
+				// 与 __match_subj_ 同口径放行（否则参数切片 `A[i] ?? 0` 会被判
+				// 裸索引使用 idxbruse）。
 				// 合成「索引主體歸一化」let：`let __match_subj_L_C ?elem = a[__idx_L_C]`。
 				// 這是 D9/D11 把 `a[i]: { … }` 與 `a[i] ?= v` 降糖出來的中間綁定，
 				// 緊接在後的那條 `if __match_subj == nil/err` 就是它的消費者——

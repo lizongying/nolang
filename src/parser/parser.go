@@ -105,6 +105,7 @@ type Parser struct {
 	externFuncSigs     map[string][]string
 	externMethodSigs   map[string][]string
 	externStructFields map[string]map[string]string
+	externVarTypes     map[string]string
 	externEnumVariants map[string][]string
 	methodStructStack  []string            // 當前方法所屬的 struct 名稱棧
 	typeAliasNames     map[string]bool     // 已定義的類型別名名稱（用於等號語法偵測）
@@ -1347,6 +1348,27 @@ func (p *Parser) SetExternEnumVariants(enumVariants map[string][]string) {
 	for k, v := range enumVariants {
 		if _, exists := p.sem.EnumVariants[k]; !exists {
 			p.sem.EnumVariants[k] = v
+		}
+	}
+}
+
+// SetExternVarTypes 注入导入模块的顶层全局变量型别（供主模块解析
+// `IMPORTED-ARR[0]` 等索引读取时识别容器型别；不覆盖本地已有声明）。
+func (p *Parser) SetExternVarTypes(vars map[string]string) {
+	if len(vars) == 0 || p == nil {
+		return
+	}
+	if p.externVarTypes == nil {
+		p.externVarTypes = make(map[string]string, len(vars))
+	}
+	for k, v := range vars {
+		if _, exists := p.externVarTypes[k]; !exists {
+			p.externVarTypes[k] = v
+		}
+		if p.sem != nil {
+			if _, exists := p.sem.VarTypes[k]; !exists {
+				p.sem.SetVarType(k, v)
+			}
 		}
 	}
 }

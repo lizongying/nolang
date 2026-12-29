@@ -1751,6 +1751,27 @@ func (p *Parser) parseLetStatement() Statement {
 				Value: v.Value,
 			}
 
+		case *CoalesceExpression:
+			// `x = opt ?? fallback` 的結果是裸 T；`x = opt ? fallback` 仍是 ?T。
+			// 这里必须登记 x 的型别：否则后续 `x + 1` 的 inferOptionArith 查不到
+			// x 的型别，退化成 plain 算术，再 `??` 就恒走兜底臂（slider 等）。
+			lt := p.coalesceExprType(p.curFuncName, v.Left)
+			if v.Operator == "??" {
+				if ty.IsOptionRaw(lt) {
+					if base := ty.StripOptionRaw(lt); base != "" {
+						stmt.Type = markInferred(buildType(base, nameToken))
+					}
+				} else if rt := p.coalesceExprType(p.curFuncName, v.Right); rt != "" && !ty.IsOptionRaw(rt) {
+					stmt.Type = markInferred(buildType(rt, nameToken))
+				}
+			} else {
+				if ty.IsOptionRaw(lt) {
+					stmt.Type = markInferred(buildType(lt, nameToken))
+				} else if rt := p.coalesceExprType(p.curFuncName, v.Right); rt != "" && !ty.IsOptionRaw(rt) {
+					stmt.Type = markInferred(buildType("?"+rt, nameToken))
+				}
+			}
+
 		case *Identifier:
 			// `x = y`（RHS 為識別符）：把 y 的已知型別傳播給 x。這是賦值鏈型別
 			// 傳遞的一環 —— 例如 dec-valid 的 `i = 0`（i64）→ `j = i`；若 j 不

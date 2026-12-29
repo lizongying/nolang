@@ -3249,7 +3249,14 @@ func (l *lowerer) collectCaptureNodes(e Expression, out *[]captureNode, tok lexe
 // 判定與消費發生在同一時刻、同一份狀態上，與 walk 順序無關。
 func (l *lowerer) maybeCaptureOptionAssign(stmt interface{}, byOptionArith bool) Statement {
 	ls, ok := stmt.(*LetStatement)
-	if !ok || ls == nil || ls.IsSynthetic || ls.Name == nil || ls.Value == nil {
+	if !ok || ls == nil || ls.Name == nil || ls.Value == nil {
+		return nil
+	}
+	// coalesce 糖（`??` / `?`）合成 `__co_N = <left>` 承载索引 / 算术的
+	// option 结果；它必须进入捕获 pass，否则主模块读取导入模块全局数组时
+	// `DVA-FRAMES[0] ?? 0` 的 `__co_N` 会保留裸 option 值，后续 match 恒走
+	// fallback。合成 `__co_out_N` 是消费者（已经解包），不能被再次捕获。
+	if ls.IsSynthetic && !(strings.HasPrefix(ls.Name.Value, "__co_") && !strings.HasPrefix(ls.Name.Value, "__co_out_")) {
 		return nil
 	}
 	if !l.captureTargetAllowsOption(ls) {

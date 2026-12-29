@@ -59,6 +59,8 @@ type SemRebuildConfig struct {
 	StructFields map[string]map[string]string
 	// EnumVariants 是跨模組枚舉變體表（match desugar 需要）。
 	EnumVariants map[string][]string
+	// ExternVarTypes 是导入模块的顶层全局变量型别。
+	ExternVarTypes map[string]string
 }
 
 // Apply 把配置裝到 p 上。**新鮮解析與重建都必須走這裡**，不要各自複製一份。
@@ -77,6 +79,9 @@ func (c SemRebuildConfig) Apply(p *Parser) {
 	}
 	if len(c.EnumVariants) > 0 {
 		p.SetExternEnumVariants(c.EnumVariants)
+	}
+	if len(c.ExternVarTypes) > 0 {
+		p.SetExternVarTypes(c.ExternVarTypes)
 	}
 }
 
