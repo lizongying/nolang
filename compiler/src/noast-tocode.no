@@ -1,0 +1,703 @@
+; noast-tocode — noast 节点 → Nolang 源码
+;
+; 与 noast-noml 共用 noast 结构（由 asp.no 指令带驱动，覆盖当前 76 种节点）。
+; 与 norust/noast/src/render.no 的区别：本档不依赖旧 noast 的 per-kind 节点表，
+; 字段一律按 noast 的归一化键读取，因此随 asp.no 自动跟上编译器演进。
+;
+; 输出为可再解析的 Nolang 源码（4 空格缩进、单引号字符串），不保留注释布局。
+
+# compiler/src/noast
+# compiler/src/noast-noml
+# compiler/src/util/sb.sb
+# compiler/src/ix
+
+; 无 option 的加法（用于函数实参 / 下标）
+; a: 运算元
+; b: 运算元
+; r: 结果
+noast.tc-add = (a i64, b i64) (r i64) {
+
+    #{overflow=wrap}
+    r = a + b: {
+        ok -> it
+
+        -> a
+    }
+}
+
+; 源码缩进（每层 4 空格）
+; n: 层数
+; s: 结果
+noast.tc-ind = (n i64) (s str) {
+    s = ''
+    i = 0
+    (i < n) {
+        s = s - '    '
+        i = ix.inc(i)
+    }
+}
+
+; 键归一化：去下划线/连字符并小写（兼容 ast2noast 写入的驼峰名与 noast.key 的 snake_case）
+; s: 输入
+; r: 结果
+noast.tc-norm = (s str) (r str) {
+    n = s.len-bytes()
+    o = sb.init(n)
+    i = 0
+    (i < n) {
+        bi = s.byte(i): {
+            ok -> it
+
+            -> 0
+        }
+        b = bi.to-i64()
+        skip = b == 95 || b == 45
+        upper = b >= 65 && b <= 90
+        skip == 0 -> {
+            upper -> {
+
+                #{overflow=wrap}
+                cl = b + 32
+                c = cl: {
+                    ok -> it
+
+                    -> b
+                }
+                o.push-byte(c)
+            }
+            upper == 0 -> o.push-byte(b)
+        }
+        i = ix.inc(i)
+    }
+    r = o.str()
+}
+
+; 按字段名查当前节点的字段描述
+; m: 输入
+; id: 节点 id
+; name: 字段名（snake_case 或驼峰）
+; f: 字段；不存在回 F-NULL 零值
+noast.tc-get = (m na-state, id i64, name str) (f na-field) {
+    f = na-field{
+        name: 0
+        kind: F-NULL
+        val: 0
+        count: 0
+    }
+    id <= 0 -> return
+    want = noast.tc-norm(name)
+    it0 = noast.at-i(m, id)
+    j = 0
+    (j < it0.count) {
+        p = noast.tc-add(it0.first, j)
+        c = noast.at-f(m, p)
+        noast.tc-norm(noast.at-s(m, c.name)).eq-full(want) -> {
+            f = c
+            return
+        }
+        j = ix.inc(j)
+    }
+}
+
+; 读标量字段文本
+; m: 输入
+; id: 节点 id
+; name: 字段名
+; s: 结果
+noast.tc-s = (m na-state, id i64, name str) (s str) {
+    s = ''
+    f = noast.tc-get(m, id, name)
+    f.kind == F-STR || f.kind == F-INT || f.kind == F-BOOL -> s = noast.at-s(m, f.val)
+}
+
+; 读节点种类名
+; m: 输入
+; id: 节点 id
+; s: 结果
+noast.tc-kind = (m na-state, id i64) (s str) {
+    s = noast.tc-s(m, id, 'kind')
+}
+
+; 读子节点 id（0 = 无）
+; m: 输入
+; id: 节点 id
+; name: 字段名
+; r: 结果
+noast.tc-c = (m na-state, id i64, name str) (r i64) {
+    r = 0
+    f = noast.tc-get(m, id, name)
+    f.kind == F-CHILD -> r = f.val
+}
+
+; 读子节点 id 列表
+; m: 输入
+; id: 节点 id
+; name: 字段名
+; r: 结果
+noast.tc-l = (m na-state, id i64, name str) (r []i64) {
+    r = []
+    f = noast.tc-get(m, id, name)
+    f.kind == F-LIST -> {
+        j = 0
+        (j < f.count) {
+            p = noast.tc-add(f.val, j)
+            r.push(ix.at-i(m.kids, p))
+            j = ix.inc(j)
+        }
+    }
+}
+
+; 读字符串列表（注释 / implements 等）
+; m: 输入
+; id: 节点 id
+; name: 字段名
+; r: 结果
+noast.tc-sl = (m na-state, id i64, name str) (r []str) {
+    r = []
+    f = noast.tc-get(m, id, name)
+    f.kind == F-STRS -> {
+        j = 0
+        (j < f.count) {
+            p = noast.tc-add(f.val, j)
+            r.push(noast.at-s(m, ix.at-i(m.slist, p)))
+            j = ix.inc(j)
+        }
+    }
+}
+
+; 文档注释行（把 dump 的 ' ' 前导归一为 '; '）
+; m: 输入
+; id: 节点 id
+; ind: 缩进层数
+; s: 结果
+noast.tc-doc = (m na-state, id i64, ind i64) (s str) {
+    s = ''
+    doc = noast.tc-s(m, id, 'doc')
+    doc.len-bytes() > 0 -> s = noast.tc-ind(ind) - '; ' - doc - '\n'
+}
+
+; 字符串字面量文本：raw 已带引号则原样用，否则由 value 生成单引号串
+; m: 输入
+; id: 节点 id
+; s: 结果
+noast.tc-strlit = (m na-state, id i64) (s str) {
+    raw = noast.tc-s(m, id, 'raw')
+    s = noast.q(noast.tc-s(m, id, 'value'))
+    n = raw.len-bytes()
+    n >= 2 -> {
+        cb = raw.byte(0): {
+            ok -> it
+
+            -> 0
+        }
+        c = cb.to-i64()
+        c == 39 || c == 34 -> s = raw
+    }
+}
+
+; 渲染类型节点
+; m: 输入
+; id: 节点 id
+; s: 结果
+noast.tc-type = (m na-state, id i64) (s str) {
+    s = ''
+    id <= 0 -> return
+    k = noast.tc-kind(m, id)
+    {
+        k.eq-full('NamedType') -> s = noast.tc-s(m, id, 'name')
+
+        k.eq-full('SliceType') -> s = '[]' - noast.tc-type(m, noast.tc-c(m, id, 'elem'))
+
+        k.eq-full('ArrayType') -> s = '[' - noast.tc-expr(m, noast.tc-c(m, id, 'size')) - ']' - noast.tc-type(m, noast.tc-c(m, id, 'elem'))
+
+        k.eq-full('NullableType') -> s = '?' - noast.tc-type(m, noast.tc-c(m, id, 'type'))
+
+        k.eq-full('PointerType') -> s = '&' - noast.tc-type(m, noast.tc-c(m, id, 'type'))
+
+        k.eq-full('ChanType') -> s = 'chan ' - noast.tc-type(m, noast.tc-c(m, id, 'elem'))
+
+        k.eq-full('MapType') -> s = '{' - noast.tc-type(m, noast.tc-c(m, id, 'key')) - ': ' - noast.tc-type(m, noast.tc-c(m, id, 'value')) - '}'
+
+        k.eq-full('ViewType') -> s = noast.tc-type(m, noast.tc-c(m, id, 'type'))
+
+        k.eq-full('UnionType') -> s = noast.tc-types(m, noast.tc-l(m, id, 'types'), ' | ')
+
+        k.eq-full('FunctionType') -> s = '(' - noast.tc-params(m, noast.tc-l(m, id, 'params'), 0) - ') (' - noast.tc-params(m, noast.tc-l(m, id, 'results'), 0) - ')'
+
+        k.eq-full('Parameter') -> {
+            nm = noast.tc-s(m, id, 'name')
+            ty = noast.tc-type(m, noast.tc-c(m, id, 'type'))
+            s = nm.len-bytes() > 0 -> nm - ' ' - ty
+            s = nm.len-bytes() == 0 -> ty
+        }
+
+        -> s = noast.tc-s(m, id, 'name')
+    }
+}
+
+; 用分隔符拼接表达式节点列表
+; m: 输入
+; xs: 节点 id 列表
+; sep: 分隔符
+; s: 结果
+noast.tc-exprs = (m na-state, xs []i64, sep str) (s str) {
+    o = sb.init(64)
+    j = 0
+    (j < xs.len()) {
+        j > 0 -> o.push(sep)
+        o.push(noast.tc-expr(m, ix.at-i(xs, j)))
+        j = ix.inc(j)
+    }
+    s = o.str()
+}
+
+; 用分隔符拼接类型节点列表
+; m: 输入
+; xs: 节点 id 列表
+; sep: 分隔符
+; s: 结果
+noast.tc-types = (m na-state, xs []i64, sep str) (s str) {
+    o = sb.init(64)
+    j = 0
+    (j < xs.len()) {
+        j > 0 -> o.push(sep)
+        o.push(noast.tc-type(m, ix.at-i(xs, j)))
+        j = ix.inc(j)
+    }
+    s = o.str()
+}
+
+; 渲染 match 臂（MatchArm 辅助结构）
+; m: 输入
+; id: MatchArm 节点 id
+; s: 结果
+noast.tc-arm = (m na-state, id i64) (s str) {
+    s = ''
+    id <= 0 -> return
+    raw = noast.tc-s(m, id, 'raw_cond')
+    pat = noast.tc-s(m, id, 'type_pattern')
+    cond = noast.tc-c(m, id, 'condition')
+    wc = noast.tc-s(m, id, 'wildcard')
+    dv = noast.tc-s(m, id, 'dot_val')
+
+    pre = '-> '
+    wc.eq-full('true') && dv.eq-full('true') -> pre = 'ok -> '
+    raw.len-bytes() > 0 -> pre = raw - ' -> '
+    pat.len-bytes() > 0 -> pre = pat - ' -> '
+    cond > 0 -> pre = noast.tc-expr(m, cond) - ' -> '
+
+    body = noast.tc-c(m, id, 'body')
+    bs = ''
+    body > 0 -> {
+        noast.tc-kind(m, body).eq-full('BlockStatement') -> bs = noast.tc-inline-body(m, body)
+        noast.tc-kind(m, body).eq-full('BlockStatement') == 0 -> bs = noast.tc-expr(m, body)
+    }
+    s = pre - bs
+}
+
+; 渲染花括号块（不带末尾换行）
+; m: 输入
+; id: BlockStatement 节点 id
+; ind: 缩进层数
+; s: 结果
+noast.tc-block = (m na-state, id i64, ind i64) (s str) {
+    o = sb.init(128)
+    o.push('{\n')
+    xs = noast.tc-l(m, id, 'statements')
+    j = 0
+    (j < xs.len()) {
+        o.push(noast.tc-stmt(m, ix.at-i(xs, j), ix.inc(ind)))
+        j = ix.inc(j)
+    }
+    o.push(noast.tc-ind(ind) - '}')
+    s = o.str()
+}
+
+; inline BlockStatement：恰好一条 ExpressionStatement 时输出单表达式，否则花括号块
+; ⚠️ SurfaceMatch 本身渲染为 `{ ... }`，不可展开到 `->` 之后：
+; 原文 `-> { { cond -> ... } }` 若展开成 `-> { cond -> ... }`，
+; 内层裸匹配块会被视作 arm body 本身，丢失外层块边界（k3r7mbqd）。
+; m: 输入
+; id: BlockStatement 节点 id
+; s: 结果
+noast.tc-inline-body = (m na-state, id i64) (s str) {
+    xs = noast.tc-l(m, id, 'statements')
+    xs.len() == 1 -> {
+        one = ix.at-i(xs, 0)
+        noast.tc-kind(m, one).eq-full('ExpressionStatement') -> {
+            ex = noast.tc-c(m, one, 'expression')
+            ex > 0 && noast.tc-kind(m, ex).eq-full('SurfaceMatch') == 0 -> {
+                s = noast.tc-expr(m, ex)
+                return
+            }
+            ex <= 0 -> {
+                s = '_'
+                return
+            }
+        }
+    }
+    s = noast.tc-block(m, id, 0)
+}
+
+; 渲染 SurfaceMatch（subject: { arm... }）
+; m: 输入
+; id: SurfaceMatch 节点 id
+; s: 结果
+noast.tc-match = (m na-state, id i64) (s str) {
+    o = sb.init(128)
+    matched = noast.tc-c(m, id, 'matched')
+    matched > 0 -> o.push(noast.tc-expr(m, matched) - ': {\n')
+    matched <= 0 -> o.push('{\n')
+    arms = noast.tc-l(m, id, 'arms')
+    j = 0
+    (j < arms.len()) {
+        o.push('        ')
+        o.push(noast.tc-arm(m, ix.at-i(arms, j)))
+        o.push-byte(10)
+        j = ix.inc(j)
+    }
+    o.push('    }')
+    s = o.str()
+}
+
+; 渲染表达式节点
+; m: 输入
+; id: 节点 id
+; s: 结果
+noast.tc-expr = (m na-state, id i64) (s str) {
+    s = ''
+    id <= 0 -> return
+    k = noast.tc-kind(m, id)
+    {
+        k.eq-full('Identifier') -> s = noast.tc-s(m, id, 'name')
+
+        k.eq-full('IntegerLiteral') || k.eq-full('FloatLiteral') -> {
+            s = noast.tc-s(m, id, 'raw')
+            s.len-bytes() == 0 -> s = noast.tc-s(m, id, 'value')
+        }
+
+        k.eq-full('StringLiteral') -> s = noast.tc-strlit(m, id)
+
+        k.eq-full('CharLiteral') -> {
+            s = noast.tc-s(m, id, 'raw')
+            s.len-bytes() == 0 -> s = '"' - noast.tc-s(m, id, 'value') - '"'
+        }
+
+        k.eq-full('BooleanLiteral') || k.eq-full('AnnotationBoolValue') || k.eq-full('AnnotationIntValue') || k.eq-full('AnnotationIdentValue') || k.eq-full('AnnotationStringValue') -> s = noast.tc-s(m, id, 'value')
+
+        k.eq-full('NilLiteral') -> s = 'nil'
+
+        k.eq-full('RegexLiteral') -> s = '/' - noast.tc-s(m, id, 'pattern') - '/' - noast.tc-s(m, id, 'flags')
+
+        k.eq-full('GroupedExpression') -> s = '(' - noast.tc-expr(m, noast.tc-c(m, id, 'expression')) - ')'
+
+        k.eq-full('PrefixExpression') -> s = noast.tc-s(m, id, 'op') - noast.tc-expr(m, noast.tc-c(m, id, 'right'))
+
+        k.eq-full('InfixExpression') || k.eq-full('CoalesceExpression') -> s = noast.tc-expr(m, noast.tc-c(m, id, 'left')) - ' ' - noast.tc-s(m, id, 'op') - ' ' - noast.tc-expr(m, noast.tc-c(m, id, 'right'))
+
+        k.eq-full('ConditionalExpression') -> s = '(' - noast.tc-expr(m, noast.tc-c(m, id, 'condition')) - ') ? ' - noast.tc-expr(m, noast.tc-c(m, id, 'consequence')) - ' : ' - noast.tc-expr(m, noast.tc-c(m, id, 'alternative'))
+
+        k.eq-full('IfExpression') -> {
+            cnd = noast.tc-expr(m, noast.tc-c(m, id, 'condition'))
+            cons = noast.tc-c(m, id, 'consequence')
+            alt = noast.tc-c(m, id, 'alternative')
+            o = sb.init(128)
+            o.push('if ' - cnd - ' ')
+            noast.tc-kind(m, cons).eq-full('BlockStatement') -> o.push(noast.tc-block(m, cons, 0))
+            noast.tc-kind(m, cons).eq-full('BlockStatement') == 0 -> o.push(noast.tc-expr(m, cons))
+            alt > 0 -> {
+                o.push(' else ')
+                noast.tc-kind(m, alt).eq-full('BlockStatement') -> o.push(noast.tc-block(m, alt, 0))
+                noast.tc-kind(m, alt).eq-full('BlockStatement') == 0 -> o.push(noast.tc-expr(m, alt))
+            }
+            s = o.str()
+        }
+
+        k.eq-full('CallExpression') -> s = noast.tc-expr(m, noast.tc-c(m, id, 'function')) - '(' - noast.tc-exprs(m, noast.tc-l(m, id, 'arguments'), ', ') - ')'
+
+        k.eq-full('DotExpression') -> s = noast.tc-expr(m, noast.tc-c(m, id, 'receiver')) - '.' - noast.tc-s(m, id, 'property')
+
+        k.eq-full('IndexExpression') -> s = noast.tc-expr(m, noast.tc-c(m, id, 'left')) - '[' - noast.tc-expr(m, noast.tc-c(m, id, 'index')) - ']'
+
+        k.eq-full('SliceExpression') -> s = noast.tc-expr(m, noast.tc-c(m, id, 'left')) - '[' - noast.tc-expr(m, noast.tc-c(m, id, 'range')) - ']'
+
+        k.eq-full('SliceLiteral') || k.eq-full('ArrayLiteral') || k.eq-full('AnnotationArrayValue') -> s = '[' - noast.tc-exprs(m, noast.tc-l(m, id, 'elements'), ', ') - ']'
+
+        k.eq-full('MapLiteral') -> s = '{' - noast.tc-exprs(m, noast.tc-l(m, id, 'pairs'), ', ') - '}'
+
+        k.eq-full('MapPair') -> s = noast.tc-expr(m, noast.tc-c(m, id, 'key')) - ': ' - noast.tc-expr(m, noast.tc-c(m, id, 'value'))
+
+        k.eq-full('StructLiteral') -> s = noast.tc-s(m, id, 'type') - ' {' - noast.tc-exprs(m, noast.tc-l(m, id, 'fields'), ', ') - '}'
+
+        k.eq-full('StructField') -> {
+            fv = noast.tc-c(m, id, 'value')
+            s = noast.tc-s(m, id, 'name') - ': ' - noast.tc-expr(m, fv)
+        }
+
+        k.eq-full('CastExpression') -> s = '(' - noast.tc-expr(m, noast.tc-c(m, id, 'expr')) - ').to-' - noast.tc-s(m, id, 'type')
+
+        k.eq-full('RangeExpression') -> s = noast.tc-expr(m, noast.tc-c(m, id, 'start')) - '..' - noast.tc-expr(m, noast.tc-c(m, id, 'end'))
+
+        k.eq-full('IterationExpr') -> s = noast.tc-expr(m, noast.tc-c(m, id, 'range_expr'))
+
+        k.eq-full('CoExpression') -> s = 'co ' - noast.tc-expr(m, noast.tc-c(m, id, 'call'))
+
+        k.eq-full('SurfaceMatch') -> s = noast.tc-match(m, id)
+
+        k.eq-full('BlockMatchStatement') -> s = noast.tc-expr(m, noast.tc-c(m, id, 'match'))
+
+        k.eq-full('AssignExpression') -> s = noast.tc-expr(m, noast.tc-c(m, id, 'left')) - ' = ' - noast.tc-expr(m, noast.tc-c(m, id, 'value'))
+
+        k.eq-full('EmptyStatement') || k.eq-full('BlockStatement') || k.eq-full('LetStatement') -> s = noast.tc-stmt(m, id, 0)
+
+        -> s = noast.tc-type(m, id)
+    }
+}
+
+; 渲染参数列表（跳过 methodDef 合成的 self 首参）
+; m: 输入
+; xs: Parameter 节点 id 列表
+; skip-self: 1 = 跳过首项 self
+; s: 结果
+noast.tc-params = (m na-state, xs []i64, skip-self i64) (s str) {
+    o = sb.init(64)
+    j = 0
+    (j < xs.len()) {
+        cid = ix.at-i(xs, j)
+        skip0 = j == 0 && skip-self == 1
+        skip0 = skip0 && noast.tc-s(m, cid, 'name').eq-full('self')
+        skip0 == 0 -> {
+            o.len() > 0 -> o.push(', ')
+            nm = noast.tc-s(m, cid, 'name')
+            ty = noast.tc-type(m, noast.tc-c(m, cid, 'type'))
+            nm.len-bytes() > 0 -> o.push(nm - ' ' - ty)
+            nm.len-bytes() == 0 -> o.push(ty)
+        }
+        j = ix.inc(j)
+    }
+    s = o.str()
+}
+
+; 渲染语句文本（含末尾换行；空语句回 ''）
+; m: 输入
+; id: 节点 id
+; ind: 缩进层数
+; s: 结果
+noast.tc-stmt = (m na-state, id i64, ind i64) (s str) {
+    s = ''
+    id <= 0 -> return
+    k = noast.tc-kind(m, id)
+    pre = noast.tc-ind(ind)
+    {
+        k.eq-full('EmptyStatement') -> s = noast.tc-doc(m, id, ind)
+
+        k.eq-full('Program') || k.eq-full('BlockStatement') -> {
+            o = sb.init(256)
+            inner = ind
+            body = noast.tc-l(m, id, 'statements')
+            k.eq-full('BlockStatement') -> {
+
+                ; `co` 只能在 awy { ... } 组内；BlockStatement 本身不带 awy 标记，
+                ; 依据块内是否出现 CoExpression / co 形态的 ProcessSpawn 还原前缀。
+                has-co = 0
+                j = 0
+                (j < body.len()) {
+                    cid = ix.at-i(body, j)
+                    ck = noast.tc-kind(m, cid)
+                    ck.eq-full('CoExpression') -> has-co = 1
+                    ck.eq-full('ProcessSpawnStatement') && noast.tc-s(m, cid, 'form').eq-full('co') -> has-co = 1
+                    ck.eq-full('ExpressionStatement') -> {
+                        ex = noast.tc-c(m, cid, 'expression')
+                        noast.tc-kind(m, ex).eq-full('CoExpression') -> has-co = 1
+                    }
+                    j = ix.inc(j)
+                }
+                has-co == 1 -> o.push('awy ')
+                o.push(pre - '{\n')
+                inner = ix.inc(ind)
+            }
+            j = 0
+            (j < body.len()) {
+                o.push(noast.tc-stmt(m, ix.at-i(body, j), inner))
+                j = ix.inc(j)
+            }
+            k.eq-full('BlockStatement') -> o.push(pre - '}\n')
+            s = o.str()
+        }
+
+        k.eq-full('ExpressionStatement') -> {
+            o = sb.init(128)
+            o.push(noast.tc-doc(m, id, ind))
+            o.push(pre)
+            to = noast.tc-s(m, id, 'timeout')
+            to.len-bytes() > 0 && to.eq-full('0') == 0 -> o.push('#{timeout = ' - to - '}\n' - pre)
+            o.push(noast.tc-expr(m, noast.tc-c(m, id, 'expression')))
+            o.push-byte(10)
+            s = o.str()
+        }
+
+        k.eq-full('LetStatement') -> {
+            o = sb.init(128)
+            o.push(noast.tc-doc(m, id, ind))
+            ov = noast.tc-s(m, id, 'overflow')
+            ov.len-bytes() > 0 -> o.push(pre - '#{overflow=' - ov - '}\n')
+            o.push(pre)
+            o.push(noast.tc-s(m, id, 'name'))
+            tid = noast.tc-c(m, id, 'type')
+            tid > 0 -> {
+                inf = noast.tc-s(m, tid, 'inferred')
+                inf.eq-full('true') == 0 -> o.push(' ' - noast.tc-type(m, tid))
+            }
+            o.push(' = ')
+            o.push(noast.tc-expr(m, noast.tc-c(m, id, 'value')))
+            o.push-byte(10)
+            s = o.str()
+        }
+
+        k.eq-full('AssignExpression') -> s = pre - noast.tc-expr(m, noast.tc-c(m, id, 'left')) - ' = ' - noast.tc-expr(m, noast.tc-c(m, id, 'value')) - '\n'
+
+        k.eq-full('MultiAssignStatement') -> s = pre - noast.tc-exprs(m, noast.tc-l(m, id, 'targets'), ', ') - ' = ' - noast.tc-expr(m, noast.tc-c(m, id, 'value')) - '\n'
+
+        k.eq-full('UnwrapAssignStatement') -> s = pre - noast.tc-s(m, id, 'name') - ' ?= ' - noast.tc-expr(m, noast.tc-c(m, id, 'value')) - '\n'
+
+        k.eq-full('ReturnStatement') -> {
+            rv = noast.tc-c(m, id, 'return_value')
+            rv > 0 -> s = pre - 'return ' - noast.tc-expr(m, rv) - '\n'
+            rv <= 0 -> s = pre - 'return\n'
+        }
+
+        k.eq-full('BreakStatement') -> {
+            lb = noast.tc-s(m, id, 'label')
+            lb.len-bytes() > 0 -> s = pre - 'break ' - lb - '\n'
+            lb.len-bytes() == 0 -> s = pre - 'break\n'
+        }
+
+        k.eq-full('ContinueStatement') -> {
+            lb = noast.tc-s(m, id, 'label')
+            lb.len-bytes() > 0 -> s = pre - 'continue ' - lb - '\n'
+            lb.len-bytes() == 0 -> s = pre - 'continue\n'
+        }
+
+        k.eq-full('ChanSendStatement') -> s = pre - noast.tc-expr(m, noast.tc-c(m, id, 'chan')) - ' <- ' - noast.tc-expr(m, noast.tc-c(m, id, 'value')) - '\n'
+
+        k.eq-full('UseStatement') || k.eq-full('ExportStatement') -> {
+            o = sb.init(64)
+            k.eq-full('ExportStatement') -> o.push('# export ')
+            k.eq-full('UseStatement') -> o.push('# ')
+            o.push(noast.tc-s(m, id, 'path'))
+            fn = noast.tc-s(m, id, 'function')
+            fn.len-bytes() > 0 -> o.push(' ' - fn)
+            al = noast.tc-s(m, id, 'alias')
+            al.len-bytes() > 0 -> o.push(' as ' - al)
+            o.push-byte(10)
+            s = o.str()
+        }
+
+        k.eq-full('ProcessSpawnStatement') -> {
+            o = sb.init(128)
+            o.push(pre)
+            noast.tc-s(m, id, 'form').eq-full('pr') -> o.push('pr ')
+            noast.tc-s(m, id, 'form').eq-full('pr') == 0 -> o.push('co ')
+            to = noast.tc-s(m, id, 'timeout')
+            to.len-bytes() > 0 && to.eq-full('0') == 0 -> o.push('#{timeout = ' - to - '} ')
+            cl = noast.tc-c(m, id, 'call')
+            cl > 0 -> o.push(noast.tc-expr(m, cl))
+            cl <= 0 -> o.push('{ ... }')
+            o.push-byte(10)
+            s = o.str()
+        }
+
+        k.eq-full('FunctionDefinition') || k.eq-full('FunctionLiteral') -> {
+            o = sb.init(256)
+            k.eq-full('FunctionDefinition') -> {
+                o.push(noast.tc-doc(m, id, ind))
+                ov = noast.tc-s(m, id, 'overflow')
+                ov.len-bytes() > 0 -> o.push(pre - '#{overflow=' - ov - '}\n')
+                o.push(pre - noast.tc-s(m, id, 'name') - ' = ')
+            }
+            params = noast.tc-l(m, id, 'parameters')
+            results = noast.tc-l(m, id, 'results')
+            skip = 0
+            k.eq-full('FunctionDefinition') && noast.tc-s(m, id, 'method_def').eq-full('true') -> skip = 1
+            o.push('(' - noast.tc-params(m, params, 0) - ')')
+            rs = noast.tc-params(m, results, skip)
+            rs.len-bytes() > 0 -> o.push(' (' - rs - ')')
+            o.push(' ')
+            o.push(noast.tc-stmt(m, noast.tc-c(m, id, 'body'), ind))
+            s = o.str()
+        }
+
+        k.eq-full('StructDefinition') || k.eq-full('TaggedEnumDefinition') || k.eq-full('EnumDefinition') || k.eq-full('InterfaceDefinition') -> {
+            o = sb.init(256)
+            o.push(noast.tc-doc(m, id, ind))
+            o.push(pre - noast.tc-s(m, id, 'name') - ' {\n')
+            fs = noast.tc-l(m, id, 'fields')
+            fs.len() == 0 -> fs = noast.tc-l(m, id, 'variants')
+            fs.len() == 0 -> fs = noast.tc-l(m, id, 'values')
+            j = 0
+            (j < fs.len()) {
+                o.push(noast.tc-stmt(m, ix.at-i(fs, j), ind + 1))
+                j = ix.inc(j)
+            }
+            o.push(pre - '}\n')
+            s = o.str()
+        }
+
+        k.eq-full('StructField') || k.eq-full('EnumValue') || k.eq-full('TaggedEnumVariant') || k.eq-full('Parameter') -> {
+            ty = noast.tc-s(m, id, 'type')
+            ty.len-bytes() == 0 -> ty = noast.tc-type(m, noast.tc-c(m, id, 'type'))
+            tid = noast.tc-c(m, id, 'type')
+            ty.len-bytes() == 0 && tid > 0 -> ty = noast.tc-type(m, tid)
+            o = sb.init(64)
+            o.push(pre - noast.tc-s(m, id, 'name'))
+            ty.len-bytes() > 0 -> o.push(' ' - ty)
+            vv = noast.tc-c(m, id, 'value')
+            vv > 0 -> o.push(' = ' - noast.tc-expr(m, vv))
+            o.push-byte(10)
+            s = o.str()
+        }
+
+        k.eq-full('TypeAlias') -> {
+            o = sb.init(64)
+            o.push(pre - noast.tc-s(m, id, 'name'))
+            tid = noast.tc-c(m, id, 'type')
+            tid <= 0 -> tid = noast.tc-c(m, id, 'union')
+            tid > 0 -> o.push(' = ' - noast.tc-type(m, tid))
+            tid <= 0 -> o.push(' = ' - noast.tc-s(m, id, 'type'))
+            o.push-byte(10)
+            s = o.str()
+        }
+
+        k.eq-full('ForStatement') -> {
+            o = sb.init(256)
+            o.push(noast.tc-doc(m, id, ind))
+            o.push(pre - '!! {\n')
+            o.push(noast.tc-stmt(m, noast.tc-c(m, id, 'body'), ind + 1))
+            o.push(pre - '}\n')
+            s = o.str()
+        }
+
+        k.eq-full('AnnotationStatement') -> {
+            xs = noast.tc-sl(m, id, 'entries')
+            o = sb.init(64)
+            j = 0
+            (j < xs.len()) {
+                o.push(pre - '#{' - ix.at-s(xs, j) - '}\n')
+                j = ix.inc(j)
+            }
+            s = o.str()
+        }
+
+        k.eq-full('ExternStatement') -> s = pre - '# extern ' - noast.tc-s(m, id, 'lang') - ' ' - noast.tc-s(m, id, 'name') - '\n'
+
+        -> s = pre - '; tocode: ' - k - '\n'
+    }
+}
+
+; 把整棵 noast 渲染为 Nolang 源码（末尾带换行）
+; m: 输入
+; root: 根节点 id
+; s: 结果
+noast.tocode = (m na-state, root i64) (s str) {
+    s = noast.tc-stmt(m, root, 0)
+}

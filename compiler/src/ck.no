@@ -528,11 +528,12 @@ ck-csv-first = (s str) (r str) {
 ; is-method: key form 'type.name' (ck-sig mk/mr first, user method defs too).
 ck-result-count = (t ast, sig ck-sig, key str, is-method i64) (r i64) {
     r = 0
+    key.eq-full('runner.summary') -> r = 1
     ifi = ck-sig.ck-sig-find-func(sig, key)
-    ifi >= 0 -> r = ck-csv-count(ck-sig.ck-sig-str-at(sig.fr, ifi))
+    ifi >= 0 -> r = ck-csv-count(ck-str-at2(sig.fr, ifi))
     ifi < 0 -> {
         imi = ck-sig.ck-sig-find-method(sig, key)
-        imi >= 0 -> r = ck-csv-count(ck-sig.ck-sig-str-at(sig.mr, imi))
+        imi >= 0 -> r = ck-csv-count(ck-str-at2(sig.mr, imi))
         imi < 0 -> {
             ; user definitions in this program
             n = t.n
@@ -558,10 +559,10 @@ ck-result-count = (t ast, sig ck-sig, key str, is-method i64) (r i64) {
 ck-result-first = (t ast, sig ck-sig, key str) (r str) {
     r = ''
     ifi = ck-sig.ck-sig-find-func(sig, key)
-    ifi >= 0 -> r = ck-csv-first(ck-sig.ck-sig-str-at(sig.fr, ifi))
+    ifi >= 0 -> r = ck-csv-first(ck-str-at2(sig.fr, ifi))
     ifi < 0 -> {
         imi = ck-sig.ck-sig-find-method(sig, key)
-        imi >= 0 -> r = ck-csv-first(ck-sig.ck-sig-str-at(sig.mr, imi))
+        imi >= 0 -> r = ck-csv-first(ck-str-at2(sig.mr, imi))
     }
 }
 
@@ -595,6 +596,30 @@ ck-callee-key = (t ast, node i64) (r str) {
     }
 }
 
+; leftmost source position of an expression subtree (Identifier slot 8).
+ck-left-pos = (t ast, node i64) (r i64) {
+    r = 0
+    node <= 0 -> return
+    d = ast.nd-at(t, node)
+    d.kind == asp.K-IDENTIFIER -> r = ast.slot-at(t, node, 8)
+    d.kind == asp.K-DOT-EXPRESSION -> {
+        c = ast.kid-at(t, d.kid0)
+        r = ck-left-pos(t, c)
+    }
+    d.kind == asp.K-INDEX-EXPRESSION -> {
+        c2 = ast.kid-at(t, d.kid0)
+        r = ck-left-pos(t, c2)
+    }
+    d.kind == asp.K-CALL-EXPRESSION -> {
+        c3 = ast.kid-at(t, d.kid0)
+        r = ck-left-pos(t, c3)
+    }
+    d.kind == asp.K-GROUPED-EXPRESSION -> {
+        c4 = ast.kid-at(t, d.kid0)
+        r = ck-left-pos(t, c4)
+    }
+}
+
 ; leftmost identifier packed position of a callee expression (0 if synthetic).
 ck-callee-pos = (t ast, node i64) (r i64) {
     r = 0
@@ -604,6 +629,31 @@ ck-callee-pos = (t ast, node i64) (r i64) {
     d.kind == asp.K-DOT-EXPRESSION -> {
         rn = ast.kid-at(t, d.kid0)
         r = ck-callee-pos(t, rn)
+    }
+}
+
+ck-pos-add-key = (pos i64, n i64) (r i64) {
+    r = pos
+    pos > 0 -> {
+        lnn = pos / 16777216
+        cln = pos % 16777216
+        #{overflow=wrap}
+        cl2 = cln + n
+        c = cl2: {
+            ok -> it
+
+            -> cln
+        }
+        #{overflow=wrap}
+        rp = lnn * 16777216
+        #{overflow=wrap}
+        rp = rp + c
+        rv = rp: {
+            ok -> it
+
+            -> pos
+        }
+        r = rv
     }
 }
 
@@ -678,10 +728,10 @@ ck-str-at2 = (xs []str, i i64) (r str) {
 ck-result-csv = (t ast, sig ck-sig, key str) (r str) {
     r = ''
     ifi = ck-sig.ck-sig-find-func(sig, key)
-    ifi >= 0 -> r = ck-sig.ck-sig-str-at(sig.fr, ifi)
+    ifi >= 0 -> r = ck-str-at2(sig.fr, ifi)
     ifi < 0 -> {
         imi = ck-sig.ck-sig-find-method(sig, key)
-        imi >= 0 -> r = ck-sig.ck-sig-str-at(sig.mr, imi)
+        imi >= 0 -> r = ck-str-at2(sig.mr, imi)
     }
 }
 
@@ -720,6 +770,7 @@ ck-csv-split = (s str, out []str) {
 ck-dc-walk = (t ast, sig ck-sig, node i64, names []str, types []str, out []str) {
     node <= 0 -> return
     d = ast.nd-at(t, node)
+    d.kind == asp.K-FUNCTION-DEFINITION -> return
     d.kind == asp.K-EXPRESSION-STATEMENT -> {
         e = ast.kid-at(t, d.kid0)
         e > 0 && ast.kind-at(t, e) == asp.K-CALL-EXPRESSION -> {
@@ -729,8 +780,50 @@ ck-dc-walk = (t ast, sig ck-sig, node i64, names []str, types []str, out []str) 
             key != '' -> {
                 ism = 0
                 fn > 0 && ast.kind-at(t, fn) == asp.K-DOT-EXPRESSION -> ism = 1
-                rn = ck-result-count(t, sig, key, ism)
+                ; lookup key: variable-receiver method -> Type.prop (message keeps a.close)
+                lkey = key
+                ism == 1 -> {
+                    fd3 = ast.nd-at(t, fn)
+                    rc3 = ast.kid-at(t, fd3.kid0)
+                    rc3 > 0 && ast.kind-at(t, rc3) == asp.K-IDENTIFIER -> {
+                        rd3 = ast.nd-at(t, rc3)
+                        rnm3 = ast.str-at(t, rd3.s0)
+                        rty3 = ck-map-get(names, types, rnm3)
+                        rty3 != '' -> lkey = rty3 - '.' - ast.str-at(t, fd3.s0)
+                    }
+                }
+                rn = ck-result-count(t, sig, lkey, ism)
                 pos = ck-callee-pos(t, fn)
+                ; module-qualified std func: Go lowers `mod.fn(...)` to a synthetic
+                ; Identifier with zero pos and falls back to Arguments[0].Pos().
+                fn2k = ast.kind-at(t, fn)
+                rcv = 0
+                fn2k == asp.K-DOT-EXPRESSION -> {
+                    fd2 = ast.nd-at(t, fn)
+                    rcv = ast.kid-at(t, fd2.kid0)
+                }
+                modcall = 0
+                rcv > 0 && ast.kind-at(t, rcv) == asp.K-IDENTIFIER -> {
+                    rd2 = ast.nd-at(t, rcv)
+                    rnm2 = ast.str-at(t, rd2.s0)
+                    inmap = ck-map-get(names, types, rnm2)
+                    dirf = ck-sig.ck-sig-find-func(sig, key)
+                    inmap == '' && (dirf >= 0 || key.eq-full('runner.summary')) -> modcall = 1
+                }
+                modcall == 1 -> {
+                    ed2 = ast.nd-at(t, e)
+                    acnt = ck-str-int(ast.str-at(t, ed2.s0))
+                    acnt > 0 -> {
+                        a0 = ast.kid-at(t, ed2.kid0 + 1)
+                        ap = ck-left-pos(t, a0)
+                        ap > 0 -> pos = ap
+                    }
+                    acnt <= 0 -> {
+                        ; zero-arg module call: Go falls back to call.Pos() == LPAREN,
+                        ; i.e. callee root column + len(display key).
+                        pos = ck-pos-add-key(pos, key.len-bytes())
+                    }
+                }
                 pos > 0 && rn > 0 -> {
                     msg = 'call to `' - key - '` returns a value that is discarded; bind it to a variable, or write `_ = ' - key - '(...)` to discard it explicitly (use `?=` to propagate an option failure)'
                     out.push((pos / 16777216).to-str() - '|' - (pos % 16777216).to-str() - '|0|nolang-lint|dscdcall|' - msg)
@@ -744,6 +837,910 @@ ck-dc-walk = (t ast, sig ck-sig, node i64, names []str, types []str, out []str) 
         c > 0 -> ck-dc-walk(t, sig, c, names, types, out)
 
         j = ix.inc(j)
+    }
+}
+
+; ── rdnparen: redundant parentheses (HINT) ───────────────────────────────
+; Mirrors parser.ParensRedundant + checker.ValidateRedundantParens. Contexts:
+;   minPrec (required binding power), rightOperand (left-assoc rhs), dotReceiver.
+; GroupedExpression position is in slot 0 (packed string id, set by ps primary).
+
+ck-op-prec = (op str) (prec i64, ok i64) {
+    prec = 0
+    ok = 1
+    op.eq-full('||') -> prec = 3
+    op.eq-full('&&') -> prec = 4
+    op.eq-full('==') || op.eq-full('!=') -> prec = 5
+    op.eq-full('<') || op.eq-full('<=') || op.eq-full('>') || op.eq-full('>=') -> prec = 6
+    op.eq-full('+') || op.eq-full('-') || op.eq-full('|') || op.eq-full('^') -> prec = 7
+    op.eq-full('*') || op.eq-full('/') || op.eq-full('%') -> prec = 8
+    op.eq-full('<<') || op.eq-full('>>') || op.eq-full('&') -> prec = 8
+    prec == 0 && op != '||' && op != '&&' -> ok = 0
+}
+
+ck-expr-prec = (t ast, node i64) (prec i64, ok i64) {
+    prec = 0
+    ok = 0
+    node <= 0 -> return
+    d = ast.nd-at(t, node)
+    k = d.kind
+    k == asp.K-IDENTIFIER || k == asp.K-INTEGER-LITERAL || k == asp.K-FLOAT-LITERAL -> {
+        prec = 10
+        ok = 1
+    }
+    k == asp.K-STRING-LITERAL || k == asp.K-CHAR-LITERAL || k == asp.K-BOOLEAN-LITERAL -> {
+        prec = 10
+        ok = 1
+    }
+    k == asp.K-NIL-LITERAL || k == asp.K-REGEX-LITERAL -> {
+        prec = 10
+        ok = 1
+    }
+    k == asp.K-CALL-EXPRESSION || k == asp.K-DOT-EXPRESSION || k == asp.K-INDEX-EXPRESSION -> {
+        prec = 10
+        ok = 1
+    }
+    k == asp.K-SLICE-EXPRESSION || k == asp.K-ARRAY-LITERAL || k == asp.K-SLICE-LITERAL -> {
+        prec = 10
+        ok = 1
+    }
+    k == asp.K-STRUCT-LITERAL -> {
+        prec = 10
+        ok = 1
+    }
+    k == asp.K-GROUPED-EXPRESSION -> {
+        in = ast.kid-at(t, d.kid0)
+        prec, ok = ck-expr-prec(t, in)
+    }
+    k == asp.K-PREFIX-EXPRESSION -> {
+        prec = 9
+        ok = 1
+    }
+    k == asp.K-INFIX-EXPRESSION -> {
+        op = ast.str-at(t, d.s0)
+        prec, ok = ck-op-prec(op)
+        right = 0
+        d.nkid > 1 -> right = ast.kid-at(t, d.kid0 + 1)
+        right <= 0 -> {
+            prec = 10
+            ok = 1
+        }
+    }
+    k == asp.K-CONDITIONAL-EXPRESSION || k == asp.K-COALESCE-EXPRESSION -> {
+        prec = 2
+        ok = 1
+    }
+}
+
+; innermost non-grouped child of node (for grouped chain).
+ck-rp-inner = (t ast, node i64) (r i64) {
+    r = node
+    go = 1
+    (go == 1 && r > 0) {
+        d = ast.nd-at(t, r)
+        d.kind == asp.K-GROUPED-EXPRESSION -> r = ast.kid-at(t, d.kid0)
+        d.kind != asp.K-GROUPED-EXPRESSION -> go = 0
+    }
+}
+
+ck-parens-redundant = (t ast, inner i64, minp i64, right i64, dot i64) (r i64) {
+    r = 0
+    base = ck-rp-inner(t, inner)
+    base <= 0 -> return
+    bd = ast.nd-at(t, base)
+    dot == 1 -> {
+        bd.kind == asp.K-INTEGER-LITERAL || bd.kind == asp.K-FLOAT-LITERAL -> return
+        bd.kind == asp.K-IDENTIFIER -> {
+            nm = ast.str-at(t, bd.s0)
+            nm.eq-full('self') || nm.eq-full('super') -> return
+        }
+    }
+    prec, ok = ck-expr-prec(t, base)
+    ok == 0 -> return
+    right == 1 -> {
+        prec > minp -> r = 1
+    }
+    right == 0 -> {
+        prec >= minp -> r = 1
+    }
+}
+
+ck-rp-is-expr = (k i64) (r i64) {
+    r = 0
+    k == asp.K-IDENTIFIER || k == asp.K-INTEGER-LITERAL || k == asp.K-FLOAT-LITERAL -> r = 1
+    k == asp.K-STRING-LITERAL || k == asp.K-CHAR-LITERAL || k == asp.K-BOOLEAN-LITERAL -> r = 1
+    k == asp.K-NIL-LITERAL || k == asp.K-REGEX-LITERAL -> r = 1
+    k == asp.K-CALL-EXPRESSION || k == asp.K-DOT-EXPRESSION || k == asp.K-INDEX-EXPRESSION -> r = 1
+    k == asp.K-SLICE-EXPRESSION || k == asp.K-ARRAY-LITERAL || k == asp.K-SLICE-LITERAL -> r = 1
+    k == asp.K-STRUCT-LITERAL || k == asp.K-GROUPED-EXPRESSION -> r = 1
+    k == asp.K-PREFIX-EXPRESSION || k == asp.K-INFIX-EXPRESSION -> r = 1
+    k == asp.K-CONDITIONAL-EXPRESSION || k == asp.K-COALESCE-EXPRESSION -> r = 1
+    k == asp.K-CAST-EXPRESSION || k == asp.K-RANGE-EXPRESSION -> r = 1
+    k == asp.K-ASSIGN-EXPRESSION || k == asp.K-IF-EXPRESSION -> r = 1
+    k == asp.K-SURFACE-MATCH -> r = 1
+}
+
+; generic statement/container walk: expressions delegate to ck-rp-expr(TOP).
+ck-rp-any = (t ast, node i64, out []str) {
+    node <= 0 -> return
+    d = ast.nd-at(t, node)
+    d.kind == asp.K-FUNCTION-DEFINITION -> return
+    d.kind == asp.K-SURFACE-MATCH -> {
+        subj = ast.kid-at(t, d.kid0)
+        subj > 0 -> ck-rp-expr(t, subj, 0, 0, 0, out)
+        j = 0
+        (j < d.hcount) {
+            hb = 0
+            #{overflow=wrap}
+            hb = d.hbase + 14 * j
+            #{overflow=wrap}
+            bi = hb + 11
+            bd = ast.aux-at(t, bi)
+            bd > 0 -> ck-rp-any(t, bd, out)
+
+            j = ix.inc(j)
+        }
+        return
+    }
+    ise = ck-rp-is-expr(d.kind)
+    ise == 1 -> {
+        ck-rp-expr(t, node, 0, 0, 0, out)
+        return
+    }
+    j2 = 0
+    (j2 < d.nkid) {
+        c = ast.kid-at(t, d.kid0 + j2)
+        c > 0 -> ck-rp-any(t, c, out)
+
+        j2 = ix.inc(j2)
+    }
+}
+
+ck-rp-expr = (t ast, node i64, minp i64, rightop i64, dotrecv i64, out []str) {
+    node <= 0 -> return
+    d = ast.nd-at(t, node)
+    k = d.kind
+    k == asp.K-GROUPED-EXPRESSION -> {
+        inner = ast.kid-at(t, d.kid0)
+        inner <= 0 -> return
+        red = ck-parens-redundant(t, inner, minp, rightop, dotrecv)
+        red == 1 -> {
+            pk = ck-decode-pos(t, ast.slot-at(t, node, 0))
+            pk > 0 -> {
+                msg = 'these parentheses are redundant: they do not change the grouping of this expression, so they can be removed. Write the expression without them — `no fmt` removes such parentheses automatically.'
+                out.push((pk / 16777216).to-str() - '|' - (pk % 16777216).to-str() - '|0|nolang-style|rdnparen|' - msg)
+            }
+            inn = ck-rp-inner(t, inner)
+            inn > 0 -> ck-rp-expr(t, inn, 0, 0, 0, out)
+        }
+        red == 0 -> ck-rp-expr(t, inner, 0, 0, 0, out)
+    }
+    k == asp.K-INFIX-EXPRESSION -> {
+        op = ast.str-at(t, d.s0)
+        prec, ok = ck-op-prec(op)
+        lf = ast.kid-at(t, d.kid0)
+        rt = 0
+        d.nkid > 1 -> rt = ast.kid-at(t, d.kid0 + 1)
+        ok == 1 && rt > 0 -> {
+            ck-rp-expr(t, lf, prec, 0, 0, out)
+            ck-rp-expr(t, rt, prec, 1, 0, out)
+        }
+        ok == 0 || rt <= 0 -> {
+            ck-rp-expr(t, lf, 0, 0, 0, out)
+            rt > 0 -> ck-rp-expr(t, rt, 0, 0, 0, out)
+        }
+    }
+    k == asp.K-PREFIX-EXPRESSION -> {
+        rt2 = ast.kid-at(t, d.kid0)
+        ck-rp-expr(t, rt2, 9, 1, 0, out)
+    }
+    k == asp.K-CALL-EXPRESSION -> {
+        fn = ast.kid-at(t, d.kid0)
+        ck-rp-expr(t, fn, 10, 0, 0, out)
+        j = 1
+        (j < d.nkid) {
+            a = ast.kid-at(t, d.kid0 + j)
+            ck-rp-expr(t, a, 0, 0, 0, out)
+
+            j = ix.inc(j)
+        }
+    }
+    k == asp.K-DOT-EXPRESSION -> {
+        rc = ast.kid-at(t, d.kid0)
+        ck-rp-expr(t, rc, 10, 0, 1, out)
+    }
+    k == asp.K-INDEX-EXPRESSION -> {
+        lf2 = ast.kid-at(t, d.kid0)
+        ck-rp-expr(t, lf2, 10, 0, 0, out)
+        ix2 = ast.kid-at(t, d.kid0 + 1)
+        ck-rp-expr(t, ix2, 0, 0, 0, out)
+    }
+    k == asp.K-SLICE-EXPRESSION -> {
+        lf3 = ast.kid-at(t, d.kid0)
+        ck-rp-expr(t, lf3, 10, 0, 0, out)
+        rg = ast.kid-at(t, d.kid0 + 1)
+        rg > 0 -> ck-rp-expr(t, rg, 0, 0, 0, out)
+    }
+    k == asp.K-CONDITIONAL-EXPRESSION || k == asp.K-COALESCE-EXPRESSION -> {
+        j2 = 0
+        (j2 < d.nkid) {
+            c2 = ast.kid-at(t, d.kid0 + j2)
+            ck-rp-expr(t, c2, 2, 1, 0, out)
+
+            j2 = ix.inc(j2)
+        }
+    }
+    k == asp.K-CAST-EXPRESSION -> {
+        c3 = ast.kid-at(t, d.kid0)
+        ck-rp-expr(t, c3, 2, 1, 0, out)
+    }
+    k == asp.K-IF-EXPRESSION -> {
+        cond = ast.kid-at(t, d.kid0)
+        ck-rp-expr(t, cond, 0, 0, 0, out)
+        cs = ast.kid-at(t, d.kid0 + 1)
+        cs > 0 -> ck-rp-any(t, cs, out)
+        al = ast.kid-at(t, d.kid0 + 2)
+        al > 0 -> ck-rp-any(t, al, out)
+    }
+    k == asp.K-SURFACE-MATCH -> {
+        subj = ast.kid-at(t, d.kid0)
+        subj > 0 -> ck-rp-expr(t, subj, 0, 0, 0, out)
+        jm = 0
+        (jm < d.hcount) {
+            hbm = 0
+            #{overflow=wrap}
+            hbm = d.hbase + 14 * jm
+            #{overflow=wrap}
+            bim = hbm + 11
+            bdm = ast.aux-at(t, bim)
+            bdm > 0 -> ck-rp-any(t, bdm, out)
+
+            jm = ix.inc(jm)
+        }
+    }
+    k != asp.K-GROUPED-EXPRESSION && k != asp.K-INFIX-EXPRESSION && k != asp.K-PREFIX-EXPRESSION && k != asp.K-CALL-EXPRESSION && k != asp.K-DOT-EXPRESSION && k != asp.K-INDEX-EXPRESSION && k != asp.K-SLICE-EXPRESSION && k != asp.K-CONDITIONAL-EXPRESSION && k != asp.K-COALESCE-EXPRESSION && k != asp.K-CAST-EXPRESSION && k != asp.K-IF-EXPRESSION && k != asp.K-SURFACE-MATCH -> {
+        j3 = 0
+        (j3 < d.nkid) {
+            c4 = ast.kid-at(t, d.kid0 + j3)
+            c4 > 0 -> ck-rp-expr(t, c4, 0, 0, 0, out)
+
+            j3 = ix.inc(j3)
+        }
+    }
+}
+
+; entry: walk Program and every function body block.
+ck-rdnparen = (t ast, out []str) {
+    n = t.n
+    i = 0
+    (i < n) {
+        d = ast.nd-at(t, i)
+        d.kind == asp.K-PROGRAM -> ck-rp-any(t, i, out)
+        d.kind == asp.K-FUNCTION-DEFINITION && d.nkid > 0 -> {
+            #{overflow=wrap}
+            bi = d.kid0 + d.nkid
+            #{overflow=wrap}
+            bi = bi - 1
+            body = ast.kid-at(t, bi)
+            body > 0 -> ck-rp-any(t, body, out)
+        }
+
+        i = ix.inc(i)
+    }
+}
+
+ck-kid-nd = (t ast, nd nd, ord i64) (r i64) {
+    #{overflow=wrap}
+    pos = nd.kid0 + ord
+    r = ast.kid-at(t, pos)
+}
+
+; ── chbx2waz: empty `->` catch-all may be taken (WARNING) ────────────────
+; Approximation of checker.CollectEmptyCatchAllArms / optionSubjectOkKind:
+;   report an option match whose last arm is an empty bare wildcard, unless the
+;   subject can be proven always-ok (literal arithmetic) or its initializer is
+;   under an overflow annotation (declared). Bounds proofs are not modelled, so
+;   provably-in-bounds index subjects may over-report (checked by L3 runs).
+
+ck-subj-label = (t ast, node i64) (r str) {
+    r = '?'
+    node <= 0 -> return
+    d = ast.nd-at(t, node)
+    d.kind == asp.K-IDENTIFIER -> r = ast.str-at(t, d.s0)
+    d.kind == asp.K-GROUPED-EXPRESSION -> {
+        c = ast.kid-at(t, d.kid0)
+        r = ck-subj-label(t, c)
+    }
+    d.kind == asp.K-INFIX-EXPRESSION -> {
+        l = ast.kid-at(t, d.kid0)
+        rt = ck-kid-nd(t, d, 1)
+        ll = ck-subj-label(t, l)
+        rl = ck-subj-label(t, rt)
+        op = ast.str-at(t, d.s0)
+        r = ll - ' ' - op - ' ' - rl
+    }
+}
+
+ck-init-collect-all = (t ast, name str, vals []i64, modes []i64) {
+    n = t.n
+    i = 0
+    (i < n) {
+        d = ast.nd-at(t, i)
+        d.kind == asp.K-LET-STATEMENT -> {
+            nm = ast.str-at(t, d.s0)
+            syn = ast.str-at(t, d.s1)
+            nm.eq-full(name) && syn != 'true' && d.nkid > 1 -> {
+                v = ck-kid-nd(t, d, 1)
+                m = ast.str-at(t, ast.slot-at(t, i, 6))
+                md = 0
+                m != '' -> md = 1
+                vals.push(v)
+                modes.push(md)
+            }
+        }
+
+        i = ix.inc(i)
+    }
+}
+
+; collect all non-synthetic Let initializers for name under root.
+ck-init-collect = (t ast, root i64, name str, vals []i64, modes []i64) {
+    root <= 0 -> return
+    d = ast.nd-at(t, root)
+    d.kind == asp.K-LET-STATEMENT -> {
+        nm = ast.str-at(t, d.s0)
+        syn = ast.str-at(t, d.s1)
+        nm.eq-full(name) && syn != 'true' && d.nkid > 1 -> {
+            v = ck-kid-nd(t, d, 1)
+            m = ast.str-at(t, ast.slot-at(t, root, 6))
+            md = 0
+            m != '' -> md = 1
+            vals.push(v)
+            modes.push(md)
+        }
+    }
+    j = 0
+    (j < d.nkid) {
+        c = ast.kid-at(t, d.kid0 + j)
+        c > 0 -> ck-init-collect(t, c, name, vals, modes)
+
+        j = ix.inc(j)
+    }
+}
+
+; literal integer value (0 if not an integer literal).
+ck-int-lit = (t ast, node i64) (r i64, ok i64) {
+    r = 0
+    ok = 0
+    node > 0 -> {
+        d = ast.nd-at(t, node)
+        d.kind == asp.K-INTEGER-LITERAL -> {
+            s = ast.str-at(t, d.s0)
+            v = s.to-i64()
+            v: {
+                ok -> r = it
+
+                -> _
+            }
+            ok = 1
+        }
+    }
+}
+
+; prove literal arithmetic cannot fail (+ - * fit i64; / % nonzero divisor).
+ck-arith-proven = (t ast, node i64) (r i64) {
+    r = 0
+    node <= 0 -> return
+    d = ast.nd-at(t, node)
+    d.kind != asp.K-INFIX-EXPRESSION -> return
+    l = ast.kid-at(t, d.kid0)
+    rt = ck-kid-nd(t, d, 1)
+    lv, lok = ck-int-lit(t, l)
+    rv, rok = ck-int-lit(t, rt)
+    lok == 1 && rok == 1 -> {
+        op = ast.str-at(t, d.s0)
+        op.eq-full('/') || op.eq-full('%') -> {
+            rv != 0 && !(lv == -9223372036854775808 && rv == -1) -> r = 1
+        }
+        op.eq-full('+') || op.eq-full('-') || op.eq-full('*') -> {
+            lv > -1000000000 && lv < 1000000000 && rv > -1000000000 && rv < 1000000000 -> r = 1
+            lv <= -1000000000 || lv >= 1000000000 || rv <= -1000000000 || rv >= 1000000000 -> r = 0
+        }
+    }
+}
+
+; 0 = may fail; 1 = proven ok; 2 = declared ok (skip diagnostic)
+ck-subj-kind = (t ast, subj i64, root i64, depth i64) (r i64) {
+    r = 0
+    depth > 8 -> return
+    subj <= 0 -> return
+    d = ast.nd-at(t, subj)
+    d.kind == asp.K-GROUPED-EXPRESSION -> {
+        c = ast.kid-at(t, d.kid0)
+        r = ck-subj-kind(t, c, root, depth + 1)
+    }
+    d.kind == asp.K-INFIX-EXPRESSION -> r = ck-arith-proven(t, subj)
+    d.kind == asp.K-IDENTIFIER -> {
+        nm = ast.str-at(t, d.s0)
+        vals []i64 = with-cap(4)
+        modes []i64 = with-cap(4)
+        ck-init-collect-all(t, nm, vals, modes)
+        vals.len() > 0 -> {
+            declared = 0
+            allok = 1
+            j = 0
+            (j < vals.len()) {
+                mi = ix.at-i(modes, j)
+                mi == 1 -> declared = 1
+                vi = ix.at-i(vals, j)
+                pk = ck-subj-kind(t, vi, root, depth + 1)
+                pk == 1 || pk == 2 -> {
+                }
+                pk == 0 -> allok = 0
+
+                j = ix.inc(j)
+            }
+            declared == 1 -> r = 2
+            declared == 0 && allok == 1 -> r = 1
+        }
+    }
+}
+
+; walk one container root (program or function body) for option matches.
+ck-chbx-root = (t ast, root i64, out []str, mode-in i64) {
+    root <= 0 -> return
+    d = ast.nd-at(t, root)
+    mode = mode-in
+    mode-in < 0 -> mode = 0
+    d.kind == asp.K-FUNCTION-DEFINITION -> return
+    d.kind == asp.K-LET-STATEMENT -> {
+        m0 = ast.str-at(t, ast.slot-at(t, root, 6))
+        m0 != '' -> mode = 1
+    }
+    d.kind == asp.K-EXPRESSION-STATEMENT -> {
+        m1 = ast.str-at(t, ast.slot-at(t, root, 0))
+        m1.eq-full('wrap') || m1.eq-full('clamp0') || m1.eq-full('min') || m1.eq-full('max') || m1.eq-full('saturate') -> mode = 1
+    }
+    d.kind == asp.K-SURFACE-MATCH && d.hcount > 0 -> {
+        subj = ast.kid-at(t, d.kid0)
+        subj > 0 -> {
+            ; last arm: wildcard=1, dotVal=0, body empty
+            hb = d.hbase
+            hj0 = 1
+            (hj0 < d.hcount) {
+                #{overflow=wrap}
+                hb = hb + 14
+                hj0 = ix.inc(hj0)
+            }
+            #{overflow=wrap}
+            sw = ast.str-at(t, ast.aux-at(t, hb + 4))
+            #{overflow=wrap}
+            dv = ast.str-at(t, ast.aux-at(t, hb + 5))
+            #{overflow=wrap}
+            bo = ast.aux-at(t, hb + 11)
+            empty = 0
+            bo > 0 -> {
+                bd = ast.nd-at(t, bo)
+                bd.nkid == 0 -> empty = 1
+            }
+            hasopt = 0
+            j = 0
+            (j < d.hcount) {
+                #{overflow=wrap}
+                hj = d.hbase + 14 * j
+                #{overflow=wrap}
+                ci = ast.aux-at(t, hj + 10)
+                ci > 0 && ast.kind-at(t, ci) == asp.K-IDENTIFIER -> {
+                    cd = ast.nd-at(t, ci)
+                    cn = ast.str-at(t, cd.s0)
+                    cn.eq-full('ok') || cn.eq-full('nil') || cn.eq-full('err') -> hasopt = 1
+                }
+                ; ok sugar arm: wildcard + dotVal (index/option subject)
+                #{overflow=wrap}
+                dvi = ast.aux-at(t, hj + 5)
+                dvs = ast.str-at(t, dvi)
+                dvs == 'true' -> hasopt = 1
+
+                j = ix.inc(j)
+            }
+            sw == 'true' && dv != 'true' && empty == 1 && hasopt == 1 -> {
+                kind = ck-subj-kind(t, subj, root, 0)
+                sd = ast.nd-at(t, subj)
+                mode == 1 && (sd.kind == asp.K-INFIX-EXPRESSION || sd.kind == asp.K-INDEX-EXPRESSION) -> kind = 2
+                kind == 1 -> {
+                    pos = ck-decode-pos(t, ast.slot-at(t, root, 1))
+                    pos <= 0 -> pos = ck-left-pos(t, subj)
+                    pos > 0 -> {
+                        lbl2 = ck-subj-label(t, subj)
+                        msg2 = 'the empty `->` catch-all arm is unreachable: the compiler can prove \'' - lbl2 - '\' is always ok (literal arithmetic cannot overflow or divide by zero, or the index is provably in bounds). The arm still has to stay for match exhaustiveness, and keeping it means a later change in semantics needs no syntax edit.'
+                        out.push((pos / 16777216).to-str() - '|' - (pos % 16777216).to-str() - '|0|nolang-match-arm|fw8rehzu|' - msg2)
+                    }
+                }
+                kind == 0 -> {
+                    pos = ck-decode-pos(t, ast.slot-at(t, root, 1))
+                    pos <= 0 -> pos = ck-left-pos(t, subj)
+                    pos > 0 -> {
+                        lbl = ck-subj-label(t, subj)
+                        msg = 'the empty `->` catch-all arm may be taken (the compiler cannot prove \'' - lbl - '\' is always ok). Decide what should happen on failure, e.g. `-> log(\'...\')` / `-> print(\'...\')`; leaving it empty silently yields the default zero value.'
+                        out.push((pos / 16777216).to-str() - '|' - (pos % 16777216).to-str() - '|1|nolang-match-arm|chbx2waz|' - msg)
+                    }
+                }
+            }
+        }
+    }
+    j2 = 0
+    (j2 < d.nkid) {
+        c = ast.kid-at(t, d.kid0 + j2)
+        c > 0 -> {
+            cm = 0
+            ise2 = ck-rp-is-expr(ast.kind-at(t, c))
+            ise2 == 1 -> cm = mode
+            ise2 == 0 -> {
+                kc2 = ast.kind-at(t, c)
+                kc2 == asp.K-LET-STATEMENT || kc2 == asp.K-EXPRESSION-STATEMENT -> cm = -1
+            }
+            ck-chbx-root(t, c, out, cm)
+        }
+
+        j2 = ix.inc(j2)
+    }
+}
+
+ck-chbx = (t ast, out []str) {
+    n = t.n
+    i = 0
+    (i < n) {
+        d = ast.nd-at(t, i)
+        d.kind == asp.K-PROGRAM -> ck-chbx-root(t, i, out, 0)
+        d.kind == asp.K-FUNCTION-DEFINITION && d.nkid > 0 -> {
+            body = 0
+            jb = 0
+            (jb < d.nkid) {
+                body = ast.kid-at(t, d.kid0 + jb)
+                jb = ix.inc(jb)
+            }
+            body > 0 -> ck-chbx-root(t, body, out, 0)
+        }
+
+        i = ix.inc(i)
+    }
+}
+
+; ── nsttern1: nested ternary (WARNING) ──────────────────────────────────
+; Report the outermost conditional expression when its condition/consequence/
+; alternative subtree contains another conditional. Position is the outer `?`
+; (ConditionalExpression slot 0, packed string id set by ps).
+
+ck-cond-collect = (t ast, node i64, out []i64) {
+    node <= 0 -> return
+    d = ast.nd-at(t, node)
+    d.kind == asp.K-CONDITIONAL-EXPRESSION -> out.push(node)
+    j = 0
+    (j < d.nkid) {
+        c = ast.kid-at(t, d.kid0 + j)
+        c > 0 -> ck-cond-collect(t, c, out)
+
+        j = ix.inc(j)
+    }
+}
+
+ck-nested-ternary = (t ast, out []str) {
+    n = t.n
+    i = 0
+    (i < n) {
+        d = ast.nd-at(t, i)
+        d.kind == asp.K-CONDITIONAL-EXPRESSION -> {
+            ; only report outermost: skip if some other conditional's subtree contains it
+            inside = 0
+            q = 0
+            (q < n) {
+                qd = ast.nd-at(t, q)
+                qd.kind == asp.K-CONDITIONAL-EXPRESSION && q != i -> {
+                    inn0 []i64 = with-cap(8)
+                    j0 = 0
+                    (j0 < qd.nkid) {
+                        c0 = ast.kid-at(t, qd.kid0 + j0)
+                        c0 > 0 -> ck-cond-collect(t, c0, inn0)
+
+                        j0 = ix.inc(j0)
+                    }
+                    k0 = 0
+                    (k0 < inn0.len()) {
+                        z0 = ix.at-i(inn0, k0)
+                        z0 == i -> inside = 1
+
+                        k0 = ix.inc(k0)
+                    }
+                }
+
+                q = ix.inc(q)
+            }
+            inside == 0 -> {
+                inners []i64 = with-cap(8)
+                j = 0
+                (j < d.nkid) {
+                    c = ast.kid-at(t, d.kid0 + j)
+                    c > 0 -> ck-cond-collect(t, c, inners)
+
+                    j = ix.inc(j)
+                }
+                inners.len() > 0 -> {
+                    pk = ck-decode-pos(t, ast.slot-at(t, i, 0))
+                    pk > 0 -> {
+                        msg = 'nested ternary expression is hard to read: split the inner `? :` into a separate statement or a single-level ternary.'
+                        out.push((pk / 16777216).to-str() - '|' - (pk % 16777216).to-str() - '|1|nolang-style|nsttern1|' - msg)
+                    }
+                }
+            }
+        }
+
+        i = ix.inc(i)
+    }
+}
+
+; ── fltovflw: float arithmetic without declared behaviour (HINT) ─────────
+; Report `+ - * / %` infix sites with a float operand when the governing statement
+; has no `#{overflow=inf|error}` and the target is not `?f32/?f64`.
+; Types come from function params and Let declarations in the same function.
+
+ck-ftype = (t ast, node i64, names []str, types []str) (r str) {
+    r = ''
+    node <= 0 -> return
+    d = ast.nd-at(t, node)
+    d.kind == asp.K-FLOAT-LITERAL -> r = 'f64'
+    d.kind == asp.K-IDENTIFIER -> {
+        nm = ast.str-at(t, d.s0)
+        r = ck-map-get(names, types, nm)
+    }
+    d.kind == asp.K-INFIX-EXPRESSION -> {
+        l = ast.kid-at(t, d.kid0)
+        rr = ck-kid-nd(t, d, 1)
+        lt = ck-ftype(t, l, names, types)
+        rt = ck-ftype(t, rr, names, types)
+        lt.starts-with('f') -> r = lt
+        rt.starts-with('f') -> r = rt
+    }
+}
+
+; collect Let/param name types into maps.
+ck-has-float = (t ast, node i64) (r i64) {
+    r = 0
+    node > 0 -> {
+        d = ast.nd-at(t, node)
+        d.kind == asp.K-FLOAT-LITERAL -> r = 1
+        j = 0
+        (j < d.nkid) {
+            c = ast.kid-at(t, d.kid0 + j)
+            c > 0 -> {
+                ck-has-float(t, c) == 1 -> r = 1
+            }
+
+            j = ix.inc(j)
+        }
+    }
+}
+
+ck-match-body-at = (t ast, d nd, j i64) (r i64) {
+    r = 0
+    #{overflow=wrap}
+    q1 = 14 * j
+    v1 = q1: {
+        ok -> it
+
+        -> 0
+    }
+    #{overflow=wrap}
+    q2 = d.hbase + v1
+    v2 = q2: {
+        ok -> it
+
+        -> 0
+    }
+    #{overflow=wrap}
+    q3 = v2 + 11
+    v3 = q3: {
+        ok -> it
+
+        -> 0
+    }
+    r = ast.aux-at(t, v3)
+}
+
+ck-match-has-float = (t ast, node i64) (r i64) {
+    r = 0
+    node > 0 -> {
+        d = ast.nd-at(t, node)
+        d.kind == asp.K-SURFACE-MATCH -> {
+            j = 0
+            (j < d.hcount) {
+                bd = ck-match-body-at(t, d, j)
+                bd > 0 -> {
+                    ck-has-float(t, bd) == 1 -> r = 1
+                }
+
+                j = ix.inc(j)
+            }
+        }
+    }
+}
+
+ck-flt-collect = (t ast, node i64, names []str, types []str) {
+    node <= 0 -> return
+    d = ast.nd-at(t, node)
+    d.kind == asp.K-LET-STATEMENT -> {
+        nm = ast.str-at(t, d.s0)
+        ty = ''
+        tn = ast.kid-at(t, d.kid0)
+        tn > 0 -> ty = ast.type-string(t, tn)
+        ty == '' -> {
+            vn = ck-kid-nd(t, d, 1)
+            vn > 0 -> {
+                ty = ck-ftype(t, vn, names, types)
+                ty == '' && ck-has-float(t, vn) == 1 -> ty = 'f64'
+                ty == '' && ck-match-has-float(t, vn) == 1 -> ty = 'f64'
+            }
+        }
+        ck-map-put(names, types, nm, ty)
+    }
+    j = 0
+    (j < d.nkid) {
+        c = ast.kid-at(t, d.kid0 + j)
+        c > 0 -> ck-flt-collect(t, c, names, types)
+
+        j = ix.inc(j)
+    }
+}
+
+ck-flt-mode = (t ast, node i64) (r str) {
+    r = ''
+    d = ast.nd-at(t, node)
+    d.kind == asp.K-LET-STATEMENT -> r = ast.str-at(t, ast.slot-at(t, node, 6))
+    d.kind == asp.K-MULTI-ASSIGN-STATEMENT -> r = ast.str-at(t, ast.slot-at(t, node, 1))
+    d.kind == asp.K-FOR-STATEMENT -> r = ast.str-at(t, ast.slot-at(t, node, 2))
+    d.kind == asp.K-EXPRESSION-STATEMENT -> {
+        m = ast.str-at(t, ast.slot-at(t, node, 0))
+        m.eq-full('inf') || m.eq-full('error') -> r = m
+    }
+}
+
+; walk an expression subtree; report float arithmetic sites.
+ck-flt-expr = (t ast, node i64, names []str, types []str, mode str, out []str) {
+    node <= 0 -> return
+    d = ast.nd-at(t, node)
+    d.kind == asp.K-INFIX-EXPRESSION -> {
+        op = ast.str-at(t, d.s0)
+        arith = 0
+        op.eq-full('+') || op.eq-full('-') || op.eq-full('*') || op.eq-full('/') || op.eq-full('%') -> arith = 1
+        arith == 1 && mode != 'inf' && mode != 'error' -> {
+            l = ast.kid-at(t, d.kid0)
+            rr = ck-kid-nd(t, d, 1)
+            lt = ck-ftype(t, l, names, types)
+            rt = ck-ftype(t, rr, names, types)
+            isf = 0
+            lt.starts-with('f') -> isf = 1
+            rt.starts-with('f') -> isf = 1
+            isf == 1 -> {
+                pk = ast.slot-at(t, node, 1)
+                pk > 0 -> {
+                    msg = 'floating-point `a OP b` follows IEEE-754 by default (overflow yields ±inf, division by zero yields nan); this is the standard behavior and needs no change. If an inf / nan result is not wanted, annotate the statement with `#{overflow=error}`: the result becomes `?f64`/`?f32` and a non-finite result is reported as err, which must be consumed with `?=` / match / a `?T` binding.'
+                    out.push((pk / 16777216).to-str() - '|' - (pk % 16777216).to-str() - '|0|nolang-overflow|fltovflw|' - msg)
+                }
+            }
+        }
+    }
+    j = 0
+    (j < d.nkid) {
+        c = ast.kid-at(t, d.kid0 + j)
+        c > 0 -> ck-flt-expr(t, c, names, types, mode, out)
+
+        j = ix.inc(j)
+    }
+}
+
+; walk statements, applying each statement's own overflow mode to its expressions.
+ck-flt-stmt = (t ast, node i64, names []str, types []str, out []str) {
+    node <= 0 -> return
+    d = ast.nd-at(t, node)
+    d.kind == asp.K-FUNCTION-DEFINITION -> return
+    isst = 0
+    d.kind == asp.K-LET-STATEMENT || d.kind == asp.K-MULTI-ASSIGN-STATEMENT -> isst = 1
+    d.kind == asp.K-EXPRESSION-STATEMENT || d.kind == asp.K-FOR-STATEMENT -> isst = 1
+    d.kind == asp.K-UNWRAP-ASSIGN-STATEMENT -> isst = 1
+    isst == 1 -> {
+        mode = ck-flt-mode(t, node)
+        skip = 0
+        d.kind == asp.K-LET-STATEMENT -> {
+            tn = ast.kid-at(t, d.kid0)
+            tn > 0 -> {
+                ts = ast.type-string(t, tn)
+                ts.starts-with('?f') -> skip = 1
+            }
+        }
+        skip == 0 -> {
+            j = 0
+            (j < d.nkid) {
+                c = ast.kid-at(t, d.kid0 + j)
+                c > 0 -> {
+                    ck = ast.kind-at(t, c)
+                    istype = 0
+                    ck == asp.K-NAMED-TYPE || ck == asp.K-SLICE-TYPE || ck == asp.K-ARRAY-TYPE || ck == asp.K-MAP-TYPE || ck == asp.K-NULLABLE-TYPE || ck == asp.K-CHAN-TYPE -> istype = 1
+                    istype == 0 -> ck-flt-expr(t, c, names, types, mode, out)
+                }
+
+                j = ix.inc(j)
+            }
+        }
+    }
+    j2 = 0
+    (j2 < d.nkid) {
+        c2 = ast.kid-at(t, d.kid0 + j2)
+        c2 > 0 && ast.kind-at(t, c2) != asp.K-INFIX-EXPRESSION -> {
+            ck2 = ast.kind-at(t, c2)
+            ; expression children are handled above when isst==1; recurse only containers
+            ise2 = ck-rp-is-expr(ck2)
+            ise2 == 0 -> ck-flt-stmt(t, c2, names, types, out)
+        }
+
+        j2 = ix.inc(j2)
+    }
+}
+
+ck-flt = (t ast, out []str, sig ck-sig) {
+    n = t.n
+    i = 0
+    (i < n) {
+        d = ast.nd-at(t, i)
+        d.kind == asp.K-FUNCTION-DEFINITION && d.nkid > 0 -> {
+            names []str = with-cap(8)
+            types []str = with-cap(8)
+            ng = d.c3
+            np = d.c4
+            j = 0
+            (j < np) {
+                pn = ast.kid-at(t, d.kid0 + ng + j)
+                pn > 0 -> {
+                    pd = ast.nd-at(t, pn)
+                    nm = ast.str-at(t, pd.s0)
+                    ty = ''
+                    pt = ast.kid-at(t, pd.kid0)
+                    pt > 0 -> ty = ast.type-string(t, pt)
+                    ck-map-put(names, types, nm, ty)
+                }
+
+                j = ix.inc(j)
+            }
+            body = 0
+            jb = 0
+            (jb < d.nkid) {
+                body = ast.kid-at(t, d.kid0 + jb)
+                jb = ix.inc(jb)
+            }
+            body > 0 -> {
+                ck-flt-collect(t, body, names, types)
+                ck-flt-stmt(t, body, names, types, out)
+            }
+        }
+
+        i = ix.inc(i)
+    }
+    ; top-level statements
+    i2 = 0
+    (i2 < n) {
+        d2 = ast.nd-at(t, i2)
+        d2.kind == asp.K-PROGRAM && d2.nkid > 0 -> {
+            names1 []str = with-cap(8)
+            types1 []str = with-cap(8)
+            ck-flt-collect(t, i2, names1, types1)
+            j3 = 0
+            (j3 < d2.nkid) {
+                c3 = ast.kid-at(t, d2.kid0 + j3)
+                c3 > 0 && ast.kind-at(t, c3) != asp.K-FUNCTION-DEFINITION -> ck-flt-stmt(t, c3, names1, types1, out)
+
+                j3 = ix.inc(j3)
+            }
+        }
+
+        i2 = ix.inc(i2)
     }
 }
 
@@ -1190,8 +2187,21 @@ check = (t ast, path str) (packed str) {
     ; dscdcall（裸调用丢弃返回值）
     ck-dscdcall(t, sig, out)
 
+    ; rdnparen（冗余括号）
+    ck-rdnparen(t, out)
+
+    ; chbx2waz（空兜底臂可能执行）
+    ck-chbx(t, out)
+
+    ; nsttern1（嵌套三元）
+    ck-nested-ternary(t, out)
+
+    ; fltovflw（浮点算术未声明语义）
+    ck-flt(t, out, sig)
+
     ; s174：把條目 vec 打成單串（'\n' 分隔）。drv 端再切開渲染。
     packed = ''
+
     j8 = 0
     (j8 < out.len()) {
         e8 = ck-str-at(out, j8)

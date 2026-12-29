@@ -3862,6 +3862,7 @@ ps-parse-expr-prec = (t ast, p psst, prec i64) (idx i64) {
             is-fl == 0 -> {
 
                 ; (expr) → GroupedExpression{ expr }（dump 無標頭欄位，僅一個子節點）
+                gpos = p.pos; `(` token 坐標（ck rdnparen 用；槽 0 無 dump 純量）
                 ps-bump(p)
                 inner = ps-parse-expr-prec(t, p, 0)
 
@@ -3883,6 +3884,9 @@ ps-parse-expr-prec = (t ast, p psst, prec i64) (idx i64) {
                 ps-peek(p) == tok.RPAREN -> {
                     ps-expect(p, tok.RPAREN)
                     idx = ast.add(t, asp.K-GROUPED-EXPRESSION)
+                    #{overflow=wrap}
+                    gpk = ps-tok-ln(p, gpos) * 16777216 + ps-tok-cl(p, gpos)
+                    ast.set-slot(t, idx, 0, ast.put-str(t, gpk.to-str()))
                     inner > 0 -> ast.kid-add(t, idx, inner)
                 }
             }
@@ -4582,10 +4586,17 @@ ps-parse-expr-prec = (t ast, p psst, prec i64) (idx i64) {
     ast.kind-at(t, idx) == asp.K-CHAR-LITERAL -> match-subj = 1
     ps-peek(p) == tok.COLON && ps-peek-at(p, 1) == tok.LBRACE && match-subj == 1 && prec <= 0 && p.in-for-cond == 0 -> {
         subj-name = ast.node-string(t, idx)
+        #{overflow=wrap}
+        mbp = p.pos + 1; LBRACE token（ck chbx2waz 的锚点 == Go SurfaceMatch.Token）
         ps-bump(p); 消費 COLON
         ps-bump(p); 消費 LBRACE
         mm = ps-parse-match(t, p, subj-name, idx)
         ps-expect(p, tok.RBRACE)
+        mm > 0 -> {
+            #{overflow=wrap}
+            mpk = ps-tok-ln(p, mbp) * 16777216 + ps-tok-cl(p, mbp)
+            ast.set-slot(t, mm, 1, ast.put-str(t, mpk.to-str()))
+        }
         idx = mm
     }
 
@@ -4594,6 +4605,7 @@ ps-parse-expr-prec = (t ast, p psst, prec i64) (idx i64) {
     ; 鏡像 Go parseConditionalExpression（expr.go:848）：skip ? → consequence@CONDITIONAL → expect : → alternative@CONDITIONAL。
     ; 節點 K-CONDITIONAL-EXPRESSION（id 21）三子節點順序：Condition / Consequence / Alternative（asp.no:144-147 / dump.go:534-536）。
     ps-peek(p) == tok.QUESTION && prec <= 2 && ps-is-ternary-question(p) == 1 -> {
+        qpos = p.pos; `?` token（nsttern1 锚点）
         ps-bump(p); 消費 ?
         cons = ps-parse-expr-prec(t, p, 2); consequence（CONDITIONAL=2，允許巢狀三元右結合）
 
@@ -4609,6 +4621,9 @@ ps-parse-expr-prec = (t ast, p psst, prec i64) (idx i64) {
         ps-bump(p); 消費 :
         alt = ps-parse-expr-prec(t, p, 2); alternative（CONDITIONAL=2）
         ce = ast.add(t, asp.K-CONDITIONAL-EXPRESSION)
+        #{overflow=wrap}
+        qpk = ps-tok-ln(p, qpos) * 16777216 + ps-tok-cl(p, qpos)
+        ast.set-slot(t, ce, 0, ast.put-str(t, qpk.to-str()))
         ast.kid-add(t, ce, idx); Condition
         ast.kid-add(t, ce, cons); Consequence
         ast.kid-add(t, ce, alt); Alternative
@@ -9746,11 +9761,17 @@ ps-parse-chan-recv-sugar = (t ast, p psst) (idx i64) {
     ps-bump(p); 消費 ARROW (<-)
     src, src-expr = ps-for-source(t, p)
     ps-expect(p, tok.COLON)
+    brp = p.pos; LBRACE token（ck chbx2waz 锚点）
     ps-bump(p); 消費 {
 
     subj = ast.add(t, asp.K-IDENTIFIER)
     ast.set-slot(t, subj, 0, ast.put-str(t, '__chan_in'))
     mm = ps-parse-match(t, p, '__chan_in', subj)
+    mm > 0 -> {
+        #{overflow=wrap}
+        bpk = ps-tok-ln(p, brp) * 16777216 + ps-tok-cl(p, brp)
+        ast.set-slot(t, mm, 1, ast.put-str(t, bpk.to-str()))
+    }
     ps-peek(p) == tok.RBRACE -> ps-bump(p)
 
     es = ast.add(t, asp.K-EXPRESSION-STATEMENT)

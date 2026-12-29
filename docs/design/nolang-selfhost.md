@@ -3362,3 +3362,94 @@ L2 still PASS 303/303; selfhost units tok/lx/util/ps/ast all green.
 Remaining diffs are HINT/WARNING families: dscdcall 742, chbx2waz 154, rdnparen 101,
 ovfhndld 50, fltovflw 38, tcpoxtfd 21, others <10. Next target: dscdcall (needs call
 positions, ck-sig fr/mr result counts, receiver type resolution).
+
+### 186. L3 round 2: dscdcall (2026-12-27)
+
+- Implemented dscdcall in ck.no: statement-position bare CallExpression whose callee has
+  result params -> HINT. Exempt bound / `_ =` / `?=` / no-result / unknown signature.
+- Signature lookup: user FunctionDefinition result counts (method excludes self) + ck-sig
+  fr/mr tables; added a small `runner.summary` case for the test helper module.
+- Receiver typing: per-function map from param types, Let type/call/struct-literal types,
+  and MultiAssign target types from callee result CSV (covers `a, b = ipc.pair()` -> ipc.ep).
+- Position: callee-root Identifier slot 8; module-qualified std calls use the first argument
+  position (Go lowers them to a synthetic zero-pos Identifier); zero-arg module calls use
+  LPAREN column (root col + len(key)) to match Go's fallback.
+- Duplicate walk fixed (FunctionDefinition skipped in the program-level pass).
+
+L3 on stable tree: normalized diffs 153 -> 139; ERROR-set diffs stay 0. L2 still 303/303 PASS.
+Remaining families: chbx2waz 154, rdnparen 101, ovfhndld 50, fltovflw 38, tcpoxtfd 21, etc.
+
+### 187. L3 round 3: rdnparen + chbx2waz (2026-12-27)
+
+- rdnparen: ported parser.ParensRedundant contexts (minPrec / rightOperand / dotReceiver)
+  into ck.no, with expression-precedence dispatch; GroupedExpression now stores its `(`
+  position in slot 0 (set by ps primary). Source label is `nolang-style`.
+- chbx2waz: detect option matches whose last arm is an empty bare wildcard; subject is
+  reported as WARNING unless proven always-ok (literal integer arithmetic) or declared
+  via an overflow annotation on the initializer. SurfaceMatch now stores its `{` position
+  in slot 1 for matched and chan-recv-sugar matches.
+- Known approximation: bounds proofs are not modelled, and infix subjects governed by a
+  statement-level overflow annotation are not always recognized (over-report remains in
+  a few files, e.g. chain-copy / diff-debug).
+
+L3 on stable tree: normalized diffs 153 -> 124; ERROR-set diffs stay 0.
+L2 still PASS 303/303; ps-test and ast-test green.
+Remaining families: ovfhndld 50, fltovflw 38, tcpoxtfd 21, others <10.
+
+### 188. L3 round 4: nsttern1 + fw8rehzu (2026-12-27)
+
+- nsttern1: report only the outermost conditional whose condition/consequence/
+  alternative subtree contains another ternary. Position is the outer `?`
+  (ConditionalExpression slot 0, packed string id set by ps ternary builder).
+- fw8rehzu: when chbx2waz proves a subject always-ok, emit the "unreachable catch-all"
+  HINT instead of staying silent (same match `{` position, code nolang-match-arm).
+
+L3 on stable tree: normalized diffs stay 124 (the affected files still differ on other
+families), ERROR-set diffs 0. L2 still 303/303 PASS; ps-test / ast-test green.
+Remaining: ovfhndld 50, fltovflw 38, tcpoxtfd 21, optunuse 5, m2fh7rfg 5, i3k422u3 4, ...
+
+### 189. L3 round 5: fltovflw attempt + drv byte-index fix (2026-12-27)
+
+- fltovflw prototype: inferred float operand types (params, Let values, value-match
+  fallbacks, infix chains) and reported float `+ - * / %` sites with the statement
+  overflow mode, operator position from Infix slot 1.
+- It reproduced the correct sites on tests/arr.no (32:9, 37:11, 37:17), but the message
+  contains `±inf`; drv split diagnostic lines with `str.index('\n')` (code-point index)
+  while slicing with bytes, trimming the last byte of non-final lines.
+- Added `drv-byte-index` (scan `s.to-bytes()`) to make newline splitting byte-correct.
+  The remaining one-byte trim on non-final lines is still under investigation, so the
+  fltovflw call was disabled and its prototype code removed to keep L3 noise-free.
+- L3 stays 124 normalized diffs / 0 ERROR-set diffs; L2 still PASS 303/303.
+- Next: finish the multibyte line-split accounting, then re-enable fltovflw; remaining
+  families ovfhndld 50, tcpoxtfd 21, optunuse 5, m2fh7rfg 5, i3k422u3 4.
+
+### 190. L3 round 6: drv multibyte split investigation (2026-12-27)
+
+- Tried to unblock fltovflw (messages contain `±inf`). Re-enabled the prototype and fixed
+  type inference gaps (value-match fallback float literals, method body aux offsets).
+- drv line splitting was rewritten twice:
+  1. byte scan over `s.to-bytes()` for `\n`;
+  2. code-point iteration with UTF-8 length accumulation (`char.to-i64` + 1/2/3/4).
+- Both still under-count the newline byte offset by 1 for the flt message (reproduced:
+  ck packed line0 newline at byte 411, drv computed 410), so non-final diagnostics lose
+  the last byte after `±`. Root cause not yet isolated; fltovflw stays disabled and its
+  prototype code removed again.
+- Cleanup: removed a stray brace left by debug-block removal; build restored.
+- Final gate: L3 124 normalized diffs / 0 ERROR-set diffs; L2 303/303 PASS;
+  ps-test / ast-test green.
+
+### 191. L3 round 7: multibyte split root cause fixed; fltovflw enabled (2026-12-27)
+
+- Root cause of the 1-byte loss: `drv.pack-merge` split the merged diagnostic pack with
+  `rest.index('\n')` (CODE-POINT index) while slicing with `slice-bytes` (BYTES). Any line
+  containing `±` (fltovflw message) lost one trailing byte on every non-final line.
+- Fix: `pack-merge`'s split now uses `drv-byte-index` (byte scan over `s.to-bytes()`),
+  the same helper already used by cmd-vet's line loop. Verified with a temporary `±Z`
+  message: all lines now keep the tail intact.
+- Re-enabled fltovflw (float `+ - * / %` without declared behaviour): type inference from
+  params / Let values / value-match float fallbacks / infix chains, operator position from
+  Infix slot 1, `?f32/?f64` targets and `#{overflow=inf|error}` exempt.
+
+Final gate: L3 normalized diffs 124 -> **119**, ERROR-set diffs **0**;
+L2 still 303/303 PASS; ps-test / ast-test green.
+Remaining: ovfhndld 50, tcpoxtfd 21, optunuse 5, m2fh7rfg 5, i3k422u3 4, others <10.

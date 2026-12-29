@@ -1,0 +1,70 @@
+; tocode-test.no — noast-tocode 的端到端单元测试
+;
+; 执行：./bin/no run compiler/tests/tocode-test.no
+;
+; 断言期望值取自自举 parser 的 ast.dump（oracle），与 noml-test.no 同口径。
+
+# test/runner.eq
+# test/runner.is-true
+# test/runner.failed-count
+# test/runner.summary
+# compiler/src/asp
+# compiler/src/tok _
+# compiler/src/lx _
+# compiler/src/ast
+# compiler/src/ps
+# compiler/src/noast
+# compiler/src/noast-noml
+# compiler/src/noast-tocode
+# compiler/src/ast2noast
+# compiler/src/util/sb.sb
+# compiler/src/ix
+
+dump-of = (src str) (out str) {
+    o = sb.init(src.len-bytes())
+    o.push(src)
+    t = ast.make()
+    p = ps.new(o.buf)
+    root = ps.parse(t, p)
+    eq(ps.ps-err-count(p), 0, 'parse errors')
+    out = ast.dump(t, root)
+}
+
+tocode-of = (src str) (out str) {
+    o = sb.init(src.len-bytes())
+    o.push(src)
+    t = ast.make()
+    p = ps.new(o.buf)
+    root = ps.parse(t, p)
+    eq(ps.ps-err-count(p), 0, 'parse errors')
+    m = noast.new()
+    nr = ast2noast.convert(m, t, root)
+    eq(m.unsup, 0, 'unsupported opcodes')
+    out = noast.tocode(m, nr)
+}
+
+; 整数字面量：源码还原与 AST round-trip
+is-true(tocode-of('42\n').eq-full('42\n'), 'integer literal source')
+is-true(dump-of(tocode-of('42\n')).eq-full(dump-of('42\n')), 'integer literal round-trip')
+
+; 布尔字面量与 continue
+is-true(tocode-of('true\n').eq-full('true\n'), 'boolean literal source')
+is-true(tocode-of('continue\n').eq-full('continue\n'), 'continue source')
+
+; 中缀表达式与赋值（LetStatement）
+is-true(tocode-of('x = 1 + 2\n').eq-full('x = 1 + 2\n'), 'infix source')
+is-true(dump-of(tocode-of('x = 1 + 2\n')).eq-full(dump-of('x = 1 + 2\n')), 'infix round-trip')
+
+; 字符串字面量：单引号
+is-true(tocode-of('\'hi\'\n').eq-full('\'hi\'\n'), 'string literal source')
+
+; 嵌套裸匹配块：arm body 内的 SurfaceMatch 必须保留外层花括号层，
+; 否则 `-> { { ... } }` 被展平成 `-> { ... }` 会触发 k3r7mbqd。
+nested-src = 'f = () {\n    a2 = 1\n    {\n        a2.typ == tok.LPAREN -> {\n            {\n                ps-is-func(p) == 1 -> idx = f(t, p, name)\n\n                -> idx = g(t, p, name, ntok9)\n            }\n        }\n\n        -> idx = g(t, p, name, ntok9)\n    }\n}\n'
+is-true(tocode-of(nested-src).contains('-> {\n    {'), 'nested bare match keeps outer brace')
+
+; tocode 会把 inline arm body 统一渲染成 { } 块（语义等价、inline 标记不同），故断言幂等而非 dump 逐字相等
+is-true(tocode-of(tocode-of(nested-src)).eq-full(tocode-of(nested-src)), 'nested bare match tocode idempotent')
+
+summary()
+failed-count() > 0 -> exit(1)

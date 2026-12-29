@@ -1,0 +1,110 @@
+; noast — Nolang AST 标量节点 + 平行数组（自 norust/noast 引入并按当前 asp.no 对齐）
+;
+; 引入背景：norust/noast 用「标量结构 + 全局平行数组」避免 Nolang 容器元素含
+; 拥有堆字段时的深拷贝（见 compiler/src/ast.no 的 nd POD 约定）。但自举链
+; 禁止模块级可变状态，故本档把 norust/noast 的全局 `A = ast-state{...}` 改成
+; 显式 `m na-state` 参数传递（与 compiler/src/ast.no 的 `t ast` 同口径）。
+;
+; 节点覆盖：norust/noast 原按 kind 写了 fn-def / struct-def / expr / stmt，
+; 落后于当前编译器且不含 surface 语法（co/pr/match/chan/annotation 等）。
+; 本档改为「字段由 asp.no 指令带描述」：asp.no 是当前 76 种节点与字段的
+; 权威（由 scripts/gen_ast_spec.py 从 Go dump.go 机械抽取），故 noast 不会
+; 再随编译器演进而漂移。
+;
+; 所有节点只含标量/id；字段表、子节点表、字符串表均走平行数组。
+; ⚠️ 切片字段 push 会直接写回调用方的槽（与 ast.add 同口径），故本档函数
+;    只回传 id，不回传整个 na-state（避开 out-parameter 借用限制）。
+
+# compiler/src/asp
+
+; 字段类型
+F-STR = 0
+F-INT = 1
+F-BOOL = 2
+F-CHILD = 3
+F-LIST = 4
+F-STRS = 5
+F-NULL = 6
+
+na-field {
+    name i64
+    kind i64
+    val i64
+    count i64
+}
+
+na-item {
+    first i64
+    count i64
+}
+
+na-state {
+    kinds []i64
+    items []na-item
+    fields []na-field
+    kids []i64
+    slist []i64
+    strs []str
+    unsup i64
+}
+
+; 建立空状态（索引 0 保留为「无节点」/「空串」）
+; r: 返回结果
+noast.new = () (r na-state) {
+    r = na-state{
+        kinds: []
+        items: []
+        fields: []
+        kids: []
+        slist: []
+        strs: []
+        unsup: 0
+    }
+    r.kinds.push(0)
+    r.items.push(na-item{
+        first: 0
+        count: 0
+    })
+    r.strs.push('')
+}
+
+; 追加字符串到驻留池（只增不改，故已发出的 id 恒有效）
+; m: 输入
+; s: 字符串
+; id: 字符串 id
+noast.add-str = (m na-state, s str) (id i64) {
+    id = m.strs.len()
+    m.strs.push(s)
+}
+
+; 追加一个字段描述
+; m: 输入
+; name: 字段名 id
+; kind: F-*
+; val: 标量串 id / 节点 id / 列表起点
+; count: 列表长度
+; id: 字段 id
+noast.add-field = (m na-state, name i64, kind i64, val i64, count i64) (id i64) {
+    id = m.fields.len()
+    m.fields.push(na-field{
+        name: name
+        kind: kind
+        val: val
+        count: count
+    })
+}
+
+; 追加一个节点（fields 必须已连续写入 m.fields）
+; m: 输入
+; kind: asp 节点 kind id
+; first: 首字段下标
+; count: 字段数
+; id: 节点 id
+noast.add-node = (m na-state, kind i64, first i64, count i64) (id i64) {
+    id = m.kinds.len()
+    m.kinds.push(kind)
+    m.items.push(na-item{
+        first: first
+        count: count
+    })
+}

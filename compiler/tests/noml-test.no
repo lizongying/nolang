@@ -1,0 +1,92 @@
+; noml-test.no — ast2noast / noast / noast-noml 的端到端单元测试
+;
+; 执行：./bin/no run compiler/tests/noml-test.no
+;
+; 断言期望值取自自举 parser 的 ast.dump（oracle），而非 Go 侧 parser。
+; 样本限定 SHS 子集（42 / true / continue），确保 Go 后端与自举后端解析一致。
+
+# test/runner.eq
+# test/runner.is-true
+# test/runner.failed-count
+# test/runner.summary
+# compiler/src/asp
+# compiler/src/ast
+# compiler/src/ps
+# compiler/src/noast
+# compiler/src/noast-noml
+# compiler/src/ast2noast
+# compiler/src/util/sb.sb
+
+; ⚠️ nolang 单引号串里 '' 是空串，不是转义单引号；char 字面量 "'" 与 str 拼接会出 NUL，
+;    故独立用 byte 39 构建期望串（不复用被测的 noast.q）
+q = (s str) (r str) {
+    o = sb.init(64)
+    o.push-byte(39)
+    o.push(s)
+    o.push-byte(39)
+    r = o.str()
+}
+
+noml-of = (src str) (out str) {
+    o = sb.init(src.len-bytes())
+    o.push(src)
+    t = ast.make()
+    p = ps.new(o.buf)
+    root = ps.parse(t, p)
+    eq(ps.ps-err-count(p), 0, 'parse errors')
+    m = noast.new()
+    nr = ast2noast.convert(m, t, root)
+    eq(m.unsup, 0, 'unsupported opcodes')
+    out = noast.noml(m, nr)
+}
+
+; 基本整数字面量：节点种类、嵌套子节点、裸键、引号值
+w1 = '{'
+w1 = w1 - '\n  kind: ' - q('Program')
+w1 = w1 - '\n  statements: ['
+w1 = w1 - '\n    {'
+w1 = w1 - '\n      kind: ' - q('ExpressionStatement')
+w1 = w1 - '\n      expression: {'
+w1 = w1 - '\n        kind: ' - q('IntegerLiteral')
+w1 = w1 - '\n        value: 42'
+w1 = w1 - '\n        raw: ' - q('42')
+w1 = w1 - '\n      }'
+w1 = w1 - '\n    }'
+w1 = w1 - '\n  ]'
+w1 = w1 - '\n}'
+is-true(noml-of('42\n').eq-full(w1), 'integer literal NOML')
+
+; 裸纯量 BooleanLiteral 必须以 value 为键，不得产生空键
+w2 = '{'
+w2 = w2 - '\n  kind: ' - q('Program')
+w2 = w2 - '\n  statements: ['
+w2 = w2 - '\n    {'
+w2 = w2 - '\n      kind: ' - q('ExpressionStatement')
+w2 = w2 - '\n      expression: {'
+w2 = w2 - '\n        kind: ' - q('BooleanLiteral')
+w2 = w2 - '\n        value: true'
+w2 = w2 - '\n      }'
+w2 = w2 - '\n    }'
+w2 = w2 - '\n  ]'
+w2 = w2 - '\n}'
+is-true(noml-of('true\n').eq-full(w2), 'BooleanLiteral bare scalar key')
+
+; Break/Continue 的 labelKind 标量须改名 label_kind，避免与节点种类键 kind 冲突
+w3 = '{'
+w3 = w3 - '\n  kind: ' - q('Program')
+w3 = w3 - '\n  statements: ['
+w3 = w3 - '\n    {'
+w3 = w3 - '\n      kind: ' - q('ContinueStatement')
+w3 = w3 - '\n      label: ' - q('')
+w3 = w3 - '\n      label_kind: ' - q('none')
+w3 = w3 - '\n    }'
+w3 = w3 - '\n  ]'
+w3 = w3 - '\n}'
+is-true(noml-of('continue\n').eq-full(w3), 'ContinueStatement label_kind')
+
+is-true(noast.key('TypeParameters').eq-full('type_parameters'), 'snake_case key')
+is-true(noast.key('wasSliceLiteral').eq-full('was_slice_literal'), 'camelCase label')
+is-true(noast.key('true').eq-full(q('true')), 'reserved word quoted')
+
+summary()
+failed-count() > 0 -> exit(1)

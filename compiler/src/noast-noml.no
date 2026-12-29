@@ -1,0 +1,344 @@
+; noast-noml — noast 节点 → NOML 文本
+;
+; 输出契约对齐 rsast/src/noml.no：2 空格缩进、单引号字符串、裸键对象/数组。
+; 字段名与节点种类由 asp.no 指令带驱动，因此自动覆盖当前编译器全部 76 种节点。
+
+# compiler/src/noast
+# compiler/src/util/sb.sb
+# compiler/src/ix
+
+; 安全读取字符串池（索引 0 = ''）
+; m: 输入
+; id: 字符串 id
+; s: 结果
+noast.at-s = (m na-state, id i64) (s str) {
+    s = ''
+    v ?str = m.strs[id]
+    v: {
+        ok -> s = it
+
+        -> _
+    }
+}
+
+; 安全读取字段描述
+; m: 输入
+; id: 字段 id
+; f: 结果
+noast.at-f = (m na-state, id i64) (f na-field) {
+    f = na-field{
+        name: 0
+        kind: F-NULL
+        val: 0
+        count: 0
+    }
+    v ?na-field = m.fields[id]
+    v: {
+        ok -> f = it
+
+        -> _
+    }
+}
+
+; 安全读取节点字段切片描述
+; ⚠️ 结果名不可叫 it：match 的 ok 臂解包值也叫 it，会遮蔽并自赋值成零值。
+; m: 输入
+; id: 节点 id
+; r: 结果
+noast.at-i = (m na-state, id i64) (r na-item) {
+    r = na-item{
+        first: 0
+        count: 0
+    }
+    v ?na-item = m.items[id]
+    v: {
+        ok -> r = it
+
+        -> _
+    }
+}
+
+; 缩进（每层 2 空格）
+; n: 层数
+; s: 结果
+noast.pad = (n i64) (s str) {
+    s = ''
+    i = 0
+    (i < n) {
+        s = s - '  '
+        i = ix.inc(i)
+    }
+}
+
+; 一位十六进制字符的字节值
+; c: 0..15
+; b: 结果字节
+noast.hex-byte = (c i64) (b i64) {
+    b = 48
+    c < 10 -> {
+
+        #{overflow=wrap}
+        b = 48 + c: {
+            ok -> it
+
+            -> 48
+        }
+    }
+    c >= 10 -> {
+
+        #{overflow=wrap}
+        b = 87 + c: {
+            ok -> it
+
+            -> 87
+        }
+    }
+}
+
+; NOML 控制字节转义（\u00NN，NOML 不认 \xNN）
+; c: 0..255
+; r: 结果
+noast.hex2 = (c i64) (r str) {
+
+    #{overflow=wrap}
+    hi = c / 16
+
+    #{overflow=wrap}
+    lo = c % 16
+    o = sb.init(6)
+    o.push-byte(92)
+    o.push-byte(117)
+    o.push-byte(48)
+    o.push-byte(48)
+    o.push-byte(noast.hex-byte(hi))
+    o.push-byte(noast.hex-byte(lo))
+    r = o.str()
+}
+
+; NOML 键：统一归一到 [a-z_][a-z0-9-]* 裸键（CamelCase → snake_case）
+; ⚠️ 同一对象不可混用裸键与引号键，故 Go 字段名 / asp 标签一律转成裸键；
+;    仅无法归一（空串/非 ASCII/保留字）时才回退成单引号键。
+; s: 输入
+; r: 结果
+noast.key = (s str) (r str) {
+    r = ''
+    n = s.len-bytes()
+    n == 0 -> {
+        r = noast.q(s)
+        return
+    }
+    o = sb.init(n)
+    bad = 0
+    first = 0
+    prev = 0
+    i = 0
+    (i < n) {
+        bi = s.byte(i): {
+            ok -> it
+
+            -> 0
+        }
+
+        ; ⚠️ SHS 子集 byte.to-i64() 为恒等、回 i64（非 ?i64），不可再包 option match
+        b = bi.to-i64()
+        {
+            b >= 65 && b <= 90 -> {
+
+                #{overflow=wrap}
+                cl = b + 32
+                c = cl: {
+                    ok -> it
+
+                    -> b
+                }
+                first == 0 -> first = c
+                prev != 0 && prev != 95 -> o.push-byte(95)
+                o.push-byte(c)
+                prev = c
+            }
+
+            -> {
+                ok-b = b >= 97 && b <= 122
+                ok-b == 0 -> ok-b = b >= 48 && b <= 57
+                ok-b == 0 -> ok-b = b == 95 || b == 45
+                ok-b == 0 -> {
+                    bad = 1
+                    break
+                }
+                first == 0 -> first = b
+                o.push-byte(b)
+                prev = b
+            }
+        }
+        i = ix.inc(i)
+    }
+    ok-first = first >= 97 && first <= 122
+    ok-first == 0 -> ok-first = first == 95
+    bad == 1 || ok-first == 0 -> {
+        r = noast.q(s)
+        return
+    }
+    low = o.str()
+    low.eq-full('true') || low.eq-full('false') || low.eq-full('nil') -> {
+        r = noast.q(s)
+        return
+    }
+    r = low
+}
+
+; NOML 单引号字符串（转义 \ ' \n \r \t 与控制字节）
+; s: 输入
+; r: 结果
+noast.q = (s str) (r str) {
+
+    #{overflow=wrap}
+    cap0 = s.len-bytes() + 2
+    cap = cap0: {
+        ok -> it
+
+        -> 64
+    }
+    o = sb.init(cap)
+    o.push-byte(39)
+    i = 0
+    n = s.len-bytes()
+    (i < n) {
+        cb = s.byte(i): {
+            ok -> it
+
+            -> 0
+        }
+        c = cb.to-i64()
+        c == 92 -> {
+            o.push-byte(92)
+            o.push-byte(92)
+        }
+        c == 39 -> {
+            o.push-byte(92)
+            o.push-byte(39)
+        }
+        c == 10 -> {
+            o.push-byte(92)
+            o.push-byte(110)
+        }
+        c == 13 -> {
+            o.push-byte(92)
+            o.push-byte(114)
+        }
+        c == 9 -> {
+            o.push-byte(92)
+            o.push-byte(116)
+        }
+        c < 32 -> o.push(noast.hex2(c))
+        c >= 32 && c != 92 && c != 39 -> o.push-byte(c)
+        i = ix.inc(i)
+    }
+    o.push-byte(39)
+    r = o.str()
+}
+
+; 渲染一个字段的值
+; m: 输入
+; f: 字段
+; ind: 缩进层数
+; s: 结果
+noast.fval = (m na-state, f na-field, ind i64) (s str) {
+    s = 'nil'
+    f.kind == F-STR -> s = noast.q(noast.at-s(m, f.val))
+    f.kind == F-INT -> {
+        v = noast.at-s(m, f.val)
+        v.len-bytes() > 0 -> s = v
+        v.len-bytes() == 0 -> s = '0'
+    }
+    f.kind == F-BOOL -> {
+        v = noast.at-s(m, f.val)
+        v.len-bytes() > 0 -> s = v
+        v.len-bytes() == 0 -> s = 'false'
+    }
+    f.kind == F-CHILD -> {
+        f.val > 0 -> s = noast.node-text(m, f.val, ind)
+    }
+    f.kind == F-LIST -> {
+        f.count == 0 -> s = '[]'
+        f.count > 0 -> {
+            o = sb.init(128)
+            o.push('[')
+            o.push-byte(10)
+            j = 0
+            (j < f.count) {
+
+                #{overflow=wrap}
+                p = f.val + j
+                cid = ix.at-i(m.kids, p)
+                o.push(noast.pad(ix.inc(ind)))
+                cid > 0 -> o.push(noast.node-text(m, cid, ix.inc(ind)))
+                cid <= 0 -> o.push('nil')
+
+                #{overflow=wrap}
+                j + 1 < f.count -> o.push(',')
+                o.push-byte(10)
+                j = ix.inc(j)
+            }
+            o.push(noast.pad(ind))
+            o.push(']')
+            s = o.str()
+        }
+    }
+    f.kind == F-STRS -> {
+        f.count == 0 -> s = '[]'
+        f.count > 0 -> {
+            o = sb.init(64)
+            o.push('[')
+            j = 0
+            (j < f.count) {
+
+                #{overflow=wrap}
+                p = f.val + j
+                sid = ix.at-i(m.slist, p)
+                j > 0 -> o.push(', ')
+                o.push(noast.q(noast.at-s(m, sid)))
+                j = ix.inc(j)
+            }
+            o.push(']')
+            s = o.str()
+        }
+    }
+}
+
+; 渲染一个节点对象（不带尾端换行）
+; m: 输入
+; id: 节点 id
+; ind: 缩进层数
+; s: 结果
+noast.node-text = (m na-state, id i64, ind i64) (s str) {
+    s = '{}'
+    id <= 0 -> return
+    o = sb.init(256)
+    o.push('{')
+    o.push-byte(10)
+    it = noast.at-i(m, id)
+    j = 0
+    (j < it.count) {
+
+        #{overflow=wrap}
+        p = it.first + j
+        f = noast.at-f(m, p)
+        o.push(noast.pad(ix.inc(ind)))
+        o.push(noast.key(noast.at-s(m, f.name)))
+        o.push(': ')
+        o.push(noast.fval(m, f, ix.inc(ind)))
+        o.push-byte(10)
+        j = ix.inc(j)
+    }
+    o.push(noast.pad(ind))
+    o.push('}')
+    s = o.str()
+}
+
+; 渲染整棵 noast 树为 NOML 文本（不带尾端换行）
+; m: 输入
+; root: 根节点 id
+; s: 结果
+noast.noml = (m na-state, root i64) (s str) {
+    s = noast.node-text(m, root, 0)
+}

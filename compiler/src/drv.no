@@ -68,6 +68,8 @@ drv.usage = () {
     print('  help               print this help')
     print('  tokens <file>      dump token stream (not implemented in M0)')
     print('  ast <file>         dump AST (not implemented in M0)')
+    print('  noml <file>        dump AST as NOML (via noast)')
+    print('  tocode <file>      dump AST as Nolang source (via noast)')
     print('  vet <file>         run diagnostics (M3-c skeleton: syntax errors + not-defined family)')
     print('  build [-o OUT] <file>   compile to executable via clang (M4-d: self-produced .ll)')
     print('  run [-o OUT] <file>     build, then execute the produced binary (M4-d)')
@@ -218,6 +220,80 @@ drv.cmd-ast = () (code i64) {
     print(out)
 }
 
+; 解析並以 noast 輸出（noml / tocode 共用解析与错误闸）
+; mode: 'noml' 或 'tocode'
+; code: 狀態碼
+drv.cmd-noast-out = (mode str) (code i64) {
+    code = EXIT-OK
+    n = args.count()
+    n < 3 -> {
+        eprint(NOC-NAME - ': ' - mode - ' requires a file argument')
+        code = EXIT-USAGE
+        return
+    }
+    opt-path = args.get(2)
+    path = ''
+    opt-path: {
+        ok -> path = it
+
+        -> _
+    }
+    c = fs.read-bytes(path)
+    src []byte = with-cap(0)
+    got = false
+    c: {
+        ok -> {
+            src = it
+            got = true
+        }
+
+        nil -> {
+            got = true
+        }
+
+        err -> {
+        }
+    }
+    ! got -> {
+        eprint(NOC-NAME - ': cannot read ' - path)
+        code = EXIT-FAIL
+        return
+    }
+    t = ast.make()
+    p = ps.new(src)
+    root = ps.parse(t, p)
+    ps-errs = ps.ps-err-count(p)
+    ps-errs > 0 -> {
+        bn = drv.ast-basename(path)
+        i = 0
+        (i < ps-errs) {
+            eprint('Parse error: ' - bn - ':line ' - p.e-ln[i].to-str() - ', column ' - p.e-cl[i].to-str() - ': ' - p.e-msg[i] - ' [' - p.e-code[i] - ']')
+
+            i = ix.inc(i)
+        }
+        code = EXIT-FAIL
+        return
+    }
+    m = noast.new()
+    nr = ast2noast.convert(m, t, root)
+    out = ''
+    mode.eq-full('tocode') -> out = noast.tocode(m, nr)
+    mode.eq-full('tocode') == 0 -> out = noast.noml(m, nr)
+    print(out)
+}
+
+; 以 NOML 輸出 AST
+; code: 狀態碼
+drv.cmd-noml = () (code i64) {
+    code = drv.cmd-noast-out('noml')
+}
+
+; 以 Nolang 源碼輸出 AST
+; code: 狀態碼
+drv.cmd-tocode = () (code i64) {
+    code = drv.cmd-noast-out('tocode')
+}
+
 ; 執行診斷檢查（M3-a 骨架＋s10 語法錯誤首族）
 ; 輸出契約錨定 oracle `no vet <file>`（authority：Go printLintResults，src/cmd/no/main.go）：
 ;   無診斷        ⇒ stdout 'No issues found.'，rc=0
@@ -227,6 +303,34 @@ drv.cmd-ast = () (code i64) {
 ;   s10 起的診斷源 = ps.no 的語法錯誤收集器（三站點：分組缺 RPAREN、實參缺逗號、
 ;   let RHS 落空）；checker 未實作 ⇒ WARNING/HINT 恆 0，LINT 族留 M3-c 後續增量。
 ; code: 狀態碼
+; byte index of a single-byte char (str.index counts CODE POINTS; slice-bytes
+; needs BYTES -- messages containing UTF-8 like '±inf' would otherwise be cut).
+; s: 字串
+; b: 位元組值
+; r: 下標（-1 = 未命中）
+drv-byte-index = (s str, b i64) (r i64) {
+    r = -1
+    bs = s.to-bytes()
+    n = bs.len()
+    j = 0
+    (j < n) {
+        x = bs[j]: {
+            ok -> it
+
+            -> 0
+        }
+        x == b && r < 0 -> r = j
+
+        j = ix.inc(j)
+    }
+}
+
+}
+
+}
+
+}
+
 drv.cmd-vet = () (code i64) {
     code = EXIT-OK
     n = args.count()
@@ -350,7 +454,7 @@ drv.cmd-vet = () (code i64) {
 
         ; s174：切出第一條（'\n' 分隔；ck 訊息不含換行）
         raw = ''
-        nl9 = rest9.index('\n')
+        nl9 = drv-byte-index(rest9, 10)
         nl9 < 0 -> {
             raw = rest9
             rest9 = ''
@@ -367,6 +471,7 @@ drv.cmd-vet = () (code i64) {
             rest9 = ''
             v_rest9: {
                 ok -> rest9 = it
+
 
                 -> ''
             }
@@ -518,7 +623,7 @@ drv.pack-push = (out []str, s str) {
     rest = s
     (rest.len-bytes() > 0) {
         raw = ''
-        nl = rest.index('\n')
+        nl = drv-byte-index(rest, 10)
         nl < 0 -> {
             raw = rest
             rest = ''
@@ -1883,6 +1988,10 @@ drv.dispatch = () (code i64) {
                 'tokens' -> code = drv.cmd-tokens()
 
                 'ast' -> code = drv.cmd-ast()
+
+                'noml' -> code = drv.cmd-noml()
+
+                'tocode' -> code = drv.cmd-tocode()
 
                 'vet' -> code = drv.cmd-vet()
 

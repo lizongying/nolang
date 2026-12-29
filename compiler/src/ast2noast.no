@@ -1,0 +1,757 @@
+; ast2noast — 自举 ast arena（asp 指令带）→ noast
+;
+; 以 compiler/src/asp.no 的指令带为唯一字段来源，把 parser 建出的 POD arena
+; 转成 noast 的标量结构 + 平行数组。asp.no 更新时本档自动跟随，不需要为
+; 76 种节点各写一份手写转录（转录风险见 compiler/src/ast.no 档头）。
+;
+; 指令语义与 compiler/src/ast.no 的 node/header/scalar/signature/helper
+; 保持同口径；只输出结构化 NOML 字段，不输出 dump 专用的计数与内联摘要。
+
+# compiler/src/asp
+# compiler/src/ast
+# compiler/src/noast
+# compiler/src/util/sb.sb
+# compiler/src/ix
+
+; 无 option 的加法（用于函数实参 / 下标，避免 ?i64 沿调用传播）
+; a: 运算元
+; b: 运算元
+; r: 结果
+ast2noast.add = (a i64, b i64) (r i64) {
+
+    #{overflow=wrap}
+    r = a + b: {
+        ok -> it
+
+        -> a
+    }
+}
+
+; 首字符 ASCII 小写化（用于 Go 字段名 → NOML 裸键）
+; s: 输入
+; r: 结果
+ast2noast.lower-first = (s str) (r str) {
+    r = ''
+    n = s.len-bytes()
+    n == 0 -> return
+    cb = s.byte(0): {
+        ok -> it
+
+        -> 0
+    }
+
+    ; ⚠️ SHS 子集 byte.to-i64() 為恆等、回 i64（非 ?i64），不可再包 option match
+    c = cb.to-i64()
+    c >= 65 && c <= 90 -> {
+
+        #{overflow=wrap}
+        cl = c + 32
+        c = cl: {
+            ok -> it
+
+            -> c
+        }
+    }
+    o = sb.init(n)
+    o.push-byte(c)
+    i = 1
+    (i < n) {
+        bi = s.byte(i): {
+            ok -> it
+
+            -> 0
+        }
+        o.push-byte(bi)
+        i = ix.inc(i)
+    }
+    r = o.str()
+}
+
+; 预扫 CHILD / KIDS / SIG / HELPER 引用的子节点（与 ast.node 同序）
+; t: 输入
+; d: 节点
+; first: 首指令下标
+; num: 指令条数
+; childs: CHILD 序列表
+ast2noast.childs = (t ast, d nd, first i64, num i64) (childs []i64) {
+    childs []i64 = []
+    cur = d.kid0
+    cslot = 0
+    j = 0
+    (j < num) {
+        op = ast.ins(t, ast2noast.add(first, j), 0)
+        op == asp.OP-CHILD -> {
+            childs.push(ast.kid-at(t, cur))
+            cur = ix.inc(cur)
+        }
+        op == asp.OP-KIDS -> {
+
+            #{overflow=wrap}
+            cur = cur + ast.nd-c(d, cslot)
+            cslot = ix.inc(cslot)
+        }
+        op == asp.OP-SIG -> {
+
+            #{overflow=wrap}
+            cur = cur + d.c3
+
+            #{overflow=wrap}
+            cur = cur + d.c4
+
+            #{overflow=wrap}
+            cur = cur + d.c5
+        }
+        op == asp.OP-HELPER -> {
+
+            #{overflow=wrap}
+            cur = cur + d.hcount
+        }
+        j = ix.inc(j)
+    }
+}
+
+; 求 OP-SCALAR 的原始值、渲染类型、出处与标签（与 ast.scalar 同口径，不过滤）
+; t: 输入
+; d: 节点
+; k: 指令下标
+; childs: CHILD 序列表
+; val: 原始文本
+; ren: R-*
+; of: OF-*
+; label: 标签
+; shown: wanted(policy, val)
+ast2noast.scalar-val = (t ast, d nd, k i64, childs []i64) (val str, ren i64, of i64, label str, shown i64) {
+    pol = ast.ins(t, k, 1)
+    ren = ast.ins(t, k, 2)
+    of = ast.ins(t, k, 3)
+    ddd = ast.ins(t, k, 4)
+
+    #{overflow=wrap}
+    ref = ddd / 16777216
+
+    #{overflow=wrap}
+    lab-id = ddd - ref * 16777216
+    label = ast.str-at(t, lab-id)
+    val = ''
+    {
+        of == asp.OF-TYPE -> val = ast.type-string(t, ast.child-at(t, childs, ref))
+
+        of == asp.OF-NODE-STRING -> val = ast.node-string(t, ast.child-at(t, childs, ref))
+
+        of == asp.OF-LOCAL -> {
+            ren == asp.R-NODE-STRING -> {
+                v = ast.child-at(t, childs, ref)
+                v > 0 -> val = ast.node-string(t, v)
+            }
+
+            -> val = ast.str-at(t, ast.nd-s(d, ref))
+        }
+
+        -> val = ast.str-at(t, ast.nd-s(d, ref))
+    }
+    shown = ast.wanted(pol, val)
+}
+
+; 把纯量渲染类型映到 noast 字段类型
+; ren: R-*
+; k: F-*
+ast2noast.kind-of = (ren i64) (k i64) {
+    k = F-STR
+    ren == asp.R-INT -> k = F-INT
+    ren == asp.R-FLOAT -> k = F-INT
+    ren == asp.R-BOOL -> k = F-BOOL
+}
+
+; 向当前节点的字段临时表追加纯量字段
+; m: 输入
+; fs: 字段表
+; name: 字段名
+; kind: F-*
+; val: 标量文本
+; count: 列表长度
+ast2noast.f-val = (m na-state, fs []na-field, name str, kind i64, val str, count i64) {
+    ni = noast.add-str(m, name)
+    vi = noast.add-str(m, val)
+    fs.push(na-field{
+        name: ni
+        kind: kind
+        val: vi
+        count: count
+    })
+}
+
+; 向当前节点的字段临时表追加子节点字段
+; m: 输入
+; fs: 字段表
+; name: 字段名
+; nid: 子节点 id（0 = null）
+ast2noast.f-child = (m na-state, fs []na-field, name str, nid i64) {
+    ni = noast.add-str(m, name)
+    k = F-NULL
+    nid > 0 -> k = F-CHILD
+    fs.push(na-field{
+        name: ni
+        kind: k
+        val: nid
+        count: 0
+    })
+}
+
+; 向当前节点的字段临时表追加子节点数组字段
+; m: 输入
+; fs: 字段表
+; name: 字段名
+; start: m.kids 起点
+; count: 长度
+ast2noast.f-list = (m na-state, fs []na-field, name str, start i64, count i64) {
+    ni = noast.add-str(m, name)
+    fs.push(na-field{
+        name: ni
+        kind: F-LIST
+        val: start
+        count: count
+    })
+}
+
+; 向当前节点的字段临时表追加字符串数组字段
+; m: 输入
+; fs: 字段表
+; name: 字段名
+; start: m.slist 起点
+; count: 长度
+ast2noast.f-strs = (m na-state, fs []na-field, name str, start i64, count i64) {
+    ni = noast.add-str(m, name)
+    fs.push(na-field{
+        name: ni
+        kind: F-STRS
+        val: start
+        count: count
+    })
+}
+
+; 把本层子节点 id 一次性提交到 m.kids
+; ⚠️ 不可在递归 ast2noast.node 的同时直接 push：子节点会先把自己的 kids
+;    写进 m.kids，导致父节点列表与孙节点交错（实测 ix.no 的 Program
+;    statements 前几项变成 FunctionDefinition 内部的 Parameter）。
+; m: 输入
+; xs: 本层子节点 id 列表（只读）
+; start: m.kids 中的起点
+ast2noast.commit-kids = (m na-state, xs []i64) (start i64) {
+    start = m.kids.len()
+    j = 0
+    (j < xs.len()) {
+        m.kids.push(ix.at-i(xs, j))
+        j = ix.inc(j)
+    }
+}
+
+; 结束一个节点：提交字段表并登记节点
+; m: 输入
+; fs: 字段表
+; kind: asp kind id（辅助结构传 0）
+; nid: 结果节点 id
+ast2noast.finish = (m na-state, fs []na-field, kind i64) (nid i64) {
+    f0 = m.fields.len()
+    j = 0
+    (j < fs.len()) {
+        f = na-field{
+            name: 0
+            kind: F-NULL
+            val: 0
+            count: 0
+        }
+        fv ?na-field = fs[j]
+        fv: {
+            ok -> f = it
+
+            -> _
+        }
+        m.fields.push(f)
+        j = ix.inc(j)
+    }
+    nid = noast.add-node(m, kind, f0, fs.len())
+}
+
+; 转换 SurfaceMatch 的 MatchArm 辅助结构（aux 宽 14，见 ast.helper）
+; m: 输入
+; t: 输入
+; d: 节点
+; j: 臂下标
+; nid: 结果节点 id
+ast2noast.match-arm = (m na-state, t ast, d nd, j i64) (nid i64) {
+
+    #{overflow=wrap}
+    hb = d.hbase + 14 * j
+    mbind = ast.str-at(t, ast.aux-at(t, hb))
+    mbvar = ast.str-at(t, ast.aux-at(t, ast2noast.add(hb, 1)))
+    mbvar.eq-full('nil') -> mbvar = ''
+    mtpat = ast.str-at(t, ast.aux-at(t, ast2noast.add(hb, 2)))
+    mtbnd = ast.str-at(t, ast.aux-at(t, ast2noast.add(hb, 3)))
+    mwild = ast.str-at(t, ast.aux-at(t, ast2noast.add(hb, 4)))
+    mdot = ast.str-at(t, ast.aux-at(t, ast2noast.add(hb, 5)))
+    mraw = ast.str-at(t, ast.aux-at(t, ast2noast.add(hb, 6)))
+    mblk = ast.str-at(t, ast.aux-at(t, ast2noast.add(hb, 7)))
+    mtarm = ast.str-at(t, ast.aux-at(t, ast2noast.add(hb, 8)))
+    mvctx = ast.str-at(t, ast.aux-at(t, ast2noast.add(hb, 9)))
+    mcond = ast.aux-at(t, ast2noast.add(hb, 10))
+    mbody = ast.aux-at(t, ast2noast.add(hb, 11))
+    mmulti = ast.str-at(t, ast.aux-at(t, ast2noast.add(hb, 12)))
+    mskip = ast.str-at(t, ast.aux-at(t, ast2noast.add(hb, 13)))
+
+    fs []na-field = []
+    ast2noast.f-val(m, fs, 'kind', F-STR, 'MatchArm', 0)
+    mwild.len-bytes() > 0 -> {
+        ast2noast.f-val(m, fs, 'wildcard', F-STR, mwild, 0)
+    }
+    mdot.len-bytes() > 0 -> {
+        ast2noast.f-val(m, fs, 'dotVal', F-STR, mdot, 0)
+    }
+    mraw.len-bytes() > 0 -> {
+        ast2noast.f-val(m, fs, 'rawCond', F-STR, mraw, 0)
+    }
+    mblk.len-bytes() > 0 -> {
+        ast2noast.f-val(m, fs, 'blockBody', F-STR, mblk, 0)
+    }
+    mtarm.len-bytes() > 0 -> {
+        ast2noast.f-val(m, fs, 'typeArm', F-STR, mtarm, 0)
+    }
+    mtpat.len-bytes() > 0 -> {
+        ast2noast.f-val(m, fs, 'typePattern', F-STR, mtpat, 0)
+    }
+    mtbnd.len-bytes() > 0 -> {
+        ast2noast.f-val(m, fs, 'typeBinding', F-STR, mtbnd, 0)
+    }
+    mskip.len-bytes() > 0 -> {
+        ast2noast.f-val(m, fs, 'skipIt', F-STR, mskip, 0)
+    }
+    mvctx.len-bytes() > 0 -> {
+        ast2noast.f-val(m, fs, 'valueCtx', F-STR, mvctx, 0)
+    }
+    ast2noast.f-val(m, fs, 'binding', F-STR, mbind, 0)
+    ast2noast.f-val(m, fs, 'bindingVariant', F-STR, mbvar, 0)
+    mmulti.len-bytes() > 0 -> {
+        ast2noast.f-val(m, fs, 'multiOption', F-STR, mmulti, 0)
+    }
+    mcond > 0 -> {
+        cid = ast2noast.node(m, t, mcond)
+        ast2noast.f-child(m, fs, 'condition', cid)
+    }
+    mbody > 0 -> {
+        bid = ast2noast.node(m, t, mbody)
+        ast2noast.f-child(m, fs, 'body', bid)
+    }
+    nid = ast2noast.finish(m, fs, 0)
+}
+
+; 转换 TaggedEnumField 辅助结构（aux 宽 2，见 ast.helper）
+; m: 输入
+; t: 输入
+; d: 节点
+; j: 下标
+; nid: 结果节点 id
+ast2noast.tagged-field = (m na-state, t ast, d nd, j i64) (nid i64) {
+
+    #{overflow=wrap}
+    hb = d.hbase + 2 * j
+    nm = ast.str-at(t, ast.aux-at(t, hb))
+    ty = ast.aux-at(t, ast2noast.add(hb, 1))
+    fs []na-field = []
+    ast2noast.f-val(m, fs, 'kind', F-STR, 'TaggedEnumField', 0)
+    ast2noast.f-val(m, fs, 'name', F-STR, nm, 0)
+    ty > 0 -> {
+        ts = ast.type-string(t, ty)
+        ts.len-bytes() > 0 -> {
+            ast2noast.f-val(m, fs, 'type', F-STR, ts, 0)
+        }
+        tid = ast2noast.node(m, t, ty)
+        ast2noast.f-child(m, fs, 'typeNode', tid)
+    }
+    nid = ast2noast.finish(m, fs, 0)
+}
+
+; 转换 InterfaceMethod 辅助结构（aux 宽 5 + 节点段，见 ast.helper）
+; m: 输入
+; t: 输入
+; d: 节点
+; j: 方法下标
+; off: 节点段已消费数
+; nid: 结果节点 id
+; off: 更新后的已消费数
+ast2noast.iface-method = (m na-state, t ast, d nd, j i64, off i64) (nid i64, off i64) {
+
+    #{overflow=wrap}
+    hb = d.hbase + 5 * j
+
+    #{overflow=wrap}
+    seg-b = d.hbase + 5 * d.hcount
+    imnm = ast.str-at(t, ast.aux-at(t, hb))
+    imrc = ast.str-at(t, ast.aux-at(t, ast2noast.add(hb, 1)))
+    imva = ast.str-at(t, ast.aux-at(t, ast2noast.add(hb, 2)))
+    imgr = ast.str-at(t, ast.aux-at(t, ast2noast.add(hb, 3)))
+    impc = ast.aux-at(t, ast2noast.add(hb, 4))
+
+    fs []na-field = []
+    ast2noast.f-val(m, fs, 'kind', F-STR, 'InterfaceMethod', 0)
+    ast2noast.f-val(m, fs, 'name', F-STR, imnm, 0)
+    imrc.len-bytes() > 0 -> {
+        ast2noast.f-val(m, fs, 'receiver', F-STR, imrc, 0)
+    }
+    imva.eq-full('true') -> {
+        ast2noast.f-val(m, fs, 'variadic', F-BOOL, 'true', 0)
+    }
+    imgr.eq-full('true') -> {
+        ast2noast.f-val(m, fs, 'genericReceiver', F-BOOL, 'true', 0)
+    }
+    xs []i64 = []
+    k = 0
+    (k < impc) {
+        v = ast.aux-at(t, ast2noast.add(ast2noast.add(seg-b, off), k))
+        v > 0 -> {
+            cid = ast2noast.node(m, t, v)
+            xs.push(cid)
+        }
+        k = ix.inc(k)
+    }
+    start = ast2noast.commit-kids(m, xs)
+    ast2noast.f-list(m, fs, 'signature', start, xs.len())
+    nid = ast2noast.finish(m, fs, 0)
+
+    #{overflow=wrap}
+    off = off + impc: {
+        ok -> it -> off
+    }
+}
+
+; 转换通用辅助结构（annotationStructField：aux 成对 name/type）
+; m: 输入
+; t: 输入
+; d: 节点
+; hname: 辅助名
+; j: 下标
+; nid: 结果节点 id
+ast2noast.other-helper = (m na-state, t ast, d nd, hname str, j i64) (nid i64) {
+
+    #{overflow=wrap}
+    hb = d.hbase + 2 * j
+    nm = ast.str-at(t, ast.aux-at(t, hb))
+    ty = ast.str-at(t, ast.aux-at(t, ast2noast.add(hb, 1)))
+    fs []na-field = []
+    ast2noast.f-val(m, fs, 'kind', F-STR, hname, 0)
+    nm.len-bytes() > 0 -> {
+        ast2noast.f-val(m, fs, 'name', F-STR, nm, 0)
+    }
+    ty.len-bytes() > 0 -> {
+        ast2noast.f-val(m, fs, 'type', F-STR, ty, 0)
+    }
+    nid = ast2noast.finish(m, fs, 0)
+}
+
+; 转换 OP-HELPER 为子节点数组字段
+; m: 输入
+; t: 输入
+; d: 节点
+; hname: 辅助名
+; ins: 指令下标
+; fs: 字段表
+ast2noast.helper = (m na-state, t ast, d nd, hname str, ins i64, fs []na-field) {
+    fname = ast2noast.lower-first(ast.str-at(t, ast.ins(t, ins, 1)))
+    xs []i64 = []
+    off = 0
+    j = 0
+    (j < d.hcount) {
+        {
+            hname.eq-full('matchArm') -> {
+                cid = ast2noast.match-arm(m, t, d, j)
+                xs.push(cid)
+            }
+
+            hname.eq-full('taggedEnumField') -> {
+                cid = ast2noast.tagged-field(m, t, d, j)
+                xs.push(cid)
+            }
+
+            hname.eq-full('interfaceMethod') -> {
+                cid, off = ast2noast.iface-method(m, t, d, j, off)
+                xs.push(cid)
+            }
+
+            -> {
+                cid = ast2noast.other-helper(m, t, d, hname, j)
+                xs.push(cid)
+            }
+        }
+        j = ix.inc(j)
+    }
+    start = ast2noast.commit-kids(m, xs)
+    ast2noast.f-list(m, fs, fname, start, xs.len())
+}
+
+; 转换注释 / implements / moduleDoc（与 ast.comments 等函数同口径，每节点只发一次）
+; m: 输入
+; t: 输入
+; d: 节点
+; fs: 字段表
+ast2noast.comments = (m na-state, t ast, d nd, fs []na-field) {
+    d.doc != 0 -> {
+        ast2noast.f-val(m, fs, 'doc', F-STR, ast.str-at(t, d.doc), 0)
+    }
+    d.cmt != 0 -> {
+        ast2noast.f-val(m, fs, 'comment', F-STR, ast.str-at(t, d.cmt), 0)
+    }
+    d.free >= 0 -> {
+        ast2noast.f-val(m, fs, 'freeComments', F-INT, d.free.to-str(), 0)
+    }
+    d.btw >= 0 -> {
+        ast2noast.f-val(m, fs, 'betweenComments', F-INT, d.btw.to-str(), 0)
+    }
+
+    d.ntrail >= 0 -> {
+        s0 = m.slist.len()
+        j = 0
+        (j < d.ntrail) {
+            sid = ast.aux-at(t, ast2noast.add(d.ct0, j))
+            m.slist.push(sid)
+            j = ix.inc(j)
+        }
+        ast2noast.f-strs(m, fs, 'trailingComments', s0, d.ntrail)
+    }
+
+    ; 区段偏移：aux 排布 [trailing][closing][implements][moduleDoc]
+    cb = d.ct0
+    d.ntrail > 0 -> {
+
+        #{overflow=wrap}
+        cb = cb + d.ntrail: {
+            ok -> it -> cb
+        }
+    }
+
+    d.nclos >= 0 -> {
+        s0 = m.slist.len()
+        j = 0
+        (j < d.nclos) {
+            sid = ast.aux-at(t, ast2noast.add(cb, j))
+            m.slist.push(sid)
+            j = ix.inc(j)
+        }
+        ast2noast.f-strs(m, fs, 'closingComments', s0, d.nclos)
+    }
+    d.nclos > 0 -> {
+
+        #{overflow=wrap}
+        cb = cb + d.nclos: {
+            ok -> it -> cb
+        }
+    }
+
+    d.nimp > 0 -> {
+        s0 = m.slist.len()
+        j = 0
+        (j < d.nimp) {
+            sid = ast.aux-at(t, ast2noast.add(cb, j))
+            m.slist.push(sid)
+            j = ix.inc(j)
+        }
+        ast2noast.f-strs(m, fs, 'implements', s0, d.nimp)
+
+        #{overflow=wrap}
+        cb = cb + d.nimp: {
+            ok -> it -> cb
+        }
+    }
+
+    d.nmod >= 0 -> {
+        s0 = m.slist.len()
+        j = 0
+        (j < d.nmod) {
+            sid = ast.aux-at(t, ast2noast.add(cb, j))
+            m.slist.push(sid)
+            j = ix.inc(j)
+        }
+        ast2noast.f-strs(m, fs, 'moduleDoc', s0, d.nmod)
+    }
+}
+
+; 转换 SIG（泛型/参数/回传 + variadic/union）
+; m: 输入
+; t: 输入
+; d: 节点
+; fs: 字段表
+ast2noast.signature = (m na-state, t ast, d nd, fs []na-field) {
+    base = d.kid0
+    xs0 []i64 = []
+    j = 0
+    (j < d.c3) {
+        v = ast.kid-at(t, ast2noast.add(base, j))
+        v > 0 -> {
+            cid = ast2noast.node(m, t, v)
+            xs0.push(cid)
+        }
+        j = ix.inc(j)
+    }
+    s0 = ast2noast.commit-kids(m, xs0)
+    ast2noast.f-list(m, fs, 'typeParameters', s0, xs0.len())
+
+    #{overflow=wrap}
+    p0 = base + d.c3
+    xs1 []i64 = []
+    j = 0
+    (j < d.c4) {
+        v = ast.kid-at(t, ast2noast.add(p0, j))
+        v > 0 -> {
+            cid = ast2noast.node(m, t, v)
+            xs1.push(cid)
+        }
+        j = ix.inc(j)
+    }
+    s1 = ast2noast.commit-kids(m, xs1)
+    ast2noast.f-list(m, fs, 'parameters', s1, xs1.len())
+
+    #{overflow=wrap}
+    r0 = p0 + d.c4
+    xs2 []i64 = []
+    j = 0
+    (j < d.c5) {
+        v = ast.kid-at(t, ast2noast.add(r0, j))
+        v > 0 -> {
+            cid = ast2noast.node(m, t, v)
+            xs2.push(cid)
+        }
+        j = ix.inc(j)
+    }
+    s2 = ast2noast.commit-kids(m, xs2)
+    ast2noast.f-list(m, fs, 'results', s2, xs2.len())
+    d.varflag != 0 -> {
+        ast2noast.f-val(m, fs, 'variadic', F-BOOL, 'true', 0)
+    }
+    u = ast.str-at(t, d.varunion)
+    u.len-bytes() > 0 -> {
+        ast2noast.f-val(m, fs, 'union', F-STR, u, 0)
+    }
+}
+
+; 把一个 arena 节点转成 noast 节点
+; m: 输入
+; t: 输入
+; i: arena 节点 id
+; nid: 结果节点 id
+ast2noast.node = (m na-state, t ast, i i64) (nid i64) {
+    nid = 0
+    i <= 0 -> return
+    d = ast.nd-at(t, i)
+    d.kind <= 0 -> return
+    first = ast.kind-f(t, d.kind, 1)
+    num = ast.kind-f(t, d.kind, 2)
+
+    fs []na-field = []
+    ast2noast.f-val(m, fs, 'kind', F-STR, asp.kind-name(d.kind), 0)
+    childs = ast2noast.childs(t, d, first, num)
+
+    cur = d.kid0
+    kslot = 0
+    did-comments = 0
+    j = 0
+    (j < num) {
+
+        #{overflow=wrap}
+        ins = first + j
+        op = ast.ins(t, ins, 0)
+        {
+            ; OP-HDR 的标量由紧随的 OP-SCALAR 指令单独处理
+            op == asp.OP-HDR -> {
+            }
+
+            op == asp.OP-SCALAR -> {
+                val, ren, of, label, shown = ast2noast.scalar-val(t, d, ins, childs)
+
+                ; 略过 dump 专用的计数与内联摘要（子节点已另发字段）
+                ; 裸纯量（BooleanLiteral / Annotation*Value）在 dump 里无标签，NOML 补 key 'value'
+                of == asp.OF-BARE && label.len-bytes() == 0 -> label = 'value'
+
+                ; Break/Continue 的 labelKind 标量也叫 kind，避开节点种类键
+                label.eq-full('kind') -> label = 'label_kind'
+                keep = 1
+                of == asp.OF-LEN -> keep = 0
+                of == asp.OF-TYPE -> keep = 0
+                of == asp.OF-NODE-STRING -> keep = 0
+                ren == asp.R-NODE-STRING -> keep = 0
+                keep == 1 && shown == 1 -> {
+                    fk = ast2noast.kind-of(ren)
+                    ast2noast.f-val(m, fs, label, fk, val, 0)
+                }
+            }
+
+            op == asp.OP-CHILD -> {
+                v = ast.kid-at(t, cur)
+                cur = ix.inc(cur)
+                fname = ast2noast.lower-first(ast.str-at(t, ast.ins(t, ins, 1)))
+                cid = 0
+                v > 0 -> cid = ast2noast.node(m, t, v)
+                ast2noast.f-child(m, fs, fname, cid)
+            }
+
+            op == asp.OP-KIDS -> {
+                n = ast.nd-c(d, kslot)
+                kslot = ix.inc(kslot)
+                fname = ast2noast.lower-first(ast.str-at(t, ast.ins(t, ins, 1)))
+                xs []i64 = []
+                k = 0
+                (k < n) {
+                    v = ast.kid-at(t, cur)
+                    cur = ix.inc(cur)
+                    v > 0 -> {
+                        cid = ast2noast.node(m, t, v)
+                        xs.push(cid)
+                    }
+                    k = ix.inc(k)
+                }
+                start = ast2noast.commit-kids(m, xs)
+                ast2noast.f-list(m, fs, fname, start, xs.len())
+            }
+
+            op == asp.OP-SIG -> {
+                ast2noast.signature(m, t, d, fs)
+
+                #{overflow=wrap}
+                cur = cur + d.c3
+
+                #{overflow=wrap}
+                cur = cur + d.c4
+
+                #{overflow=wrap}
+                cur = cur + d.c5
+            }
+
+            op == asp.OP-HELPER -> {
+                hname = ast.str-at(t, ast.ins(t, ins, 3))
+                ast2noast.helper(m, t, d, hname, ins, fs)
+
+                #{overflow=wrap}
+                cur = cur + d.hcount
+            }
+
+            (op == asp.OP-COMMENTS || op == asp.OP-FREE || op == asp.OP-BETWEEN || op == asp.OP-TRAILING || op == asp.OP-CLOSING || op == asp.OP-IMPLEMENTS || op == asp.OP-MODULEDOC) && did-comments == 0 -> {
+                did-comments = 1
+                ast2noast.comments(m, t, d, fs)
+            }
+
+            op == asp.OP-COMMENTS || op == asp.OP-FREE || op == asp.OP-BETWEEN || op == asp.OP-TRAILING || op == asp.OP-CLOSING || op == asp.OP-IMPLEMENTS || op == asp.OP-MODULEDOC || op == asp.OP-ANNOTS -> {
+            }
+
+            -> {
+                m.unsup = ix.inc(m.unsup)
+            }
+        }
+        j = ix.inc(j)
+    }
+    nid = ast2noast.finish(m, fs, d.kind)
+}
+
+; 入口：转换整棵 arena
+; m: 输入
+; t: 输入
+; root: 根节点 id
+; nid: 结果节点 id
+ast2noast.convert = (m na-state, t ast, root i64) (nid i64) {
+    nid = ast2noast.node(m, t, root)
+}
