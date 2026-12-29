@@ -1,0 +1,21 @@
+; lsp — Nolang 版本 Language Server Protocol 实现
+;
+; 构建：./bin/no build -o tmp/lsp-no lsp
+; 运行：./tmp/lsp-no（通过 stdio 与编辑器交换 Content-Length 分帧的 JSON-RPC）
+;
+; ⚠️ 每个子模块都要在入口文件**直接**导入，即使本文件没用到它的符号：
+;    模块的顶层绑定（常量 / 全局 / struct）只有在入口直接导入时才生成，
+;    只被间接依赖时跨模块读到的常量会静默变成 0（bug #85）。
+;    未使用的导入一律加 `_` 别名（`# path _`）。
+
+# lsp/src/jsono _
+# lsp/src/jsonp _
+# lsp/src/rpc _
+# lsp/src/doc _
+# lsp/src/scan _
+# lsp/src/providers _
+# lsp/src/server
+# compiler/src/nofmt _
+
+code = server.serve()
+exit(code)

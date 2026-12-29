@@ -439,6 +439,11 @@ a ?= value ? 0    ; 先补 nil，再把剩余 err 上抛
   三元 `cond ? a : b` 与 `value ? default` 通过同层 `:` 前瞻消歧，互不影响。
 - 展开发生在 `LowerSurface`（`expandCoalesce`）：`fmt` / LSP 走 `SkipLowering` 保留糖节点，
   编译路径展开成核心 AST 前置语句并登记合成绑定的 `FuncVarTypes`。
+- **就地消费，不造单次解包 helper**：安全索引、数学运算（`+ - * / %` 溢出／除零）与 `?T` 呼叫
+  都在使用处用 `?=` / `?` / `??` 或内联 match 消费，不为单次解包另写 `get` / `ADD` /
+  `div-checked` / `div-or-zero` 之类外部函式（多一次呼叫与结果参数回填，且 `-> 0` 吞掉 `err`）。
+  算术随目标定型：`t = a / b ?? 0` 报 `c0nlc003`，请用 `t ?= a + b`、内联 match
+  `t = a / b: { ok -> it  -> 0 }`，或先 `x = a / b` 捕获成 `?i64` 再 `t = x ?? 0`。
 
 ### 3.6 控制流
 

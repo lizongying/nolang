@@ -37,6 +37,8 @@
 # compiler/src/noast-noml _
 # compiler/src/noast-tocode _
 # compiler/src/ast2noast _
+# compiler/src/nofmt _
+# compiler/src/novet _
 
 code = drv.dispatch()
 exit(code)

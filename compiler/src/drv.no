@@ -33,6 +33,7 @@
 # compiler/src/link
 # compiler/src/util/sb.sb
 # compiler/src/ix
+# compiler/src/novet
 
 ; ⚠️ 本檔的 drv.* 是**含點的自由函式**（沒有宣告 struct drv），因此受 SHS S6
 ;    約束：每個定義的 out-param 至多 1 個，否則執行期 SIGSEGV。見 docs 附錄 A.6。
@@ -70,7 +71,7 @@ drv.usage = () {
     print('  ast <file>         dump AST (not implemented in M0)')
     print('  noml <file>        dump AST as NOML (via noast)')
     print('  tocode <file>      dump AST as Nolang source (via noast)')
-    print('  vet <file>         run diagnostics (M3-c skeleton: syntax errors + not-defined family)')
+    print('  vet [--strict] [--json] [<file|dir> ...]  validate source files + lints')
     print('  build [-o OUT] <file>   compile to executable via clang (M4-d: self-produced .ll)')
     print('  run [-o OUT] <file>     build, then execute the produced binary (M4-d)')
 }
@@ -282,6 +283,119 @@ drv.cmd-noast-out = (mode str) (code i64) {
     print(out)
 }
 
+; 格式化 Nolang 原始碼：noc fmt [-w] [-d] <file>
+; 預設將格式化結果寫到 stdout；-w 就地寫回，-d 輸出逐行差異。
+; code: 狀態碼
+drv.cmd-fmt = () (code i64) {
+    code = EXIT-OK
+    n = args.count()
+    opt-mode = ''
+    path = ''
+    i = 2
+    (i < n) {
+        oa = args.get(i)
+        oa: {
+            ok -> {
+                a = it
+                a == '-w' -> opt-mode = 'w'
+                a == '-d' -> opt-mode = 'd'
+                a != '-w' && a != '-d' -> path = a
+            }
+
+            nil -> _
+
+            err -> _
+        }
+        i = ix.inc(i)
+    }
+    path.len-bytes() == 0 -> {
+        eprint(NOC-NAME - ': fmt requires a file argument')
+        code = EXIT-USAGE
+        return
+    }
+    c = fs.read-bytes(path)
+    buf []byte = with-cap(0)
+    got = false
+    c: {
+        ok -> {
+            buf = it
+            got = true
+        }
+
+        nil -> got = true
+
+        err -> _
+    }
+    ! got -> {
+        eprint(NOC-NAME - ': cannot read ' - path)
+        code = EXIT-FAIL
+        return
+    }
+    text = ''
+    rb = buf.to-str()
+    rb: {
+        ok -> text = it
+
+        nil -> _
+
+        err -> _
+    }
+    formatted = nofmt.format(text)
+    same = formatted == text
+    opt-mode == 'w' -> {
+        same == false -> {
+            _ = fs.remove(path)
+            wr = formatted.to-bytes()
+            wres = fs.write-bytes(path, wr)
+            wres: {
+                err -> {
+                    eprint(NOC-NAME - ': cannot write ' - path)
+                    code = EXIT-FAIL
+                }
+
+                -> _
+            }
+        }
+    }
+    opt-mode == 'd' -> {
+        same == false -> {
+            old-lines = nofmt.split-lines(text)
+            new-lines = nofmt.split-lines(formatted)
+            print('--- a/' - path)
+            print('+++ b/' - path)
+            j = 0
+            (j < old-lines.len()) {
+                e = old-lines[j]
+                e: {
+                    ok -> print('-' - e)
+
+                    nil -> _
+
+                    err -> _
+                }
+                j = ix.inc(j)
+            }
+            j = 0
+            (j < new-lines.len()) {
+                e = new-lines[j]
+                e: {
+                    ok -> print('+' - e)
+
+                    nil -> _
+
+                    err -> _
+                }
+                j = ix.inc(j)
+            }
+        }
+    }
+    opt-mode == '' -> {
+        emit = formatted
+        emit.ends-with('\n') -> emit = nofmt.bslice(emit, 0, nofmt.sub(emit.len-bytes(), 1))
+        print(emit)
+    }
+}
+
 ; 以 NOML 輸出 AST
 ; code: 狀態碼
 drv.cmd-noml = () (code i64) {
@@ -325,13 +439,7 @@ drv-byte-index = (s str, b i64) (r i64) {
     }
 }
 
-}
-
-}
-
-}
-
-drv.cmd-vet = () (code i64) {
+drv.cmd-vet-legacy = () (code i64) {
     code = EXIT-OK
     n = args.count()
     n < 3 -> {
@@ -472,7 +580,6 @@ drv.cmd-vet = () (code i64) {
             v_rest9: {
                 ok -> rest9 = it
 
-
                 -> ''
             }
         }
@@ -603,6 +710,26 @@ drv.cmd-vet = () (code i64) {
     nerr > 0 -> {
         code = 1
     }
+}
+
+drv.cmd-vet = () (code i64) {
+    argv []str = []
+    n = args.count()
+    i = 0
+    (i < n) {
+        e = args.get(i)
+        a = ''
+        e: {
+            ok -> a = it
+
+            nil -> _
+
+            err -> _
+        }
+        argv.push(a)
+        i = ix.inc(i)
+    }
+    code = novet.run(argv)
 }
 
 ; ============================================================================
@@ -1992,6 +2119,8 @@ drv.dispatch = () (code i64) {
                 'noml' -> code = drv.cmd-noml()
 
                 'tocode' -> code = drv.cmd-tocode()
+
+                'fmt' -> code = drv.cmd-fmt()
 
                 'vet' -> code = drv.cmd-vet()
 

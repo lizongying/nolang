@@ -1,0 +1,259 @@
+; rpc — LSP 传输层（JSON-RPC 2.0 over stdio，Content-Length 分帧）
+;
+; 帧格式与 LSP 规范一致：
+;   Content-Length: <n>\r\n
+;   \r\n
+;   <n 字节 UTF-8 JSON>
+; 逐块读 stdin（4KB），不依赖 fs.get-line（4095 字节截断且 EOF 语义可疑）。
+; 状态放模块级结构体字段，避免模块级 str 标量被同名局部遮蔽。
+
+RPC-CHUNK = 4096
+RPC-MAX-HEADER = 65536
+RPC-MAX-BODY = 67108864
+
+rpc-in {
+    buf str
+    eof bool
+}
+
+RI rpc-in
+
+wr-state {
+    at i64
+    n i64
+}
+
+W wr-state
+
+; 找 \r\n\r\n 的起始下标；未找到回 -1
+; s
+; p
+; [rpc.header-end](#rpc.header-end)
+header-end = (s str) (p i64) {
+    p = -1
+    n = s.len-bytes()
+    n < 4 -> return
+    lim = jsonp.sub(n, 3)
+    i = 0
+    !! {
+        i >= lim -> break
+        hit = jsonp.byte-at(s, i) == 13 && jsonp.byte-at(s, jsonp.add(i, 1)) == 10 && jsonp.byte-at(s, jsonp.add(i, 2)) == 13 && jsonp.byte-at(s, jsonp.add(i, 3)) == 10
+        hit -> {
+            p = i
+            break
+        }
+        i = jsonp.add(i, 1)
+    }
+}
+
+; 从头部文本解析 Content-Length
+; head
+; n
+; [rpc.content-length](#rpc.content-length)
+content-length = (head str) (n i64) {
+    n = -1
+    low = head.to-lower()
+    lines = low.lines()
+    i <- [0..lines.len()): {
+        e = lines[i]
+        e: {
+            ok -> {
+                ln = it.trim()
+                is-cl = ln.starts-with('content-length:')
+                is-cl: {
+                    true -> {
+                        pos = ln.index(':')
+                        pos < 0 -> {
+                            ->
+                        }
+                        tail = ln.slice-bytes(jsonp.add(pos, 1), ln.len-bytes())
+                        tail: {
+                            ok -> {
+                                ts = it.to-str()
+                                ts: {
+                                    ok -> {
+                                        v = it.trim().to-i64()
+                                        v: {
+                                            ok -> n = it
+
+                                            nil -> _
+
+                                            err -> _
+                                        }
+                                    }
+
+                                    nil -> _
+
+                                    err -> _
+                                }
+                            }
+
+                            nil -> _
+
+                            err -> _
+                        }
+                    }
+
+                    false -> _
+                }
+            }
+
+            nil -> _
+
+            err -> _
+        }
+    }
+}
+
+; 从 stdin 补读一块
+; [rpc.fill](#rpc.fill)
+fill = () {
+    buf []byte = with-len(RPC-CHUNK)
+    got = fs.read(fs.STDIN-FD, buf, RPC-CHUNK)
+    got <= 0 -> {
+        RI.eof = true
+        return
+    }
+    part = buf.slice(0, got)
+    s = part.to-str()
+    s: {
+        ok -> RI.buf = RI.buf - it
+
+        nil -> _
+
+        err -> _
+    }
+}
+
+; 读下一帧 JSON 正文
+; body: 正文；空串表示无更多帧
+; ok: true=收到完整帧
+; [rpc.read-frame](#rpc.read-frame)
+read-frame = () (body str, ok bool) {
+    body = ''
+    ok = false
+    !! {
+        he = header-end(RI.buf)
+        he >= 0 -> break
+        RI.eof -> return
+        RI.buf.len-bytes() > RPC-MAX-HEADER -> return
+        fill()
+    }
+    he = header-end(RI.buf)
+    he < 0 -> return
+    head = ''
+    hb = RI.buf.slice-bytes(0, he)
+    hb: {
+        ok -> {
+            hs = it.to-str()
+            hs: {
+                ok -> head = it
+
+                nil -> return
+
+                err -> return
+            }
+        }
+
+        nil -> return
+
+        err -> return
+    }
+    cl = content-length(head)
+    cl <= 0 -> return
+    cl > RPC-MAX-BODY -> return
+    total = jsonp.add(jsonp.add(he, 4), cl)
+    !! {
+        RI.buf.len-bytes() >= total -> break
+        RI.eof -> return
+        fill()
+    }
+    payload = RI.buf.slice-bytes(jsonp.add(he, 4), total)
+    payload: {
+        ok -> {
+            body = it
+            ok = true
+            rem = RI.buf.slice-bytes(total, RI.buf.len-bytes())
+            rem: {
+                ok -> {
+                    rs = it.to-str()
+                    rs: {
+                        ok -> RI.buf = it
+
+                        nil -> RI.buf = ''
+
+                        err -> RI.buf = ''
+                    }
+                }
+
+                nil -> RI.buf = ''
+
+                err -> RI.buf = ''
+            }
+        }
+
+        nil -> _
+
+        err -> _
+    }
+}
+
+; 把整串写到 stdout，短写时续写
+; s
+; ok
+; [rpc.write-all](#rpc.write-all)
+write-all = (s str) (ok bool) {
+    ok = false
+    b = s.to-bytes()
+    W.n = b.len()
+    W.at = 0
+    (W.at < W.n) {
+        part = b.slice(W.at, W.n)
+        plen = part.len()
+        got = fs.write(fs.STDOUT-FD, part, plen)
+        got <= 0 -> break
+        W.at = jsonp.add(W.at, got)
+    }
+    ok = W.at == W.n
+}
+
+; 发送一帧 JSON
+; body
+; ok
+; [rpc.send-frame](#rpc.send-frame)
+send-frame = (body str) (ok bool) {
+    n = body.len-bytes()
+    frame = 'Content-Length: ' - n.to-str() - '\r\n\r\n' - body
+    ok = write-all(frame)
+}
+
+; 发送成功响应
+; id-raw: id 的 JSON 字面量
+; result: 已序列化的 result
+; ok
+; [rpc.send-resp](#rpc.send-resp)
+send-resp = (id-raw str, result str) (ok bool) {
+    body = '{"jsonrpc":"2.0","id":' - id-raw - ',"result":' - result - '}'
+    ok = send-frame(body)
+}
+
+; 发送错误响应
+; id-raw
+; code
+; msg
+; ok
+; [rpc.send-err](#rpc.send-err)
+send-err = (id-raw str, code i64, msg str) (ok bool) {
+    body = '{"jsonrpc":"2.0","id":' - id-raw - ',"error":{"code":' - code.to-str() - ',"message":' - jsono.jqs(msg) - '}}'
+    ok = send-frame(body)
+}
+
+; 发送服务端通知
+; method
+; params: 已序列化的 params
+; ok
+; [rpc.send-notify](#rpc.send-notify)
+send-notify = (method str, params str) (ok bool) {
+    body = '{"jsonrpc":"2.0","method":' - jsono.jqs(method) - ',"params":' - params - '}'
+    ok = send-frame(body)
+}

@@ -39,6 +39,16 @@ Ordinary application changes do not require rebuilding the compiler or vetting `
 - No index assignment: use `push` families, `fill`, place-match, or a `[]byte` builder as appropriate.
 - Empty `str` has null data; assert emptiness with length `0`, never `eq(x, n)` for `n > 0`.
 - String/text indexing returns an option on out-of-range access; consume the tag instead of assuming `-1`.
+- Consume **every** fallible expression — safe indexes, integer arithmetic (`+ - * / %` overflow /
+  divide-by-zero), and `?T` calls — **inline at the use site**: `a ?= b` (propagate), `a ?= b ? c`
+  (fill `nil`, propagate `err`), `a = b ?? c` (explicitly fall back on both `nil` and `err`),
+  or an inline match. Do **not** introduce an external helper function (`get` / `ADD` /
+  `div-checked` / `div-or-zero` etc.) just to unwrap one expression: the extra call, borrowed
+  result slot and option pack/unpack cost performance, and a `-> 0` fallback arm inside the
+  helper silently swallows `err` from the caller's view. `?` only fills `nil`; safe-index
+  out-of-range is `err`, so falling back on out-of-range requires `??` or an inline match.
+  Arithmetic is target-typed: `t = a / b ?? 0` fails with `c0nlc003`; use `t ?= a + b`,
+  inline match `t = a / b: { ok -> it  -> 0 }`, or capture first (`x = a / b`, then `t = x ?? 0`).
 - Never call `free`; use deferred move and scope-exit destruction.
 - Coroutines are anonymous only: `awy { co call(ch) }` or `co { ... }`; there is no result
   binding, `co <name>` is rejected (`c0nm1a1a`), and results travel through channels.
@@ -57,7 +67,10 @@ Ordinary application changes do not require rebuilding the compiler or vetting `
 ### 4. Use the language model deliberately
 
 - Inputs are read-only; named outputs are writable and updated in place.
-- Use `?T` and `?=` for fallible operations; use ordinary `=` when failure should be captured locally.
+- Use `?T` and `?=` for fallible operations (including arithmetic `t ?= a + b`); use `?` / `??`
+  for inline defaults (`a ?= b ? c`, `a = b ?? c`), plain `=` when failure should be captured
+  locally, and an inline match when the fallback needs more than a value. Never wrap a single
+  unwrap — index, arithmetic, or `?T` call — in an external helper.
 - Reuse before writing: prefer existing std APIs; if std has no match, search nohub community packages
   (`no search` / `no info` / `no docs`, then `no add` or `no install`) before implementing it yourself.
   Avoid manual byte manipulation either way. For FFI, follow the core annotation/FFI view and keep pointer casts explicit.

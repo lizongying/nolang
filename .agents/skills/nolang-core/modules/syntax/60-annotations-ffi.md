@@ -447,14 +447,27 @@ d: {
 }
 ```
 
-**Propagating overflow with `?=` (bare arithmetic):** `?=` works on any `option`-returning integer operation, not just function calls — so `v ?= a - b` auto-returns `err` on overflow without a temporary binding:
+**Propagating overflow with `?=` (bare arithmetic):** `?=` works on any `option`-returning integer operation, not just function calls — so `v ?= a - b` auto-returns `err` on overflow without a temporary binding. Consume it **at the use site** in the function that actually needs the value; do **not** wrap a single `a - b` in an external `sub-safe` / `ADD` / `div-checked` helper (extra call + result-slot writeback, and a `-> 0` arm hides `err`):
 
 ```no
-sub-safe = (a i64, b i64) (result ?i64) {
+; ✅ inside the function that combines the values (not a single-op wrapper)
+sum-safe = (a i64, b i64, c i64) (total ?i64) {
     v ?= a - b; under/over-flow → err auto-propagated; else v = inner i64
-    result = v
+    total ?= v + c
+}
+
+; ✅ inline fallback when overflow / divide-by-zero should be handled locally
+t = a / b: {
+    ok -> it
+
+    -> 0
 }
 ```
+
+> Arithmetic is target-typed: `t = a / b ?? 0` fails with `c0nlc003` because the plain target
+> takes the non-option path. Use `?=` to propagate, an inline match to fall back, or capture
+> first (`x = a / b`, then `t = x ?? 0`). `#{overflow=...}` line annotations likewise stay
+> inline at the statement — never above a helper definition.
 
 Notes:
 - The option payload word is `i64`; narrow results (`i8`/`i16`/`i32`) are sign-extended before storage and truncated back on unwrap.

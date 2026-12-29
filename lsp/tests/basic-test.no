@@ -1,0 +1,40 @@
+; basic-test.no — Nolang LSP 核心模块单元测试
+;
+; 执行：./bin/no run lsp/tests/basic-test.no
+; 覆盖：nofmt.format / jsonp 解码 / jsono 序列化 / doc UTF-16 换算 / scan 分类
+
+# test/runner
+# lsp/src/jsono _
+# lsp/src/jsonp _
+# lsp/src/doc _
+# lsp/src/scan _
+# compiler/src/nofmt _
+
+runner.is-true(scan.is-keyword('if'), 'scan.is-keyword if')
+runner.is-true(scan.is-keyword('return'), 'scan.is-keyword return')
+runner.is-true(scan.is-builtin-type('i64'), 'scan.is-builtin-type i64')
+runner.is-true(scan.is-builtin-name('print'), 'scan.is-builtin-name print')
+runner.is-true(scan.is-global-name('MAX'), 'scan.is-global-name MAX')
+
+runner.eq(doc.utf16-len('abc'), 3, 'utf16-len ascii')
+runner.eq(doc.utf16-len('中文'), 2, 'utf16-len cjk')
+runner.eq(doc.utf16-len('😀'), 2, 'utf16-len emoji')
+
+txt = '; 注释\nadd = (a i64) (r i64) {\n    r = a\n}\n'
+fmt = nofmt.format(txt)
+runner.is-true(fmt == txt, 'nofmt.format idempotent')
+runner.eq(nofmt.split-lines(txt).len(), 4, 'nofmt.split-lines')
+messy = '; 注释\nadd = (a i64) (r i64) {\n  r = a\n}\n'
+runner.is-true(nofmt.format(messy) == txt, 'nofmt.format indent')
+
+src = '{"text":"a\\nb","n":42,"flag":true}'
+runner.eq(jsonp.member-str(src, 0, 'text').len-bytes(), 3, 'jsonp.decode-string newline')
+runner.eq(jsonp.member-int(src, 0, 'n', 0), 42, 'jsonp.member-int')
+runner.is-true(jsonp.member-bool(src, 0, 'flag'), 'jsonp.member-bool')
+
+s = jsono.jobj([jsono.pair('k', jsono.jqs('v')), jsono.pair-i64('n', 7)])
+runner.is-true(s == '{"k":"v","n":7}', 'jsono.jobj')
+
+runner.summary()
+runner.failed-count() > 0 -> exit(1)
+exit(0)

@@ -23,7 +23,7 @@
 
 - 🔴 **索引写全域禁用**：`s[i] = v` / `t[i] = c`。变长走 `push` 家族（`str.push` / `push-str`；`txt.push` / `push-str` / `push-txt`），原位覆写走 `fill` 或 place-match，逐字节构造走 `[]byte` + `to-str`。
 - 🔴 空 `str` 的 `data == NULL`：`eq(x, n)` 在 `n > 0` 直接崩 ⇒ 空串断言一律 `n = 0`。
-- 🔴 `t[i]` / `s[i]` 越界读是 `err` 不是 `-1`：断言 tag，不要断言兜底值。
+- 🔴 `t[i]` / `s[i]` 越界读是 `err` 不是 `-1`：断言 tag，不要断言兜底值。就地用 `a ?= b` / `a ?= b ? c` / `a = b ?? c` 或内联 match 消费，**安全索引、数学运算（溢出／除零）与 `?T` 调用都不为单次解包造外部帮助函数**（`get` / `ADD` / `div-checked` / `div-or-zero` 之类；多一次调用 + `-> 0` 静默吞 `err`）；`?` 只补 `nil`，`??` 补 `nil` 与 `err`；算术随目标定型，`t = a / b ?? 0` 报 `c0nlc003`，改用 `t ?= a + b`、内联 match `t = a / b: { ok -> it  -> 0 }` 或先 `x = a / b` 再 `t = x ?? 0`。
 - 🔴 不写 `free`（deferred move + 作用域退出自动销毁）；协程只能写 `co f(...)` / `co { ... }` 且必须在 `awy { ... }` 组内，`co <name>` 报 `c0nm1a1a`、结果走通道；`go` **不是**关键字。
 - 🔴 match 各臂绑定变量不得同名（不同类型同名会静默串型，checker 不报）；`?t` 解包优先用 `it`。
 - 🔴 `#{overflow=...}` 只作用于**下一行陈述**；挂函数头 / 块头对 codegen 无效。

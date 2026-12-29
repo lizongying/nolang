@@ -1,0 +1,444 @@
+; doc — LSP 文档管理与 UTF-16 位置换算
+;
+; LSP 的 Position.character 以 UTF-16 code unit 计，Nolang 的 str 以 UTF-8
+; 字节计；CJK 为 3 字节 / 1 个 UTF-16，emoji 为 4 字节 / 2 个 UTF-16。
+; 所有行/列换算都集中在本模块，provider 只处理字节偏移。
+
+doc-store {
+    uris []str
+    texts []str
+    vers []i64
+}
+
+DS doc-store
+
+; 取单字节值
+; s
+; i
+; v
+; [doc.byte-at](#doc.byte-at)
+byte-at = (s str, i i64) (v i64) {
+    v = -1
+    i < 0 -> return
+    n = s.len-bytes()
+    i >= n -> return
+    c = s.byte(i)
+    c: {
+        ok -> v = it.to-i64()
+
+        nil -> _
+
+        err -> _
+    }
+}
+
+; 按字节切片
+; s
+; a
+; b
+; v
+; [doc.bslice](#doc.bslice)
+bslice = (s str, a i64, b i64) (v str) {
+    v = ''
+    a < 0 -> return
+    b > s.len-bytes() -> return
+    a > b -> return
+    e = s.slice-bytes(a, b)
+    e: {
+        ok -> {
+            t = it.to-str()
+            t: {
+                ok -> v = it
+
+                nil -> _
+
+                err -> _
+            }
+        }
+
+        nil -> _
+
+        err -> _
+    }
+}
+
+; UTF-8 首字节对应的序列长度
+; b
+; step
+; [doc.utf8-step](#doc.utf8-step)
+utf8-step = (b i64) (step i64) {
+    step = 1
+    b >= 240 -> step = 4
+
+    b >= 224 && b < 240 -> step = 3
+
+    b >= 192 && b < 224 -> step = 2
+}
+
+; 该 UTF-8 首字节占用的 UTF-16 code unit 数（4 字节序列为代理对，占 2）
+; b
+; n
+; [doc.utf16-width](#doc.utf16-width)
+utf16-width = (b i64) (n i64) {
+    n = 1
+    b >= 240 -> n = 2
+}
+
+; UTF-16 code unit 数
+; s
+; n
+; [doc.utf16-len](#doc.utf16-len)
+utf16-len = (s str) (n i64) {
+    n = 0
+    nb = s.len-bytes()
+    i = 0
+    !! {
+        i >= nb -> break
+        b = byte-at(s, i)
+        step = utf8-step(b)
+        i = jsonp.add(i, step)
+        n = jsonp.add(n, utf16-width(b))
+    }
+}
+
+; 字节偏移转 UTF-16 列
+; s
+; off
+; col
+; [doc.byte-to-col](#doc.byte-to-col)
+byte-to-col = (s str, off i64) (col i64) {
+    col = 0
+    nb = s.len-bytes()
+    lim = off
+    lim > nb -> lim = nb
+    lim < 0 -> lim = 0
+    i = 0
+    !! {
+        i >= lim -> break
+        b = byte-at(s, i)
+        step = utf8-step(b)
+        i = jsonp.add(i, step)
+        col = jsonp.add(col, utf16-width(b))
+    }
+}
+
+; UTF-16 列转字节偏移
+; s
+; col
+; off
+; [doc.col-to-byte](#doc.col-to-byte)
+col-to-byte = (s str, col i64) (off i64) {
+    off = 0
+    nb = s.len-bytes()
+    c = 0
+    !! {
+        off >= nb -> break
+        c >= col -> break
+        b = byte-at(s, off)
+        step = utf8-step(b)
+        c = jsonp.add(c, utf16-width(b))
+        nxt = jsonp.add(off, step)
+        nxt > nb -> nxt = nb
+        off = nxt
+    }
+}
+
+; 第 line 行（0-based）的起始字节偏移；越界回 -1
+; text
+; line
+; off
+; [doc.line-start](#doc.line-start)
+line-start = (text str, line i64) (off i64) {
+    off = -1
+    line < 0 -> return
+    nb = text.len-bytes()
+    cur = 0
+    i = 0
+    !! {
+        cur > line -> break
+        i > nb -> break
+        cur == line -> {
+            off = i
+            break
+        }
+        b = byte-at(text, i)
+        b == 10 -> cur = jsonp.add(cur, 1)
+        i = jsonp.add(i, 1)
+    }
+    cur == line -> off = i
+}
+
+; 第 line 行内容（不含 \r\n）；越界回空串
+; text
+; line
+; v
+; [doc.line-at](#doc.line-at)
+line-at = (text str, line i64) (v str) {
+    v = ''
+    s = line-start(text, line)
+    s < 0 -> return
+    e = line-start(text, jsonp.add(line, 1))
+    e < 0 -> e = text.len-bytes()
+    raw = bslice(text, s, e)
+    n = raw.len-bytes()
+    n > 0 && byte-at(raw, jsonp.sub(n, 1)) == 13 -> {
+        raw = bslice(raw, 0, jsonp.sub(n, 1))
+    }
+    v = raw
+}
+
+; 文本行数
+; text
+; n
+; [doc.line-count](#doc.line-count)
+line-count = (text str) (n i64) {
+    n = 1
+    nb = text.len-bytes()
+    i <- [0..nb): {
+        byte-at(text, i) == 10 -> n = jsonp.add(n, 1)
+    }
+}
+
+; LSP Position 转绝对字节偏移；越界回 -1
+; text
+; line
+; col
+; off
+; [doc.pos-to-offset](#doc.pos-to-offset)
+pos-to-offset = (text str, line i64, col i64) (off i64) {
+    off = -1
+    s = line-start(text, line)
+    s < 0 -> return
+    e = line-start(text, jsonp.add(line, 1))
+    e < 0 -> e = text.len-bytes()
+    ln = bslice(text, s, e)
+    off = jsonp.add(s, col-to-byte(ln, col))
+}
+
+; 绝对字节偏移转 LSP Position
+; text
+; off
+; line
+; col
+; [doc.offset-to-pos](#doc.offset-to-pos)
+offset-to-pos = (text str, off i64) (line i64, col i64) {
+    line = 0
+    col = 0
+    nb = text.len-bytes()
+    lim = off
+    lim > nb -> lim = nb
+    lim < 0 -> lim = 0
+    start = 0
+    i <- [0..lim): {
+        byte-at(text, i) == 10 -> {
+            line = jsonp.add(line, 1)
+            start = jsonp.add(i, 1)
+        }
+    }
+    col = byte-to-col(bslice(text, start, lim), jsonp.sub(lim, start))
+}
+
+; 文档是否存在
+; uri
+; found
+; [doc.has](#doc.has)
+has = (uri str) (found bool) {
+    found = false
+    i <- [0..DS.uris.len()): {
+        e = DS.uris[i]
+        e: {
+            ok -> {
+                e == uri -> {
+                    found = true
+                    break
+                }
+            }
+
+            nil -> _
+
+            err -> _
+        }
+    }
+}
+
+; 取文档文本；不存在回空串
+; uri
+; text
+; [doc.get](#doc.get)
+get = (uri str) (text str) {
+    text = ''
+    i <- [0..DS.uris.len()): {
+        e = DS.uris[i]
+        e: {
+            ok -> {
+                e == uri -> {
+                    t = DS.texts[i]
+                    t: {
+                        ok -> text = it
+
+                        nil -> _
+
+                        err -> _
+                    }
+                    break
+                }
+            }
+
+            nil -> _
+
+            err -> _
+        }
+    }
+}
+
+; 打开或更新文档（Full sync）
+; uri
+; text
+; ver
+; [doc.set](#doc.set)
+set = (uri str, text str, ver i64) {
+    nu []str = []
+    nt []str = []
+    nv []i64 = []
+    found = false
+    i <- [0..DS.uris.len()): {
+        u = DS.uris[i]
+        u: {
+            ok -> {
+                uu = it
+                same = uu == uri
+                same: {
+                    true -> {
+                        nu.push(uri)
+                        nt.push(text)
+                        nv.push(ver)
+                        found = true
+                    }
+
+                    false -> {
+                        nu.push(uu)
+                        t = DS.texts[i]
+                        v = DS.vers[i]
+                        t: {
+                            ok -> nt.push(it)
+
+                            nil -> nt.push('')
+
+                            err -> nt.push('')
+                        }
+                        v: {
+                            ok -> nv.push(it)
+
+                            nil -> nv.push(0)
+
+                            err -> nv.push(0)
+                        }
+                    }
+                }
+            }
+
+            nil -> _
+
+            err -> _
+        }
+    }
+    found: {
+        false -> {
+            nu.push(uri)
+            nt.push(text)
+            nv.push(ver)
+        }
+
+        true -> _
+    }
+    DS.uris = nu
+    DS.texts = nt
+    DS.vers = nv
+}
+
+; 移除文档并清空诊断
+; uri
+; [doc.close](#doc.close)
+close = (uri str) {
+    nu []str = []
+    nt []str = []
+    nv []i64 = []
+    i <- [0..DS.uris.len()): {
+        u = DS.uris[i]
+        u: {
+            ok -> {
+                uu = it
+                skip = uu == uri
+                skip: {
+                    true -> _
+
+                    false -> {
+                        nu.push(uu)
+                        t = DS.texts[i]
+                        v = DS.vers[i]
+                        t: {
+                            ok -> nt.push(it)
+
+                            nil -> nt.push('')
+
+                            err -> nt.push('')
+                        }
+                        v: {
+                            ok -> nv.push(it)
+
+                            nil -> nv.push(0)
+
+                            err -> nv.push(0)
+                        }
+                    }
+                }
+            }
+
+            nil -> _
+
+            err -> _
+        }
+    }
+    DS.uris = nu
+    DS.texts = nt
+    DS.vers = nv
+}
+
+; 已打开文档数（含已关闭的空洞）
+; n
+; [doc.slot-count](#doc.slot-count)
+slot-count = () (n i64) {
+    n = DS.uris.len()
+}
+
+; 第 i 个槽位的 URI（已关闭为空串）
+; i
+; uri
+; [doc.uri-at](#doc.uri-at)
+uri-at = (i i64) (uri str) {
+    uri = ''
+    e = DS.uris[i]
+    e: {
+        ok -> uri = it
+
+        nil -> _
+
+        err -> _
+    }
+}
+
+; 第 i 个槽位的文本
+; i
+; text
+; [doc.text-at](#doc.text-at)
+text-at = (i i64) (text str) {
+    text = ''
+    e = DS.texts[i]
+    e: {
+        ok -> text = it
+
+        nil -> _
+
+        err -> _
+    }
+}

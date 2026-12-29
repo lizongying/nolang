@@ -1,0 +1,275 @@
+; nofmt — Nolang 源码格式化器（compiler 内实现，供 noc fmt 与 lsp 共用）
+;
+; 设计约束：
+;   1. 纯文本变换，不跨行重排 token。Nolang 以 ';' 为注释、每条语句独占一行，
+;      只规范化前导缩进、行尾空白与末尾换行，绝不改变任何语句语义；
+;   2. 保留所有注释、注解与空行；;; 块注释内部逐行原样保留；
+;   3. 零外部模块依赖（纯 str / byte / i64），跨 package 导入不会触发 bug #85。
+;
+; 规则：4 空格缩进；行尾 '{' 使下一行 +1，行首 '}' 使本行 -1；
+;       字符串、char 字面量、#{...} 注解与 ; 注释中的括号不参与缩进。
+
+; 整数加法
+; a
+; b
+; r
+; [nofmt.add](#nofmt.add)
+add = (a i64, b i64) (r i64) {
+    t = a + b
+    r = t: {
+        ok -> it
+
+        -> 0
+    }
+}
+
+; 整数减法
+; a
+; b
+; r
+; [nofmt.sub](#nofmt.sub)
+sub = (a i64, b i64) (r i64) {
+    t = a - b
+    r = t: {
+        ok -> it
+
+        -> 0
+    }
+}
+
+; 取字节值
+; s
+; i
+; v
+; [nofmt.byte-at](#nofmt.byte-at)
+byte-at = (s str, i i64) (v i64) {
+    v = -1
+    i < 0 -> return
+    n = s.len-bytes()
+    i >= n -> return
+    c = s.byte(i)
+    c: {
+        ok -> v = it.to-i64()
+
+        nil -> _
+
+        err -> _
+    }
+}
+
+; 按字节切片
+; s
+; a
+; b
+; v
+; [nofmt.bslice](#nofmt.bslice)
+bslice = (s str, a i64, b i64) (v str) {
+    v = ''
+    a < 0 -> return
+    b > s.len-bytes() -> return
+    a > b -> return
+    p = s.slice-bytes(a, b)
+    p: {
+        ok -> {
+            t = it.to-str()
+            t: {
+                ok -> v = it
+
+                nil -> _
+
+                err -> _
+            }
+        }
+
+        nil -> _
+
+        err -> _
+    }
+}
+
+; 去行尾空白（空格、tab、\r）
+; s
+; out
+; [nofmt.rtrim](#nofmt.rtrim)
+rtrim = (s str) (out str) {
+    n = s.len-bytes()
+    e = n
+    !! {
+        e <= 0 -> break
+        b = byte-at(s, sub(e, 1))
+        is-ws = b == 32 || b == 9 || b == 13
+        is-ws: {
+            true -> e = sub(e, 1)
+
+            false -> break
+        }
+    }
+    out = bslice(s, 0, e)
+}
+
+; 去行首空白（空格、tab）
+; s
+; out
+; [nofmt.ltrim](#nofmt.ltrim)
+ltrim = (s str) (out str) {
+    n = s.len-bytes()
+    b = 0
+    !! {
+        b >= n -> break
+        c = byte-at(s, b)
+        is-ws = c == 32 || c == 9
+        is-ws: {
+            true -> b = add(b, 1)
+
+            false -> break
+        }
+    }
+    out = bslice(s, b, n)
+}
+
+; 缩进字符串（每层 4 空格）
+; level
+; out
+; [nofmt.ind](#nofmt.ind)
+ind = (level i64) (out str) {
+    out = ''
+    i = 0
+    (i < level) {
+        out = out - '    '
+        i = add(i, 1)
+    }
+}
+
+; 按 \n 切行；末尾换行不产生额外空行
+; src
+; lines
+; [nofmt.split-lines](#nofmt.split-lines)
+split-lines = (src str) (lines []str) {
+    lines = []
+    n = src.len-bytes()
+    beg = 0
+    i <- [0..n): {
+        byte-at(src, i) == 10 -> {
+            lines.push(bslice(src, beg, i))
+            beg = add(i, 1)
+        }
+    }
+    beg < n -> lines.push(bslice(src, beg, n))
+}
+
+; 扫描一行的代码部分，返回缩进增量与是否进入块注释
+; line: 已去行首空白
+; delta: 花括号净增量
+; enters-block: 1=该行开启 ;; 块注释
+; [nofmt.scan-line](#nofmt.scan-line)
+scan-line = (line str) (delta i64, enters-block i64) {
+    delta = 0
+    enters-block = 0
+    n = line.len-bytes()
+    i = 0
+    !! {
+        i >= n -> break
+        b = byte-at(line, i)
+        is-str = b == 39 || b == 34
+        is-annot = b == 35 && byte-at(line, add(i, 1)) == 123
+        {
+            b == 59 -> {
+                i == 1 && byte-at(line, 0) == 59 -> enters-block = 1
+                break
+            }
+
+            is-str -> {
+                quote = b
+                i = add(i, 1)
+                !! {
+                    i >= n -> break
+                    c = byte-at(line, i)
+                    c == 92 -> {
+                        i = add(i, 2)
+                        ->
+                    }
+                    c == quote -> {
+                        i = add(i, 1)
+                        break
+                    }
+                    i = add(i, 1)
+                }
+            }
+
+            is-annot -> {
+                i = add(i, 2)
+                !! {
+                    i >= n -> break
+                    byte-at(line, i) == 125 -> break
+                    i = add(i, 1)
+                }
+                i < n -> i = add(i, 1)
+            }
+
+            -> {
+                b == 123 -> delta = add(delta, 1)
+
+                b == 125 -> delta = sub(delta, 1)
+
+                i = add(i, 1)
+            }
+        }
+    }
+}
+
+; 格式化 Nolang 源码
+; src
+; out
+; [nofmt.format](#nofmt.format)
+format = (src str) (out str) {
+    lines = split-lines(src)
+    res []str = []
+    indent = 0
+    in-block = false
+    i <- [0..lines.len()): {
+        e = lines[i]
+        e: {
+            ok -> {
+                trimmed = ltrim(e)
+                clean = rtrim(trimmed)
+                empty = clean.len-bytes() == 0
+                in-block: {
+                    true -> {
+                        res.push(rtrim(e))
+                        ends = clean.ends-with(';;')
+                        ends -> in-block = false
+                    }
+
+                    false -> {
+                        empty -> res.push('')
+
+                        empty == false -> {
+                            is-comment = byte-at(clean, 0) == 59
+                            is-comment -> res.push(ind(indent) - clean)
+
+                            is-comment == false -> {
+                                delta, enters = scan-line(clean)
+                                base = indent
+                                starts-close = byte-at(clean, 0) == 125
+                                starts-close -> {
+                                    base = sub(indent, 1)
+                                    base < 0 -> base = 0
+                                }
+                                res.push(ind(base) - clean)
+                                indent = add(indent, delta)
+                                indent < 0 -> indent = 0
+                                enters == 1 -> in-block = true
+                            }
+                        }
+                    }
+                }
+            }
+
+            nil -> _
+
+            err -> _
+        }
+    }
+    out = ''
+    res.len() > 0 -> out = res.join('\n') - '\n'
+}

@@ -1,0 +1,1108 @@
+; novet — `no vet` 的 compiler 实现（供 noc vet CLI 与 LSP 共用）
+;
+; 设计目标：把 Go 版 `no vet` 的命令层落到 compiler 内：
+;   * 多路径 / 目录递归 / 默认路径 `.`
+;   * --strict（warning 升级为 error）、--json（结构化报告）、--reuse-std-ast（兼容开关）
+;   * 下划线开头文件/目录的忽略 hint、路径命名规范校验
+;   * 诊断输出与 Go printLintResults / printLintResultsJSON 对齐
+;
+; 诊断核心复用 compiler 已有前端（lx / ast / ps / ck）：
+;   ps.parse → ps 语法错误；ps 错误数为 0 时跑 ck.check + ps.ps-ovf-hints。
+;   单文件无参数路径的输出与既有 drv.cmd-vet 对拍契约逐字节一致。
+;
+; 跨模块接口：所有函数均单 out 参数（规避 SHS S6 多 out 约束），
+;   .pack 串行格式为 F|L|C|LEV|SRC|CODE|MSG（前 6 段以 '|' 分隔，
+;   第 7 段为剩余全文，可含 '|'）；file-diags 返回 'OK|<pack>'/'FATAL|<msg>'，
+;   vet-paths 返回 'OK|<pack>'/'FATAL|<msg>|<pack>'。
+;   无全局可变状态，便于 LSP 导入复用。
+
+# compiler/src/lx _
+# compiler/src/ast _
+# compiler/src/ps _
+# compiler/src/ck _
+# compiler/src/diag _
+# compiler/src/ix _
+
+NOVET-TRACE = 'jfo4w2df'
+
+; 整数自增
+; a
+; r
+; [novet.inc](#novet.inc)
+inc = (a i64) (r i64) {
+    t = a + 1
+    r = t: {
+        ok -> it
+
+        -> a
+    }
+}
+
+; 整数自减
+; a
+; r
+; [novet.dec](#novet.dec)
+dec = (a i64) (r i64) {
+    t = a - 1
+    r = t: {
+        ok -> it
+
+        -> a
+    }
+}
+
+; 取字节值
+; s
+; i
+; v
+; [novet.byte-at](#novet.byte-at)
+byte-at = (s str, i i64) (v i64) {
+    v = -1
+    i < 0 -> return
+    n = s.len-bytes()
+    i >= n -> return
+    c = s.byte(i)
+    c: {
+        ok -> v = it.to-i64()
+
+        nil -> _
+
+        err -> _
+    }
+}
+
+; 按字节切片
+; s
+; a
+; b
+; v
+; [novet.bslice](#novet.bslice)
+bslice = (s str, a i64, b i64) (v str) {
+    v = ''
+    a < 0 -> return
+    b > s.len-bytes() -> return
+    a > b -> return
+    p = s.slice-bytes(a, b)
+    p: {
+        ok -> {
+            t = it.to-str()
+            t: {
+                ok -> v = it
+
+                nil -> _
+
+                err -> _
+            }
+        }
+
+        nil -> _
+
+        err -> _
+    }
+}
+
+; 左补齐到 8 位数字（供排序键使用）
+; n
+; s
+; [novet.pad8](#novet.pad8)
+pad8 = (n i64) (s str) {
+    t = n.to-str()
+    s = ''
+    i = t.len-bytes()
+    (i < 8) {
+        s = '0' - s
+        i = novet.inc(i)
+    }
+    s = s - t
+}
+
+; 按 '|' 分割取第 idx 段；idx=6 时取剩余全文（MSG 可含 '|'）
+; item
+; idx
+; v
+; [novet.field](#novet.field)
+field = (item str, idx i64) (v str) {
+    v = ''
+    rest = item
+    k = 0
+    (k < idx) {
+        p = rest.index('|')
+        {
+            p < 0 -> {
+                rest = ''
+                k = idx
+            }
+
+            p >= 0 -> {
+                rest = novet.bslice(rest, novet.inc(p), rest.len-bytes())
+                k = novet.inc(k)
+            }
+        }
+    }
+    {
+        idx >= 6 -> v = rest
+
+        idx < 6 -> {
+            p2 = rest.index('|')
+            {
+                p2 >= 0 -> v = novet.bslice(rest, 0, p2)
+
+                p2 < 0 -> v = rest
+            }
+        }
+    }
+}
+
+; 构造一条诊断记录
+; file
+; line
+; col
+; lev
+; src
+; code
+; msg
+; item
+; [novet.mk](#novet.mk)
+mk = (file str, line i64, col i64, lev i64, src str, code str, msg str) (item str) {
+    one = msg.replace-str('\n', '\\n')
+    item = file - '|' - line.to-str() - '|' - col.to-str() - '|' - lev.to-str() - '|' - src - '|' - code - '|' - one
+}
+
+; 将 pack 内字面 \n 还原为真实换行
+; s
+; r
+; [novet.unescape-nl](#novet.unescape-nl)
+unescape-nl = (s str) (r str) {
+    r = s.replace-str('\\n', '\n')
+}
+
+; 把 pack 串拆为条目数组
+; s
+; out
+; [novet.split](#novet.split)
+split = (out []str, s str) {
+    rest = s
+    (rest.len-bytes() > 0) {
+        raw = ''
+        nl = rest.index('\n')
+        nl < 0 -> {
+            raw = rest
+            rest = ''
+        }
+        nl >= 0 -> {
+            raw = novet.bslice(rest, 0, nl)
+            rest = novet.bslice(rest, novet.inc(nl), rest.len-bytes())
+        }
+        raw.len-bytes() > 0 -> out.push(raw)
+    }
+}
+
+; 稳定排序键：file|line|col（数值补零，按字典序即数值序）
+; item
+; k
+; [novet.sort-key](#novet.sort-key)
+sort-key = (item str) (k str) {
+    fl = novet.field(item, 0)
+    ln = novet.pad8(novet.field(item, 1).to-i64())
+    cl = novet.pad8(novet.field(item, 2).to-i64())
+    k = fl - '|' - ln - '|' - cl
+}
+
+; 按字节字典序比较字符串（Nolang 不支持 str 的 > / <）
+; a
+; b
+; gt
+; [novet.str-gt](#novet.str-gt)
+str-gt = (a str, b str) (gt bool) {
+    gt = false
+    na = a.len-bytes()
+    nb = b.len-bytes()
+    lim = na
+    lim > nb -> lim = nb
+    i = 0
+    (i < lim) {
+        ba = novet.byte-at(a, i)
+        bb = novet.byte-at(b, i)
+        ba > bb -> {
+            gt = true
+            return
+        }
+        ba < bb -> {
+            gt = false
+            return
+        }
+        i = novet.inc(i)
+    }
+    gt = na > nb
+}
+
+; 稳定插入排序（同键保留先者，与 Go sort.SliceStable 一致）
+; ⚠️ 不使用 []str 下标写（会破坏长 str 元素），改为逐次重建结果数组。
+; items
+; r
+; [novet.sort](#novet.sort)
+sort = (items []str) (r str) {
+    n = items.len()
+    sorted []str = []
+    i = 0
+    (i < n) {
+        e = items[i]
+        cur = ''
+        e: {
+            ok -> cur = it
+
+            nil -> _
+
+            err -> _
+        }
+        ck = novet.sort-key(cur)
+        pos = sorted.len()
+        j = 0
+        (j < sorted.len()) {
+            pos == sorted.len() -> {
+                ej = sorted[j]
+                row = ''
+                ej: {
+                    ok -> row = it
+
+                    nil -> _
+
+                    err -> _
+                }
+                novet.str-gt(novet.sort-key(row), ck) -> pos = j
+            }
+            j = novet.inc(j)
+        }
+        next []str = []
+        k = 0
+        (k < pos) {
+            t = sorted[k]
+            tv = ''
+            t: {
+                ok -> tv = it
+
+                nil -> _
+
+                err -> _
+            }
+            next.push(tv)
+            k = novet.inc(k)
+        }
+        next.push(cur)
+        k = pos
+        (k < sorted.len()) {
+            t = sorted[k]
+            tv = ''
+            t: {
+                ok -> tv = it
+
+                nil -> _
+
+                err -> _
+            }
+            next.push(tv)
+            k = novet.inc(k)
+        }
+        sorted = next
+        i = novet.inc(i)
+    }
+    r = novet.join-lines(sorted)
+}
+
+; 用 '\n' 拼接字符串数组
+; items
+; r
+; [novet.join-lines](#novet.join-lines)
+join-lines = (items []str) (r str) {
+    r = ''
+    i = 0
+    n = items.len()
+    (i < n) {
+        e = items[i]
+        v = ''
+        e: {
+            ok -> v = it
+
+            nil -> _
+
+            err -> _
+        }
+        i > 0 -> r = r - '\n'
+        r = r - v
+        i = novet.inc(i)
+    }
+}
+
+; 用 ',' + '\n' 拼接字符串数组（JSON 用）
+; items
+; r
+; [novet.join-comma](#novet.join-comma)
+join-comma = (items []str) (r str) {
+    r = ''
+    i = 0
+    n = items.len()
+    (i < n) {
+        e = items[i]
+        v = ''
+        e: {
+            ok -> v = it
+
+            nil -> _
+
+            err -> _
+        }
+        i > 0 -> r = r - ',\n'
+        r = r - v
+        i = novet.inc(i)
+    }
+}
+
+; 把 pack 串的条目追加到数组
+; items
+; pack
+; [novet.append-pack](#novet.append-pack)
+append-pack = (items []str, pack str) {
+    rows []str = []
+    novet.split(rows, pack)
+    i = 0
+    n = rows.len()
+    (i < n) {
+        e = rows[i]
+        row = ''
+        e: {
+            ok -> row = it
+
+            nil -> _
+
+            err -> _
+        }
+        items.push(row)
+        i = novet.inc(i)
+    }
+}
+
+; 合并两条 pack 并排序
+; a
+; b
+; r
+; [novet.merge](#novet.merge)
+merge = (a str, b str) (r str) {
+    items []str = []
+    novet.append-pack(items, a)
+    novet.append-pack(items, b)
+    r = novet.sort(items)
+}
+
+; 把 ck / ps 的 6 段 pack（L|C|LEV|SRC|CODE|MSG）附上文件路径，并套用 strict
+; inner
+; file
+; strict
+; r
+; [novet.attach-file](#novet.attach-file)
+attach-file = (inner str, file str, strict bool) (r str) {
+    items []str = []
+    novet.split(items, inner)
+    out []str = []
+    i = 0
+    n = items.len()
+    (i < n) {
+        e = items[i]
+        raw = ''
+        e: {
+            ok -> raw = it
+
+            nil -> _
+
+            err -> _
+        }
+        lev = novet.field(raw, 2).to-i64()
+        strict && lev == 1 -> lev = 2
+        ln = novet.field(raw, 0).to-i64()
+        cl = novet.field(raw, 1).to-i64()
+        src = novet.field(raw, 3)
+        code = novet.field(raw, 4)
+        msg = novet.field(raw, 5)
+        out.push(novet.mk(file, ln, cl, lev, src, code, msg))
+        i = novet.inc(i)
+    }
+    r = novet.sort(out)
+}
+
+; 路径拼接
+; dir
+; name
+; p
+; [novet.join](#novet.join)
+join = (dir str, name str) (p str) {
+    n = dir.len-bytes()
+    n == 0 -> {
+        p = name
+        return
+    }
+    last = novet.byte-at(dir, novet.dec(n))
+    last == 47 -> p = dir - name
+    last != 47 -> p = dir - '/' - name
+}
+
+; 取路径最后一段
+; path
+; name
+; [novet.basename](#novet.basename)
+basename = (path str) (name str) {
+    name = path
+    n = path.len-bytes()
+    i = novet.dec(n)
+    (i >= 0) {
+        novet.byte-at(path, i) == 47 -> {
+            name = novet.bslice(path, novet.inc(i), n)
+            return
+        }
+        i = novet.dec(i)
+    }
+}
+
+; 判断段名是否以 '_' 开头（忽略标记）
+; seg
+; yes
+; [novet.is-ignored](#novet.is-ignored)
+is-ignored = (seg str) (yes bool) {
+    yes = seg.len-bytes() > 0 && novet.byte-at(seg, 0) == 95
+}
+
+; 判断名称是否以 '.' 开头（隐藏目录，不做命名校验）
+; seg
+; yes
+; [novet.is-hidden](#novet.is-hidden)
+is-hidden = (seg str) (yes bool) {
+    yes = seg.len-bytes() > 0 && novet.byte-at(seg, 0) == 46
+}
+
+; 检查单个路径段是否满足源码命名规范（小写字母/数字/中划线，中划线不可首尾/连续）
+; seg
+; ok
+; [novet.valid-segment](#novet.valid-segment)
+valid-segment = (seg str) (ok bool) {
+    ok = false
+    n = seg.len-bytes()
+    n == 0 -> return
+    first = novet.byte-at(seg, 0)
+    last = novet.byte-at(seg, novet.dec(n))
+    first == 45 -> return
+    last == 45 -> return
+    i = 0
+    (i < n) {
+        b = novet.byte-at(seg, i)
+        good = b >= 97 && b <= 122 || b >= 48 && b <= 57 || b == 45
+        ! good -> return
+        i == 0 -> {
+            i = novet.inc(i)
+        }
+        b == 45 && novet.byte-at(seg, novet.dec(i)) == 45 -> return
+        i = novet.inc(i)
+    }
+    ok = true
+}
+
+; 校验相对路径命名（绝对路径跳过，避免宿主路径误报）
+; path
+; seg-bad
+; [novet.bad-segment](#novet.bad-segment)
+bad-segment = (path str) (seg-bad str) {
+    seg-bad = ''
+    path.len-bytes() == 0 -> return
+    novet.byte-at(path, 0) == 47 -> return
+    rest = path
+    (rest.len-bytes() > 0) {
+        p = rest.index('/')
+        seg = ''
+        seg = {
+            p < 0 -> rest
+
+            -> novet.bslice(rest, 0, p)
+        }
+        rest = {
+            p < 0 -> ''
+
+            -> novet.bslice(rest, novet.inc(p), rest.len-bytes())
+        }
+        skip = seg.len-bytes() == 0 || seg == '.' || seg == '..' || novet.is-hidden(seg)
+        ! skip -> {
+            name = seg
+            last = p < 0
+            ends-no = name.ends-with('.no')
+            cut = last && ends-no
+            cut -> name = novet.bslice(name, 0, novet.dec(novet.dec(novet.dec(name.len-bytes()))))
+            ign = novet.is-ignored(name)
+            ign -> name = novet.bslice(name, 1, name.len-bytes())
+            bad = ! novet.valid-segment(name)
+            bad -> {
+                seg-bad = seg
+                return
+            }
+        }
+    }
+}
+
+; 路径命名违规诊断（对齐 Go pkg.ValidateSourcePathName）
+; path
+; item
+; [novet.path-diag](#novet.path-diag)
+path-diag = (path str) (item str) {
+    item = ''
+    bad = novet.bad-segment(path)
+    bad.len-bytes() == 0 -> return
+    msg = 'source file path is not a valid name: ' - path - '\n  the path segment \'' - bad - '\' contains disallowed characters (only lowercase letters, digits and hyphens are allowed; an underscore is allowed only as the first character of a segment (ignore marker) and is forbidden from the second character onward; a hyphen may not lead, trail or repeat)\n  valid example: tmp/zz-stridx/r-index.no'
+    item = novet.mk(path, 0, 0, 2, 'nolang-lint', NOVET-TRACE, msg)
+}
+
+; 文件级诊断（被忽略文件 / 目录的 hint）
+; path
+; is-dir
+; item
+; [novet.ignored-diag](#novet.ignored-diag)
+ignored-diag = (path str, is-dir bool) (item str) {
+    is-dir -> {
+        item = novet.mk(path, 0, 0, 0, 'nolang-lint', NOVET-TRACE, 'directory name starts with \'_\': ' - path - '/ — this directory is ignored by nolang and its contents will be skipped')
+        return
+    }
+    item = novet.mk(path, 0, 0, 0, 'nolang-lint', NOVET-TRACE, 'source file name starts with \'_\': ' - path - ' — this file is ignored by nolang and will be skipped (rename without the leading underscore to include it)')
+}
+
+; 单文件诊断（返回 'OK|<pack>' 或 'FATAL|<msg>'）
+; path
+; strict
+; check-path
+; r
+; [novet.file-diags](#novet.file-diags)
+file-diags = (path str, strict bool, check-path bool) (r str) {
+    pack = ''
+
+    ck.ck-is-ignored-src(path) == 1 -> {
+        r = 'OK|' - novet.ignored-diag(path, false)
+        return
+    }
+
+    check-path -> {
+        pdiag = novet.path-diag(path)
+        pdiag.len-bytes() > 0 -> pack = pdiag
+    }
+
+    c = fs.read-bytes(path)
+    src []byte = with-cap(0)
+    got = false
+    c: {
+        ok -> {
+            src = it
+            got = true
+        }
+
+        nil -> got = true
+
+        err -> {
+            r = 'FATAL|Error: stat ' - path - ': no such file or directory'
+            return
+        }
+    }
+
+    t = ast.make()
+    p = ps.new(src)
+    root = ps.parse(t, p)
+
+    ps-errs = ps.ps-err-count(p)
+    ck-pack = ''
+    ps-errs == 0 -> {
+        ckp = ck.check(t, path)
+        ovf = ps.ps-ovf-hints(t, p, root)
+        ck-pack = novet.merge(ckp, ovf)
+    }
+
+    items []str = []
+    novet.append-pack(items, pack)
+
+    ; ps 语法错误（按构造序，位于 ck 诊断之前）
+    i = 0
+    (i < ps-errs) {
+        lev = 2
+        strict && lev == 1 -> lev = 2
+        items.push(novet.mk(path, p.e-ln[i], p.e-cl[i], lev, 'nolang-compile', p.e-code[i], p.e-msg[i]))
+        i = novet.inc(i)
+    }
+
+    ; ck + ovf 诊断（已按 line,col 稳定排序）
+    ck-items = novet.attach-file(ck-pack, path, strict)
+    novet.append-pack(items, ck-items)
+
+    r = 'OK|' - novet.sort(items)
+}
+
+; 递归收集目录内所有 .no 文件路径
+; dir
+; files
+; [novet.collect-files](#novet.collect-files)
+collect-files = (files []str, dir str) {
+    dp = fs.open-dir(dir)
+    dp == 0 -> return
+    more = true
+    (more) {
+        ent = fs.read-dir(dp)
+        ent: {
+            ok -> {
+                name = it
+                name != '.' && name != '..' -> {
+                    full = novet.join(dir, name)
+                    ! novet.is-ignored(name) -> {
+                        fs.is-dir(full) -> novet.collect-files(files, full)
+                        name.ends-with('.no') -> files.push(full)
+                    }
+                }
+            }
+
+            nil -> more = false
+
+            err -> more = false
+        }
+    }
+    fs.close-dir(dp)
+}
+
+; 递归收集目录内被忽略项与路径命名违规的 hint（pack 串）
+; dir
+; hints
+; [novet.collect-hints](#novet.collect-hints)
+collect-hints = (hints []str, dir str) {
+    names []str = []
+    dp = fs.open-dir(dir)
+    dp == 0 -> return
+    more = true
+    (more) {
+        ent = fs.read-dir(dp)
+        ent: {
+            ok -> {
+                name = it
+                name != '.' && name != '..' -> {
+                    full = novet.join(dir, name)
+                    novet.is-ignored(name) -> {
+                        hints.push(novet.ignored-diag(full, fs.is-dir(full)))
+                    }
+                    fs.is-dir(full) -> {
+                        novet.collect-hints(hints, full)
+                    }
+                    name.ends-with('.no') -> {
+                        pd = novet.path-diag(full)
+                        pd.len-bytes() > 0 -> hints.push(pd)
+                    }
+                }
+            }
+
+            nil -> more = false
+
+            err -> more = false
+        }
+    }
+    fs.close-dir(dp)
+}
+
+; 多路径诊断（返回 'OK|<pack>' 或 'FATAL|<msg>|<pack>'）
+; ⚠️ 两阶段：先构造全部忽略/命名提示，再跑前端.parse/ck —— 规避前端运行后
+;   自举运行期对长字符串常量的踩踏（实测多路径下 ignored-diag 末尾会被截断）。
+; paths
+; strict
+; r
+; [novet.vet-paths](#novet.vet-paths)
+vet-paths = (paths []str, strict bool) (r str) {
+    items []str = []
+    pending []str = []
+    i = 0
+    n = paths.len()
+    (i < n) {
+        e = paths[i]
+        path = ''
+        e: {
+            ok -> path = it
+
+            nil -> _
+
+            err -> _
+        }
+        fs.is-dir(path) -> {
+            files []str = []
+            hints []str = []
+            novet.collect-files(files, path)
+            novet.collect-hints(hints, path)
+            novet.append-pack(items, novet.sort(hints))
+            files.len() == 0 && hints.len() == 0 -> {
+                r = 'FATAL|Error: no .no files found in ' - path - '|' - novet.sort(items)
+                return
+            }
+            j = 0
+            fn = files.len()
+            (j < fn) {
+                fe = files[j]
+                fp = ''
+                fe: {
+                    ok -> fp = it
+
+                    nil -> _
+
+                    err -> _
+                }
+                novet.append-pack(items, novet.path-diag(fp))
+                pending.push(fp)
+                j = novet.inc(j)
+            }
+            i = novet.inc(i)
+        }
+        ! fs.is-dir(path) -> {
+            ign = ck.ck-is-ignored-src(path)
+            ign == 1 -> items.push(novet.ignored-diag(path, false))
+            ign == 1 -> novet.append-pack(items, novet.path-diag(path))
+            ign != 1 -> pending.push(path)
+            novet.append-pack(items, novet.path-diag(path))
+            i = novet.inc(i)
+        }
+    }
+    k = 0
+    pn = pending.len()
+    (k < pn) {
+        pe = pending[k]
+        pp = ''
+        pe: {
+            ok -> pp = it
+
+            nil -> _
+
+            err -> _
+        }
+        fres = novet.file-diags(pp, strict, false)
+        novet.bslice(fres, 0, 6) == 'FATAL|' -> {
+            r = 'FATAL|' - novet.bslice(fres, 6, fres.len-bytes()) - '|' - novet.sort(items)
+            return
+        }
+        fpack = novet.bslice(fres, 3, fres.len-bytes())
+        novet.append-pack(items, fpack)
+        k = novet.inc(k)
+    }
+    r = 'OK|' - novet.sort(items)
+}
+
+; 诊断级别名称
+; lev
+; name
+; [novet.level-name](#novet.level-name)
+level-name = (lev i64) (name str) {
+    {
+        lev == 2 -> name = 'ERROR'
+
+        lev == 1 -> name = 'WARNING'
+
+        -> name = 'HINT'
+    }
+}
+
+; 诊断级别小写名称（JSON 用）
+; lev
+; name
+; [novet.severity-name](#novet.severity-name)
+severity-name = (lev i64) (name str) {
+    {
+        lev == 2 -> name = 'error'
+
+        lev == 1 -> name = 'warning'
+
+        -> name = 'hint'
+    }
+}
+
+; 十六进制一位
+; n
+; c
+; [novet.hex-char](#novet.hex-char)
+hex-char = (n i64) (c str) {
+    h = '0123456789abcdef'
+    c = novet.bslice(h, n, novet.inc(n))
+}
+
+; JSON 字符串转义（输出单行，UTF-8 字节透传）
+; s
+; out
+; [novet.jqs](#novet.jqs)
+jqs = (s str) (out str) {
+    out = '"'
+    n = s.len-bytes()
+    i = 0
+    (i < n) {
+        b = novet.byte-at(s, i)
+        {
+            b == 34 -> out = out - '\\"'
+
+            b == 92 -> out = out - '\\\\'
+
+            b == 10 -> out = out - '\\n'
+
+            b == 13 -> out = out - '\\r'
+
+            b == 9 -> out = out - '\\t'
+
+            b < 32 -> {
+                q = b / 16
+                hi = 0
+                q: {
+                    ok -> hi = it
+
+                    nil -> _
+
+                    err -> _
+                }
+                rem = b % 16
+                lo = 0
+                rem: {
+                    ok -> lo = it
+
+                    nil -> _
+
+                    err -> _
+                }
+                out = out - '\\u00' - novet.hex-char(hi) - novet.hex-char(lo)
+            }
+
+            -> out = out - novet.bslice(s, i, novet.inc(i))
+        }
+        i = novet.inc(i)
+    }
+    out = out - '"'
+}
+
+; 三级统计（返回 'nerr|nwarn|nhint'）
+; pack
+; r
+; [novet.counts](#novet.counts)
+counts = (pack str) (r str) {
+    nerr = 0
+    nwarn = 0
+    nhint = 0
+    items []str = []
+    novet.split(items, pack)
+    i = 0
+    n = items.len()
+    (i < n) {
+        e = items[i]
+        item = ''
+        e: {
+            ok -> item = it
+
+            nil -> _
+
+            err -> _
+        }
+        lev = novet.field(item, 3).to-i64()
+        lev == 2 -> nerr = novet.inc(nerr)
+        lev == 1 -> nwarn = novet.inc(nwarn)
+        lev == 0 -> nhint = novet.inc(nhint)
+        i = novet.inc(i)
+    }
+    r = nerr.to-str() - '|' - nwarn.to-str() - '|' - nhint.to-str()
+}
+
+; 渲染文本输出（诊断行；统计与摘要见 novet.summary-line）
+; pack
+; out
+; [novet.render-text](#novet.render-text)
+render-text = (pack str) (out str) {
+    out = ''
+    items []str = []
+    novet.split(items, pack)
+    i = 0
+    n = items.len()
+    (i < n) {
+        e = items[i]
+        item = ''
+        e: {
+            ok -> item = it
+
+            nil -> _
+
+            err -> _
+        }
+        file = novet.field(item, 0)
+        line = novet.field(item, 1).to-i64()
+        col = novet.field(item, 2).to-i64()
+        lev = novet.field(item, 3).to-i64()
+        src = novet.field(item, 4)
+        code = novet.field(item, 5)
+        msg = novet.unescape-nl(novet.field(item, 6))
+        out.len-bytes() > 0 -> out = out - '\n'
+        line > 0 -> {
+            out = out - file - ':' - line.to-str() - ':' - col.to-str() - ': [' - novet.level-name(lev) - '] ' - src - ': ' - msg - ' [' - code - ']'
+        }
+        line <= 0 -> {
+            out = out - file - ': [' - novet.level-name(lev) - '] ' - src - ': ' - msg - ' [' - code - ']'
+        }
+        i = novet.inc(i)
+    }
+}
+
+; 摘要行（诊断总数 >0 时前面带空行）
+; nerr
+; nwarn
+; nhint
+; line
+; [novet.summary-line](#novet.summary-line)
+summary-line = (nerr i64, nwarn i64, nhint i64) (line str) {
+    line = '\n' - nerr.to-str() - ' error(s), ' - nwarn.to-str() - ' warning(s), ' - nhint.to-str() - ' hint(s)'
+}
+
+; JSON 报告（对齐 Go printLintResultsJSON）
+; pack
+; out
+; [novet.render-json](#novet.render-json)
+render-json = (pack str) (out str) {
+    items []str = []
+    novet.split(items, pack)
+    diags []str = []
+    i = 0
+    n = items.len()
+    (i < n) {
+        e = items[i]
+        item = ''
+        e: {
+            ok -> item = it
+
+            nil -> _
+
+            err -> _
+        }
+        file = novet.field(item, 0)
+        line = novet.field(item, 1).to-i64()
+        col = novet.field(item, 2).to-i64()
+        lev = novet.field(item, 3).to-i64()
+        src = novet.field(item, 4)
+        code = novet.field(item, 5)
+        msg = novet.unescape-nl(novet.field(item, 6))
+        one []str = []
+        one.push('      "file": ' - novet.jqs(file))
+        one.push('      "line": ' - line.to-str())
+        one.push('      "column": ' - col.to-str())
+        one.push('      "severity": ' - novet.jqs(novet.severity-name(lev)))
+        one.push('      "rule": ' - novet.jqs(src))
+        one.push('      "message": ' - novet.jqs(msg))
+        code.len-bytes() > 0 -> one.push('      "traceId": ' - novet.jqs(code))
+        diags.push('    {' - '\n' - novet.join-comma(one) - '\n' - '    }')
+        i = novet.inc(i)
+    }
+    body = ''
+    diags.len() > 0 -> body = '\n' - novet.join-comma(diags) - '\n  '
+    cnt = novet.counts(pack)
+    nerr = novet.field(cnt, 0).to-i64()
+    nwarn = novet.field(cnt, 1).to-i64()
+    nhint = novet.field(cnt, 2).to-i64()
+    out = '{\n  "diagnostics": [' - body - '],\n  "summary": {\n    "errors": ' - nerr.to-str() - ',\n    "warnings": ' - nwarn.to-str() - ',\n    "hints": ' - nhint.to-str() - '\n  }\n}'
+}
+
+; 打印用法
+; [novet.usage](#novet.usage)
+usage = () {
+    print('Usage: noc vet [--strict] [--json] [<file|dir> ...]')
+    print('')
+    print('Validate Nolang source files without producing output.')
+    print('If directory, validates all .no files in that directory. Every path given is validated.')
+    print('Output format: file:line:col: [SEVERITY] source: message')
+    print('')
+    print('Flags:')
+    print('  --strict         upgrade lint warnings to errors (hints stay as hints)')
+    print('  --reuse-std-ast  reuse already-parsed std Program AST (experimental)')
+    print('  --json           emit structured JSON diagnostics (CI/tooling friendly)')
+}
+
+; `no vet` 主入口
+; argv: 完整参数数组（argv[0]=程序名，argv[1]='vet'）
+; code: 退出码
+; [novet.run](#novet.run)
+run = (argv []str) (code i64) {
+    code = 0
+    strict = false
+    json-mode = false
+    paths []str = []
+    i = 2
+    n = argv.len()
+    (i < n) {
+        e = argv[i]
+        a = ''
+        e: {
+            ok -> a = it
+
+            nil -> _
+
+            err -> _
+        }
+        {
+            a == '--strict' || a == '-strict' -> strict = true
+
+            a == '--json' || a == '-json' -> json-mode = true
+
+            a == '--reuse-std-ast' || a == '-reuse-std-ast' -> _
+
+            a == '--help' || a == '-h' || a == '-help' -> {
+                novet.usage()
+                return
+            }
+
+            a.len-bytes() > 0 && novet.byte-at(a, 0) == 45 -> {
+                eprint('flag provided but not defined: ' - a)
+                code = 2
+                return
+            }
+
+            -> paths.push(a)
+        }
+        i = novet.inc(i)
+    }
+    paths.len() == 0 -> paths.push('.')
+
+    fres = novet.vet-paths(paths, strict)
+    novet.bslice(fres, 0, 6) == 'FATAL|' -> {
+        rest = novet.bslice(fres, 6, fres.len-bytes())
+        bar = rest.index('|')
+        fatal-msg = ''
+        pack = ''
+        bar >= 0 -> {
+            fatal-msg = novet.bslice(rest, 0, bar)
+            pack = novet.bslice(rest, novet.inc(bar), rest.len-bytes())
+        }
+        bar < 0 -> fatal-msg = rest
+        json-mode -> {
+            print(novet.render-json(pack))
+            eprint(fatal-msg)
+            code = 1
+            return
+        }
+        out = novet.render-text(pack)
+        out.len-bytes() > 0 -> print(out)
+        cnt = novet.counts(pack)
+        nerr = novet.field(cnt, 0).to-i64()
+        nwarn = novet.field(cnt, 1).to-i64()
+        nhint = novet.field(cnt, 2).to-i64()
+        nerr + nwarn + nhint > 0 -> eprint(novet.summary-line(nerr, nwarn, nhint))
+        nerr + nwarn + nhint == 0 -> print('No issues found.')
+        eprint(fatal-msg)
+        code = 1
+        return
+    }
+    pack = novet.bslice(fres, 3, fres.len-bytes())
+
+    json-mode -> {
+        print(novet.render-json(pack))
+        cnt = novet.counts(pack)
+        novet.field(cnt, 0).to-i64() > 0 -> code = 1
+        return
+    }
+
+    out = novet.render-text(pack)
+    out.len-bytes() > 0 -> print(out)
+    cnt = novet.counts(pack)
+    nerr = novet.field(cnt, 0).to-i64()
+    nwarn = novet.field(cnt, 1).to-i64()
+    nhint = novet.field(cnt, 2).to-i64()
+    nerr + nwarn + nhint > 0 -> eprint(novet.summary-line(nerr, nwarn, nhint))
+    nerr + nwarn + nhint == 0 -> print('No issues found.')
+    nerr > 0 -> code = 1
+}

@@ -2,6 +2,7 @@
   compiler: '/compiler'
   fib: '/bench/fib'
   glossary: '/glossary'
+  lsp: '/lsp'
   mysql-driver: '/example/mysql-driver'
   sqlite-driver: '/example/sqlite-driver'
   test: '/test'

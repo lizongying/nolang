@@ -1,0 +1,468 @@
+; jsonp — 极简 JSON 读取器（面向 LSP 入站消息）
+;
+; 按字节扫描，不做通用 DOM。LSP 请求字段固定且较浅（params.textDocument.uri、
+; params.position.line、contentChanges[0].text 等），就地定位子串即可。
+; 下标算术全部走两段式解包，字符串切片全部按字节（CJK 不能按码点切）。
+
+; 整数加法
+; a
+; b
+; r
+; [jsonp.add](#jsonp.add)
+add = (a i64, b i64) (r i64) {
+    t = a + b
+    r = t: {
+        ok -> it
+
+        -> 0
+    }
+}
+
+; 整数减法
+; a
+; b
+; r
+; [jsonp.sub](#jsonp.sub)
+sub = (a i64, b i64) (r i64) {
+    t = a - b
+    r = t: {
+        ok -> it
+
+        -> 0
+    }
+}
+
+; 整数乘法
+; a
+; b
+; r
+; [jsonp.mul](#jsonp.mul)
+mul = (a i64, b i64) (r i64) {
+    t = a * b
+    r = t: {
+        ok -> it
+
+        -> 0
+    }
+}
+
+; 取单字节值
+; s
+; i
+; v
+; [jsonp.byte-at](#jsonp.byte-at)
+byte-at = (s str, i i64) (v i64) {
+    v = -1
+    i < 0 -> return
+    n = s.len-bytes()
+    i >= n -> return
+    c = s.byte(i)
+    c: {
+        ok -> v = it.to-i64()
+
+        nil -> _
+
+        err -> _
+    }
+}
+
+; 跳过空白
+; s
+; i
+; j
+; [jsonp.skip-ws](#jsonp.skip-ws)
+skip-ws = (s str, i i64) (j i64) {
+    j = i
+    n = s.len-bytes()
+    !! {
+        j >= n -> break
+        b = byte-at(s, j)
+        ws = b == 32 || b == 9 || b == 10 || b == 13
+        ws: {
+            false -> break
+
+            true -> j = add(j, 1)
+        }
+    }
+}
+
+; 跳过字符串字面量，返回右引号之后的字节下标
+; s
+; i
+; e
+; [jsonp.scan-string](#jsonp.scan-string)
+scan-string = (s str, i i64) (e i64) {
+    e = -1
+    n = s.len-bytes()
+    j = add(i, 1)
+    esc = false
+    !! {
+        j >= n -> break
+        b = byte-at(s, j)
+        esc: {
+            true -> esc = false
+
+            false -> {
+                b == 92 -> esc = true
+
+                b == 34 -> {
+                    e = add(j, 1)
+                    break
+                }
+
+                -> _
+            }
+        }
+        j = add(j, 1)
+    }
+}
+
+; 跳过一层括号嵌套（对象或数组），返回右括号之后的字节下标
+; s
+; i
+; e
+; [jsonp.scan-nest](#jsonp.scan-nest)
+scan-nest = (s str, i i64) (e i64) {
+    e = -1
+    n = s.len-bytes()
+    open = byte-at(s, i)
+    close = 125
+    open == 91 -> close = 93
+    depth = 0
+    j = i
+    !! {
+        j >= n -> break
+        b = byte-at(s, j)
+        b == 34 -> {
+            se = scan-string(s, j)
+            se < 0 -> break
+            j = sub(se, 1)
+        }
+        b == open -> depth = add(depth, 1)
+
+        b == close -> {
+            depth = sub(depth, 1)
+            depth == 0 -> {
+                e = add(j, 1)
+                break
+            }
+        }
+
+        j = add(j, 1)
+    }
+}
+
+; 跳过一个值，返回其结束下标（不含）
+; s
+; i
+; e
+; [jsonp.scan-value](#jsonp.scan-value)
+scan-value = (s str, i i64) (e i64) {
+    e = -1
+    j = skip-ws(s, i)
+    b = byte-at(s, j)
+    b < 0 -> return
+    b == 34 -> {
+        e = scan-string(s, j)
+        return
+    }
+    b == 123 || b == 91 -> {
+        e = scan-nest(s, j)
+        return
+    }
+    n = s.len-bytes()
+    e = j
+    !! {
+        e >= n -> break
+        c = byte-at(s, e)
+        c == 44 || c == 125 || c == 93 -> break
+        c == 32 || c == 9 || c == 10 || c == 13 -> break
+        e = add(e, 1)
+    }
+}
+
+; 解析 4 位十六进制；非十六进制位按 0 处理
+; s
+; i
+; v
+; [jsonp.hex4](#jsonp.hex4)
+hex4 = (s str, i i64) (v i64) {
+    v = 0
+    k <- [0..4): {
+        b = byte-at(s, add(i, k))
+        d = 0
+        b >= 48 && b <= 57 -> d = sub(b, 48)
+        b >= 65 && b <= 70 -> d = sub(b, 55)
+        b >= 97 && b <= 102 -> d = sub(b, 87)
+        v = add(mul(v, 16), d)
+    }
+}
+
+; i64 低 8 位转 byte（位元构造表达式）
+; v
+; b
+; [jsonp.byte-of](#jsonp.byte-of)
+byte-of = (v i64) (b byte) {
+    b = v & 255
+}
+
+; 解码 JSON 字符串字面量（i 指向左引号）
+; s
+; i
+; v
+; [jsonp.decode-string](#jsonp.decode-string)
+decode-string = (s str, i i64) (v str) {
+    v = ''
+    b0 = byte-at(s, i)
+    b0 != 34 -> return
+    e = scan-string(s, i)
+    e < 0 -> return
+    raw = ''
+    body = s.slice-bytes(add(i, 1), sub(e, 1))
+    body: {
+        ok -> {
+            t = it.to-str()
+            t: {
+                ok -> raw = it
+
+                nil -> return
+
+                err -> return
+            }
+        }
+
+        nil -> return
+
+        err -> return
+    }
+    n = raw.len-bytes()
+    buf []byte = []
+    j = 0
+    !! {
+        j >= n -> break
+        b = byte-at(raw, j)
+        {
+            b != 92 -> {
+                c = raw.byte(j)
+                c: {
+                    ok -> buf.push(it)
+
+                    nil -> _
+
+                    err -> _
+                }
+                j = add(j, 1)
+            }
+
+            -> {
+                j = add(j, 1)
+                esc = byte-at(raw, j)
+                {
+                    esc == 34 -> buf.push(34)
+
+                    esc == 92 -> buf.push(92)
+
+                    esc == 47 -> buf.push(47)
+
+                    esc == 98 -> buf.push(8)
+
+                    esc == 102 -> buf.push(12)
+
+                    esc == 110 -> buf.push(10)
+
+                    esc == 114 -> buf.push(13)
+
+                    esc == 116 -> buf.push(9)
+
+                    esc == 117 -> {
+                        cp = hex4(raw, add(j, 1))
+                        j = add(j, 4)
+                        cp <= 127 -> buf.push(byte-of(cp))
+
+                        cp > 127 -> buf.push(63)
+                    }
+
+                    -> buf.push(byte-of(esc))
+                }
+
+                j = add(j, 1)
+            }
+        }
+    }
+    out = buf.to-str()
+    out: {
+        ok -> v = it
+
+        nil -> _
+
+        err -> _
+    }
+}
+
+; 在对象里定位成员的值区间
+; s
+; obj: 指向 '{' 的字节下标
+; key
+; start: 值起始下标；未找到为 -1
+; end: 值结束下标（不含）
+; [jsonp.find-member](#jsonp.find-member)
+find-member = (s str, obj i64, key str) (start i64, end i64) {
+    start = -1
+    end = -1
+    byte-at(s, obj) != 123 -> return
+    j = skip-ws(s, add(obj, 1))
+    n = s.len-bytes()
+    !! {
+        j >= n -> break
+        b = byte-at(s, j)
+        b == 125 -> break
+        b != 34 -> break
+        ks = j
+        ke = scan-string(s, j)
+        ke < 0 -> break
+        k = decode-string(s, ks)
+        j = skip-ws(s, ke)
+        byte-at(s, j) != 58 -> break
+        j = skip-ws(s, add(j, 1))
+        vs = j
+        ve = scan-value(s, j)
+        ve <= vs -> break
+        k == key -> {
+            start = vs
+            end = ve
+            break
+        }
+        j = skip-ws(s, ve)
+        byte-at(s, j) != 44 -> break
+        j = skip-ws(s, add(j, 1))
+    }
+}
+
+; 读对象成员的字符串值
+; s
+; obj
+; key
+; v
+; [jsonp.member-str](#jsonp.member-str)
+member-str = (s str, obj i64, key str) (v str) {
+    v = ''
+    a, b = find-member(s, obj, key)
+    a < 0 -> return
+    v = decode-string(s, a)
+}
+
+; 读对象成员的原始值文本
+; s
+; obj
+; key
+; v
+; [jsonp.member-raw](#jsonp.member-raw)
+member-raw = (s str, obj i64, key str) (v str) {
+    v = ''
+    a, b = find-member(s, obj, key)
+    a < 0 -> return
+    r = s.slice-bytes(a, b)
+    r: {
+        ok -> v = it
+
+        nil -> _
+
+        err -> _
+    }
+}
+
+; 读对象成员的整数值
+; s
+; obj
+; key
+; dft
+; v
+; [jsonp.member-int](#jsonp.member-int)
+member-int = (s str, obj i64, key str, dft i64) (v i64) {
+    v = dft
+    raw = member-raw(s, obj, key)
+    raw.len-bytes() == 0 -> return
+    p = raw.to-i64()
+    p: {
+        ok -> v = it
+
+        nil -> _
+
+        err -> _
+    }
+}
+
+; 读对象成员的布尔值
+; s
+; obj
+; key
+; v
+; [jsonp.member-bool](#jsonp.member-bool)
+member-bool = (s str, obj i64, key str) (v bool) {
+    v = false
+    raw = member-raw(s, obj, key)
+    raw == 'true' -> v = true
+}
+
+; 读数组第 idx 个元素的区间
+; s
+; arr: 指向 '[' 的字节下标
+; idx
+; start
+; end
+; [jsonp.arr-nth](#jsonp.arr-nth)
+arr-nth = (s str, arr i64, idx i64) (start i64, end i64) {
+    start = -1
+    end = -1
+    byte-at(s, arr) != 91 -> return
+    j = skip-ws(s, add(arr, 1))
+    n = s.len-bytes()
+    k = 0
+    !! {
+        j >= n -> break
+        b = byte-at(s, j)
+        b == 93 -> break
+        ve = scan-value(s, j)
+        ve <= j -> break
+        k == idx -> {
+            start = j
+            end = ve
+            break
+        }
+        k = add(k, 1)
+        j = skip-ws(s, ve)
+        byte-at(s, j) != 44 -> break
+        j = skip-ws(s, add(j, 1))
+    }
+}
+
+; 读对象下两级嵌套的字符串（如 params.textDocument.uri）
+; s
+; obj
+; k1
+; k2
+; v
+; [jsonp.field-str](#jsonp.field-str)
+field-str = (s str, obj i64, k1 str, k2 str) (v str) {
+    v = ''
+    a, b = find-member(s, obj, k1)
+    a < 0 -> return
+    byte-at(s, a) != 123 -> return
+    v = member-str(s, a, k2)
+}
+
+; 读对象下两级嵌套的整数（如 params.position.line）
+; s
+; obj
+; k1
+; k2
+; dft
+; v
+; [jsonp.field-int](#jsonp.field-int)
+field-int = (s str, obj i64, k1 str, k2 str, dft i64) (v i64) {
+    v = dft
+    a, b = find-member(s, obj, k1)
+    a < 0 -> return
+    byte-at(s, a) != 123 -> return
+    v = member-int(s, a, k2, dft)
+}

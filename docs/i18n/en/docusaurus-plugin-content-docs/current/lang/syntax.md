@@ -2453,15 +2453,44 @@ v ?i64 = m['a']         ; read    (same as m.get('a'))
 
 ### Safe Indexing
 
-For an index `v[i]` on `arr` / `vec` / `slice` (`[]T`) / fixed-length arrays / `str` / `txt`, the result is **always `?T`**: out of range yields `nil`, in range yields `ok(value)` — it never aborts (runtime error: index out of bounds). This is the same rule as the unannotated overflow behaviour of integer `+ - * / %` (see "Integer Overflow").
+For an index `v[i]` on `arr` / `vec` / `slice` (`[]T`) / fixed-length arrays / `str` / `txt`, the result is **always `?T`**: out of range yields `err(code.index-out)`, in range yields `ok(value)` — it never aborts (runtime error: index out of bounds). This is the same rule as the unannotated overflow behaviour of integer `+ - * / %` (see "Integer Overflow").
 
-There are only **three** ways to consume that `?T`. **`#{index-out=DEF}` was removed in D11** —
-a leftover annotation is a compile error, and there is no "explicit plain type pulls it back to plain"
-escape hatch either (`v i64 = a[i]` must also be consumed explicitly).
+**Consume the `?T` inline at the use site** — prefer `?=` / `?` / `??`, or an inline match when the fallback needs more logic. **The same rule applies to integer arithmetic (`+ - * / %` overflow and divide-by-zero) and `?T` calls: do not write an external helper function just to unwrap a single index, arithmetic expression or option expression** (`get` / `ADD` / `div-checked` / `div-or-zero` etc.): the extra call, borrowed result slot and option pack/unpack cost performance, and a `-> 0` fallback arm inside the helper hides `err` from the caller. **`#{index-out=DEF}` was removed in D11** — a leftover annotation is a compile error, and there is no "explicit plain type pulls it back to plain" escape hatch either (`v i64 = a[i]` must also be consumed explicitly).
 
-**1. READ — unwrap with a match**
+**1. READ — inline `?=` / `?` / `??`, or a match**
 
-A value match yields the value directly, or a statement match assigns inside the `ok` arm.
+`?` fills **only `nil`**; `??` fills both `nil` and `err`. Safe indexing yields `err` on out-of-range, so `v ?= G[i] ? 0` still propagates out-of-range; use `??` or an inline match to fall back on `err`.
+
+```no
+#{fmt-skip}
+G = [11, 22]
+
+v ?= G[i]         ; propagate err (needs a ?T result param or a block match)
+v ?= G[i] ? 0     ; fill nil only, still propagate err
+v = G[i] ?? 0     ; fall back on both nil and err → plain T
+```
+
+```no
+#{fmt-skip}
+; ❌ Anti-pattern: an external helper that swallows the out-of-range err with `-> 0`
+get = (i i64) (v i64) {
+    k = G[i]
+    v = k: {
+        ok -> it
+
+        -> 0
+    }
+}
+; ✅ Inline instead: `v = G[i] ?? 0`, or `v ?= G[i]` to propagate
+```
+
+For arithmetic, consume inline too: `t ?= a + b` propagates overflow, `t = a / b: { ok -> it  -> 0 }`
+falls back inline, or capture first (`x = a / b`) then `t = x ?? 0`. Note that arithmetic is
+target-typed: `v = a / b ?? 0` and `v ?= a / b ? 5` fail with `c0nlc003` because a plain target
+makes the operation non-option. Wrap a single unwrap in an external `ADD` / `div-or-zero` function
+for the same reason you would not wrap `G[i]`.
+
+An inline match is for fallbacks that need extra statements or logging. A value match yields the value directly, or a statement match assigns inside the `ok` arm.
 `-> _` is the discard arm; in a value context it yields the **element type's zero value**
 (i64 → 0, str → '', byte → 0, container → empty container).
 

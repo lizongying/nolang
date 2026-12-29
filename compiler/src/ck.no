@@ -1201,7 +1201,7 @@ ck-init-collect = (t ast, root i64, name str, vals []i64, modes []i64) {
     }
     j = 0
     (j < d.nkid) {
-        c = ast.kid-at(t, d.kid0 + j)
+        c = ck-kid-nd(t, d, j)
         c > 0 -> ck-init-collect(t, c, name, vals, modes)
 
         j = ix.inc(j)
@@ -1287,7 +1287,7 @@ ck-subj-kind = (t ast, subj i64, root i64, depth i64) (r i64) {
 }
 
 ; walk one container root (program or function body) for option matches.
-ck-chbx-root = (t ast, root i64, out []str, mode-in i64) {
+ck-chbx-root = (t ast, root i64, out []str, mode-in i64, sroot i64) {
     root <= 0 -> return
     d = ast.nd-at(t, root)
     mode = mode-in
@@ -1298,7 +1298,8 @@ ck-chbx-root = (t ast, root i64, out []str, mode-in i64) {
         m0 != '' -> mode = 1
     }
     d.kind == asp.K-EXPRESSION-STATEMENT -> {
-        m1 = ast.str-at(t, ast.slot-at(t, root, 0))
+        m1 = ast.str-at(t, ast.slot-at(t, root, 1))
+        m1 == '' -> m1 = ast.str-at(t, ast.slot-at(t, root, 0))
         m1.eq-full('wrap') || m1.eq-full('clamp0') || m1.eq-full('min') || m1.eq-full('max') || m1.eq-full('saturate') -> mode = 1
     }
     d.kind == asp.K-SURFACE-MATCH && d.hcount > 0 -> {
@@ -1344,7 +1345,7 @@ ck-chbx-root = (t ast, root i64, out []str, mode-in i64) {
                 j = ix.inc(j)
             }
             sw == 'true' && dv != 'true' && empty == 1 && hasopt == 1 -> {
-                kind = ck-subj-kind(t, subj, root, 0)
+                kind = ck-subj-kind(t, subj, sroot, 0)
                 sd = ast.nd-at(t, subj)
                 mode == 1 && (sd.kind == asp.K-INFIX-EXPRESSION || sd.kind == asp.K-INDEX-EXPRESSION) -> kind = 2
                 kind == 1 -> {
@@ -1379,7 +1380,7 @@ ck-chbx-root = (t ast, root i64, out []str, mode-in i64) {
                 kc2 = ast.kind-at(t, c)
                 kc2 == asp.K-LET-STATEMENT || kc2 == asp.K-EXPRESSION-STATEMENT -> cm = -1
             }
-            ck-chbx-root(t, c, out, cm)
+            ck-chbx-root(t, c, out, cm, sroot)
         }
 
         j2 = ix.inc(j2)
@@ -1391,7 +1392,7 @@ ck-chbx = (t ast, out []str) {
     i = 0
     (i < n) {
         d = ast.nd-at(t, i)
-        d.kind == asp.K-PROGRAM -> ck-chbx-root(t, i, out, 0)
+        d.kind == asp.K-PROGRAM -> ck-chbx-root(t, i, out, 0, i)
         d.kind == asp.K-FUNCTION-DEFINITION && d.nkid > 0 -> {
             body = 0
             jb = 0
@@ -1399,7 +1400,7 @@ ck-chbx = (t ast, out []str) {
                 body = ast.kid-at(t, d.kid0 + jb)
                 jb = ix.inc(jb)
             }
-            body > 0 -> ck-chbx-root(t, body, out, 0)
+            body > 0 -> ck-chbx-root(t, body, out, 0, body)
         }
 
         i = ix.inc(i)
@@ -1598,7 +1599,8 @@ ck-flt-mode = (t ast, node i64) (r str) {
     d.kind == asp.K-MULTI-ASSIGN-STATEMENT -> r = ast.str-at(t, ast.slot-at(t, node, 1))
     d.kind == asp.K-FOR-STATEMENT -> r = ast.str-at(t, ast.slot-at(t, node, 2))
     d.kind == asp.K-EXPRESSION-STATEMENT -> {
-        m = ast.str-at(t, ast.slot-at(t, node, 0))
+        m = ast.str-at(t, ast.slot-at(t, node, 1))
+        m == '' -> m = ast.str-at(t, ast.slot-at(t, node, 0))
         m.eq-full('inf') || m.eq-full('error') -> r = m
     }
 }
@@ -1753,7 +1755,7 @@ ck-flt = (t ast, out []str, sig ck-sig) {
 ; path: 路徑
 ; packed: 輸出打包串
 check = (t ast, path str) (packed str) {
-    out []str = with-cap(4)
+    out []str = with-cap(256)
     sig = ck-sig.new()
     supp = ck-sup.new()
 
@@ -2146,7 +2148,7 @@ check = (t ast, path str) (packed str) {
                         }
                     }
 
-                    skip2 == 0 -> ck-ref-collect(t, sn2, refs)
+                    skip2 == 0 -> ck-ref-collect(t, sn2, refs, 0)
                 }
 
                 j9 = ix.inc(j9)
@@ -2219,8 +2221,9 @@ check = (t ast, path str) (packed str) {
 ; t: 輸入
 ; n: 節點索引
 ; refs: 輸出容器（Identifier.s0 intern id 序列）
-ck-ref-collect = (t ast, n i64, refs []i64) {
+ck-ref-collect = (t ast, n i64, refs []i64, depth i64) {
     n <= 0 -> return
+    depth > 512 -> return
 
     ; ⚠️ _KIND 常量必须在本函式內取——check 內的區域別名看不見（s174 實測：
     ;   直接引用 outer 區域 ki 會靜默成 nil ⇒ 收集器恆空）。
@@ -2253,7 +2256,7 @@ ck-ref-collect = (t ast, n i64, refs []i64) {
     nk = d.nkid
     rj = 0
     (rj < nk) {
-        ck-ref-collect(t, ast.kid-at(t, kk + rj), refs)
+        ck-ref-collect(t, ast.kid-at(t, kk + rj), refs, ix.inc(depth))
 
         rj = ix.inc(rj)
     }
@@ -2266,8 +2269,8 @@ ck-ref-collect = (t ast, n i64, refs []i64) {
 
             #{overflow=wrap}
             ab = hb9 + 14 * ra
-            ck-ref-collect(t, ast.aux-at(t, ab + 10), refs)
-            ck-ref-collect(t, ast.aux-at(t, ab + 11), refs)
+            ck-ref-collect(t, ast.aux-at(t, ab + 10), refs, ix.inc(depth))
+            ck-ref-collect(t, ast.aux-at(t, ab + 11), refs, ix.inc(depth))
 
             ra = ix.inc(ra)
         }

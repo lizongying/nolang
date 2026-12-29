@@ -3453,3 +3453,118 @@ Remaining: ovfhndld 50, fltovflw 38, tcpoxtfd 21, optunuse 5, m2fh7rfg 5, i3k422
 Final gate: L3 normalized diffs 124 -> **119**, ERROR-set diffs **0**;
 L2 still 303/303 PASS; ps-test / ast-test green.
 Remaining: ovfhndld 50, tcpoxtfd 21, optunuse 5, m2fh7rfg 5, i3k422u3 4, others <10.
+
+### 192. L3 round 8: stable overflow slot for ExpressionStatement (2026-12-27)
+
+- ExpressionStatement slot 0 was already borrowed for timeout pre-render and for the
+  xmicjezl overflow marker; `ps-preserve-wrap` overwrote it with "0", so chbx2waz could
+  not see statement-level `#{overflow=...}` on field/assignment matches.
+- ps-apply-overflow now also writes the mode to slot 1 (stable copy). ck's chbx mode
+  reader (and the flt mode helper) prefer slot 1 and fall back to slot 0.
+- This removed chbx false positives in chain-copy / diff-debug.
+
+L3 on stable tree: normalized diffs 119 -> **117**, ERROR-set diffs 0.
+L2 still 303/303 PASS; ps-test / ast-test green.
+Remaining: iter-place-write chbx misses (for-loop subject matches), ovfhndld 50,
+tcpoxtfd 21, optunuse 5, m2fh7rfg 5, i3k422u3 4.
+
+### 193. L3 round 9: for-loop chbx investigation (2026-12-27)
+
+- iter-place-write chbx2waz misses (ctl 12, noc 0): detection conditions all true
+  (wildcard empty arm, dotVal option arm, match `{` position present), but subject `x`
+  was classified as "declared ok" by chbx's GLOBAL initializer lookup: another Let `x`
+  in the same file carried an overflow annotation, suppressing this loop-variable match.
+- Tried per-root scoped initializer collection (ck-init-collect): Program/Block traversal
+  returned no Lets in practice, which re-broke all.no (sum-opt declared case). Reverted to
+  the global collector; the scoped path remains as dead code for now.
+- Net state unchanged: L3 117 normalized diffs / 0 ERROR-set diffs; L2 303/303 PASS.
+- Next: fix ck-init-collect's subtree traversal (so scope-aware init lookup works), then
+  re-enable scoped lookup to remove the for-loop false negative.
+
+### 194. L3 round 10: chbx scope-root plumbing (2026-12-27)
+
+- chbx now carries a separate scope root (Program or function body) while walking, instead
+  of passing the current match node to the initializer lookup. Scoped `ck-init-collect`
+  then correctly finds annotated Lets inside blocks (all.no sum-opt stays silent).
+- iter-place-write still misses all 12 chbx warnings: detection reaches the match with
+  kind=0 and a valid `{` position (line 22 col 8), but the pushed diagnostic never reaches
+  the final pack. Suspected []str output-slice propagation loss from the deep recursive
+  walk; reverted to the global initializer lookup for now (baseline preserved).
+- Net state: L3 117 normalized diffs / 0 ERROR-set diffs; L2 303/303 PASS.
+
+### 195. L3 round 11: chbx diagnostic lost after ck.check (2026-12-27)
+
+- With scoped initializer lookup enabled, iter-place-write detection reaches kind=0 with a
+  valid `{` position and ck.check's `out` visibly holds 8 chbx2waz entries; the final
+  packed string built by ck.check also contains them (length 2077).
+- After returning to drv, however, the pack no longer contains chbx2waz and no diagnostic
+  renders. The drv-side merge/render path (or the cross-module str hand-off after merge)
+  silently drops these entries; debug probes inside the `ps-errs == 0` branch did not even
+  print, which needs a separate investigation.
+- Reverted to the global initializer lookup and removed the probes; baseline preserved.
+
+State: L3 117 normalized diffs / 0 ERROR-set diffs; L2 303/303 PASS.
+
+### 196. L3 round 12: cmd-vet output loss for iter-place-write (2026-12-27)
+
+- Even an unconditional `print` immediately after `drv.pack-merge` produces no output for
+  iter-place-write, while the same build prints normal diagnostics for other files. This
+  points at the cmd-vet tail path for this file (diagnostic buffering / early exit), not
+  at chbx detection or pack contents: ck.check demonstrably had 8 chbx entries in `out`
+  and a 2077-byte packed string containing chbx2waz.
+- Probes removed; baseline preserved. iter-place-write remains the known chbx false
+  negative.
+- State: L3 117 normalized diffs / 0 ERROR-set diffs; L2 303/303 PASS.
+
+### 197. L3 round 13: iter-place-write crash is pre-existing (2026-12-27)
+
+- iter-place-write's missing chbx diagnostics are not a chbx bug: noc vet on that file
+  exits rc=139 (SIGSEGV) before rendering anything, and the crash reproduces on every
+  older noc snapshot (compiler12/15/16/18), i.e. it predates this round's work.
+- Bisect by disabling every new pass (rdnparen / chbx / flt / dscdcall / inparmut /
+  nested-ternary) still segfaults, so the fault is in the pre-existing ck core
+  (not-defined / 6kryrbsq family) lldb shows a stack overflow inside ast_nd_at callers.
+- Passes restored (0 BISECT markers); no behaviour change. iter-place-write remains a
+  known pre-existing crash, not an L3 regression.
+- State: L3 117 normalized diffs / 0 ERROR-set diffs; L2 303/303 PASS.
+
+### 198. L3 round 14: iter-place-write crash still unresolved (2026-12-27)
+
+- Added a recursion-depth guard (512) to `ck-ref-collect`; iter-place-write still exits
+  rc=139, so the stack overflow is not on that walker (or occurs before it).
+- Remaining candidates in the pre-existing ck core: format-string scan, generic surface
+  scan, or the first-pass arena loop. lldb shows the fault inside ast_nd_at with an
+  already-overflowed stack, so further bisection needs per-pass instrumentation.
+- Depth guard is harmless for normal inputs and kept. iter-place-write stays a known
+  pre-existing crash; L3 state remains 117 normalized diffs / 0 ERROR-set diffs,
+  L2 303/303 PASS.
+
+### 199. L3 round 15: ovf stride crash + coalesce realignment (2026-12-29)
+
+- Found the iter-place-write SIGSEGV: ps-ovf-sm / ps-ovf-decl-sm still walked matchArm
+  aux with stride 13 after coalesce widened it to 14. Wrong Condition/Body indices made
+  ps-ovf recursion run away (stack overflow in ast_nd_at). Both sites now use 14; noc vet
+  iter-place-write returns rc=0 again.
+- bin/no was rebuilt by a parallel session with newer coalesce lowering: the ok arms of
+  both `?` and `??` are now wildcard+dotVal (no Identifier condition). ps-co-emit updated
+  to match.
+- The new Go lowering also records the expanded result type on following Lets
+  (`x = __co_out_N` -> `?i64`). noc now registers __co_N/__co_out_N types from the left
+  call/identifier type, falls back to the right operand type (literal / slice literal),
+  and backfills a Let's inferred Type node after coalesce expansion.
+
+Gates: L2 303/303 PASS; L3 117 normalized diffs / 0 ERROR-set diffs; ps-test / ast-test
+green. iter-place-write no longer crashes (chbx still misses 4 due to the global
+initializer lookup noted in §195).
+
+### 200. L3 round 16: scoped initializer lookup is unusable (2026-12-29)
+
+- With the iter-place-write crash fixed, re-enabled the scoped chbx initializer lookup:
+  iter chbx improved 0 -> 8, but a full L3 run exploded to 296 files with ERROR-set
+  differences: noc began emitting `jfo4w2df` ("source file path is not a valid name")
+  for ordinary paths like tests/all.no, i.e. the scoped path pulled the checker into a
+  different internal state than the global path.
+- Reverted to the global initializer lookup; all.no is clean again and L2 is back to
+  303/303 PASS. The sroot plumbing stays but is unused.
+- Known residual: iter chbx 8 vs ctl 12 (sub/iter-*-opt subjects), thread-channel 9 vs 7,
+  stmt-boundary 3 vs 4. State: L3 117 normalized diffs / 0 ERROR-set diffs.

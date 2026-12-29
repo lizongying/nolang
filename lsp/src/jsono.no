@@ -1,0 +1,246 @@
+; jsono — JSON 输出构造器（面向 LSP 响应）
+;
+; 手写序列化而非 std/json.stringify：
+;   1. 对 <0x20 的控制字符输出合法 \u00XX 转义，保证消息是单行合法 JSON；
+;   2. UTF-8 字节直接透传，按字节算 Content-Length，与 LSP 分帧一致。
+; 所有 i64 算术都按两段式解包（15w45dqk 严格模式）。
+
+HEX-DIGITS = '0123456789abcdef'
+
+; JSON 字符串转义（不含首尾引号）
+; s
+; out
+; [jsono.jq](#jsono.jq)
+jq = (s str) (out str) {
+    buf []byte = []
+    n = s.len-bytes()
+    i <- [0..n): {
+        e = s.byte(i)
+        e: {
+            ok -> {
+                bv = it
+                bi = bv.to-i64()
+                {
+                    bi == 34 -> {
+                        buf.push(92)
+                        buf.push(34)
+                    }
+
+                    bi == 92 -> {
+                        buf.push(92)
+                        buf.push(92)
+                    }
+
+                    bi == 10 -> {
+                        buf.push(92)
+                        buf.push(110)
+                    }
+
+                    bi == 13 -> {
+                        buf.push(92)
+                        buf.push(114)
+                    }
+
+                    bi == 9 -> {
+                        buf.push(92)
+                        buf.push(116)
+                    }
+
+                    bi == 8 -> {
+                        buf.push(92)
+                        buf.push(98)
+                    }
+
+                    bi == 12 -> {
+                        buf.push(92)
+                        buf.push(102)
+                    }
+
+                    bi < 32 -> {
+                        hi = bi / 16: {
+                            ok -> it
+
+                            -> 0
+                        }
+                        lo = bi % 16: {
+                            ok -> it
+
+                            -> 0
+                        }
+                        h = HEX-DIGITS.byte(hi)
+                        l = HEX-DIGITS.byte(lo)
+                        buf.push(92)
+                        buf.push(117)
+                        buf.push(48)
+                        buf.push(48)
+                        h: {
+                            ok -> buf.push(it)
+
+                            nil -> buf.push(48)
+
+                            err -> buf.push(48)
+                        }
+                        l: {
+                            ok -> buf.push(it)
+
+                            nil -> buf.push(48)
+
+                            err -> buf.push(48)
+                        }
+                    }
+
+                    -> buf.push(bv)
+                }
+            }
+
+            nil -> _
+
+            err -> _
+        }
+    }
+    raw = buf.to-str()
+    raw: {
+        ok -> out = it
+
+        nil || err -> out = ''
+    }
+}
+
+; 带引号的 JSON 字符串字面量
+; s
+; out
+; [jsono.jqs](#jsono.jqs)
+jqs = (s str) (out str) {
+    out = '"' - jq(s) - '"'
+}
+
+; 布尔字面量
+; b
+; out
+; [jsono.jbool](#jsono.jbool)
+jbool = (b bool) (out str) {
+    out = 'false'
+    b -> out = 'true'
+}
+
+; 键值对片段
+; key
+; val
+; out
+; [jsono.pair](#jsono.pair)
+pair = (key str, val str) (out str) {
+    out = jqs(key) - ':' - val
+}
+
+; 字符串键与布尔值的键值对片段
+; key
+; b
+; out
+; [jsono.pair-bool](#jsono.pair-bool)
+pair-bool = (key str, b bool) (out str) {
+    out = pair(key, jbool(b))
+}
+
+; 字符串键与整数的键值对片段
+; key
+; v
+; out
+; [jsono.pair-i64](#jsono.pair-i64)
+pair-i64 = (key str, v i64) (out str) {
+    out = pair(key, v.to-str())
+}
+
+; 已序列化片段组成的数组
+; items
+; out
+; [jsono.jarr](#jsono.jarr)
+jarr = (items []str) (out str) {
+    out = '[' - items.join(',') - ']'
+}
+
+; 已序列化片段组成的对象
+; items
+; out
+; [jsono.jobj](#jsono.jobj)
+jobj = (items []str) (out str) {
+    out = '{' - items.join(',') - '}'
+}
+
+; 字符串数组
+; vs
+; out
+; [jsono.jstr-arr](#jsono.jstr-arr)
+jstr-arr = (vs []str) (out str) {
+    parts []str = []
+    i <- [0..vs.len()): {
+        e = vs[i]
+        e: {
+            ok -> parts.push(jqs(it))
+
+            nil -> _
+
+            err -> _
+        }
+    }
+    out = jarr(parts)
+}
+
+; 整数数组
+; vs
+; out
+; [jsono.ji64-arr](#jsono.ji64-arr)
+ji64-arr = (vs []i64) (out str) {
+    parts []str = []
+    i <- [0..vs.len()): {
+        e = vs[i]
+        e: {
+            ok -> parts.push(it.to-str())
+
+            nil -> _
+
+            err -> _
+        }
+    }
+    out = jarr(parts)
+}
+
+; LSP Position
+; line
+; ch
+; out
+; [jsono.pos](#jsono.pos)
+pos = (line i64, ch i64) (out str) {
+    parts []str = []
+    parts.push(pair-i64('line', line))
+    parts.push(pair-i64('character', ch))
+    out = jobj(parts)
+}
+
+; LSP Range
+; sl
+; sc
+; el
+; ec
+; out
+; [jsono.rng](#jsono.rng)
+rng = (sl i64, sc i64, el i64, ec i64) (out str) {
+    parts []str = []
+    parts.push(pair('start', pos(sl, sc)))
+    parts.push(pair('end', pos(el, ec)))
+    out = jobj(parts)
+}
+
+; LSP Location
+; uri
+; sl
+; sc
+; el
+; ec
+; out
+; [jsono.loc](#jsono.loc)
+loc = (uri str, sl i64, sc i64, el i64, ec i64) (out str) {
+    parts []str = []
+    parts.push(pair('uri', jqs(uri)))
+    parts.push(pair('range', rng(sl, sc, el, ec)))
+    out = jobj(parts)
+}

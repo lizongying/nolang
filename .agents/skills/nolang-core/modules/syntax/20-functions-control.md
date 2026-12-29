@@ -327,6 +327,63 @@ ovf = (x i64) (r i64) {
 | `a ?T = expr` | same as `=` (explicit annotation; inner fallible subexpressions included) | no | same as above |
 | `_ = expr` | evaluates but discards both value and error (no error, no unused lint) | no | n/a |
 
+#### Option Coalescing (`?` / `??`) — Consume Inline, No Helper Functions
+
+**Recommended:** consume **every** fallible expression — safe indexing `v[i]`, integer
+arithmetic `+ - * / %` (overflow / divide-by-zero), and `?T` calls — **at the use site** with
+`?=` / `?` / `??` or an inline match. Do **not** wrap a single fallible expression in an
+external helper (`get` / `ADD` / `div-checked` / `div-or-zero` etc.): the extra call, borrowed
+result slot and option pack/unpack cost performance, while a `-> 0` fallback arm inside the
+helper hides `err` from the caller and defeats Nolang's safety goal.
+
+| Form | `ok(v)` | `nil` | `err(e)` | Result type | Use when |
+|---|---|---|---|---|---|
+| `a ?= expr` | `v` into `a` | propagates `nil` | propagates `err(e)` | `T` | failure should propagate upward |
+| `a ?= expr ? default` | `v` into `a` | `default` into `a` | propagates `err(e)` | `T` | `nil` has a meaningful default; real errors still propagate |
+| `a = expr ?? default` | `v` | `default` | `default` | `T` | explicitly decide that **both** `nil` and `err` fall back |
+| `a = expr: { ok -> it  -> default }` | `v` | `default` | `default` | `T` | fallback needs extra statements / logging |
+
+```no
+G = [11, 22]
+
+; ✅ safe indexing
+v ?= G[i]          ; propagate out-of-range err (has ?T result, or inside a block match)
+v ?= G[i] ? 0      ; nil → 0, err still propagates
+v = G[i] ?? 0      ; explicit "out of range / missing → 0" (equivalent to `-> 0`)
+v = G[i]: {        ; inline match when the fallback needs more than a value
+    ok -> it
+
+    -> 0
+}
+
+; ✅ arithmetic — same rule, no `ADD` / `div-or-zero` helper
+t ?= a + b         ; propagate overflow
+q ?= a / b         ; propagate divide-by-zero
+t = a / b: {       ; inline fallback for both overflow and divide-by-zero
+    ok -> it
+
+    -> 0
+}
+x = a / b          ; or capture into ?i64 first, then coalesce
+t = x ?? 0
+```
+
+> `?` fills **only `nil`**; `??` fills both `nil` and `err`. Safe indexing returns `err` on
+> out-of-range, so `v ?= G[i] ? 0` **still propagates** out-of-range; use `??` or an inline
+> match to fall back on `err`. `?` / `??` cannot nest (`c0nlc001`), and `a ?= value ?? 0` is
+> a type error (`c0nlc002`) because `??` leaves no `err` to propagate.
+>
+> **Measured caveat:** `v ?= f() ? c` with `?` directly on a `?T`-returning **call** writes `0`
+> on the success path (`v ?= G[i] ? c` and `v ?= x ? c` are fine). Capture first:
+> `x = f()`, then `v ?= x ? c`.
+>
+> **Arithmetic is target-typed:** because `v = a / b ?? 0` has a plain target, the arithmetic
+> takes the non-option path and `??` reports `c0nlc003` (same for `v ?= a / b ? 5`). Use
+> `t ?= a + b`, inline match `t = a / b: { ok -> it  -> 0 }`, or capture first
+> (`x = a / b`, then `t = x ?? 0` or `t ?= x ? 5`). To accept wrap/saturation semantics, use
+> the line annotation `#{overflow=wrap|clamp0|min|max|saturate}` in place — still no helper.
+> Full semantics matrix: `docs/docs/lang/return-value-patterns.md`.
+
 **Scope:** capture from safe indexing — like `?=` — fires **only inside functions that return a `?T` result** (see *Safe Indexing*, form 3). Capture from `/` `%` and from option operands applies in all functions.
 
 **Existing variables keep their type:** capture only applies to a target **first declared by that statement**. If the target already exists (`v = arr[i]` after `v i64 = 0`, or `d = x - 1` after `d = 0`), the compiler does **not** change its type in place — it reports an error asking you to pick a semantics explicitly (add an `#{overflow=...}` annotation, use `?=` / a match, or declare `?T`).

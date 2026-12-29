@@ -249,6 +249,72 @@ hashmap-str-tmpl.get = (key str) (result ?v) {
 
 If a function returns an unexpected zero value (e.g. `found` should be `true` but is `false`, or `result` should have a value but is `nil`), check that **every path that should return a non-zero value** explicitly assigns the out parameter inside the body. The compiler does not infer intent — it only zero-fills unassigned out parameters. See the debugging hint in `.agents/skills/nolang-debug/SKILL.md`.
 
+## Consume options and arithmetic inline, no single-use helper
+
+Consume **every** fallible expression (safe indexing `v[i]`, integer arithmetic `+ - * / %`
+with overflow / divide-by-zero, `?T` calls) **at the use site** — do not wrap a single
+unwrap in an external helper (`get` / `ADD` / `div-checked` / `div-or-zero` etc.):
+
+| Form | `nil` | `err` | Result type |
+| --- | --- | --- | --- |
+| `a ?= b` | propagate | propagate | plain `T` (needs `?T` result param or block match) |
+| `a ?= b ? c` | `c` into `a` | propagate | plain `T` |
+| `a = b ?? c` | `c` | `c` | plain `T` |
+| `a = b: { ok -> it  -> c }` | `c` | `c` | plain `T` (inline match when fallback needs more statements) |
+
+```no
+; ✅ Inline — safe indexing
+v ?= G[i]
+v = G[i] ?? 0
+
+; ✅ Inline — arithmetic (propagate / inline match / capture then ??)
+t ?= a + b
+t = a / b: {
+    ok -> it
+
+    -> 0
+}
+x = a / b
+t = x ?? 0
+```
+
+```no
+#{fmt-skip}
+; ❌ Anti-pattern: external helper + `-> 0` swallows the out-of-range err
+get = (i i64) (v i64) {
+    k = G[i]
+    v = k: {
+        ok -> it
+
+        -> 0
+    }
+}
+
+; ❌ Same anti-pattern for arithmetic: a call boundary plus swallowed overflow
+ADD = (a i64, b i64) (out i64) {
+    {
+        t ?= a + b
+    }: {
+        err -> out = 0
+
+        -> out = t
+    }
+}
+```
+
+- **Performance:** an external helper adds a call, borrowed result-slot writeback and option
+  pack/unpack on every invocation; `?=` / `?` / `??` and inline match lower in place.
+- **Safety:** `-> 0` conflates a real `0` with a failure, hiding `err` from the call site.
+- `?` fills only `nil`; `??` fills both `nil` and `err`. Safe-index out-of-range is `err`, so
+  falling back on out-of-range requires `??` or an inline match (`v ?= G[i] ? 0` still propagates).
+- **Arithmetic is target-typed:** `v = a / b ?? 0` and `v ?= a / b ? 5` fail with `c0nlc003`
+  (a plain target makes the arithmetic non-option). Use `t ?= a + b`, inline match
+  `t = a / b: { ok -> it  -> 0 }`, or capture first (`x = a / b`, then `t = x ?? 0`).
+  To accept wrap/saturation use a line annotation `#{overflow=wrap|clamp0|min|max|saturate}`,
+  still inline.
+- Only keep a shared helper when the default-value policy is reused in multiple places and
+  its name and comment state explicitly why errors are swallowed.
+
 ## Markdown code blocks (`no fmt -md`)
 
 `no fmt -md` formats only the **inside** of ```` ```no ```` / ```` ```nolang ```` fences; the fence lines and all other Markdown are preserved byte for byte. A block's body is parsed as Nolang source; if it cannot be parsed the block is left untouched and its line number is reported, so formatting never mangles a file it cannot understand. (`-md` and `-fix` are mutually exclusive — `-md` only formats.)

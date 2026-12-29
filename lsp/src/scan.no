@@ -1,0 +1,322 @@
+; scan — Nolang 词法分类基础（纯函数，无跨模块可变状态）
+;
+; 关键字与内建类型对齐 src/lexer/token.go 与 src/std；供 providers.no 的
+; 文档扫描、诊断、补全与语义高亮共用。
+
+; 关键字表（对齐 src/lexer/token.go:lookupKeyword，pr 为上下文关键字不在此列）
+KEYWORDS = [
+    'if',
+    'elif',
+    'else',
+    'switch',
+    'case',
+    'default',
+    'match',
+    'for',
+    'while',
+    'in',
+    'return',
+    'rtn',
+    'break',
+    'brk',
+    'continue',
+    'ctn',
+    'true',
+    'false',
+    'nil',
+    'as',
+    'ptr',
+    'chan',
+    'use',
+    'awy',
+    'co',
+    'self',
+    'super',
+    'it',
+]
+
+; 内建类型名
+BUILTIN-TYPES = [
+    'i8',
+    'i16',
+    'i32',
+    'i64',
+    'i128',
+    'u8',
+    'u16',
+    'u32',
+    'u64',
+    'u128',
+    'int',
+    'uint',
+    'float',
+    'f32',
+    'f64',
+    'bool',
+    'str',
+    'char',
+    'byte',
+    'no',
+    'any',
+    'map',
+    'chan',
+    'ptr',
+    'fd',
+    'txt',
+    'vec',
+    'set',
+    'deque',
+    'heap',
+    'stack',
+    'queue',
+    'tree',
+    'buf',
+    'json',
+    'regexp',
+    'reader',
+    'writer',
+]
+
+; 内建函数 / 常用 std 模块名（用于补全）
+BUILTIN-NAMES = [
+    'print',
+    'eprint',
+    'exit',
+    'len',
+    'with-len',
+    'with-cap',
+    'append',
+    'push',
+    'pop',
+    'copy',
+    'slice',
+    'to-str',
+    'to-i64',
+    'to-bytes',
+    'to-lower',
+    'to-upper',
+    'trim',
+    'split',
+    'join',
+    'starts-with',
+    'ends-with',
+    'index',
+    'contains',
+    'replace',
+    'lines',
+    'bytes',
+    'read',
+    'write',
+    'open',
+    'close',
+    'now-ns',
+    'sleep',
+    'args',
+    'get-env',
+]
+
+; std 模块名（补全 use / # 导入提示）
+STD-MODULES = [
+    'arr',
+    'args',
+    'async',
+    'atomic',
+    'bigint',
+    'bool',
+    'bufio',
+    'byte',
+    'char',
+    'collection',
+    'crypto',
+    'database',
+    'dom',
+    'embed',
+    'encoding',
+    'enter',
+    'env',
+    'err',
+    'fmt',
+    'fs',
+    'global',
+    'heap',
+    'int',
+    'io',
+    'ipc',
+    'json',
+    'leave',
+    'log',
+    'magic',
+    'math',
+    'net',
+    'noml',
+    'num',
+    'number',
+    'os',
+    'path',
+    'process',
+    'regexp',
+    'sort',
+    'str',
+    'sync',
+    'task-group',
+    'time',
+    'toml',
+    'txt',
+    'uuid',
+    'vec',
+    'yaml',
+]
+
+; 常用关键字补全条目
+KEYWORD-ITEMS = [
+    'if',
+    'elif',
+    'else',
+    'match',
+    'for',
+    'while',
+    'in',
+    'switch',
+    'case',
+    'default',
+    'return',
+    'break',
+    'continue',
+    'true',
+    'false',
+    'nil',
+    'co',
+    'awy',
+    'use',
+    'as',
+    'ptr',
+    'chan',
+    'self',
+    'super',
+    'it',
+]
+
+; 字节是否为字母
+; b
+; v
+; [scan.is-alpha](#scan.is-alpha)
+is-alpha = (b i64) (v bool) {
+    v = false
+    b >= 65 && b <= 90 || b >= 97 && b <= 122 -> v = true
+}
+
+; 字节是否为数字
+; b
+; v
+; [scan.is-digit](#scan.is-digit)
+is-digit = (b i64) (v bool) {
+    v = b >= 48 && b <= 57
+}
+
+; 字节是否为标识符字符（Nolang 标识符含 '-'）
+; b
+; v
+; [scan.is-ident](#scan.is-ident)
+is-ident = (b i64) (v bool) {
+    v = false
+    is-alpha(b) || is-digit(b) || b == 95 || b == 45 -> v = true
+}
+
+; 字符串是否在列表中
+; s
+; list
+; v
+; [scan.in-list](#scan.in-list)
+in-list = (s str, list []str) (v bool) {
+    v = false
+    i <- [0..list.len()): {
+        e = list[i]
+        e: {
+            ok -> {
+                e == s -> {
+                    v = true
+                    break
+                }
+            }
+
+            nil -> _
+
+            err -> _
+        }
+    }
+}
+
+; 是否为关键字
+; s
+; v
+; [scan.is-keyword](#scan.is-keyword)
+is-keyword = (s str) (v bool) {
+    v = in-list(s, KEYWORDS)
+}
+
+; 是否为内建类型
+; s
+; v
+; [scan.is-builtin-type](#scan.is-builtin-type)
+is-builtin-type = (s str) (v bool) {
+    v = in-list(s, BUILTIN-TYPES)
+}
+
+; 是否为内建名
+; s
+; v
+; [scan.is-builtin-name](#scan.is-builtin-name)
+is-builtin-name = (s str) (v bool) {
+    v = in-list(s, BUILTIN-NAMES)
+}
+
+; 是否全大写全局名（不含小写字母）
+; s
+; v
+; [scan.is-global-name](#scan.is-global-name)
+is-global-name = (s str) (v bool) {
+    v = s.len-bytes() > 0
+    n = s.len-bytes()
+    i <- [0..n): {
+        b = doc.byte-at(s, i)
+        b >= 97 && b <= 122 -> {
+            v = false
+            break
+        }
+    }
+}
+
+; 关键字表长度
+; n
+; [scan.keyword-count](#scan.keyword-count)
+keyword-count = () (n i64) {
+    n = KEYWORDS.len()
+}
+
+; 内建类型表长度
+; n
+; [scan.builtin-type-count](#scan.builtin-type-count)
+builtin-type-count = () (n i64) {
+    n = BUILTIN-TYPES.len()
+}
+
+; 内建名表长度
+; n
+; [scan.builtin-name-count](#scan.builtin-name-count)
+builtin-name-count = () (n i64) {
+    n = BUILTIN-NAMES.len()
+}
+
+; std 模块表长度
+; n
+; [scan.std-module-count](#scan.std-module-count)
+std-module-count = () (n i64) {
+    n = STD-MODULES.len()
+}
+
+; 关键字补全表长度
+; n
+; [scan.keyword-item-count](#scan.keyword-item-count)
+keyword-item-count = () (n i64) {
+    n = KEYWORD-ITEMS.len()
+}

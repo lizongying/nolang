@@ -1,0 +1,231 @@
+; server — LSP 方法分派与会话状态
+;
+; 对齐 Go 版 src/lsp/server.go 的全部方法集合；各 provider 的实现集中在 providers.no。
+
+LSP-NAME = 'nolang-lsp'
+LSP-VERSION = '0.1.0'
+LSP-PROTOCOL = '3.17'
+
+srv-state {
+    shutdown bool
+    inited bool
+    exited bool
+}
+
+SS srv-state
+
+; semantic tokens legend（对齐 Go 版 semantic.go）
+; out
+; [server.semantic-legend](#server.semantic-legend)
+semantic-legend = () (out str) {
+    types []str = []
+    types.push('namespace')
+    types.push('type')
+    types.push('class')
+    types.push('enum')
+    types.push('interface')
+    types.push('struct')
+    types.push('typeParameter')
+    types.push('parameter')
+    types.push('variable')
+    types.push('property')
+    types.push('enumMember')
+    types.push('event')
+    types.push('function')
+    types.push('method')
+    types.push('macro')
+    types.push('keyword')
+    types.push('modifier')
+    types.push('comment')
+    types.push('string')
+    types.push('number')
+    types.push('regexp')
+    types.push('operator')
+    mods []str = []
+    mods.push('declaration')
+    mods.push('definition')
+    mods.push('readonly')
+    mods.push('static')
+    mods.push('deprecated')
+    mods.push('abstract')
+    mods.push('async')
+    mods.push('modification')
+    mods.push('documentation')
+    mods.push('defaultLibrary')
+    parts []str = []
+    parts.push(jsono.pair('tokenTypes', jsono.jstr-arr(types)))
+    parts.push(jsono.pair('tokenModifiers', jsono.jstr-arr(mods)))
+    out = jsono.jobj(parts)
+}
+
+; initialize 的 capabilities
+; out
+; [server.capabilities](#server.capabilities)
+capabilities = () (out str) {
+    sync []str = []
+    sync.push(jsono.pair-bool('openClose', true))
+    sync.push(jsono.pair-i64('change', 1))
+    sync.push(jsono.pair-bool('willSave', true))
+    sync.push(jsono.pair-bool('willSaveWaitUntil', true))
+    save []str = []
+    save.push(jsono.pair-bool('includeText', true))
+    sync.push(jsono.pair('save', jsono.jobj(save)))
+    comp []str = []
+    comp.push(jsono.pair-bool('resolveProvider', true))
+    comp.push(jsono.pair('triggerCharacters', jsono.jstr-arr([
+        '.',
+        ':',
+        '=',
+        '@',
+        '/',
+    ])))
+    sig []str = []
+    sig.push(jsono.pair('triggerCharacters', jsono.jstr-arr([
+        '(',
+        ',',
+    ])))
+    st []str = []
+    st.push(jsono.pair('legend', semantic-legend()))
+    st.push(jsono.pair-bool('full', true))
+    parts []str = []
+    parts.push(jsono.pair('textDocumentSync', jsono.jobj(sync)))
+    parts.push(jsono.pair('completionProvider', jsono.jobj(comp)))
+    parts.push(jsono.pair('signatureHelpProvider', jsono.jobj(sig)))
+    parts.push(jsono.pair-bool('hoverProvider', true))
+    parts.push(jsono.pair-bool('definitionProvider', true))
+    parts.push(jsono.pair-bool('referencesProvider', true))
+    parts.push(jsono.pair-bool('documentHighlightProvider', true))
+    parts.push(jsono.pair-bool('documentSymbolProvider', true))
+    parts.push(jsono.pair-bool('codeActionProvider', true))
+    parts.push(jsono.pair-bool('documentFormattingProvider', true))
+    parts.push(jsono.pair-bool('renameProvider', true))
+    parts.push(jsono.pair-bool('foldingRangeProvider', true))
+    parts.push(jsono.pair('semanticTokensProvider', jsono.jobj(st)))
+    parts.push(jsono.pair-bool('workspaceSymbolProvider', true))
+    out = jsono.jobj(parts)
+}
+
+; initialize 结果
+; out
+; [server.init-result](#server.init-result)
+init-result = () (out str) {
+    info []str = []
+    info.push(jsono.pair('name', jsono.jqs(LSP-NAME)))
+    info.push(jsono.pair('version', jsono.jqs(LSP-VERSION)))
+    parts []str = []
+    parts.push(jsono.pair('capabilities', capabilities()))
+    parts.push(jsono.pair('serverInfo', jsono.jobj(info)))
+    out = jsono.jobj(parts)
+}
+
+; 发布诊断通知
+; uri
+; diags: 已序列化的诊断数组
+; [server.publish-diags](#server.publish-diags)
+publish-diags = (uri str, diags str) {
+    parts []str = []
+    parts.push(jsono.pair('uri', jsono.jqs(uri)))
+    parts.push(jsono.pair('diagnostics', diags))
+    _ = rpc.send-notify('textDocument/publishDiagnostics', jsono.jobj(parts))
+}
+
+; 分发一条消息
+; body: JSON 正文
+; [server.dispatch](#server.dispatch)
+dispatch = (body str) {
+    root = jsonp.skip-ws(body, 0)
+    method = jsonp.member-str(body, root, 'method')
+    id-raw = jsonp.member-raw(body, root, 'id')
+    a, b = jsonp.find-member(body, root, 'params')
+    params = ''
+    a >= 0 -> params = doc.bslice(body, a, b)
+    is-notify = id-raw.len-bytes() == 0
+
+    method == 'initialize' -> {
+        SS.inited = true
+        SS.shutdown = false
+        SS.exited = false
+        is-notify: {
+            false -> _ = rpc.send-resp(id-raw, init-result())
+
+            true -> _
+        }
+        return
+    }
+    method == 'shutdown' -> {
+        SS.shutdown = true
+        is-notify: {
+            false -> _ = rpc.send-resp(id-raw, 'null')
+
+            true -> _
+        }
+        return
+    }
+    method == 'exit' -> {
+        SS.exited = true
+        return
+    }
+    method == 'textDocument/didOpen' -> {
+        p = jsonp.skip-ws(params, 0)
+        uri = jsonp.field-str(params, p, 'textDocument', 'uri')
+        text = jsonp.field-str(params, p, 'textDocument', 'text')
+        ver = jsonp.field-int(params, p, 'textDocument', 'version', 1)
+        doc.set(uri, text, ver)
+        diags = providers.diagnostics(uri, text)
+        publish-diags(uri, diags)
+        return
+    }
+    method == 'textDocument/didChange' -> {
+        p = jsonp.skip-ws(params, 0)
+        uri = jsonp.field-str(params, p, 'textDocument', 'uri')
+        ver = jsonp.field-int(params, p, 'textDocument', 'version', 1)
+        a2, b2 = jsonp.find-member(params, p, 'contentChanges')
+        a2 >= 0 -> {
+            ca, cb = jsonp.arr-nth(params, a2, 0)
+            ca >= 0 -> {
+                text = jsonp.member-str(params, ca, 'text')
+                doc.set(uri, text, ver)
+            }
+        }
+        diags = providers.diagnostics(uri, doc.get(uri))
+        publish-diags(uri, diags)
+        return
+    }
+    method == 'textDocument/didClose' -> {
+        p = jsonp.skip-ws(params, 0)
+        uri = jsonp.field-str(params, p, 'textDocument', 'uri')
+        doc.close(uri)
+        publish-diags(uri, '[]')
+        return
+    }
+    method == 'textDocument/willSave' -> return
+    method == 'workspace/didChangeConfiguration' -> return
+    method == 'workspace/didChangeWatchedFiles' -> return
+    method == '$/cancelRequest' -> return
+    method == 'textDocument/didSave' -> return
+
+    result = providers.handle(method, params)
+    is-notify: {
+        false -> _ = rpc.send-resp(id-raw, result)
+
+        true -> _
+    }
+}
+
+; stdio 主循环
+; code
+; [server.serve](#server.serve)
+serve = () (code i64) {
+    code = 0
+    !! {
+        body, ok = rpc.read-frame()
+        ok: {
+            false -> break
+
+            true -> {
+                dispatch(body)
+                SS.exited -> break
+            }
+        }
+    }
+}

@@ -1,0 +1,17 @@
+{
+  name: 'lsp'
+  description: 'Nolang 版本的 Language Server Protocol 实现（JSON-RPC 2.0 over stdio）'
+  keywords: ['nolang', 'lsp', 'language-server', 'editor']
+  author: 'lizongying'
+  email: 'lizongying@msn.com'
+  organization: 'nolang'
+  repository: 'https://github.com/lizongying/nolang'
+  homepage: 'https://lizongying.github.io/nolang'
+  license: 'Apache-2.0'
+  dependencies: []
+  compiler: {
+    version: 'v0.4.70'
+  }
+  ignore: []
+  category: 'developer tools'
+}

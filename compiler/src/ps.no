@@ -1496,7 +1496,10 @@ ps-apply-overflow = (t ast, idx i64, mode str) {
 
             k == asp.K-FUNCTION-DEFINITION -> ast.set-slot(t, idx, 4, sid)
 
-            k == asp.K-EXPRESSION-STATEMENT -> ast.set-slot(t, idx, 0, sid)
+            k == asp.K-EXPRESSION-STATEMENT -> {
+                ast.set-slot(t, idx, 0, sid); 兼容 xmicjezl（可能被 timeout 预渲染覆盖）
+                ast.set-slot(t, idx, 1, sid); 稳定副本（ck 的 overflow 模式读取）
+            }
 
             k == asp.K-RETURN-STATEMENT -> ast.set-slot(t, idx, 0, sid)
         }
@@ -8710,6 +8713,46 @@ ps-co-emit = (t ast, p psst, ce i64, pre []i64) (r i64) {
     rt = ast.kid-at(t, d.kid0 + 1)
     op = ast.str-at(t, d.s0); Operator（'?' / '??'）
 
+    ; 合成结果型别登记（供后续 `x = __co_out_N` 的识别符传播）：左值型别从
+    ; 解析期表取（识别符 / 裸名调用）；`?` 保留 ?T，`??` 剥一层 `?`。
+    lty = ''
+    ld = ast.nd-at(t, lf)
+    ld.kind == asp.K-IDENTIFIER -> lty = ps-var-type(p, ast.str-at(t, ld.s0))
+    ld.kind == asp.K-CALL-EXPRESSION -> lty = ps-call-ret-str(t, p, lf)
+    lty == '' -> {
+        rd = ast.nd-at(t, rt)
+        {
+            rd.kind == asp.K-INTEGER-LITERAL -> lty = 'i64'
+            rd.kind == asp.K-FLOAT-LITERAL -> lty = 'f64'
+            rd.kind == asp.K-STRING-LITERAL -> lty = 'str'
+            rd.kind == asp.K-BOOLEAN-LITERAL -> lty = 'bool'
+            rd.kind == asp.K-CHAR-LITERAL -> lty = 'char'
+            rd.kind == asp.K-SLICE-LITERAL -> lty = '[]' - ps-elem-type-of(t, rt)
+            rd.kind == asp.K-ARRAY-LITERAL -> lty = '[]' - ps-elem-type-of(t, rt)
+            -> {
+            }
+        }
+        op == '?' && lty != '' -> lty = '?' - lty
+    }
+    lty != '' -> {
+        ps-set-var-type(p, subj-name, lty)
+        out-ty = lty
+        op == '??' -> {
+            oish = ps-elem-shape(lty)
+            oish == 1 -> {
+                ov = lty.slice-bytes(1, lty.len-bytes()).to-str()
+                ostr = ''
+                ov: {
+                    ok -> ostr = it
+
+                    -> _
+                }
+                ostr != '' -> out-ty = ostr
+            }
+        }
+        ps-set-var-type(p, out-name, out-ty)
+    }
+
     ; __co_N = <left>
     pre.push(ps-d9-let(t, subj-name, 0, lf, 1, 0, 0, ''))
     subj-id = ps-mk-ident(t, subj-name)
@@ -8722,9 +8765,9 @@ ps-co-emit = (t ast, p psst, ce i64, pre []i64) (r i64) {
         skips []i64 = with-cap(2)
         dots []i64 = with-cap(2)
 
-        conds.push('ok')
-        wild.push(0)
-        dots.push(0)
+        conds.push('')
+        wild.push(1)
+        dots.push(1)
         skips.push(0)
         ib []i64 = with-cap(1)
         ib.push(ps-d9-expr-stmt(t, ps-mk-ident(t, 'it')))
@@ -8753,9 +8796,9 @@ ps-co-emit = (t ast, p psst, ce i64, pre []i64) (r i64) {
         skips []i64 = with-cap(3)
         dots []i64 = with-cap(3)
 
-        conds.push('ok')
-        wild.push(0)
-        dots.push(0)
+        conds.push('')
+        wild.push(1)
+        dots.push(1)
         skips.push(1)
         ob []i64 = with-cap(1)
         ob.push(ps-d9-expr-stmt(t, ps-d9-assign(t, ps-mk-ident(t, out-name), ps-mk-ident(t, subj-name))))
@@ -8815,6 +8858,43 @@ ps-co-walk = (t ast, p psst, node i64, pre []i64) {
 ; pre: 前置语句容器（按出现顺序）
 ps-co-expand = (t ast, p psst, stmt i64, pre []i64) {
     ps-co-walk(t, p, stmt, pre)
+
+    ; `x = f() ? 0`：值位直套 coalesce 的 let，在降糖后补推断型别
+    ;   （Go lowering 展开后把 __co_out_N 的 ?T 写进语义表，后续 let 因此带 type）。
+    stmt > 0 -> {
+        d = ast.nd-at(t, stmt)
+        d.kind == asp.K-LET-STATEMENT -> {
+            tyk = ast.kid-at(t, d.kid0)
+            tyk <= 0 -> {
+                vk = ck-kid-at-ord(t, d, 1)
+                vk > 0 && ast.kind-at(t, vk) == asp.K-IDENTIFIER -> {
+                    vd = ast.nd-at(t, vk)
+                    vn = ast.str-at(t, vd.s0)
+                    vn.starts-with('__co_out_') -> {
+                        vty = ps-var-type(p, vn)
+                        vty != '' -> {
+                            tn = ps-pr-type-node(t, vty)
+                            ps-mark-inferred(t, tn)
+                            ast.set-kid(t, stmt, 0, tn)
+                            nm-let = ast.str-at(t, d.s0)
+                            ps-set-var-type(p, nm-let, vty)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+; 第 ord 个子节点（ps 内局部辅助，避免内联 `kid0 + ord` 被推断成 ?i64）。
+; t: 輸入
+; d: 節點結構
+; ord: 序號
+; r: 子節點索引
+ck-kid-at-ord = (t ast, d nd, ord i64) (r i64) {
+    #{overflow=wrap}
+    pos = d.kid0 + ord
+    r = ast.kid-at(t, pos)
 }
 
 ; ── `pr` 降糖（镜像 Go parser expandProcessGroup / expandOneProcess）─────────
@@ -16197,7 +16277,7 @@ ps-ovf-decl-sm = (t ast, p psst, fn str, sm i64) {
     d = ast.nd-at(t, sm)
     j = 0
     (j < d.hcount) {
-        b = ast.aux-at(t, d.hbase + 13 * j + 11)
+        b = ast.aux-at(t, d.hbase + 14 * j + 11)
         b > 0 -> ps-ovf-decl-blk(t, p, fn, b)
 
         j = ix.inc(j)
@@ -16695,7 +16775,7 @@ ps-ovf-sm = (t ast, p psst, fn str, sm i64, ln i64, out []str) {
     mt = ps-ovf-matched-ty(t, p, fn, sm)
     j = 0
     (j < d.hcount) {
-        hb = d.hbase + 13 * j
+        hb = d.hbase + 14 * j
         ps-ovf-arm-bind(t, p, fn, hb, mt)
         cnd = ast.aux-at(t, hb + 10)
         bod = ast.aux-at(t, hb + 11)

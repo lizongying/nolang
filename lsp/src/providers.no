@@ -1,0 +1,1955 @@
+; providers — Nolang 文档索引与全部 LSP provider
+;
+; 编辑期语言服务以「单次 O(n) 词法/结构扫描」为底座：源码常有语法错误，
+; 轻量扫描比完整 parser 更稳，也能覆盖全部 provider。索引随文档变更重扫，
+; 不保留跨模块可变状态（全部收在 PI 结构体内，仅本模块访问）。
+
+TK-IDENT = 1
+TK-KEYWORD = 2
+TK-STR = 3
+TK-NUM = 4
+TK-COMMENT = 5
+TK-OP = 6
+TK-ANNOT = 7
+TK-CHAR = 8
+
+SK-FUNCTION = 12
+SK-METHOD = 5
+SK-STRUCT = 22
+SK-ENUM = 10
+SK-CONSTANT = 21
+SK-VARIABLE = 6
+SK-FIELD = 8
+SK-MODULE = 9
+SK-PARAMETER = 7
+
+CK-FUNCTION = 3
+CK-METHOD = 2
+CK-STRUCT = 22
+CK-ENUM = 13
+CK-CONSTANT = 21
+CK-VARIABLE = 6
+CK-FIELD = 5
+CK-KEYWORD = 14
+CK-MODULE = 9
+CK-TEXT = 1
+
+; 补全候选表（本模块常量，避免跨模块读切片的长度/元素陷阱）
+COMP-KEYWORDS = [
+    'if',
+    'elif',
+    'else',
+    'match',
+    'for',
+    'while',
+    'in',
+    'switch',
+    'case',
+    'default',
+    'return',
+    'break',
+    'continue',
+    'true',
+    'false',
+    'nil',
+    'co',
+    'awy',
+    'use',
+    'as',
+    'ptr',
+    'chan',
+    'self',
+    'super',
+    'it',
+]
+COMP-TYPES = [
+    'i8',
+    'i16',
+    'i32',
+    'i64',
+    'i128',
+    'u8',
+    'u16',
+    'u32',
+    'u64',
+    'u128',
+    'int',
+    'uint',
+    'float',
+    'f32',
+    'f64',
+    'bool',
+    'str',
+    'char',
+    'byte',
+    'no',
+    'any',
+    'map',
+    'chan',
+    'ptr',
+    'fd',
+    'txt',
+    'vec',
+    'set',
+    'deque',
+    'heap',
+    'stack',
+    'queue',
+    'tree',
+    'buf',
+    'json',
+    'regexp',
+    'reader',
+    'writer',
+]
+COMP-NAMES = [
+    'print',
+    'eprint',
+    'exit',
+    'len',
+    'with-len',
+    'with-cap',
+    'append',
+    'push',
+    'pop',
+    'copy',
+    'slice',
+    'to-str',
+    'to-i64',
+    'to-bytes',
+    'to-lower',
+    'to-upper',
+    'trim',
+    'split',
+    'join',
+    'starts-with',
+    'ends-with',
+    'index',
+    'contains',
+    'replace',
+    'lines',
+    'bytes',
+    'read',
+    'write',
+    'open',
+    'close',
+    'now-ns',
+    'sleep',
+    'args',
+    'get-env',
+]
+COMP-MODULES = [
+    'arr',
+    'args',
+    'async',
+    'atomic',
+    'bigint',
+    'bool',
+    'bufio',
+    'byte',
+    'char',
+    'collection',
+    'crypto',
+    'database',
+    'dom',
+    'embed',
+    'encoding',
+    'enter',
+    'env',
+    'err',
+    'fmt',
+    'fs',
+    'global',
+    'heap',
+    'int',
+    'io',
+    'ipc',
+    'json',
+    'leave',
+    'log',
+    'magic',
+    'math',
+    'net',
+    'noml',
+    'num',
+    'number',
+    'os',
+    'path',
+    'process',
+    'regexp',
+    'sort',
+    'str',
+    'sync',
+    'task-group',
+    'time',
+    'toml',
+    'txt',
+    'uuid',
+    'vec',
+    'yaml',
+]
+
+prov-index {
+    uri str
+    text str
+    tk-kind []i64
+    tk-text []str
+    tk-beg []i64
+    tk-end []i64
+    tk-line []i64
+    tk-col []i64
+    sym-name []str
+    sym-kind []i64
+    sym-beg []i64
+    sym-end []i64
+    sym-line []i64
+    sym-col []i64
+    sym-doc []str
+    ref-name []str
+    ref-beg []i64
+    ref-end []i64
+    ref-line []i64
+    ref-col []i64
+    err-msg []str
+    err-line []i64
+    err-col []i64
+    err-code []str
+}
+
+PI prov-index
+
+; 收集紧邻的文档注释
+doc-comments {
+    parts []str
+}
+
+DC doc-comments
+
+; 加一个 token
+; kind
+; text
+; beg
+; end
+; line
+; col
+; [prov.add-token](#prov.add-token)
+add-token = (kind i64, text str, beg i64, end i64, line i64, col i64) {
+    PI.tk-kind.push(kind)
+    PI.tk-text.push(text)
+    PI.tk-beg.push(beg)
+    PI.tk-end.push(end)
+    PI.tk-line.push(line)
+    PI.tk-col.push(col)
+}
+
+; 加一个符号，返回下标
+; name
+; kind
+; beg
+; end
+; line
+; col
+; d
+; idx
+; [prov.add-symbol](#prov.add-symbol)
+add-symbol = (name str, kind i64, beg i64, end i64, line i64, col i64, d str) (idx i64) {
+    idx = PI.sym-name.len()
+    PI.sym-name.push(name)
+    PI.sym-kind.push(kind)
+    PI.sym-beg.push(beg)
+    PI.sym-end.push(end)
+    PI.sym-line.push(line)
+    PI.sym-col.push(col)
+    PI.sym-doc.push(d)
+}
+
+; 加一个引用
+; name
+; beg
+; end
+; line
+; col
+; [prov.add-ref](#prov.add-ref)
+add-ref = (name str, beg i64, end i64, line i64, col i64) {
+    PI.ref-name.push(name)
+    PI.ref-beg.push(beg)
+    PI.ref-end.push(end)
+    PI.ref-line.push(line)
+    PI.ref-col.push(col)
+}
+
+; 加一条诊断
+; msg
+; line
+; col
+; code
+; [prov.add-error](#prov.add-error)
+add-error = (msg str, line i64, col i64, code str) {
+    PI.err-msg.push(msg)
+    PI.err-line.push(line)
+    PI.err-col.push(col)
+    PI.err-code.push(code)
+}
+
+; 收集当前 pending 文档注释
+; [prov.take-doc](#prov.take-doc)
+take-doc = () (d str) {
+    d = DC.parts.join('\n')
+    DC.parts = []
+}
+
+; 向后跳过空白，返回字节下标
+; s
+; i
+; limit
+; j
+; [prov.skip-blank](#prov.skip-blank)
+skip-blank = (s str, i i64, limit i64) (j i64) {
+    j = i
+    !! {
+        j >= limit -> break
+        b = doc.byte-at(s, j)
+        b != 32 && b != 9 -> break
+        j = jsonp.add(j, 1)
+    }
+}
+
+; 取标识符在文本中的结束下标
+; s
+; i
+; limit
+; e
+; [prov.ident-end](#prov.ident-end)
+ident-end = (s str, i i64, limit i64) (e i64) {
+    e = i
+    !! {
+        e >= limit -> break
+        scan.is-ident(doc.byte-at(s, e)): {
+            false -> break
+
+            true -> e = jsonp.add(e, 1)
+        }
+    }
+}
+
+; 记录一个标识符：判定定义或引用
+; word
+; beg
+; end
+; line
+; col
+; line-beg
+; line-end
+; indent
+; last-sym: 输出，若产生新符号则为其下标，否则 -1
+; [prov.record-ident](#prov.record-ident)
+record-ident = (word str, beg i64, end i64, line i64, col i64, line-beg i64, line-end i64, indent i64) (last-sym i64) {
+    last-sym = -1
+    scan.is-keyword(word) -> return
+    j = skip-blank(PI.text, end, line-end)
+    b = doc.byte-at(PI.text, j)
+    d = take-doc()
+
+    ; 函数定义：name = (
+    b == 61 -> {
+        k = skip-blank(PI.text, jsonp.add(j, 1), line-end)
+        is-fn = doc.byte-at(PI.text, k) == 40
+        kind = SK-VARIABLE
+        is-fn -> kind = SK-FUNCTION
+        scan.is-global-name(word) -> kind = SK-CONSTANT
+        is-fn -> kind = SK-FUNCTION
+        last-sym = add-symbol(word, kind, beg, end, line, col, d)
+        return
+    }
+
+    ; struct / enum 定义：顶层 name {
+    b == 123 && indent == 0 -> {
+        last-sym = add-symbol(word, SK-STRUCT, beg, end, line, col, d)
+        return
+    }
+
+    ; 方法定义：Type.method = (
+    b == 46 -> {
+        m = skip-blank(PI.text, jsonp.add(j, 1), line-end)
+        me = ident-end(PI.text, m, line-end)
+        me > m -> {
+            k = skip-blank(PI.text, me, line-end)
+            k2 = doc.byte-at(PI.text, k)
+            k2 == 61 -> {
+                k3 = skip-blank(PI.text, jsonp.add(k, 1), line-end)
+                doc.byte-at(PI.text, k3) == 40 -> {
+                    full = word - '.' - doc.bslice(PI.text, m, me)
+                    last-sym = add-symbol(full, SK-METHOD, beg, me, line, col, d)
+                    return
+                }
+            }
+        }
+    }
+
+    add-ref(word, beg, end, line, col)
+}
+
+; 重新扫描指定文档
+; uri
+; text
+; [prov.ensure-index](#prov.ensure-index)
+ensure-index = (uri str, text str) {
+    PI.uri == uri && PI.text == text -> return
+    PI.uri = uri
+    PI.text = text
+    PI.tk-kind = []
+    PI.tk-text = []
+    PI.tk-beg = []
+    PI.tk-end = []
+    PI.tk-line = []
+    PI.tk-col = []
+    PI.sym-name = []
+    PI.sym-kind = []
+    PI.sym-beg = []
+    PI.sym-end = []
+    PI.sym-line = []
+    PI.sym-col = []
+    PI.sym-doc = []
+    PI.ref-name = []
+    PI.ref-beg = []
+    PI.ref-end = []
+    PI.ref-line = []
+    PI.ref-col = []
+    PI.err-msg = []
+    PI.err-line = []
+    PI.err-col = []
+    PI.err-code = []
+    DC.parts = []
+
+    n = text.len-bytes()
+    line = 0
+    line-beg = 0
+    in-block = false
+    brace []i64 = []
+
+    !! {
+        line-beg > n -> break
+        line-end = line-beg
+        !! {
+            line-end >= n -> break
+            doc.byte-at(text, line-end) == 10 -> break
+            line-end = jsonp.add(line-end, 1)
+        }
+        j = line-beg
+        col = 0
+        indent = 0
+        line-has-code = false
+        last-sym = -1
+        only-comment = true
+
+        !! {
+            j >= line-end -> break
+            b = doc.byte-at(text, j)
+
+            in-block: {
+                true -> {
+                    block-over = false
+                    b == 59 && jsonp.add(j, 1) < line-end -> {
+                        doc.byte-at(text, jsonp.add(j, 1)) == 59 -> {
+                            block-over = true
+                            add-token(TK-COMMENT, ';;', j, jsonp.add(j, 2), line, col)
+                            col = jsonp.add(col, 2)
+                            j = jsonp.add(j, 2)
+                        }
+                    }
+                    block-over: {
+                        true -> in-block = false
+
+                        false -> {
+                            step = doc.utf8-step(b)
+                            col = jsonp.add(col, doc.utf16-width(b))
+                            j = jsonp.add(j, step)
+                        }
+                    }
+                    ->
+                }
+
+                false -> {
+                    ; 注释：; 行注释，;; 块注释
+                    b == 59 -> {
+                        cend = line-end
+                        bstart = j
+                        bcol = col
+                        b == 59 && jsonp.add(j, 1) < line-end -> {
+                            doc.byte-at(text, jsonp.add(j, 1)) == 59 -> {
+                                in-block = true
+                                bstart = jsonp.add(j, 2)
+                                bcol = jsonp.add(col, 2)
+                            }
+                        }
+                        ct = doc.bslice(text, bstart, line-end)
+                        add-token(TK-COMMENT, ct, bstart, line-end, line, bcol)
+                        col = jsonp.add(col, doc.utf16-len(ct))
+                        j = line-end
+                        line-has-code: {
+                            false -> {
+                                clean = ct.trim()
+                                clean.len-bytes() > 0 -> DC.parts.push(clean)
+                            }
+
+                            true -> DC.parts = []
+                        }
+                        ->
+                    }
+
+                    ; 注解 #{...}
+                    b == 35 && doc.byte-at(text, jsonp.add(j, 1)) == 123 -> {
+                        k = jsonp.add(j, 2)
+                        !! {
+                            k >= line-end -> break
+                            doc.byte-at(text, k) == 125 -> break
+                            k = jsonp.add(k, 1)
+                        }
+                        ke = k
+                        ke < line-end -> ke = jsonp.add(ke, 1)
+                        at = doc.bslice(text, j, ke)
+                        add-token(TK-ANNOT, at, j, ke, line, col)
+                        col = jsonp.add(col, doc.utf16-len(at))
+                        j = ke
+                        line-has-code = true
+                        only-comment = false
+                        ->
+                    }
+
+                    ; 字符串 '...'
+                    b == 39 -> {
+                        k = jsonp.add(j, 1)
+                        closed = false
+                        !! {
+                            k >= line-end -> break
+                            c = doc.byte-at(text, k)
+                            c == 92 -> {
+                                k = jsonp.add(k, 2)
+                                ->
+                            }
+                            c == 39 -> {
+                                closed = true
+                                k = jsonp.add(k, 1)
+                                break
+                            }
+                            k = jsonp.add(k, 1)
+                        }
+                        closed: {
+                            false -> add-error('未闭合的字符串字面量', line, col, 'str-unclosed')
+
+                            true -> _
+                        }
+                        st = doc.bslice(text, j, k)
+                        add-token(TK-STR, st, j, k, line, col)
+                        col = jsonp.add(col, doc.utf16-len(st))
+                        j = k
+                        line-has-code = true
+                        only-comment = false
+                        ->
+                    }
+
+                    ; char "..."
+                    b == 34 -> {
+                        k = jsonp.add(j, 1)
+                        closed = false
+                        !! {
+                            k >= line-end -> break
+                            c = doc.byte-at(text, k)
+                            c == 92 -> {
+                                k = jsonp.add(k, 2)
+                                ->
+                            }
+                            c == 34 -> {
+                                closed = true
+                                k = jsonp.add(k, 1)
+                                break
+                            }
+                            k = jsonp.add(k, 1)
+                        }
+                        closed: {
+                            false -> add-error('未闭合的字符字面量', line, col, 'char-unclosed')
+
+                            true -> _
+                        }
+                        st = doc.bslice(text, j, k)
+                        add-token(TK-CHAR, st, j, k, line, col)
+                        col = jsonp.add(col, doc.utf16-len(st))
+                        j = k
+                        line-has-code = true
+                        only-comment = false
+                        ->
+                    }
+
+                    ; 数字
+                    scan.is-digit(b) -> {
+                        k = j
+                        !! {
+                            k >= line-end -> break
+                            c = doc.byte-at(text, k)
+                            {
+                                scan.is-digit(c) || c == 46 -> k = jsonp.add(k, 1)
+
+                                -> break
+                            }
+                        }
+                        st = doc.bslice(text, j, k)
+                        add-token(TK-NUM, st, j, k, line, col)
+                        col = jsonp.add(col, doc.utf16-len(st))
+                        j = k
+                        line-has-code = true
+                        only-comment = false
+                        ->
+                    }
+
+                    ; 标识符 / 关键字
+                    scan.is-alpha(b) || b == 95 -> {
+                        k = ident-end(text, j, line-end)
+                        word = doc.bslice(text, j, k)
+                        kind = TK-IDENT
+                        scan.is-keyword(word) -> kind = TK-KEYWORD
+                        add-token(kind, word, j, k, line, col)
+                        kind == TK-IDENT -> {
+                            last-sym = record-ident(word, j, k, line, col, line-beg, line-end, indent)
+                        }
+                        col = jsonp.add(col, doc.utf16-len(word))
+                        j = k
+                        line-has-code = true
+                        only-comment = false
+                        ->
+                    }
+
+                    ; 花括号栈：记录块结束行
+                    b == 123 -> {
+                        brace.push(last-sym)
+                        last-sym = -1
+                        add-token(TK-OP, '{', j, jsonp.add(j, 1), line, col)
+                        col = jsonp.add(col, 1)
+                        j = jsonp.add(j, 1)
+                        line-has-code = true
+                        only-comment = false
+                        ->
+                    }
+
+                    b == 125 -> {
+                        si = -1
+                        brace.len() > 0 -> {
+                            pop = brace.pop()
+                            pop: {
+                                ok -> si = it
+
+                                nil -> _
+
+                                err -> _
+                            }
+                        }
+                        si >= 0 -> {
+                            PI.sym-end[si] = line
+                        }
+                        add-token(TK-OP, '}', j, jsonp.add(j, 1), line, col)
+                        col = jsonp.add(col, 1)
+                        j = jsonp.add(j, 1)
+                        line-has-code = true
+                        only-comment = false
+                        ->
+                    }
+
+                    ; 其他运算符 / 标点
+                    -> {
+                        st = doc.bslice(text, j, jsonp.add(j, 1))
+                        add-token(TK-OP, st, j, jsonp.add(j, 1), line, col)
+                        col = jsonp.add(col, 1)
+                        j = jsonp.add(j, 1)
+                        line-has-code = true
+                        only-comment = false
+                    }
+                }
+            }
+            ->
+        }
+        line-has-code: {
+            true -> DC.parts = []
+
+            false -> _
+        }
+        line = jsonp.add(line, 1)
+        line-beg = jsonp.add(line-end, 1)
+    }
+    brace.len() > 0 -> add-error('存在未闭合的块', 0, 0, 'brace-unclosed')
+
+    ; 末尾换行检查
+    n > 0 -> {
+        doc.byte-at(text, jsonp.sub(n, 1)) != 10 -> {
+            add-error('文件末尾缺少换行', line, 0, 'eof-newline')
+        }
+    }
+}
+
+; 生成诊断 JSON 数组
+; uri
+; text
+; out
+; [prov.diagnostics](#prov.diagnostics)
+diagnostics = (uri str, text str) (out str) {
+    ensure-index(uri, text)
+    parts []str = []
+    i <- [0..PI.err-msg.len()): {
+        m = PI.err-msg[i]
+        ln = PI.err-line[i]
+        cl = PI.err-col[i]
+        cd = PI.err-code[i]
+        m: {
+            ok -> {
+                l = 0
+                ln: {
+                    ok -> l = it
+
+                    nil -> _
+
+                    err -> _
+                }
+                c = 0
+                cl: {
+                    ok -> c = it
+
+                    nil -> _
+
+                    err -> _
+                }
+                code = ''
+                cd: {
+                    ok -> code = it
+
+                    nil -> _
+
+                    err -> _
+                }
+                d []str = []
+                d.push(jsono.pair('range', jsono.rng(l, c, l, jsonp.add(c, 1))))
+                d.push(jsono.pair-i64('severity', 1))
+                d.push(jsono.pair('code', jsono.jqs(code)))
+                d.push(jsono.pair('source', jsono.jqs('nolang-lsp')))
+                d.push(jsono.pair('message', jsono.jqs(m)))
+                parts.push(jsono.jobj(d))
+            }
+
+            nil -> _
+
+            err -> _
+        }
+    }
+    out = jsono.jarr(parts)
+}
+
+; 请求中的文档 URI
+; params
+; uri
+; [prov.req-uri](#prov.req-uri)
+req-uri = (params str) (uri str) {
+    p = jsonp.skip-ws(params, 0)
+    uri = jsonp.field-str(params, p, 'textDocument', 'uri')
+}
+
+; 请求中的行号
+; params
+; line
+; [prov.req-line](#prov.req-line)
+req-line = (params str) (line i64) {
+    p = jsonp.skip-ws(params, 0)
+    line = jsonp.field-int(params, p, 'position', 'line', 0)
+}
+
+; 请求中的 UTF-16 列
+; params
+; col
+; [prov.req-col](#prov.req-col)
+req-col = (params str) (col i64) {
+    p = jsonp.skip-ws(params, 0)
+    col = jsonp.field-int(params, p, 'position', 'character', 0)
+}
+
+; 取 URI 末段文件名
+; uri
+; name
+; [prov.uri-name](#prov.uri-name)
+uri-name = (uri str) (name str) {
+    name = uri
+    p = uri.rindex('/')
+    p >= 0 -> name = doc.bslice(uri, jsonp.add(p, 1), uri.len-bytes())
+}
+
+; 找光标下的 token 下标；未找到回 -1
+; line
+; col
+; idx
+; [prov.token-at](#prov.token-at)
+token-at = (line i64, col i64) (idx i64) {
+    idx = -1
+    i <- [0..PI.tk-kind.len()): {
+        k = PI.tk-kind[i]
+        ln = PI.tk-line[i]
+        tc = PI.tk-col[i]
+        tx = PI.tk-text[i]
+        k: {
+            ok -> {
+                l = -1
+                ln: {
+                    ok -> l = it
+
+                    nil -> _
+
+                    err -> _
+                }
+                c = -1
+                tc: {
+                    ok -> c = it
+
+                    nil -> _
+
+                    err -> _
+                }
+                t = ''
+                tx: {
+                    ok -> t = it
+
+                    nil -> _
+
+                    err -> _
+                }
+                l == line && c >= 0 && col >= c -> {
+                    span = doc.utf16-len(t)
+                    col < jsonp.add(c, span) -> {
+                        idx = i
+                        break
+                    }
+                }
+            }
+
+            nil -> _
+
+            err -> _
+        }
+    }
+}
+
+; 取 token 文本
+; i
+; v
+; [prov.token-str](#prov.token-str)
+token-str = (i i64) (v str) {
+    v = ''
+    e = PI.tk-text[i]
+    e: {
+        ok -> v = it
+
+        nil -> _
+
+        err -> _
+    }
+}
+
+; 按名字找第一个符号下标；未找到回 -1
+; name
+; idx
+; [prov.symbol-by-name](#prov.symbol-by-name)
+symbol-by-name = (name str) (idx i64) {
+    idx = -1
+    i <- [0..PI.sym-name.len()): {
+        e = PI.sym-name[i]
+        e: {
+            ok -> {
+                e == name -> {
+                    idx = i
+                    break
+                }
+            }
+
+            nil -> _
+
+            err -> _
+        }
+    }
+}
+
+; 光标下的标识符（仅 IDENT / KEYWORD）
+; line
+; col
+; word
+; idx
+; [prov.word-at](#prov.word-at)
+word-at = (line i64, col i64) (word str, idx i64) {
+    word = ''
+    idx = token-at(line, col)
+    idx < 0 -> return
+    k = PI.tk-kind[idx]
+    kind = 0
+    k: {
+        ok -> kind = it
+
+        nil -> _
+
+        err -> _
+    }
+    kind != TK-IDENT && kind != TK-KEYWORD -> {
+        idx = -1
+        return
+    }
+    word = token-str(idx)
+}
+
+; 符号的 Location JSON
+; i
+; uri
+; out
+; [prov.symbol-loc](#prov.symbol-loc)
+symbol-loc = (i i64, uri str) (out str) {
+    out = ''
+    nm = PI.sym-name[i]
+    sl = PI.sym-line[i]
+    sc = PI.sym-col[i]
+    el = PI.sym-end[i]
+    n = ''
+    l = 0
+    c = 0
+    e = 0
+    nm: {
+        ok -> n = it
+
+        nil -> _
+
+        err -> _
+    }
+    sl: {
+        ok -> l = it
+
+        nil -> _
+
+        err -> _
+    }
+    sc: {
+        ok -> c = it
+
+        nil -> _
+
+        err -> _
+    }
+    el: {
+        ok -> e = it
+
+        nil -> e = l
+
+        err -> e = l
+    }
+    out = jsono.loc(uri, l, c, l, jsonp.add(c, n.len-bytes()))
+}
+
+; hover provider
+; params
+; out: Hover JSON 或 null
+; [prov.p-hover](#prov.p-hover)
+p-hover = (params str) (out str) {
+    out = 'null'
+    uri = req-uri(params)
+    ensure-index(uri, doc.get(uri))
+    line = req-line(params)
+    col = req-col(params)
+    word, tidx = word-at(line, col)
+    word.len-bytes() == 0 -> return
+    si = symbol-by-name(word)
+    si < 0 -> return
+    nm = PI.sym-name[si]
+    dd = PI.sym-doc[si]
+    sl = PI.sym-line[si]
+    name = ''
+    d = ''
+    l = 0
+    nm: {
+        ok -> name = it
+
+        nil -> _
+
+        err -> _
+    }
+    dd: {
+        ok -> d = it
+
+        nil -> _
+
+        err -> _
+    }
+    sl: {
+        ok -> l = it
+
+        nil -> _
+
+        err -> _
+    }
+    decl = doc.line-at(PI.text, l).trim()
+    parts []str = []
+    parts.push(jsono.pair('kind', jsono.jqs('markdown')))
+    value = '```nolang\n' - decl - '\n```'
+    d.len-bytes() > 0 -> value = value - '\n\n' - d
+    parts.push(jsono.pair('value', jsono.jqs(value)))
+    r = jsono.rng(l, 0, l, decl.len-bytes())
+    res []str = []
+    res.push(jsono.pair('contents', jsono.jobj(parts)))
+    res.push(jsono.pair('range', r))
+    out = jsono.jobj(res)
+}
+
+; definition provider
+; params
+; out: Location JSON 或 null
+; [prov.p-definition](#prov.p-definition)
+p-definition = (params str) (out str) {
+    out = 'null'
+    uri = req-uri(params)
+    ensure-index(uri, doc.get(uri))
+    line = req-line(params)
+    col = req-col(params)
+    word, tidx = word-at(line, col)
+    word.len-bytes() == 0 -> return
+    si = symbol-by-name(word)
+    si < 0 -> return
+    out = symbol-loc(si, uri)
+}
+
+; references provider
+; params
+; out: Location 数组
+; [prov.p-references](#prov.p-references)
+p-references = (params str) (out str) {
+    out = '[]'
+    uri = req-uri(params)
+    ensure-index(uri, doc.get(uri))
+    line = req-line(params)
+    col = req-col(params)
+    word, tidx = word-at(line, col)
+    word.len-bytes() == 0 -> return
+    p = jsonp.skip-ws(params, 0)
+    a, b = jsonp.find-member(params, p, 'context')
+    incl = false
+    a >= 0 -> incl = jsonp.member-bool(params, a, 'includeDeclaration')
+    locs []str = []
+    incl: {
+        true -> {
+            si = symbol-by-name(word)
+            si >= 0 -> locs.push(symbol-loc(si, uri))
+        }
+
+        false -> _
+    }
+    i <- [0..PI.ref-name.len()): {
+        e = PI.ref-name[i]
+        e: {
+            ok -> {
+                e == word -> {
+                    rl = PI.ref-line[i]
+                    rc = PI.ref-col[i]
+                    rb = PI.ref-beg[i]
+                    re = PI.ref-end[i]
+                    l = 0
+                    rl: {
+                        ok -> l = it
+
+                        nil -> _
+
+                        err -> _
+                    }
+                    c = 0
+                    rc: {
+                        ok -> c = it
+
+                        nil -> _
+
+                        err -> _
+                    }
+                    bg = 0
+                    rb: {
+                        ok -> bg = it
+
+                        nil -> _
+
+                        err -> _
+                    }
+                    en = jsonp.add(bg, word.len-bytes())
+                    re: {
+                        ok -> en = it
+
+                        nil -> _
+
+                        err -> _
+                    }
+                    w16 = doc.utf16-len(doc.bslice(PI.text, bg, en))
+                    locs.push(jsono.loc(uri, l, c, l, jsonp.add(c, w16)))
+                }
+            }
+
+            nil -> _
+
+            err -> _
+        }
+    }
+    out = jsono.jarr(locs)
+}
+
+; documentHighlight provider
+; params
+; out: DocumentHighlight 数组
+; [prov.p-highlight](#prov.p-highlight)
+p-highlight = (params str) (out str) {
+    out = '[]'
+    uri = req-uri(params)
+    ensure-index(uri, doc.get(uri))
+    line = req-line(params)
+    col = req-col(params)
+    word, tidx = word-at(line, col)
+    word.len-bytes() == 0 -> return
+    items []str = []
+    si = symbol-by-name(word)
+    si >= 0 -> {
+        nm = PI.sym-name[si]
+        sl = PI.sym-line[si]
+        sc = PI.sym-col[si]
+        n = ''
+        l = 0
+        c = 0
+        nm: {
+            ok -> n = it
+
+            nil -> _
+
+            err -> _
+        }
+        sl: {
+            ok -> l = it
+
+            nil -> _
+
+            err -> _
+        }
+        sc: {
+            ok -> c = it
+
+            nil -> _
+
+            err -> _
+        }
+        one []str = []
+        one.push(jsono.pair('range', jsono.rng(l, c, l, jsonp.add(c, n.len-bytes()))))
+        one.push(jsono.pair-i64('kind', 1))
+        items.push(jsono.jobj(one))
+    }
+    i <- [0..PI.ref-name.len()): {
+        e = PI.ref-name[i]
+        e: {
+            ok -> {
+                e == word -> {
+                    rl = PI.ref-line[i]
+                    rc = PI.ref-col[i]
+                    rb = PI.ref-beg[i]
+                    re = PI.ref-end[i]
+                    l = 0
+                    rl: {
+                        ok -> l = it
+
+                        nil -> _
+
+                        err -> _
+                    }
+                    c = 0
+                    rc: {
+                        ok -> c = it
+
+                        nil -> _
+
+                        err -> _
+                    }
+                    bg = 0
+                    rb: {
+                        ok -> bg = it
+
+                        nil -> _
+
+                        err -> _
+                    }
+                    en = jsonp.add(bg, word.len-bytes())
+                    re: {
+                        ok -> en = it
+
+                        nil -> _
+
+                        err -> _
+                    }
+                    w16 = doc.utf16-len(doc.bslice(PI.text, bg, en))
+                    one []str = []
+                    one.push(jsono.pair('range', jsono.rng(l, c, l, jsonp.add(c, w16))))
+                    one.push(jsono.pair-i64('kind', 1))
+                    items.push(jsono.jobj(one))
+                }
+            }
+
+            nil -> _
+
+            err -> _
+        }
+    }
+    out = jsono.jarr(items)
+}
+
+; documentSymbol provider（对齐 Go 版：平铺 SymbolInformation 数组）
+; params
+; out
+; [prov.p-document-symbol](#prov.p-document-symbol)
+p-document-symbol = (params str) (out str) {
+    out = '[]'
+    uri = req-uri(params)
+    ensure-index(uri, doc.get(uri))
+    items []str = []
+    i <- [0..PI.sym-name.len()): {
+        e = PI.sym-name[i]
+        e: {
+            ok -> {
+                nm = PI.sym-kind[i]
+                k = SK-VARIABLE
+                nm: {
+                    ok -> k = it
+
+                    nil -> _
+
+                    err -> _
+                }
+                one []str = []
+                one.push(jsono.pair('name', jsono.jqs(e)))
+                one.push(jsono.pair-i64('kind', k))
+                one.push(jsono.pair('location', symbol-loc(i, uri)))
+                items.push(jsono.jobj(one))
+            }
+
+            nil -> _
+
+            err -> _
+        }
+    }
+    out = jsono.jarr(items)
+}
+
+; workspace/symbol provider
+; params
+; out
+; [prov.p-workspace-symbol](#prov.p-workspace-symbol)
+p-workspace-symbol = (params str) (out str) {
+    out = '[]'
+    p = jsonp.skip-ws(params, 0)
+    raw-q = jsonp.member-str(params, p, 'query')
+    query = raw-q.to-lower()
+    items []str = []
+    i <- [0..doc.slot-count()): {
+        u = doc.uri-at(i)
+        u.len-bytes() > 0 -> {
+            txt = doc.text-at(i)
+            ensure-index(u, txt)
+            j <- [0..PI.sym-name.len()): {
+                e = PI.sym-name[j]
+                e: {
+                    ok -> {
+                        low = e.to-lower()
+                        hit = query.len-bytes() == 0 || low.starts-with(query) || low.index(query) >= 0
+                        hit: {
+                            true -> {
+                                k = PI.sym-kind[j]
+                                kind = SK-VARIABLE
+                                k: {
+                                    ok -> kind = it
+
+                                    nil -> _
+
+                                    err -> _
+                                }
+                                one []str = []
+                                one.push(jsono.pair('name', jsono.jqs(e)))
+                                one.push(jsono.pair-i64('kind', kind))
+                                one.push(jsono.pair('location', symbol-loc(j, u)))
+                                items.push(jsono.jobj(one))
+                            }
+
+                            false -> _
+                        }
+                    }
+
+                    nil -> _
+
+                    err -> _
+                }
+            }
+        }
+    }
+    out = jsono.jarr(items)
+}
+
+; rename provider
+; params
+; out: WorkspaceEdit JSON 或 null
+; [prov.p-rename](#prov.p-rename)
+p-rename = (params str) (out str) {
+    out = 'null'
+    uri = req-uri(params)
+    ensure-index(uri, doc.get(uri))
+    line = req-line(params)
+    col = req-col(params)
+    word, tidx = word-at(line, col)
+    word.len-bytes() == 0 -> return
+    p = jsonp.skip-ws(params, 0)
+    new-name = jsonp.member-str(params, p, 'newName')
+    new-name.len-bytes() == 0 -> return
+    edits []str = []
+    si = symbol-by-name(word)
+    si >= 0 -> {
+        nm = PI.sym-name[si]
+        sl = PI.sym-line[si]
+        sc = PI.sym-col[si]
+        n = ''
+        l = 0
+        c = 0
+        nm: {
+            ok -> n = it
+
+            nil -> _
+
+            err -> _
+        }
+        sl: {
+            ok -> l = it
+
+            nil -> _
+
+            err -> _
+        }
+        sc: {
+            ok -> c = it
+
+            nil -> _
+
+            err -> _
+        }
+        one []str = []
+        one.push(jsono.pair('range', jsono.rng(l, c, l, jsonp.add(c, n.len-bytes()))))
+        one.push(jsono.pair('newText', jsono.jqs(new-name)))
+        edits.push(jsono.jobj(one))
+    }
+    i <- [0..PI.ref-name.len()): {
+        e = PI.ref-name[i]
+        e: {
+            ok -> {
+                e == word -> {
+                    rl = PI.ref-line[i]
+                    rc = PI.ref-col[i]
+                    rb = PI.ref-beg[i]
+                    re = PI.ref-end[i]
+                    l = 0
+                    rl: {
+                        ok -> l = it
+
+                        nil -> _
+
+                        err -> _
+                    }
+                    c = 0
+                    rc: {
+                        ok -> c = it
+
+                        nil -> _
+
+                        err -> _
+                    }
+                    bg = 0
+                    rb: {
+                        ok -> bg = it
+
+                        nil -> _
+
+                        err -> _
+                    }
+                    en = jsonp.add(bg, word.len-bytes())
+                    re: {
+                        ok -> en = it
+
+                        nil -> _
+
+                        err -> _
+                    }
+                    w16 = doc.utf16-len(doc.bslice(PI.text, bg, en))
+                    one []str = []
+                    one.push(jsono.pair('range', jsono.rng(l, c, l, jsonp.add(c, w16))))
+                    one.push(jsono.pair('newText', jsono.jqs(new-name)))
+                    edits.push(jsono.jobj(one))
+                }
+            }
+
+            nil -> _
+
+            err -> _
+        }
+    }
+    edits.len() == 0 -> return
+    changes []str = []
+    changes.push(jsono.pair(uri, jsono.jarr(edits)))
+    out = jsono.jobj([jsono.pair('changes', jsono.jobj(changes))])
+}
+
+; 组装一个 CompletionItem
+; label
+; kind
+; detail
+; out
+; [prov.comp-item](#prov.comp-item)
+comp-item = (label str, kind i64, detail str) (out str) {
+    parts []str = []
+    parts.push(jsono.pair('label', jsono.jqs(label)))
+    parts.push(jsono.pair-i64('kind', kind))
+    parts.push(jsono.pair('detail', jsono.jqs(detail)))
+    out = jsono.jobj(parts)
+}
+
+; 追加一个补全项（前缀过滤）
+; label
+; kind
+; detail
+; prefix: 已小写
+; items
+; [prov.comp-push](#prov.comp-push)
+comp-push = (label str, kind i64, detail str, prefix str, items []str) {
+    low = label.to-lower()
+    hit = prefix.len-bytes() == 0 || low.starts-with(prefix)
+    hit -> items.push(comp-item(label, kind, detail))
+}
+
+; completion provider
+; params
+; out: CompletionList JSON
+; [prov.p-completion](#prov.p-completion)
+p-completion = (params str) (out str) {
+    uri = req-uri(params)
+    ensure-index(uri, doc.get(uri))
+    line = req-line(params)
+    col = req-col(params)
+    ln = doc.line-at(PI.text, line)
+    bo = doc.col-to-byte(ln, col)
+    bo > ln.len-bytes() -> bo = ln.len-bytes()
+    ps = bo
+    !! {
+        ps <= 0 -> break
+        b = doc.byte-at(ln, jsonp.sub(ps, 1))
+        scan.is-ident(b): {
+            false -> break
+
+            true -> ps = jsonp.sub(ps, 1)
+        }
+    }
+    raw-prefix = doc.bslice(ln, ps, bo)
+    prefix = raw-prefix.to-lower()
+    items []str = []
+    seen []str = []
+
+    ; 本文档符号
+    i <- [0..PI.sym-name.len()): {
+        e = PI.sym-name[i]
+        e: {
+            ok -> {
+                name = it
+                k = PI.sym-kind[i]
+                kind = SK-VARIABLE
+                k: {
+                    ok -> kind = it
+
+                    nil -> _
+
+                    err -> _
+                }
+                low = name.to-lower()
+                dup = in-seen(seen, name)
+                prefix.len-bytes() == 0 || low.starts-with(prefix) -> {
+                    ! dup -> {
+                        seen.push(name)
+                        comp-push(name, completion-kind(kind), 'symbol', prefix, items)
+                    }
+                }
+            }
+
+            nil -> _
+
+            err -> _
+        }
+    }
+
+    ; 关键字、内建类型、内建名、std 模块
+    i <- [0..COMP-KEYWORDS.len()): {
+        e = COMP-KEYWORDS[i]
+        e: {
+            ok -> comp-push(it, CK-KEYWORD, 'keyword', prefix, items)
+
+            nil -> _
+
+            err -> _
+        }
+    }
+    i <- [0..COMP-TYPES.len()): {
+        e = COMP-TYPES[i]
+        e: {
+            ok -> comp-push(it, CK-STRUCT, 'type', prefix, items)
+
+            nil -> _
+
+            err -> _
+        }
+    }
+    i <- [0..COMP-NAMES.len()): {
+        e = COMP-NAMES[i]
+        e: {
+            ok -> comp-push(it, CK-FUNCTION, 'builtin', prefix, items)
+
+            nil -> _
+
+            err -> _
+        }
+    }
+    i <- [0..COMP-MODULES.len()): {
+        e = COMP-MODULES[i]
+        e: {
+            ok -> comp-push(it, CK-MODULE, 'std module', prefix, items)
+
+            nil -> _
+
+            err -> _
+        }
+    }
+    out = '{"isIncomplete":false,"items":' - jsono.jarr(items) - '}'
+}
+
+; 字符串是否在列表中
+; list
+; s
+; found
+; [prov.in-seen](#prov.in-seen)
+in-seen = (list []str, s str) (found bool) {
+    found = false
+    i <- [0..list.len()): {
+        e = list[i]
+        e: {
+            ok -> {
+                e == s -> {
+                    found = true
+                    break
+                }
+            }
+
+            nil -> _
+
+            err -> _
+        }
+    }
+}
+
+; SymbolKind 转 CompletionItemKind
+; kind
+; out
+; [prov.completion-kind](#prov.completion-kind)
+completion-kind = (kind i64) (out i64) {
+    out = CK-VARIABLE
+    kind == SK-FUNCTION -> out = CK-FUNCTION
+
+    kind == SK-METHOD -> out = CK-METHOD
+
+    kind == SK-STRUCT -> out = CK-STRUCT
+
+    kind == SK-ENUM -> out = CK-ENUM
+
+    kind == SK-CONSTANT -> out = CK-CONSTANT
+
+    kind == SK-FIELD -> out = CK-FIELD
+
+    kind == SK-MODULE -> out = CK-MODULE
+}
+
+; completionItem/resolve：条目已内联完整信息，原样返回
+; params
+; out
+; [prov.p-resolve](#prov.p-resolve)
+p-resolve = (params str) (out str) {
+    out = params
+}
+
+; signatureHelp provider
+; params
+; out: SignatureHelp JSON 或 null
+; [prov.p-signature-help](#prov.p-signature-help)
+p-signature-help = (params str) (out str) {
+    out = 'null'
+    uri = req-uri(params)
+    ensure-index(uri, doc.get(uri))
+    line = req-line(params)
+    col = req-col(params)
+    ln = doc.line-at(PI.text, line)
+    bo = doc.col-to-byte(ln, col)
+    bo > ln.len-bytes() -> bo = ln.len-bytes()
+    head = doc.bslice(ln, 0, bo)
+    lp = head.rindex('(')
+    lp < 0 -> return
+    start = lp
+    !! {
+        start <= 0 -> break
+        scan.is-ident(doc.byte-at(head, jsonp.sub(start, 1))): {
+            false -> break
+
+            true -> start = jsonp.sub(start, 1)
+        }
+    }
+    name = doc.bslice(head, start, lp)
+    si = symbol-by-name(name)
+    si < 0 -> return
+    sl = PI.sym-line[si]
+    l = 0
+    sl: {
+        ok -> l = it
+
+        nil -> _
+
+        err -> _
+    }
+    decl = doc.line-at(PI.text, l).trim()
+    pl = decl.index('(')
+    pr = decl.index(')')
+    pl < 0 || pr <= pl -> return
+    sig = name - doc.bslice(decl, pl, jsonp.add(pr, 1))
+    argtxt = doc.bslice(decl, jsonp.add(pl, 1), pr)
+    params-out []str = []
+    cnt = 0
+    begin = 0
+    i <- [0..argtxt.len-bytes()): {
+        doc.byte-at(argtxt, i) == 44 -> {
+            seg = doc.bslice(argtxt, begin, i).trim()
+            seg.len-bytes() > 0 -> {
+                po []str = []
+                po.push(jsono.pair('label', jsono.jqs(seg)))
+                params-out.push(jsono.jobj(po))
+                cnt = jsonp.add(cnt, 1)
+            }
+            begin = jsonp.add(i, 1)
+        }
+    }
+    tail = doc.bslice(argtxt, begin, argtxt.len-bytes()).trim()
+    tail.len-bytes() > 0 -> {
+        po []str = []
+        po.push(jsono.pair('label', jsono.jqs(tail)))
+        params-out.push(jsono.jobj(po))
+        cnt = jsonp.add(cnt, 1)
+    }
+    active = 0
+    inner = doc.bslice(head, jsonp.add(lp, 1), bo)
+    i <- [0..inner.len-bytes()): {
+        doc.byte-at(inner, i) == 44 -> active = jsonp.add(active, 1)
+    }
+    sigs []str = []
+    one []str = []
+    one.push(jsono.pair('label', jsono.jqs(sig)))
+    params-out.len() > 0 -> one.push(jsono.pair('parameters', jsono.jarr(params-out)))
+    sigs.push(jsono.jobj(one))
+    res []str = []
+    res.push(jsono.pair('signatures', jsono.jarr(sigs)))
+    res.push(jsono.pair-i64('activeSignature', 0))
+    res.push(jsono.pair-i64('activeParameter', active))
+    out = jsono.jobj(res)
+}
+
+; foldingRange provider
+; params
+; out: FoldingRange 数组
+; [prov.p-folding-range](#prov.p-folding-range)
+p-folding-range = (params str) (out str) {
+    out = '[]'
+    uri = req-uri(params)
+    ensure-index(uri, doc.get(uri))
+    ranges []str = []
+    stack []i64 = []
+    i <- [0..PI.tk-kind.len()): {
+        k = PI.tk-kind[i]
+        kk = k ?? 0
+        t = PI.tk-text[i] ?? ''
+        l = PI.tk-line[i] ?? 0
+        kk == TK-OP && t == '{' -> stack.push(l)
+
+        kk == TK-OP && t == '}' && stack.len() > 0 -> {
+            pop = stack.pop()
+            pop: {
+                ok -> {
+                    start = it
+                    l > start -> {
+                        one []str = []
+                        one.push(jsono.pair-i64('startLine', start))
+                        one.push(jsono.pair-i64('endLine', l))
+                        one.push(jsono.pair('kind', jsono.jqs('region')))
+                        ranges.push(jsono.jobj(one))
+                    }
+                }
+
+                nil -> _
+
+                err -> _
+            }
+        }
+    }
+    out = jsono.jarr(ranges)
+}
+
+; semantic token type 索引（对齐 server.semantic-legend）
+; kind
+; text
+; out
+; [prov.semantic-type](#prov.semantic-type)
+semantic-type = (kind i64, text str) (out i64) {
+    out = 8
+    kind == TK-KEYWORD -> out = 15
+
+    kind == TK-COMMENT -> out = 17
+
+    kind == TK-STR -> out = 18
+
+    kind == TK-CHAR -> out = 18
+
+    kind == TK-NUM -> out = 19
+
+    kind == TK-ANNOT -> out = 16
+
+    kind == TK-OP -> out = 21
+
+    kind == TK-IDENT -> {
+        si = symbol-by-name(text)
+        si >= 0 -> {
+            k = PI.sym-kind[si]
+            sk = SK-VARIABLE
+            k: {
+                ok -> sk = it
+
+                nil -> _
+
+                err -> _
+            }
+            out = semantic-kind(sk)
+        }
+    }
+}
+
+; SymbolKind 转 semantic token type
+; sk
+; out
+; [prov.semantic-kind](#prov.semantic-kind)
+semantic-kind = (sk i64) (out i64) {
+    out = 8
+    sk == SK-FUNCTION -> out = 12
+
+    sk == SK-METHOD -> out = 13
+
+    sk == SK-STRUCT -> out = 5
+
+    sk == SK-ENUM -> out = 3
+
+    sk == SK-CONSTANT -> out = 20
+
+    sk == SK-MODULE -> out = 0
+}
+
+; semanticTokens/full provider
+; params
+; out: {"data":[...]}
+; [prov.p-semantic-tokens](#prov.p-semantic-tokens)
+p-semantic-tokens = (params str) (out str) {
+    out = '{"data":[]}'
+    uri = req-uri(params)
+    ensure-index(uri, doc.get(uri))
+    data []str = []
+    prev-line = 0
+    prev-col = 0
+    i <- [0..PI.tk-kind.len()): {
+        e = PI.tk-kind[i]
+        tx = PI.tk-text[i]
+        ln = PI.tk-line[i]
+        cl = PI.tk-col[i]
+        e: {
+            ok -> {
+                l = 0
+                c = 0
+                t = ''
+                ln: {
+                    ok -> l = it
+
+                    nil -> _
+
+                    err -> _
+                }
+                cl: {
+                    ok -> c = it
+
+                    nil -> _
+
+                    err -> _
+                }
+                tx: {
+                    ok -> t = it
+
+                    nil -> _
+
+                    err -> _
+                }
+                span = doc.utf16-len(t)
+                dl = jsonp.sub(l, prev-line)
+                dc = c
+                l == prev-line -> dc = jsonp.sub(c, prev-col)
+                tt = semantic-type(e, t)
+                data.push(dl.to-str())
+                data.push(dc.to-str())
+                data.push(span.to-str())
+                data.push(tt.to-str())
+                data.push('0')
+                prev-line = l
+                prev-col = c
+            }
+
+            nil -> _
+
+            err -> _
+        }
+    }
+    out = '{"data":[' - data.join(',') - ']}'
+}
+
+; codeAction provider（对齐 Go 版 overflow-wrap 五个 quickfix）
+; params
+; out
+; [prov.p-code-action](#prov.p-code-action)
+p-code-action = (params str) (out str) {
+    out = '[]'
+    hit = params.index('overflow-wrap') >= 0
+    hit: {
+        false -> return
+
+        true -> _
+    }
+    p = jsonp.skip-ws(params, 0)
+    a, b = jsonp.find-member(params, p, 'range')
+    sl = 0
+    a >= 0 -> sl = jsonp.field-int(params, a, 'start', 'line', 0)
+    modes = [
+        'wrap',
+        'clamp0',
+        'min',
+        'max',
+        'saturate',
+    ]
+    acts []str = []
+    i <- [0..modes.len()): {
+        e = modes[i]
+        e: {
+            ok -> {
+                one []str = []
+                one.push(jsono.pair('title', jsono.jqs('overflow=' - e)))
+                one.push(jsono.pair('kind', jsono.jqs('quickfix')))
+                ed []str = []
+                ed.push(jsono.pair('range', jsono.rng(sl, 0, sl, 0)))
+                ed.push(jsono.pair('newText', jsono.jqs('#{overflow=' - e - '}\n')))
+                edit []str = []
+                edit.push(jsono.pair('changes', jsono.jobj([jsono.pair(req-uri(params), jsono.jarr([jsono.jobj(ed)]))])))
+                one.push(jsono.pair('edit', jsono.jobj(edit)))
+                acts.push(jsono.jobj(one))
+            }
+
+            nil -> _
+
+            err -> _
+        }
+    }
+    out = jsono.jarr(acts)
+}
+
+; 生成格式化 TextEdit（共用 compiler/src/nofmt）
+; uri
+; out: TextEdit 数组
+; [prov.format-edits](#prov.format-edits)
+format-edits = (uri str) (out str) {
+    txt = doc.get(uri)
+    ensure-index(uri, txt)
+    out = '[]'
+    PI.err-msg.len() > 0 -> return
+    formatted = nofmt.format(txt)
+    formatted == txt -> return
+    lines = nofmt.split-lines(txt)
+    last-line = 0
+    last-char = 0
+    lines.len() > 0 -> {
+        last-line = jsonp.sub(lines.len(), 1)
+        e = lines[last-line]
+        e: {
+            ok -> last-char = doc.utf16-len(it)
+
+            nil -> _
+
+            err -> _
+        }
+    }
+    ed []str = []
+    ed.push(jsono.pair('range', jsono.rng(0, 0, last-line, last-char)))
+    ed.push(jsono.pair('newText', jsono.jqs(formatted)))
+    out = jsono.jarr([jsono.jobj(ed)])
+}
+
+; textDocument/formatting provider
+; params
+; out
+; [prov.p-formatting](#prov.p-formatting)
+p-formatting = (params str) (out str) {
+    out = format-edits(req-uri(params))
+}
+
+; textDocument/willSaveWaitUntil provider
+; params
+; out
+; [prov.p-will-save-wait-until](#prov.p-will-save-wait-until)
+p-will-save-wait-until = (params str) (out str) {
+    out = format-edits(req-uri(params))
+}
+
+; 方法分派（对齐 Go 版 src/lsp/server.go:Handle）
+; method
+; params
+; out
+; [prov.handle](#prov.handle)
+handle = (method str, params str) (out str) {
+    out = 'null'
+    method == 'textDocument/completion' -> out = p-completion(params)
+
+    method == 'completionItem/resolve' -> out = p-resolve(params)
+
+    method == 'textDocument/hover' -> out = p-hover(params)
+
+    method == 'textDocument/definition' -> out = p-definition(params)
+
+    method == 'textDocument/references' -> out = p-references(params)
+
+    method == 'textDocument/documentHighlight' -> out = p-highlight(params)
+
+    method == 'textDocument/documentSymbol' -> out = p-document-symbol(params)
+
+    method == 'workspace/symbol' -> out = p-workspace-symbol(params)
+
+    method == 'textDocument/signatureHelp' -> out = p-signature-help(params)
+
+    method == 'textDocument/rename' -> out = p-rename(params)
+
+    method == 'textDocument/foldingRange' -> out = p-folding-range(params)
+
+    method == 'textDocument/semanticTokens/full' -> out = p-semantic-tokens(params)
+
+    method == 'textDocument/codeAction' -> out = p-code-action(params)
+
+    method == 'textDocument/formatting' -> out = p-formatting(params)
+
+    method == 'textDocument/willSaveWaitUntil' -> out = p-will-save-wait-until(params)
+}
