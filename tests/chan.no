@@ -281,51 +281,83 @@ t-two-waiters = () {
 }
 
 produce = () {
-    _C <- 10
-    _C <- 20
+    _ = _C.send(10)
+    _ = _C.send(20)
     _C.close()
 }
 
 consume = () {
     n = 0
-    i <- _C: {
-        n = n + i
+    !! {
+        v ?i64 = _C.recv()
+        v: {
+            ok -> {
+                i i64 = it
+                k = n + i
+                n = k ?? n
+            }
+    
+            -> {
+                break
+            }
+        }
     }
     runner.eq(n, 30, 'awy: consumer 拿到 producer 送出的兩個值')
 }
 
 consume-sum = () {
     n = 0
-    i <- _C: {
-        n = n + i
+    !! {
+        v ?i64 = _C.recv()
+        v: {
+            ok -> {
+                i i64 = it
+                k = n + i
+                n = k ?? n
+            }
+    
+            -> {
+                break
+            }
+        }
     }
     runner.eq(n, 30, 'park: consumer 拿到 producer 送出的兩個值')
 }
 
 produce-close = () {
-    _C <- 10
-    _C <- 20
+    _ = _C.send(10)
+    _ = _C.send(20)
     _C.close()
 }
 
 produce-slow = () {
     async-yield()
-    _C <- 10
-    _C <- 20
+    _ = _C.send(10)
+    _ = _C.send(20)
     _C.close()
 }
 
 ; 收到 0 或 1 個值：把收到的值（沒收到就是 0）轉發到 out。
 wait-one = () {
     last = 0
-    i <- _C: {
-        last = i
+    !! {
+        v ?i64 = _C.recv()
+        v: {
+            ok -> {
+                i i64 = it
+                last = i
+            }
+    
+            -> {
+                break
+            }
+        }
     }
-    _OUT <- last
+    _ = _OUT.send(last)
 }
 
 produce-one = () {
-    _C <- 7
+    _ = _C.send(7)
     _C.close()
 }
 

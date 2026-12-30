@@ -43,7 +43,7 @@ t-async-send-recv = () {
                     }
                 }
             }
-            res <- sum
+            _ = res.send(sum)
         }
     }
     res.close()
@@ -121,17 +121,17 @@ t-async-recv-timeout-timer = () {
             tv ?i64 = ch2.recv-timeout(120)
             tv: {
                 ok -> {
-                    res <- it
+                    _ = res.send(it)
                 }
 
                 -> {
-                    res <- -1
+                    _ = res.send(-1)
                 }
             }
         }
         co {
             time.sleep-ms(20)
-            ch2 <- 42
+            _ = ch2.send(42)
         }
     }
     res.close()

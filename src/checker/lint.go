@@ -1200,8 +1200,8 @@ func runLintDeprecatedCalls(program *parser.Program, opts LintOptions) []LintRes
 }
 
 // runLintAsyncChan — 16e. 异步上下文中的阻塞通道调用与 try-recv 轮询。
-// asychblk 先以 HINT 暴露（按黄金法则不改合法代码，先统计再迁移），
-// trypol01 为 WARNING；两者均不影响构建，只在 no vet 呈现。
+// asychblk 已提升为 ERROR（存量已全量迁移至挂起式 ch.recv() / ch.send()），
+// trypol01 仍为 WARNING；两者都在 no vet 呈现，只有前者阻断构建。
 func runLintAsyncChan(program *parser.Program, opts LintOptions) []LintResult {
 	var results []LintResult
 	for _, u := range ValidateAsyncChanCalls(program) {
@@ -1209,7 +1209,7 @@ func runLintAsyncChan(program *parser.Program, opts LintOptions) []LintResult {
 		if u.EndColumn > 0 {
 			endCol = u.EndColumn
 		}
-		sev := LintHint
+		sev := LintError
 		if u.TraceID == tryRecvPollTraceID {
 			sev = LintWarning
 		}

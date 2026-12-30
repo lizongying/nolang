@@ -125,7 +125,7 @@ t-id-mixed = () {
 
     awy {
         co {
-            out <- it.id()
+            _ = out.send(it.id())
             out.close()
         }
 

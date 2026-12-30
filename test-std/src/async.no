@@ -36,7 +36,7 @@ ac-worker = (n i64) (r i64) {
 ; out: 結果通道（呼叫方建，容量 1）
 ; n: 來源數值
 ac-worker-into = (out chan[i64], n i64) {
-    out <- ac-worker(n)
+    _ = out.send(ac-worker(n))
     out.close()
 }
 
@@ -98,7 +98,7 @@ nested-add = (n i64, k i64) (r i64) {
 ; n: 左加數
 ; k: 右加數
 nested-add-into = (out chan[i64], n i64, k i64) {
-    out <- nested-add(n, k)
+    _ = out.send(nested-add(n, k))
     out.close()
 }
 

@@ -373,7 +373,10 @@ func (v *thCaptureValidator) checkBlock(file, curFunc string, outer map[string]b
 
 	written := map[string]bool{}
 	reportWrite := func(id *parser.Identifier) {
-		if id == nil || id.Value == "" || !outer[id.Value] {
+		// `_` is the discard target, not a captured variable. Assigning a
+		// discarded call result inside `th { ... }` must not be reported as
+		// writing to an outer binding named `_`.
+		if id == nil || id.Value == "" || id.Value == "_" || !outer[id.Value] {
 			return
 		}
 		name := id.Value

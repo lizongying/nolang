@@ -126,18 +126,18 @@ t-recv-timeout-coro = () {
     awy {
         co {
             time.sleep-ms(20)
-            c <- 99
+            _ = c.send(99)
             c.close()
         }
         co {
             v ?i64 = c.recv-timeout(1000)
             v: {
                 ok -> {
-                    out <- it
+                    _ = out.send(it)
                 }
 
                 -> {
-                    out <- -1
+                    _ = out.send(-1)
                 }
             }
             out.close()
@@ -188,17 +188,28 @@ _BO chan[i64]
 
 bound-prod = () {
     i <- [0..6): {
-        _BG <- i
+        _ = _BG.send(i)
     }
     _BG.close()
 }
 
 bound-cons = () {
     s = 0
-    i <- _BG: {
-        s = s + i
+    !! {
+        v ?i64 = _BG.recv()
+        v: {
+            ok -> {
+                i i64 = it
+                k = s + i
+                s = k ?? s
+            }
+    
+            -> {
+                break
+            }
+        }
     }
-    _BO <- s
+    _ = _BO.send(s)
     _BO.close()
 }
 

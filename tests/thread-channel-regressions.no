@@ -18,18 +18,22 @@ t-th-waits-co-send = () {
     res chan[i64] = with-cap(1)
     awy {
         th {
-            <- ch: {
-                ok -> {
-                    res <- it
-                }
+            !! {
+                v ?i64 = ch.recv()
+                v: {
+                    ok -> {
+                        _ = res.send(it)
+                    }
 
-                -> {
+                    -> {
+                        break
+                    }
                 }
             }
         }
         co {
             time.sleep-ms(50)
-            ch <- 42
+            _ = ch.send(42)
             ch.close()
         }
     }
@@ -50,18 +54,22 @@ t-co-waits-th-send = () {
     res chan[i64] = with-cap(1)
     awy {
         co {
-            <- ch: {
-                ok -> {
-                    res <- it
-                }
+            !! {
+                v ?i64 = ch.recv()
+                v: {
+                    ok -> {
+                        _ = res.send(it)
+                    }
 
-                -> {
+                    -> {
+                        break
+                    }
                 }
             }
         }
         th {
             time.sleep-ms(50)
-            ch <- 99
+            _ = ch.send(99)
             ch.close()
         }
     }
@@ -87,7 +95,7 @@ box.work = (ch chan[i64]) (self) {
 
         -> .n
     }
-    ch <- .n
+    _ = ch.send(.n)
     ch.close()
 }
 
@@ -117,7 +125,7 @@ t-th-loop-capture = () {
     awy {
         i <- [0..4): {
             th {
-                ch <- i
+                _ = ch.send(i)
             }
         }
     }
@@ -140,26 +148,30 @@ t-th-loop-capture = () {
 
 prod-loop = (ch chan[i64], n i64) {
     k <- [0..n): {
-        ch <- 1
+        _ = ch.send(1)
     }
     ch.close()
 }
 
 cons-loop = (ch chan[i64], res chan[i64]) {
     c = 0
-    <- ch: {
-        ok -> {
-            c = c + 1: {
-                ok -> it
+    !! {
+        v ?i64 = ch.recv()
+        v: {
+            ok -> {
+                c = c + 1: {
+                    ok -> it
 
-                -> c
+                    -> c
+                }
+            }
+
+            -> {
+                break
             }
         }
-
-        -> {
-        }
     }
-    res <- c
+    _ = res.send(c)
 }
 
 ; ⑤ 8 个 `co` 消费者 + 1 个 `th` 生产者，3 轮
@@ -202,7 +214,7 @@ t-th-many-in-group = () {
     awy {
         i <- [0..1050): {
             th {
-                ch <- 1
+                _ = ch.send(1)
             }
         }
     }

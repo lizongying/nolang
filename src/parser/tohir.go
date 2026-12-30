@@ -2496,7 +2496,10 @@ func (c *hirConv) coAssignForm(fl *FunctionLiteral, line, col int32) (int32, str
 		return hir.NoID, "", false
 	}
 	ls, ok := fl.Body.Statements[0].(*LetStatement)
-	if !ok || ls.Name == nil || ls.Name.Value == "" || ls.Value == nil {
+	// `_` is a discard, not a write-back target: `co { _ = f() }` must be
+	// lowered as a normal closure body, never as the `co <call>` result sugar
+	// (which would make a builtin like `chan.send` the spawn callee).
+	if !ok || ls.Name == nil || ls.Name.Value == "" || ls.Name.Value == "_" || ls.Value == nil {
 		return hir.NoID, "", false
 	}
 	if _, ok := ls.Value.(*CallExpression); !ok {

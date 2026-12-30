@@ -61,10 +61,10 @@ step = (n0 i64, k i64) (c chan[i64]) {
     b box
     b.n = n0
     b.twice(k)
-    c <- b.n
+    _ = c.send(b.n)
     x = b.plus(k)
-    c <- x
-    c <- b.n
+    _ = c.send(x)
+    _ = c.send(b.n)
     c.close()
 }
 

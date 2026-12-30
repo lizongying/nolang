@@ -10,12 +10,12 @@ _WAKE-B chan[i64] = with-cap(1)
 
 ; 每个任务一条模块私有全局通道（通道不是函数参数）
 helper-a = () {
-    _WAKE-A <- 1
+    _ = _WAKE-A.send(1)
     _WAKE-A.close()
 }
 
 helper-b = () {
-    _WAKE-B <- 1
+    _ = _WAKE-B.send(1)
     _WAKE-B.close()
 }
 
@@ -25,11 +25,15 @@ a = () {
         one == 1 -> {
             co helper-a()
         }
-        <- _WAKE-A: {
-            ok -> {
-            }
+        !! {
+            v ?i64 = _WAKE-A.recv()
+            v: {
+                ok -> {
+                }
 
-            -> {
+                -> {
+                    break
+                }
             }
         }
     }
@@ -41,11 +45,15 @@ b = () {
         one == 1 -> {
             co helper-b()
         }
-        <- _WAKE-B: {
-            ok -> {
-            }
+        !! {
+            v ?i64 = _WAKE-B.recv()
+            v: {
+                ok -> {
+                }
 
-            -> {
+                -> {
+                    break
+                }
             }
         }
     }

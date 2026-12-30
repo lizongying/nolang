@@ -19,7 +19,7 @@ worker-into = (ch chan[i64], n i64) {
             }
         }
     }
-    ch <- okn
+    _ = ch.send(okn)
 }
 
 run = () {

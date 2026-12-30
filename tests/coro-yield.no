@@ -42,9 +42,9 @@ add = (a i64, b i64) (r i64) {
 ; first: 让出前发的事件码
 ; second: 恢复后发的事件码
 yielder = (first i64, second i64) {
-    _EV <- first
+    _ = _EV.send(first)
     async-yield()
-    _EV <- second
+    _ = _EV.send(second)
 }
 
 ; 让出两次的任务：三个事件，中间 park 两次
@@ -52,17 +52,17 @@ yielder = (first i64, second i64) {
 ; second: 第二个事件码
 ; third: 第三个事件码
 yielder2 = (first i64, second i64, third i64) {
-    _EV <- first
+    _ = _EV.send(first)
     async-yield()
-    _EV <- second
+    _ = _EV.send(second)
     async-yield()
-    _EV <- third
+    _ = _EV.send(third)
 }
 
 ; 不让出的任务：整段一次跑完
 ; v: 事件码
 plain = (v i64) {
-    _EV <- v
+    _ = _EV.send(v)
 }
 
 ; 排空 _EV，逐条比对「第 n 个事件码 == n」，返回收到的事件数

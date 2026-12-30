@@ -2,7 +2,7 @@ worker-into = (ch chan[i64], y i64) {
     i <- [0..y): {
         async-yield()
     }
-    ch <- 1
+    _ = ch.send(1)
 }
 
 run = () {

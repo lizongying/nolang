@@ -18,19 +18,23 @@ _SIGNAL chan[i64] = with-cap(1)
 _DONE chan[i64] = with-cap(1)
 
 waiter = () {
-    <- _SIGNAL: {
-        ok -> {
-        }
+    !! {
+        v ?i64 = _SIGNAL.recv()
+        v: {
+            ok -> {
+            }
 
-        -> {
+            -> {
+                break
+            }
         }
     }
-    _DONE <- 7
+    _ = _DONE.send(7)
     _DONE.close()
 }
 
 signaler = () {
-    _SIGNAL <- 1
+    _ = _SIGNAL.send(1)
     _SIGNAL.close()
 }
 

@@ -1370,8 +1370,9 @@ awy {
 - 跨 OS 執行緒喚醒時，依 `%task.owner_sched` 把任務投到**等待者所屬**的調度器，
   避免把 `co` 協程偷到別的執行緒上運行（macOS UI / affine API 必需）。
 - `ch.try-recv()` 已棄用（提示 `wysk312n`，改用 `recv()`）；無掛起點的 `try-recv()` 輪詢迴圈
-  另報 `trypol01` WARNING。異步上下文中誤用限期阻塞 `<- ch` / `ch <- v` / 阻塞版
-  `recv-timeout` 會得到 `asychblk` HINT（經由 `co` / `th` 根與呼叫圖傳遞閉包檢查，包裝函式無法繞過）。
+  另報 `trypol01` WARNING。異步上下文中誤用限期阻塞 `<- ch` / `ch <- v` 會得到
+  `asychblk` **ERROR**（經由 `co` / `th` 根與呼叫圖傳遞閉包檢查，包裝函式無法繞過）；
+  `ch.recv-timeout(ms)` 已是掛起式 API，不在禁止之列。
 - 有界通道要求**並發消費者**：`awy { ... }` 組尾才 join 執行緒，若生產者在組內被滿通道
   阻塞而同組又沒有消費者騰出槽位，背壓無法解除。此時若 `#{timeout}` 到期，執行期印
   `nolang: bounded channel send blocked: no receiver freed a slot before deadline` 並中止，

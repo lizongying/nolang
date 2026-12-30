@@ -1038,9 +1038,11 @@ func MonomorphizeGo(p *Package) int {
 			if key == "" {
 				key = f
 			}
-			if barrier[key] {
+			if barrier[key] || isSuspendingChanBuiltin(key) {
 				// `co` of a process-boundary function cannot be a task; leave it
-				// uncolored so the group runs it inline as a plain call.
+				// uncolored so the group runs it inline as a plain call. Builtin
+				// suspending channel APIs have no -async clone: they are MIR
+				// coroutine parks on the channel waiter chain.
 				continue
 			}
 			asyncColored[key] = true
@@ -1197,7 +1199,7 @@ func MonomorphizeGo(p *Package) int {
 		if key == "" {
 			key = f
 		}
-		if !asyncColored[key] {
+		if !asyncColored[key] || isSuspendingChanBuiltin(key) {
 			continue
 		}
 		if isMethod {

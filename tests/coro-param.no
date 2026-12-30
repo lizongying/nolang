@@ -38,10 +38,10 @@ probe = (s str, k i64) (c chan[i64]) {
     c = with-cap(4)
     pre = s.len-bytes()
     v = child-async(k)
-    c <- pre
-    c <- s.len-bytes()
-    c <- v
-    c <- len-async(s)
+    _ = c.send(pre)
+    _ = c.send(s.len-bytes())
+    _ = c.send(v)
+    _ = c.send(len-async(s))
     c.close()
 }
 

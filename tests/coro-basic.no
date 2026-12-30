@@ -263,7 +263,7 @@ t-closure = () {
     seed = 33
     awy {
         co {
-            ch <- seed
+            _ = ch.send(seed)
             ch.close()
         }
     }
@@ -292,7 +292,7 @@ coro-box.send-n = () (ch chan[i64]) {
     ch = with-cap(1)
     awy {
         co {
-            ch <- .n
+            _ = ch.send(.n)
             ch.close()
         }
     }

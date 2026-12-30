@@ -11,11 +11,11 @@ t-mixed = () {
     ci chan[i64] = with-cap(1)
     awy {
         co {
-            cs <- 'hello'
+            _ = cs.send('hello')
             cs.close()
         }
         co {
-            ci <- 42
+            _ = ci.send(42)
             ci.close()
         }
     }

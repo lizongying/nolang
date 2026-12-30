@@ -34,14 +34,14 @@ _TH-CH chan[i64]
 ; 把一个 i64 送回通道。
 ; v: 值
 put1 = (v i64) {
-    _TH-CH <- v
+    _ = _TH-CH.send(v)
 }
 
 ; 把字符串长度送回通道。用 str 参数验证 spawn 边界深拷贝：
 ; 调用方在 spawn 之后立刻改写 s，线程仍须看到旧串。
 ; s: 输入串
 str-len-into = (s str) {
-    _TH-CH <- s.len-bytes()
+    _ = _TH-CH.send(s.len-bytes())
 }
 
 ; 读回内联 `<- ch`。
@@ -77,13 +77,13 @@ t-block-and-it-id = () {
     cc chan[i64] = with-cap(1)
     awy {
         th {
-            ca <- it.id()
+            _ = ca.send(it.id())
         }
         co {
-            cb <- it.id()
+            _ = cb.send(it.id())
         }
         th {
-            cc <- it.id()
+            _ = cc.send(it.id())
         }
     }
     ca.close()
@@ -160,7 +160,7 @@ t-timeout = () {
                 }
                 seen == 0 -> time.sleep-ms(5)
             }
-            ch <- seen
+            _ = ch.send(seen)
         }
     }
     ch.close()

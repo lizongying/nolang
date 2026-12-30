@@ -146,7 +146,7 @@ awy {
   channel wake cancels the pending timer node.
 - `ch.try-recv()` is deprecated (`wysk312n` HINT → use `recv()`); a busy-wait
   loop with no suspension point reports `trypol01` WARNING. Blocking channel
-  operations in an async context (`<- ch`, `ch <- v`) report `asychblk` HINT,
+  operations in an async context (`<- ch`, `ch <- v`) report `asychblk` ERROR,
   checked over the transitive call graph from `co` / `th` spawn roots so wrapper
   functions cannot bypass it. `ch.recv-timeout(ms)` is suspending and whitelisted.
 - End-to-end coverage: `tests/async-chan-api.no`, `tests/async-chan-callers.no`.

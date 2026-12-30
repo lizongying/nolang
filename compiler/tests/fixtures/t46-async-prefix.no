@@ -4,7 +4,7 @@ worker = (n i64) (r i64) {
 
 ; 過程版：`co` 只能啟動過程（無宣告回傳值），結果走通道
 worker-into = (ch chan[i64], n i64) {
-    ch <- worker(n)
+    _ = ch.send(worker(n))
     ch.close()
 }
 
