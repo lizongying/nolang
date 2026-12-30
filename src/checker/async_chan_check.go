@@ -4,8 +4,8 @@
 //
 //  1. `th` 内统一使用异步执行模型，`co` / `th` 目标经无色 `-async` 单态化成为
 //     可挂起协程；源码没有 `async` 关键字，异步性完全由调用图推断。
-//  2. channel 只提供异步 `recv()` / `send()`；阻塞式 `ch <- v`、
-//     `<- ch: { ... }`、阻塞版 `recv-timeout()` 不允许出现在异步上下文中。
+//  2. channel 只提供异步 `recv()` / `send()` / `recv-timeout(ms)`；阻塞式
+//     `ch <- v`、`<- ch: { ... }` 不允许出现在异步上下文中。
 //  3. `try-recv()` 已弃用（wysk312n）；无挂起点的轮询循环额外报 trypol01。
 //
 // checker 在合并 AST 层看不到 HIR 的 asyncColored 结果，因此以 `co` / `th`
@@ -128,28 +128,9 @@ func (v *asyncChanValidator) scanBody(body *parser.BlockStatement) {
 				v.add(s.Token, s, asyncChanBlockTraceID, i18n.T("asychblk",
 					"blocking channel operation is forbidden in an async context (reached from a co/th spawn); use async ch.recv() / ch.send() instead"))
 			}
-		case *parser.CallExpression:
-			if isBlockingChanRecvTimeout(s) {
-				v.add(s.Token, s, asyncChanBlockTraceID, i18n.T("asychblk",
-					"blocking channel operation is forbidden in an async context (reached from a co/th spawn); use async ch.recv() / ch.send() instead"))
-			}
 		}
 		return true
 	}, map[parser.Node]bool{})
-}
-
-// isBlockingChanRecvTimeout 识别 `ch.recv-timeout(ms)` 形态（兼容限定名调用）。
-func isBlockingChanRecvTimeout(call *parser.CallExpression) bool {
-	if call == nil {
-		return false
-	}
-	switch f := call.Function.(type) {
-	case *parser.DotExpression:
-		return f.Property == "recv-timeout"
-	case *parser.Identifier:
-		return f.Value == "chan.recv-timeout" || strings.HasSuffix(f.Value, ".chan.recv-timeout")
-	}
-	return false
 }
 
 // checkTryRecvPoll 报告「循环内全部通道消费仅靠 try-recv() 且无挂起点」的忙等。

@@ -105,7 +105,11 @@ handle operation with no surface handle; application code does not use it.
 ### Suspending channel API (recommended)
 
 Use the suspending `recv()` / `send(v)` pair for channel I/O inside `co` and `th`,
-instead of mixing blocking channel operations into an async call graph:
+instead of mixing blocking channel operations into an async call graph. Async is
+colorless (inferred by the compiler, no `async` keyword): ordinary functions and
+straight-line top-level calls that directly invoke these APIs are also inferred
+into `-async` clones / a synthetic `__nolang_top-async` root task and run the same
+real waiter-chain / timer park, never a polling `_block` bridge:
 
 ```no
 ch chan[i64] = with-bound(1)
@@ -142,10 +146,10 @@ awy {
   channel wake cancels the pending timer node.
 - `ch.try-recv()` is deprecated (`wysk312n` HINT → use `recv()`); a busy-wait
   loop with no suspension point reports `trypol01` WARNING. Blocking channel
-  operations in an async context (`<- ch`, `ch <- v`, blocking `recv-timeout`)
-  report `asychblk` HINT, checked over the transitive call graph from `co` /
-  `th` spawn roots so wrapper functions cannot bypass it.
-- End-to-end coverage: `tests/async-chan-api.no`.
+  operations in an async context (`<- ch`, `ch <- v`) report `asychblk` HINT,
+  checked over the transitive call graph from `co` / `th` spawn roots so wrapper
+  functions cannot bypass it. `ch.recv-timeout(ms)` is suspending and whitelisted.
+- End-to-end coverage: `tests/async-chan-api.no`, `tests/async-chan-callers.no`.
 
 ### Multi-channel receive: `select`
 
@@ -163,7 +167,7 @@ with `it.recv()` (recommended) / `it.recv-timeout(ms)` and match the resulting `
 select i <- URLS | URLS2 | URLS3: {
     i: {
         URLS -> {
-            v ?i64 = it.try-recv()
+            v ?i64 = it.recv()
             v: {
                 ok -> print('got {it}')
                 -> _
