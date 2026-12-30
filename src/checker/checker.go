@@ -251,6 +251,17 @@ func inferExprType(expr parser.Expression, varTypes map[string]string, funcTypes
 						return "f32"
 					}
 				}
+				// 掛起式異步通道方法：send 固定回傳 ?bool，recv 回傳 ?T
+				// （T 為通道元素型別）。推斷出的 option 型別讓無標註的
+				// `s = ch.send(v)` / `v = ch.recv()` 在 checker 與 MIR 一致。
+				if strings.HasPrefix(typeName, "chan[") && strings.HasSuffix(typeName, "]") {
+					switch dot.Property {
+					case "send":
+						return "?bool"
+					case "recv":
+						return "?" + typeName[len("chan["):len(typeName)-1]
+					}
+				}
 				methodName := typeName + "." + dot.Property
 				if retType, exists := funcTypes[methodName]; exists {
 					return retType

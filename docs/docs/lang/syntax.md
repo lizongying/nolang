@@ -1319,18 +1319,142 @@ b <- 2
 
 | 方法 | 阻塞 | 空通道 | 已關閉且排空 | 結果型別 |
 |---|---|---|---|---|
-| `ch.try-recv()` | 否 | `err` | `nil` | `?T`（須在左側明確標註） |
+| `ch.recv()` | 是（掛起） | 掛起等待 | `nil` | `?T`（須在左側明確標註） |
+| `ch.send(v)` | 是（掛起，有界通道滿時） | — | `nil`（通道已關閉） | `?bool`（須在左側明確標註） |
+| `ch.try-recv()`（**已棄用**） | 否 | `err` | `nil` | `?T`（須在左側明確標註） |
 | `ch.recv-timeout(ms)` | 至多 `ms` 毫秒（`ms <= 0` 只探測一次） | `err`（含超時） | `nil` | `?T`（須在左側明確標註） |
 | `v <- ch:` / `<- ch:` | 是（等待） | 掛起等待 | `nil` 結束循環 | `?T` / `T` |
 
 - `with-bound(n)` 的 `n` 必須大於 0，否則執行期印 `nolang: with-bound: capacity must be positive` 並中止。
-- `try-recv` / `recv-timeout` 的結果型別由通道元素型別決定，左側**必須**寫成 `?T`
-  （例如 `v ?i64 = c.try-recv()`）；若 `?T` 的載荷與 `chan[T]` 的元素寬度不符，編譯期報錯。
+- `recv` / `try-recv` / `recv-timeout` 的結果型別由通道元素型別決定，左側**必須**寫成 `?T`
+  （例如 `v ?i64 = c.recv()`）；若 `?T` 的載荷與 `chan[T]` 的元素寬度不符，編譯期報錯。
+
+### 掛起式異步通道 API（推薦）
+
+`th` 統一採用異步執行模型：每個 OS 執行緒各自驅動一份執行緒本地（TLS）就緒隊列，
+`th` 目標與 `co` 一樣會進入 `-async` 單態化，因此 `th` 與 `co` 內都可以安全掛起。
+常規收發一律使用掛起式 `recv()` / `send(v)`，不與阻塞通道混用：
+
+```no
+ch chan[i64] = with-bound(1)
+awy {
+    th {
+        i <- [1..6): {
+            s ?bool = ch.send(i)
+            s: {
+                ok -> { }
+                -> { }          ; nil（已關閉）或 err（取消 / 超時）
+            }
+        }
+        ch.close()
+    }
+    co {
+        !! {
+            v ?i64 = ch.recv()
+            v: {
+                ok -> print('got {it}')
+                -> { break }    ; nil = 已關閉且排空
+            }
+        }
+    }
+}
+```
+
+- `ch.recv()` → `?T`：`ok` 為元素、`nil` 為通道已關閉且排空、`err` 為取消 / 未初始化句柄。
+- `ch.send(v)` → `?bool`：`ok` 為已入隊、`nil` 為通道已關閉、`err` 為未入隊 / 取消。
+- 有界通道滿時 `ch.send(v)` 掛起當前協程並進入 `send_waiters` 鏈，`recv` / `close` 喚醒發送等待者；
+  非協程呼叫方由 `@nolang_chan_send_async_block` 驅動本地調度器等待槽位。
+- `ch.recv-timeout(ms)` 在協程內走調度器定時器 park（`CoroParkChanTimeout`）：
+  到期由 `@nolang_timer_pump` 喚醒並回報 `err`，不靠 1ms 輪詢；通道先可讀時會一併取消定時器節點。
+- 跨 OS 執行緒喚醒時，依 `%task.owner_sched` 把任務投到**等待者所屬**的調度器，
+  避免把 `co` 協程偷到別的執行緒上運行（macOS UI / affine API 必需）。
+- `ch.try-recv()` 已棄用（提示 `wysk312n`，改用 `recv()`）；無掛起點的 `try-recv()` 輪詢迴圈
+  另報 `trypol01` WARNING。異步上下文中誤用限期阻塞 `<- ch` / `ch <- v` / 阻塞版
+  `recv-timeout` 會得到 `asychblk` HINT（經由 `co` / `th` 根與呼叫圖傳遞閉包檢查，包裝函式無法繞過）。
 - 有界通道要求**並發消費者**：`awy { ... }` 組尾才 join 執行緒，若生產者在組內被滿通道
   阻塞而同組又沒有消費者騰出槽位，背壓無法解除。此時若 `#{timeout}` 到期，執行期印
   `nolang: bounded channel send blocked: no receiver freed a slot before deadline` 並中止，
   而不是靜默丟棄未發送的值（協程生產者與同組 `co` 消費者、或 `th` 生產者與 `co` 消費者
   可以正常形成背壓）。
+
+### 多通道接收：`select`
+
+`<-` 後若出現 `|` 分隔的多條通道，即為**多通道 select 接收循環**（`select` 關鍵字可省略）。
+與單通道三態循環的關鍵差異：**第一層臂的主語是「本輪被選中的通道本身」，不是 `?T`**。
+因此 `i` 與 `it` 都是 `chan[T]`；元素要在臂內自己用 `it.try-recv()` / `it.recv-timeout(ms)`
+取用（單通道的 `i` 是 `?T`、`it` 是元素，二者不可混用）。
+
+```no
+c1 chan[i64] = with-cap(4)
+c2 chan[i64] = with-cap(4)
+c3 chan[i64] = with-cap(4)
+c1 <- 10
+c2 <- 20
+c3.close()
+c1.close()
+c2.close()
+
+; 全形：外層先 match 迴圈變數 i，再由 i: { ... } 分派通道
+select i <- c1 | c2 | c3: {
+    i: {
+        c1 -> {
+            v ?i64 = it.try-recv()   ; it 就是 c1
+            v: {
+                ok -> print('c1 got {it}')
+                -> _
+            }
+        }
+        c2 -> {
+            v ?i64 = it.try-recv()   ; it 就是 c2
+            v: {
+                ok -> print('c2 got {it}')
+                -> _
+            }
+        }
+        -> _                         ; 兜底臂（例如已排空的通道）
+    }
+}
+
+; 簡寫：省掉外層 i: { ... }，直接寫第一層通道臂
+i <- c1 | c2 | c3: {
+    c1 -> {
+        v ?i64 = it.try-recv()
+        v: {
+            ok -> print('c1 got {it}')
+            -> _
+        }
+    }
+    c2 -> _
+    -> _
+}
+
+; 接收糖衣： <- c1 | c2 | c3: { ... }（以及 select <- c1 | c2: { ... }）
+<- c1 | c2: {
+    c1 -> _
+    -> _
+}
+```
+
+| 項目 | 規則 |
+|---|---|
+| 第一層主語 | 選中的通道 `chan[T]`；`i` 與 `it` 都是通道句柄 |
+| 臂分派 | 按通道身份（`c1 ->`、`c2 ->`、`->`）；可用全域通道名作臂主語 |
+| 元素取得 | 臂內 `it.try-recv()` / `it.recv-timeout(ms)`（結果 `?T`，須就近解包） |
+| 通道型別 | 所有來源通道的元素型別 `T` 必須一致 |
+| 等待與結束 | 任一通道可讀即選中一輪（全局輪轉計數避免總是偏好前面的通道）；**所有通道關閉且排空**後循環結束 |
+| 空讀 | 協程 park（`CoroParkChanSelect`）、普通函數阻塞等待；無人推進則 deadlock |
+| `no fmt` | 全形保留 `select` 前綴，簡寫維持裸臂（不像單通道三態簡寫會補 `i: { ... }`） |
+
+🔴 **多通道第一層直接寫 `ok ->` / `nil ->` / `err ->` 是錯誤**（診斷 `slctarm1`）：
+
+```text
+slctarm1: 'ok ->' is invalid in a multi-channel select: the current subject is a
+channel (chan[T]), not ?T — match a channel name instead, or call
+try-recv()/recv-timeout() on the channel inside the arm
+```
+
+這是為了避免與單通道 `i <- ch: { ok -> ... nil -> ... err -> ... }` 混淆：在多通道下要
+區分「取到值 / 關閉 / 空」，請先按通道分派，再在臂內 match `it.try-recv()` 的 `?T`。
 
 ### 限制
 
@@ -1338,9 +1462,9 @@ b <- 2
   （`[chbkn001]`），而不是靜默產出殘缺程式碼。
 - 通道是**值型別**（一個機器字寬的句柄），可以作為參數、結果或元素傳遞；
   `chan[chan[T]]`、`?chan[T]` 都能宣告（尚未納入 `tests/chan.no` 的覆蓋）。
-- `recv-timeout` 與有界 `send` 的阻塞路徑以「驅動就緒佇列 + 短暫休眠 / yield」等待，
-  不會為超時或發送等待單獨註冊計時器／等待鏈；它們與協程、OS 執行緒混跑時語義正確，
-  但等待精度約為毫秒級，且高併發滿通道場景下排程開銷高於專用 park 鏈。
+- 非協程呼叫方的 `recv-timeout` 與有界 `send` 阻塞橋接仍以「驅動就緒佇列 + 短暫休眠 / yield」
+  等待，精度約為毫秒級；協程內的 `recv-timeout` 已改用專用定時器 park，`ch.recv()` /
+  `ch.send(v)` 則走通道的接收／發送等待鏈。
 
 ## 佔位陳述（`...`）
 
@@ -2331,8 +2455,9 @@ r = 0
   在 spawn 邊界按值深拷貝，塊內對其它型別的賦值 / 欄位或下標寫入 / 可變方法呼叫報
   `thcapw01`（寫入只落在執行緒私有副本上，父側看不見）；引用的可寫模組級變數若不是
   安全型別報 `thcapg01`（OS 執行緒共享模組儲存，可能競爭）。唯讀用法（捕獲局部只讀、
-  只讀常數全局）放行。呼叫形態 `th f(...)` 直接檢查目標函式體裡的模組級變數引用，
-  不做跨函式傳遞閉包（與 spawn 層級檢查同口徑）。
+  只讀常數全局）放行。呼叫形態 `th f(...)` 與 `th { ... }` 塊內呼叫都沿呼叫圖做
+  **跨函式傳遞閉包**檢查：包裝函式間接引用可寫非安全全局同樣報 `thcapg01`，
+  無法靠多加一層函式繞過。
 - `#{timeout = <毫秒>}` 與 `it.id()` 對 `th` 同樣生效：deadline 寫在執行緒自己的
   TLS 槽，`it.cancelled()` 到期回 `true`；`it.id()` 與 `co` / `pr` 共用組內從 1 起的序號。
 
@@ -2354,8 +2479,9 @@ ch.close()
   原因是組尾等待會阻塞所在執行體：`co` 跑在協作調度器上，`th` 的 `pthread_join`
   或 `pr` 的 `task-group.wait-all` 會卡死調度器（且 `fork` 會複製協程狀態）；
   `th` 是真 OS 執行緒，多執行緒進程 `fork` 後子進程只剩呼叫執行緒，鎖狀態不一致。
-  無論是 `co { ... }` / `th { ... }` 區塊，還是 `co f()` / `th f()` 目標函式體（含其內部 `awy` 組），
-  都受此約束；需要更重的邊界時，請把 `th` / `pr` 直接寫在 `awy { ... }` 組內與 `co` 平級。
+  無論是 `co { ... }` / `th { ... }` 區塊，還是 `co f()` / `th f()` 目標函式及其
+  **跨函式傳遞可達**的所有函式（含其内部 `awy` 組），都受此約束；
+  需要更重的邊界時，請把 `th` / `pr` 直接寫在 `awy { ... }` 組內與 `co` 平級。
 
 - 🔴 `co <名字> ...` **已禁用**（`c0nm1a1a`）；`coroutine(...)` 配置 struct **已刪除**
   （舊寫法現在是未定義標識符）。結果和句柄都透過通道傳遞。

@@ -40,12 +40,16 @@ t = () {
   undefined identifier). `th f(...)` targeting a function that declares a return
   value is `thretval`; `co` uses `c0retval`.
 - **`th` is a real OS thread** (pthread): same address space, native stack,
-  group-tail `pthread_join`. Unlike `co`, its target is NOT monomorphized into
-  `-async` and has no coroutine state machine. `chan[T]` is spinlock-protected
-  when a module uses `th`, so `co` and `th` can share a channel. `th` is a
-  contextual keyword (statement-start only), so existing `th` identifiers keep
-  working; outside `awy` it is `thgrp1aa`, non-call/non-block is `thnotcal`.
-  End-to-end coverage: `tests/thread-basic.no`.
+  group-tail `pthread_join`. It runs the unified async execution model: each OS
+  thread drives its own TLS ready queue, and a `th` target that suspends is
+  monomorphized into `-async` with a coroutine state machine, just like `co`.
+  Cross-thread wakes route via `%task.owner_sched` back to the waiter's own
+  scheduler, so a `co` nested inside `th` stays on that thread (required for
+  macOS UI / affine APIs). `chan[T]` is spinlock-protected when a module uses
+  `th`, so `co` and `th` can share a channel. `th` is a contextual keyword
+  (statement-start only), so existing `th` identifiers keep working; outside
+  `awy` it is `thgrp1aa`, non-call/non-block is `thnotcal`.
+  End-to-end coverage: `tests/thread-basic.no`, `tests/thread-channel-regressions.no`.
 - 🔴 **`th` external variables must be thread-safe or read-only**: allowed
   shared types are `atomic.word`, `sync.mutex`, `sync.rwlock`, `sync.cond`,
   `chan[T]` (a copy still points at the same synchronized state). Captured
@@ -53,9 +57,10 @@ t = () {
   read inside `th { ... }`; writing / mutating them (assignment, field/index
   write, mutable method call) is `thcapw01`. Writable module-level globals of
   non-thread-safe types referenced by a `th` block or by a `th f(...)` target
-  body are `thcapg01` (OS threads share module storage); read-only module
-  constants pass. Direct target body only, no transitive closure (same scope as
-  the spawn-hierarchy check).
+  body or transitively called from a `th` spawn are `thcapg01` (OS threads
+  share module storage); read-only module constants pass. Both `th f(...)`
+  targets and calls inside `th { ... }` are checked over the transitive
+  call-graph closure, so wrapper functions cannot bypass the rule.
 - **Per-task timeout**: `#{timeout = <ms>}` is a line annotation placed directly
   above a `co`, `pr` or `th` statement. It writes a deadline at that spawn only;
   the task observes expiry at its own `it.cancelled()` check point (`it` is the
@@ -86,15 +91,114 @@ t = () {
   spawn `pr` (`thprnest`). Group-tail `pthread_join` / `task-group.wait-all`
   would block the cooperative scheduler that runs a `co`, and `fork` from a
   multithreaded `th` process leaves only the calling thread alive in the child.
-  This applies both to nested blocks (`co { ... th ... }`) and to the body of a
-  call-form target (`co f()` where `f` opens its own `awy { ... }` group). Put
-  `th` / `pr` directly in the `awy { ... }` group alongside `co` instead.
+  This applies both to nested blocks (`co { ... th ... }`) and to the
+  transitively reachable call graph of a call-form target (`co f()` where `f`
+  calls `g` which opens its own `awy { ... }` group). Put `th` / `pr` directly
+  in the `awy { ... }` group alongside `co` instead.
 
 Cancellation: `cancelled()` remains usable **inside** a coroutine body as a
 cooperative self-check. The old `cancel-on-leave` config inserted `cancel` before
 the group-tail await and could silently drop tasks that had not been scheduled
 yet; it was removed. The group tail now only awaits. `cancel(h)` is a low-level
 handle operation with no surface handle; application code does not use it.
+
+### Suspending channel API (recommended)
+
+Use the suspending `recv()` / `send(v)` pair for channel I/O inside `co` and `th`,
+instead of mixing blocking channel operations into an async call graph:
+
+```no
+ch chan[i64] = with-bound(1)
+awy {
+    th {
+        i <- [1..6): {
+            s ?bool = ch.send(i)
+            s: {
+                ok -> { }
+                -> { }          ; nil = closed, err = cancelled / uninitialised
+            }
+        }
+        ch.close()
+    }
+    co {
+        !! {
+            v ?i64 = ch.recv()
+            v: {
+                ok -> print('got {it}')
+                -> { break }    ; nil = closed and drained
+            }
+        }
+    }
+}
+```
+
+- `ch.recv()` → `?T` (`ok` = element, `nil` = closed and drained, `err` =
+  cancelled / uninitialised); parks the coroutine on `CoroParkChan` when empty.
+- `ch.send(v)` → `?bool` (`ok` = enqueued, `nil` = closed, `err` = cancelled);
+  parks on `CoroParkChanSend` when a bounded channel is full, woken by `recv`
+  / `close` via `%chancb.send_waiters`.
+- `ch.recv-timeout(ms)` → `?T` uses a scheduler timer park (`CoroParkChanTimeout`,
+  `@nolang_timer_pump`) inside coroutines, so no 1ms polling is needed; a
+  channel wake cancels the pending timer node.
+- `ch.try-recv()` is deprecated (`wysk312n` HINT → use `recv()`); a busy-wait
+  loop with no suspension point reports `trypol01` WARNING. Blocking channel
+  operations in an async context (`<- ch`, `ch <- v`, blocking `recv-timeout`)
+  report `asychblk` HINT, checked over the transitive call graph from `co` /
+  `th` spawn roots so wrapper functions cannot bypass it.
+- End-to-end coverage: `tests/async-chan-api.no`.
+
+### Multi-channel receive: `select`
+
+`i <- c1 | c2 | c3: { ... }` (or with the explicit `select` keyword:
+`select i <- c1 | c2 | c3: { ... }`, and the receive-sugar form
+`<- c1 | c2 | c3: { ... }`) waits for **any** of the listed channels to become
+ready and loops until **all** of them are closed and drained.
+
+🔴 **The first-layer arm subject is the selected channel itself (`chan[T]`), not
+`?T`.** Both the loop variable `i` and `it` are that channel handle; all source
+channels must share the same element type `T`. Receive the element inside the arm
+with `it.recv()` (recommended) / `it.recv-timeout(ms)` and match the resulting `?T`:
+
+```no
+select i <- URLS | URLS2 | URLS3: {
+    i: {
+        URLS -> {
+            v ?i64 = it.try-recv()
+            v: {
+                ok -> print('got {it}')
+                -> _
+            }
+        }
+        URLS2 -> _
+        ->
+    }
+}
+
+; shorthand (bare first-layer arms)
+i <- URLS | URLS2 | URLS3: {
+    URLS -> _
+    URLS2 -> _
+    ->
+}
+```
+
+- Writing `ok ->` / `nil ->` / `err ->` directly at the first layer is a parse
+  error `slctarm1`: *"the current subject is a channel (chan[T]), not ?T —
+  match a channel name instead, or call try-recv()/recv-timeout() on the channel
+  inside the arm"*. This keeps the single-channel three-state loop
+  (`i <- ch: { ok / nil / err }`, where `i` is `?T` and `it` is the element)
+  unambiguous.
+- Runtime: `OpChanSelectRecv` / `CoroParkChanSelect`, backed by
+  `nolang_chan_select_try_park` (coroutine park + wake via
+  `nolang_chan_wake_select`) and `nolang_chan_select_block` (non-coroutine
+  blocking). A global rotating counter (`@nolang_sel_rot`) spreads selection
+  across ready channels; `@nolang_sel_lock` guards wait slots (lock order:
+  channel → sel → sched). LLVM backend only; JS/WASM unsupported (`chbkn001`).
+- `no fmt` preserves both the explicit `select` full form and the bare shorthand
+  form without expanding bare arms into `i: { ... }`.
+- End-to-end coverage: `tests/select.no`; unit coverage:
+  `src/parser/chan_select_test.go`, `src/fmt/chan_select_test.go`,
+  `src/mir/chan_select_test.go`.
 
 ### JS Backend
 

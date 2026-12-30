@@ -39,7 +39,8 @@ func ValidateAsyncChanCalls(program *parser.Program) []ValidateResult {
 		return nil
 	}
 	v := &asyncChanValidator{
-		graph:  graph,
+		program: program,
+		graph:   graph,
 		roots:  map[*parser.FunctionDefinition]bool{},
 		bodies: map[*parser.BlockStatement]bool{},
 		seen:   map[string]bool{},
@@ -90,6 +91,7 @@ func ValidateAsyncChanCalls(program *parser.Program) []ValidateResult {
 }
 
 type asyncChanValidator struct {
+	program *parser.Program
 	graph   *spawnCallGraph
 	roots   map[*parser.FunctionDefinition]bool
 	bodies  map[*parser.BlockStatement]bool
@@ -97,14 +99,15 @@ type asyncChanValidator struct {
 	results []ValidateResult
 }
 
-func (v *asyncChanValidator) add(tok lexer.Token, id, msg string) {
-	key := fmt.Sprintf("%s:%d:%d", id, tok.Line, tok.Column)
+func (v *asyncChanValidator) add(tok lexer.Token, node parser.Node, id, msg string) {
+	key := fmt.Sprintf("%s:%s:%d:%d", id, semSourceFile(v.program, node), tok.Line, tok.Column)
 	if v.seen[key] {
 		return
 	}
 	v.seen[key] = true
 	v.results = append(v.results, ValidateResult{
 		TraceID: id,
+		File:    semSourceFile(v.program, node),
 		Line:    tok.Line,
 		Column:  tok.Column,
 		Message: msg,
@@ -118,16 +121,16 @@ func (v *asyncChanValidator) scanBody(body *parser.BlockStatement) {
 	walkASTNodes(reflect.ValueOf(body), func(n parser.Node) bool {
 		switch s := n.(type) {
 		case *parser.ChanSendStatement:
-			v.add(s.Token, asyncChanBlockTraceID, i18n.T("asychblk",
+			v.add(s.Token, s, asyncChanBlockTraceID, i18n.T("asychblk",
 				"blocking channel operation is forbidden in an async context (reached from a co/th spawn); use async ch.recv() / ch.send() instead"))
 		case *parser.ForStatement:
 			if s.IterRange != nil && s.IterRange.IsChan && !s.IterRange.IsSelect {
-				v.add(s.Token, asyncChanBlockTraceID, i18n.T("asychblk",
+				v.add(s.Token, s, asyncChanBlockTraceID, i18n.T("asychblk",
 					"blocking channel operation is forbidden in an async context (reached from a co/th spawn); use async ch.recv() / ch.send() instead"))
 			}
 		case *parser.CallExpression:
 			if isBlockingChanRecvTimeout(s) {
-				v.add(s.Token, asyncChanBlockTraceID, i18n.T("asychblk",
+				v.add(s.Token, s, asyncChanBlockTraceID, i18n.T("asychblk",
 					"blocking channel operation is forbidden in an async context (reached from a co/th spawn); use async ch.recv() / ch.send() instead"))
 			}
 		}
@@ -175,7 +178,7 @@ func (v *asyncChanValidator) checkTryRecvPoll(fs *parser.ForStatement) {
 		return true
 	}, map[parser.Node]bool{})
 	if hasTryRecv && !hasSuspend {
-		v.add(fs.Token, tryRecvPollTraceID, i18n.T("trypol01",
+		v.add(fs.Token, fs, tryRecvPollTraceID, i18n.T("trypol01",
 			"try-recv() busy-wait loop without a suspension point; use async recv() or select() instead"))
 	}
 }

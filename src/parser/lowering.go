@@ -1426,6 +1426,8 @@ func (l *lowerer) walk(v reflect.Value) {
 						if call, ok := unwrapLowerExpr(ls.Value).(*CallExpression); ok {
 							if et := l.p.enumConstructorType(call); et != "" {
 								l.publishInferredType(ls, et)
+							} else if et := l.inferAsyncChanCallType(call); et != "" {
+								l.publishInferredType(ls, et)
 							}
 						}
 					}
@@ -2193,6 +2195,37 @@ func (l *lowerer) toVecElemType(val Expression, localTypes map[string]string) st
 		recvType = t.Raw()
 	}
 	return containerElemType(ty.StripOptionRaw(recvType))
+}
+
+// inferAsyncChanCallType returns the option type of `ch.recv()` / `ch.send(v)`
+// when the assignment LHS has no explicit annotation. MIR's LHS-inferred
+// builtin lowering reads Program.Sem to allocate the ?T / ?bool result slot;
+// without it a match on the result reads uninitialised memory.
+func (l *lowerer) inferAsyncChanCallType(call *CallExpression) string {
+	dot, ok := call.Function.(*DotExpression)
+	if !ok || dot.Receiver == nil || l.p == nil || l.p.sem == nil {
+		return ""
+	}
+	name := dotReceiverName(dot.Receiver)
+	if name == "" {
+		return ""
+	}
+	var raw string
+	if t, ok := l.p.sem.FuncVarType(l.curFuncName, name); ok {
+		raw = t
+	} else if t, ok := l.p.sem.VarTypes[name]; ok && t != nil {
+		raw = t.Raw()
+	}
+	if !strings.HasPrefix(raw, "chan[") || !strings.HasSuffix(raw, "]") {
+		return ""
+	}
+	switch dot.Property {
+	case "send":
+		return "?bool"
+	case "recv":
+		return "?" + raw[len("chan["):len(raw)-1]
+	}
+	return ""
 }
 
 // dotReceiverName 返回 `a` / `a.field` 這類接收者表達式中最左識別符名稱。
