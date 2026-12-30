@@ -35,28 +35,14 @@ check = (cond bool, msg str) (r bool) {
 ; x: 待解包的選項（來自 heap.pop / peek）
 ; v: ok 時為 it，nil 或 err 時為哨兵 -999
 deref = (x ?i64) (v i64) {
-    v = -999
-    x: {
-        nil -> v = -999
-
-        err -> v = -999
-
-        ok -> v = it
-    }
+    v = x ?? -999
 }
 
 ; ?f64 -> f64（空/err -> -1.0），純函數
 ; x: 待解包的選項（f64 堆的 pop / peek 結果）
 ; v: ok 時為 it，nil 或 err 時為哨兵 -1.0
 deref-f = (x ?f64) (v f64) {
-    v = -1.0
-    x: {
-        nil -> v = -1.0
-
-        err -> v = -1.0
-
-        ok -> v = it
-    }
+    v = x ?? -1.0
 }
 
 ; 全部斷言以此旗標彙整（於 top-level main scope 更新）

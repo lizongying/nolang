@@ -73,11 +73,7 @@ rv = (o ?http.response) (v i64) {
 
 ; ?i64 → 裸值（-999 = 失敗手臂）
 oi = (o ?i64) (v i64) {
-    v = o: {
-        ok -> it
-
-        -> -999
-    }
+    v = o ?? -999
 }
 
 ; 造一個 init 過的 conn（不含 socket）

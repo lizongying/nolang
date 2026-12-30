@@ -22,25 +22,13 @@ t-hex-byte = () {
     buf []byte = with-len-cap(4, 4)
     buf = uuid.hex-byte(171, 0)
     buf = uuid.hex-byte(15, 2)
-    p-opt = buf.to-str()
-    p = ''
-    p-opt: {
-        ok -> p = it
-
-        -> _
-    }
+    p = buf.to-str() ?? ''
     se(p, 'ab0f', 'hex-byte -> ab0f')
 
     ; 只有 1 格時第二個字元寫不進去（pos+1 越界），第一個仍正常
     one []byte = with-len-cap(1, 1)
     one = uuid.hex-byte(171, 0)
-    po = one.to-str()
-    p = ''
-    po: {
-        ok -> p = it
-
-        -> _
-    }
+    p = one.to-str() ?? ''
     se(p, 'a', 'hex-byte 1-slot -> a')
 
     ; 完全越界的 pos：長度不變
@@ -69,26 +57,14 @@ t-hex-byte-upper = () {
     table = '0123456789ABCDEF'
     buf = uuid.hex-byte-upper(171, 0, table)
     buf = uuid.hex-byte-upper(15, 2, table)
-    p-opt = buf.to-str()
-    p = ''
-    p-opt: {
-        ok -> p = it
-
-        -> _
-    }
+    p = buf.to-str() ?? ''
     se(p, 'AB0F', 'hex-byte-upper -> AB0F')
 
     ; 自訂字母表：b=3 的高半字節 0 取 table[0]='a'，低半字節 3 取 table[3]='d'
     alt = 'abcdefghijklmnop'
     b2 []byte = with-len-cap(2, 2)
     b2 = uuid.hex-byte-upper(3, 0, alt)
-    po = b2.to-str()
-    p = ''
-    po: {
-        ok -> p = it
-
-        -> _
-    }
+    p = b2.to-str() ?? ''
     se(p, 'ad', 'hex-byte-upper alt table 3 -> ad')
 }
 

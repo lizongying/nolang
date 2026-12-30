@@ -390,18 +390,10 @@ t-repeat = () {
 ; 驗證 slice(start, end) 取出子字串檢視，其長度與內容正確
 t-slice = () {
     s = 'hello world'
-    v = s.slice(6, 11): {
-        ok -> it
-
-        -> ''
-    }
+    v = s.slice(6, 11) ?? ''
     runner.eq(v.len(), 5, 'slice len')
     runner.str-eq(v, 'world', 'slice content')
-    v2 = s.slice(0, 5): {
-        ok -> it
-
-        -> ''
-    }
+    v2 = s.slice(0, 5) ?? ''
     runner.str-eq(v2, 'hello', 'slice from 0')
 
     ; 空區間 → ok('')
@@ -437,17 +429,9 @@ t-to-bytes = () {
     s = 'hello'
     b = s.to-bytes()
     runner.eq(b.len(), 5, 'to-bytes len')
-    b0 = b[0]: {
-        ok -> it
-
-        -> 0
-    }
+    b0 = b[0] ?? 0
     runner.eq(b0, 104, 'to-bytes 0 == h')
-    b4 = b[4]: {
-        ok -> it
-
-        -> 0
-    }
+    b4 = b[4] ?? 0
     runner.eq(b4, 111, 'to-bytes 4 == o')
 }
 
@@ -617,21 +601,9 @@ t-rindex = () {
 ; 驗證 slice-bytes 取位元組區間、to-str 保留完整內容
 t-slice-bytes-to-str = () {
     s = 'hello world'
-    p0-opt = s.slice-bytes(0, 5).to-str()
-    p0 = ''
-    p0-opt: {
-        ok -> p0 = it
-
-        -> _
-    }
+    p0 = s.slice-bytes(0, 5).to-str() ?? ''
     runner.str-eq(p0, 'hello', 'slice-bytes 0..5')
-    p1-opt = s.slice-bytes(6, 11).to-str()
-    p1 = ''
-    p1-opt: {
-        ok -> p1 = it
-
-        -> _
-    }
+    p1 = s.slice-bytes(6, 11).to-str() ?? ''
     runner.str-eq(p1, 'world', 'slice-bytes 6..11')
     runner.str-eq(s.to-str(), 'hello world', 'to-str keeps content')
 }

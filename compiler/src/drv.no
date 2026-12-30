@@ -128,13 +128,7 @@ drv.cmd-tokens = () (code i64) {
         code = EXIT-USAGE
         return
     }
-    opt-path = args.get(2)
-    path = ''
-    opt-path: {
-        ok -> path = it
-
-        -> _
-    }
+    path = args.get(2) ?? ''
 
     ; ⚠️ 必須用 read-bytes + to-bytes-str，**不能**用 fs.read-str：
     ;    fs.read-str 最終呼叫 []byte.to-str()，而該方法（2026-09-06 起）
@@ -182,13 +176,7 @@ drv.cmd-ast = () (code i64) {
         code = EXIT-USAGE
         return
     }
-    opt-path = args.get(2)
-    path = ''
-    opt-path: {
-        ok -> path = it
-
-        -> _
-    }
+    path = args.get(2) ?? ''
     c = fs.read-bytes(path)
     src []byte = with-cap(0)
     got = false
@@ -258,13 +246,7 @@ drv.cmd-noast-out = (mode str) (code i64) {
         code = EXIT-USAGE
         return
     }
-    opt-path = args.get(2)
-    path = ''
-    opt-path: {
-        ok -> path = it
-
-        -> _
-    }
+    path = args.get(2) ?? ''
     c = fs.read-bytes(path)
     src []byte = with-cap(0)
     got = false
@@ -357,15 +339,7 @@ drv.cmd-fmt = () (code i64) {
         code = EXIT-FAIL
         return
     }
-    text = ''
-    rb = buf.to-str()
-    rb: {
-        ok -> text = it
-
-        nil -> _
-
-        err -> _
-    }
+    text = buf.to-str() ?? ''
     formatted = nofmt.format(text)
     same = formatted == text
     opt-mode == 'w' -> {
@@ -454,11 +428,7 @@ drv-byte-index = (s str, b i64) (r i64) {
     n = bs.len()
     j = 0
     (j < n) {
-        x = bs[j]: {
-            ok -> it
-
-            -> 0
-        }
+        x = bs[j] ?? 0
         x == b && r < 0 -> r = j
 
         j = ix.inc(j)
@@ -473,13 +443,7 @@ drv.cmd-vet-legacy = () (code i64) {
         code = EXIT-USAGE
         return
     }
-    opt-path = args.get(2)
-    path = ''
-    opt-path: {
-        ok -> path = it
-
-        -> _
-    }
+    path = args.get(2) ?? ''
 
     ; 讀檔走 read-bytes + ok/nil/err 三臂（與 cmd-tokens 同理由，§8 P0-⑥）：
     ;   nil = 存在但 0 位元組（合法空檔，oracle 回 No issues found.）
@@ -596,18 +560,8 @@ drv.cmd-vet-legacy = () (code i64) {
         nl9 >= 0 -> {
             v_raw9 = rest9.slice-bytes(0, nl9).to-str()
             v_rest9 = rest9.slice-bytes(nl9 + 1, rest9.len-bytes()).to-str()
-            raw = ''
-            v_raw9: {
-                ok -> raw = it
-
-                -> ''
-            }
-            rest9 = ''
-            v_rest9: {
-                ok -> rest9 = it
-
-                -> ''
-            }
+            raw = v_raw9 ?? ''
+            rest9 = v_rest9 ?? ''
         }
 
         ; 逐段切：L | C | LEV | SRC | CODE | 余下整段作 MSG
@@ -618,85 +572,45 @@ drv.cmd-vet-legacy = () (code i64) {
         r1 = ''
         p1 > 0 -> {
             v_ln = raw.slice-bytes(0, p1).to-str()
-            ln-part = v_ln: {
-                ok -> it
-
-                -> ''
-            }
+            ln-part = v_ln ?? ''
             v_r1 = raw.slice-bytes(p1 + 1, raw.len-bytes()).to-str()
-            r1 = v_r1: {
-                ok -> it
-
-                -> ''
-            }
+            r1 = v_r1 ?? ''
         }
         p2 = r1.index('|')
         cl-part = ''
         r2 = ''
         p2 > 0 -> {
             v_cl = r1.slice-bytes(0, p2).to-str()
-            cl-part = v_cl: {
-                ok -> it
-
-                -> ''
-            }
+            cl-part = v_cl ?? ''
             v_r2 = r1.slice-bytes(p2 + 1, r1.len-bytes()).to-str()
-            r2 = v_r2: {
-                ok -> it
-
-                -> ''
-            }
+            r2 = v_r2 ?? ''
         }
         p3 = r2.index('|')
         lev-part = ''
         r3 = ''
         p3 > 0 -> {
             v_lev = r2.slice-bytes(0, p3).to-str()
-            lev-part = v_lev: {
-                ok -> it
-
-                -> ''
-            }
+            lev-part = v_lev ?? ''
             v_r3 = r2.slice-bytes(p3 + 1, r2.len-bytes()).to-str()
-            r3 = v_r3: {
-                ok -> it
-
-                -> ''
-            }
+            r3 = v_r3 ?? ''
         }
         p4 = r3.index('|')
         src-part = ''
         r4 = ''
         p4 > 0 -> {
             v_src = r3.slice-bytes(0, p4).to-str()
-            src-part = v_src: {
-                ok -> it
-
-                -> ''
-            }
+            src-part = v_src ?? ''
             v_r4 = r3.slice-bytes(p4 + 1, r3.len-bytes()).to-str()
-            r4 = v_r4: {
-                ok -> it
-
-                -> ''
-            }
+            r4 = v_r4 ?? ''
         }
         p5 = r4.index('|')
         code-part = r4
         msg-part = ''
         p5 > 0 -> {
             v_code = r4.slice-bytes(0, p5).to-str()
-            code-part = v_code: {
-                ok -> it
-
-                -> ''
-            }
+            code-part = v_code ?? ''
             v_msg = r4.slice-bytes(p5 + 1, r4.len-bytes()).to-str()
-            msg-part = v_msg: {
-                ok -> it
-
-                -> ''
-            }
+            msg-part = v_msg ?? ''
         }
 
         d = diag{
@@ -743,15 +657,7 @@ drv.cmd-vet = () (code i64) {
     n = args.count()
     i = 0
     (i < n) {
-        e = args.get(i)
-        a = ''
-        e: {
-            ok -> a = it
-
-            nil -> _
-
-            err -> _
-        }
+        a = args.get(i) ?? ''
         argv.push(a)
         i = ix.inc(i)
     }
@@ -784,18 +690,8 @@ drv.pack-push = (out []str, s str) {
         nl >= 0 -> {
             v-a = rest.slice-bytes(0, nl).to-str()
             v-b = rest.slice-bytes(nl + 1, rest.len-bytes()).to-str()
-            raw = ''
-            v-a: {
-                ok -> raw = it
-
-                -> _
-            }
-            rest = ''
-            v-b: {
-                ok -> rest = it
-
-                -> _
-            }
+            raw = v-a ?? ''
+            rest = v-b ?? ''
         }
         raw.len-bytes() > 0 -> out.push(raw)
     }
@@ -810,27 +706,11 @@ drv.pack-key = (s str) (k i64) {
     p1 > 0 -> {
         ln-p = ''
         r1 = ''
-        v-a = s.slice-bytes(0, p1).to-str()
-        v-a: {
-            ok -> ln-p = it
-
-            -> _
-        }
-        v-b = s.slice-bytes(p1 + 1, s.len-bytes()).to-str()
-        v-b: {
-            ok -> r1 = it
-
-            -> _
-        }
+        ln-p = s.slice-bytes(0, p1).to-str() ?? ln-p
+        r1 = s.slice-bytes(p1 + 1, s.len-bytes()).to-str() ?? r1
         p2 = r1.index('|')
         p2 > 0 -> {
-            cl-p = ''
-            v-c = r1.slice-bytes(0, p2).to-str()
-            v-c: {
-                ok -> cl-p = it
-
-                -> _
-            }
+            cl-p = r1.slice-bytes(0, p2).to-str() ?? ''
             k = ln-p.to-i64() * 16777216 + cl-p.to-i64()
         }
     }
@@ -896,11 +776,7 @@ drv.unsup-summary = (unsf []str, unsk []i64) (r str) {
     maxk = 0
     i = 0
     (i < unsk.len()) {
-        kv = unsk[i]: {
-            ok -> it
-
-            -> 0
-        }
+        kv = unsk[i] ?? 0
         kv > maxk -> {
             maxk = kv
         }
@@ -911,11 +787,7 @@ drv.unsup-summary = (unsf []str, unsk []i64) (r str) {
         cnt = 0
         i = 0
         (i < unsk.len()) {
-            kv = unsk[i]: {
-                ok -> it
-
-                -> 0
-            }
+            kv = unsk[i] ?? 0
             kv == k -> {
 
                 ; 計數寫回目標位：`cnt + 1` 是 `?i64`，值位 match 的 `-> _` 表示
@@ -1115,27 +987,11 @@ drv.bp-walk = (path str, ctx bpctx, pathchain str) (r bpctx) {
 drv.bp-resolve = (imp str) (file str) {
     file = imp
     imp.starts-with('/') -> {
-        v_file = imp.slice-bytes(1, imp.len-bytes()).to-str()
-        file = ''
-        v_file: {
-            ok -> file = it
-
-            err -> file = ''
-
-            nil -> file = ''
-        }
+        file = imp.slice-bytes(1, imp.len-bytes()).to-str() ?? ''
     }
     file.ends-with('.no') -> return
     file.ends-with('.sb') -> {
-        v_part = file.slice-bytes(0, file.len-bytes() - 3).to-str()
-        part = ''
-        v_part: {
-            ok -> part = it
-
-            err -> part = ''
-
-            nil -> part = ''
-        }
+        part = file.slice-bytes(0, file.len-bytes() - 3).to-str() ?? ''
         file = part + '.no'
         return
     }
@@ -1199,49 +1055,17 @@ drv.mod-name = (f str) (r str) {
     last = -1
     k = 0
     (k < n) {
-        v_c = f.slice-bytes(k, k + 1).to-str()
-        c = ''
-        v_c: {
-            ok -> c = it
-
-            err -> c = ''
-
-            nil -> c = ''
-        }
+        c = f.slice-bytes(k, k + 1).to-str() ?? ''
         c == '/' -> last = k
 
         k = ix.inc(k)
     }
-    v_base = f.slice-bytes(last + 1, n).to-str()
-    base = ''
-    v_base: {
-        ok -> base = it
-
-        err -> base = ''
-
-        nil -> base = ''
-    }
+    base = f.slice-bytes(last + 1, n).to-str() ?? ''
     bn = base.len-bytes()
     r = base
     bn >= 3 -> {
-        v_suf = base.slice-bytes(bn - 3, bn).to-str()
-        suf = ''
-        v_suf: {
-            ok -> suf = it
-
-            err -> suf = ''
-
-            nil -> suf = ''
-        }
-        v_part = base.slice-bytes(0, bn - 3).to-str()
-        part = ''
-        v_part: {
-            ok -> part = it
-
-            err -> part = ''
-
-            nil -> part = ''
-        }
+        suf = base.slice-bytes(bn - 3, bn).to-str() ?? ''
+        part = base.slice-bytes(0, bn - 3).to-str() ?? ''
         suf == '.no' -> r = part
         suf == '.sb' -> r = part
     }
@@ -1254,28 +1078,12 @@ drv.ast-basename = (f str) (r str) {
     last = -1
     k = 0
     (k < n) {
-        v_c = f.slice-bytes(k, k + 1).to-str()
-        c = ''
-        v_c: {
-            ok -> c = it
-
-            err -> c = ''
-
-            nil -> c = ''
-        }
+        c = f.slice-bytes(k, k + 1).to-str() ?? ''
         c == '/' -> last = k
 
         k = ix.inc(k)
     }
-    v_r = f.slice-bytes(last + 1, n).to-str()
-    r = ''
-    v_r: {
-        ok -> r = it
-
-        err -> r = ''
-
-        nil -> r = ''
-    }
+    r = f.slice-bytes(last + 1, n).to-str() ?? ''
 }
 
 ; `:`-分隔（帶前導 `:`）的模組清單 → []str；空段跳過
@@ -1285,25 +1093,9 @@ drv.pkg-split = (s str) (r []str) {
     start = 0
     i = 0
     (i < n) {
-        v_c = s.slice-bytes(i, i + 1).to-str()
-        c = ''
-        v_c: {
-            ok -> c = it
-
-            err -> c = ''
-
-            nil -> c = ''
-        }
+        c = s.slice-bytes(i, i + 1).to-str() ?? ''
         c == ':' -> {
-            v_seg = s.slice-bytes(start, i).to-str()
-            seg = ''
-            v_seg: {
-                ok -> seg = it
-
-                err -> seg = ''
-
-                nil -> seg = ''
-            }
+            seg = s.slice-bytes(start, i).to-str() ?? ''
             seg.len-bytes() > 0 -> r.push(seg)
             start = i + 1: {
                 ok -> it
@@ -1314,13 +1106,7 @@ drv.pkg-split = (s str) (r []str) {
 
         i = ix.inc(i)
     }
-    last-op = s.slice-bytes(start, n).to-str()
-    last = ''
-    last-op: {
-        ok -> last = it
-
-        -> _
-    }
+    last = s.slice-bytes(start, n).to-str() ?? ''
     last.len-bytes() > 0 -> r.push(last)
 }
 
@@ -1373,15 +1159,7 @@ drv.pkg-sigs = (path str) (sg h2m-sigs) {
     sg = h2m.h2m-sigs-new()
     agg = h2m.h2m-new()
     pkg = drv.build-package(path)
-    v_body = pkg.slice-bytes(1, pkg.len-bytes()).to-str()
-    body = ''
-    v_body: {
-        ok -> body = it
-
-        err -> body = ''
-
-        nil -> body = ''
-    }
+    body = pkg.slice-bytes(1, pkg.len-bytes()).to-str() ?? ''
     files = drv.pkg-split(body)
 
     ; pass 1：全部模組 struct 名→sid 登記進共享 agg（跨模組結構體表統一）
@@ -1432,26 +1210,10 @@ drv.pkg-sigs = (path str) (sg h2m-sigs) {
                     pre-dot = mod - '.'
                     pre-hyp = mod - '-'
                     nm.starts-with(pre-dot) == true -> {
-                        v_short = nm.slice-bytes(mod.len-bytes() + 1, nm.len-bytes()).to-str()
-                        short = ''
-                        v_short: {
-                            ok -> short = it
-
-                            err -> short = ''
-
-                            nil -> short = ''
-                        }
+                        short = nm.slice-bytes(mod.len-bytes() + 1, nm.len-bytes()).to-str() ?? ''
                     }
                     nm.starts-with(pre-hyp) == true -> {
-                        v_short = nm.slice-bytes(mod.len-bytes() + 1, nm.len-bytes()).to-str()
-                        short = ''
-                        v_short: {
-                            ok -> short = it
-
-                            err -> short = ''
-
-                            nil -> short = ''
-                        }
+                        short = nm.slice-bytes(mod.len-bytes() + 1, nm.len-bytes()).to-str() ?? ''
                     }
                     key = mod - '.' - short
                     h2m-sig-find(sg, key) < 0 -> h2m-sig-add(sg, key, nm, rt, ap, h2m-def-is-method(t, kid), ot, mc)
@@ -1545,15 +1307,7 @@ drv.pkg-ll = (path str, emit-cov bool, strict bool) (r str) {
     ts0 = os.now-ns()
     agg h2m-ctx = h2m.h2m-new()
     pkg = drv.build-package(path)
-    v_body0 = pkg.slice-bytes(1, pkg.len-bytes()).to-str()
-    body0 = ''
-    v_body0: {
-        ok -> body0 = it
-
-        err -> body0 = ''
-
-        nil -> body0 = ''
-    }
+    body0 = pkg.slice-bytes(1, pkg.len-bytes()).to-str() ?? ''
     files = drv.pkg-split(body0)
     nfiles = files.len()
     ts1 = os.now-ns()
@@ -1626,26 +1380,10 @@ drv.pkg-ll = (path str, emit-cov bool, strict bool) (r str) {
                     pre-dot = mod - '.'
                     pre-hyp = mod - '-'
                     nm.starts-with(pre-dot) == true -> {
-                        v_short = nm.slice-bytes(mod.len-bytes() + 1, nm.len-bytes()).to-str()
-                        short = ''
-                        v_short: {
-                            ok -> short = it
-
-                            err -> short = ''
-
-                            nil -> short = ''
-                        }
+                        short = nm.slice-bytes(mod.len-bytes() + 1, nm.len-bytes()).to-str() ?? ''
                     }
                     nm.starts-with(pre-hyp) == true -> {
-                        v_short = nm.slice-bytes(mod.len-bytes() + 1, nm.len-bytes()).to-str()
-                        short = ''
-                        v_short: {
-                            ok -> short = it
-
-                            err -> short = ''
-
-                            nil -> short = ''
-                        }
+                        short = nm.slice-bytes(mod.len-bytes() + 1, nm.len-bytes()).to-str() ?? ''
                     }
                     key = mod - '.' - short
                     h2m-sig-find(sg, key) < 0 -> h2m-sig-add(sg, key, nm, rt, ap, h2m-def-is-method(t, kid), ot, mc)
@@ -2158,13 +1896,7 @@ drv.join-path = (a str, b str) (r str) {
 ; [drv.iadd](#drv.iadd)
 drv.iadd = (a i64, b i64) (r i64) {
     o = a + b
-    o: {
-        ok -> r = it
-
-        nil -> r = a
-
-        err -> r = a
-    }
+    r = o ?? a
 }
 
 ; 整數減
@@ -2174,13 +1906,7 @@ drv.iadd = (a i64, b i64) (r i64) {
 ; [drv.isub](#drv.isub)
 drv.isub = (a i64, b i64) (r i64) {
     o = a - b
-    o: {
-        ok -> r = it
-
-        nil -> r = a
-
-        err -> r = a
-    }
+    r = o ?? a
 }
 
 ; test：逐檔編譯並執行測試（對齊 Go 版 no test）
@@ -2207,15 +1933,7 @@ drv.cmd-test = () (code i64) {
         j = 0
         fn = files.len()
         (j < fn) {
-            e = files[j]
-            p = ''
-            e: {
-                ok -> p = it
-
-                nil -> _
-
-                err -> _
-            }
+            p = files[j] ?? ''
             drv.run-one-test(p) -> code = EXIT-FAIL
             j = drv.iadd(j, 1)
         }
@@ -2372,15 +2090,7 @@ drv.dispatch = () (code i64) {
     n = args.count()
     k = 0
     (k < n) {
-        a = args.get(k)
-        s = ''
-        a: {
-            ok -> s = it
-
-            nil -> _
-
-            err -> _
-        }
+        s = args.get(k) ?? ''
         argv.push(s)
         k = drv.iadd(k, 1)
     }
@@ -2391,13 +2101,7 @@ drv.dispatch = () (code i64) {
         }
 
         -> {
-            opt-cmd = args.get(1)
-            cmd str = ''
-            opt-cmd: {
-                ok -> cmd = it
-
-                -> _
-            }
+            cmd = args.get(1) ?? ''
             cmd: {
                 'version' -> code = noc-env.run(argv, 'version')
 

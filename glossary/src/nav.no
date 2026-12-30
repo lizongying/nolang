@@ -92,15 +92,7 @@ i64-of = (d noml.doc, idx i64, key str) (v ?i64) {
 ; v: 字串内容或 dflt
 ; [str-or](#nav.str-or)
 str-or = (d noml.doc, idx i64, key str, dflt str) (v str) {
-    v = dflt
-    r = d.node-pool.get-str(idx, key)
-    r: {
-        ok -> v = it
-
-        nil -> _
-
-        err -> _
-    }
+    v = d.node-pool.get-str(idx, key) ?? dflt
 }
 
 ; 取成员整数值，缺失时回默认值
@@ -111,15 +103,7 @@ str-or = (d noml.doc, idx i64, key str, dflt str) (v str) {
 ; v: 数值或 dflt
 ; [i64-or](#nav.i64-or)
 i64-or = (d noml.doc, idx i64, key str, dflt i64) (v i64) {
-    v = dflt
-    r = d.node-pool.get-i64(idx, key)
-    r: {
-        ok -> v = it
-
-        nil -> _
-
-        err -> _
-    }
+    v = d.node-pool.get-i64(idx, key) ?? dflt
 }
 
 ; 取成员的子节点索引，缺失时回 -1
@@ -129,15 +113,7 @@ i64-or = (d noml.doc, idx i64, key str, dflt i64) (v i64) {
 ; c: 子节点索引或 -1
 ; [idx-or](#nav.idx-or)
 idx-or = (d noml.doc, idx i64, key str) (c i64) {
-    c = -1
-    r = d.node-pool.get(idx, key)
-    r: {
-        ok -> c = it
-
-        nil -> _
-
-        err -> _
-    }
+    c = d.node-pool.get(idx, key) ?? -1
 }
 
 ; 取成员的字符串阵列（元素不是字串的项被跳过）

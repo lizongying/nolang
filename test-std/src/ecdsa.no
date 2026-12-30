@@ -229,11 +229,7 @@ t-tamper = () {
 ; hex → []byte
 mkb = (h str) (b []byte) {
     opt = h.from-hex()
-    b = opt: {
-        ok -> it
-
-        -> b
-    }
+    b = opt ?? b
 }
 
 ; 全零 [32]byte
@@ -254,11 +250,7 @@ mk32 = (h str) (a [32]byte) {
     n = raw.len()
     n > 32 -> n = 32
     i <- [0..n): {
-        v = raw[i]: {
-            ok -> it
-
-            -> 0
-        }
+        v = raw[i] ?? 0
 
         a[i]: {
             ok -> it = v
@@ -276,11 +268,7 @@ le32 = (h str) (a [32]byte) {
     n > 32 -> n = 32
     i <- [0..n): {
         j = n - 1 - i
-        v = raw[j]: {
-            ok -> it
-
-            -> 0
-        }
+        v = raw[j] ?? 0
 
         a[i]: {
             ok -> it = v
@@ -294,11 +282,7 @@ le32 = (h str) (a [32]byte) {
 h32 = (a [32]byte) (s str) {
     v []byte = with-len(32)
     i <- [0..32): {
-        x = a[31 - i]: {
-            ok -> it
-
-            -> 0
-        }
+        x = a[31 - i] ?? 0
         v[i]: {
             ok -> it = x
 
@@ -312,11 +296,7 @@ h32 = (a [32]byte) (s str) {
 is-zero96 = (p []byte) (z i64) {
     z = 1
     i <- [0..96): {
-        x = p[i]: {
-            ok -> it
-
-            -> 0
-        }
+        x = p[i] ?? 0
         x != 0 -> z = 0
     }
 }

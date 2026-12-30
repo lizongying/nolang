@@ -24,11 +24,7 @@ parse-field = (s str, pos i64) (field str, new-pos i64) {
     field-b []byte = with-len-cap(s.len-bytes(), s.len-bytes())
     r-pos >= s.len-bytes() -> {
         new-pos = r-pos
-        field = field-b.slice(0, fn).to-str(): {
-            ok -> it
-
-            nil || err -> ''
-        }
+        field = field-b.slice(0, fn).to-str() ?? ''
         return
     }
 
@@ -46,11 +42,7 @@ parse-field = (s str, pos i64) (field str, new-pos i64) {
 
                 -> _
             }
-            field = field-b.slice(0, fn).to-str(): {
-                ok -> it
-
-                nil || err -> ''
-            }
+            field = field-b.slice(0, fn).to-str() ?? ''
             return
         }
 
@@ -124,11 +116,7 @@ parse-field = (s str, pos i64) (field str, new-pos i64) {
                         }
                     }
                     new-pos = r-pos
-                    field = field-b.slice(0, fn).to-str(): {
-                        ok -> it
-
-                        nil || err -> ''
-                    }
+                    field = field-b.slice(0, fn).to-str() ?? ''
                     return
                 }
                 c == 10 || c == 13 -> {
@@ -181,11 +169,7 @@ parse-field = (s str, pos i64) (field str, new-pos i64) {
                 }
             }
             new-pos = r-pos
-            field = field-b.slice(0, fn).to-str(): {
-                ok -> it
-
-                nil || err -> ''
-            }
+            field = field-b.slice(0, fn).to-str() ?? ''
             return
         }
     }
@@ -206,11 +190,7 @@ parse-field = (s str, pos i64) (field str, new-pos i64) {
                     -> _
                 }
                 new-pos = r-pos
-                field = field-b.slice(0, fn).to-str(): {
-                    ok -> it
-
-                    nil || err -> ''
-                }
+                field = field-b.slice(0, fn).to-str() ?? ''
                 return
             }
 
@@ -218,11 +198,7 @@ parse-field = (s str, pos i64) (field str, new-pos i64) {
 
                 ; 換行結束欄位（不消耗換行）
                 new-pos = r-pos
-                field = field-b.slice(0, fn).to-str(): {
-                    ok -> it
-
-                    nil || err -> ''
-                }
+                field = field-b.slice(0, fn).to-str() ?? ''
                 return
             }
         }
@@ -250,11 +226,7 @@ parse-field = (s str, pos i64) (field str, new-pos i64) {
         }
     }
     new-pos = r-pos
-    field = field-b.slice(0, fn).to-str(): {
-        ok -> it
-
-        nil || err -> ''
-    }
+    field = field-b.slice(0, fn).to-str() ?? ''
 }
 
 ; 解析一行 CSV 文字
@@ -361,9 +333,5 @@ encode-field = (field str) (out str) {
     out-b[j] = 34
 
     ; 收尾的雙引號寫在 j 位置但不遞增 j，故長度是 j + 1
-    out = out-b.slice(0, j + 1).to-str(): {
-        ok -> it
-
-        nil || err -> ''
-    }
+    out = out-b.slice(0, j + 1).to-str() ?? ''
 }

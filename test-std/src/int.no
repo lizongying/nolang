@@ -216,17 +216,9 @@ t-mod-wide = () {
 t-type-chain = () {
     a = 10
     r = a.div(3)
-    k = r: {
-        ok -> it
-
-        nil || err -> 0
-    }
+    k = r ?? 0
     nv = 0 + k
-    acc = nv: {
-        ok -> it
-
-        nil || err -> 0
-    }
+    acc = nv ?? 0
     runner.is-true(acc == 3, 'value-match chain keeps option arithmetic (3)')
 
     ; ok 臂写常量（不经 `it`）：结果型别由臂体末尾表达式决定
@@ -237,27 +229,15 @@ t-type-chain = () {
         nil || err -> 9
     }
     nv2 = 0 + k2
-    acc2 = nv2: {
-        ok -> it
-
-        nil || err -> 0
-    }
+    acc2 = nv2 ?? 0
     runner.is-true(acc2 == 7, 'value-match chain with literal arms (7)')
 
     ; 除数为 0：内层取 err 臂，外层仍须正常走 ok
     z = 0
     r3 = a.div(z)
-    k3 = r3: {
-        ok -> it
-
-        nil || err -> 0
-    }
+    k3 = r3 ?? 0
     nv3 = 1 + k3
-    acc3 = nv3: {
-        ok -> it
-
-        nil || err -> 0
-    }
+    acc3 = nv3 ?? 0
     runner.is-true(acc3 == 1, 'value-match chain with zero divisor (1)')
 }
 

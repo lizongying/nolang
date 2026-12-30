@@ -99,6 +99,35 @@ func functionSelfType(fd *FunctionDefinition) string {
 	return ""
 }
 
+// selfTypeForFunc resolves the receiver struct name of `funcName` even when
+// Parser.methodStructStack is empty (lowering / coalesce expansion walks run
+// after the parse-time stack has unwound). Explicit scoped stack entries win;
+// otherwise recover the receiver from the function declaration in p.prog.
+func (p *Parser) selfTypeForFunc(funcName string) string {
+	if p == nil {
+		return ""
+	}
+	if len(p.methodStructStack) > 0 {
+		return p.methodStructStack[len(p.methodStructStack)-1]
+	}
+	if p.prog == nil {
+		return ""
+	}
+	if funcName == "" {
+		funcName = p.curFuncName
+	}
+	if funcName == "" {
+		return ""
+	}
+	fd := findFuncDef(p.prog, funcName)
+	if fd == nil {
+		if idx := strings.IndexByte(funcName, '@'); idx > 0 {
+			fd = findFuncDef(p.prog, funcName[:idx])
+		}
+	}
+	return functionSelfType(fd)
+}
+
 // funcVarType resolves a function-local type with active synthetic arm
 // bindings taking precedence over the name-keyed semantic symbol table. The
 // stack is lexical and belongs to the current lowering context, so sibling arms
@@ -770,6 +799,16 @@ func (p *Parser) indexBaseContainerRaw(idx *IndexExpression) string {
 	switch b := idx.Left.(type) {
 	case *Identifier:
 		return ty.StripOptionRaw(p.indexBaseVarType(b.Value))
+	case *SliceLiteral:
+		if len(b.Elements) > 0 {
+			return "[]" + inferLiteralElemTypeName(b.Elements[0])
+		}
+		return ""
+	case *ArrayLiteral:
+		if len(b.Elements) > 0 {
+			return "[" + strconv.Itoa(len(b.Elements)) + "]" + inferLiteralElemTypeName(b.Elements[0])
+		}
+		return ""
 	case *DotExpression:
 		if rt := p.indexBaseReceiverType(b.Receiver); rt != "" {
 			if fields, ok := p.structFieldsOf(rt); ok {

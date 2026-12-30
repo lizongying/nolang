@@ -23,13 +23,7 @@ s-b []byte = with-len-cap(3, 3)
 s-b[0] = 97
 s-b[1] = 98
 s-b[2] = 99
-p-opt = s-b.to-str()
-p = ''
-p-opt: {
-    ok -> p = it
-
-    -> _
-}
+p = s-b.to-str() ?? ''
 b.s = p
 {
     b.s.len() == 3 -> print('ok: str field grow from null')

@@ -64,11 +64,7 @@ cst = (o ?str) (v i64) {
 ; ?str → 值（非 ok 回空字串）
 stv = (o ?str) (s str) {
     s = ''
-    s = o: {
-        ok -> it
-
-        -> ''
-    }
+    s = o ?? ''
 }
 
 ; ?client → 1=ok / 0=nil-or-err
@@ -91,11 +87,7 @@ cvv = (o ?client.client) (c client) {
         connected: false
     }
     c = d
-    c = o: {
-        ok -> it
-
-        -> d
-    }
+    c = o ?? d
 }
 
 ; 1. 結構體零值

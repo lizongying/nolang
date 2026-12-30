@@ -56,15 +56,7 @@ t-overwrite = () {
     n bool = m.put(5, 20)
     runner.is-false(n, 're-put not new')
     runner.eq(m.len(), 1, 'len stays 1')
-    r = m.get(5)
-    got = -1
-    r: {
-        ok -> got = it
-
-        err ->
-
-        nil ->
-    }
+    got = m.get(5) ?? -1
     runner.eq(got, 20, 'overwrite updates value')
 }
 

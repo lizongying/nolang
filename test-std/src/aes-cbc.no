@@ -13,11 +13,7 @@
 ; hex → []byte
 mkb = (h str) (b []byte) {
     opt = h.from-hex()
-    b = opt: {
-        ok -> it
-
-        -> b
-    }
+    b = opt ?? b
 }
 
 ; 長度 n 的全零 []byte
@@ -45,11 +41,7 @@ mk16 = (h str) (a [16]byte) {
     m = raw.len()
     m > 16 -> m = 16
     i <- [0..m): {
-        v = raw[i]: {
-            ok -> it
-
-            -> 0
-        }
+        v = raw[i] ?? 0
 
         a[i]: {
             ok -> it = v
@@ -72,11 +64,7 @@ mk32 = (h str) (a [32]byte) {
     m = raw.len()
     m > 32 -> m = 32
     i <- [0..m): {
-        v = raw[i]: {
-            ok -> it
-
-            -> 0
-        }
+        v = raw[i] ?? 0
 
         a[i]: {
             ok -> it = v

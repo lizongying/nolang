@@ -422,11 +422,7 @@ tables.find = (name str, value str) (idx i64) {
                             ; D1：i 是迴圈迭代變數，`i + 1` 恒為 ?i64；兩段式解包。
                             #{overflow=wrap}
                             idx-v = i + 1
-                            idx = idx-v: {
-                                ok -> it
-
-                                -> idx
-                            }
+                            idx = idx-v ?? idx
                             return
                         }
                     }
@@ -511,11 +507,7 @@ tables.find-name = (name str) (idx i64) {
                     ; D1：i 是迴圈迭代變數，`i + 1` 恒為 ?i64；兩段式解包。
                     #{overflow=wrap}
                     idx-v = i + 1
-                    idx = idx-v: {
-                        ok -> it
-
-                        -> idx
-                    }
+                    idx = idx-v ?? idx
                     return
                 }
             }
@@ -585,24 +577,9 @@ tables.lookup = (idx i64) (name str, value str, ok bool) {
 
                 v-len = sv.len-bytes()
 
-                name-opt = sn.slice-bytes(0, n-len).to-str()
-
-                name str = ''
-
-                name-opt: {
-
-                    ok -> name = it
-
-                    -> _
-                }
+                name = sn.slice-bytes(0, n-len).to-str() ?? ''
                 v-len > 0 -> {
-                    value-opt = sv.slice-bytes(0, v-len).to-str()
-                    value str = ''
-                    value-opt: {
-                        ok -> value = it
-
-                        -> _
-                    }
+                    value = sv.slice-bytes(0, v-len).to-str() ?? ''
                 }
                 ok = true
                 return
@@ -624,24 +601,9 @@ tables.lookup = (idx i64) (name str, value str, ok bool) {
 
             v-len = dv.len-bytes()
 
-            name-opt = dn.slice-bytes(0, n-len).to-str()
-
-            name str = ''
-
-            name-opt: {
-
-                ok -> name = it
-
-                -> _
-            }
+            name = dn.slice-bytes(0, n-len).to-str() ?? ''
             v-len > 0 -> {
-                value-opt = dv.slice-bytes(0, v-len).to-str()
-                value str = ''
-                value-opt: {
-                    ok -> value = it
-
-                    -> _
-                }
+                value = dv.slice-bytes(0, v-len).to-str() ?? ''
             }
             ok = true
             return
@@ -670,13 +632,7 @@ encode-int = (val i64, prefix-bits i64, prefix-byte i64) (out str) {
     val < max-prefix -> {
         ob []byte = with-len-cap(1, 1)
         ob[0] = prefix-byte | val
-        out-opt = ob.to-str()
-        out = ''
-        out-opt: {
-            ok -> out = it
-
-            -> _
-        }
+        out = ob.to-str() ?? ''
         return
     }
 
@@ -735,12 +691,7 @@ encode-int = (val i64, prefix-bits i64, prefix-byte i64) (out str) {
     }
     ob[i] = r-val
     out-opt = ob.to-str()
-    out = ''
-    out-opt: {
-        ok -> out = it
-
-        -> _
-    }
+    out = out-opt ?? ''
 }
 
 ; 從 data 的 pos 位置解碼變長整數
@@ -848,13 +799,7 @@ encode-str = (s str) (out str) {
         #{overflow=wrap}
         ob[out-n + i] = s.byte(i)
     }
-    out-opt = ob.to-str()
-    out = ''
-    out-opt: {
-        ok -> out = it
-
-        -> _
-    }
+    out = ob.to-str() ?? ''
 }
 
 ; 從 data 的 pos 位置解碼字串
@@ -905,13 +850,7 @@ decode-str = (data str, pos i64) (out str, next-pos i64) {
 
         -> _
     }
-    out-opt = out-b.slice(0, len).to-str()
-    out = ''
-    out-opt: {
-        ok -> out = it
-
-        -> _
-    }
+    out = out-b.slice(0, len).to-str() ?? ''
 }
 
 ; 標頭編解碼
@@ -966,13 +905,7 @@ tables.encode-header = (name str, value str) (self, out str) {
 
         ; 加入動態表
         .dyn-add(name, value)
-        out-opt = out-b.slice(0, out-n + val-out.len-bytes()).to-str()
-        out str = ''
-        out-opt: {
-            ok -> out = it
-
-            -> _
-        }
+        out = out-b.slice(0, out-n + val-out.len-bytes()).to-str() ?? ''
         return
     }
 
@@ -1005,12 +938,7 @@ tables.encode-header = (name str, value str) (self, out str) {
     ; 加入動態表
     .dyn-add(name, value)
     out-opt = out-b.slice(0, out-n + val-out.len-bytes()).to-str()
-    out = ''
-    out-opt: {
-        ok -> out = it
-
-        -> _
-    }
+    out = out-opt ?? ''
 }
 
 ; 解碼標頭塊

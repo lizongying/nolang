@@ -312,11 +312,7 @@ static-hashmap-str-tmpl.for-each = () (k str, v v) {
                 j <- [0..sl): {
                     kb[j] = src.byte(j)
                 }
-                k = kb.to-str(): {
-                    ok -> it
-
-                    nil || err -> ''
-                }
+                k = kb.to-str() ?? ''
 
                 v = .vals[i]
             }
@@ -772,11 +768,7 @@ static-hashmap-bool-tmpl.for-each = () (k bool, v v) {
         i <- [0..self.cap): {
             used ?= .occ[i]
             used == 1 -> {
-                k = .keys[i]: {
-                    ok -> it
-
-                    -> false
-                }
+                k = .keys[i] ?? false
 
                 v = .vals[i]
             }

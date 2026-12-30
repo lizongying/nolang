@@ -1,7 +1,3 @@
 f1 = (s str) (r i64) {
-    r = s.byte(0): {
-        ok -> it
-
-        -> 0
-    }
+    r = s.byte(0) ?? 0
 }

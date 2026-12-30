@@ -12,16 +12,8 @@ test-clone-vec = () (ok bool) {
     }
 
     ; 同 test-clone-str-vec：clone 之後不要用 `?=` 塊讀元素（§5.2q），改值位 match
-    original = a[0]: {
-        ok -> it
-
-        -> 0
-    }
-    changed = b[0]: {
-        ok -> it
-
-        -> 0
-    }
+    original = a[0] ?? 0
+    changed = b[0] ?? 0
     original == 10 -> ok = true
     changed == 99 -> ok = true
 }
@@ -38,26 +30,10 @@ test-clone-str-vec = () (ok bool) {
     ;   之後，塊內 `?=` 綁定的變數再讀會拿到 void，MIR 發出
     ;   `icmp eq void undef, <'hello'>` ⇒ LLVM 驗證失敗（最小複現見
     ;   test/README.md §5.2q）。`?=` 只適合緊接著用，這裡改成值位 match。
-    s0 = s[0]: {
-        ok -> it
-
-        -> ''
-    }
-    c0 = c[0]: {
-        ok -> it
-
-        -> ''
-    }
-    s1 = s[1]: {
-        ok -> it
-
-        -> ''
-    }
-    c1 = c[1]: {
-        ok -> it
-
-        -> ''
-    }
+    s0 = s[0] ?? ''
+    c0 = c[0] ?? ''
+    s1 = s[1] ?? ''
+    c1 = c[1] ?? ''
     s0 == 'hello' -> ok = true
     c0 == 'hello' -> ok = true
     s1 == 'world' -> ok = true

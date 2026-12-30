@@ -936,13 +936,7 @@ test-str-repeat-write = () {
         buf-b[bi] = 32
     }
     buf-b[0] = 0x12
-    buf-opt = buf-b.to-str()
-    buf = ''
-    buf-opt: {
-        ok -> buf = it
-
-        -> _
-    }
+    buf = buf-b.to-str() ?? ''
     print('buf[0] set')
     b0 = buf[0]
     b0 != 0x12 -> {
@@ -1188,11 +1182,7 @@ print-str-loop-assign = () {
 
             #{overflow=wrap}
             n3-opt = n3 + 1
-            n3-opt: {
-                ok -> n3 = it
-
-                ->
-            }
+            n3 = n3-opt ?? n3
         }
     }
     print(b3)

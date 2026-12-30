@@ -23,11 +23,7 @@
 ; v: 來源 vec，由 co spawn 深拷貝後交給協程
 ; r: v[0]；索引讀取回傳 ?T，以值 match 顯式消費、越界由 nil 臂補零
 first = (v []i64) (r i64) {
-    r = v[0]: {
-        ok -> it
-
-        -> 0
-    }
+    r = v[0] ?? 0
 }
 
 ; 協程：把輸入字串原樣回傳（驗證 spawn 後父側對同一字串 retain/release 正確）
@@ -68,11 +64,7 @@ test-vec-share = () {
             ch = first-into(a)
         }
     }
-    m = a[1]: {
-        ok -> it
-
-        -> 0
-    }
+    m = a[1] ?? 0
     n = 0
     gotn <- ch: {
         gotn: {
@@ -175,11 +167,7 @@ test-share-loop = () {
 
             #{overflow=wrap}
             total-opt = total + n
-            total-opt: {
-                ok -> total = it
-
-                ->
-            }
+            total = total-opt ?? total
         }
     }
     print(total); expect: 190

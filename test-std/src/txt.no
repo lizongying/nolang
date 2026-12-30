@@ -73,12 +73,7 @@
 ; dflt: b 為 nil 時改用的回傳值
 ; v: b=ok 時的實際位元組值，否則 dflt
 at-or = (b ?byte, dflt i64) (v i64) {
-    v = dflt
-    b: {
-        ok -> v = it
-
-        ->
-    }
+    v = b ?? dflt
 }
 
 ; 長度 / 空值

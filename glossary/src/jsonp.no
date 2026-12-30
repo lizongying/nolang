@@ -21,11 +21,7 @@
 ; [jsonp.add](#jsonp.add)
 add = (a i64, b i64) (r i64) {
     t = a + b
-    r = t: {
-        ok -> it
-
-        -> 0
-    }
+    r = t ?? 0
 }
 
 ; 整数减法（两段式解包）
@@ -35,11 +31,7 @@ add = (a i64, b i64) (r i64) {
 ; [jsonp.sub](#jsonp.sub)
 sub = (a i64, b i64) (r i64) {
     t = a - b
-    r = t: {
-        ok -> it
-
-        -> 0
-    }
+    r = t ?? 0
 }
 
 ; 按字节切片
@@ -54,13 +46,7 @@ bslice = (s str, a i64, b i64) (v str) {
     n = s.len-bytes()
     b > n -> return
     a >= b -> return
-    v-opt = s.slice-bytes(a, b).to-str()
-    v = ''
-    v-opt: {
-        ok -> v = it
-
-        -> _
-    }
+    v = s.slice-bytes(a, b).to-str() ?? ''
 }
 
 ; 取第 i 个字节值
@@ -364,14 +350,7 @@ int-at = (s str, vs i64, dft i64) (v i64) {
     t = raw.trim()
     n = t.len-bytes()
     n == 0 -> return
-    r = t.to-i64()
-    r: {
-        ok -> v = it
-
-        nil -> _
-
-        err -> _
-    }
+    v = t.to-i64() ?? v
 }
 
 ; 解转义
@@ -464,13 +443,7 @@ unescape = (s str) (out str) {
             }
         }
     }
-    out-opt = buf.to-str()
-    out = ''
-    out-opt: {
-        ok -> out = it
-
-        -> _
-    }
+    out = buf.to-str() ?? ''
 }
 
 ; 十六进制串转整数
@@ -493,11 +466,7 @@ hex-to-i64 = (s str) (v i64) {
 ; [jsonp.hex-mul](#jsonp.hex-mul)
 hex-mul = (v i64) (r i64) {
     t = v * 16
-    r = t: {
-        ok -> it
-
-        -> 0
-    }
+    r = t ?? 0
 }
 
 ; 取一位十六进制数字
@@ -566,11 +535,7 @@ push-cp = (buf []byte, cp i64) {
 ; [jsonp.div-64](#jsonp.div-64)
 div-64 = (v i64) (r i64) {
     t = v / 64
-    r = t: {
-        ok -> it
-
-        -> 0
-    }
+    r = t ?? 0
 }
 
 ; 除以 4096（两段式解包）
@@ -579,11 +544,7 @@ div-64 = (v i64) (r i64) {
 ; [jsonp.div-4096](#jsonp.div-4096)
 div-4096 = (v i64) (r i64) {
     t = v / 4096
-    r = t: {
-        ok -> it
-
-        -> 0
-    }
+    r = t ?? 0
 }
 
 ; 对 64 取余（两段式解包）
@@ -592,11 +553,7 @@ div-4096 = (v i64) (r i64) {
 ; [jsonp.mod-64](#jsonp.mod-64)
 mod-64 = (v i64) (r i64) {
     t = v % 64
-    r = t: {
-        ok -> it
-
-        -> 0
-    }
+    r = t ?? 0
 }
 
 ; 顶层形态判定

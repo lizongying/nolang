@@ -97,12 +97,7 @@ markdown.heading = (line str) (out heading) {
     n > 0 && n <= 6 && n < s.len-bytes() && s.byte(n) == 32 -> {
         level-v = n
         raw-opt = s.slice-bytes(n + 1, s.len-bytes()).to-str()
-        raw str = ''
-        raw-opt: {
-            ok -> raw = it
-
-            -> _
-        }
+        raw = raw-opt ?? ''
         title-v = raw.trim()
 
         ; ATX 標题允許尾部的空格加 #，但不能把正文中的 # 誤刪。
@@ -116,13 +111,7 @@ markdown.heading = (line str) (out heading) {
                 #{overflow=wrap}
                 end = end - 1
             }
-            raw-opt = title-v.slice-bytes(0, end).to-str()
-            raw str = ''
-            raw-opt: {
-                ok -> raw = it
-
-                -> _
-            }
+            raw = title-v.slice-bytes(0, end).to-str() ?? ''
             title-v = raw.trim()
         }
     }
@@ -238,13 +227,7 @@ markdown.list-item = (line str) (out list) {
         c = s.byte(0)
         (c == 45 || c == 42 || c == 43) && s.byte(1) == 32 -> {
             kind-v = 1
-            content-v-opt = s.slice-bytes(2, n).to-str()
-            content-v str = ''
-            content-v-opt: {
-                ok -> content-v = it
-
-                -> _
-            }
+            content-v = s.slice-bytes(2, n).to-str() ?? ''
         }
     }
     kind-v == 0 && n >= 3 -> {
@@ -266,13 +249,7 @@ markdown.list-item = (line str) (out list) {
         #{overflow=wrap}
         i > 0 && i + 1 < n && s.byte(i) == 46 && s.byte(i + 1) == 32 -> {
             kind-v = 2
-            digits-opt = s.slice-bytes(0, i).to-str()
-            digits str = ''
-            digits-opt: {
-                ok -> digits = it
-
-                -> _
-            }
+            digits = s.slice-bytes(0, i).to-str() ?? ''
             index-v = 0
             d = 0
             (d < digits.len-bytes()) {
@@ -294,12 +271,7 @@ markdown.list-item = (line str) (out list) {
 
             #{overflow=wrap}
             content-v-opt = s.slice-bytes(i + 2, n).to-str()
-            content-v str = ''
-            content-v-opt: {
-                ok -> content-v = it
-
-                -> _
-            }
+            content-v = content-v-opt ?? ''
         }
     }
     out = list{
@@ -316,24 +288,12 @@ markdown.list-item = (line str) (out list) {
 markdown.list-content = (content str) (out str) {
     s = content.trim()
     s.starts-with('[ ] ') -> {
-        part-opt = s.slice-bytes(4, s.len-bytes()).to-str()
-        part str = ''
-        part-opt: {
-            ok -> part = it
-
-            -> _
-        }
+        part = s.slice-bytes(4, s.len-bytes()).to-str() ?? ''
         out = '<input type="checkbox" disabled> ' - markdown.inline(part)
         return
     }
     s.starts-with('[x] ') || s.starts-with('[X] ') -> {
-        part-opt = s.slice-bytes(4, s.len-bytes()).to-str()
-        part str = ''
-        part-opt: {
-            ok -> part = it
-
-            -> _
-        }
+        part = s.slice-bytes(4, s.len-bytes()).to-str() ?? ''
         out = '<input type="checkbox" checked disabled> ' - markdown.inline(part)
         return
     }
@@ -354,22 +314,10 @@ markdown.blockquote = (line str) (out quote) {
         found = true
         n == 1 -> content-v = ''
         n > 1 && s.byte(1) == 32 -> {
-            content-v-opt = s.slice-bytes(2, n).to-str()
-            content-v str = ''
-            content-v-opt: {
-                ok -> content-v = it
-
-                -> _
-            }
+            content-v = s.slice-bytes(2, n).to-str() ?? ''
         }
         n > 1 && s.byte(1) != 32 -> {
-            content-v-opt = s.slice-bytes(1, n).to-str()
-            content-v str = ''
-            content-v-opt: {
-                ok -> content-v = it
-
-                -> _
-            }
+            content-v = s.slice-bytes(1, n).to-str() ?? ''
         }
     }
     out = quote{
@@ -403,13 +351,7 @@ markdown.fence = (line str) (out fence) {
                 marker-v = c
                 width-v = count
                 count < n -> {
-                    raw-opt = s.slice-bytes(count, n).to-str()
-                    raw str = ''
-                    raw-opt: {
-                        ok -> raw = it
-
-                        -> _
-                    }
+                    raw = s.slice-bytes(count, n).to-str() ?? ''
                     info-v = raw.trim()
                 }
             }
@@ -469,24 +411,12 @@ markdown.table-separator = (line str) (yes bool) {
 markdown.table-row = (line str, tag str) (out str) {
     s = line.trim()
     s.starts-with('|') -> {
-        s-opt = s.slice-bytes(1, s.len-bytes()).to-str()
-        s str = ''
-        s-opt: {
-            ok -> s = it
-
-            -> _
-        }
+        s = s.slice-bytes(1, s.len-bytes()).to-str() ?? ''
     }
 
     #{overflow=wrap}
     s.ends-with('|') -> {
-        s-opt = s.slice-bytes(0, s.len-bytes() - 1).to-str()
-        s str = ''
-        s-opt: {
-            ok -> s = it
-
-            -> _
-        }
+        s = s.slice-bytes(0, s.len-bytes() - 1).to-str() ?? ''
     }
     cells = s.split('|')
     out = '<tr>\n'
@@ -525,12 +455,7 @@ markdown.inline = (s str) (out str) {
 
             #{overflow=wrap}
             part-opt = s.slice-bytes(i + 1, i + 2).to-str()
-            part str = ''
-            part-opt: {
-                ok -> part = it
-
-                -> _
-            }
+            part = part-opt ?? ''
             result = result - markdown.escape-html(part)
 
             {
@@ -551,13 +476,7 @@ markdown.inline = (s str) (out str) {
             #{overflow=wrap}
             close = s.find-byte-from('`', i + 1)
             close > i -> {
-                raw-opt = s.slice-bytes(i + 1, close).to-str()
-                raw str = ''
-                raw-opt: {
-                    ok -> raw = it
-
-                    -> _
-                }
+                raw = s.slice-bytes(i + 1, close).to-str() ?? ''
                 code-text = raw.trim()
 
                 result = result - '<code>' - markdown.escape-html(code-text) - '</code>'
@@ -594,13 +513,7 @@ markdown.inline = (s str) (out str) {
 
                         -> 0
                     }
-                    alt-opt = s.slice-bytes(alt-start, close).to-str()
-                    alt str = ''
-                    alt-opt: {
-                        ok -> alt = it
-
-                        -> _
-                    }
+                    alt = s.slice-bytes(alt-start, close).to-str() ?? ''
 
                     #{overflow=wrap}
                     img-url-start = close + 2: {
@@ -608,13 +521,7 @@ markdown.inline = (s str) (out str) {
 
                         -> 0
                     }
-                    url-opt = s.slice-bytes(img-url-start, end).to-str()
-                    url str = ''
-                    url-opt: {
-                        ok -> url = it
-
-                        -> _
-                    }
+                    url = s.slice-bytes(img-url-start, end).to-str() ?? ''
                     result = result - '<img src="' - markdown.escape-html(url) - '" alt="' - markdown.escape-html(alt) - '">'
 
                     #{overflow=wrap}
@@ -647,13 +554,7 @@ markdown.inline = (s str) (out str) {
 
                         -> 0
                     }
-                    label-opt = s.slice-bytes(label-start, close).to-str()
-                    label str = ''
-                    label-opt: {
-                        ok -> label = it
-
-                        -> _
-                    }
+                    label = s.slice-bytes(label-start, close).to-str() ?? ''
 
                     #{overflow=wrap}
                     url-start = close + 2: {
@@ -661,13 +562,7 @@ markdown.inline = (s str) (out str) {
 
                         -> 0
                     }
-                    url-opt = s.slice-bytes(url-start, end).to-str()
-                    url str = ''
-                    url-opt: {
-                        ok -> url = it
-
-                        -> _
-                    }
+                    url = s.slice-bytes(url-start, end).to-str() ?? ''
                     result = result - '<a href="' - markdown.escape-html(url) - '">' - markdown.inline(label) - '</a>'
 
                     #{overflow=wrap}
@@ -694,13 +589,7 @@ markdown.inline = (s str) (out str) {
 
                     -> 0
                 }
-                target-opt = s.slice-bytes(target-start, close).to-str()
-                target str = ''
-                target-opt: {
-                    ok -> target = it
-
-                    -> _
-                }
+                target = s.slice-bytes(target-start, close).to-str() ?? ''
                 target.starts-with('http://') || target.starts-with('https://') || target.starts-with('mailto:') -> {
                     result = result - '<a href="' - markdown.escape-html(target) - '">' - markdown.escape-html(target) - '</a>'
 
@@ -850,13 +739,7 @@ markdown.join-paragraph = (paragraph str, line str, hard-break bool) (out str) {
     clean = line.trim()
     separator = '\n'
     hard-break -> {
-        raw-opt = line.slice-bytes(0, line.len-bytes() - 2).to-str()
-        raw str = ''
-        raw-opt: {
-            ok -> raw = it
-
-            -> _
-        }
+        raw = line.slice-bytes(0, line.len-bytes() - 2).to-str() ?? ''
         clean = raw.trim()
         separator = '<br>\n'
     }
@@ -908,13 +791,7 @@ markdown.read-line = (source str, pos i64) (out line) {
                 -> _
             }
         }
-        line-v-opt = source.slice-bytes(pos, end-v).to-str()
-        line-v str = ''
-        line-v-opt: {
-            ok -> line-v = it
-
-            -> _
-        }
+        line-v = source.slice-bytes(pos, end-v).to-str() ?? ''
         {
             end-v < n -> {
                 {
@@ -1193,13 +1070,7 @@ markdown.to-html = (source str) (out str) {
                 result = result - '<p>' - markdown.inline(paragraph) - '</p>\n'
                 paragraph = ''
             }
-            code-line-opt = line.slice-bytes(4, line.len-bytes()).to-str()
-            code-line str = ''
-            code-line-opt: {
-                ok -> code-line = it
-
-                -> _
-            }
+            code-line = line.slice-bytes(4, line.len-bytes()).to-str() ?? ''
 
             result = result - '<pre><code>' - markdown.escape-html(code-line) - '\n</code></pre>\n'
             continue
@@ -1208,13 +1079,7 @@ markdown.to-html = (source str) (out str) {
         hard-break = hard-break-v
         clean-line = trimmed
         hard-break -> {
-            raw-opt = line.slice-bytes(0, line.len-bytes() - 2).to-str()
-            raw str = ''
-            raw-opt: {
-                ok -> raw = it
-
-                -> _
-            }
+            raw = line.slice-bytes(0, line.len-bytes() - 2).to-str() ?? ''
             clean-line = raw.trim()
         }
         {

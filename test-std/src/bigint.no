@@ -200,20 +200,12 @@ t-mod-public = () {
 t-to-i64 = () {
     a = bigint.from-i64(4503599627370496)
     av = a.to-i64()
-    rv = av: {
-        ok -> it
-
-        -> -1
-    }
+    rv = av ?? -1
     runner.eq(rv, 4503599627370496, 'to-i64 round-trips 2^52')
 
     neg = bigint.from-i64(-123)
     nv = neg.to-i64()
-    nrv = nv: {
-        ok -> it
-
-        -> 0
-    }
+    nrv = nv ?? 0
     runner.eq(nrv, -123, 'to-i64 keeps the sign')
 
     ; 2^63（正）出界：必須 err，不能截斷成低位
@@ -240,11 +232,7 @@ t-to-i64 = () {
     m63 = bigint.shl(bigint.one(), 63)
     m63.sign = -1
     mv63 = m63.to-i64()
-    okm = mv63: {
-        ok -> it
-
-        -> 0
-    }
+    okm = mv63 ?? 0
     back = bigint.from-i64(okm)
     runner.eq(back.cmp(m63), 0, 'to-i64(-2^63) round-trips the i64 lower bound')
 }

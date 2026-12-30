@@ -186,16 +186,8 @@ bigint.abs-cmp = (b bigint) (r i64) {
     }
 
     i <- [.len - 1..0]: {
-        av = .limbs[i]: {
-            ok -> it
-
-            -> 0
-        }
-        bv = b.limbs[i]: {
-            ok -> it
-
-            -> 0
-        }
+        av = .limbs[i] ?? 0
+        bv = b.limbs[i] ?? 0
         av > bv -> {
             r = 1
             return
@@ -212,11 +204,7 @@ bigint.abs-cmp = (b bigint) (r i64) {
 ; r: 數值是否恰為 0
 ; [is-zero](#bigint.is-zero)
 bigint.is-zero = () (r bool) {
-    l0 = .limbs[0]: {
-        ok -> it
-
-        -> 0
-    }
+    l0 = .limbs[0] ?? 0
     r = .len == 1 && l0 == 0
 }
 
@@ -244,16 +232,8 @@ bigint.eq = (b bigint) (r bool) {
     .len != b.len -> return
 
     i <- [.len - 1..0]: {
-        av = .limbs[i]: {
-            ok -> it
-
-            -> 0
-        }
-        bv = b.limbs[i]: {
-            ok -> it
-
-            -> 0
-        }
+        av = .limbs[i] ?? 0
+        bv = b.limbs[i] ?? 0
         av & MASK != bv & MASK -> {
             return
         }
@@ -397,22 +377,14 @@ bigint.mul-bigint = (b bigint) (c bigint) {
         ; 因此產品運算全部走 u64（邏輯 >>、乾淨 &）。limb 值本身仍落在
         ; [0,2^32)，可安全存回 []i64。
         carry u64 = 0
-        av0 = .limbs[i]: {
-            ok -> it
-
-            -> 0
-        }
+        av0 = .limbs[i] ?? 0
         av u64 = (av0 & MASK)
         j <- [0..bl): {
 
             ; 累積順序：先 av*bv（< 2^64），再加既有 limb（< 2^32），最後加 carry
             ; （< 2^32）。三者之和嚴格小於 2^64，故全程不會回繞，carry 正確落在
             ; [0, 2^32)。Nolang 的 u64 乘法是 mod 2^64 正確、>> 為邏輯移位、& 低位乾淨。
-            bv0 = b.limbs[j]: {
-                ok -> it
-
-                -> 0
-            }
+            bv0 = b.limbs[j] ?? 0
             bv u64 = (bv0 & MASK)
 
             #{overflow=wrap}
@@ -473,11 +445,7 @@ bigint._mod = (b big) (r ?bigint) {
         }
 
         v i64 -> {
-            mv = ._mod-i64(v): {
-                ok -> it
-
-                -> 0
-            }
+            mv = ._mod-i64(v) ?? 0
             r = bigint.from-i64(mv)
         }
     }
@@ -506,19 +474,11 @@ bigint.abs-add = (b bigint) (c bigint) {
     i <- [0..cl): {
         av = 0
         i < al -> {
-            av = .limbs[i]: {
-                ok -> it
-
-                -> _
-            }
+            av = .limbs[i] ?? av
         }
         bv = 0
         i < bl -> {
-            bv = b.limbs[i]: {
-                ok -> it
-
-                -> _
-            }
+            bv = b.limbs[i] ?? bv
         }
 
         #{overflow=wrap}
@@ -550,11 +510,7 @@ bigint.abs-sub = (b bigint) (c bigint) {
         }
         bv = 0
         i < bl -> {
-            bv = b.limbs[i]: {
-                ok -> it
-
-                -> _
-            }
+            bv = b.limbs[i] ?? bv
         }
 
         #{overflow=wrap}
@@ -627,11 +583,7 @@ bigint._mul-i64 = (v i64) (c bigint) {
 ; r: 餘數（符號跟隨被除數；|self| < |b| 時即 self 本身）
 ; [div-mod](#bigint.div-mod)
 bigint.div-mod = (b bigint) (q bigint, r bigint) {
-    b0 = b.limbs[0]: {
-        ok -> it
-
-        -> 0
-    }
+    b0 = b.limbs[0] ?? 0
     b.len == 1 && b0 == 0 -> {
         q = zero()
         r = zero()
@@ -666,11 +618,7 @@ bigint.div-mod = (b bigint) (q bigint, r bigint) {
         q = ._div-i64(v)
         r.limbs = with-len(1)
 
-        mv = ._mod-i64(v): {
-            ok -> it
-
-            -> 0
-        }
+        mv = ._mod-i64(v) ?? 0
         {
             r.limbs[0] ?= mv
         }: {
@@ -733,11 +681,7 @@ bigint.div-mod = (b bigint) (q bigint, r bigint) {
     norm-b []i64 = with-len(bl)
     nb-carry = 0
     nbi <- [0..bl): {
-        nb0 = b.limbs[nbi]: {
-            ok -> it
-
-            -> 0
-        }
+        nb0 = b.limbs[nbi] ?? 0
         nbv = (nb0 & MASK) << shift | nb-carry
         norm-b[nbi]: {
             ok -> it = nbv & MASK
@@ -760,11 +704,7 @@ bigint.div-mod = (b bigint) (q bigint, r bigint) {
     i <- [0..norm-a-len): {
         av = 0
         i < .len -> {
-            av = .limbs[i]: {
-                ok -> it
-
-                -> _
-            }
+            av = .limbs[i] ?? av
         }
 
         norm-a.limbs[i] = av
@@ -1041,11 +981,7 @@ bigint._div-i64 = (v i64) (q bigint) {
     rem = 0
 
     i <- [.len - 1..0]: {
-        li = .limbs[i]: {
-            ok -> it
-
-            -> 0
-        }
+        li = .limbs[i] ?? 0
         cur = (rem << 32) | (li & MASK)
 
         #{overflow=wrap}
@@ -1084,11 +1020,7 @@ bigint._mod-i64 = (v i64) (r ?i64) {
     rem = 0
 
     i <- [.len - 1..0]: {
-        li = .limbs[i]: {
-            ok -> it
-
-            -> 0
-        }
+        li = .limbs[i] ?? 0
         cur = (rem << 32) | (li & MASK)
         rem ?= cur % r-v
     }
@@ -1130,11 +1062,7 @@ bigint.mod-pow = (exp bigint, modulus bigint) (r bigint) {
 
     #{overflow=wrap}
     ehi = (exp.len) - 1
-    top0 = exp.limbs[ehi]: {
-        ok -> it
-
-        -> 0
-    }
+    top0 = exp.limbs[ehi] ?? 0
     top = top0 & MASK
     lead = 0
     tv = top
@@ -1165,11 +1093,7 @@ bigint.mod-pow = (exp bigint, modulus bigint) (r bigint) {
         #{overflow=wrap}
         elimb = i / 32
         ebit = i % 32
-        el0 = exp.limbs[elimb]: {
-            ok -> it
-
-            -> 0
-        }
+        el0 = exp.limbs[elimb] ?? 0
         (el0 >> ebit) & 1 == 1 -> {
             r = r._mul(b)
             _, r = r.div-mod(modulus)
@@ -1324,11 +1248,7 @@ bigint.normalize = () (self) {
 
         #{overflow=wrap}
         hi = .len - 1
-        top = .limbs[hi]: {
-            ok -> it
-
-            -> 0
-        }
+        top = .limbs[hi] ?? 0
         top != 0 -> break
 
         #{overflow=wrap}
@@ -1355,11 +1275,7 @@ bigint.to-str = () (out str) {
     z = .is-zero()
     z -> {
         ob[0] = 48
-        out = ob.slice(0, 1).to-str(): {
-            ok -> it
-
-            nil || err -> ''
-        }
+        out = ob.slice(0, 1).to-str() ?? ''
         return
     }
     out-n = 0
@@ -1379,18 +1295,10 @@ bigint.to-str = () (out str) {
         ; 裸 `.` 會解析到「外層方法（to-str）的接收者」而非 tmp，
         ; 導致 is-zero 永遠檢查錯誤的物件 → 迴圈不會在零值停住（bus error / 前導零）。
         ; 因此這裡用顯式欄位存取來判斷 tmp 是否為零。
-        tl = tmp.limbs[0]: {
-            ok -> it
-
-            -> 0
-        }
+        tl = tmp.limbs[0] ?? 0
         tz = (tmp.len == 1) && tl == 0
         tz -> break
-        d = tmp._mod-i64(10): {
-            ok -> it
-
-            -> 0
-        }
+        d = tmp._mod-i64(10) ?? 0
 
         ; 換算成 ASCII 並寫回：下標讀取與算術各自都是 option，用一個塊形態
         ; match 一併處理，失敗就停止轉換（回傳已寫入的部分）。
@@ -1439,11 +1347,7 @@ bigint.to-str = () (out str) {
             -> _
         }
     }
-    out = ob.slice(0, out-n).to-str(): {
-        ok -> it
-
-        nil || err -> ''
-    }
+    out = ob.slice(0, out-n).to-str() ?? ''
 }
 
 ; c = self + v（小整數加法）
@@ -1477,19 +1381,11 @@ bigint.to-i64 = () (v ?i64) {
         return
     }
 
-    lo0 = .limbs[0]: {
-        ok -> it
-
-        -> 0
-    }
+    lo0 = .limbs[0] ?? 0
     lo-m = lo0 & MASK
     hi-m = 0
     (.len > 1) -> {
-        hi0 = .limbs[1]: {
-            ok -> it
-
-            -> 0
-        }
+        hi0 = .limbs[1] ?? 0
         hi-m = hi0 & MASK
     }
 
@@ -1528,11 +1424,7 @@ bigint.to-hex = () (out str) {
     z = .is-zero()
     z -> {
         ob[0] = 48
-        out = ob.slice(0, 1).to-str(): {
-            ok -> it
-
-            nil || err -> ''
-        }
+        out = ob.slice(0, 1).to-str() ?? ''
         return
     }
     hex = '0123456789abcdef'
@@ -1544,11 +1436,7 @@ bigint.to-hex = () (out str) {
     nl = .len
     started = 0
     i <- [nl - 1..0]: {
-        li0 = .limbs[i]: {
-            ok -> it
-
-            -> 0
-        }
+        li0 = .limbs[i] ?? 0
         limb = li0 & MASK
 
         ; 每個 limb 為 32 位元 = 8 個 nibble；最高 limb 的前導零略去
@@ -1565,27 +1453,15 @@ bigint.to-hex = () (out str) {
                     }
                     {
                         out-n-f = out-n + 1
-                        out-n-f: {
-                            ok -> out-n = it
-
-                            -> _
-                        }
+                        out-n = out-n-f ?? out-n
                     }
                 }
             }
             {
                 shift-f = shift - 4
-                shift-f: {
-                    ok -> shift = it
-
-                    -> _
-                }
+                shift = shift-f ?? shift
             }
         }
     }
-    out = ob.slice(0, out-n).to-str(): {
-        ok -> it
-
-        nil || err -> ''
-    }
+    out = ob.slice(0, out-n).to-str() ?? ''
 }

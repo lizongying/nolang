@@ -390,11 +390,7 @@ des-block = (in []byte, n i64, ks [96]byte, encrypt i64) (out []byte) {
                 ;（wrap 語意下 err 臂不可達）。
                 #{overflow=wrap}
                 sk-off-v = round * 6
-                sk-off = sk-off-v: {
-                    ok -> it
-
-                    -> sk-off
-                }
+                sk-off = sk-off-v ?? sk-off
             }
 
             -> {

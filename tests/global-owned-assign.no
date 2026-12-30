@@ -37,12 +37,7 @@ mkstr = (n i64) (s str) {
 }
 
 rd = (v []i64, i i64) (out i64) {
-    out = -1
-    v[i]: {
-        ok -> out = it
-
-        -> _
-    }
+    out = v[i] ?? -1
 }
 
 set-str = (s str) {

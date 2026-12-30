@@ -3,18 +3,10 @@ f = (buf []byte, pos i64) (name str, value str, next-pos i64) {
     next-pos = -1
     r-pos >= buf.len() -> return
 
-    prefix = buf[r-pos]: {
-        ok -> it
-
-        -> 0
-    }
+    prefix = buf[r-pos] ?? 0
     {
         r-pos-opt = r-pos + 1
-        r-pos-opt: {
-            ok -> r-pos = it
-
-            ->
-        }
+        r-pos = r-pos-opt ?? r-pos
     }
     (prefix & 0xe0) != 0x20 -> return
 
@@ -27,20 +19,12 @@ f = (buf []byte, pos i64) (name str, value str, next-pos i64) {
     name-len = buf-r-pos & 63
     {
         r-pos-opt2 = r-pos + 1
-        r-pos-opt2: {
-            ok -> r-pos = it
-
-            ->
-        }
+        r-pos = r-pos-opt2 ?? r-pos
     }
     r-pos + name-len > buf.len() -> return
 
     nameopt = buf[r-pos..r-pos + name-len).to-str()
-    name = nameopt: {
-        ok -> it
-
-        -> ''
-    }
+    name = nameopt ?? ''
     r-pos = r-pos + name-len
     r-pos >= buf.len() -> return
 
@@ -53,19 +37,11 @@ f = (buf []byte, pos i64) (name str, value str, next-pos i64) {
     value-len = buf-r-pos-2 & 63
     {
         r-pos-opt3 = r-pos + 1
-        r-pos-opt3: {
-            ok -> r-pos = it
-
-            ->
-        }
+        r-pos = r-pos-opt3 ?? r-pos
     }
     r-pos + value-len > buf.len() -> return
     valueopt = buf[r-pos..r-pos + value-len).to-str()
-    value = valueopt: {
-        ok -> it
-
-        -> ''
-    }
+    value = valueopt ?? ''
     r-pos = r-pos + value-len
     next-pos = r-pos
 }

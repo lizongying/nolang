@@ -661,11 +661,7 @@ regexp.parse-class = (pattern str, i i64) (self, new-i i64) {
             }
             c != 92 -> .set-class-bit(cls-idx, c)
         }
-        ri = next-i: {
-            ok -> it
-
-            -> 0
-        }
+        ri = next-i ?? 0
     }
 
     ; 反向
@@ -1192,11 +1188,7 @@ regexp.find = (text str) (self, result str) {
                 #{overflow=wrap}
                 rb[j] = text.byte(sp + j)
             }
-            result = rb.to-str(): {
-                ok -> it
-
-                nil || err -> ''
-            }
+            result = rb.to-str() ?? ''
             return
         }
 

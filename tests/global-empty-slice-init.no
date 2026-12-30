@@ -14,12 +14,7 @@
 S []i64 = []
 
 at = (v []i64, i i64) (out i64) {
-    out = -1
-    v[i]: {
-        ok -> out = it
-
-        -> _
-    }
+    out = v[i] ?? -1
 }
 
 reset = () {

@@ -136,7 +136,7 @@ func TestUnhandledIndexAllowed(t *testing.T) {
 		{
 			// 顯式 **plain** 區域綁定（`c char = s[i]`）是「把結果拉回 plain」的
 			// 開關（lower 期 s.Type != nil 即短路合成），壓根不產生 option → 不報。
-			// 這是 checkRedundantTypeInStmt 的 tcpoxtfd 豁免（producesOptionIndex）
+			// 這是冗餘檢查的 tcpoxtfd 豁免（producesOptionIndex）
 			// 的另一面：一邊不催你刪註解，這邊就不能再催你處理 option。
 			name: "str_index_plain_declared_local",
 			src: `f = (s str, i i64) (out char) {

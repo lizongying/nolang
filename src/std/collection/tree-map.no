@@ -134,11 +134,7 @@ tree-map.ht = (idx i64) (h i64) {
     h = 0
     idx < 0 -> return
 
-    h = .height[idx]: {
-        ok -> it
-
-        -> _
-    }
+    h = .height[idx] ?? h
 }
 
 ; 重新計算節點高度
@@ -177,16 +173,8 @@ tree-map.update-ht = (idx i64) {
 tree-map.bf = (idx i64) (b i64) {
     b = 0
     idx < 0 -> return
-    l = .left[idx]: {
-        ok -> it
-
-        -> -1
-    }
-    r = .right[idx]: {
-        ok -> it
-
-        -> -1
-    }
+    l = .left[idx] ?? -1
+    r = .right[idx] ?? -1
     lh = .ht(l)
     rh = .ht(r)
 
@@ -345,11 +333,7 @@ tree-map.rebalance = (idx i64) (self, nr i64) {
                 }
                 .rot-right(idx)
 
-                nr = .parent[idx]: {
-                    ok -> it
-
-                    -> _
-                }
+                nr = .parent[idx] ?? nr
                 return
             }
 
@@ -387,11 +371,7 @@ tree-map.rebalance-up = (idx i64) (self) {
     (r-idx >= 0) {
         nr = .rebalance(r-idx)
 
-        r-idx = .parent[nr]: {
-            ok -> it
-
-            -> _
-        }
+        r-idx = .parent[nr] ?? r-idx
     }
 }
 
@@ -426,11 +406,7 @@ tree-map.successor = (idx i64) (succ i64) {
             }
             r-idx = p
 
-            p = .parent[p]: {
-                ok -> it
-
-                -> _
-            }
+            p = .parent[p] ?? p
         }
         succ = p
     }: {
@@ -558,11 +534,7 @@ tree-map.get = (key i64) (val ?i64) {
         }
         {
             key < k -> {
-                idx = .left[idx]: {
-                    ok -> it
-
-                    -> _
-                }
+                idx = .left[idx] ?? idx
             }
 
             -> {
@@ -593,11 +565,7 @@ tree-map.contains = (key i64) (yes bool) {
             }
             {
                 key < k -> {
-                    idx = .left[idx]: {
-                        ok -> it
-
-                        -> _
-                    }
+                    idx = .left[idx] ?? idx
                 }
 
                 -> {
@@ -634,11 +602,7 @@ tree-map.remove = (key i64) (self, ok bool) {
             }
             {
                 key < k -> {
-                    idx = .left[idx]: {
-                        ok -> it
-
-                        -> _
-                    }
+                    idx = .left[idx] ?? idx
                 }
 
                 -> {
@@ -684,11 +648,7 @@ tree-map.remove = (key i64) (self, ok bool) {
             -> _
         }
         child < 0 -> {
-            child = .right[idx]: {
-                ok -> it
-
-                -> _
-            }
+            child = .right[idx] ?? child
         }
 
         p = .parent[idx]: {
@@ -783,11 +743,7 @@ tree-map.lower-bound = (target i64) (key ?i64) {
             kv >= target -> {
                 result = idx
 
-                idx = .left[idx]: {
-                    ok -> it
-
-                    -> _
-                }
+                idx = .left[idx] ?? idx
             }
 
             -> {
@@ -824,11 +780,7 @@ tree-map.upper-bound = (target i64) (key ?i64) {
             kv > target -> {
                 result = idx
 
-                idx = .left[idx]: {
-                    ok -> it
-
-                    -> _
-                }
+                idx = .left[idx] ?? idx
             }
 
             -> {
@@ -875,17 +827,9 @@ tree-map.for-each = () (k i64, v i64) {
 
     ; 逐個後繼遍歷
     (idx >= 0) {
-        k = .keys[idx]: {
-            ok -> it
+        k = .keys[idx] ?? k
 
-            -> _
-        }
-
-        v = .vals[idx]: {
-            ok -> it
-
-            -> _
-        }
+        v = .vals[idx] ?? v
         idx = .successor(idx)
     }
 }

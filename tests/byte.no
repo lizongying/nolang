@@ -54,11 +54,7 @@ print('done')
 ; merged from tests/bytes-test.no
 ...
 line = fs.get-line()
-text = line: {
-    ok -> it
-
-    -> ''
-}
+text = line ?? ''
 text == '' -> {
     print('no input')
     return
@@ -70,11 +66,7 @@ print('bs.len = {n}')
 j = 0
 c = 0
 j <- [0..bs.len()): {
-    c = bs[j]: {
-        ok -> it
-
-        -> 0
-    }
+    c = bs[j] ?? 0
     print('byte[{j}] = {c}')
 }
 
@@ -118,13 +110,7 @@ src []byte = with-len(256)
 i1 <- [0..256): {
     src[i1] = i1
 }
-s-opt = src.to-str()
-s = ''
-s-opt: {
-    ok -> s = it
-
-    -> _
-}
+s = src.to-str() ?? ''
 
 bad1 = false
 i2 <- [0..256): {

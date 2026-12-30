@@ -16,11 +16,7 @@ compute = (n i64) (r i64) {
 
         #{overflow=wrap}
         r-opt = n * 2
-        r-opt: {
-            ok -> r = it
-
-            ->
-        }
+        r = r-opt ?? r
     }
 }
 
@@ -35,11 +31,7 @@ add = (a i64, b i64) (r i64) {
 
         #{overflow=wrap}
         r-opt2 = a + b
-        r-opt2: {
-            ok -> r = it
-
-            ->
-        }
+        r = r-opt2 ?? r
     }
 }
 

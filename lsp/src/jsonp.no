@@ -11,11 +11,7 @@
 ; [jsonp.add](#jsonp.add)
 add = (a i64, b i64) (r i64) {
     t = a + b
-    r = t: {
-        ok -> it
-
-        -> 0
-    }
+    r = t ?? 0
 }
 
 ; 整数减法
@@ -25,11 +21,7 @@ add = (a i64, b i64) (r i64) {
 ; [jsonp.sub](#jsonp.sub)
 sub = (a i64, b i64) (r i64) {
     t = a - b
-    r = t: {
-        ok -> it
-
-        -> 0
-    }
+    r = t ?? 0
 }
 
 ; 整数乘法
@@ -39,11 +31,7 @@ sub = (a i64, b i64) (r i64) {
 ; [jsonp.mul](#jsonp.mul)
 mul = (a i64, b i64) (r i64) {
     t = a * b
-    r = t: {
-        ok -> it
-
-        -> 0
-    }
+    r = t ?? 0
 }
 
 ; 取单字节值
@@ -289,14 +277,7 @@ decode-string = (s str, i i64) (v str) {
             }
         }
     }
-    out = buf.to-str()
-    out: {
-        ok -> v = it
-
-        nil -> _
-
-        err -> _
-    }
+    v = buf.to-str() ?? v
 }
 
 ; 在对象里定位成员的值区间
@@ -361,14 +342,7 @@ member-raw = (s str, obj i64, key str) (v str) {
     v = ''
     a, b = find-member(s, obj, key)
     a < 0 -> return
-    r = s.slice-bytes(a, b)
-    r: {
-        ok -> v = it
-
-        nil -> _
-
-        err -> _
-    }
+    v = s.slice-bytes(a, b).to-str() ?? v
 }
 
 ; 读对象成员的整数值
@@ -382,14 +356,7 @@ member-int = (s str, obj i64, key str, dft i64) (v i64) {
     v = dft
     raw = member-raw(s, obj, key)
     raw.len-bytes() == 0 -> return
-    p = raw.to-i64()
-    p: {
-        ok -> v = it
-
-        nil -> _
-
-        err -> _
-    }
+    v = raw.to-i64() ?? v
 }
 
 ; 读对象成员的布尔值

@@ -102,21 +102,9 @@ consumer = () {
         }
     }
     print(v.len())
-    e0 = v[0]: {
-        ok -> it
-
-        -> 0
-    }
-    e1 = v[1]: {
-        ok -> it
-
-        -> 0
-    }
-    e2 = v[2]: {
-        ok -> it
-
-        -> 0
-    }
+    e0 = v[0] ?? 0
+    e1 = v[1] ?? 0
+    e2 = v[2] ?? 0
     print(e0)
     print(e1)
     print(e2)

@@ -49,20 +49,12 @@ base-port = () (base i64) {
         -> 0
     }
     raw = 56000 + slot * 40
-    base = raw: {
-        ok -> it
-
-        -> 56000
-    }
+    base = raw ?? 56000
 }
 
 port = (offset i64) (p i64) {
     sum = base-port() + offset
-    p = sum: {
-        ok -> it
-
-        -> 56000
-    }
+    p = sum ?? 56000
 }
 
 ; 取 []byte 元素（越界 -1）
@@ -505,25 +497,13 @@ t-gen-iv = () {
     iv1 [12]byte = ec.gen-iv()
     iv2 [12]byte = ec.gen-iv()
 
-    a = iv1[3]: {
-        ok -> it
-
-        -> -1
-    }
-    b = iv2[3]: {
-        ok -> it
-
-        -> -1
-    }
+    a = iv1[3] ?? -1
+    b = iv2[3] ?? -1
     runner.eq(a, 1, 'enc-conn.gen-iv: 首個 IV 的 seq 低字节 = 1（寫在 iv[3]）')
     runner.eq(b, 2, 'enc-conn.gen-iv: 第二個 IV 的 seq 低字节 = 2')
 
     ; 前 3 位元組是 seq 的高位，seq 小時必為 0
-    z0 = iv1[0]: {
-        ok -> it
-
-        -> -1
-    }
+    z0 = iv1[0] ?? -1
     runner.eq(z0, 0, 'enc-conn.gen-iv: seq 高位在 iv[0]，小 seq 時為 0')
 }
 
@@ -686,25 +666,13 @@ t-split-ws = () {
     r = net.split-ws('  a  b\tc  ')
     runner.eq(r.len(), 3, 'split-ws: 3 個欄位')
 
-    f0 = r[0]: {
-        ok -> it
-
-        -> ''
-    }
+    f0 = r[0] ?? ''
     runner.str-eq(f0, 'a', 'split-ws: 第 1 欄 a')
 
-    f1 = r[1]: {
-        ok -> it
-
-        -> ''
-    }
+    f1 = r[1] ?? ''
     runner.str-eq(f1, 'b', 'split-ws: 第 2 欄 b')
 
-    f2 = r[2]: {
-        ok -> it
-
-        -> ''
-    }
+    f2 = r[2] ?? ''
     runner.str-eq(f2, 'c', 'split-ws: 第 3 欄 c')
 
     e = net.split-ws('')

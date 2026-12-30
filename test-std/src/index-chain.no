@@ -60,11 +60,7 @@ t-chain-direct = () {
     b = box.init(a, d)
 
     in2 = b.get-name(2)
-    s2 = in2: {
-        ok -> it
-
-        -> 'bad'
-    }
+    s2 = in2 ?? 'bad'
     runner.str-eq(s2, 'cc', '?= .names[i].to-lower() 界內 → it.to-lower()')
 
     oob = b.get-name(9)
@@ -89,11 +85,7 @@ t-chain-result-type = () {
     d [4]i64 = [10, 20, 30, 40]
     b = box.init(a, d)
     v = b.get-name-len(1)
-    n = v: {
-        ok -> it
-
-        -> -1
-    }
+    n = v ?? -1
     runner.eq(n, 4, '鏈最外層 str.len() → i64（不是 str）')
 }
 
@@ -102,11 +94,7 @@ t-chain-bare-field = () {
     d [4]i64 = [10, 20, 30, 40]
     b = box.init(a, d)
     v = b.get-slot(2)
-    n = v: {
-        ok -> it
-
-        -> -1
-    }
+    n = v ?? -1
     runner.eq(n, 30, '?= .slots[i] 直接解包，無預宣告')
 
     w = b.get-slot(9)
@@ -123,11 +111,7 @@ t-chain-two-level = () {
     d [4]i64 = [10, 20, 30, 40]
     b = box.init(a, d)
     v = b.get-head(2)
-    s = v: {
-        ok -> it
-
-        -> 'bad'
-    }
+    s = v ?? 'bad'
     runner.str-eq(s, 'C', '兩層鏈 + 引數 → it.to-upper().slice(0,1)')
 }
 

@@ -44,11 +44,7 @@ bhex = (data []byte) (hex str) {
 ; b: 解出的位元組序列
 mkb = (h str) (b []byte) {
     opt = h.from-hex()
-    b = opt: {
-        ok -> it
-
-        -> b
-    }
+    b = opt ?? b
 }
 
 ; 全零 [32]byte
@@ -68,11 +64,7 @@ mk32 = (h str) (a [32]byte) {
     a = zero32()
     n = raw.len()
     i <- [0..n): {
-        v = raw[i]: {
-            ok -> it
-
-            -> 0
-        }
+        v = raw[i] ?? 0
 
         a[i]: {
             ok -> it = v
@@ -86,11 +78,7 @@ mk32 = (h str) (a [32]byte) {
 arr32 = (a [32]byte) (v []byte) {
     v = with-len(32)
     i <- [0..32): {
-        x = a[i]: {
-            ok -> it
-
-            -> 0
-        }
+        x = a[i] ?? 0
 
         v[i]: {
             ok -> it = x

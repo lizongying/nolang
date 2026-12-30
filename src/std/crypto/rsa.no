@@ -981,11 +981,7 @@ _limbs-to-bytes = (v []i64) (out []byte) {
         #{overflow=wrap}
         v-k != 0 -> {
             top-v = k + 1
-            top = top-v: {
-                ok -> it
-
-                -> top
-            }
+            top = top-v ?? top
         }
     }
 
@@ -1001,11 +997,7 @@ _limbs-to-bytes = (v []i64) (out []byte) {
         ; D1：j 是迴圈迭代變數，`j + 1` 恒為 ?i64；兩段式解包。
         ((hi >> (j * 8)) & 255) != 0 -> {
             hb-v = j + 1
-            hb = hb-v: {
-                ok -> it
-
-                -> hb
-            }
+            hb = hb-v ?? hb
         }
     }
     total = (top - 1) * 4 + hb

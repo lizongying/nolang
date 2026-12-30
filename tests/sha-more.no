@@ -39,12 +39,7 @@ print(sgs-bit-len)
 ; 取餘 val-opt
 ; dlen 為前面的資料長度（位元組）；(dlen + 9) % 64 是補上 0x80 與 8 位元組長度後的餘數
 sgs-mod-val-opt = (sgs-dlen + 9) % 64
-sgs-mod-val = 0
-sgs-mod-val-opt: {
-    ok -> sgs-mod-val = it
-
-    ->
-}
+sgs-mod-val = sgs-mod-val-opt ?? 0
 print('mod-val')
 print(sgs-mod-val)
 
@@ -56,11 +51,7 @@ sgs-mod-val != 0 -> {
 
         #{overflow=wrap}
         sgs-pad-len-opt = 64 - sgs-mod-val
-        sgs-pad-len-opt: {
-            ok -> sgs-pad-len = it
-
-            ->
-        }
+        sgs-pad-len = sgs-pad-len-opt ?? sgs-pad-len
     }
 }
 print('pad-len')

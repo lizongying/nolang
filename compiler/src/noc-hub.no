@@ -17,13 +17,7 @@ HUB-DEFAULT-SOURCE = 'https://lizongying.github.io/nohub'
 ; [noc-hub.add](#noc-hub.add)
 add = (a i64, b i64) (r i64) {
     o = a + b
-    o: {
-        ok -> r = it
-
-        nil -> r = a
-
-        err -> r = a
-    }
+    r = o ?? a
 }
 
 ; 整数减
@@ -33,13 +27,7 @@ add = (a i64, b i64) (r i64) {
 ; [noc-hub.sub](#noc-hub.sub)
 sub = (a i64, b i64) (r i64) {
     o = a - b
-    o: {
-        ok -> r = it
-
-        nil -> r = a
-
-        err -> r = a
-    }
+    r = o ?? a
 }
 
 ; 取得 argv 第 idx 项
@@ -51,14 +39,7 @@ arg = (argv []str, idx i64) (s str) {
     s = ''
     idx < 0 -> return
     idx >= argv.len() -> return
-    e = argv[idx]
-    e: {
-        ok -> s = it
-
-        nil -> _
-
-        err -> _
-    }
+    s = argv[idx] ?? s
 }
 
 ; 取 '|' 分隔 pack 的第 idx 段
@@ -160,26 +141,12 @@ fetch-index = (ref str) (text str) {
     }
     p = ref - '/index.noml'
     fs.is-file(p) -> {
-        r2 = fs.read-str(p)
-        r2: {
-            ok -> text = it
-
-            nil -> _
-
-            err -> _
-        }
+        text = fs.read-str(p) ?? text
         return
     }
     p2 = ref - '/web/index.noml'
     fs.is-file(p2) -> {
-        r3 = fs.read-str(p2)
-        r3: {
-            ok -> text = it
-
-            nil -> _
-
-            err -> _
-        }
+        text = fs.read-str(p2) ?? text
     }
 }
 
@@ -324,15 +291,7 @@ load-all = () (res str) {
     i = 0
     n = ss.len()
     (i < n) {
-        e = ss[i]
-        src = ''
-        e: {
-            ok -> src = it
-
-            nil -> _
-
-            err -> _
-        }
+        src = ss[i] ?? ''
         src.len-bytes() > 0 -> {
             label = src
             eq = src.index('=')
@@ -377,14 +336,7 @@ at = (items []str, idx i64) (s str) {
     s = ''
     idx < 0 -> return
     idx >= items.len() -> return
-    e = items[idx]
-    e: {
-        ok -> s = it
-
-        nil -> _
-
-        err -> _
-    }
+    s = items[idx] ?? s
 }
 
 ; 关键词包含（忽略大小写）

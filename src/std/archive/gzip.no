@@ -554,33 +554,17 @@ inflate-decompress = (data []byte, out-size i64) (out []byte) {
                         #{overflow=wrap}
                         code = sym - 257
 
-                        length = length-base[code]: {
-                            ok -> it
+                        length = length-base[code] ?? 0
 
-                            -> 0
-                        }
-
-                        extra = length-extra[code]: {
-                            ok -> it
-
-                            -> 0
-                        }
+                        extra = length-extra[code] ?? 0
 
                         #{overflow=wrap}
                         extra > 0 -> length = length + br.read-bits(extra)
                         dsym = dc.decode(br)
 
-                        distance = dist-base[dsym]: {
-                            ok -> it
+                        distance = dist-base[dsym] ?? 0
 
-                            -> 0
-                        }
-
-                        dextra = dist-extra[dsym]: {
-                            ok -> it
-
-                            -> 0
-                        }
+                        dextra = dist-extra[dsym] ?? 0
 
                         #{overflow=wrap}
                         dextra > 0 -> distance = distance + br.read-bits(dextra)
@@ -629,33 +613,17 @@ inflate-decompress = (data []byte, out-size i64) (out []byte) {
                             -> _
                         }
 
-                        length = length-base[code]: {
-                            ok -> it
+                        length = length-base[code] ?? 0
 
-                            -> 0
-                        }
-
-                        extra = length-extra[code]: {
-                            ok -> it
-
-                            -> 0
-                        }
+                        extra = length-extra[code] ?? 0
 
                         #{overflow=wrap}
                         extra > 0 -> length = length + br.read-bits(extra)
                         dsym = dc.decode(br)
 
-                        distance = dist-base[dsym]: {
-                            ok -> it
+                        distance = dist-base[dsym] ?? 0
 
-                            -> 0
-                        }
-
-                        dextra = dist-extra[dsym]: {
-                            ok -> it
-
-                            -> 0
-                        }
+                        dextra = dist-extra[dsym] ?? 0
 
                         #{overflow=wrap}
                         dextra > 0 -> distance = distance + br.read-bits(dextra)
@@ -818,11 +786,7 @@ decompress = (data []byte) (out []byte) {
     pos = 10
 
     ; 檢查 FLG 處理額外欄位
-    flg = data[3]: {
-        ok -> it
-
-        -> 0
-    }
+    flg = data[3] ?? 0
 
     ; FEXTRA (bit 2)
     (flg & 4) != 0 -> {
@@ -830,11 +794,7 @@ decompress = (data []byte) (out []byte) {
         ; xlen 是 16-bit 小端序欄位：兩個位元組都來自 `?byte` 解包，若不標註成 i64，
         ; 整個 `xlen = xlen | (data-pos << 8)` 會被推成 byte（u8）域，高位元組
         ; 整個移出（結果 0），XLEN 大於 255 或帶高位時 pos 會少跳。
-        xlen i64 = data[pos]: {
-            ok -> it
-
-            -> 0
-        }
+        xlen i64 = data[pos] ?? 0
         {
             pos ?= pos + 1
         }: {
@@ -863,11 +823,7 @@ decompress = (data []byte) (out []byte) {
     ; FNAME (bit 3) — 以 \0 結尾的字串
     (flg & 8) != 0 -> {
         (pos < data.len()) {
-            c = data[pos]: {
-                ok -> it
-
-                -> 0
-            }
+            c = data[pos] ?? 0
             {
                 pos ?= pos + 1
             }: {
@@ -882,11 +838,7 @@ decompress = (data []byte) (out []byte) {
     ; FCOMMENT (bit 4) — 以 \0 結尾的字串
     (flg & 16) != 0 -> {
         (pos < data.len()) {
-            c = data[pos]: {
-                ok -> it
-
-                -> 0
-            }
+            c = data[pos] ?? 0
             {
                 pos ?= pos + 1
             }: {

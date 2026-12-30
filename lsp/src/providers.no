@@ -633,14 +633,7 @@ ensure-index = (uri str, text str) {
                     b == 125 -> {
                         si = -1
                         brace.len() > 0 -> {
-                            pop = brace.pop()
-                            pop: {
-                                ok -> si = it
-
-                                nil -> _
-
-                                err -> _
-                            }
+                            si = brace.pop() ?? si
                         }
                         si >= 0 -> {
                             PI.sym-end[si] = line
@@ -699,30 +692,9 @@ diagnostics = (uri str, text str) (out str) {
         cd = PI.err-code[i]
         m: {
             ok -> {
-                l = 0
-                ln: {
-                    ok -> l = it
-
-                    nil -> _
-
-                    err -> _
-                }
-                c = 0
-                cl: {
-                    ok -> c = it
-
-                    nil -> _
-
-                    err -> _
-                }
-                code = ''
-                cd: {
-                    ok -> code = it
-
-                    nil -> _
-
-                    err -> _
-                }
+                l = ln ?? 0
+                c = cl ?? 0
+                code = cd ?? ''
                 d []str = []
                 d.push(jsono.pair('range', jsono.rng(l, c, l, jsonp.add(c, 1))))
                 d.push(jsono.pair-i64('severity', 1))
@@ -791,30 +763,9 @@ token-at = (line i64, col i64) (idx i64) {
         tx = PI.tk-text[i]
         k: {
             ok -> {
-                l = -1
-                ln: {
-                    ok -> l = it
-
-                    nil -> _
-
-                    err -> _
-                }
-                c = -1
-                tc: {
-                    ok -> c = it
-
-                    nil -> _
-
-                    err -> _
-                }
-                t = ''
-                tx: {
-                    ok -> t = it
-
-                    nil -> _
-
-                    err -> _
-                }
+                l = ln ?? -1
+                c = tc ?? -1
+                t = tx ?? ''
                 l == line && c >= 0 && col >= c -> {
                     span = doc.utf16-len(t)
                     col < jsonp.add(c, span) -> {
@@ -836,15 +787,7 @@ token-at = (line i64, col i64) (idx i64) {
 ; v
 ; [prov.token-str](#prov.token-str)
 token-str = (i i64) (v str) {
-    v = ''
-    e = PI.tk-text[i]
-    e: {
-        ok -> v = it
-
-        nil -> _
-
-        err -> _
-    }
+    v = PI.tk-text[i] ?? ''
 }
 
 ; 按名字找第一个符号下标；未找到回 -1
@@ -880,15 +823,7 @@ word-at = (line i64, col i64) (word str, idx i64) {
     word = ''
     idx = token-at(line, col)
     idx < 0 -> return
-    k = PI.tk-kind[idx]
-    kind = 0
-    k: {
-        ok -> kind = it
-
-        nil -> _
-
-        err -> _
-    }
+    kind = PI.tk-kind[idx] ?? 0
     kind != TK-IDENT && kind != TK-KEYWORD -> {
         idx = -1
         return
@@ -911,34 +846,10 @@ symbol-loc = (i i64, uri str) (out str) {
     l = 0
     c = 0
     e = 0
-    nm: {
-        ok -> n = it
-
-        nil -> _
-
-        err -> _
-    }
-    sl: {
-        ok -> l = it
-
-        nil -> _
-
-        err -> _
-    }
-    sc: {
-        ok -> c = it
-
-        nil -> _
-
-        err -> _
-    }
-    el: {
-        ok -> e = it
-
-        nil -> e = l
-
-        err -> e = l
-    }
+    n = nm ?? n
+    l = sl ?? l
+    c = sc ?? c
+    e = el ?? l
     out = jsono.loc(uri, l, c, l, jsonp.add(c, n.len-bytes()))
 }
 
@@ -962,27 +873,9 @@ p-hover = (params str) (out str) {
     name = ''
     d = ''
     l = 0
-    nm: {
-        ok -> name = it
-
-        nil -> _
-
-        err -> _
-    }
-    dd: {
-        ok -> d = it
-
-        nil -> _
-
-        err -> _
-    }
-    sl: {
-        ok -> l = it
-
-        nil -> _
-
-        err -> _
-    }
+    name = nm ?? name
+    d = dd ?? d
+    l = sl ?? l
     decl = doc.line-at(PI.text, l).trim()
     parts []str = []
     parts.push(jsono.pair('kind', jsono.jqs('markdown')))
@@ -1047,38 +940,11 @@ p-references = (params str) (out str) {
                     rc = PI.ref-col[i]
                     rb = PI.ref-beg[i]
                     re = PI.ref-end[i]
-                    l = 0
-                    rl: {
-                        ok -> l = it
-
-                        nil -> _
-
-                        err -> _
-                    }
-                    c = 0
-                    rc: {
-                        ok -> c = it
-
-                        nil -> _
-
-                        err -> _
-                    }
-                    bg = 0
-                    rb: {
-                        ok -> bg = it
-
-                        nil -> _
-
-                        err -> _
-                    }
+                    l = rl ?? 0
+                    c = rc ?? 0
+                    bg = rb ?? 0
                     en = jsonp.add(bg, word.len-bytes())
-                    re: {
-                        ok -> en = it
-
-                        nil -> _
-
-                        err -> _
-                    }
+                    en = re ?? en
                     w16 = doc.utf16-len(doc.bslice(PI.text, bg, en))
                     locs.push(jsono.loc(uri, l, c, l, jsonp.add(c, w16)))
                 }
@@ -1113,27 +979,9 @@ p-highlight = (params str) (out str) {
         n = ''
         l = 0
         c = 0
-        nm: {
-            ok -> n = it
-
-            nil -> _
-
-            err -> _
-        }
-        sl: {
-            ok -> l = it
-
-            nil -> _
-
-            err -> _
-        }
-        sc: {
-            ok -> c = it
-
-            nil -> _
-
-            err -> _
-        }
+        n = nm ?? n
+        l = sl ?? l
+        c = sc ?? c
         one []str = []
         one.push(jsono.pair('range', jsono.rng(l, c, l, jsonp.add(c, n.len-bytes()))))
         one.push(jsono.pair-i64('kind', 1))
@@ -1148,38 +996,11 @@ p-highlight = (params str) (out str) {
                     rc = PI.ref-col[i]
                     rb = PI.ref-beg[i]
                     re = PI.ref-end[i]
-                    l = 0
-                    rl: {
-                        ok -> l = it
-
-                        nil -> _
-
-                        err -> _
-                    }
-                    c = 0
-                    rc: {
-                        ok -> c = it
-
-                        nil -> _
-
-                        err -> _
-                    }
-                    bg = 0
-                    rb: {
-                        ok -> bg = it
-
-                        nil -> _
-
-                        err -> _
-                    }
+                    l = rl ?? 0
+                    c = rc ?? 0
+                    bg = rb ?? 0
                     en = jsonp.add(bg, word.len-bytes())
-                    re: {
-                        ok -> en = it
-
-                        nil -> _
-
-                        err -> _
-                    }
+                    en = re ?? en
                     w16 = doc.utf16-len(doc.bslice(PI.text, bg, en))
                     one []str = []
                     one.push(jsono.pair('range', jsono.rng(l, c, l, jsonp.add(c, w16))))
@@ -1209,15 +1030,7 @@ p-document-symbol = (params str) (out str) {
         e = PI.sym-name[i]
         e: {
             ok -> {
-                nm = PI.sym-kind[i]
-                k = SK-VARIABLE
-                nm: {
-                    ok -> k = it
-
-                    nil -> _
-
-                    err -> _
-                }
+                k = PI.sym-kind[i] ?? SK-VARIABLE
                 one []str = []
                 one.push(jsono.pair('name', jsono.jqs(e)))
                 one.push(jsono.pair-i64('kind', k))
@@ -1256,15 +1069,7 @@ p-workspace-symbol = (params str) (out str) {
                         hit = query.len-bytes() == 0 || low.starts-with(query) || low.index(query) >= 0
                         hit: {
                             true -> {
-                                k = PI.sym-kind[j]
-                                kind = SK-VARIABLE
-                                k: {
-                                    ok -> kind = it
-
-                                    nil -> _
-
-                                    err -> _
-                                }
+                                kind = PI.sym-kind[j] ?? SK-VARIABLE
                                 one []str = []
                                 one.push(jsono.pair('name', jsono.jqs(e)))
                                 one.push(jsono.pair-i64('kind', kind))
@@ -1310,27 +1115,9 @@ p-rename = (params str) (out str) {
         n = ''
         l = 0
         c = 0
-        nm: {
-            ok -> n = it
-
-            nil -> _
-
-            err -> _
-        }
-        sl: {
-            ok -> l = it
-
-            nil -> _
-
-            err -> _
-        }
-        sc: {
-            ok -> c = it
-
-            nil -> _
-
-            err -> _
-        }
+        n = nm ?? n
+        l = sl ?? l
+        c = sc ?? c
         one []str = []
         one.push(jsono.pair('range', jsono.rng(l, c, l, jsonp.add(c, n.len-bytes()))))
         one.push(jsono.pair('newText', jsono.jqs(new-name)))
@@ -1345,38 +1132,11 @@ p-rename = (params str) (out str) {
                     rc = PI.ref-col[i]
                     rb = PI.ref-beg[i]
                     re = PI.ref-end[i]
-                    l = 0
-                    rl: {
-                        ok -> l = it
-
-                        nil -> _
-
-                        err -> _
-                    }
-                    c = 0
-                    rc: {
-                        ok -> c = it
-
-                        nil -> _
-
-                        err -> _
-                    }
-                    bg = 0
-                    rb: {
-                        ok -> bg = it
-
-                        nil -> _
-
-                        err -> _
-                    }
+                    l = rl ?? 0
+                    c = rc ?? 0
+                    bg = rb ?? 0
                     en = jsonp.add(bg, word.len-bytes())
-                    re: {
-                        ok -> en = it
-
-                        nil -> _
-
-                        err -> _
-                    }
+                    en = re ?? en
                     w16 = doc.utf16-len(doc.bslice(PI.text, bg, en))
                     one []str = []
                     one.push(jsono.pair('range', jsono.rng(l, c, l, jsonp.add(c, w16))))
@@ -1456,15 +1216,7 @@ p-completion = (params str) (out str) {
         e: {
             ok -> {
                 name = it
-                k = PI.sym-kind[i]
-                kind = SK-VARIABLE
-                k: {
-                    ok -> kind = it
-
-                    nil -> _
-
-                    err -> _
-                }
+                kind = PI.sym-kind[i] ?? SK-VARIABLE
                 low = name.to-lower()
                 dup = in-seen(seen, name)
                 prefix.len-bytes() == 0 || low.starts-with(prefix) -> {
@@ -1606,15 +1358,7 @@ p-signature-help = (params str) (out str) {
     name = doc.bslice(head, start, lp)
     si = symbol-by-name(name)
     si < 0 -> return
-    sl = PI.sym-line[si]
-    l = 0
-    sl: {
-        ok -> l = it
-
-        nil -> _
-
-        err -> _
-    }
+    l = PI.sym-line[si] ?? 0
     decl = doc.line-at(PI.text, l).trim()
     pl = decl.index('(')
     pr = decl.index(')')
@@ -1724,15 +1468,7 @@ semantic-type = (kind i64, text str) (out i64) {
     kind == TK-IDENT -> {
         si = symbol-by-name(text)
         si >= 0 -> {
-            k = PI.sym-kind[si]
-            sk = SK-VARIABLE
-            k: {
-                ok -> sk = it
-
-                nil -> _
-
-                err -> _
-            }
+            sk = PI.sym-kind[si] ?? SK-VARIABLE
             out = semantic-kind(sk)
         }
     }
@@ -1778,27 +1514,9 @@ p-semantic-tokens = (params str) (out str) {
                 l = 0
                 c = 0
                 t = ''
-                ln: {
-                    ok -> l = it
-
-                    nil -> _
-
-                    err -> _
-                }
-                cl: {
-                    ok -> c = it
-
-                    nil -> _
-
-                    err -> _
-                }
-                tx: {
-                    ok -> t = it
-
-                    nil -> _
-
-                    err -> _
-                }
+                l = ln ?? l
+                c = cl ?? c
+                t = tx ?? t
                 span = doc.utf16-len(t)
                 dl = jsonp.sub(l, prev-line)
                 dc = c

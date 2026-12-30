@@ -561,23 +561,11 @@ build-from-fixed = () (s []str) {
 test-fixed-array-sink-clone = () (ok bool) {
     s = build-from-fixed()
 
-    a = s[0]: {
-        ok -> it
+    a = s[0] ?? ''
 
-        -> ''
-    }
+    b = s[1] ?? ''
 
-    b = s[1]: {
-        ok -> it
-
-        -> ''
-    }
-
-    c = s[2]: {
-        ok -> it
-
-        -> ''
-    }
+    c = s[2] ?? ''
     a == 'p' -> ok = true
     b == 'q' -> ok = true
     c == 'r' -> ok = true

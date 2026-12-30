@@ -1,0 +1,40 @@
+; 06-wrapper-bypass.no — 包装函数绕过检查 + try-recv 忙等循环
+;
+; 实现 §5 后执行：./bin/no vet tmp/async-chan-tests/06-wrapper-bypass.no
+; 预期：
+;   1. asychblk：th f() -> g() -> `ch <- 1`（传递闭包命中，不许绕过）
+;   2. trypol01：!! 循环内仅 try-recv()、无挂起点
+;   3. wysk312n：try-recv() 已弃用，改用 recv()
+; 当前（阶段 A）应已能观察到 wysk312n。
+
+CH chan[i64] = with-cap(2)
+
+g = () {
+    CH <- 1
+}
+
+f = () {
+    g()
+}
+
+t = () {
+    awy {
+        th f()
+    }
+    !! {
+        v ?i64 = CH.try-recv()
+        v: {
+            ok -> {
+            }
+
+            nil -> {
+                return
+            }
+
+            err -> {
+            }
+        }
+    }
+}
+
+t()

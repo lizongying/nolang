@@ -20,12 +20,7 @@ fib-loop = (n i64) (r i64) {
         #{overflow=wrap}
         t = a + b
         a = b
-        b-opt = t
-        b-opt: {
-            ok -> b = it
-
-            ->
-        }
+        b = t ?? b
     }
     r = a
 }
@@ -42,21 +37,11 @@ fib-rec = (n i64) (r i64) {
 
     #{overflow=wrap}
     n1-opt = n - 1
-    n1 = 0
-    n1-opt: {
-        ok -> n1 = it
-
-        ->
-    }
+    n1 = n1-opt ?? 0
 
     #{overflow=wrap}
     n2-opt = n - 2
-    n2 = 0
-    n2-opt: {
-        ok -> n2 = it
-
-        ->
-    }
+    n2 = n2-opt ?? 0
     p1 = fib-rec(n1)
     p2 = fib-rec(n2)
 
@@ -65,11 +50,7 @@ fib-rec = (n i64) (r i64) {
 
         #{overflow=wrap}
         r-opt = p1 + p2
-        r-opt: {
-            ok -> r = it
-
-            ->
-        }
+        r = r-opt ?? r
     }
 }
 loop10 = fib-loop(10)

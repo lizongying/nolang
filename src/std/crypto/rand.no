@@ -49,9 +49,5 @@ rand-str = (state i64, n i64) (s str) {
             -> "A"
         }
     }
-    s = sb.to-str(): {
-        ok -> it
-
-        nil || err -> ''
-    }
+    s = sb.to-str() ?? ''
 }

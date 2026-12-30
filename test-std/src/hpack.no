@@ -252,18 +252,8 @@ t-decode-multi = () {
     runner.is-true(ok, 'multi: 4 条整块解码成功（不会卡在 dyn-add）')
     runner.eq(cnt, 4, 'multi: count = 4')
 
-    n3 = ''
-    names[3]: {
-        ok -> n3 = it
-
-        -> _
-    }
-    v3 = ''
-    values[3]: {
-        ok -> v3 = it
-
-        -> _
-    }
+    n3 = names[3] ?? ''
+    v3 = values[3] ?? ''
     runner.str-eq(n3, 'x-trace', 'multi: names[3] = x-trace')
     runner.str-eq(v3, 'abc-123', 'multi: values[3] = abc-123')
 }
@@ -278,20 +268,10 @@ t-encode-decode = () {
     runner.is-true(ok, 'decode-headers ok')
     runner.eq(cnt, 1, 'roundtrip count == 1')
 
-    n0 = 'x'
-    names[0]: {
-        ok -> n0 = it
-
-        -> _
-    }
+    n0 = names[0] ?? 'x'
     runner.str-eq(n0, 'accept', 'roundtrip name')
 
-    v0 = 'x'
-    values[0]: {
-        ok -> v0 = it
-
-        -> _
-    }
+    v0 = values[0] ?? 'x'
     runner.str-eq(v0, '*/*', 'roundtrip value')
 
     names2, values2, cnt2, ok2 = t.decode-headers('')

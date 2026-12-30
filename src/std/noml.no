@@ -192,19 +192,11 @@ is-ident-key = (k str) (yes bool) {
     yes = false
     n = k.len-bytes()
     n == 0 -> return
-    c0 = k.byte(0): {
-        ok -> it
-
-        -> 0
-    }
+    c0 = k.byte(0) ?? 0
     is-ident-start(c0) == false -> return
     yes = true
     i <- [1..n): {
-        c0 = k.byte(i): {
-            ok -> it
-
-            -> 0
-        }
+        c0 = k.byte(i) ?? 0
         is-ident-char(c0) == false -> {
             yes = false
             return
@@ -312,11 +304,7 @@ pool.has-key = (obj-idx i64, key str) (found bool) {
         -> _
     }
     (e >= 0) {
-        ekv = .ek[e]: {
-            ok -> it
-
-            -> ''
-        }
+        ekv = .ek[e] ?? ''
         ekv.eq-full(key) -> {
             found = true
             return
@@ -846,12 +834,7 @@ pool.parse = (s str) (self, idx i64, ok bool) {
 
         #{overflow=wrap}
         part-opt = s.slice-bytes(p + 2, an - 1).to-str()
-        part str = ''
-        part-opt: {
-            ok -> part = it
-
-            -> _
-        }
+        part = part-opt ?? ''
         ann = .join-ann(ann, part)
         lq = .skip-blanks(s, an)
         lq < sn && s.byte(lq) != 10 -> {
@@ -885,13 +868,7 @@ pool.parse = (s str) (self, idx i64, ok bool) {
         }
         {
             av ?= .anns[idx]
-            part-opt = s.slice-bytes(q + 2, np2 - 1).to-str()
-            part str = ''
-            part-opt: {
-                ok -> part = it
-
-                -> _
-            }
+            part = s.slice-bytes(q + 2, np2 - 1).to-str() ?? ''
             .anns[idx] ?= .join-ann(av, part)
         }: {
             err -> _
@@ -961,12 +938,7 @@ pool.parse-value = (s str, pos i64) (self, idx i64, next i64, ok bool) {
 
             #{overflow=wrap}
             ch-opt = s.slice-bytes(p, p + 1).to-str()
-            ch str = ''
-            ch-opt: {
-                ok -> ch = it
-
-                -> _
-            }
+            ch = ch-opt ?? ''
             ok = .fail(s, p, 'unexpected character \'' - ch - '\' in value')
         }
     }
@@ -1024,12 +996,7 @@ pool.parse-object = (s str, pos i64) (self, idx i64, next i64, ok bool) {
 
             #{overflow=wrap}
             part-opt = s.slice-bytes(p + 2, np - 1).to-str()
-            part = ''
-            part-opt: {
-                ok -> part = it
-
-                -> _
-            }
+            part = part-opt ?? ''
             ann = .join-ann(ann, part)
             q = .skip-blanks(s, np)
             q < sn && s.byte(q) != 10 -> {
@@ -1083,13 +1050,8 @@ pool.parse-object = (s str, pos i64) (self, idx i64, next i64, ok bool) {
             }
 
             #{overflow=wrap}
-            part-opt = s.slice-bytes(p + 2, np - 1).to-str()
-            part = ''
-            part-opt: {
-                ok -> part = it
-
-                -> _
-            }
+            part-opt2 = s.slice-bytes(p + 2, np - 1).to-str()
+            part = part-opt2 ?? ''
             ann = .join-ann(ann, part)
             p = .skip-blanks(s, np)
         }
@@ -1294,21 +1256,13 @@ pool.parse-key = (s str, pos i64) (self, key str, next i64, ok bool, quoted bool
         }
         return
     }
-    c0 = s.byte(pos): {
-        ok -> it
-
-        -> 0
-    }
+    c0 = s.byte(pos) ?? 0
     is-ident-start(c0) == false -> {
         ok = .fail(s, pos, 'expected key (non-identifier keys must be single-quoted)')
         return
     }
     p = pos
-    c0 = s.byte(p): {
-        ok -> it
-
-        -> 0
-    }
+    c0 = s.byte(p) ?? 0
     (p < sn && is-ident-char(c0)) {
         {
             p ?= p + 1
@@ -1317,19 +1271,9 @@ pool.parse-key = (s str, pos i64) (self, key str, next i64, ok bool, quoted bool
 
             -> _
         }
-        c0 = s.byte(p): {
-            ok -> it
-
-            -> 0
-        }
+        c0 = s.byte(p) ?? 0
     }
-    key-opt = s.slice-bytes(pos, p).to-str()
-    key = ''
-    key-opt: {
-        ok -> key = it
-
-        -> _
-    }
+    key = s.slice-bytes(pos, p).to-str() ?? ''
     next = p
     key.len-bytes() > 255 -> {
         ok = .fail(s, pos, 'key length exceeds 255 bytes')
@@ -1363,13 +1307,7 @@ pool.parse-str = (s str, pos i64) (self, val str, next i64, ok bool) {
         c = s.byte(p)
         {
             c == 39 -> {
-                part-opt = s.slice-bytes(seg, p).to-str()
-                part str = ''
-                part-opt: {
-                    ok -> part = it
-
-                    -> _
-                }
+                part = s.slice-bytes(seg, p).to-str() ?? ''
                 val = val - part
                 {
                     next ?= p + 1
@@ -1393,13 +1331,7 @@ pool.parse-str = (s str, pos i64) (self, val str, next i64, ok bool) {
                     ok = false
                     return
                 }
-                part-opt = s.slice-bytes(seg, p).to-str()
-                part str = ''
-                part-opt: {
-                    ok -> part = it
-
-                    -> _
-                }
+                part = s.slice-bytes(seg, p).to-str() ?? ''
                 val = val - part - dec
                 p = np
                 seg = p
@@ -1502,11 +1434,7 @@ pool.hex4 = (s str, pos i64) (code i64) {
     pos + 4 > sn -> return
     v = 0
     i <- [pos..pos + 4): {
-        c0 = s.byte(i): {
-            ok -> it
-
-            -> 0
-        }
+        c0 = s.byte(i) ?? 0
         d = hex-digit(c0)
         d < 0 -> return
         {
@@ -1603,13 +1531,7 @@ pool.parse-raw = (s str, pos i64) (self, val str, next i64, ok bool) {
                         -> _
                     }
                     ok = true
-                    val-opt = buf.slice(0, k).to-str()
-                    val str = ''
-                    val-opt: {
-                        ok -> val = it
-
-                        -> _
-                    }
+                    val = buf.slice(0, k).to-str() ?? ''
                     return
                 }
                 buf[k] = 10
@@ -1691,11 +1613,7 @@ pool.parse-num = (s str, pos i64) (self, val f64, next i64, ok bool) {
     }
     (i < sn) {
         i >= sn -> break
-        c = s.byte(i): {
-            ok -> it
-
-            -> 0
-        }
+        c = s.byte(i) ?? 0
         c < 48 || c > 57 -> break
         val = val * 10.0 + (c - 48)
         {
@@ -1729,11 +1647,7 @@ pool.parse-num = (s str, pos i64) (self, val f64, next i64, ok bool) {
         fd = 0
         (i < sn) {
             i >= sn -> break
-            c = s.byte(i): {
-                ok -> it
-
-                -> 0
-            }
+            c = s.byte(i) ?? 0
             c < 48 || c > 57 -> break
             val = val + frac * (c - 48)
             frac = frac * 0.1
@@ -1780,11 +1694,7 @@ pool.parse-num = (s str, pos i64) (self, val f64, next i64, ok bool) {
         ed = 0
         (i < sn) {
             i >= sn -> break
-            c = s.byte(i): {
-                ok -> it
-
-                -> 0
-            }
+            c = s.byte(i) ?? 0
             c < 48 || c > 57 -> break
             {
                 ev ?= ev * 10 + (c - 48)
@@ -1865,13 +1775,7 @@ pool.match-kw = (s str, pos i64, kw str) (next i64) {
 
     #{overflow=wrap}
     pos + kn > sn -> return
-    part-opt = s.slice-bytes(pos, pos + kn).to-str()
-    part = ''
-    part-opt: {
-        ok -> part = it
-
-        -> _
-    }
+    part = s.slice-bytes(pos, pos + kn).to-str() ?? ''
     part.eq-full(kw) == false -> return
 
     #{overflow=wrap}
@@ -2172,11 +2076,7 @@ pool.quote = (s str) (out str) {
 
             c < 32 -> {
                 cv ?byte = c
-                cvv i64 = cv: {
-                    ok -> it
-
-                    -> 0
-                }
+                cvv i64 = cv ?? 0
                 buf[k] = 92
 
                 #{overflow=wrap}
@@ -2222,13 +2122,7 @@ pool.quote = (s str) (out str) {
 
         -> _
     }
-    out-opt = buf.slice(0, k).to-str()
-    out = ''
-    out-opt: {
-        ok -> out = it
-
-        -> _
-    }
+    out = buf.slice(0, k).to-str() ?? ''
 }
 
 ; 依內容挑選最簡形式產生字串面值
@@ -2301,11 +2195,7 @@ pool.stringify = (idx i64, indent i64) (out str) {
         k == NOML-KIND-NUM -> out = .fmt-num(nd.num-val)
 
         k == NOML-KIND-STR -> {
-            sv = .strs[idx]: {
-                ok -> it
-
-                -> ''
-            }
+            sv = .strs[idx] ?? ''
             out = .quote-value(sv)
         }
 
@@ -2342,30 +2232,14 @@ pool.stringify-obj = (idx i64, indent i64) (out str) {
     pad = '  '.repeat(indent + 1)
     out = '{\n'
     (e >= 0) {
-        c = .ec[e]: {
-            ok -> it
-
-            -> -1
-        }
-        a = .anns[c]: {
-            ok -> it
-
-            -> ''
-        }
+        c = .ec[e] ?? -1
+        a = .anns[c] ?? ''
         a.len-bytes() > 0 -> out = out - pad - '#{' - a - '}\n'
-        kk = .ek[e]: {
-            ok -> it
-
-            -> ''
-        }
+        kk = .ek[e] ?? ''
 
         #{overflow=wrap}
         out = out - pad - .fmt-key(kk) - ': ' - .stringify(c, indent + 1) - '\n'
-        e = .en[e]: {
-            ok -> it
-
-            -> -1
-        }
+        e = .en[e] ?? -1
     }
     out = out - '  '.repeat(indent) - '}'
 }
@@ -2394,30 +2268,14 @@ pool.stringify-map = (idx i64, indent i64) (out str) {
     pad = '  '.repeat(indent + 1)
     out = '{\n'
     (e >= 0) {
-        c = .ec[e]: {
-            ok -> it
-
-            -> -1
-        }
-        a = .anns[c]: {
-            ok -> it
-
-            -> ''
-        }
+        c = .ec[e] ?? -1
+        a = .anns[c] ?? ''
         a.len-bytes() > 0 -> out = out - pad - '#{' - a - '}\n'
-        kk = .ek[e]: {
-            ok -> it
-
-            -> ''
-        }
+        kk = .ek[e] ?? ''
 
         #{overflow=wrap}
         out = out - pad - .quote(kk) - ': ' - .stringify(c, indent + 1) - '\n'
-        e = .en[e]: {
-            ok -> it
-
-            -> -1
-        }
+        e = .en[e] ?? -1
     }
     out = out - '  '.repeat(indent) - '}'
 }
@@ -2445,19 +2303,11 @@ pool.stringify-arr = (idx i64, indent i64) (out str) {
     pad = '  '.repeat(indent + 1)
     out = '[\n'
     (e >= 0) {
-        c = .ec[e]: {
-            ok -> it
-
-            -> -1
-        }
+        c = .ec[e] ?? -1
 
         #{overflow=wrap}
         out = out - pad - .stringify(c, indent + 1) - ',\n'
-        e = .en[e]: {
-            ok -> it
-
-            -> -1
-        }
+        e = .en[e] ?? -1
     }
     out = out - '  '.repeat(indent) - ']'
 }
@@ -2579,11 +2429,7 @@ pool.get = (idx i64, key str) (child ?i64) {
     (nd.kind != NOML-KIND-OBJ && nd.kind != NOML-KIND-MAP) -> return
     e = nd.first
     (e >= 0) {
-        ekv = .ek[e]: {
-            ok -> it
-
-            -> ''
-        }
+        ekv = .ek[e] ?? ''
         ekv.eq-full(key) -> {
             child = .ec[e]: {
                 ok -> it
@@ -2592,11 +2438,7 @@ pool.get = (idx i64, key str) (child ?i64) {
             }
             return
         }
-        e = .en[e]: {
-            ok -> it
-
-            -> _
-        }
+        e = .en[e] ?? e
     }
 }
 
@@ -2631,11 +2473,7 @@ pool.at = (idx i64, i i64) (child ?i64) {
             return
         }
         k ?= k + 1
-        e = .en[e]: {
-            ok -> it
-
-            -> _
-        }
+        e = .en[e] ?? e
     }
 }
 
@@ -2670,11 +2508,7 @@ pool.key = (idx i64, i i64) (key ?str) {
             return
         }
         k ?= k + 1
-        e = .en[e]: {
-            ok -> it
-
-            -> _
-        }
+        e = .en[e] ?? e
     }
 }
 
@@ -2900,13 +2734,7 @@ pool.ann-value = (idx i64, key str) (self, v ?str) {
                 kend = j
                 k = .skip-blanks(body, kend)
                 has-eq = k < n && body.byte(k) == 61
-                part-opt = body.slice-bytes(i, kend).to-str()
-                part str = ''
-                part-opt: {
-                    ok -> part = it
-
-                    -> _
-                }
+                part = body.slice-bytes(i, kend).to-str() ?? ''
                 same = (kend - i) == kn && part.eq-full(key)
                 same && has-eq -> {
                     k ?= k + 1
@@ -2942,13 +2770,7 @@ pool.ann-literal = (body str, pos i64) (self, v ?str) {
         (cc == 44 || cc == 93) -> break
         e ?= e + 1
     }
-    t-opt = body.slice-bytes(pos, e).to-str()
-    t = ''
-    t-opt: {
-        ok -> t = it
-
-        -> _
-    }
+    t = body.slice-bytes(pos, e).to-str() ?? ''
     t = t.trim()
     t.len-bytes() > 0 -> v = t
 }
@@ -3296,11 +3118,7 @@ doc.stringify = () (out str) {
     r < 0 -> return
     r >= .node-pool.anns.len() -> return
     {
-        a = .node-pool.anns[r]: {
-            ok -> it
-
-            -> ''
-        }
+        a = .node-pool.anns[r] ?? ''
         a.len-bytes() > 0 -> out = '#{' - a - '}\n'
     }: {
         err -> _

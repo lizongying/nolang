@@ -549,11 +549,7 @@ t-pool-set-get-key = () {
 t-pool-copy-tree = () {
     src = json.parse('{"a":1}')
     gv = json.new()
-    src: {
-        ok -> gv = it
-
-        -> _
-    }
+    gv = src ?? gv
     dst = json.new-pool()
     cp = dst.copy-tree(gv.pool, gv.root)
     runner.eq(cp, 0, 'copy-tree 在新池首次拷貝得根 0')
@@ -567,11 +563,7 @@ t-pool-copy-tree = () {
 t-clone-tree = () {
     g = json.parse('{"m":1,"n":[2,3]}')
     gv = json.new()
-    g: {
-        ok -> gv = it
-
-        -> _
-    }
+    gv = g ?? gv
     cl = json.clone-tree(gv.pool, gv.root)
     runner.eq(cl.kind(), json.JSON-KIND-OBJ, 'clone 根為物件')
     runner.str-eq(cl.stringify(), '{"m":1,"n":[2,3]}', 'clone 內容一致')
@@ -712,11 +704,7 @@ t-get = () {
 t-get-key-fn = () {
     g = json.parse('{"a":1}')
     gv = json.new()
-    g: {
-        ok -> gv = it
-
-        -> _
-    }
+    gv = g ?? gv
     runner.eq(json-state(json.get-key(gv, 'a')), 1, 'json.get-key 取到子句柄')
     runner.eq(json-state(json.get-key(gv, 'zz')), 0, 'json.get-key 未命中回 nil')
     runner.eq(json-state(json.get-key(json.new(), 'a')), 0, '空 json 上回 nil')

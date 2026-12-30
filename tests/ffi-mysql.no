@@ -70,11 +70,7 @@ count = 0
 
         #{overflow=wrap}
         count-opt = count + 1
-        count-opt: {
-            ok -> count = it
-
-            ->
-        }
+        count = count-opt ?? count
     }
 }
 rs.close()
@@ -123,11 +119,7 @@ rs3.n-cols != 0 -> {
 
             #{overflow=wrap}
             total-opt = total + 1
-            total-opt: {
-                ok -> total = it
-
-                ->
-            }
+            total = total-opt ?? total
         }
     }
     {

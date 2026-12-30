@@ -16,11 +16,7 @@
 ; [nofmt.add](#nofmt.add)
 add = (a i64, b i64) (r i64) {
     t = a + b
-    r = t: {
-        ok -> it
-
-        -> 0
-    }
+    r = t ?? 0
 }
 
 ; 整数减法
@@ -30,11 +26,7 @@ add = (a i64, b i64) (r i64) {
 ; [nofmt.sub](#nofmt.sub)
 sub = (a i64, b i64) (r i64) {
     t = a - b
-    r = t: {
-        ok -> it
-
-        -> 0
-    }
+    r = t ?? 0
 }
 
 ; 取字节值
@@ -71,14 +63,7 @@ bslice = (s str, a i64, b i64) (v str) {
     p = s.slice-bytes(a, b)
     p: {
         ok -> {
-            t = it.to-str()
-            t: {
-                ok -> v = it
-
-                nil -> _
-
-                err -> _
-            }
+            v = it.to-str() ?? v
         }
 
         nil -> _

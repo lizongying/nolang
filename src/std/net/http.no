@@ -205,11 +205,7 @@ response.parse-headers = () (self) {
             cnt < HTTP-MAX-RESP-HEADERS -> {
 
                 ; 用 slice 複製 name/value（建立獨立緩衝區，避免逐位元組寫入溢出）
-                name-str = hs.slice(pos, colon-pos): {
-                    ok -> it
-
-                    -> ''
-                }
+                name-str = hs.slice(pos, colon-pos) ?? ''
 
                 #{overflow=wrap}
                 val-str = hs.slice(colon-pos + 2, line-end): {
@@ -276,11 +272,7 @@ response.get-header = (name str) (val ?str) {
                     hv ?= .header-values[i]
                     vlen = hv.len-bytes()
 
-                    val = hv.slice(0, vlen): {
-                        ok -> it
-
-                        -> ''
-                    }
+                    val = hv.slice(0, vlen) ?? ''
                     return
                 }
             }
@@ -363,13 +355,7 @@ http-dl-location = (head-str str) (loc ?str) {
     line <- lines: {
         trimmed = line.trim()
         trimmed.to-lower().starts-with('location:') -> {
-            raw-loc-opt = trimmed.slice-bytes(9, trimmed.len-bytes()).to-str()
-            raw-loc str = ''
-            raw-loc-opt: {
-                ok -> raw-loc = it
-
-                -> _
-            }
+            raw-loc = trimmed.slice-bytes(9, trimmed.len-bytes()).to-str() ?? ''
             loc = raw-loc.trim()
             return
         }
@@ -410,29 +396,17 @@ http-dl-resolve = (use-tls bool, host str, port i64, loc str) (out str) {
 ; 拿到的永遠是普通 i64；寫法同 number.no 的 _num-* 家族。
 _dl-add = (a i64, b i64) (out i64) {
     s = a + b
-    out = s: {
-        ok -> it
-
-        -> a
-    }
+    out = s ?? a
 }
 
 _dl-sub = (a i64, b i64) (out i64) {
     s = a - b
-    out = s: {
-        ok -> it
-
-        -> a
-    }
+    out = s ?? a
 }
 
 _dl-mul = (a i64, b i64) (out i64) {
     s = a * b
-    out = s: {
-        ok -> it
-
-        -> a
-    }
+    out = s ?? a
 }
 
 ; 十六進位長度行累加：size = size * 16 + digit
@@ -456,11 +430,7 @@ http-dl-dechunk = (b []byte) (out []byte) {
         ; 一路把 pos 推到 blen，接著 `pos >= blen -> break` 直接結束整個解框
         ; ⇒ 多塊 body 只解出第一塊（§5.2 #87 的真正根因）。
         (pos < blen) {
-            lead = b[pos]: {
-                ok -> it
-
-                -> 0
-            }
+            lead = b[pos] ?? 0
             {
                 lead == 13 || lead == 10 -> {
                     pos = _dl-add(pos, 1)
@@ -474,11 +444,7 @@ http-dl-dechunk = (b []byte) (out []byte) {
         size-done = false
 
         (pos < blen && ! size-done) {
-            c = b[pos]: {
-                ok -> it
-
-                -> 0
-            }
+            c = b[pos] ?? 0
             {
                 c >= 48 && c <= 57 -> {
 
@@ -509,11 +475,7 @@ http-dl-dechunk = (b []byte) (out []byte) {
         line-done = false
 
         (pos < blen && ! line-done) {
-            c = b[pos]: {
-                ok -> it
-
-                -> 0
-            }
+            c = b[pos] ?? 0
             {
                 c == 10 -> {
                     pos = _dl-add(pos, 1)
@@ -523,11 +485,7 @@ http-dl-dechunk = (b []byte) (out []byte) {
                 c == 13 -> {
                     pos = _dl-add(pos, 1)
 
-                    b-pos = b[pos]: {
-                        ok -> it
-
-                        -> 0
-                    }
+                    b-pos = b[pos] ?? 0
 
                     (pos < blen && b-pos == 10) -> {
                         pos = _dl-add(pos, 1)
@@ -661,11 +619,7 @@ _http-recv-all-bytes = (fd fd, size i64, deadline i64) (data []byte) {
         n = net.net-recv-nb(fd, buf, size)
         n > 0 -> {
             bi <- [0..n): {
-                bv = buf.byte(bi): {
-                    ok -> it
-
-                    -> 0
-                }
+                bv = buf.byte(bi) ?? 0
                 data.push(bv)
             }
         }
@@ -704,7 +658,7 @@ _http-timeout-sec-to-ms = (s str) (ms i64) {
 }
 
 ; 請求超時預算（毫秒）：NO_HTTP_TIMEOUT（秒）有效時覆蓋 HTTP-TIMEOUT-MS
-; [http-timeout-ms](#http.http-timeout-ms)
+; [http-timeout-ms](#http.http-timeout-ms-budget)
 http-timeout-ms = () (ms i64) {
     ms = HTTP-TIMEOUT-MS
     env = os.get-env('NO_HTTP_TIMEOUT')
@@ -1045,11 +999,7 @@ _pool-send = (idx i64, data str) (w i64) {
     w = -1
     _HTTP-POOL[idx].use-tls -> {
         res = _HTTP-POOL[idx].tls.send(data)
-        w = res: {
-            ok -> it
-
-            -> -1
-        }
+        w = res ?? -1
         return
     }
     w = _http-send-all(_HTTP-POOL[idx].fd, data)
@@ -1121,35 +1071,19 @@ do-once = (method str, url str, body str) (resp ?response) {
 
         url.starts-with('http://') == false && url.starts-with('https://') == false -> return
     }
-    rest = url.slice(scheme-len, url.len-bytes()): {
-        ok -> it
-
-        -> ''
-    }
+    rest = url.slice(scheme-len, url.len-bytes()) ?? ''
     slash-pos = rest.index('/')
     {
         slash-pos < 0 -> host = rest
 
         -> {
-            host = rest.slice(0, slash-pos): {
-                ok -> it
-
-                -> ''
-            }
-            path = rest.slice(slash-pos, rest.len-bytes()): {
-                ok -> it
-
-                -> ''
-            }
+            host = rest.slice(0, slash-pos) ?? ''
+            path = rest.slice(slash-pos, rest.len-bytes()) ?? ''
         }
     }
     colon-pos = host.index(':')
     colon-pos >= 0 -> {
-        host-only = host.slice(0, colon-pos): {
-            ok -> it
-
-            -> ''
-        }
+        host-only = host.slice(0, colon-pos) ?? ''
 
         #{overflow=wrap}
         port-str = host.slice(colon-pos + 1, host.len-bytes()): {
@@ -1264,11 +1198,7 @@ do-once = (method str, url str, body str) (resp ?response) {
         _pool-release(idx, false)
         return
     }
-    head = rx.slice(0, head-end): {
-        ok -> it
-
-        -> ''
-    }
+    head = rx.slice(0, head-end) ?? ''
     first-line-end = head.index(crlf)
     status-line = head
     r.headers = ''
@@ -1276,11 +1206,7 @@ do-once = (method str, url str, body str) (resp ?response) {
         first-line-end < 0 -> _
 
         -> {
-            status-line = head.slice(0, first-line-end): {
-                ok -> it
-
-                -> ''
-            }
+            status-line = head.slice(0, first-line-end) ?? ''
 
             #{overflow=wrap}
             r.headers = head.slice(first-line-end + crlf.len-bytes(), head.len-bytes()): {
@@ -1307,11 +1233,7 @@ do-once = (method str, url str, body str) (resp ?response) {
         _pool-release(idx, false)
         return
     }
-    code-str = after-code.slice(0, sp2): {
-        ok -> it
-
-        -> ''
-    }
+    code-str = after-code.slice(0, sp2) ?? ''
 
     #{overflow=wrap}
     r.status-text = after-code.slice(sp2 + 1, after-code.len-bytes()): {
@@ -1413,11 +1335,7 @@ do-once = (method str, url str, body str) (resp ?response) {
                 {
                     n2 > 0 -> {
                         rx = rx - buf.slice(0, n2)
-                        part = rx.slice(body-start, rx.len-bytes()): {
-                            ok -> it
-
-                            -> ''
-                        }
+                        part = rx.slice(body-start, rx.len-bytes()) ?? ''
                         found = part.contains(term-head) || part.contains(term-tail)
                     }
 
@@ -1431,18 +1349,9 @@ do-once = (method str, url str, body str) (resp ?response) {
             }
             body-b-opt = rx.slice-bytes(body-start, rx.len-bytes())
             body-b []byte
-            body-b-opt: {
-                ok -> body-b = it
-
-                -> _
-            }
+            body-b = body-b-opt ?? body-b
             body-out = http-dl-dechunk(body-b)
-            body-s-opt = body-out.to-str()
-            body-s-opt: {
-                ok -> body-str = it
-
-                -> _
-            }
+            body-str = body-out.to-str() ?? body-str
         }
 
         cl-ok -> {
@@ -1475,11 +1384,7 @@ do-once = (method str, url str, body str) (resp ?response) {
                 _pool-release(idx, false)
                 return
             }
-            body-str = rx.slice(body-start, need): {
-                ok -> it
-
-                -> ''
-            }
+            body-str = rx.slice(body-start, need) ?? ''
         }
 
         -> {
@@ -1504,11 +1409,7 @@ do-once = (method str, url str, body str) (resp ?response) {
                     -> eof = true
                 }
             }
-            body-str = rx.slice(body-start, rx.len-bytes()): {
-                ok -> it
-
-                -> ''
-            }
+            body-str = rx.slice(body-start, rx.len-bytes()) ?? ''
         }
     }
     _pool-release(idx, keep)
@@ -1568,11 +1469,7 @@ do-req-once = (req request) (resp ?response) {
 
         url.starts-with('http://') == false && url.starts-with('https://') == false -> return
     }
-    rest = url.slice(scheme-len, url.len-bytes()): {
-        ok -> it
-
-        -> ''
-    }
+    rest = url.slice(scheme-len, url.len-bytes()) ?? ''
     slash-pos = rest.index('/')
     {
         slash-pos < 0 -> {
@@ -1581,26 +1478,14 @@ do-req-once = (req request) (resp ?response) {
         }
 
         -> {
-            host = rest.slice(0, slash-pos): {
-                ok -> it
-
-                -> ''
-            }
-            path = rest.slice(slash-pos, rest.len-bytes()): {
-                ok -> it
-
-                -> ''
-            }
+            host = rest.slice(0, slash-pos) ?? ''
+            path = rest.slice(slash-pos, rest.len-bytes()) ?? ''
         }
     }
     colon-pos = host.index(':')
 
     colon-pos >= 0 -> {
-        host-only = host.slice(0, colon-pos): {
-            ok -> it
-
-            -> ''
-        }
+        host-only = host.slice(0, colon-pos) ?? ''
 
         #{overflow=wrap}
         port-str = host.slice(colon-pos + 1, host.len-bytes()): {
@@ -1761,20 +1646,12 @@ do-req-once = (req request) (resp ?response) {
         }
         return
     }
-    recv-raw = raw.slice(0, total): {
-        ok -> it
-
-        -> ''
-    }
+    recv-raw = raw.slice(0, total) ?? ''
 
     ; ── 解析回應 ──
     sep-pos = recv-raw.index(separator)
     sep-pos < 0 -> return
-    head = recv-raw.slice(0, sep-pos): {
-        ok -> it
-
-        -> ''
-    }
+    head = recv-raw.slice(0, sep-pos) ?? ''
 
     #{overflow=wrap}
     r.body = recv-raw.slice(sep-pos + separator.len-bytes(), recv-raw.len-bytes()): {
@@ -1791,11 +1668,7 @@ do-req-once = (req request) (resp ?response) {
         }
 
         -> {
-            status-line = head.slice(0, first-line-end): {
-                ok -> it
-
-                -> ''
-            }
+            status-line = head.slice(0, first-line-end) ?? ''
 
             #{overflow=wrap}
             r.headers = head.slice(first-line-end + crlf.len-bytes(), head.len-bytes()): {
@@ -1816,11 +1689,7 @@ do-req-once = (req request) (resp ?response) {
     }
     sp2 = after-code.index(' ')
     sp2 < 0 -> return
-    code-str = after-code.slice(0, sp2): {
-        ok -> it
-
-        -> ''
-    }
+    code-str = after-code.slice(0, sp2) ?? ''
 
     #{overflow=wrap}
     r.status-text = after-code.slice(sp2 + 1, after-code.len-bytes()): {
@@ -1886,11 +1755,7 @@ download = (url str, dest str) (ok bool) {
 
         url.starts-with('http://') == false && url.starts-with('https://') == false -> return
     }
-    rest = url.slice(scheme-len, url.len-bytes()): {
-        ok -> it
-
-        -> ''
-    }
+    rest = url.slice(scheme-len, url.len-bytes()) ?? ''
     slash-pos = rest.index('/')
     {
         slash-pos < 0 -> {
@@ -1899,25 +1764,13 @@ download = (url str, dest str) (ok bool) {
         }
 
         -> {
-            host = rest.slice(0, slash-pos): {
-                ok -> it
-
-                -> ''
-            }
-            path = rest.slice(slash-pos, rest.len-bytes()): {
-                ok -> it
-
-                -> ''
-            }
+            host = rest.slice(0, slash-pos) ?? ''
+            path = rest.slice(slash-pos, rest.len-bytes()) ?? ''
         }
     }
     colon-pos = host.index(':')
     colon-pos >= 0 -> {
-        host-only = host.slice(0, colon-pos): {
-            ok -> it
-
-            -> ''
-        }
+        host-only = host.slice(0, colon-pos) ?? ''
 
         #{overflow=wrap}
         port-str = host.slice(colon-pos + 1, host.len-bytes()): {
@@ -2107,11 +1960,7 @@ upload-put = (url str, token str, file-path str) (ok bool) {
 
         url.starts-with('http://') == false && url.starts-with('https://') == false -> return
     }
-    rest = url.slice(scheme-len, url.len-bytes()): {
-        ok -> it
-
-        -> ''
-    }
+    rest = url.slice(scheme-len, url.len-bytes()) ?? ''
     slash-pos = rest.index('/')
     {
         slash-pos < 0 -> {
@@ -2120,25 +1969,13 @@ upload-put = (url str, token str, file-path str) (ok bool) {
         }
 
         -> {
-            host = rest.slice(0, slash-pos): {
-                ok -> it
-
-                -> ''
-            }
-            path = rest.slice(slash-pos, rest.len-bytes()): {
-                ok -> it
-
-                -> ''
-            }
+            host = rest.slice(0, slash-pos) ?? ''
+            path = rest.slice(slash-pos, rest.len-bytes()) ?? ''
         }
     }
     colon-pos = host.index(':')
     colon-pos >= 0 -> {
-        host-only = host.slice(0, colon-pos): {
-            ok -> it
-
-            -> ''
-        }
+        host-only = host.slice(0, colon-pos) ?? ''
 
         #{overflow=wrap}
         port-str = host.slice(colon-pos + 1, host.len-bytes()): {
@@ -2276,11 +2113,7 @@ upload-put = (url str, token str, file-path str) (ok bool) {
     }
     sp2 = after-code.index(' ')
     sp2 < 0 -> return
-    code-str = after-code.slice(0, sp2): {
-        ok -> it
-
-        -> ''
-    }
+    code-str = after-code.slice(0, sp2) ?? ''
     code = 0
     i <- [0..code-str.len-bytes()): {
         cb = code-str.byte(i)
@@ -2324,11 +2157,7 @@ http-dl-open = (url str, dest str, depth i64) (ok bool) {
     rest = ''
     rest-opt = url.slice-bytes(scheme-len, url.len-bytes()).to-str()
     rest = ''
-    rest-opt: {
-        ok -> rest = it
-
-        -> _
-    }
+    rest = rest-opt ?? rest
     host = ''
     path = '/'
     slash-pos = rest.index('/')
@@ -2336,20 +2165,8 @@ http-dl-open = (url str, dest str, depth i64) (ok bool) {
         slash-pos < 0 -> host = rest
 
         -> {
-            host-opt = rest.slice-bytes(0, slash-pos).to-str()
-            host str = ''
-            host-opt: {
-                ok -> host = it
-
-                -> _
-            }
-            path-opt = rest.slice-bytes(slash-pos, rest.len-bytes()).to-str()
-            path str = ''
-            path-opt: {
-                ok -> path = it
-
-                -> _
-            }
+            host = rest.slice-bytes(0, slash-pos).to-str() ?? ''
+            path = rest.slice-bytes(slash-pos, rest.len-bytes()).to-str() ?? ''
         }
     }
     host-only = ''
@@ -2357,31 +2174,14 @@ http-dl-open = (url str, dest str, depth i64) (ok bool) {
     colon-pos = host.index(':')
 
     colon-pos >= 0 -> {
-        host-only-opt = host.slice-bytes(0, colon-pos).to-str()
-        host-only str = ''
-        host-only-opt: {
-            ok -> host-only = it
-
-            -> _
-        }
+        host-only = host.slice-bytes(0, colon-pos).to-str() ?? ''
 
         #{overflow=wrap}
         port-str-opt = host.slice-bytes(colon-pos + 1, host.len-bytes()).to-str()
-        port-str str = ''
-        port-str-opt: {
-            ok -> port-str = it
-
-            -> _
-        }
+        port-str = port-str-opt ?? ''
         p = 0
         pi <- [0..port-str.len-bytes()): {
-            cb = port-str.byte(pi)
-            c byte = 0
-            cb: {
-                ok -> c = it
-
-                -> _
-            }
+            c byte = port-str.byte(pi) ?? 0
             c < 48 || c > 57 -> return
 
             #{overflow=wrap}
@@ -2452,11 +2252,7 @@ http-dl-open = (url str, dest str, depth i64) (ok bool) {
                 {
                     n > 0 -> {
                         bi <- [0..n): {
-                            bv = buf.byte(bi): {
-                                ok -> it
-
-                                -> 0
-                            }
+                            bv = buf.byte(bi) ?? 0
                             acc.push(bv)
                         }
                     }
@@ -2494,11 +2290,7 @@ http-dl-open = (url str, dest str, depth i64) (ok bool) {
 
     (sep < 0 && (scan + 3) < alen) {
         {
-            b0 = acc[scan]: {
-                ok -> it
-
-                -> 0
-            }
+            b0 = acc[scan] ?? 0
 
             #{overflow=wrap}
             b1 = acc[scan + 1]: {
@@ -2551,45 +2343,24 @@ http-dl-open = (url str, dest str, depth i64) (ok bool) {
     ; ── 標頭文字（ASCII，取 [0..sep) 逐位元組）──
     hdr []byte
     hi <- [0..sep): {
-        acc-hi = acc[hi]: {
-            ok -> it
-
-            -> 0
-        }
+        acc-hi = acc[hi] ?? 0
 
         hdr.push(acc-hi)
     }
-    head-str-opt = hdr.to-str()
-    head-str = ''
-    head-str-opt: {
-        ok -> head-str = it
-
-        -> _
-    }
+    head-str = hdr.to-str() ?? ''
 
     ; 狀態碼（狀態行 "HTTP/1.1 200 OK"）
     first-line = head-str
     nl = head-str.index(crlf)
     nl >= 0 -> {
-        first-line-opt = head-str.slice-bytes(0, nl).to-str()
-        first-line str = ''
-        first-line-opt: {
-            ok -> first-line = it
-
-            -> _
-        }
+        first-line = head-str.slice-bytes(0, nl).to-str() ?? ''
     }
     sp1 = first-line.index(' ')
     sp1 < 0 -> return
 
     #{overflow=wrap}
     code-str-opt = first-line.slice-bytes(sp1 + 1, sp1 + 4).to-str()
-    code-str = ''
-    code-str-opt: {
-        ok -> code-str = it
-
-        -> _
-    }
+    code-str = code-str-opt ?? ''
     code = 0
     ci <- [0..code-str.len-bytes()): {
         cb = code-str.byte(ci)
@@ -2624,11 +2395,7 @@ http-dl-open = (url str, dest str, depth i64) (ok bool) {
     body []byte
     body-start < alen -> {
         yi <- [body-start..alen): {
-            acc-yi = acc[yi]: {
-                ok -> it
-
-                -> 0
-            }
+            acc-yi = acc[yi] ?? 0
 
             body.push(acc-yi)
         }
@@ -2669,30 +2436,14 @@ http-redirect-url = (base-url str, loc str) (out str) {
     sep < 0 -> return
     #{overflow=wrap}
     scheme-end = sep + 3
-    scheme = base-url.slice(0, scheme-end): {
-        ok -> it
-
-        -> ''
-    }
-    rest = base-url.slice(scheme-end, base-url.len-bytes()): {
-        ok -> it
-
-        -> ''
-    }
+    scheme = base-url.slice(0, scheme-end) ?? ''
+    rest = base-url.slice(scheme-end, base-url.len-bytes()) ?? ''
     slash = rest.index('/')
     authority = rest
     base-path = '/'
     slash >= 0 -> {
-        authority = rest.slice(0, slash): {
-            ok -> it
-
-            -> rest
-        }
-        base-path = rest.slice(slash, rest.len-bytes()): {
-            ok -> it
-
-            -> '/'
-        }
+        authority = rest.slice(0, slash) ?? rest
+        base-path = rest.slice(slash, rest.len-bytes()) ?? '/'
     }
     loc.starts-with('/') -> {
         out = scheme - authority - loc
@@ -2701,11 +2452,7 @@ http-redirect-url = (base-url str, loc str) (out str) {
     last-slash = base-path.rindex('/')
     #{overflow=wrap}
     dir-end = last-slash + 1
-    dir = base-path.slice(0, dir-end): {
-        ok -> it
-
-        -> '/'
-    }
+    dir = base-path.slice(0, dir-end) ?? '/'
     out = scheme - authority - dir - loc
 }
 
@@ -2847,37 +2594,17 @@ _http-stream-parse-url = (url str) (use-tls bool, host str, port i64, path str, 
         }
         url.starts-with('http://') == false && url.starts-with('https://') == false -> return
     }
-    rest = url.slice(scheme-len, url.len-bytes()): {
-        ok -> it
-
-        -> ''
-    }
+    rest = url.slice(scheme-len, url.len-bytes()) ?? ''
     slash = rest.index('/')
     slash < 0 -> host = rest
     slash >= 0 -> {
-        host = rest.slice(0, slash): {
-            ok -> it
-
-            -> ''
-        }
-        path = rest.slice(slash, rest.len-bytes()): {
-            ok -> it
-
-            -> '/'
-        }
+        host = rest.slice(0, slash) ?? ''
+        path = rest.slice(slash, rest.len-bytes()) ?? '/'
     }
     colon = host.index(':')
     colon >= 0 -> {
-        host-only = host.slice(0, colon): {
-            ok -> it
-
-            -> ''
-        }
-        port-str = host.slice(colon + 1, host.len-bytes()): {
-            ok -> it
-
-            -> ''
-        }
+        host-only = host.slice(0, colon) ?? ''
+        port-str = host.slice(colon + 1, host.len-bytes()) ?? ''
         p = 0
         i <- [0..port-str.len-bytes()): {
             cb = port-str.byte(i)
@@ -2912,11 +2639,7 @@ _http-stream-push = (src str, from i64, n i64) {
     i <- [0..n): {
         #{overflow=wrap}
         pos = from + i
-        bv = src.byte(pos): {
-            ok -> it
-
-            -> 0
-        }
+        bv = src.byte(pos) ?? 0
         _HTTP-STREAM-RAW.push(bv)
     }
 }
@@ -3055,37 +2778,21 @@ stream-open = (req request) (resp ?response) {
         return
     }
 
-    head = raw.slice(0, head-end): {
-        ok -> it
-
-        -> ''
-    }
+    head = raw.slice(0, head-end) ?? ''
     first-line = head.index(crlf)
     status-line = head
     header-text = ''
     first-line >= 0 -> {
-        status-line = head.slice(0, first-line): {
-            ok -> it
-
-            -> head
-        }
+        status-line = head.slice(0, first-line) ?? head
         #{overflow=wrap}
         header-start = first-line + crlf.len-bytes()
-        header-text = head.slice(header-start, head.len-bytes()): {
-            ok -> it
-
-            -> ''
-        }
+        header-text = head.slice(header-start, head.len-bytes()) ?? ''
     }
     sp1 = status-line.index(' ')
     #{overflow=wrap}
     sp1-next = sp1 + 1
     sp2 = status-line.index-from(' ', sp1-next)
-    code-str = status-line.slice(sp1-next, sp2): {
-        ok -> it
-
-        -> ''
-    }
+    code-str = status-line.slice(sp1-next, sp2) ?? ''
     code = 0
     i <- [0..code-str.len-bytes()): {
         cb = code-str.byte(i)
@@ -3108,12 +2815,7 @@ stream-open = (req request) (resp ?response) {
     cl-opt = r.get-header('Content-Length')
     cl-opt: {
         ok -> {
-            v = it.to-i64()
-            v: {
-                ok -> cl = it
-
-                -> _
-            }
+            cl = it.to-i64() ?? cl
         }
 
         -> _
@@ -3184,21 +2886,13 @@ stream-next = () (data ?str) {
         }
         #{overflow=wrap}
         sum-opt = _HTTP-STREAM-EMITTED + fresh.len()
-        sum-opt: {
-            ok -> _HTTP-STREAM-EMITTED = it
-
-            -> _
-        }
+        _HTTP-STREAM-EMITTED = sum-opt ?? _HTTP-STREAM-EMITTED
     }
     _HTTP-STREAM-CHUNKED == false && _HTTP-STREAM-EMITTED > 0 -> {
         remain = _HTTP-STREAM-RAW.slice(_HTTP-STREAM-EMITTED, _HTTP-STREAM-RAW.len())
         _HTTP-STREAM-RAW.truncate(0)
         i <- [0..remain.len()): {
-            bv = remain[i]: {
-                ok -> it
-
-                -> 0
-            }
+            bv = remain[i] ?? 0
             _HTTP-STREAM-RAW.push(bv)
         }
         _HTTP-STREAM-EMITTED = 0

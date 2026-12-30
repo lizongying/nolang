@@ -185,11 +185,7 @@ pem.encode = (label str, data []byte) (out str) {
     }
 
     ; 收尾的換行寫在 pos 位置但不遞增 pos，故長度是 pos + 1
-    out = out-b.slice(0, pos + 1).to-str(): {
-        ok -> it
-
-        nil || err -> ''
-    }
+    out = out-b.slice(0, pos + 1).to-str() ?? ''
 }
 
 ; 解碼
@@ -217,11 +213,7 @@ pem.decode = (pem-str str) (result ?block) {
     label-end < 0 -> return
 
     ; 提取標籤
-    label = pem-str.slice(label-start, label-end): {
-        ok -> it
-
-        -> ''
-    }
+    label = pem-str.slice(label-start, label-end) ?? ''
 
     ; 跳過 '-----\n'
     #{overflow=wrap}
@@ -265,11 +257,7 @@ pem.decode = (pem-str str) (result ?block) {
         }
     }
     tb1o = b64-buf.slice(0, dst).to-str()
-    tb1v = tb1o: {
-        ok -> it
-
-        nil || err -> ''
-    }
+    tb1v = tb1o ?? ''
     b64-data = tb1v
 
     ; Base64 解碼

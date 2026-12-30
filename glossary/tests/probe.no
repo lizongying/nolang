@@ -62,15 +62,7 @@ probe-pool = () {
     }
 
     ; 根是对象，按根相对 API 取 terms
-    ti = -1
-    tv = d.get('terms')
-    tv: {
-        ok -> ti = it
-
-        nil -> _
-
-        err -> _
-    }
+    ti = d.get('terms') ?? -1
     ti: {
         -1 -> {
             fail-note('d.get(terms) 未取到子节点')
@@ -81,15 +73,7 @@ probe-pool = () {
     }
 
     ; 关键：按节点索引取子节点，必须走 pool
-    ci = -1
-    cv = d.node-pool.get(ti, 'option')
-    cv: {
-        ok -> ci = it
-
-        nil -> _
-
-        err -> _
-    }
+    ci = d.node-pool.get(ti, 'option') ?? -1
     ci: {
         -1 -> {
             fail-note('d.node-pool.get(terms, option) 不可用 —— 需切备选方案')

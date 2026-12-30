@@ -189,11 +189,7 @@ t-lzma-decode = () {
     hex = '00341949EE8DE9148A6AA5D6B6A5F327582B2F6428FFFEFD4000'
     opt = hex.from-hex()
     payload []byte = with-len(0)
-    payload = opt: {
-        ok -> it
-
-        -> payload
-    }
+    payload = opt ?? payload
     runner.eq(len(payload), 26, 'LZMA1 樣本 26 位元組')
 
     ; unpacked-size = 0 → 迴圈第一個判斷就 break，不消耗任何位元
@@ -223,11 +219,7 @@ t-lzma-decode = () {
     d1.prev-byte = 0
     d1.decode(payload, 0, 16)
     runner.gt(len(d1.out), 0, '主迴圈有實際產出（不會掛死）')
-    first = d1.out[0]: {
-        ok -> it
-
-        -> -1
-    }
+    first = d1.out[0] ?? -1
     runner.ne(first, 104, '首位元組不是 "h"（內容不正確，已知缺陷；修好後此斷言應翻轉）')
 }
 

@@ -57,19 +57,11 @@ del-via-copy = (i i64, drop i64) {
     nk []i64 = with-len(0)
     k = 0
     (k < node.keys.len()) {
-        kk = node.keys[k]: {
-            ok -> it
-
-            -> drop
-        }
+        kk = node.keys[k] ?? drop
         kk != drop -> nk.push(kk)
         {
             k-opt = k + 1 #{overflow=wrap}
-            k-opt: {
-                ok -> k = it
-
-                ->
-            }
+            k = k-opt ?? k
         }
     }
     node.keys = nk
@@ -79,21 +71,9 @@ del-via-copy = (i i64, drop i64) {
 seed()
 del-via-copy(0, 3)
 t1len i64 = P.nodes[0].keys.len()
-t1a = P.nodes[0].keys[0]: {
-    ok -> it
-
-    -> 0
-}
-t1b = P.nodes[0].keys[1]: {
-    ok -> it
-
-    -> 0
-}
-t1c = P.nodes[0].keys[2]: {
-    ok -> it
-
-    -> 0
-}
+t1a = P.nodes[0].keys[0] ?? 0
+t1b = P.nodes[0].keys[1] ?? 0
+t1c = P.nodes[0].keys[2] ?? 0
 io.outln('T1 len=' - t1len.to-str() - ' order=' - t1a.to-str() - ',' - t1b.to-str() - ',' - t1c.to-str())
 
 ; 對照組 a：直接寫 slot 欄位

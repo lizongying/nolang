@@ -36,11 +36,7 @@ sb.init = (cap i64) (r sb) {
 ; s: 字串
 sb.push = (s str) {
     i <- [0..s.len-bytes()): {
-        b = s.byte(i): {
-            ok -> it
-
-            -> 0
-        }
+        b = s.byte(i) ?? 0
         .buf.push(b)
     }
 }
@@ -54,15 +50,7 @@ sb.push-byte = (b i64) {
 ; 轉為 str（一次拷貝）
 ; r: 結果字串
 sb.str = () (r str) {
-    o = .buf.to-str()
-    r = ''
-    o: {
-        ok -> r = it
-
-        err -> r = ''
-
-        nil -> r = ''
-    }
+    r = .buf.to-str() ?? ''
 }
 
 ; 目前位元組數

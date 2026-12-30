@@ -98,12 +98,7 @@ k <- [17..37): {
 
 ; []byte.to-str() 回 ?str；显式解包成 str 後再傳給期望 str 的參數
 ; （型別推斷修好前此處被靜默當裸值傳遞）
-test-raw = ''
-test-raw-b.to-str(): {
-    ok -> test-raw = it
-
-    -> _
-}
+test-raw = test-raw-b.to-str() ?? ''
 
 ; Safe: directly use parameter
 good-result = pass-direct(test-raw)

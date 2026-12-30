@@ -232,11 +232,7 @@ t-list-dir = () {
 ; v: 解包值
 str-of = (o ?str) (v str) {
     v = '<nil>'
-    v = o: {
-        ok -> it
-
-        -> '<nil>'
-    }
+    v = o ?? '<nil>'
 }
 
 ; ?i64 解包：非 ok 回 -999
@@ -244,11 +240,7 @@ str-of = (o ?str) (v str) {
 ; v: 解包值
 num-of = (o ?i64) (v i64) {
     v = -999
-    v = o: {
-        ok -> it
-
-        -> -999
-    }
+    v = o ?? -999
 }
 
 ; ?no 解包：nil（成功）回 1，err（失敗）回 0
@@ -505,11 +497,7 @@ t-dir-iter = () {
     has-dot = false
     has-dotdot = false
     i <- [0..seen.len()): {
-        v = seen[i]: {
-            ok -> it
-
-            -> ''
-        }
+        v = seen[i] ?? ''
         v.eq-full('.') -> has-dot = true
         v.eq-full('..') -> has-dotdot = true
     }

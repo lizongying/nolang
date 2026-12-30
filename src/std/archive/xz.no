@@ -455,11 +455,7 @@ lzma-decoder.decode-length = (probs []i64) (length i64) {
     length = 0
 
     ; 選擇低位/中位/高位
-    selector-prob = probs[0]: {
-        ok -> it
-
-        -> 0
-    }
+    selector-prob = probs[0] ?? 0
 
     is-mid, new-prob = .rd.decode-bit(selector-prob)
 
@@ -476,11 +472,7 @@ lzma-decoder.decode-length = (probs []i64) (length i64) {
         return
     }
 
-    second-prob = probs[1]: {
-        ok -> it
-
-        -> 0
-    }
+    second-prob = probs[1] ?? 0
 
     is-high, new-prob-2 = .rd.decode-bit(second-prob)
 
@@ -853,11 +845,7 @@ lzma-decompress = (data []byte) (out []byte) {
     data.len() < 13 -> return
 
     ; 解析屬性
-    props = data[0]: {
-        ok -> it
-
-        -> 0
-    }
+    props = data[0] ?? 0
 
     #{overflow=wrap}
     pb = props / (9 * 5)
@@ -981,11 +969,7 @@ decompress = (data []byte) (out []byte) {
         pos >= data.len() -> break
 
         ; Index marker（0x00）代表後面已無 Block
-        marker-byte = data[pos]: {
-            ok -> it
-
-            -> 0
-        }
+        marker-byte = data[pos] ?? 0
 
         marker-byte == 0 -> {
             break
@@ -993,11 +977,7 @@ decompress = (data []byte) (out []byte) {
 
         ; Block Header Size：實際大小 = (value + 1) * 4
         header-start = pos
-        header-field = data[pos]: {
-            ok -> it
-
-            -> 0
-        }
+        header-field = data[pos] ?? 0
 
         #{overflow=wrap}
         header-size = (header-field + 1) * 4
@@ -1092,11 +1072,7 @@ lzma2-decompress-stream = (data []byte, start-pos i64) (out []byte) {
     !! {
         pos >= data.len() -> break
 
-        ctrl = data[pos]: {
-            ok -> it
-
-            -> 0
-        }
+        ctrl = data[pos] ?? 0
 
         {
 
@@ -1342,11 +1318,7 @@ compress = (data []byte) (out []byte) {
     ; 直接把 option 交給 `push` 會讓 MIR 以 option 的寬度寫進按元素寬度配置的
     ; 緩衝區（codegen 現在直接拒絕，見 §5.2s）。
     i <- [0..6): {
-        magic-byte = XZ-MAGIC[i]: {
-            ok -> it
-
-            -> 0
-        }
+        magic-byte = XZ-MAGIC[i] ?? 0
         out.push(magic-byte)
     }
 

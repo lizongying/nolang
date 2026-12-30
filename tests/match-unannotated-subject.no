@@ -27,11 +27,7 @@ t-field-subject = () {
     h.buf.push(66)
     h.buf.push(67)
     raw = h.buf
-    s = raw.to-str(): {
-        ok -> it
-
-        nil || err -> ''
-    }
+    s = raw.to-str() ?? ''
     runner.eq(s.len-bytes(), 3, 'unnormalized: 主語長度 3')
     runner.str-eq(s, 'ABC', 'unnormalized: 載荷原樣')
 }
@@ -43,11 +39,7 @@ t-annotated-subject = () {
     h.buf.push(66)
     h.buf.push(67)
     raw []byte = h.buf
-    s = raw.to-str(): {
-        ok -> it
-
-        nil || err -> ''
-    }
+    s = raw.to-str() ?? ''
     runner.eq(s.len-bytes(), 3, 'annotated: 主語長度 3')
     runner.str-eq(s, 'ABC', 'annotated: 載荷原樣')
 }
@@ -62,11 +54,7 @@ mk = () (out []byte) {
 
 t-call-subject = () {
     raw = mk()
-    s = raw.to-str(): {
-        ok -> it
-
-        nil || err -> ''
-    }
+    s = raw.to-str() ?? ''
     runner.eq(s.len-bytes(), 2, 'call: 主語長度 2')
     runner.str-eq(s, 'xy', 'call: 載荷原樣')
 }
@@ -78,20 +66,12 @@ t-two-matches = () {
     h1 = holder{}
     h1.buf.push(49)
     a = h1.buf
-    s1 = a.to-str(): {
-        ok -> it
-
-        nil || err -> ''
-    }
+    s1 = a.to-str() ?? ''
 
     h2 = holder{}
     h2.buf.push(50)
     b = h2.buf
-    s2 = b.to-str(): {
-        ok -> it
-
-        nil || err -> ''
-    }
+    s2 = b.to-str() ?? ''
     runner.str-eq(s1, '1', 'two: 第一個 match')
     runner.str-eq(s2, '2', 'two: 第二個 match')
 }
@@ -101,11 +81,7 @@ t-two-matches = () {
 t-empty = () {
     h = holder{}
     raw = h.buf
-    s = raw.to-str(): {
-        ok -> it
-
-        nil || err -> 'ERR'
-    }
+    s = raw.to-str() ?? 'ERR'
     runner.eq(s.len-bytes(), 0, 'empty: 空緩衝得到空串')
 }
 

@@ -47,24 +47,12 @@ t-compress = () {
     runner.str-eq(hdr.to-hex(), '789C', 'zlib header = 78 9C')
 
     ; stored block 首個位元組：bit0 = BFINAL、bit1..2 = BTYPE(00)
-    bf = comp[2]: {
-        ok -> it
-
-        -> -1
-    }
+    bf = comp[2] ?? -1
     runner.eq(bf, 0x01, 'block header：BFINAL=1 / BTYPE=00')
 
-    lenlo = comp[3]: {
-        ok -> it
-
-        -> -1
-    }
+    lenlo = comp[3] ?? -1
     runner.eq(lenlo, 5, 'LEN 低位 = 5')
-    nlen = comp[5]: {
-        ok -> it
-
-        -> -1
-    }
+    nlen = comp[5] ?? -1
     runner.eq(nlen, 0xfa, 'NLEN 低位 = ~5 & 0xFF = 0xFA')
 
     tail = comp.slice(12, 16)
@@ -85,11 +73,7 @@ t-stored-single = () {
 
     o = zlib.decompress-stored(comp)
     back []byte = with-len(0)
-    back = o: {
-        ok -> it
-
-        -> back
-    }
+    back = o ?? back
     runner.eq(len(back), 5, '單塊 stored 還原 5 位元組')
     runner.str-eq(back.to-str(), 'Hello', '內容還原')
 }
@@ -103,11 +87,7 @@ t-stored-multi = () {
 
     o = zlib.decompress-stored(comp)
     back []byte = with-len(0)
-    back = o: {
-        ok -> it
-
-        -> back
-    }
+    back = o ?? back
     runner.eq(len(back), 200000, '多塊 stored 還原全部位元組')
 }
 
@@ -127,11 +107,7 @@ t-stored-nil = () {
     hex = '789CCB48CDC9C957C84022CBF38B7252206C00A4020AF9'
     opt = hex.from-hex()
     fixed []byte = with-len(0)
-    fixed = opt: {
-        ok -> it
-
-        -> fixed
-    }
+    fixed = opt ?? fixed
     o2 = zlib.decompress-stored(fixed)
     n2 = o2: {
         ok -> 1
@@ -153,11 +129,7 @@ t-decompress-stored = () {
 
     o = zlib.decompress(comp)
     back []byte = with-len(0)
-    back = o: {
-        ok -> it
-
-        -> back
-    }
+    back = o ?? back
     runner.eq(len(back), 11, 'stored 串流經 decompress 還原 11 位元組')
     runner.str-eq(back.to-str(), 'hello world', 'stored 串流內容')
 }
@@ -168,20 +140,12 @@ t-decompress-inflate = () {
     hex = '789CCB48CDC9C957C84022CBF38B7252206C00A4020AF9'
     opt = hex.from-hex()
     raw []byte = with-len(0)
-    raw = opt: {
-        ok -> it
-
-        -> raw
-    }
+    raw = opt ?? raw
     runner.eq(len(raw), 23, '樣本 23 位元組 = 2 + 17 + 4')
 
     o = zlib.decompress(raw)
     back []byte = with-len(0)
-    back = o: {
-        ok -> it
-
-        -> back
-    }
+    back = o ?? back
     runner.eq(len(back), 29, 'fixed Huffman 區塊還原 29 位元組')
     runner.str-eq(back.to-str(), 'hello hello hello world hello', 'inflate 路徑內容')
 }
@@ -224,20 +188,12 @@ t-decompress-fdict = () {
     hex = '782000000000CB48CDC9C957C84022CBF38B7252206C00A4020AF9'
     opt = hex.from-hex()
     raw []byte = with-len(0)
-    raw = opt: {
-        ok -> it
-
-        -> raw
-    }
+    raw = opt ?? raw
     runner.eq(len(raw), 27, 'FDICT 樣本 = 2 + 4(DICTID) + 17 + 4')
 
     o = zlib.decompress(raw)
     back []byte = with-len(0)
-    back = o: {
-        ok -> it
-
-        -> back
-    }
+    back = o ?? back
     runner.eq(len(back), 29, 'FDICT 標頭被跳過，DEFLATE 主體仍能解出')
 }
 
@@ -273,11 +229,7 @@ t-consumed-zero = () {
     hex = '789CCB48CDC9C957C84022CBF38B7252206C00A4020AF9'
     opt = hex.from-hex()
     fixed []byte = with-len(0)
-    fixed = opt: {
-        ok -> it
-
-        -> fixed
-    }
+    fixed = opt ?? fixed
     runner.eq(zlib.consumed-stored(fixed), 0, 'BTYPE=01 → 0')
 }
 

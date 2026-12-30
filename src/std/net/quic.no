@@ -149,11 +149,7 @@ varint-decode = (buf []byte, pos i64) (val i64, next-pos i64) {
     val = 0
     pos >= buf.len() -> return
 
-    first = buf[pos]: {
-        ok -> it
-
-        -> 0
-    }
+    first = buf[pos] ?? 0
     prefix = first >> 6
     {
         prefix == 0 -> {
@@ -211,11 +207,7 @@ varint-decode = (buf []byte, pos i64) (val i64, next-pos i64) {
                     #{overflow=wrap}
                     at ?= pos + j
 
-                    byte-val = buf[at]: {
-                        ok -> it
-
-                        -> 0
-                    }
+                    byte-val = buf[at] ?? 0
 
                     val = (val << 8) | byte-val
                 }: {
@@ -249,11 +241,7 @@ varint-decode = (buf []byte, pos i64) (val i64, next-pos i64) {
                     #{overflow=wrap}
                     at ?= pos + j
 
-                    byte-val = buf[at]: {
-                        ok -> it
-
-                        -> 0
-                    }
+                    byte-val = buf[at] ?? 0
 
                     val = (val << 8) | byte-val
                 }: {
@@ -745,11 +733,7 @@ decode-packet-number = (packet []byte, pn-offset i64, largest-pn i64) (pn i64, p
     ; Packet Number Length bits 屬於 first byte），不在 pn-offset 處。
     ; 原實作讀 packet[pn-offset] & 3，把封包號碼的最高位元組當成長度位，
     ; 於是 pn-len 與解出的封包號碼雙雙錯誤。
-    first = packet[0]: {
-        ok -> it
-
-        -> 0
-    }
+    first = packet[0] ?? 0
 
     #{overflow=wrap}
     need = (first & 3) + 1
@@ -1240,11 +1224,7 @@ conn.recv-initial = () (self, frames [32]frame, count i64, ok bool) {
 
     end < 1 -> return
 
-    first = buf[0]: {
-        ok -> it
-
-        -> 0
-    }
+    first = buf[0] ?? 0
 
     ; 檢查是否為 Long Header
     (first & 0x80) == 0 -> return
@@ -1266,11 +1246,7 @@ conn.recv-initial = () (self, frames [32]frame, count i64, ok bool) {
     ; Destination CID
     pos >= end -> return
 
-    dcid-len = buf[pos]: {
-        ok -> it
-
-        -> 0
-    }
+    dcid-len = buf[pos] ?? 0
 
     {
 
@@ -1285,11 +1261,7 @@ conn.recv-initial = () (self, frames [32]frame, count i64, ok bool) {
     ; Source CID
     pos >= end -> return
 
-    scid-len = buf[pos]: {
-        ok -> it
-
-        -> 0
-    }
+    scid-len = buf[pos] ?? 0
 
     {
 

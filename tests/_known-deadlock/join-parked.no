@@ -19,10 +19,7 @@ waiter = () {
 
 add = (a i64, b i64) (r i64) {
     s = a + b
-    r = s: {
-        ok -> it
-        -> 0
-    }
+    r = s ?? 0
 }
 
 i i64 = 0

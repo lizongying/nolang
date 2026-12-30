@@ -9,21 +9,12 @@
 # std/process
 
 fd-of = (o ?fs.fd) (v fs.fd) {
-    v fs.fd = -1
-    o: {
-        ok -> v = it
-
-        -> _
-    }
+    v fs.fd = o ?? -1
 }
 
 num-of = (o ?i64) (v i64) {
     v = -999
-    v = o: {
-        ok -> it
-
-        -> -999
-    }
+    v = o ?? -999
 }
 
 ok-of = (o ?no) (v i64) {
@@ -37,11 +28,7 @@ ok-of = (o ?no) (v i64) {
 
 str-of = (o ?str) (v str) {
     v = '<nil>'
-    v = o: {
-        ok -> it
-
-        -> '<nil>'
-    }
+    v = o ?? '<nil>'
 }
 
 ; tmp/ is gitignored, so a clean checkout has no such directory. mkdtemp only

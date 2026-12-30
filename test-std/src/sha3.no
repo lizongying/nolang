@@ -50,23 +50,11 @@ t-keccak-f = () {
     st = sha3.keccak-f1600()
 
     ; 裸下标回 ?T，必须显式消费（D11）
-    a0 = st[0]: {
-        ok -> it
-
-        -> 0
-    }
+    a0 = st[0] ?? 0
     runner.str-eq(a0.to-str(), '17376452488221285863', 'keccak-f1600 zero state[0] == 0xf1258f7940e1dde7')
-    a1 = st[1]: {
-        ok -> it
-
-        -> 0
-    }
+    a1 = st[1] ?? 0
     runner.str-eq(a1.to-str(), '9571781953733019530', 'keccak-f1600 zero state[1] == 0x84d5ccf933c0478a')
-    a24 = st[24]: {
-        ok -> it
-
-        -> 0
-    }
+    a24 = st[24] ?? 0
     runner.str-eq(a24.to-str(), '16929593379567477321', 'keccak-f1600 zero state[24] == 0xeaf1ff7b5ceca249')
 
     ; 全零状态经置换后不得再是全零（否则等于没做）

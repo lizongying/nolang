@@ -42,13 +42,7 @@ has-flag = (flag str) (yes bool) {
     flagn = flag.len-bytes()
     n = count()
     i <- [1..n): {
-        arg str = ''
-        opt-arg = get(i)
-        opt-arg: {
-            ok -> arg = it
-
-            -> _
-        }
+        arg = get(i) ?? ''
 
         ; 精確比對 arg 與 flag
         matched = true
@@ -81,13 +75,7 @@ get-option = (key str) (val ?str) {
     keyn = key.len-bytes()
     n = count()
     i <- [1..n): {
-        arg str = ''
-        opt-arg = get(i)
-        opt-arg: {
-            ok -> arg = it
-
-            -> _
-        }
+        arg = get(i) ?? ''
 
         ; 檢查 arg 是否以 key + '=' 開頭
         matched-prefix = 1
@@ -130,13 +118,7 @@ get-positional = (idx i64) (val ?str) {
     pos = 0
     j = 1
     (j < n) {
-        arg str = ''
-        opt-arg = get(j)
-        opt-arg: {
-            ok -> arg = it
-
-            -> _
-        }
+        arg = get(j) ?? ''
 
         ; 跳過以 '-' 開頭的參數
         c0 = arg[0]
@@ -149,13 +131,7 @@ get-positional = (idx i64) (val ?str) {
             ; 如果是 --key value 形式，也跳過下一個
             c1 = arg[1]
             c1 != 45 -> j < n -> {
-                next str = ''
-                opt-next = get(j)
-                opt-next: {
-                    ok -> next = it
-
-                    -> _
-                }
+                next = get(j) ?? ''
 
                 nc = next[0]
                 nc != 45 -> {

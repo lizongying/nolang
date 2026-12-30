@@ -136,11 +136,7 @@ finding {
 ; b: 結果位元組
 shs-byte = (s str, i i64) (b i64) {
     o = s.byte(i)
-    b = o: {
-        ok -> it
-
-        -> b
-    }
+    b = o ?? b
 }
 
 ; 功能待補充
@@ -214,11 +210,7 @@ shs-sub = (s str, a i64, b i64) (r str) {
         ;   內聯佈局而非碼點值（與 compiler/src/util/sb.no 的 sb.push 同一個坑），
         ;   產出的切片內容全 NUL ⇒ 上層 `shs-byte(xs, …)` 型別判讀連鎖失真。
         so = s.byte(i)
-        sv = so: {
-            ok -> it
-
-            -> 0
-        }
+        sv = so ?? 0
         t.push-byte(sv)
 
         i = ix.inc(i)
@@ -918,12 +910,7 @@ shs-map-at = (ln str, i i64) (yes bool) {
     (j < n) {
         ch = shs-byte(ln, j)
         ch == B-RB -> {
-            rb-opt = j
-            rb-opt: {
-                ok -> rb = it
-
-                ->
-            }
+            rb = j ?? rb
             closed = true
             j = n
         }
@@ -946,11 +933,7 @@ shs-map-at = (ln str, i i64) (yes bool) {
         ;   直接拿 xs-opt 餵給 shs-byte（`(s str, i i64)`）會被 fxxoptarg 擋，
         ;   必須先解包成 plain str。nil/err 臂折成空串：空串 len-bytes() 為 0，
         ;   下面 `m == 0 -> return` 直接收住（空內容 ⇒ 切片，語義正確）。
-        xs = xs-opt: {
-            ok -> it
-
-            -> ''
-        }
+        xs = xs-opt ?? ''
         m = xs.len-bytes()
         m == 0 -> return
         alld = true
@@ -1020,11 +1003,7 @@ shs-find-word = (ln str, w str) (found bool, col i64) {
                 ;   shs-is-ident-char（`(c i64)`）會被 fxxoptarg 拒絕，必須兩段式
                 ;   解包（與 shs-sub / sb.push 的 ?byte 解包同形）。nil/err 折成 0
                 ;   ——`i > 0` 已保證 `i - 1` 不會underflow，該兩臂實際不可達。
-                p = p-opt: {
-                    ok -> it
-
-                    -> 0
-                }
+                p = p-opt ?? 0
                 shs-is-ident-char(p) == false -> before-ok = true
             }
             after-ok = false
@@ -1175,49 +1154,25 @@ shs-sort-strs = (arr []str) (r []str) {
     a <- [0..n): {
         best = a
         b <- [a..n): {
-            ib = idx[b]: {
-                ok -> it
+            ib = idx[b] ?? 0
 
-                -> 0
-            }
+            ibest = idx[best] ?? 0
 
-            ibest = idx[best]: {
-                ok -> it
+            kb = arr[ib] ?? ''
 
-                -> 0
-            }
-
-            kb = arr[ib]: {
-                ok -> it
-
-                -> ''
-            }
-
-            kbest = arr[ibest]: {
-                ok -> it
-
-                -> ''
-            }
+            kbest = arr[ibest] ?? ''
             g = shs-str-gt(kbest, kb)
             g -> best = b
         }
 
-        t = idx[a]: {
-            ok -> it
-
-            -> 0
-        }
+        t = idx[a] ?? 0
 
         ; D9 place-write：`idx[a] = idx[best]` 這種「下標直接賦值」被 idxwrite 拒絕
         ;   （越界寫會變成未檢查的 OOB 寫）。改用 place-match：ok 臂的 it 是元素
         ;   「位置」，可讀可寫；越界走 `_` 臂什麼都不做。本函式無 option 結果參數，
         ;   用不了 `?=` 上拋。a/best 皆 < n，ok 臂必然到達。
         ;   RHS `idx[best]` 亦是裸索引（D11）⇒ 先值匹配取出再寫入。
-        bv = idx[best]: {
-            ok -> it
-
-            -> 0
-        }
+        bv = idx[best] ?? 0
 
         idx[a]: {
             ok -> it = bv
@@ -1233,11 +1188,7 @@ shs-sort-strs = (arr []str) (r []str) {
     }
     out []str = []
     k <- [0..n): {
-        pos = idx[k]: {
-            ok -> it
-
-            -> 0
-        }
+        pos = idx[k] ?? 0
 
         val = arr[pos]: {
             ok -> it
@@ -1347,12 +1298,7 @@ shs-check-file = (path str, acc []finding) (r []finding) {
     got = false
     c: {
         ok -> {
-            src-opt = c
-            src-opt: {
-                ok -> src = it
-
-                ->
-            }
+            src = c ?? src
             got = true
         }
 
@@ -1378,11 +1324,7 @@ shs-check-file = (path str, acc []finding) (r []finding) {
     meth-line []i64 = []
     cur = -1
     li <- [0..nl): {
-        ln = lines[li]: {
-            ok -> it
-
-            -> ''
-        }
+        ln = lines[li] ?? ''
 
         #{overflow=wrap}
         lineno = li + 1
@@ -1435,11 +1377,7 @@ shs-check-file = (path str, acc []finding) (r []finding) {
 
     ; ── Pass 2：逐行查 S3 / S4 ──
     li2 <- [0..nl): {
-        ln2 = lines[li2]: {
-            ok -> it
-
-            -> ''
-        }
+        ln2 = lines[li2] ?? ''
 
         #{overflow=wrap}
         lineno2 = li2 + 1
@@ -1461,30 +1399,14 @@ shs-check-file = (path str, acc []finding) (r []finding) {
     ; meths 存的是 `shs-meth-decl` 回傳的【擁有者】（`hashy.put1` ⇒ `hashy`），
     ; 所以這裡用相等比較。
     i <- [0..tnames.len()): {
-        tm = tmaps[i]: {
-            ok -> it
-
-            -> false
-        }
+        tm = tmaps[i] ?? false
         tm -> {
-            tn = tnames[i]: {
-                ok -> it
-
-                -> ''
-            }
+            tn = tnames[i] ?? ''
             k <- [0..meths.len()): {
-                mf = meths[k]: {
-                    ok -> it
-
-                    -> ''
-                }
+                mf = meths[k] ?? ''
                 eq = shs-str-eq(mf, tn)
                 eq -> {
-                    mln = meth-line[k]: {
-                        ok -> it
-
-                        -> 0
-                    }
+                    mln = meth-line[k] ?? 0
                     r = shs-add(r, path, mln, 'S5', 'type `' + tn + '` has a [K]V map field AND a method - forbidden, see docs/design/nolang-selfhost.md §2.2.8')
                     return
                 }
@@ -1501,11 +1423,7 @@ shs-check-file = (path str, acc []finding) (r []finding) {
     ; 方法（擁有者是本檔宣告的型別）走的是另一條路徑，實測 2 個 out-param 正常，
     ; 故排除。
     li3 <- [0..nl): {
-        ln3 = lines[li3]: {
-            ok -> it
-
-            -> ''
-        }
+        ln3 = lines[li3] ?? ''
 
         #{overflow=wrap}
         lineno3 = li3 + 1
@@ -1529,11 +1447,7 @@ shs-check-file = (path str, acc []finding) (r []finding) {
                     }
                     own = shs-sub(ln3, a3, j3)
                     m <- [0..tnames.len()): {
-                        t3 = tnames[m]: {
-                            ok -> it
-
-                            -> ''
-                        }
+                        t3 = tnames[m] ?? ''
                         e3 = shs-str-eq(t3, own)
                         e3 -> ismeth = true
                     }
@@ -1560,23 +1474,13 @@ shs-main = () (code i64) {
     }
     paths []str = []
     i <- [1..n): {
-        opt-p = os.arg(i)
-        p str = ''
-        opt-p: {
-            ok -> p = it
-
-            -> _
-        }
+        p = os.arg(i) ?? ''
         paths = shs-collect(p, paths)
     }
     paths = shs-sort-strs(paths)
     acc []finding = []
     j <- [0..paths.len()): {
-        fp = paths[j]: {
-            ok -> it
-
-            -> ''
-        }
+        fp = paths[j] ?? ''
         acc = shs-check-file(fp, acc)
     }
     k <- [0..acc.len()): {

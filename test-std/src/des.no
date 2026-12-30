@@ -72,11 +72,7 @@ i64-hex = (x i64) (s str) {
 arr96 = (a [96]byte) (v []byte) {
     v = with-len(96)
     i <- [0..96): {
-        x = a[i]: {
-            ok -> it
-
-            -> 0
-        }
+        x = a[i] ?? 0
 
         v[i]: {
             ok -> it = x

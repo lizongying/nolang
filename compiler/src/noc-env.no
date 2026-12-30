@@ -87,13 +87,7 @@ DEBUG-ENV = [
 ; [noc-env.add](#noc-env.add)
 add = (a i64, b i64) (r i64) {
     o = a + b
-    o: {
-        ok -> r = it
-
-        nil -> r = a
-
-        err -> r = a
-    }
+    r = o ?? a
 }
 
 ; 整數減法
@@ -103,13 +97,7 @@ add = (a i64, b i64) (r i64) {
 ; [noc-env.sub](#noc-env.sub)
 sub = (a i64, b i64) (r i64) {
     o = a - b
-    o: {
-        ok -> r = it
-
-        nil -> r = a
-
-        err -> r = a
-    }
+    r = o ?? a
 }
 
 ; 取得 argv 的第 idx 項；不存在回 ''
@@ -121,14 +109,7 @@ arg = (argv []str, idx i64) (s str) {
     s = ''
     idx < 0 -> return
     idx >= argv.len() -> return
-    e = argv[idx]
-    e: {
-        ok -> s = it
-
-        nil -> _
-
-        err -> _
-    }
+    s = argv[idx] ?? s
 }
 
 ; 環境變數值（優先順序：process env → config file）
@@ -152,15 +133,7 @@ lookup = (name str, cfg-lines []str) (v str) {
     i = 0
     n = cfg-lines.len()
     (i < n) {
-        ln = ''
-        le = cfg-lines[i]
-        le: {
-            ok -> ln = it
-
-            nil -> _
-
-            err -> _
-        }
+        ln = cfg-lines[i] ?? ''
         p = ln.index('=')
         p > 0 -> {
             k = nofmt.bslice(ln, 0, p)
@@ -205,15 +178,7 @@ in-list = (names []str, key str) (yes bool) {
     i = 0
     n = names.len()
     (i < n) {
-        e = names[i]
-        v = ''
-        e: {
-            ok -> v = it
-
-            nil -> _
-
-            err -> _
-        }
+        v = names[i] ?? ''
         v == key -> {
             yes = true
             return
@@ -263,15 +228,7 @@ read-config = (lines []str) {
                 i = 0
                 n = ls.len()
                 (i < n) {
-                    e = ls[i]
-                    line = ''
-                    e: {
-                        ok -> line = it
-
-                        nil -> _
-
-                        err -> _
-                    }
+                    line = ls[i] ?? ''
                     line.len-bytes() > 0 -> lines.push(line)
                     i = noc-env.add(i, 1)
                 }
@@ -300,15 +257,7 @@ write-config = (lines []str) (ok bool) {
     i = 0
     n = lines.len()
     (i < n) {
-        e = lines[i]
-        line = ''
-        e: {
-            ok -> line = it
-
-            nil -> _
-
-            err -> _
-        }
+        line = lines[i] ?? ''
         content = content - line - '\n'
         i = noc-env.add(i, 1)
     }
@@ -335,15 +284,7 @@ set-config = (key str, val str, remove-mode bool) (code i64) {
     i = 0
     n = lines.len()
     (i < n) {
-        e = lines[i]
-        ln = ''
-        e: {
-            ok -> ln = it
-
-            nil -> _
-
-            err -> _
-        }
+        ln = lines[i] ?? ''
         t = ln.trim()
         p = t.index('=')
         hit = false
@@ -392,15 +333,7 @@ print-group = (label str, names []str, cfg-lines []str) {
     i = 0
     n = names.len()
     (i < n) {
-        e = names[i]
-        name = ''
-        e: {
-            ok -> name = it
-
-            nil -> _
-
-            err -> _
-        }
+        name = names[i] ?? ''
         val = noc-env.lookup(name, cfg-lines)
         from = ''
         oe = env.get(name)
@@ -472,30 +405,14 @@ cmd-env = (argv []str) (code i64) {
         j = 0
         gn = GENERAL-ENV.len()
         (j < gn) {
-            e = GENERAL-ENV[j]
-            v = ''
-            e: {
-                ok -> v = it
-
-                nil -> _
-
-                err -> _
-            }
+            v = GENERAL-ENV[j] ?? ''
             all.push(v)
             j = noc-env.add(j, 1)
         }
         j = 0
         dn = DEBUG-ENV.len()
         (j < dn) {
-            e = DEBUG-ENV[j]
-            v = ''
-            e: {
-                ok -> v = it
-
-                nil -> _
-
-                err -> _
-            }
+            v = DEBUG-ENV[j] ?? ''
             all.push(v)
             j = noc-env.add(j, 1)
         }
@@ -503,15 +420,7 @@ cmd-env = (argv []str) (code i64) {
         j = 0
         an = sorted.len()
         (j < an) {
-            e = sorted[j]
-            v = ''
-            e: {
-                ok -> v = it
-
-                nil -> _
-
-                err -> _
-            }
+            v = sorted[j] ?? ''
             print(v)
             j = noc-env.add(j, 1)
         }
@@ -530,15 +439,7 @@ cmd-env = (argv []str) (code i64) {
         j = 0
         kn = keys.len()
         (j < kn) {
-            e = keys[j]
-            spec = ''
-            e: {
-                ok -> spec = it
-
-                nil -> _
-
-                err -> _
-            }
+            spec = keys[j] ?? ''
             eq = spec.index('=')
             eq <= 0 -> {
                 eprint('no env: expected KEY=VALUE, got "' - spec - '"')
@@ -567,15 +468,7 @@ cmd-env = (argv []str) (code i64) {
         j = 0
         kn = keys.len()
         (j < kn) {
-            e = keys[j]
-            k = ''
-            e: {
-                ok -> k = it
-
-                nil -> _
-
-                err -> _
-            }
+            k = keys[j] ?? ''
             ! noc-env.known(k) -> {
                 eprint('no env: unknown variable "' - k - '" (run `no env` to list known variables)')
                 code = 1
@@ -593,15 +486,7 @@ cmd-env = (argv []str) (code i64) {
             code = 2
             return
         }
-        e = keys[0]
-        k = ''
-        e: {
-            ok -> k = it
-
-            nil -> _
-
-            err -> _
-        }
+        k = keys[0] ?? ''
         ! noc-env.known(k) -> {
             eprint('no env: unknown variable "' - k - '"')
             code = 1
@@ -686,29 +571,13 @@ sort-lines = (items []str) (r []str) {
     n = items.len()
     i = 0
     (i < n) {
-        e = items[i]
-        v = ''
-        e: {
-            ok -> v = it
-
-            nil -> _
-
-            err -> _
-        }
+        v = items[i] ?? ''
         nr []str = []
         inserted = false
         j = 0
         m = r.len()
         (j < m) {
-            ej = r[j]
-            w = ''
-            ej: {
-                ok -> w = it
-
-                nil -> _
-
-                err -> _
-            }
+            w = r[j] ?? ''
             ! inserted && noc-env.str-gt(w, v) -> {
                 nr.push(v)
                 inserted = true
@@ -893,15 +762,7 @@ cmd-cache = (argv []str) (code i64) {
             i = 0
             nn = names.len()
             (i < nn) {
-                e = names[i]
-                nm = ''
-                e: {
-                    ok -> nm = it
-
-                    nil -> _
-
-                    err -> _
-                }
+                nm = names[i] ?? ''
                 full = dir - '/' - nm
                 fs.is-file(full) -> {
                     fs.remove(full) -> removed = noc-env.add(removed, 1)

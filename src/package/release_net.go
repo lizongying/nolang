@@ -71,7 +71,7 @@ func pickASTReleaseTag(body []byte, tool string) (string, error) {
 		} `json:"assets"`
 	}
 	if err := json.Unmarshal(body, &releases); err != nil {
-		return "", i18n.Errorf("3owkeirf", "parsing release info for %s: %w", tool, err)
+		return "", i18n.Errorf("oqubdb5g", "parsing release info for %s: %w", tool, err)
 	}
 	for _, rel := range releases {
 		for _, a := range rel.Assets {
@@ -80,7 +80,7 @@ func pickASTReleaseTag(body []byte, tool string) (string, error) {
 			}
 		}
 	}
-	return "", i18n.Errorf("ectmoin3", "no release found for %s (%s)", tool, asset)
+	return "", i18n.Errorf("yj0h5ofv", "no release found for %s (%s)", tool, asset)
 }
 
 // DownloadReleaseAsset 下載 url 指向的 release 資產，回傳其內容。

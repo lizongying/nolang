@@ -89,11 +89,7 @@ test-insert-when-len-equals-cap = () (ok bool) {
     people.push(p3)
 
     people.len() == 4 -> ok = true
-    head = people[0]: {
-        ok -> it
-
-        -> p0
-    }
+    head = people[0] ?? p0
     people.insert(0, head)
     people.len() == 5 -> ok = true
     {

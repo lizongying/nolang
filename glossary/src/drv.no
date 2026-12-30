@@ -36,15 +36,7 @@ GVERSION = 'v0.1.0'
 ; v: 参数值或空串
 ; [arg-at](#drv.arg-at)
 arg-at = (i i64) (v str) {
-    v = ''
-    r = os.arg(i)
-    r: {
-        ok -> v = it
-
-        nil -> _
-
-        err -> _
-    }
+    v = os.arg(i) ?? ''
 }
 
 ; 读环境变量，缺失回空串
@@ -52,15 +44,7 @@ arg-at = (i i64) (v str) {
 ; v: 变量值或空串
 ; [env-of](#drv.env-of)
 env-of = (key str) (v str) {
-    v = ''
-    r = os.get-env(key)
-    r: {
-        ok -> v = it
-
-        nil -> _
-
-        err -> _
-    }
+    v = os.get-env(key) ?? ''
 }
 
 ; 读 --key=value 形式的选项，缺失回空串
@@ -68,15 +52,7 @@ env-of = (key str) (v str) {
 ; v: 选项值或空串
 ; [opt-of](#drv.opt-of)
 opt-of = (key str) (v str) {
-    v = ''
-    r = args.get-option(key)
-    r: {
-        ok -> v = it
-
-        nil -> _
-
-        err -> _
-    }
+    v = args.get-option(key) ?? ''
 }
 
 ; 文本转整数，解析失败回默认值（str.to-i64 返回 ?i64，必须解包）
@@ -85,15 +61,7 @@ opt-of = (key str) (v str) {
 ; v: 结果
 ; [int-of](#drv.int-of)
 int-of = (s str, dft i64) (v i64) {
-    v = dft
-    r = s.to-i64()
-    r: {
-        ok -> v = it
-
-        nil -> _
-
-        err -> _
-    }
+    v = s.to-i64() ?? dft
 }
 
 ; 取第一个位置参数（只把 `--` 开头的当作选项）
@@ -145,11 +113,7 @@ has-flag = (name str) (yes bool) {
 ; [sub-of](#drv.sub-of)
 sub-of = (a i64, b i64) (r i64) {
     t = a - b
-    r = t: {
-        ok -> it
-
-        -> 0
-    }
+    r = t ?? 0
 }
 
 ; 数据目录解析
@@ -170,13 +134,7 @@ set-dir = (dir str) {
         true -> {
             n0 = d.len-bytes()
             cut0 = sub-of(n0, 1)
-            d-opt = d.slice-bytes(0, cut0).to-str()
-            d str = ''
-            d-opt: {
-                ok -> d = it
-
-                -> _
-            }
+            d = d.slice-bytes(0, cut0).to-str() ?? ''
         }
 
         false -> _
@@ -189,13 +147,7 @@ set-dir = (dir str) {
         true -> {
             n = d.len-bytes()
             cut = sub-of(n, 13)
-            part-opt = d.slice-bytes(0, cut).to-str()
-            part str = ''
-            part-opt: {
-                ok -> part = it
-
-                -> _
-            }
+            part = d.slice-bytes(0, cut).to-str() ?? ''
             RES.root = part
         }
 

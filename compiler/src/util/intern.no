@@ -142,10 +142,6 @@ intern.at = (t itab, id i64) (r str) {
     }
 
     ; D11：切片元素讀取回 ?T，越界回空字串
-    v = t.pool[i]: {
-        ok -> it
-
-        -> ''
-    }
+    v = t.pool[i] ?? ''
     r = v
 }

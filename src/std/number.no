@@ -131,11 +131,7 @@ u64.to-str = () (out str) {
         z []byte = with-len-cap(1, 1)
 
         z[0] = 48
-        out = z.to-str(): {
-            ok -> it
-
-            nil || err -> ''
-        }
+        out = z.to-str() ?? ''
         return
     }
     tmp = ru
@@ -183,11 +179,7 @@ u64.to-str = () (out str) {
             -> _
         }
     }
-    out = ob.slice(0, digits).to-str(): {
-        ok -> it
-
-        nil || err -> ''
-    }
+    out = ob.slice(0, digits).to-str() ?? ''
 }
 
 ; u32 轉字串（隱式拓寬至 u64 後複用 u64.to-str）
@@ -630,11 +622,7 @@ f64.to-str = () (out str) {
                 -> _
             }
         }
-        out = ob.to-str(): {
-            ok -> it
-
-            nil || err -> ''
-        }
+        out = ob.to-str() ?? ''
         return
     }
 
@@ -730,11 +718,7 @@ f64.to-str = () (out str) {
                 }
             }
         }
-        out = ob.to-str(): {
-            ok -> it
-
-            nil || err -> ''
-        }
+        out = ob.to-str() ?? ''
         return
     }
 
@@ -819,11 +803,7 @@ f64.to-str = () (out str) {
             -> _
         }
     }
-    out = ob.to-str(): {
-        ok -> it
-
-        nil || err -> ''
-    }
+    out = ob.to-str() ?? ''
     return
 }
 
@@ -1186,11 +1166,7 @@ f32.to-str = () (out str) {
                 }
             }
         }
-        out = ob.to-str(): {
-            ok -> it
-
-            nil || err -> ''
-        }
+        out = ob.to-str() ?? ''
         return
     }
 
@@ -1272,11 +1248,7 @@ f32.to-str = () (out str) {
             -> _
         }
     }
-    out = ob.to-str(): {
-        ok -> it
-
-        nil || err -> ''
-    }
+    out = ob.to-str() ?? ''
 }
 
 ; f64 轉字串（可配置精度，方法形式；原 str.f64-to-str-* 函數遷入本模組）
@@ -1362,11 +1334,7 @@ f64.to-str-fixed = (precision i64) (out str) {
                     }
                 }
             }
-            out = obz.slice(0, total).to-str(): {
-                ok -> it
-
-                nil || err -> ''
-            }
+            out = obz.slice(0, total).to-str() ?? ''
             return
         }
 
@@ -1516,11 +1484,7 @@ f64.to-str-fixed = (precision i64) (out str) {
             }
         }
     }
-    out = obf.slice(0, total).to-str(): {
-        ok -> it
-
-        nil || err -> ''
-    }
+    out = obf.slice(0, total).to-str() ?? ''
 }
 
 ; 科學記號格式
@@ -1544,41 +1508,25 @@ f64.to-str-fixed = (precision i64) (out str) {
 ; out: 運算結果（溢出時為 a）
 _num-add = (a i64, b i64) (out i64) {
     s = a + b
-    out = s: {
-        ok -> it
-
-        -> a
-    }
+    out = s ?? a
 }
 
 ; 私有算術助手：減法（見 _num-add）
 _num-sub = (a i64, b i64) (out i64) {
     s = a - b
-    out = s: {
-        ok -> it
-
-        -> a
-    }
+    out = s ?? a
 }
 
 ; 私有算術助手：乘法（見 _num-add）
 _num-mul = (a i64, b i64) (out i64) {
     s = a * b
-    out = s: {
-        ok -> it
-
-        -> a
-    }
+    out = s ?? a
 }
 
 ; 私有算術助手：除法（見 _num-add）
 _num-div = (a i64, b i64) (out i64) {
     s = a / b
-    out = s: {
-        ok -> it
-
-        -> a
-    }
+    out = s ?? a
 }
 
 f64.to-str-sci = (precision i64) (out str) {
@@ -1680,11 +1628,7 @@ f64.to-str-sci = (precision i64) (out str) {
                 -> _
             }
             obs1[pos] = 48
-            out = obs1.slice(0, total).to-str(): {
-                ok -> it
-
-                nil || err -> ''
-            }
+            out = obs1.slice(0, total).to-str() ?? ''
             return
         }
 
@@ -1938,11 +1882,7 @@ f64.to-str-sci = (precision i64) (out str) {
             -> _
         }
     }
-    out = obs2.slice(0, total).to-str(): {
-        ok -> it
-
-        nil || err -> ''
-    }
+    out = obs2.slice(0, total).to-str() ?? ''
 }
 
 ; 通用格式（自動選擇定點或科學記號）
@@ -1977,11 +1917,7 @@ f64.to-str-general = (precision i64) (out str) {
                 }
             }
             obs3[pos] = 48
-            out = obs3.slice(0, 1 + neg).to-str(): {
-                ok -> it
-
-                nil || err -> ''
-            }
+            out = obs3.slice(0, 1 + neg).to-str() ?? ''
             return
         }
 
@@ -2256,11 +2192,7 @@ f64.to-str-general = (precision i64) (out str) {
                 -> _
             }
         }
-        out = obs4.slice(0, total).to-str(): {
-            ok -> it
-
-            nil || err -> ''
-        }
+        out = obs4.slice(0, total).to-str() ?? ''
         return
     }
 
@@ -2299,11 +2231,7 @@ f64.to-str-general = (precision i64) (out str) {
                 #{overflow=wrap}
                 s.byte(end - 1) == 46 -> end = end - 1
             }
-            out = s.slice-bytes(0, end).to-str(): {
-                ok -> it
-
-                nil || err -> ''
-            }
+            out = s.slice-bytes(0, end).to-str() ?? ''
             return
         }
         out = s
@@ -2405,11 +2333,7 @@ f64.to-str-general = (precision i64) (out str) {
             -> _
         }
     }
-    out = obs5.slice(0, total).to-str(): {
-        ok -> it
-
-        nil || err -> ''
-    }
+    out = obs5.slice(0, total).to-str() ?? ''
 }
 
 ; 數值寬度轉換方法（已取代、刪除舊的 math 函數形式）

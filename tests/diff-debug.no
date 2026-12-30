@@ -21,33 +21,17 @@ diff-split-lines = (content str) (lines []str) {
     start = 0
     i <- [0..src.len-bytes()): {
         src[i] == 10 -> {
-            part-opt = content.slice(start, i)
-            part = ''
-            part-opt: {
-                ok -> part = it
-
-                -> _
-            }
+            part = content.slice(start, i) ?? ''
             lines.push(part)
 
             ; D1：i 是迴圈迭代變數，`i + 1` 恒為 ?i64；兩段式解包。
             #{overflow=wrap}
             next = i + 1
-            start = next: {
-                ok -> it
-
-                -> start
-            }
+            start = next ?? start
         }
     }
     start < content.len-bytes() -> {
-        tail-opt = content.slice(start, content.len-bytes())
-        tail = ''
-        tail-opt: {
-            ok -> tail = it
-
-            -> _
-        }
+        tail = content.slice(start, content.len-bytes()) ?? ''
         lines.push(tail)
     }
     ll = lines.len()
@@ -59,11 +43,7 @@ diff-split-lines = (content str) (lines []str) {
 ; k: 攤平後的索引
 ; val: 該格的值，越界為 0
 dp-at = (dp []i64, k i64) (val i64) {
-    val = dp[k]: {
-        ok -> it
-
-        -> 0
-    }
+    val = dp[k] ?? 0
 }
 
 ; dp 表寫：越界靜默忽略
@@ -83,11 +63,7 @@ dp-set = (k i64, val i64) (dp []i64) {
 ; k: 行號
 ; line: 該行內容，越界為空串
 line-at = (lines []str, k i64) (line str) {
-    line = lines[k]: {
-        ok -> it
-
-        -> ''
-    }
+    line = lines[k] ?? ''
 }
 
 ; full LCS-based diff
@@ -151,11 +127,7 @@ diff-engine-lcs = (a []str, b []str) (ops []diff-op) {
         aj <- [0..nb + 1): {
 
             #{overflow=wrap}
-            v = dp[ai * cols + aj]: {
-                ok -> it
-
-                -> 0
-            }
+            v = dp[ai * cols + aj] ?? 0
 
             row = row - ' ' - v.to-str()
         }
@@ -171,11 +143,7 @@ diff-engine-lcs = (a []str, b []str) (ops []diff-op) {
                 op = diff-op{}
                 op.kind = 0
 
-                tmp-line = a[i]: {
-                    ok -> it
-
-                    -> ''
-                }
+                tmp-line = a[i] ?? ''
                 op.line = tmp-line
 
                 #{overflow=wrap}
@@ -198,11 +166,7 @@ diff-engine-lcs = (a []str, b []str) (ops []diff-op) {
 
                     #{overflow=wrap}
                     i-opt = i + 1
-                    i-opt: {
-                        ok -> i = it
-
-                        ->
-                    }
+                    i = i-opt ?? i
                 }
 
                 #{overflow=wrap}
@@ -210,11 +174,7 @@ diff-engine-lcs = (a []str, b []str) (ops []diff-op) {
 
                     #{overflow=wrap}
                     j-opt = j + 1
-                    j-opt: {
-                        ok -> j = it
-
-                        ->
-                    }
+                    j = j-opt ?? j
                 }
             }
 
@@ -227,11 +187,7 @@ diff-engine-lcs = (a []str, b []str) (ops []diff-op) {
                 op = diff-op{}
                 op.kind = 1
 
-                tmp-line = a[i]: {
-                    ok -> it
-
-                    -> ''
-                }
+                tmp-line = a[i] ?? ''
                 op.line = tmp-line
 
                 #{overflow=wrap}
@@ -247,11 +203,7 @@ diff-engine-lcs = (a []str, b []str) (ops []diff-op) {
 
                     #{overflow=wrap}
                     i-opt2 = i + 1
-                    i-opt2: {
-                        ok -> i = it
-
-                        ->
-                    }
+                    i = i-opt2 ?? i
                 }
             }
 
@@ -259,11 +211,7 @@ diff-engine-lcs = (a []str, b []str) (ops []diff-op) {
                 op = diff-op{}
                 op.kind = 2
 
-                tmp-line = b[j]: {
-                    ok -> it
-
-                    -> ''
-                }
+                tmp-line = b[j] ?? ''
                 op.line = tmp-line
 
                 #{overflow=wrap}
@@ -279,11 +227,7 @@ diff-engine-lcs = (a []str, b []str) (ops []diff-op) {
 
                     #{overflow=wrap}
                     j-opt2 = j + 1
-                    j-opt2: {
-                        ok -> j = it
-
-                        ->
-                    }
+                    j = j-opt2 ?? j
                 }
             }
         }
@@ -291,11 +235,7 @@ diff-engine-lcs = (a []str, b []str) (ops []diff-op) {
             op = diff-op{}
             op.kind = 1
 
-            tmp-line = a[i]: {
-                ok -> it
-
-                -> ''
-            }
+            tmp-line = a[i] ?? ''
             op.line = tmp-line
 
             #{overflow=wrap}
@@ -311,22 +251,14 @@ diff-engine-lcs = (a []str, b []str) (ops []diff-op) {
 
                 #{overflow=wrap}
                 i-opt3 = i + 1
-                i-opt3: {
-                    ok -> i = it
-
-                    ->
-                }
+                i = i-opt3 ?? i
             }
         }
         j < nb -> {
             op = diff-op{}
             op.kind = 2
 
-            tmp-line = b[j]: {
-                ok -> it
-
-                -> ''
-            }
+            tmp-line = b[j] ?? ''
             op.line = tmp-line
 
             #{overflow=wrap}
@@ -342,11 +274,7 @@ diff-engine-lcs = (a []str, b []str) (ops []diff-op) {
 
                 #{overflow=wrap}
                 j-opt3 = j + 1
-                j-opt3: {
-                    ok -> j = it
-
-                    ->
-                }
+                j = j-opt3 ?? j
             }
         }
     }
@@ -375,19 +303,11 @@ i <- [0..cl): {
     eprint('  c1[{i}]={b}')
 }
 i <- [0..n1): {
-    s = lines1[i]: {
-        ok -> it
-
-        -> ''
-    }
+    s = lines1[i] ?? ''
     eprint('  L1[{i}]={s}')
 }
 i <- [0..n2): {
-    s = lines2[i]: {
-        ok -> it
-
-        -> ''
-    }
+    s = lines2[i] ?? ''
     eprint('  L2[{i}]={s}')
 }
 ops []diff-op

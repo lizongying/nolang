@@ -51,29 +51,13 @@ u32le = (data []byte, off i64) (v i64) {
     #{overflow=wrap}
     off3 = off + 3
 
-    b0 = data[off]: {
-        ok -> it
+    b0 = data[off] ?? 0
 
-        -> 0
-    }
+    b1 = data[off1] ?? 0
 
-    b1 = data[off1]: {
-        ok -> it
+    b2 = data[off2] ?? 0
 
-        -> 0
-    }
-
-    b2 = data[off2]: {
-        ok -> it
-
-        -> 0
-    }
-
-    b3 = data[off3]: {
-        ok -> it
-
-        -> 0
-    }
+    b3 = data[off3] ?? 0
 
     ; 整個運算式會被推成 byte（`b0`/`b1`/... 來自 `?byte` 解包），byte 只是 u8：
     ; `b1 << 8` 在 u8 域內把值整個移出（結果 0），高位永遠拿不到。先拓寬到 i64。
@@ -94,17 +78,9 @@ u16le = (data []byte, off i64) (v i64) {
     #{overflow=wrap}
     off1 = off + 1
 
-    b0 = data[off]: {
-        ok -> it
+    b0 = data[off] ?? 0
 
-        -> 0
-    }
-
-    b1 = data[off1]: {
-        ok -> it
-
-        -> 0
-    }
+    b1 = data[off1] ?? 0
 
     ; 同 u32le：整個運算式是 byte 域，`b1 << 8` 歸零，先拓寬。
     w0 i64 = b0
@@ -197,11 +173,7 @@ zip.entry-off = (idx i64) (off i64) {
 
         #{overflow=wrap}
         ct = cur + skip
-        cur = ct: {
-            ok -> it
-
-            -> cur
-        }
+        cur = ct ?? cur
     }
     off = cur
 }
@@ -687,11 +659,7 @@ writer.write-local-file = (name str, content []byte, crc i64) (self) {
 
     ; 檔名
     i <- [0..name-len): {
-        c0 = name.byte(i): {
-            ok -> it
-
-            -> 0
-        }
+        c0 = name.byte(i) ?? 0
         .put(c0)
     }
 
@@ -731,11 +699,7 @@ writer.write-cd-entry = (name str, offset i64, size i64, compressed-size i64, cr
     ; 簽名 PK\x01\x02
     sig = [0x50, 0x4b, 0x01, 0x02]
     i <- [0..4): {
-        sig-byte = sig[i]: {
-            ok -> it
-
-            -> 0
-        }
+        sig-byte = sig[i] ?? 0
 
         .cd-put(sig-byte)
     }
@@ -789,11 +753,7 @@ writer.write-cd-entry = (name str, offset i64, size i64, compressed-size i64, cr
 
     ; 檔名
     i <- [0..name-len): {
-        c0 = name.byte(i): {
-            ok -> it
-
-            -> 0
-        }
+        c0 = name.byte(i) ?? 0
         .cd-put(c0)
     }
 }
@@ -807,11 +767,7 @@ writer.write-eocd = (cd-offset i64, cd-size i64) (self) {
     ; 簽名 PK\x05\x06
     sig = [0x50, 0x4b, 0x05, 0x06]
     i <- [0..4): {
-        sig-byte = sig[i]: {
-            ok -> it
-
-            -> 0
-        }
+        sig-byte = sig[i] ?? 0
 
         .put(sig-byte)
     }

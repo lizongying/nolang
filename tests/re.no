@@ -175,11 +175,7 @@ lines = [
     '  a  ',
 ]
 
-line = lines[0]: {
-    ok -> it
-
-    -> ''
-}
+line = lines[0] ?? ''
 line = line.trim()
 line.len() == 1 -> print('ok 1: rebound view length')
 
@@ -225,17 +221,9 @@ ls = [
     'b',
 ]
 
-v = ls[0]: {
-    ok -> it
+v = ls[0] ?? ''
 
-    -> ''
-}
-
-v = ls[1]: {
-    ok -> it
-
-    -> ''
-}
+v = ls[1] ?? ''
 v.len() == 1 -> print('ok 6: rebind to another element')
 
 -> print('fail 6: rebind to another element got={v.len()}')
@@ -255,11 +243,7 @@ ls2 = [
     'aaaa',
 ]
 
-ln2 = ls2[0]: {
-    ok -> it
-
-    -> ''
-}
+ln2 = ls2[0] ?? ''
 ls2 = [
     'bb',
 ]

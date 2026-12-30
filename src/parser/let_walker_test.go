@@ -60,3 +60,41 @@ func TestFindLetByTypePos(t *testing.T) {
 		t.Fatalf("missing position must return nil, got %#v", got)
 	}
 }
+
+// TestFindLetByTypePosNestedContainers 釘住通用反射走訪覆蓋過去的盲區：
+// 塊 match 臂體、co/pr 區塊。fmt / LSP 靠它把 checker 的 tcpoxtfd 位置映射回
+// LetStatement；這裡漏訪就會出現「vet 有提示、fmt 不改寫」。
+func TestFindLetByTypePosNestedContainers(t *testing.T) {
+	src := "f = () () {\n" + // 1
+		"    {\n" + // 2
+		"        base = 'x'\n" + // 3
+		"    }: {\n" + // 4
+		"        -> {\n" + // 5
+		"            m str = ''\n" + // 6
+		"        }\n" + // 7
+		"    }\n" + // 8
+		"    awy {\n" + // 9
+		"        co {\n" + // 10
+		"            r str = ''\n" + // 11
+		"        }\n" + // 12
+		"    }\n" + // 13
+		"}\n" // 14
+	p := New(lexer.New(src))
+	prog := p.ParseProgram()
+	if len(p.Errors()) > 0 {
+		t.Fatalf("unexpected parse errors: %v", p.Errors())
+	}
+	for _, tc := range []struct {
+		line int
+		col  int
+		name string
+	}{
+		{6, 15, "m"},
+		{11, 15, "r"},
+	} {
+		got := FindLetByTypePos(prog, tc.line, tc.col)
+		if got == nil || got.Name == nil || got.Name.Value != tc.name {
+			t.Fatalf("FindLetByTypePos(%d,%d) = %#v, want let %q", tc.line, tc.col, got, tc.name)
+		}
+	}
+}

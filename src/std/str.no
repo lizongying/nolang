@@ -539,8 +539,8 @@ _ensure-cap = () {
 ; 想原地改寫自身請用 .upper()；想複用緩衝先
 ; `val = str.with-len-cap(n, n)`，之後反覆 `val = s.to-upper()`。
 ; val: 英文小寫轉大寫後的結果（其餘碼點原樣保留）
-; [to-upper](#str.to-upper)
 ; #{in='val.cap() >= self.cap()'}
+; [to-upper](#str.to-upper)
 str.to-upper = () (val str) {
     n = .len-bytes()
     val.len-bytes() != n -> {
@@ -657,13 +657,7 @@ str.trim = () (val str) {
         #{overflow=wrap}
         buf[i] = .byte(start + i)
     }
-    val-opt = buf.to-str()
-    val = ''
-    val-opt: {
-        ok -> val = it
-
-        -> _
-    }
+    val = buf.to-str() ?? ''
 }
 
 ; 重複與切片
@@ -686,13 +680,7 @@ str.repeat = (times i64) (val str) {
             buf[i * .len-bytes() + j] = .byte(j)
         }
     }
-    val-opt = buf.to-str()
-    val = ''
-    val-opt: {
-        ok -> val = it
-
-        -> _
-    }
+    val = buf.to-str() ?? ''
 }
 
 ; 截取子串 [start, end)，下標為「字符（碼點）位置」
@@ -1254,11 +1242,7 @@ str-to-f64 = (s str) (result f64) {
 
     ; 跳過前導空白
     (i < n) {
-        c = s.byte(i): {
-            ok -> it
-
-            -> 0
-        }
+        c = s.byte(i) ?? 0
         {
             c == 32 || c == 9 || c == 10 || c == 13 -> {
                 {
@@ -1276,11 +1260,7 @@ str-to-f64 = (s str) (result f64) {
     i >= n -> return
 
     ; 正負號
-    c = s.byte(i): {
-        ok -> it
-
-        -> 0
-    }
+    c = s.byte(i) ?? 0
     {
         c == 45 -> {
             sign = -1
@@ -1306,11 +1286,7 @@ str-to-f64 = (s str) (result f64) {
 
     ; 整數部分 → int-mant = int-mant * 10 + digit
     (i < n) {
-        c = s.byte(i): {
-            ok -> it
-
-            -> 0
-        }
+        c = s.byte(i) ?? 0
         {
             c >= 48 && c <= 57 -> {
 
@@ -1336,11 +1312,7 @@ str-to-f64 = (s str) (result f64) {
 
     ; 小數部分 → int-mant = int-mant * 10 + digit; frac-count++
     (i < n) {
-        c = s.byte(i): {
-            ok -> it
-
-            -> 0
-        }
+        c = s.byte(i) ?? 0
         {
             c == 46 -> {
                 {
@@ -1351,11 +1323,7 @@ str-to-f64 = (s str) (result f64) {
                     -> _
                 }
                 (i < n) {
-                    c = s.byte(i): {
-                        ok -> it
-
-                        -> 0
-                    }
+                    c = s.byte(i) ?? 0
                     {
                         c >= 48 && c <= 57 -> {
 
@@ -1392,11 +1360,7 @@ str-to-f64 = (s str) (result f64) {
 
     ; 指數部分
     (i < n) {
-        c = s.byte(i): {
-            ok -> it
-
-            -> 0
-        }
+        c = s.byte(i) ?? 0
         {
             c == 101 || c == 69 -> {
                 {
@@ -1407,11 +1371,7 @@ str-to-f64 = (s str) (result f64) {
                     -> _
                 }
                 (i < n) {
-                    c = s.byte(i): {
-                        ok -> it
-
-                        -> 0
-                    }
+                    c = s.byte(i) ?? 0
                     {
                         c == 45 -> {
                             exp-sign = -1
@@ -1438,11 +1398,7 @@ str-to-f64 = (s str) (result f64) {
                     }
                 }
                 (i < n) {
-                    c = s.byte(i): {
-                        ok -> it
-
-                        -> 0
-                    }
+                    c = s.byte(i) ?? 0
                     {
                         c >= 48 && c <= 57 -> {
                             {
@@ -2172,13 +2128,7 @@ str.replace-char = (old-ch char, new-ch char) (val str) {
             -> _
         }
     }
-    val-opt = buf.to-str()
-    val = ''
-    val-opt: {
-        ok -> val = it
-
-        -> _
-    }
+    val = buf.to-str() ?? ''
 }
 
 ; 裁剪（指定字符）
@@ -2299,13 +2249,7 @@ str.trim-char = (ch char) (val str) {
         #{overflow=wrap}
         buf[j] = .byte(start + j)
     }
-    val-opt = buf.to-str()
-    val = ''
-    val-opt: {
-        ok -> val = it
-
-        -> _
-    }
+    val = buf.to-str() ?? ''
 }
 
 ; 判空
@@ -2613,11 +2557,7 @@ str.to-bigint = () (out ?bigint) {
     ;    實測整段回 0 或 abort trap）。標註後 `_add` 正確走 `_add-i64` 臂。
     started = 0
     (pos < n) {
-        bv = .byte(pos): {
-            ok -> it
-
-            -> 0
-        }
+        bv = .byte(pos) ?? 0
         d i64 = _str-dig-val(bv)
         d < 0 -> break
         d >= radix -> break
@@ -2653,13 +2593,7 @@ str.to-bigint = () (out ?bigint) {
 str.split = (sep str) (out []str) {
     result []str
     sep.len-bytes() == 0 -> {
-        part-opt = .slice-bytes(0, .len-bytes()).to-str()
-        part str = ''
-        part-opt: {
-            ok -> part = it
-
-            -> _
-        }
+        part = .slice-bytes(0, .len-bytes()).to-str() ?? ''
         result.push(part)
         out = result
         return
@@ -2667,13 +2601,7 @@ str.split = (sep str) (out []str) {
     start = 0
     pos = .find-byte-from(sep, start)
     (pos >= 0) {
-        part-opt = .slice-bytes(start, pos).to-str()
-        part str = ''
-        part-opt: {
-            ok -> part = it
-
-            -> _
-        }
+        part = .slice-bytes(start, pos).to-str() ?? ''
         result.push(part)
 
         #{overflow=wrap}
@@ -2681,12 +2609,7 @@ str.split = (sep str) (out []str) {
         pos = .find-byte-from(sep, start)
     }
     part-opt = .slice-bytes(start, .len-bytes()).to-str()
-    part = ''
-    part-opt: {
-        ok -> part = it
-
-        -> _
-    }
+    part = part-opt ?? ''
     result.push(part)
     out = result
 }
@@ -2734,13 +2657,7 @@ str.split = (sep str) (out []str) {
             }
         }
     }
-    out-opt = buf.to-str()
-    out = ''
-    out-opt: {
-        ok -> out = it
-
-        -> _
-    }
+    out = buf.to-str() ?? ''
 }
 
 ; 子串替換
@@ -2754,13 +2671,7 @@ str.split = (sep str) (out []str) {
 ; [replace-str](#str.replace-str)
 str.replace-str = (old str, new str) (val str) {
     old.len-bytes() == 0 -> {
-        val-opt = .slice-bytes(0, .len-bytes()).to-str()
-        val str = ''
-        val-opt: {
-            ok -> val = it
-
-            -> _
-        }
+        val = .slice-bytes(0, .len-bytes()).to-str() ?? ''
         return
     }
 
@@ -2912,12 +2823,7 @@ str.replace-str = (old str, new str) (val str) {
         }
     }
     val-opt = buf.to-str()
-    val = ''
-    val-opt: {
-        ok -> val = it
-
-        -> _
-    }
+    val = val-opt ?? ''
 }
 
 ; 按空白分割
@@ -2941,13 +2847,7 @@ str.fields = () (out []str) {
             }
 
             start >= 0 -> {
-                part-opt = .slice-bytes(start, i).to-str()
-                part str = ''
-                part-opt: {
-                    ok -> part = it
-
-                    -> _
-                }
+                part = .slice-bytes(start, i).to-str() ?? ''
                 result.push(part)
                 start = -1
             }
@@ -2958,13 +2858,7 @@ str.fields = () (out []str) {
 
     ; 處理最後一個欄位
     start >= 0 -> {
-        part-opt = .slice-bytes(start, n).to-str()
-        part str = ''
-        part-opt: {
-            ok -> part = it
-
-            -> _
-        }
+        part = .slice-bytes(start, n).to-str() ?? ''
         result.push(part)
     }
     out = result
@@ -3039,35 +2933,17 @@ str.rindex-from = (target str, from i64) (pos i64) {
 ; [replace-n](#str.replace-n)
 str.replace-n = (old str, new str, n i64) (val str) {
     n <= 0 -> {
-        val-opt = .slice-bytes(0, .len-bytes()).to-str()
-        val str = ''
-        val-opt: {
-            ok -> val = it
-
-            -> _
-        }
+        val = .slice-bytes(0, .len-bytes()).to-str() ?? ''
         return
     }
     old.len-bytes() == 0 -> {
-        val-opt = .slice-bytes(0, .len-bytes()).to-str()
-        val str = ''
-        val-opt: {
-            ok -> val = it
-
-            -> _
-        }
+        val = .slice-bytes(0, .len-bytes()).to-str() ?? ''
         return
     }
     parts = .split(old)
     np = parts.len()
     np <= 1 -> {
-        val-opt = .slice-bytes(0, .len-bytes()).to-str()
-        val str = ''
-        val-opt: {
-            ok -> val = it
-
-            -> _
-        }
+        val = .slice-bytes(0, .len-bytes()).to-str() ?? ''
         return
     }
 
@@ -3116,11 +2992,7 @@ str.replace-n = (old str, new str, n i64) (val str) {
             }
         }
 
-        s = parts[i]: {
-            ok -> it
-
-            -> ''
-        }
+        s = parts[i] ?? ''
         j <- [0..s.len-bytes()): {
             buf[pos] = s.byte(j)
 
@@ -3136,12 +3008,7 @@ str.replace-n = (old str, new str, n i64) (val str) {
         }
     }
     val-opt = buf.to-str()
-    val = ''
-    val-opt: {
-        ok -> val = it
-
-        -> _
-    }
+    val = val-opt ?? ''
 }
 
 ; 限定次數分割
@@ -3155,13 +3022,7 @@ str.replace-n = (old str, new str, n i64) (val str) {
 str.split-n = (sep str, maxsplit i64) (out []str) {
     result []str
     sep.len-bytes() == 0 -> {
-        part-opt = .slice-bytes(0, .len-bytes()).to-str()
-        part str = ''
-        part-opt: {
-            ok -> part = it
-
-            -> _
-        }
+        part = .slice-bytes(0, .len-bytes()).to-str() ?? ''
         result.push(part)
         out = result
         return
@@ -3175,24 +3036,13 @@ str.split-n = (sep str, maxsplit i64) (out []str) {
     count = 0
     (pos >= 0) {
         count >= maxsplit -> {
-            part-opt = .slice-bytes(start, .len-bytes()).to-str()
-            part str = ''
-            part-opt: {
-                ok -> part = it
-
-                -> _
-            }
+            part = .slice-bytes(start, .len-bytes()).to-str() ?? ''
             result.push(part)
             out = result
             return
         }
         part-opt = .slice-bytes(start, pos).to-str()
-        part str = ''
-        part-opt: {
-            ok -> part = it
-
-            -> _
-        }
+        part = part-opt ?? ''
         result.push(part)
 
         #{overflow=wrap}
@@ -3210,12 +3060,7 @@ str.split-n = (sep str, maxsplit i64) (out []str) {
         pos = .find-byte-from(sep, start)
     }
     part-opt = .slice-bytes(start, .len-bytes()).to-str()
-    part = ''
-    part-opt: {
-        ok -> part = it
-
-        -> _
-    }
+    part = part-opt ?? ''
     result.push(part)
     out = result
 }
@@ -3251,13 +3096,7 @@ str.lines = () (out []str) {
                     }
                 }
             }
-            part-o = .slice-bytes(start, end).to-str()
-            part str = ''
-            part-o: {
-                ok -> part = it
-
-                -> _
-            }
+            part = .slice-bytes(start, end).to-str() ?? ''
             result.push(part)
             {
                 start ?= i + 1
@@ -3279,13 +3118,7 @@ str.lines = () (out []str) {
         }
     }
     start < .len-bytes() -> {
-        part-o = .slice-bytes(start, .len-bytes()).to-str()
-        part str = ''
-        part-o: {
-            ok -> part = it
-
-            -> _
-        }
+        part = .slice-bytes(start, .len-bytes()).to-str() ?? ''
         result.push(part)
     }
     out = result

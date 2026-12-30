@@ -128,11 +128,7 @@ parser.byte-at = (i i64) (c i64) {
     c = 0
     i < 0 -> return
     i >= .n -> return
-    c = .src.byte(i): {
-        ok -> it
-
-        -> 0
-    }
+    c = .src.byte(i) ?? 0
 }
 
 ; 當前字節
@@ -464,11 +460,7 @@ parser.anchor-id = (name str) (idx i64) {
     i <- [0..total): {
         nm = str-at(.anchor-names, i)
         nm.eq-full(name) -> {
-            idx = .anchor-ids[i]: {
-                ok -> it
-
-                -> _
-            }
+            idx = .anchor-ids[i] ?? idx
             return
         }
     }
@@ -491,11 +483,7 @@ str-at = (a []str, i i64) (out str) {
     out = ''
     i < 0 -> return
     i >= a.len() -> return
-    a-i = a[i]: {
-        ok -> it
-
-        -> ''
-    }
+    a-i = a[i] ?? ''
 
     out = out - a-i
 }
@@ -836,11 +824,7 @@ scan-number = (t str) (kind i64, ival i64, fval f64) {
                 -> _
             }
             i < n -> {
-                s = t.byte(i): {
-                    ok -> it
-
-                    -> 0
-                }
+                s = t.byte(i) ?? 0
 
                 s == 45 || s == 43 -> {
                     {
@@ -984,32 +968,14 @@ tag-name = (tag str) (name str) {
 
         #{overflow=wrap}
         n >= 3 -> {
-            name-opt = name.slice-bytes(2, n - 1).to-str()
-            name = ''
-            name-opt: {
-                ok -> name = it
-
-                -> _
-            }
+            name = name.slice-bytes(2, n - 1).to-str() ?? ''
         }
     }
     name.starts-with('!!') -> {
-        name-opt = name.slice-bytes(2, name.len-bytes()).to-str()
-        name = ''
-        name-opt: {
-            ok -> name = it
-
-            -> _
-        }
+        name = name.slice-bytes(2, name.len-bytes()).to-str() ?? ''
     }
     name.starts-with('tag:yaml.org,2002:') -> {
-        name-opt = name.slice-bytes(18, name.len-bytes()).to-str()
-        name = ''
-        name-opt: {
-            ok -> name = it
-
-            -> _
-        }
+        name = name.slice-bytes(18, name.len-bytes()).to-str() ?? ''
     }
 }
 
@@ -1129,11 +1095,7 @@ unescape-double = (body str) (out ?str) {
                         #{overflow=wrap}
                         cp ?= cp * 16 + d
                     }
-                    i = j: {
-                        ok -> it
-
-                        -> 0
-                    }
+                    i = j ?? 0
                     ucp1 char = cp
                     acc = acc - ucp1.to-str()
                     continue
@@ -1161,11 +1123,7 @@ unescape-double = (body str) (out ?str) {
                         #{overflow=wrap}
                         cp ?= cp * 16 + d
                     }
-                    i = j: {
-                        ok -> it
-
-                        -> 0
-                    }
+                    i = j ?? 0
                     ucp2 char = cp
                     acc = acc - ucp2.to-str()
                     continue
@@ -1193,11 +1151,7 @@ unescape-double = (body str) (out ?str) {
                         #{overflow=wrap}
                         cp ?= cp * 16 + d
                     }
-                    i = j: {
-                        ok -> it
-
-                        -> 0
-                    }
+                    i = j ?? 0
                     ucp3 char = cp
                     acc = acc - ucp3.to-str()
                     continue
@@ -1264,13 +1218,7 @@ parser.read-token = () (self, out str) {
         c == 44 || c == 91 || c == 93 || c == 123 || c == 125 -> break
         .advance()
     }
-    out-opt = .src.slice-bytes(start, .pos).to-str()
-    out = ''
-    out-opt: {
-        ok -> out = it
-
-        -> _
-    }
+    out = .src.slice-bytes(start, .pos).to-str() ?? ''
 }
 
 ; 讀取一個標簽（!!name / !name / !<verbatim> / !）
@@ -1290,13 +1238,7 @@ parser.read-tag = () (self, out str) {
             }
             .advance()
         }
-        out-opt = .src.slice-bytes(start, .pos).to-str()
-        out str = ''
-        out-opt: {
-            ok -> out = it
-
-            -> _
-        }
+        out = .src.slice-bytes(start, .pos).to-str() ?? ''
         return
     }
     .advance()
@@ -1307,12 +1249,7 @@ parser.read-tag = () (self, out str) {
         .advance()
     }
     out-opt = .src.slice-bytes(start, .pos).to-str()
-    out = ''
-    out-opt: {
-        ok -> out = it
-
-        -> _
-    }
+    out = out-opt ?? ''
 }
 
 ; 解析節點前綴的锚點與標簽（順序任意）
@@ -1602,13 +1539,7 @@ parser.read-line-content = () (self, out str) {
         }
         .advance()
     }
-    raw-opt = .src.slice-bytes(start, .pos).to-str()
-    raw = ''
-    raw-opt: {
-        ok -> raw = it
-
-        -> _
-    }
+    raw = .src.slice-bytes(start, .pos).to-str() ?? ''
     out = raw.trim()
     .skip-to-eol()
 }
@@ -1656,13 +1587,7 @@ parser.parse-plain = (cont-min i64, key-mode bool, flow bool) (self, idx i64) {
         }
         .advance()
     }
-    raw-opt = .src.slice-bytes(start, .pos).to-str()
-    raw = ''
-    raw-opt: {
-        ok -> raw = it
-
-        -> _
-    }
+    raw = .src.slice-bytes(start, .pos).to-str() ?? ''
     text = raw.trim()
 
     key-mode || flow -> {
@@ -1965,13 +1890,7 @@ parser.parse-block-scalar = (cont-min i64) (self, idx i64) {
 
         #{overflow=wrap}
         from = ls + content-ind
-        part-opt = .src.slice-bytes(from, le).to-str()
-        part str = ''
-        part-opt: {
-            ok -> part = it
-
-            -> _
-        }
+        part = .src.slice-bytes(from, le).to-str() ?? ''
         lines.push(part)
         .pos = le
         .newline()
@@ -2009,12 +1928,7 @@ parser.parse-block-scalar = (cont-min i64) (self, idx i64) {
 
             #{overflow=wrap}
             content-opt = content.slice-bytes(0, content.len-bytes() - 1).to-str()
-            content str = ''
-            content-opt: {
-                ok -> content = it
-
-                -> _
-            }
+            content = content-opt ?? ''
         }
     }
     style == YAML-STYLE-FOLDED -> {
@@ -2445,19 +2359,11 @@ parser.merge-into = (keys []i64, vals []i64, src i64) (ok-keys []i64, ok-vals []
     ok-vals = with-len(0)
     base = keys.len()
     b <- [0..base): {
-        key-item = keys[b]: {
-            ok -> it
-
-            -> 0
-        }
+        key-item = keys[b] ?? 0
 
         ok-keys.push(key-item)
 
-        value-item = vals[b]: {
-            ok -> it
-
-            -> 0
-        }
+        value-item = vals[b] ?? 0
 
         ok-vals.push(value-item)
     }
@@ -2852,11 +2758,7 @@ yaml.parse-all = (source str) (out ?yaml) {
         ; root 已在上方宣告為純量（`root = -1`），無法就地捕獲越界 option
         ; （`x = v[i]` 只在首次宣告時推斷為 `?elem`），故顯式標註越界語義。
         ; `roots.len() > 0` 已保證索引 0 合法，此預設值不可達。
-        root = roots[0]: {
-            ok -> it
-
-            -> 0
-        }
+        root = roots[0] ?? 0
     }
     doc = yaml{
         node-pool: pool{
@@ -2880,13 +2782,7 @@ yaml.strip-bom = (s str) (out str) {
         b1 = s.byte(1)
         b2 = s.byte(2)
         b0 == 239 && b1 == 187 && b2 == 191 -> {
-            out-opt = s.slice-bytes(3, s.len-bytes()).to-str()
-            out str = ''
-            out-opt: {
-                ok -> out = it
-
-                -> _
-            }
+            out = s.slice-bytes(3, s.len-bytes()).to-str() ?? ''
         }
     }
 }
@@ -4004,13 +3900,7 @@ emit = (npool pool, idx i64, indent i64, depth i64) (out str) {
                             }
                             inner = emit(npool, k, cut, d)
                             inner.len-bytes() > 0 -> {
-                                rest-opt = inner.slice-bytes(cut, inner.len-bytes()).to-str()
-                                rest str = ''
-                                rest-opt: {
-                                    ok -> rest = it
-
-                                    -> _
-                                }
+                                rest = inner.slice-bytes(cut, inner.len-bytes()).to-str() ?? ''
                                 out = out - ' ' - rest
                             }
                             inner.len-bytes() == 0 -> {

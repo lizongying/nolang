@@ -84,13 +84,7 @@ syntax-bad = oe.contains('expected ') || oe.contains('redefinition of') || oe.co
 runner.is-true(! syntax-bad, 'slice6: opt -passes=verify clean (caller + callee linked, no undefined value)')
 print('pkg-ll-call opt rc=' - ocode.to-str() - (ocode == 0 && ! syntax-bad ? ' (clean: caller + callee linked)' : ' (FAILED)'))
 oe.len-bytes() > 0 -> {
-    part-opt = oe.slice-bytes(0, 240).to-str()
-    part str = ''
-    part-opt: {
-        ok -> part = it
-
-        -> _
-    }
+    part = oe.slice-bytes(0, 240).to-str() ?? ''
     print('pkg-ll-call opt stderr (first 240 chars): ' - part)
 }
 

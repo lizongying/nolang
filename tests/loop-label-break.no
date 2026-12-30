@@ -19,11 +19,7 @@ inc = (x i64) (out i64) {
 
     #{overflow=wrap}
     y = x + 1
-    out = y: {
-        ok -> it
-
-        -> x
-    }
+    out = y ?? x
 }
 
 ; 1) break #1：內層的 break 必須直接跳出外層

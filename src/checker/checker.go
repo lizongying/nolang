@@ -3605,7 +3605,6 @@ func ValidateRedundantTypeAnnotationWithExtern(program *parser.Program, ext Exte
 		mergeExternStructFields(validationStructFields, ext.StructFields)
 		defer func() { validationStructFields = nil }()
 	}
-	var results []ValidateResult
 	// Build funcTypes for inferExprType。先放跨模組簽名，下面本檔宣告直接
 	// 覆蓋同名鍵，維持「本地優先」。
 	validationFuncTypes = make(map[string]string)
@@ -3624,11 +3623,7 @@ func ValidateRedundantTypeAnnotationWithExtern(program *parser.Program, ext Exte
 			}
 		}
 	}
-	varTypes := make(map[string]string)
-	for _, stmt := range program.Statements {
-		results = append(results, checkRedundantTypeInStmt(program.Sem, stmt, program.Sem.SourceFileOf(stmt), varTypes)...)
-	}
-	return results
+	return validateRedundantTypeWalk(program)
 }
 
 // isFixedArrayAnnotation 判斷型別標註是否為定長陣列 [N]T / [?]T（可被 ?、&、* 包裝）。
@@ -3781,10 +3776,6 @@ func isMapLiteralValue(e parser.Expression) bool {
 	return ok
 }
 
-// checkRedundantTypeInStmt 遞迴掃描語句樹中的冗餘型別標註。file 由外層頂層語句逐層
-// 傳入（合併模式只有頂層語句被 SetSourceFile 標記，巢狀語句的 SourceFile 為空），
-// 節點若確有自身 SourceFile 則覆蓋——否則 tcpoxtfd 的行號是相對於來源檔的，
-// RunAllLints 的行號範圍回退歸因會把 std 的提示對到被 vet 的主檔頭上。
 // producesOptionIndex 報告 e 是否為「統一 option 規則下恆產生 option」的索引讀取。
 //
 // D6：整數 `+ - * / %` 之外，**索引讀取**（容器切片 / 定長陣列 / vec / str / txt）
@@ -3837,127 +3828,6 @@ func isFieldAccessValue(e parser.Expression) bool {
 	}
 }
 
-func checkRedundantTypeInStmt(sem *parser.SemanticContext, stmt parser.Statement, file string, varTypes map[string]string) []ValidateResult {
-	if stmt == nil {
-		return nil
-	}
-	if f := sem.SourceFileOf(stmt); f != "" {
-		file = f
-	}
-	switch s := stmt.(type) {
-	case *parser.LetStatement:
-		var results []ValidateResult
-		if s.Type != nil && !isInferredType(s.Type) && s.Value != nil && s.Name != nil {
-			annotatedType := s.Type.String()
-			// 定長陣列標註決定表示形式（固定棧陣列 vs 堆切片），刪掉會改語意：不報冗餘。
-			// map 字面量同理：沒了 `[K]V` 標註，`{ 'k': v }` 會被當成 block 解析。
-			// 欄位讀取右值同理：標註是下游 `i + N` 是否產生 `?T` 的開關（見
-			// isFieldAccessValue），刪掉會把 yaml.parse 改成死循環。
-			if !isFixedArrayAnnotation(s.Type) && !isMapLiteralValue(s.Value) &&
-				!isFieldAccessValue(s.Value) && !annotationPinsUnionResult(s.Value, varTypes, annotatedType) {
-				inferredType := inferExprType(s.Value, varTypes, validationFuncTypes, "")
-				if inferredType == "" {
-					// 單檔解析（預設 `no fmt` / 單檔 vet）沒有合併 std 模組：跨模組
-					// 呼叫如 `bigint.from-i64(2)` 在 inferExprType 的 funcTypes 裡查不到，
-					// 回傳 ""，標註型別便永遠比不過推斷型別 ⇒ tcpoxtfd 不報、
-					// `no fmt` 也就不會移除 `two bigint = ...` 的 bigint。
-					// 改問烤進二進位的 std 簽名表（redundant_std_call.go），
-					// 讓單檔路徑與 package-context vet 的口徑一致。
-					inferredType = redundancyValueTypeForLet(s.Value, varTypes)
-				}
-				// D1：有號整數 `+ - * / %` 的結果恆為 `?T`，因此寫在目標上的 plain `T`
-				// 標註**不是**冗餘 —— 2026-10-14 起它甚至是**錯誤**（D1 嚴格模式：
-				// 見本檔 upgradeOptionArithTargetType）。少了這一條，D1 遷移時
-				// 「補上 i64」與「刪掉多餘的 i64」兩條提示會互相打架，
-				// `#{overflow=wrap} p i64 = pos + 1` 會被要求改成 `p = pos + 1`
-				// —— 而後者才是唯一合法的形狀（接著用两段式 match 解包，見 optionUnwrapRecipe）。
-				//
-				// 判準沿用 ValidateUnhandledOverflow 的 isDirectOverflowValue
-				// （同一套運算元型別推斷），避免兩處口徑漂移。
-				optionProducing := !ty.IsOptionRaw(annotatedType) &&
-					(isDirectOverflowValue(s.Value, varTypes, "") || producesOptionIndex(s.Value))
-				if !optionProducing && inferredType != "" && inferredType == annotatedType {
-					results = append(results, ValidateResult{
-						TraceID: "tcpoxtfd",
-						File:    file,
-						Line:    s.Type.Pos().Line,
-						Column:  s.Type.Pos().Column,
-						Message: i18n.T("tcpoxtfd", "type annotation '%s' can be omitted (inferred from value)", annotatedType),
-					})
-				}
-			}
-			// Register the variable for subsequent checks
-			varTypes[s.Name.Value] = annotatedType
-		} else if (s.Type == nil || isInferredType(s.Type)) && s.Name != nil && s.Value != nil {
-			// 未標註 let（無真實使用者標註）：補登記推斷型別，使後續依賴該變數型別的
-			// 冗餘判定在單檔管道（no fmt / no vet 單檔，跳過 lowering）也能對齊合併管道。
-			if s.Type != nil && isInferredType(s.Type) {
-				// parser 對「字面量右值」的裸宣告（如 `k = 80`）會附上推斷型別節點
-				// （typeNil=false 但 inferred=true），令上方首分支與 s.Type==nil 分支都落空 →
-				// k 從未登記 → `port i64 = HTTP-DEFAULT-PORT` 這類「標註 == 整數 const 引用」
-				// 單檔推不出。此處直接讀推斷節點型別登記（本 varTypes 僅 redundancy 局部使用，
-				// 不影響溢位 lint）。推斷不準時兩側不相等 → 不報冗餘（安全方向）。
-				if t := s.Type.String(); t != "" {
-					varTypes[s.Name.Value] = t
-				}
-			} else {
-				// s.Type == nil（右值是識別字 / 呼叫等無附上推斷型別者）：
-				// registerInferredNonIntLet 登記「確定非整數」型別（如 f64 別名）。
-				registerInferredNonIntLet(s, varTypes, validationFuncTypes)
-				// 純整數字面量（非十六進位）的未標註 let：型別無歧義地為 i64，登記它以令
-				// 單檔冗餘判定能解析 `port i64 = HTTP-DEFAULT-PORT` 這類「標註 == 常數字面量型別」。
-				// registerInferredNonIntLet 刻意跳過整數以維持溢位保守口徑（未知→有號），但
-				// 字面量本身無算術、無 option 溢出疑慮，且 i64 屬有號族 → 登記不削弱任何溢位
-				// 檢查（operandIntKind 對 i64 與對未知同判 "signed"）。十六進位字面量除外
-				// （推斷為 byte，刪標註會令下游 []byte 誤變 []i64）。
-				if lit, ok := s.Value.(*parser.IntegerLiteral); ok {
-					raw := lit.Token.Literal
-					isHex := len(raw) > 2 && raw[0] == '0' && (raw[1] == 'x' || raw[1] == 'X')
-					if !isHex && varTypes[s.Name.Value] == "" {
-						varTypes[s.Name.Value] = "i64"
-					}
-				}
-			}
-		}
-		return results
-	case *parser.FunctionDefinition:
-		if s.Body != nil {
-			localTypes := make(map[string]string)
-			for k, v := range varTypes {
-				localTypes[k] = v
-			}
-			for _, p := range s.Parameters {
-				if p.Type != nil {
-					localTypes[p.Name] = p.Type.String()
-				}
-			}
-			for _, r := range s.Results {
-				if r.Name != "" && r.Type != nil {
-					localTypes[r.Name] = r.Type.String()
-				}
-			}
-			var results []ValidateResult
-			for _, bs := range s.Body.Statements {
-				results = append(results, checkRedundantTypeInStmt(sem, bs, file, localTypes)...)
-			}
-			return results
-		}
-	case *parser.BlockStatement:
-		var results []ValidateResult
-		for _, bs := range s.Statements {
-			results = append(results, checkRedundantTypeInStmt(sem, bs, file, varTypes)...)
-		}
-		return results
-	case *parser.BlockMatchStatement:
-		// 塊 match 的主體 / 臂體與一般區塊同口徑下鑽。
-		var results []ValidateResult
-		for _, bs := range blockMatchChildStatements(s) {
-			results = append(results, checkRedundantTypeInStmt(sem, bs, file, varTypes)...)
-		}
-		return results
-	}
-	return nil
-}
 func ValidateDuplicateVars(program *parser.Program) []ValidateResult {
 	var results []ValidateResult
 	seen := make(map[string]struct{})

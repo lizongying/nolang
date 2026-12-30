@@ -106,11 +106,7 @@ test-intern-many = () {
     ; 每個鍵都要查得到，且 id == k+1
     ok-count = 0
     k <- [0..100): {
-        key = keys[k]: {
-            ok -> it
-
-            -> ''
-        }
+        key = keys[k] ?? ''
         id = intern.get(t, key)
 
         #{overflow=wrap}

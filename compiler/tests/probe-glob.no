@@ -20,11 +20,7 @@ h2m-cov-report = () (out str) {
     n = h2m-cov-buf.len()
     i = 0
     (i < n) {
-        e = h2m-cov-buf[i]: {
-            ok -> it
-
-            -> ''
-        }
+        e = h2m-cov-buf[i] ?? ''
         out = out - e - '\n'
 
         i = i + 1: {

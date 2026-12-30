@@ -43,26 +43,10 @@ t-octal = () {
     want = '3030303036343400303030303030303000303030303037373700303030303030303030313300'
     runner.str-eq(hx, want, 'write-octal：前導零填充 + 尾端 NUL（420/0/511/11）')
 
-    c7 = b.buf[7]: {
-        ok -> it
-
-        -> 255
-    }
-    c16 = b.buf[16]: {
-        ok -> it
-
-        -> 255
-    }
-    c25 = b.buf[25]: {
-        ok -> it
-
-        -> 255
-    }
-    c37 = b.buf[37]: {
-        ok -> it
-
-        -> 255
-    }
+    c7 = b.buf[7] ?? 255
+    c16 = b.buf[16] ?? 255
+    c25 = b.buf[25] ?? 255
+    c37 = b.buf[37] ?? 255
     runner.eq(c7, 0, 'write-octal：0+7 尾端補 NUL')
     runner.eq(c16, 0, 'write-octal：8+8 尾端補 NUL')
     runner.eq(c25, 0, 'write-octal：17+8 尾端補 NUL')
@@ -109,11 +93,7 @@ t-header = () {
     gap = h.slice(5, 100)
     gap-sum = 0
     i <- [0..95): {
-        c = gap[i]: {
-            ok -> it
-
-            -> 0
-        }
+        c = gap[i] ?? 0
         gap-sum = gap-sum + c: {
             ok -> it
 

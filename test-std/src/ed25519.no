@@ -150,11 +150,7 @@ t-tamper = () {
 ; b: 解出的位元組（失敗時為空）
 mkb = (h str) (b []byte) {
     opt = h.from-hex()
-    b = opt: {
-        ok -> it
-
-        -> b
-    }
+    b = opt ?? b
 }
 
 ; 全零 [32]byte
@@ -174,11 +170,7 @@ mk32 = (h str) (a [32]byte) {
     a = zero32()
     n = raw.len()
     i <- [0..n): {
-        v = raw[i]: {
-            ok -> it
-
-            -> 0
-        }
+        v = raw[i] ?? 0
 
         a[i]: {
             ok -> it = v
@@ -212,11 +204,7 @@ b2bytes = (b []byte) (v []i64) {
     n = b.len()
     n > 32 -> n = 32
     i <- [0..n): {
-        x = b[i]: {
-            ok -> it
-
-            -> 0
-        }
+        x = b[i] ?? 0
         v[i] = x
     }
 }
@@ -419,11 +407,7 @@ t-bad-s = () {
     ; 把 S（後 32 位元組）換成群階 L
     lv = mkb('edd3f55c1a631258d69cf7a2def9de1400000000000000000000000000000010')
     i <- [0..32): {
-        x = lv[i]: {
-            ok -> it
-
-            -> 0
-        }
+        x = lv[i] ?? 0
 
         #{overflow=wrap}
         bad[32 + i]: {

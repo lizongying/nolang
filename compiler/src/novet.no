@@ -31,11 +31,7 @@ NOVET-TRACE = 'jfo4w2df'
 ; [novet.inc](#novet.inc)
 inc = (a i64) (r i64) {
     t = a + 1
-    r = t: {
-        ok -> it
-
-        -> a
-    }
+    r = t ?? a
 }
 
 ; 整数自减
@@ -44,11 +40,7 @@ inc = (a i64) (r i64) {
 ; [novet.dec](#novet.dec)
 dec = (a i64) (r i64) {
     t = a - 1
-    r = t: {
-        ok -> it
-
-        -> a
-    }
+    r = t ?? a
 }
 
 ; 取字节值
@@ -85,14 +77,7 @@ bslice = (s str, a i64, b i64) (v str) {
     p = s.slice-bytes(a, b)
     p: {
         ok -> {
-            t = it.to-str()
-            t: {
-                ok -> v = it
-
-                nil -> _
-
-                err -> _
-            }
+            v = it.to-str() ?? v
         }
 
         nil -> _
@@ -246,29 +231,13 @@ sort = (items []str) (r str) {
     sorted []str = []
     i = 0
     (i < n) {
-        e = items[i]
-        cur = ''
-        e: {
-            ok -> cur = it
-
-            nil -> _
-
-            err -> _
-        }
+        cur = items[i] ?? ''
         ck = novet.sort-key(cur)
         pos = sorted.len()
         j = 0
         (j < sorted.len()) {
             pos == sorted.len() -> {
-                ej = sorted[j]
-                row = ''
-                ej: {
-                    ok -> row = it
-
-                    nil -> _
-
-                    err -> _
-                }
+                row = sorted[j] ?? ''
                 novet.str-gt(novet.sort-key(row), ck) -> pos = j
             }
             j = novet.inc(j)
@@ -276,30 +245,14 @@ sort = (items []str) (r str) {
         next []str = []
         k = 0
         (k < pos) {
-            t = sorted[k]
-            tv = ''
-            t: {
-                ok -> tv = it
-
-                nil -> _
-
-                err -> _
-            }
+            tv = sorted[k] ?? ''
             next.push(tv)
             k = novet.inc(k)
         }
         next.push(cur)
         k = pos
         (k < sorted.len()) {
-            t = sorted[k]
-            tv = ''
-            t: {
-                ok -> tv = it
-
-                nil -> _
-
-                err -> _
-            }
+            tv = sorted[k] ?? ''
             next.push(tv)
             k = novet.inc(k)
         }
@@ -318,15 +271,7 @@ join-lines = (items []str) (r str) {
     i = 0
     n = items.len()
     (i < n) {
-        e = items[i]
-        v = ''
-        e: {
-            ok -> v = it
-
-            nil -> _
-
-            err -> _
-        }
+        v = items[i] ?? ''
         i > 0 -> r = r - '\n'
         r = r - v
         i = novet.inc(i)
@@ -342,15 +287,7 @@ join-comma = (items []str) (r str) {
     i = 0
     n = items.len()
     (i < n) {
-        e = items[i]
-        v = ''
-        e: {
-            ok -> v = it
-
-            nil -> _
-
-            err -> _
-        }
+        v = items[i] ?? ''
         i > 0 -> r = r - ',\n'
         r = r - v
         i = novet.inc(i)
@@ -367,15 +304,7 @@ append-pack = (items []str, pack str) {
     i = 0
     n = rows.len()
     (i < n) {
-        e = rows[i]
-        row = ''
-        e: {
-            ok -> row = it
-
-            nil -> _
-
-            err -> _
-        }
+        row = rows[i] ?? ''
         items.push(row)
         i = novet.inc(i)
     }
@@ -406,15 +335,7 @@ attach-file = (inner str, file str, strict bool) (r str) {
     i = 0
     n = items.len()
     (i < n) {
-        e = items[i]
-        raw = ''
-        e: {
-            ok -> raw = it
-
-            nil -> _
-
-            err -> _
-        }
+        raw = items[i] ?? ''
         lev = novet.field(raw, 2).to-i64()
         strict && lev == 1 -> lev = 2
         ln = novet.field(raw, 0).to-i64()
@@ -715,15 +636,7 @@ vet-paths = (paths []str, strict bool) (r str) {
     i = 0
     n = paths.len()
     (i < n) {
-        e = paths[i]
-        path = ''
-        e: {
-            ok -> path = it
-
-            nil -> _
-
-            err -> _
-        }
+        path = paths[i] ?? ''
         fs.is-dir(path) -> {
             files []str = []
             hints []str = []
@@ -737,15 +650,7 @@ vet-paths = (paths []str, strict bool) (r str) {
             j = 0
             fn = files.len()
             (j < fn) {
-                fe = files[j]
-                fp = ''
-                fe: {
-                    ok -> fp = it
-
-                    nil -> _
-
-                    err -> _
-                }
+                fp = files[j] ?? ''
                 novet.append-pack(items, novet.path-diag(fp))
                 pending.push(fp)
                 j = novet.inc(j)
@@ -764,15 +669,7 @@ vet-paths = (paths []str, strict bool) (r str) {
     k = 0
     pn = pending.len()
     (k < pn) {
-        pe = pending[k]
-        pp = ''
-        pe: {
-            ok -> pp = it
-
-            nil -> _
-
-            err -> _
-        }
+        pp = pending[k] ?? ''
         fres = novet.file-diags(pp, strict, false)
         novet.bslice(fres, 0, 6) == 'FATAL|' -> {
             r = 'FATAL|' - novet.bslice(fres, 6, fres.len-bytes()) - '|' - novet.sort(items)
@@ -845,23 +742,9 @@ jqs = (s str) (out str) {
 
             b < 32 -> {
                 q = b / 16
-                hi = 0
-                q: {
-                    ok -> hi = it
-
-                    nil -> _
-
-                    err -> _
-                }
+                hi = q ?? 0
                 rem = b % 16
-                lo = 0
-                rem: {
-                    ok -> lo = it
-
-                    nil -> _
-
-                    err -> _
-                }
+                lo = rem ?? 0
                 out = out - '\\u00' - novet.hex-char(hi) - novet.hex-char(lo)
             }
 
@@ -885,15 +768,7 @@ counts = (pack str) (r str) {
     i = 0
     n = items.len()
     (i < n) {
-        e = items[i]
-        item = ''
-        e: {
-            ok -> item = it
-
-            nil -> _
-
-            err -> _
-        }
+        item = items[i] ?? ''
         lev = novet.field(item, 3).to-i64()
         lev == 2 -> nerr = novet.inc(nerr)
         lev == 1 -> nwarn = novet.inc(nwarn)
@@ -914,15 +789,7 @@ render-text = (pack str) (out str) {
     i = 0
     n = items.len()
     (i < n) {
-        e = items[i]
-        item = ''
-        e: {
-            ok -> item = it
-
-            nil -> _
-
-            err -> _
-        }
+        item = items[i] ?? ''
         file = novet.field(item, 0)
         line = novet.field(item, 1).to-i64()
         col = novet.field(item, 2).to-i64()
@@ -962,15 +829,7 @@ render-json = (pack str) (out str) {
     i = 0
     n = items.len()
     (i < n) {
-        e = items[i]
-        item = ''
-        e: {
-            ok -> item = it
-
-            nil -> _
-
-            err -> _
-        }
+        item = items[i] ?? ''
         file = novet.field(item, 0)
         line = novet.field(item, 1).to-i64()
         col = novet.field(item, 2).to-i64()
@@ -1025,15 +884,7 @@ run = (argv []str) (code i64) {
     i = 2
     n = argv.len()
     (i < n) {
-        e = argv[i]
-        a = ''
-        e: {
-            ok -> a = it
-
-            nil -> _
-
-            err -> _
-        }
+        a = argv[i] ?? ''
         {
             a == '--strict' || a == '-strict' -> strict = true
 

@@ -239,11 +239,7 @@ fse-table.build = (norm-count []i64, max-symbol i64, table-log i64) (self) {
             -> _
         }
 
-        nc = norm-count[i]: {
-            ok -> it
-
-            -> 0
-        }
+        nc = norm-count[i] ?? 0
 
         nc > 0 -> {
             {
@@ -262,11 +258,7 @@ fse-table.build = (norm-count []i64, max-symbol i64, table-log i64) (self) {
     position = 0
 
     i <- [0..max-symbol + 1): {
-        nc = norm-count[i]: {
-            ok -> it
-
-            -> 0
-        }
+        nc = norm-count[i] ?? 0
 
         nc > 0 -> {
             j <- [0..nc): {
@@ -294,11 +286,7 @@ fse-table.build = (norm-count []i64, max-symbol i64, table-log i64) (self) {
             -> _
         }
 
-        nc = norm-count[sym]: {
-            ok -> it
-
-            -> 0
-        }
+        nc = norm-count[sym] ?? 0
 
         {
             .nb-bits[i] ?= table-log - bits-for-count(nc)
@@ -339,11 +327,7 @@ bits-for-count = (count i64) (n i64) {
 
         #{overflow=wrap}
         nt = n + 1
-        n = nt: {
-            ok -> it
-
-            -> n
-        }
+        n = nt ?? n
     }
 }
 
@@ -358,11 +342,7 @@ fse-table.decode = (br zs-bit-reader, state i64) (sym i64, new-state i64) {
     new-state = 0
 
     ; 從當前狀態讀取符號
-    sym = .symbol[state]: {
-        ok -> it
-
-        -> _
-    }
+    sym = .symbol[state] ?? sym
 
     ; 讀取額外位元
     nb = .nb-bits[state]: {
@@ -448,11 +428,7 @@ zs-huffman.build = (lengths []i64, max-symbol i64) (self) {
     }
 
     i <- [0..max-symbol + 1): {
-        l = lengths[i]: {
-            ok -> it
-
-            -> 0
-        }
+        l = lengths[i] ?? 0
 
         {
             c ?= .count[l]
@@ -506,11 +482,7 @@ zs-huffman.build = (lengths []i64, max-symbol i64) (self) {
     }
 
     i <- [0..max-symbol + 1): {
-        l = lengths[i]: {
-            ok -> it
-
-            -> 0
-        }
+        l = lengths[i] ?? 0
 
         l > 0 -> {
             {

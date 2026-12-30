@@ -136,17 +136,9 @@ t-sub-bytes = () {
     ]
     before = st.to-hex()
     st = aes.sub-bytes(16)
-    v0 = st[0]: {
-        ok -> it
-
-        -> 0
-    }
+    v0 = st[0] ?? 0
     runner.eq(v0.to-i64(), 0x63, 'sub-bytes(0) == 0x63 (S[0])')
-    v15 = st[15]: {
-        ok -> it
-
-        -> 0
-    }
+    v15 = st[15] ?? 0
     runner.eq(v15.to-i64(), 0x63, 'sub-bytes covers byte 15 too')
 
     st = aes.inv-sub-bytes(16)
@@ -164,29 +156,13 @@ t-shift-rows = () {
     st = aes.shift-rows()
 
     ; 第 0 行不动；第 1 行取旧的第 5 字节；第 2 行取旧的 10；第 3 行取旧的 15
-    v0 = st[0]: {
-        ok -> it
-
-        -> 255
-    }
+    v0 = st[0] ?? 255
     runner.eq(v0.to-i64(), 0, 'shift-rows: row0 stays')
-    v1 = st[1]: {
-        ok -> it
-
-        -> 255
-    }
+    v1 = st[1] ?? 255
     runner.eq(v1.to-i64(), 5, 'shift-rows: row1 shifts by 1')
-    v2 = st[2]: {
-        ok -> it
-
-        -> 255
-    }
+    v2 = st[2] ?? 255
     runner.eq(v2.to-i64(), 10, 'shift-rows: row2 shifts by 2')
-    v3 = st[3]: {
-        ok -> it
-
-        -> 255
-    }
+    v3 = st[3] ?? 255
     runner.eq(v3.to-i64(), 15, 'shift-rows: row3 shifts by 3')
 
     st = aes.inv-shift-rows()
@@ -217,25 +193,13 @@ t-mix-columns = () {
     ]
     before = st.to-hex()
     st = aes.mix-columns()
-    v0 = st[0]: {
-        ok -> it
-
-        -> 0
-    }
+    v0 = st[0] ?? 0
     runner.eq(v0.to-i64(), 0x8e, 'mix-columns col0[0] == 0x8e')
-    v3 = st[3]: {
-        ok -> it
-
-        -> 0
-    }
+    v3 = st[3] ?? 0
     runner.eq(v3.to-i64(), 0xbc, 'mix-columns col0[3] == 0xbc')
 
     ; 全零列必须保持全零（不是把别的列串进来）
-    z = st[4]: {
-        ok -> it
-
-        -> 255
-    }
+    z = st[4] ?? 255
     runner.eq(z.to-i64(), 0, 'mix-columns leaves zero column untouched')
 
     st = aes.inv-mix-columns()
@@ -254,17 +218,9 @@ t-add-round-key = () {
         0x0f, 0x0f, 0x0f, 0x0f, 0x0f, 0x0f, 0x0f, 0x0f,
     ]
     st = aes.add-round-key(rk)
-    v0 = st[0]: {
-        ok -> it
-
-        -> 0
-    }
+    v0 = st[0] ?? 0
     runner.eq(v0.to-i64(), 0x0e, 'add-round-key: 0x01 ^ 0x0f == 0x0e')
-    v1 = st[1]: {
-        ok -> it
-
-        -> 0
-    }
+    v1 = st[1] ?? 0
     runner.eq(v1.to-i64(), 0x0d, 'add-round-key: 0x02 ^ 0x0f == 0x0d')
 
     st2 []byte = [
@@ -278,17 +234,9 @@ t-add-round-key = () {
         0x99, 0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0xff, 0xaa,
     ]
     st2 = aes.add-round-key-at(rk2, 16)
-    a0 = st2[0]: {
-        ok -> it
-
-        -> 0
-    }
+    a0 = st2[0] ?? 0
     runner.eq(a0.to-i64(), 0x11, 'add-round-key-at reads from offset 16')
-    a15 = st2[15]: {
-        ok -> it
-
-        -> 0
-    }
+    a15 = st2[15] ?? 0
     runner.eq(a15.to-i64(), 0xaa, 'add-round-key-at last byte == rk[31] == 0xaa')
 }
 

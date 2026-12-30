@@ -24,6 +24,69 @@ func TestFormatRemovesRedundantAnnotations(t *testing.T) {
 	}
 }
 
+// TestFormatRemovesRedundantAnnotationInNestedBlocks 驗證表面 AST（fmt 走
+// SkipLowering，還原 *SurfaceMatch）下，條件臂 / 值 match 臂 / 塊 match 臂 /
+// 函式字面值 / 迴圈 / co / pr 區塊裡的冗餘標註都會被移除。
+func TestFormatRemovesRedundantAnnotationInNestedBlocks(t *testing.T) {
+	src := "f = (x i64) () {\n" +
+		"    true -> {\n" +
+		"        a1 str = ''\n" +
+		"    }\n" +
+		"    x: {\n" +
+		"        1 -> {\n" +
+		"            a2 str = ''\n" +
+		"        }\n" +
+		"\n" +
+		"        -> {\n" +
+		"        }\n" +
+		"    }\n" +
+		"    {\n" +
+		"        base = 'x'\n" +
+		"    }: {\n" +
+		"        -> {\n" +
+		"            a3 str = ''\n" +
+		"        }\n" +
+		"    }\n" +
+		"    lit = () {\n" +
+		"        a4 str = ''\n" +
+		"    }\n" +
+		"    awy {\n" +
+		"        co {\n" +
+		"            a5 str = ''\n" +
+		"        }\n" +
+		"        pr {\n" +
+		"            a6 str = ''\n" +
+		"        }\n" +
+		"    }\n" +
+		"    i <- [0..3): {\n" +
+		"        a7 str = ''\n" +
+		"    }\n" +
+		"}\n"
+	out, errs := Format(src, nfmt.ParseConfig{}, DefaultOptions(nfmt.LoopStylePrefix))
+	if len(errs) > 0 {
+		t.Fatalf("unexpected parse errors: %v", errs)
+	}
+	for _, name := range []string{"a1", "a2", "a3", "a4", "a5", "a6", "a7"} {
+		if strings.Contains(out, name+" str") || !strings.Contains(out, name+" = ''") {
+			t.Errorf("nested redundant annotation %s not removed:\n%s", name, out)
+		}
+	}
+}
+
+// TestFormatRemovesRedundantAnnotationInLoop 驗證迴圈體內的冗餘標註
+// 也會被移除（舊版冗余檢查未下鑽 *parser.ForStatement，
+// src/std/args.no 的 `arg str = ”` 因此被漏掉）。
+func TestFormatRemovesRedundantAnnotationInLoop(t *testing.T) {
+	src := "f = () () {\n    i <- [0..3): {\n        arg str = ''\n    }\n}\n"
+	out, errs := Format(src, nfmt.ParseConfig{}, DefaultOptions(nfmt.LoopStylePrefix))
+	if len(errs) > 0 {
+		t.Fatalf("unexpected parse errors: %v", errs)
+	}
+	if strings.Contains(out, "arg str") || !strings.Contains(out, "arg = ''") {
+		t.Fatalf("loop-body redundant annotation must be removed:\n%s", out)
+	}
+}
+
 // TestFormatHonoursLoopStyle 驗證 loopStyle 一路傳到渲染器（B1 的回歸點：
 // 過去主動改寫路徑硬編碼 prefix，`-loop-style=suffix` 靜默失效）。
 func TestFormatHonoursLoopStyle(t *testing.T) {

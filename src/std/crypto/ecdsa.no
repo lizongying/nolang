@@ -77,17 +77,9 @@ P256-B [32]byte = [
 ; [bn-cmp](#ecdsa.bn-cmp)
 bn-cmp = (a []byte, b []byte) (r i64) {
     i <- [31..0]: {
-        ai = a[i]: {
-            ok -> it
+        ai = a[i] ?? 0
 
-            -> 0
-        }
-
-        bi = b[i]: {
-            ok -> it
-
-            -> 0
-        }
+        bi = b[i] ?? 0
         {
             ai > bi -> {
                 r = 1
@@ -120,17 +112,9 @@ bn-add = (a []byte, b []byte) (sum [32]byte, carry i64) {
         ; 直接寫 `(a[i]) + (b[i]) + carry` 會得到 mod 256 的加和 ——
         ; 200 + 100 → 44，`carry = val >> 8` 恆為 0，整條 P-256 大數加法
         ; 因而不進位（ecdsa 公鑰/簽名/ECDH 全部失配，2026-11-04）。
-        av i64 = a[i]: {
-            ok -> it
+        av i64 = a[i] ?? 0
 
-            -> 0
-        }
-
-        bv i64 = b[i]: {
-            ok -> it
-
-            -> 0
-        }
+        bv i64 = b[i] ?? 0
 
         #{overflow=wrap}
         val = av + bv + carry
@@ -153,17 +137,9 @@ bn-sub = (a []byte, b []byte) (diff [32]byte, borrow i64) {
 
         ; 同 bn-add：左運算元是 byte 時結果恆為 byte（mod 256 回繞），
         ; `val < 0` 永遠不成立、borrow 恆為 0。先讀成 i64 才有負值可比。
-        av i64 = a[i]: {
-            ok -> it
+        av i64 = a[i] ?? 0
 
-            -> 0
-        }
-
-        bv i64 = b[i]: {
-            ok -> it
-
-            -> 0
-        }
+        bv i64 = b[i] ?? 0
 
         #{overflow=wrap}
         val = av - bv - borrow
@@ -267,17 +243,9 @@ bn-mulmod = (a []byte, b []byte, m []byte) (out [32]byte) {
 
             ; byte 是回繞型別（見 bn-add 註解）：最左操作數先讀成 i64，
             ; 否則 `a[i] * b[j]` 只算到 mod 256，加法也帶不出進位。
-            pv i64 = product[idx]: {
-                ok -> it
+            pv i64 = product[idx] ?? 0
 
-                -> 0
-            }
-
-            av i64 = a[i]: {
-                ok -> it
-
-                -> 0
-            }
+            av i64 = a[i] ?? 0
 
             b-j i64 = b[j]: {
                 ok -> it
@@ -300,11 +268,7 @@ bn-mulmod = (a []byte, b []byte, m []byte) (out [32]byte) {
         #{overflow=wrap}
         idx = i + 32
         (idx < 64 && carry != 0) {
-            pv2 i64 = product[idx]: {
-                ok -> it
-
-                -> 0
-            }
+            pv2 i64 = product[idx] ?? 0
 
             {
 
@@ -422,11 +386,7 @@ bn-mulmod = (a []byte, b []byte, m []byte) (out [32]byte) {
             prod [33]byte
             carry = 0
             i <- [0..32): {
-                mi = m[i]: {
-                    ok -> it
-
-                    -> 0
-                }
+                mi = m[i] ?? 0
 
                 #{overflow=wrap}
                 t = (hi) * (mi) + carry
@@ -451,18 +411,10 @@ bn-mulmod = (a []byte, b []byte, m []byte) (out [32]byte) {
                 #{overflow=wrap}
                 idx = pos + i
                 (idx < 64) -> {
-                    pi = prod[i]: {
-                        ok -> it
-
-                        -> 0
-                    }
+                    pi = prod[i] ?? 0
 
                     ; byte 回繞：最左操作數先讀成 i64，否則 `val < 0` 永不成立
-                    wv i64 = work[idx]: {
-                        ok -> it
-
-                        -> 0
-                    }
+                    wv i64 = work[idx] ?? 0
 
                     {
 
@@ -530,11 +482,7 @@ bn-mulmod = (a []byte, b []byte, m []byte) (out [32]byte) {
                         -> 0
                     }
 
-                    mj = m[j]: {
-                        ok -> it
-
-                        -> 0
-                    }
+                    mj = m[j] ?? 0
                     {
                         wj > mj -> break
 
@@ -552,11 +500,7 @@ bn-mulmod = (a []byte, b []byte, m []byte) (out [32]byte) {
                     #{overflow=wrap}
                     idx = pos + j
 
-                    wv i64 = work[idx]: {
-                        ok -> it
-
-                        -> 0
-                    }
+                    wv i64 = work[idx] ?? 0
 
                     m-j = m[j]: {
                         ok -> it
@@ -601,11 +545,7 @@ bn-mulmod = (a []byte, b []byte, m []byte) (out [32]byte) {
                         -> _
                     }
                     (idx < 64) {
-                        wv i64 = work[idx]: {
-                            ok -> it
-
-                            -> 0
-                        }
+                        wv i64 = work[idx] ?? 0
 
                         {
 
@@ -772,11 +712,7 @@ bn-addmod = (a []byte, b []byte, m []byte) (out [32]byte) {
                 }
             }
 
-            mi = m[i]: {
-                ok -> it
-
-                -> 0
-            }
+            mi = m[i] ?? 0
             {
                 wi > mi -> break
 
@@ -796,11 +732,7 @@ bn-addmod = (a []byte, b []byte, m []byte) (out [32]byte) {
                 idx = shift-byte + i
                 {
                     idx < 64 -> {
-                        av i64 = acc[idx]: {
-                            ok -> it
-
-                            -> 0
-                        }
+                        av i64 = acc[idx] ?? 0
 
                         m-i i64 = m[i]: {
                             ok -> it
@@ -840,11 +772,7 @@ bn-addmod = (a []byte, b []byte, m []byte) (out [32]byte) {
 
                     -> {
                         borrow != 0 -> {
-                            av i64 = acc[idx]: {
-                                ok -> it
-
-                                -> 0
-                            }
+                            av i64 = acc[idx] ?? 0
 
                             {
 
@@ -896,11 +824,7 @@ bn-addmod = (a []byte, b []byte, m []byte) (out [32]byte) {
                     -> _
                 }
                 (idx < 64) {
-                    av i64 = acc[idx]: {
-                        ok -> it
-
-                        -> 0
-                    }
+                    av i64 = acc[idx] ?? 0
 
                     {
 
@@ -1685,11 +1609,7 @@ ecdh-p256 = (priv [32]byte, peer [65]byte) (shared []byte) {
     ; R 轉為未壓縮編碼（無窮遠點/無效點時首位元組不為 04）
     enc [65]byte
     enc = ec-point-to-bytes(r)
-    enc-tag = enc[0]: {
-        ok -> it
-
-        -> 0
-    }
+    enc-tag = enc[0] ?? 0
 
     enc-tag != 4 -> return
 
@@ -1813,11 +1733,7 @@ ecdsa-sign = (priv [32]byte, msg []byte) (sig [64]byte) {
 
     ; 確保 k 在 [1, n-1] 範圍內
     k = bn-mod(k, P256-N)
-    k-first = k[0]: {
-        ok -> it
-
-        -> 0
-    }
+    k-first = k[0] ?? 0
 
     k-first == 0 -> {
         all-zero = 1

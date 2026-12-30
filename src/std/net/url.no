@@ -139,21 +139,13 @@ url-parse = (url-str str) (u url-info) {
     }
 
     ; 剩餘部分為 authority (host[:port] 或 user:pass@host:port)
-    authority = url-str.slice(pos, n): {
-        ok -> it
-
-        -> ''
-    }
+    authority = url-str.slice(pos, n) ?? ''
 
     ; 解析 user:pass@
     at-pos = authority.index('@')
 
     at-pos >= 0 -> {
-        userinfo = authority.slice(0, at-pos): {
-            ok -> it
-
-            -> ''
-        }
+        userinfo = authority.slice(0, at-pos) ?? ''
 
         #{overflow=wrap}
         authority = authority.slice(at-pos + 1, authority.len-bytes()): {
@@ -199,11 +191,7 @@ url-parse = (url-str str) (u url-info) {
 
                 -> 0
             }
-            port-str = authority.slice(ofs, authority.len-bytes()): {
-                ok -> it
-
-                -> ''
-            }
+            port-str = authority.slice(ofs, authority.len-bytes()) ?? ''
             p = 0
             valid = true
             i <- [0..port-str.len-bytes()): {
@@ -249,20 +237,12 @@ url-info.get-query = (key str) (val ?str) {
         next-amp = q.index-from('&', pos)
         pair-end = next-amp
         pair-end < 0 -> pair-end = q.len-bytes()
-        pair = q.slice(pos, pair-end): {
-            ok -> it
-
-            -> ''
-        }
+        pair = q.slice(pos, pair-end) ?? ''
         eq-pos = pair.index('=')
 
         {
             eq-pos >= 0 -> {
-                k = pair.slice(0, eq-pos): {
-                    ok -> it
-
-                    -> ''
-                }
+                k = pair.slice(0, eq-pos) ?? ''
 
                 #{overflow=wrap}
                 v = pair.slice(eq-pos + 1, pair.len-bytes()): {
@@ -310,19 +290,11 @@ url-info.set-query = (key str, value str) (self) {
         next-amp = q.index-from('&', pos)
         pair-end = next-amp
         pair-end < 0 -> pair-end = q.len-bytes()
-        pair = q.slice(pos, pair-end): {
-            ok -> it
-
-            -> ''
-        }
+        pair = q.slice(pos, pair-end) ?? ''
         eq-pos = pair.index('=')
 
         eq-pos >= 0 -> {
-            k = pair.slice(0, eq-pos): {
-                ok -> it
-
-                -> ''
-            }
+            k = pair.slice(0, eq-pos) ?? ''
             k == key -> {
                 pair = key - '=' - value
                 found = true
@@ -504,11 +476,7 @@ url-encode = (s str) (out str) {
             }
         }
     }
-    out = out-b.slice(0, on).to-str(): {
-        ok -> it
-
-        nil || err -> ''
-    }
+    out = out-b.slice(0, on).to-str() ?? ''
 }
 
 ; URL 編碼（元件模式，也編碼 / 和 ?）
@@ -594,11 +562,7 @@ url-encode-component = (s str) (out str) {
             }
         }
     }
-    out = out-b.slice(0, on).to-str(): {
-        ok -> it
-
-        nil || err -> ''
-    }
+    out = out-b.slice(0, on).to-str() ?? ''
 }
 
 ; URL 解碼（百分號解碼）
@@ -775,11 +739,7 @@ url-decode = (s str) (out str) {
             -> _
         }
     }
-    out = out-b.slice(0, on).to-str(): {
-        ok -> it
-
-        nil || err -> ''
-    }
+    out = out-b.slice(0, on).to-str() ?? ''
 }
 
 ; 查詢字串建構
@@ -794,19 +754,11 @@ url-decode = (s str) (out str) {
 url-build-query = (keys [16]str, values [16]str, count i64) (out str) {
     out = ''
     i <- [0..count): {
-        k str = keys[i]: {
-            ok -> it
-
-            -> ''
-        }
+        k str = keys[i] ?? ''
 
         enc-k = url-encode(k)
 
-        vv str = values[i]: {
-            ok -> it
-
-            -> ''
-        }
+        vv str = values[i] ?? ''
 
         enc-v = url-encode(vv)
 
@@ -912,11 +864,7 @@ url-parse-basic-auth = (header str) (user str, password str) {
     ; 檢查 'Basic ' 前綴
     prefix = 'Basic '
     header.starts-with(prefix) == false -> return
-    b64 = header.slice(prefix.len-bytes(), header.len-bytes()): {
-        ok -> it
-
-        -> ''
-    }
+    b64 = header.slice(prefix.len-bytes(), header.len-bytes()) ?? ''
     raw []byte
     dec = base64.decode(b64, base64.BASE64-STD)
     dec: {

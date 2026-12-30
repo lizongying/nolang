@@ -334,11 +334,7 @@ linked-list {
         ; 插入中間：定位到 pos 的節點
         idx = l.head
         i <- [0..pos): {
-            idx = l.next[idx]: {
-                ok -> it
-
-                -> -1
-            }
+            idx = l.next[idx] ?? -1
         }
 
         ; 分配新節點
@@ -444,11 +440,7 @@ linked-list {
         ; 移除中間：定位到 pos 的節點
         idx = l.head
         i <- [0..pos): {
-            idx = l.next[idx]: {
-                ok -> it
-
-                -> -1
-            }
+            idx = l.next[idx] ?? -1
         }
         val = .[idx]
 
@@ -489,11 +481,7 @@ linked-list {
     }
     idx = l.head
     i <- [0..pos): {
-        idx = l.next[idx]: {
-            ok -> it
-
-            -> -1
-        }
+        idx = l.next[idx] ?? -1
     }
     val = .[idx]
 }
@@ -509,11 +497,7 @@ linked-list {
     pos < 0 || pos >= l.size -> return
     idx = l.head
     i <- [0..pos): {
-        idx = l.next[idx]: {
-            ok -> it
-
-            -> -1
-        }
+        idx = l.next[idx] ?? -1
     }
     .[idx] = val
     ok = true
@@ -536,11 +520,7 @@ linked-list {
             return
         }
 
-        idx = l.next[idx]: {
-            ok -> it
-
-            -> -1
-        }
+        idx = l.next[idx] ?? -1
     }
 }
 
@@ -552,11 +532,7 @@ linked-list {
     {
         idx = l.head
         (idx >= 0) {
-            nx = l.next[idx]: {
-                ok -> it
-
-                -> -1
-            }
+            nx = l.next[idx] ?? -1
 
             l.next[idx] ?= l.prev[idx]
 
@@ -580,11 +556,7 @@ linked-list {
     {
         idx = l.head
         (idx >= 0) {
-            nx = l.next[idx]: {
-                ok -> it
-
-                -> -1
-            }
+            nx = l.next[idx] ?? -1
 
             l.next[idx] ?= l.free-head
             l.free-head = idx

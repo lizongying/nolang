@@ -94,13 +94,7 @@ entry-key = (e entry) (s str) {
             -> 0
         }
     }
-    s-opt = sb.to-str()
-    s = ''
-    s-opt: {
-        ok -> s = it
-
-        -> _
-    }
+    s = sb.to-str() ?? ''
 }
 
 ; 讀取原始 TOML value。
@@ -119,13 +113,7 @@ entry-value = (e entry) (s str) {
             -> 0
         }
     }
-    s-opt = sb.to-str()
-    s = ''
-    s-opt: {
-        ok -> s = it
-
-        -> _
-    }
+    s = sb.to-str() ?? ''
 }
 
 ; 比較 entry key 與字串。
@@ -181,13 +169,7 @@ table-name = (t table) (s str) {
             -> 0
         }
     }
-    s-opt = sb.to-str()
-    s = ''
-    s-opt: {
-        ok -> s = it
-
-        -> _
-    }
+    s = sb.to-str() ?? ''
 }
 
 ; 讀取 array-of-tables 名稱。
@@ -206,13 +188,7 @@ array-name = (t array-table) (s str) {
             -> 0
         }
     }
-    s-opt = sb.to-str()
-    s = ''
-    s-opt: {
-        ok -> s = it
-
-        -> _
-    }
+    s = sb.to-str() ?? ''
 }
 
 ; 比較固定緩衝區中的表格名稱。
@@ -414,13 +390,7 @@ strip-comment = (s str) (out str) {
             -> _
         }
     }
-    raw-opt = s.slice-bytes(0, end).to-str()
-    raw = ''
-    raw-opt: {
-        ok -> raw = it
-
-        -> _
-    }
+    raw = s.slice-bytes(0, end).to-str() ?? ''
     out = raw.trim()
 }
 
@@ -471,12 +441,7 @@ unquote = (raw str) (value ?str) {
 
         #{overflow=wrap}
         value-opt = s.slice-bytes(1, n - 1).to-str()
-        value str = ''
-        value-opt: {
-            ok -> value = it
-
-            -> _
-        }
+        value = value-opt ?? ''
         return
     }
 
@@ -524,12 +489,7 @@ unquote = (raw str) (value ?str) {
         i ?= i + 1
     }
     value-opt = v-b.slice(0, j).to-str()
-    value = ''
-    value-opt: {
-        ok -> value = it
-
-        -> _
-    }
+    value = value-opt ?? ''
 }
 
 ; 判斷值是否已閉合；用於多行陣列、inline table、multiline string。
@@ -774,13 +734,7 @@ resolve-section = (doc toml, name str) (resolved str) {
                 blen = base.len-bytes()
                 name.len-bytes() > blen -> {
                     name.byte(blen) == 46 -> {
-                        suffix-opt = name.slice-bytes(blen, name.len-bytes()).to-str()
-                        suffix str = ''
-                        suffix-opt: {
-                            ok -> suffix = it
-
-                            -> _
-                        }
+                        suffix = name.slice-bytes(blen, name.len-bytes()).to-str() ?? ''
 
                         resolved = base - '[' - a.index.to-str() - ']' - suffix
                         return
@@ -897,13 +851,7 @@ toml.parse = (s str) (result ?toml) {
                 result = err('toml parse error at line ' - line-no.to-str())
                 return
             }
-            raw-opt = line.slice-bytes(start-pos, end-pos).to-str()
-            raw str = ''
-            raw-opt: {
-                ok -> raw = it
-
-                -> _
-            }
+            raw = line.slice-bytes(start-pos, end-pos).to-str() ?? ''
             raw-section = raw.trim()
 
             ; ⚠️ err 臂要 return，只能用语句 match：`?=` 块的臂是独立帧，
@@ -960,12 +908,7 @@ toml.parse = (s str) (result ?toml) {
             return
         }
         raw-opt = line.slice-bytes(0, eq).to-str()
-        raw str = ''
-        raw-opt: {
-            ok -> raw = it
-
-            -> _
-        }
+        raw = raw-opt ?? ''
         raw-key = raw.trim()
         normalized-key = normalize-key(raw-key)
         key = ''
@@ -980,12 +923,7 @@ toml.parse = (s str) (result ?toml) {
 
         section.len-bytes() > 0 -> key = section - '.' - key
         raw-opt = line.slice-bytes(eq + 1, line.len-bytes()).to-str()
-        raw = ''
-        raw-opt: {
-            ok -> raw = it
-
-            -> _
-        }
+        raw = raw-opt ?? ''
         raw-value = raw.trim()
         raw-value.len-bytes() == 0 -> {
             result = err('toml parse error at line ' - line-no.to-str())
@@ -1092,22 +1030,11 @@ stringify = (doc toml) (out str) {
             lb >= 0 -> {
                 rb = key.index(']')
                 rb > lb -> {
-                    prefix-opt = key.slice-bytes(0, lb).to-str()
-                    prefix str = ''
-                    prefix-opt: {
-                        ok -> prefix = it
-
-                        -> _
-                    }
+                    prefix = key.slice-bytes(0, lb).to-str() ?? ''
 
                     #{overflow=wrap}
                     array-id-opt = key.slice-bytes(0, rb + 1).to-str()
-                    array-id str = ''
-                    array-id-opt: {
-                        ok -> array-id = it
-
-                        -> _
-                    }
+                    array-id = array-id-opt ?? ''
                     array-id.eq-full(last-array) == false -> {
                         out.len-bytes() > 0 -> out = out - '\n'
 
@@ -1121,12 +1048,7 @@ stringify = (doc toml) (out str) {
 
                         #{overflow=wrap}
                         local-key-opt = key.slice-bytes(local-start + 1, key.len-bytes()).to-str()
-                        local-key str = ''
-                        local-key-opt: {
-                            ok -> local-key = it
-
-                            -> _
-                        }
+                        local-key = local-key-opt ?? ''
 
                         out = out - local-key - ' = ' - value
                     }

@@ -63,11 +63,7 @@ ck-name-msg = (nm str) (r str) {
     all-caps-ok = 1
     k = 0
     (k < n) {
-        c = nm.byte(k): {
-            ok -> it
-
-            -> 0
-        }
+        c = nm.byte(k) ?? 0
         c >= 65 && c <= 90 -> has-up = 1
         c >= 48 && c <= 57 -> {
         }
@@ -106,11 +102,7 @@ ck-name-valid = (nm str) (r i64) {
     n <= 0 -> return
     k = 0
     (k < n) {
-        c = nm.byte(k): {
-            ok -> it
-
-            -> 0
-        }
+        c = nm.byte(k) ?? 0
         k == 0 && c >= 48 && c <= 57 -> r = 0
         c != 45 && (c < 97 || c > 122) && (c < 48 || c > 57) -> r = 0
 
@@ -130,27 +122,15 @@ ck-kebab = (nm str) (r str) {
     lastb = 0
     k = 0
     (k < n) {
-        c = nm.byte(k): {
-            ok -> it
-
-            -> 0
-        }
+        c = nm.byte(k) ?? 0
         prev = 32
         k > 0 -> {
-            pv = nm.byte(k - 1): {
-                ok -> it
-
-                -> 32
-            }
+            pv = nm.byte(k - 1) ?? 32
             prev = pv
         }
         nxt = 32
         k + 1 < n -> {
-            nv = nm.byte(k + 1): {
-                ok -> it
-
-                -> 32
-            }
+            nv = nm.byte(k + 1) ?? 32
             nxt = nv
         }
         is-up = 0
@@ -315,11 +295,7 @@ ps-vec-has-str2 = (xs []str, v str) (r i64) {
     r = 0
     j = 0
     (j < xs.len()) {
-        x = xs[j]: {
-            ok -> it
-
-            -> ''
-        }
+        x = xs[j] ?? ''
         x.eq-full(v) -> r = 1
 
         j = ix.inc(j)
@@ -334,12 +310,7 @@ ck-decode-pos = (t ast, sv i64) (r i64) {
     r = 0
     sv > 0 -> {
         s = ast.str-at(t, sv)
-        v = s.to-i64()
-        v: {
-            ok -> r = it
-
-            -> _
-        }
+        r = s.to-i64() ?? r
     }
 }
 
@@ -356,13 +327,7 @@ ck-push-inparmut = (out []str, pk i64, fname str, pnm str, kind str) {
 
 
 ck-str-int = (s str) (r i64) {
-    r = 0
-    v = s.to-i64()
-    v: {
-        ok -> r = it
-
-        -> _
-    }
+    r = s.to-i64() ?? 0
 }
 
 ; ── dscdcall: discarded call result (HINT) ─────────────────────────────
@@ -438,11 +403,7 @@ ck-map-put = (names []str, types []str, nm str, ty str) {
     hit = 0
     j = 0
     (j < names.len()) {
-        x = names[j]: {
-            ok -> it
-
-            -> ''
-        }
+        x = names[j] ?? ''
         x.eq-full(nm) -> {
             hit = 1
             types[j]: {
@@ -464,17 +425,9 @@ ck-map-get = (names []str, types []str, nm str) (ty str) {
     ty = ''
     j = 0
     (j < names.len()) {
-        x = names[j]: {
-            ok -> it
-
-            -> ''
-        }
+        x = names[j] ?? ''
         x.eq-full(nm) -> {
-            ty = types[j]: {
-                ok -> it
-
-                -> ''
-            }
+            ty = types[j] ?? ''
         }
 
         j = ix.inc(j)
@@ -489,11 +442,7 @@ ck-csv-count = (s str) (r i64) {
     r = 1
     j = 0
     (j < n) {
-        c = s.byte(j): {
-            ok -> it
-
-            -> 0
-        }
+        c = s.byte(j) ?? 0
         c == 44 -> r = ix.inc(r)
 
         j = ix.inc(j)
@@ -508,20 +457,11 @@ ck-csv-first = (s str) (r str) {
     e = 0
     go = 1
     (go == 1 && e < n) {
-        c = s.byte(e): {
-            ok -> it
-
-            -> 0
-        }
+        c = s.byte(e) ?? 0
         c == 44 -> go = 0
         c != 44 -> e = ix.inc(e)
     }
-    v = s.slice-bytes(0, e).to-str()
-    v: {
-        ok -> r = it
-
-        -> _
-    }
+    r = s.slice-bytes(0, e).to-str() ?? r
 }
 
 ; result count / first result type for a callee key (dot or bare).
@@ -648,11 +588,7 @@ ck-pos-add-key = (pos i64, n i64) (r i64) {
         rp = lnn * 16777216
         #{overflow=wrap}
         rp = rp + c
-        rv = rp: {
-            ok -> it
-
-            -> pos
-        }
+        rv = rp ?? pos
         r = rv
     }
 }
@@ -717,11 +653,7 @@ ck-dc-collect = (t ast, sig ck-sig, node i64, names []str, types []str) {
 ck-str-at2 = (xs []str, i i64) (r str) {
     r = ''
     i >= 0 && i < xs.len() -> {
-        r = xs[i]: {
-            ok -> it
-
-            -> ''
-        }
+        r = xs[i] ?? ''
     }
 }
 
@@ -743,21 +675,11 @@ ck-csv-split = (s str, out []str) {
     (j <= n) {
         c = 0
         j < n -> {
-            cv = s.byte(j): {
-                ok -> it
-
-                -> 0
-            }
+            cv = s.byte(j) ?? 0
             c = cv
         }
         c == 44 || j == n -> {
-            seg = s.slice-bytes(st, j).to-str()
-            v = ''
-            seg: {
-                ok -> v = it
-
-                -> _
-            }
+            v = s.slice-bytes(st, j).to-str() ?? ''
             out.push(v)
             st = ix.inc(j)
         }
@@ -1216,12 +1138,7 @@ ck-int-lit = (t ast, node i64) (r i64, ok i64) {
         d = ast.nd-at(t, node)
         d.kind == asp.K-INTEGER-LITERAL -> {
             s = ast.str-at(t, d.s0)
-            v = s.to-i64()
-            v: {
-                ok -> r = it
-
-                -> _
-            }
+            r = s.to-i64() ?? r
             ok = 1
         }
         d.kind == asp.K-PREFIX-EXPRESSION -> {
@@ -1564,25 +1481,13 @@ ck-match-body-at = (t ast, d nd, j i64) (r i64) {
     r = 0
     #{overflow=wrap}
     q1 = 14 * j
-    v1 = q1: {
-        ok -> it
-
-        -> 0
-    }
+    v1 = q1 ?? 0
     #{overflow=wrap}
     q2 = d.hbase + v1
-    v2 = q2: {
-        ok -> it
-
-        -> 0
-    }
+    v2 = q2 ?? 0
     #{overflow=wrap}
     q3 = v2 + 11
-    v3 = q3: {
-        ok -> it
-
-        -> 0
-    }
+    v3 = q3 ?? 0
     r = ast.aux-at(t, v3)
 }
 
@@ -1705,7 +1610,7 @@ ck-flt-stmt = (t ast, node i64, names []str, types []str, out []str) {
                     ck = ast.kind-at(t, c)
                     istype = 0
                     ck == asp.K-NAMED-TYPE || ck == asp.K-SLICE-TYPE || ck == asp.K-ARRAY-TYPE || ck == asp.K-MAP-TYPE || ck == asp.K-NULLABLE-TYPE || ck == asp.K-CHAN-TYPE -> istype = 1
-                    istype == 0 && ck != asp.K-CALL-EXPRESSION -> ck-flt-expr(t, c, names, types, mode, out)
+                    istype == 0 && ck != asp.K-CALL-EXPRESSION && ck != asp.K-BLOCK-STATEMENT -> ck-flt-expr(t, c, names, types, mode, out)
                 }
 
                 j = ix.inc(j)
@@ -2353,12 +2258,7 @@ check = (t ast, path str) (packed str) {
                 p9 = 0
                 sv9 > 0 -> {
                     ps9 = ast.str-at(t, sv9)
-                    pq9 = ps9.to-i64()
-                    pq9: {
-                        ok -> p9 = it
-
-                        -> _
-                    }
+                    p9 = ps9.to-i64() ?? p9
                 }
                 ifl > 0 && p9 > 0 -> out.push((p9 / 16777216).to-str() - '|' - (p9 % 16777216).to-str() - '|2|nolang-lint|2dhoris2|' - msg9)
             }
@@ -2456,13 +2356,7 @@ check = (t ast, path str) (packed str) {
     cur-module = ''
     pos = path.rindex('/std/')
     pos >= 0 -> {
-        rel-op = path.slice-bytes(pos + 5, path.len-bytes()).to-str()
-        rel str = ''
-        rel-op: {
-            ok -> rel = it
-
-            -> _
-        }
+        rel = path.slice-bytes(pos + 5, path.len-bytes()).to-str() ?? ''
         f = rel.split('/')
         f0 = ''
         f.len() > 0 -> {
@@ -2470,15 +2364,7 @@ check = (t ast, path str) (packed str) {
         }
         dot = f0.index('.no')
         dot > 0 -> {
-            v_f0 = f0.slice-bytes(0, dot).to-str()
-            f0 = ''
-            v_f0: {
-                ok -> f0 = it
-
-                err -> f0 = ''
-
-                nil -> f0 = ''
-            }
+            f0 = f0.slice-bytes(0, dot).to-str() ?? ''
         }
         ck-sig-bsearch(sig.mok, f0) >= 0 -> {
             cur-module = f0
@@ -2528,24 +2414,8 @@ check = (t ast, path str) (packed str) {
                     own = ''
                     v != '@' -> {
                         amp = v.index('&')
-                        v_own = v.slice-bytes(0, amp).to-str()
-                        own = ''
-                        v_own: {
-                            ok -> own = it
-
-                            err -> own = ''
-
-                            nil -> own = ''
-                        }
-                        v_bo = v.slice-bytes(amp + 1, v.len-bytes()).to-str()
-                        bo = ''
-                        v_bo: {
-                            ok -> bo = it
-
-                            err -> bo = ''
-
-                            nil -> bo = ''
-                        }
+                        own = v.slice-bytes(0, amp).to-str() ?? ''
+                        bo = v.slice-bytes(amp + 1, v.len-bytes()).to-str() ?? ''
 
                         ; 自模块裸调放行（正主 arm⑦ checker.go:8270：owner==curModule 整臂 return）
                         bo != '' && bo == cur-module -> {
@@ -2649,15 +2519,7 @@ check = (t ast, path str) (packed str) {
                         fname = ast.str-at(t, gd.s0)
                         dotp = fname.index('.')
                         dotp > 0 -> {
-                            rn-op = fname.slice-bytes(0, dotp)
-                            rn = ''
-                            rn-op: {
-                                ok -> rn = it
-
-                                err -> rn = ''
-
-                                nil -> rn = ''
-                            }
+                            rn = fname.slice-bytes(0, dotp).to-str() ?? ''
 
                             ck-gsurf-has(t, gsurf, rn) == 1 -> skip2 = 1
                         }
@@ -2675,11 +2537,7 @@ check = (t ast, path str) (packed str) {
                     cvs2 = ck-str-at(lc2, k9)
                     pk9 = 0
                     o9 = cvs2.to-i64()
-                    pk9 = o9: {
-                        ok -> it
-
-                        -> 0
-                    }
+                    pk9 = o9 ?? 0
                     pk9 > 0 -> {
                         nm10 = ast.str-at(t, ck-i64-at(lv2, k9))
 
@@ -2808,11 +2666,7 @@ ck-tv-scan = (t ast, n i64) (r i64) {
     {
         dk == asp.K-NAMED-TYPE -> {
             nm = ast.str-at(t, d.s0)
-            b0 = nm.byte(0): {
-                ok -> it
-
-                -> 0
-            }
+            b0 = nm.byte(0) ?? 0
 
             nm.len-bytes() == 1 && b0 >= 97 && b0 <= 122 -> r = 1
         }
@@ -2827,11 +2681,7 @@ ck-tv-scan = (t ast, n i64) (r i64) {
                 sd = ast.nd-at(t, sz)
                 sd.kind == asp.K-IDENTIFIER -> {
                     nm2 = ast.str-at(t, sd.s0)
-                    b2 = nm2.byte(0): {
-                        ok -> it
-
-                        -> 0
-                    }
+                    b2 = nm2.byte(0) ?? 0
 
                     nm2.len-bytes() == 1 && b2 >= 97 && b2 <= 122 -> r = 1
                 }
@@ -2898,11 +2748,7 @@ ck-fmt-close = (s str, open i64) (e i64) {
 ck-slice-str = (s str, a i64, b i64) (r str) {
     r = ''
     o9 = s.slice-bytes(a, b).to-str()
-    r = o9: {
-        ok -> it
-
-        -> ''
-    }
+    r = o9 ?? ''
 }
 
 ; ck-ident-start / ck-ident-tail：鏡 isValidIdentifier（ASCII 子集；語料皆 ASCII）。
@@ -3232,11 +3078,7 @@ ck-allcaps = (nm str) (r i64) {
 ck-byte-at = (s str, i i64) (r i64) {
     r = 0
     o = s.byte(i)
-    x = o: {
-        ok -> it
-
-        -> -1
-    }
+    x = o ?? -1
     x >= 0 -> {
         r = x
     }
@@ -3269,11 +3111,7 @@ ck-char-cls = (c i64) (r i64) {
 ck-str-at = (v []str, i i64) (r str) {
     r = ''
     o = v[i]
-    x = o: {
-        ok -> it
-
-        -> ''
-    }
+    x = o ?? ''
     x != '' -> {
         r = x
     }
@@ -3286,11 +3124,7 @@ ck-str-at = (v []str, i i64) (r str) {
 ck-i64-at = (v []i64, i i64) (r i64) {
     r = -1
     o = v[i]
-    x = o: {
-        ok -> it
-
-        -> -1
-    }
+    x = o ?? -1
     x != nil -> {
         r = x
     }

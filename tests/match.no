@@ -419,11 +419,7 @@ pw-const = (i i64) (res i64) {
 
         -> _
     }
-    res = a[1]: {
-        ok -> it
-
-        -> _
-    }
+    res = a[1] ?? res
 }
 
 ; 值 match RHS（內層越界 → 0）：這是 D11 修復的目標形狀。
@@ -438,11 +434,7 @@ pw-value-match = (i i64) (res i64) {
 
         -> _
     }
-    res = a[1]: {
-        ok -> it
-
-        -> _
-    }
+    res = a[1] ?? res
 }
 
 ; 值 match RHS（內層在界內 → 30）：確認讀值正確，不是恆寫 0。
@@ -457,11 +449,7 @@ pw-value-match-hit = (i i64) (res i64) {
 
         -> _
     }
-    res = a[1]: {
-        ok -> it
-
-        -> _
-    }
+    res = a[1] ?? res
 }
 
 check('place-write constant', pw-const(1), 0)

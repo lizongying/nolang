@@ -56,11 +56,7 @@ hx32 = (a [32]byte) (s str) {
 ; b: 解出的位元組
 mkb = (h str) (b []byte) {
     opt = h.from-hex()
-    b = opt: {
-        ok -> it
-
-        -> b
-    }
+    b = opt ?? b
 }
 
 ; 讀 []i64 的第 i 個元素（越界回 -999999 以便在斷言中暴露）
@@ -68,11 +64,7 @@ mkb = (h str) (b []byte) {
 ; i: 索引
 ; x: limb 值
 limb = (v []i64, i i64) (x i64) {
-    x = v[i]: {
-        ok -> it
-
-        -> -999999
-    }
+    x = v[i] ?? -999999
 }
 
 ; 8 個 32-bit 大端字 → 32 位元組 hex（供 sha256 類回傳值比較）
@@ -82,11 +74,7 @@ w8hex = (h0 i64, h1 i64, h2 i64, h3 i64, h4 i64, h5 i64, h6 i64, h7 i64) (s str)
     buf []byte = with-len(32)
     ws [8]i64 = [h0, h1, h2, h3, h4, h5, h6, h7]
     wi <- [0..8): {
-        w = ws[wi]: {
-            ok -> it
-
-            -> 0
-        }
+        w = ws[wi] ?? 0
 
         #{overflow=wrap}
         base = wi * 4
@@ -526,11 +514,7 @@ t-chain = () {
     ; DER 篡改：改動 TBS 一個位元組後簽章必須失敗
     broken []byte = with-cap(leaf.len())
     i <- [0..leaf.len()): {
-        v = leaf[i]: {
-            ok -> it
-
-            -> 0
-        }
+        v = leaf[i] ?? 0
         broken.push(v)
     }
     old-byte = x509.x509-byte-or(broken, 100, 0)

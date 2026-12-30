@@ -328,11 +328,7 @@ parse-name = (data []byte, offset i64) (name str, next-pos i64) {
             break
         }
 
-        len-byte = data[pos]: {
-            ok -> it
-
-            -> 0
-        }
+        len-byte = data[pos] ?? 0
 
         len-byte == 0 -> {
             {
@@ -453,16 +449,8 @@ parse-name = (data []byte, offset i64) (name str, next-pos i64) {
     ; Convert buffer to string and trim to actual length.
     ; buf 已是 DNS 名稱的原始 ASCII 位元組流，需 1:1 原樣拷貝，故用 to-str()
     ; （回傳 ?str，下面明確解包）；它不會把每個位元組當碼點重新 UTF-8 編碼。
-    name = buf.to-str(): {
-        ok -> it
-
-        nil || err -> ''
-    }
-    name = name.slice(0, buf-pos): {
-        ok -> it
-
-        -> ''
-    }
+    name = buf.to-str() ?? ''
+    name = name.slice(0, buf-pos) ?? ''
     {
         jumped -> next-pos = end-pos
 
@@ -487,41 +475,21 @@ parse-response = (data []byte) (ip ?str) {
         -> 0
     }
 
-    flags-lo = data[3]: {
-        ok -> it
-
-        -> 0
-    }
+    flags-lo = data[3] ?? 0
     rcode = flags-lo & 0x0f
     rcode != DNS-RCODE-NO-ERROR -> return
 
     ; QDCOUNT（問題數）：data[4..6] 大端
-    qdcount-high = data[4]: {
-        ok -> it
+    qdcount-high = data[4] ?? 0
 
-        -> 0
-    }
-
-    qdcount-low = data[5]: {
-        ok -> it
-
-        -> 0
-    }
+    qdcount-low = data[5] ?? 0
 
     qdcount = (qdcount-high << 8) | qdcount-low
 
     ; ANCOUNT（回答數）：data[6..8] 大端
-    ancount-high = data[6]: {
-        ok -> it
+    ancount-high = data[6] ?? 0
 
-        -> 0
-    }
-
-    ancount-low = data[7]: {
-        ok -> it
-
-        -> 0
-    }
+    ancount-low = data[7] ?? 0
 
     ancount = (ancount-high << 8) | ancount-low
     ancount == 0 -> return
@@ -547,11 +515,7 @@ parse-response = (data []byte) (ip ?str) {
         #{overflow=wrap}
         pos + 10 > data.len() -> return
 
-        type-high = data[pos]: {
-            ok -> it
-
-            -> 0
-        }
+        type-high = data[pos] ?? 0
 
         #{overflow=wrap}
         type-low = data[pos + 1]: {
@@ -574,11 +538,7 @@ parse-response = (data []byte) (ip ?str) {
         pos ?= pos + 4
 
         ; RDLENGTH (2 bytes)
-        rdlen-high = data[pos]: {
-            ok -> it
-
-            -> 0
-        }
+        rdlen-high = data[pos] ?? 0
 
         #{overflow=wrap}
         rdlen-low = data[pos + 1]: {
@@ -597,11 +557,7 @@ parse-response = (data []byte) (ip ?str) {
 
         ; A 記錄（4 bytes IPv4）
         rtype == DNS-TYPE-A && rdlength == 4 -> {
-            a = data[pos]: {
-                ok -> it
-
-                -> 0
-            }
+            a = data[pos] ?? 0
 
             #{overflow=wrap}
             b = data[pos + 1]: {
@@ -673,11 +629,7 @@ resolve-from = (server str, domain str) (ip ?str) {
     ; DNS 封包是二進位位元組流（transaction ID 可能 >= 0x80），必須 1:1 拷貝，
     ; to-str() 現在是 1:1 原樣拷貝，可安全用於二進位封包。
     tb1o = query.to-str()
-    tb1v = tb1o: {
-        ok -> it
-
-        nil || err -> ''
-    }
+    tb1v = tb1o ?? ''
     query-str = tb1v
     written = net.net-udp-sendto(fd, query-str, qlen, server, DNS-PORT)
     written < 0 -> {
@@ -744,11 +696,7 @@ resolve-all = (domain str) (ip ?str) {
     ; DNS 封包是二進位位元組流（transaction ID 可能 >= 0x80），必須 1:1 拷貝，
     ; to-str() 現在是 1:1 原樣拷貝，可安全用於二進位封包。
     tb2o = query.to-str()
-    tb2v = tb2o: {
-        ok -> it
-
-        nil || err -> ''
-    }
+    tb2v = tb2o ?? ''
     query-str = tb2v
     written = net.net-udp-sendto(fd, query-str, qlen, DNS-DEFAULT-SERVER, DNS-PORT)
     written < 0 -> {

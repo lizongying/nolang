@@ -46,14 +46,7 @@ bslice = (s str, a i64, b i64) (v str) {
     e = s.slice-bytes(a, b)
     e: {
         ok -> {
-            t = it.to-str()
-            t: {
-                ok -> v = it
-
-                nil -> _
-
-                err -> _
-            }
+            v = it.to-str() ?? v
         }
 
         nil -> _
@@ -272,14 +265,7 @@ get = (uri str) (text str) {
         e: {
             ok -> {
                 e == uri -> {
-                    t = DS.texts[i]
-                    t: {
-                        ok -> text = it
-
-                        nil -> _
-
-                        err -> _
-                    }
+                    text = DS.texts[i] ?? text
                     break
                 }
             }
@@ -416,15 +402,7 @@ slot-count = () (n i64) {
 ; uri
 ; [doc.uri-at](#doc.uri-at)
 uri-at = (i i64) (uri str) {
-    uri = ''
-    e = DS.uris[i]
-    e: {
-        ok -> uri = it
-
-        nil -> _
-
-        err -> _
-    }
+    uri = DS.uris[i] ?? ''
 }
 
 ; 第 i 个槽位的文本
@@ -432,13 +410,5 @@ uri-at = (i i64) (uri str) {
 ; text
 ; [doc.text-at](#doc.text-at)
 text-at = (i i64) (text str) {
-    text = ''
-    e = DS.texts[i]
-    e: {
-        ok -> text = it
-
-        nil -> _
-
-        err -> _
-    }
+    text = DS.texts[i] ?? ''
 }

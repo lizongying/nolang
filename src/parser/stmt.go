@@ -1757,6 +1757,15 @@ func (p *Parser) parseLetStatement() Statement {
 			// `x = opt ?? fallback` 的結果是裸 T；`x = opt ? fallback` 仍是 ?T。
 			// 这里必须登记 x 的型别：否则后续 `x + 1` 的 inferOptionArith 查不到
 			// x 的型别，退化成 plain 算术，再 `??` 就恒走兜底臂（slider 等）。
+			//
+			// 仅对**尚未有型别**的 LHS 登记（与 `*Identifier` / `*IndexExpression`
+			// 分支同口径）：给已有的 option 绑定（如 `val ?str` 结果参数）赋一个
+			// coalesce 结果 `val = opt ?? ''` 时，与 `val = opt: { ok -> it -> '' }`
+			// 一样，赋值目标仍是 `?str`——KLet 挂上裸 `str` 会让 MIR 的
+			// existingBindingType 把结果参数当新绑定，`return` 路径写回错值。
+			if existing, ok := p.funcVarType(p.curFuncName, stmt.Name.Value); ok && existing != "" {
+				break
+			}
 			lt := p.coalesceExprType(p.curFuncName, v.Left)
 			if v.Operator == "??" {
 				if ty.IsOptionRaw(lt) {

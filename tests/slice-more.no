@@ -7,11 +7,7 @@
 
 ; from slice-simple.no — 最小 str.slice 呼叫
 ssc-s = 'hello,world'
-ssc-val = ssc-s.slice(0, 5): {
-    ok -> it
-
-    -> ''
-}
+ssc-val = ssc-s.slice(0, 5) ?? ''
 
 print('slice: ' - ssc-val)
 

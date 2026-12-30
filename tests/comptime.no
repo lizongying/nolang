@@ -7,11 +7,7 @@
 square = (x i64) (r i64) {
     {
         r-opt = x * x
-        r-opt: {
-            ok -> r = it
-
-            ->
-        }
+        r = r-opt ?? r
     }
 }
 
@@ -22,11 +18,7 @@ square = (x i64) (r i64) {
 add = (a i64, b i64) (r i64) {
     {
         r-opt2 = a + b
-        r-opt2: {
-            ok -> r = it
-
-            ->
-        }
+        r = r-opt2 ?? r
     }
 }
 
@@ -45,11 +37,7 @@ propagate = () (r i64) {
     k = 10
     {
         r-opt3 = k * 2 + 1
-        r-opt3: {
-            ok -> r = it
-
-            ->
-        }
+        r = r-opt3 ?? r
     }
 }
 
@@ -93,11 +81,7 @@ point {
 point.dist = () (r i64) {
     {
         r-opt4 = .x * .x + .y * .y
-        r-opt4: {
-            ok -> r = it
-
-            ->
-        }
+        r = r-opt4 ?? r
     }
 }
 

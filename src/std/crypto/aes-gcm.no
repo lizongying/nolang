@@ -104,11 +104,7 @@ ghash-mul = (x [16]byte, h [16]byte) (out [16]byte) {
         }
 
         ; 判斷 v 的最低位元
-        top-byte = v[15]: {
-            ok -> it
-
-            -> 0
-        }
+        top-byte = v[15] ?? 0
 
         v-lsb = top-byte & 1
 
@@ -189,11 +185,7 @@ ghash-mul-tbl = (x [16]byte, tbl [256]byte) (out [16]byte) {
         gi = 31 - rev
         #{overflow=wrap}
         bi = gi / 2
-        xb = x[bi]: {
-            ok -> it
-
-            -> 0
-        }
+        xb = x[bi] ?? 0
         {
             #{overflow=wrap}
             gi % 2 == 0 -> nib = xb >> 4
@@ -250,11 +242,7 @@ ghash-mul-tbl = (x [16]byte, tbl [256]byte) (out [16]byte) {
 
         j <- [0..16): {
             {
-                zv = z[j]: {
-                    ok -> it
-
-                    -> 0
-                }
+                zv = z[j] ?? 0
                 tv = tbl[nib * 16 + j]: {
                     ok -> it
 
@@ -271,11 +259,7 @@ ghash-mul-tbl = (x [16]byte, tbl [256]byte) (out [16]byte) {
 
     i <- [0..16): {
         {
-            zv = z[i]: {
-                ok -> it
-
-                -> 0
-            }
+            zv = z[i] ?? 0
             out[i] ?= zv
         }: {
             err -> _
@@ -296,11 +280,7 @@ ghash-tbl-build = (h [16]byte) (tbl [256]byte) {
     hx3 [16]byte
     k <- [0..16): {
         {
-            hv = h[k]: {
-                ok -> it
-
-                -> 0
-            }
+            hv = h[k] ?? 0
             hx0[k] ?= hv
         }: {
             err -> _
@@ -329,16 +309,8 @@ ghash-tbl-build = (h [16]byte) (tbl [256]byte) {
         base = n ^ low
         j <- [0..16): {
             {
-                a = tbl[base * 16 + j]: {
-                    ok -> it
-
-                    -> 0
-                }
-                b = src[j]: {
-                    ok -> it
-
-                    -> 0
-                }
+                a = tbl[base * 16 + j] ?? 0
+                b = src[j] ?? 0
                 tbl[n * 16 + j] ?= a ^ b
             }: {
                 err -> _

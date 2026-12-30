@@ -117,11 +117,7 @@ txt.eq = (b txt) (eq bool) {
 txt.copy = () (dst txt) {
     n i64 = .len-bytes()
     i <- [0..n): {
-        cv = .byte(i): {
-            ok -> it
-
-            -> 0
-        }
+        cv = .byte(i) ?? 0
         dst._set-byte(i, cv)
     }
     dst.len = .len-bytes()
@@ -162,11 +158,7 @@ txt.to-str = () (out str) {
     ; （[]byte.to-str 是公開的 1:1 拷貝）。舊寫法直接往 str 上 _set-byte，
     ; 那是跨模組呼叫 str 的私有符號（8w3q93g2），2026-11-11 起一律拒絕。
     b = .to-bytes()
-    out = b.to-str(): {
-        ok -> it
-
-        nil || err -> ''
-    }
+    out = b.to-str() ?? ''
 }
 
 ; txt.pretty: 字面量風格的固定字符串，如 'a'（單引號）。
@@ -216,11 +208,7 @@ txt.from-str = (s str) (out txt) {
     n = s.len-bytes()
     n > 255 -> n = 255
     i <- [0..n): {
-        cv = s.byte(i): {
-            ok -> it
-
-            -> 0
-        }
+        cv = s.byte(i) ?? 0
         out._set-byte(i, cv)
     }
     out.len = n
@@ -336,11 +324,7 @@ txt.push = (c char) (self) {
     }
     en > room -> return
     i <- [0..en): {
-        cv = e.byte(i): {
-            ok -> it
-
-            -> 0
-        }
+        cv = e.byte(i) ?? 0
 
         #{overflow=wrap}
         ._set-byte(n + i, cv)
@@ -375,11 +359,7 @@ txt.push-str = (s str) (self) {
     }
     sn > remain -> sn = remain
     i <- [0..sn): {
-        cv = s.byte(i): {
-            ok -> it
-
-            -> 0
-        }
+        cv = s.byte(i) ?? 0
 
         #{overflow=wrap}
         ._set-byte(n + i, cv)
@@ -411,11 +391,7 @@ txt.push-txt = (t txt) (self) {
     }
     tn > remain -> tn = remain
     i <- [0..tn): {
-        cv = t.byte(i): {
-            ok -> it
-
-            -> 0
-        }
+        cv = t.byte(i) ?? 0
 
         #{overflow=wrap}
         ._set-byte(n + i, cv)
@@ -565,11 +541,7 @@ txt.at = (idx i64) (b ?byte) {
 ; clen: 該碼點 UTF-8 序列位元組長度（1~4）
 ; [decode-cp](#txt.decode-cp)
 txt.decode-cp = (i i64) (cp i64, clen i64) {
-    b = .byte(i): {
-        ok -> it
-
-        -> 0
-    }
+    b = .byte(i) ?? 0
     cp = b
     clen = 1
     {
@@ -579,11 +551,7 @@ txt.decode-cp = (i i64) (cp i64, clen i64) {
         }
 
         b < 0xe0 -> {
-            b1 = .byte(i + 1): {
-                ok -> it
-
-                -> 0
-            }
+            b1 = .byte(i + 1) ?? 0
             cp = ((b & 0x1f) << 6) | (b1 & 0x3f)
             clen = 2
         }
@@ -610,11 +578,7 @@ txt.decode-cp = (i i64) (cp i64, clen i64) {
 txt.to-upper = () (val txt) {
     n i64 = .len-bytes()
     i <- [0..n): {
-        c = .byte(i): {
-            ok -> it
-
-            -> 0
-        }
+        c = .byte(i) ?? 0
         {
             c >= 97 && c <= 122 -> {
 
@@ -637,11 +601,7 @@ txt.to-upper = () (val txt) {
 txt.to-lower = () (val txt) {
     n i64 = .len-bytes()
     i <- [0..n): {
-        c = .byte(i): {
-            ok -> it
-
-            -> 0
-        }
+        c = .byte(i) ?? 0
         {
             c >= 65 && c <= 90 -> {
 
@@ -732,11 +692,7 @@ txt.trim = () (val txt) {
     ; （wrap 語意下 err 臂不可達，fallback 取現值保持原行為）。
     #{overflow=wrap}
     m-v = end - start + 1
-    m = m-v: {
-        ok -> it
-
-        -> m
-    }
+    m = m-v ?? m
     m < 0 -> return
     i <- [0..m): {
 
@@ -890,11 +846,7 @@ txt.repeat = (times i64) (val txt) {
     i <- [0..times): {
         j <- [0..n): {
             pos < cap -> {
-                cv = .byte(j): {
-                    ok -> it
-
-                    -> 0
-                }
+                cv = .byte(j) ?? 0
                 val._set-byte(pos, cv)
 
                 {
@@ -1545,11 +1497,7 @@ txt.replace-char = (old-ch char, new-ch char) (val txt) {
                     ; 兩段式解包（wrap 語意下 err 臂不可達）。
                     #{overflow=wrap}
                     shift-v = (encw - 1 - enc) * 6
-                    shift = shift-v: {
-                        ok -> it
-
-                        -> shift
-                    }
+                    shift = shift-v ?? shift
                     bv = 0x80 | ((new-ch >> shift) & 0x3f)
                     enc == 0 -> {
                         bv = lead | (new-ch >> shift)
@@ -1651,11 +1599,7 @@ txt.replace-str = (old txt, new txt) (val txt) {
             match -> {
                 k <- [0..new-len): {
                     pos < cap -> {
-                        cv = new.byte(k): {
-                            ok -> it
-
-                            -> 0
-                        }
+                        cv = new.byte(k) ?? 0
                         val._set-byte(pos, cv)
                         {
                             pos ?= pos + 1
@@ -1673,11 +1617,7 @@ txt.replace-str = (old txt, new txt) (val txt) {
 
             -> {
                 pos < cap -> {
-                    cv = .byte(i): {
-                        ok -> it
-
-                        -> 0
-                    }
+                    cv = .byte(i) ?? 0
                     val._set-byte(pos, cv)
                     {
                         pos ?= pos + 1
@@ -1794,11 +1734,7 @@ txt.replace-n = (old txt, new txt, n i64) (val txt) {
         }
         j <- [0..s.len-bytes()): {
             pos < cap -> {
-                cv = s.byte(j): {
-                    ok -> it
-
-                    -> 0
-                }
+                cv = s.byte(j) ?? 0
                 val._set-byte(pos, cv)
                 {
                     pos ?= pos + 1
@@ -2245,11 +2181,7 @@ txt.to-bigint = () (out ?bigint) {
     ;    實測整段回 0）。str.to-bigint 早已這樣修，txt 這份漏了（2026-11-11 補）。
     started = 0
     (pos < n) {
-        bv = .byte(pos): {
-            ok -> it
-
-            -> 0
-        }
+        bv = .byte(pos) ?? 0
         d i64 = _txt-dig-val(bv)
         d < 0 -> break
         d >= radix -> break

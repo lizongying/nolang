@@ -31,11 +31,7 @@ echo = (s str) (r str) {
 
 ; 取首個 async
 first = (v []i64) (r i64) {
-    r = v[0]: {
-        ok -> it
-
-        -> 0
-    }
+    r = v[0] ?? 0
 }
 
 ; 純量乘二，驗證標量以值捕獲進協程
@@ -46,11 +42,7 @@ double = (n i64) (r i64) {
 
         #{overflow=wrap}
         r-opt = n * 2
-        r-opt: {
-            ok -> r = it
-
-            ->
-        }
+        r = r-opt ?? r
     }
 }
 

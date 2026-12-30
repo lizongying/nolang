@@ -206,11 +206,7 @@ summary = () (total i64) {
     ; 呼叫端 `total = runner.summary()` 便會撞上 optunuse。故先收成 option 再顯式解包。
     #{overflow=wrap}
     total-opt = COUNT-PASSED + COUNT-FAILED
-    total = total-opt: {
-        ok -> it
-
-        -> 0
-    }
+    total = total-opt ?? 0
     print('total:', total)
     {
         COUNT-FAILED == 0 -> print('ALL TESTS PASSED')
@@ -263,11 +259,7 @@ pass = (passed i64) (new-passed i64) {
 
         #{overflow=wrap}
         new-passed-opt = passed + 1
-        new-passed-opt: {
-            ok -> new-passed = it
-
-            ->
-        }
+        new-passed = new-passed-opt ?? new-passed
     }
 }
 
@@ -281,10 +273,6 @@ fail = (failed i64) (new-failed i64) {
 
         #{overflow=wrap}
         new-failed-opt = failed + 1
-        new-failed-opt: {
-            ok -> new-failed = it
-
-            ->
-        }
+        new-failed = new-failed-opt ?? new-failed
     }
 }

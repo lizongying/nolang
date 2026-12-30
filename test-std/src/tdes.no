@@ -77,11 +77,7 @@ t-dec = () {
 ; hex → []byte
 mkb = (h str) (b []byte) {
     opt = h.from-hex()
-    b = opt: {
-        ok -> it
-
-        -> b
-    }
+    b = opt ?? b
 }
 
 ; 長度 n 的全零 []byte
@@ -109,11 +105,7 @@ mk8 = (h str) (a [8]byte) {
     m = raw.len()
     m > 8 -> m = 8
     i <- [0..m): {
-        v = raw[i]: {
-            ok -> it
-
-            -> 0
-        }
+        v = raw[i] ?? 0
 
         a[i]: {
             ok -> it = v
@@ -136,11 +128,7 @@ mk24 = (h str) (a [24]byte) {
     m = raw.len()
     m > 24 -> m = 24
     i <- [0..m): {
-        v = raw[i]: {
-            ok -> it
-
-            -> 0
-        }
+        v = raw[i] ?? 0
 
         a[i]: {
             ok -> it = v

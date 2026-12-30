@@ -224,13 +224,7 @@ gen-mask-key = (seed i64) (key str) {
     b[1] = (seed >> 8) & 255
     b[2] = (seed >> 16) & 255
     b[3] = (seed >> 24) & 255
-    key-opt = b.to-str()
-    key = ''
-    key-opt: {
-        ok -> key = it
-
-        -> _
-    }
+    key = b.to-str() ?? ''
 }
 
 ; 產生 16-byte Sec-WebSocket-Key 並 base64 編碼
@@ -372,11 +366,7 @@ build-frame = (opcode i64, data str, mask bool, mask-key str) (frame str) {
 
                 #{overflow=wrap}
                 mk-idx = mk-start + i
-                mb = mask-key.byte(i): {
-                    ok -> it
-
-                    -> 0
-                }
+                mb = mask-key.byte(i) ?? 0
                 buf[mk-idx]: {
                     ok -> it = mb
 
@@ -389,16 +379,8 @@ build-frame = (opcode i64, data str, mask bool, mask-key str) (frame str) {
 
                 #{overflow=wrap}
                 mbi = i % 4
-                pb = data.byte(i): {
-                    ok -> it
-
-                    -> 0
-                }
-                mb = mask-key.byte(mbi): {
-                    ok -> it
-
-                    -> 0
-                }
+                pb = data.byte(i) ?? 0
+                mb = mask-key.byte(mbi) ?? 0
                 xb = pb ^ mb
 
                 #{overflow=wrap}
@@ -415,11 +397,7 @@ build-frame = (opcode i64, data str, mask bool, mask-key str) (frame str) {
 
             ; unmasked payload
             i <- [0..dlen): {
-                pb = data.byte(i): {
-                    ok -> it
-
-                    -> 0
-                }
+                pb = data.byte(i) ?? 0
 
                 #{overflow=wrap}
                 p-idx = header-len + i
@@ -432,13 +410,7 @@ build-frame = (opcode i64, data str, mask bool, mask-key str) (frame str) {
         }
     }
     buf.truncate(total)
-    frame-opt = buf.to-str()
-    frame = ''
-    frame-opt: {
-        ok -> frame = it
-
-        -> _
-    }
+    frame = buf.to-str() ?? ''
 }
 
 ; server 方法
@@ -522,48 +494,26 @@ server-conn.handshake = () (self) {
         tmp str = with-len(WS-RECV-SIZE)
         n = net.net-recv(.fd, tmp, WS-RECV-SIZE)
         n <= 0 -> return
-        part-opt = tmp.slice-bytes(0, n).to-str()
-        part str = ''
-        part-opt: {
-            ok -> part = it
-
-            -> _
-        }
+        part = tmp.slice-bytes(0, n).to-str() ?? ''
         raw = raw - part
 
         #{overflow=wrap}
         total = total + n
-        data = raw.slice(0, total): {
-            ok -> it
-
-            -> ''
-        }
+        data = raw.slice(0, total) ?? ''
         sep-pos = data.index(separator)
         sep-pos >= 0 -> break
     }
-    head = raw.slice(0, sep-pos): {
-        ok -> it
-
-        -> ''
-    }
+    head = raw.slice(0, sep-pos) ?? ''
 
     ; 解析請求行，驗證方法為 GET
     first-line-end = head.index(crlf)
     request-line = head
     first-line-end >= 0 -> {
-        request-line = head.slice(0, first-line-end): {
-            ok -> it
-
-            -> ''
-        }
+        request-line = head.slice(0, first-line-end) ?? ''
     }
     sp1 = request-line.index(' ')
     sp1 < 0 -> return
-    method = request-line.slice(0, sp1): {
-        ok -> it
-
-        -> ''
-    }
+    method = request-line.slice(0, sp1) ?? ''
 
     method != 'GET' -> {
         resp = 'HTTP/1.1 405 Method Not Allowed' - crlf
@@ -597,11 +547,7 @@ server-conn.handshake = () (self) {
     ;   這裡改成「切完再 trim」，不依賴那條語意，行為確定。
     val-end = head.index-from(crlf, val-start)
     val-end < 0 -> val-end = head.len-bytes()
-    client-key = head.slice(val-start, val-end): {
-        ok -> it
-
-        -> ''
-    }
+    client-key = head.slice(val-start, val-end) ?? ''
     client-key = client-key.trim()
 
     ; 驗證 Upgrade: websocket
@@ -622,11 +568,7 @@ server-conn.handshake = () (self) {
     ; 同上：切完再 trim，不在條件塊裡改寫游標
     up-val-end = head.index-from(crlf, up-val-start)
     up-val-end < 0 -> up-val-end = head.len-bytes()
-    up-val = head.slice(up-val-start, up-val-end): {
-        ok -> it
-
-        -> ''
-    }
+    up-val = head.slice(up-val-start, up-val-end) ?? ''
     up-val = up-val.trim()
     up-low = up-val.to-lower()
     up-low != 'websocket' -> return
@@ -651,11 +593,7 @@ server-conn.handshake = () (self) {
     #{overflow=wrap}
     body-start = sep-pos + separator.len-bytes()
     total > body-start -> {
-        remaining = raw.slice(body-start, total): {
-            ok -> it
-
-            -> ''
-        }
+        remaining = raw.slice(body-start, total) ?? ''
         {
 
             ; str 下標寫已禁用；整條深拷貝等價於逐 byte 複製
@@ -734,13 +672,7 @@ server-conn.send-close = (close-code i64, reason str) (self, ok bool) {
     code-b []byte = with-len-cap(2, 2)
     code-b[0] = (close-code >> 8) & 255
     code-b[1] = close-code & 255
-    part-opt = code-b.to-str()
-    part = ''
-    part-opt: {
-        ok -> part = it
-
-        -> _
-    }
+    part = code-b.to-str() ?? ''
     payload = part - reason
     ok = .send(WS-OP-CLOSE, payload)
 }
@@ -782,20 +714,8 @@ server-conn.recv = () (self, msg ?message) {
             }
 
             ; str 下標寫已禁用；從既有內容拼接新區塊（內容逐 byte 等價）
-            part-opt = .recv-buf.slice-bytes(0, .recv-buf-len).to-str()
-            part str = ''
-            part-opt: {
-                ok -> part = it
-
-                -> _
-            }
-            chunk-opt = tmp.slice-bytes(0, n).to-str()
-            chunk str = ''
-            chunk-opt: {
-                ok -> chunk = it
-
-                -> _
-            }
+            part = .recv-buf.slice-bytes(0, .recv-buf-len).to-str() ?? ''
+            chunk = tmp.slice-bytes(0, n).to-str() ?? ''
             .recv-buf = part - chunk
 
             #{overflow=wrap}
@@ -803,17 +723,9 @@ server-conn.recv = () (self, msg ?message) {
         }
 
         ; 2) 解析 header 前 2 bytes
-        b0 = .recv-buf.byte(0): {
-            ok -> it
+        b0 = .recv-buf.byte(0) ?? 0
 
-            -> 0
-        }
-
-        b1 = .recv-buf.byte(1): {
-            ok -> it
-
-            -> 0
-        }
+        b1 = .recv-buf.byte(1) ?? 0
         fin = (b0 & 128) != 0
         opcode = b0 & 15
         masked = (b1 & 128) != 0
@@ -846,20 +758,8 @@ server-conn.recv = () (self, msg ?message) {
             }
 
             ; str 下標寫已禁用；從既有內容拼接新區塊（內容逐 byte 等價）
-            part-opt = .recv-buf.slice-bytes(0, .recv-buf-len).to-str()
-            part str = ''
-            part-opt: {
-                ok -> part = it
-
-                -> _
-            }
-            chunk-opt = tmp2.slice-bytes(0, n).to-str()
-            chunk str = ''
-            chunk-opt: {
-                ok -> chunk = it
-
-                -> _
-            }
+            part = .recv-buf.slice-bytes(0, .recv-buf-len).to-str() ?? ''
+            chunk = tmp2.slice-bytes(0, n).to-str() ?? ''
             .recv-buf = part - chunk
 
             #{overflow=wrap}
@@ -897,20 +797,8 @@ server-conn.recv = () (self, msg ?message) {
             }
 
             ; str 下標寫已禁用；從既有內容拼接新區塊（內容逐 byte 等價）
-            part-opt = .recv-buf.slice-bytes(0, .recv-buf-len).to-str()
-            part = ''
-            part-opt: {
-                ok -> part = it
-
-                -> _
-            }
-            chunk-opt = tmp3.slice-bytes(0, n).to-str()
-            chunk = ''
-            chunk-opt: {
-                ok -> chunk = it
-
-                -> _
-            }
+            part = .recv-buf.slice-bytes(0, .recv-buf-len).to-str() ?? ''
+            chunk = tmp3.slice-bytes(0, n).to-str() ?? ''
             .recv-buf = part - chunk
 
             #{overflow=wrap}
@@ -927,12 +815,7 @@ server-conn.recv = () (self, msg ?message) {
         mask-key str = ''
         mk-opt: {
             ok -> {
-                mko = it.to-str()
-                mko: {
-                    ok -> mask-key = it
-
-                    -> _
-                }
+                mask-key = it.to-str() ?? mask-key
             }
 
             -> _
@@ -963,13 +846,7 @@ server-conn.recv = () (self, msg ?message) {
             masked -> v = pb ^ mb
             payload-b[k] = v & 255
         }
-        payload-opt = payload-b.to-str()
-        payload str = ''
-        payload-opt: {
-            ok -> payload = it
-
-            -> _
-        }
+        payload = payload-b.to-str() ?? ''
 
         ; 從 recv-buf 移除已消費的 frame
         remaining-start = frame-total
@@ -979,12 +856,7 @@ server-conn.recv = () (self, msg ?message) {
 
         ; str 下標寫已禁用；直接切片搬移（內容逐 byte 等價）
         part-opt = .recv-buf.slice-bytes(remaining-start, .recv-buf-len).to-str()
-        part = ''
-        part-opt: {
-            ok -> part = it
-
-            -> _
-        }
+        part = part-opt ?? ''
         .recv-buf = part
         .recv-buf-len = remaining-len
 
@@ -1086,20 +958,8 @@ server-conn.recv-nb = () (self, msg ?message) {
             n > 0 -> {
 
                 ; str 下標寫已禁用；從既有內容拼接新區塊（內容逐 byte 等價）
-                part-opt = .recv-buf.slice-bytes(0, .recv-buf-len).to-str()
-                part str = ''
-                part-opt: {
-                    ok -> part = it
-
-                    -> _
-                }
-                chunk-opt = tmp.slice-bytes(0, n).to-str()
-                chunk str = ''
-                chunk-opt: {
-                    ok -> chunk = it
-
-                    -> _
-                }
+                part = .recv-buf.slice-bytes(0, .recv-buf-len).to-str() ?? ''
+                chunk = tmp.slice-bytes(0, n).to-str() ?? ''
                 .recv-buf = part - chunk
 
                 #{overflow=wrap}
@@ -1179,12 +1039,7 @@ server-conn.recv-nb = () (self, msg ?message) {
         mask-key str = ''
         mk-opt: {
             ok -> {
-                mko = it.to-str()
-                mko: {
-                    ok -> mask-key = it
-
-                    -> _
-                }
+                mask-key = it.to-str() ?? mask-key
             }
 
             -> _
@@ -1216,13 +1071,7 @@ server-conn.recv-nb = () (self, msg ?message) {
 
         payload-b[p] = b & 255
     }
-    payload-opt = payload-b.to-str()
-    payload = ''
-    payload-opt: {
-        ok -> payload = it
-
-        -> _
-    }
+    payload = payload-b.to-str() ?? ''
 
     ; 從 recv-buf 移除已消費的 frame
     remaining-start = frame-total
@@ -1232,12 +1081,7 @@ server-conn.recv-nb = () (self, msg ?message) {
 
     ; str 下標寫已禁用；直接切片搬移（內容逐 byte 等價）
     part-opt = .recv-buf.slice-bytes(remaining-start, .recv-buf-len).to-str()
-    part = ''
-    part-opt: {
-        ok -> part = it
-
-        -> _
-    }
+    part = part-opt ?? ''
     .recv-buf = part
     .recv-buf-len = remaining-len
 
@@ -1379,13 +1223,7 @@ client.send-close = (close-code i64, reason str) (self, ok bool) {
     code-b []byte = with-len-cap(2, 2)
     code-b[0] = (close-code >> 8) & 255
     code-b[1] = close-code & 255
-    part-opt = code-b.to-str()
-    part = ''
-    part-opt: {
-        ok -> part = it
-
-        -> _
-    }
+    part = code-b.to-str() ?? ''
     payload = part - reason
     ok = .send(WS-OP-CLOSE, payload)
 }
@@ -1433,20 +1271,8 @@ client.recv = () (self, msg ?message) {
             }
 
             ; str 下標寫已禁用；從既有內容拼接新區塊（內容逐 byte 等價）
-            part-opt = .recv-buf.slice-bytes(0, .recv-buf-len).to-str()
-            part str = ''
-            part-opt: {
-                ok -> part = it
-
-                -> _
-            }
-            chunk-opt = tmp.slice-bytes(0, n).to-str()
-            chunk str = ''
-            chunk-opt: {
-                ok -> chunk = it
-
-                -> _
-            }
+            part = .recv-buf.slice-bytes(0, .recv-buf-len).to-str() ?? ''
+            chunk = tmp.slice-bytes(0, n).to-str() ?? ''
             .recv-buf = part - chunk
 
             #{overflow=wrap}
@@ -1515,20 +1341,8 @@ client.recv = () (self, msg ?message) {
                 }
 
                 ; str 下標寫已禁用；從既有內容拼接新區塊（內容逐 byte 等價）
-                part-opt = .recv-buf.slice-bytes(0, .recv-buf-len).to-str()
-                part str = ''
-                part-opt: {
-                    ok -> part = it
-
-                    -> _
-                }
-                chunk-opt = tmp.slice-bytes(0, n).to-str()
-                chunk str = ''
-                chunk-opt: {
-                    ok -> chunk = it
-
-                    -> _
-                }
+                part = .recv-buf.slice-bytes(0, .recv-buf-len).to-str() ?? ''
+                chunk = tmp.slice-bytes(0, n).to-str() ?? ''
                 .recv-buf = part - chunk
 
                 #{overflow=wrap}
@@ -1573,20 +1387,8 @@ client.recv = () (self, msg ?message) {
                 }
 
                 ; str 下標寫已禁用；從既有內容拼接新區塊（內容逐 byte 等價）
-                part-opt = .recv-buf.slice-bytes(0, .recv-buf-len).to-str()
-                part str = ''
-                part-opt: {
-                    ok -> part = it
-
-                    -> _
-                }
-                chunk-opt = tmp.slice-bytes(0, n).to-str()
-                chunk str = ''
-                chunk-opt: {
-                    ok -> chunk = it
-
-                    -> _
-                }
+                part = .recv-buf.slice-bytes(0, .recv-buf-len).to-str() ?? ''
+                chunk = tmp.slice-bytes(0, n).to-str() ?? ''
                 .recv-buf = part - chunk
 
                 #{overflow=wrap}
@@ -1631,20 +1433,8 @@ client.recv = () (self, msg ?message) {
                 }
 
                 ; str 下標寫已禁用；從既有內容拼接新區塊（內容逐 byte 等價）
-                part-opt = .recv-buf.slice-bytes(0, .recv-buf-len).to-str()
-                part str = ''
-                part-opt: {
-                    ok -> part = it
-
-                    -> _
-                }
-                chunk-opt = tmp.slice-bytes(0, n).to-str()
-                chunk str = ''
-                chunk-opt: {
-                    ok -> chunk = it
-
-                    -> _
-                }
+                part = .recv-buf.slice-bytes(0, .recv-buf-len).to-str() ?? ''
+                chunk = tmp.slice-bytes(0, n).to-str() ?? ''
                 .recv-buf = part - chunk
 
                 #{overflow=wrap}
@@ -1673,12 +1463,7 @@ client.recv = () (self, msg ?message) {
             mask-key str = ''
             mk-opt: {
                 ok -> {
-                    mko = it.to-str()
-                    mko: {
-                        ok -> mask-key = it
-
-                        -> _
-                    }
+                    mask-key = it.to-str() ?? mask-key
                 }
 
                 -> _
@@ -1703,13 +1488,7 @@ client.recv = () (self, msg ?message) {
 
             payload-b[i] = b & 255
         }
-        payload-opt = payload-b.to-str()
-        payload str = ''
-        payload-opt: {
-            ok -> payload = it
-
-            -> _
-        }
+        payload = payload-b.to-str() ?? ''
         remaining-start = frame-total
 
         #{overflow=wrap}
@@ -1717,12 +1496,7 @@ client.recv = () (self, msg ?message) {
 
         ; str 下標寫已禁用；直接切片搬移（內容逐 byte 等價）
         part-opt = .recv-buf.slice-bytes(remaining-start, .recv-buf-len).to-str()
-        part = ''
-        part-opt: {
-            ok -> part = it
-
-            -> _
-        }
+        part = part-opt ?? ''
         .recv-buf = part
         .recv-buf-len = remaining-len
         opcode == WS-OP-CLOSE -> {
@@ -1823,37 +1597,21 @@ connect = (url str) (c ?client) {
         c = err('invalid URL: must start with ws:// or wss://')
         return
     }
-    rest = url.slice(scheme.len-bytes(), url.len-bytes()): {
-        ok -> it
-
-        -> ''
-    }
+    rest = url.slice(scheme.len-bytes(), url.len-bytes()) ?? ''
 
     slash-pos = rest.index('/')
     {
         slash-pos < 0 -> host = rest
 
         slash-pos >= 0 -> {
-            host = rest.slice(0, slash-pos): {
-                ok -> it
-
-                -> ''
-            }
-            path = rest.slice(slash-pos, rest.len-bytes()): {
-                ok -> it
-
-                -> ''
-            }
+            host = rest.slice(0, slash-pos) ?? ''
+            path = rest.slice(slash-pos, rest.len-bytes()) ?? ''
         }
     }
     colon-pos = host.index(':')
 
     colon-pos >= 0 -> {
-        host-only = host.slice(0, colon-pos): {
-            ok -> it
-
-            -> ''
-        }
+        host-only = host.slice(0, colon-pos) ?? ''
 
         #{overflow=wrap}
         port-str = host.slice(colon-pos + 1, host.len-bytes()): {
@@ -1866,11 +1624,7 @@ connect = (url str) (c ?client) {
 
             ; ⚠️ `port-str[i]` 是 `?char`，直接拿去比较/算术都不可靠；用 .byte(i)
             ; 兩段式解包成 plain i64（常見坑：裸下標是 option）。
-            dg = port-str.byte(i): {
-                ok -> it
-
-                -> 0
-            }
+            dg = port-str.byte(i) ?? 0
             dv = dg
             dv < 48 || dv > 57 -> {
                 c = err('invalid port')
@@ -2023,13 +1777,7 @@ connect = (url str) (c ?client) {
             c = err('connection closed during handshake')
             return
         }
-        part-opt = tmp.slice-bytes(0, n).to-str()
-        part str = ''
-        part-opt: {
-            ok -> part = it
-
-            -> _
-        }
+        part = tmp.slice-bytes(0, n).to-str() ?? ''
         raw = raw - part
 
         #{overflow=wrap}
@@ -2039,29 +1787,17 @@ connect = (url str) (c ?client) {
             -> total
         }
         total = ntotal
-        data = raw.slice(0, total): {
-            ok -> it
-
-            -> ''
-        }
+        data = raw.slice(0, total) ?? ''
         sep-pos = data.index(separator)
         sep-pos >= 0 -> break
     }
 
     ; 驗證狀態碼為 101
-    head = raw.slice(0, sep-pos): {
-        ok -> it
-
-        -> ''
-    }
+    head = raw.slice(0, sep-pos) ?? ''
     first-line-end = head.index(crlf)
     status-line = head
     first-line-end >= 0 -> {
-        status-line = head.slice(0, first-line-end): {
-            ok -> it
-
-            -> ''
-        }
+        status-line = head.slice(0, first-line-end) ?? ''
     }
     sp1 = status-line.index(' ')
     sp1 < 0 -> {
@@ -2083,19 +1819,11 @@ connect = (url str) (c ?client) {
     sp2 = after-code.index(' ')
     code-str = after-code
     sp2 >= 0 -> {
-        code-str = after-code.slice(0, sp2): {
-            ok -> it
-
-            -> ''
-        }
+        code-str = after-code.slice(0, sp2) ?? ''
     }
     status-code = 0
     i <- [0..code-str.len-bytes()): {
-        dg = code-str.byte(i): {
-            ok -> it
-
-            -> 0
-        }
+        dg = code-str.byte(i) ?? 0
         dv = dg
         dv < 48 || dv > 57 -> {
             {
@@ -2153,11 +1881,7 @@ connect = (url str) (c ?client) {
     ; 同上：切完再 trim，不依賴「條件塊內改游標是否寫回」那條語意（見 §5.2 #92 ③）
     val-end = head.index-from(crlf, val-start)
     val-end < 0 -> val-end = head.len-bytes()
-    server-accept = head.slice(val-start, val-end): {
-        ok -> it
-
-        -> ''
-    }
+    server-accept = head.slice(val-start, val-end) ?? ''
     server-accept = server-accept.trim()
     expected-accept = compute-accept(client-key)
     server-accept != expected-accept -> {
@@ -2175,22 +1899,14 @@ connect = (url str) (c ?client) {
     body-start = sep-pos + separator.len-bytes()
     remaining-len = 0
     total > body-start -> {
-        remaining = raw.slice(body-start, total): {
-            ok -> it
-
-            -> ''
-        }
+        remaining = raw.slice(body-start, total) ?? ''
         remaining-len = remaining.len-bytes()
     }
 
     ; str 下標寫已禁用；整條深拷貝（逐 byte 等價）
     rb = ''
     remaining-len > 0 -> {
-        remaining = raw.slice(body-start, total): {
-            ok -> it
-
-            -> ''
-        }
+        remaining = raw.slice(body-start, total) ?? ''
         rb = remaining
     }
     cli = client{

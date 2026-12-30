@@ -6,6 +6,17 @@ sidebar_position: 2
 
 This page collects Nolang release records for each version, kept consistent with the root `HISTORY.md`.
 
+## v0.4.92
+
+- feat(async/chan): migrate blocking channel operations and promote asychblk to ERROR
+- feat(mir): activate true channel parks and timer sleep for suspending API
+- fix(async): route non-coroutine callers through real channel parks
+- fix(checker): replace redundant type annotation walk with generic reflection traversal
+- refactor(std): migrate option match skeletons to coalescing operators across stdlib and corpus
+- fix(parser): harden coalescing type inference, lowering and binding capture
+- fix(i18n): resolve duplicate diagnostic IDs and sync missing locale entries
+- test(checker): commit async-chan fixtures and expand redundant annotation coverage
+
 ## v0.4.91
 
 - feat(checker): deprecate chan.try-recv and lint blocking channel operations in async context

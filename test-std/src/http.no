@@ -48,27 +48,15 @@ mk-resp = () (r http.response) {
 
 ; 取值 helper：裸下標是 ?T，這裡用值位 match 收成裸 str
 req-hdr = (r http.request, i i64) (s str) {
-    s = r.headers[i]: {
-        ok -> it
-
-        -> ''
-    }
+    s = r.headers[i] ?? ''
 }
 
 res-name = (r http.response, i i64) (s str) {
-    s = r.header-names[i]: {
-        ok -> it
-
-        -> ''
-    }
+    s = r.header-names[i] ?? ''
 }
 
 res-val = (r http.response, i i64) (s str) {
-    s = r.header-values[i]: {
-        ok -> it
-
-        -> ''
-    }
+    s = r.header-values[i] ?? ''
 }
 
 ; request.init
@@ -340,11 +328,7 @@ hlive-serve = (lfd fd, want i64) {
             fs.close(c)
             {
                 sn = served + 1
-                sn: {
-                    ok -> served = it
-
-                    ->
-                }
+                served = sn ?? served
             }
         }
         os.sleep-us(500)
@@ -436,24 +420,12 @@ t-live = () {
     ; ⑤ 三種「存到檔案」的下載路徑
     dl = http.download(url-ok, '/tmp/no_http_live_dl.txt')
     runner.is-true(dl, 'download: 回 true')
-    dl-txt = ''
-    dl-opt = fs.read-str('/tmp/no_http_live_dl.txt')
-    dl-opt: {
-        ok -> dl-txt = it
-
-        -> _
-    }
+    dl-txt = fs.read-str('/tmp/no_http_live_dl.txt') ?? ''
     runner.str-eq(dl-txt, 'hello-nolang', 'download: 檔案內容正確')
 
     dtf = http.download-to-file(url-ok, '/tmp/no_http_live_dtf.txt')
     runner.is-true(dtf, 'download-to-file: 回 true')
-    dtf-txt = ''
-    dtf-opt = fs.read-str('/tmp/no_http_live_dtf.txt')
-    dtf-opt: {
-        ok -> dtf-txt = it
-
-        -> _
-    }
+    dtf-txt = fs.read-str('/tmp/no_http_live_dtf.txt') ?? ''
     runner.str-eq(dtf-txt, 'hello-nolang', 'download-to-file: 檔案內容正確')
 
     dlo = http.http-dl-open(url-ok, '/tmp/no_http_live_dlo.txt', 0)

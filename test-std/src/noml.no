@@ -185,14 +185,7 @@ t-parse-arr = () {
             e0 = doc.at(0)
             e0: {
                 ok -> {
-                    a0 = doc.node-pool.val-i64(it)
-                    a0: {
-                        ok -> v0 = it
-
-                        nil -> v0 = -1
-
-                        err -> v0 = -1
-                    }
+                    v0 = doc.node-pool.val-i64(it) ?? -1
                 }
 
                 nil -> v0 = -1
@@ -271,14 +264,7 @@ t-block-comment = () {
             ok = true
             doc = it
             n = doc.len()
-            v = doc.get-str('a')
-            v: {
-                ok -> av = it
-
-                nil -> av = ''
-
-                err -> av = ''
-            }
+            av = doc.get-str('a') ?? ''
         }
 
         nil -> ok = false
@@ -1277,33 +1263,9 @@ t-noml-access = () {
     ; ⚠️ 不能寫成 `si = d.node-pool.get(root, 's'): { ok -> it ... }`：
     ; 方法呼叫後面直接接值位 match 時 `it` 不會綁定（恆得 0），必須先落變數
     ; 再寫語句位 match（test/README §5.2 #74）。
-    si-op = d.node-pool.get(root, 's')
-    si = -1
-    si-op: {
-        ok -> si = it
-
-        nil -> si = -1
-
-        err -> si = -1
-    }
-    ni-op = d.node-pool.get(root, 'n')
-    ni = -1
-    ni-op: {
-        ok -> ni = it
-
-        nil -> ni = -1
-
-        err -> ni = -1
-    }
-    bi-op = d.node-pool.get(root, 'b')
-    bi = -1
-    bi-op: {
-        ok -> bi = it
-
-        nil -> bi = -1
-
-        err -> bi = -1
-    }
+    si = d.node-pool.get(root, 's') ?? -1
+    ni = d.node-pool.get(root, 'n') ?? -1
+    bi = d.node-pool.get(root, 'b') ?? -1
 
     ; 型別相符才回值
     av = d.node-pool.val-str(si)
@@ -1674,11 +1636,7 @@ t-obj-map = () {
             kind1 = d.kind()
             ok1 = d.is-obj()
             v = d.get-str('name')
-            val1 = v: {
-                ok -> it
-
-                -> ''
-            }
+            val1 = v ?? ''
             s1 = d.stringify()
         }
 
@@ -1706,11 +1664,7 @@ t-obj-map = () {
                 -> false
             }
             sv = d.get-str('name')
-            val2 = sv: {
-                ok -> it
-
-                -> ''
-            }
+            val2 = sv ?? ''
             s2 = d.stringify()
         }
 

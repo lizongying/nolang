@@ -196,11 +196,7 @@ t-huffman = () {
 t-build-dynamic = () {
     opt = DYNHEX.from-hex()
     raw []byte = with-len(0)
-    raw = opt: {
-        ok -> it
-
-        -> raw
-    }
+    raw = opt ?? raw
 
     br = bit-reader{}
     br.data = raw
@@ -231,11 +227,7 @@ t-inflate-fixed = () {
     hex = 'CB48CDC9C957C84022CBF38B7252206C00'
     opt = hex.from-hex()
     raw []byte = with-len(0)
-    raw = opt: {
-        ok -> it
-
-        -> raw
-    }
+    raw = opt ?? raw
     runner.eq(len(raw), 17, 'fixed 樣本 17 位元組')
 
     out = inflate-decompress(raw, 29)
@@ -251,11 +243,7 @@ t-inflate-fixed = () {
 t-inflate-dynamic = () {
     opt = DYNHEX.from-hex()
     raw []byte = with-len(0)
-    raw = opt: {
-        ok -> it
-
-        -> raw
-    }
+    raw = opt ?? raw
     runner.eq(len(raw), 376, 'dynamic 樣本 376 位元組')
 
     out = inflate-decompress(raw, 2292)

@@ -39,11 +39,7 @@ DEFAULT-PORT = 8765
 ; [add](#mcph.add)
 add = (a i64, b i64) (r i64) {
     t = a + b
-    r = t: {
-        ok -> it
-
-        -> 0
-    }
+    r = t ?? 0
 }
 
 ; 文本转整数
@@ -52,15 +48,7 @@ add = (a i64, b i64) (r i64) {
 ; v: 结果
 ; [int-of](#mcph.int-of)
 int-of = (s str, dft i64) (v i64) {
-    v = dft
-    r = s.to-i64()
-    r: {
-        ok -> v = it
-
-        nil -> _
-
-        err -> _
-    }
+    v = s.to-i64() ?? dft
 }
 
 ; 取字符串的一行（首个 \r\n 之前）
@@ -73,11 +61,7 @@ first-line = (head str) (v str) {
     hit = pos >= 0
     hit: {
         true -> {
-            v = head.slice(0, pos): {
-                ok -> it
-
-                -> ''
-            }
+            v = head.slice(0, pos) ?? ''
         }
 
         false -> _
@@ -106,17 +90,9 @@ nth-field = (s str, k i64) (out str) {
         hit = p >= 0
         hit: {
             true -> {
-                cur = rest.slice(0, p): {
-                    ok -> it
-
-                    -> ''
-                }
+                cur = rest.slice(0, p) ?? ''
                 nxt = add(p, 1)
-                rest = rest.slice(nxt, rest.len-bytes()): {
-                    ok -> it
-
-                    -> ''
-                }
+                rest = rest.slice(nxt, rest.len-bytes()) ?? ''
             }
 
             false -> {
@@ -145,11 +121,7 @@ content-length-of = (head str) (cl i64) {
                 is-cl = ln.starts-with('content-length:')
                 is-cl: {
                     true -> {
-                        tail = ln.slice(15, ln.len-bytes()): {
-                            ok -> it
-
-                            -> ''
-                        }
+                        tail = ln.slice(15, ln.len-bytes()) ?? ''
                         cl = int-of(tail.trim(), 0)
                     }
 
@@ -232,11 +204,7 @@ pull = (c conn, acc []byte) (got i64) {
     chunk str = with-len(HBUF)
     n = c.recv(chunk, HBUF)
     n <= 0 -> return
-    part = chunk.slice(0, n): {
-        ok -> it
-
-        -> ''
-    }
+    part = chunk.slice(0, n) ?? ''
     j <- [0..n): {
         bc = part.byte(j)
         bc: {
@@ -319,11 +287,7 @@ read-req = (c conn) (ok bool) {
             ; 在這個位置推不出回傳型別（與 src/std/net/http3.no 同一個坑）。
             body-raw = acc.slice(HR.head-end, need)
             body-opt = body-raw.to-str()
-            body = body-opt: {
-                ok -> it
-
-                nil || err -> ''
-            }
+            body = body-opt ?? ''
             HR.body = body
             ok = true
         }
@@ -351,11 +315,7 @@ write-str = (c conn, s str) (ok bool) {
 
             false -> _
         }
-        rest = s.slice(sent, total): {
-            ok -> it
-
-            -> ''
-        }
+        rest = s.slice(sent, total) ?? ''
         w = c.send(rest)
         w <= 0 -> break
         sent = add(sent, w)
@@ -491,17 +451,9 @@ serve-spec = (spec str) (code i64) {
     hit = p >= 0
     hit: {
         true -> {
-            h = spec.slice(0, p): {
-                ok -> it
-
-                -> ''
-            }
+            h = spec.slice(0, p) ?? ''
             nxt = add(p, 1)
-            ptxt = spec.slice(nxt, spec.len-bytes()): {
-                ok -> it
-
-                -> ''
-            }
+            ptxt = spec.slice(nxt, spec.len-bytes()) ?? ''
             host = h
             port = int-of(ptxt.trim(), DEFAULT-PORT)
         }

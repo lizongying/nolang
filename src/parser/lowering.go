@@ -2958,7 +2958,10 @@ func (l *lowerer) synthesizeNullableType(s *LetStatement, inner string) {
 	if s == nil || s.Name == nil || inner == "" {
 		return
 	}
-	l.publishInferredType(s, "?"+inner)
+	// 元素型别本身已是 option（`[4]?i64` 的 `b[i]`）时，索引读直接产出
+	// `?T`，不能再套一层成 `??T`——`??T` 不是任何读取会产生的型别，
+	// 下游 match/coalesce 按双层 option 解读会恒走兜底。
+	l.publishInferredType(s, matchSubjectTypeRaw(inner))
 }
 
 // publishInferredType 為 s 推斷 ?T 型別字串並同時登記到語義副表 + VarTypes。
@@ -4767,8 +4770,10 @@ func (p *Parser) astFieldAccessType(funcName string, e *DotExpression) string {
 		if name == "self" || name == "." {
 			// Receiver recovery is deliberately scoped. The post-parse walker has
 			// no method stack except while inferValueMatchResult resolves a match
-			// subject and its dependencies; recovering from p.prog here would give
-			// every unrelated self-field expression an inferred option type.
+			// subject and its dependencies (and computeAstLocalVarType pushes the
+			// function's own receiver for its replay scope); recovering from
+			// p.prog here would give every unrelated self-field expression an
+			// inferred option type.
 			if len(p.methodStructStack) > 0 {
 				recvType = p.methodStructStack[len(p.methodStructStack)-1]
 			}
@@ -4844,6 +4849,18 @@ func (p *Parser) computeAstLocalVarType(funcName, varName string) string {
 	if fd == nil || fd.Body == nil {
 		return ""
 	}
+	// 單態化方法（`hashmap-str-i64.rehash`）在 H0/AST 回放期已無 parse 期的方法
+	// 堆疊，但回放該函式自身時 `.field` / `self.field` 必須解出接收者欄位；
+	// 只在這一次回放的範圍內補推接收者，維持 astFieldAccessType 的「預設不
+	// 跨函式回收接收者」邊界（見 option_arith_chain_infer_test 的作用域測試）。
+	savedStackDepth := len(p.methodStructStack)
+	if st := functionSelfType(fd); st != "" {
+		p.methodStructStack = append(p.methodStructStack, st)
+		defer func() { p.methodStructStack = p.methodStructStack[:savedStackDepth] }()
+	}
+	savedCurFunc := p.curFuncName
+	p.curFuncName = funcName
+	defer func() { p.curFuncName = savedCurFunc }()
 	types := map[string]string{}
 	for _, prm := range fd.Parameters {
 		if prm != nil && prm.Name != "" && prm.Type != nil {
@@ -4865,10 +4882,33 @@ func (p *Parser) computeAstLocalVarType(funcName, varName string) string {
 	scope := p.scopeNodesOf(fd)
 	// First pass: explicit annotations + call-RHS return types.
 	for _, ls := range scope.lets {
-		if ls == nil || ls.Name == nil || ls.Name.Value == "" || ls.IsSynthetic {
+		if ls == nil || ls.Name == nil || ls.Name.Value == "" {
 			continue
 		}
 		name := ls.Name.Value
+		// 合成语句通常不参与 AST 回放，但 coalesce 展开产生的 `__co_N = <left>`
+		// 没有显式型别：模板方法单态化后（hashmap-str-i64.rehash 等）其
+		// FuncVarTypes 条目只登记在模板名下，H0 只能靠 AST 回放推导，跳过会让
+		// `??` 主语的 ?T 丢失而恒走兜底。
+		if ls.IsSynthetic && !strings.HasPrefix(name, "__co_") {
+			continue
+		}
+		// coalesce 的合成输出 `__co_out_N`：`??` 的值位 match（Value 是 SurfaceMatch）
+		// 产出裸 T；`?`（Value 是 `__co_N` 标识符）保留 ?T。都需要从主语类型派生，
+		// 否则下游 `k = <interval> ??` 的 k 也链条断裂。
+		if strings.HasPrefix(name, "__co_out_") {
+			subj := "__co_" + strings.TrimPrefix(name, "__co_out_")
+			if st, ok := types[subj]; ok && ty.IsOptionRaw(st) {
+				if _, isMatch := ls.Value.(*SurfaceMatch); isMatch {
+					types[name] = ty.StripOptionRaw(st)
+				} else {
+					types[name] = st
+				}
+			}
+			if _, ok := types[name]; ok {
+				continue
+			}
+		}
 		if _, exists := types[name]; exists {
 			continue
 		}
@@ -4907,6 +4947,23 @@ func (p *Parser) computeAstLocalVarType(funcName, varName string) string {
 				types[name] = t
 				continue
 			}
+		case *IndexExpression:
+			// 安全索引讀取：`x = arr[i]` / `x = .limbs[i]` 推斷為 `?elem`。
+			// 單態化副本缺失 FuncVarTypes，基底為同作用域局部時優先取本趟
+			// 已推出的型別（old-keys = .keys 等鏈式別名）。
+			elem := ""
+			if id, ok := unwrapLowerExpr(v.Left).(*Identifier); ok {
+				if bt := types[id.Value]; bt != "" {
+					elem = containerElemType(ty.StripOptionRaw(bt))
+				}
+			}
+			if elem == "" {
+				elem = p.inferIndexElemType(v)
+			}
+			if elem != "" {
+				types[name] = matchSubjectTypeRaw(elem)
+				continue
+			}
 		}
 		if call, ok := ls.Value.(*CallExpression); ok {
 			if rt := p.returnTypeFromCallExpr(call); rt != "" {
@@ -4936,10 +4993,13 @@ func (p *Parser) computeAstLocalVarType(funcName, varName string) string {
 	}
 	// Second pass: follow identifier RHS chains (`x = otherVar`).
 	for _, ls := range scope.lets {
-		if ls == nil || ls.Name == nil || ls.Name.Value == "" || ls.IsSynthetic {
+		if ls == nil || ls.Name == nil || ls.Name.Value == "" {
 			continue
 		}
 		name := ls.Name.Value
+		if ls.IsSynthetic && !strings.HasPrefix(name, "__co_") {
+			continue
+		}
 		if _, ok := types[name]; ok {
 			continue
 		}
@@ -5727,6 +5787,31 @@ func (p *Parser) arithTypeLookup() arithTypeLookup {
 	}
 }
 
+// unsignedNarrowIntOperandWith 回報運算元是否為無符號窄整數（byte / u8 / u16 /
+// u32）的局部變數；與 lowerer.unsignedNarrowIntOperand 同口徑，供 inferOptionArith
+// 之外的值位 match 主語推斷（optionArithElem / optionArithOperandInt）使用。
+//
+// 語言約定（見 unsignedNarrowIntType）：無符號窄整數單獨參與算術時回繞、不產生
+// option；與有號整數混合時提升到有號側型別，結果是 option（溢位仍回 err）。
+// 少了這條，`sv-end = sv-pos + sv-list-len: { ok -> it -> 0 }`（sv-pos i64、
+// sv-list-len byte）推不出主語 ?i64，ok 臂被降成常數 false、恆走兜底 0。
+func unsignedNarrowIntOperandWith(e Expression, lookup arithTypeLookup) bool {
+	id, ok := unwrapLowerExpr(e).(*Identifier)
+	if !ok {
+		return false
+	}
+	name := id.Value
+	if name == "self" || name == "." || name == "it" || name == "_" {
+		return false
+	}
+	semType, astType := lookup(name)
+	typ := semType
+	if typ == "" {
+		typ = astType
+	}
+	return unsignedNarrowIntType(typ)
+}
+
 // optionArithElem 是 inferOptionArithSubjectElem 的型別來源參數化版本。
 func optionArithElem(e Expression, lookup arithTypeLookup) string {
 	inf, ok := unwrapLowerExpr(e).(*InfixExpression)
@@ -5735,6 +5820,12 @@ func optionArithElem(e Expression, lookup arithTypeLookup) string {
 	}
 	lt, okL := optionArithOperandInt(inf.Left, lookup)
 	rt, okR := optionArithOperandInt(inf.Right, lookup)
+	// 與 inferOptionArith 同口徑的混合型別提升：有號整數 + 無符號窄整數 → 有號側。
+	if okL && !okR && unsignedNarrowIntOperandWith(inf.Right, lookup) {
+		rt, okR = lt, true
+	} else if okR && !okL && unsignedNarrowIntOperandWith(inf.Left, lookup) {
+		lt, okL = rt, true
+	}
 	if okL && okR {
 		if len(rt) > len(lt) {
 			return rt
@@ -5904,6 +5995,12 @@ func optionArithOperandInt(e Expression, lookup arithTypeLookup) (string, bool) 
 		}
 		lt, okL := optionArithOperandInt(x.Left, lookup)
 		rt, okR := optionArithOperandInt(x.Right, lookup)
+		// 巢狀混合型別：有號整數 + 無符號窄整數 → 有號側（同 inferOptionArith）。
+		if okL && !okR && unsignedNarrowIntOperandWith(x.Right, lookup) {
+			rt, okR = lt, true
+		} else if okR && !okL && unsignedNarrowIntOperandWith(x.Left, lookup) {
+			lt, okL = rt, true
+		}
 		if !okL || !okR {
 			return "", false
 		}

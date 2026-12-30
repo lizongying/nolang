@@ -5872,17 +5872,9 @@ test-s125-const-arm = () {
     hit = 0
     i = 0
     (i < c.ops.len()) {
-        oi = c.ops[i]: {
-            ok -> it
-
-            -> -1
-        }
+        oi = c.ops[i] ?? -1
         oi == OP-CONST -> {
-            x = c.xa[i]: {
-                ok -> it
-
-                -> 0
-            }
+            x = c.xa[i] ?? 0
             x == 1 -> hit = 1
         }
 
@@ -6053,11 +6045,7 @@ test-s126-str-subj = () {
     hit = 0
     i = 0
     (i < c.ops.len()) {
-        oi = c.ops[i]: {
-            ok -> it
-
-            -> -1
-        }
+        oi = c.ops[i] ?? -1
         oi == OP-STEREQ -> hit = 1
 
         i = h2m.h2m-inc(i)
@@ -6150,11 +6138,7 @@ test-s127-idx-read-str = () {
     hit-og = 0
     i = 0
     (i < c.ops.len()) {
-        oi = c.ops[i]: {
-            ok -> it
-
-            -> -1
-        }
+        oi = c.ops[i] ?? -1
         oi == OP-VECGETSTR -> hit-gs = 1
         oi == OP-OPTTAG -> hit-tag = 1
         oi == OP-OPTGETSTR -> hit-og = 1
@@ -6244,11 +6228,7 @@ test-s127-idx-read-i64 = () {
     hit-ogs = 0
     i = 0
     (i < c.ops.len()) {
-        oi = c.ops[i]: {
-            ok -> it
-
-            -> -1
-        }
+        oi = c.ops[i] ?? -1
         oi == OP-VECGET -> hit-g = 1
         oi == OP-OPTGET -> hit-og = 1
         oi == OP-OPTGETSTR -> hit-ogs = 1

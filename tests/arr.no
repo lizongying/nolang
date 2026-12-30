@@ -18,17 +18,9 @@ arr.push(1.5)
 arr.push(2.5)
 arr.push(3.5)
 
-a-1 = arr[0]: {
-    ok -> it
+a-1 = arr[0] ?? 0.0
 
-    -> 0.0
-}
-
-b = arr[1]: {
-    ok -> it
-
-    -> 0.0
-}
+b = arr[1] ?? 0.0
 c = a-1 * b
 print('a = {a:.17g}')
 print('b = {b:.17g}')

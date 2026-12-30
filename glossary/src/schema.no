@@ -35,11 +35,7 @@ CK chk
 ; [bump](#schema.bump)
 bump = (v i64) (r i64) {
     t = v + 1
-    r = t: {
-        ok -> it
-
-        -> v
-    }
+    r = t ?? v
 }
 
 ; 判断取值是否在竖线分隔的允许集里
@@ -160,13 +156,7 @@ path-of = (s str) (out str) {
     hit = p >= 0
     hit: {
         true -> {
-            out-opt = s.slice-bytes(0, p).to-str()
-            out str = ''
-            out-opt: {
-                ok -> out = it
-
-                -> _
-            }
+            out = s.slice-bytes(0, p).to-str() ?? ''
         }
 
         false -> _

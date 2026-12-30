@@ -146,11 +146,7 @@ bz-huffman.build = (lengths []i64, alpha-size i64) (self) {
         }
     }
     i <- [0..alpha-size): {
-        l = lengths[i]: {
-            ok -> it
-
-            -> 0
-        }
+        l = lengths[i] ?? 0
 
         len-count-l = len-count[l]: {
             ok -> it
@@ -238,11 +234,7 @@ bz-huffman.build = (lengths []i64, alpha-size i64) (self) {
         }
     }
     i <- [0..alpha-size): {
-        l = lengths[i]: {
-            ok -> it
-
-            -> 0
-        }
+        l = lengths[i] ?? 0
 
         ; 該碼長在 perm 中的下一個待填位置，用過即前移
         slot-at = tmp-base[l]: {
@@ -392,11 +384,7 @@ bz-huffman.decode-symbol = (br bz-bit-reader) (sym i64) {
             idx >= BZ-MAX-ALPHA-SIZE -> return
         }
 
-        sym = .perm[idx]: {
-            ok -> it
-
-            -> _
-        }
+        sym = .perm[idx] ?? sym
     }: {
         err -> _
 
@@ -612,11 +600,7 @@ decompress = (data []byte) (out []byte) {
                 j >= n-tables -> j = 0
 
                 ; MTF 解碼
-                tmp = mtf-list[j]: {
-                    ok -> it
-
-                    -> 0
-                }
+                tmp = mtf-list[j] ?? 0
                 m <- [0..j): {
                     {
 
@@ -756,11 +740,7 @@ decompress = (data []byte) (out []byte) {
                 ; 需要新的選擇器？
                 group-remaining == 0 -> {
                     selector-idx < n-selectors -> {
-                        cur-ht = selectors[selector-idx]: {
-                            ok -> it
-
-                            -> 0
-                        }
+                        cur-ht = selectors[selector-idx] ?? 0
                     }
 
                     {
@@ -882,11 +862,7 @@ decompress = (data []byte) (out []byte) {
                     #{overflow=wrap}
                     mtf-idx = sym - 1
 
-                    val = mtf-pos[mtf-idx]: {
-                        ok -> it
-
-                        -> 0
-                    }
+                    val = mtf-pos[mtf-idx] ?? 0
 
                     ; 將 val 移到前面
                     j <- [1..mtf-idx + 1): {
@@ -925,11 +901,7 @@ decompress = (data []byte) (out []byte) {
                 }
             }
             i <- [0..bwt-n): {
-                v = bwt-out[i]: {
-                    ok -> it
-
-                    -> 0
-                }
+                v = bwt-out[i] ?? 0
                 v >= 0 -> {
                     v < 256 -> {
                         count-v = count[v]: {
@@ -991,11 +963,7 @@ decompress = (data []byte) (out []byte) {
                 }
             }
             i <- [0..bwt-n): {
-                v = bwt-out[i]: {
-                    ok -> it
-
-                    -> 0
-                }
+                v = bwt-out[i] ?? 0
                 v >= 0 -> v < 256 -> {
                     cum-v = cum[v]: {
                         ok -> it
@@ -1028,18 +996,10 @@ decompress = (data []byte) (out []byte) {
             p = orig-ptr
             k = 0
             (k < bwt-n) {
-                v = bwt-out[p]: {
-                    ok -> it
-
-                    -> 0
-                }
+                v = bwt-out[p] ?? 0
                 flat-data.push(v)
 
-                p = lf[p]: {
-                    ok -> it
-
-                    -> 0
-                }
+                p = lf[p] ?? 0
 
                 {
 
@@ -1066,11 +1026,7 @@ decompress = (data []byte) (out []byte) {
                     }
                 }
 
-                rv = flat-data[ri]: {
-                    ok -> it
-
-                    -> 0
-                }
+                rv = flat-data[ri] ?? 0
                 rle-data.push(rv)
             }
 
@@ -1080,11 +1036,7 @@ decompress = (data []byte) (out []byte) {
             rep = 0
             last-b = -1
             (i < bwt-n) {
-                v = rle-data[i]: {
-                    ok -> it
-
-                    -> 0
-                }
+                v = rle-data[i] ?? 0
 
                 {
 
@@ -1117,11 +1069,7 @@ decompress = (data []byte) (out []byte) {
                 rep == 4 -> {
                     c = 0
                     i < bwt-n -> {
-                        c = rle-data[i]: {
-                            ok -> it
-
-                            -> 0
-                        }
+                        c = rle-data[i] ?? 0
 
                         {
 

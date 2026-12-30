@@ -189,50 +189,30 @@ t-promote.set = () (self) {
 
 t-promote-decl = () {
     x ?i64 = 5
-    v = x: {
-        ok -> it
-
-        -> -1
-    }
+    v = x ?? -1
     runner.eq(v, 5, '宣告 x ?i64 = 5 → ok(5)')
 
     n = 9
     x = n
-    v2 = x: {
-        ok -> it
-
-        -> -1
-    }
+    v2 = x ?? -1
     runner.eq(v2, 9, '重绑 x = n 提升為 ok(9)')
 }
 
 t-promote-field = () {
     p = t-promote{}
     p.set()
-    v = p.i: {
-        ok -> it
-
-        -> -1
-    }
+    v = p.i ?? -1
     runner.eq(v, 42, 'option 欄位直接指派值 → ok(42)')
 }
 
 t-promote-literal = () {
     b [4]?i64 = [1, nil, 3, nil]
-    v0 = b[0]: {
-        ok -> it
-
-        -> -1
-    }
+    v0 = b[0] ?? -1
     runner.eq(v0, 1, '[N]?i64 字面量的裸值元素 → ok(1)')
 
     ; 元素寫入同理：值 → option 型別元素（元素是 ?T 時寫入不報 idxwrite）
     b[2] = 33
-    v2 = b[2]: {
-        ok -> it
-
-        -> -1
-    }
+    v2 = b[2] ?? -1
     runner.eq(v2, 33, '[N]?i64 元素 = 裸值 → ok(33)')
 }
 
@@ -274,11 +254,7 @@ t-index-rhs-helper = (k i64) (r ?i64) {
 
 t-unwrap-index-rhs = () {
     v = t-index-rhs-helper(2)
-    got = v: {
-        ok -> it
-
-        -> -1
-    }
+    got = v ?? -1
     runner.eq(got, 30, 'dst[0] ?= src[2] 真的寫入 30')
 
     w = t-index-rhs-helper(9)

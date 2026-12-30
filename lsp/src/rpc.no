@@ -72,14 +72,7 @@ content-length = (head str) (n i64) {
                                 ts = it.to-str()
                                 ts: {
                                     ok -> {
-                                        v = it.trim().to-i64()
-                                        v: {
-                                            ok -> n = it
-
-                                            nil -> _
-
-                                            err -> _
-                                        }
+                                        n = it.trim().to-i64() ?? n
                                     }
 
                                     nil -> _

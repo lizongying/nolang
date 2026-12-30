@@ -159,13 +159,7 @@ port = 8080 # inline comment')
             }
             runner.is-true(ho, 'server.host ok')
             runner.str-eq(h, 'localhost', 'get-str dotted key')
-            p i64 = 0
-            pn = toml.get-i64(doc, 'server.port')
-            pn: {
-                ok -> p = it
-
-                -> _
-            }
+            p i64 = toml.get-i64(doc, 'server.port') ?? 0
             runner.eq(p, 8080, 'inline comment stripped from value')
         }
 
@@ -263,13 +257,7 @@ t-helpers = () {
     }
     runner.is-true(uo2, 'underscore parse ok')
     runner.eq(uv, 1000, 'underscore 1_000 == 1000')
-    dv = 0
-    di = toml.parse-i64('-123')
-    di: {
-        ok -> dv = it
-
-        -> _
-    }
+    dv = toml.parse-i64('-123') ?? 0
     runner.eq(dv, -123, 'decimal -123')
 }
 
@@ -281,13 +269,7 @@ t-build-roundtrip = () {
     runner.is-true(o1, 'put title ok')
     runner.is-true(o2, 'put n ok')
     runner.eq(doc.count, 2, 'built doc count 2')
-    s = ''
-    sn = toml.get-str(doc, 'title')
-    sn: {
-        ok -> s = it
-
-        -> _
-    }
+    s = toml.get-str(doc, 'title') ?? ''
     runner.str-eq(s, 'hello', 'roundtrip get-str')
     st = toml.stringify(doc)
     eq-str(st, 'title = "hello"
@@ -436,11 +418,7 @@ t-doc-model = () {
     }
     runner.is-true(first-ok, 'register-table 首次成功')
     d toml
-    doc: {
-        ok -> d = it
-
-        -> _
-    }
+    d = doc ?? d
     runner.eq(d.table-count, 1, 'register-table 只登記一次')
 
     dup-doc ?toml = toml.new()
@@ -469,11 +447,7 @@ t-doc-model = () {
         -> _
     }
     runner.eq(i1, 1, 'next-array-table 第二次索引 1')
-    doc: {
-        ok -> d = it
-
-        -> _
-    }
+    d = doc ?? d
     runner.eq(d.array-count, 1, 'array-of-tables 只登記一次')
 
     eq-str(toml.resolve-section(d, 'p.x'), 'p[1].x', 'resolve-section 改寫子表名')

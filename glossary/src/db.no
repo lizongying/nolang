@@ -71,11 +71,7 @@ DB gl-db
 ; [add](#db.add)
 add = (a i64, b i64) (r i64) {
     t = a + b
-    r = t: {
-        ok -> it
-
-        -> 0
-    }
+    r = t ?? 0
 }
 
 ; 整数减法（带默认值解包）
@@ -85,11 +81,7 @@ add = (a i64, b i64) (r i64) {
 ; [sub](#db.sub)
 sub = (a i64, b i64) (r i64) {
     t = a - b
-    r = t: {
-        ok -> it
-
-        -> 0
-    }
+    r = t ?? 0
 }
 
 ; 文本驻留
@@ -102,14 +94,7 @@ sub = (a i64, b i64) (r i64) {
 len-at = (i i64) (v i64) {
     v = -1
     i < 0 -> return
-    e = DB.str-lens[i]
-    e: {
-        ok -> v = it
-
-        nil -> _
-
-        err -> _
-    }
+    v = DB.str-lens[i] ?? v
 }
 
 ; 取驻留串
@@ -119,14 +104,7 @@ len-at = (i i64) (v i64) {
 str-at = (i i64) (v str) {
     v = ''
     i < 0 -> return
-    e = DB.strs[i]
-    e: {
-        ok -> v = it
-
-        nil -> _
-
-        err -> _
-    }
+    v = DB.strs[i] ?? v
 }
 
 ; 驻留一个字符串，返回其下标（相同内容复用同一槽）
@@ -203,13 +181,7 @@ read-text = (path str) (txt str) {
     c = fs.read-bytes(path)
     c: {
         ok -> {
-            so = it.to-str()
-            tmp str = ''
-            so: {
-                ok -> tmp = it
-
-                -> _
-            }
+            tmp = it.to-str() ?? ''
             txt = tmp
         }
 
@@ -227,13 +199,7 @@ stem-of = (file str) (stem str) {
     stem = file
     p = file.index('.noml')
     p >= 0 -> {
-        stem-opt = file.slice-bytes(0, p).to-str()
-        stem str = ''
-        stem-opt: {
-            ok -> stem = it
-
-            -> _
-        }
+        stem = file.slice-bytes(0, p).to-str() ?? ''
     }
 }
 
@@ -482,15 +448,7 @@ domain-count = () (n i64) {
 ; v: 域名；越界为空串
 ; [domain-at](#db.domain-at)
 domain-at = (i i64) (v str) {
-    v = ''
-    d = DB.domains[i]
-    d: {
-        ok -> v = it
-
-        nil -> _
-
-        err -> _
-    }
+    v = DB.domains[i] ?? ''
 }
 
 ; 第 i 个语义域中文标题
@@ -498,15 +456,7 @@ domain-at = (i i64) (v str) {
 ; v: 标题；越界为空串
 ; [domain-title-at](#db.domain-title-at)
 domain-title-at = (i i64) (v str) {
-    v = ''
-    d = DB.domain-titles[i]
-    d: {
-        ok -> v = it
-
-        nil -> _
-
-        err -> _
-    }
+    v = DB.domain-titles[i] ?? ''
 }
 
 ; 第 i 个语义域的源文件名（如 types.noml）
@@ -514,15 +464,7 @@ domain-title-at = (i i64) (v str) {
 ; v: 文件名；越界为空串
 ; [file-at](#db.file-at)
 file-at = (i i64) (v str) {
-    v = ''
-    d = DB.files[i]
-    d: {
-        ok -> v = it
-
-        nil -> _
-
-        err -> _
-    }
+    v = DB.files[i] ?? ''
 }
 
 ; 已登记（index.noml 列出）的域文件数
@@ -537,15 +479,7 @@ file-count = () (n i64) {
 ; v: stem；越界为空串
 ; [domain-stem-at](#db.domain-stem-at)
 domain-stem-at = (i i64) (v str) {
-    v = ''
-    d = DB.domain-stems[i]
-    d: {
-        ok -> v = it
-
-        nil -> _
-
-        err -> _
-    }
+    v = DB.domain-stems[i] ?? ''
 }
 
 ; 按 id 查词条下标

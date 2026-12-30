@@ -3691,3 +3691,14 @@ initializer lookup noted in §195).
 - L2 against the live bin/no: **305/305 PASS**. L3 live: 130 normalized diffs /
   0 ERROR-set diffs. ps-test / ast-test / tok-test / lx-test / util-test green;
   `go test ./parser/...` (incl. regenerated spec test) passes.
+
+### 210. L3 round 24: select port + flt call-arg suppression (2026-12-30)
+
+- select feature port complete (SELECT token, select-ahead lookahead, ChanSources KIDS,
+  select slot 4; inparmut coord moved to slot 5). L2 live: 305/305 PASS.
+- fltovflw over-report fix: float arithmetic sites inside call arguments are not reported
+  by Go; ck-flt no longer descends into CallExpression subtrees (both as statement root
+  and as expression child). float-more now 10/10. debug.no still has 6 loop/global
+  accumulator sites Go suppresses (rule not yet mirrored).
+- Live gates: L2 305/305 PASS; L3 130 normalized diffs / 0 ERROR-set diffs;
+  ps-test / ast-test green.

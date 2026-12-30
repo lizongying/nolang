@@ -284,11 +284,7 @@ get-u16 = (buf []byte, pos i64) (val i64) {
             #{overflow=wrap}
             at ?= pos + j
 
-            byte-val = buf[at]: {
-                ok -> it
-
-                -> 0
-            }
+            byte-val = buf[at] ?? 0
 
             val = (val << 8) | byte-val
         }: {
@@ -314,11 +310,7 @@ get-u24 = (buf []byte, pos i64) (val i64) {
             #{overflow=wrap}
             at ?= pos + j
 
-            byte-val = buf[at]: {
-                ok -> it
-
-                -> 0
-            }
+            byte-val = buf[at] ?? 0
 
             val = (val << 8) | byte-val
         }: {
@@ -707,11 +699,7 @@ read-record = (fd fd) (buf []byte, ct i64, rlen i64) {
 
     ; 解析標頭
 
-    ct = buf[0]: {
-        ok -> it
-
-        -> 0
-    }
+    ct = buf[0] ?? 0
     rlen = get-u16(buf, 3)
 
     ; TLS 1.3 app-data 記錄最大密文 = 16384(明文) + 1(內容類型) + 16(GCM tag) = 16401 位元組。
@@ -2461,11 +2449,7 @@ conn.read-server-hello = () (self, ok bool) {
 
     ; session_id
 
-    sid-len = buf[pos]: {
-        ok -> it
-
-        -> 0
-    }
+    sid-len = buf[pos] ?? 0
 
     {
 
@@ -2496,11 +2480,7 @@ conn.read-server-hello = () (self, ok bool) {
 
     ; compression_method
 
-    comp = buf[pos]: {
-        ok -> it
-
-        -> 0
-    }
+    comp = buf[pos] ?? 0
 
     {
 
@@ -2555,11 +2535,7 @@ conn.read-certificate = (cert-out []byte) (self, ok bool) {
 
                 -> 0
             }
-            v = buf[chain-pos]: {
-                ok -> it
-
-                -> 0
-            }
+            v = buf[chain-pos] ?? 0
             .peer-chain.push(v)
         }
     }
@@ -2624,11 +2600,7 @@ conn.read-server-key-exchange = () (self, ok bool) {
 
     ; curve_type: 3 = named_curve
 
-    curve-type = buf[pos]: {
-        ok -> it
-
-        -> 0
-    }
+    curve-type = buf[pos] ?? 0
     curve-type != 3 -> return
 
     ; named curve 必須是我方支援的 x25519 / secp256r1
@@ -2965,11 +2937,7 @@ conn.read-change-cipher-spec = () (ok bool) {
     buf, ct, rlen = read-record(.fd)
     ct != TLS-CT-CCS -> return
     rlen != 1 -> return
-    ccs-value = buf[5]: {
-        ok -> it
-
-        -> 0
-    }
+    ccs-value = buf[5] ?? 0
 
     ccs-value != 1 -> return
     ok = true
@@ -2994,11 +2962,7 @@ conn.read-finished = () (self, ok bool) {
 
     ; 解析 Finished 訊息
 
-    msg-type = plain[0]: {
-        ok -> it
-
-        -> 0
-    }
+    msg-type = plain[0] ?? 0
     msg-type != TLS-HS-FINISHED -> return
 
     ; 驗證 verify_data（hash 不包含 server Finished）
@@ -3016,11 +2980,7 @@ conn.read-finished = () (self, ok bool) {
             -> 0
         }
 
-        b2 = verify[i]: {
-            ok -> it
-
-            -> 0
-        }
+        b2 = verify[i] ?? 0
         b1 != b2 -> return
     }
 
@@ -4171,11 +4131,7 @@ conn.read-server-hello-13 = () (self, ok bool) {
 
     ; session_id
 
-    sid-len = buf[pos]: {
-        ok -> it
-
-        -> 0
-    }
+    sid-len = buf[pos] ?? 0
 
     {
 
@@ -4989,11 +4945,7 @@ conn.read-encrypted-handshake-13 = () (self, ok bool) {
         -> _
     }
     i <- [0..msg-len): {
-        mv = msg-data[i]: {
-            ok -> it
-
-            -> 0
-        }
+        mv = msg-data[i] ?? 0
 
         #{overflow=wrap}
         full-msg[4 + i]: {
@@ -5058,11 +5010,7 @@ conn.connect-13 = () (self, ok bool) {
     leaf13 []byte = with-cap(0)
     cert-parsed = false
     cert-data.len() >= 7 -> {
-        ctx-len = cert-data[0]: {
-            ok -> it
-
-            -> 255
-        }
+        ctx-len = cert-data[0] ?? 255
         ctx-len == 0 -> {
 
             ; list-len 在 offset 1..3，第一張憑證的 cert-len 在 offset 4..6
@@ -5685,11 +5633,7 @@ conn.recv = (buf str, n i64) (self, read-n i64) {
 conn.rx-append = (tmp str, got i64) (self) {
     i <- [0..got): {
         {
-            bv = tmp.byte(i): {
-                ok -> it
-
-                -> 0
-            }
+            bv = tmp.byte(i) ?? 0
             .rx.push(bv)
         }
     }
@@ -6144,11 +6088,7 @@ server-conn.read-client-hello = () (self, ok bool) {
 
     ; session_id
 
-    sid-len = buf[pos]: {
-        ok -> it
-
-        -> 0
-    }
+    sid-len = buf[pos] ?? 0
 
     {
 
@@ -6217,11 +6157,7 @@ server-conn.read-client-hello = () (self, ok bool) {
 
     ; compression methods（跳過）
 
-    comp-len = buf[pos]: {
-        ok -> it
-
-        -> 0
-    }
+    comp-len = buf[pos] ?? 0
 
     {
 
@@ -6291,12 +6227,7 @@ server-conn.read-client-hello = () (self, ok bool) {
                     ; ⚠️ 必須先落進 i64 再相加：`x = buf[pos]: { ok -> it }` 的型別是
                     ; **byte**，`i64 + byte` 會靜默失敗並走 `-> 0` 臂 ⇒ sv-end 恆為 0、
                     ; 內層 while 永不進入 ⇒ is-tls13 恆 false（2026-11-12 修）。
-                    sv-list-len = 0
-                    buf[pos]: {
-                        ok -> sv-list-len = it
-
-                        -> _
-                    }
+                    sv-list-len = buf[pos] ?? 0
 
                     #{overflow=wrap}
                     sv-pos = pos + 1: {
@@ -6699,19 +6630,12 @@ rsa-pkcs1-decrypt = (ciphertext []byte, n []byte, d []byte) (out []byte) {
     }
 
     ; 驗證 PKCS#1 v1.5 填充: 0x00 0x02 PS 0x00 message
-    leading-byte = m-bytes[0]: {
-        ok -> it
-
-        -> -1
-    }
+    ; 註：m-bytes 元素是 byte，`?? 255` 為越界時取一個必不等於合法值的哨兵
+    leading-byte = m-bytes[0] ?? 255
 
     leading-byte != 0 -> return
 
-    block-type = m-bytes[1]: {
-        ok -> it
-
-        -> -1
-    }
+    block-type = m-bytes[1] ?? 255
 
     block-type != 2 -> return
 
@@ -6720,11 +6644,7 @@ rsa-pkcs1-decrypt = (ciphertext []byte, n []byte, d []byte) (out []byte) {
     found-sep = false
     (sep-pos < mod-len && ! found-sep) {
         sep-pos < mod-len -> {
-            sep-byte = m-bytes[sep-pos]: {
-                ok -> it
-
-                -> 1
-            }
+            sep-byte = m-bytes[sep-pos] ?? 1
 
             sep-byte == 0 -> {
                 found-sep = true
@@ -7287,11 +7207,7 @@ server-conn.read-change-cipher-spec = () (ok bool) {
     buf, ct, rlen = read-record(.fd)
     ct != TLS-CT-CCS -> return
     rlen != 1 -> return
-    ccs-value = buf[5]: {
-        ok -> it
-
-        -> 0
-    }
+    ccs-value = buf[5] ?? 0
 
     ccs-value != 1 -> return
     ok = true
@@ -7315,11 +7231,7 @@ server-conn.read-finished = () (self, ok bool) {
     d-ct < 0 -> return
 
     ; 解析 Finished 訊息
-    msg-type = plain[0]: {
-        ok -> it
-
-        -> 0
-    }
+    msg-type = plain[0] ?? 0
     msg-type != TLS-HS-FINISHED -> return
 
     ; 驗證 verify_data（hash 不包含 client Finished）
@@ -7337,11 +7249,7 @@ server-conn.read-finished = () (self, ok bool) {
             -> 0
         }
 
-        b2 = verify[i]: {
-            ok -> it
-
-            -> 0
-        }
+        b2 = verify[i] ?? 0
         b1 != b2 -> return
     }
 
@@ -8363,11 +8271,7 @@ server-conn.read-encrypted-handshake-13 = () (self, msg-type i64, msg-data []byt
         -> _
     }
     i <- [0..msg-len): {
-        mv = msg-data[i]: {
-            ok -> it
-
-            -> 0
-        }
+        mv = msg-data[i] ?? 0
 
         #{overflow=wrap}
         full-msg[4 + i]: {
@@ -8604,17 +8508,9 @@ server-conn.read-client-finished-13 = () (self, ok bool) {
 
     ; 比較 verify_data
     i <- [0..32): {
-        b1 = cf-data[i]: {
-            ok -> it
+        b1 = cf-data[i] ?? 0
 
-            -> 0
-        }
-
-        b2 = verify[i]: {
-            ok -> it
-
-            -> 0
-        }
+        b2 = verify[i] ?? 0
         b1 != b2 -> return
     }
     ok = true
@@ -8991,13 +8887,7 @@ https-serve-once = (listen-fd fd, status i64, body str) (ok bool) {
                 tmp str = with-len(4096)
                 rn = c.recv(tmp, 4096)
                 rn <= 0 -> break
-                part-opt = tmp.slice-bytes(0, rn).to-str()
-                part str = ''
-                part-opt: {
-                    ok -> part = it
-
-                    -> _
-                }
+                part = tmp.slice-bytes(0, rn).to-str() ?? ''
                 recv-buf = recv-buf - part
 
                 {

@@ -25,11 +25,7 @@
 ; pos: 標籤位元組所在偏移（僅讀 data[pos]，不前移，呼叫端自行推進）
 ; [der-tag](#x509.der-tag)
 der-tag = (data []byte, pos i64) (tag i64) {
-    tag = data[pos]: {
-        ok -> it
-
-        -> 0
-    }
+    tag = data[pos] ?? 0
 }
 
 ; 解碼 DER 長度
@@ -40,11 +36,7 @@ der-tag = (data []byte, pos i64) (tag i64) {
 ; [der-len](#x509.der-len)
 der-len = (data []byte, pos i64) (len i64, adv i64) {
     adv = 0
-    b = data[pos]: {
-        ok -> it
-
-        -> 0
-    }
+    b = data[pos] ?? 0
 
     ; 短格式：長度 = b (0-127)
     b < 128 -> {
@@ -115,11 +107,7 @@ der-skip = (data []byte, pos i64) (next i64) {
 x509-tbs-range = (data []byte) (start i64, end i64) {
 
     ; 驗證外層 SEQUENCE
-    tag = data[0]: {
-        ok -> it
-
-        -> 0
-    }
+    tag = data[0] ?? 0
     tag != 48 -> {
         start = 0
         end = 0
@@ -498,11 +486,7 @@ x509-fingerprint = (data []byte) (h0 i64, h1 i64, h2 i64, h3 i64, h4 i64, h5 i64
             idx = wi * 4 + k
             b = 0
 
-            b = hash[idx]: {
-                ok -> it
-
-                -> _
-            }
+            b = hash[idx] ?? b
 
             acc = (acc << 8) | b
         }
@@ -3344,11 +3328,7 @@ rsa-pkcs1-sign-sha256 = (data []byte, n []byte, d []byte) (sig []byte) {
     ; 越界（負下標）由 place-match 的 err 分支自然略過
     i <- [0..rn): {
         {
-            limb = result[i]: {
-                ok -> it
-
-                -> 0
-            }
+            limb = result[i] ?? 0
 
             j <- [0..4): {
                 {
@@ -3472,11 +3452,7 @@ x509-ascii-at = (data []byte, pos i64, n i64) (s str) {
 
         #{overflow=wrap}
         idx = pos + i
-        c = data[idx]: {
-            ok -> it
-
-            -> 0
-        }
+        c = data[idx] ?? 0
         cs []char
         cs.push(c)
         s = s - str.from-chars(cs)
@@ -3572,11 +3548,7 @@ x509-hostname-matches = (data []byte, host str) (matched bool) {
         return
     }
 
-    t = data[q]: {
-        ok -> it
-
-        -> 0
-    }
+    t = data[q] ?? 0
     t == 160 -> {
         q = der-skip(data, q)
         q >= te -> {
@@ -3612,11 +3584,7 @@ x509-hostname-matches = (data []byte, host str) (matched bool) {
     }
 
     ; q = extensions [3]（可選）
-    etag = data[q]: {
-        ok -> it
-
-        -> 0
-    }
+    etag = data[q] ?? 0
     etag != 163 -> {
 
         ; 無 extensions → 僅用 CN 回退
@@ -3632,11 +3600,7 @@ x509-hostname-matches = (data []byte, host str) (matched bool) {
 
     #{overflow=wrap}
     ep = q + 1 + eadv
-    etag2 = data[ep]: {
-        ok -> it
-
-        -> 0
-    }
+    etag2 = data[ep] ?? 0
     etag2 != 48 -> {
         cn = x509-cn-from-name(data, subject-pos)
         cn.len-bytes() > 0 -> {
@@ -3665,11 +3629,7 @@ x509-hostname-matches = (data []byte, host str) (matched bool) {
 
         #{overflow=wrap}
         cbody = cur + 1 + cadv
-        otag = data[cbody]: {
-            ok -> it
-
-            -> 0
-        }
+        otag = data[cbody] ?? 0
         otag != 6 -> {
             cur = der-skip(data, cur)
             continue
@@ -3682,31 +3642,15 @@ x509-hostname-matches = (data []byte, host str) (matched bool) {
         oval = cbody + 1 + oadv
 
         ; SAN OID = 2.5.29.17 = 55 1D 11
-        ob0 = data[oval]: {
-            ok -> it
-
-            -> 0
-        }
-        ob1 = data[oval + 1]: {
-            ok -> it
-
-            -> 0
-        }
-        ob2 = data[oval + 2]: {
-            ok -> it
-
-            -> 0
-        }
+        ob0 = data[oval] ?? 0
+        ob1 = data[oval + 1] ?? 0
+        ob2 = data[oval + 2] ?? 0
         oidl == 3 && ob0 == 85 && ob1 == 29 && ob2 == 17 -> {
 
             ; extnValue (OCTET STRING) 在 OID 之後
             #{overflow=wrap}
             vb = oval + oidl
-            vtag = data[vb]: {
-                ok -> it
-
-                -> 0
-            }
+            vtag = data[vb] ?? 0
             vtag == 4 -> {
 
                 #{overflow=wrap}
@@ -3716,11 +3660,7 @@ x509-hostname-matches = (data []byte, host str) (matched bool) {
                 sanp = vb + 1 + vadv
 
                 ; SAN 內容是 SEQUENCE OF GeneralName
-                stag = data[sanp]: {
-                    ok -> it
-
-                    -> 0
-                }
+                stag = data[sanp] ?? 0
                 stag == 48 -> {
 
                     #{overflow=wrap}
@@ -3735,11 +3675,7 @@ x509-hostname-matches = (data []byte, host str) (matched bool) {
                         gp >= gend -> {
                             break
                         }
-                        gtag = data[gp]: {
-                            ok -> it
-
-                            -> 0
-                        }
+                        gtag = data[gp] ?? 0
 
                         #{overflow=wrap}
                         glen, gadv = der-len(data, gp + 1)
@@ -3777,11 +3713,7 @@ x509-hostname-matches = (data []byte, host str) (matched bool) {
 ; 從 Name (RDNSequence) 取出第一個 CN
 x509-cn-from-name = (data []byte, name-pos i64) (cn str) {
     cn = ''
-    tag = data[name-pos]: {
-        ok -> it
-
-        -> 0
-    }
+    tag = data[name-pos] ?? 0
     tag != 48 -> {
         return
     }
@@ -3800,11 +3732,7 @@ x509-cn-from-name = (data []byte, name-pos i64) (cn str) {
         }
 
         ; RDN = SET (0x31)
-        rtag = data[rp]: {
-            ok -> it
-
-            -> 0
-        }
+        rtag = data[rp] ?? 0
         rtag == 49 -> {
 
             #{overflow=wrap}
@@ -3821,11 +3749,7 @@ x509-cn-from-name = (data []byte, name-pos i64) (cn str) {
                 }
 
                 ; AttributeTypeAndValue = SEQUENCE
-                atag = data[ap]: {
-                    ok -> it
-
-                    -> 0
-                }
+                atag = data[ap] ?? 0
                 atag == 48 -> {
 
                     #{overflow=wrap}
@@ -3835,11 +3759,7 @@ x509-cn-from-name = (data []byte, name-pos i64) (cn str) {
                     abody = ap + 1 + aadv
 
                     ; OID
-                    otag = data[abody]: {
-                        ok -> it
-
-                        -> 0
-                    }
+                    otag = data[abody] ?? 0
                     otag == 6 -> {
 
                         #{overflow=wrap}
@@ -3849,30 +3769,14 @@ x509-cn-from-name = (data []byte, name-pos i64) (cn str) {
                         oval = abody + 1 + oadv
 
                         ; CN OID = 2.5.4.3 = 55 04 03
-                        ob0 = data[oval]: {
-                            ok -> it
-
-                            -> 0
-                        }
-                        ob1 = data[oval + 1]: {
-                            ok -> it
-
-                            -> 0
-                        }
-                        ob2 = data[oval + 2]: {
-                            ok -> it
-
-                            -> 0
-                        }
+                        ob0 = data[oval] ?? 0
+                        ob1 = data[oval + 1] ?? 0
+                        ob2 = data[oval + 2] ?? 0
                         oidl == 3 && ob0 == 85 && ob1 == 4 && ob2 == 3 -> {
 
                             #{overflow=wrap}
                             vtagpos = oval + oidl
-                            vt = data[vtagpos]: {
-                                ok -> it
-
-                                -> 0
-                            }
+                            vt = data[vtagpos] ?? 0
 
                             ; UTF8String (0x0C) / PrintableString (0x13) / IA5String (0x16)
                             vt == 12 || vt == 19 || vt == 22 -> {
@@ -3915,11 +3819,7 @@ x509-utc-to-unix = (s str) (ts i64) {
     }
     yy = 0
     i <- [0..2): {
-        c = s[i]: {
-            ok -> it
-
-            -> "0"
-        }
+        c = s[i] ?? "0"
         c < 48 || c > 57 -> {
             return
         }
@@ -3941,51 +3841,31 @@ x509-utc-to-unix = (s str) (ts i64) {
     }
     mo = 0
     i <- [2..4): {
-        c = s[i]: {
-            ok -> it
-
-            -> "0"
-        }
+        c = s[i] ?? "0"
         digit = c - 48
         mo = x509-acc-digit(mo, digit)
     }
     da = 0
     i <- [4..6): {
-        c = s[i]: {
-            ok -> it
-
-            -> "0"
-        }
+        c = s[i] ?? "0"
         digit = c - 48
         da = x509-acc-digit(da, digit)
     }
     hh = 0
     i <- [6..8): {
-        c = s[i]: {
-            ok -> it
-
-            -> "0"
-        }
+        c = s[i] ?? "0"
         digit = c - 48
         hh = x509-acc-digit(hh, digit)
     }
     mm = 0
     i <- [8..10): {
-        c = s[i]: {
-            ok -> it
-
-            -> "0"
-        }
+        c = s[i] ?? "0"
         digit = c - 48
         mm = x509-acc-digit(mm, digit)
     }
     ss = 0
     i <- [10..12): {
-        c = s[i]: {
-            ok -> it
-
-            -> "0"
-        }
+        c = s[i] ?? "0"
         digit = c - 48
         ss = x509-acc-digit(ss, digit)
     }
@@ -4027,11 +3907,7 @@ x509-valid-at = (data []byte, now-ts i64) (valid bool) {
     q >= te -> {
         return
     }
-    t = data[q]: {
-        ok -> it
-
-        -> 0
-    }
+    t = data[q] ?? 0
     t == 160 -> {
         q = der-skip(data, q)
         q >= te -> {
@@ -4051,22 +3927,14 @@ x509-valid-at = (data []byte, now-ts i64) (valid bool) {
 
     #{overflow=wrap}
     vp = q + 1 + vadv
-    nbt = data[vp]: {
-        ok -> it
-
-        -> 0
-    }
+    nbt = data[vp] ?? 0
 
     #{overflow=wrap}
     nbl, nbadv = der-len(data, vp + 1)
 
     #{overflow=wrap}
     vap = vp + 1 + nbadv + nbl
-    nat = data[vap]: {
-        ok -> it
-
-        -> 0
-    }
+    nat = data[vap] ?? 0
 
     #{overflow=wrap}
     nal, naadv = der-len(data, vap + 1)
@@ -4103,11 +3971,7 @@ x509-valid-at = (data []byte, now-ts i64) (valid bool) {
 
 ; 安全讀取單一位元組：越界回 fallback（不拋 err）
 x509-byte-or = (data []byte, pos i64, fallback i64) (v i64) {
-    v = data[pos]: {
-        ok -> it
-
-        -> fallback
-    }
+    v = data[pos] ?? fallback
 }
 
 ; 從 pos 讀取 3-byte big-endian 無符號整數（DER / TLS 憑證長度通用）
@@ -4130,16 +3994,8 @@ x509-bytes-equal = (a []byte, b []byte) (same bool) {
     }
     same = true
     i <- [0..a.len()): {
-        av = a[i]: {
-            ok -> it
-
-            -> -1
-        }
-        bv = b[i]: {
-            ok -> it
-
-            -> -2
-        }
+        av = a[i] ?? -1
+        bv = b[i] ?? -2
         av != bv -> {
             same = false
             return
@@ -4259,19 +4115,11 @@ x509-digest-info-sha256 = (hash []byte) (di []byte) {
     inner-len = oid-tlv.len() + null-tlv.len()
     inner []byte = with-cap(inner-len)
     i <- [0..oid-tlv.len()): {
-        v = oid-tlv[i]: {
-            ok -> it
-
-            -> 0
-        }
+        v = oid-tlv[i] ?? 0
         inner.push(v)
     }
     i <- [0..null-tlv.len()): {
-        v = null-tlv[i]: {
-            ok -> it
-
-            -> 0
-        }
+        v = null-tlv[i] ?? 0
         inner.push(v)
     }
     inner-seq []byte
@@ -4284,19 +4132,11 @@ x509-digest-info-sha256 = (hash []byte) (di []byte) {
     di-len = inner-seq.len() + hash-octet.len()
     di-body []byte = with-cap(di-len)
     i <- [0..inner-seq.len()): {
-        v = inner-seq[i]: {
-            ok -> it
-
-            -> 0
-        }
+        v = inner-seq[i] ?? 0
         di-body.push(v)
     }
     i <- [0..hash-octet.len()): {
-        v = hash-octet[i]: {
-            ok -> it
-
-            -> 0
-        }
+        v = hash-octet[i] ?? 0
         di-body.push(v)
     }
     di = der-enc-sequence(di-body)
@@ -4329,11 +4169,7 @@ x509-pkcs1-em-sha256 = (data []byte, mod-len i64) (em []byte) {
     }
     em.push(0)
     i <- [0..di.len()): {
-        v = di[i]: {
-            ok -> it
-
-            -> 0
-        }
+        v = di[i] ?? 0
         em.push(v)
     }
 }
@@ -4387,11 +4223,7 @@ x509-rsa-verify-sha256 = (data []byte, sig []byte, n []byte, e i64) (ok bool) {
     }
     i <- [0..rn): {
         {
-            limb = result[i]: {
-                ok -> it
-
-                -> 0
-            }
+            limb = result[i] ?? 0
             j <- [0..4): {
                 {
 
@@ -4457,11 +4289,7 @@ x509-sig-alg-is-rsa-sha256 = (cert []byte) (ok bool) {
     i <- [0..9): {
         b = x509-byte-or(cert, oval + i, -1)
         wanted = want[i]
-        w = wanted: {
-            ok -> it
-
-            -> -1
-        }
+        w = wanted ?? -1
         b != w -> {
             return
         }
@@ -4636,11 +4464,7 @@ x509-bundle-add = (bundle []byte, cert []byte) (out []byte) {
     cap = bundle.len() + cert.len() + 3
     out = with-cap(cap)
     i <- [0..bundle.len()): {
-        v = bundle[i]: {
-            ok -> it
-
-            -> 0
-        }
+        v = bundle[i] ?? 0
         out.push(v)
     }
     b0 = (cert.len() >> 16) & 255
@@ -4650,11 +4474,7 @@ x509-bundle-add = (bundle []byte, cert []byte) (out []byte) {
     out.push(b1)
     out.push(b2)
     i <- [0..cert.len()): {
-        v = cert[i]: {
-            ok -> it
-
-            -> 0
-        }
+        v = cert[i] ?? 0
         out.push(v)
     }
 }

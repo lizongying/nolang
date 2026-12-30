@@ -77,11 +77,7 @@ bob-ok = 0
 
         #{overflow=wrap}
         n-opt = n + 1
-        n-opt: {
-            ok -> n = it
-
-            ->
-        }
+        n = n-opt ?? n
     }
 
     #{overflow=wrap}
@@ -161,11 +157,7 @@ ok-bind = 0
 
             #{overflow=wrap}
             ok-bind-opt = ok-bind + 1
-            ok-bind-opt: {
-                ok -> ok-bind = it
-
-                ->
-            }
+            ok-bind = ok-bind-opt ?? ok-bind
         }
     }
 
@@ -179,11 +171,7 @@ ok-bind = 0
 
             #{overflow=wrap}
             ok-bind-opt2 = ok-bind + 1
-            ok-bind-opt2: {
-                ok -> ok-bind = it
-
-                ->
-            }
+            ok-bind = ok-bind-opt2 ?? ok-bind
         }
     }
 
@@ -197,11 +185,7 @@ ok-bind = 0
 
             #{overflow=wrap}
             ok-bind-opt3 = ok-bind + 1
-            ok-bind-opt3: {
-                ok -> ok-bind = it
-
-                ->
-            }
+            ok-bind = ok-bind-opt3 ?? ok-bind
         }
     }
 
@@ -293,11 +277,7 @@ total = 0
 
         #{overflow=wrap}
         total-opt = total + 1
-        total-opt: {
-            ok -> total = it
-
-            ->
-        }
+        total = total-opt ?? total
     }
 }
 {

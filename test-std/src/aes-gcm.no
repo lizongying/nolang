@@ -45,11 +45,7 @@ bhex = (data []byte) (hex str) {
 ; hex → []byte
 mkb = (h str) (b []byte) {
     opt = h.from-hex()
-    b = opt: {
-        ok -> it
-
-        -> b
-    }
+    b = opt ?? b
 }
 
 ; 長度 n 的全零 []byte
@@ -77,11 +73,7 @@ mk16 = (h str) (a [16]byte) {
     n = raw.len()
     n > 16 -> n = 16
     i <- [0..n): {
-        v = raw[i]: {
-            ok -> it
-
-            -> 0
-        }
+        v = raw[i] ?? 0
 
         a[i]: {
             ok -> it = v
@@ -104,11 +96,7 @@ mk12 = (h str) (a [12]byte) {
     n = raw.len()
     n > 12 -> n = 12
     i <- [0..n): {
-        v = raw[i]: {
-            ok -> it
-
-            -> 0
-        }
+        v = raw[i] ?? 0
 
         a[i]: {
             ok -> it = v
@@ -131,11 +119,7 @@ mk32 = (h str) (a [32]byte) {
     n = raw.len()
     n > 32 -> n = 32
     i <- [0..n): {
-        v = raw[i]: {
-            ok -> it
-
-            -> 0
-        }
+        v = raw[i] ?? 0
 
         a[i]: {
             ok -> it = v
@@ -149,11 +133,7 @@ mk32 = (h str) (a [32]byte) {
 b16 = (a [16]byte) (v []byte) {
     v = with-len(16)
     i <- [0..16): {
-        x = a[i]: {
-            ok -> it
-
-            -> 0
-        }
+        x = a[i] ?? 0
 
         v[i]: {
             ok -> it = x
@@ -168,11 +148,7 @@ dup = (b []byte) (c []byte) {
     n = b.len()
     c = with-len(n)
     i <- [0..n): {
-        x = b[i]: {
-            ok -> it
-
-            -> 0
-        }
+        x = b[i] ?? 0
 
         c[i]: {
             ok -> it = x

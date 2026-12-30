@@ -826,6 +826,23 @@ func (c *hirConv) stmtNode(s Statement) int32 {
 				typ = typeFromInferredString(inf)
 			}
 		}
+		// coalesce 展开的合成 let（`__co_N` / `__co_out_N`）在模板方法单态化
+		// 副本里丢失了节点级 InferredType / FuncVarTypes：单态化重建 AST 节点，
+		// 而登记只挂在模板名与原指针上。缺型别时安全索引读取会被当裸元素，
+		// `??` 恒走兜底（hashmap-bool-i64.for-each 的 k 恒 false、str.rehash 丢键）。
+		// 用 AST 回放（按具体函数名重新推导）补回，口径与 match desugar 的
+		// astLocalVarType 后备一致。
+		if typ == nil && c.sem != nil && s.IsSynthetic && s.Name != nil && strings.HasPrefix(s.Name.Value, "__co_") {
+			t := ""
+			if ft, ok := c.sem.FuncVarType(c.curFunc, s.Name.Value); ok && ft != "" {
+				t = ft
+			} else if sp := c.scratchParser(); sp != nil {
+				t = sp.astLocalVarType(c.curFunc, s.Name.Value)
+			}
+			if t != "" {
+				typ = typeFromInferredString(t)
+			}
+		}
 		// `pr` 展开的合成 let 借 ItArmType 携带 pr-step 标记（见 process_ep.go）：
 		// 译成 HIR FlagPrStep，且不把内部标记泄漏进 HIR 的 S2。
 		itArmType := s.ItArmType

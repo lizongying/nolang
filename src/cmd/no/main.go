@@ -2551,7 +2551,7 @@ func fixRedundantTypeInFile(filename string, sigCtx *fmtSigContext) (string, boo
 // 且 File 歸屬本檔者 → 用本檔自身（允許錯誤恢復的）解析定位 LetStatement 節點 →
 // 複用 computeRedundantTypeRemoval 計算 byte 區間並套用移除。
 //
-// 關鍵：vet 的 tcpoxtfd 行號取自 checker.checkRedundantTypeInStmt（s.Type.Pos()），
+// 關鍵：vet 的 tcpoxtfd 行號取自 checker 的冗餘檢查（s.Type.Pos()），
 // 與 findRedundantTypeNode 的定位完全一致，故能精準對位。File 為空時視為本檔（單檔
 // vet 時主檔語句的 SourceFile 可能為空，回退到輸入路徑），非本檔（依賴模組）則跳過，
 // 避免誤改他人程式碼。

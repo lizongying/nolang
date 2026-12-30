@@ -53,11 +53,7 @@ alias-value-match = () (out str) {
     s []str
     s.push('world')
     c = s
-    c0 = c[0]: {
-        ok -> it
-
-        -> 'default'
-    }
+    c0 = c[0] ?? 'default'
     out = c0
 }
 
@@ -69,11 +65,7 @@ alias-chain = () (out str) {
     s.push('deep')
     c = s
     d = c
-    c0 = d[0]: {
-        ok -> it
-
-        -> 'default'
-    }
+    c0 = d[0] ?? 'default'
     out = c0
 }
 
@@ -85,11 +77,7 @@ alias-i64 = () (out i64) {
     nums.push(7)
     nums.push(9)
     n = nums
-    v = n[0]: {
-        ok -> it
-
-        -> -1
-    }
+    v = n[0] ?? -1
     out = v
 }
 
@@ -107,11 +95,7 @@ alias-nested = () (out i64) {
 
         -> []
     }
-    v = row[0]: {
-        ok -> it
-
-        -> -1
-    }
+    v = row[0] ?? -1
     out = v
 }
 

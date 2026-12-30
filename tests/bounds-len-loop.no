@@ -22,12 +22,7 @@
 # test/runner
 
 rd-i64 = (v []i64, i i64) (out i64) {
-    out = -1
-    v[i]: {
-        ok -> out = it
-
-        -> _
-    }
+    out = v[i] ?? -1
 }
 
 ; 1) 上界直接寫成 v.len()：最常見的遍歷

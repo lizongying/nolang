@@ -163,28 +163,13 @@ t-header-roundtrip = () {
     on, ov, cnt = cookie.parse-header('a=1; b=2')
     runner.eq(cnt, 2, 'parse-header count == 2')
 
-    n0 = 'x'
-    on[0]: {
-        ok -> n0 = it
-
-        -> _
-    }
+    n0 = on[0] ?? 'x'
     runner.str-eq(n0, 'a', 'first name')
 
-    v0 = 'x'
-    ov[0]: {
-        ok -> v0 = it
-
-        -> _
-    }
+    v0 = ov[0] ?? 'x'
     runner.str-eq(v0, '1', 'first value')
 
-    n1 = 'x'
-    on[1]: {
-        ok -> n1 = it
-
-        -> _
-    }
+    n1 = on[1] ?? 'x'
     runner.str-eq(n1, 'b', 'second name')
 
     built = cookie.build-header(on, ov, cnt)

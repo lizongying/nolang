@@ -42,39 +42,15 @@ t-pop-peek = () {
     h.push(3)
     h.push(7)
 
-    pv = h.peek()
-    top = -1
-    pv: {
-        ok -> top = it
-
-        nil -> top = -1
-
-        err -> top = -1
-    }
+    top = h.peek() ?? -1
     runner.eq(top, 3, 'peek returns min without removing')
     runner.eq(h.size(), 3, 'peek keeps size')
 
-    popped = h.pop()
-    first = -1
-    popped: {
-        ok -> first = it
-
-        nil -> first = -1
-
-        err -> first = -1
-    }
+    first = h.pop() ?? -1
     runner.eq(first, 3, 'pop returns min first')
     runner.eq(h.size(), 2, 'pop shrinks size')
 
-    second = h.pop()
-    got = -1
-    second: {
-        ok -> got = it
-
-        nil -> got = -1
-
-        err -> got = -1
-    }
+    got = h.pop() ?? -1
     runner.eq(got, 5, 'second pop returns next min')
 }
 

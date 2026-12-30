@@ -45,11 +45,7 @@ noast.tc-norm = (s str) (r str) {
     o = sb.init(n)
     i = 0
     (i < n) {
-        bi = s.byte(i): {
-            ok -> it
-
-            -> 0
-        }
+        bi = s.byte(i) ?? 0
         b = bi.to-i64()
         skip = b == 95 || b == 45
         upper = b >= 65 && b <= 90
@@ -58,11 +54,7 @@ noast.tc-norm = (s str) (r str) {
 
                 #{overflow=wrap}
                 cl = b + 32
-                c = cl: {
-                    ok -> it
-
-                    -> b
-                }
+                c = cl ?? b
                 o.push-byte(c)
             }
             upper == 0 -> o.push-byte(b)
@@ -185,11 +177,7 @@ noast.tc-strlit = (m na-state, id i64) (s str) {
     s = noast.q(noast.tc-s(m, id, 'value'))
     n = raw.len-bytes()
     n >= 2 -> {
-        cb = raw.byte(0): {
-            ok -> it
-
-            -> 0
-        }
+        cb = raw.byte(0) ?? 0
         c = cb.to-i64()
         c == 39 || c == 34 -> s = raw
     }

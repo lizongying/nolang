@@ -105,11 +105,7 @@ decompress = (data []byte) (out ?[]byte) {
 
     ; 檢查 zlib header：CM(低 4 位)必須為 8(deflate)，CINFO(高 4 位)≤7
     ; 窗口大小僅供參考，inflate 一律用 32K 窗口解碼，故接受任意合法 CMF(如 sips 的 0x08)
-    cmf-byte = data[0]: {
-        ok -> it
-
-        -> 0
-    }
+    cmf-byte = data[0] ?? 0
 
     (cmf-byte & 0x0f) != 8 || (cmf-byte >> 4) > 7 -> {
         return
@@ -118,11 +114,7 @@ decompress = (data []byte) (out ?[]byte) {
     ; 跳過 zlib header(2 bytes；若 FLG.FDICT 置位再多 4 bytes DICTID)，取 raw DEFLATE 資料
     hdr-len = 2
 
-    flg-byte = data[1]: {
-        ok -> it
-
-        -> 0
-    }
+    flg-byte = data[1] ?? 0
 
     flg-byte & 0x20 != 0 -> hdr-len = 6
 
@@ -177,11 +169,7 @@ decompress-stored = (data []byte) (out ?[]byte) {
     !! {
         p >= data.len() -> break
 
-        hdr i64 = data[p]: {
-            ok -> it
-
-            -> 0
-        }
+        hdr i64 = data[p] ?? 0
         bfinal i64 = hdr & 1
         btype i64 = (hdr >> 1) & 3
         btype != 0 -> return
@@ -244,11 +232,7 @@ consumed-stored = (data []byte) (consumed i64) {
     !! {
         p >= data.len() -> return
 
-        hdr i64 = data[p]: {
-            ok -> it
-
-            -> 0
-        }
+        hdr i64 = data[p] ?? 0
 
         bfinal i64 = hdr & 1
 

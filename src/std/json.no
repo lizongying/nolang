@@ -256,11 +256,7 @@ pool.parse = (s str, pos i64) (self, node-idx i64, next-pos i64, ok bool) {
 
     ; 跳過空白
     (p < sn) {
-        c = s.byte(p): {
-            ok -> it
-
-            -> 0
-        }
+        c = s.byte(p) ?? 0
         c != 32 && c != 9 && c != 10 && c != 13 -> break
 
         {
@@ -275,11 +271,7 @@ pool.parse = (s str, pos i64) (self, node-idx i64, next-pos i64, ok bool) {
     }
     p >= sn -> return
 
-    c = s.byte(p): {
-        ok -> it
-
-        -> 0
-    }
+    c = s.byte(p) ?? 0
 
     ; 分配節點
     node-idx = .alloc()
@@ -437,11 +429,7 @@ pool.parse = (s str, pos i64) (self, node-idx i64, next-pos i64, ok bool) {
                 p = .skip-ws(s, p)
                 p >= sn -> return
 
-                c2 = s.byte(p): {
-                    ok -> it
-
-                    -> 0
-                }
+                c2 = s.byte(p) ?? 0
                 c2 == 93 -> {
                     {
 
@@ -551,11 +539,7 @@ pool.parse = (s str, pos i64) (self, node-idx i64, next-pos i64, ok bool) {
                 p = .skip-ws(s, p)
                 p >= sn -> return
 
-                c2 = s.byte(p): {
-                    ok -> it
-
-                    -> 0
-                }
+                c2 = s.byte(p) ?? 0
                 c2 == 125 -> {
                     {
 
@@ -632,21 +616,13 @@ pool.parse-str = (node-idx i64, s str, pos i64) (next-pos ?i64) {
     (i < s.len-bytes()) {
         i >= s.len-bytes() -> return
 
-        c = s.byte(i): {
-            ok -> it
-
-            -> 0
-        }
+        c = s.byte(i) ?? 0
 
         {
             c == 34 -> {
 
                 ; 只取實際寫入的 j 個位元組（est-cap 為預估容量）
-                sv = buf.slice(0, j).to-str(): {
-                    ok -> it
-
-                    nil || err -> ''
-                }
+                sv = buf.slice(0, j).to-str() ?? ''
 
                 .strs[node-idx] ?= sv
 
@@ -668,11 +644,7 @@ pool.parse-str = (node-idx i64, s str, pos i64) (next-pos ?i64) {
                 i ?= i + 1
                 i >= s.len-bytes() -> return
 
-                c = s.byte(i): {
-                    ok -> it
-
-                    -> 0
-                }
+                c = s.byte(i) ?? 0
 
                 ; 處理常見轉義
                 c == 110 -> c = 10
@@ -714,11 +686,7 @@ pool.parse-num = (node-idx i64, s str, pos i64) (next-pos ?i64) {
     (i < s.len-bytes()) {
         i >= s.len-bytes() -> break
 
-        c = s.byte(i): {
-            ok -> it
-
-            -> 0
-        }
+        c = s.byte(i) ?? 0
         c < 48 || c > 57 -> break
 
         nv ?= .nodes[node-idx].num-val
@@ -730,11 +698,7 @@ pool.parse-num = (node-idx i64, s str, pos i64) (next-pos ?i64) {
 
     ; 小數部分
     i < s.len-bytes() -> {
-        c = s.byte(i): {
-            ok -> it
-
-            -> 0
-        }
+        c = s.byte(i) ?? 0
         c == 46 -> {
 
             #{overflow=wrap}
@@ -743,11 +707,7 @@ pool.parse-num = (node-idx i64, s str, pos i64) (next-pos ?i64) {
             (i < s.len-bytes()) {
                 i >= s.len-bytes() -> break
 
-                c = s.byte(i): {
-                    ok -> it
-
-                    -> 0
-                }
+                c = s.byte(i) ?? 0
                 c < 48 || c > 57 -> break
 
                 nv ?= .nodes[node-idx].num-val
@@ -760,22 +720,14 @@ pool.parse-num = (node-idx i64, s str, pos i64) (next-pos ?i64) {
 
     ; 指數部分（e/E [+/-] digits）
     i < s.len-bytes() -> {
-        c = s.byte(i): {
-            ok -> it
-
-            -> 0
-        }
+        c = s.byte(i) ?? 0
         c == 101 || c == 69 -> {
 
             #{overflow=wrap}
             i ?= i + 1
             exp-sign = 1
             i < s.len-bytes() -> {
-                c = s.byte(i): {
-                    ok -> it
-
-                    -> 0
-                }
+                c = s.byte(i) ?? 0
                 c == 45 -> {
 
                     #{overflow=wrap}
@@ -791,11 +743,7 @@ pool.parse-num = (node-idx i64, s str, pos i64) (next-pos ?i64) {
             (i < s.len-bytes()) {
                 i >= s.len-bytes() -> break
 
-                c = s.byte(i): {
-                    ok -> it
-
-                    -> 0
-                }
+                c = s.byte(i) ?? 0
                 c < 48 || c > 57 -> break
                 exp-val ?= exp-val * 10 + (c - 48)
                 i ?= i + 1
@@ -897,11 +845,7 @@ pool.set-key = (obj-idx i64, key str, val-idx i64) (ok bool) {
         -> -1
     }
     (e >= 0) {
-        ekv = .ek[e]: {
-            ok -> it
-
-            -> ''
-        }
+        ekv = .ek[e] ?? ''
         .str-eq(ekv, key) == 1 -> {
             {
                 .ec[e] ?= val-idx
@@ -914,11 +858,7 @@ pool.set-key = (obj-idx i64, key str, val-idx i64) (ok bool) {
             return
         }
 
-        ne = .en[e]: {
-            ok -> it
-
-            -> -1
-        }
+        ne = .en[e] ?? -1
         e = ne
     }
 
@@ -955,11 +895,7 @@ pool.copy-tree = (src pool, node-idx i64) (self, dst-idx i64) {
 
     ; 索引已在上面用 `node-idx >= src.count` 檢查過，故解包只可能走 ok。
     dv value
-    sn = src.nodes[node-idx]: {
-        ok -> it
-
-        -> dv
-    }
+    sn = src.nodes[node-idx] ?? dv
     sk = sn.kind
     snv = sn.num-val
     sbv = sn.bool-val
@@ -1158,11 +1094,7 @@ pool.stringify = (node-idx i64) (out str) {
         }
 
         kind == JSON-KIND-BOOL -> {
-            bv = .get-bool(node-idx): {
-                ok -> it
-
-                -> false
-            }
+            bv = .get-bool(node-idx) ?? false
             out = 'false'
             bv -> {
                 out = 'true'
@@ -1171,11 +1103,7 @@ pool.stringify = (node-idx i64) (out str) {
         }
 
         kind == JSON-KIND-NUM -> {
-            nv = .get-num(node-idx): {
-                ok -> it
-
-                -> 0.0
-            }
+            nv = .get-num(node-idx) ?? 0.0
             num-str = nv.to-str()
             out = num-str
             return
@@ -1184,11 +1112,7 @@ pool.stringify = (node-idx i64) (out str) {
         kind == JSON-KIND-STR -> {
             out = '"'
 
-            sv = .strs[node-idx]: {
-                ok -> it
-
-                -> ''
-            }
+            sv = .strs[node-idx] ?? ''
             j = 0
             (j < sv.len-bytes()) {
                 j >= sv.len-bytes() -> break
@@ -1246,19 +1170,11 @@ pool.stringify = (node-idx i64) (out str) {
                 ! is-first -> out = out - ','
                 is-first = false
 
-                ce = .ec[e]: {
-                    ok -> it
-
-                    -> -1
-                }
+                ce = .ec[e] ?? -1
                 child-str = .stringify(ce)
                 out = out - child-str
 
-                ne = .en[e]: {
-                    ok -> it
-
-                    -> -1
-                }
+                ne = .en[e] ?? -1
                 e = ne
             }
             out = out - ']'
@@ -1280,26 +1196,14 @@ pool.stringify = (node-idx i64) (out str) {
                 ! is-first -> out = out - ','
                 is-first = false
 
-                key-str = .ek[e]: {
-                    ok -> it
-
-                    -> ''
-                }
+                key-str = .ek[e] ?? ''
                 out = out - '"' - key-str - '":'
 
-                ce = .ec[e]: {
-                    ok -> it
-
-                    -> -1
-                }
+                ce = .ec[e] ?? -1
                 child-str = .stringify(ce)
                 out = out - child-str
 
-                ne = .en[e]: {
-                    ok -> it
-
-                    -> -1
-                }
+                ne = .en[e] ?? -1
                 e = ne
             }
             out = out - '}'
@@ -1492,11 +1396,7 @@ json.get = (key str) (child ?json) {
 
     ; 非物件直接回傳 nil（不在這裡把 root 變成新物件）
     .pool.get-kind(.root) != JSON-KIND-OBJ -> return
-    val-idx = .pool.get-key(.root, key): {
-        ok -> it
-
-        -> -1
-    }
+    val-idx = .pool.get-key(.root, key) ?? -1
     val-idx < 0 -> return
 
     ; 返回獨立深拷貝子樹（不與父共享 vec 緩衝），避免任一 handle 扩容使另一失效
@@ -1956,17 +1856,9 @@ json.delete-key = (key str) (ok bool) {
     }
     prev = -1
     (e >= 0) {
-        next = .pool.en[e]: {
-            ok -> it
+        next = .pool.en[e] ?? -1
 
-            -> -1
-        }
-
-        ek = .pool.ek[e]: {
-            ok -> it
-
-            -> ''
-        }
+        ek = .pool.ek[e] ?? ''
         .pool.str-eq(ek, key) == 1 -> {
 
             ; 前驅改指向 next；若命中邊為首則更新 first
@@ -2060,18 +1952,10 @@ json.obj-keys-str = () (keys str) {
         -> -1
     }
     (e >= 0) {
-        key = .pool.ek[e]: {
-            ok -> it
-
-            -> ''
-        }
+        key = .pool.ek[e] ?? ''
         keys = keys - key - '\n'
 
-        ne = .pool.en[e]: {
-            ok -> it
-
-            -> -1
-        }
+        ne = .pool.en[e] ?? -1
         e = ne
     }
 }
@@ -2081,9 +1965,5 @@ json.obj-keys-str = () (keys str) {
 ; val: 根節點字串值（非字串節點返回空字串）
 ; [str-val](#json.str-val)
 json.str-val = () (val str) {
-    val = .pool.get-str(.root): {
-        ok -> it
-
-        -> ''
-    }
+    val = .pool.get-str(.root) ?? ''
 }

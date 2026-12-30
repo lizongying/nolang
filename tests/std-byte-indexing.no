@@ -253,12 +253,7 @@ p6c = ''
 p6c-opt = padded2.slice-bytes(0, 9)
 p6c-opt: {
     ok -> {
-        so = it.to-str()
-        so: {
-            ok -> p6c = it
-
-            -> _
-        }
+        p6c = it.to-str() ?? p6c
     }
 
     -> _

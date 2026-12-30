@@ -165,11 +165,7 @@ uuid.to-str = () (out str) {
 
         -> _
     }
-    out = ob.to-str(): {
-        ok -> it
-
-        nil || err -> ''
-    }
+    out = ob.to-str() ?? ''
 }
 
 ; 將一個位元組寫為兩個 hex 字元到 out 的 pos 位置
@@ -270,11 +266,7 @@ uuid.to-str-upper = () (out str) {
 
         -> _
     }
-    out = ob.to-str(): {
-        ok -> it
-
-        nil || err -> ''
-    }
+    out = ob.to-str() ?? ''
 }
 
 ; 大寫 hex 位元組寫入
@@ -667,12 +659,8 @@ parse-no-dashes = (s str, pos i64) (out uuid, ok bool) {
 ; [parse-hex-byte](#uuid.parse-hex-byte)
 parse-hex-byte = (s str, pos i64) (v i64) {
 
-    ; s.byte 回傳 ?byte（越界為 nil）：越界時退回 -1（hex-val 會判非法）
-    c0 = s.byte(pos): {
-        ok -> it
-
-        -> -1
-    }
+    ; s.byte 回傳 ?byte（越界為 nil）：越界時退回 255（非法 hex 字元值，hex-val 會判非法）
+    c0 = s.byte(pos) ?? 255
 
     #{overflow=wrap}
     c1 = s.byte(pos + 1): {

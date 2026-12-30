@@ -19,11 +19,7 @@ bhex = (data []byte) (hex str) {
     ; str 下標寫已全域禁用；改為從 '' 順序拼接（右值是 ASCII ?char，逐位元組等價）
     hex = ''
     i <- [0..n): {
-        v = data[i]: {
-            ok -> it
-
-            -> 0
-        }
+        v = data[i] ?? 0
 
         hex = hex - hex-chars[(v >> 4) & 15]
         hex = hex - hex-chars[v & 15]
@@ -52,19 +48,11 @@ mk = (h str) (s [32]byte) {
 
     opt = h.from-hex()
     raw []byte = with-len(0)
-    raw = opt: {
-        ok -> it
-
-        -> raw
-    }
+    raw = opt ?? raw
 
     n = len(raw)
     j <- [0..n): {
-        b = raw[j]: {
-            ok -> it
-
-            -> 0
-        }
+        b = raw[j] ?? 0
 
         s[j]: {
             ok -> it = b
@@ -79,11 +67,7 @@ mk = (h str) (s [32]byte) {
 ; i: limb 索引
 ; x: limb 值
 limb = (v []i64, i i64) (x i64) {
-    x = v[i]: {
-        ok -> it
-
-        -> -999999
-    }
+    x = v[i] ?? -999999
 }
 
 ; hex -> （fe-frombytes-v）-> （fe-tobytes-v）-> hex
@@ -394,16 +378,8 @@ t-keypair = () {
     runner.str-eq(hx(priv), hx(priv2), 'gen-keypair 同種子私鑰可重現')
     runner.str-eq(hx(pub), hx(pub2), 'gen-keypair 同種子公鑰可重現')
 
-    p0 = priv[0]: {
-        ok -> it
-
-        -> 255
-    }
-    p31 = priv[31]: {
-        ok -> it
-
-        -> 0
-    }
+    p0 = priv[0] ?? 255
+    p31 = priv[31] ?? 0
     runner.eq(p0 & 7, 0, 'gen-keypair priv[0] 低三位清零')
     runner.eq(p31 & 128, 0, 'gen-keypair priv[31] bit7 清零')
     runner.eq(p31 & 64, 64, 'gen-keypair priv[31] bit6 置一')

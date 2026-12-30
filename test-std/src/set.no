@@ -78,16 +78,8 @@ t-intersection = () {
     out [8]i64 = [0, 0, 0, 0, 0, 0, 0, 0]
     n = s.intersection(other, 3, out)
     runner.eq(n, 2, 'intersection count == 2')
-    o0 = out[0]: {
-        ok -> it
-
-        -> -1
-    }
-    o1 = out[1]: {
-        ok -> it
-
-        -> -1
-    }
+    o0 = out[0] ?? -1
+    o1 = out[1] ?? -1
     runner.eq(o0 + o1, 5, 'intersection elements are 2 and 3')
     runner.eq(s.size(), 3, 'intersection does not mutate self')
 }
@@ -103,16 +95,8 @@ t-difference = () {
     out [8]i64 = [0, 0, 0, 0, 0, 0, 0, 0]
     n = s.difference(other, 2, out)
     runner.eq(n, 2, 'difference count == 2')
-    d0 = out[0]: {
-        ok -> it
-
-        -> -1
-    }
-    d1 = out[1]: {
-        ok -> it
-
-        -> -1
-    }
+    d0 = out[0] ?? -1
+    d1 = out[1] ?? -1
     runner.eq(d0 + d1, 4, 'difference elements are 1 and 3')
 }
 

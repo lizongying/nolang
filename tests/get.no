@@ -57,11 +57,7 @@ print('getgrouplist passed')
 ; merged from tests/getline.no
 ...
 line = fs.get-line()
-text = line: {
-    ok -> it
-
-    -> ''
-}
+text = line ?? ''
 text == '' -> {
     print('no input')
     return

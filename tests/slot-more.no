@@ -20,11 +20,7 @@ consume = (x i64) (ret i64) {
 
         #{overflow=wrap}
         ret-opt = x + 42
-        ret-opt: {
-            ok -> ret = it
-
-            ->
-        }
+        ret = ret-opt ?? ret
     }
 }
 

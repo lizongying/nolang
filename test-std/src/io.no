@@ -125,37 +125,21 @@ cd'.to-bytes())
 
     ; read-byte：換行符
     b-opt = r.read-byte()
-    b = b-opt: {
-        ok -> it
-
-        -> -1
-    }
+    b = b-opt ?? -1
     runner.eq(b, 10, 'read-byte gets newline')
 
     ; read-line：剩下的 'cd'
     l-opt = r.read-line()
-    l = l-opt: {
-        ok -> it
-
-        -> ''
-    }
+    l = l-opt ?? ''
     se(l, 'cd', 'read-line gets cd')
 
     ; 到 EOF：三個讀取介面都要安全回 0 / nil
     runner.eq(r.read(buf, 2), 0, 'read at EOF returns 0')
     e-opt = r.read-byte()
-    e = e-opt: {
-        ok -> it
-
-        -> -1
-    }
+    e = e-opt ?? -1
     runner.eq(e, -1, 'read-byte at EOF returns nil')
     el-opt = r.read-line()
-    el = el-opt: {
-        ok -> it
-
-        -> ''
-    }
+    el = el-opt ?? ''
     se(el, '', 'read-line at EOF returns nil')
     fs.close(f)
 
@@ -179,18 +163,10 @@ c', 'read-all bytes')
     r3 = io.reader.from-fd(-1)
     runner.eq(r3.read(buf, 2), 0, 'invalid fd read returns 0')
     ib-opt = r3.read-byte()
-    ib = ib-opt: {
-        ok -> it
-
-        -> -1
-    }
+    ib = ib-opt ?? -1
     runner.eq(ib, -1, 'invalid fd read-byte returns nil')
     il-opt = r3.read-line()
-    il = il-opt: {
-        ok -> it
-
-        -> ''
-    }
+    il = il-opt ?? ''
     se(il, '', 'invalid fd read-line returns nil')
     runner.eq(r3.read-all(buf, 2), 0, 'invalid fd read-all returns 0')
 }

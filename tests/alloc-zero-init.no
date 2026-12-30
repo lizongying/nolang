@@ -25,21 +25,11 @@
 # test/runner
 
 rd-i64 = (v []i64, i i64) (out i64) {
-    out = -1
-    v[i]: {
-        ok -> out = it
-
-        -> _
-    }
+    out = v[i] ?? -1
 }
 
 rd-str = (v []str, i i64) (out str) {
-    out = '<oob>'
-    v[i]: {
-        ok -> out = it
-
-        -> _
-    }
+    out = v[i] ?? '<oob>'
 }
 
 ; 1) with-len：整段可讀、全 0
@@ -80,11 +70,7 @@ t-with-cap-byte-sparse = () {
     runner.eq(b.len(), 0, 'with-cap []byte: len 0')
     b[3] = 97
     runner.eq(b.len(), 4, 'with-cap []byte sparse: len 4')
-    b3 = b[3]: {
-        ok -> it
-
-        -> 255
-    }
+    b3 = b[3] ?? 255
     runner.eq(b3, 97, 'with-cap []byte sparse: b[3]')
 }
 

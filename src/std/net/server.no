@@ -200,20 +200,8 @@ server-conn.recv-more = () (self, n i64) {
     n > 0 -> {
 
         ; str 下標寫已全域禁用；拼接追加（等價於從 recv-buf-len 起逐位元組寫入）
-        part-opt = .recv-buf.slice-bytes(0, .recv-buf-len).to-str()
-        part str = ''
-        part-opt: {
-            ok -> part = it
-
-            -> _
-        }
-        chunk-opt = tmp.slice-bytes(0, n).to-str()
-        chunk str = ''
-        chunk-opt: {
-            ok -> chunk = it
-
-            -> _
-        }
+        part = .recv-buf.slice-bytes(0, .recv-buf-len).to-str() ?? ''
+        chunk = tmp.slice-bytes(0, n).to-str() ?? ''
         .recv-buf = part - chunk
 
         #{overflow=wrap}
@@ -244,11 +232,7 @@ server-conn.parse = () (self, ok bool) {
     !! {
 
         ; 檢查緩衝區中是否已有分隔符
-        data = .recv-buf.slice(0, .recv-buf-len): {
-            ok -> it
-
-            -> ''
-        }
+        data = .recv-buf.slice(0, .recv-buf-len) ?? ''
         sep-pos = data.index(separator)
         sep-pos >= 0 -> break
 
@@ -262,11 +246,7 @@ server-conn.parse = () (self, ok bool) {
     }
 
     ; 解析請求行和標頭
-    head = .recv-buf.slice(0, sep-pos): {
-        ok -> it
-
-        -> ''
-    }
+    head = .recv-buf.slice(0, sep-pos) ?? ''
 
     #{overflow=wrap}
     body-start = sep-pos + separator.len-bytes()
@@ -274,11 +254,7 @@ server-conn.parse = () (self, ok bool) {
     ; 請求行（第一行）
     first-line-end = head.index(crlf)
     first-line-end < 0 -> return
-    request-line = head.slice(0, first-line-end): {
-        ok -> it
-
-        -> ''
-    }
+    request-line = head.slice(0, first-line-end) ?? ''
 
     ; 解析方法、路徑、版本
     sp1 = request-line.index(" ")
@@ -297,11 +273,7 @@ server-conn.parse = () (self, ok bool) {
     }
     sp2 = after-method.index(" ")
     sp2 < 0 -> return
-    full-path = after-method.slice(0, sp2): {
-        ok -> it
-
-        -> ''
-    }
+    full-path = after-method.slice(0, sp2) ?? ''
 
     #{overflow=wrap}
     .version = after-method.slice(sp2 + 1, after-method.len-bytes()): {
@@ -512,11 +484,7 @@ server-conn.get-header = (name str) (val ?str) {
                     hv ?= .header-values[i]
                     vlen = hv.len-bytes()
 
-                    val = hv.slice(0, vlen): {
-                        ok -> it
-
-                        -> ''
-                    }
+                    val = hv.slice(0, vlen) ?? ''
                     return
                 }
             }
@@ -984,20 +952,8 @@ https-server-conn.recv-more = () (self, n i64) {
     n > 0 -> {
 
         ; str 下標寫已全域禁用；拼接追加（等價於從 recv-buf-len 起逐位元組寫入）
-        part-opt = .recv-buf.slice-bytes(0, .recv-buf-len).to-str()
-        part str = ''
-        part-opt: {
-            ok -> part = it
-
-            -> _
-        }
-        chunk-opt = tmp.slice-bytes(0, n).to-str()
-        chunk str = ''
-        chunk-opt: {
-            ok -> chunk = it
-
-            -> _
-        }
+        part = .recv-buf.slice-bytes(0, .recv-buf-len).to-str() ?? ''
+        chunk = tmp.slice-bytes(0, n).to-str() ?? ''
         .recv-buf = part - chunk
 
         #{overflow=wrap}
@@ -1024,11 +980,7 @@ https-server-conn.parse = () (self, ok bool) {
     ; 讀取直到找到 \r\n\r\n（標頭結束）
     sep-pos = -1
     !! {
-        data = .recv-buf.slice(0, .recv-buf-len): {
-            ok -> it
-
-            -> ''
-        }
+        data = .recv-buf.slice(0, .recv-buf-len) ?? ''
         sep-pos = data.index(separator)
         sep-pos >= 0 -> break
 
@@ -1039,11 +991,7 @@ https-server-conn.parse = () (self, ok bool) {
     }
 
     ; 解析請求行和標頭
-    head = .recv-buf.slice(0, sep-pos): {
-        ok -> it
-
-        -> ''
-    }
+    head = .recv-buf.slice(0, sep-pos) ?? ''
 
     #{overflow=wrap}
     body-start = sep-pos + separator.len-bytes()
@@ -1051,11 +999,7 @@ https-server-conn.parse = () (self, ok bool) {
     ; 請求行
     first-line-end = head.index(crlf)
     first-line-end < 0 -> return
-    request-line = head.slice(0, first-line-end): {
-        ok -> it
-
-        -> ''
-    }
+    request-line = head.slice(0, first-line-end) ?? ''
 
     ; 解析方法、路徑、版本
     sp = ' '
@@ -1075,11 +1019,7 @@ https-server-conn.parse = () (self, ok bool) {
     }
     sp2 = after-method.index(sp)
     sp2 < 0 -> return
-    full-path = after-method.slice(0, sp2): {
-        ok -> it
-
-        -> ''
-    }
+    full-path = after-method.slice(0, sp2) ?? ''
 
     #{overflow=wrap}
     .version = after-method.slice(sp2 + 1, after-method.len-bytes()): {
@@ -1287,11 +1227,7 @@ https-server-conn.get-header = (name str) (val ?str) {
                     hv ?= .header-values[i]
                     vlen = hv.len-bytes()
 
-                    val = hv.slice(0, vlen): {
-                        ok -> it
-
-                        -> ''
-                    }
+                    val = hv.slice(0, vlen) ?? ''
                     return
                 }
             }

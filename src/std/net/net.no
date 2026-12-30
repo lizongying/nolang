@@ -689,11 +689,7 @@ listener.accept-with-timeout = (timeout-ms i64) (c ?conn) {
         ; 累加器必須兩步解包：`waited = waited + 5` 直接賦值是 trace 15w45dqk
         ; （加法結果是 ?i64，隱式解包會丟掉溢出臂）。
         nxt = waited + 5
-        waited = nxt: {
-            ok -> it
-
-            -> timeout-ms
-        }
+        waited = nxt ?? timeout-ms
     }
 }
 
@@ -869,11 +865,7 @@ enc-conn.send-encrypted = (data str) (self, ok bool) {
     ; 於是 net-send 按 packet-total 截斷時整段錯位 —— IV 與密文全部搬錯位置，
     ; 對端解密必然失敗（實測 iv[11] 從 76 變成 80）。見 test/README.md §5.2 #88。
     tb0o = packet.to-str()
-    tb0v = tb0o: {
-        ok -> it
-
-        nil || err -> ''
-    }
+    tb0v = tb0o ?? ''
     packet-str = tb0v
 
     #{overflow=wrap}
@@ -935,11 +927,7 @@ enc-conn.recv-encrypted = () (data ?str) {
     }
 
     ; 同上：明文的每個位元組都要原樣取出，to-str() 已是 1:1 原樣拷貝。
-    data = opened.to-str(): {
-        ok -> it
-
-        nil || err -> ''
-    }
+    data = opened.to-str() ?? ''
 }
 
 ; 關閉加密連接（同時關閉底層 TCP 連接）
@@ -1275,11 +1263,7 @@ icmp-conn.ping-once = (host str, timeout-ms i64) (self, rtt ?i64) {
     n - offset < ICMP-HEADER-SIZE -> return
 
     ; 驗證 ICMP Type = 0 (Echo Reply)
-    icmp-type = recv-buf[offset]: {
-        ok -> it
-
-        -> 0
-    }
+    icmp-type = recv-buf[offset] ?? 0
     icmp-type != ICMP-ECHO-REPLY -> return
 
     ; 驗證 Identifier（ICMP 標頭 offset+4..offset+6，大端）
@@ -1440,11 +1424,7 @@ arp-info {
 ; [ifconfig-list](#net.ifconfig-list)
 #{linux-amd64, linux-arm64}
 ifconfig-list = () (ifs []if-info) {
-    content = fs.read-file('/proc/net/dev').to-str(): {
-        ok -> it
-
-        nil || err -> ''
-    }
+    content = fs.read-file('/proc/net/dev').to-str() ?? ''
     content.len-bytes() == 0 -> return
 
     ; /proc/net/dev 格式（前兩行為標題，第三行起為資料）：
@@ -1549,11 +1529,7 @@ ifconfig-list = () (ifs []if-info) {
 ; [route-list](#net.route-list)
 #{linux-amd64, linux-arm64}
 route-list = () (routes []route-info) {
-    content = fs.read-file('/proc/net/route').to-str(): {
-        ok -> it
-
-        nil || err -> ''
-    }
+    content = fs.read-file('/proc/net/route').to-str() ?? ''
     content.len-bytes() == 0 -> return
 
     ; /proc/net/route 格式（首行為標題）：
@@ -1628,11 +1604,7 @@ route-list = () (routes []route-info) {
 ; [arp-list](#net.arp-list)
 #{linux-amd64, linux-arm64}
 arp-list = () (arps []arp-info) {
-    content = fs.read-file('/proc/net/arp').to-str(): {
-        ok -> it
-
-        nil || err -> ''
-    }
+    content = fs.read-file('/proc/net/arp').to-str() ?? ''
     content.len-bytes() == 0 -> return
 
     ; /proc/net/arp 格式（首行為標題）：
@@ -1749,13 +1721,7 @@ split-ws = (s str) (out []str) {
                 }
             }
         }
-        part-opt = s.slice(start, i)
-        part = ''
-        part-opt: {
-            ok -> part = it
-
-            -> _
-        }
+        part = s.slice(start, i) ?? ''
         out.push(part)
     }
 }

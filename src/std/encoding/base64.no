@@ -36,11 +36,7 @@ encode = (data []byte, table str) (out str) {
     j = 0
 
     (i + 3 <= n) {
-        b0 = data[i]: {
-            ok -> it
-
-            -> 0
-        }
+        b0 = data[i] ?? 0
 
         #{overflow=wrap}
         b1 = data[i + 1]: {
@@ -111,11 +107,7 @@ encode = (data []byte, table str) (out str) {
 
     {
         rem == 1 -> {
-            b0 = data[i]: {
-                ok -> it
-
-                -> 0
-            }
+            b0 = data[i] ?? 0
 
             out-b[j] = table[b0 >> 2]: {
                 ok -> it
@@ -138,11 +130,7 @@ encode = (data []byte, table str) (out str) {
         }
 
         rem == 2 -> {
-            b0 = data[i]: {
-                ok -> it
-
-                -> 0
-            }
+            b0 = data[i] ?? 0
 
             #{overflow=wrap}
             b1 = data[i + 1]: {
@@ -175,11 +163,7 @@ encode = (data []byte, table str) (out str) {
             out-b[j + 3] = PAD
         }
     }
-    out = out-b.slice(0, out-cap).to-str(): {
-        ok -> it
-
-        nil || err -> ''
-    }
+    out = out-b.slice(0, out-cap).to-str() ?? ''
 }
 
 ; 使用標準字母表（A-Za-z0-9+/）編碼

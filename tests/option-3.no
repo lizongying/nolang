@@ -42,27 +42,15 @@ pieces.len() == 3 -> print('ok: ?[]i64 len peels the option')
 -> print('fail: ?[]i64 len got={pieces.len()}')
 
 ; (2) 讀回元素也要正確（走同一個 self 剝殼）
-first = pieces[0]: {
-    ok -> it
-
-    -> 0
-}
-third = pieces[2]: {
-    ok -> it
-
-    -> 0
-}
+first = pieces[0] ?? 0
+third = pieces[2] ?? 0
 first == 10 && third == 30 -> print('ok: ?[]i64 element read')
 
 -> print('fail: ?[]i64 element read')
 
 ; (3) option 包 str：.len() 是位元組數 5
 s = fill-str()
-text = s: {
-    ok -> it
-
-    -> ''
-}
+text = s ?? ''
 text.len() == 5 -> print('ok: ?str len peels the option')
 
 -> print('fail: ?str len got={text.len()}')
@@ -95,11 +83,7 @@ row = w: {
 }
 print('peel len={row.len()}')
 i <- [0..3): {
-    elem = row[i]: {
-        ok -> it
-
-        -> 0
-    }
+    elem = row[i] ?? 0
 
     #{overflow=wrap}
     {
@@ -149,11 +133,7 @@ view-point.sum = () (s i64) {
 
         #{overflow=wrap}
         s-opt = .x + .y
-        s-opt: {
-            ok -> s = it
-
-            ->
-        }
+        s = s-opt ?? s
     }
 }
 

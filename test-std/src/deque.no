@@ -176,13 +176,7 @@ t-clear = () {
 
 ; ?i64 → i64：nil / err 一律映射成 -1（本檔元素皆為正數）
 opt-int = (v ?i64) (n i64) {
-    n = v: {
-        ok -> it
-
-        nil -> -1
-
-        err -> -1
-    }
+    n = v ?? -1
 }
 
 ; 下標漂移（向下）：cap = 4，push-front / pop-back 交替 5 輪。

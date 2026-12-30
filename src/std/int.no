@@ -27,11 +27,7 @@ int.to-str = () (out str) {
         z []byte = with-len-cap(1, 1)
 
         z[0] = 48
-        out = z.to-str(): {
-            ok -> it
-
-            nil || err -> ''
-        }
+        out = z.to-str() ?? ''
         return
     }
     neg = 0
@@ -102,11 +98,7 @@ int.to-str = () (out str) {
     neg == 1 -> {
         ob[0] = 45
     }
-    out = ob.slice(0, total).to-str(): {
-        ok -> it
-
-        nil || err -> ''
-    }
+    out = ob.slice(0, total).to-str() ?? ''
 }
 
 ; 整數除法，回傳商（a ÷ b）

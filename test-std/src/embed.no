@@ -18,13 +18,7 @@ rs = (o ?[]byte) (s str) {
     s = ''
     o: {
         ok -> {
-            so = it.to-str()
-            tmp str = ''
-            so: {
-                ok -> tmp = it
-
-                -> _
-            }
+            tmp = it.to-str() ?? ''
             s = tmp
         }
 

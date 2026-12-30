@@ -117,13 +117,7 @@ connect = (proxy-host str, proxy-port i64, target-host str, target-port i64, use
             fd = -1
             return
         }
-        part-opt = buf.slice-bytes(0, n).to-str()
-        part str = ''
-        part-opt: {
-            ok -> part = it
-
-            -> _
-        }
+        part = buf.slice-bytes(0, n).to-str() ?? ''
         raw = raw - part
 
         #{overflow=wrap}
@@ -526,13 +520,7 @@ socks5-connect = (proxy-host str, proxy-port i64, target-host str, target-port i
     ; 長度由上面的 with-len(req-n) 決定（無認證 3 位元組、認證 4 位元組），
     ; `req.len()` 因此恰好是實際位元組數，不需要也不再允許靠「寫入索引把 len
     ; 撐大」來定長 —— 那條路已經移除。test-std/src/proxy.no 的 §9 §10 釘住這條。
-    req-str-opt = req.to-str()
-    req-str = ''
-    req-str-opt: {
-        ok -> req-str = it
-
-        -> _
-    }
+    req-str = req.to-str() ?? ''
 
     written = net.net-send(fd, req-str, req.len())
     written < 0 -> {
@@ -633,13 +621,7 @@ socks5-connect = (proxy-host str, proxy-port i64, target-host str, target-port i
                 -> _
             }
         }
-        auth-str-opt = auth-req.to-str()
-        auth-str str = ''
-        auth-str-opt: {
-            ok -> auth-str = it
-
-            -> _
-        }
+        auth-str = auth-req.to-str() ?? ''
         written = net.net-send(fd, auth-str, pos)
         written < 0 -> {
             fs.close(fd)
@@ -797,13 +779,7 @@ socks5-connect = (proxy-host str, proxy-port i64, target-host str, target-port i
 
         -> _
     }
-    conn-str-opt = conn-req.to-str()
-    conn-str = ''
-    conn-str-opt: {
-        ok -> conn-str = it
-
-        -> _
-    }
+    conn-str = conn-req.to-str() ?? ''
     written = net.net-send(fd, conn-str, pos)
     written < 0 -> {
         fs.close(fd)
@@ -901,29 +877,17 @@ env-proxy-url = (scheme str) (raw str) {
 ; [px-add](#proxy.px-add)
 _px-add = (a i64, b i64) (out i64) {
     s = a + b
-    out = s: {
-        ok -> it
-
-        -> a
-    }
+    out = s ?? a
 }
 
 _px-sub = (a i64, b i64) (out i64) {
     s = a - b
-    out = s: {
-        ok -> it
-
-        -> a
-    }
+    out = s ?? a
 }
 
 _px-mul = (a i64, b i64) (out i64) {
     s = a * b
-    out = s: {
-        ok -> it
-
-        -> a
-    }
+    out = s ?? a
 }
 
 ; 解析非負十進位整數
@@ -1020,12 +984,7 @@ percent-decode = (s str) (out str) {
             }
         }
     }
-    opt = b.to-str()
-    opt: {
-        ok -> out = it
-
-        -> _
-    }
+    out = b.to-str() ?? out
 }
 
 ; 解析代理 URL：[http[s]://][user[:password]@]host[:port]
@@ -1040,11 +999,7 @@ parse-env-proxy = (raw str) (cfg ?config) {
     low = s.to-lower()
     {
         low.starts-with('http://') -> {
-            s = s.slice(7, s.len-bytes()): {
-                ok -> it
-
-                -> s
-            }
+            s = s.slice(7, s.len-bytes()) ?? s
         }
 
         low.starts-with('https://') -> {
@@ -1062,35 +1017,19 @@ parse-env-proxy = (raw str) (cfg ?config) {
     at = last-byte-index(s, 64)
     hostport = s
     at >= 0 -> {
-        userinfo = s.slice(0, at): {
-            ok -> it
-
-            -> ''
-        }
+        userinfo = s.slice(0, at) ?? ''
 
         #{overflow=wrap}
         hp-start = at + 1
-        hostport = s.slice(hp-start, s.len-bytes()): {
-            ok -> it
-
-            -> ''
-        }
+        hostport = s.slice(hp-start, s.len-bytes()) ?? ''
         colon = userinfo.index(':')
         {
             colon >= 0 -> {
-                user = userinfo.slice(0, colon): {
-                    ok -> it
-
-                    -> ''
-                }
+                user = userinfo.slice(0, colon) ?? ''
 
                 #{overflow=wrap}
                 p-start = colon + 1
-                pass = userinfo.slice(p-start, userinfo.len-bytes()): {
-                    ok -> it
-
-                    -> ''
-                }
+                pass = userinfo.slice(p-start, userinfo.len-bytes()) ?? ''
             }
 
             -> user = userinfo
@@ -1103,25 +1042,13 @@ parse-env-proxy = (raw str) (cfg ?config) {
         hp.starts-with('[') -> {
             rb = hp.index(']')
             rb < 0 -> return
-            host = hp.slice(1, rb): {
-                ok -> it
-
-                -> ''
-            }
+            host = hp.slice(1, rb) ?? ''
 
             #{overflow=wrap}
             tail-start = rb + 1
-            tail = hp.slice(tail-start, hp.len-bytes()): {
-                ok -> it
-
-                -> ''
-            }
+            tail = hp.slice(tail-start, hp.len-bytes()) ?? ''
             tail.starts-with(':') -> {
-                ps = tail.slice(1, tail.len-bytes()): {
-                    ok -> it
-
-                    -> ''
-                }
+                ps = tail.slice(1, tail.len-bytes()) ?? ''
                 p = parse-i64(ps)
                 p < 0 -> return
                 port = p
@@ -1132,19 +1059,11 @@ parse-env-proxy = (raw str) (cfg ?config) {
             colon = last-byte-index(hp, 58)
             {
                 colon >= 0 -> {
-                    host = hp.slice(0, colon): {
-                        ok -> it
-
-                        -> ''
-                    }
+                    host = hp.slice(0, colon) ?? ''
 
                     #{overflow=wrap}
                     ps-start = colon + 1
-                    ps = hp.slice(ps-start, hp.len-bytes()): {
-                        ok -> it
-
-                        -> ''
-                    }
+                    ps = hp.slice(ps-start, hp.len-bytes()) ?? ''
                     p = parse-i64(ps)
                     p < 0 -> return
                     port = p
@@ -1171,11 +1090,7 @@ ipv4-to-i64 = (s str) (v i64) {
     parts.len() != 4 -> return
     acc = 0
     i <- [0..4): {
-        p = parts[i]: {
-            ok -> it
-
-            -> ''
-        }
+        p = parts[i] ?? ''
         n = parse-i64(p)
         n < 0 || n > 255 -> return
 
@@ -1214,11 +1129,7 @@ no-proxy-entry-match = (host str, port i64, entry str) (yes bool) {
     e = entry.trim()
     e.len-bytes() == 0 -> return
     e.starts-with('http://') -> {
-        e = e.slice(7, e.len-bytes()): {
-            ok -> it
-
-            -> e
-        }
+        e = e.slice(7, e.len-bytes()) ?? e
     }
     e.starts-with('https://') -> {
         e = e.slice(8, e.len-bytes()): {
@@ -1236,19 +1147,11 @@ no-proxy-entry-match = (host str, port i64, entry str) (yes bool) {
     }
     slash = e.index('/')
     slash >= 0 -> {
-        cidr-host = e.slice(0, slash): {
-            ok -> it
-
-            -> ''
-        }
+        cidr-host = e.slice(0, slash) ?? ''
 
         #{overflow=wrap}
         bits-start = slash + 1
-        bits-str = e.slice(bits-start, e.len-bytes()): {
-            ok -> it
-
-            -> ''
-        }
+        bits-str = e.slice(bits-start, e.len-bytes()) ?? ''
         bits = parse-i64(bits-str)
         yes = ipv4-cidr-match(host, cidr-host, bits)
         return
@@ -1259,44 +1162,24 @@ no-proxy-entry-match = (host str, port i64, entry str) (yes bool) {
         e.starts-with('[') -> {
             rb = e.index(']')
             rb < 0 -> return
-            ehost = e.slice(1, rb): {
-                ok -> it
-
-                -> ''
-            }
+            ehost = e.slice(1, rb) ?? ''
 
             #{overflow=wrap}
             tail-start = rb + 1
-            tail = e.slice(tail-start, e.len-bytes()): {
-                ok -> it
-
-                -> ''
-            }
+            tail = e.slice(tail-start, e.len-bytes()) ?? ''
             tail.starts-with(':') -> {
-                eport = tail.slice(1, tail.len-bytes()): {
-                    ok -> it
-
-                    -> ''
-                }
+                eport = tail.slice(1, tail.len-bytes()) ?? ''
             }
         }
 
         -> {
             colon = last-byte-index(e, 58)
             colon >= 0 -> {
-                ehost = e.slice(0, colon): {
-                    ok -> it
-
-                    -> ''
-                }
+                ehost = e.slice(0, colon) ?? ''
 
                 #{overflow=wrap}
                 p-start = colon + 1
-                eport = e.slice(p-start, e.len-bytes()): {
-                    ok -> it
-
-                    -> ''
-                }
+                eport = e.slice(p-start, e.len-bytes()) ?? ''
             }
         }
     }
@@ -1306,18 +1189,10 @@ no-proxy-entry-match = (host str, port i64, entry str) (yes bool) {
     }
     ehost.len-bytes() == 0 -> return
     ehost.starts-with('*.') -> {
-        ehost = ehost.slice(1, ehost.len-bytes()): {
-            ok -> it
-
-            -> ehost
-        }
+        ehost = ehost.slice(1, ehost.len-bytes()) ?? ehost
     }
     ehost.starts-with('.') -> {
-        bare = ehost.slice(1, ehost.len-bytes()): {
-            ok -> it
-
-            -> ''
-        }
+        bare = ehost.slice(1, ehost.len-bytes()) ?? ''
         yes = host == bare || host.ends-with(ehost)
         return
     }

@@ -50,11 +50,7 @@ cst = (o ?str) (v i64) {
 ; ?str → 值（非 ok 回空字串）
 stv = (o ?str) (s str) {
     s = ''
-    s = o: {
-        ok -> it
-
-        -> ''
-    }
+    s = o ?? ''
 }
 
 ; ?client → 1=ok / 0=nil-or-err
@@ -76,12 +72,7 @@ cvv = (o ?client.client) (c client) {
         port: 0
         connected: false
     }
-    c = d
-    o: {
-        ok -> c = it
-
-        -> _
-    }
+    c = o ?? d
 }
 
 ; 1. 結構體零值
@@ -170,13 +161,7 @@ t-send-recv = () {
     rbuf str = with-len(64)
     rn = net.net-recv(af, rbuf, 64)
     runner.eq(rn, 5, 'send: 對端收到 5 位元組')
-    rb-opt = rbuf.slice(0, rn)
-    rb = ''
-    rb-opt: {
-        ok -> rb = it
-
-        -> _
-    }
+    rb = rbuf.slice(0, rn) ?? ''
     seq(rb, 'hello', 'send: 對端內容 = hello')
 
     ; recv：對端寫、被測方讀
@@ -185,13 +170,7 @@ t-send-recv = () {
     buf str = with-len(64)
     n = cl.recv(buf, 64)
     runner.eq(n, 4, 'recv: 回實際位元組數 4')
-    pb-opt = buf.slice(0, n)
-    pb = ''
-    pb-opt: {
-        ok -> pb = it
-
-        -> _
-    }
+    pb = buf.slice(0, n) ?? ''
     seq(pb, 'pong', 'recv: 內容 = pong')
 
     ; recv-line：單次 net-recv 的結果（不做行切分），行尾一併帶回
@@ -208,13 +187,7 @@ t-send-recv = () {
     n2 = net.net-recv(af, buf2, 64)
     runner.eq(n2, 4, 'send-line: 對端收到 4 位元組')
     expect-abc = 'abc' - '\n'
-    pb2-opt = buf2.slice(0, n2)
-    pb2 = ''
-    pb2-opt: {
-        ok -> pb2 = it
-
-        -> _
-    }
+    pb2 = buf2.slice(0, n2) ?? ''
     seq(pb2, expect-abc, 'send-line: 內容 = abc + 換行')
 
     ; close 之後全部回到早退值
@@ -257,13 +230,7 @@ t-request = () {
     net.net-set-recv-timeout(af, 300)
     rn = net.net-recv(af, rbuf, 64)
     runner.eq(rn, 4, 'request: 請求已送出 4 位元組')
-    rb3-opt = rbuf.slice(0, rn)
-    rb3 = ''
-    rb3-opt: {
-        ok -> rb3 = it
-
-        -> _
-    }
+    rb3 = rbuf.slice(0, rn) ?? ''
     seq(rb3, 'ping', 'request: 請求內容 = ping')
 
     net.close(af)

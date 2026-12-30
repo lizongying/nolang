@@ -115,11 +115,7 @@ gf-mul2 = (x i64) (r i64) {
 ; [sub-bytes](#aes.sub-bytes)
 sub-bytes = (n i64) (state []byte) {
     i <- [0..16): {
-        b = state[i]: {
-            ok -> it
-
-            -> 0
-        }
+        b = state[i] ?? 0
 
         state[i]: {
             ok -> it = SBOX[b]
@@ -135,11 +131,7 @@ sub-bytes = (n i64) (state []byte) {
 ; [inv-sub-bytes](#aes.inv-sub-bytes)
 inv-sub-bytes = (n i64) (state []byte) {
     i <- [0..16): {
-        b = state[i]: {
-            ok -> it
-
-            -> 0
-        }
+        b = state[i] ?? 0
 
         state[i]: {
             ok -> it = INV-SBOX[b]
@@ -153,11 +145,7 @@ inv-sub-bytes = (n i64) (state []byte) {
 ; state: 16 位元組狀態矩陣（每 4 個連續位元組為一列，第 i 列循環左移 i 位元組，原位修改）
 ; [shift-rows](#aes.shift-rows)
 shift-rows = () (state []byte) {
-    t = state[1]: {
-        ok -> it
-
-        -> 0
-    }
+    t = state[1] ?? 0
 
     {
         state[1] ?= state[5]
@@ -189,17 +177,9 @@ shift-rows = () (state []byte) {
         -> _
     }
 
-    t0 = state[2]: {
-        ok -> it
+    t0 = state[2] ?? 0
 
-        -> 0
-    }
-
-    t1 = state[6]: {
-        ok -> it
-
-        -> 0
-    }
+    t1 = state[6] ?? 0
 
     {
         state[2] ?= state[10]
@@ -229,11 +209,7 @@ shift-rows = () (state []byte) {
         -> _
     }
 
-    t = state[15]: {
-        ok -> it
-
-        -> 0
-    }
+    t = state[15] ?? 0
 
     {
         state[15] ?= state[11]
@@ -270,11 +246,7 @@ shift-rows = () (state []byte) {
 ; state: 16 位元組狀態矩陣（第 i 列循環右移 i 位元組，原位修改，用於解密）
 ; [inv-shift-rows](#aes.inv-shift-rows)
 inv-shift-rows = () (state []byte) {
-    t = state[13]: {
-        ok -> it
-
-        -> 0
-    }
+    t = state[13] ?? 0
 
     {
         state[13] ?= state[9]
@@ -306,17 +278,9 @@ inv-shift-rows = () (state []byte) {
         -> _
     }
 
-    t0 = state[2]: {
-        ok -> it
+    t0 = state[2] ?? 0
 
-        -> 0
-    }
-
-    t1 = state[6]: {
-        ok -> it
-
-        -> 0
-    }
+    t1 = state[6] ?? 0
 
     {
         state[2] ?= state[10]
@@ -346,11 +310,7 @@ inv-shift-rows = () (state []byte) {
         -> _
     }
 
-    t = state[3]: {
-        ok -> it
-
-        -> 0
-    }
+    t = state[3] ?? 0
 
     {
         state[3] ?= state[7]
@@ -652,29 +612,13 @@ sub-word = (w i64) (r i64) {
     b2 = 0
     b3 = 0
 
-    b0 = SBOX[(w >> 24) & 255]: {
-        ok -> it
+    b0 = SBOX[(w >> 24) & 255] ?? 0
 
-        -> 0
-    }
+    b1 = SBOX[(w >> 16) & 255] ?? 0
 
-    b1 = SBOX[(w >> 16) & 255]: {
-        ok -> it
+    b2 = SBOX[(w >> 8) & 255] ?? 0
 
-        -> 0
-    }
-
-    b2 = SBOX[(w >> 8) & 255]: {
-        ok -> it
-
-        -> 0
-    }
-
-    b3 = SBOX[w & 255]: {
-        ok -> it
-
-        -> 0
-    }
+    b3 = SBOX[w & 255] ?? 0
 
     r = (b0 << 24) | (b1 << 16) | (b2 << 8) | b3
 }

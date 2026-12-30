@@ -98,22 +98,10 @@ bhex = (data []byte) (hex str) {
     #{overflow=wrap}
     hex-b []byte = with-len-cap(n * 2, n * 2)
     i <- [0..n): {
-        b = data[i]: {
-            ok -> it
+        b = data[i] ?? 0
 
-            -> 0
-        }
-
-        hi = HEX-CHARS[(b >> 4) & 15]: {
-            ok -> it
-
-            -> "?"
-        }
-        lo = HEX-CHARS[b & 15]: {
-            ok -> it
-
-            -> "?"
-        }
+        hi = HEX-CHARS[(b >> 4) & 15] ?? "?"
+        lo = HEX-CHARS[b & 15] ?? "?"
 
         #{overflow=wrap}
         hex-b[i * 2] = hi
@@ -121,23 +109,13 @@ bhex = (data []byte) (hex str) {
         #{overflow=wrap}
         hex-b[i * 2 + 1] = lo
     }
-    hex-opt = hex-b.to-str()
-    hex = ''
-    hex-opt: {
-        ok -> hex = it
-
-        -> _
-    }
+    hex = hex-b.to-str() ?? ''
 }
 
 ; hex → []byte（失敗時回空 vec，讓後續斷言以長度先失敗）
 mkb = (h str) (b []byte) {
     opt = h.from-hex()
-    b = opt: {
-        ok -> it
-
-        -> b
-    }
+    b = opt ?? b
 }
 
 ; 大端 []byte → base 2^32 little-endian []i64（空輸入回 [0]）
@@ -153,42 +131,22 @@ b2l = (b []byte) (v []i64) {
         pos = n - 1 - i
         li = pos / 4
         sh = (pos % 4) * 8
-        cur = v[li]: {
-            ok -> it
-
-            -> 0
-        }
-        bv = b[i]: {
-            ok -> it
-
-            -> 0
-        }
+        cur = v[li] ?? 0
+        bv = b[i] ?? 0
         v[li] = cur | (bv << sh)
     }
 }
 
 ; 讀 []i64 第 i 個元素（越界回 -999999 讓斷言失敗）
 limb = (v []i64, i i64) (x i64) {
-    x = v[i]: {
-        ok -> it
-
-        -> -999999
-    }
+    x = v[i] ?? -999999
 }
 
 ; 逐 limb 比對前 want.len() 個 limb（rsa-modpow 回傳的是寬緩衝，長度不等於有效 limb 數）
 eq-limbs = (got []i64, want []i64, msg str) {
     i <- [0..want.len()): {
-        a = got[i]: {
-            ok -> it
-
-            -> -1
-        }
-        b = want[i]: {
-            ok -> it
-
-            -> -2
-        }
+        a = got[i] ?? -1
+        b = want[i] ?? -2
         runner.eq(a, b, msg)
     }
 }
@@ -197,11 +155,7 @@ eq-limbs = (got []i64, want []i64, msg str) {
 tail-zero = (v []i64, rn i64) (ok bool) {
     ok = true
     i <- [rn..v.len()): {
-        x = v[i]: {
-            ok -> it
-
-            -> 1
-        }
+        x = v[i] ?? 1
         x != 0 -> ok = false
     }
 }

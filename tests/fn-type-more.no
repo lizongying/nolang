@@ -21,11 +21,7 @@ add-one = (n i64) (r i64) {
 
         #{overflow=wrap}
         r-opt = n + 1
-        r-opt: {
-            ok -> r = it
-
-            ->
-        }
+        r = r-opt ?? r
     }
 }
 

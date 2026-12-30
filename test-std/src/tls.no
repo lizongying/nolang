@@ -50,20 +50,12 @@ base-port = () (base i64) {
         -> 0
     }
     raw = 61000 + slot * 40
-    base = raw: {
-        ok -> it
-
-        -> 61000
-    }
+    base = raw ?? 61000
 }
 
 port = (offset i64) (p i64) {
     sum = base-port() + offset
-    p = sum: {
-        ok -> it
-
-        -> 61000
-    }
+    p = sum ?? 61000
 }
 
 ; 取位元組（越界給 -1，方便斷言「越界不該被讀到」）
@@ -77,11 +69,7 @@ by = (b []byte, i i64) (v i64) {
 
 ; 取 []i64 元素（bytes-to-bn 的 limb 陣列）
 bi = (a []i64, i i64) (v i64) {
-    v = a[i]: {
-        ok -> it
-
-        -> -1
-    }
+    v = a[i] ?? -1
 }
 
 ; 取 [12]byte 元素（build-nonce 回傳的固定陣列；12 位元組按值傳，開銷可忽略）
@@ -897,13 +885,7 @@ t-hs13 = () {
     c.encrypted = true
 
     ; 应用数据：客户端 → 服务端（显式读一条记录，不用 recv 包装）
-    w = c.send('ping-13')
-    got = 0
-    w: {
-        ok -> got = it
-
-        -> _
-    }
+    got = c.send('ping-13') ?? 0
     runner.eq(got, 7, '1.3: 客户端写出 7 字节应用数据')
 
     ct1 = 0
@@ -913,13 +895,7 @@ t-hs13 = () {
     runner.is-true(bytes-eq(p1, 'ping-13'.to-bytes()), '1.3: 服务端解出的明文正确')
 
     ; 应用数据：服务端 → 客户端
-    w2 = srv.send('pong-13')
-    got2 = 0
-    w2: {
-        ok -> got2 = it
-
-        -> _
-    }
+    got2 = srv.send('pong-13') ?? 0
     runner.eq(got2, 7, '1.3: 服务端写出 7 字节应用数据')
 
     hs-ok = c.read-encrypted-record-13(c.ap-server-key, c.ap-server-iv, 0)
@@ -1220,13 +1196,7 @@ t-hs-fork = () {
     runner.is-true(c.encrypted, 'fork/1.2: 客户端已进入加密态')
 
     ; 真发一笔应用数据，证明会话语义可用
-    w = c.send('hello-12')
-    got = 0
-    w: {
-        ok -> got = it
-
-        -> _
-    }
+    got = c.send('hello-12') ?? 0
     runner.eq(got, 8, 'fork/1.2: 加密通道写出 8 字节')
     c.close()
     fs.close(lfd)
@@ -1267,13 +1237,7 @@ t-hs-fork = () {
     runner.is-true(ok, 'fork/1.3: connect-13 全流程成功')
     runner.is-true(c2.encrypted, 'fork/1.3: 客户端已进入加密态')
 
-    w2 = c2.send('hi13')
-    got2 = 0
-    w2: {
-        ok -> got2 = it
-
-        -> _
-    }
+    got2 = c2.send('hi13') ?? 0
     runner.eq(got2, 4, 'fork/1.3: 加密通道写出 4 字节')
     c2.close()
     fs.close(lfd2)

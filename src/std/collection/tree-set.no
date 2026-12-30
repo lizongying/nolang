@@ -132,11 +132,7 @@ tree-set.ht = (idx i64) (h i64) {
     h = 0
     idx < 0 -> return
 
-    h = .height[idx]: {
-        ok -> it
-
-        -> _
-    }
+    h = .height[idx] ?? h
 }
 
 ; 重新計算節點高度
@@ -171,16 +167,8 @@ tree-set.update-ht = (idx i64) {
 tree-set.bf = (idx i64) (b i64) {
     b = 0
     idx < 0 -> return
-    l = .left[idx]: {
-        ok -> it
-
-        -> -1
-    }
-    r = .right[idx]: {
-        ok -> it
-
-        -> -1
-    }
+    l = .left[idx] ?? -1
+    r = .right[idx] ?? -1
     lh = .ht(l)
     rh = .ht(r)
 
@@ -340,11 +328,7 @@ tree-set.rebalance = (idx i64) (self, nr i64) {
                 }
                 .rot-right(idx)
 
-                nr = .parent[idx]: {
-                    ok -> it
-
-                    -> _
-                }
+                nr = .parent[idx] ?? nr
                 return
             }
 
@@ -382,11 +366,7 @@ tree-set.rebalance-up = (idx i64) (self) {
     (r-idx >= 0) {
         nr = .rebalance(r-idx)
 
-        r-idx = .parent[nr]: {
-            ok -> it
-
-            -> _
-        }
+        r-idx = .parent[nr] ?? r-idx
     }
 }
 
@@ -421,11 +401,7 @@ tree-set.successor = (idx i64) (succ i64) {
             }
             r-idx = p
 
-            p = .parent[p]: {
-                ok -> it
-
-                -> _
-            }
+            p = .parent[p] ?? p
         }
         succ = p
     }: {
@@ -542,11 +518,7 @@ tree-set.contains = (key i64) (yes bool) {
             }
             {
                 key < k -> {
-                    idx = .left[idx]: {
-                        ok -> it
-
-                        -> _
-                    }
+                    idx = .left[idx] ?? idx
                 }
 
                 -> {
@@ -582,11 +554,7 @@ tree-set.remove = (key i64) (self, ok bool) {
             }
             {
                 key < k -> {
-                    idx = .left[idx]: {
-                        ok -> it
-
-                        -> _
-                    }
+                    idx = .left[idx] ?? idx
                 }
 
                 -> {
@@ -630,11 +598,7 @@ tree-set.remove = (key i64) (self, ok bool) {
             -> _
         }
         child < 0 -> {
-            child = .right[idx]: {
-                ok -> it
-
-                -> _
-            }
+            child = .right[idx] ?? child
         }
 
         p = .parent[idx]: {
@@ -729,11 +693,7 @@ tree-set.lower-bound = (target i64) (val ?i64) {
             kv >= target -> {
                 result = idx
 
-                idx = .left[idx]: {
-                    ok -> it
-
-                    -> _
-                }
+                idx = .left[idx] ?? idx
             }
 
             -> {
@@ -770,11 +730,7 @@ tree-set.upper-bound = (target i64) (val ?i64) {
             kv > target -> {
                 result = idx
 
-                idx = .left[idx]: {
-                    ok -> it
-
-                    -> _
-                }
+                idx = .left[idx] ?? idx
             }
 
             -> {
@@ -820,11 +776,7 @@ tree-set.for-each = () (val i64) {
 
     ; 逐個後繼遍歷
     (idx >= 0) {
-        val = .keys[idx]: {
-            ok -> it
-
-            -> _
-        }
+        val = .keys[idx] ?? val
         idx = .successor(idx)
     }
 }

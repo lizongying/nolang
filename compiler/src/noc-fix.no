@@ -15,13 +15,7 @@
 ; [noc-fix.add](#noc-fix.add)
 add = (a i64, b i64) (r i64) {
     o = a + b
-    o: {
-        ok -> r = it
-
-        nil -> r = a
-
-        err -> r = a
-    }
+    r = o ?? a
 }
 
 ; 取得 argv 第 idx 项
@@ -33,14 +27,7 @@ arg = (argv []str, idx i64) (s str) {
     s = ''
     idx < 0 -> return
     idx >= argv.len() -> return
-    e = argv[idx]
-    e: {
-        ok -> s = it
-
-        nil -> _
-
-        err -> _
-    }
+    s = argv[idx] ?? s
 }
 
 ; 递归收集 .no 文件（容器参数形式）
@@ -82,13 +69,7 @@ collect = (files []str, dir str) {
 ; [noc-fix.sub](#noc-fix.sub)
 sub = (a i64, b i64) (r i64) {
     o = a - b
-    o: {
-        ok -> r = it
-
-        nil -> r = a
-
-        err -> r = a
-    }
+    r = o ?? a
 }
 
 ; 打印用法
@@ -179,15 +160,7 @@ run = (argv []str) (code i64) {
     j = 0
     tn = targets.len()
     (j < tn) {
-        e = targets[j]
-        path = ''
-        e: {
-            ok -> path = it
-
-            nil -> _
-
-            err -> _
-        }
+        path = targets[j] ?? ''
         raw = fs.read-str(path)
         raw: {
             ok -> {

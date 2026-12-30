@@ -1458,11 +1458,7 @@ num-add = (a i64, b i64) (v i64) {
     #{overflow=wrap}
     o = a + b
 
-    v = o: {
-        ok -> it
-
-        -> 0
-    }
+    v = o ?? 0
 }
 
 ; i64 相減
@@ -1474,11 +1470,7 @@ num-sub = (a i64, b i64) (v i64) {
     #{overflow=wrap}
     o = a - b
 
-    v = o: {
-        ok -> it
-
-        -> 0
-    }
+    v = o ?? 0
 }
 
 ; floor(x / 2^bits)，對負數亦正確

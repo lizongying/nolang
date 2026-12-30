@@ -404,6 +404,13 @@ func (a *boundsAnalyzer) markExpr(e Expression, ctx boundsCtx) {
 		a.markExpr(v.Condition, ctx)
 		a.markExpr(v.Consequence, a.refineCtx(ctx, v.Condition))
 		a.markExpr(v.Alternative, ctx)
+	case *CoalesceExpression:
+		// `opt ?? fallback` / `opt ? fallback` 未降糖時仍包著左右子式；兩側都是
+		// 可被證明界內的讀取來源（如迴圈內的 `all[i] ?? ''`）。漏掉這支會讓
+		// fresh parse（糖態）沒有 IndexInBounds，而快取重建（已展開成
+		// `__co_N = all[i]`）有，語義副表對拍分叉。
+		a.markExpr(v.Left, ctx)
+		a.markExpr(v.Right, ctx)
 	case *CastExpression:
 		a.markExpr(v.Expr, ctx)
 	}

@@ -350,13 +350,7 @@ read-stdin-str = () (content ?str) {
         nil -> return
 
         -> {
-            s-opt = it.to-str()
-            s str = ''
-            s-opt: {
-                ok -> s = it
-
-                -> _
-            }
+            s = it.to-str() ?? ''
             content = s
         }
     }
@@ -663,13 +657,7 @@ file.read-line = () (line ?str) {
     .fd < 0 -> return
     buf []byte = with-len(4096)
     n = read(.fd, buf, 4096)
-    tb1v-opt = buf.slice(0, n).to-str()
-    tb1v = ''
-    tb1v-opt: {
-        ok -> tb1v = it
-
-        -> _
-    }
+    tb1v = buf.slice(0, n).to-str() ?? ''
     n > 0 -> line = tb1v
 }
 
@@ -1141,11 +1129,7 @@ dir-entries = (dirpath str) (entries []str) {
     all = list-dir(dirpath)
     n = all.len()
     i <- [0..n): {
-        name = all[i]: {
-            ok -> it
-
-            -> ''
-        }
+        name = all[i] ?? ''
         skip = false
         name.len-bytes() == 1 && name[0] == 46 -> {
             skip = true
@@ -1189,11 +1173,7 @@ walk-collect = (dirpath str, paths []str) (out []str) {
     n == 0 -> return
     sep = 47
     i <- [0..n): {
-        name = names[i]: {
-            ok -> it
-
-            -> ''
-        }
+        name = names[i] ?? ''
         fullpath str
         {
             dirpath.len-bytes() > 0 -> {

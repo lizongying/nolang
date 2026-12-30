@@ -54,11 +54,7 @@ ck-run-in = (src str, path str) (out []str) {
 ; r: 結果字串
 at = (v []str, i i64) (r str) {
     o = v[i]
-    x = o: {
-        ok -> it
-
-        -> ''
-    }
+    x = o ?? ''
     r = x
 }
 
@@ -137,21 +133,12 @@ test-order = () {
     w0 = at(d, 0)
     p0 = w0.index('|')
     p-opt = w0.slice-bytes(0, p0).to-str()
-    p = ''
-    p-opt: {
-        ok -> p = it
-
-        -> _
-    }
+    p = p-opt ?? ''
     runner.str-eq(p, '1', 'first at line 1')
     w1 = at(d, 1)
     p1 = w1.index('|')
     p-opt = w1.slice-bytes(0, p1).to-str()
-    p-opt: {
-        ok -> p = it
-
-        -> _
-    }
+    p = p-opt ?? p
     runner.str-eq(p, '2', 'second at line 2')
 }
 

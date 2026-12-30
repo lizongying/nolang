@@ -1,9 +1,5 @@
 f = (o ?str) (out str) {
-    out = o: {
-        ok -> it
-
-        -> ''
-    }
+    out = o ?? ''
 }
 s ?str = 'hello'
 print(f(s))

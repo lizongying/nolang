@@ -6,11 +6,7 @@
 
 inc = (x i64) (out i64) {
     y = x + 1
-    out = y: {
-        ok -> it
-
-        -> x
-    }
+    out = y ?? x
 }
 
 ; 1) r06-compound-while 回歸：複合 && 條件必須跑滿迴圈（i=3，不是 i=1）

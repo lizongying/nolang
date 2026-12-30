@@ -84,11 +84,7 @@ rc4 = (in []byte, key []byte) (out []byte) {
             -> _
         }
 
-        s-at-i = s[i]: {
-            ok -> it
-
-            -> 0
-        }
+        s-at-i = s[i] ?? 0
 
         {
             j ?= (j + s-at-i) % 256
@@ -125,17 +121,9 @@ rc4 = (in []byte, key []byte) (out []byte) {
         ; 除零並把索引強制成 0（金鑰流全錯）。
         ; → 先把兩個位元組各自綁進 i64 綁定（宣告型別決定存儲與算術域），
         ;   `si + sj` 才在 64 位域相加。
-        si i64 = s[i]: {
-            ok -> it
+        si i64 = s[i] ?? 0
 
-            -> 0
-        }
-
-        sj i64 = s[j]: {
-            ok -> it
-
-            -> 0
-        }
+        sj i64 = s[j] ?? 0
 
         #{overflow=wrap}
         k = s[(si + sj) % 256]

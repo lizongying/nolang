@@ -31,11 +31,7 @@ f-byte = (all str, k i64) (out i64) {
         }
         {
             s-opt = s + b #{overflow=wrap}
-            s-opt: {
-                ok -> s = it
-
-                ->
-            }
+            s = s-opt ?? s
         }
     }
     out = s
@@ -56,11 +52,7 @@ f-idx = (all str, k i64) (out i64) {
         b i64 = src[j]
         {
             s-opt2 = s + b #{overflow=wrap}
-            s-opt2: {
-                ok -> s = it
-
-                ->
-            }
+            s = s-opt2 ?? s
         }
     }
     out = s

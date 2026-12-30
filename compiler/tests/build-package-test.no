@@ -40,13 +40,7 @@ test-build-package = () {
     print('build-package: ' - pkg)
 
     ; 前置 cycle 旗標應為 '0'（compiler 套件無循環）
-    head-opt = pkg.slice-bytes(0, 1).to-str()
-    head = ''
-    head-opt: {
-        ok -> head = it
-
-        -> _
-    }
+    head = pkg.slice-bytes(0, 1).to-str() ?? ''
     runner.is-true(head == '0', 'compiler/main.no import graph has no cycle')
 
     ; 至少含入口模組

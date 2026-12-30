@@ -246,11 +246,7 @@ HEX-LOWER = '0123456789abcdef'
         #{overflow=wrap}
         buf[i * 2 + 1] = HEX-UPPER[b & 15]
     }
-    out = buf.to-str(): {
-        ok -> it
-
-        nil || err -> ''
-    }
+    out = buf.to-str() ?? ''
 }
 
 ; []byte.to-hex-lower: 將 []byte 編碼為小寫十六進制字串
@@ -270,11 +266,7 @@ HEX-LOWER = '0123456789abcdef'
         #{overflow=wrap}
         buf[i * 2 + 1] = HEX-LOWER[b & 15]
     }
-    out = buf.to-str(): {
-        ok -> it
-
-        nil || err -> ''
-    }
+    out = buf.to-str() ?? ''
 }
 
 ; byte.to-str: 將 byte 轉為字串（"65" → "65"）

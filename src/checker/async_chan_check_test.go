@@ -116,8 +116,8 @@ func TestValidateAsyncChanCallsFixtures(t *testing.T) {
 		file   string
 		wantID []string
 	}{
-		{"../../tmp/async-chan-tests/05-blocking-error.no", []string{asyncChanBlockTraceID, asyncChanBlockTraceID}},
-		{"../../tmp/async-chan-tests/06-wrapper-bypass.no", []string{asyncChanBlockTraceID, tryRecvPollTraceID}},
+		{"testdata/async-chan/05-blocking-error.no", []string{asyncChanBlockTraceID, asyncChanBlockTraceID}},
+		{"testdata/async-chan/06-wrapper-bypass.no", []string{asyncChanBlockTraceID, tryRecvPollTraceID}},
 	} {
 		b, err := os.ReadFile(tc.file)
 		if err != nil {

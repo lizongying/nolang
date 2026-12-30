@@ -90,11 +90,7 @@ t-negative-index = () {
     #{overflow=wrap}
     {
         i-opt = i - 1
-        i-opt: {
-            ok -> i = it
-
-            ->
-        }
+        i = i-opt ?? i
     }
     wrote = false
     v[i]: {

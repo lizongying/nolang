@@ -295,13 +295,7 @@ conn.recv-frame = () (frame ?frame) {
         recv-n <= 0 -> return
 
         ; net-recv 覆寫 buf[0]；改為從 '' 起逐塊拼接（內容逐 byte 等價）
-        part-opt = hdr-buf.slice-bytes(0, recv-n).to-str()
-        part str = ''
-        part-opt: {
-            ok -> part = it
-
-            -> _
-        }
+        part = hdr-buf.slice-bytes(0, recv-n).to-str() ?? ''
         hdr-acc = hdr-acc - part
 
         #{overflow=wrap}
@@ -345,13 +339,7 @@ conn.recv-frame = () (frame ?frame) {
                 }
             }
             recv-n <= 0 -> return
-            part-opt = pl.slice-bytes(0, recv-n).to-str()
-            part str = ''
-            part-opt: {
-                ok -> part = it
-
-                -> _
-            }
+            part = pl.slice-bytes(0, recv-n).to-str() ?? ''
             pl-acc = pl-acc - part
 
             #{overflow=wrap}
@@ -405,16 +393,8 @@ conn.send-headers = (stream-id i64, names [64]str, values [64]str, count i64, en
             nlen = name-sw.len-bytes()
             vlen = value-sw.len-bytes()
 
-            n str = name-sw.slice(0, nlen): {
-                ok -> it
-
-                -> ''
-            }
-            v str = value-sw.slice(0, vlen): {
-                ok -> it
-
-                -> ''
-            }
+            n str = name-sw.slice(0, nlen) ?? ''
+            v str = value-sw.slice(0, vlen) ?? ''
             hdr-out = ' '
             hdr-out = .hpack.encode-header(n, v)
 

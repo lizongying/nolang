@@ -15,11 +15,7 @@
 ; v: 解包值（非 ok 時為 -999）
 u-i64 = (o ?i64) (v i64) {
     v = -999
-    v = o: {
-        ok -> it
-
-        -> -999
-    }
+    v = o ?? -999
 }
 
 ; 解包 ?str：ok 取內值，nil/err 回空串（供斷言直接使用）
@@ -27,11 +23,7 @@ u-i64 = (o ?i64) (v i64) {
 ; v: 解包值（非 ok 時為空串）
 u-str = (o ?str) (v str) {
     v = ''
-    v = o: {
-        ok -> it
-
-        -> ''
-    }
+    v = o ?? ''
 }
 
 ; 斷言兩字串等長且等內容（先比長度，避免 str-eq 前綴通過掩蓋差異）
@@ -74,11 +66,7 @@ dp-attr = (p dom-pool, node i64, nm str) (v str) {
     v = '<none>'
     e = p.find-attr(node, nm)
     e >= 0 -> {
-        v = p.av[e]: {
-            ok -> it
-
-            -> '<err>'
-        }
+        v = p.av[e] ?? '<err>'
     }
 }
 
@@ -654,34 +642,19 @@ t-pool = () {
 
     pool.append(d, e)
     n dom-node
-    o = pool.nodes[d]
-    o: {
-        ok -> n = it
-
-        -> _
-    }
+    n = pool.nodes[d] ?? n
     runner.eq(n.count, 1, 'append 後 document 有 1 子節點')
     runner.eq(n.first, e, 'append 後首子節點為 element')
     runner.eq(n.last, e, 'append 後末子節點為 element')
 
     pool.append(d, t)
-    o2 = pool.nodes[d]
-    o2: {
-        ok -> n = it
-
-        -> _
-    }
+    n = pool.nodes[d] ?? n
     runner.eq(n.count, 2, '再 append 後有 2 子節點')
     runner.eq(n.last, t, '末子節點換成 text')
 
     ; insert-before(d, node=t, ref=e) ⇒ 順序變 t, e
     pool.insert-before(d, t, e)
-    o3 = pool.nodes[d]
-    o3: {
-        ok -> n = it
-
-        -> _
-    }
+    n = pool.nodes[d] ?? n
     runner.eq(n.first, t, 'insert-before 後首子節點為 text')
     runner.eq(n.count, 2, 'insert-before 不改變子節點數')
 
@@ -697,22 +670,12 @@ t-pool = () {
     ; 非法輸入的守衛：不崩、不改變樹
     pool.append(-1, e)
     pool.append(d, -1)
-    o4 = pool.nodes[d]
-    o4: {
-        ok -> n = it
-
-        -> _
-    }
+    n = pool.nodes[d] ?? n
     runner.eq(n.first, t, 'append 非法參數為 no-op')
 
     ; detach 摘除子節點
     pool.detach(e)
-    o5 = pool.nodes[e]
-    o5: {
-        ok -> n = it
-
-        -> _
-    }
+    n = pool.nodes[e] ?? n
     runner.eq(n.parent, -1, 'detach 後父節點為 -1')
 }
 

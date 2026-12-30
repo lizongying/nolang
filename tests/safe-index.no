@@ -17,11 +17,7 @@ safe-get = (arr []i64, i i64) (res ?i64) {
 ; i: 下標位置
 ; res: 範圍內元素值；越界時由 nil 臂提供 i64 零值
 get-default = (arr []i64, i i64) (res i64) {
-    res = arr[i]: {
-        ok -> it
-
-        -> 0
-    }
+    res = arr[i] ?? 0
 }
 
 ; 驗證 option 函式內裸 x = arr[i] 會自動轉為 ?= 就地捕獲、越界不崩潰
@@ -104,11 +100,7 @@ unwrap-infix-rhs = (n i64) (r ?i64) {
 ; i: 下標位置
 ; res: 範圍內元素值；越界時回傳字面量 1.5
 get-default-f = (arr []f64, i i64) (res f64) {
-    res = arr[i]: {
-        ok -> it
-
-        -> 1.5
-    }
+    res = arr[i] ?? 1.5
 }
 
 ; str 元素 + 字串預設值
@@ -116,11 +108,7 @@ get-default-f = (arr []f64, i i64) (res f64) {
 ; i: 下標位置
 ; res: 範圍內元素值；越界時回傳字面量「-」
 get-default-str = (arr []str, i i64) (res str) {
-    res = arr[i]: {
-        ok -> it
-
-        -> '-'
-    }
+    res = arr[i] ?? '-'
 }
 
 ; bool 元素 + 布林預設值
@@ -128,11 +116,7 @@ get-default-str = (arr []str, i i64) (res str) {
 ; i: 下標位置
 ; res: 範圍內元素值；越界時回傳 true
 get-default-bool = (arr []bool, i i64) (res bool) {
-    res = arr[i]: {
-        ok -> it
-
-        -> true
-    }
+    res = arr[i] ?? true
 }
 
 ; byte(u8) 元素 + 整數預設值
@@ -140,11 +124,7 @@ get-default-bool = (arr []bool, i i64) (res bool) {
 ; i: 下標位置
 ; res: 範圍內元素值；越界時由 nil 臂提供 byte 零值
 get-default-byte = (arr []u8, i i64) (res u8) {
-    res = arr[i]: {
-        ok -> it
-
-        -> 0
-    }
+    res = arr[i] ?? 0
 }
 
 ; char 元素 + 字元預設值（字面量）
@@ -152,11 +132,7 @@ get-default-byte = (arr []u8, i i64) (res u8) {
 ; i: 下標位置
 ; res: 範圍內元素值；越界時回傳字面量「x」
 get-default-char = (arr []char, i i64) (res char) {
-    res = arr[i]: {
-        ok -> it
-
-        -> "x"
-    }
+    res = arr[i] ?? "x"
 }
 
 A = [10, 20, 30]

@@ -487,11 +487,7 @@ ast-str-hash = (sx str) (h i64) {
         ;   不報錯，但運行期該 option 算術**恆走失敗臂**（退回 h 原值）⇒ 舊版哈希恆回
         ;   5381 ⇒ 字串駐留表退化成線性探測（n 個鍵 n²/2 步、每步一次字串比較，
         ;   每次比較一份 `ix.at-s` 所有權副本泄漏）。
-        cb = sx.byte(i): {
-            ok -> it
-
-            -> 0
-        }
+        cb = sx.byte(i) ?? 0
         c = cb.to-i64()
 
         #{overflow=wrap}
@@ -738,11 +734,7 @@ nd-at = (t ast, i i64) (d nd) {
     i <= 0 -> return
     i >= t.n -> return
 
-    d = t.nodes[i]: {
-        ok -> it
-
-        -> _
-    }
+    d = t.nodes[i] ?? d
 }
 
 ; 功能待補充
@@ -768,11 +760,7 @@ kid-at = (t ast, i i64) (v i64) {
     i < 0 -> return
     i >= t.kids.len() -> return
 
-    v = t.kids[i]: {
-        ok -> it
-
-        -> _
-    }
+    v = t.kids[i] ?? v
 }
 
 ; 第 i 條指令的第 j 欄（每條 5 個 i64）
@@ -791,11 +779,7 @@ ins = (t ast, i i64, j i64) (v i64) {
     p < 0 -> return
     p >= t.tape.len() -> return
 
-    v = t.tape[p]: {
-        ok -> it
-
-        -> _
-    }
+    v = t.tape[p] ?? v
 }
 
 ; 節點種類 k 的第 j 欄（每種 4 個 i64）
@@ -814,11 +798,7 @@ kind-f = (t ast, k i64, j i64) (v i64) {
     p < 0 -> return
     p >= t.kinds.len() -> return
 
-    v = t.kinds[p]: {
-        ok -> it
-
-        -> _
-    }
+    v = t.kinds[p] ?? v
 }
 
 ; 功能待補充
@@ -830,11 +810,7 @@ str-at = (t ast, id i64) (r str) {
     id <= 0 -> return
     id >= t.strs.len() -> return
 
-    r = t.strs[id]: {
-        ok -> it
-
-        -> _
-    }
+    r = t.strs[id] ?? r
 }
 
 ; 功能待補充
@@ -846,11 +822,7 @@ aux-at = (t ast, idx i64) (v i64) {
     idx <= 0 -> return
     idx >= t.aux.len() -> return
 
-    v = t.aux[idx]: {
-        ok -> it
-
-        -> _
-    }
+    v = t.aux[idx] ?? v
 }
 
 ; 功能待補充
@@ -911,11 +883,7 @@ child-at = (t ast, childs []i64, ref i64) (v i64) {
     ref < 0 -> return
     ref >= childs.len() -> return
 
-    v = childs[ref]: {
-        ok -> it
-
-        -> 0
-    }
+    v = childs[ref] ?? 0
 }
 
 ; 讀回存取器（給測試與除錯用；ps.no 不需要）
@@ -991,11 +959,7 @@ sub = (s str, a i64, b i64) (r str) {
     t = sb.init(16)
     i = a
     (i < b) {
-        sbv = s.byte(i): {
-            ok -> it
-
-            -> 0
-        }
+        sbv = s.byte(i) ?? 0
         t.push-byte(sbv)
 
         i = ix.inc(i)
@@ -1011,11 +975,7 @@ trim-nl = (s str) (r str) {
     (n > 0) {
 
         #{overflow=wrap}
-        b = s.byte(n - 1): {
-            ok -> it
-
-            -> 0
-        }
+        b = s.byte(n - 1) ?? 0
         b != 10 -> break
 
         n = ix.dec(n)

@@ -83,13 +83,7 @@ mysql-read-exact = (fd fd, n i64) (data str, ok bool) {
             read-n <= 0 -> {
 
                 ; 中途失敗：回傳已收到的部分（對齊原本 with-cap 逐寫增長的語義）
-                data-opt = data-b.slice(0, total).to-str()
-                data str = ''
-                data-opt: {
-                    ok -> data = it
-
-                    -> _
-                }
+                data = data-b.slice(0, total).to-str() ?? ''
                 return
             }
         }
@@ -106,11 +100,7 @@ mysql-read-exact = (fd fd, n i64) (data str, ok bool) {
 
                 #{overflow=wrap}
                 i-opt = i + 1
-                i-opt: {
-                    ok -> i = it
-
-                    ->
-                }
+                i = i-opt ?? i
             }
         }
 
@@ -118,12 +108,7 @@ mysql-read-exact = (fd fd, n i64) (data str, ok bool) {
         total = total + read-n
     }
     data-opt = data-b.slice(0, total).to-str()
-    data = ''
-    data-opt: {
-        ok -> data = it
-
-        -> _
-    }
+    data = data-opt ?? ''
     ok = true
 }
 
@@ -209,11 +194,7 @@ mysql-read-lenenc = (data str, pos i64) (val i64, is-null bool, new-pos i64) {
 
         #{overflow=wrap}
         new-pos-opt = pos + 1
-        new-pos-opt: {
-            ok -> new-pos = it
-
-            ->
-        }
+        new-pos = new-pos-opt ?? new-pos
     }
 
     {
@@ -229,11 +210,7 @@ mysql-read-lenenc = (data str, pos i64) (val i64, is-null bool, new-pos i64) {
 
                 #{overflow=wrap}
                 new-pos-opt2 = pos + 3
-                new-pos-opt2: {
-                    ok -> new-pos = it
-
-                    ->
-                }
+                new-pos = new-pos-opt2 ?? new-pos
             }
         }
 
@@ -247,11 +224,7 @@ mysql-read-lenenc = (data str, pos i64) (val i64, is-null bool, new-pos i64) {
 
                 #{overflow=wrap}
                 new-pos-opt3 = pos + 4
-                new-pos-opt3: {
-                    ok -> new-pos = it
-
-                    ->
-                }
+                new-pos = new-pos-opt3 ?? new-pos
             }
         }
 
@@ -265,11 +238,7 @@ mysql-read-lenenc = (data str, pos i64) (val i64, is-null bool, new-pos i64) {
 
                 #{overflow=wrap}
                 new-pos-opt4 = pos + 9
-                new-pos-opt4: {
-                    ok -> new-pos = it
-
-                    ->
-                }
+                new-pos = new-pos-opt4 ?? new-pos
             }
         }
     }
@@ -312,11 +281,7 @@ mysql-native-password = (password str, seed [20]byte) (token [20]byte) {
 
             #{overflow=wrap}
             i-opt2 = i + 1
-            i-opt2: {
-                ok -> i = it
-
-                ->
-            }
+            i = i-opt2 ?? i
         }
     }
     i = 0
@@ -339,11 +304,7 @@ mysql-native-password = (password str, seed [20]byte) (token [20]byte) {
 
             #{overflow=wrap}
             i-opt3 = i + 1
-            i-opt3: {
-                ok -> i = it
-
-                ->
-            }
+            i = i-opt3 ?? i
         }
     }
 
@@ -372,11 +333,7 @@ mysql-native-password = (password str, seed [20]byte) (token [20]byte) {
 
             #{overflow=wrap}
             i-opt4 = i + 1
-            i-opt4: {
-                ok -> i = it
-
-                ->
-            }
+            i = i-opt4 ?? i
         }
     }
 }
@@ -450,43 +407,23 @@ open = (dsn str) (d db-mysql) {
     {
         colon-pos > at-pos -> return
     }
-    user = dsn.slice(0, colon-pos): {
-        ok -> it
-
-        -> ''
-    }
+    user = dsn.slice(0, colon-pos) ?? ''
 
     #{overflow=wrap}
-    password = dsn.slice(colon-pos + 1, at-pos): {
-        ok -> it
-
-        -> ''
-    }
+    password = dsn.slice(colon-pos + 1, at-pos) ?? ''
 
     ; 解析 host:port/dbname
 
     #{overflow=wrap}
-    rest = dsn.slice(at-pos + 1, dsn.len-bytes()): {
-        ok -> it
-
-        -> ''
-    }
+    rest = dsn.slice(at-pos + 1, dsn.len-bytes()) ?? ''
     slash-pos = rest.index('/')
     {
         slash-pos < 0 -> return
     }
-    host-port = rest.slice(0, slash-pos): {
-        ok -> it
-
-        -> ''
-    }
+    host-port = rest.slice(0, slash-pos) ?? ''
 
     #{overflow=wrap}
-    dbname = rest.slice(slash-pos + 1, rest.len-bytes()): {
-        ok -> it
-
-        -> ''
-    }
+    dbname = rest.slice(slash-pos + 1, rest.len-bytes()) ?? ''
 
     ; 解析 host:port
     port = MYSQL-DEFAULT-PORT
@@ -494,19 +431,11 @@ open = (dsn str) (d db-mysql) {
     hp-colon = host-port.index(':')
     {
         hp-colon >= 0 -> {
-            host = host-port.slice(0, hp-colon): {
-                ok -> it
-
-                -> ''
-            }
+            host = host-port.slice(0, hp-colon) ?? ''
 
             #{overflow=wrap}
             port-next = hp-colon + 1
-            port-str = host-port.slice(port-next, host-port.len-bytes()): {
-                ok -> it
-
-                -> ''
-            }
+            port-str = host-port.slice(port-next, host-port.len-bytes()) ?? ''
             p = 0
             i = 0
             (i < port-str.len-bytes()) {
@@ -523,11 +452,7 @@ open = (dsn str) (d db-mysql) {
 
                     #{overflow=wrap}
                     i-opt5 = i + 1
-                    i-opt5: {
-                        ok -> i = it
-
-                        ->
-                    }
+                    i = i-opt5 ?? i
                 }
             }
             port = p
@@ -604,11 +529,7 @@ open = (dsn str) (d db-mysql) {
 
             #{overflow=wrap}
             pos-opt = pos + 1
-            pos-opt: {
-                ok -> pos = it
-
-                ->
-            }
+            pos = pos-opt ?? pos
         }
     }
 
@@ -617,11 +538,7 @@ open = (dsn str) (d db-mysql) {
 
         #{overflow=wrap}
         pos-opt2 = pos + 1; skip null terminator
-        pos-opt2: {
-            ok -> pos = it
-
-            ->
-        }
+        pos = pos-opt2 ?? pos
     }
 
     ; thread_id (4 bytes) — skip
@@ -631,11 +548,7 @@ open = (dsn str) (d db-mysql) {
 
         #{overflow=wrap}
         pos-opt3 = pos + 4
-        pos-opt3: {
-            ok -> pos = it
-
-            ->
-        }
+        pos = pos-opt3 ?? pos
     }
 
     ; auth_seed_part1 (8 bytes)
@@ -656,11 +569,7 @@ open = (dsn str) (d db-mysql) {
 
             #{overflow=wrap}
             i-opt6 = i + 1
-            i-opt6: {
-                ok -> i = it
-
-                ->
-            }
+            i = i-opt6 ?? i
         }
     }
 
@@ -669,11 +578,7 @@ open = (dsn str) (d db-mysql) {
 
         #{overflow=wrap}
         pos-opt4 = pos + 8
-        pos-opt4: {
-            ok -> pos = it
-
-            ->
-        }
+        pos = pos-opt4 ?? pos
     }
 
     ; filler (1 byte)
@@ -683,11 +588,7 @@ open = (dsn str) (d db-mysql) {
 
         #{overflow=wrap}
         pos-opt5 = pos + 1
-        pos-opt5: {
-            ok -> pos = it
-
-            ->
-        }
+        pos = pos-opt5 ?? pos
     }
 
     ; capabilities_lower (2 bytes)
@@ -697,11 +598,7 @@ open = (dsn str) (d db-mysql) {
 
         #{overflow=wrap}
         pos-opt6 = pos + 2
-        pos-opt6: {
-            ok -> pos = it
-
-            ->
-        }
+        pos = pos-opt6 ?? pos
     }
 
     ; charset (1 byte)
@@ -711,11 +608,7 @@ open = (dsn str) (d db-mysql) {
 
         #{overflow=wrap}
         pos-opt7 = pos + 1
-        pos-opt7: {
-            ok -> pos = it
-
-            ->
-        }
+        pos = pos-opt7 ?? pos
     }
 
     ; status (2 bytes)
@@ -725,11 +618,7 @@ open = (dsn str) (d db-mysql) {
 
         #{overflow=wrap}
         pos-opt8 = pos + 2
-        pos-opt8: {
-            ok -> pos = it
-
-            ->
-        }
+        pos = pos-opt8 ?? pos
     }
 
     ; capabilities_upper (2 bytes)
@@ -739,11 +628,7 @@ open = (dsn str) (d db-mysql) {
 
         #{overflow=wrap}
         pos-opt9 = pos + 2
-        pos-opt9: {
-            ok -> pos = it
-
-            ->
-        }
+        pos = pos-opt9 ?? pos
     }
 
     ; auth_plugin_data_len (1 byte)
@@ -754,11 +639,7 @@ open = (dsn str) (d db-mysql) {
 
         #{overflow=wrap}
         pos-opt10 = pos + 1
-        pos-opt10: {
-            ok -> pos = it
-
-            ->
-        }
+        pos = pos-opt10 ?? pos
     }
 
     ; reserved (10 bytes)
@@ -768,11 +649,7 @@ open = (dsn str) (d db-mysql) {
 
         #{overflow=wrap}
         pos-opt11 = pos + 10
-        pos-opt11: {
-            ok -> pos = it
-
-            ->
-        }
+        pos = pos-opt11 ?? pos
     }
 
     ; auth_seed_part2（max(13, auth_plugin_data_len - 8) bytes + null）
@@ -800,11 +677,7 @@ open = (dsn str) (d db-mysql) {
 
             #{overflow=wrap}
             i-opt7 = i + 1
-            i-opt7: {
-                ok -> i = it
-
-                ->
-            }
+            i = i-opt7 ?? i
         }
     }
 
@@ -813,11 +686,7 @@ open = (dsn str) (d db-mysql) {
 
         #{overflow=wrap}
         pos-opt12 = pos + seed2-len
-        pos-opt12: {
-            ok -> pos = it
-
-            ->
-        }
+        pos = pos-opt12 ?? pos
     }
 
     ; 跳過 seed2 後的 null
@@ -830,11 +699,7 @@ open = (dsn str) (d db-mysql) {
 
                     #{overflow=wrap}
                     pos-opt13 = pos + 1
-                    pos-opt13: {
-                        ok -> pos = it
-
-                        ->
-                    }
+                    pos = pos-opt13 ?? pos
                 }
             }
         }
@@ -886,11 +751,7 @@ open = (dsn str) (d db-mysql) {
 
             #{overflow=wrap}
             i-opt8 = i + 1
-            i-opt8: {
-                ok -> i = it
-
-                ->
-            }
+            i = i-opt8 ?? i
         }
     }
     wpos = 32
@@ -905,11 +766,7 @@ open = (dsn str) (d db-mysql) {
 
             #{overflow=wrap}
             wpos-opt = wpos + 1
-            wpos-opt: {
-                ok -> wpos = it
-
-                ->
-            }
+            wpos = wpos-opt ?? wpos
         }
 
         #{overflow=wrap}
@@ -917,11 +774,7 @@ open = (dsn str) (d db-mysql) {
 
             #{overflow=wrap}
             i-opt9 = i + 1
-            i-opt9: {
-                ok -> i = it
-
-                ->
-            }
+            i = i-opt9 ?? i
         }
     }
     resp-b[wpos] = 0
@@ -931,11 +784,7 @@ open = (dsn str) (d db-mysql) {
 
         #{overflow=wrap}
         wpos-opt2 = wpos + 1
-        wpos-opt2: {
-            ok -> wpos = it
-
-            ->
-        }
+        wpos = wpos-opt2 ?? wpos
     }
 
     ; Auth response length (1 byte) + auth response (20 bytes)
@@ -946,11 +795,7 @@ open = (dsn str) (d db-mysql) {
 
         #{overflow=wrap}
         wpos-opt3 = wpos + 1
-        wpos-opt3: {
-            ok -> wpos = it
-
-            ->
-        }
+        wpos = wpos-opt3 ?? wpos
     }
     i = 0
     (i < 20) {
@@ -965,11 +810,7 @@ open = (dsn str) (d db-mysql) {
 
             #{overflow=wrap}
             wpos-opt4 = wpos + 1
-            wpos-opt4: {
-                ok -> wpos = it
-
-                ->
-            }
+            wpos = wpos-opt4 ?? wpos
         }
 
         #{overflow=wrap}
@@ -977,11 +818,7 @@ open = (dsn str) (d db-mysql) {
 
             #{overflow=wrap}
             i-opt10 = i + 1
-            i-opt10: {
-                ok -> i = it
-
-                ->
-            }
+            i = i-opt10 ?? i
         }
     }
 
@@ -995,11 +832,7 @@ open = (dsn str) (d db-mysql) {
 
             #{overflow=wrap}
             wpos-opt5 = wpos + 1
-            wpos-opt5: {
-                ok -> wpos = it
-
-                ->
-            }
+            wpos = wpos-opt5 ?? wpos
         }
 
         #{overflow=wrap}
@@ -1007,11 +840,7 @@ open = (dsn str) (d db-mysql) {
 
             #{overflow=wrap}
             i-opt11 = i + 1
-            i-opt11: {
-                ok -> i = it
-
-                ->
-            }
+            i = i-opt11 ?? i
         }
     }
     resp-b[wpos] = 0
@@ -1021,11 +850,7 @@ open = (dsn str) (d db-mysql) {
 
         #{overflow=wrap}
         wpos-opt6 = wpos + 1
-        wpos-opt6: {
-            ok -> wpos = it
-
-            ->
-        }
+        wpos = wpos-opt6 ?? wpos
     }
 
     ; Auth plugin name (null-terminated)
@@ -1043,11 +868,7 @@ open = (dsn str) (d db-mysql) {
 
             #{overflow=wrap}
             wpos-opt7 = wpos + 1
-            wpos-opt7: {
-                ok -> wpos = it
-
-                ->
-            }
+            wpos = wpos-opt7 ?? wpos
         }
 
         #{overflow=wrap}
@@ -1055,11 +876,7 @@ open = (dsn str) (d db-mysql) {
 
             #{overflow=wrap}
             i-opt12 = i + 1
-            i-opt12: {
-                ok -> i = it
-
-                ->
-            }
+            i = i-opt12 ?? i
         }
     }
     resp-b[wpos] = 0
@@ -1069,21 +886,13 @@ open = (dsn str) (d db-mysql) {
 
         #{overflow=wrap}
         wpos-opt8 = wpos + 1
-        wpos-opt8: {
-            ok -> wpos = it
-
-            ->
-        }
+        wpos = wpos-opt8 ?? wpos
     }
 
     ; 發送握手回應（把 []byte 緩衝按實際寫入量 wpos 轉成 str）
     ; to-str 返回 ?str（歷史簽名：拷貝按構造不會失敗，但呼叫點必須明確解包），
     ; 而 mysql-pkt-send 的 payload 參數是 str，故在此解包。
-    resp = resp-b.slice(0, wpos).to-str(): {
-        ok -> it
-
-        nil || err -> ''
-    }
+    resp = resp-b.slice(0, wpos).to-str() ?? ''
 
     #{overflow=wrap}
     send-ok = mysql-pkt-send(fd, hs-seq + 1, resp, wpos)
@@ -1136,11 +945,7 @@ db-mysql.close = () (self, ok bool) {
             ; 發送 COM_QUIT 封包（str 下標直寫已全域禁用 ⇒ []byte 承接後整體轉 str）
             quit-b []byte = with-len-cap(1, 1)
             quit-b[0] = COM-QUIT
-            quit-payload = quit-b.to-str(): {
-                ok -> it
-
-                nil || err -> ''
-            }
+            quit-payload = quit-b.to-str() ?? ''
             send-ok = mysql-pkt-send(.fd, 0, quit-payload, 1)
             fs.close(.fd)
             .fd = -1
@@ -1174,21 +979,13 @@ db-mysql.exec = (sql str) (self, r sql.result) {
 
             #{overflow=wrap}
             i-opt13 = i + 1
-            i-opt13: {
-                ok -> i = it
-
-                ->
-            }
+            i = i-opt13 ?? i
         }
     }
 
     #{overflow=wrap}
     payload-len = 1 + sql.len-bytes()
-    payload = payload-b.slice(0, payload-len).to-str(): {
-        ok -> it
-
-        nil || err -> ''
-    }
+    payload = payload-b.slice(0, payload-len).to-str() ?? ''
 
     ; 發送（每個新命令 seq 從 0 開始）
     send-ok = mysql-pkt-send(.fd, 0, payload, payload-len)
@@ -1248,21 +1045,13 @@ db-mysql.query = (sql str) (self, rs rows-mysql) {
 
             #{overflow=wrap}
             i-opt14 = i + 1
-            i-opt14: {
-                ok -> i = it
-
-                ->
-            }
+            i = i-opt14 ?? i
         }
     }
 
     #{overflow=wrap}
     payload-len = 1 + sql.len-bytes()
-    payload = payload-b.slice(0, payload-len).to-str(): {
-        ok -> it
-
-        nil || err -> ''
-    }
+    payload = payload-b.slice(0, payload-len).to-str() ?? ''
 
     ; 發送
     send-ok = mysql-pkt-send(.fd, 0, payload, payload-len)
@@ -1316,11 +1105,7 @@ db-mysql.query = (sql str) (self, rs rows-mysql) {
 
             #{overflow=wrap}
             i-opt15 = i + 1
-            i-opt15: {
-                ok -> i = it
-
-                ->
-            }
+            i = i-opt15 ?? i
         }
     }
     eof-pkt, eof-len, eof-seq, eof-ok = mysql-pkt-recv(.fd)
@@ -1422,11 +1207,7 @@ rows-mysql.scan-int = (col i64) (self, v i64) {
 
             #{overflow=wrap}
             c-opt = c + 1
-            c-opt: {
-                ok -> c = it
-
-                ->
-            }
+            c = c-opt ?? c
         }
     }
     field-len, is-null, new-pos = mysql-read-lenenc(.row-data, .row-pos)
@@ -1451,11 +1232,7 @@ rows-mysql.scan-int = (col i64) (self, v i64) {
 
                     #{overflow=wrap}
                     i-opt16 = i + 1
-                    i-opt16: {
-                        ok -> i = it
-
-                        ->
-                    }
+                    i = i-opt16 ?? i
                 }
             }
         }
@@ -1479,11 +1256,7 @@ rows-mysql.scan-int = (col i64) (self, v i64) {
 
             #{overflow=wrap}
             i-opt17 = i + 1
-            i-opt17: {
-                ok -> i = it
-
-                ->
-            }
+            i = i-opt17 ?? i
         }
     }
     {
@@ -1494,11 +1267,7 @@ rows-mysql.scan-int = (col i64) (self, v i64) {
 
                 #{overflow=wrap}
                 v-opt = 0 - v
-                v-opt: {
-                    ok -> v = it
-
-                    ->
-                }
+                v = v-opt ?? v
             }
         }
     }
@@ -1528,11 +1297,7 @@ rows-mysql.scan-str = (col i64) (self, v str) {
 
             #{overflow=wrap}
             c-opt2 = c + 1
-            c-opt2: {
-                ok -> c = it
-
-                ->
-            }
+            c = c-opt2 ?? c
         }
     }
     field-len, is-null, new-pos = mysql-read-lenenc(.row-data, .row-pos)
@@ -1545,11 +1310,7 @@ rows-mysql.scan-str = (col i64) (self, v str) {
     row-str = .row-data
 
     #{overflow=wrap}
-    v = row-str.slice(.row-pos, .row-pos + field-len): {
-        ok -> it
-
-        -> ''
-    }
+    v = row-str.slice(.row-pos, .row-pos + field-len) ?? ''
 
     #{overflow=wrap}
     .row-pos = .row-pos + field-len
@@ -1577,11 +1338,7 @@ rows-mysql.scan-float = (col i64) (self, v f64) {
 
             #{overflow=wrap}
             c-opt3 = c + 1
-            c-opt3: {
-                ok -> c = it
-
-                ->
-            }
+            c = c-opt3 ?? c
         }
     }
     field-len, is-null, new-pos = mysql-read-lenenc(.row-data, .row-pos)
@@ -1632,11 +1389,7 @@ rows-mysql.scan-float = (col i64) (self, v f64) {
 
             #{overflow=wrap}
             i-opt18 = i + 1
-            i-opt18: {
-                ok -> i = it
-
-                ->
-            }
+            i = i-opt18 ?? i
         }
     }
     v = int-part + frac-part / frac-div
@@ -1686,18 +1439,10 @@ stmt-mysql.bind-int = (idx i64, v i64) (self, ok bool) {
         }
     }
     vstr = v.to-str()
-    before = cur.slice(0, pos): {
-        ok -> it
-
-        -> ''
-    }
+    before = cur.slice(0, pos) ?? ''
 
     #{overflow=wrap}
-    after = cur.slice(pos + 1, cur.len-bytes()): {
-        ok -> it
-
-        -> ''
-    }
+    after = cur.slice(pos + 1, cur.len-bytes()) ?? ''
 
     .bound = before - vstr - after
     ok = true
@@ -1720,18 +1465,10 @@ stmt-mysql.bind-str = (idx i64, sval str) (self, ok bool) {
 
     ; 單引號 '（ASCII 39）
     q = '\''
-    before = cur.slice(0, pos): {
-        ok -> it
-
-        -> ''
-    }
+    before = cur.slice(0, pos) ?? ''
 
     #{overflow=wrap}
-    after = cur.slice(pos + 1, cur.len-bytes()): {
-        ok -> it
-
-        -> ''
-    }
+    after = cur.slice(pos + 1, cur.len-bytes()) ?? ''
 
     .bound = before - q - sval - q - after
     ok = true
@@ -1754,18 +1491,10 @@ stmt-mysql.bind-bool = (idx i64, v bool) (self, ok bool) {
     {
         v -> bstr = '1'
     }
-    before = cur.slice(0, pos): {
-        ok -> it
-
-        -> ''
-    }
+    before = cur.slice(0, pos) ?? ''
 
     #{overflow=wrap}
-    after = cur.slice(pos + 1, cur.len-bytes()): {
-        ok -> it
-
-        -> ''
-    }
+    after = cur.slice(pos + 1, cur.len-bytes()) ?? ''
     .bound = before - bstr - after
     ok = true
 }
@@ -1800,21 +1529,13 @@ stmt-mysql.exec = () (r sql.result) {
 
             #{overflow=wrap}
             i-opt19 = i + 1
-            i-opt19: {
-                ok -> i = it
-
-                ->
-            }
+            i = i-opt19 ?? i
         }
     }
 
     #{overflow=wrap}
     payload-len = 1 + .bound.len-bytes()
-    payload = payload-b.slice(0, payload-len).to-str(): {
-        ok -> it
-
-        nil || err -> ''
-    }
+    payload = payload-b.slice(0, payload-len).to-str() ?? ''
 
     ; 發送
     send-ok = mysql-pkt-send(.fd, 0, payload, payload-len)
@@ -1872,21 +1593,13 @@ stmt-mysql.query = () (rs rows-mysql) {
 
             #{overflow=wrap}
             i-opt20 = i + 1
-            i-opt20: {
-                ok -> i = it
-
-                ->
-            }
+            i = i-opt20 ?? i
         }
     }
 
     #{overflow=wrap}
     payload-len = 1 + .bound.len-bytes()
-    payload = payload-b.slice(0, payload-len).to-str(): {
-        ok -> it
-
-        nil || err -> ''
-    }
+    payload = payload-b.slice(0, payload-len).to-str() ?? ''
 
     ; 發送
     send-ok = mysql-pkt-send(.fd, 0, payload, payload-len)
@@ -1930,11 +1643,7 @@ stmt-mysql.query = () (rs rows-mysql) {
 
             #{overflow=wrap}
             i-opt21 = i + 1
-            i-opt21: {
-                ok -> i = it
-
-                ->
-            }
+            i = i-opt21 ?? i
         }
     }
     eof-pkt, eof-len, eof-seq, eof-ok = mysql-pkt-recv(.fd)

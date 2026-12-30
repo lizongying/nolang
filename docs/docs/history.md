@@ -6,6 +6,17 @@ sidebar_position: 2
 
 本頁面收錄 Nolang 各版本的發布紀錄，與倉庫根目錄的 `HISTORY.md` 保持一致。
 
+## v0.4.92
+
+- feat(async/chan): migrate blocking channel operations and promote asychblk to ERROR
+- feat(mir): activate true channel parks and timer sleep for suspending API
+- fix(async): route non-coroutine callers through real channel parks
+- fix(checker): replace redundant type annotation walk with generic reflection traversal
+- refactor(std): migrate option match skeletons to coalescing operators across stdlib and corpus
+- fix(parser): harden coalescing type inference, lowering and binding capture
+- fix(i18n): resolve duplicate diagnostic IDs and sync missing locale entries
+- test(checker): commit async-chan fixtures and expand redundant annotation coverage
+
 ## v0.4.91
 
 - feat(checker): deprecate chan.try-recv and lint blocking channel operations in async context

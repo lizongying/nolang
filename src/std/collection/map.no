@@ -301,13 +301,7 @@ hashmap-str-tmpl.for-each = () (k str, v v) {
                 j <- [0..sl): {
                     kb[j] = src.byte(j)
                 }
-                k-opt = kb.to-str()
-                k str = ''
-                k-opt: {
-                    ok -> k = it
-
-                    -> _
-                }
+                k = kb.to-str() ?? ''
 
                 v = .vals[i]
             }
@@ -340,11 +334,7 @@ hashmap-str-tmpl.rehash = (new-cap i64) (self) {
     {
         i <- [0..old-cap): {
             old-occ[i] == 1 -> {
-                k = old-keys[i]: {
-                    ok -> it
-
-                    -> ''
-                }
+                k = old-keys[i] ?? ''
 
                 v = old-vals[i]: {
                     ok(x) -> x
@@ -906,11 +896,7 @@ hashmap-bool-tmpl.for-each = () (k bool, v v) {
         i <- [0..n): {
             used ?= .occ[i]
             used == 1 -> {
-                k = .keys[i]: {
-                    ok -> it
-
-                    -> false
-                }
+                k = .keys[i] ?? false
 
                 v = .vals[i]
             }

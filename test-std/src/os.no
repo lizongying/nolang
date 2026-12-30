@@ -42,15 +42,7 @@ OS-DIR = '/tmp/nolang_os_test_dir'
 ; set-env 之後 get-env 應讀回剛寫入的 'xyz'
 t-get-env = () {
     os.set-env('NOLANG_OS_TEST', 'xyz')
-    val = os.get-env('NOLANG_OS_TEST')
-    got = ''
-    val: {
-        ok -> got = it
-
-        nil -> got = ''
-
-        err -> got = ''
-    }
+    got = os.get-env('NOLANG_OS_TEST') ?? ''
     runner.str-eq(got, 'xyz', 'get-env after set-env')
 }
 
@@ -129,11 +121,7 @@ t-get-priority = () {
 ; v: 解包值
 str-of = (o ?str) (v str) {
     v = ''
-    v = o: {
-        ok -> it
-
-        -> ''
-    }
+    v = o ?? ''
 }
 
 ; ?i64 解包：非 ok 回 -999
@@ -141,11 +129,7 @@ str-of = (o ?str) (v str) {
 ; v: 解包值
 num-of = (o ?i64) (v i64) {
     v = -999
-    v = o: {
-        ok -> it
-
-        -> -999
-    }
+    v = o ?? -999
 }
 
 ; i64 乘法（避開 a * b 回 ?i64 的賦值限制）
@@ -155,11 +139,7 @@ num-of = (o ?i64) (v i64) {
 mul = (a i64, b i64) (v i64) {
     v = 0
     p = a * b
-    v = p: {
-        ok -> it
-
-        -> 0
-    }
+    v = p ?? 0
 }
 
 ; 身份 / 系統資訊

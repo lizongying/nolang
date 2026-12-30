@@ -28,11 +28,7 @@ E = 2.718281828459045
 ; r: 序列中的最大元素，型別與 a 的成員一致
 ; [max](#math.max)
 max = (a ..num) (r num) {
-    r = a[0]: {
-        ok -> it
-
-        -> _
-    }
+    r = a[0] ?? r
     n = len(a)
     i <- [1..n): {
         a-i = a[i]: {
@@ -42,11 +38,7 @@ max = (a ..num) (r num) {
         }
 
         a-i > r -> {
-            r = a[i]: {
-                ok -> it
-
-                -> _
-            }
+            r = a[i] ?? r
         }
     }
 }
@@ -56,11 +48,7 @@ max = (a ..num) (r num) {
 ; r: 序列中的最小元素，型別與 a 的成員一致
 ; [min](#math.min)
 min = (a ..num) (r num) {
-    r = a[0]: {
-        ok -> it
-
-        -> _
-    }
+    r = a[0] ?? r
     n = len(a)
     i <- [1..n): {
         a-i = a[i]: {
@@ -70,11 +58,7 @@ min = (a ..num) (r num) {
         }
 
         a-i < r -> {
-            r = a[i]: {
-                ok -> it
-
-                -> _
-            }
+            r = a[i] ?? r
         }
     }
 }
@@ -399,11 +383,7 @@ char-to-str = (c char) (out str) {
             n = 4
         }
     }
-    out = ob.slice(0, n).to-str(): {
-        ok -> it
-
-        nil || err -> ''
-    }
+    out = ob.slice(0, n).to-str() ?? ''
 }
 
 ; 浮點轉字串：f64-to-str 函數已移除，改由 std/number.no 的 f64.to-str 方法

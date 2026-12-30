@@ -19,38 +19,17 @@ eq-str = (got str, want str, msg str) {
 
 ; 取 ?i64 的值，非 ok 回哨兵 -999
 num-of = (o ?i64) (v i64) {
-    v = -999
-    o: {
-        ok -> v = it
-
-        nil -> _
-
-        err -> _
-    }
+    v = o ?? -999
 }
 
 ; 取 ?str 的值，非 ok 回哨兵 <nil>
 s-of = (o ?str) (v str) {
-    v = '<nil>'
-    o: {
-        ok -> v = it
-
-        nil -> _
-
-        err -> _
-    }
+    v = o ?? '<nil>'
 }
 
 ; 取 ?f64 的值，非 ok 回哨兵 -12345
 f-of = (o ?f64) (v f64) {
-    v = -12345.0
-    o: {
-        ok -> v = it
-
-        nil -> _
-
-        err -> _
-    }
+    v = o ?? -12345.0
 }
 
 ; 取 ?bool 的三態：1=ok(true) 2=ok(false) 0=非 ok
@@ -913,13 +892,7 @@ mk-p = (src str) (p yaml.parser) {
 
 ; 取 []i64 的第 i 個元素（越界回 -1）
 i-at = (a []i64, i i64) (v i64) {
-    v = a[i]: {
-        ok -> it
-
-        nil -> -1
-
-        err -> -1
-    }
+    v = a[i] ?? -1
 }
 
 ; 用給定的 kind/keys/kids 造一個節點並追加進池，返回池索引
@@ -1026,13 +999,7 @@ ndkm = (p yaml.parser, i i64) (n i64) {
 ndkid = (p yaml.parser, i i64, j i64) (v i64) {
     v = p.nodes[i]: {
         ok -> {
-            sub = it.kids[j]: {
-                ok -> it
-
-                nil -> -1
-
-                err -> -1
-            }
+            sub = it.kids[j] ?? -1
             sub
         }
 
@@ -1220,13 +1187,7 @@ t-p-tokens = () {
     tg, an = pr.parse-props()
     eq-str(an, 'a1', 'parse-props 读到锚点')
     eq-str(tg, '!!str', 'parse-props 读到标签')
-    p-opt = pr.src.slice-bytes(pr.pos, pr.n).to-str()
-    p = ''
-    p-opt: {
-        ok -> p = it
-
-        -> _
-    }
+    p = pr.src.slice-bytes(pr.pos, pr.n).to-str() ?? ''
     eq-str(p, 'rest', 'parse-props 停在值前')
 
     pr2 = mk-p('!!str &a2 rest')

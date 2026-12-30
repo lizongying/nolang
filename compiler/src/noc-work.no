@@ -20,13 +20,7 @@ CATEGORY-COMMENT = '; category (optional, lowercase), one of:\n;   books\n;   bu
 ; [noc-work.add](#noc-work.add)
 add = (a i64, b i64) (r i64) {
     o = a + b
-    o: {
-        ok -> r = it
-
-        nil -> r = a
-
-        err -> r = a
-    }
+    r = o ?? a
 }
 
 ; 整数减
@@ -36,13 +30,7 @@ add = (a i64, b i64) (r i64) {
 ; [noc-work.sub](#noc-work.sub)
 sub = (a i64, b i64) (r i64) {
     o = a - b
-    o: {
-        ok -> r = it
-
-        nil -> r = a
-
-        err -> r = a
-    }
+    r = o ?? a
 }
 
 ; 取得 argv 第 idx 项
@@ -54,14 +42,7 @@ arg = (argv []str, idx i64) (s str) {
     s = ''
     idx < 0 -> return
     idx >= argv.len() -> return
-    e = argv[idx]
-    e: {
-        ok -> s = it
-
-        nil -> _
-
-        err -> _
-    }
+    s = argv[idx] ?? s
 }
 
 ; 写文件返回是否成功
@@ -120,14 +101,7 @@ create-workspace = (dir str) (created bool) {
 register-in-workspace = (ws-file str, name str, rel str) {
     content = ''
     fs.is-file(ws-file) -> {
-        r = fs.read-str(ws-file)
-        r: {
-            ok -> content = it
-
-            nil -> _
-
-            err -> _
-        }
+        content = fs.read-str(ws-file) ?? content
     }
     body = content.trim()
     body.starts-with('{') && body.ends-with('}') -> body = nofmt.bslice(body, 1, noc-work.sub(body.len-bytes(), 1))
@@ -251,15 +225,7 @@ scan-git-config = (cfg str, author str, em str, repo str) (a str, e str, u str) 
     i = 0
     n = lines.len()
     (i < n) {
-        item = lines[i]
-        ln = ''
-        item: {
-            ok -> ln = it
-
-            nil -> _
-
-            err -> _
-        }
+        ln = lines[i] ?? ''
         t = ln.trim()
         t.starts-with('url = ') -> u = nofmt.bslice(t, 6, t.len-bytes()).trim()
         a.len-bytes() == 0 && t.starts-with('name = ') -> a = nofmt.bslice(t, 7, t.len-bytes()).trim()

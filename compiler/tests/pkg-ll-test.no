@@ -83,13 +83,7 @@ syntax-bad = oe.contains('expected ') || oe.contains('redefinition of') || oe.co
 runner.is-true(! syntax-bad, 'pkg-ll opt: no SYNTAX errors (only undefined-value allowed)')
 print('pkg-ll opt rc=' - ocode.to-str() - ' (undefined-value refs = h2m capability gap, deferred to slice 5+)')
 oe.len-bytes() > 0 -> {
-    part-opt = oe.slice-bytes(0, 240).to-str()
-    part str = ''
-    part-opt: {
-        ok -> part = it
-
-        -> _
-    }
+    part = oe.slice-bytes(0, 240).to-str() ?? ''
     print('pkg-ll opt stderr (first 240 chars): ' - part)
 }
 

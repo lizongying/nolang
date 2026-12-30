@@ -170,11 +170,7 @@ cg-val-prefix = (t i64) (s str) {
 ; id: 數值
 ; t: 型别码（越界 → TY-I64）
 cg-vty-at = (vty []i64, id i64) (t i64) {
-    t = vty[id]: {
-        ok -> it
-
-        -> _
-    }
+    t = vty[id] ?? t
 }
 
 ; 整數除法除零 select 護欄（s38 / §11 B14）：對齊 Go 權威 emitArith 的 plain 路徑護欄。
@@ -362,12 +358,7 @@ cg-emit-cfg-t = (name str, retty i64, nargs i64, ptyps []i64, vty []i64, cty []i
         bk != cur -> {
             b.push(cg-label(bk) - ':\n')
             {
-                cur-opt = bk
-                cur-opt: {
-                    ok -> cur = it
-
-                    ->
-                }
+                cur = bk ?? cur
             }
         }
         op = ops[k]

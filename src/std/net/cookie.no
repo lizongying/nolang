@@ -105,11 +105,7 @@ parse-set = (set-cookie-str str) (c cookie) {
     rest = ''
 
     semi-pos >= 0 -> {
-        first-pair = set-cookie-str.slice(0, semi-pos): {
-            ok -> it
-
-            -> ''
-        }
+        first-pair = set-cookie-str.slice(0, semi-pos) ?? ''
 
         #{overflow=wrap}
         rest = set-cookie-str.slice(semi-pos + 1, set-cookie-str.len-bytes()): {
@@ -165,11 +161,7 @@ parse-set = (set-cookie-str str) (c cookie) {
         next-semi = rest.index-from(';', pos)
         attr-end = next-semi
         attr-end < 0 -> attr-end = rest.len-bytes()
-        attr = rest.slice(pos, attr-end): {
-            ok -> it
-
-            -> ''
-        }
+        attr = rest.slice(pos, attr-end) ?? ''
         attr = attr.trim()
 
         ; 解析屬性
@@ -177,11 +169,7 @@ parse-set = (set-cookie-str str) (c cookie) {
 
         {
             attr-eq >= 0 -> {
-                attr-name = attr.slice(0, attr-eq): {
-                    ok -> it
-
-                    -> ''
-                }
+                attr-name = attr.slice(0, attr-eq) ?? ''
                 attr-name = attr-name.trim()
                 attr-name-lower = attr-name.to-lower()
 
@@ -193,11 +181,7 @@ parse-set = (set-cookie-str str) (c cookie) {
 
                     -> 0
                 }
-                attr-val = attr.slice(ofs, attr.len-bytes()): {
-                    ok -> it
-
-                    -> ''
-                }
+                attr-val = attr.slice(ofs, attr.len-bytes()) ?? ''
                 attr-val = attr-val.trim()
 
                 {
@@ -290,11 +274,7 @@ parse-header = (cookie-header str) (names [16]str, values [16]str, count i64) {
         next-semi = cookie-header.index-from(';', pos)
         pair-end = next-semi
         pair-end < 0 -> pair-end = cookie-header.len-bytes()
-        pair = cookie-header.slice(pos, pair-end): {
-            ok -> it
-
-            -> ''
-        }
+        pair = cookie-header.slice(pos, pair-end) ?? ''
         pair = pair.trim()
         eq-pos = pair.index('=')
 
@@ -363,17 +343,9 @@ build-header = (names [16]str, values [16]str, count i64) (out str) {
     i <- [0..count): {
         out.len-bytes() > 0 -> out = out - '; '
 
-        names-i = names[i]: {
-            ok -> it
+        names-i = names[i] ?? ''
 
-            -> ''
-        }
-
-        values-i = values[i]: {
-            ok -> it
-
-            -> ''
-        }
+        values-i = values[i] ?? ''
 
         out.push-str(names-i)
         out.push-str('=')
@@ -667,21 +639,9 @@ cookie-sign = (name str, value str, key []byte) (signed str) {
     hex-chars = '0123456789abcdef'
     hex-str = ''
     i <- [0..32): {
-        word = mac[i]: {
-            ok -> it
-
-            -> 0
-        }
-        hi = hex-chars[(word >> 4) & 15]: {
-            ok -> it
-
-            -> "0"
-        }
-        lo = hex-chars[word & 15]: {
-            ok -> it
-
-            -> "0"
-        }
+        word = mac[i] ?? 0
+        hi = hex-chars[(word >> 4) & 15] ?? "0"
+        lo = hex-chars[word & 15] ?? "0"
         hex-str.push(hi)
         hex-str.push(lo)
     }
@@ -717,11 +677,7 @@ cookie-verify = (name str, signed-value str, key []byte) (ok bool, value str) {
     dot-pos < 0 -> return
 
     ; 提取原始值和簽名
-    value = signed-value.slice(0, dot-pos): {
-        ok -> it
-
-        -> ''
-    }
+    value = signed-value.slice(0, dot-pos) ?? ''
 
     #{overflow=wrap}
     provided-hex = signed-value.slice(dot-pos + 1, signed-value.len-bytes()): {

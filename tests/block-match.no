@@ -199,11 +199,7 @@ loop-stop = (z i64) (out str) {
             print('  loop v=' - v.to-str())
             {
                 n-opt = n + 1
-                n-opt: {
-                    ok -> n = it
-
-                    ->
-                }
+                n = n-opt ?? n
             }
         }
     }: {

@@ -34,11 +34,7 @@ ast2noast.lower-first = (s str) (r str) {
     r = ''
     n = s.len-bytes()
     n == 0 -> return
-    cb = s.byte(0): {
-        ok -> it
-
-        -> 0
-    }
+    cb = s.byte(0) ?? 0
 
     ; ⚠️ SHS 子集 byte.to-i64() 為恆等、回 i64（非 ?i64），不可再包 option match
     c = cb.to-i64()
@@ -46,21 +42,13 @@ ast2noast.lower-first = (s str) (r str) {
 
         #{overflow=wrap}
         cl = c + 32
-        c = cl: {
-            ok -> it
-
-            -> c
-        }
+        c = cl ?? c
     }
     o = sb.init(n)
     o.push-byte(c)
     i = 1
     (i < n) {
-        bi = s.byte(i): {
-            ok -> it
-
-            -> 0
-        }
+        bi = s.byte(i) ?? 0
         o.push-byte(bi)
         i = ix.inc(i)
     }
@@ -261,11 +249,7 @@ ast2noast.finish = (m na-state, fs []na-field, kind i64) (nid i64) {
             count: 0
         }
         fv ?na-field = fs[j]
-        fv: {
-            ok -> f = it
-
-            -> _
-        }
+        f = fv ?? f
         m.fields.push(f)
         j = ix.inc(j)
     }

@@ -280,9 +280,12 @@ func (e *coalesceExpander) expandNested(root interface{}, visited map[uintptr]bo
 			if v.Type() == functionDefPtrType {
 				fd := v.Interface().(*FunctionDefinition)
 				saved := e.curFunc
+				savedFuncName := e.p.curFuncName
 				e.curFunc = fd.Name
+				e.p.curFuncName = fd.Name
 				walk(v.Elem())
 				e.curFunc = saved
+				e.p.curFuncName = savedFuncName
 				return
 			}
 			ptr := v.Pointer()

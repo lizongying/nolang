@@ -83,11 +83,7 @@ f(a, 10)
 
         #{overflow=wrap}
         sum-opt = sum + i
-        sum-opt: {
-            ok -> sum = it
-
-            ->
-        }
+        sum = sum-opt ?? sum
     }
 
     #{overflow=wrap}
@@ -95,11 +91,7 @@ f(a, 10)
 
         #{overflow=wrap}
         i-opt = i + 1
-        i-opt: {
-            ok -> i = it
-
-            ->
-        }
+        i = i-opt ?? i
     }
 }
 5

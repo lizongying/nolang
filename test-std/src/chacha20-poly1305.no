@@ -42,11 +42,7 @@ bhex = (data []byte) (hex str) {
 ; hex → []byte
 mkb = (h str) (b []byte) {
     opt = h.from-hex()
-    b = opt: {
-        ok -> it
-
-        -> b
-    }
+    b = opt ?? b
 }
 
 ; 長度 n 的全零 []byte
@@ -74,11 +70,7 @@ mk32 = (h str) (a [32]byte) {
     m = raw.len()
     m > 32 -> m = 32
     i <- [0..m): {
-        v = raw[i]: {
-            ok -> it
-
-            -> 0
-        }
+        v = raw[i] ?? 0
 
         a[i]: {
             ok -> it = v
@@ -101,11 +93,7 @@ mk12 = (h str) (a [12]byte) {
     m = raw.len()
     m > 12 -> m = 12
     i <- [0..m): {
-        v = raw[i]: {
-            ok -> it
-
-            -> 0
-        }
+        v = raw[i] ?? 0
 
         a[i]: {
             ok -> it = v
@@ -119,11 +107,7 @@ mk12 = (h str) (a [12]byte) {
 arr = (a [64]byte) (v []byte) {
     v = with-len(64)
     i <- [0..64): {
-        x = a[i]: {
-            ok -> it
-
-            -> 0
-        }
+        x = a[i] ?? 0
 
         v[i]: {
             ok -> it = x
@@ -137,11 +121,7 @@ arr = (a [64]byte) (v []byte) {
 arr16 = (a [16]byte) (v []byte) {
     v = with-len(16)
     i <- [0..16): {
-        x = a[i]: {
-            ok -> it
-
-            -> 0
-        }
+        x = a[i] ?? 0
 
         v[i]: {
             ok -> it = x
@@ -155,11 +135,7 @@ arr16 = (a [16]byte) (v []byte) {
 arr32 = (a [32]byte) (v []byte) {
     v = with-len(32)
     i <- [0..32): {
-        x = a[i]: {
-            ok -> it
-
-            -> 0
-        }
+        x = a[i] ?? 0
 
         v[i]: {
             ok -> it = x
@@ -185,11 +161,7 @@ u32-hex = (x u32) (s str) {
 
 ; []u32 的第 i 項（裸下標讀是 option，這裡收斂成純量）
 at32 = (v []u32, i i64) (x u32) {
-    x = v[i]: {
-        ok -> it
-
-        -> 0
-    }
+    x = v[i] ?? 0
 }
 
 ; 0..15 的 u32 序列（qr 的測試起態）

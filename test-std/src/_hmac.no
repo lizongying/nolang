@@ -106,11 +106,7 @@ t-hmac-fixed-len = () {
 h64 = (a [64]byte) (s str) {
     v []byte = with-len(64)
     i <- [0..64): {
-        x = a[i]: {
-            ok -> it
-
-            -> 0
-        }
+        x = a[i] ?? 0
         v[i]: {
             ok -> it = x
 
@@ -123,11 +119,7 @@ h64 = (a [64]byte) (s str) {
 h48 = (a [48]byte) (s str) {
     v []byte = with-len(48)
     i <- [0..48): {
-        x = a[i]: {
-            ok -> it
-
-            -> 0
-        }
+        x = a[i] ?? 0
         v[i]: {
             ok -> it = x
 
@@ -140,11 +132,7 @@ h48 = (a [48]byte) (s str) {
 h16 = (a [16]byte) (s str) {
     v []byte = with-len(16)
     i <- [0..16): {
-        x = a[i]: {
-            ok -> it
-
-            -> 0
-        }
+        x = a[i] ?? 0
         v[i]: {
             ok -> it = x
 
@@ -187,11 +175,7 @@ t-tc2-384-md5 = () {
 K1-slice = () (v []byte) {
     v = with-len(20)
     i <- [0..20): {
-        x = K1[i]: {
-            ok -> it
-
-            -> 0
-        }
+        x = K1[i] ?? 0
         v[i] = x
     }
 }

@@ -91,11 +91,7 @@ loop-body-read = () (out i64) {
         }
     }
 
-    out = a[0]: {
-        ok -> it
-
-        -> 0
-    }
+    out = a[0] ?? 0
 }
 r3 = loop-body-read()
 r3 == 1 -> print('test3 pass: loop-body-read')

@@ -37,11 +37,7 @@ ix.dec = (i i64) (r i64) {
 ; k: 下標
 ; v: 元素值
 ix.at-i = (a []i64, k i64) (v i64) {
-    v = a[k]: {
-        ok -> it
-
-        -> _
-    }
+    v = a[k] ?? v
 }
 
 ; 下標讀取（[]str）：越界回空串
@@ -49,9 +45,5 @@ ix.at-i = (a []i64, k i64) (v i64) {
 ; k: 下標
 ; v: 元素值
 ix.at-s = (a []str, k i64) (v str) {
-    v = a[k]: {
-        ok -> it
-
-        -> _
-    }
+    v = a[k] ?? v
 }

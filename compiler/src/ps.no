@@ -372,25 +372,13 @@ ps-enum-row = (p psst, en str, v str) (r i64) {
         d = -1
         j = en.len-bytes() - 1
         (j >= 0 && d < 0) {
-            eb = en.byte(j): {
-                ok -> it
-
-                -> 0
-            }
+            eb = en.byte(j) ?? 0
             eb == 46 -> d = j
 
             j = ix.dec(j)
         }
         d >= 0 -> {
-            v_tail = en.slice-bytes(d + 1, en.len-bytes()).to-str()
-            tail = ''
-            v_tail: {
-                ok -> tail = it
-
-                err -> tail = ''
-
-                nil -> tail = ''
-            }
+            tail = en.slice-bytes(d + 1, en.len-bytes()).to-str() ?? ''
             k = 0
             (k < p.ev-n.len() && r < 0) {
                 ix.at-s(p.en-n, k).copy() == tail && ix.at-s(p.ev-n, k).copy() == v -> r = k
@@ -418,25 +406,13 @@ ps-enum-has = (p psst, en str) (r i64) {
         d = -1
         j = en.len-bytes() - 1
         (j >= 0 && d < 0) {
-            eb = en.byte(j): {
-                ok -> it
-
-                -> 0
-            }
+            eb = en.byte(j) ?? 0
             eb == 46 -> d = j
 
             j = ix.dec(j)
         }
         d >= 0 -> {
-            v_tail = en.slice-bytes(d + 1, en.len-bytes()).to-str()
-            tail = ''
-            v_tail: {
-                ok -> tail = it
-
-                err -> tail = ''
-
-                nil -> tail = ''
-            }
+            tail = en.slice-bytes(d + 1, en.len-bytes()).to-str() ?? ''
             k = 0
             (k < p.en-n.len() && r == 0) {
                 ix.at-s(p.en-n, k).copy() == tail -> r = 1
@@ -932,25 +908,13 @@ ps-doc-link-anchor = (s str) (anchor str, ok i64) {
     t.byte(n - 1) != 41 -> return
     sep = t.index('](')
     sep < 0 -> return
-    label = t.slice(1, sep): {
-        ok -> it
-
-        -> ''
-    }
+    label = t.slice(1, sep) ?? ''
     label.contains('[') -> return
     label.contains(']') -> return
-    target = t.slice(sep + 2, n - 1): {
-        ok -> it
-
-        -> ''
-    }
+    target = t.slice(sep + 2, n - 1) ?? ''
     target.len-bytes() < 2 -> return
     target.byte(0) != 35 -> return
-    a = target.slice(1, target.len-bytes()): {
-        ok -> it
-
-        -> ''
-    }
+    a = target.slice(1, target.len-bytes()) ?? ''
     good = 1
     i = 0
     (i < a.len-bytes()) {
@@ -1301,11 +1265,7 @@ ps-semi-eat-count = (p psst) (n i64) {
                 j = 0
                 jl = lit.len-bytes()
                 (j < jl) {
-                    b = lit.byte(j): {
-                        ok -> it
-
-                        -> 0
-                    }
+                    b = lit.byte(j) ?? 0
                     b == 123 || b == 125 -> has = 1
 
                     j = ix.inc(j)
@@ -1368,11 +1328,7 @@ parse = (t ast, p psst) (root i64) {
             ps-co-expand(t, p, s, co-pre)
             co-k = 0
             (co-k < co-pre.len()) {
-                co-x = co-pre[co-k]: {
-                    ok -> it
-
-                    -> 0
-                }
+                co-x = co-pre[co-k] ?? 0
                 co-x > 0 -> stmts.push(co-x)
 
                 co-k = ix.inc(co-k)
@@ -1396,11 +1352,7 @@ parse = (t ast, p psst) (root i64) {
     ; pr 提升函数（__acN）追加在模块语句末尾（Go expandProcessGroup 的 defs）。
     ad = 0
     (ad < p.ac-defs.len()) {
-        ax = p.ac-defs[ad]: {
-            ok -> it
-
-            -> 0
-        }
+        ax = p.ac-defs[ad] ?? 0
         ax > 0 -> stmts.push(ax)
 
         ad = ix.inc(ad)
@@ -1459,15 +1411,7 @@ ps-normalize-overflow = (s str) (r str) {
 ; s: 字串
 ; r: 結果數值
 ps-ann-ms = (s str) (r i64) {
-    r = 0
-    v = s.to-i64()
-    v: {
-        ok -> r = it
-
-        err -> r = 0
-
-        nil -> r = 0
-    }
+    r = s.to-i64() ?? 0
 }
 
 ;   原实装只回傳 overflow 並吞掉整段 `#{...}`，但 oracle 對「不可附著」的語句級註解
@@ -2007,25 +1951,13 @@ ps-is-op-overload-name = (nm str) (r i64) {
     d = -1
     j = nm.len-bytes() - 1
     (j >= 0 && d < 0) {
-        nb = nm.byte(j): {
-            ok -> it
-
-            -> 0
-        }
+        nb = nm.byte(j) ?? 0
         nb == 46 -> d = j
 
         j = ix.dec(j)
     }
     d >= 0 -> {
-        v_base = nm.slice-bytes(d + 1, nm.len-bytes()).to-str()
-        base = ''
-        v_base: {
-            ok -> base = it
-
-            err -> base = ''
-
-            nil -> base = ''
-        }
+        base = nm.slice-bytes(d + 1, nm.len-bytes()).to-str() ?? ''
     }
     r = 0
     (base == '_add' || base == '_sub' || base == '_mul' || base == '_div' || base == '_mod') -> r = 1
@@ -3401,16 +3333,8 @@ ps-int-lit-value = (raw str) (out str) {
     ; 偵測 base 與其實位元起始（跳過 `0x`/`0X` 前綴）
     start = 0
     base = 10
-    b0 = raw.byte(0): {
-        ok -> it
-
-        -> 0
-    }
-    b1 = raw.byte(1): {
-        ok -> it
-
-        -> 0
-    }
+    b0 = raw.byte(0) ?? 0
+    b1 = raw.byte(1) ?? 0
     len > 2 && b0 == 48 && (b1 == 120 || b1 == 88) -> {
         base = 16
         start = 2
@@ -3420,11 +3344,7 @@ ps-int-lit-value = (raw str) (out str) {
     s = start
 
     (s < len) {
-        lead = raw.byte(s): {
-            ok -> it
-
-            -> 0
-        }
+        lead = raw.byte(s) ?? 0
         lead != 48 -> break
         s = ix.inc(s)
     }
@@ -3447,16 +3367,8 @@ ps-int-lit-value = (raw str) (out str) {
             i = 0
             cmp = 0
             (i < 20 && cmp == 0) {
-                d = raw.byte(s + i): {
-                    ok -> it
-
-                    -> 0
-                }
-                m = maxd.byte(i): {
-                    ok -> it
-
-                    -> 0
-                }
+                d = raw.byte(s + i) ?? 0
+                m = maxd.byte(i) ?? 0
                 d > m -> cmp = 1
                 d < m -> cmp = -1
                 i = ix.inc(i)
@@ -3478,11 +3390,7 @@ ps-int-lit-value = (raw str) (out str) {
 
         ; ⚠️ `cb` 是 byte：`byte ± i64` 的 option 解包結果會落成 0（實測），
         ;   必須先 `to-i64()` 提升成 i64 再參與算術。
-        cb = raw.byte(j): {
-            ok -> it
-
-            -> 0
-        }
+        cb = raw.byte(j) ?? 0
         c = cb.to-i64()
         dv = 0
         c >= 48 && c <= 57 -> {
@@ -3531,11 +3439,7 @@ ps-q-esc = (b []byte) (r str) {
     r = ''
     i = 0
     (i < b.len()) {
-        c = b[i]: {
-            ok -> it
-
-            -> 0
-        }
+        c = b[i] ?? 0
         cc = lx.lx-ch-str(c)
         {
             c == 34 -> cc = bs - q
@@ -4725,11 +4629,7 @@ ps-hash = (s str) (h i64) {
         ;   **恆走失敗臂**（實測 `cb byte = 97` ⇒ 結果退回 h 原值）⇒ 舊版哈希
         ;   恆回 5381 ⇒ 哈希表退化成線性探測（n 個鍵 n²/2 步，每步一次字串比較，
         ;   每次比較一份 `ix.at-s` 所有權副本泄漏）。同 idiom 見 ps-int-lit-value。
-        cb = s.byte(i): {
-            ok -> it
-
-            -> 0
-        }
+        cb = s.byte(i) ?? 0
         c = cb.to-i64()
 
         #{overflow=wrap}
@@ -4780,11 +4680,7 @@ ps-ht-put = (p psst, key str, val i64) {
             ov != 0 -> {
                 m = p.ht-k.len()
                 oh = ix.at-i(old-h, hi)
-                k = old-k[hi]: {
-                    ok -> it
-
-                    -> ''
-                }
+                k = old-k[hi] ?? ''
 
                 ; s142：ix.at-i 本身已解包回傳 i64；再套 : { ok -> it; -> 0 }
                 ;   會在非 option 上恆走失敗臂（實測回 0），把重哈希的值全寫成 0。
@@ -4944,15 +4840,7 @@ ps-sig-find = (p psst, fname str) (pos i64) {
             nm = p.ms-n[i]
             nl = nm.len-bytes()
             nl > sl -> {
-                v_pre = nm.slice-bytes(nl - sl, nl).to-str()
-                pre = ''
-                v_pre: {
-                    ok -> pre = it
-
-                    err -> pre = ''
-
-                    nil -> pre = ''
-                }
+                pre = nm.slice-bytes(nl - sl, nl).to-str() ?? ''
                 pre == suf -> {
                     pos = ix.at-i(p.ms-p, i)
                     i = p.ms-n.len()
@@ -4966,15 +4854,7 @@ ps-sig-find = (p psst, fname str) (pos i64) {
                 nm = p.sig-n[j]
                 nl = nm.len-bytes()
                 nl > sl -> {
-                    v_pre = nm.slice-bytes(nl - sl, nl).to-str()
-                    pre = ''
-                    v_pre: {
-                        ok -> pre = it
-
-                        err -> pre = ''
-
-                        nil -> pre = ''
-                    }
+                    pre = nm.slice-bytes(nl - sl, nl).to-str() ?? ''
                     pre == suf -> {
                         pos = ix.at-i(p.sig-p, j)
                         j = p.sig-n.len()
@@ -5007,33 +4887,9 @@ ps-san-llvm-type-name = (s str) (r str) {
     i >= 0 -> {
         j = r.index-from(']', i)
         j > i -> {
-            v_pre = r.slice-bytes(0, i).to-str()
-            pre = ''
-            v_pre: {
-                ok -> pre = it
-
-                err -> pre = ''
-
-                nil -> pre = ''
-            }
-            v_mid = r.slice-bytes(i + 1, j).to-str()
-            mid = ''
-            v_mid: {
-                ok -> mid = it
-
-                err -> mid = ''
-
-                nil -> mid = ''
-            }
-            v_post = r.slice-bytes(j + 1, r.len-bytes()).to-str()
-            post = ''
-            v_post: {
-                ok -> post = it
-
-                err -> post = ''
-
-                nil -> post = ''
-            }
+            pre = r.slice-bytes(0, i).to-str() ?? ''
+            mid = r.slice-bytes(i + 1, j).to-str() ?? ''
+            post = r.slice-bytes(j + 1, r.len-bytes()).to-str() ?? ''
             r = pre - 'arr' - mid - '_' - post
         }
     }
@@ -5053,39 +4909,15 @@ ps-san-llvm-type-name = (s str) (r str) {
 ps-receiver-lookup-type = (rty0 str) (out str) {
     rty = rty0
     rty.starts-with('?') -> {
-        v_t = rty.slice-bytes(1, rty.len-bytes()).to-str()
-        tt = ''
-        v_t: {
-            ok -> tt = it
-
-            err -> tt = ''
-
-            nil -> tt = ''
-        }
+        tt = rty.slice-bytes(1, rty.len-bytes()).to-str() ?? ''
         rty = tt
     }
     out = rty
     rty.starts-with('[') -> {
         j = rty.index(']')
         j > 0 -> {
-            v_kp = rty.slice-bytes(1, j).to-str()
-            kp = ''
-            v_kp: {
-                ok -> kp = it
-
-                err -> kp = ''
-
-                nil -> kp = ''
-            }
-            v_vp = rty.slice-bytes(j + 1, rty.len-bytes()).to-str()
-            vp = ''
-            v_vp: {
-                ok -> vp = it
-
-                err -> vp = ''
-
-                nil -> vp = ''
-            }
+            kp = rty.slice-bytes(1, j).to-str() ?? ''
+            vp = rty.slice-bytes(j + 1, rty.len-bytes()).to-str() ?? ''
             out = 'hashmap-' - kp - '-' - ps-san-llvm-type-name(vp)
         }
     }
@@ -5149,13 +4981,7 @@ ps-resolve-recv-ty = (t ast, p psst, rc i64) (r str) {
         }
     }
     r.starts-with('?') -> {
-        v_r = r.slice-bytes(1, r.len-bytes()).to-str()
-        rr = ''
-        v_r: {
-            ok -> rr = it
-
-            -> _
-        }
+        rr = r.slice-bytes(1, r.len-bytes()).to-str() ?? ''
         r = rr
     }
 }
@@ -6227,15 +6053,7 @@ ps-lower-signed-int-name = (typ str) (r str) {
     typ.len-bytes() == 0 -> return
     typ.starts-with('?') -> return
     typ.starts-with('*') -> {
-        v_part = typ.slice-bytes(1, typ.len-bytes()).to-str()
-        part = ''
-        v_part: {
-            ok -> part = it
-
-            err -> part = ''
-
-            nil -> part = ''
-        }
+        part = typ.slice-bytes(1, typ.len-bytes()).to-str() ?? ''
         r = ps-lower-signed-int-name(part)
         return
     }
@@ -6509,15 +6327,7 @@ ps-parse-let = (t ast, p psst, name str, ntok i64) (idx i64) {
                             ; `?X` ⇒ NullableType{ elem: X }
                             exn = elem.len-bytes()
                             ex-inner = ast.add(t, asp.K-NAMED-TYPE)
-                            v_part = elem.slice-bytes(1, exn).to-str()
-                            part = ''
-                            v_part: {
-                                ok -> part = it
-
-                                err -> part = ''
-
-                                nil -> part = ''
-                            }
+                            part = elem.slice-bytes(1, exn).to-str() ?? ''
                             ast.set-slot(t, ex-inner, 0, ast.put-str(t, part))
                             typ = ast.add(t, asp.K-NULLABLE-TYPE)
                             ast.kid-add(t, typ, ex-inner)
@@ -6528,15 +6338,7 @@ ps-parse-let = (t ast, p psst, name str, ntok i64) (idx i64) {
                             ; `[]X` ⇒ SliceType{ inferred, elem: X }
                             exn = elem.len-bytes()
                             ex-inner = ast.add(t, asp.K-NAMED-TYPE)
-                            v_part = elem.slice-bytes(2, exn).to-str()
-                            part = ''
-                            v_part: {
-                                ok -> part = it
-
-                                err -> part = ''
-
-                                nil -> part = ''
-                            }
+                            part = elem.slice-bytes(2, exn).to-str() ?? ''
                             ast.set-slot(t, ex-inner, 0, ast.put-str(t, part))
                             typ = ast.add(t, asp.K-SLICE-TYPE)
                             ast.kid-add(t, typ, ex-inner)
@@ -6622,15 +6424,7 @@ ps-parse-let = (t ast, p psst, name str, ntok i64) (idx i64) {
                     ivb = ivt
                     ivsh = ps-elem-shape(ivt)
                     ivsh == 1 -> {
-                        v_ivb = ivt.slice-bytes(1, ivt.len-bytes()).to-str()
-                        ivb = ''
-                        v_ivb: {
-                            ok -> ivb = it
-
-                            err -> ivb = ''
-
-                            nil -> ivb = ''
-                        }
+                        ivb = ivt.slice-bytes(1, ivt.len-bytes()).to-str() ?? ''
                     }
                     ivsig = 0
                     ivb == 'int' -> ivsig = 1
@@ -7278,16 +7072,8 @@ ps-parse-struct-lit = (t ast, p psst, ty str) (idx i64) {
 ; r: 結果數值
 ps-intlit-hex = (raw str) (r i64) {
     r = 0
-    h0 = raw.byte(0): {
-        ok -> it
-
-        -> 0
-    }
-    h1 = raw.byte(1): {
-        ok -> it
-
-        -> 0
-    }
+    h0 = raw.byte(0) ?? 0
+    h1 = raw.byte(1) ?? 0
     raw.len-bytes() > 2 && h0 == 48 && (h1 == 120 || h1 == 88) -> r = 1
 }
 
@@ -7304,11 +7090,7 @@ ps-hex-fits-byte = (raw str) (r i64) {
 
         ; 跳過前導 0（全 0 會停在 len）
         (i < len) {
-            c = raw.byte(i): {
-                ok -> it
-
-                -> 0
-            }
+            c = raw.byte(i) ?? 0
             c != 48 -> break
             i = ix.inc(i)
         }
@@ -7435,27 +7217,11 @@ ps-mk-infer-slice-node = (t ast, elem str) (r i64) {
 
     ; ⚠️ 卸包必須用【多行】臂：實測單行 `x: { ok -> it  -> 0 }` 在 ctl 不綁 it
     ;   （回 catch-all），這會讓 c0/c1 恆 0、條件永假（s154 教訓）。
-    c0 = elem.byte(0): {
-        ok -> it
-
-        -> 0
-    }
-    c1 = elem.byte(1): {
-        ok -> it
-
-        -> 0
-    }
+    c0 = elem.byte(0) ?? 0
+    c1 = elem.byte(1) ?? 0
     {
         c0 == 91 && c1 == 93 -> {
-            part = ''
-            v = elem.slice-bytes(2, en).to-str()
-            v: {
-                ok -> part = it
-
-                err -> part = ''
-
-                nil -> part = ''
-            }
+            part = elem.slice-bytes(2, en).to-str() ?? ''
             inner = ps-mk-infer-slice-node(t, part)
             inner <= 0 -> {
                 inner = ast.add(t, asp.K-NAMED-TYPE)
@@ -7515,29 +7281,13 @@ ps-infer-type = (t ast, val i64) (r str) {
 ps-idx-elem-of = (ty str) (r str) {
     r = ''
     n = ty.len-bytes()
-    c0 = ty.byte(0): {
-        ok -> it
-
-        -> 0
-    }
+    c0 = ty.byte(0) ?? 0
     n > 2 -> c0 == 91 -> {
-        c1 = ty.byte(1): {
-            ok -> it
-
-            -> 0
-        }
+        c1 = ty.byte(1) ?? 0
         c1 == 93 -> {
 
             ; []X：X = ty[2..n]
-            v_r = ty.slice-bytes(2, n).to-str()
-            r = ''
-            v_r: {
-                ok -> r = it
-
-                err -> r = ''
-
-                nil -> r = ''
-            }
+            r = ty.slice-bytes(2, n).to-str() ?? ''
         }
         c1 != 93 -> {
 
@@ -7545,24 +7295,12 @@ ps-idx-elem-of = (ty str) (r str) {
             i = 2
             go = true
             (go && i < n) {
-                ci = ty.byte(i): {
-                    ok -> it
-
-                    -> 0
-                }
+                ci = ty.byte(i) ?? 0
                 ci == 93 -> {
                     from = i
 
                     from = ix.inc(from)
-                    v_r = ty.slice-bytes(from, n).to-str()
-                    r = ''
-                    v_r: {
-                        ok -> r = it
-
-                        err -> r = ''
-
-                        nil -> r = ''
-                    }
+                    r = ty.slice-bytes(from, n).to-str() ?? ''
                     go = false
                 }
 
@@ -7594,18 +7332,10 @@ ps-elem-shape = (e str) (shape i64) {
     shape = 0
     n = e.len-bytes()
     n > 0 -> {
-        c0 = e.byte(0): {
-            ok -> it
-
-            -> 0
-        }
+        c0 = e.byte(0) ?? 0
         c0 == 63 -> shape = 1
         c0 == 91 -> {
-            c1 = e.byte(1): {
-                ok -> it
-
-                -> 0
-            }
+            c1 = e.byte(1) ?? 0
             {
                 c1 == 93 -> shape = 2
 
@@ -7624,21 +7354,9 @@ ps-elem-arr-size = (e str) (r str) {
     i = 1
     go = true
     (go && i < n) {
-        cb = e.byte(i): {
-            ok -> it
-
-            -> 0
-        }
+        cb = e.byte(i) ?? 0
         cb == 93 -> {
-            v_r = e.slice-bytes(1, i).to-str()
-            r = ''
-            v_r: {
-                ok -> r = it
-
-                err -> r = ''
-
-                nil -> r = ''
-            }
+            r = e.slice-bytes(1, i).to-str() ?? ''
             go = false
         }
 
@@ -7655,24 +7373,12 @@ ps-elem-arr-elem = (e str) (r str) {
     i = 1
     go = true
     (go && i < n) {
-        cb = e.byte(i): {
-            ok -> it
-
-            -> 0
-        }
+        cb = e.byte(i) ?? 0
         cb == 93 -> {
             rb = i
 
             rb = ix.inc(rb)
-            v_r = e.slice-bytes(rb, n).to-str()
-            r = ''
-            v_r: {
-                ok -> r = it
-
-                err -> r = ''
-
-                nil -> r = ''
-            }
+            r = e.slice-bytes(rb, n).to-str() ?? ''
             go = false
         }
 
@@ -7723,11 +7429,7 @@ ps-detect-generic = (t ast, i i64, g []str) {
     {
         k == asp.K-NAMED-TYPE -> {
             nm = ast.str-at(t, d.s0)
-            nm0 = nm.byte(0): {
-                ok -> it
-
-                -> 0
-            }
+            nm0 = nm.byte(0) ?? 0
             nm.len-bytes() == 1 && nm0 >= 97 && nm0 <= 122 -> ps-add-generic(g, nm)
         }
 
@@ -7742,11 +7444,7 @@ ps-detect-generic = (t ast, i i64, g []str) {
                 sd = ast.nd-at(t, sz)
                 sd.kind == asp.K-IDENTIFIER -> {
                     nm2 = ast.str-at(t, sd.s0)
-                    nm2b = nm2.byte(0): {
-                        ok -> it
-
-                        -> 0
-                    }
+                    nm2b = nm2.byte(0) ?? 0
                     nm2.len-bytes() == 1 && nm2b >= 97 && nm2b <= 122 -> ps-add-generic(g, nm2)
                 }
             }
@@ -7882,11 +7580,7 @@ ps-parse-func = (t ast, p psst, name str) (idx i64) {
         ; 索引讀提取為獨立陳述並以值 match 顯式消費 ?T：巢置於 call 引數內的索引讀會被
         ; option 捕獲改寫（pd 淪為 ?i64、後續欄位讀在 MIR 產 NoVal，bug #85 類）；
         ; 迴圈守衛 rp < params.len() 已保證不越界，zero 僅為型別層面的逃生艙。
-        pni = params[rp]: {
-            ok -> it
-
-            -> 0
-        }
+        pni = params[rp] ?? 0
         pd = ast.nd-at(t, pni)
         pt = ast.kid-at(t, pd.kid0)
         pt > 0 -> ps-set-var-type(p, ast.str-at(t, pd.s0), ast.type-string(t, pt))
@@ -7898,11 +7592,7 @@ ps-parse-func = (t ast, p psst, name str) (idx i64) {
 
         ; 索引讀提取為獨立陳述並以值 match 顯式消費 ?T（理由同 params 循環：call 引數內的
         ; 索引讀會被 option 捕獲改寫 ⇒ 後續欄位讀 NoVal）；迴圈守衛保證不越界。
-        oni = outs[rr]: {
-            ok -> it
-
-            -> 0
-        }
+        oni = outs[rr] ?? 0
         od = ast.nd-at(t, oni)
         ot = ast.kid-at(t, od.kid0)
 
@@ -7945,11 +7635,7 @@ ps-parse-func = (t ast, p psst, name str) (idx i64) {
     (gp < params.len()) {
 
         ; 索引讀提取獨立成句並以值 match 顯式消費 ?T（理由同 params/outs 型別登記循環）
-        gni = params[gp]: {
-            ok -> it
-
-            -> 0
-        }
+        gni = params[gp] ?? 0
         gpd = ast.nd-at(t, gni)
         ps-detect-generic(t, ast.kid-at(t, gpd.kid0), gnames)
 
@@ -7959,11 +7645,7 @@ ps-parse-func = (t ast, p psst, name str) (idx i64) {
     (gr < outs.len()) {
 
         ; 索引讀提取獨立成句並以值 match 顯式消費 ?T（理由同上）
-        goi = outs[gr]: {
-            ok -> it
-
-            -> 0
-        }
+        goi = outs[gr] ?? 0
         grd = ast.nd-at(t, goi)
         ps-detect-generic(t, ast.kid-at(t, grd.kid0), gnames)
 
@@ -8071,11 +7753,7 @@ ps-parse-method-func = (t ast, p psst, full-name str, recv-type str, recv-node i
     eself = -1
     eq = 0
     (eq < outs.len()) {
-        eqi = outs[eq]: {
-            ok -> it
-
-            -> 0
-        }
+        eqi = outs[eq] ?? 0
         eqd = ast.nd-at(t, eqi)
         eqn = ast.str-at(t, eqd.s0)
         eqt = ast.kid-at(t, eqd.kid0)
@@ -8109,11 +7787,7 @@ ps-parse-method-func = (t ast, p psst, full-name str, recv-type str, recv-node i
         ; 索引讀提取為獨立陳述並以值 match 顯式消費 ?T：巢置於 call 引數內的索引讀會被
         ; option 捕獲改寫（pd 淪為 ?i64、後續欄位讀在 MIR 產 NoVal，bug #85 類）；
         ; 迴圈守衛 rp < params.len() 已保證不越界，zero 僅為型別層面的逃生艙。
-        pni = params[rp]: {
-            ok -> it
-
-            -> 0
-        }
+        pni = params[rp] ?? 0
         pd = ast.nd-at(t, pni)
         pt = ast.kid-at(t, pd.kid0)
         pt > 0 -> {
@@ -8128,11 +7802,7 @@ ps-parse-method-func = (t ast, p psst, full-name str, recv-type str, recv-node i
 
         ; 索引讀提取為獨立陳述並以值 match 顯式消費 ?T（理由同 params 循環：call 引數內的
         ; 索引讀會被 option 捕獲改寫 ⇒ 後續欄位讀 NoVal）；迴圈守衛保證不越界。
-        oni = outs[rr]: {
-            ok -> it
-
-            -> 0
-        }
+        oni = outs[rr] ?? 0
         od = ast.nd-at(t, oni)
         ot = ast.kid-at(t, od.kid0)
 
@@ -8191,11 +7861,7 @@ ps-parse-method-func = (t ast, p psst, full-name str, recv-type str, recv-node i
     (gp < params.len()) {
 
         ; 索引讀提取獨立成句並以值 match 顯式消費 ?T（理由同 params/outs 型別登記循環）
-        gni = params[gp]: {
-            ok -> it
-
-            -> 0
-        }
+        gni = params[gp] ?? 0
         gpd = ast.nd-at(t, gni)
         ps-detect-generic(t, ast.kid-at(t, gpd.kid0), gnames)
 
@@ -8210,11 +7876,7 @@ ps-parse-method-func = (t ast, p psst, full-name str, recv-type str, recv-node i
     (gr < outs.len()) {
 
         ; 索引讀提取獨立成句並以值 match 顯式消費 ?T（理由同上）
-        goi = outs[gr]: {
-            ok -> it
-
-            -> 0
-        }
+        goi = outs[gr] ?? 0
         grd = ast.nd-at(t, goi)
         ps-detect-generic(t, ast.kid-at(t, grd.kid0), gnames)
 
@@ -8227,15 +7889,7 @@ ps-parse-method-func = (t ast, p psst, full-name str, recv-type str, recv-node i
     ;   函式簽名。實測 `hashmap-str-tmpl.put = (key str, val v)`：oracle 無 GenericParams，
     ;   SUT 多出 `GenericParams: v`（map.no / static-hashmap.no 各 8–9 行）。
     tl = recv-type.len-bytes()
-    v_suffix = recv-type.slice-bytes(tl - 5, tl).to-str()
-    suffix = ''
-    v_suffix: {
-        ok -> suffix = it
-
-        err -> suffix = ''
-
-        nil -> suffix = ''
-    }
+    suffix = recv-type.slice-bytes(tl - 5, tl).to-str() ?? ''
     tl >= 5 && suffix == '-tmpl' && gnames.len() > 0 -> {
         gnames = with-cap(0)
     }
@@ -8637,11 +8291,7 @@ ps-co-inline-block = (t ast, xs []i64) (idx i64) {
     n = 0
     j = 0
     (j < xs.len()) {
-        x = xs[j]: {
-            ok -> it
-
-            -> 0
-        }
+        x = xs[j] ?? 0
         x > 0 -> {
             ast.kid-add(t, idx, x)
             n = ix.inc(n)
@@ -8743,13 +8393,7 @@ ps-co-emit = (t ast, p psst, ce i64, pre []i64) (r i64) {
         op == '??' -> {
             oish = ps-elem-shape(lty)
             oish == 1 -> {
-                ov = lty.slice-bytes(1, lty.len-bytes()).to-str()
-                ostr = ''
-                ov: {
-                    ok -> ostr = it
-
-                    -> _
-                }
+                ostr = lty.slice-bytes(1, lty.len-bytes()).to-str() ?? ''
                 ostr != '' -> out-ty = ostr
             }
         }
@@ -8975,11 +8619,7 @@ ps-pr-call = (t ast, fnode i64, args []i64) (r i64) {
     ast.kid-add(t, r, fnode)
     j = 0
     (j < args.len()) {
-        a = args[j]: {
-            ok -> it
-
-            -> 0
-        }
+        a = args[j] ?? 0
         ast.kid-add(t, r, a)
 
         j = ix.inc(j)
@@ -8993,18 +8633,10 @@ ps-pr-call = (t ast, fnode i64, args []i64) (r i64) {
 ; r: 節點
 ps-pr-type-node = (t ast, ty str) (r i64) {
     n = ty.len-bytes()
-    c0 = ty.byte(0): {
-        ok -> it
-
-        -> 0
-    }
+    c0 = ty.byte(0) ?? 0
     r = 0
     c0 == 91 -> {
-        c1 = ty.byte(1): {
-            ok -> it
-
-            -> 0
-        }
+        c1 = ty.byte(1) ?? 0
         c1 == 93 -> {
             inner = ps-pr-type-node(t, ty.slice-bytes(2, n).to-str())
             r = ast.add(t, asp.K-SLICE-TYPE)
@@ -9036,11 +8668,7 @@ ps-vec-has-str = (xs []str, v str) (r i64) {
     r = 0
     j = 0
     (j < xs.len()) {
-        x = xs[j]: {
-            ok -> it
-
-            -> ''
-        }
+        x = xs[j] ?? ''
         x.eq-full(v) -> r = 1
 
         j = ix.inc(j)
@@ -9235,13 +8863,7 @@ ps-co-match-nodes = (t ast, subj i64, conds []i64, wild []i64, bodies []i64, ski
 ; b: 止
 ; r: 结果字串（失败回 ''）
 ps-str-slice = (xs str, a i64, b i64) (r str) {
-    r = ''
-    v = xs.slice-bytes(a, b).to-str()
-    v: {
-        ok -> r = it
-
-        -> _
-    }
+    r = xs.slice-bytes(a, b).to-str() ?? ''
 }
 
 ; 一条顶层语句直接重绑定的裸名（Go prBareRebindNames 的子集）。
@@ -9413,11 +9035,7 @@ ps-pr-expand-one = (t ast, p psst, pr i64, g i64, k i64, pids-name str, drops []
         ast.set-sig-extras(t, fd, 0, 0)
         pj = 0
         (pj < prm.len()) {
-            px = prm[pj]: {
-                ok -> it
-
-                -> 0
-            }
+            px = prm[pj] ?? 0
             px > 0 -> ast.kid-add(t, fd, px)
 
             pj = ix.inc(pj)
@@ -9687,11 +9305,7 @@ ps-expand-pr-group = (t ast, p psst, blk i64) (out i64) {
                 exp = ps-pr-expand-one(t, p, si3, g, kk, pids-name, drops)
                 e = 0
                 (e < exp.len()) {
-                    ex = exp[e]: {
-                        ok -> it
-
-                        -> 0
-                    }
+                    ex = exp[e] ?? 0
                     ex > 0 -> kept.push(ex)
 
                     e = ix.inc(e)
@@ -9734,11 +9348,7 @@ ps-expand-pr-group = (t ast, p psst, blk i64) (out i64) {
     ast.set-count(t, out, 0, kept.len())
     e2 = 0
     (e2 < kept.len()) {
-        kx = kept[e2]: {
-            ok -> it
-
-            -> 0
-        }
+        kx = kept[e2] ?? 0
         kx > 0 -> ast.kid-add(t, out, kx)
 
         e2 = ix.inc(e2)
@@ -9974,11 +9584,7 @@ ps-parse-chan-recv-sugar = (t ast, p psst, force-sel i64) (idx i64) {
         ast.kid-add(t, ie, first-src); RangeExpr
         si = 0
         (si < srcs.len()) {
-            sv = srcs[si]: {
-                ok -> it
-
-                -> 0
-            }
+            sv = srcs[si] ?? 0
             sv > 0 -> ast.kid-add(t, ie, sv)
             si = ix.inc(si)
         }
@@ -10033,11 +9639,7 @@ ps-parse-for = (t ast, p psst, vname str, force-sel i64) (idx i64) {
         ast.kid-add(t, ie2, first-src); RangeExpr
         si2 = 0
         (si2 < srcs2.len()) {
-            sv2 = srcs2[si2]: {
-                ok -> it
-
-                -> 0
-            }
+            sv2 = srcs2[si2] ?? 0
             sv2 > 0 -> ast.kid-add(t, ie2, sv2)
             si2 = ix.inc(si2)
         }
@@ -11722,11 +11324,7 @@ ps-parse-bare-match = (t ast, p psst) (res i64) {
                 -> 0
             }
 
-            b = body-a[i]: {
-                ok -> it
-
-                -> 0
-            }
+            b = body-a[i] ?? 0
             hdw = 0
             w == 1 && res == 0 && bail == 0 -> {
 
@@ -11990,21 +11588,9 @@ ps-d9-opt-inner = (ty str) (r str) {
     r = ''
     n = ty.len-bytes()
     n > 0 -> {
-        c0 = ty.byte(0): {
-            ok -> it
-
-            -> 0
-        }
+        c0 = ty.byte(0) ?? 0
         c0 == 63 -> {
-            v = ty.slice-bytes(1, n).to-str()
-            r = ''
-            v: {
-                ok -> r = it
-
-                err -> r = ''
-
-                nil -> r = ''
-            }
+            r = ty.slice-bytes(1, n).to-str() ?? ''
         }
     }
 }
@@ -12024,48 +11610,20 @@ ps-d9-elem = (ty str) (r str) {
     }
     n = ty.len-bytes()
     n > 0 -> {
-        c0 = ty.byte(0): {
-            ok -> it
-
-            -> 0
-        }
+        c0 = ty.byte(0) ?? 0
         c0 == 91 -> {
             n > 2 -> {
-                c1 = ty.byte(1): {
-                    ok -> it
-
-                    -> 0
-                }
+                c1 = ty.byte(1) ?? 0
                 c1 == 93 -> {
-                    v = ty.slice-bytes(2, n).to-str()
-                    r = ''
-                    v: {
-                        ok -> r = it
-
-                        err -> r = ''
-
-                        nil -> r = ''
-                    }
+                    r = ty.slice-bytes(2, n).to-str() ?? ''
                 }
                 c1 != 93 -> {
                     i = 2
                     go = true
                     (go && i < n) {
-                        ci = ty.byte(i): {
-                            ok -> it
-
-                            -> 0
-                        }
+                        ci = ty.byte(i) ?? 0
                         ci == 93 -> {
-                            v = ty.slice-bytes(i + 1, n).to-str()
-                            r = ''
-                            v: {
-                                ok -> r = it
-
-                                err -> r = ''
-
-                                nil -> r = ''
-                            }
+                            r = ty.slice-bytes(i + 1, n).to-str() ?? ''
                             go = false
                         }
 
@@ -12075,35 +11633,11 @@ ps-d9-elem = (ty str) (r str) {
             }
         }
         c0 == 118 && n >= 5 -> {
-            v4 = ty.slice-bytes(0, 4).to-str()
-            s4 = ''
-            v4: {
-                ok -> s4 = it
-
-                err -> s4 = ''
-
-                nil -> s4 = ''
-            }
+            s4 = ty.slice-bytes(0, 4).to-str() ?? ''
             s4 == 'vec[' -> {
-                ve = ty.slice-bytes(n - 1, n).to-str()
-                se = ''
-                ve: {
-                    ok -> se = it
-
-                    err -> se = ''
-
-                    nil -> se = ''
-                }
+                se = ty.slice-bytes(n - 1, n).to-str() ?? ''
                 se == ']' -> {
-                    v = ty.slice-bytes(4, n - 1).to-str()
-                    r = ''
-                    v: {
-                        ok -> r = it
-
-                        err -> r = ''
-
-                        nil -> r = ''
-                    }
+                    r = ty.slice-bytes(4, n - 1).to-str() ?? ''
                 }
             }
         }
@@ -12255,11 +11789,7 @@ ps-d9-is-composite = (ty str) (r i64) {
         r = 0
         return
     }
-    c0 = ty.byte(0): {
-        ok -> it
-
-        -> 0
-    }
+    c0 = ty.byte(0) ?? 0
     c0 == 91 -> {
         r = 1
         return
@@ -12275,15 +11805,7 @@ ps-d9-is-composite = (ty str) (r i64) {
 ; s: 字串
 ; r: 結果數值
 ps-d9-str-int = (s str) (r i64) {
-    r = -1
-    v = s.to-i64()
-    v: {
-        ok -> r = it
-
-        err -> r = -1
-
-        nil -> r = -1
-    }
+    r = s.to-i64() ?? -1
 }
 
 ; 複合類型零值（Go classifyCompositeElem + zeroValueLiteralFor）。
@@ -12296,11 +11818,7 @@ ps-d9-composite-zero = (t ast, ty str) (idx i64) {
     end = -1
     j = 0
     (j < n) {
-        cj = ty.byte(j): {
-            ok -> it
-
-            -> 0
-        }
+        cj = ty.byte(j) ?? 0
         cj == 91 -> depth = ix.inc(depth)
         cj == 93 -> {
             depth = ix.dec(depth)
@@ -12317,22 +11835,8 @@ ps-d9-composite-zero = (t ast, ty str) (idx i64) {
     inner = ''
     rest = ''
     end > 0 -> {
-        v = ty.slice-bytes(1, end).to-str()
-        v: {
-            ok -> inner = it
-
-            err -> inner = ''
-
-            nil -> inner = ''
-        }
-        v2 = ty.slice-bytes(end + 1, n).to-str()
-        v2: {
-            ok -> rest = it
-
-            err -> rest = ''
-
-            nil -> rest = ''
-        }
+        inner = ty.slice-bytes(1, end).to-str() ?? ''
+        rest = ty.slice-bytes(end + 1, n).to-str() ?? ''
     }
 
     {
@@ -12423,11 +11927,7 @@ ps-d9-zero = (t ast, ty str) (idx i64) {
         ;   （外層 `{ … }` 的第一匹配即停，但僅限同一群內；跨群不會彼此抑制）。
 
         ; 容器（`[` 起首）⇒ 複合零值；其餘（struct 名等）⇒ StructLiteral{type: ty}
-        zc0 = ty.byte(0): {
-            ok -> it
-
-            -> 0
-        }
+        zc0 = ty.byte(0) ?? 0
         {
             zc0 == 91 -> idx = ps-d9-composite-zero(t, ty)
 
@@ -12448,20 +11948,12 @@ ps-d9-map-base = (ty str) (r i64) {
     r = 0
     n = ty.len-bytes()
     n > 2 -> {
-        c0 = ty.byte(0): {
-            ok -> it
-
-            -> 0
-        }
+        c0 = ty.byte(0) ?? 0
         c0 == 91 -> {
             i = 1
             end = -1
             (i < n) {
-                ci = ty.byte(i): {
-                    ok -> it
-
-                    -> 0
-                }
+                ci = ty.byte(i) ?? 0
                 ci == 93 -> {
                     end = i
                     i = n
@@ -12470,15 +11962,7 @@ ps-d9-map-base = (ty str) (r i64) {
                 i = ix.inc(i)
             }
             end > 1 -> {
-                v = ty.slice-bytes(1, end).to-str()
-                inner = ''
-                v: {
-                    ok -> inner = it
-
-                    err -> inner = ''
-
-                    nil -> inner = ''
-                }
+                inner = ty.slice-bytes(1, end).to-str() ?? ''
                 inner != '' && ps-d9-str-int(inner) < 0 -> r = 1
             }
         }
@@ -12519,11 +12003,7 @@ ps-d9-block = (t ast, xs []i64) (idx i64) {
     n = 0
     j = 0
     (j < xs.len()) {
-        x = xs[j]: {
-            ok -> it
-
-            -> 0
-        }
+        x = xs[j] ?? 0
         x > 0 -> {
             ast.kid-add(t, idx, x)
             n = ix.inc(n)
@@ -12606,11 +12086,7 @@ ps-d9-find-result = (t ast, outs []i64) (name str) {
     name = ''
     i = 0
     (i < outs.len() && name == '') {
-        oi = outs[i]: {
-            ok -> it
-
-            -> 0
-        }
+        oi = outs[i] ?? 0
         od = ast.nd-at(t, oi)
         ot = ast.kid-at(t, od.kid0)
         ot > 0 && ast.kind-at(t, ot) == asp.K-NULLABLE-TYPE -> name = ast.str-at(t, od.s0)
@@ -14408,11 +13884,7 @@ ps-parse-enum-def = (t ast, p psst, name str, kind i64) (idx i64) {
                 ast.set-slot(t, v, 2, ast.put-str(t, fns.len().to-str()))
                 ty0 = 0
                 fns.len() > 0 -> {
-                    ty0 = fty[0]: {
-                        ok -> it
-
-                        -> 0
-                    }
+                    ty0 = fty[0] ?? 0
                 }
                 ast.kid-add(t, v, ty0)
                 ast.helper-begin(t, v, fns.len())
@@ -14646,11 +14118,7 @@ ps-parse-block = (t ast, p psst) (idx i64) {
             ps-co-expand(t, p, s, co-pre)
             co-k = 0
             (co-k < co-pre.len()) {
-                co-x = co-pre[co-k]: {
-                    ok -> it
-
-                    -> 0
-                }
+                co-x = co-pre[co-k] ?? 0
                 co-x > 0 -> stmts.push(co-x)
 
                 co-k = ix.inc(co-k)
@@ -14981,23 +14449,11 @@ ps-tv-recv-elem = (ty str) (r str) {
     r = ''
     n = ty.len-bytes()
     n > 0 -> {
-        c0 = ty.byte(0): {
-            ok -> it
-
-            -> 0
-        }
+        c0 = ty.byte(0) ?? 0
         c0 == 63 -> {
 
             ; `?X` → 剝前綴後取元素
-            v_part = ty.slice-bytes(1, n).to-str()
-            part = ''
-            v_part: {
-                ok -> part = it
-
-                err -> part = ''
-
-                nil -> part = ''
-            }
+            part = ty.slice-bytes(1, n).to-str() ?? ''
             r = ps-idx-elem-d(part)
             return
         }
@@ -15252,11 +14708,7 @@ ps-peek-at(p, 2) == tok.IDENT && ps-peek-at(p, 3) == tok.RPAREN -> {
                             pat = ps-mk-ident(t, tk0.lit)
                             kvar-e = tk0.lit.copy()
                             bcnt == 1 -> {
-                                bname = bns2[0]: {
-                                    ok -> it
-
-                                    -> ''
-                                }
+                                bname = bns2[0] ?? ''
                             }
                             bcnt > 1 -> bmulti = 1
                         }
@@ -15300,15 +14752,7 @@ tk0.lit != 'ok' && tk0.lit != 'err' && tk0.lit != 'nil' && ps-enum-row(p, st0, t
             elem = ''
             st.starts-with('?') -> {
                 sopt = 1
-                v_elem = st.slice-bytes(1, st.len-bytes()).to-str()
-                elem = ''
-                v_elem: {
-                    ok -> elem = it
-
-                    err -> elem = ''
-
-                    nil -> elem = ''
-                }
+                elem = st.slice-bytes(1, st.len-bytes()).to-str() ?? ''
             }
             bt = ''
             dead = 0
@@ -15316,23 +14760,11 @@ tk0.lit != 'ok' && tk0.lit != 'err' && tk0.lit != 'nil' && ps-enum-row(p, st0, t
             sopt == 1 && kvar == 'nil' -> bt = 'nil'
             sopt == 1 && kvar == 'ok' -> bt = elem
             sopt == 1 && wild == 1 -> {
-                ol = listed[0]: {
-                    ok -> it
+                ol = listed[0] ?? 0
 
-                    -> 0
-                }
+                oe = listed[1] ?? 0
 
-                oe = listed[1]: {
-                    ok -> it
-
-                    -> 0
-                }
-
-                onil = listed[2]: {
-                    ok -> it
-
-                    -> 0
-                }
+                onil = listed[2] ?? 0
 
                 ; 全列 ok/err/nil ⇒ wildcard 臂為死碼（Go skipItBinding，lowering.go:2214）——不建任何 it 綁定
                 ol == 1 && oe == 1 && onil == 1 -> {
@@ -15793,11 +15225,7 @@ tk0.lit != 'ok' && tk0.lit != 'err' && tk0.lit != 'nil' && ps-enum-row(p, st0, t
             -> 0
         }
 
-        b = blk-a[i]: {
-            ok -> it
-
-            -> 0
-        }
+        b = blk-a[i] ?? 0
         hd3 = 0
         w == 1 -> {
 
@@ -15953,18 +15381,9 @@ ps-ovf-unopt = (s str) (r str) {
     ; 非 option 必須原式回傳（舊版 r='' 使 bigint 家族永不命中 ps-ovf-cls）。
     r = s
     s.len-bytes() == 0 -> return
-    c0 = s.byte(0): {
-        ok -> it
-
-        -> 0
-    }
+    c0 = s.byte(0) ?? 0
     c0 == 63 -> {
-        v = s.slice-bytes(1, s.len-bytes()).to-str()
-        v: {
-            ok -> r = it
-
-            -> _
-        }
+        r = s.slice-bytes(1, s.len-bytes()).to-str() ?? r
     }
 }
 
@@ -16124,23 +15543,14 @@ ps-ovf-get = (p psst, fn str, nm str) (r str) {
 ps-ovf-elem-of = (t str) (r str) {
     r = ''
     t.len-bytes() == 0 -> return
-    c0 = t.byte(0): {
-        ok -> it
-
-        -> 0
-    }
+    c0 = t.byte(0) ?? 0
     c0 == 63 -> {
         r = ps-ovf-unopt(t)
         return
     }
     i = t.index('|')
     i >= 0 -> {
-        v = t.slice-bytes(0, i).to-str()
-        v: {
-            ok -> r = it
-
-            -> _
-        }
+        r = t.slice-bytes(0, i).to-str() ?? r
         return
     }
     r = t
@@ -16361,11 +15771,7 @@ ps-ovf-infer-let = (t ast, p psst, fn str, nm str, val i64) {
     inf == 'u32' -> return
     inf == 'u64' -> return
     inf == 'u128' -> return
-    c0 = inf.byte(0): {
-        ok -> it
-
-        -> 0
-    }
+    c0 = inf.byte(0) ?? 0
 
     ; 確定非整數家族才登記（nonInt 表／bigint／f32-f64／陣列切片前綴），
     ;   與 Go registerInferredNonIntLet 的最終登錄閘門同口徑。
@@ -16401,13 +15807,7 @@ ps-ovf-decl-iter = (t ast, p psst, fn str, ie i64) {
                 rt.len-bytes() >= 6 -> {
                     rt.starts-with('chan[') -> {
                         rt.ends-with(']') -> {
-                            v-in = rt.slice-bytes(5, rt.len-bytes() - 1).to-str()
-                            inner = ''
-                            v-in: {
-                                ok -> inner = it
-
-                                -> _
-                            }
+                            inner = rt.slice-bytes(5, rt.len-bytes() - 1).to-str() ?? ''
                             inner.len-bytes() > 0 -> {
                                 ast.str-at(t, d.s3) == 'true' -> et = inner
                                 ast.str-at(t, d.s3) != 'true' -> et = '?' - inner
@@ -16672,11 +16072,7 @@ ps-ovf-dot-ty = (t ast, p psst, fn str, e i64) (r str) {
     tn == 'f64' -> is-flt = 1
 
     is-cont = 0
-    c0 = tn.byte(0): {
-        ok -> it
-
-        -> 0
-    }
+    c0 = tn.byte(0) ?? 0
     c0 == 91 -> is-cont = 1
     tn == 'str' -> is-cont = 1
 
@@ -17188,11 +16584,7 @@ ps-ovf-tmpl-skip = (p psst, nm str) (r i64) {
     nm.len-bytes() == 0 -> return
 
     b0 = 0
-    b0 = nm.byte(0): {
-        ok -> it
-
-        -> 0
-    }
+    b0 = nm.byte(0) ?? 0
     b0 == 91 -> {
         r = 1
         return
@@ -17210,17 +16602,9 @@ ps-ovf-tmpl-skip = (p psst, nm str) (r i64) {
             }
             nl >= 0 -> {
                 v-a = rest.slice-bytes(0, nl).to-str()
-                seg = v-a: {
-                    ok -> it
-
-                    -> ''
-                }
+                seg = v-a ?? ''
                 v-b = rest.slice-bytes(nl + 1, rest.len-bytes()).to-str()
-                rest = v-b: {
-                    ok -> it
-
-                    -> ''
-                }
+                rest = v-b ?? ''
             }
             pf = seg - '.'
             pf.len-bytes() > 0 -> {

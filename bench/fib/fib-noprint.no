@@ -12,23 +12,14 @@ fib = (n i64) (o i64) {
         #{overflow=wrap}
         c = a + b
         a = b
-        b-opt = c
-        b-opt: {
-            ok -> b = it
-
-            ->
-        }
+        b = c ?? b
 
         #{overflow=wrap}
         {
 
             #{overflow=wrap}
             i-opt = i + 1
-            i-opt: {
-                ok -> i = it
-
-                ->
-            }
+            i = i-opt ?? i
         }
     }
     o = b

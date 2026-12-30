@@ -132,23 +132,11 @@ t-reader-read-line = () {
     r = bufio.reader.init(fd, buf)
 
     ; 第一行
-    l1 = ''
-    opt1 = r.read-line()
-    opt1: {
-        ok -> l1 = it
-
-        -> _
-    }
+    l1 = r.read-line() ?? ''
     runner.str-eq(l1, 'Hello', 'read-line 1st == Hello')
 
     ; 第二行
-    l2 = ''
-    opt2 = r.read-line()
-    opt2: {
-        ok -> l2 = it
-
-        -> _
-    }
+    l2 = r.read-line() ?? ''
     runner.str-eq(l2, 'World', 'read-line 2nd == World')
 
     ; EOF 回傳 nil
