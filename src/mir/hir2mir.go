@@ -1793,6 +1793,29 @@ func (l *lowerer) synthesizeMainForTopLevel(pkg *hir.Package) {
 		Kind: hir.KSlot, Id: slotID,
 		S: internStrPkg(pkg, "body"), First: bodyID,
 	})
+	// Top-level statements that directly call the suspending channel API have
+	// no HIR function to color with `-async`, so they would lower through the
+	// polling `_block` bridge. Move the whole top-level body into a synthetic
+	// `-async` root task and make `main` run+await it instead; the body then
+	// executes inside a real %task and parks on the channel waiter chain /
+	// timer exactly like a `co` body.
+	if topLevelHasSuspendingChanCall(pkg, stmts) {
+		const topName = "__nolang_top-async"
+		topID := appendHIRNode(pkg, hir.Node{
+			Kind: hir.KFuncDef, S: internStrPkg(pkg, topName), First: slotID,
+		})
+		callee := appendHIRNode(pkg, hir.Node{Kind: hir.KIdent, S: internStrPkg(pkg, topName)})
+		fnSlot := appendHIRNode(pkg, hir.Node{Kind: hir.KSlot, S: internStrPkg(pkg, "fn"), First: callee})
+		call := appendHIRNode(pkg, hir.Node{Kind: hir.KCall, First: fnSlot})
+		callStmt := appendHIRNode(pkg, hir.Node{Kind: hir.KExprStmt, First: call})
+		mainBody := appendHIRNode(pkg, hir.Node{Kind: hir.KBlock, First: callStmt})
+		mainSlot := appendHIRNode(pkg, hir.Node{Kind: hir.KSlot, S: internStrPkg(pkg, "body"), First: mainBody})
+		mainID := appendHIRNode(pkg, hir.Node{Kind: hir.KFuncDef, S: internStrPkg(pkg, "main"), First: mainSlot})
+		l.funcNames[topName] = topID
+		l.funcNames["main"] = mainID
+		return
+	}
+
 	// KFuncDef("main") -> slotID
 	mainID := int32(len(pkg.Nodes))
 	pkg.Nodes = append(pkg.Nodes, hir.Node{
@@ -1800,6 +1823,48 @@ func (l *lowerer) synthesizeMainForTopLevel(pkg *hir.Package) {
 		S: internStrPkg(pkg, "main"), First: slotID,
 	})
 	l.funcNames["main"] = mainID
+}
+
+// topLevelHasSuspendingChanCall reports whether any statement in the synthetic
+// main body directly invokes a suspending channel builtin. Nested function
+// definitions are opaque: their own calls are handled by MonomorphizeGo's
+// `-async` coloring, not by the synthetic root task.
+func topLevelHasSuspendingChanCall(pkg *hir.Package, stmts []int32) bool {
+	seen := map[int32]bool{}
+	var walk func(id int32) bool
+	walk = func(id int32) bool {
+		for c := id; c != hir.NoID; c = pkg.Nodes[c].Next {
+			if c < 0 || int(c) >= len(pkg.Nodes) || seen[c] {
+				continue
+			}
+			seen[c] = true
+			n := pkg.Node(c)
+			if n == nil || n.Kind == hir.KFuncDef {
+				continue
+			}
+			if n.Kind == hir.KCall && hir.SuspendingChanBuiltinKey(pkg, c) != "" {
+				return true
+			}
+			if walk(n.First) {
+				return true
+			}
+		}
+		return false
+	}
+	for _, id := range stmts {
+		if walk(id) {
+			return true
+		}
+	}
+	return false
+}
+
+// appendHIRNode appends n to pkg.Nodes and returns its assigned id.
+func appendHIRNode(pkg *hir.Package, n hir.Node) int32 {
+	id := int32(len(pkg.Nodes))
+	n.Id = id
+	pkg.Nodes = append(pkg.Nodes, n)
+	return id
 }
 
 // internStrPkg interns s into the package's string table, returning its id.

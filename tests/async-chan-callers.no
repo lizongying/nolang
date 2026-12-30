@@ -1,0 +1,91 @@
+; async-chan-callers.no — 非協程呼叫方（普通函式與頂層直調）的掛起式通道 API
+;
+; 所有 ch.recv() / ch.send(v) / ch.recv-timeout(ms) 都進入真實 park，
+; 不再走輪詢 _block 橋接。普通函式由 hir.MonomorphizeGo 著色成 -async
+; 複本；頂層直調由合成的 __nolang_top-async 根任務驅動。
+
+# test/runner
+
+CH chan[i64] = with-cap(1)
+
+get = () (r ?i64) {
+    r = CH.recv()
+}
+
+put = (x i64) (r ?bool) {
+    r = CH.send(x)
+}
+
+wait = () (r ?i64) {
+    r = CH.recv-timeout(20)
+}
+
+TOP-SEND = CH.send(11)
+TOP-RECV = CH.recv()
+TOP-WAIT ?i64 = CH.recv-timeout(20)
+
+t-top-level-calls = () {
+    TOP-SEND: {
+        ok -> runner.eq(1, 1, 'top-level send: ok')
+
+        -> runner.eq(0, 1, 'top-level send: unexpected status')
+    }
+    TOP-RECV: {
+        ok -> runner.eq(it, 11, 'top-level recv: value')
+
+        -> runner.eq(0, 1, 'top-level recv: unexpected status')
+    }
+    TOP-WAIT: {
+        err -> runner.eq(1, 1, 'top-level recv-timeout: err')
+
+        -> runner.eq(0, 1, 'top-level recv-timeout: unexpected status')
+    }
+}
+
+; 先將通道填滿，使 put(42) 必須掛起等接收者；get() 則在空通道上掛起等發送者。
+t-func-calls-suspend = () {
+    fill = CH.send(1)
+    fill: {
+        ok -> runner.eq(1, 1, 'func callers: prefill ok')
+
+        -> runner.eq(0, 1, 'func callers: prefill failed')
+    }
+    awy {
+        co {
+            s ?bool = put(42)
+            s: {
+                ok -> runner.eq(1, 1, 'func send: suspended send ok')
+
+                -> runner.eq(0, 1, 'func send: unexpected status')
+            }
+        }
+        co {
+            v = get()
+            v: {
+                ok -> runner.eq(it, 1, 'func recv: first value')
+
+                -> runner.eq(0, 1, 'func recv: unexpected status')
+            }
+            w = get()
+            w: {
+                ok -> runner.eq(it, 42, 'func recv: suspended value')
+
+                -> runner.eq(0, 1, 'func recv: unexpected status')
+            }
+        }
+    }
+    t = wait()
+    t: {
+        err -> runner.eq(1, 1, 'func recv-timeout: err')
+
+        -> runner.eq(0, 1, 'func recv-timeout: unexpected status')
+    }
+}
+
+t-top-level-calls()
+t-func-calls-suspend()
+
+runner.summary()
+fails = runner.failed-count()
+fails > 0 -> exit(1)
+exit(0)

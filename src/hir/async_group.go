@@ -996,16 +996,16 @@ func MonomorphizeGo(p *Package) int {
 	}
 
 	// Suspension-point inference (colorless async). A function whose body
-	// calls `async-yield` suspends by construction, no `-async` name suffix
-	// and no `co` spawn required; `suspends` is the transitive closure over
-	// calls, so `get2` (which calls the yielding `_http-recv-all2`) counts as
-	// suspending too. Only functions reachable from a spawn are actually
-	// cloned (see the down-closure below), so an unused async helper costs
-	// nothing.
+	// calls `async-yield` or a suspending channel API suspends by construction,
+	// no `-async` name suffix and no `co` spawn required; `suspends` is the
+	// transitive closure over calls, so `get2` (which calls the yielding
+	// `_http-recv-all2`) counts as suspending too. Only functions reachable
+	// from a spawn are actually cloned (see the down-closure below), so an
+	// unused async helper costs nothing.
 	suspends := map[string]bool{}
 	for name, fid := range funcByName {
 		for _, callee := range callees(fid) {
-			if strings.HasSuffix(callee, "async-yield") {
+			if strings.HasSuffix(callee, "async-yield") || isSuspendingChanBuiltin(callee) {
 				suspends[name] = true
 				break
 			}
@@ -1044,6 +1044,22 @@ func MonomorphizeGo(p *Package) int {
 				continue
 			}
 			asyncColored[key] = true
+		}
+	}
+	// INFERENCE ROOT: any function that directly calls a suspending channel API
+	// gets an -async clone even when no `co`/`th` spawn reaches it. Its callers
+	// are rewritten to that clone (below), so synchronous code drives it via
+	// run+await and the channel operation parks on the waiter chain / timer
+	// instead of falling back to the polling `_block` bridge.
+	for name, fid := range funcByName {
+		if barrier[name] {
+			continue
+		}
+		for _, callee := range callees(fid) {
+			if isSuspendingChanBuiltin(callee) {
+				asyncColored[name] = true
+				break
+			}
 		}
 	}
 	// INFERENCE ROOT: straight-line top-level calls (whole-program colorless
@@ -1340,6 +1356,63 @@ func setCallee(p *Package, callID int32, newName string) {
 	}
 }
 
+// suspendingChanBuiltinMethod returns the method name of a suspending channel
+// builtin callee key, or "" when the callee is not one.
+//
+// HIR records method calls in two spellings depending on which lowering stage
+// produced the package: the checker stage keeps the BARE method name on the
+// KCall and stores the static receiver type in MethodCallees, while the merged
+// stage flattens the call into `chan[T].recv` / `chan.recv`. Both are normalized
+// here; matching bare `recv`/`send` alone would mis-color socket methods of the
+// same name, so the receiver type is always required.
+func suspendingChanBuiltinMethod(callee string) string {
+	rest := callee
+	if strings.HasPrefix(rest, "chan[") {
+		close := strings.IndexByte(rest, ']')
+		if close < 0 {
+			return ""
+		}
+		rest = rest[close+1:]
+	} else if strings.HasPrefix(rest, "chan") {
+		rest = rest[len("chan"):]
+	}
+	switch rest {
+	case ".recv", ".send", ".recv-timeout":
+		return rest[1:]
+	}
+	return ""
+}
+
+// SuspendingChanBuiltinKey returns the synthetic HIR callee key for a builtin
+// suspending channel call (`chan.recv`, `chan.send`, `chan.recv-timeout`), or
+// "" when the call is not one. Exported so MIR's synthetic-main construction
+// can detect top-level suspending channel calls with the same discriminator.
+func SuspendingChanBuiltinKey(p *Package, callID int32) string {
+	if p == nil {
+		return ""
+	}
+	if ref, ok := p.MethodCallees[callID]; ok {
+		if strings.HasPrefix(ref.Type, "chan[") && strings.HasSuffix(ref.Type, "]") {
+			switch ref.Method {
+			case "recv", "send", "recv-timeout":
+				return "chan." + ref.Method
+			}
+		}
+	}
+	if method := suspendingChanBuiltinMethod(calleeName(p, callID)); method != "" {
+		return "chan." + method
+	}
+	return ""
+}
+
+// isSuspendingChanBuiltin reports whether a synthetic or resolved callee key
+// names one of the suspending channel builtins. These keys are produced by
+// SuspendingChanBuiltinKey and deliberately match the dotted spelling MIR's
+// coroutine planner uses for OpCall.Sym.
+func isSuspendingChanBuiltin(callee string) bool {
+	return suspendingChanBuiltinMethod(callee) != ""
+}
+
 // calleesOf returns the names of every function a KFuncDef calls (transitively
 // through its body), stopping at nested KFuncDef boundaries so a nested
 // function literal is treated as opaque.
@@ -1369,6 +1442,9 @@ func calleesOf(p *Package, fid int32, resolve func(int32, string) (string, bool)
 				// top-level `run()` that only opens an `awy` group get cloned into
 				// an extra task layer (measured ~14% slower HTTPS keep-alive).
 				if goSpawnIndex(p, c) < 0 {
+					if key := SuspendingChanBuiltinKey(p, c); key != "" {
+						out = append(out, key)
+					}
 					if name := calleeName(p, c); name != "" {
 						if key, _ := resolve(c, name); key != "" {
 							out = append(out, key)

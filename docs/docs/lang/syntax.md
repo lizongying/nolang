@@ -1363,7 +1363,8 @@ awy {
 - `ch.recv()` → `?T`：`ok` 為元素、`nil` 為通道已關閉且排空、`err` 為取消 / 未初始化句柄。
 - `ch.send(v)` → `?bool`：`ok` 為已入隊、`nil` 為通道已關閉、`err` 為未入隊 / 取消。
 - 有界通道滿時 `ch.send(v)` 掛起當前協程並進入 `send_waiters` 鏈，`recv` / `close` 喚醒發送等待者；
-  非協程呼叫方由 `@nolang_chan_send_async_block` 驅動本地調度器等待槽位。
+  普通函式或頂層直調這些 API 時，編譯器會無色推斷出 `-async` 克隆 / 合成的 `__nolang_top-async`
+  根任務，經由 run+await 進入同一條真實掛起路徑，不會退回輪詢橋接。
 - `ch.recv-timeout(ms)` 在協程內走調度器定時器 park（`CoroParkChanTimeout`）：
   到期由 `@nolang_timer_pump` 喚醒並回報 `err`，不靠 1ms 輪詢；通道先可讀時會一併取消定時器節點。
 - 跨 OS 執行緒喚醒時，依 `%task.owner_sched` 把任務投到**等待者所屬**的調度器，
@@ -1462,9 +1463,9 @@ try-recv()/recv-timeout() on the channel inside the arm
   （`[chbkn001]`），而不是靜默產出殘缺程式碼。
 - 通道是**值型別**（一個機器字寬的句柄），可以作為參數、結果或元素傳遞；
   `chan[chan[T]]`、`?chan[T]` 都能宣告（尚未納入 `tests/chan.no` 的覆蓋）。
-- 非協程呼叫方的 `recv-timeout` 與有界 `send` 阻塞橋接仍以「驅動就緒佇列 + 短暫休眠 / yield」
-  等待，精度約為毫秒級；協程內的 `recv-timeout` 已改用專用定時器 park，`ch.recv()` /
-  `ch.send(v)` 則走通道的接收／發送等待鏈。
+- `ch.recv()`、`ch.send(v)`、`ch.recv-timeout(ms)` 在協程、普通函式與頂層直調中
+  均走統一的等待鏈／定時器 park；`recv-timeout` 由 `@nolang_timer_pump` 依期限喚醒，
+  不靠短休眠輪詢。
 
 ## 佔位陳述（`...`）
 

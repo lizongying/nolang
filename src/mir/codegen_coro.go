@@ -187,8 +187,18 @@ func (c *codegen) emitCoroDispatch(f *Function) error {
 		c.loadSeq++
 		eq := fmt.Sprintf("%%cs.e.%d", c.loadSeq)
 		fmt.Fprintf(c.sb, "  %s = icmp eq i32 %s, %d\n", eq, st, p.State)
+		resume := c.labelFor[p.Resume]
+		if probe := c.coroChanProbeLabel(f, p); probe != "" {
+			// A woken channel waiter must re-run ONLY the readiness probe,
+			// not the whole segment block: consecutive channel parks in one
+			// original MIR block share a chain of segment blocks, and the
+			// later park's block still holds the earlier continuation's
+			// chan.recv / chan.send call. Re-entering it would consumes an
+			// element (or overwrite the option result) a second time.
+			resume = probe
+		}
 		fmt.Fprintf(c.sb, "  br i1 %s, label %%%s, label %%%s\n", eq,
-			c.labelFor[p.Resume], fmt.Sprintf("cs.d%d.%d", i+1, f.ID))
+			resume, fmt.Sprintf("cs.d%d.%d", i+1, f.ID))
 	}
 	// Fallthrough: an unknown state means a corrupt frame. Restart the body
 	// rather than jumping nowhere — a wrong answer is easier to debug than
@@ -210,6 +220,18 @@ func (c *codegen) emitCoroDispatch(f *Function) error {
 // task into the channel's waiter chain and return. The resume re-enters this
 // very block rather than the receive, because a wake-up only means "something
 // changed" — the element may have been taken by a task that was woken first.
+// coroChanProbeLabel returns the isolated readiness-probe block label for a
+// channel park, or "" for other park kinds. The probe holds only the state
+// store and try_park* call so a resumed task can re-check readiness without
+// re-executing the segment block's side-effecting instructions.
+func (c *codegen) coroChanProbeLabel(f *Function, p CoroPark) string {
+	switch p.Kind {
+	case CoroParkChan, CoroParkChanSend, CoroParkChanTimeout:
+		return fmt.Sprintf("cs.probe%d.%d", p.State, f.ID)
+	}
+	return ""
+}
+
 func (c *codegen) emitCoroPark(f *Function, p CoroPark) error {
 	cont := c.labelFor[p.Cont]
 	park := fmt.Sprintf("cs.park%d.%d", p.State, f.ID)
@@ -231,9 +253,32 @@ func (c *codegen) emitCoroPark(f *Function, p CoroPark) error {
 		return nil
 	}
 	if p.Kind == CoroParkChan || p.Kind == CoroParkChanSend || p.Kind == CoroParkChanTimeout {
+		parkFn := "nolang_chan_try_park"
+		if p.Kind == CoroParkChanSend {
+			parkFn = "nolang_chan_try_park_send"
+		} else if p.Kind == CoroParkChanTimeout {
+			parkFn = "nolang_chan_try_park_timeout"
+		}
+		// Isolate the readiness probe in its own block so a wake-up can
+		// re-enter it straight from the state dispatch without re-running any
+		// instruction from the segment block that led here. Load the handle
+		// and timeout INSIDE the probe: those loads must be dominated by the
+		// probe itself, not by the segment block (a resumed task enters the
+		// probe directly from the state dispatch).
+		probe := c.coroChanProbeLabel(f, p)
+		fmt.Fprintf(c.sb, "  br label %%%s\n", probe)
+		fmt.Fprintf(c.sb, "%s:\n", probe)
 		ch := "null"
 		if p.Handle > NoVal {
 			ch = c.chanHandle(p.Handle)
+		}
+		extra := ""
+		if p.Kind == CoroParkChanTimeout {
+			_, ms := c.loadVal(p.Timeout)
+			if ms == "" {
+				ms = "0"
+			}
+			extra = ", i64 " + ms
 		}
 		// Record the state BEFORE publishing ourselves on the waiter chain:
 		// a concurrent sender can wake (and another thread can resume) this
@@ -242,18 +287,6 @@ func (c *codegen) emitCoroPark(f *Function, p CoroPark) error {
 		fmt.Fprintf(c.sb, "  store i32 %d, i32* %s\n", p.State, c.coroStateReg)
 		c.loadSeq++
 		parked := fmt.Sprintf("%%cs.cht.%d", c.loadSeq)
-		parkFn := "nolang_chan_try_park"
-		extra := ""
-		if p.Kind == CoroParkChanSend {
-			parkFn = "nolang_chan_try_park_send"
-		} else if p.Kind == CoroParkChanTimeout {
-			parkFn = "nolang_chan_try_park_timeout"
-			_, ms := c.loadVal(p.Timeout)
-			if ms == "" {
-				ms = "0"
-			}
-			extra = ", i64 " + ms
-		}
 		fmt.Fprintf(c.sb, "  %s = call i1 @%s(i8* %s%s)\n", parked, parkFn, ch, extra)
 		fmt.Fprintf(c.sb, "  br i1 %s, label %%%s, label %%%s\n", parked, cont, park)
 		fmt.Fprintf(c.sb, "%s:\n", park)
