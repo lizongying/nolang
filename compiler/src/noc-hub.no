@@ -1,0 +1,624 @@
+; noc-hub — `no search` / `no docs` / `no info <pkg>` 的 compiler 实现
+;
+; 对齐 Go 版 src/cmd/no/hub.go + hub_sources.go + hub_net.go：
+;   从 nohub gh-pages 站点或本地目录读取 index.noml 的 packages 数组，
+;   支持 $NOLANG_NOHUB_SOURCES / $NOLANG_NOHUB_SOURCES_FILE / ~/no/sources.noml，
+;   默认源 https://lizongying.github.io/nohub。
+
+# compiler/src/nofmt
+# compiler/src/noc-env _
+
+HUB-DEFAULT-SOURCE = 'https://lizongying.github.io/nohub'
+
+; 整数加
+; a
+; b
+; r
+; [noc-hub.add](#noc-hub.add)
+add = (a i64, b i64) (r i64) {
+    o = a + b
+    o: {
+        ok -> r = it
+
+        nil -> r = a
+
+        err -> r = a
+    }
+}
+
+; 整数减
+; a
+; b
+; r
+; [noc-hub.sub](#noc-hub.sub)
+sub = (a i64, b i64) (r i64) {
+    o = a - b
+    o: {
+        ok -> r = it
+
+        nil -> r = a
+
+        err -> r = a
+    }
+}
+
+; 取得 argv 第 idx 项
+; argv
+; idx
+; s
+; [noc-hub.arg](#noc-hub.arg)
+arg = (argv []str, idx i64) (s str) {
+    s = ''
+    idx < 0 -> return
+    idx >= argv.len() -> return
+    e = argv[idx]
+    e: {
+        ok -> s = it
+
+        nil -> _
+
+        err -> _
+    }
+}
+
+; 取 '|' 分隔 pack 的第 idx 段
+; pack
+; idx
+; v
+; [noc-hub.field](#noc-hub.field)
+field = (pack str, idx i64) (v str) {
+    v = ''
+    rest = pack
+    k = 0
+    (k < idx) {
+        p = rest.index('|')
+        p < 0 -> {
+            rest = ''
+            k = idx
+        }
+        p >= 0 -> {
+            rest = nofmt.bslice(rest, noc-hub.add(p, 1), rest.len-bytes())
+            k = noc-hub.add(k, 1)
+        }
+    }
+    v = rest
+    q = v.index('|')
+    q >= 0 -> v = nofmt.bslice(v, 0, q)
+}
+
+; 去除字符串首尾引号
+; s
+; r
+; [noc-hub.unquote](#noc-hub.unquote)
+unquote = (s str) (r str) {
+    r = s.trim()
+    n = r.len-bytes()
+    n < 2 -> return
+    a = nofmt.byte-at(r, 0)
+    b = nofmt.byte-at(r, noc-hub.sub(n, 1))
+    (a == 39 || a == 34) && a == b -> r = nofmt.bslice(r, 1, noc-hub.sub(n, 1))
+}
+
+; 从对象文本提取字段
+; obj
+; key
+; v
+; [noc-hub.obj-field](#noc-hub.obj-field)
+obj-field = (obj str, key str) (v str) {
+    v = ''
+    pat = key - ':'
+    pos = 0
+    more = true
+    (more) {
+        p = nofmt.bslice(obj, pos, obj.len-bytes()).index(pat)
+        p < 0 -> more = false
+        p >= 0 -> {
+            abs = noc-hub.add(pos, p)
+            before = 0
+            abs > 0 -> before = nofmt.byte-at(obj, noc-hub.sub(abs, 1))
+            boundary = abs == 0 || before == 10 || before == 32 || before == 44 || before == 123
+            boundary -> {
+                vb = noc-hub.add(abs, pat.len-bytes())
+                vb < obj.len-bytes() && (nofmt.byte-at(obj, vb) == 32 || nofmt.byte-at(obj, vb) == 9) -> vb = noc-hub.add(vb, 1)
+                word = 0
+                vb < obj.len-bytes() -> word = nofmt.byte-at(obj, vb)
+                word == 39 || word == 34 -> {
+                    qchar = '"'
+                    word == 39 -> qchar = '\''
+                    q = nofmt.bslice(obj, noc-hub.add(vb, 1), obj.len-bytes()).index(qchar)
+                    q >= 0 -> {
+                        v = noc-hub.unquote(nofmt.bslice(obj, noc-hub.add(vb, 1), noc-hub.add(noc-hub.add(vb, 1), q)))
+                        more = false
+                    }
+                }
+            }
+            pos = noc-hub.add(abs, pat.len-bytes())
+        }
+    }
+}
+
+; 读 index.noml（本地目录或 HTTP）
+; ref
+; text
+; [noc-hub.fetch-index](#noc-hub.fetch-index)
+fetch-index = (ref str) (text str) {
+    text = ''
+    is-http = ref.starts-with('http://') || ref.starts-with('https://')
+    is-http -> {
+        r = http.get(ref - '/index.noml')
+        r: {
+            ok -> {
+                resp = it
+                text = resp.body
+            }
+
+            nil -> _
+
+            err -> _
+        }
+        return
+    }
+    p = ref - '/index.noml'
+    fs.is-file(p) -> {
+        r2 = fs.read-str(p)
+        r2: {
+            ok -> text = it
+
+            nil -> _
+
+            err -> _
+        }
+        return
+    }
+    p2 = ref - '/web/index.noml'
+    fs.is-file(p2) -> {
+        r3 = fs.read-str(p2)
+        r3: {
+            ok -> text = it
+
+            nil -> _
+
+            err -> _
+        }
+    }
+}
+
+; 从 index.noml 解析 packages 数组，逐条返回 pack 串（'\n' 分隔）
+; text
+; source-name
+; packs
+; [noc-hub.parse-packages](#noc-hub.parse-packages)
+parse-packages = (text str, source-name str) (packs str) {
+    packs = ''
+    key = 'packages:'
+    p = text.index(key)
+    p < 0 -> return
+    rest = nofmt.bslice(text, noc-hub.add(p, key.len-bytes()), text.len-bytes())
+    lb = rest.index('[')
+    rb = rest.index(']')
+    lb < 0 || rb < 0 -> return
+    arr = nofmt.bslice(rest, noc-hub.add(lb, 1), rb)
+    beg = -1
+    i = 0
+    n = arr.len-bytes()
+    (i < n) {
+        c = nofmt.byte-at(arr, i)
+        c == 123 -> beg = i
+        c == 125 -> {
+            beg >= 0 -> {
+                obj = nofmt.bslice(arr, beg, noc-hub.add(i, 1))
+                name = noc-hub.obj-field(obj, 'name')
+                name.len-bytes() > 0 -> {
+                    ver = noc-hub.obj-field(obj, 'version')
+                    desc = noc-hub.obj-field(obj, 'description')
+                    cat = noc-hub.obj-field(obj, 'category')
+                    repo = noc-hub.obj-field(obj, 'repository')
+                    docs = noc-hub.obj-field(obj, 'docs')
+                    durl = noc-hub.obj-field(obj, 'docs-url')
+                    durl.len-bytes() == 0 -> durl = noc-hub.obj-field(obj, 'docsUrl')
+                    home = noc-hub.obj-field(obj, 'homepage')
+                    auth = noc-hub.obj-field(obj, 'author')
+                    lic = noc-hub.obj-field(obj, 'license')
+                    packs = packs - name - '|' - ver - '|' - source-name - '|' - cat - '|' - repo - '|' - desc - '|' - docs - '|' - durl - '|' - home - '|' - auth - '|' - lic - '\n'
+                }
+                beg = -1
+            }
+        }
+        i = noc-hub.add(i, 1)
+    }
+}
+
+; 取得源列表（$NOLANG_NOHUB_SOURCES 或默认）
+; sources
+; [noc-hub.sources](#noc-hub.sources)
+sources = () (sources str) {
+    e = env.get('NOLANG_NOHUB_SOURCES')
+    e: {
+        ok -> {
+            v = it.trim()
+            v.len-bytes() > 0 -> {
+                sources = noc-hub.split-sources(v)
+                sources.len-bytes() > 0 -> return
+            }
+        }
+
+        nil -> _
+
+        err -> _
+    }
+    f = env.get('NOLANG_NOHUB_SOURCES_FILE')
+    p = ''
+    f: {
+        ok -> p = it.trim()
+
+        nil -> _
+
+        err -> _
+    }
+    p.len-bytes() == 0 -> {
+        h = env.get('HOME')
+        h: {
+            ok -> p = it.trim() - '/no/sources.noml'
+
+            nil -> p = './no/sources.noml'
+
+            err -> p = './no/sources.noml'
+        }
+    }
+    fs.is-file(p) -> {
+        raw = fs.read-str(p)
+        raw: {
+            ok -> {
+                q = it.index('sources:')
+                q >= 0 -> {
+                    tail = nofmt.bslice(it, noc-hub.add(q, 8), it.len-bytes())
+                    lb = tail.index('[')
+                    rb = tail.index(']')
+                    lb >= 0 && rb >= 0 -> sources = noc-hub.split-sources(nofmt.bslice(tail, noc-hub.add(lb, 1), rb))
+                }
+            }
+
+            nil -> _
+
+            err -> _
+        }
+    }
+    sources.len-bytes() > 0 -> return
+    sources = HUB-DEFAULT-SOURCE
+}
+
+; 按逗号/换行切分源（返回 '|' 分隔）
+; s
+; out
+; [noc-hub.split-sources](#noc-hub.split-sources)
+split-sources = (s str) (out str) {
+    out = ''
+    beg = 0
+    i = 0
+    n = s.len-bytes()
+    (i <= n) {
+        i == n || nofmt.byte-at(s, i) == 44 || nofmt.byte-at(s, i) == 10 -> {
+            part = noc-hub.unquote(nofmt.bslice(s, beg, i))
+            eq = part.index('=')
+            eq > 0 -> part = noc-hub.unquote(nofmt.bslice(part, noc-hub.add(eq, 1), part.len-bytes()))
+            part.len-bytes() > 0 -> {
+                out.len-bytes() > 0 -> out = out - '|'
+                out = out - part
+            }
+            beg = noc-hub.add(i, 1)
+        }
+        i = noc-hub.add(i, 1)
+    }
+}
+
+; 加载全部源的包记录（返回 '<labels>\n<packs>'）
+; res
+; [noc-hub.load-all](#noc-hub.load-all)
+load-all = () (res str) {
+    res = ''
+    labels = ''
+    chunks = ''
+    srcs = noc-hub.sources()
+    ss []str = []
+    noc-hub.split-lines(ss, srcs)
+    i = 0
+    n = ss.len()
+    (i < n) {
+        e = ss[i]
+        src = ''
+        e: {
+            ok -> src = it
+
+            nil -> _
+
+            err -> _
+        }
+        src.len-bytes() > 0 -> {
+            label = src
+            eq = src.index('=')
+            eq > 0 -> label = noc-hub.unquote(nofmt.bslice(src, 0, eq))
+            ref = src
+            eq > 0 -> ref = noc-hub.unquote(nofmt.bslice(src, noc-hub.add(eq, 1), src.len-bytes()))
+            txt = noc-hub.fetch-index(ref)
+            txt.len-bytes() > 0 -> {
+                labels.len-bytes() > 0 -> labels = labels - ', '
+                labels = labels - label
+                chunks = chunks - noc-hub.parse-packages(txt, label)
+            }
+        }
+        i = noc-hub.add(i, 1)
+    }
+    res = labels - '\n' - chunks
+}
+
+; 按 '\n' 切分到容器
+; out
+; s
+; [noc-hub.split-lines](#noc-hub.split-lines)
+split-lines = (out []str, s str) {
+    beg = 0
+    i = 0
+    n = s.len-bytes()
+    (i <= n) {
+        i == n || nofmt.byte-at(s, i) == 10 -> {
+            out.push(nofmt.bslice(s, beg, i))
+            beg = noc-hub.add(i, 1)
+        }
+        i = noc-hub.add(i, 1)
+    }
+}
+
+; 取容器第 idx 项
+; items
+; idx
+; s
+; [noc-hub.at](#noc-hub.at)
+at = (items []str, idx i64) (s str) {
+    s = ''
+    idx < 0 -> return
+    idx >= items.len() -> return
+    e = items[idx]
+    e: {
+        ok -> s = it
+
+        nil -> _
+
+        err -> _
+    }
+}
+
+; 关键词包含（忽略大小写）
+; hay
+; needle
+; yes
+; [noc-hub.contains](#noc-hub.contains)
+contains = (hay str, needle str) (yes bool) {
+    yes = hay.to-lower().index(needle.to-lower()) >= 0
+}
+
+; 右補空格
+; s
+; width
+; r
+; [noc-hub.pad](#noc-hub.pad)
+pad = (s str, width i64) (r str) {
+    r = s
+    n = s.len-bytes()
+    i = n
+    (i < width) {
+        r = r - ' '
+        i = noc-hub.add(i, 1)
+    }
+}
+
+; 解析 search/docs 的 -source 与 -category
+; argv
+; cmd
+; source-sel
+; category
+; queries
+; [noc-hub.parse-args](#noc-hub.parse-args)
+parse-args = (argv []str, cmd str) (res str) {
+    source-sel = ''
+    category = ''
+    qs = ''
+    i = 2
+    n = argv.len()
+    (i < n) {
+        a = noc-hub.arg(argv, i)
+        a == '-source' || a == '--source' -> {
+            i = noc-hub.add(i, 1)
+            source-sel = noc-hub.arg(argv, i)
+        }
+        a.starts-with('-source=') -> source-sel = nofmt.bslice(a, 8, a.len-bytes())
+        a == '-category' || a == '--category' -> {
+            i = noc-hub.add(i, 1)
+            category = noc-hub.arg(argv, i)
+        }
+        a.starts-with('-category=') -> category = nofmt.bslice(a, 10, a.len-bytes())
+        ! a.starts-with('-') -> {
+            has-qs = qs.len-bytes() > 0
+            has-qs -> qs = qs - ' '
+            qs = qs - a
+        }
+        i = noc-hub.add(i, 1)
+    }
+    res = source-sel - '|' - category - '|' - qs
+}
+
+; search 命令
+; argv
+; code
+; [noc-hub.cmd-search](#noc-hub.cmd-search)
+cmd-search = (argv []str) (code i64) {
+    code = 0
+    p = noc-hub.parse-args(argv, 'search')
+    source-sel = noc-hub.field(p, 0)
+    category = noc-hub.field(p, 1)
+    query = noc-hub.field(p, 2)
+    all []str = []
+    loaded = noc-hub.load-all()
+    sep = loaded.index('\n')
+    label-list = nofmt.bslice(loaded, 0, sep)
+    noc-hub.split-lines(all, nofmt.bslice(loaded, noc-hub.add(sep, 1), loaded.len-bytes()))
+    hits []str = []
+    i = 0
+    n = all.len()
+    (i < n) {
+        row = noc-hub.at(all, i)
+        name = noc-hub.field(row, 0)
+        src = noc-hub.field(row, 2)
+        cat = noc-hub.field(row, 3)
+        desc = noc-hub.field(row, 5)
+        ok-src = source-sel.len-bytes() == 0 || noc-hub.contains(src, source-sel)
+        ok-cat = category.len-bytes() == 0 || noc-hub.contains(cat, category)
+        ok-q = query.len-bytes() == 0 || noc-hub.contains(name, query) || noc-hub.contains(desc, query) || noc-hub.contains(cat, query)
+        ok-src && ok-cat && ok-q -> hits.push(row)
+        i = noc-hub.add(i, 1)
+    }
+    hits.len() == 0 -> {
+        print('No matching packages.')
+        return
+    }
+    print(noc-hub.pad('NAME', 20) - noc-hub.pad('VERSION', 14) - noc-hub.pad('SOURCE', 14) - noc-hub.pad('CATEGORY', 18) - noc-hub.pad('REPOSITORY', 36) - 'DESCRIPTION')
+    j = 0
+    hn = hits.len()
+    (j < hn) {
+        row = noc-hub.at(hits, j)
+        name = noc-hub.field(row, 0)
+        ver = noc-hub.field(row, 1)
+        src = noc-hub.field(row, 2)
+        cat = noc-hub.field(row, 3)
+        repo = noc-hub.field(row, 4)
+        desc = noc-hub.field(row, 5)
+        desc.len-bytes() > 72 -> desc = nofmt.bslice(desc, 0, 69) - '...'
+        print(noc-hub.pad(name, 20) - noc-hub.pad(ver, 14) - noc-hub.pad(src, 14) - noc-hub.pad(cat, 18) - noc-hub.pad(repo, 36) - desc)
+        j = noc-hub.add(j, 1)
+    }
+    print('')
+    print(hn.to-str() - ' package(s) from ' - label-list.replace-str('|', ', '))
+}
+
+; 解析文档 URL：docs-url -> docs -> homepage -> repository
+; row
+; url
+; [noc-hub.docs-url](#noc-hub.docs-url)
+docs-url = (row str) (url str) {
+    url = noc-hub.field(row, 7)
+    url.len-bytes() == 0 -> url = noc-hub.field(row, 6)
+    url.len-bytes() == 0 -> url = noc-hub.field(row, 8)
+    url.len-bytes() == 0 -> {
+        repo = noc-hub.field(row, 4)
+        repo.starts-with('git@') && repo.index(':') > 0 -> {
+            p = repo.index(':')
+            host = nofmt.bslice(repo, 4, p)
+            tail = nofmt.bslice(repo, noc-hub.add(p, 1), repo.len-bytes())
+            tail.ends-with('.git') -> tail = nofmt.bslice(tail, 0, noc-hub.sub(tail.len-bytes(), 4))
+            url = 'https://' - host - '/' - tail
+        }
+        ! repo.starts-with('git@') -> url = repo
+    }
+}
+
+; docs 命令
+; argv
+; code
+; [noc-hub.cmd-docs](#noc-hub.cmd-docs)
+cmd-docs = (argv []str) (code i64) {
+    code = 0
+    p = noc-hub.parse-args(argv, 'docs')
+    source-sel = noc-hub.field(p, 0)
+    name = noc-hub.field(p, 2)
+    name.len-bytes() == 0 -> {
+        print('Usage: no docs [-source <name>] <pkg>')
+        code = 2
+        return
+    }
+    all []str = []
+    loaded = noc-hub.load-all()
+    sep = loaded.index('\n')
+    noc-hub.split-lines(all, nofmt.bslice(loaded, noc-hub.add(sep, 1), loaded.len-bytes()))
+    i = 0
+    n = all.len()
+    (i < n) {
+        row = noc-hub.at(all, i)
+        nm = noc-hub.field(row, 0)
+        src = noc-hub.field(row, 2)
+        ok-src = source-sel.len-bytes() == 0 || noc-hub.contains(src, source-sel)
+        ok-src && nm.to-lower() == name.to-lower() -> {
+            url = noc-hub.docs-url(row)
+            url.len-bytes() == 0 -> {
+                eprint('no docs: ' - name - ' has no documentation URL')
+                code = 1
+                return
+            }
+            print(url)
+            return
+        }
+        i = noc-hub.add(i, 1)
+    }
+    eprint('no docs: package ' - noc-hub.arg(argv, 2) - ' not found (try `no search ' - noc-hub.arg(argv, 2) - '`)')
+    code = 1
+}
+
+; info <pkg> 命令（registry 形态）
+; argv
+; code
+; [noc-hub.cmd-info-pkg](#noc-hub.cmd-info-pkg)
+cmd-info-pkg = (argv []str) (code i64) {
+    code = 0
+    p = noc-hub.parse-args(argv, 'info')
+    source-sel = noc-hub.field(p, 0)
+    name = noc-hub.field(p, 2)
+    name.len-bytes() == 0 -> {
+        print('Usage: no info [-source <name>] <pkg>')
+        code = 2
+        return
+    }
+    all []str = []
+    loaded = noc-hub.load-all()
+    sep = loaded.index('\n')
+    noc-hub.split-lines(all, nofmt.bslice(loaded, noc-hub.add(sep, 1), loaded.len-bytes()))
+    i = 0
+    n = all.len()
+    (i < n) {
+        row = noc-hub.at(all, i)
+        nm = noc-hub.field(row, 0)
+        src = noc-hub.field(row, 2)
+        ok-src = source-sel.len-bytes() == 0 || noc-hub.contains(src, source-sel)
+        ok-src && nm.to-lower() == name.to-lower() -> {
+            print('name:        ' - nm)
+            print('source:      ' - src)
+            print('version:     ' - noc-hub.field(row, 1))
+            print('description: ' - noc-hub.field(row, 5))
+            cat = noc-hub.field(row, 3)
+            cat.len-bytes() > 0 -> print('category:    ' - cat)
+            lic = noc-hub.field(row, 10)
+            lic.len-bytes() > 0 -> print('license:     ' - lic)
+            auth = noc-hub.field(row, 9)
+            auth.len-bytes() > 0 -> print('author:      ' - auth)
+            repo = noc-hub.field(row, 4)
+            repo.len-bytes() > 0 -> print('repository:  ' - repo)
+            home = noc-hub.field(row, 8)
+            home.len-bytes() > 0 -> print('homepage:    ' - home)
+            durl = noc-hub.docs-url(row)
+            durl.len-bytes() > 0 -> print('docs:        ' - durl)
+            return
+        }
+        i = noc-hub.add(i, 1)
+    }
+    eprint('no info: package ' - noc-hub.arg(argv, 2) - ' not found (try `no search ' - noc-hub.arg(argv, 2) - '`)')
+    code = 1
+}
+
+; 統一入口
+; argv
+; cmd
+; code
+; [noc-hub.run](#noc-hub.run)
+run = (argv []str, cmd str) (code i64) {
+    code = 0
+    cmd == 'search' -> code = noc-hub.cmd-search(argv)
+    cmd == 'docs' -> code = noc-hub.cmd-docs(argv)
+    cmd == 'info' -> code = noc-hub.cmd-info-pkg(argv)
+}

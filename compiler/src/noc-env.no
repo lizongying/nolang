@@ -1,0 +1,975 @@
+; noc-env — `no version` / `no env` / `no info` / `no cache` 的 compiler 实现
+;
+; 與 Go 版 src/cmd/no/main.go + src/envconfig/envconfig.go + src/cmd/no/cache.go 對齊。
+; 單 out 參數、無全域可變狀態，供 drv.dispatch 呼叫。
+
+# compiler/src/nofmt
+
+NOC-VERSION-STR = 'v0.0.1-m0'
+ENV-CONFIG-VAR = 'NOENV'
+
+GENERAL-ENV = [
+    'NOLANG_SRC',
+    'NOLANG_STD_SRC',
+    'NOLANG_LINK_LIBS',
+    'NOLANG_OPT_LEVEL',
+    'NOLANG_KEEP_IR',
+    'NOLANG_MIR_KEEP_IR',
+    'NOLANG_LEAK_DETECT',
+    'NOLANG_OPTION_PAYLOAD_INLINE_THRESHOLD',
+    'NOLANG_MIR',
+    'NOLANG_MIR_OPT',
+    'NOLANG_MIR_OPT_STATS',
+    'NOLANG_MIR_OPT_VERIFY',
+    'NOLANG_MIR_TIER',
+    'NOLANG_MIR_PREFLIGHT',
+    'NOLANG_COMPTIME',
+    'NOLANG_CORO',
+    'NOLANG_ASYNC_GROUP',
+    'NOLANG_ASYNC_GO',
+    'NOLANG_TY_STRICT',
+    'NOLANG_FIELD_PTR',
+    'NOLANG_LLVM_CAPI',
+    'NOLANG_MIRRORS',
+    'NOLANG_AST_CACHE_DIR',
+    'NOLANG_AST_CACHE_OFF',
+    'NOLANG_AST_CACHE_MAX',
+    'NOLANG_AST_CACHE_VERIFY',
+    'NOLANG_REUSE_STD_AST',
+    'NOLANG_LSP_PPROF',
+    'NOLANG_LANG',
+    'NOLANG_NOHUB_SOURCES',
+    'NOLANG_NOHUB_SOURCES_FILE',
+]
+
+DEBUG-ENV = [
+    'NOLANG_DEBUG_SELF',
+    'NOLANG_DEBUG_IT',
+    'NOLANG_DEBUG_IDX',
+    'NOLANG_DEBUG_ALIAS',
+    'NOLANG_DEBUG_DEVIRT',
+    'NOLANG_DEBUG_RC_STACK',
+    'NOLANG_MIR_DEBUG',
+    'NOLANG_MIR_DEBUG_CSTR',
+    'NOLANG_MIR_DEBUG_UNDEF',
+    'NOLANG_MIR_DUMP_BAD',
+    'NOLANG_MIR_DUMP_HIR',
+    'NOLANG_MIR_DUMP_MIR',
+    'NOLANG_MIR_DUMP_LL',
+    'NOLANG_MIR_NO_DF_GATE',
+    'NOLANG_MIR_NO_DESC_GATE',
+    'NOLANG_MIR_SPAWN_GRAPH',
+    'NOLANG_MIR_SPAWN_ARG_MOVE',
+    'NOLANG_MIR_MAY_MOVED',
+    'NOLANG_MIR_DUP_DROP',
+    'NOLANG_MIR_DUP_DROP_GATE',
+    'NOLANG_AUDIT_AST_WRITES',
+    'NOLANG_AUDIT_AST_WRITES_VERBOSE',
+    'NOLANG_THIR_SHADOW',
+    'NOLANG_UNION_DEBUG',
+    'NOLANG_DBG_SHADOW',
+    'NOLANG_FMTDBG',
+    'NOLANG_FIXDBG',
+    'NOLANG_LV_INDEX',
+    'NOLANG_LV_FIELD',
+    'NOLANG_LV_RECV',
+    'NOLANG_FMT_AB_FILE',
+    'NOLANG_KEEP_WASM_RAW_SCRATCH',
+    'NOLANG_ASYNC_GROUP_CORPUS',
+    'NOLANG_CENSUS_PATHS',
+    'NOLANG_CENSUS_TRACES',
+]
+
+; 字串相加（避免 ?i64）
+; a
+; b
+; r
+; [noc-env.add](#noc-env.add)
+add = (a i64, b i64) (r i64) {
+    o = a + b
+    o: {
+        ok -> r = it
+
+        nil -> r = a
+
+        err -> r = a
+    }
+}
+
+; 整數減法
+; a
+; b
+; r
+; [noc-env.sub](#noc-env.sub)
+sub = (a i64, b i64) (r i64) {
+    o = a - b
+    o: {
+        ok -> r = it
+
+        nil -> r = a
+
+        err -> r = a
+    }
+}
+
+; 取得 argv 的第 idx 項；不存在回 ''
+; argv
+; idx
+; s
+; [noc-env.arg](#noc-env.arg)
+arg = (argv []str, idx i64) (s str) {
+    s = ''
+    idx < 0 -> return
+    idx >= argv.len() -> return
+    e = argv[idx]
+    e: {
+        ok -> s = it
+
+        nil -> _
+
+        err -> _
+    }
+}
+
+; 環境變數值（優先順序：process env → config file）
+; name
+; cfg-lines
+; v
+; [noc-env.lookup](#noc-env.lookup)
+lookup = (name str, cfg-lines []str) (v str) {
+    v = ''
+    e = env.get(name)
+    e: {
+        ok -> {
+            v = it
+            return
+        }
+
+        nil -> _
+
+        err -> _
+    }
+    i = 0
+    n = cfg-lines.len()
+    (i < n) {
+        ln = ''
+        le = cfg-lines[i]
+        le: {
+            ok -> ln = it
+
+            nil -> _
+
+            err -> _
+        }
+        p = ln.index('=')
+        p > 0 -> {
+            k = nofmt.bslice(ln, 0, p)
+            k.trim() == name -> {
+                val = nofmt.bslice(ln, noc-env.add(p, 1), ln.len-bytes()).trim()
+                v = noc-env.unquote(val)
+                return
+            }
+        }
+        i = noc-env.add(i, 1)
+    }
+}
+
+; 去掉配置值的成對引號
+; s
+; r
+; [noc-env.unquote](#noc-env.unquote)
+unquote = (s str) (r str) {
+    r = s
+    n = s.len-bytes()
+    n < 2 -> return
+    f = nofmt.byte-at(s, 0)
+    l = nofmt.byte-at(s, noc-env.sub(n, 1))
+    (f == 39 || f == 34) && f == l -> r = nofmt.bslice(s, 1, noc-env.sub(n, 1))
+}
+
+; 是否已定義知名環境變數
+; name
+; yes
+; [noc-env.known](#noc-env.known)
+known = (name str) (yes bool) {
+    yes = noc-env.in-list(GENERAL-ENV, name) || noc-env.in-list(DEBUG-ENV, name)
+}
+
+; 線性查找
+; names
+; key
+; yes
+; [noc-env.in-list](#noc-env.in-list)
+in-list = (names []str, key str) (yes bool) {
+    yes = false
+    i = 0
+    n = names.len()
+    (i < n) {
+        e = names[i]
+        v = ''
+        e: {
+            ok -> v = it
+
+            nil -> _
+
+            err -> _
+        }
+        v == key -> {
+            yes = true
+            return
+        }
+        i = noc-env.add(i, 1)
+    }
+}
+
+; 配置文件路徑
+; path
+; [noc-env.config-path](#noc-env.config-path)
+config-path = () (path str) {
+    p = env.get(ENV-CONFIG-VAR)
+    p: {
+        ok -> {
+            v = it.trim()
+            v.len-bytes() > 0 -> {
+                path = v
+                return
+            }
+        }
+
+        nil -> _
+
+        err -> _
+    }
+    home = env.get('HOME')
+    home: {
+        ok -> path = it.trim() - '/no/env'
+
+        nil -> path = './no/env'
+
+        err -> path = './no/env'
+    }
+}
+
+; 讀取配置文件行
+; lines
+; [noc-env.read-config](#noc-env.read-config)
+read-config = (lines []str) {
+    path = noc-env.config-path()
+    fs.exists(path) -> {
+        raw = fs.read-str(path)
+        raw: {
+            ok -> {
+                ls = nofmt.split-lines(it)
+                i = 0
+                n = ls.len()
+                (i < n) {
+                    e = ls[i]
+                    line = ''
+                    e: {
+                        ok -> line = it
+
+                        nil -> _
+
+                        err -> _
+                    }
+                    line.len-bytes() > 0 -> lines.push(line)
+                    i = noc-env.add(i, 1)
+                }
+            }
+
+            nil -> _
+
+            err -> _
+        }
+    }
+}
+
+; 寫回配置文件
+; lines
+; ok
+; [noc-env.write-config](#noc-env.write-config)
+write-config = (lines []str) (ok bool) {
+    ok = false
+    path = noc-env.config-path()
+    pos = path.rindex('/')
+    pos > 0 -> {
+        dir = nofmt.bslice(path, 0, pos)
+        ! fs.is-dir(dir) -> os.mkdir(dir, 493)
+    }
+    content = ''
+    i = 0
+    n = lines.len()
+    (i < n) {
+        e = lines[i]
+        line = ''
+        e: {
+            ok -> line = it
+
+            nil -> _
+
+            err -> _
+        }
+        content = content - line - '\n'
+        i = noc-env.add(i, 1)
+    }
+    r = fs.write-str(path, content)
+    r: {
+        nil -> ok = true
+
+        err -> _
+    }
+}
+
+; 更新配置文件中的某個 key（val 為空字串時刪除）
+; key
+; val
+; remove-mode
+; code
+; [noc-env.set-config](#noc-env.set-config)
+set-config = (key str, val str, remove-mode bool) (code i64) {
+    code = 0
+    lines []str = []
+    noc-env.read-config(lines)
+    out []str = []
+    found = false
+    i = 0
+    n = lines.len()
+    (i < n) {
+        e = lines[i]
+        ln = ''
+        e: {
+            ok -> ln = it
+
+            nil -> _
+
+            err -> _
+        }
+        t = ln.trim()
+        p = t.index('=')
+        hit = false
+        p > 0 -> {
+            k = nofmt.bslice(t, 0, p).trim()
+            hit = k == key
+        }
+        hit -> {
+            found = true
+            ! remove-mode -> out.push(key - '=' - val)
+        }
+        ! hit -> out.push(ln)
+        i = noc-env.add(i, 1)
+    }
+    ! found && ! remove-mode -> out.push(key - '=' - val)
+    noc-env.write-config(out) -> {
+        remove-mode -> {
+            r = env.unset(key)
+        }
+        ! remove-mode -> {
+            r = env.set(key, val)
+        }
+    }
+    code = 0
+}
+
+; 打印 env help
+; [noc-env.env-help](#noc-env.env-help)
+env-help = () {
+    print('Usage:')
+    print('  no env                    print all variables and their values')
+    print('  no env KEY                print the value of one variable')
+    print('  no env -w KEY=VALUE       write a value to ~/no/env')
+    print('  no env -u KEY             remove a value from ~/no/env')
+    print('  no env -l                 list all known variable names')
+    print('  Config file: ~/no/env ($NOENV overrides)')
+}
+
+; 打印一組環境變數
+; label
+; names
+; cfg-lines
+; [noc-env.print-group](#noc-env.print-group)
+print-group = (label str, names []str, cfg-lines []str) {
+    print('# --- ' - label - ' ---')
+    i = 0
+    n = names.len()
+    (i < n) {
+        e = names[i]
+        name = ''
+        e: {
+            ok -> name = it
+
+            nil -> _
+
+            err -> _
+        }
+        val = noc-env.lookup(name, cfg-lines)
+        from = ''
+        oe = env.get(name)
+        oe: {
+            ok -> from = 'environment'
+
+            nil -> _
+
+            err -> _
+        }
+        from == '' && val.len-bytes() > 0 -> from = 'config file'
+        from.len-bytes() > 0 -> {
+            origin = from
+            from == 'config file' -> origin = 'config file'
+            print('# from ' - origin)
+        }
+        print(name - '=' - val)
+        i = noc-env.add(i, 1)
+    }
+    print('')
+}
+
+; env 命令
+; argv
+; r
+; [noc-env.cmd-env](#noc-env.cmd-env)
+cmd-env = (argv []str) (code i64) {
+    code = 0
+    mode = 'print'
+    keys []str = []
+    i = 2
+    n = argv.len()
+    (i < n) {
+        a = noc-env.arg(argv, i)
+        known-flag = a == '-w' || a == '--write' || a == '-u' || a == '--unset' || a == '-l' || a == '--list' || a == '-h' || a == '--help'
+        is-flag = a.starts-with('-')
+        is-flag && ! known-flag -> {
+            eprint('no env: unknown flag "' - a - '"')
+            code = 2
+            return
+        }
+        is-flag -> {
+            a == '-w' || a == '--write' -> {
+                mode = 'write'
+                keys = []
+            }
+            a == '-u' || a == '--unset' -> {
+                mode = 'unset'
+                keys = []
+            }
+            a == '-l' || a == '--list' -> {
+                mode = 'list'
+                keys = []
+            }
+            a == '-h' || a == '--help' -> {
+                noc-env.env-help()
+                return
+            }
+        }
+        ! is-flag -> {
+            mode == 'print' -> mode = 'query'
+            keys.push(a)
+        }
+        i = noc-env.add(i, 1)
+    }
+
+    mode == 'list' -> {
+        all []str = []
+        j = 0
+        gn = GENERAL-ENV.len()
+        (j < gn) {
+            e = GENERAL-ENV[j]
+            v = ''
+            e: {
+                ok -> v = it
+
+                nil -> _
+
+                err -> _
+            }
+            all.push(v)
+            j = noc-env.add(j, 1)
+        }
+        j = 0
+        dn = DEBUG-ENV.len()
+        (j < dn) {
+            e = DEBUG-ENV[j]
+            v = ''
+            e: {
+                ok -> v = it
+
+                nil -> _
+
+                err -> _
+            }
+            all.push(v)
+            j = noc-env.add(j, 1)
+        }
+        sorted = noc-env.sort-lines(all)
+        j = 0
+        an = sorted.len()
+        (j < an) {
+            e = sorted[j]
+            v = ''
+            e: {
+                ok -> v = it
+
+                nil -> _
+
+                err -> _
+            }
+            print(v)
+            j = noc-env.add(j, 1)
+        }
+        return
+    }
+
+    cfg []str = []
+    noc-env.read-config(cfg)
+
+    mode == 'write' -> {
+        keys.len() == 0 -> {
+            eprint('no env -w requires KEY=VALUE')
+            code = 2
+            return
+        }
+        j = 0
+        kn = keys.len()
+        (j < kn) {
+            e = keys[j]
+            spec = ''
+            e: {
+                ok -> spec = it
+
+                nil -> _
+
+                err -> _
+            }
+            eq = spec.index('=')
+            eq <= 0 -> {
+                eprint('no env: expected KEY=VALUE, got "' - spec - '"')
+                code = 2
+                return
+            }
+            k = nofmt.bslice(spec, 0, eq)
+            v = nofmt.bslice(spec, noc-env.add(eq, 1), spec.len-bytes())
+            ! noc-env.known(k) -> {
+                eprint('no env: unknown variable "' - k - '" (run `no env` to list known variables)')
+                code = 1
+                return
+            }
+            code = noc-env.set-config(k, v, false)
+            j = noc-env.add(j, 1)
+        }
+        return
+    }
+
+    mode == 'unset' -> {
+        keys.len() == 0 -> {
+            eprint('no env -u requires KEY')
+            code = 2
+            return
+        }
+        j = 0
+        kn = keys.len()
+        (j < kn) {
+            e = keys[j]
+            k = ''
+            e: {
+                ok -> k = it
+
+                nil -> _
+
+                err -> _
+            }
+            ! noc-env.known(k) -> {
+                eprint('no env: unknown variable "' - k - '" (run `no env` to list known variables)')
+                code = 1
+                return
+            }
+            code = noc-env.set-config(k, '', true)
+            j = noc-env.add(j, 1)
+        }
+        return
+    }
+
+    mode == 'query' -> {
+        keys.len() != 1 -> {
+            eprint('no env KEY takes exactly one variable name')
+            code = 2
+            return
+        }
+        e = keys[0]
+        k = ''
+        e: {
+            ok -> k = it
+
+            nil -> _
+
+            err -> _
+        }
+        ! noc-env.known(k) -> {
+            eprint('no env: unknown variable "' - k - '"')
+            code = 1
+            return
+        }
+        print(noc-env.lookup(k, cfg))
+        return
+    }
+
+    noc-env.print-group('general', GENERAL-ENV, cfg)
+    noc-env.print-group('debug (internal switches)', DEBUG-ENV, cfg)
+}
+
+; version 命令
+; code
+; [noc-env.cmd-version](#noc-env.cmd-version)
+cmd-version = () (code i64) {
+    code = 0
+    print('noc ' - NOC-VERSION-STR)
+}
+
+; info 命令（本地環境）
+; code
+; [noc-env.cmd-info](#noc-env.cmd-info)
+cmd-info = () (code i64) {
+    code = 0
+    width = 13
+    print(noc-env.info-label('version:', width) - NOC-VERSION-STR)
+    exe = os.exe-path()
+    exe.len-bytes() > 0 -> print(noc-env.info-label('binary:', width) - exe)
+    std-dir = env.get('NOLANG_STD_SRC')
+    std-dir: {
+        ok -> {
+            print(noc-env.info-label('std source:', width) - it)
+            print('  ' - noc-env.info-label('resolved:', noc-env.sub(width, 2)) - 'via env ($NOLANG_STD_SRC)')
+        }
+
+        nil -> {
+            print(noc-env.info-label('std source:', width) - 'embedded')
+            print('  ' - noc-env.info-label('resolved:', noc-env.sub(width, 2)) - 'via binary')
+        }
+
+        err -> print(noc-env.info-label('std source:', width) - 'embedded')
+    }
+    src-dir = env.get('NOLANG_SRC')
+    src-dir: {
+        ok -> {
+            print(noc-env.info-label('source:', width) - it)
+            print('  ' - noc-env.info-label('resolved:', noc-env.sub(width, 2)) - 'via env ($NOLANG_SRC)')
+        }
+
+        nil -> print(noc-env.info-label('source:', width) - '(default)')
+
+        err -> print(noc-env.info-label('source:', width) - '(default)')
+    }
+    sv = env.get('NOLANG_STD_SRC')
+    sv: {
+        ok -> print('$NOLANG_STD_SRC: ' - it)
+
+        nil -> print('$NOLANG_STD_SRC: (not set)')
+
+        err -> print('$NOLANG_STD_SRC: (not set)')
+    }
+    rv = env.get('NOLANG_SRC')
+    rv: {
+        ok -> print('$NOLANG_SRC:  ' - it)
+
+        nil -> print('$NOLANG_SRC:  (not set)')
+
+        err -> print('$NOLANG_SRC:  (not set)')
+    }
+    print(noc-env.info-label('workdir:', width) - os.get-wd())
+    print(noc-env.info-label('std modules:', width) - noc-env.std-module-count().to-str())
+}
+
+; 字串陣列排序（選擇排序，重建陣列避免 []str 下標寫）
+; items
+; r
+; [noc-env.sort-lines](#noc-env.sort-lines)
+sort-lines = (items []str) (r []str) {
+    r = []
+    n = items.len()
+    i = 0
+    (i < n) {
+        e = items[i]
+        v = ''
+        e: {
+            ok -> v = it
+
+            nil -> _
+
+            err -> _
+        }
+        nr []str = []
+        inserted = false
+        j = 0
+        m = r.len()
+        (j < m) {
+            ej = r[j]
+            w = ''
+            ej: {
+                ok -> w = it
+
+                nil -> _
+
+                err -> _
+            }
+            ! inserted && noc-env.str-gt(w, v) -> {
+                nr.push(v)
+                inserted = true
+            }
+            nr.push(w)
+            j = noc-env.add(j, 1)
+        }
+        ! inserted -> nr.push(v)
+        r = nr
+        i = noc-env.add(i, 1)
+    }
+}
+
+; 字典序大於（逐位元組）
+; a
+; b
+; gt
+; [noc-env.str-gt](#noc-env.str-gt)
+str-gt = (a str, b str) (gt bool) {
+    gt = false
+    na = a.len-bytes()
+    nb = b.len-bytes()
+    lim = na
+    lim > nb -> lim = nb
+    i = 0
+    (i < lim) {
+        ca = nofmt.byte-at(a, i)
+        cb = nofmt.byte-at(b, i)
+        ca > cb -> {
+            gt = true
+            return
+        }
+        ca < cb -> return
+        i = noc-env.add(i, 1)
+    }
+    gt = na > nb
+}
+
+; 右補空格對齊
+; text
+; width
+; r
+; [noc-env.info-label](#noc-env.info-label)
+info-label = (text str, width i64) (r str) {
+    r = text
+    n = text.len-bytes()
+    i = n
+    (i < width) {
+        r = r - ' '
+        i = noc-env.add(i, 1)
+    }
+}
+
+; 計算 std 模組數
+; n
+; [noc-env.std-module-count](#noc-env.std-module-count)
+std-module-count = () (n i64) {
+    n = 0
+    d = env.get('NOLANG_STD_SRC')
+    d: {
+        ok -> {
+            dir = it
+            n = noc-env.count-no(dir)
+            return
+        }
+
+        nil -> _
+
+        err -> _
+    }
+    cwd = os.get-wd()
+    cand = cwd - '/src/std'
+    fs.is-dir(cand) -> n = noc-env.count-no(cand)
+}
+
+; 統計目錄內 .no 檔案數
+; dir
+; n
+; [noc-env.count-no](#noc-env.count-no)
+count-no = (dir str) (n i64) {
+    n = 0
+    dp = fs.open-dir(dir)
+    dp == 0 -> return
+    more = true
+    (more) {
+        ent = fs.read-dir(dp)
+        ent: {
+            ok -> {
+                nm = it
+                nm.ends-with('.no') -> n = noc-env.add(n, 1)
+            }
+
+            nil -> more = false
+
+            err -> more = false
+        }
+    }
+    fs.close-dir(dp)
+}
+
+; cache 命令
+; argv
+; code
+; [noc-env.cmd-cache](#noc-env.cmd-cache)
+cmd-cache = (argv []str) (code i64) {
+    code = 0
+    sub = noc-env.arg(argv, 2)
+    sub == '' -> sub = 'help'
+    sub == 'stat' -> {
+        off = env.get('NOLANG_AST_CACHE_OFF')
+        off: {
+            ok -> {
+                v = it.trim()
+                v == '1' -> {
+                    print('AST cache: disabled (NOLANG_AST_CACHE_OFF is set)')
+                    return
+                }
+            }
+
+            nil -> _
+
+            err -> _
+        }
+        dir = noc-env.cache-dir()
+        entries = 0
+        bytes = 0
+        dp = fs.open-dir(dir)
+        dp != 0 -> {
+            more = true
+            (more) {
+                e = fs.read-dir(dp)
+                e: {
+                    ok -> {
+                        nm = it
+                        nm != '.' && nm != '..' -> {
+                            full = dir - '/' - nm
+                            sz = fs.stat-size(full)
+                            sz: {
+                                ok -> {
+                                    entries = noc-env.add(entries, 1)
+                                    bytes = noc-env.add(bytes, it)
+                                }
+
+                                nil -> _
+
+                                err -> _
+                            }
+                        }
+                    }
+
+                    nil -> more = false
+
+                    err -> more = false
+                }
+            }
+            fs.close-dir(dp)
+        }
+        print('AST cache directory: ' - dir)
+        print('Entries: ' - entries.to-str())
+        print('Total size: ' - bytes.to-str() - ' bytes')
+        print('Parser ASTVersion: 2026-12-11.1')
+        return
+    }
+    sub == 'clear' -> {
+        dir = noc-env.cache-dir()
+        removed = 0
+        dp = fs.open-dir(dir)
+        dp != 0 -> {
+            names []str = []
+            more = true
+            (more) {
+                e = fs.read-dir(dp)
+                e: {
+                    ok -> names.push(it)
+
+                    nil -> more = false
+
+                    err -> more = false
+                }
+            }
+            fs.close-dir(dp)
+            i = 0
+            nn = names.len()
+            (i < nn) {
+                e = names[i]
+                nm = ''
+                e: {
+                    ok -> nm = it
+
+                    nil -> _
+
+                    err -> _
+                }
+                full = dir - '/' - nm
+                fs.is-file(full) -> {
+                    fs.remove(full) -> removed = noc-env.add(removed, 1)
+                }
+                i = noc-env.add(i, 1)
+            }
+        }
+        print('Removed ' - removed.to-str() - ' cache entries.')
+        return
+    }
+    print('Usage: no cache <stat|clear>')
+    print('  stat   show cache location, entry count, size and ASTVersion')
+    print('  clear  remove all cached AST blobs (escape hatch for suspected stale entries)')
+    print('Env: NOLANG_AST_CACHE_OFF=1 disables the cache; NOLANG_AST_CACHE_DIR overrides the directory.')
+    print('Note: entries are versioned — bumping ASTVersion invalidates them automatically.')
+}
+
+; 快取目錄
+; dir
+; [noc-env.cache-dir](#noc-env.cache-dir)
+cache-dir = () (dir str) {
+    d = env.get('NOLANG_AST_CACHE_DIR')
+    d: {
+        ok -> {
+            v = it.trim()
+            v.len-bytes() > 0 -> {
+                dir = v
+                return
+            }
+        }
+
+        nil -> _
+
+        err -> _
+    }
+    x = env.get('XDG_CACHE_HOME')
+    x: {
+        ok -> {
+            v = it.trim()
+            v.len-bytes() > 0 -> {
+                dir = v - '/nolang/ast'
+                return
+            }
+        }
+
+        nil -> _
+
+        err -> _
+    }
+    h = env.get('HOME')
+    h: {
+        ok -> dir = it.trim() - '/.cache/nolang/ast'
+
+        nil -> dir = './.cache/nolang/ast'
+
+        err -> dir = './.cache/nolang/ast'
+    }
+}
+
+; 統一入口
+; argv
+; cmd
+; code
+; [noc-env.run](#noc-env.run)
+run = (argv []str, cmd str) (code i64) {
+    code = 0
+    cmd == 'version' -> code = noc-env.cmd-version()
+    cmd == 'env' -> code = noc-env.cmd-env(argv)
+    cmd == 'info' -> code = noc-env.cmd-info()
+    cmd == 'cache' -> code = noc-env.cmd-cache(argv)
+}

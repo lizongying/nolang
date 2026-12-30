@@ -1,0 +1,403 @@
+; test-std/src/http-proxy.no — std/http 代理自動識別測試
+;
+; 執行：no test test-std/src/http-proxy.no
+;
+; 覆蓋：
+;   proxy.env-first / env-proxy-url / parse-env-proxy / percent-decode /
+;   should-bypass / no-proxy-entry-match / ipv4-cidr-match / env-config
+;   http.http-proxy-for / http-proxy-unpack / http-proxy-auth-line /
+;   http-request-target / open-connection
+;   端到端：HTTP 代理轉發（絕對 URI + Basic 認證）、NO_PROXY 直連、
+;   HTTPS CONNECT 隧道（Basic 認證 + 隧道內 TLS 握手，認證不外洩）、
+;   do-req / download / download-to-file / upload-put 走代理
+;
+; 測試策略：與 test-std/src/proxy.no 相同，用 fork 假代理 / 假 TLS 伺服器，
+; 由子行程將收到的請求落盤，父行程讀回斷言。
+
+# test/runner
+
+; 環境變數復原（避免跨測試污染）
+clear-proxy-env = () {
+    _ = os.set-env('HTTP_PROXY', '')
+    _ = os.set-env('http_proxy', '')
+    _ = os.set-env('HTTPS_PROXY', '')
+    _ = os.set-env('https_proxy', '')
+    _ = os.set-env('NO_PROXY', '')
+    _ = os.set-env('no_proxy', '')
+}
+
+; 把子行程收到的 req 位元組落到檔案
+save-req = (path str, buf str, n i64) {
+    out []byte
+    i <- [0..n): {
+        cb = buf.byte(i)
+        cb: {
+            ok -> out.push(it)
+
+            -> _
+        }
+    }
+    fs.write-file(path, out)
+}
+
+read-req = (path str) (s str) {
+    b = fs.read-file(path)
+    s = b.to-str()
+}
+
+; 子行程：HTTP 假代理（讀一次請求 → 落盤 → 回固定 200）
+http-proxy-child = (lf fd, path str, body str) {
+    af = net.net-accept(lf)
+    af < 0 -> return
+    net.net-set-recv-timeout(af, 3000)
+    buf str = with-len(4096)
+    n = net.net-recv(af, buf, 4096)
+    n > 0 -> save-req(path, buf, n)
+    reply = 'HTTP/1.1 200 OK' - '\r\n'
+    reply = reply - 'Connection: close' - '\r\n'
+    reply = reply - 'Content-Length: ' - body.len-bytes().to-str() - '\r\n'
+    reply = reply - '\r\n' - body
+    _ = net.net-send(af, reply, reply.len-bytes())
+    fs.close(af)
+}
+
+; 子行程：HTTPS 假代理（CONNECT → 200 → 在同一 fd 上做 TLS 伺服器握手 → 回 HTTP 200）
+https-tunnel-child = (lf fd, connect-path str, inner-path str) {
+    af = net.net-accept(lf)
+    af < 0 -> return
+    net.net-set-recv-timeout(af, 5000)
+    buf str = with-len(4096)
+    n = net.net-recv(af, buf, 4096)
+    n > 0 -> save-req(connect-path, buf, n)
+
+    reply = 'HTTP/1.1 200 Connection Established' - '\r\n' - '\r\n'
+    _ = net.net-send(af, reply, reply.len-bytes())
+
+    sc-opt = tls.server-init(af)
+    sc-opt: {
+        ok -> {
+            sc = it
+            ok2 = sc.handshake()
+            ok2 -> {
+                tbuf str = with-len(16640)
+                tn = sc.recv(tbuf, 16640)
+                tn > 0 -> save-req(inner-path, tbuf, tn)
+                body = 'TUNL'
+                tresp = 'HTTP/1.1 200 OK' - '\r\n'
+                tresp = tresp - 'Connection: close' - '\r\n'
+                tresp = tresp - 'Content-Length: 4' - '\r\n'
+                tresp = tresp - '\r\n' - body
+                _ = sc.send(tresp)
+            }
+            sc.close()
+        }
+
+        -> fs.close(af)
+    }
+}
+
+; 1. 環境變數讀取與代理 URL 解析
+...
+
+t-env-parse = () {
+    clear-proxy-env()
+    _ = os.set-env('HTTP_PROXY', 'http://alice:s3cret@127.0.0.1:8080')
+    _ = os.set-env('HTTPS_PROXY', '192.168.1.1:3128')
+    runner.str-eq(proxy.env-proxy-url('http'), 'http://alice:s3cret@127.0.0.1:8080', 'env-proxy-url: HTTP_PROXY')
+    runner.str-eq(proxy.env-proxy-url('https'), '192.168.1.1:3128', 'env-proxy-url: HTTPS_PROXY')
+
+    c1 = proxy.parse-env-proxy('http://alice:s3cret@127.0.0.1:8080')
+    c1: {
+        ok -> {
+            runner.str-eq(it.host, '127.0.0.1', 'parse-env-proxy: host')
+            runner.eq(it.port, 8080, 'parse-env-proxy: port')
+            runner.str-eq(it.username, 'alice', 'parse-env-proxy: user')
+            runner.str-eq(it.password, 's3cret', 'parse-env-proxy: pass')
+        }
+
+        -> runner.is-true(false, 'parse-env-proxy: 帶認證 URL 解析失敗')
+    }
+
+    c2 = proxy.parse-env-proxy('127.0.0.1:3128')
+    c2: {
+        ok -> {
+            runner.str-eq(it.host, '127.0.0.1', 'parse-env-proxy: 省略 scheme')
+            runner.eq(it.port, 3128, 'parse-env-proxy: 省略 scheme 埠號')
+            runner.str-eq(it.username, '', 'parse-env-proxy: 無用戶名')
+        }
+
+        -> runner.is-true(false, 'parse-env-proxy: host:port 解析失敗')
+    }
+
+    c3 = proxy.parse-env-proxy('HTTP://u%3A1:p%40ss@proxy.local')
+    c3: {
+        ok -> {
+            runner.str-eq(it.host, 'proxy.local', 'parse-env-proxy: 大寫 scheme')
+            runner.eq(it.port, 80, 'parse-env-proxy: 預設埠 80')
+            runner.str-eq(it.username, 'u:1', 'parse-env-proxy: user 百分號解碼')
+            runner.str-eq(it.password, 'p@ss', 'parse-env-proxy: pass 百分號解碼')
+        }
+
+        -> runner.is-true(false, 'parse-env-proxy: 百分號解碼 URL 解析失敗')
+    }
+
+    c4 = proxy.parse-env-proxy('http://[::1]:8888')
+    c4: {
+        ok -> {
+            runner.str-eq(it.host, '::1', 'parse-env-proxy: IPv6 括號')
+            runner.eq(it.port, 8888, 'parse-env-proxy: IPv6 埠號')
+        }
+
+        -> runner.is-true(false, 'parse-env-proxy: IPv6 URL 解析失敗')
+    }
+
+    runner.is-true(proxy.parse-env-proxy('') == nil, 'parse-env-proxy: 空值 ⇒ nil')
+    runner.is-true(proxy.parse-env-proxy('socks5://127.0.0.1:1080') == nil, 'parse-env-proxy: SOCKS 不自動接管')
+    runner.str-eq(proxy.percent-decode('a%3Ab%40c%2Fd'), 'a:b@c/d', 'percent-decode: 多處轉義')
+    clear-proxy-env()
+}
+
+; 2. NO_PROXY 直連規則
+...
+
+t-no-proxy = () {
+    runner.is-true(proxy.should-bypass('localhost', 80, ''), 'NO_PROXY: localhost 永遠直連')
+    runner.is-true(proxy.should-bypass('127.0.0.1', 80, ''), 'NO_PROXY: loopback 永遠直連')
+    runner.is-true(proxy.should-bypass('example.com', 80, '*'), 'NO_PROXY: * 全繞過')
+    runner.is-true(proxy.should-bypass('example.com', 80, 'foo.com, example.com'), 'NO_PROXY: 逗號列表精確命中')
+    runner.is-false(proxy.should-bypass('other.com', 80, 'foo.com, example.com'), 'NO_PROXY: 列表未命中')
+    runner.is-true(proxy.should-bypass('sub.example.com', 80, '.example.com'), 'NO_PROXY: .domain 命中子域')
+    runner.is-true(proxy.should-bypass('example.com', 80, '.example.com'), 'NO_PROXY: .domain 命中裸域')
+    runner.is-false(proxy.should-bypass('badexample.com', 80, '.example.com'), 'NO_PROXY: .domain 不誤命中')
+    runner.is-true(proxy.should-bypass('a.b.example.com', 80, '*.example.com'), 'NO_PROXY: *.domain 命中')
+    runner.is-true(proxy.should-bypass('EXAMPLE.COM', 443, 'example.com'), 'NO_PROXY: 大小寫不敏感')
+    runner.is-true(proxy.should-bypass('example.com', 80, 'example.com:80'), 'NO_PROXY: host:port 命中')
+    runner.is-false(proxy.should-bypass('example.com', 8080, 'example.com:80'), 'NO_PROXY: host:port 埠不符')
+    runner.is-true(proxy.should-bypass('192.168.1.7', 80, '192.168.0.0/16'), 'NO_PROXY: IPv4 CIDR 命中')
+    runner.is-false(proxy.should-bypass('10.0.0.1', 80, '192.168.0.0/16'), 'NO_PROXY: IPv4 CIDR 未命中')
+    runner.is-true(proxy.should-bypass('example.com', 80, 'http://example.com/'), 'NO_PROXY: 帶 scheme 與尾斜線')
+    runner.is-true(proxy.should-bypass('example.com', 80, 'HTTP_PROXY, .EXAMPLE.COM'), 'NO_PROXY: 空白與大小寫')
+
+    ; HTTPS_PROXY 缺省時退回 HTTP_PROXY
+    clear-proxy-env()
+    _ = os.set-env('HTTP_PROXY', 'http://127.0.0.1:8080')
+    runner.str-eq(proxy.env-proxy-url('https'), 'http://127.0.0.1:8080', 'HTTPS 退回 HTTP_PROXY')
+    _ = os.set-env('HTTPS_PROXY', 'http://127.0.0.1:8443')
+    runner.str-eq(proxy.env-proxy-url('https'), 'http://127.0.0.1:8443', 'HTTPS_PROXY 優先')
+    _ = os.set-env('NO_PROXY', '*')
+    runner.is-true(proxy.env-config('http', 'example.com', 80) == nil, 'env-config: NO_PROXY=* ⇒ 直連')
+    clear-proxy-env()
+    runner.is-true(proxy.env-config('http', 'example.com', 80) == nil, 'env-config: 無代理 ⇒ 直連')
+}
+
+; 3. http 層輔助函式
+...
+
+t-http-helpers = () {
+    runner.str-eq(http.http-proxy-auth-line('user', 'pass'), 'Proxy-Authorization: Basic dXNlcjpwYXNz\r\n', 'auth-line: Basic 編碼')
+    runner.str-eq(http.http-proxy-auth-line('', ''), '', 'auth-line: 無帳密 ⇒ 空')
+    runner.str-eq(http.http-request-target(true, 'example.com', 8080, '/a?b=1'), 'http://example.com:8080/a?b=1', 'request-target: HTTP 代理絕對 URI（非預設埠）')
+    runner.str-eq(http.http-request-target(true, 'example.com', 80, '/a'), 'http://example.com/a', 'request-target: HTTP 代理絕對 URI（預設埠省略）')
+    runner.str-eq(http.http-request-target(false, 'example.com', 443, '/path'), '/path', 'request-target: 直連/TLS origin-form')
+
+    c = proxy.parse-env-proxy('http://u:p@127.0.0.1:3128')
+    has, ph, pp, pu, pw = http.http-proxy-unpack(c)
+    runner.is-true(has, 'proxy-unpack: has-proxy')
+    runner.str-eq(ph, '127.0.0.1', 'proxy-unpack: host')
+    runner.eq(pp, 3128, 'proxy-unpack: port')
+    runner.str-eq(pu, 'u', 'proxy-unpack: user')
+    runner.str-eq(pw, 'p', 'proxy-unpack: pass')
+    has2, _, _, _, _ = http.http-proxy-unpack(nil)
+    runner.is-false(has2, 'proxy-unpack: nil ⇒ 直連')
+}
+
+; 4. HTTP 代理轉發（絕對 URI + Basic 認證）
+...
+
+t-http-forward = () {
+    p = 39421
+    path = '/tmp/no_http_proxy_fwd.txt'
+    _ = fs.write-file(path, ''.to-bytes())
+    lf = net.net-listen('127.0.0.1', p)
+    runner.is-true(lf >= 0, 'HTTP 轉發: listener 39421 已起')
+    lf < 0 -> return
+
+    pid = process.process-fork()
+    pid == 0 -> {
+        http-proxy-child(lf, path, 'HELLO')
+        exit(0)
+    }
+    fs.close(lf)
+    _ = os.set-env('HTTP_PROXY', 'http://u:p@127.0.0.1:' - p.to-str())
+    _ = os.set-env('NO_PROXY', '')
+
+    resp = http.get('http://example.com/hello?x=1')
+    process.process-waitpid(pid, 0)
+    req = read-req(path)
+    clear-proxy-env()
+
+    resp: {
+        ok -> {
+            runner.eq(it.status-code, 200, 'HTTP 轉發: 狀態 200')
+            runner.str-eq(it.body, 'HELLO', 'HTTP 轉發: 內文')
+            runner.is-true(req.contains('GET http://example.com/hello?x=1 HTTP/1.1'), 'HTTP 轉發: 絕對 URI 請求行')
+            runner.is-true(req.contains('Host: example.com'), 'HTTP 轉發: Host 為目標主機')
+            runner.is-true(req.contains('Proxy-Authorization: Basic dTpw'), 'HTTP 轉發: Basic 代理認證')
+        }
+
+        -> runner.is-true(false, 'HTTP 轉發: 代理請求失敗')
+    }
+}
+
+; 5. NO_PROXY 命中 ⇒ 直連（即使 HTTP_PROXY 指向不通的埠）
+...
+
+t-no-proxy-direct = () {
+    p = 39422
+    path = '/tmp/no_http_proxy_direct.txt'
+    _ = fs.write-file(path, ''.to-bytes())
+    lf = net.net-listen('127.0.0.1', p)
+    runner.is-true(lf >= 0, 'NO_PROXY: 直連 listener 39422 已起')
+    lf < 0 -> return
+
+    pid = process.process-fork()
+    pid == 0 -> {
+        http-proxy-child(lf, path, 'DIRECT')
+        exit(0)
+    }
+    fs.close(lf)
+    _ = os.set-env('HTTP_PROXY', 'http://127.0.0.1:39429')
+    _ = os.set-env('NO_PROXY', '127.0.0.1')
+
+    resp = http.get('http://127.0.0.1:' - p.to-str() - '/direct')
+    process.process-waitpid(pid, 0)
+    req = read-req(path)
+    clear-proxy-env()
+
+    resp: {
+        ok -> {
+            runner.eq(it.status-code, 200, 'NO_PROXY: 直連 200')
+            runner.str-eq(it.body, 'DIRECT', 'NO_PROXY: 直連內文')
+            runner.is-true(req.contains('GET /direct HTTP/1.1'), 'NO_PROXY: origin-form 請求行')
+            runner.is-false(req.contains('Proxy-Authorization'), 'NO_PROXY: 不帶代理認證')
+        }
+
+        -> runner.is-true(false, 'NO_PROXY: 直連失敗')
+    }
+}
+
+; 6. HTTPS CONNECT 隧道（Basic 認證 + 隧道 TLS，憑證不外洩）
+...
+
+t-https-connect = () {
+    p = 39423
+    cpath = '/tmp/no_http_proxy_connect.txt'
+    ipath = '/tmp/no_http_proxy_inner.txt'
+    _ = fs.write-file(cpath, ''.to-bytes())
+    _ = fs.write-file(ipath, ''.to-bytes())
+    lf = net.net-listen('127.0.0.1', p)
+    runner.is-true(lf >= 0, 'HTTPS 隧道: listener 39423 已起')
+    lf < 0 -> return
+
+    pid = process.process-fork()
+    pid == 0 -> {
+        https-tunnel-child(lf, cpath, ipath)
+        exit(0)
+    }
+    fs.close(lf)
+    _ = os.set-env('HTTPS_PROXY', 'http://u:p@127.0.0.1:' - p.to-str())
+    _ = os.set-env('NO_PROXY', '')
+
+    resp = http.get('https://secure.example/path')
+    process.process-waitpid(pid, 0)
+    creq = read-req(cpath)
+    ireq = read-req(ipath)
+    clear-proxy-env()
+
+    resp: {
+        ok -> {
+            runner.eq(it.status-code, 200, 'HTTPS 隧道: 200')
+            runner.str-eq(it.body, 'TUNL', 'HTTPS 隧道: TLS 內層回應')
+            runner.is-true(creq.contains('CONNECT secure.example:443 HTTP/1.1'), 'HTTPS 隧道: CONNECT 請求行')
+            runner.is-true(creq.contains('Proxy-Authorization: Basic dTpw'), 'HTTPS 隧道: CONNECT 帶 Basic 認證')
+            runner.is-true(ireq.contains('GET /path HTTP/1.1'), 'HTTPS 隧道: TLS 內層用 origin-form')
+            runner.is-true(ireq.contains('Host: secure.example'), 'HTTPS 隧道: Host 為目標主機')
+            runner.is-false(ireq.contains('Proxy-Authorization'), 'HTTPS 隧道: 代理認證不外洩至目標')
+        }
+
+        -> runner.is-true(false, 'HTTPS 隧道: 請求失敗')
+    }
+}
+
+; 7. do-req / download / download-to-file / upload-put 走代理
+...
+
+t-other-apis-proxy = () {
+    p = 39424
+    path = '/tmp/no_http_proxy_other.txt'
+    _ = fs.write-file(path, ''.to-bytes())
+    lf = net.net-listen('127.0.0.1', p)
+    runner.is-true(lf >= 0, '其他 API: listener 39424 已起')
+    lf < 0 -> return
+
+    pid = process.process-fork()
+    pid == 0 -> {
+        i <- [0..4): {
+            af = net.net-accept(lf)
+            af < 0 -> {
+                fs.close(lf)
+                exit(1)
+            }
+            net.net-set-recv-timeout(af, 5000)
+            buf str = with-len(4096)
+            n = net.net-recv(af, buf, 4096)
+            n > 0 -> save-req(path - i.to-str(), buf, n)
+            fs.close(af)
+        }
+        fs.close(lf)
+        exit(0)
+    }
+    fs.close(lf)
+    _ = os.set-env('HTTP_PROXY', 'http://127.0.0.1:' - p.to-str())
+    _ = os.set-env('NO_PROXY', '')
+    url = 'http://example.net/api'
+
+    r = http.request{}
+    r.init('POST', url, 'abc')
+    _ = r.add-header('X-Custom', 'v')
+    rr = http.do-req(r)
+    _ = http.download(url, '/tmp/no_http_proxy_dl.txt')
+    _ = http.download-to-file(url, '/tmp/no_http_proxy_dtf.txt')
+    _ = fs.write-str('/tmp/no_http_proxy_up.txt', 'payload')
+    up = http.upload-put(url, 'tok', '/tmp/no_http_proxy_up.txt')
+    process.process-waitpid(pid, 0)
+    req = ''
+    i <- [0..4): {
+        req = req - read-req(path - i.to-str())
+    }
+    clear-proxy-env()
+
+    runner.is-true(req.contains('POST http://example.net/api HTTP/1.1'), 'do-req: 代理絕對 URI')
+    runner.is-true(req.contains('X-Custom: v'), 'do-req: 自訂標頭保留')
+    runner.is-true(req.contains('GET http://example.net/api HTTP/1.1'), 'download / download-to-file: 代理絕對 URI')
+    runner.is-true(req.contains('PUT http://example.net/api HTTP/1.1'), 'upload-put: 代理絕對 URI')
+}
+
+; 執行
+...
+
+p1, f1 = runner.test('http-proxy.env-parse', t-env-parse)
+p2, f2 = runner.test('http-proxy.no-proxy', t-no-proxy)
+p3, f3 = runner.test('http-proxy.helpers', t-http-helpers)
+p4, f4 = runner.test('http-proxy.http-forward', t-http-forward)
+p5, f5 = runner.test('http-proxy.no-proxy-direct', t-no-proxy-direct)
+p6, f6 = runner.test('http-proxy.https-connect', t-https-connect)
+p7, f7 = runner.test('http-proxy.other-apis', t-other-apis-proxy)
+
+total = runner.summary()
+f = runner.failed-count()
+{
+    f > 0 -> exit(1)
+
+    -> exit(0)
+}

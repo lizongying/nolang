@@ -3568,3 +3568,126 @@ initializer lookup noted in §195).
   303/303 PASS. The sroot plumbing stays but is unused.
 - Known residual: iter chbx 8 vs ctl 12 (sub/iter-*-opt subjects), thread-channel 9 vs 7,
   stmt-boundary 3 vs 4. State: L3 117 normalized diffs / 0 ERROR-set diffs.
+
+### 201. L3 round 17: i3k422u3 prototype reverted (2026-12-29)
+
+- Implemented a result-parameter-never-assigned check (i3k422u3): Parameter position in
+  slot 1, results region from sig counts (self excluded, option results skipped), and a
+  broad "assigned" collector (Let / MultiAssign / Unwrap / AssignExpression / all
+  Identifiers / loop vars / SurfaceMatch arm bodies).
+- Matched the probe form exactly, but a full L3 run went 117 -> 122 normalized diffs
+  (still 2 under-reports in coro-method/coro-param), so the check is net negative.
+- Reverted the call and the Parameter slot write; dead helper code remains for a later,
+  more precise port. L2 back to 303/303 PASS; L3 baseline 117 / 0 ERROR-set diffs.
+
+### 202. L3 round 18: tcpoxtfd prototype reverted (2026-12-29)
+
+- Conservative redundant-annotation check: Let with explicit Type + RHS call whose first
+  result type equals the annotation (std ck-sig or user FunctionDefinition), with
+  `?fs.file`-style option stripping and scalar-option exclusions.
+- chan.no matched exactly (7/7), but a full L3 run exploded to 171 normalized diffs:
+  the inference accepted many annotations the Go checker keeps (nested option/struct
+  types, container element rules), i.e. mass false positives.
+- Call removed; dead helper code remains for a future precise port. L2 back to 303/303
+  PASS; L3 baseline 117 / 0 ERROR-set diffs; ps-test / ast-test green.
+
+### 203. L3 round 19: chbx closure/arm coverage (2026-12-30)
+
+- chbx now skips FunctionLiteral bodies (Go does not collect closure-internal matches):
+  thread-channel-regressions 9 -> 7, matching ctl exactly.
+- chbx now recurses SurfaceMatch arm bodies (aux offset 11): stmt-boundary 3 -> 4 and
+  async 10 / coro-basic 13 all match ctl exactly.
+- One new over-report remains in number-more: the subject initializer is
+  `-9223372036854775807 - 1` (prefix-minus literal), which needs prefix-literal folding
+  in ck-arith-proven; the patch was reverted because the shared bin/no became unusable
+  (see below), so it stays unimplemented.
+- External blocker: a concurrent session modified src/std/net/{proxy,http,tls}.no and
+  rebuilt bin/no (Dec 30 01:02). Building noc now fails on std/net/proxy.no:
+  "vec.push ... option into []byte" (percent_decode), unrelated to compiler/src.
+  compiler/src/ck.no still parses (no ast OK); last successfully built snapshot is
+  compiler36.
+- Validated gates: L2 303/303 PASS with compiler36. L3 with the new ctl reports
+  123 normalized diffs but the harness G6 invalidated the run (ctl changed mid-run);
+  the last valid L3 number is 117 / 0 ERROR-set diffs (compiler29).
+
+### 204. L3 round 20: clean snapshot oracle + chbx refinements (2026-12-30)
+
+- Shared bin/no stayed broken (std/net/proxy percent_decode), so validation moved to the
+  versioned snapshot `bin/no-v0.4.89-1-gb9a71f9b-dirty`; noc builds and both gates run
+  cleanly with it.
+- chbx refinements (validated against the snapshot oracle):
+  - skip FunctionLiteral bodies (closure-internal matches are not collected): thread
+    channel regressions now 7/7;
+  - recurse SurfaceMatch arm bodies: stmt-boundary 4/4, async 10/10, coro-basic 13/13.
+- number-more's negative-literal subject now proves always-ok: ck-int-lit handles
+  `-literal`, and + - * overflow checks use the language's default overflow=error
+  option instead of a magnitude heuristic. number-more now only lacks ovfhndld and
+  xmicjezl (families not implemented), no chbx mismatch.
+- Valid gates with the snapshot oracle: L2 303/303 PASS; L3 123 normalized diffs /
+  0 ERROR-set diffs; ps-test / ast-test green. (The wobbly `bin/no` remains the release
+  ruler once the parallel std/net session is fixed.)
+
+### 205. L3 round 21: ovfhndld subset reverted (2026-12-30)
+
+- Implemented the named-binding subset of ovfhndld (Let with integer arithmetic RHS,
+  no `#{overflow}` annotation, non-option/non-container target) and it matched chan.no
+  exactly (7/7).
+- Full L3 with the snapshot oracle went 123 -> 136 normalized diffs: the conservative
+  operand typing (unknown treated as integer) over-reports string/char/struct cases the
+  Go checker suppresses (format, arr, char, coalesce, ...). Net negative.
+- Call removed; helper code kept for a future port that mirrors Go's full
+  inferExprType/consumption analysis. Valid gates with snapshot oracle:
+  L2 303/303 PASS; L3 123 normalized diffs / 0 ERROR-set diffs.
+- Shared bin/no is still broken by the parallel std/net session; the versioned
+  no-v0.4.89-1 snapshot remains the validation oracle.
+
+### 206. L3 round 22: shared ruler recovered but keeps rebuilding (2026-12-30)
+
+- The parallel std/net session repaired bin/no (02:07); noc builds against it again
+  (compiler42) and L2 is 303/303 PASS.
+- L3 with the release ruler reports 123-125 normalized diffs but every run ends in G6:
+  bin/no is rebuilt repeatedly during the run (10:41, 11:10, ...), so the ERROR-set diffs
+  seen (http-*, net.no) are transient artifacts of a broken mid-run ctl, not reproducible
+  afterwards (direct vet shows no ERROR on those files).
+- Last internally consistent numbers remain: L2 303/303 PASS; L3 123 normalized diffs /
+  0 ERROR-set diffs with the no-v0.4.89-1 snapshot oracle. Rerun L3 on a quiet tree for a
+  release-ruler figure.
+### 207. L3 round 23: optunuse prototype + ruler drift (2026-12-30)
+
+- optunuse prototype: per-scope read scan; option Lets (explicit ?T or index RHS) whose
+  name is never referenced. Matched position and most text on option/safe-index/
+  tagged-enum files (net/misc missed 1), but the rendered message differs: one extra
+  comma in the fixed prefix and the tail ("an unwrapped ?T.") is lost after rendering,
+  so those files still differ. Reverted the call; helpers kept.
+- Shared bin/no drifted again (concurrent parser work adding identifiers such as
+  _SIGNAL/_RES): L2 against it is 278/26, but this is oracle drift, not noc.
+- Stable snapshot gates: L2 **304/304 PASS**, L3 123 normalized diffs / 0 ERROR-set
+  diffs (no-v0.4.89-1 oracle, corpus now 304 files).
+
+### 208. L2 live-src drift: chan IterationExpr Range + select feature (2026-12-30)
+
+- Parallel parser work added a multi-channel select feature and changed the chan-recv
+  sugar AST: IterationExpr now carries a Range child equal to the channel, in addition
+  to RangeExpr (dump shows the identifier twice).
+- noc mirrored the Range child in ps-parse-chan-recv-sugar. Against the live bin/no this
+  took L2 from 278/26 to **303/1**: only tests/select.no still differs.
+- select.no needs the full new feature port (parser: `select i <- c1 | c2`, bare
+  `i <- c1 | c2`, sugar `<- c1 | c2`, ChanSources/IsSelect/SelectBareArms, plus the
+  LowerSurface expansion of arm bodies into try-recv + value match). That is a separate
+  multi-hundred-line port and the feature may still be in flight in the parallel session.
+- Note: the no-v0.4.89 snapshot oracle is now stale for L2 (it predates the extra Range
+  child); it is still useful for L3 baselines but not for current AST parity.
+
+### 209. L2 live-src select port completed (2026-12-30)
+
+- Ported the parallel session's multi-channel select feature:
+  - new SELECT token/keyword (`select`), bare `i <- c1 | c2:` and sugar `<- c1 | c2:`;
+  - `ps-select-ahead` lookahead avoids the generic expression parser eating `|` as
+    bitwise-or; `ps-select-src(es)` parses channel name/dot chains;
+  - IterationExpr gains `select: true` (slot 4) and `ChanSources` KIDS after Range/
+    RangeExpr; inparmut's `<-` coordinate moved to slot 5;
+  - bare-arm bodies are wrapped as SurfaceMatch on the loop variable;
+  - asp.no and src/parser/dump/spec_gen_test.go regenerated from the current Go src.
+- L2 against the live bin/no: **305/305 PASS**. L3 live: 130 normalized diffs /
+  0 ERROR-set diffs. ps-test / ast-test / tok-test / lx-test / util-test green;
+  `go test ./parser/...` (incl. regenerated spec test) passes.

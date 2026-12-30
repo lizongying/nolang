@@ -845,3 +845,536 @@ socks5-connect = (proxy-host str, proxy-port i64, target-host str, target-port i
 socks5-dial = (proxy-host str, proxy-port i64, target-host str, target-port i64) (fd fd) {
     fd = socks5-connect(proxy-host, proxy-port, target-host, target-port, '', '')
 }
+
+; 環境變數自動偵測（HTTP_PROXY / HTTPS_PROXY / NO_PROXY）
+;
+; 供 net/http 等上層客戶端自動套用系統代理設定。變數名同時支援大寫與小寫
+; （大寫優先），HTTPS 未設 HTTPS_PROXY 時退回 HTTP_PROXY（與 Go net/http 一致）。
+; NO_PROXY 以逗號分隔，支援 *、host、.domain / *.domain、
+; host:port、[IPv6]:port、IPv4 與 IPv4/CIDR；localhost 與 loopback 永遠直連。
+...
+
+; 讀取第一個非空環境變數（先 primary 再 fallback）
+; primary: 優先環境變數名
+; fallback: 備選環境變數名
+; val: 去除首尾空白後的值，皆未設定或為空時回 ''
+; [env-first](#proxy.env-first)
+env-first = (primary str, fallback str) (val str) {
+    val = ''
+    o1 = os.get-env(primary)
+    o1: {
+        ok -> {
+            t = it.trim()
+            t.len-bytes() > 0 -> val = t
+        }
+
+        -> _
+    }
+    val.len-bytes() > 0 -> return
+    o2 = os.get-env(fallback)
+    o2: {
+        ok -> val = it.trim()
+
+        -> _
+    }
+}
+
+; 依 URL scheme 取得代理環境變數原始值
+; scheme: 'http' 或 'https'（大小寫不敏感）
+; raw: 代理 URL 字串，未設定時回 ''
+; [env-proxy-url](#proxy.env-proxy-url)
+env-proxy-url = (scheme str) (raw str) {
+    raw = ''
+    low = scheme.to-lower()
+    low == 'https' -> {
+        raw = env-first('HTTPS_PROXY', 'https_proxy')
+        raw.len-bytes() > 0 -> return
+        raw = env-first('HTTP_PROXY', 'http_proxy')
+        return
+    }
+    low == 'http' -> {
+        raw = env-first('HTTP_PROXY', 'http_proxy')
+    }
+}
+
+; 私有算術助手：迴圈內累加器一律過函式邊界，避免 option 算術寫回被靜默丟棄
+; [px-add](#proxy.px-add)
+_px-add = (a i64, b i64) (out i64) {
+    s = a + b
+    out = s: {
+        ok -> it
+
+        -> a
+    }
+}
+
+_px-sub = (a i64, b i64) (out i64) {
+    s = a - b
+    out = s: {
+        ok -> it
+
+        -> a
+    }
+}
+
+_px-mul = (a i64, b i64) (out i64) {
+    s = a * b
+    out = s: {
+        ok -> it
+
+        -> a
+    }
+}
+
+; 解析非負十進位整數
+; s: 只含數字的字串
+; v: 解析結果，空字串或含非數字時回 -1
+; [parse-i64](#proxy.parse-i64)
+parse-i64 = (s str) (v i64) {
+    v = -1
+    n = s.len-bytes()
+    n == 0 -> return
+    acc = 0
+    i <- [0..n): {
+        c = s[i]
+        c < 48 || c > 57 -> return
+
+        acc = _px-add(_px-sub(_px-mul(acc, 10), 48), c)
+    }
+    v = acc
+}
+
+; 找最後一個指定位元組的下標
+; s: 待掃描字串
+; target: 目標位元組值（如 58 = ':'、64 = '@'）
+; pos: 下標，-1=未找到
+; [last-byte-index](#proxy.last-byte-index)
+last-byte-index = (s str, target i64) (pos i64) {
+    pos = -1
+    i <- [0..s.len-bytes()): {
+        c = s[i]
+        c == target -> pos = i
+    }
+}
+
+; 取 s[i] 的十六進位數值
+; s: 十六進位字串
+; i: 下標
+; v: 0..15，越界或非十六進位字元時回 -1
+; [hex-at](#proxy.hex-at)
+hex-at = (s str, i i64) (v i64) {
+    v = -1
+    i >= s.len-bytes() -> return
+    c = s[i]
+    c >= 48 && c <= 57 -> {
+        v = c - 48
+        return
+    }
+    c >= 65 && c <= 70 -> {
+        v = c - 65 + 10
+        return
+    }
+    c >= 97 && c <= 102 -> {
+        v = c - 97 + 10
+    }
+}
+
+; 還原 URL userinfo 中的 %XX 轉義
+; s: 可能含百分號轉義的字串
+; out: 還原後的字串
+; [percent-decode](#proxy.percent-decode)
+percent-decode = (s str) (out str) {
+    out = ''
+    b []byte
+    n = s.len-bytes()
+    i = 0
+    (i < n) {
+        cb = s.byte(i)
+        c byte = 0
+        cb: {
+            ok -> c = it
+
+            -> break
+        }
+        {
+            c == 37 -> {
+                hi = hex-at(s, i + 1)
+                lo = hex-at(s, i + 2)
+                {
+                    hi >= 0 && lo >= 0 -> {
+                        byte-val = _px-add(_px-mul(hi, 16), lo)
+                        b.push(byte-val & 255)
+                        i = _px-add(i, 3)
+                    }
+
+                    -> {
+                        b.push(c)
+                        i = _px-add(i, 1)
+                    }
+                }
+            }
+
+            -> {
+                b.push(c)
+                i = _px-add(i, 1)
+            }
+        }
+    }
+    opt = b.to-str()
+    opt: {
+        ok -> out = it
+
+        -> _
+    }
+}
+
+; 解析代理 URL：[http[s]://][user[:password]@]host[:port]
+; 省略 scheme 時預設 host:port；省略 port 時預設 80；不支援 SOCKS 自動代理。
+; raw: 代理環境變數值
+; cfg: ok=代理配置, nil=空值或無法解析
+; [parse-env-proxy](#proxy.parse-env-proxy)
+parse-env-proxy = (raw str) (cfg ?config) {
+    cfg = nil
+    s = raw.trim()
+    s.len-bytes() == 0 -> return
+    low = s.to-lower()
+    {
+        low.starts-with('http://') -> {
+            s = s.slice(7, s.len-bytes()): {
+                ok -> it
+
+                -> s
+            }
+        }
+
+        low.starts-with('https://') -> {
+            s = s.slice(8, s.len-bytes()): {
+                ok -> it
+
+                -> s
+            }
+        }
+
+        low.starts-with('socks5://') -> return
+    }
+    user = ''
+    pass = ''
+    at = last-byte-index(s, 64)
+    hostport = s
+    at >= 0 -> {
+        userinfo = s.slice(0, at): {
+            ok -> it
+
+            -> ''
+        }
+
+        #{overflow=wrap}
+        hp-start = at + 1
+        hostport = s.slice(hp-start, s.len-bytes()): {
+            ok -> it
+
+            -> ''
+        }
+        colon = userinfo.index(':')
+        {
+            colon >= 0 -> {
+                user = userinfo.slice(0, colon): {
+                    ok -> it
+
+                    -> ''
+                }
+
+                #{overflow=wrap}
+                p-start = colon + 1
+                pass = userinfo.slice(p-start, userinfo.len-bytes()): {
+                    ok -> it
+
+                    -> ''
+                }
+            }
+
+            -> user = userinfo
+        }
+    }
+    hp = hostport.trim()
+    host = ''
+    port = 80
+    {
+        hp.starts-with('[') -> {
+            rb = hp.index(']')
+            rb < 0 -> return
+            host = hp.slice(1, rb): {
+                ok -> it
+
+                -> ''
+            }
+
+            #{overflow=wrap}
+            tail-start = rb + 1
+            tail = hp.slice(tail-start, hp.len-bytes()): {
+                ok -> it
+
+                -> ''
+            }
+            tail.starts-with(':') -> {
+                ps = tail.slice(1, tail.len-bytes()): {
+                    ok -> it
+
+                    -> ''
+                }
+                p = parse-i64(ps)
+                p < 0 -> return
+                port = p
+            }
+        }
+
+        -> {
+            colon = last-byte-index(hp, 58)
+            {
+                colon >= 0 -> {
+                    host = hp.slice(0, colon): {
+                        ok -> it
+
+                        -> ''
+                    }
+
+                    #{overflow=wrap}
+                    ps-start = colon + 1
+                    ps = hp.slice(ps-start, hp.len-bytes()): {
+                        ok -> it
+
+                        -> ''
+                    }
+                    p = parse-i64(ps)
+                    p < 0 -> return
+                    port = p
+                }
+
+                -> host = hp
+            }
+        }
+    }
+    host.len-bytes() == 0 -> return
+    c = config{}
+    c.host = host
+    c.port = port
+    c.username = percent-decode(user)
+    c.password = percent-decode(pass)
+    cfg = c
+}
+
+; 將 IPv4 點分十進位轉為 32 位元整數（失敗回 -1）
+; [ipv4-to-i64](#proxy.ipv4-to-i64)
+ipv4-to-i64 = (s str) (v i64) {
+    v = -1
+    parts = s.split('.')
+    parts.len() != 4 -> return
+    acc = 0
+    i <- [0..4): {
+        p = parts[i]: {
+            ok -> it
+
+            -> ''
+        }
+        n = parse-i64(p)
+        n < 0 || n > 255 -> return
+
+        acc = _px-add(_px-mul(acc, 256), n)
+    }
+    v = acc
+}
+
+; 判斷 IPv4 目標是否落在 CIDR 範圍內
+; host: 小寫目標主機名
+; cidr-host: CIDR 網路地址（如 '192.168.0.0'）
+; bits: 前綴長度 0..32
+; [ipv4-cidr-match](#proxy.ipv4-cidr-match)
+ipv4-cidr-match = (host str, cidr-host str, bits i64) (yes bool) {
+    yes = false
+    a = ipv4-to-i64(host)
+    b = ipv4-to-i64(cidr-host)
+    a < 0 || b < 0 -> return
+    bits < 0 || bits > 32 -> return
+    bits == 0 -> {
+        yes = true
+        return
+    }
+
+    shift = 32 - bits
+    yes = a >> shift == b >> shift
+}
+
+; 比對 NO_PROXY 單一規則項（host / entry 均已小寫）
+; host: 目標主機
+; port: 目標埠號
+; entry: 單條規則（可含 scheme、port、CIDR、前導點或 *.）
+; [no-proxy-entry-match](#proxy.no-proxy-entry-match)
+no-proxy-entry-match = (host str, port i64, entry str) (yes bool) {
+    yes = false
+    e = entry.trim()
+    e.len-bytes() == 0 -> return
+    e.starts-with('http://') -> {
+        e = e.slice(7, e.len-bytes()): {
+            ok -> it
+
+            -> e
+        }
+    }
+    e.starts-with('https://') -> {
+        e = e.slice(8, e.len-bytes()): {
+            ok -> it
+
+            -> e
+        }
+    }
+    e.ends-with('/') -> {
+        e = e.slice(0, e.len-bytes() - 1): {
+            ok -> it
+
+            -> e
+        }
+    }
+    slash = e.index('/')
+    slash >= 0 -> {
+        cidr-host = e.slice(0, slash): {
+            ok -> it
+
+            -> ''
+        }
+
+        #{overflow=wrap}
+        bits-start = slash + 1
+        bits-str = e.slice(bits-start, e.len-bytes()): {
+            ok -> it
+
+            -> ''
+        }
+        bits = parse-i64(bits-str)
+        yes = ipv4-cidr-match(host, cidr-host, bits)
+        return
+    }
+    ehost = e
+    eport = ''
+    {
+        e.starts-with('[') -> {
+            rb = e.index(']')
+            rb < 0 -> return
+            ehost = e.slice(1, rb): {
+                ok -> it
+
+                -> ''
+            }
+
+            #{overflow=wrap}
+            tail-start = rb + 1
+            tail = e.slice(tail-start, e.len-bytes()): {
+                ok -> it
+
+                -> ''
+            }
+            tail.starts-with(':') -> {
+                eport = tail.slice(1, tail.len-bytes()): {
+                    ok -> it
+
+                    -> ''
+                }
+            }
+        }
+
+        -> {
+            colon = last-byte-index(e, 58)
+            colon >= 0 -> {
+                ehost = e.slice(0, colon): {
+                    ok -> it
+
+                    -> ''
+                }
+
+                #{overflow=wrap}
+                p-start = colon + 1
+                eport = e.slice(p-start, e.len-bytes()): {
+                    ok -> it
+
+                    -> ''
+                }
+            }
+        }
+    }
+    eport.len-bytes() > 0 -> {
+        ep = parse-i64(eport)
+        ep != port -> return
+    }
+    ehost.len-bytes() == 0 -> return
+    ehost.starts-with('*.') -> {
+        ehost = ehost.slice(1, ehost.len-bytes()): {
+            ok -> it
+
+            -> ehost
+        }
+    }
+    ehost.starts-with('.') -> {
+        bare = ehost.slice(1, ehost.len-bytes()): {
+            ok -> it
+
+            -> ''
+        }
+        yes = host == bare || host.ends-with(ehost)
+        return
+    }
+    yes = host == ehost
+}
+
+; 判斷目標是否應繞過代理直連
+; 與 Go net/http 一致：localhost 與 127.0.0.0/8 永遠直連。
+; host: 目標主機名（小寫比較）
+; port: 目標埠號
+; no-proxy: NO_PROXY 原始值（逗號分隔）
+; [should-bypass](#proxy.should-bypass)
+should-bypass = (host str, port i64, no-proxy str) (yes bool) {
+    yes = false
+    h = host.trim().to-lower()
+    h.len-bytes() == 0 -> return
+    h == 'localhost' -> {
+        yes = true
+        return
+    }
+    ip = ipv4-to-i64(h)
+    ip >= 0 -> {
+        ip >> 24 == 127 -> {
+            yes = true
+            return
+        }
+    }
+    parts = no-proxy.split(',')
+    e <- parts: {
+        ep = e.trim().to-lower()
+        ep.len-bytes() > 0 -> {
+            {
+                ep == '*' -> {
+                    yes = true
+                    return
+                }
+            }
+            {
+                no-proxy-entry-match(h, port, ep) -> {
+                    yes = true
+                    return
+                }
+            }
+        }
+    }
+}
+
+; 依環境變數解析目標 URL 應使用的代理
+; scheme: 'http' 或 'https'
+; host: 目標主機（不含埠號）
+; port: 目標埠號
+; cfg: ok=使用該代理, nil=直連（NO_PROXY 命中或未設定代理）
+; [env-config](#proxy.env-config)
+env-config = (scheme str, host str, port i64) (cfg ?config) {
+    cfg = nil
+    no-proxy = env-first('NO_PROXY', 'no_proxy')
+    should-bypass(host, port, no-proxy) -> return
+    raw = env-proxy-url(scheme)
+    cfg = parse-env-proxy(raw)
+}

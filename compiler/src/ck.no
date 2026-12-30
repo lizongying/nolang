@@ -292,7 +292,7 @@ ck-scan-chan = (t ast, node i64, names []str, fname str, out []str) {
                 rd = ast.nd-at(t, rc)
                 nm2 = ast.str-at(t, rd.s0)
                 ps-vec-has-str2(names, nm2) == 1 -> {
-                    pk2 = ck-decode-pos(t, ast.slot-at(t, node, 4))
+                    pk2 = ck-decode-pos(t, ast.slot-at(t, node, 5))
                     pk2 > 0 -> ck-push-inparmut(out, pk2, fname, nm2, 'chan-recv')
                 }
             }
@@ -1224,6 +1224,21 @@ ck-int-lit = (t ast, node i64) (r i64, ok i64) {
             }
             ok = 1
         }
+        d.kind == asp.K-PREFIX-EXPRESSION -> {
+            op = ast.str-at(t, d.s0)
+            op.eq-full('-') -> {
+                rt = ast.kid-at(t, d.kid0)
+                rv, ok2 = ck-int-lit(t, rt)
+                ok2 == 1 -> {
+                    r = 0 - rv: {
+                        ok -> it
+
+                        -> 0
+                    }
+                    ok = 1
+                }
+            }
+        }
     }
 }
 
@@ -1243,8 +1258,23 @@ ck-arith-proven = (t ast, node i64) (r i64) {
             rv != 0 && !(lv == -9223372036854775808 && rv == -1) -> r = 1
         }
         op.eq-full('+') || op.eq-full('-') || op.eq-full('*') -> {
-            lv > -1000000000 && lv < 1000000000 && rv > -1000000000 && rv < 1000000000 -> r = 1
-            lv <= -1000000000 || lv >= 1000000000 || rv <= -1000000000 || rv >= 1000000000 -> r = 0
+            q = 0
+            op.eq-full('+') -> q = lv + rv: {
+                ok -> 1
+
+                -> 0
+            }
+            op.eq-full('-') -> q = lv - rv: {
+                ok -> 1
+
+                -> 0
+            }
+            op.eq-full('*') -> q = lv * rv: {
+                ok -> 1
+
+                -> 0
+            }
+            r = q
         }
     }
 }
@@ -1293,6 +1323,7 @@ ck-chbx-root = (t ast, root i64, out []str, mode-in i64, sroot i64) {
     mode = mode-in
     mode-in < 0 -> mode = 0
     d.kind == asp.K-FUNCTION-DEFINITION -> return
+    d.kind == asp.K-FUNCTION-LITERAL -> return
     d.kind == asp.K-LET-STATEMENT -> {
         m0 = ast.str-at(t, ast.slot-at(t, root, 6))
         m0 != '' -> mode = 1
@@ -1366,6 +1397,14 @@ ck-chbx-root = (t ast, root i64, out []str, mode-in i64, sroot i64) {
                         out.push((pos / 16777216).to-str() - '|' - (pos % 16777216).to-str() - '|1|nolang-match-arm|chbx2waz|' - msg)
                     }
                 }
+            }
+            ; arm bodies are aux-resident: recurse them too (nested matches in arms)
+            ja9 = 0
+            (ja9 < d.hcount) {
+                bda9 = ck-match-body-at(t, d, ja9)
+                bda9 > 0 -> ck-chbx-root(t, bda9, out, 0, sroot)
+
+                ja9 = ix.inc(ja9)
             }
         }
     }
@@ -1666,7 +1705,7 @@ ck-flt-stmt = (t ast, node i64, names []str, types []str, out []str) {
                     ck = ast.kind-at(t, c)
                     istype = 0
                     ck == asp.K-NAMED-TYPE || ck == asp.K-SLICE-TYPE || ck == asp.K-ARRAY-TYPE || ck == asp.K-MAP-TYPE || ck == asp.K-NULLABLE-TYPE || ck == asp.K-CHAN-TYPE -> istype = 1
-                    istype == 0 -> ck-flt-expr(t, c, names, types, mode, out)
+                    istype == 0 && ck != asp.K-CALL-EXPRESSION -> ck-flt-expr(t, c, names, types, mode, out)
                 }
 
                 j = ix.inc(j)
@@ -1743,6 +1782,482 @@ ck-flt = (t ast, out []str, sig ck-sig) {
         }
 
         i2 = ix.inc(i2)
+    }
+}
+
+; ── i3k422u3: result parameter never assigned (WARNING) ──────────────────
+; Mirrors checker's declared-results scan: named result params (except self,
+; option-typed params, and synthetic/no-position params) that are never directly
+; assigned in the function body are zero-filled on return.
+
+ck-assigned-collect = (t ast, node i64, names []str) {
+    node <= 0 -> return
+    d = ast.nd-at(t, node)
+    d.kind == asp.K-IDENTIFIER -> {
+        nm0 = ast.str-at(t, d.s0)
+        nm0 != '' && ps-vec-has-str2(names, nm0) == 0 -> names.push(nm0)
+    }
+    d.kind == asp.K-ITERATION-EXPR -> {
+        nm6 = ast.str-at(t, d.s0)
+        nm6 != '' && ps-vec-has-str2(names, nm6) == 0 -> names.push(nm6)
+    }
+    d.kind == asp.K-LET-STATEMENT -> {
+        nm = ast.str-at(t, d.s0)
+        nm != '' && ps-vec-has-str2(names, nm) == 0 -> names.push(nm)
+    }
+    d.kind == asp.K-MULTI-ASSIGN-STATEMENT -> {
+        cnt = ck-str-int(ast.str-at(t, d.s0))
+        j = 0
+        (j < cnt) {
+            ti = ck-kid-nd(t, d, j)
+            ti > 0 && ast.kind-at(t, ti) == asp.K-IDENTIFIER -> {
+                td = ast.nd-at(t, ti)
+                nm2 = ast.str-at(t, td.s0)
+                nm2 != '' && ps-vec-has-str2(names, nm2) == 0 -> names.push(nm2)
+            }
+
+            j = ix.inc(j)
+        }
+    }
+    d.kind == asp.K-UNWRAP-ASSIGN-STATEMENT -> {
+        nm3 = ast.str-at(t, d.s0)
+        nm3 != '' && ps-vec-has-str2(names, nm3) == 0 -> names.push(nm3)
+        tg3 = ast.kid-at(t, d.kid0)
+        tg3 > 0 && ast.kind-at(t, tg3) == asp.K-IDENTIFIER -> {
+            td3 = ast.nd-at(t, tg3)
+            nm5 = ast.str-at(t, td3.s0)
+            nm5 != '' && ps-vec-has-str2(names, nm5) == 0 -> names.push(nm5)
+        }
+    }
+    d.kind == asp.K-EXPRESSION-STATEMENT -> {
+        e = ast.kid-at(t, d.kid0)
+        e > 0 && ast.kind-at(t, e) == asp.K-ASSIGN-EXPRESSION -> {
+            ed = ast.nd-at(t, e)
+            lf = ast.kid-at(t, ed.kid0)
+            lf > 0 && ast.kind-at(t, lf) == asp.K-IDENTIFIER -> {
+                ld = ast.nd-at(t, lf)
+                nm4 = ast.str-at(t, ld.s0)
+                nm4 != '' && ps-vec-has-str2(names, nm4) == 0 -> names.push(nm4)
+            }
+        }
+    }
+    j2 = 0
+    (j2 < d.nkid) {
+        c = ck-kid-nd(t, d, j2)
+        c > 0 -> ck-assigned-collect(t, c, names)
+
+        j2 = ix.inc(j2)
+    }
+    d.kind == asp.K-SURFACE-MATCH -> {
+        ra2 = 0
+        (ra2 < d.hcount) {
+            bd2 = ck-match-body-at(t, d, ra2)
+            bd2 > 0 -> ck-assigned-collect(t, bd2, names)
+            ra2 = ix.inc(ra2)
+        }
+    }
+}
+
+ck-retparam = (t ast, out []str) {
+    n = t.n
+    i = 0
+    (i < n) {
+        d = ast.nd-at(t, i)
+        d.kind == asp.K-FUNCTION-DEFINITION -> {
+            ng = d.c3
+            np = d.c4
+            nr = d.c5
+            meth = ast.str-at(t, d.s2)
+            body = 0
+            jb = 0
+            (jb < d.nkid) {
+                body = ast.kid-at(t, d.kid0 + jb)
+                jb = ix.inc(jb)
+            }
+            assigned []str = with-cap(8)
+            body > 0 -> ck-assigned-collect(t, body, assigned)
+            j = 0
+            (j < nr) {
+                or1 = ng + np: {
+                    ok -> it
+
+                    -> 0
+                }
+                or2 = or1 + j: {
+                    ok -> it
+
+                    -> 0
+                }
+                pi = ck-kid-nd(t, d, or2)
+                pi > 0 -> {
+                    pd = ast.nd-at(t, pi)
+                    nm = ast.str-at(t, pd.s0)
+                    ty = ''
+                    pt = ast.kid-at(t, pd.kid0)
+                    pt > 0 -> ty = ast.type-string(t, pt)
+                    skip = 0
+                    meth == 'true' && j == 0 -> skip = 1
+                    nm == '' || nm == 'self' -> skip = 1
+                    ty == '' -> skip = 1
+                    ty.starts-with('?') -> skip = 1
+                    skip == 0 && ps-vec-has-str2(assigned, nm) == 0 -> {
+                        pk = ck-decode-pos(t, ast.slot-at(t, pi, 1))
+                        pk > 0 -> {
+                            msg = 'result parameter \'' - nm - '\' (' - ty - ') is never assigned in function body — will be zero-filled on return'
+                            out.push((pk / 16777216).to-str() - '|' - (pk % 16777216).to-str() - '|1|nolang-type-checker|i3k422u3|' - msg)
+                        }
+                    }
+                }
+
+                j = ix.inc(j)
+            }
+        }
+
+        i = ix.inc(i)
+    }
+}
+
+; ── tcpoxtfd: redundant type annotation (HINT) ───────────────────────────
+; Conservative subset: Let with an explicit Type whose RHS is a call returning the
+; same type (std signature tables or a user FunctionDefinition's first result).
+
+ck-user-first-result = (t ast, name str) (r str) {
+    r = ''
+    n = t.n
+    i = 0
+    (i < n) {
+        d = ast.nd-at(t, i)
+        d.kind == asp.K-FUNCTION-DEFINITION -> {
+            nm = ast.str-at(t, d.s0)
+            nm.eq-full(name) -> {
+                meth = ast.str-at(t, d.s2)
+                ng = d.c3
+                np = d.c4
+                j = 0
+                (j < d.c5) {
+                    or1 = ng + np: {
+                        ok -> it
+
+                        -> 0
+                    }
+                    or2 = or1 + j: {
+                        ok -> it
+
+                        -> 0
+                    }
+                    pi = ck-kid-nd(t, d, or2)
+                    pi > 0 -> {
+                        pd = ast.nd-at(t, pi)
+                        pn = ast.str-at(t, pd.s0)
+                        skip = 0
+                        meth == 'true' && j == 0 -> skip = 1
+                        pn == 'self' -> skip = 1
+                        skip == 0 -> {
+                            pt = ast.kid-at(t, pd.kid0)
+                            pt > 0 -> r = ast.type-string(t, pt)
+                        }
+                        skip == 0 -> j = d.c5
+                    }
+
+                    j = ix.inc(j)
+                }
+            }
+        }
+
+        i = ix.inc(i)
+    }
+}
+
+ck-call-first-any = (t ast, sig ck-sig, call i64) (r str) {
+    r = ''
+    call > 0 -> {
+        d = ast.nd-at(t, call)
+        fn = ast.kid-at(t, d.kid0)
+        key = ck-callee-key(t, fn)
+        key != '' -> {
+            r = ck-result-first(t, sig, key)
+            r == '' -> r = ck-user-first-result(t, key)
+        }
+    }
+}
+
+ck-tcpoxtfd = (t ast, sig ck-sig, out []str) {
+    n = t.n
+    i = 0
+    (i < n) {
+        d = ast.nd-at(t, i)
+        d.kind == asp.K-LET-STATEMENT -> {
+            syn = ast.str-at(t, d.s1)
+            tn = ast.kid-at(t, d.kid0)
+            syn != 'true' && tn > 0 -> {
+                ann = ast.type-string(t, tn)
+                vn = ck-kid-nd(t, d, 1)
+                vk = 0
+                vn > 0 -> vk = ast.kind-at(t, vn)
+                vk == asp.K-CALL-EXPRESSION && ann != '' -> {
+                    ret = ck-call-first-any(t, sig, vn)
+                    matcha = 0
+                    ret != '' && ret.eq-full(ann) -> matcha = 1
+                    ret != '' && ps-elem-shape(ann) == 1 -> {
+                        sref = ps-str-slice(ann, 1, ann.len-bytes())
+                        sref.eq-full(ret) -> matcha = 1
+                    }
+                    ret != '' && ps-elem-shape(ann) == 0 -> {
+                        optret = '?' - ret
+                        optret.eq-full(ann) -> matcha = 1
+                    }
+                    matcha == 1 -> {
+                        skipa = 0
+                        ann == '?i8' || ann == '?i16' || ann == '?i32' || ann == '?i64' || ann == '?i128' -> skipa = 1
+                        ann == '?u8' || ann == '?u16' || ann == '?u32' || ann == '?u64' || ann == '?u128' -> skipa = 1
+                        ann == '?f32' || ann == '?f64' || ann == '?bool' || ann == '?byte' || ann == '?char' -> skipa = 1
+                        nm = ast.str-at(t, d.s0)
+                        pk = 0
+                        skipa == 0 -> pk = ck-decode-pos(t, ast.slot-at(t, i, 7))
+                        pk > 0 -> {
+                            #{overflow=wrap}
+                            p2 = pk % 16777216
+                            #{overflow=wrap}
+                            p2 = p2 + nm.len-bytes()
+                            #{overflow=wrap}
+                            p2 = p2 + 1
+                            ln0 = pk / 16777216
+                            #{overflow=wrap}
+                            pk2 = ln0 * 16777216 + p2
+                            msg = 'type annotation \'' - ann - '\' can be omitted (inferred from value)'
+                            out.push((pk2 / 16777216).to-str() - '|' - (pk2 % 16777216).to-str() - '|0|nolang-lint|tcpoxtfd|' - msg)
+                        }
+                    }
+                }
+            }
+        }
+
+        i = ix.inc(i)
+    }
+}
+
+; ── ovfhndld: integer arithmetic bound to a plain target (HINT) ──────────
+; Conservative subset: Let with an integer arithmetic RHS, plain (non-option)
+; explicit type, and no overflow annotation on the statement. Reports the named
+; binding form of ovfhndld; bare-expression form is left to xmicjezl.
+
+ck-ovf-map = (t ast, names []str, types []str) {
+    n = t.n
+    i = 0
+    (i < n) {
+        d = ast.nd-at(t, i)
+        d.kind == asp.K-LET-STATEMENT -> {
+            tn = ast.kid-at(t, d.kid0)
+            tn > 0 -> {
+                nm = ast.str-at(t, d.s0)
+                ty = ast.type-string(t, tn)
+                ck-map-put(names, types, nm, ty)
+            }
+        }
+        d.kind == asp.K-PARAMETER -> {
+            nm2 = ast.str-at(t, d.s0)
+            pt = ast.kid-at(t, d.kid0)
+            pt > 0 -> {
+                ty2 = ast.type-string(t, pt)
+                ck-map-put(names, types, nm2, ty2)
+            }
+        }
+
+        i = ix.inc(i)
+    }
+}
+
+ck-is-bad-arith-operand = (ty str) (r i64) {
+    r = 0
+    ty == 'str' || ty == 'txt' || ty == 'f32' || ty == 'f64' -> r = 1
+    ty == 'char' || ty == 'bool' || ty == 'byte' -> r = 1
+}
+
+ck-has-int-arith = (t ast, node i64, names []str, types []str) (r i64) {
+    r = 0
+    node > 0 -> {
+        d = ast.nd-at(t, node)
+        d.kind == asp.K-INFIX-EXPRESSION -> {
+            op = ast.str-at(t, d.s0)
+            ar = 0
+            op.eq-full('+') || op.eq-full('-') || op.eq-full('*') || op.eq-full('/') || op.eq-full('%') -> ar = 1
+            ar == 1 -> {
+                l = ast.kid-at(t, d.kid0)
+                rr = ck-kid-nd(t, d, 1)
+                lt = ck-ftype(t, l, names, types)
+                rt2 = ck-ftype(t, rr, names, types)
+                bad = 0
+                ck-is-bad-arith-operand(lt) == 1 -> bad = 1
+                ck-is-bad-arith-operand(rt2) == 1 -> bad = 1
+                bad == 0 -> r = 1
+            }
+        }
+        j = 0
+        (j < d.nkid) {
+            c = ck-kid-nd(t, d, j)
+            c > 0 -> {
+                ck-has-int-arith(t, c, names, types) == 1 -> r = 1
+            }
+
+            j = ix.inc(j)
+        }
+    }
+}
+
+ck-ovfhndld = (t ast, out []str) {
+    names []str = with-cap(16)
+    types []str = with-cap(16)
+    ck-ovf-map(t, names, types)
+    n = t.n
+    i = 0
+    (i < n) {
+        d = ast.nd-at(t, i)
+        d.kind == asp.K-LET-STATEMENT -> {
+            syn = ast.str-at(t, d.s1)
+            syn != 'true' -> {
+                ann = ''
+                tn = ast.kid-at(t, d.kid0)
+                tn > 0 -> ann = ast.type-string(t, tn)
+                {
+                    bad0 = 0
+                    ps-elem-shape(ann) == 1 -> bad0 = 1
+                    ann == 'str' || ann == 'txt' || ann == 'f32' || ann == 'f64' -> bad0 = 1
+                    ann.starts-with('[') -> bad0 = 1
+                    mode = ast.str-at(t, ast.slot-at(t, i, 6))
+                    decl = 0
+                    mode.eq-full('wrap') || mode.eq-full('clamp0') || mode.eq-full('min') || mode.eq-full('max') || mode.eq-full('saturate') -> decl = 1
+                    bad0 == 0 && decl == 0 -> {
+                        vn = ck-kid-nd(t, d, 1)
+                        ck-has-int-arith(t, vn, names, types) == 1 -> {
+                            nm = ast.str-at(t, d.s0)
+                            pk = ck-decode-pos(t, ast.slot-at(t, i, 7))
+                            nm != '' && pk > 0 -> {
+                                msg = 'integer `a OP b` has no `#{overflow=...}` annotation, so `' - nm - '` is bound to a `?T` with undeclared overflow behaviour. Annotate the statement that owns it to state the value taken on overflow: `#{overflow=wrap}` (silent wraparound) / `clamp0` (underflow to zero) / `min` / `max` / `saturate` (saturating clamp), or a type-prefixed form such as `#{overflow=u8-max}`. The annotation is per statement; consuming the option is a separate concern.'
+                                out.push((pk / 16777216).to-str() - '|' - (pk % 16777216).to-str() - '|0|nolang-overflow|ovfhndld|' - msg)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        i = ix.inc(i)
+    }
+}
+
+; ── optunuse: option bound but never consumed (HINT) ─────────────────────
+; Conservative: a Let whose declared type is `?T`, or whose RHS is an index read
+; (`a[i]` -> ?T), and whose name never appears as an Identifier in the same
+; function/program scope. Under-reports when the name is intentionally rebound
+; through another declaration; never over-reports unknown calls.
+
+ck-used-collect = (t ast, node i64, names []str) {
+    node <= 0 -> return
+    d = ast.nd-at(t, node)
+    d.kind == asp.K-IDENTIFIER -> {
+        nm = ast.str-at(t, d.s0)
+        nm != '' && ps-vec-has-str2(names, nm) == 0 -> names.push(nm)
+        return
+    }
+    j = 0
+    (j < d.nkid) {
+        c = ck-kid-nd(t, d, j)
+        c > 0 -> ck-used-collect(t, c, names)
+
+        j = ix.inc(j)
+    }
+    d.kind == asp.K-SURFACE-MATCH -> {
+        ja = 0
+        (ja < d.hcount) {
+            bd = ck-match-body-at(t, d, ja)
+            bd > 0 -> ck-used-collect(t, bd, names)
+            ja = ix.inc(ja)
+        }
+    }
+}
+
+ck-opt-recipe = (nm str) (r str) {
+    r = 'option bound but never consumed: it is neither propagated (`?=`), nor unwrapped (`x: { ... }`), so the error is silently discarded. Use the two-step unwrap: first `' - nm - ' = <expr>` (inferred as ?T), then `v = ' - nm - ': {` with `ok -> it` and `-> <default>` on separate lines; or use a match statement `' - nm - ': { ok -> { ... } -> { ... } }`, or propagate with `' - nm - ' ?= <expr>`, or discard explicitly with `_ = <expr>` (a call, index or arithmetic expression; `_ = <variable>` was removed — a local is released at scope exit). Note that match arms must be separated by newlines (the comma form is a parse error); you may also write the match directly on the expression as `' - nm - ' = <expr>: {` followed by newline-separated `ok -> it` and `-> <default>` arms — `: { ... }` binds tighter than `=`. If that trailing block is not a match block, `' - nm - '` is still an unwrapped ?T.'
+}
+
+ck-opt-scan = (t ast, root i64, out []str) {
+    used []str = with-cap(32)
+    ck-used-collect(t, root, used)
+    n = t.n
+    i = 0
+    (i < n) {
+        d = ast.nd-at(t, i)
+        d.kind == asp.K-LET-STATEMENT -> {
+            ; only lets that are structurally inside root: skip via depth check done by
+            ; a second walk below (kept simple: check name usage globally is wrong, so
+            ; this scan is only called from the matching root loop)
+        }
+
+        i = ix.inc(i)
+    }
+    ck-opt-walk(t, root, used, out)
+}
+
+; walk statements inside root; report unread option Lets.
+ck-opt-walk = (t ast, node i64, used []str, out []str) {
+    node <= 0 -> return
+    d = ast.nd-at(t, node)
+    d.kind == asp.K-FUNCTION-DEFINITION -> return
+    d.kind == asp.K-LET-STATEMENT -> {
+        syn = ast.str-at(t, d.s1)
+        nm = ast.str-at(t, d.s0)
+        opt = 0
+        tn = ast.kid-at(t, d.kid0)
+        tn > 0 -> {
+            ann = ast.type-string(t, tn)
+            ps-elem-shape(ann) == 1 -> opt = 1
+        }
+        opt == 0 -> {
+            vn = ck-kid-nd(t, d, 1)
+            vn > 0 && ast.kind-at(t, vn) == asp.K-INDEX-EXPRESSION -> opt = 1
+        }
+        syn != 'true' && nm != '' && nm != '_' && opt == 1 && ps-vec-has-str2(used, nm) == 0 -> {
+            pk = ck-decode-pos(t, ast.slot-at(t, node, 7))
+            pk > 0 -> {
+                msg = ck-opt-recipe(nm)
+                out.push((pk / 16777216).to-str() - '|' - (pk % 16777216).to-str() - '|0|nolang-overflow|optunuse|' - msg)
+            }
+        }
+    }
+    j = 0
+    (j < d.nkid) {
+        c = ck-kid-nd(t, d, j)
+        c > 0 -> ck-opt-walk(t, c, used, out)
+
+        j = ix.inc(j)
+    }
+    d.kind == asp.K-SURFACE-MATCH -> {
+        ja = 0
+        (ja < d.hcount) {
+            bd = ck-match-body-at(t, d, ja)
+            bd > 0 -> ck-opt-walk(t, bd, used, out)
+            ja = ix.inc(ja)
+        }
+    }
+}
+
+ck-optunuse = (t ast, out []str) {
+    n = t.n
+    i = 0
+    (i < n) {
+        d = ast.nd-at(t, i)
+        d.kind == asp.K-PROGRAM -> ck-opt-scan(t, i, out)
+        d.kind == asp.K-FUNCTION-DEFINITION && d.nkid > 0 -> {
+            body = 0
+            jb = 0
+            (jb < d.nkid) {
+                body = ast.kid-at(t, d.kid0 + jb)
+                jb = ix.inc(jb)
+            }
+            body > 0 -> ck-opt-scan(t, body, out)
+        }
+
+        i = ix.inc(i)
     }
 }
 
@@ -2203,6 +2718,7 @@ check = (t ast, path str) (packed str) {
 
     ; s174：把條目 vec 打成單串（'\n' 分隔）。drv 端再切開渲染。
     packed = ''
+
 
     j8 = 0
     (j8 < out.len()) {

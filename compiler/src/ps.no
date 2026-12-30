@@ -2225,7 +2225,10 @@ ps-parse-stmt = (t ast, p psst) (idx i64) {
     {
         ; s149：`<- ch: { arms }` 接收迴圈脫糖（Go stmt.go:68-70 → parseChanRecvSugar）。
         ;   ⚠️ 此前無臂 ⇒ 落入 expr-stmt，`<-` 被表達式層吞掉、body 拆成 SurfaceMatch 化石。
-        tk.typ == tok.ARROW -> idx = ps-parse-chan-recv-sugar(t, p)
+        tk.typ == tok.ARROW -> idx = ps-parse-chan-recv-sugar(t, p, 0)
+
+        ; `select` 前綴：多通道 select 迴圈（Go chan.go:149 parseSelectKeywordStatement）
+        tk.typ == tok.SELECT -> idx = ps-parse-select-kw(t, p)
 
         ; s150：`awy { ... }` 陳述位協程組（Go stmt.go:60 parseAwaitGroupStatement
         ;   → stmt.go:2493）：直接回 BlockStatement，**不**包 ExpressionStatement。
@@ -2829,7 +2832,7 @@ ps-parse-stmt = (t ast, p psst) (idx i64) {
             ;   已算好的 idx 覆寫（舊行為對非通道仍只跑一次，故長期未曝露；chan 發送
             ;   上線後才踩雷，async-str-stress.no 實測變回 ForStatement）。
             handled == 0 && nxt-typ == tok.ARROW -> {
-                idx = ps-parse-for(t, p, name)
+                idx = ps-parse-for(t, p, name, 0)
                 handled = 1
             }
 
@@ -9836,10 +9839,109 @@ ps-parse-process-spawn = (t ast, p psst) (idx i64) {
 ; t: 輸入
 ; p: 輸入
 ; idx: 結果數值
-ps-parse-chan-recv-sugar = (t ast, p psst) (idx i64) {
+; `select` 前綴陳述（`select i <- c1 | c2: { ... }` / `select <- c1 | c2: { ... }`）。
+; 只做分流：显式前缀把 IsSelect 强制为真（即使只有一条通道）。
+ps-parse-select-kw = (t ast, p psst) (idx i64) {
+    idx = 0
+    ps-bump(p); 消費 select
+    ps-skip-trivia(p)
+    typ = ps-peek(p)
+    typ == tok.ARROW -> idx = ps-parse-chan-recv-sugar(t, p, 1)
+    typ == tok.IDENT || typ == tok.UNDERSCORE -> {
+        ps-peek-at(p, 1) == tok.ARROW -> {
+            tk = ps-peek-token(p)
+            idx = ps-parse-for(t, p, tk.lit, 1)
+        }
+    }
+}
+
+; `<-` 之后是否存在顶层 `|`（多通道 select）。必须在通用表达式解析前调用：
+;   `c1 | c2` 会被通用表达式吃掉成按位或。
+ps-select-ahead = (p psst) (r i64) {
+    r = 0
+    depth = 0
+    k = 0
+    go = 1
+    (go == 1 && k < 256) {
+        typ = ps-peek-at(p, k)
+        typ == tok.EOF || typ == tok.NEWLINE || typ == tok.COLON || typ == tok.LBRACE || typ == tok.SEMICOLON -> go = 0
+        typ == tok.LPAREN || typ == tok.LBRACKET -> depth = ix.inc(depth)
+        typ == tok.RPAREN || typ == tok.RBRACKET -> {
+            depth > 0 -> depth = ix.dec(depth)
+        }
+        typ == tok.OR -> {
+            depth == 0 -> {
+                r = 1
+                go = 0
+            }
+        }
+        go == 1 -> k = ix.inc(k)
+    }
+}
+
+; select 的单个接收源：IDENT 或 a.b 点号链（镜像 Go parseChanRecvSource）。
+ps-select-src = (t ast, p psst) (r i64) {
+    r = 0
+    tk = ps-peek-token(p)
+    tk.typ != tok.IDENT -> return
+    r = ps-mk-ident(t, tk.lit)
+    ps-bump(p)
+    (ps-peek(p) == tok.DOT) {
+        ps-bump(p); 消費 .
+        pn = ps-peek-token(p)
+        pn.typ != tok.IDENT -> return
+        d = ast.add(t, asp.K-DOT-EXPRESSION)
+        ast.set-slot(t, d, 0, ast.put-str(t, pn.lit))
+        ast.kid-add(t, d, r)
+        r = d
+        ps-bump(p)
+    }
+}
+
+; 解析 `| ch` 序列（首源已给出 first）。回传含首源在内的全部源。
+ps-select-sources = (t ast, p psst, first i64) (srcs []i64) {
+    srcs = with-cap(4)
+    first > 0 -> srcs.push(first)
+    (ps-peek(p) == tok.OR) {
+        ps-bump(p); 消費 |
+        ps-skip-trivia(p)
+        e = ps-select-src(t, p)
+        e > 0 -> srcs.push(e)
+    }
+}
+
+; body 形态：1 = 显式主语 `v: {`；2 = 裸臂 `c1 -> ...`；0 = 元素体。
+ps-select-body-form = (p psst, vname str) (r i64) {
+    r = 0
+    k = 1
+    t1 = ps-peek-at(p, k)
+    (t1 == tok.NEWLINE) {
+        k = ix.inc(k)
+        t1 = ps-peek-at(p, k)
+    }
+    t2 = ps-peek-at(p, k + 1)
+    t3 = ps-peek-at(p, k + 2)
+    t1 == tok.IDENT && ps-lit-at(p, k) == vname && t2 == tok.COLON && t3 == tok.LBRACE -> r = 1
+    r == 0 && (t1 == tok.RARROW || t2 == tok.RARROW) -> r = 2
+}
+
+ps-parse-chan-recv-sugar = (t ast, p psst, force-sel i64) (idx i64) {
     sp0 = p.pos; `<-` token 下標（ck inparmut 坐標）
     ps-bump(p); 消費 ARROW (<-)
-    src, src-expr = ps-for-source(t, p)
+    sa = ps-select-ahead(p)
+    src = 0
+    src-expr = 0
+    sa == 1 -> src-expr = ps-select-src(t, p)
+    sa == 0 -> {
+        src, src-expr = ps-for-source(t, p)
+    }
+    first-src = src-expr
+    src-expr <= 0 -> first-src = src
+    srcs []i64 = with-cap(4)
+    is-sele = 0
+    force-sel == 1 -> is-sele = 1
+    ps-peek(p) == tok.OR -> is-sele = 1
+    is-sele == 1 -> srcs = ps-select-sources(t, p, first-src)
     ps-expect(p, tok.COLON)
     brp = p.pos; LBRACE token（ck chbx2waz 锚点）
     ps-bump(p); 消費 {
@@ -9865,9 +9967,27 @@ ps-parse-chan-recv-sugar = (t ast, p psst) (idx i64) {
     ast.set-slot(t, ie, 2, ast.put-str(t, 'true')); chan
     #{overflow=wrap}
     rpk = ps-tok-ln(p, sp0) * 16777216 + ps-tok-cl(p, sp0)
-    ast.set-slot(t, ie, 4, ast.put-str(t, rpk.to-str())); 槽4：`<-` 坐標（ck inparmut）
-    ast.kid-add(t, ie, 0); Range 缺席
-    ast.kid-add(t, ie, src-expr); RangeExpr
+    ast.set-slot(t, ie, 5, ast.put-str(t, rpk.to-str())); 槽5：`<-` 坐標（槽4 已被 select 占用）
+    is-sele == 1 -> {
+        ast.set-slot(t, ie, 4, ast.put-str(t, 'true')); select
+        ast.kid-add(t, ie, 0); Range 缺席
+        ast.kid-add(t, ie, first-src); RangeExpr
+        si = 0
+        (si < srcs.len()) {
+            sv = srcs[si]: {
+                ok -> it
+
+                -> 0
+            }
+            sv > 0 -> ast.kid-add(t, ie, sv)
+            si = ix.inc(si)
+        }
+        ast.set-count(t, ie, 0, srcs.len())
+    }
+    is-sele == 0 -> {
+        ast.kid-add(t, ie, src-expr); Range（新 oracle 同步填 chan 源）
+        ast.kid-add(t, ie, src-expr); RangeExpr
+    }
 
     idx = ast.add(t, asp.K-FOR-STATEMENT)
     ast.set-slot(t, idx, 0, ast.put-str(t, '')); label（恆印 `label: `）
@@ -9886,10 +10006,68 @@ ps-parse-chan-recv-sugar = (t ast, p psst) (idx i64) {
 ; p: 輸入
 ; vname: 字串
 ; idx: 索引
-ps-parse-for = (t ast, p psst, vname str) (idx i64) {
+ps-parse-for = (t ast, p psst, vname str, force-sel i64) (idx i64) {
     ps-bump(p); 消費 IDENT（迴圈變數）
     ps-bump(p); 消費 ARROW (<-)
-    src, src-expr = ps-for-source(t, p)
+    sa = ps-select-ahead(p)
+    src = 0
+    src-expr = 0
+    sa == 1 -> src-expr = ps-select-src(t, p)
+    sa == 0 -> {
+        src, src-expr = ps-for-source(t, p)
+    }
+    first-src = src-expr
+    src-expr <= 0 -> first-src = src
+    is-sel = 0
+    force-sel == 1 -> is-sel = 1
+    ps-peek(p) == tok.OR -> is-sel = 1
+    is-sel == 1 -> {
+        srcs2 []i64 = with-cap(4)
+        srcs2 = ps-select-sources(t, p, first-src)
+        ps-peek(p) == tok.COLON -> ps-bump(p)
+        ie2 = ast.add(t, asp.K-ITERATION-EXPR)
+        ast.set-slot(t, ie2, 0, ast.put-str(t, vname))
+        ast.set-slot(t, ie2, 2, ast.put-str(t, 'true')); chan
+        ast.set-slot(t, ie2, 4, ast.put-str(t, 'true')); select
+        ast.kid-add(t, ie2, 0); Range 缺席
+        ast.kid-add(t, ie2, first-src); RangeExpr
+        si2 = 0
+        (si2 < srcs2.len()) {
+            sv2 = srcs2[si2]: {
+                ok -> it
+
+                -> 0
+            }
+            sv2 > 0 -> ast.kid-add(t, ie2, sv2)
+            si2 = ix.inc(si2)
+        }
+        ast.set-count(t, ie2, 0, srcs2.len())
+        form = ps-select-body-form(p, vname)
+        body2 = 0
+        form == 2 -> {
+            brp2 = p.pos
+            ps-bump(p); 消費 {
+            subj2 = ps-mk-ident(t, vname)
+            mm2 = ps-parse-match(t, p, vname, subj2)
+            ps-peek(p) == tok.RBRACE -> ps-bump(p)
+            es2 = ast.add(t, asp.K-EXPRESSION-STATEMENT)
+            mm2 > 0 -> ast.kid-add(t, es2, mm2)
+            body2 = ast.add(t, asp.K-BLOCK-STATEMENT)
+            ast.kid-add(t, body2, es2)
+            ast.set-count(t, body2, 0, 1)
+        }
+        form != 2 -> body2 = ps-loop-body(t, p)
+        idx2 = ast.add(t, asp.K-FOR-STATEMENT)
+        ast.set-slot(t, idx2, 0, ast.put-str(t, ''))
+        ast.kid-add(t, idx2, 0)
+        ast.kid-add(t, idx2, 0)
+        ast.kid-add(t, idx2, 0)
+        ast.kid-add(t, idx2, 0)
+        ast.kid-add(t, idx2, ie2)
+        ast.kid-add(t, idx2, body2)
+        idx = idx2
+        return
+    }
 
     ; 冒號：有 `:` 消費（無警告）；無 `:` ⇒ deprecated 形，p.warn + 1（對應 Go parseForStatement saveWarning）
     hd = ps-peek(p)

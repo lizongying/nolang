@@ -39,6 +39,11 @@
 # compiler/src/ast2noast _
 # compiler/src/nofmt _
 # compiler/src/novet _
+# compiler/src/noc-env _
+# compiler/src/noc-work _
+# compiler/src/noc-fix _
+# compiler/src/noc-dep _
+# compiler/src/noc-hub _
 
 code = drv.dispatch()
 exit(code)

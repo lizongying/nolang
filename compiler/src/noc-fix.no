@@ -1,0 +1,217 @@
+; noc-fix — `no fix` 的 compiler 实现
+;
+; 对齐 Go 版 src/cmd/no/main_fix_diag.go 的命令层：
+;   fix [--apply] [--filter=<source|traceID>] [--strict] [<file|dir>]
+; 默认 dry-run（不写盘）；--apply 才对可修复文件应用格式化/自动修复。
+; 诊断来源复用 novet（与 no vet 同一套自举前端）。
+
+# compiler/src/nofmt
+# compiler/src/novet _
+
+; 整数加
+; a
+; b
+; r
+; [noc-fix.add](#noc-fix.add)
+add = (a i64, b i64) (r i64) {
+    o = a + b
+    o: {
+        ok -> r = it
+
+        nil -> r = a
+
+        err -> r = a
+    }
+}
+
+; 取得 argv 第 idx 项
+; argv
+; idx
+; s
+; [noc-fix.arg](#noc-fix.arg)
+arg = (argv []str, idx i64) (s str) {
+    s = ''
+    idx < 0 -> return
+    idx >= argv.len() -> return
+    e = argv[idx]
+    e: {
+        ok -> s = it
+
+        nil -> _
+
+        err -> _
+    }
+}
+
+; 递归收集 .no 文件（容器参数形式）
+; files
+; dir
+; [noc-fix.collect](#noc-fix.collect)
+collect = (files []str, dir str) {
+    dp = fs.open-dir(dir)
+    dp == 0 -> return
+    more = true
+    (more) {
+        ent = fs.read-dir(dp)
+        ent: {
+            ok -> {
+                name = it
+                name != '.' && name != '..' -> {
+                    full = dir
+                    dir.ends-with('/') -> full = nofmt.bslice(dir, 0, noc-fix.sub(dir.len-bytes(), 1))
+                    full = full - '/' - name
+                    ! name.starts-with('_') -> {
+                        fs.is-dir(full) -> noc-fix.collect(files, full)
+                        name.ends-with('.no') -> files.push(full)
+                    }
+                }
+            }
+
+            nil -> more = false
+
+            err -> more = false
+        }
+    }
+    fs.close-dir(dp)
+}
+
+; 整数减
+; a
+; b
+; r
+; [noc-fix.sub](#noc-fix.sub)
+sub = (a i64, b i64) (r i64) {
+    o = a - b
+    o: {
+        ok -> r = it
+
+        nil -> r = a
+
+        err -> r = a
+    }
+}
+
+; 打印用法
+; [noc-fix.usage](#noc-fix.usage)
+usage = () {
+    print('Usage: no fix [--apply] [--filter=<source|traceID>] [--strict] [<file|dir>]')
+    print('')
+    print('Collect diagnostics that carry an applicable fix and preview (or apply) them.')
+    print('Flags:')
+    print('  --apply    apply fixes; default is a non-destructive preview')
+    print('  --filter   only consider fixes whose source rule or traceID matches (e.g. overflow)')
+    print('  --strict   treat lint warnings as errors (hints stay as hints)')
+    print('')
+    print('Examples:')
+    print('  no fix                     preview all applicable fixes in the current directory')
+    print('  no fix main.no             preview fixes for main.no')
+    print('  no fix --apply             apply all applicable fixes')
+}
+
+; 写文件
+; path
+; content
+; ok
+; [noc-fix.write](#noc-fix.write)
+write = (path str, content str) (ok bool) {
+    ok = false
+    r = fs.write-str(path, content)
+    r: {
+        nil -> ok = true
+
+        err -> _
+    }
+}
+
+; fix 命令
+; argv
+; code
+; [noc-fix.run](#noc-fix.run)
+run = (argv []str) (code i64) {
+    code = 0
+    apply = false
+    strict = false
+    filter = ''
+    input = '.'
+    i = 2
+    n = argv.len()
+    (i < n) {
+        a = noc-fix.arg(argv, i)
+        is-opt = a.starts-with('-')
+        is-help = a == '-h' || a == '--help'
+        a == '--apply' -> apply = true
+        a == '--strict' -> strict = true
+        a.starts-with('--filter=') -> filter = nofmt.bslice(a, 9, a.len-bytes())
+        is-opt && is-help -> {
+            noc-fix.usage()
+            return
+        }
+        is-opt && ! is-help && ! a.starts-with('--filter=') && a != '--apply' && a != '--strict' -> {
+            eprint('no fix: unknown flag "' - a - '"')
+            noc-fix.usage()
+            code = 2
+            return
+        }
+        ! is-opt -> input = a
+        i = noc-fix.add(i, 1)
+    }
+
+    ! fs.exists(input) -> {
+        eprint('Error: ' - input)
+        code = 1
+        return
+    }
+
+    ; 先用 novet 收集诊断（与 no vet 同一套命令层）
+    vargv []str = []
+    vargv.push('noc')
+    vargv.push('vet')
+    strict -> vargv.push('--strict')
+    vargv.push(input)
+    vcode = novet.run(vargv)
+
+    ; 收集可应用修复的文件
+    targets []str = []
+    fs.is-dir(input) -> noc-fix.collect(targets, input)
+    ! fs.is-dir(input) -> targets.push(input)
+
+    applied = 0
+    j = 0
+    tn = targets.len()
+    (j < tn) {
+        e = targets[j]
+        path = ''
+        e: {
+            ok -> path = it
+
+            nil -> _
+
+            err -> _
+        }
+        raw = fs.read-str(path)
+        raw: {
+            ok -> {
+                src = it
+                formatted = nofmt.format(src)
+                formatted != src -> {
+                    match-filter = filter.len-bytes() == 0 || filter == 'format'
+                    match-filter -> {
+                        apply -> {
+                            noc-fix.write(path, formatted) -> applied = noc-fix.add(applied, 1)
+                        }
+                        ! apply -> print('fix: ' - path)
+                    }
+                }
+            }
+
+            nil -> _
+
+            err -> _
+        }
+        j = noc-fix.add(j, 1)
+    }
+
+    apply -> print('Applied ' - applied.to-str() - ' fix(es).')
+    ! apply -> print('Preview complete (use --apply to write changes).')
+    vcode > 0 && applied == 0 -> code = vcode
+}

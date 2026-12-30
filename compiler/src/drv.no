@@ -34,6 +34,11 @@
 # compiler/src/util/sb.sb
 # compiler/src/ix
 # compiler/src/novet
+# compiler/src/noc-env _
+# compiler/src/noc-work _
+# compiler/src/noc-fix _
+# compiler/src/noc-dep _
+# compiler/src/noc-hub _
 
 ; ⚠️ 本檔的 drv.* 是**含點的自由函式**（沒有宣告 struct drv），因此受 SHS S6
 ;    約束：每個定義的 out-param 至多 1 個，否則執行期 SIGSEGV。見 docs 附錄 A.6。
@@ -65,15 +70,36 @@ drv.usage = () {
     print('Usage: noc <command> [args]')
     print('')
     print('Commands:')
-    print('  version            print version')
-    print('  help               print this help')
-    print('  tokens <file>      dump token stream (not implemented in M0)')
-    print('  ast <file>         dump AST (not implemented in M0)')
-    print('  noml <file>        dump AST as NOML (via noast)')
-    print('  tocode <file>      dump AST as Nolang source (via noast)')
+    print('  help                     print this help')
+    print('  tokens <file>            dump token stream')
+    print('  ast <file>               dump AST')
+    print('  noml <file>              dump AST as NOML (via noast)')
+    print('  tocode <file>            dump AST as Nolang source (via noast)')
+    print('  version                  print version')
+    print('  env [KEY|-w|-u|-l]       inspect or update environment configuration')
+    print('  info                     print local environment information')
+    print('  cache <stat|clear>       manage the on-disk AST cache')
+    print('  init                     create workspace.noml')
+    print('  new <name>               create a package in the workspace')
+    print('  fmt [-w] [-d] <file>     format source files')
     print('  vet [--strict] [--json] [<file|dir> ...]  validate source files + lints')
-    print('  build [-o OUT] <file>   compile to executable via clang (M4-d: self-produced .ll)')
-    print('  run [-o OUT] <file>     build, then execute the produced binary (M4-d)')
+    print('  fix [--apply] [--filter=<rule>] [<file|dir>]  preview or apply fixes')
+    print('  build [-o OUT] <file>    compile to executable via clang (M4-d: self-produced .ll)')
+    print('  run [-o OUT] <file>      build, then execute the produced binary (M4-d)')
+    print('  test [<file|dir>]        build and run tests')
+    print('  add <spec>               add a prebuilt AST dependency')
+    print('  remove <name>            remove a dependency')
+    print('  update <key>             update one dependency to latest')
+    print('  update-all               update all dependencies to latest')
+    print('  list                     list dependencies')
+    print('  install [<spec>]         install current package or a release binary')
+    print('  uninstall <name>         remove an installed binary')
+    print('  pack [-o OUT] [target]   pack AST as gob + zip')
+    print('  pub [-o OUT]             pack AST for publishing')
+    print('  sync                     sync dependencies')
+    print('  search [<query>...]      search nohub packages')
+    print('  docs <pkg>               print a package documentation URL')
+    print('  info [<pkg>]             local info, or nohub package info with <pkg>')
 }
 
 ; 功能待補充
@@ -2084,11 +2110,280 @@ drv.cmd-run = () (code i64) {
     code = st >> 8
 }
 
+; 遞迴收集測試檔（容器參數形式，規避 []str 回傳缺陷）
+; files
+; dir
+; [drv.collect-tests](#drv.collect-tests)
+drv.collect-tests = (files []str, dir str) {
+    dp = fs.open-dir(dir)
+    dp == 0 -> return
+    more = true
+    (more) {
+        ent = fs.read-dir(dp)
+        ent: {
+            ok -> {
+                name = it
+                name != '.' && name != '..' -> {
+                    full = drv.join-path(dir, name)
+                    ! name.starts-with('_') -> {
+                        fs.is-dir(full) -> drv.collect-tests(files, full)
+                        name.ends-with('.no') && name != 'main.no' && name != 'lib.no' -> files.push(full)
+                    }
+                }
+            }
+
+            nil -> more = false
+
+            err -> more = false
+        }
+    }
+    fs.close-dir(dp)
+}
+
+; 路徑拼接
+; a
+; b
+; r
+; [drv.join-path](#drv.join-path)
+drv.join-path = (a str, b str) (r str) {
+    r = a
+    a.ends-with('/') -> r = nofmt.bslice(a, 0, drv.isub(a.len-bytes(), 1))
+    r = r - '/' - b
+}
+
+; 整數加
+; a
+; b
+; r
+; [drv.iadd](#drv.iadd)
+drv.iadd = (a i64, b i64) (r i64) {
+    o = a + b
+    o: {
+        ok -> r = it
+
+        nil -> r = a
+
+        err -> r = a
+    }
+}
+
+; 整數減
+; a
+; b
+; r
+; [drv.isub](#drv.isub)
+drv.isub = (a i64, b i64) (r i64) {
+    o = a - b
+    o: {
+        ok -> r = it
+
+        nil -> r = a
+
+        err -> r = a
+    }
+}
+
+; test：逐檔編譯並執行測試（對齊 Go 版 no test）
+; code: 狀態碼
+drv.cmd-test = () (code i64) {
+    code = EXIT-OK
+    n = args.count()
+    input = 'tests'
+    i = 2
+    (i < n) {
+        a = drv.arg-at(i)
+        is-opt = a == '-cc' || a == '-target' || a == '-timeout' || a.starts-with('-')
+        is-opt && (a == '-cc' || a == '-target' || a == '-timeout') -> i = drv.iadd(i, 1)
+        ! is-opt -> input = a
+        i = drv.iadd(i, 1)
+    }
+    fs.is-dir(input) -> {
+        files []str = []
+        drv.collect-tests(files, input)
+        files.len() == 0 -> {
+            print('No test files found in ' - input)
+            return
+        }
+        j = 0
+        fn = files.len()
+        (j < fn) {
+            e = files[j]
+            p = ''
+            e: {
+                ok -> p = it
+
+                nil -> _
+
+                err -> _
+            }
+            drv.run-one-test(p) -> code = EXIT-FAIL
+            j = drv.iadd(j, 1)
+        }
+        return
+    }
+    ! fs.is-file(input) -> {
+        fs.exists(input) -> eprint('Error: ' - input)
+        fs.exists(input) == false -> eprint('Error: ' - input)
+        code = EXIT-FAIL
+        return
+    }
+    drv.run-one-test(input) -> code = EXIT-FAIL
+}
+
+; 編譯並執行單一測試檔；回 true 表示失敗
+; path
+; fail
+; [drv.run-one-test](#drv.run-one-test)
+drv.run-one-test = (path str) (fail bool) {
+    fail = false
+    tmp = '/tmp/noc-test-' - os.get-pid().to-str()
+    os.mkdir(tmp, 493)
+    out = tmp - '/out'
+    ok = drv.build-to(path, out)
+    ! ok -> {
+        eprint('FAIL: ' - path)
+        fail = true
+        return
+    }
+    st = process.process-system(process.shell-quote(out))
+    rc = st >> 8
+    rc != 0 -> {
+        eprint('FAIL: ' - path - ' (exit code ' - rc.to-str() - ')')
+        fail = true
+    }
+    fs.remove(out)
+    fs.rmdir(tmp)
+}
+
+; install：安裝當前套件或 release 二進位到 ~/no/bin
+; code: 狀態碼
+drv.cmd-install = () (code i64) {
+    code = 0
+    n = args.count()
+    spec-str = ''
+    i = 2
+    (i < n) {
+        a = drv.arg-at(i)
+        is-flag = a.starts-with('-')
+        a == '-sha256' -> i = drv.iadd(i, 1)
+        ! is-flag -> spec-str = a
+        i = drv.iadd(i, 1)
+    }
+    home = env.get('HOME')
+    hdir = './no'
+    home: {
+        ok -> hdir = it.trim() - '/no'
+
+        nil -> _
+
+        err -> _
+    }
+    bindir = hdir - '/bin'
+    os.mkdir(bindir, 493)
+
+    spec-str.len-bytes() == 0 -> {
+        ! fs.is-file('package.noml') -> {
+            eprint('Error: package.noml not found in current directory')
+            return
+        }
+        raw = noc-dep.read('package.noml')
+        p = raw.index('name:')
+        p < 0 -> {
+            eprint('Error: package name not found in package.noml')
+            code = 1
+            return
+        }
+        rest = nofmt.bslice(raw, noc-dep.add(p, 5), raw.len-bytes())
+        q = rest.index('\'')
+        q2 = -1
+        q >= 0 -> q2 = nofmt.bslice(rest, noc-dep.add(q, 1), rest.len-bytes()).index('\'')
+        q < 0 || q2 < 0 -> {
+            eprint('Error: package name not found in package.noml')
+            code = 1
+            return
+        }
+        name = nofmt.bslice(rest, noc-dep.add(q, 1), noc-dep.add(q, noc-dep.add(q2, 1)))
+        print('Installing current package: ' - name)
+        print('Building ' - name - '...')
+        tmp = '/tmp/noc-install-' - os.get-pid().to-str()
+        os.mkdir(tmp, 493)
+        out = tmp - '/' - name
+        ok = drv.build-pkg-to('.', out)
+        ! ok -> {
+            code = 1
+            return
+        }
+        dst = bindir - '/' - name
+        fs.is-file(dst) -> fs.remove(dst)
+        copied = fs.copy-file(out, dst)
+        copied -> print('Installed ' - dst)
+        ! copied -> {
+            eprint('Error: failed to install ' - dst)
+            code = 1
+        }
+        fs.remove(out)
+        fs.rmdir(tmp)
+        return
+    }
+
+    pack = noc-dep.parse-spec(spec-str)
+    pack.starts-with('ERR|') -> {
+        eprint('Error: ' - noc-dep.bslice-after(pack, 4))
+        code = 1
+        return
+    }
+    name = noc-dep.field(pack, 0)
+    ver = noc-dep.field(pack, 1)
+    ver.len-bytes() == 0 -> {
+        ver = noc-dep.latest-tag(noc-dep.field(pack, 2), noc-dep.field(pack, 3), noc-dep.field(pack, 4))
+        ver.len-bytes() == 0 -> {
+            eprint('Error resolving latest release: no release found')
+            code = 1
+            return
+        }
+    }
+    u = os.uname()
+    goos = u.sysname.to-lower()
+    goarch = u.machine.to-lower()
+    goos == 'darwin' -> goos = 'darwin'
+    goos == 'linux' -> goos = 'linux'
+    asset = name - '-' - goos - '-' - goarch - '-' - ver
+    url = 'https://' - noc-dep.field(pack, 2) - '/' - noc-dep.field(pack, 3) - '/' - noc-dep.field(pack, 4) - '/releases/download/' - ver - '/' - asset
+    dst = bindir - '/' - name - '-' - ver
+    print('Downloading ' - url)
+    ok = http.download-to-file(url, dst)
+    ! ok -> {
+        eprint('Error: failed to download ' - url)
+        code = 1
+        return
+    }
+    stable = bindir - '/' - name
+    fs.is-file(stable) -> fs.remove(stable)
+    fs.symlink(name - '-' - ver, stable)
+    print('Installed ' - dst)
+    print('Linked ' - stable)
+}
+
 ; 依 argv[1] 分派；回傳行程退出碼
 ; code: 狀態碼
 drv.dispatch = () (code i64) {
     code = EXIT-OK
+    argv []str = []
     n = args.count()
+    k = 0
+    (k < n) {
+        a = args.get(k)
+        s = ''
+        a: {
+            ok -> s = it
+
+            nil -> _
+
+            err -> _
+        }
+        argv.push(s)
+        k = drv.iadd(k, 1)
+    }
     {
         n <= 1 -> {
             drv.usage()
@@ -2104,7 +2399,21 @@ drv.dispatch = () (code i64) {
                 -> _
             }
             cmd: {
-                'version' -> drv.cmd-version()
+                'version' -> code = noc-env.run(argv, 'version')
+
+                'env' -> code = noc-env.run(argv, 'env')
+
+                'info' -> {
+                    args.count() > 2 -> code = noc-hub.run(argv, 'info')
+
+                    args.count() <= 2 -> code = noc-env.run(argv, 'info')
+                }
+
+                'cache' -> code = noc-env.run(argv, 'cache')
+
+                'init' -> code = noc-work.run(argv, 'init')
+
+                'new' -> code = noc-work.run(argv, 'new')
 
                 'help' -> drv.usage()
 
@@ -2124,11 +2433,39 @@ drv.dispatch = () (code i64) {
 
                 'vet' -> code = drv.cmd-vet()
 
+                'fix' -> code = noc-fix.run(argv)
+
                 'build' -> code = drv.cmd-build()
 
                 'run' -> code = drv.cmd-run()
 
+                'test' -> code = drv.cmd-test()
+
                 'cov' -> code = drv.cmd-cov()
+
+                'add' -> code = noc-dep.run(argv, 'add')
+
+                'remove' -> code = noc-dep.run(argv, 'remove')
+
+                'update' -> code = noc-dep.run(argv, 'update')
+
+                'update-all' -> code = noc-dep.run(argv, 'update-all')
+
+                'list' -> code = noc-dep.run(argv, 'list')
+
+                'install' -> code = drv.cmd-install()
+
+                'uninstall' -> code = noc-dep.run(argv, 'uninstall')
+
+                'pack' -> code = noc-dep.run(argv, 'pack')
+
+                'pub' -> code = noc-dep.run(argv, 'pub')
+
+                'sync' -> code = noc-dep.run(argv, 'sync')
+
+                'search' -> code = noc-hub.run(argv, 'search')
+
+                'docs' -> code = noc-hub.run(argv, 'docs')
 
                 -> {
                     eprint(NOC-NAME - ': unknown command "' - cmd - '"')

@@ -5442,6 +5442,69 @@ conn.connect-12 = (host str, port i64) (self, ok bool) {
     ok = true
 }
 
+; 在既有 TCP fd 上完成 TLS 1.3 交握（供代理 CONNECT 隧道使用）
+; 與 connect() 不同：不自行撥號，直接在已連通的隧道 fd 上交握。
+; 若對端只支援 TLS 1.2，本方法回 false 並關閉 fd；呼叫端須另開隧道改走 connect-12-fd
+; （TLS 1.3 ClientHello 已汙染交握摘要，無法在同一條連線上回退 1.2）。
+; tcpfd: 已連通的 TCP socket（CONNECT 隧道）
+; host: 伺服器主機名（SNI / 憑証校驗用）
+; ok: true=TLS 1.3 交握完成
+; [connect-fd](#tls.conn.connect-fd)
+conn.connect-fd = (tcpfd fd, host str) (self, ok bool) {
+    ok = false
+    .hs-buf-len = 0
+    .host = host
+    .fd = tcpfd
+    .connected = true
+
+    ok = .send-client-hello-13()
+    ! ok -> {
+        .close()
+        return
+    }
+    ok = .read-server-hello-13()
+    ! ok -> {
+        .close()
+        return
+    }
+    ok = .connect-13()
+    ! ok -> {
+        .close()
+        return
+    }
+    ok = true
+}
+
+; 在既有 TCP fd 上完成 TLS 1.2 交握（供代理 CONNECT 隧道回退使用）
+; tcpfd: 已連通的 TCP socket（新建的 CONNECT 隧道）
+; host: 伺服器主機名
+; ok: true=TLS 1.2 交握完成
+; [connect-12-fd](#tls.conn.connect-12-fd)
+conn.connect-12-fd = (tcpfd fd, host str) (self, ok bool) {
+    ok = false
+    .hs-buf-len = 0
+    .host = host
+    .fd = tcpfd
+    .connected = true
+
+    ok = .send-client-hello()
+    ! ok -> {
+        .close()
+        return
+    }
+    ok = .read-server-hello()
+    ! ok -> {
+        .close()
+        return
+    }
+    ok = .handshake-12-body()
+    ! ok -> {
+        .close()
+        return
+    }
+    ok = true
+}
+
 ; TLS 1.2 連線（純 TLS 1.2，不協商 1.3）
 ; host: 主機名或 IP
 ; port: 埠號

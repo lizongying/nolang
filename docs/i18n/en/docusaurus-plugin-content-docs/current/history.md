@@ -6,6 +6,16 @@ sidebar_position: 2
 
 This page collects Nolang release records for each version, kept consistent with the root `HISTORY.md`.
 
+## v0.4.91
+
+- feat(checker): deprecate chan.try-recv and lint blocking channel operations in async context
+- feat(mir): unify th with async scheduler and implement suspending channel API with select
+- feat(mir): replace recv-timeout polling with timer park
+- fix(async/chan): infer unannotated recv/send option types and attribute async-chan lints
+- fix(mir): initialise chancb.send_waiters in nolang_chan_new
+- docs(async/chan): document suspending channel semantics and blocking-operation lints
+- test(mir): add regressions for async channel API, select and timer-based recv timeout
+
 ## v0.4.88
 
 - feat(parser): add option coalescing operators `?` and `??` with localized diagnostics

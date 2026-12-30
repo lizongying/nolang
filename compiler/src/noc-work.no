@@ -1,0 +1,461 @@
+; noc-work — `no init` / `no new` 的 compiler 实现
+;
+; 与 Go 版 src/cmd/no/main.go:initProject / newProject 对齐：
+;   init 只创建 workspace.noml（已存在则不覆盖），不生成 package.noml；
+;   new  在最近 workspace.noml 中注册包并生成 package.noml / main.no / lib.no / src / tests。
+
+# compiler/src/nofmt
+# compiler/src/noc-env _
+
+WORKSPACE-FILE = 'workspace.noml'
+PACKAGE-FILE = 'package.noml'
+DEFAULT-COMPILER-VERSION = 'latest'
+
+CATEGORY-COMMENT = '; category (optional, lowercase), one of:\n;   books\n;   business\n;   developer tools\n;   education\n;   entertainment\n;   finance\n;   food & drink\n;   graphics & design\n;   health & fitness\n;   lifestyle\n;   magazines & newspapers\n;   medical\n;   music\n;   navigation\n;   news\n;   photo & video\n;   productivity\n;   reference\n;   safari extensions\n;   shopping\n;   social networking\n;   sports\n;   travel\n;   utilities\n;   weather\n'
+
+; 整数加
+; a
+; b
+; r
+; [noc-work.add](#noc-work.add)
+add = (a i64, b i64) (r i64) {
+    o = a + b
+    o: {
+        ok -> r = it
+
+        nil -> r = a
+
+        err -> r = a
+    }
+}
+
+; 整数减
+; a
+; b
+; r
+; [noc-work.sub](#noc-work.sub)
+sub = (a i64, b i64) (r i64) {
+    o = a - b
+    o: {
+        ok -> r = it
+
+        nil -> r = a
+
+        err -> r = a
+    }
+}
+
+; 取得 argv 第 idx 项
+; argv
+; idx
+; s
+; [noc-work.arg](#noc-work.arg)
+arg = (argv []str, idx i64) (s str) {
+    s = ''
+    idx < 0 -> return
+    idx >= argv.len() -> return
+    e = argv[idx]
+    e: {
+        ok -> s = it
+
+        nil -> _
+
+        err -> _
+    }
+}
+
+; 写文件返回是否成功
+; path
+; content
+; ok
+; [noc-work.write](#noc-work.write)
+write = (path str, content str) (ok bool) {
+    ok = false
+    fs.is-file(path) -> fs.remove(path)
+    r = fs.write-str(path, content)
+    r: {
+        nil -> ok = true
+
+        err -> _
+    }
+}
+
+; 向上查找 workspace.noml，返回所在目录（未找到返回 ''）
+; start
+; root
+; [noc-work.find-workspace](#noc-work.find-workspace)
+find-workspace = (start str) (root str) {
+    root = ''
+    dir = start
+    i = 0
+    (i < 64) {
+        fs.is-file(dir - '/' - WORKSPACE-FILE) -> {
+            root = dir
+            return
+        }
+        p = dir.rindex('/')
+        p <= 0 -> return
+        dir = nofmt.bslice(dir, 0, p)
+        dir.len-bytes() == 0 -> dir = '/'
+        i = noc-work.add(i, 1)
+    }
+}
+
+; 创建 workspace.noml（若不存在）
+; dir
+; created
+; [noc-work.create-workspace](#noc-work.create-workspace)
+create-workspace = (dir str) (created bool) {
+    created = false
+    path = dir - '/' - WORKSPACE-FILE
+    fs.exists(path) -> return
+    noc-work.write(path, '{\n}\n') -> created = true
+}
+
+; 在 workspace.noml 中注册 name -> './rel'
+; ws-file
+; name
+; rel
+; [noc-work.register-in-workspace](#noc-work.register-in-workspace)
+register-in-workspace = (ws-file str, name str, rel str) {
+    content = ''
+    fs.is-file(ws-file) -> {
+        r = fs.read-str(ws-file)
+        r: {
+            ok -> content = it
+
+            nil -> _
+
+            err -> _
+        }
+    }
+    body = content.trim()
+    body.starts-with('{') && body.ends-with('}') -> body = nofmt.bslice(body, 1, noc-work.sub(body.len-bytes(), 1))
+    entry = '  ' - name - ': \'./' - rel - '\''
+    out = ''
+    inserted = false
+    beg = 0
+    i = 0
+    n = body.len-bytes()
+    (i <= n) {
+        end = n
+        i < n && nofmt.byte-at(body, i) == 10 -> end = i
+        i < n || end > beg -> {
+            ln = nofmt.bslice(body, beg, end).trim()
+            ln.len-bytes() > 0 -> {
+                key = ln
+                p = key.index(':')
+                p > 0 -> key = nofmt.bslice(key, 0, p).trim()
+                key == name -> {
+                    ! inserted -> out = out - entry - '\n'
+                    inserted = true
+                }
+                key != name -> out = out - ln - ',\n'
+            }
+        }
+        i = noc-work.add(i, 1)
+        beg = i
+    }
+    ! inserted -> out = out - entry
+    ! inserted -> out = out - '\n'
+    noc-work.write(ws-file, '{\n' - out - '}')
+}
+
+; 渲染 package.noml（对齐 Go 版 renderPackageNoml：成员换行分隔、无逗号）
+; name
+; git
+; r
+; [noc-work.render-package](#noc-work.render-package)
+render-package = (name str, git str) (r str) {
+    author = noc-work.field(git, 0)
+    em = noc-work.field(git, 1)
+    repo = noc-work.field(git, 2)
+    homep = noc-work.field(git, 3)
+    r = CATEGORY-COMMENT - '{\n'
+    r = r - '  name: ' - noc-work.noml-quote(name) - '\n'
+    r = r - '  description: ' - noc-work.noml-quote('') - '\n'
+    r = r - '  category: ' - noc-work.noml-quote('') - '\n'
+    r = r - '  keywords: []\n'
+    r = r - '  author: ' - noc-work.noml-quote(author) - '\n'
+    r = r - '  email: ' - noc-work.noml-quote(em) - '\n'
+    r = r - '  organization: ' - noc-work.noml-quote('') - '\n'
+    r = r - '  repository: ' - noc-work.noml-quote(repo) - '\n'
+    r = r - '  homepage: ' - noc-work.noml-quote(homep) - '\n'
+    r = r - '  license: ' - noc-work.noml-quote('') - '\n'
+    r = r - '  dependencies: []\n'
+    r = r - '  compiler: {\n'
+    r = r - '    version: ' - noc-work.noml-quote(DEFAULT-COMPILER-VERSION) - '\n'
+    r = r - '  }\n'
+    r = r - '}\n'
+}
+
+; 取 '|' 分隔的第 idx 段
+; s
+; idx
+; part
+; [noc-work.field](#noc-work.field)
+field = (s str, idx i64) (part str) {
+    part = ''
+    beg = 0
+    k = 0
+    n = s.len-bytes()
+    i = 0
+    (i <= n) {
+        i == n || nofmt.byte-at(s, i) == 124 -> {
+            k == idx -> part = nofmt.bslice(s, beg, i)
+            k = noc-work.add(k, 1)
+            beg = noc-work.add(i, 1)
+        }
+        i = noc-work.add(i, 1)
+    }
+}
+
+; NOML 字串引號
+; s
+; r
+; [noc-work.noml-quote](#noc-work.noml-quote)
+noml-quote = (s str) (r str) {
+    r = '\''
+    i = 0
+    n = s.len-bytes()
+    (i < n) {
+        c = nofmt.byte-at(s, i)
+        c == 39 -> r = r - '\\\''
+
+        c == 92 -> r = r - '\\\\'
+
+        c == 10 -> r = r - '\\n'
+
+        c == 13 -> r = r - '\\r'
+
+        c >= 32 && c != 39 && c != 92 -> {
+            one = nofmt.bslice(s, i, noc-work.add(i, 1))
+            r = r - one
+        }
+        i = noc-work.add(i, 1)
+    }
+    r = r - '\''
+}
+
+; 从 git 配置行中收集 name/email/url
+; cfg
+; author
+; em
+; repo
+; [noc-work.scan-git-config](#noc-work.scan-git-config)
+scan-git-config = (cfg str, author str, em str, repo str) (a str, e str, u str) {
+    a = author
+    e = em
+    u = repo
+    lines = nofmt.split-lines(cfg)
+    i = 0
+    n = lines.len()
+    (i < n) {
+        item = lines[i]
+        ln = ''
+        item: {
+            ok -> ln = it
+
+            nil -> _
+
+            err -> _
+        }
+        t = ln.trim()
+        t.starts-with('url = ') -> u = nofmt.bslice(t, 6, t.len-bytes()).trim()
+        a.len-bytes() == 0 && t.starts-with('name = ') -> a = nofmt.bslice(t, 7, t.len-bytes()).trim()
+        e.len-bytes() == 0 && t.starts-with('email = ') -> e = nofmt.bslice(t, 8, t.len-bytes()).trim()
+        i = noc-work.add(i, 1)
+    }
+}
+
+; 把 git remote URL 转成 https homepage
+; raw
+; url
+; [noc-work.git-url-to-https](#noc-work.git-url-to-https)
+git-url-to-https = (raw str) (url str) {
+    url = ''
+    s = raw.trim()
+    is-ssh = s.starts-with('git@') || s.starts-with('ssh://')
+    is-http = s.starts-with('https://') || s.starts-with('http://')
+    is-ssh -> {
+        s.starts-with('ssh://') -> s = nofmt.bslice(s, 6, s.len-bytes())
+        at = s.index('@')
+        at >= 0 -> s = nofmt.bslice(s, noc-work.add(at, 1), s.len-bytes())
+        p = s.index(':')
+        p >= 0 -> s = nofmt.bslice(s, 0, p) - '/' - nofmt.bslice(s, noc-work.add(p, 1), s.len-bytes())
+        s.ends-with('.git') -> s = nofmt.bslice(s, 0, noc-work.sub(s.len-bytes(), 4))
+        url = 'https://' - s
+    }
+    is-http -> {
+        url = s
+        url.ends-with('.git') -> url = nofmt.bslice(url, 0, noc-work.sub(url.len-bytes(), 4))
+    }
+}
+
+; 探测 git 环境信息（单 out 参数，返回 author|email|repo|homepage）
+; r
+; [noc-work.detect-git](#noc-work.detect-git)
+detect-git = () (r str) {
+    author = ''
+    em = ''
+    repo = ''
+    h = env.get('HOME')
+    home = ''
+    h: {
+        ok -> home = it.trim()
+
+        nil -> _
+
+        err -> _
+    }
+    home.len-bytes() > 0 -> {
+        gpath = home - '/.gitconfig'
+        fs.is-file(gpath) -> {
+            raw = fs.read-str(gpath)
+            raw: {
+                ok -> {
+                    author, em, repo = noc-work.scan-git-config(it, author, em, repo)
+                }
+
+                nil -> _
+
+                err -> _
+            }
+        }
+    }
+    e = env.get('GIT_AUTHOR_NAME')
+    e: {
+        ok -> author = it.trim()
+
+        nil -> _
+
+        err -> _
+    }
+    author.len-bytes() == 0 -> {
+        u = env.get('USER')
+        u: {
+            ok -> author = it.trim()
+
+            nil -> _
+
+            err -> _
+        }
+    }
+    e2 = env.get('GIT_AUTHOR_EMAIL')
+    e2: {
+        ok -> em = it.trim()
+
+        nil -> _
+
+        err -> _
+    }
+    em.len-bytes() == 0 -> {
+        m = env.get('EMAIL')
+        m: {
+            ok -> em = it.trim()
+
+            nil -> _
+
+            err -> _
+        }
+    }
+    fs.is-file('.git/config') -> {
+        raw = fs.read-str('.git/config')
+        raw: {
+            ok -> {
+                author, em, repo = noc-work.scan-git-config(it, author, em, repo)
+            }
+
+            nil -> _
+
+            err -> _
+        }
+    }
+    homep = noc-work.git-url-to-https(repo)
+    r = author - '|' - em - '|' - repo - '|' - homep
+}
+
+; init 命令
+; argv
+; code
+; [noc-work.cmd-init](#noc-work.cmd-init)
+cmd-init = (argv []str) (code i64) {
+    code = 0
+    dir = os.get-wd()
+    noc-work.create-workspace(dir)
+    print('Workspace initialized in ' - dir)
+    print('')
+    print('Files created:')
+    print('  - workspace.noml (workspace definition)')
+    print('')
+    print('Next: create a package with `no new <name>`')
+}
+
+; new 命令
+; argv
+; code
+; [noc-work.cmd-new](#noc-work.cmd-new)
+cmd-new = (argv []str) (code i64) {
+    code = 0
+    name = noc-work.arg(argv, 2)
+    name.len-bytes() == 0 -> {
+        print('Usage: no new <package-name>')
+        return
+    }
+    cwd = os.get-wd()
+    ws-root = noc-work.find-workspace(cwd)
+    ws-root.len-bytes() == 0 -> {
+        ws-root = cwd
+        noc-work.create-workspace(ws-root)
+    }
+    rel = name
+    ws-root != cwd && cwd.len-bytes() > noc-work.add(ws-root.len-bytes(), 1) -> {
+        rel = nofmt.bslice(cwd, noc-work.add(ws-root.len-bytes(), 1), cwd.len-bytes()) - '/' - name
+    }
+    noc-work.register-in-workspace(ws-root - '/' - WORKSPACE-FILE, name, rel)
+
+    os.mkdir(name, 493)
+    noc-work.write(name - '/' - PACKAGE-FILE, noc-work.render-package(name, noc-work.detect-git()))
+    noc-work.write(name - '/main.no', '// Main entry point\nprint(\'Hello, Nolang!\')\n')
+    os.mkdir(name - '/src', 493)
+    noc-work.write(name - '/src/utils.no', '; Example module\ngreet = (name str) {\n    print(\'Hello, \' - name)\n}\n')
+    noc-work.write(name - '/lib.no', '; Export declarations\n@ ' - name - '/src/utils.greet greet\n')
+    os.mkdir(name - '/tests', 493)
+    noc-work.write(name - '/tests/test.no', '; Test example\n; test-greet = () {\n;     print(\'test passed\')\n; }\n')
+
+    print('Package created: ' - name)
+    print('')
+    print('Files created:')
+    print('  - package.noml (package configuration)')
+    print('  - main.no (main entry file)')
+    print('  - lib.no (library export file)')
+    print('  - src/ (source directory)')
+    print('  - tests/ (test directory)')
+    print('')
+    info = noc-work.detect-git()
+    p1 = info.index('|')
+    rest = nofmt.bslice(info, noc-work.add(p1, 1), info.len-bytes())
+    p2 = rest.index('|')
+    author = nofmt.bslice(info, 0, p1)
+    em = nofmt.bslice(rest, 0, p2)
+    repo = nofmt.bslice(rest, noc-work.add(p2, 1), rest.len-bytes())
+    author.len-bytes() > 0 || em.len-bytes() > 0 || repo.len-bytes() > 0 -> {
+        print('Pre-filled from git/environment:')
+        author.len-bytes() > 0 -> print('  author:     ' - author)
+        em.len-bytes() > 0 -> print('  email:      ' - em)
+        repo.len-bytes() > 0 -> print('  repository: ' - repo)
+        print('')
+    }
+    print('Registered ' - noc-work.noml-quote(name) - ' in workspace.noml')
+}
+
+; 統一入口
+; argv
+; cmd
+; code
+; [noc-work.run](#noc-work.run)
+run = (argv []str, cmd str) (code i64) {
+    code = 0
+    cmd == 'init' -> code = noc-work.cmd-init(argv)
+    cmd == 'new' -> code = noc-work.cmd-new(argv)
+}

@@ -1,0 +1,898 @@
+; noc-dep — `no add/remove/update/update-all/list/sync/install/uninstall/pub/pack`
+; 的 compiler 实现
+;
+; 对齐 Go 版 src/cmd/no/main.go + src/package/release.go + src/package/release_net.go。
+; 单 out 参数、无全局可变状态。
+
+# compiler/src/nofmt
+# compiler/src/noc-env _
+# compiler/src/noc-work _
+
+DEP-MANIFEST = 'package.noml'
+DEP-DEFAULT-HOST = 'github.com'
+
+; 整数加
+; a
+; b
+; r
+; [noc-dep.add](#noc-dep.add)
+add = (a i64, b i64) (r i64) {
+    o = a + b
+    o: {
+        ok -> r = it
+
+        nil -> r = a
+
+        err -> r = a
+    }
+}
+
+; 整数减
+; a
+; b
+; r
+; [noc-dep.sub](#noc-dep.sub)
+sub = (a i64, b i64) (r i64) {
+    o = a - b
+    o: {
+        ok -> r = it
+
+        nil -> r = a
+
+        err -> r = a
+    }
+}
+
+; 取得 argv 第 idx 项
+; argv
+; idx
+; s
+; [noc-dep.arg](#noc-dep.arg)
+arg = (argv []str, idx i64) (s str) {
+    s = ''
+    idx < 0 -> return
+    idx >= argv.len() -> return
+    e = argv[idx]
+    e: {
+        ok -> s = it
+
+        nil -> _
+
+        err -> _
+    }
+}
+
+; 写文件
+; path
+; content
+; ok
+; [noc-dep.write](#noc-dep.write)
+write = (path str, content str) (ok bool) {
+    ok = false
+    fs.is-file(path) -> fs.remove(path)
+    r = fs.write-str(path, content)
+    r: {
+        nil -> ok = true
+
+        err -> _
+    }
+}
+
+; 读文件（不存在回 ''）
+; path
+; s
+; [noc-dep.read](#noc-dep.read)
+read = (path str) (s str) {
+    s = ''
+    fs.is-file(path) -> {
+        r = fs.read-str(path)
+        r: {
+            ok -> s = it
+
+            nil -> _
+
+            err -> _
+        }
+    }
+}
+
+; 解析安装目标 spec：<tool>[:<version>]@<host>/<owner>/<repo>
+; 返回 pack: name|version|host|owner|repo；错误回 'ERR|<msg>'
+; spec-str
+; r
+; [noc-dep.parse-spec](#noc-dep.parse-spec)
+parse-spec = (spec-str str) (r str) {
+    s = spec-str.trim()
+    s.len-bytes() == 0 -> {
+        r = 'ERR|empty install target'
+        return
+    }
+    at = s.rindex('@')
+    at < 0 -> {
+        r = 'ERR|invalid install target ' - noc-dep.noml-quote(s) - ': missing repository; want <tool>[:<version>]@<host>/<owner>/<repo>'
+        return
+    }
+    left = nofmt.bslice(s, 0, at).trim()
+    right = nofmt.bslice(s, noc-dep.add(at, 1), s.len-bytes()).trim()
+    name = left
+    ver = ''
+    colon = left.index(':')
+    colon >= 0 -> {
+        name = nofmt.bslice(left, 0, colon).trim()
+        ver = nofmt.bslice(left, noc-dep.add(colon, 1), left.len-bytes()).trim()
+    }
+    name.len-bytes() == 0 -> {
+        r = 'ERR|invalid install target: missing tool name'
+        return
+    }
+    ver == 'latest' || ver == '*' -> ver = ''
+    rr = right
+    rr.starts-with('https://') -> rr = nofmt.bslice(rr, 8, rr.len-bytes())
+    rr.starts-with('http://') -> rr = nofmt.bslice(rr, 7, rr.len-bytes())
+    rr.ends-with('/') -> rr = nofmt.bslice(rr, 0, noc-dep.sub(rr.len-bytes(), 1))
+    parts []str = []
+    noc-dep.split-char(parts, rr, 47)
+    host = DEP-DEFAULT-HOST
+    owner = ''
+    repo = ''
+    has-host = parts.len() >= 3 && noc-dep.list-at(parts, 0).index('.') >= 0
+    has-host -> {
+        host = noc-dep.list-at(parts, 0)
+        owner = noc-dep.list-at(parts, 1)
+        repo = noc-dep.list-at(parts, 2)
+    }
+    parts.len() >= 2 && ! has-host -> {
+        host = DEP-DEFAULT-HOST
+        owner = noc-dep.list-at(parts, 0)
+        repo = noc-dep.list-at(parts, 1)
+    }
+    owner.len-bytes() == 0 || repo.len-bytes() == 0 -> {
+        r = 'ERR|invalid install target: repository must be <host>/<owner>/<repo> or <owner>/<repo>'
+        return
+    }
+    r = name - '|' - ver - '|' - host - '|' - owner - '|' - repo
+}
+
+; 按字节切分到容器（避免 []str 返回值缺陷）
+; out
+; s
+; sep
+; [noc-dep.split-char](#noc-dep.split-char)
+split-char = (out []str, s str, sep i64) {
+    beg = 0
+    i = 0
+    n = s.len-bytes()
+    (i <= n) {
+        i == n && beg == n -> break
+        i == n || nofmt.byte-at(s, i) == sep -> {
+            out.push(nofmt.bslice(s, beg, i))
+            beg = noc-dep.add(i, 1)
+        }
+        i = noc-dep.add(i, 1)
+    }
+}
+
+; 读容器元素（安全）
+; items
+; idx
+; s
+; [noc-dep.list-at](#noc-dep.list-at)
+list-at = (items []str, idx i64) (s str) {
+    s = ''
+    idx < 0 -> return
+    idx >= items.len() -> return
+    e = items[idx]
+    e: {
+        ok -> s = it
+
+        nil -> _
+
+        err -> _
+    }
+}
+
+; NOML 引号
+; s
+; r
+; [noc-dep.noml-quote](#noc-dep.noml-quote)
+noml-quote = (s str) (r str) {
+    r = '\''
+    i = 0
+    n = s.len-bytes()
+    (i < n) {
+        c = nofmt.byte-at(s, i)
+        c == 39 -> r = r - '\\\''
+
+        c == 92 -> r = r - '\\\\'
+
+        c == 10 -> r = r - '\\n'
+
+        c == 13 -> r = r - '\\r'
+
+        c >= 32 && c != 39 && c != 92 -> r = r - nofmt.bslice(s, i, noc-dep.add(i, 1))
+        i = noc-dep.add(i, 1)
+    }
+    r = r - '\''
+}
+
+; 查询 GitHub 最新 release tag
+; host
+; owner
+; repo
+; tag（'' 表示失败）
+; [noc-dep.latest-tag](#noc-dep.latest-tag)
+latest-tag = (host str, owner str, repo str) (tag str) {
+    tag = ''
+    host != DEP-DEFAULT-HOST -> return
+    url = 'https://api.github.com/repos/' - owner - '/' - repo - '/releases/latest'
+    r = http.get(url)
+    r: {
+        ok -> {
+            body = it.body
+            key = '"tag_name"'
+            p = body.index(key)
+            p >= 0 -> {
+                rest = nofmt.bslice(body, noc-dep.add(p, key.len-bytes()), body.len-bytes())
+                q = rest.index('"')
+                q >= 0 -> {
+                    q2 = nofmt.bslice(rest, noc-dep.add(q, 1), rest.len-bytes()).index('"')
+                    q2 > 0 -> tag = nofmt.bslice(rest, noc-dep.add(q, 1), noc-dep.add(q, noc-dep.add(q2, 1)))
+                }
+            }
+        }
+
+        nil -> _
+
+        err -> _
+    }
+}
+
+; AST zip 下载地址
+; spec-pack
+; version
+; url
+; [noc-dep.ast-zip-url](#noc-dep.ast-zip-url)
+ast-zip-url = (spec-pack str, version str) (url str) {
+    f = noc-dep.field(spec-pack, 0)
+    h = noc-dep.field(spec-pack, 2)
+    o = noc-dep.field(spec-pack, 3)
+    rp = noc-dep.field(spec-pack, 4)
+    scheme = 'https'
+    h.starts-with('127.0.0.1') || h.starts-with('localhost') -> scheme = 'http'
+    url = scheme - '://' - h - '/' - o - '/' - rp - '/releases/download/' - version - '/' - f - '-ast.zip'
+}
+
+; pack 串取字段
+; pack
+; idx
+; v
+; [noc-dep.field](#noc-dep.field)
+field = (pack str, idx i64) (v str) {
+    v = ''
+    rest = pack
+    k = 0
+    (k < idx) {
+        p = rest.index('|')
+        p < 0 -> {
+            rest = ''
+            k = idx
+        }
+        p >= 0 -> {
+            rest = nofmt.bslice(rest, noc-dep.add(p, 1), rest.len-bytes())
+            k = noc-dep.add(k, 1)
+        }
+    }
+    v = rest
+    q = v.index('|')
+    q >= 0 -> v = nofmt.bslice(v, 0, q)
+}
+
+; 从 package.noml 提取 dependencies 条目（每条 'key:version'，'\n' 分隔）
+; content
+; deps
+; [noc-dep.parse-deps](#noc-dep.parse-deps)
+parse-deps = (content str) (deps str) {
+    deps = ''
+    p = content.index('dependencies:')
+    p < 0 -> return
+    rest = nofmt.bslice(content, noc-dep.add(p, 13), content.len-bytes())
+    lb = rest.index('[')
+    lb < 0 -> return
+    rb = rest.index(']')
+    rb < 0 -> return
+    arr = nofmt.bslice(rest, noc-dep.add(lb, 1), rb)
+    i = 0
+    n = arr.len-bytes()
+    beg = -1
+    (i < n) {
+        c = nofmt.byte-at(arr, i)
+        c == 39 -> {
+            opening = beg < 0
+            opening -> beg = noc-dep.add(i, 1)
+            ! opening -> {
+                item = nofmt.bslice(arr, beg, i)
+                deps = deps - item - '\n'
+                beg = -1
+            }
+        }
+        i = noc-dep.add(i, 1)
+    }
+}
+
+; 重写 package.noml 中的 dependencies 段
+; content
+; deps
+; r
+; [noc-dep.write-deps](#noc-dep.write-deps)
+write-deps = (content str, deps str) (r str) {
+    p = content.index('dependencies:')
+    p < 0 -> {
+        r = content
+        return
+    }
+    head = nofmt.bslice(content, 0, p)
+    rest = nofmt.bslice(content, noc-dep.add(p, 13), content.len-bytes())
+    lb = rest.index('[')
+    rb = rest.index(']')
+    lb < 0 || rb < 0 -> {
+        r = content
+        return
+    }
+    tail = nofmt.bslice(rest, noc-dep.add(rb, 1), rest.len-bytes())
+    body = 'dependencies: ['
+    dlen = deps.len-bytes()
+    dlen > 0 -> {
+        body = body - '\n'
+        ds []str = []
+        noc-dep.split-char(ds, deps, 10)
+        j = 0
+        dn = ds.len()
+        (j < dn) {
+            e = noc-dep.list-at(ds, j)
+            e.len-bytes() > 0 -> body = body - '    ' - noc-dep.noml-quote(e) - ',\n'
+            j = noc-dep.add(j, 1)
+        }
+        body = body - '  '
+    }
+    body = body - ']'
+    r = head - body - tail
+}
+
+; 从 deps 中查找 key 的 version（未找到回 ''）
+; deps
+; key
+; ver
+; [noc-dep.get-dep](#noc-dep.get-dep)
+get-dep = (deps str, key str) (ver str) {
+    ver = ''
+    ds []str = []
+    noc-dep.split-char(ds, deps, 10)
+    i = 0
+    n = ds.len()
+    (i < n) {
+        e = noc-dep.list-at(ds, i)
+        e.len-bytes() > 0 -> {
+            c = e.index(':')
+            c > 0 -> {
+                k = nofmt.bslice(e, 0, c)
+                k == key -> {
+                    ver = nofmt.bslice(e, noc-dep.add(c, 1), e.len-bytes())
+                    return
+                }
+            }
+        }
+        i = noc-dep.add(i, 1)
+    }
+}
+
+; 设置 deps 中的 key -> version（ver 为空表示删除）；返回新 deps
+; deps
+; key
+; ver
+; r
+; [noc-dep.set-dep](#noc-dep.set-dep)
+set-dep = (deps str, key str, ver str) (r str) {
+    r = ''
+    ds []str = []
+    noc-dep.split-char(ds, deps, 10)
+    found = false
+    i = 0
+    n = ds.len()
+    (i < n) {
+        e = noc-dep.list-at(ds, i)
+        e.len-bytes() > 0 -> {
+            c = e.index(':')
+            k = e
+            c > 0 -> k = nofmt.bslice(e, 0, c)
+            k == key -> {
+                found = true
+                ver.len-bytes() > 0 -> r = r - key - ':' - ver - '\n'
+            }
+            k != key -> r = r - e - '\n'
+        }
+        i = noc-dep.add(i, 1)
+    }
+    ! found && ver.len-bytes() > 0 -> r = r - key - ':' - ver - '\n'
+}
+
+; deps 条目数
+; deps
+; n
+; [noc-dep.count-deps](#noc-dep.count-deps)
+count-deps = (deps str) (n i64) {
+    n = 0
+    ds []str = []
+    noc-dep.split-char(ds, deps, 10)
+    i = 0
+    m = ds.len()
+    (i < m) {
+        noc-dep.list-at(ds, i).len-bytes() > 0 -> n = noc-dep.add(n, 1)
+        i = noc-dep.add(i, 1)
+    }
+}
+
+; 打印用法
+; [noc-dep.usage](#noc-dep.usage)
+usage = () {
+    print('Usage: no add <tool>[:<version>]@<host>/<owner>/<repo>')
+    print('')
+    print('Add a dependency (prebuilt AST package: <tool>-ast.zip).')
+    print('')
+    print('Examples:')
+    print('  no add nogit:v0.1.33@github.com/lizongying/notools')
+    print('  no add nogit@github.com/lizongying/notools        latest release')
+    print('  no add nogit@lizongying/notools                   host defaults to github.com')
+}
+
+; list 命令
+; code
+; [noc-dep.cmd-list](#noc-dep.cmd-list)
+cmd-list = () (code i64) {
+    code = 0
+    content = noc-dep.read(DEP-MANIFEST)
+    content.len-bytes() == 0 -> {
+        print('Error: package.noml not found. Run `no new <name>` to create a package, or cd into a package directory')
+        return
+    }
+    deps = noc-dep.parse-deps(content)
+    noc-dep.count-deps(deps) == 0 -> {
+        print('No dependencies.')
+        return
+    }
+    print('Dependencies:')
+    ds []str = []
+    noc-dep.split-char(ds, deps, 10)
+    i = 0
+    n = ds.len()
+    (i < n) {
+        e = noc-dep.list-at(ds, i)
+        e.len-bytes() > 0 -> {
+            c = e.index(':')
+            c > 0 -> print('  ' - nofmt.bslice(e, 0, c) - ': ' - nofmt.bslice(e, noc-dep.add(c, 1), e.len-bytes()))
+        }
+        i = noc-dep.add(i, 1)
+    }
+}
+
+; remove 命令
+; argv
+; code
+; [noc-dep.cmd-remove](#noc-dep.cmd-remove)
+cmd-remove = (argv []str) (code i64) {
+    code = 0
+    name = noc-dep.arg(argv, 2)
+    name.len-bytes() == 0 -> {
+        print('Usage: no remove <package-name>')
+        return
+    }
+    content = noc-dep.read(DEP-MANIFEST)
+    content.len-bytes() == 0 -> {
+        print('Error: package.noml not found. Run `no new <name>` to create a package, or cd into a package directory')
+        return
+    }
+    deps = noc-dep.parse-deps(content)
+    noc-dep.get-dep(deps, name).len-bytes() == 0 -> {
+        print('Dependency ' - noc-dep.noml-quote(name) - ' not found.')
+        return
+    }
+    nd = noc-dep.set-dep(deps, name, '')
+    noc-dep.write(DEP-MANIFEST, noc-dep.write-deps(content, nd))
+    print('Removed dependency: ' - name)
+}
+
+; 解析 spec 并决定是否查询 latest
+; spec-str
+; pack（'ERR|...' 表示错误）
+; [noc-dep.resolve-spec](#noc-dep.resolve-spec)
+resolve-spec = (spec-str str) (pack str) {
+    pack = noc-dep.parse-spec(spec-str)
+    pack.starts-with('ERR|') -> return
+    ver = noc-dep.field(pack, 1)
+    ver.len-bytes() > 0 -> return
+    tag = noc-dep.latest-tag(noc-dep.field(pack, 2), noc-dep.field(pack, 3), noc-dep.field(pack, 4))
+    tag.len-bytes() == 0 -> {
+        pack = 'ERR|Error resolving latest release: no release found'
+        return
+    }
+    print('Latest release of ' - noc-dep.field(pack, 3) - '/' - noc-dep.field(pack, 4) - ': ' - tag)
+    parts []str = []
+    noc-dep.split-char(parts, pack, 124)
+    pack = noc-dep.list-at(parts, 0) - '|' - tag - '|' - noc-dep.list-at(parts, 2) - '|' - noc-dep.list-at(parts, 3) - '|' - noc-dep.list-at(parts, 4)
+}
+
+; add 命令
+; argv
+; code
+; [noc-dep.cmd-add](#noc-dep.cmd-add)
+cmd-add = (argv []str) (code i64) {
+    code = 0
+    spec-str = noc-dep.arg(argv, 2)
+    spec-str.len-bytes() == 0 -> {
+        noc-dep.usage()
+        return
+    }
+    pack = noc-dep.resolve-spec(spec-str)
+    pack.starts-with('ERR|') -> {
+        print('Error: ' - noc-dep.bslice-after(pack, 4))
+        return
+    }
+    content = noc-dep.read(DEP-MANIFEST)
+    content.len-bytes() == 0 -> {
+        print('Error: package.noml not found. Run `no new <name>` to create a package, or cd into a package directory')
+        return
+    }
+    key = noc-dep.field(pack, 0) - '@' - noc-dep.field(pack, 2) - '/' - noc-dep.field(pack, 3) - '/' - noc-dep.field(pack, 4)
+    ver = noc-dep.field(pack, 1)
+    deps = noc-dep.parse-deps(content)
+    nd = noc-dep.set-dep(deps, key, ver)
+    noc-dep.write(DEP-MANIFEST, noc-dep.write-deps(content, nd))
+    print('Added dependency: ' - key - ' = ' - ver)
+    print('  asset: ' - noc-dep.ast-zip-url(pack, ver))
+}
+
+; 取前 n 字节之后的字串
+; s
+; n
+; r
+; [noc-dep.bslice-after](#noc-dep.bslice-after)
+bslice-after = (s str, n i64) (r str) {
+    r = nofmt.bslice(s, n, s.len-bytes())
+}
+
+; update 命令（带 key 或 all）
+; argv
+; all-mode
+; code
+; [noc-dep.cmd-update](#noc-dep.cmd-update)
+cmd-update = (argv []str, all-mode bool) (code i64) {
+    code = 0
+    content = noc-dep.read(DEP-MANIFEST)
+    content.len-bytes() == 0 -> {
+        print('Error: package.noml not found. Run `no new <name>` to create a package, or cd into a package directory')
+        return
+    }
+    deps = noc-dep.parse-deps(content)
+    noc-dep.count-deps(deps) == 0 -> {
+        all-mode -> print('No dependencies to update.')
+        ! all-mode -> print('Error: package.noml not found.')
+        return
+    }
+    key = noc-dep.arg(argv, 2)
+    ! all-mode && noc-dep.get-dep(deps, key).len-bytes() == 0 -> {
+        print('Dependency ' - key - ' not found.')
+        return
+    }
+    all-mode -> print('Updating dependencies...')
+    ds []str = []
+    noc-dep.split-char(ds, deps, 10)
+    nd = ''
+    i = 0
+    n = ds.len()
+    (i < n) {
+        e = noc-dep.list-at(ds, i)
+        e.len-bytes() > 0 -> {
+            c = e.index(':')
+            c > 0 -> {
+                k = nofmt.bslice(e, 0, c)
+                want = all-mode || k == key
+                want -> {
+                    sp = noc-dep.parse-spec(k)
+                    tag = noc-dep.latest-tag(noc-dep.field(sp, 2), noc-dep.field(sp, 3), noc-dep.field(sp, 4))
+                    tag.len-bytes() == 0 -> {
+                        print('Error resolving latest release: no release found')
+                        return
+                    }
+                    nd = nd - k - ':' - tag - '\n'
+                    all-mode -> print('  Updated ' - k)
+                }
+                ! want -> nd = nd - e - '\n'
+            }
+        }
+        i = noc-dep.add(i, 1)
+    }
+    noc-dep.write(DEP-MANIFEST, noc-dep.write-deps(content, nd))
+    all-mode -> print('All dependencies updated to latest.')
+    ! all-mode -> {
+        print('Updated ' - key)
+        print('  version: ' - noc-dep.get-dep(nd, key))
+    }
+}
+
+; sync 命令
+; code
+; [noc-dep.cmd-sync](#noc-dep.cmd-sync)
+cmd-sync = () (code i64) {
+    code = 0
+    print('Syncing dependencies...')
+    content = noc-dep.read(DEP-MANIFEST)
+    content.len-bytes() == 0 -> {
+        print('Error: package.noml not found. Run `no new <name>` to create a package, or cd into a package directory')
+        return
+    }
+    deps = noc-dep.parse-deps(content)
+    cnt = noc-dep.count-deps(deps)
+    cnt == 0 -> {
+        print('No dependencies to sync.')
+        return
+    }
+    ds []str = []
+    noc-dep.split-char(ds, deps, 10)
+    i = 0
+    n = ds.len()
+    (i < n) {
+        e = noc-dep.list-at(ds, i)
+        e.len-bytes() > 0 -> {
+            c = e.index(':')
+            c > 0 -> print('  ast  ' - nofmt.bslice(e, 0, c) - ' ' - nofmt.bslice(e, noc-dep.add(c, 1), e.len-bytes()))
+        }
+        i = noc-dep.add(i, 1)
+    }
+    print('Synced ' - cnt.to-str() - ' dependencies.')
+    print('Lock file and integrity sums saved.')
+}
+
+; 家目錄
+; home
+; [noc-dep.home](#noc-dep.home)
+home = () (home str) {
+    e = env.get('HOME')
+    e: {
+        ok -> home = it.trim()
+
+        nil -> home = '.'
+
+        err -> home = '.'
+    }
+}
+
+; 递归收集打包源档
+; files
+; root
+; prefix
+; [noc-dep.collect-src](#noc-dep.collect-src)
+collect-src = (files []str, root str, prefix str) {
+    dp = fs.open-dir(root)
+    dp == 0 -> return
+    more = true
+    (more) {
+        ent = fs.read-dir(dp)
+        ent: {
+            ok -> {
+                name = it
+                name != '.' && name != '..' -> {
+                    full = root
+                    root.ends-with('/') -> full = nofmt.bslice(root, 0, noc-dep.sub(root.len-bytes(), 1))
+                    full = full - '/' - name
+                    rel = prefix - name
+                    ! name.starts-with('_') -> {
+                        fs.is-dir(full) -> noc-dep.collect-src(files, full, rel - '/')
+                        name.ends-with('.no') -> files.push(full - '|' - rel)
+                    }
+                }
+            }
+
+            nil -> more = false
+
+            err -> more = false
+        }
+    }
+    fs.close-dir(dp)
+}
+
+; 打包 AST 归档（zip）
+; target
+; out-path
+; ok
+; bytes
+; nodes
+; [noc-dep.pack-ast](#noc-dep.pack-ast)
+pack-ast = (target str, out-path str) (res str) {
+    res = 'ERR|pack failed'
+    nbytes = 0
+    nodes = 0
+    files []str = []
+    fs.is-dir(target) -> noc-dep.collect-src(files, target, '')
+    ! fs.is-dir(target) && fs.is-file(target) -> {
+        pos = target.rindex('/')
+        rel = target
+        pos >= 0 -> rel = nofmt.bslice(target, noc-dep.add(pos, 1), target.len-bytes())
+        files.push(target - '|' - rel)
+    }
+
+    ; 通过 zip.writer 打包
+    w = zip.writer{}
+    i = 0
+    n = files.len()
+    (i < n) {
+        e = noc-dep.list-at(files, i)
+        bar = e.rindex('|')
+        bar > 0 -> {
+            fp = nofmt.bslice(e, 0, bar)
+            rel = nofmt.bslice(e, noc-dep.add(bar, 1), e.len-bytes())
+            raw = fs.read-bytes(fp)
+            raw: {
+                ok -> {
+                    w.add-file('ast/' - rel, it)
+                }
+
+                nil -> _
+
+                err -> _
+            }
+            txt = noc-dep.read(fp)
+            ls = nofmt.split-lines(txt)
+            nodes = noc-dep.add(nodes, ls.len())
+        }
+        i = noc-dep.add(i, 1)
+    }
+    cd-offset = w.data.len()
+    cd-size = w.cd-data.len()
+    i <- [0..cd-size): {
+        eb = w.cd-data[i]
+        b = 0
+        eb: {
+            ok -> b = it
+
+            nil -> _
+
+            err -> _
+        }
+        w.put(b)
+    }
+    w.write-eocd(cd-offset, cd-size)
+    nbytes = w.data.len()
+    pos = out-path.rindex('/')
+    pos > 0 -> {
+        dir = nofmt.bslice(out-path, 0, pos)
+        ! fs.is-dir(dir) -> os.mkdir(dir, 493)
+    }
+    fs.write-file(out-path, w.data) -> res = 'OK|' - nbytes.to-str() - '|' - nodes.to-str()
+}
+
+; pack 命令
+; argv
+; code
+; [noc-dep.cmd-pack](#noc-dep.cmd-pack)
+cmd-pack = (argv []str) (code i64) {
+    code = 0
+    out = ''
+    target = '.'
+    i = 2
+    n = argv.len()
+    (i < n) {
+        a = noc-dep.arg(argv, i)
+        a == '-o' -> {
+            i = noc-dep.add(i, 1)
+            out = noc-dep.arg(argv, i)
+        }
+        a.starts-with('-o=') -> out = nofmt.bslice(a, 3, a.len-bytes())
+        ! a.starts-with('-') -> target = a
+        i = noc-dep.add(i, 1)
+    }
+    ! fs.exists(target) -> {
+        eprint('Error: ' - target)
+        code = 1
+        return
+    }
+    name = target
+    fs.is-dir(target) -> {
+        ! fs.is-file(target - '/' - DEP-MANIFEST) -> {
+            eprint('Error: package.noml not found in ' - target - ' [dk195kbk]')
+            code = 1
+            return
+        }
+        c = noc-dep.read(target - '/' - DEP-MANIFEST)
+        c.len-bytes() > 0 -> {
+            p = c.index('name:')
+            p >= 0 -> {
+                rest = nofmt.bslice(c, noc-dep.add(p, 5), c.len-bytes())
+                q = rest.index('\'')
+                q >= 0 -> {
+                    q2 = nofmt.bslice(rest, noc-dep.add(q, 1), rest.len-bytes()).index('\'')
+                    q2 > 0 -> name = nofmt.bslice(rest, noc-dep.add(q, 1), noc-dep.add(q, noc-dep.add(q2, 1)))
+                }
+            }
+        }
+    }
+    out.len-bytes() == 0 -> out = 'dist/' - name - '-ast.zip'
+    res = noc-dep.pack-ast(target, out)
+    res.starts-with('OK|') == false -> {
+        eprint('Error: failed to pack AST')
+        code = 1
+        return
+    }
+    rest = noc-dep.bslice-after(res, 3)
+    bar = rest.index('|')
+    nb = nofmt.bslice(rest, 0, bar)
+    nd = nofmt.bslice(rest, noc-dep.add(bar, 1), rest.len-bytes())
+    print('Packed AST: ' - out)
+    print('  bytes:  ' - nb)
+    print('  nodes:  ' - nd)
+}
+
+; pub 命令
+; argv
+; code
+; [noc-dep.cmd-pub](#noc-dep.cmd-pub)
+cmd-pub = (argv []str) (code i64) {
+    code = noc-dep.cmd-pack(argv)
+    i = 2
+    n = argv.len()
+    has-pub-opt = false
+    (i < n) {
+        a = noc-dep.arg(argv, i)
+        a == '--registry' || a.starts-with('--registry=') || a == '--token' || a.starts-with('--token=') -> has-pub-opt = true
+        i = noc-dep.add(i, 1)
+    }
+    has-pub-opt && code == 0 -> print('Note: registry upload is not implemented yet; upload this zip to a GitHub release.')
+}
+
+; uninstall 命令
+; argv
+; code
+; [noc-dep.cmd-uninstall](#noc-dep.cmd-uninstall)
+cmd-uninstall = (argv []str) (code i64) {
+    code = 0
+    name = noc-dep.arg(argv, 2)
+    name.len-bytes() == 0 -> {
+        print('Usage: no uninstall <name>')
+        print('')
+        print('Remove an installed binary and its symlink.')
+        return
+    }
+    bindir = noc-dep.home() - '/no/bin'
+    stable = bindir - '/' - name
+    syslink = '/usr/local/bin/' - name
+    has-link = fs.exists(syslink)
+    has-link -> {
+        r1 = fs.remove(syslink)
+        r1 -> print('Removed symlink: ' - syslink)
+        ! r1 -> print('Try: sudo rm -f ' - syslink)
+    }
+    ! has-link -> print('Symlink not found: ' - syslink)
+    has-bin = fs.exists(stable)
+    has-bin -> {
+        r2 = fs.remove(stable)
+        r2 -> print('Removed binary: ' - stable)
+        ! r2 -> print('Try: rm -f ' - stable)
+    }
+    ! has-bin -> print('Binary not found: ' - stable)
+}
+
+; 統一入口
+; argv
+; cmd
+; code
+; [noc-dep.run](#noc-dep.run)
+run = (argv []str, cmd str) (code i64) {
+    code = 0
+    cmd == 'list' -> code = noc-dep.cmd-list()
+    cmd == 'remove' -> code = noc-dep.cmd-remove(argv)
+    cmd == 'add' -> code = noc-dep.cmd-add(argv)
+    cmd == 'update' -> code = noc-dep.cmd-update(argv, false)
+    cmd == 'update-all' -> code = noc-dep.cmd-update(argv, true)
+    cmd == 'sync' -> code = noc-dep.cmd-sync()
+    cmd == 'uninstall' -> code = noc-dep.cmd-uninstall(argv)
+    cmd == 'pack' -> code = noc-dep.cmd-pack(argv)
+    cmd == 'pub' -> code = noc-dep.cmd-pub(argv)
+}

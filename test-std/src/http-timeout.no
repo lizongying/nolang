@@ -1,0 +1,206 @@
+; test-std/src/http-timeout.no — std/http 超時、重定向與增量串流測試
+;
+; 執行：no test test-std/src/http-timeout.no
+;
+; 覆蓋：
+;   http-timeout-ms / http-expired / http-redirect-url
+;   端到端：半開伺服器不回包 → get 在 NO_HTTP_TIMEOUT 內回 'request timeout'
+;   端到端：302 重定向自動跟隨；stream-open / stream-next 增量解 chunked
+
+# test/runner
+
+; 1. 超時預算解析與到期判定
+...
+
+t-timeout-budget = () {
+    _ = os.set-env('NO_HTTP_TIMEOUT', '')
+    runner.eq(http.http-timeout-ms(), 30000, '預設超時 30000ms')
+    _ = os.set-env('NO_HTTP_TIMEOUT', '2')
+    runner.eq(http.http-timeout-ms(), 2000, 'NO_HTTP_TIMEOUT=2 → 2000ms')
+    _ = os.set-env('NO_HTTP_TIMEOUT', 'abc')
+    runner.eq(http.http-timeout-ms(), 30000, '非法值沿用預設')
+    _ = os.set-env('NO_HTTP_TIMEOUT', '-5')
+    runner.eq(http.http-timeout-ms(), 30000, '非正值沿用預設')
+    _ = os.set-env('NO_HTTP_TIMEOUT', '')
+
+    runner.is-false(http.http-expired(0), 'deadline=0 不限制')
+    runner.is-false(http.http-expired(time.now-ms() + 60000), '未來 deadline 未到期')
+    runner.is-true(http.http-expired(time.now-ms() - 1000), '過去 deadline 已到期')
+}
+
+; 2. 重定向 URL 解析
+...
+
+t-redirect-url = () {
+    runner.str-eq(http.http-redirect-url('http://a.com/x/y', 'https://b.com/z'), 'https://b.com/z', '絕對 URL')
+    runner.str-eq(http.http-redirect-url('https://a.com/x/y', '//b.com/z'), 'https://b.com/z', 'protocol-relative 沿用 https')
+    runner.str-eq(http.http-redirect-url('http://a.com:8080/x/y', '/z'), 'http://a.com:8080/z', '根相對保留自訂埠')
+    runner.str-eq(http.http-redirect-url('http://a.com/x/y', 'z'), 'http://a.com/x/z', '一般相對路徑')
+    runner.str-eq(http.http-redirect-url('http://a.com/x', ''), '', '空 Location 回空')
+}
+
+; 3. 半開伺服器：不做任何回應，驗證 get 在 1 秒左右超時而非永久掛住
+...
+
+t-hang-timeout = () {
+    p = 39510
+    lf = net.net-listen('127.0.0.1', p)
+    runner.is-true(lf >= 0, '半開伺服器 listener 已起')
+    lf < 0 -> return
+    pid = process.process-fork()
+    pid == 0 -> {
+        af = net.net-accept(lf)
+        af >= 0 -> {
+            buf str = with-len(1024)
+            _ = net.net-recv(af, buf, 1024)
+
+            ; 故意不回任何位元組，等超時
+            net.net-set-recv-timeout(af, 1500)
+            _ = net.net-recv(af, buf, 1024)
+            fs.close(af)
+        }
+        fs.close(lf)
+        exit(0)
+    }
+    fs.close(lf)
+    _ = os.set-env('NO_HTTP_TIMEOUT', '1')
+    start = time.now-ms()
+    resp = http.get('http://127.0.0.1:' - p.to-str() - '/hang')
+    elapsed = time.now-ms() - start
+    _ = os.set-env('NO_HTTP_TIMEOUT', '')
+    process.process-waitpid(pid, 0)
+    resp: {
+        err -> {
+            runner.str-eq(it.msg(), 'request timeout', '錯誤訊息為 request timeout')
+            runner.is-true(elapsed >= 900 && elapsed < 4000, '超時在合理時間內觸發')
+        }
+
+        ok -> runner.is-true(false, '不應成功')
+
+        nil -> runner.is-true(false, '不應回 nil')
+    }
+}
+
+; 4. 302 重定向自動跟隨
+...
+
+half-reply = (af fd, body str) {
+    buf str = with-len(4096)
+    _ = net.net-recv(af, buf, 4096)
+    reply = 'HTTP/1.1 200 OK' - '\r\n'
+    reply = reply - 'Content-Length: ' - body.len-bytes().to-str() - '\r\n'
+    reply = reply - 'Connection: close' - '\r\n\r\n' - body
+    _ = net.net-send(af, reply, reply.len-bytes())
+    fs.close(af)
+}
+
+t-redirect-follow = () {
+    p = 39511
+    lf = net.net-listen('127.0.0.1', p)
+    runner.is-true(lf >= 0, '重定向伺服器 listener 已起')
+    lf < 0 -> return
+    pid = process.process-fork()
+    pid == 0 -> {
+        af1 = net.net-accept(lf)
+        af1 >= 0 -> {
+            buf str = with-len(4096)
+            _ = net.net-recv(af1, buf, 4096)
+            reply = 'HTTP/1.1 302 Found' - '\r\n'
+            reply = reply - 'Location: /final' - '\r\n'
+            reply = reply - 'Content-Length: 0' - '\r\n'
+            reply = reply - 'Connection: close' - '\r\n\r\n'
+            _ = net.net-send(af1, reply, reply.len-bytes())
+            fs.close(af1)
+        }
+        af2 = net.net-accept(lf)
+        af2 >= 0 -> half-reply(af2, 'FINAL-OK')
+        fs.close(lf)
+        exit(0)
+    }
+    fs.close(lf)
+    resp = http.get('http://127.0.0.1:' - p.to-str() - '/start')
+    process.process-waitpid(pid, 0)
+    resp: {
+        ok -> {
+            runner.eq(it.status-code, 200, '重定向後狀態碼 200')
+            runner.str-eq(it.body, 'FINAL-OK', '重定向後取得最終 body')
+        }
+
+        -> runner.is-true(false, '重定向請求應成功')
+    }
+}
+
+; 5. 增量串流（chunked）
+...
+
+t-stream-chunked = () {
+    p = 39512
+    lf = net.net-listen('127.0.0.1', p)
+    runner.is-true(lf >= 0, '串流伺服器 listener 已起')
+    lf < 0 -> return
+    pid = process.process-fork()
+    pid == 0 -> {
+        af = net.net-accept(lf)
+        af >= 0 -> {
+            buf str = with-len(4096)
+            _ = net.net-recv(af, buf, 4096)
+            reply = 'HTTP/1.1 200 OK' - '\r\n'
+            reply = reply - 'Transfer-Encoding: chunked' - '\r\n'
+            reply = reply - 'Connection: close' - '\r\n\r\n'
+            reply = reply - '5\r\nhello\r\n'
+            reply = reply - '6\r\n world\r\n'
+            reply = reply - '0\r\n\r\n'
+            _ = net.net-send(af, reply, reply.len-bytes())
+            fs.close(af)
+        }
+        fs.close(lf)
+        exit(0)
+    }
+    fs.close(lf)
+    req = http.request{}
+    req.zero()
+    req.init('GET', 'http://127.0.0.1:' - p.to-str() - '/sse', '')
+    opened = http.stream-open(req)
+    opened: {
+        ok -> runner.eq(it.status-code, 200, 'stream-open 狀態碼 200')
+
+        -> runner.is-true(false, 'stream-open 成功')
+    }
+    collected = ''
+    steps = 0
+    done = false
+    (steps < 20 && ! done) {
+        d = http.stream-next()
+        d: {
+            ok -> collected = collected - it
+
+            -> done = true
+        }
+
+        #{overflow=wrap}
+        steps = steps + 1: {
+            ok -> it
+
+            -> steps
+        }
+    }
+    http.stream-close()
+    process.process-waitpid(pid, 0)
+    runner.is-true(done, 'stream-next 最終 done')
+    runner.str-eq(collected, 'hello world', 'chunked 串流解碼正確')
+}
+
+; exec
+...
+p1, f1 = runner.test('http-timeout.budget', t-timeout-budget)
+p2, f2 = runner.test('http-timeout.redirect-url', t-redirect-url)
+p3, f3 = runner.test('http-timeout.hang', t-hang-timeout)
+p4, f4 = runner.test('http-timeout.redirect-follow', t-redirect-follow)
+p5, f5 = runner.test('http-timeout.stream', t-stream-chunked)
+total = runner.summary()
+f = runner.failed-count()
+{
+    f > 0 -> exit(1)
+
+    -> exit(0)
+}

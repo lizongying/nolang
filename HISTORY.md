@@ -1,5 +1,15 @@
 # 更新日誌
 
+## v0.4.91
+
+- feat(checker): deprecate chan.try-recv and lint blocking channel operations in async context
+- feat(mir): unify th with async scheduler and implement suspending channel API with select
+- feat(mir): replace recv-timeout polling with timer park
+- fix(async/chan): infer unannotated recv/send option types and attribute async-chan lints
+- fix(mir): initialise chancb.send_waiters in nolang_chan_new
+- docs(async/chan): document suspending channel semantics and blocking-operation lints
+- test(mir): add regressions for async channel API, select and timer-based recv timeout
+
 ## v0.4.90
 
 - feat(package): 無版本預編 AST 依賴（`<tool>@<host>/<owner>/<repo>`）自動解析為最近一個含 `<tool>-ast.zip` 的 release tag，相容 monorepo 按變更子項目發布資產的模式
