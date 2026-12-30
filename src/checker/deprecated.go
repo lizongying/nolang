@@ -15,6 +15,9 @@ package checker
 //     UnwrapAssignStatement，所以**保存後經 no fmt 就會自動重寫**；lint 只負責在
 //     源碼裡還是舊寫法時提示一次。位元複合賦算（`&=` 等）不產生 option，不在此列。
 //
+//  3. `chan.try-recv()`（`wysk312n`，HINT）：2026-12-30 定案改為棄用，改用
+//     掛起式 `recv()`；try-recv 輪詢會忙等，且與 `th` 統一異步調度衝突。
+//
 // callee 識別與 listdir.go 相同：未合併（LSP/單測）時 `math.char-to-str`
 // 是 DotExpression；模組合併（no vet）後可能成為 Value="math.char-to-str"
 // 的點分 Identifier，故統一按「點號最後一段（base）」匹配，兩種形態都能命中。
@@ -243,6 +246,15 @@ func (v *deprecatedVisitor) checkDeprecatedMethod(ex *parser.CallExpression, fil
 		return
 	}
 	info, ok := deprecatedMethodCalls[method][rt]
+	if !ok && method == "try-recv" && (rt == "chan" || strings.HasPrefix(rt, "chan[")) {
+		// 通道的接收者型別是 `chan[T]`（單檔解析），合併後規範化成 `chan`；
+		// 兩者都命中。按接收者型別限定，避免誤傷用戶自訂的同名方法。
+		info = deprecatedMethodInfo{
+			repl: "recv()",
+			note: "異步通道接收，空時掛起當前協程；try-recv 輪詢會忙等並與異步調度衝突",
+		}
+		ok = true
+	}
 	if !ok {
 		return
 	}

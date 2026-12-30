@@ -242,3 +242,51 @@ func TestDeprecatedCopyMethod_ScopeShadowing(t *testing.T) {
 		t.Errorf("期望命中第 7 行（out = s.copy()），實際第 %d 行: %+v", res[0].Line, res[0])
 	}
 }
+
+// ── 棄用方法（chan.try-recv → recv()）─────────────────────────────────────
+// 2026-12-30 定案：try-recv 改為棄用，異步通道統一用掛起式 recv()。
+
+func TestDeprecatedTryRecvMethod(t *testing.T) {
+	cases := map[string]string{
+		"let_annotated": `ch chan[i64] = with-cap(2)
+v ?i64 = ch.try-recv()`,
+		"param": `f = (ch chan[i64]) (out ?i64) {
+    out = ch.try-recv()
+}`,
+	}
+	for name, src := range cases {
+		res := ValidateDeprecatedCalls(parseProg(t, src))
+		if got := countTrace(res, deprecatedMethodCallTraceID); got != 1 {
+			t.Errorf("%s: 期望 1 條 %s，實際 %d 條: %+v", name, deprecatedMethodCallTraceID, got, res)
+			continue
+		}
+		if !strings.Contains(res[0].Message, "recv()") {
+			t.Errorf("%s: 提示訊息應包含替代寫法 recv()，實際: %q", name, res[0].Message)
+		}
+	}
+}
+
+func TestDeprecatedTryRecvMethod_NoFalsePositive(t *testing.T) {
+	cases := map[string]string{
+		"user_struct": `box {
+    v i64
+}
+box.try-recv = () (out i64) {
+    out = .v
+}
+b box = box { v: 1 }
+n i64 = b.try-recv()`,
+		"other_chan_methods": `ch chan[i64] = with-cap(2)
+n i64 = ch.len()
+c i64 = ch.cap()
+ch.close()`,
+		"unknown_recv": `f = (cs []i64) (out ?i64) {
+    out = cs[0].try-recv()
+}`,
+	}
+	for name, src := range cases {
+		if res := ValidateDeprecatedCalls(parseProg(t, src)); len(res) > 0 {
+			t.Errorf("%s: 期望不報，卻命中: %+v", name, res)
+		}
+	}
+}

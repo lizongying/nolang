@@ -373,6 +373,7 @@ var lintSteps = []lintStep{
 	{"str-index-complexity", false, runLintStrIndexComplexity},
 	{"list-dir-unfiltered", true, runLintListDirUnfiltered},
 	{"deprecated-calls", true, runLintDeprecatedCalls},
+	{"async-chan", true, runLintAsyncChan},
 	{"hex-case", true, runLintHexCase},
 	{"literal-conversion", true, runLintLiteralConversion},
 	{"func-args", false, runLintFuncArgs},
@@ -1187,6 +1188,29 @@ func runLintDeprecatedCalls(program *parser.Program, opts LintOptions) []LintRes
 		// 複合賦算運算符（`+=` 一族）按用戶定案是 WARNING；棄用函數是 HINT。
 		sev := LintHint
 		if u.TraceID == deprecatedAssignTraceID {
+			sev = LintWarning
+		}
+		results = append(results, LintResult{
+			Line: u.Line, Column: u.Column, EndColumn: endCol, File: u.File,
+			Severity: sev, Source: "nolang-lint",
+			Message: u.Message, TraceID: u.TraceID,
+		})
+	}
+	return results
+}
+
+// runLintAsyncChan — 16e. 异步上下文中的阻塞通道调用与 try-recv 轮询。
+// asychblk 先以 HINT 暴露（按黄金法则不改合法代码，先统计再迁移），
+// trypol01 为 WARNING；两者均不影响构建，只在 no vet 呈现。
+func runLintAsyncChan(program *parser.Program, opts LintOptions) []LintResult {
+	var results []LintResult
+	for _, u := range ValidateAsyncChanCalls(program) {
+		endCol := u.Column
+		if u.EndColumn > 0 {
+			endCol = u.EndColumn
+		}
+		sev := LintHint
+		if u.TraceID == tryRecvPollTraceID {
 			sev = LintWarning
 		}
 		results = append(results, LintResult{
