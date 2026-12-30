@@ -186,8 +186,8 @@ consumer = () {
 }
 
 producer = () {
-    _C1 <- 1
-    _C2 <- 2
+    _ = _C1.send(1)
+    _ = _C2.send(2)
     _C1.close()
     _C2.close()
 }
