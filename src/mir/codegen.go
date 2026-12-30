@@ -4416,11 +4416,12 @@ func (c *codegen) emitPrelude() {
 ; thread that spawned this task, so a wake-up from another thread can enqueue
 ; it onto its OWN ready queue instead of stealing the waker's thread.
 `)
+	// 15 fields (0..14), 104 bytes in both builds: field 13 is owner_sched
+	// (used only with `th`, null otherwise) and field 14 is chan_next, the
+	// channel waiter-chain link separate from the ready-queue link (field 6).
+	c.sb.WriteString("%task = type { void (i8*)*, i64, i1, i1, i8*, i8*, i8*, i8*, i32, i32, i8*, i64, i8*, i8*, i8* }\n")
 	if c.usesThreads {
-		c.sb.WriteString("%task = type { void (i8*)*, i64, i1, i1, i8*, i8*, i8*, i8*, i32, i32, i8*, i64, i8*, i8* }\n")
 		c.sb.WriteString("%sched = type { i8***, i32*, i32*, i32* }\n")
-	} else {
-		c.sb.WriteString("%task = type { void (i8*)*, i64, i1, i1, i8*, i8*, i8*, i8*, i32, i32, i8*, i64, i8* }\n")
 	}
 	c.sb.WriteString(`
 
@@ -18909,9 +18910,9 @@ retfalse:
 	b.WriteString("\t; livelock does. Non-null targets (the normal `awy` bridge) are\n")
 	b.WriteString("\t; unaffected: their bound is target.done, not this counter.\n")
 	if c.usesThreads {
-		b.WriteString("\t%steps = phi i32 [ 0, %entry ], [ %steps1, %rel ], [ 0, %yield ], [ 0, %yieldd ]\n")
+		b.WriteString("\t%steps = phi i32 [ 0, %entry ], [ %steps1, %rel ], [ 0, %yield ], [ 0, %yieldd ], [ 0, %sleepback ]\n")
 	} else {
-		b.WriteString("\t%steps = phi i32 [ 0, %entry ], [ %steps1, %rel ]\n")
+		b.WriteString("\t%steps = phi i32 [ 0, %entry ], [ %steps1, %rel ], [ 0, %sleepback ]\n")
 	}
 	b.WriteString("\t%isnull = icmp eq i8* %target, null\n")
 	b.WriteString("\t%over = icmp sge i32 %steps, 1000000\n")
@@ -18939,14 +18940,23 @@ retfalse:
 	b.WriteString("\t%head = load i32, i32* @nolang_ready_head\n")
 	b.WriteString("\t%tail = load i32, i32* @nolang_ready_tail\n")
 	b.WriteString("\t%empty = icmp eq i32 %head, %tail\n")
+	// When the ready queue is empty but timer parks are pending, sleep to the
+	// next deadline (bounded to 1ms on threaded builds so a peer thread's wake
+	// is never delayed by a long timer) and re-drain instead of exiting into a
+	// false deadlock report.
+	capMS := "0"
 	if c.usesThreads {
-		b.WriteString("\tbr i1 %empty, label %emptyexit, label %runone\n")
-		b.WriteString("emptyexit:\n")
-		b.WriteString("\tcall void @nolang_sched_lock_release()\n")
-		b.WriteString("\tbr label %exit\n")
-	} else {
-		b.WriteString("\tbr i1 %empty, label %exit, label %runone\n")
+		capMS = "1"
 	}
+	b.WriteString("\tbr i1 %empty, label %emptyexit, label %runone\n")
+	b.WriteString("emptyexit:\n")
+	if c.usesThreads {
+		b.WriteString("\tcall void @nolang_sched_lock_release()\n")
+	}
+	fmt.Fprintf(&b, "\t%%slept = call i1 @nolang_timer_sleep_until_next(i64 %s)\n", capMS)
+	b.WriteString("\tbr i1 %slept, label %sleepback, label %exit\n")
+	b.WriteString("sleepback:\n")
+	b.WriteString("\tbr label %loop\n")
 	b.WriteString("runone:\n")
 	b.WriteString("\t%cap = load i32, i32* @nolang_ready_cap\n")
 	b.WriteString("\t%q = load i8**, i8*** @nolang_ready_q\n")
@@ -20870,6 +20880,12 @@ func (c *codegen) emitAsyncRun(f *Function, inst *Inst) error {
 	} else {
 		fmt.Fprintf(c.sb, "  store i8* null, i8** %s\n", tf12)
 	}
+	// field 14 = chan_next: independent channel waiter-chain link, separate
+	// from field 6 (ready-queue next). rc_alloc does not zero.
+	c.loadSeq++
+	tf14 := fmt.Sprintf("%%arun.tf14.%d", c.loadSeq)
+	fmt.Fprintf(c.sb, "  %s = getelementptr inbounds %%task, %%task* %s, i32 0, i32 14\n", tf14, taskT)
+	fmt.Fprintf(c.sb, "  store i8* null, i8** %s\n", tf14)
 
 	// ENQUEUE. The ready queue is the ONLY thing that ever runs a task: an
 	// awaiter drives it through @nolang_async_drain_until, which pops whatever

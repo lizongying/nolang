@@ -89,15 +89,15 @@ func isSuspendInst(inst *Inst) bool {
 // Sym is the ForwardFunc name. Only codegen knows that name, so the coroutine
 // planner identifies them here and installs a channel park terminator.
 func isChanAsyncRecvCall(inst *Inst) bool {
-	return inst != nil && inst.Op == OpCall && inst.Sym == "chan-recv"
+	return inst != nil && inst.Op == OpCall && inst.Sym == "chan.recv"
 }
 
 func isChanAsyncSendCall(inst *Inst) bool {
-	return inst != nil && inst.Op == OpCall && inst.Sym == "chan-send"
+	return inst != nil && inst.Op == OpCall && inst.Sym == "chan.send"
 }
 
 func isChanAsyncRecvTimeoutCall(inst *Inst) bool {
-	return inst != nil && inst.Op == OpCall && inst.Sym == "chan-recv-timeout"
+	return inst != nil && inst.Op == OpCall && inst.Sym == "chan.recv-timeout"
 }
 
 // isYieldCall reports whether an instruction is a call to `async-yield()`.

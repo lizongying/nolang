@@ -644,7 +644,7 @@ func (c *codegen) emitBuildCoroTask(f *Function, inst *Inst, cid FuncID, cf *Fun
 		n int
 		v string
 		t string
-	}{{2, "false", "i1"}, {3, "false", "i1"}, {4, "null", "i8*"}, {6, "null", "i8*"}, {7, "null", "i8*"}} {
+	}{{2, "false", "i1"}, {3, "false", "i1"}, {4, "null", "i8*"}, {6, "null", "i8*"}, {7, "null", "i8*"}, {14, "null", "i8*"}} {
 		c.loadSeq++
 		g := fmt.Sprintf("%%cr.f%d.%d", idx.n, c.loadSeq)
 		fmt.Fprintf(c.sb, "  %s = getelementptr inbounds %%task, %%task* %s, i32 0, i32 %d\n", g, taskT, idx.n)

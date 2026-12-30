@@ -253,14 +253,16 @@ main = () {
 	// payload. %task grew to 12 fields (frame/next for the coroutine scheduler,
 	// waitnext for the waiter chain, depth/pad for the nesting guard, join_top
 	// for per-task join-set frames, and deadline_ms for `coroutine(_, ms)`
-	// timeouts): 11 words plus two i32s + self_ptr = 88 bytes.
+	// timeouts): 12 words plus two i32s + self_ptr + owner_sched + chan_next
+	// = 104 bytes, with chan_next (field 14) keeping channel waiter chains
+	// separate from the ready queue.
 	// Pin the exact shape and the exact request so a field added without a
 	// matching re-size fails here rather than as a heap overrun at run time.
-	if !strings.Contains(ir, "%task = type { void (i8*)*, i64, i1, i1, i8*, i8*, i8*, i8*, i32, i32, i8*, i64, i8* }") {
-		t.Errorf("%%task does not carry the waiters/frame/next/waitnext/depth/deadline fields:\n%s", ir)
+	if !strings.Contains(ir, "%task = type { void (i8*)*, i64, i1, i1, i8*, i8*, i8*, i8*, i32, i32, i8*, i64, i8*, i8*, i8* }") {
+		t.Errorf("%%task does not carry the waiters/frame/next/waitnext/depth/deadline/chan_next fields:\n%s", ir)
 	}
-	if !strings.Contains(ir, "@nolang_rc_alloc(i64 88)") && !strings.Contains(ir, "@malloc(i64 88)") {
-		t.Errorf("task allocation is not sized for the 12-field %%task (want an 80-byte request)")
+	if !strings.Contains(ir, "@nolang_rc_alloc(i64 104)") && !strings.Contains(ir, "@malloc(i64 104)") {
+		t.Errorf("task allocation is not sized for the 15-field %%task (want a 104-byte request)")
 	}
 	// Scope the "too small" check to task allocations specifically: other
 	// runtime control blocks (e.g. the 72-byte %chancb with its bounded flag)
@@ -271,8 +273,8 @@ main = () {
 		if err != nil {
 			t.Fatalf("parse task allocation size %q: %v", m[1], err)
 		}
-		if size < 88 {
-			t.Errorf("task allocation (%d bytes) is smaller than 12-field %%task (88 bytes)", size)
+		if size < 104 {
+			t.Errorf("task allocation (%d bytes) is smaller than 15-field %%task (104 bytes)", size)
 		}
 	}
 	for _, want := range []string{

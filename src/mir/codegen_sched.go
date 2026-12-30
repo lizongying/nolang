@@ -5,13 +5,13 @@ import (
 	"strings"
 )
 
-// taskAllocSize is sizeof(%task): 88 bytes normally, 96 with `th` where the
-// extra field 13 (owner_sched) carries the spawning thread's %sched*.
+// taskAllocSize is sizeof(%task): 104 bytes for both builds. Field 13
+// (owner_sched) carries the spawning thread's %sched* under `th` and is null
+// otherwise; field 14 (chan_next) is the channel waiter-chain link, kept
+// separate from field 6 (next, the ready-queue link) so a timer wake cannot
+// corrupt the ready queue through a channel waiter chain.
 func (c *codegen) taskAllocSize() int {
-	if c.usesThreads {
-		return 96
-	}
-	return 88
+	return 104
 }
 
 // emitTaskOwnerSched writes %task field 13 immediately after task allocation,
@@ -19,14 +19,11 @@ func (c *codegen) taskAllocSize() int {
 // option: @nolang_rc_alloc does not zero memory, and @nolang_async_enqueue
 // reads this field to route cross-thread wake-ups.
 func (c *codegen) emitTaskOwnerSched(taskT string, current bool) {
-	if !c.usesThreads {
-		return
-	}
 	c.loadSeq++
 	og := fmt.Sprintf("%%task.owner.%d", c.loadSeq)
 	fmt.Fprintf(c.sb, "  %s = getelementptr inbounds %%task, %%task* %s, i32 0, i32 13\n", og, taskT)
 	owner := "null"
-	if current {
+	if current && c.usesThreads {
 		c.loadSeq++
 		sc := fmt.Sprintf("%%task.sched.%d", c.loadSeq)
 		fmt.Fprintf(c.sb, "  %s = call %%sched* @nolang_sched_current()\n", sc)
@@ -351,6 +348,13 @@ reg:
   store i8* %%task, i8** %%tg
   %%dg = getelementptr inbounds { i8*, i64, i8* }, { i8*, i64, i8* }* %%np, i32 0, i32 1
   store i64 %%dl, i64* %%dg
+  ; Publish the absolute deadline on the task as well: @nolang_deadline_expired
+  ; is what @nolang_chan_try_park_timeout consults when the timer fires and the
+  ; coroutine re-runs its park block. Without this store, the timer wakes the
+  ; task but the park re-registers a fresh deadline forever (deadlock).
+  %%tt = bitcast i8* %%task to %%task*
+  %%tdg = getelementptr inbounds %%task, %%task* %%tt, i32 0, i32 11
+  store i64 %%dl, i64* %%tdg
 %s  %%head = load i8*, i8** @nolang_timer_head
   %%xg = getelementptr inbounds { i8*, i64, i8* }, { i8*, i64, i8* }* %%np, i32 0, i32 2
   store i8* %%head, i8** %%xg
@@ -397,4 +401,68 @@ done:
 %s  ret i1 %%fired
 }
 `, lockAcq, lockRel, lockAcq, lockRel)
+
+	// @nolang_timer_sleep_until_next() -> i1: when the ready queue is empty but
+	// timer parks are pending, sleep until the earliest deadline instead of
+	// declaring a deadlock. Without this, a coroutine parked on
+	// recv-timeout(ms) with ms > 0 deadlocks on the very first drain iteration
+	// (the deadline has not elapsed yet and the ready queue is empty).
+	// Returns true if it slept / a timer is pending, false if no timer exists.
+	b.WriteString(`
+define i1 @nolang_timer_sleep_until_next(i64 %cap_ms) {
+entry:
+  %head = load i8*, i8** @nolang_timer_head
+  %none = icmp eq i8* %head, null
+  br i1 %none, label %false, label %init
+init:
+  %pp = alloca i8**
+  store i8** @nolang_timer_head, i8*** %pp
+  %minp = alloca i64
+  store i64 9223372036854775807, i64* %minp
+  br label %loop
+loop:
+  %ppv = load i8**, i8*** %pp
+  %cur = load i8*, i8** %ppv
+  %cn = icmp eq i8* %cur, null
+  br i1 %cn, label %sleep, label %body
+body:
+  %np = bitcast i8* %cur to { i8*, i64, i8* }*
+  %dg = getelementptr inbounds { i8*, i64, i8* }, { i8*, i64, i8* }* %np, i32 0, i32 1
+  %dl = load i64, i64* %dg
+  %mv = load i64, i64* %minp
+  %lt = icmp slt i64 %dl, %mv
+  %nv = select i1 %lt, i64 %dl, i64 %mv
+  store i64 %nv, i64* %minp
+  %xg = getelementptr inbounds { i8*, i64, i8* }, { i8*, i64, i8* }* %np, i32 0, i32 2
+  store i8** %xg, i8*** %pp
+  br label %loop
+sleep:
+  %now = call i64 @nolang.now_ms()
+  %dl2 = load i64, i64* %minp
+  %delta = sub i64 %dl2, %now
+  %capped = icmp sgt i64 %cap_ms, 0
+  %cd = select i1 %capped, i64 %cap_ms, i64 %delta
+  %md = select i1 %capped, i64 %cd, i64 %delta
+  %small = icmp slt i64 %delta, %md
+  %sleepms = select i1 %small, i64 %delta, i64 %md
+  %pos = icmp sgt i64 %sleepms, 0
+  br i1 %pos, label %nap, label %true
+nap:
+  %sec = sdiv i64 %sleepms, 1000
+  %rem = srem i64 %sleepms, 1000
+  %nsec = mul i64 %rem, 1000000
+  %ts = alloca [16 x i8]
+  %ts.ptr = bitcast [16 x i8]* %ts to i8*
+  %ts.i64 = bitcast [16 x i8]* %ts to i64*
+  store i64 %sec, i64* %ts.i64
+  %ts.nsec = getelementptr i64, i64* %ts.i64, i64 1
+  store i64 %nsec, i64* %ts.nsec
+  %sl = call i32 @nanosleep(i8* %ts.ptr, i8* null)
+  br label %true
+true:
+  ret i1 true
+false:
+  ret i1 false
+}
+`)
 }

@@ -887,7 +887,7 @@ push:
   %pw = getelementptr inbounds %chancb, %chancb* %cb, i32 0, i32 6
   %old = load i8*, i8** %pw
   %ct = bitcast i8* %cur to %task*
-  %ng = getelementptr inbounds %task, %task* %ct, i32 0, i32 6
+  %ng = getelementptr inbounds %task, %task* %ct, i32 0, i32 14
   store i8* %old, i8** %ng
   store i8* %cur, i8** %pw
   br label %out
@@ -927,7 +927,7 @@ push:
   %pw = getelementptr inbounds %chancb, %chancb* %cb, i32 0, i32 6
   %old = load i8*, i8** %pw
   %ct = bitcast i8* %task to %task*
-  %ng = getelementptr inbounds %task, %task* %ct, i32 0, i32 6
+  %ng = getelementptr inbounds %task, %task* %ct, i32 0, i32 14
   store i8* %old, i8** %ng
   store i8* %task, i8** %pw
   ret i1 false
@@ -958,7 +958,7 @@ detach:
 loop:
   %cur = phi i8* [ %head, %detach ], [ %nx, %body ]
   %ct = bitcast i8* %cur to %task*
-  %ng = getelementptr inbounds %task, %task* %ct, i32 0, i32 6
+  %ng = getelementptr inbounds %task, %task* %ct, i32 0, i32 14
   %nx = load i8*, i8** %ng
   store i8* null, i8** %ng
   call void @nolang_async_enqueue(i8* %cur)
@@ -1004,7 +1004,7 @@ push:
   %psw = getelementptr inbounds %chancb, %chancb* %cb, i32 0, i32 9
   %old = load i8*, i8** %psw
   %ct = bitcast i8* %task to %task*
-  %ng = getelementptr inbounds %task, %task* %ct, i32 0, i32 6
+  %ng = getelementptr inbounds %task, %task* %ct, i32 0, i32 14
   store i8* %old, i8** %ng
   store i8* %task, i8** %psw
   ret i1 false
@@ -1031,7 +1031,7 @@ detach:
 loop:
   %cur = phi i8* [ %head, %detach ], [ %nx, %body ]
   %ct = bitcast i8* %cur to %task*
-  %ng = getelementptr inbounds %task, %task* %ct, i32 0, i32 6
+  %ng = getelementptr inbounds %task, %task* %ct, i32 0, i32 14
   %nx = load i8*, i8** %ng
   store i8* null, i8** %ng
   call void @nolang_async_enqueue(i8* %cur)
@@ -1055,18 +1055,18 @@ entry:
   br i1 %isnull, label %yes, label %chk
 chk:
   %exp = call i1 @nolang_deadline_expired()
-  br i1 %exp, label %yes, label %chkl
+  br i1 %exp, label %unlink, label %chkl
 chkl:
   %cb = bitcast i8* %raw to %chancb*
   %pl = getelementptr inbounds %chancb, %chancb* %cb, i32 0, i32 0
   %len = load i64, i64* %pl
   %has = icmp sgt i64 %len, 0
-  br i1 %has, label %yes, label %chkc
+  br i1 %has, label %unlink, label %chkc
 chkc:
   %pf = getelementptr inbounds %chancb, %chancb* %cb, i32 0, i32 5
   %closed = load i64, i64* %pf
   %isc = icmp ne i64 %closed, 0
-  br i1 %isc, label %yes, label %cur
+  br i1 %isc, label %unlink, label %cur
 cur:
   %task = load i8*, i8** @nolang_current_task
   %cnull = icmp eq i8* %task, null
@@ -1076,10 +1076,38 @@ reg:
   %pw = getelementptr inbounds %chancb, %chancb* %cb, i32 0, i32 6
   %old = load i8*, i8** %pw
   %ct = bitcast i8* %task to %task*
-  %ng = getelementptr inbounds %task, %task* %ct, i32 0, i32 6
+  %ng = getelementptr inbounds %task, %task* %ct, i32 0, i32 14
   store i8* %old, i8** %ng
   store i8* %task, i8** %pw
   ret i1 false
+; A timer wake re-enqueues the task without touching the channel's waiter
+; chain. Unlink our own node here (under the channel lock) before continuing,
+; so a later @nolang_chan_wake cannot enqueue the already-resumed task again.
+unlink:
+  %cbu = bitcast i8* %raw to %chancb*
+  %pwu = getelementptr inbounds %chancb, %chancb* %cbu, i32 0, i32 6
+  %ucent = load i8*, i8** @nolang_current_task
+  %pp = alloca i8**
+  store i8** %pwu, i8*** %pp
+  br label %uloop
+uloop:
+  %ppv = load i8**, i8*** %pp
+  %node = load i8*, i8** %ppv
+  %nn = icmp eq i8* %node, null
+  br i1 %nn, label %yes, label %ubody
+ubody:
+  %nct = bitcast i8* %node to %task*
+  %ntg = getelementptr inbounds %task, %task* %nct, i32 0, i32 14
+  %nnx = load i8*, i8** %ntg
+  %teq = icmp eq i8* %node, %ucent
+  br i1 %teq, label %uremove, label %uadv
+uremove:
+  store i8* %nnx, i8** %ppv
+  store i8* null, i8** %ntg
+  br label %yes
+uadv:
+  store i8** %ntg, i8*** %pp
+  br label %uloop
 yes:
   ret i1 true
 }
