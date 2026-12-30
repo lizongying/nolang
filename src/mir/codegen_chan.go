@@ -403,7 +403,7 @@ func (c *codegen) emitChanAsyncSend(f *Function, inst *Inst) error {
 // emitChanTryRecv lowers `ch.try-recv()` / `ch.recv-timeout(ms)` into a single
 // non-parking receive that stores a ?T into inst.Dst. The receiver type is on
 // inst.Args[0]; the optional timeout argument is on inst.Args[1].
-func (c *codegen) emitChanTryRecv(inst *Inst, ff string) error {
+func (c *codegen) emitChanTryRecv(f *Function, inst *Inst, ff string) error {
 	if len(inst.Args) == 0 {
 		return fmt.Errorf("%s: missing receiver", ff)
 	}
@@ -433,6 +433,12 @@ func (c *codegen) emitChanTryRecv(inst *Inst, ff string) error {
 	c.loadSeq++
 	if ff == "chan-try-recv" {
 		fmt.Fprintf(c.sb, "  %s = call i64 @nolang_chan_recv(i8* %s, i8* %s)\n", st, ch, scratchI8)
+	} else if f.IsCoro && f.Coro != nil {
+		// The park block in front of this call already registered the timer
+		// and waited for readable / closed / deadline. A status 2 (empty)
+		// here means the park resumed because the deadline expired (or a
+		// wake race lost the element), so report timeout (status 3 -> err).
+		fmt.Fprintf(c.sb, "  %s = call i64 @nolang_chan_recv_timeout_coro(i8* %s, i8* %s)\n", st, ch, scratchI8)
 	} else {
 		if len(inst.Args) < 2 {
 			return fmt.Errorf("%s: missing timeout argument", ff)
@@ -472,7 +478,7 @@ func (c *codegen) emitBuiltinChanMethod(f *Function, inst *Inst, ff string) erro
 		return c.emitChanAsyncSend(f, inst)
 	}
 	if ff == "chan-try-recv" || ff == "chan-recv-timeout" {
-		return c.emitChanTryRecv(inst, ff)
+		return c.emitChanTryRecv(f, inst, ff)
 	}
 	fn := "nolang_chan_len"
 	if ff == "chan-cap" {
@@ -1035,6 +1041,61 @@ out:
   ret void
 }
 
+; nolang_chan_try_park_timeout(raw, ms) -> i1: like @nolang_chan_try_park,
+; but also registers an absolute deadline with the scheduler's timer chain
+; before linking the task onto the channel's waiter chain. Both happen under
+; the channel lock (the thread-safe wrapper), so neither a send nor a timer
+; expiry can slip between them. When the deadline expires, the scheduler's
+; drain loop wakes this task and the resumed coroutine reports timeout.
+define i1 @nolang_chan_try_park_timeout(i8* %raw, i64 %ms) {
+entry:
+  %isnull = icmp eq i8* %raw, null
+  br i1 %isnull, label %yes, label %chk
+chk:
+  %exp = call i1 @nolang_deadline_expired()
+  br i1 %exp, label %yes, label %chkl
+chkl:
+  %cb = bitcast i8* %raw to %chancb*
+  %pl = getelementptr inbounds %chancb, %chancb* %cb, i32 0, i32 0
+  %len = load i64, i64* %pl
+  %has = icmp sgt i64 %len, 0
+  br i1 %has, label %yes, label %chkc
+chkc:
+  %pf = getelementptr inbounds %chancb, %chancb* %cb, i32 0, i32 5
+  %closed = load i64, i64* %pf
+  %isc = icmp ne i64 %closed, 0
+  br i1 %isc, label %yes, label %cur
+cur:
+  %task = load i8*, i8** @nolang_current_task
+  %cnull = icmp eq i8* %task, null
+  br i1 %cnull, label %yes, label %reg
+reg:
+  call void @nolang_timer_register(i64 %ms)
+  %pw = getelementptr inbounds %chancb, %chancb* %cb, i32 0, i32 6
+  %old = load i8*, i8** %pw
+  %ct = bitcast i8* %task to %task*
+  %ng = getelementptr inbounds %task, %task* %ct, i32 0, i32 6
+  store i8* %old, i8** %ng
+  store i8* %task, i8** %pw
+  ret i1 false
+yes:
+  ret i1 true
+}
+
+; nolang_chan_recv_timeout_coro(raw, out): the coroutine-side receive after a
+; timed park. Status 2 (empty) here means the park resumed because the timer
+; fired (or a wake race lost the element), so it is folded into timeout (3).
+define i64 @nolang_chan_recv_timeout_coro(i8* %raw, i8* %out) {
+entry:
+  %st = call i64 @nolang_chan_recv(i8* %raw, i8* %out)
+  %empty = icmp eq i64 %st, 2
+  br i1 %empty, label %to, label %ret
+to:
+  ret i64 3
+ret:
+  ret i64 %st
+}
+
 ;__CHAN_RECV_BLOCK__
 
 ;__CHAN_RECV_TIMEOUT_BLOCK__
@@ -1466,15 +1527,16 @@ done:
 }
 `
 	lockedEntries := map[string]bool{
-		"@nolang_chan_send(":          true,
-		"@nolang_chan_recv(":          true,
-		"@nolang_chan_close(":         true,
-		"@nolang_chan_len(":           true,
-		"@nolang_chan_cap(":           true,
-		"@nolang_chan_ready(":         true,
-		"@nolang_chan_park(":          true,
-		"@nolang_chan_try_park(":      true,
-		"@nolang_chan_try_park_send(": true,
+		"@nolang_chan_send(":             true,
+		"@nolang_chan_recv(":             true,
+		"@nolang_chan_close(":            true,
+		"@nolang_chan_len(":              true,
+		"@nolang_chan_cap(":              true,
+		"@nolang_chan_ready(":            true,
+		"@nolang_chan_park(":             true,
+		"@nolang_chan_try_park(":         true,
+		"@nolang_chan_try_park_send(":    true,
+		"@nolang_chan_try_park_timeout(": true,
 	}
 	defs := regexp.MustCompile(`(?m)^define `).Split(ir, -1)
 	for idx, def := range defs {

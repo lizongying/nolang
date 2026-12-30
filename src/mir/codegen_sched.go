@@ -124,14 +124,14 @@ done:
   ret void
 }
 
-; @nolang_async_enqueue_to(%sched* %s, i8* %task): append to the queue of %s.
-; The queue holds its own reference, released by @nolang_async_drain_until.
-define void @nolang_async_enqueue_to(%sched* %s, i8* %task) {
+; @nolang_async_enqueue_to_locked(%sched* %s, i8* %task): append to the queue
+; of %s with @nolang_sched_lock already held. The queue holds its own
+; reference, released by @nolang_async_drain_until.
+define void @nolang_async_enqueue_to_locked(%sched* %s, i8* %task) {
 entry:
   %nulltask = icmp eq i8* %task, null
   br i1 %nulltask, label %out, label %live
 live:
-  call void @nolang_sched_lock_acquire()
   call void @nolang_rc_retain(i8* %task)
   %qpp = getelementptr inbounds %sched, %sched* %s, i32 0, i32 0
   %qp = load i8***, i8**** %qpp
@@ -167,7 +167,32 @@ store:
   %next2 = add i32 %tail2, 1
   %mod = urem i32 %next2, %cap2
   store i32 %mod, i32* %tp
-  call void @nolang_sched_lock_release()
+  br label %out
+out:
+  ret void
+}
+
+; @nolang_async_enqueue_locked(i8* %task): route and enqueue with the sched
+; lock already held (used by @nolang_timer_pump).
+define void @nolang_async_enqueue_locked(i8* %task) {
+entry:
+  %nulltask = icmp eq i8* %task, null
+  br i1 %nulltask, label %out, label %chk
+chk:
+  %t = bitcast i8* %task to %task*
+  %og = getelementptr inbounds %task, %task* %t, i32 0, i32 13
+  %owner = load i8*, i8** %og
+  %onull = icmp eq i8* %owner, null
+  br i1 %onull, label %current, label %useowner
+current:
+  %s = call %sched* @nolang_sched_current()
+  br label %go
+useowner:
+  %so = bitcast i8* %owner to %sched*
+  br label %go
+go:
+  %sp = phi %sched* [ %s, %current ], [ %so, %useowner ]
+  call void @nolang_async_enqueue_to_locked(%sched* %sp, i8* %task)
   br label %out
 out:
   ret void
@@ -193,8 +218,10 @@ useowner:
   %so = bitcast i8* %owner to %sched*
   br label %go
 go:
-  %sp = phi %sched* [ %s, %current ], [ %so, %useowner ]
-	call void @nolang_async_enqueue_to(%sched* %sp, i8* %task)
+  call void @nolang_sched_lock_acquire()
+  call void @nolang_timer_cancel(i8* %task)
+  call void @nolang_async_enqueue_locked(i8* %task)
+  call void @nolang_sched_lock_release()
   br label %out
 out:
   ret void
@@ -242,4 +269,132 @@ func (c *codegen) threadWrapperForCoro(calleeName string) string {
 	c.extraGlobals = append(c.extraGlobals, b.String())
 	c.threadWrappers[calleeName] = wname
 	return wname
+}
+
+// emitTimerParkRuntime emits the scheduler's timer chain used by coroutines
+// parked in `ch.recv-timeout(ms)`. Each node is { task*, deadline_ms, next* }
+// linked off @nolang_timer_head. A channel wake-up goes through
+// @nolang_async_enqueue, which cancels the task's timer node under
+// @nolang_sched_lock; @nolang_timer_pump (called at the top of every
+// @nolang_async_drain_until iteration) fires expired nodes and enqueues their
+// tasks. Lock order stays chan_lock -> sched_lock.
+func (c *codegen) emitTimerParkRuntime(b *strings.Builder) {
+	c.decl("declare i8* @malloc(i64)")
+	lockAcq, lockRel := "", ""
+	if c.usesThreads {
+		lockAcq = "  call void @nolang_sched_lock_acquire()\n"
+		lockRel = "  call void @nolang_sched_lock_release()\n"
+	}
+	if !c.usesThreads {
+		b.WriteString(`; Plain modules have no sched spinlock; the "locked" route is just the
+; ordinary enqueue.
+define void @nolang_async_enqueue_locked(i8* %task) {
+entry:
+  call void @nolang_async_enqueue(i8* %task)
+  ret void
+}
+
+`)
+	}
+	fmt.Fprintf(b, `@nolang_timer_head = global i8* null
+
+; @nolang_timer_cancel(task): unlink and free every timer node of task.
+; Caller holds @nolang_sched_lock when threads are enabled.
+define void @nolang_timer_cancel(i8* %%task) {
+entry:
+  %%tn = icmp eq i8* %%task, null
+  br i1 %%tn, label %%out, label %%init
+init:
+  %%pp = alloca i8**
+  store i8** @nolang_timer_head, i8*** %%pp
+  br label %%loop
+loop:
+  %%ppv = load i8**, i8*** %%pp
+  %%cur = load i8*, i8** %%ppv
+  %%cn = icmp eq i8* %%cur, null
+  br i1 %%cn, label %%out, label %%body
+body:
+  %%np = bitcast i8* %%cur to { i8*, i64, i8* }*
+  %%tg = getelementptr inbounds { i8*, i64, i8* }, { i8*, i64, i8* }* %%np, i32 0, i32 0
+  %%t = load i8*, i8** %%tg
+  %%eq = icmp eq i8* %%t, %%task
+  %%xg = getelementptr inbounds { i8*, i64, i8* }, { i8*, i64, i8* }* %%np, i32 0, i32 2
+  %%nx = load i8*, i8** %%xg
+  br i1 %%eq, label %%rm, label %%adv
+rm:
+  store i8* %%nx, i8** %%ppv
+  call void @nolang_free(i8* %%cur)
+  br label %%loop
+adv:
+  store i8** %%xg, i8*** %%pp
+  br label %%loop
+out:
+  ret void
+}
+
+; @nolang_timer_register(ms): register an absolute deadline for the running
+; task. Called from @nolang_chan_try_park_timeout while the channel lock is
+; held, so the deadline is published before the task can be woken.
+define void @nolang_timer_register(i64 %%ms) {
+entry:
+  %%task = load i8*, i8** @nolang_current_task
+  %%tn = icmp eq i8* %%task, null
+  br i1 %%tn, label %%out, label %%reg
+reg:
+  %%now = call i64 @nolang.now_ms()
+  %%sum = add i64 %%now, %%ms
+  %%pos = icmp sgt i64 %%ms, 0
+  %%dl = select i1 %%pos, i64 %%sum, i64 %%now
+  %%raw = call i8* @malloc(i64 24)
+  %%np = bitcast i8* %%raw to { i8*, i64, i8* }*
+  %%tg = getelementptr inbounds { i8*, i64, i8* }, { i8*, i64, i8* }* %%np, i32 0, i32 0
+  store i8* %%task, i8** %%tg
+  %%dg = getelementptr inbounds { i8*, i64, i8* }, { i8*, i64, i8* }* %%np, i32 0, i32 1
+  store i64 %%dl, i64* %%dg
+%s  %%head = load i8*, i8** @nolang_timer_head
+  %%xg = getelementptr inbounds { i8*, i64, i8* }, { i8*, i64, i8* }* %%np, i32 0, i32 2
+  store i8* %%head, i8** %%xg
+  store i8* %%raw, i8** @nolang_timer_head
+%s  br label %%out
+out:
+  ret void
+}
+
+; @nolang_timer_pump() -> i1: enqueue every task whose timer expired.
+; Returns true if at least one task was fired, so @nolang_async_drain_until
+; re-checks the ready queue before declaring a deadlock.
+define i1 @nolang_timer_pump() {
+entry:
+%s  %%now = call i64 @nolang.now_ms()
+  %%pp = alloca i8**
+  store i8** @nolang_timer_head, i8*** %%pp
+  br label %%loop
+loop:
+  %%fired = phi i1 [ false, %%entry ], [ true, %%fire ], [ %%fired, %%adv ]
+  %%ppv = load i8**, i8*** %%pp
+  %%cur = load i8*, i8** %%ppv
+  %%cn = icmp eq i8* %%cur, null
+  br i1 %%cn, label %%done, label %%body
+body:
+  %%np = bitcast i8* %%cur to { i8*, i64, i8* }*
+  %%dg = getelementptr inbounds { i8*, i64, i8* }, { i8*, i64, i8* }* %%np, i32 0, i32 1
+  %%dl = load i64, i64* %%dg
+  %%exp = icmp sle i64 %%dl, %%now
+  %%tg = getelementptr inbounds { i8*, i64, i8* }, { i8*, i64, i8* }* %%np, i32 0, i32 0
+  %%t = load i8*, i8** %%tg
+  %%xg = getelementptr inbounds { i8*, i64, i8* }, { i8*, i64, i8* }* %%np, i32 0, i32 2
+  %%nx = load i8*, i8** %%xg
+  br i1 %%exp, label %%fire, label %%adv
+fire:
+  store i8* %%nx, i8** %%ppv
+  call void @nolang_free(i8* %%cur)
+  call void @nolang_async_enqueue_locked(i8* %%t)
+  br label %%loop
+adv:
+  store i8** %%xg, i8*** %%pp
+  br label %%loop
+done:
+%s  ret i1 %%fired
+}
+`, lockAcq, lockRel, lockAcq, lockRel)
 }

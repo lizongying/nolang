@@ -230,7 +230,7 @@ func (c *codegen) emitCoroPark(f *Function, p CoroPark) error {
 		c.sb.WriteString("  ret void\n")
 		return nil
 	}
-	if p.Kind == CoroParkChan || p.Kind == CoroParkChanSend {
+	if p.Kind == CoroParkChan || p.Kind == CoroParkChanSend || p.Kind == CoroParkChanTimeout {
 		ch := "null"
 		if p.Handle > NoVal {
 			ch = c.chanHandle(p.Handle)
@@ -243,10 +243,18 @@ func (c *codegen) emitCoroPark(f *Function, p CoroPark) error {
 		c.loadSeq++
 		parked := fmt.Sprintf("%%cs.cht.%d", c.loadSeq)
 		parkFn := "nolang_chan_try_park"
+		extra := ""
 		if p.Kind == CoroParkChanSend {
 			parkFn = "nolang_chan_try_park_send"
+		} else if p.Kind == CoroParkChanTimeout {
+			parkFn = "nolang_chan_try_park_timeout"
+			_, ms := c.loadVal(p.Timeout)
+			if ms == "" {
+				ms = "0"
+			}
+			extra = ", i64 " + ms
 		}
-		fmt.Fprintf(c.sb, "  %s = call i1 @%s(i8* %s)\n", parked, parkFn, ch)
+		fmt.Fprintf(c.sb, "  %s = call i1 @%s(i8* %s%s)\n", parked, parkFn, ch, extra)
 		fmt.Fprintf(c.sb, "  br i1 %s, label %%%s, label %%%s\n", parked, cont, park)
 		fmt.Fprintf(c.sb, "%s:\n", park)
 		c.sb.WriteString("  ret void\n")

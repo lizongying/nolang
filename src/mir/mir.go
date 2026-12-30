@@ -1906,6 +1906,10 @@ const (
 	// CoroParkChanSend parks until the channel has room for a send (or is
 	// closed, so the sender can report nil instead of aborting).
 	CoroParkChanSend
+	// CoroParkChanTimeout parks until the channel is readable, closed, or the
+	// recv-timeout(ms) deadline expires; the deadline is registered with the
+	// scheduler's timer chain so no polling is needed.
+	CoroParkChanTimeout
 )
 
 // CoroPark is one suspension site of a coroutine: the block that parks, the
@@ -1915,6 +1919,7 @@ type CoroPark struct {
 	Kind    CoroParkKind
 	Handle  ValueID   // CoroParkAwait: the awaited task; CoroParkChan: the channel
 	Handles []ValueID // CoroParkChanSelect: all select channels
+	Timeout ValueID   // CoroParkChanTimeout: the timeout in ms
 	Cont    BlockID   // the block that starts the work which follows the park
 	// Resume is where the dispatch jumps after a resume. For an await it is
 	// Cont (the awaited task is done by definition, so the continuation can

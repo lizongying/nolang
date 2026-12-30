@@ -91,8 +91,64 @@ t-async-close-and-timeout = () {
     }
 }
 
+; recv-timeout 在协程内经定时器 park 喚醒，而非 1ms 輪詢。
+t-async-recv-timeout-timer = () {
+    ch chan[i64] = with-cap(1)
+    t0 = time.now-ms()
+    awy {
+        co {
+            v ?i64 = ch.recv-timeout(40)
+            v: {
+                ok -> runner.eq(0, 1, 'timer park: timeout must not return ok')
+
+                nil -> runner.eq(0, 1, 'timer park: timeout must not return nil')
+
+                err -> runner.eq(1, 1, 'timer park: timeout gives err')
+            }
+        }
+    }
+    elapsed = time.now-ms() - t0
+    waited = 0
+    elapsed >= 30 -> {
+        waited = 1
+    }
+    runner.eq(waited, 1, 'timer park: waits for the deadline')
+
+    ch2 chan[i64] = with-cap(1)
+    res chan[i64] = with-cap(1)
+    awy {
+        th {
+            tv ?i64 = ch2.recv-timeout(120)
+            tv: {
+                ok -> {
+                    res <- it
+                }
+
+                -> {
+                    res <- -1
+                }
+            }
+        }
+        co {
+            time.sleep-ms(20)
+            ch2 <- 42
+        }
+    }
+    res.close()
+    got = -1
+    <- res: {
+        ok -> got = it
+
+        -> {
+            got = got
+        }
+    }
+    runner.eq(got, 42, 'timer park: channel wake cancels the pending timer')
+}
+
 t-async-send-recv()
 t-async-close-and-timeout()
+t-async-recv-timeout-timer()
 
 runner.summary()
 fails = runner.failed-count()

@@ -18642,6 +18642,7 @@ func (c *codegen) emitAsyncScheduler() {
 		if c.usesThreads {
 			b.WriteString("\tcall void @nolang_sched_lock_acquire()\n")
 		}
+		b.WriteString("\tcall void @nolang_timer_cancel(i8* %task)\n")
 		// The queue holds its own REFERENCE. A task stays queued across the
 		// awaiter's own `retire` (the awaiter releases the handle reference as soon
 		// as the result is read), and a stale pointer in the queue is a
@@ -18684,6 +18685,7 @@ func (c *codegen) emitAsyncScheduler() {
 		b.WriteString("out:\n")
 		b.WriteString("\tret void\n}\n")
 	} // !c.usesThreads
+	c.emitTimerParkRuntime(&b)
 	// nolang_async_yield(): re-enqueue the current task.
 	b.WriteString("define void @nolang_async_yield() {\n")
 	b.WriteString("entry:\n")
@@ -18916,6 +18918,12 @@ retfalse:
 	b.WriteString("\t%spin = and i1 %isnull, %over\n")
 	b.WriteString("\tbr i1 %spin, label %dead, label %next\n")
 	b.WriteString("next:\n")
+	// Fire expired recv-timeout parks before checking the queue or declaring a
+	// deadlock: a coroutine parked on both a channel and a timer is runnable
+	// once its deadline passes, even if nobody ever sends.
+	b.WriteString("\t%fired = call i1 @nolang_timer_pump()\n")
+	b.WriteString("\tbr i1 %fired, label %checkq, label %targetchk\n")
+	b.WriteString("targetchk:\n")
 	b.WriteString("\tbr i1 %isnull, label %checkq, label %tchk\n")
 	b.WriteString("tchk:\n")
 	b.WriteString("\t%tt = bitcast i8* %target to %task*\n")

@@ -79,7 +79,7 @@ func isSuspendInst(inst *Inst) bool {
 	case OpAwait, OpYield, OpChanRecv, OpChanSelectRecv:
 		return true
 	case OpCall:
-		return isYieldCall(inst) || isChanAsyncRecvCall(inst) || isChanAsyncSendCall(inst)
+		return isYieldCall(inst) || isChanAsyncRecvCall(inst) || isChanAsyncSendCall(inst) || isChanAsyncRecvTimeoutCall(inst)
 	}
 	return false
 }
@@ -94,6 +94,10 @@ func isChanAsyncRecvCall(inst *Inst) bool {
 
 func isChanAsyncSendCall(inst *Inst) bool {
 	return inst != nil && inst.Op == OpCall && inst.Sym == "chan-send"
+}
+
+func isChanAsyncRecvTimeoutCall(inst *Inst) bool {
+	return inst != nil && inst.Op == OpCall && inst.Sym == "chan-recv-timeout"
 }
 
 // isYieldCall reports whether an instruction is a call to `async-yield()`.
@@ -199,6 +203,7 @@ func (m *Module) planCoroutine(f *Function) {
 		var kinds []CoroParkKind
 		var handles []ValueID
 		var handleLists [][]ValueID
+		var timeouts []ValueID
 		cur := make([]InstID, 0, len(insts))
 		for _, iid := range insts {
 			inst := m.Inst(iid)
@@ -212,6 +217,7 @@ func (m *Module) planCoroutine(f *Function) {
 			segs = append(segs, cur)
 			kind := CoroParkYield
 			h := NoVal
+			to := NoVal
 			switch {
 			case inst.Op == OpAwait:
 				kind = CoroParkAwait
@@ -238,6 +244,14 @@ func (m *Module) planCoroutine(f *Function) {
 				if len(inst.Args) > 0 {
 					h = inst.Args[0]
 				}
+			case isChanAsyncRecvTimeoutCall(inst):
+				kind = CoroParkChanTimeout
+				if len(inst.Args) > 0 {
+					h = inst.Args[0]
+				}
+				if len(inst.Args) > 1 {
+					to = inst.Args[1]
+				}
 			case isYieldCall(inst):
 				// Rewrite the call to the marker so codegen emits nothing
 				// for it: the park terminator does the enqueue-and-return.
@@ -252,6 +266,7 @@ func (m *Module) planCoroutine(f *Function) {
 				hlist = append(hlist, inst.Args...)
 			}
 			handleLists = append(handleLists, hlist)
+			timeouts = append(timeouts, to)
 			cur = []InstID{iid}
 		}
 		segs = append(segs, cur)
@@ -267,14 +282,14 @@ func (m *Module) planCoroutine(f *Function) {
 			m.Blocks[forward[k]].Insts = segs[k+1]
 		}
 		for k := range kinds {
-			park := CoroPark{State: state, Kind: kinds[k], Handle: handles[k], Handles: handleLists[k]}
+			park := CoroPark{State: state, Kind: kinds[k], Handle: handles[k], Handles: handleLists[k], Timeout: timeouts[k]}
 			state++
 			// Segment k parks; execution resumes in the block that holds
 			// segment k+1, which is always forward[k] (forward[j] holds
 			// segs[j+1]).
 			park.Cont = forward[k]
 			park.Resume = park.Cont
-			if park.Kind == CoroParkChan || park.Kind == CoroParkChanSelect || park.Kind == CoroParkChanSend {
+			if park.Kind == CoroParkChan || park.Kind == CoroParkChanSelect || park.Kind == CoroParkChanSend || park.Kind == CoroParkChanTimeout {
 				// A woken channel waiter has to re-run the readiness test, so
 				// it resumes at the park block itself, not at the receive.
 				park.Resume = parkBlockOf(bid, forward, k)
@@ -290,6 +305,8 @@ func (m *Module) planCoroutine(f *Function) {
 				term.Sym = "chan-select"
 			case CoroParkChanSend:
 				term.Sym = "chan-send"
+			case CoroParkChanTimeout:
+				term.Sym = "chan-timeout"
 			default:
 				term.Sym = "yield"
 			}
