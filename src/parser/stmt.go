@@ -50,6 +50,8 @@ func (p *Parser) parseStatement() Statement {
 
 	case lexer.FOR:
 		return p.parseForStatement()
+	case lexer.SELECT:
+		return p.parseSelectKeywordStatement()
 	case lexer.SWITCH:
 		return p.parseSwitchStatement()
 	case lexer.TILDE:
@@ -2589,7 +2591,7 @@ func isStatementBoundary(t lexer.TokenType) bool {
 		// 「不是區塊第一條陳述」時出現（第一條不經過 skipToStatementEnd）。
 		// 特別危險的是 `co`：吞掉後 `co worker(2)` 變成同步呼叫，編譯照過、
 		// 輸出照印，只是**不再 spawn**——rc=0、無診斷的靜默錯誤。
-		lexer.AWY, lexer.CO, lexer.ELLIPSIS3,
+		lexer.AWY, lexer.CO, lexer.SELECT, lexer.ELLIPSIS3,
 		// `<- ch: { ... }`（接收迴圈、丟棄迴圈變數）以 `<-` **開頭**一條陳述。
 		// 它是唯一以 ARROW 起頭的陳述形式：其餘的 `<-` 都跟在左側名字之後
 		// （`i <- arr:` 遍歷、`ch <- v` 發送），不可能出現在行首。
@@ -3086,26 +3088,7 @@ func (p *Parser) parseForStatement() Statement {
 	// UNDERSCORE 不是 IDENT，只放行 ARROW 的話會一路掉到「expected 'for'」。
 	if (p.currentToken.Type == lexer.IDENT || p.currentToken.Type == lexer.UNDERSCORE) &&
 		p.peekToken.Type == lexer.ARROW {
-		ir := &IterationExpr{Variable: p.currentToken.Literal, Token: p.peekToken}
-		p.nextToken() // skip IDENT (variable)
-		p.nextToken() // skip ARROW (<-)
-		p.parseForRange(ir)
-		stmt.IterRange = ir
-		if p.currentToken.Type == lexer.COLON {
-			p.nextToken() // skip :
-		} else {
-			p.saveWarningf("zl7i0mx6", "line %d, column %d: 'i <- range { }' is deprecated, use 'i <- range: { }' instead",
-				ir.Token.Line, ir.Token.Column)
-		}
-		// 通道接收迴圈（`i <- ch: { }`）的 body 必須在解析前定形三態/元素形態：
-		// 區塊開頭若是 match，parseBlockStatement 會立刻把它降糖成 IfExpression，
-		// 事後就再也認不出原意。見 parseChanLoopBody。
-		if ir.IsChan {
-			stmt.Body = p.parseChanLoopBody(stmt)
-		} else {
-			stmt.Body = p.parseLoopBody()
-		}
-		return stmt
+		return p.parseChanIterStatement(false, false)
 	}
 	if p.currentToken.Type == lexer.IDENT && (p.peekToken.Type == lexer.IDENT ||
 		p.peekToken.Type == lexer.UNDERSCORE) {
@@ -3114,24 +3097,13 @@ func (p *Parser) parseForStatement() Statement {
 		p.nextToken() // skip label
 		if (p.currentToken.Type == lexer.IDENT || p.currentToken.Type == lexer.UNDERSCORE) &&
 			p.peekToken.Type == lexer.ARROW {
-			ir := &IterationExpr{Variable: p.currentToken.Literal, Token: p.peekToken}
-			p.nextToken() // skip IDENT (variable)
-			p.nextToken() // skip ARROW (<-)
-			p.parseForRange(ir)
-			stmt.IterRange = ir
-			if p.currentToken.Type == lexer.COLON {
-				p.nextToken() // skip :
-			} else {
-				p.saveWarningf("o7503w1f", "line %d, column %d: 'i <- range { }' is deprecated, use 'i <- range: { }' instead",
-					ir.Token.Line, ir.Token.Column)
+			labeled := p.parseChanIterStatement(false, true)
+			if labeled != nil {
+				if fs, ok := labeled.(*ForStatement); ok {
+					fs.Label = stmt.Label
+				}
 			}
-			// 同前：帶標籤的裸 `name i <- ch: { }` 也要在解析前定形。
-			if ir.IsChan {
-				stmt.Body = p.parseChanLoopBody(stmt)
-			} else {
-				stmt.Body = p.parseLoopBody()
-			}
-			return stmt
+			return labeled
 		}
 		p.restoreState(state)
 	}

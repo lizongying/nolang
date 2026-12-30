@@ -1094,6 +1094,9 @@ func collectExprIdentifiers(stmt parser.Statement) map[string]bool {
 			if s.IterRange.RangeExpr != nil {
 				collectIdentsFromExpr(s.IterRange.RangeExpr, idents)
 			}
+			for _, src := range s.IterRange.ChanSources {
+				collectIdentsFromExpr(src, idents)
+			}
 		}
 		if s.Condition != nil {
 			collectIdentsFromExpr(s.Condition, idents)

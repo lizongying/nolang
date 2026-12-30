@@ -122,6 +122,10 @@ const (
 
 	// QUESTION_QUESTION (`??`) 追加在锚点之后，避免挪动 iota 编号影响自举 tok.no。
 	QUESTION_QUESTION // ??
+
+	// SELECT 同样追加在锚点之后：`select i <- c1 | c2 | ...` 多通道接收循环的
+	// 显式关键字（简写可省略它，直接写 `i <- c1 | c2 | ...`）。
+	SELECT // select
 )
 
 func (t TokenType) String() string {
@@ -228,6 +232,7 @@ var tokenNames = map[TokenType]string{
 	CO:                "CO",
 	PR:                "PR",
 	QUESTION_QUESTION: "QUESTION_QUESTION(??)",
+	SELECT:            "SELECT(select)",
 }
 
 // lookupKeyword 以 switch 實現關鍵字查找，替代原 map[string]TokenType。
@@ -289,6 +294,8 @@ func lookupKeyword(s string) TokenType {
 		return AWY
 	case "co":
 		return CO
+	case "select":
+		return SELECT
 		// 🔴 `pr` 刻意**不**在这里当关键字：std 与 tests 里已有大量名为 `pr`
 		// 的局部变量（`pr = ...`、`pr.to-str()`），把 `pr` 变成词法关键字会让
 		// 它们全部编译失败（实测 `no fmt` 的 roundtrip 语料 5 个文件直接坏掉）。

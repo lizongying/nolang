@@ -1915,12 +1915,64 @@ func (m *Module) isBorrowRead(f *Function, inst *Inst) bool {
 	if inst.Op == OpMove {
 		src, dst := moveSrc(inst), moveDst(inst)
 		if src > NoVal && dst > NoVal {
+			// A move-alias of the channel returned by OpChanSelectRecv still
+			// borrows one of the select's owned channel arguments (e.g. `it`
+			// bound to the match subject inside an arm). Dropping the alias
+			// frees the control block twice.
+			if m.isChanSelectBorrowed(f, src) {
+				return m.dropOwnsHeap(f, dst)
+			}
 			if st := m.valueTypeOf(f, src); st != nil && st.Kind == KindOption {
 				if dt := m.valueTypeOf(f, dst); dt != nil && dt.Kind == KindSlice {
 					return m.optionPeelCloneElem(f, inst) == NoType && m.dropOwnsHeap(f, dst)
 				}
 			}
 		}
+	}
+	// OpChanSelectRecv returns the handle of one of its `chan[T]` arguments —
+	// a borrowed read of an already-owned channel, never a new owner. Dropping
+	// it would free the underlying control block while the original binding
+	// (and the other select arms) still use it: double-free at scope exit.
+	if inst.Op == OpChanSelectRecv {
+		return m.dropOwnsHeap(f, inst.Dst)
+	}
+	return false
+}
+
+// isChanSelectBorrowed reports whether v is the result of OpChanSelectRecv or
+// an OpMove alias chain rooted at one. Such a channel handle borrows one of
+// the select arguments; the original bindings own and drop the channels.
+func (m *Module) isChanSelectBorrowed(f *Function, v ValueID) bool {
+	seen := map[ValueID]bool{}
+	for depth := 0; depth < 16 && v > NoVal && !seen[v]; depth++ {
+		seen[v] = true
+		var def *Inst
+		for _, bid := range f.Blocks {
+			blk := m.Block(bid)
+			if blk == nil {
+				continue
+			}
+			for _, iid := range blk.Insts {
+				inst := m.Inst(iid)
+				if inst != nil && inst.Dst == v {
+					def = inst
+					break
+				}
+			}
+			if def != nil {
+				break
+			}
+		}
+		if def == nil {
+			return false
+		}
+		if def.Op == OpChanSelectRecv {
+			return true
+		}
+		if def.Op != OpMove {
+			return false
+		}
+		v = moveSrc(def)
 	}
 	return false
 }

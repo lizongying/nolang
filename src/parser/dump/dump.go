@@ -524,12 +524,18 @@ func (d *dumper) node(node parser.Node, depth int) {
 	case *parser.IterationExpr:
 		fmt.Fprintf(&d.buf, "%sIterationExpr{%s}\n", indent(depth),
 			fields(kvs("var", n.Variable), kvs("rangeStr", n.RangeStr),
-				kvb("chan", n.IsChan), kvb("chanValue", n.ChanValue)))
+				kvb("chan", n.IsChan), kvb("chanValue", n.ChanValue),
+				kvb("select", n.IsSelect)))
 		if n.Range != nil {
 			d.node(n.Range, depth+1)
 		}
 		if n.RangeExpr != nil {
 			d.node(n.RangeExpr, depth+1)
+		}
+		for _, src := range n.ChanSources {
+			if src != nil {
+				d.node(src, depth+1)
+			}
 		}
 
 	case *parser.ChanSendStatement:

@@ -1,0 +1,100 @@
+; async-chan-api.no — 掛起式 ch.recv() / ch.send() 的端到端驗收
+;
+; 覆蓋：
+;   ① 有界通道（cap=1）跨 th/co 的 send/recv 掛起與喚醒；
+;   ② 關閉通道後 recv() 給 nil、send() 給 nil（不 panic）；
+;   ③ recv-timeout 超時給 err。
+
+# test/runner
+
+t-async-send-recv = () {
+    ch chan[i64] = with-bound(1)
+    res chan[i64] = with-cap(1)
+    awy {
+        th {
+            i <- [1..6): {
+                s ?bool = ch.send(i)
+                s: {
+                    ok -> {
+                    }
+
+                    -> {
+                        print('unexpected send failure')
+                    }
+                }
+            }
+            ch.close()
+        }
+        co {
+            sum = 0
+            !! {
+                v ?i64 = ch.recv()
+                v: {
+                    ok -> {
+                        sum = sum + it: {
+                            ok -> it
+
+                            -> sum
+                        }
+                    }
+
+                    -> {
+                        break
+                    }
+                }
+            }
+            res <- sum
+        }
+    }
+    res.close()
+    got = 0
+    <- res: {
+        ok -> got = it
+
+        -> {
+            got = got
+        }
+    }
+    runner.eq(got, 15, 'async chan: suspended send/recv across th and co')
+}
+
+t-async-close-and-timeout = () {
+    ch chan[i64] = with-cap(2)
+    awy {
+        co {
+            v ?i64 = ch.recv-timeout(20)
+            v: {
+                ok -> runner.eq(0, 1, 'async chan: timeout must not return ok')
+
+                nil -> runner.eq(0, 1, 'async chan: timeout must not return nil')
+
+                err -> runner.eq(1, 1, 'async chan: recv-timeout gives err')
+            }
+            ch.close()
+            r ?i64 = ch.recv()
+            r: {
+                ok -> runner.eq(0, 1, 'async chan: closed recv must not return ok')
+
+                nil -> runner.eq(1, 1, 'async chan: closed recv gives nil')
+
+                err -> runner.eq(0, 1, 'async chan: closed recv must not give err')
+            }
+            s ?bool = ch.send(7)
+            s: {
+                ok -> runner.eq(0, 1, 'async chan: send on closed channel must not succeed')
+
+                nil -> runner.eq(1, 1, 'async chan: send on closed channel gives nil')
+
+                err -> runner.eq(0, 1, 'async chan: send on closed channel must not give err')
+            }
+        }
+    }
+}
+
+t-async-send-recv()
+t-async-close-and-timeout()
+
+runner.summary()
+fails = runner.failed-count()
+fails > 0 -> exit(1)
+exit(0)

@@ -295,6 +295,111 @@ func (c *codegen) emitChanRecvOption(optSlot, payloadLT, scratch, scratchI8, st,
 	}
 }
 
+// emitChanAsyncRecv lowers `ch.recv()` into a ?T receive. In a coroutine the
+// park block in front of the call already proved the channel readable (or
+// closed / null), so the non-blocking @nolang_chan_recv is used; outside a
+// coroutine there is no frame to park on and @nolang_chan_recv_block drives
+// the local scheduler until a producer sends.
+func (c *codegen) emitChanAsyncRecv(f *Function, inst *Inst) error {
+	if len(inst.Args) == 0 {
+		return fmt.Errorf("chan-recv: missing receiver")
+	}
+	optSlot := c.valSlot[inst.Dst]
+	if optSlot == "" {
+		return fmt.Errorf("chan-recv: no result slot")
+	}
+	payloadLT := c.optPayloadLTOf(inst.Dst)
+	if payloadLT == "" {
+		return fmt.Errorf("chan-recv: cannot resolve the payload type of the destination option")
+	}
+	chElemLT := c.chanElemLTOf(inst.Args[0])
+	if c.typeSizeOperand(chElemLT) != c.typeSizeOperand(payloadLT) {
+		return fmt.Errorf("chan-recv: result payload type %s does not match channel element type %s",
+			payloadLT, chElemLT)
+	}
+	ch := c.chanHandle(inst.Args[0])
+	scratch := fmt.Sprintf("%%chsc.%d", c.loadSeq)
+	c.loadSeq++
+	fmt.Fprintf(c.sb, "  %s = alloca %s\n", scratch, payloadLT)
+	scratchI8 := fmt.Sprintf("%%chscp.%d", c.loadSeq)
+	c.loadSeq++
+	fmt.Fprintf(c.sb, "  %s = bitcast %s* %s to i8*\n", scratchI8, payloadLT, scratch)
+	st := fmt.Sprintf("%%chst.%d", c.loadSeq)
+	c.loadSeq++
+	fn := "nolang_chan_recv_block"
+	if f.IsCoro && f.Coro != nil {
+		fn = "nolang_chan_recv"
+	}
+	fmt.Fprintf(c.sb, "  %s = call i64 @%s(i8* %s, i8* %s)\n", st, fn, ch, scratchI8)
+	c.emitChanRecvOption(optSlot, payloadLT, scratch, scratchI8, st, "")
+	return nil
+}
+
+// emitChanAsyncSend lowers `ch.send(v)` into a ?bool send. In a coroutine the
+// park block in front of the call already proved the bounded ring has room (or
+// the channel is closed), so @nolang_chan_send_async cannot block; outside a
+// coroutine @nolang_chan_send_async_block drives the local scheduler until a
+// consumer frees a slot. Status 0 = ok (payload true), 1 = nil (closed),
+// 2 = err (cancelled / uninitialised channel).
+func (c *codegen) emitChanAsyncSend(f *Function, inst *Inst) error {
+	if len(inst.Args) < 2 {
+		return fmt.Errorf("chan-send: missing receiver or value")
+	}
+	ch := c.chanHandle(inst.Args[0])
+	lt, val := c.loadVal(inst.Args[1])
+	if lt == "" || lt == "void" {
+		return fmt.Errorf("chan-send: the payload has no value (type %q)", lt)
+	}
+	c.loadSeq++
+	tmp := fmt.Sprintf("%%chsd.%d", c.loadSeq)
+	fmt.Fprintf(c.sb, "  %s = alloca %s\n", tmp, lt)
+	switch {
+	case lt == "%str-long":
+		c.loadSeq++
+		cl := fmt.Sprintf("%%chsc.%d", c.loadSeq)
+		fmt.Fprintf(c.sb, "  %s = call %%str-long @str_clone(%%str-long %s)\n", cl, val)
+		val = cl
+	case lt == "%vec":
+		elemT := NoType
+		if t := c.mirTypeOfValue(inst.Args[1]); t != nil {
+			elemT = t.Elem
+		}
+		if elemT != NoType {
+			if fn := c.vecDeepClone(elemT, 0); fn != "" {
+				c.loadSeq++
+				cl := fmt.Sprintf("%%chvc.%d", c.loadSeq)
+				fmt.Fprintf(c.sb, "  %s = call %%vec %s(%%vec %s)\n", cl, fn, val)
+				val = cl
+			}
+		}
+	}
+	fmt.Fprintf(c.sb, "  store %s %s, %s* %s\n", lt, val, lt, tmp)
+	c.loadSeq++
+	addr := fmt.Sprintf("%%chsa.%d", c.loadSeq)
+	fmt.Fprintf(c.sb, "  %s = bitcast %s* %s to i8*\n", addr, lt, tmp)
+	fn := "nolang_chan_send_async_block"
+	if f.IsCoro && f.Coro != nil {
+		fn = "nolang_chan_send_async"
+	}
+	st := fmt.Sprintf("%%chsendst.%d", c.loadSeq)
+	fmt.Fprintf(c.sb, "  %s = call i64 @%s(i8* %s, i8* %s)\n", st, fn, ch, addr)
+	optSlot := c.valSlot[inst.Dst]
+	if optSlot == "" {
+		return nil
+	}
+	// ?bool uses the scalar i64 payload layout (1 = true, 0 = false).
+	c.optStoreTag(optSlot, "i64", 0)
+	c.loadSeq++
+	isok := fmt.Sprintf("%%chsok.%d", c.loadSeq)
+	fmt.Fprintf(c.sb, "  %s = icmp eq i64 %s, 0\n", isok, st)
+	c.optStoreInlinePayload(optSlot, "i64", "i64", "1")
+	c.loadSeq++
+	tag := fmt.Sprintf("%%chstag.%d", c.loadSeq)
+	fmt.Fprintf(c.sb, "  %s = select i1 %s, i64 0, i64 %s\n", tag, isok, st)
+	c.optStoreTagValue(optSlot, "i64", tag)
+	return nil
+}
+
 // emitChanTryRecv lowers `ch.try-recv()` / `ch.recv-timeout(ms)` into a single
 // non-parking receive that stores a ?T into inst.Dst. The receiver type is on
 // inst.Args[0]; the optional timeout argument is on inst.Args[1].
@@ -351,7 +456,7 @@ func (c *codegen) emitChanClose(inst *Inst) error {
 // `.len()` / `.cap()` / `.close()` are ordinary method calls in the surface
 // syntax; routing them through the same table as str/vec methods keeps the
 // argument checking, LSP signature and result typing in one place.
-func (c *codegen) emitBuiltinChanMethod(inst *Inst, ff string) error {
+func (c *codegen) emitBuiltinChanMethod(f *Function, inst *Inst, ff string) error {
 	if len(inst.Args) == 0 {
 		return fmt.Errorf("%s: missing receiver", ff)
 	}
@@ -359,6 +464,12 @@ func (c *codegen) emitBuiltinChanMethod(inst *Inst, ff string) error {
 	if ff == "chan-close" {
 		fmt.Fprintf(c.sb, "  call void @nolang_chan_close(i8* %s)\n", ch)
 		return nil
+	}
+	if ff == "chan-recv" {
+		return c.emitChanAsyncRecv(f, inst)
+	}
+	if ff == "chan-send" {
+		return c.emitChanAsyncSend(f, inst)
 	}
 	if ff == "chan-try-recv" || ff == "chan-recv-timeout" {
 		return c.emitChanTryRecv(inst, ff)
@@ -386,8 +497,8 @@ func (c *codegen) emitChanRuntime() {
 
 	b += fmt.Sprintf(`
 ; ---- channel runtime (chan[T]) ----
-; control block: len, cap, head, elemsize, buf, closed, waiters, lock, bounded (%d bytes)
-%%chancb = type { i64, i64, i64, i64, i8*, i64, i8*, i32, i64 }
+; control block: len, cap, head, elemsize, buf, closed, waiters, lock, bounded, send_waiters (%d bytes)
+%%chancb = type { i64, i64, i64, i64, i8*, i64, i8*, i32, i64, i8* }
 `, chanCBSize)
 	b += `
 @nolang_chan_msg_send = private unnamed_addr constant [41 x i8] c"nolang: send on a closed or nil channel\0A\00"
@@ -452,7 +563,7 @@ badbound:
   call void @nolang_chan_bound_panic()
   unreachable
 alloccb:
-  %raw = call i8* @nolang_rc_alloc(i64 72)
+  %raw = call i8* @nolang_rc_alloc(i64 80)
   %cb = bitcast i8* %raw to %chancb*
   %f0 = getelementptr inbounds %chancb, %chancb* %cb, i32 0, i32 0
   store i64 0, i64* %f0
@@ -589,6 +700,54 @@ store:
 
 ;__CHAN_SEND_BLOCK__
 
+; nolang_chan_send_async(raw, val) -> i64: non-panicking send for ch.send(v).
+; 0 = ok, 1 = nil (channel closed), 2 = err (uninitialised channel / full).
+; Like @nolang_chan_send it takes the channel lock, so callers must NOT hold it.
+define i64 @nolang_chan_send_async(i8* %raw, i8* %val) {
+entry:
+  %isnull = icmp eq i8* %raw, null
+  br i1 %isnull, label %ret_err, label %chk
+chk:
+  %cb = bitcast i8* %raw to %chancb*
+  %pf = getelementptr inbounds %chancb, %chancb* %cb, i32 0, i32 5
+  %closed = load i64, i64* %pf
+  %isc = icmp ne i64 %closed, 0
+  br i1 %isc, label %ret_nil, label %go
+go:
+  %ok = call i1 @nolang_chan_send(i8* %raw, i8* %val)
+  br i1 %ok, label %ret_ok, label %ret_err
+ret_ok:
+  ret i64 0
+ret_nil:
+  ret i64 1
+ret_err:
+  ret i64 2
+}
+
+; nolang_chan_send_async_block(raw, val) -> i64: blocking bridge for ch.send
+; outside a coroutine (no frame to park on). Drives the local scheduler and
+; yields while a peer OS thread may free a slot; never declares a deadlock,
+; returning err on timeout/cancellation instead.
+define i64 @nolang_chan_send_async_block(i8* %raw, i8* %val) {
+entry:
+  br label %loop
+loop:
+  %st = call i64 @nolang_chan_send_async(i8* %raw, i8* %val)
+  %full = icmp eq i64 %st, 2
+  br i1 %full, label %wait, label %done
+wait:
+  %dexp = call i1 @nolang_deadline_expired()
+  br i1 %dexp, label %expired, label %pump
+expired:
+  ret i64 2
+pump:
+  call void @nolang_async_drain_until(i8* null)
+;__CHAN_SEND_ASYNC_PUMP__
+  br label %loop
+done:
+  ret i64 %st
+}
+
 define i64 @nolang_chan_recv(i8* %raw, i8* %out) {
 entry:
   %isnull = icmp eq i8* %raw, null
@@ -625,6 +784,7 @@ take:
   store i64 %head2, i64* %ph
   %len1 = sub i64 %len0, 1
   store i64 %len1, i64* %pl
+  call void @nolang_chan_wake_send(i8* %raw)
   ret i64 0
 }
 
@@ -637,6 +797,7 @@ set:
   %pf = getelementptr inbounds %chancb, %chancb* %cb, i32 0, i32 5
   store i64 1, i64* %pf
   call void @nolang_chan_wake(i8* %raw)
+  call void @nolang_chan_wake_send(i8* %raw)
   br label %done
 done:
   ret void
@@ -801,6 +962,79 @@ out:
   ret void
 }
 
+; nolang_chan_try_park_send(raw) -> i1: atomically decide whether an async send
+; can proceed right now; if the bounded ring is full, link the current task
+; into %chancb.send_waiters (field 9) and return false so the coroutine parks.
+; Closed channels proceed so ch.send(v) can return nil instead of aborting.
+define i1 @nolang_chan_try_park_send(i8* %raw) {
+entry:
+  %isnull = icmp eq i8* %raw, null
+  br i1 %isnull, label %yes, label %chk
+chk:
+  %cb = bitcast i8* %raw to %chancb*
+  %pf = getelementptr inbounds %chancb, %chancb* %cb, i32 0, i32 5
+  %closed = load i64, i64* %pf
+  %isc = icmp ne i64 %closed, 0
+  br i1 %isc, label %yes, label %room
+room:
+  %pb = getelementptr inbounds %chancb, %chancb* %cb, i32 0, i32 8
+  %bounded = load i64, i64* %pb
+  %isbd = icmp ne i64 %bounded, 0
+  br i1 %isbd, label %chkroom, label %yes
+chkroom:
+  %pl = getelementptr inbounds %chancb, %chancb* %cb, i32 0, i32 0
+  %pc = getelementptr inbounds %chancb, %chancb* %cb, i32 0, i32 1
+  %len = load i64, i64* %pl
+  %cap = load i64, i64* %pc
+  %hasroom = icmp slt i64 %len, %cap
+  br i1 %hasroom, label %yes, label %cur
+cur:
+  %task = load i8*, i8** @nolang_current_task
+  %cnull = icmp eq i8* %task, null
+  br i1 %cnull, label %yes, label %push
+push:
+  %psw = getelementptr inbounds %chancb, %chancb* %cb, i32 0, i32 9
+  %old = load i8*, i8** %psw
+  %ct = bitcast i8* %task to %task*
+  %ng = getelementptr inbounds %task, %task* %ct, i32 0, i32 6
+  store i8* %old, i8** %ng
+  store i8* %task, i8** %psw
+  ret i1 false
+yes:
+  ret i1 true
+}
+
+; nolang_chan_wake_send(raw): detach the whole sender waiter chain and enqueue
+; every task. Called from @nolang_chan_recv / @nolang_chan_close while the
+; channel lock is held; never acquires the channel lock itself.
+define void @nolang_chan_wake_send(i8* %raw) {
+entry:
+  %isnull = icmp eq i8* %raw, null
+  br i1 %isnull, label %out, label %pop
+pop:
+  %cb = bitcast i8* %raw to %chancb*
+  %psw = getelementptr inbounds %chancb, %chancb* %cb, i32 0, i32 9
+  %head = load i8*, i8** %psw
+  %hempty = icmp eq i8* %head, null
+  br i1 %hempty, label %out, label %detach
+detach:
+  store i8* null, i8** %psw
+  br label %loop
+loop:
+  %cur = phi i8* [ %head, %detach ], [ %nx, %body ]
+  %ct = bitcast i8* %cur to %task*
+  %ng = getelementptr inbounds %task, %task* %ct, i32 0, i32 6
+  %nx = load i8*, i8** %ng
+  store i8* null, i8** %ng
+  call void @nolang_async_enqueue(i8* %cur)
+  br label %body
+body:
+  %more = icmp ne i8* %nx, null
+  br i1 %more, label %loop, label %out
+out:
+  ret void
+}
+
 ;__CHAN_RECV_BLOCK__
 
 ;__CHAN_RECV_TIMEOUT_BLOCK__
@@ -823,8 +1057,12 @@ waiters:
   %cbw = bitcast i8* %raw to %chancb*
   %pww = getelementptr inbounds %chancb, %chancb* %cbw, i32 0, i32 6
   %wh = load i8*, i8** %pww
+  %sww = getelementptr inbounds %chancb, %chancb* %cbw, i32 0, i32 9
+  %sh = load i8*, i8** %sww
   %wnull = icmp eq i8* %wh, null
-  br i1 %wnull, label %freebuf, label %bad
+  %snull = icmp eq i8* %sh, null
+  %noWaiters = and i1 %wnull, %snull
+  br i1 %noWaiters, label %freebuf, label %bad
 bad:
   call void @nolang_deadlock_abort()
   unreachable
@@ -848,10 +1086,37 @@ done:
 	b = strings.Replace(b, ";__CHAN_RECV_BLOCK__\n", c.chanRecvBlockIR(), 1)
 	b = strings.Replace(b, ";__CHAN_SEND_BLOCK__\n", c.chanSendBlockIR(), 1)
 	b = strings.Replace(b, ";__CHAN_RECV_TIMEOUT_BLOCK__\n", c.chanRecvTimeoutBlockIR(), 1)
+	sendPump := ""
+	if c.needsActiveThreads {
+		sendPump = `  %act = load atomic i64, i64* @nolang_active_threads seq_cst, align 8
+  %has = icmp sgt i64 %act, 0
+  br i1 %has, label %yield, label %loop
+yield:
+  call i32 @sched_yield()
+`
+	}
+	b = strings.Replace(b, ";__CHAN_SEND_ASYNC_PUMP__\n", sendPump, 1)
+	usesSelect := c.mod.scanChanSelectUse()
+	if usesSelect {
+		// Every send / close wakes select parks too. Patch only the
+		// @nolang_chan_wake definition (other helpers also have `out:` labels).
+		marker := "define void @nolang_chan_wake(i8* %raw) {"
+		if idx := strings.Index(b, marker); idx >= 0 {
+			end := strings.Index(b[idx:], "\n}\n")
+			if end > 0 {
+				seg := b[idx : idx+end]
+				patched := strings.Replace(seg, "out:\n  ret void", "out:\n  call void @nolang_chan_wake_select(i8* %raw)\n  ret void", 1)
+				b = b[:idx] + patched + b[idx+end:]
+			}
+		}
+	}
 	if c.usesThreads {
 		b = threadSafeChanRuntime(b)
 	}
 	c.extraGlobals = append(c.extraGlobals, b)
+	if usesSelect {
+		c.extraGlobals = append(c.extraGlobals, c.chanSelectIR())
+	}
 }
 
 // chanRecvBlockIR returns the blocking receive helper for code that has no
@@ -1201,14 +1466,15 @@ done:
 }
 `
 	lockedEntries := map[string]bool{
-		"@nolang_chan_send(":     true,
-		"@nolang_chan_recv(":     true,
-		"@nolang_chan_close(":    true,
-		"@nolang_chan_len(":      true,
-		"@nolang_chan_cap(":      true,
-		"@nolang_chan_ready(":    true,
-		"@nolang_chan_park(":     true,
-		"@nolang_chan_try_park(": true,
+		"@nolang_chan_send(":          true,
+		"@nolang_chan_recv(":          true,
+		"@nolang_chan_close(":         true,
+		"@nolang_chan_len(":           true,
+		"@nolang_chan_cap(":           true,
+		"@nolang_chan_ready(":         true,
+		"@nolang_chan_park(":          true,
+		"@nolang_chan_try_park(":      true,
+		"@nolang_chan_try_park_send(": true,
 	}
 	defs := regexp.MustCompile(`(?m)^define `).Split(ir, -1)
 	for idx, def := range defs {

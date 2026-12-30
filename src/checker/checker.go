@@ -1260,7 +1260,7 @@ func runTypesCore(program *parser.Program, view *THIRView) []ValidateResult {
 	// 語句位置由 parser 保證（co 不是值），這裡只管被呼叫者。
 	results = append(results, ValidateCoSpawn(program)...)
 
-	// spawn 层级：co 目标函数体内不得再 th / pr，th 目标函数体内不得再 pr。
+	// spawn 层级：co 目标函数可达闭包内不得再 th / pr，th 目标函数可达闭包内不得再 pr。
 	// 块形态（co { ... } / th { ... }）由 parser 词法作用域栈拦截。
 	results = append(results, ValidateSpawnHierarchy(program)...)
 
@@ -5091,9 +5091,17 @@ func iterElemType(ie *parser.IterationExpr, varTypes map[string]string, selfType
 	// 通道接收迴圈：每輪綁定三態 ?T（與 parser 的 iterVarType 同口徑）。
 	// ChanValue 形態（body 不對迴圈變數 match）只要元素本身。
 	if ie.IsChan {
-		if id, ok := ie.RangeExpr.(*parser.Identifier); ok {
+		src := ie.RangeExpr
+		if ie.IsSelect && len(ie.ChanSources) > 0 {
+			src = ie.ChanSources[0]
+		}
+		if id, ok := src.(*parser.Identifier); ok {
 			if st, ok := varTypes[id.Value]; ok {
 				if strings.HasPrefix(st, "chan[") && strings.HasSuffix(st, "]") {
+					// select 的第一層是通道本身：i 與 it 都是選中的 chan[T]。
+					if ie.IsSelect {
+						return st
+					}
 					elem := st[len("chan[") : len(st)-1]
 					if ie.ChanValue {
 						return elem

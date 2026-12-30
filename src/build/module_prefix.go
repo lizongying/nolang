@@ -641,6 +641,9 @@ func renameBareFnRefsInStmt(stmt parser.Statement, rename map[string]string) {
 			if s.IterRange.RangeExpr != nil {
 				renameBareFnRefsInExpr(s.IterRange.RangeExpr, rename)
 			}
+			for _, src := range s.IterRange.ChanSources {
+				renameBareFnRefsInExpr(src, rename)
+			}
 		}
 		if s.CountExpr != nil {
 			renameBareFnRefsInExpr(s.CountExpr, rename)
@@ -888,6 +891,9 @@ func rewriteTypeRefsInStmt(stmt parser.Statement, typeOwner map[string]string) {
 			}
 			if s.IterRange.RangeExpr != nil {
 				rewriteTypeRefsInExpr(s.IterRange.RangeExpr, typeOwner)
+			}
+			for _, src := range s.IterRange.ChanSources {
+				rewriteTypeRefsInExpr(src, typeOwner)
 			}
 		}
 		if s.CountExpr != nil {

@@ -550,8 +550,11 @@ func (f *formatter) isElifBlock(bs *parser.BlockStatement) bool {
 // 把三態 ?T 綁給合成變數，再由臂表分派」）。這裡只印回使用者寫的那一層：
 // 接收源 + 臂表，合成的迴圈變數與內層 match 主語都不出現。
 func (f *formatter) formatChanRecvSugar(s *parser.ForStatement) {
+	if s.IterRange.SelectExplicit {
+		f.write("select ")
+	}
 	f.write("<- ")
-	f.formatExpression(s.IterRange.RangeExpr)
+	f.formatChanSources(s.IterRange)
 	f.write(": {")
 	sm := chanRecvSugarArms(s)
 	if obc := f.matchOpeningBraceComment(sm); sm != nil && obc != nil && len(obc.List) > 0 {
@@ -571,6 +574,25 @@ func (f *formatter) formatChanRecvSugar(s *parser.ForStatement) {
 	f.indent++
 	f.writeMatchArmList(sm)
 	f.write("}")
+}
+
+// formatChanSources 印出 `<-` 之後的通道列表（`c1 | c2 | c3`）。
+func (f *formatter) formatChanSources(ir *parser.IterationExpr) {
+	if ir == nil {
+		return
+	}
+	if len(ir.ChanSources) > 0 {
+		for i, src := range ir.ChanSources {
+			if i > 0 {
+				f.write(" | ")
+			}
+			f.formatExpression(src)
+		}
+		return
+	}
+	if ir.RangeExpr != nil {
+		f.formatExpression(ir.RangeExpr)
+	}
 }
 
 // chanRecvSugarArms 取出糖形態 ForStatement 內層 match 的臂表。
@@ -640,6 +662,30 @@ func (f *formatter) formatForStatement(s *parser.ForStatement) {
 
 	// Bare range-for: i <- [a..b]: { body } — when token type is not FOR and IterRange set
 	if s.Token.Type != lexer.FOR && s.IterRange != nil && s.IterRange.Variable != "" {
+		if s.IterRange.IsSelect {
+			if s.IterRange.SelectExplicit {
+				f.write("select ")
+			}
+			f.write(s.IterRange.Variable)
+			f.write(" <- ")
+			f.formatChanSources(s.IterRange)
+			f.write(":")
+			if s.IterRange.SelectBareArms {
+				sm := chanRecvSugarArms(s)
+				f.write(" {")
+				if sm != nil {
+					f.indent++
+					f.writeMatchArmList(sm)
+				} else {
+					f.write("}")
+					return
+				}
+				f.write("}")
+				return
+			}
+			f.writeLoopBodyAfterColon(s)
+			return
+		}
 		f.write(s.IterRange.Variable)
 		f.write(" <- ")
 		if s.IterRange.RangeStr != "" {

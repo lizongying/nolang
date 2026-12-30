@@ -259,12 +259,22 @@ func ValidateInputParamMutation(program *parser.Program) []InputParamMutViolatio
 			case *parser.ForStatement:
 				if x.IterRange != nil {
 					if x.IterRange.IsChan {
-						if rn := paramRootIdent(x.IterRange.RangeExpr); rn != "" && inputs[rn] {
-							report(x.IterRange.Token, fd, file, rn, "chan-recv", "")
+						for _, src := range x.IterRange.ChanSources {
+							if rn := paramRootIdent(src); rn != "" && inputs[rn] {
+								report(x.IterRange.Token, fd, file, rn, "chan-recv", "")
+							}
+						}
+						if len(x.IterRange.ChanSources) == 0 {
+							if rn := paramRootIdent(x.IterRange.RangeExpr); rn != "" && inputs[rn] {
+								report(x.IterRange.Token, fd, file, rn, "chan-recv", "")
+							}
 						}
 					}
 					walkExpr(x.IterRange.Range, inputs, fd, file)
 					walkExpr(x.IterRange.RangeExpr, inputs, fd, file)
+					for _, src := range x.IterRange.ChanSources {
+						walkExpr(src, inputs, fd, file)
+					}
 				}
 				walkExpr(x.Condition, inputs, fd, file)
 				walkExpr(x.CountExpr, inputs, fd, file)

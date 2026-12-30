@@ -128,6 +128,10 @@ const (
 	// loop variable name, First holds the channel expression. It is a distinct
 	// Kind (not KIter + flag) because every flag bit is already allocated.
 	KChanIter
+	// KChanSelectIter is the multi-channel select loop
+	// `v <- c1 | c2 | ...: { ... }`. S carries the loop variable name, First
+	// holds the list of channel expressions (in source order).
+	KChanSelectIter
 
 	kindCount
 )
@@ -167,6 +171,7 @@ var KindNames = [kindCount]string{
 	KGeneric: "generic", KUnionName: "union-name", KSlot: "slot",
 	KTypeMatch: "type-match", KTypeArm: "type-arm",
 	KChanSend: "chan-send", KChanIter: "chan-iter",
+	KChanSelectIter: "chan-select-iter",
 }
 
 func (k Kind) String() string {

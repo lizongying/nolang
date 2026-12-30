@@ -148,7 +148,7 @@ func TestChanLockIsPerChannel(t *testing.T) {
 	if err != nil {
 		t.Fatalf("emit thread run: %v", err)
 	}
-	if !strings.Contains(ir, "%chancb = type { i64, i64, i64, i64, i8*, i64, i8*, i32, i64 }") {
+	if !strings.Contains(ir, "%chancb = type { i64, i64, i64, i64, i8*, i64, i8*, i32, i64, i8* }") {
 		t.Error("chancb must carry the per-channel i32 lock field and bounded flag")
 	}
 	if strings.Contains(ir, "@nolang_chan_lock = global") {

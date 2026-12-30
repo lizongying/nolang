@@ -27,7 +27,7 @@ func isReservedWordToken(t lexer.TokenType) bool {
 		lexer.BREAK, lexer.CONTINUE, lexer.USE,
 		lexer.AS, lexer.CHAN, lexer.PTR,
 		lexer.SWITCH, lexer.CASE, lexer.DEFAULT,
-		lexer.MAP, lexer.AWY, lexer.CO:
+		lexer.MAP, lexer.AWY, lexer.CO, lexer.SELECT:
 		return true
 	}
 	return false

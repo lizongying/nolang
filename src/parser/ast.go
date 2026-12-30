@@ -2039,6 +2039,17 @@ type IterationExpr struct {
 	// 判據是**語法**的：body 的第一條陳述若是對迴圈變數的 match（`v: { ... }`），
 	// 使用者顯然要自己分辨三態；否則取值即可。見 parseChanLoopBody。
 	ChanValue bool
+	// ChanSources 保存多通道 select（`i <- c1 | c2 | c3: { ... }`）的全部接收源。
+	// 空切片表示普通迭代；單元素且 IsSelect=false 時沿用 RangeExpr 的既有路徑。
+	ChanSources []Expression
+	// IsSelect 標記多通道 select 循環（或顯式寫了 `select` 關鍵字）。
+	// 每輪從就绪的通道中取一個值綁給 Variable，全部關閉才結束。
+	IsSelect bool
+	// SelectExplicit 標記源碼寫了 `select` 關鍵字（fmt 據此印回前綴）。
+	SelectExplicit bool
+	// SelectBareArms 標記 `i <- c1 | c2: { U -> ... }` 簡寫：body 的裸臂
+	// 是對迴圈變數的 match，fmt 據此保留簡寫而不補 `i: { ... }`。
+	SelectBareArms bool
 }
 
 func (ie *IterationExpr) expressionNode()     {}

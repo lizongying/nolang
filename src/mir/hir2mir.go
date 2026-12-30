@@ -7598,6 +7598,70 @@ func (l *lowerer) lowerChanRangeFor(chV ValueID, varName string, elemForm bool, 
 	}
 }
 
+// lowerChanSelectFor lowers `i <- c1 | c2 | ...: { ... }`.
+//
+// Unlike a single-channel receive loop, the loop variable (and `it` inside the
+// arms) binds the SELECTED CHANNEL itself (`chan[T]`), not an option. The body
+// arms dispatch on channel identity; receiving a value is the arm's job
+// (`v ?T = it.try-recv()`). The loop ends when every channel is closed and
+// drained; open empty channels make the round wait.
+func (l *lowerer) lowerChanSelectFor(chans []ValueID, chanRaw string, varName string, bodyID int32, pre BlockID, enclosingCont BlockID, label int32) {
+	if len(chans) == 0 {
+		l.unsupported(l.curFuncName(), "chan-select", "missing channel expression")
+		return
+	}
+	chanT := l.b.Type(chanRaw)
+	if chanT == NoType {
+		l.unsupported(l.curFuncName(), "chan-select", "cannot resolve channel type "+chanRaw)
+		return
+	}
+	i64T := l.b.Type("i64")
+	boolT := l.b.Type("bool")
+
+	header := l.b.NewBlock("sel.header")
+	body := l.b.NewBlock("sel.body")
+	cont := l.b.NewBlock("sel.cont")
+	exit := l.b.NewBlock("sel.exit")
+
+	l.loopStack = append(l.loopStack, loopCtx{exit: exit, update: cont, label: label})
+	defer func() { l.loopStack = l.loopStack[:len(l.loopStack)-1] }()
+	l.contStack = append(l.contStack, cont)
+	defer func() { l.contStack = l.contStack[:len(l.contStack)-1] }()
+
+	l.b.SetBlock(pre)
+	l.b.Terminate(OpBr, nil, []BlockID{header}, "")
+
+	l.b.SetBlock(header)
+	selV, statusV := l.b.EmitChanSelectRecv(chanT, i64T, chans)
+	zero := l.b.EmitInt(OpConst, i64T, 0, "")
+	one := l.b.EmitInt(OpConst, i64T, 1, "")
+	// status 0 = selected (enter body); 1 = all closed (exit); 2 = retry.
+	okC := l.b.Emit(OpEq, boolT, []ValueID{statusV, zero}, "")
+	isClosed := l.b.Emit(OpEq, boolT, []ValueID{statusV, one}, "")
+	retryC := l.b.Emit(OpNot, boolT, []ValueID{isClosed}, "")
+	l.b.Terminate(OpCondBr, []ValueID{okC}, []BlockID{body, cont}, "")
+
+	l.b.SetBlock(body)
+	// The loop variable is the channel handle itself.
+	l.locals[varName] = selV
+	if bodyID != hir.NoID {
+		l.lowerBlock(bodyID)
+	}
+	if l.mod.Block(body).Term == nil {
+		l.b.Terminate(OpBr, nil, []BlockID{cont}, "")
+	}
+	if cur := l.b.CurrentBlock(); cur != NoBlock && cur != body && l.mod.Block(cur).Term == nil {
+		l.b.Terminate(OpBr, nil, []BlockID{cont}, "")
+	}
+
+	l.b.SetBlock(cont)
+	l.b.Terminate(OpCondBr, []ValueID{retryC}, []BlockID{header, exit}, "")
+	l.b.SetBlock(exit)
+	if enclosingCont != NoBlock && l.mod.Block(exit).Term == nil {
+		l.b.Terminate(OpBr, nil, []BlockID{enclosingCont}, "")
+	}
+}
+
 // lowerRangeFor lowers a range-for: `for v in COLLECTION { body }` where v is
 // bound to each element of COLLECTION, and `for v in LO..HI { body }` where v is
 // bound to each integer in [LO, HI). It is the loop-variable-binding counterpart
@@ -7653,6 +7717,35 @@ func (l *lowerer) lowerRangeFor(n *hir.Node, iterID int32, bodyID int32, pre Blo
 			return
 		}
 		l.lowerChanRangeFor(chV, varName, iterNode.Has(hir.FlagChanElem), bodyID, pre, enclosingCont, n.S)
+		return
+	}
+	if iterNode.Kind == hir.KChanSelectIter {
+		chans := make([]ValueID, 0, len(l.pkg.Children(iterID)))
+		chanRaw := ""
+		for _, cid := range l.pkg.Children(iterID) {
+			cv := l.lowerExpr(cid)
+			if cv == NoVal {
+				return
+			}
+			chans = append(chans, cv)
+			raw := ""
+			if t := l.valueTypeOf(cv); t != NoType {
+				if mt := l.mod.Type(t); mt != nil {
+					raw = mt.Raw
+				}
+			}
+			if raw == "" {
+				l.unsupported(l.curFuncName(), "chan-select", "cannot determine the channel element type")
+				return
+			}
+			if chanRaw == "" {
+				chanRaw = raw
+			} else if chanRaw != raw {
+				l.unsupported(l.curFuncName(), "chan-select", "all channels must share the same element type, got "+chanRaw+" and "+raw)
+				return
+			}
+		}
+		l.lowerChanSelectFor(chans, chanRaw, varName, bodyID, pre, enclosingCont, n.S)
 		return
 	}
 	// --- integer range form: for v in lo..hi ---

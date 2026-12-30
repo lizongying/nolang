@@ -1,0 +1,221 @@
+; select.no — 多通道 select：`i <- c1 | c2 | ...: { ... }`
+;
+; 執行：no test tests/select.no
+;
+; 與單通道 `i <- ch: { ok / nil / err }` 的關鍵差異：
+;   多通道第一層的主語是**選中的通道本身**（i 與 it 都是 chan[T]），
+;   臂按通道名字分派；元素要在臂內自己用 try-recv() / recv-timeout() 取。
+;   直接寫 ok / nil / err 會報 slctarm1（見 src/parser/chan_select_test.go）。
+;
+; 兩種寫法：
+;   全形   select i <- c1 | c2: { i: { c1 -> ... c2 -> ... -> ... } }
+;   簡寫   i <- c1 | c2: { c1 -> ... c2 -> ... -> ... }
+;   糖衣   <- c1 | c2: { c1 -> ... -> ... }
+
+# test/runner
+
+mk-c = (n i64) (c chan[i64]) {
+    c = with-cap(n)
+}
+
+t-bare = () {
+    c1 = mk-c(4)
+    c2 = mk-c(4)
+    c1 <- 1
+    c2 <- 2
+    c1.close()
+    c2.close()
+    seen1 = false
+    seen2 = false
+    i <- c1 | c2: {
+        c1 -> {
+            v ?i64 = it.try-recv()
+            v: {
+                ok -> {
+                    runner.eq(it, 1, 'bare: it 是選中的通道，臂內 try-recv 取值')
+                    seen1 = true
+                }
+
+                -> _
+            }
+        }
+
+        c2 -> {
+            v ?i64 = it.try-recv()
+            v: {
+                ok -> {
+                    runner.eq(it, 2, 'bare: c2 臂取到 2')
+                    seen2 = true
+                }
+
+                -> _
+            }
+        }
+
+        -> runner.eq(i.len(), 0, 'bare: 所有通道關閉且排空後循環結束')
+    }
+    runner.eq(seen1, true, 'bare: c1 臂命中')
+    runner.eq(seen2, true, 'bare: c2 臂命中')
+}
+
+t-explicit = () {
+    c1 = mk-c(4)
+    c2 = mk-c(4)
+    c3 = mk-c(4)
+    c1 <- 10
+    c2 <- 20
+    c3.close()
+    c1.close()
+    c2.close()
+    seen1 = false
+    seen2 = false
+    select i <- c1 | c2 | c3: {
+        i: {
+            c1 -> {
+                v ?i64 = it.try-recv()
+                v: {
+                    ok -> {
+                        runner.eq(it, 10, 'explicit: c1 臂取到 10')
+                        seen1 = true
+                    }
+
+                    -> _
+                }
+            }
+
+            c2 -> {
+                v ?i64 = it.try-recv()
+                v: {
+                    ok -> {
+                        runner.eq(it, 20, 'explicit: c2 臂取到 20')
+                        seen2 = true
+                    }
+
+                    -> _
+                }
+            }
+
+            -> runner.eq(i.len(), 0, 'explicit: 兜底臂只會看到已排空的通道')
+        }
+    }
+    runner.eq(seen1, true, 'explicit: c1 臂命中')
+    runner.eq(seen2, true, 'explicit: c2 臂命中')
+}
+
+t-sugar = () {
+    c1 = mk-c(2)
+    c2 = mk-c(2)
+    c1 <- 7
+    c1.close()
+    c2.close()
+    got = 0
+    <- c1 | c2: {
+        c1 -> {
+            v ?i64 = it.try-recv()
+            v: {
+                ok -> got = it
+
+                -> _
+            }
+        }
+
+        -> _
+    }
+    runner.eq(got, 7, 'sugar: <- c1 | c2 作爲接收迴圈糖衣')
+}
+
+_C1 chan[i64]
+_C2 chan[i64]
+
+mk-unbounded = (n i64) (c chan[i64]) {
+    c = with-cap(n)
+}
+
+consumer = () {
+    total = 0
+    rounds = 0
+    i <- _C1 | _C2: {
+        _C1 -> {
+            v ?i64 = it.try-recv()
+            v: {
+                ok -> {
+                    s ?i64 = total + v
+                    s: {
+                        ok -> total = it
+
+                        -> _
+                    }
+                    r ?i64 = rounds + 1
+                    r: {
+                        ok -> rounds = it
+
+                        -> _
+                    }
+                }
+
+                -> _
+            }
+        }
+
+        _C2 -> {
+            v ?i64 = it.try-recv()
+            v: {
+                ok -> {
+                    s ?i64 = total + v
+                    s: {
+                        ok -> total = it
+
+                        -> _
+                    }
+                    r ?i64 = rounds + 1
+                    r: {
+                        ok -> rounds = it
+
+                        -> _
+                    }
+                }
+
+                -> _
+            }
+        }
+
+        -> _
+    }
+    runner.eq(total, 3, 'coro: select 掛起後被喚醒並收齊兩個值')
+    runner.eq(rounds, 2, 'coro: 每輪只選中一條通道')
+}
+
+producer = () {
+    _C1 <- 1
+    _C2 <- 2
+    _C1.close()
+    _C2.close()
+}
+
+t-coro = () {
+    c1 = mk-unbounded(0)
+    c2 = mk-unbounded(0)
+    _C1 = c1
+    _C2 = c2
+    awy {
+        co consumer()
+        co producer()
+    }
+}
+
+t-th = () {
+    _C1 = mk-c(4)
+    _C2 = mk-c(4)
+    awy {
+        co consumer()
+        th producer()
+    }
+}
+
+t-bare()
+t-explicit()
+t-sugar()
+t-coro()
+t-th()
+
+total = runner.summary()

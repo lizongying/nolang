@@ -35,6 +35,8 @@ var lhsInferredBuiltins = map[string]bool{
 	"with-cap":         true,
 	"with-len-cap":     true,
 	"with-bound":       true,
+	"recv":             true,
+	"send":             true,
 	"try-recv":         true,
 	"recv-timeout":     true,
 	"vec.with-len":     true,

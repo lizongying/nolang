@@ -1423,6 +1423,12 @@ func (u unionCloneCtx) iter(it *parser.IterationExpr) *parser.IterationExpr {
 	if it.RangeExpr != nil {
 		cp.RangeExpr = u.expr(it.RangeExpr)
 	}
+	if len(it.ChanSources) > 0 {
+		cp.ChanSources = make([]parser.Expression, len(it.ChanSources))
+		for i, src := range it.ChanSources {
+			cp.ChanSources[i] = u.expr(src)
+		}
+	}
 	return &cp
 }
 
@@ -2584,15 +2590,26 @@ func substituteStmt(stmt parser.Statement, subst map[string]string) parser.State
 		}
 		if s.IterRange != nil {
 			newFor.IterRange = &parser.IterationExpr{
-				Variable:  s.IterRange.Variable,
-				Range:     substituteRange(s.IterRange.Range, subst),
-				RangeStr:  s.IterRange.RangeStr,
-				RangeExpr: s.IterRange.RangeExpr,
+				Variable:       s.IterRange.Variable,
+				Range:          substituteRange(s.IterRange.Range, subst),
+				RangeStr:       s.IterRange.RangeStr,
+				RangeExpr:      s.IterRange.RangeExpr,
+				IsChan:         s.IterRange.IsChan,
+				ChanValue:      s.IterRange.ChanValue,
+				IsSelect:       s.IterRange.IsSelect,
+				SelectExplicit: s.IterRange.SelectExplicit,
+				SelectBareArms: s.IterRange.SelectBareArms,
 			}
 			// Also copy RangeExpr (identifier/slice) - it may contain generic types too
 			if ident, ok := s.IterRange.RangeExpr.(*parser.Identifier); ok {
 				if val, ok2 := subst[ident.Value]; ok2 {
 					newFor.IterRange.RangeExpr = &parser.Identifier{Token: ident.Token, Value: val}
+				}
+			}
+			if len(s.IterRange.ChanSources) > 0 {
+				newFor.IterRange.ChanSources = make([]parser.Expression, len(s.IterRange.ChanSources))
+				for i, src := range s.IterRange.ChanSources {
+					newFor.IterRange.ChanSources[i] = substituteExpr(src, subst)
 				}
 			}
 		}

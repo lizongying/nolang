@@ -294,7 +294,7 @@ func controlFlowKind(n *Node) bool {
 		return false
 	}
 	switch n.Kind {
-	case KFor, KIf, KTypeMatch, KChanIter:
+	case KFor, KIf, KTypeMatch, KChanIter, KChanSelectIter:
 		return true
 	}
 	return false
@@ -1030,9 +1030,9 @@ func MonomorphizeGo(p *Package) int {
 	// have `-async` variants because they are launched as tasks.
 	asyncColored := map[string]bool{}
 	for _, callID := range p.GoSpawns {
-		if cn := p.Node(callID); cn != nil && cn.Flags&FlagThreadCall != 0 {
-			continue // `th` runs the plain function on a real OS thread
-		}
+		// `th` targets are colored too: every OS thread runs its own TLS
+		// scheduler, so a `th` body can suspend (async channel / http / yield)
+		// without mixing blocking channel waits into an async call graph.
 		if f := calleeName(p, callID); f != "" {
 			key, _ := resolveCall(callID, f)
 			if key == "" {
@@ -1173,9 +1173,6 @@ func MonomorphizeGo(p *Package) int {
 	// Rewrite every `go` spawn's callee from the uncolored name to its
 	// `-async` monomorph.
 	for _, callID := range p.GoSpawns {
-		if cn := p.Node(callID); cn != nil && cn.Flags&FlagThreadCall != 0 {
-			continue
-		}
 		f := calleeName(p, callID)
 		if f == "" {
 			continue
@@ -1219,9 +1216,10 @@ func MonomorphizeGo(p *Package) int {
 // The suspension filter is deliberate: a callee colored only because it spawns
 // (a `co` group) keeps the existing direct-call shape, so this pass changes
 // exactly the call sites that would otherwise busy-wait on `async-yield`.
-// Thread spawns (`th`, FlagThreadCall) keep calling the plain function, nested
-// function definitions are opaque boundaries, and only callees present in
-// funcByName are rewritten (so an extern can never leave a dangling `-async`).
+// Thread spawns (`th`, FlagThreadCall) target the `-async` clone whenever one
+// exists (their OS thread drives a local scheduler), nested function
+// definitions are opaque boundaries, and only callees present in funcByName
+// are rewritten (so an extern can never leave a dangling `-async`).
 func rewriteSuspendingCalls(p *Package, fid int32, colored, suspends map[string]bool, funcByName map[string]int32, resolve func(int32, string) (string, bool), methodBase map[string]string) {
 	var walk func(id int32)
 	walk = func(id int32) {
@@ -1269,7 +1267,7 @@ func rewriteSuspendingTop(p *Package, id int32, colored, suspends map[string]boo
 }
 
 func rewriteSuspendingNode(p *Package, callID int32, n *Node, colored, suspends map[string]bool, funcByName map[string]int32, resolve func(int32, string) (string, bool), methodBase map[string]string) {
-	if n == nil || n.Kind != KCall || n.Flags&FlagThreadCall != 0 {
+	if n == nil || n.Kind != KCall {
 		return
 	}
 	name := calleeName(p, callID)
@@ -1280,7 +1278,11 @@ func rewriteSuspendingNode(p *Package, callID int32, n *Node, colored, suspends 
 	if key == "" {
 		key = name
 	}
-	if !colored[key] || !suspends[key] {
+	if n.Flags&FlagThreadCall != 0 {
+		if !colored[key] {
+			return
+		}
+	} else if !colored[key] || !suspends[key] {
 		return
 	}
 	if _, ok := funcByName[key]; !ok {

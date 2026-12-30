@@ -91,16 +91,20 @@ const chanRecvVarName = "__chan_in"
 func (p *Parser) parseChanRecvSugar() Statement {
 	arrowTok := p.currentToken // <-
 	p.nextToken()              // skip <-
-	chanExpr := p.parseChanRecvSource()
-	if chanExpr == nil {
+	srcs := p.parseChanRecvSources()
+	if len(srcs) == 0 {
 		return nil
 	}
+	chanExpr := srcs[0]
 	if p.currentToken.Type != lexer.COLON {
 		p.saveErrorf("chnrcvcl", "line %d, column %d: expected ':' after the channel in '<- ch: { ... }', got %s instead",
 			p.currentToken.Line, p.currentToken.Column, p.currentToken.Type.String())
 		return nil
 	}
 	p.nextToken() // COLON -> LBRACE
+	if len(srcs) > 1 {
+		p.checkSelectOptionArms(-1)
+	}
 	subj := &Identifier{Token: arrowTok, Value: chanRecvVarName}
 	// 合成的 match 是**迴圈體**，永遠不是值：臂以賦值結尾（`ok -> r = it`）是常態。
 	// 外層若在值語境（典型 `x = v: { 1 -> { … <- c: { ok -> r = it } … } }`），
@@ -123,15 +127,259 @@ func (p *Parser) parseChanRecvSugar() Statement {
 		},
 	}
 	iter := &IterationExpr{
-		Token:     arrowTok,
-		Variable:  chanRecvVarName,
-		RangeExpr: chanExpr,
-		IsChan:    true,
+		Token:       arrowTok,
+		Variable:    chanRecvVarName,
+		RangeExpr:   chanExpr,
+		IsChan:      true,
+		IsSelect:    len(srcs) > 1,
+		ChanSources: srcs,
 	}
 	forStmt := &ForStatement{Token: arrowTok, IterRange: iter, Body: body}
 	// fmt 據此印回 `<- ch: { ... }`（不印合成的迴圈變數與內層 match）。
 	p.fmtTrivia.SetRTFlag(forStmt, RTChanRecv)
 	return forStmt
+}
+
+// parseSelectKeywordStatement 解析顯式 `select` 前綴的多通道接收循環：
+//
+//	select i <- c1 | c2 | c3: { i: { ... } }
+//	select i <- c1 | c2 | c3: { U -> ... -> ... }
+//
+// 簡寫可省略 `select` 關鍵字（見 parseChanIterStatement）。前綴單獨一行時也接受。
+func (p *Parser) parseSelectKeywordStatement() Statement {
+	tok := p.currentToken
+	p.nextToken() // skip select
+	for p.currentToken.Type == lexer.NEWLINE {
+		p.nextToken()
+	}
+	if p.currentToken.Type == lexer.ARROW {
+		stmt := p.parseChanRecvSugar()
+		if fs, ok := stmt.(*ForStatement); ok && fs.IterRange != nil {
+			fs.IterRange.SelectExplicit = true
+		}
+		return stmt
+	}
+	if (p.currentToken.Type == lexer.IDENT || p.currentToken.Type == lexer.UNDERSCORE) &&
+		p.peekToken.Type == lexer.ARROW {
+		return p.parseChanIterStatement(true, false)
+	}
+	p.saveErrorf("slctkw01", "line %d, column %d: expected 'i <- ch1 | ch2: { ... }' after 'select', got %s instead",
+		tok.Line, tok.Column, p.currentToken.Type.String())
+	return nil
+}
+
+// parseChanIterStatement 解析 `i <- c1 | c2 | ...: { ... }`（select 循環），
+// 以及單通道的 `i <- ch: { ... }`。
+//
+// explicit 為 true 表示源碼寫了 `select` 前綴；此時即使只有一條通道也走
+// select 路徑，讓全形與簡寫共享同一套語義與運行期。
+// 前置條件：currentToken 是 IDENT/UNDERSCORE，peekToken 是 ARROW。
+func (p *Parser) parseChanIterStatement(explicit, labeled bool) Statement {
+	ir := &IterationExpr{
+		Variable:       p.currentToken.Literal,
+		Token:          p.peekToken,
+		SelectExplicit: explicit,
+	}
+	p.nextToken() // skip IDENT / UNDERSCORE
+	p.nextToken() // skip ARROW (<-)
+	stmt := &ForStatement{Token: ir.Token, IterRange: ir}
+	if explicit || p.selectSourcesAhead() {
+		srcs := p.parseChanRecvSources()
+		if len(srcs) == 0 {
+			return nil
+		}
+		ir.IsSelect = true
+		ir.IsChan = true
+		ir.ChanSources = srcs
+		ir.RangeExpr = srcs[0]
+		if p.currentToken.Type != lexer.COLON {
+			p.saveErrorf("slctcl01", "line %d, column %d: expected ':' after the channels in select, got %s instead",
+				p.currentToken.Line, p.currentToken.Column, p.currentToken.Type.String())
+			return nil
+		}
+		p.nextToken() // skip :
+		stmt.Body = p.parseSelectLoopBody(stmt)
+		return stmt
+	}
+	// 原有路徑：範圍 / 字串 / 切片 / 單通道，判據完全不變。
+	p.parseForRange(ir)
+	if p.currentToken.Type == lexer.COLON {
+		p.nextToken() // skip :
+	} else if labeled {
+		p.saveWarningf("o7503w1f", "line %d, column %d: 'i <- range { }' is deprecated, use 'i <- range: { }' instead",
+			ir.Token.Line, ir.Token.Column)
+	} else {
+		p.saveWarningf("zl7i0mx6", "line %d, column %d: 'i <- range { }' is deprecated, use 'i <- range: { }' instead",
+			ir.Token.Line, ir.Token.Column)
+	}
+	if ir.IsChan {
+		stmt.Body = p.parseChanLoopBody(stmt)
+	} else {
+		stmt.Body = p.parseLoopBody()
+	}
+	return stmt
+}
+
+// selectSourcesAhead 在 `<-` 之後、`:` 之前向前掃描，回報是否存在頂層 `|`
+// （即多通道 select）。不移動解析位置；只在沒有 `select` 關鍵字時用來分流，
+// 避免影響 `i <- [0..n)` / `i <- arr[1..3]` 等既有遍歷形式。
+func (p *Parser) selectSourcesAhead() bool {
+	depth := 0
+	for k := 0; ; k++ {
+		t := p.peekAhead(k)
+		switch t.Type {
+		case lexer.EOF, lexer.NEWLINE, lexer.COLON, lexer.LBRACE, lexer.SEMICOLON:
+			return false
+		case lexer.LPAREN, lexer.LBRACKET:
+			depth++
+		case lexer.RPAREN, lexer.RBRACKET:
+			if depth > 0 {
+				depth--
+			}
+		case lexer.OR:
+			if depth == 0 {
+				return true
+			}
+		}
+	}
+}
+
+// checkSelectOptionArms 檢查 select 第一層臂表是否出現 ok/nil/err。
+// select 的臂主語是通道（chan[T]），不是單通道接收的 ?T，因此這三個臂名
+// 在這裡是語義錯誤，必須明確告訴使用者「當前是通道」。
+//
+// start 是 peekAhead 的起點；-1 表示從 currentToken 開始（即 currentToken
+// 本身就是臂表的 `{`）。函式會自動找到第一個 `{`，只掃描臂表最外層
+// （depth==1），不誤傷臂體內的 match。
+func (p *Parser) checkSelectOptionArms(start int) {
+	at := func(k int) lexer.Token {
+		if k < 0 {
+			return p.currentToken
+		}
+		return p.peekAhead(k)
+	}
+	depth := 0
+	braceSeen := false
+	for k := start; ; k++ {
+		t := at(k)
+		if t.Type == lexer.EOF {
+			return
+		}
+		if !braceSeen {
+			if t.Type == lexer.LBRACE {
+				braceSeen = true
+				depth = 1
+			}
+			continue
+		}
+		switch t.Type {
+		case lexer.LBRACE:
+			depth++
+			continue
+		case lexer.RBRACE:
+			depth--
+			if depth == 0 {
+				return
+			}
+			continue
+		}
+		if depth == 1 && (t.Type == lexer.IDENT || t.Type == lexer.NIL) {
+			name := t.Literal
+			if t.Type == lexer.NIL {
+				name = "nil"
+			}
+			if name == "ok" || name == "nil" || name == "err" {
+				if at(k+1).Type == lexer.RARROW {
+					p.saveErrorf("slctarm1", "line %d, column %d: '%s ->' is invalid in a multi-channel select: the current subject is a channel (chan[T]), not ?T — match a channel name instead, or call try-recv()/recv-timeout() on the channel inside the arm",
+						t.Line, t.Column, name)
+				}
+			}
+		}
+	}
+}
+
+// parseChanRecvSources 解析 `<-` 之後、`:` 之前以 `|` 分隔的一組通道名。
+func (p *Parser) parseChanRecvSources() []Expression {
+	var srcs []Expression
+	for {
+		e := p.parseChanRecvSource()
+		if e == nil {
+			return nil
+		}
+		srcs = append(srcs, e)
+		if p.currentToken.Type != lexer.OR {
+			break
+		}
+		p.nextToken() // skip |
+	}
+	return srcs
+}
+
+// parseSelectLoopBody 解析 select 循環的 body，並在解析前定形三態/元素形態。
+//
+//	{ i: { U -> ... } }   顯式主語：三態 ?T，body 自己 match 迴圈變數
+//	{ U -> ... -> ... }   簡寫：body 的裸臂就是對 i 的 match（三態 ?T）
+//	{ print(i) }          元素形態 T，只有取到值的輪次才跑 body
+//
+// 判據必須在解析 body 之前用 token 取得（理由同 parseChanLoopBody）。
+func (p *Parser) parseSelectLoopBody(stmt *ForStatement) *BlockStatement {
+	for p.currentToken.Type == lexer.NEWLINE {
+		p.nextToken()
+	}
+	ir := stmt.IterRange
+	if p.currentToken.Type != lexer.LBRACE || ir.Variable == "" {
+		ir.ChanValue = true
+		return p.parseLoopBody()
+	}
+	subjectForm, bareArms := p.selectLoopBodyAhead(ir.Variable)
+	if subjectForm {
+		// `i: { arms }`：第一層主語是通道，禁止 ok/nil/err 臂。
+		p.checkSelectOptionArms(2)
+		return p.parseLoopBody()
+	}
+	if !bareArms {
+		// 普通陳述體：select 的第一層仍是通道（i 是 chan[T]）。
+		return p.parseLoopBody()
+	}
+	p.checkSelectOptionArms(-1)
+	ir.SelectBareArms = true
+	tok := p.currentToken // {
+	p.nextToken()         // skip {
+	subj := &Identifier{Token: tok, Value: ir.Variable}
+	savedCtx := p.ctx
+	p.ctx = p.ctx.filterOut(CTX_EXPR)
+	match := p.parseMatchExprFrom(subj)
+	p.ctx = savedCtx
+	body := &BlockStatement{Token: tok}
+	if match != nil {
+		body.Statements = []Statement{&ExpressionStatement{Token: tok, Expression: match}}
+	}
+	return body
+}
+
+// selectLoopBodyAhead 在不移動解析位置的前提下回報 body 開頭是否為顯式主語
+// 或裸臂 match。currentToken 必須在 `{` 上。
+func (p *Parser) selectLoopBodyAhead(varName string) (subjectForm, bareArms bool) {
+	if p.currentToken.Type != lexer.LBRACE || varName == "" {
+		return false, false
+	}
+	i := 0
+	t1 := p.peekAhead(i)
+	for t1.Type == lexer.NEWLINE {
+		i++
+		t1 = p.peekAhead(i)
+	}
+	t2 := p.peekAhead(i + 1)
+	t3 := p.peekAhead(i + 2)
+	if t1.Type == lexer.IDENT && t1.Literal == varName &&
+		t2.Type == lexer.COLON && t3.Type == lexer.LBRACE {
+		return true, false
+	}
+	// `-> ...` 或 `U -> ...` 等裸臂：select 的 body 裸臂一律是對 i 的 match。
+	if t1.Type == lexer.RARROW || t2.Type == lexer.RARROW {
+		return false, true
+	}
+	return false, false
 }
 
 // parseChanRecvSource 解析 `<-` 之後、`:` 之前的接收源。

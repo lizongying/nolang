@@ -8,15 +8,15 @@
 // 的执行体里派生了更重的边界，组尾等待会阻塞协作调度器或产生多线程 fork。
 // 本 pass 在 checker 层拦下这类跨函数写法，报与 parser 同一组诊断与原因。
 //
-// 只查**直接目标函数体**，不做跨函数传递闭包：调用链更深的 spawn 由各自
-// 函数自身的 `co` / `th` 节点触发另一轮检查（见用户裁定的「块嵌套 +
-// 直接目标函数」范围）。
+// 2026-12-30：改为沿 spawnCallGraph 做**跨函数传递闭包**，覆盖包装函数
+// （`co f()` -> `f` 调 `g` -> `g` 内部起 th/pr）；只查直接目标函数体会让
+// 包装函数绕过编译器，而运行时的阻塞 / 多线程 fork 依旧发生。递归调用环由
+// 闭包 visited 集合打断，诊断按 (id, 行列) 去重。
 package checker
 
 import (
 	"fmt"
 	"reflect"
-	"strings"
 
 	"github.com/lizongying/nolang/i18n"
 	"github.com/lizongying/nolang/lexer"
@@ -30,44 +30,27 @@ const (
 	targetTh
 )
 
-// ValidateSpawnHierarchy checks the body of every function targeted by a
+// ValidateSpawnHierarchy checks every function transitively reachable from a
 // call-form `co f(...)` or `th f(...)`.
 func ValidateSpawnHierarchy(program *parser.Program) []ValidateResult {
 	if program == nil {
 		return nil
 	}
-	byName := map[string][]*parser.FunctionDefinition{}
-	byBase := map[string][]*parser.FunctionDefinition{}
-	add := func(fd *parser.FunctionDefinition) {
-		if fd == nil || fd.Body == nil {
-			return
-		}
-		byName[fd.Name] = append(byName[fd.Name], fd)
-		if i := strings.LastIndex(fd.Name, "."); i >= 0 {
-			base := fd.Name[i+1:]
-			byBase[base] = append(byBase[base], fd)
-		}
-	}
-	for _, stmt := range program.Statements {
-		switch s := stmt.(type) {
-		case *parser.FunctionDefinition:
-			add(s)
-		case *parser.LetStatement:
-			if fl, ok := s.Value.(*parser.FunctionLiteral); ok && s.Name != nil {
-				add(&parser.FunctionDefinition{
-					Name:          s.Name.Value,
-					FuncSignature: fl.FuncSignature,
-					Body:          fl.Body,
-				})
-			}
-		}
-	}
-	if len(byName) == 0 {
+	graph := newSpawnCallGraph(program)
+	if graph.size() == 0 {
 		return nil
 	}
 
 	var results []ValidateResult
 	seen := map[string]bool{}
+	add := func(r ValidateResult) {
+		key := fmt.Sprintf("%s:%d:%d", r.TraceID, r.Line, r.Column)
+		if seen[key] {
+			return
+		}
+		seen[key] = true
+		results = append(results, r)
+	}
 	parser.WalkProgramNodes(program, func(n parser.Node) {
 		co, ok := n.(*parser.CoExpression)
 		if !ok {
@@ -81,14 +64,12 @@ func ValidateSpawnHierarchy(program *parser.Program) []ValidateResult {
 		if co.IsThread {
 			kind = targetTh
 		}
-		for _, fd := range resolveCoCallee(call.Function, byName, byBase) {
-			for _, r := range checkSpawnTargetBody(fd.Body, kind) {
-				key := fmt.Sprintf("%s:%d:%d", r.TraceID, r.Line, r.Column)
-				if !seen[key] {
-					seen[key] = true
-					results = append(results, r)
+		for _, ref := range graph.resolve(call.Function, "", "") {
+			graph.forEachReachable(ref, func(cur spawnFuncRef) {
+				for _, r := range checkSpawnTargetBody(cur.fd.Body, kind) {
+					add(r)
 				}
-			}
+			})
 		}
 	})
 	return results

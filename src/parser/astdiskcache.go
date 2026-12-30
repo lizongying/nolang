@@ -510,7 +510,7 @@ import (
 // 2026-12-26.1：新增 `?`（nil 兜底、err 保留）與 `??`（nil+err 兜底）的
 // CoalesceExpression 糖節點及 QUESTION_QUESTION token；gob 節點集合與解析shape
 // 改變，舊 blob 不解出新節點 ⇒ 必 bump。
-const ASTVersion = "2026-12-26.1"
+const ASTVersion = "2026-12-30.1"
 
 // UserASTCache is Tier 1 of the incremental-build AST cache: an on-disk,
 // content-addressed store of parsed user-module Programs. It is independent

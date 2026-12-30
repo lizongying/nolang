@@ -1579,11 +1579,22 @@ func (c *hirConv) exprNode(e Expression) int32 {
 				flags |= hir.FlagChanElem
 			}
 		}
+		if e.IsSelect {
+			kind = hir.KChanSelectIter
+		}
+		first := c.b.List([]int32{c.expr(e.Range), c.expr(e.RangeExpr)})
+		if e.IsSelect && len(e.ChanSources) > 0 {
+			chans := make([]int32, 0, len(e.ChanSources))
+			for _, src := range e.ChanSources {
+				chans = append(chans, c.expr(src))
+			}
+			first = c.b.List(chans)
+		}
 		return c.b.Add(hir.Node{
 			Kind:  kind,
 			S:     c.b.Intern(e.Variable),
 			S2:    c.b.Intern(e.RangeStr),
-			First: c.b.List([]int32{c.expr(e.Range), c.expr(e.RangeExpr)}),
+			First: first,
 			Flags: flags,
 			Line:  line, Col: col,
 		})

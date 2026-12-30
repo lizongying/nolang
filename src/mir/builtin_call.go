@@ -1088,8 +1088,8 @@ func (c *codegen) emitBuiltinForward(f *Function, inst *Inst, bm *builtin.Builti
 	switch bm.ForwardFunc {
 	case "with-cap", "with-len", "with-len-cap", "with-bound":
 		return c.emitBuiltinAlloc(inst, bm.ForwardFunc)
-	case "chan-len", "chan-cap", "chan-close", "chan-try-recv", "chan-recv-timeout":
-		return c.emitBuiltinChanMethod(inst, bm.ForwardFunc)
+	case "chan-len", "chan-cap", "chan-close", "chan-recv", "chan-send", "chan-try-recv", "chan-recv-timeout":
+		return c.emitBuiltinChanMethod(f, inst, bm.ForwardFunc)
 	case "chars-new":
 		return c.emitBuiltinCharsNew(inst)
 	case "eprint":

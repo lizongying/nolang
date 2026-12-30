@@ -270,6 +270,9 @@ func (t *Transpiler) programUsesPrint(progs ...*parser.Program) bool {
 				walkExpr(st.CountExpr)
 				if st.IterRange != nil {
 					walkExpr(st.IterRange.RangeExpr)
+					for _, src := range st.IterRange.ChanSources {
+						walkExpr(src)
+					}
 				}
 				if st.Body != nil {
 					for _, st2 := range st.Body.Statements {
@@ -887,6 +890,9 @@ func (t *Transpiler) collectReferencedStdModules(prog *parser.Program) map[strin
 			if st.IterRange != nil {
 				walkExpr(st.IterRange.Range)
 				walkExpr(st.IterRange.RangeExpr)
+				for _, src := range st.IterRange.ChanSources {
+					walkExpr(src)
+				}
 			}
 			walkExpr(st.CountExpr)
 		case *parser.UseStatement:

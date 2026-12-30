@@ -157,6 +157,9 @@ type codegen struct {
 	// ready queue and channels. Programs without `th` are byte-identical to
 	// before.
 	usesThreads bool
+	// needsActiveThreads gates @nolang_active_threads and @sched_yield: needed
+	// by `th` as well as by the sync bridge for `ch.send(v)`.
+	needsActiveThreads bool
 
 	// coroFrameReg is the register holding the current coroutine's frame
 	// pointer (`%cs`, a %frame.N*). It is defined once in the function's
@@ -724,6 +727,10 @@ func (m *Module) emitLLVM() (out string, diags []CodegenDiag) {
 	// function instead. collectStrings/initOptionSlot do not consult c.fname, and
 	// emitPrelude needs initOptionSlot's optSlotLT/optSlotBytes, so hoisting them
 	// ahead of the prelude is safe.
+	// emitPrelude needs usesThreads to size %task (owner_sched field) and to
+	// declare %sched, so scan before the prelude rather than after it.
+	c.usesThreads = m.scanThreadUse()
+	c.needsActiveThreads = c.usesThreads || m.scanChanAsyncSendUse()
 	c.collectStrings()
 	c.collectOptionLayouts()
 	usedFname := map[string]bool{}
@@ -4405,7 +4412,17 @@ func (c *codegen) emitPrelude() {
 ; it per-task is what makes a cooperative suspend inside an awy group safe:
 ; another task entering a group must not pop this task's frame. A plain top-level
 ; main has no %task, so the root frames still live in the globals below.
-%task = type { void (i8*)*, i64, i1, i1, i8*, i8*, i8*, i8*, i32, i32, i8*, i64, i8* }
+; With threads (th), field 13 (owner_sched) points to the %sched descriptor of the OS
+; thread that spawned this task, so a wake-up from another thread can enqueue
+; it onto its OWN ready queue instead of stealing the waker's thread.
+`)
+	if c.usesThreads {
+		c.sb.WriteString("%task = type { void (i8*)*, i64, i1, i1, i8*, i8*, i8*, i8*, i32, i32, i8*, i64, i8*, i8* }\n")
+		c.sb.WriteString("%sched = type { i8***, i32*, i32*, i32* }\n")
+	} else {
+		c.sb.WriteString("%task = type { void (i8*)*, i64, i1, i1, i8*, i8*, i8*, i8*, i32, i32, i8*, i64, i8* }\n")
+	}
+	c.sb.WriteString(`
 
 ; One join-set frame: prev link, handle count, nesting depth, handle array.
 ; 16 + joinMaxHandles*8 bytes, allocated with @nolang_rc_alloc and freed with
@@ -7246,6 +7263,8 @@ func (c *codegen) emitInst(f *Function, inst *Inst, allocaFor func(ValueID) stri
 		return c.emitChanSend(inst)
 	case OpChanRecv:
 		return c.emitChanRecv(f, inst, allocaFor)
+	case OpChanSelectRecv:
+		return c.emitChanSelectRecv(f, inst, allocaFor)
 	case OpChanClose:
 		return c.emitChanClose(inst)
 	case OpYield:
@@ -18455,7 +18474,44 @@ func (m *Module) scanThreadUse() bool {
 	return false
 }
 
+func (m *Module) scanChanSelectUse() bool {
+	for i := range m.Funcs {
+		for _, bid := range m.Funcs[i].Blocks {
+			blk := m.Block(bid)
+			if blk == nil {
+				continue
+			}
+			for _, iid := range blk.Insts {
+				if inst := m.Inst(iid); inst != nil && inst.Op == OpChanSelectRecv {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+func (m *Module) scanChanAsyncSendUse() bool {
+	for i := range m.Funcs {
+		for _, bid := range m.Funcs[i].Blocks {
+			blk := m.Block(bid)
+			if blk == nil {
+				continue
+			}
+			for _, iid := range blk.Insts {
+				if inst := m.Inst(iid); inst != nil && inst.Op == OpCall && inst.Sym == "chan-send" {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
 func (c *codegen) emitAsyncScheduler() {
+	if c.needsActiveThreads {
+		c.decl("declare i32 @sched_yield()")
+	}
 	var b strings.Builder
 	debugRC := nolangDebugRCEnabled()
 	captureStack := debugRC && os.Getenv("NOLANG_DEBUG_RC_STACK") != "0"
@@ -18476,23 +18532,33 @@ func (c *codegen) emitAsyncScheduler() {
 	// Capacity now doubles on demand. @nolang_ready_grow compacts the live
 	// window [head, tail) down to index 0 while doubling, so the ring can never
 	// lap itself and no entry is ever overwritten.
-	b.WriteString("@nolang_ready_q = global i8** null\n")
-	b.WriteString("@nolang_ready_cap = global i32 0\n")
-	b.WriteString("@nolang_ready_head = global i32 0\n")
-	b.WriteString("@nolang_ready_tail = global i32 0\n")
-	if c.usesThreads {
-		b.WriteString("@nolang_sched_lock = global i32 0\n")
-		b.WriteString("@nolang_active_threads = global i64 0\n")
-		b.WriteString("@nolang_in_th_thread = thread_local global i1 false\n")
-	}
-	// With `th`, each OS thread has its own current task and deadline: a `th`
-	// body is a plain function on a native stack (current_task = null), while a
-	// `co` nested inside it runs on that thread's TLS slot. fork() also inherits
-	// the calling thread's TLS, so pr's child deadline semantics are unchanged.
+	// With `th`, every OS thread owns its own ready queue. The four globals are
+	// TLS so a `co` nested in a `th` stays on that thread's scheduler; a wake-up
+	// from another OS thread reads the waiter's owner_sched (%task field 13) and
+	// enqueues onto the WAITER's queue, never the waker's.
 	tls := ""
 	if c.usesThreads {
 		tls = "thread_local "
 	}
+	b.WriteString("@nolang_ready_q = " + tls + "global i8** null\n")
+	b.WriteString("@nolang_ready_cap = " + tls + "global i32 0\n")
+	b.WriteString("@nolang_ready_head = " + tls + "global i32 0\n")
+	b.WriteString("@nolang_ready_tail = " + tls + "global i32 0\n")
+	if c.needsActiveThreads {
+		b.WriteString("@nolang_active_threads = global i64 0\n")
+	}
+	if c.usesThreads {
+		b.WriteString("@nolang_sched_lock = global i32 0\n")
+		b.WriteString("@nolang_in_th_thread = thread_local global i1 false\n")
+		// %sched holds the addresses of THIS thread's TLS queue globals. A task
+		// stores its spawner's %sched* in field 13, so any thread waking it can
+		// push onto the waiter's own queue without stealing the waker's thread.
+		b.WriteString("@nolang_sched_tls = thread_local global %sched zeroinitializer\n")
+		b.WriteString("@nolang_sched_ready = thread_local global i1 false\n")
+	}
+	// With `th`, each OS thread has its own current task and deadline. fork()
+	// inherits the calling thread's TLS, so pr's child deadline semantics are
+	// unchanged.
 	b.WriteString("@nolang_current_task = " + tls + "global i8* null\n")
 	// Process-level deadline for `pr` / `th` tasks. fork() gives each child a
 	// private copy, so __set-current-timeout in a child is invisible to its
@@ -18519,101 +18585,105 @@ func (c *codegen) emitAsyncScheduler() {
 	}
 	// (No separate waiter table: the waiter lives in %task field 4 — see
 	// @nolang_async_wait / @nolang_async_done below.)
-	// nolang_ready_grow(): double the capacity, compacting [head, tail) to 0.
-	// With cap == 0 (first use) it allocates the initial capacity and the
-	// compaction loop copies nothing (head == tail == 0).
-	b.WriteString("define void @nolang_ready_grow() {\n")
-	b.WriteString("entry:\n")
-	b.WriteString("\t%cap = load i32, i32* @nolang_ready_cap\n")
-	b.WriteString("\t%is0 = icmp eq i32 %cap, 0\n")
-	b.WriteString("\t%dbl = mul i32 %cap, 2\n")
-	b.WriteString("\t%newcap = select i1 %is0, i32 256, i32 %dbl\n")
-	b.WriteString("\t%nc64 = zext i32 %newcap to i64\n")
-	b.WriteString("\t%nbytes = mul i64 %nc64, 8\n")
-	b.WriteString("\t%newraw = call i8* @nolang_rc_alloc(i64 %nbytes)\n")
-	b.WriteString("\t%newq = bitcast i8* %newraw to i8**\n")
-	b.WriteString("\t%head = load i32, i32* @nolang_ready_head\n")
-	b.WriteString("\t%tail = load i32, i32* @nolang_ready_tail\n")
-	b.WriteString("\t%oldq = load i8**, i8*** @nolang_ready_q\n")
-	b.WriteString("\tbr label %loop\n")
-	b.WriteString("loop:\n")
-	b.WriteString("\t%i = phi i32 [ 0, %entry ], [ %i1, %body ]\n")
-	b.WriteString("\t%j = phi i32 [ %head, %entry ], [ %j1m, %body ]\n")
-	b.WriteString("\t%more = icmp ne i32 %j, %tail\n")
-	b.WriteString("\tbr i1 %more, label %body, label %done\n")
-	b.WriteString("body:\n")
-	b.WriteString("\t%src = getelementptr i8*, i8** %oldq, i32 %j\n")
-	b.WriteString("\t%v = load i8*, i8** %src\n")
-	b.WriteString("\t%dst = getelementptr i8*, i8** %newq, i32 %i\n")
-	b.WriteString("\tstore i8* %v, i8** %dst\n")
-	b.WriteString("\t%i1 = add i32 %i, 1\n")
-	b.WriteString("\t%j1 = add i32 %j, 1\n")
-	b.WriteString("\t%j1m = urem i32 %j1, %cap\n")
-	b.WriteString("\tbr label %loop\n")
-	b.WriteString("done:\n")
-	b.WriteString("\t%oldraw = bitcast i8** %oldq to i8*\n")
-	b.WriteString("\tstore i8** %newq, i8*** @nolang_ready_q\n")
-	b.WriteString("\tstore i32 %newcap, i32* @nolang_ready_cap\n")
-	b.WriteString("\tstore i32 0, i32* @nolang_ready_head\n")
-	b.WriteString("\tstore i32 %i, i32* @nolang_ready_tail\n")
-	b.WriteString("\tcall void @nolang_free(i8* %oldraw)\n")
-	b.WriteString("\tret void\n}\n")
-	// nolang_async_enqueue(task): append to the ready queue, growing if the
-	// next tail would collide with head (i.e. the buffer is full).
-	b.WriteString("define void @nolang_async_enqueue(i8* %task) {\n")
-	b.WriteString("entry:\n")
-	// A null task is a no-op. `async-yield()` called OUTSIDE a task (an ordinary
-	// function, or the top level) reads a null @nolang_current_task and hands it
-	// here; enqueueing it put a null entry in the ready queue, and the drain
-	// loop dereferenced it the first time it popped one (measured SIGSEGV right
-	// after a top-level `async-yield()`).
-	b.WriteString("\t%nulltask = icmp eq i8* %task, null\n")
-	b.WriteString("\tbr i1 %nulltask, label %out, label %live\n")
-	b.WriteString("live:\n")
 	if c.usesThreads {
-		b.WriteString("\tcall void @nolang_sched_lock_acquire()\n")
-	}
-	// The queue holds its own REFERENCE. A task stays queued across the
-	// awaiter's own `retire` (the awaiter releases the handle reference as soon
-	// as the result is read), and a stale pointer in the queue is a
-	// use-after-free the first time the drain loop pops it. The matching
-	// release is in @nolang_async_drain_until's `rel` block, so the counts come
-	// back to zero exactly once per enqueue.
-	b.WriteString("\tcall void @nolang_rc_retain(i8* %task)\n")
-	b.WriteString("\t%cap0 = load i32, i32* @nolang_ready_cap\n")
-	b.WriteString("\t%uninit = icmp eq i32 %cap0, 0\n")
-	b.WriteString("\tbr i1 %uninit, label %init, label %chk\n")
-	b.WriteString("init:\n")
-	b.WriteString("\tcall void @nolang_ready_grow()\n")
-	b.WriteString("\tbr label %chk\n")
-	b.WriteString("chk:\n")
-	b.WriteString("\t%cap = load i32, i32* @nolang_ready_cap\n")
-	b.WriteString("\t%tail = load i32, i32* @nolang_ready_tail\n")
-	b.WriteString("\t%next = add i32 %tail, 1\n")
-	b.WriteString("\t%nextmod = urem i32 %next, %cap\n")
-	b.WriteString("\t%head = load i32, i32* @nolang_ready_head\n")
-	b.WriteString("\t%full = icmp eq i32 %nextmod, %head\n")
-	b.WriteString("\tbr i1 %full, label %grow, label %store\n")
-	b.WriteString("grow:\n")
-	b.WriteString("\tcall void @nolang_ready_grow()\n")
-	b.WriteString("\tbr label %store\n")
-	b.WriteString("store:\n")
-	b.WriteString("\t%cap2 = load i32, i32* @nolang_ready_cap\n")
-	b.WriteString("\t%tail2 = load i32, i32* @nolang_ready_tail\n")
-	b.WriteString("\t%q = load i8**, i8*** @nolang_ready_q\n")
-	b.WriteString("\t%gep = getelementptr i8*, i8** %q, i32 %tail2\n")
-	b.WriteString("\tstore i8* %task, i8** %gep\n")
-	b.WriteString("\t%next2 = add i32 %tail2, 1\n")
-	b.WriteString("\t%mod = urem i32 %next2, %cap2\n")
-	b.WriteString("\tstore i32 %mod, i32* @nolang_ready_tail\n")
-	if c.usesThreads {
-		b.WriteString("\tbr label %unlock\n")
-		b.WriteString("unlock:\n")
-		b.WriteString("\tcall void @nolang_sched_lock_release()\n")
-	}
-	b.WriteString("\tbr label %out\n")
-	b.WriteString("out:\n")
-	b.WriteString("\tret void\n}\n")
+		c.emitThreadedSchedulerQueues(&b)
+	} else {
+		// nolang_ready_grow(): double the capacity, compacting [head, tail) to 0.
+		// With cap == 0 (first use) it allocates the initial capacity and the
+		// compaction loop copies nothing (head == tail == 0).
+		b.WriteString("define void @nolang_ready_grow() {\n")
+		b.WriteString("entry:\n")
+		b.WriteString("\t%cap = load i32, i32* @nolang_ready_cap\n")
+		b.WriteString("\t%is0 = icmp eq i32 %cap, 0\n")
+		b.WriteString("\t%dbl = mul i32 %cap, 2\n")
+		b.WriteString("\t%newcap = select i1 %is0, i32 256, i32 %dbl\n")
+		b.WriteString("\t%nc64 = zext i32 %newcap to i64\n")
+		b.WriteString("\t%nbytes = mul i64 %nc64, 8\n")
+		b.WriteString("\t%newraw = call i8* @nolang_rc_alloc(i64 %nbytes)\n")
+		b.WriteString("\t%newq = bitcast i8* %newraw to i8**\n")
+		b.WriteString("\t%head = load i32, i32* @nolang_ready_head\n")
+		b.WriteString("\t%tail = load i32, i32* @nolang_ready_tail\n")
+		b.WriteString("\t%oldq = load i8**, i8*** @nolang_ready_q\n")
+		b.WriteString("\tbr label %loop\n")
+		b.WriteString("loop:\n")
+		b.WriteString("\t%i = phi i32 [ 0, %entry ], [ %i1, %body ]\n")
+		b.WriteString("\t%j = phi i32 [ %head, %entry ], [ %j1m, %body ]\n")
+		b.WriteString("\t%more = icmp ne i32 %j, %tail\n")
+		b.WriteString("\tbr i1 %more, label %body, label %done\n")
+		b.WriteString("body:\n")
+		b.WriteString("\t%src = getelementptr i8*, i8** %oldq, i32 %j\n")
+		b.WriteString("\t%v = load i8*, i8** %src\n")
+		b.WriteString("\t%dst = getelementptr i8*, i8** %newq, i32 %i\n")
+		b.WriteString("\tstore i8* %v, i8** %dst\n")
+		b.WriteString("\t%i1 = add i32 %i, 1\n")
+		b.WriteString("\t%j1 = add i32 %j, 1\n")
+		b.WriteString("\t%j1m = urem i32 %j1, %cap\n")
+		b.WriteString("\tbr label %loop\n")
+		b.WriteString("done:\n")
+		b.WriteString("\t%oldraw = bitcast i8** %oldq to i8*\n")
+		b.WriteString("\tstore i8** %newq, i8*** @nolang_ready_q\n")
+		b.WriteString("\tstore i32 %newcap, i32* @nolang_ready_cap\n")
+		b.WriteString("\tstore i32 0, i32* @nolang_ready_head\n")
+		b.WriteString("\tstore i32 %i, i32* @nolang_ready_tail\n")
+		b.WriteString("\tcall void @nolang_free(i8* %oldraw)\n")
+		b.WriteString("\tret void\n}\n")
+		// nolang_async_enqueue(task): append to the ready queue, growing if the
+		// next tail would collide with head (i.e. the buffer is full).
+		b.WriteString("define void @nolang_async_enqueue(i8* %task) {\n")
+		b.WriteString("entry:\n")
+		// A null task is a no-op. `async-yield()` called OUTSIDE a task (an ordinary
+		// function, or the top level) reads a null @nolang_current_task and hands it
+		// here; enqueueing it put a null entry in the ready queue, and the drain
+		// loop dereferenced it the first time it popped one (measured SIGSEGV right
+		// after a top-level `async-yield()`).
+		b.WriteString("\t%nulltask = icmp eq i8* %task, null\n")
+		b.WriteString("\tbr i1 %nulltask, label %out, label %live\n")
+		b.WriteString("live:\n")
+		if c.usesThreads {
+			b.WriteString("\tcall void @nolang_sched_lock_acquire()\n")
+		}
+		// The queue holds its own REFERENCE. A task stays queued across the
+		// awaiter's own `retire` (the awaiter releases the handle reference as soon
+		// as the result is read), and a stale pointer in the queue is a
+		// use-after-free the first time the drain loop pops it. The matching
+		// release is in @nolang_async_drain_until's `rel` block, so the counts come
+		// back to zero exactly once per enqueue.
+		b.WriteString("\tcall void @nolang_rc_retain(i8* %task)\n")
+		b.WriteString("\t%cap0 = load i32, i32* @nolang_ready_cap\n")
+		b.WriteString("\t%uninit = icmp eq i32 %cap0, 0\n")
+		b.WriteString("\tbr i1 %uninit, label %init, label %chk\n")
+		b.WriteString("init:\n")
+		b.WriteString("\tcall void @nolang_ready_grow()\n")
+		b.WriteString("\tbr label %chk\n")
+		b.WriteString("chk:\n")
+		b.WriteString("\t%cap = load i32, i32* @nolang_ready_cap\n")
+		b.WriteString("\t%tail = load i32, i32* @nolang_ready_tail\n")
+		b.WriteString("\t%next = add i32 %tail, 1\n")
+		b.WriteString("\t%nextmod = urem i32 %next, %cap\n")
+		b.WriteString("\t%head = load i32, i32* @nolang_ready_head\n")
+		b.WriteString("\t%full = icmp eq i32 %nextmod, %head\n")
+		b.WriteString("\tbr i1 %full, label %grow, label %store\n")
+		b.WriteString("grow:\n")
+		b.WriteString("\tcall void @nolang_ready_grow()\n")
+		b.WriteString("\tbr label %store\n")
+		b.WriteString("store:\n")
+		b.WriteString("\t%cap2 = load i32, i32* @nolang_ready_cap\n")
+		b.WriteString("\t%tail2 = load i32, i32* @nolang_ready_tail\n")
+		b.WriteString("\t%q = load i8**, i8*** @nolang_ready_q\n")
+		b.WriteString("\t%gep = getelementptr i8*, i8** %q, i32 %tail2\n")
+		b.WriteString("\tstore i8* %task, i8** %gep\n")
+		b.WriteString("\t%next2 = add i32 %tail2, 1\n")
+		b.WriteString("\t%mod = urem i32 %next2, %cap2\n")
+		b.WriteString("\tstore i32 %mod, i32* @nolang_ready_tail\n")
+		if c.usesThreads {
+			b.WriteString("\tbr label %unlock\n")
+			b.WriteString("unlock:\n")
+			b.WriteString("\tcall void @nolang_sched_lock_release()\n")
+		}
+		b.WriteString("\tbr label %out\n")
+		b.WriteString("out:\n")
+		b.WriteString("\tret void\n}\n")
+	} // !c.usesThreads
 	// nolang_async_yield(): re-enqueue the current task.
 	b.WriteString("define void @nolang_async_yield() {\n")
 	b.WriteString("entry:\n")
@@ -18737,13 +18807,12 @@ ret_false:
 	b.WriteString("\tbr i1 %more, label %loop, label %out\n")
 	b.WriteString("out:\n")
 	b.WriteString("\tret void\n}\n")
-	if c.usesThreads {
-		// nolang_deadline_expired(): true when the running context has been
-		// cancelled or its (task or process) deadline has passed. Used by
-		// blocking waits that cannot park (a `th` OS thread or the main thread
-		// polling for a peer thread) so a timeout turns into a nil receive
-		// instead of spinning forever.
-		b.WriteString(`define i1 @nolang_deadline_expired() {
+	// nolang_deadline_expired(): true when the running context has been
+	// cancelled or its (task or process) deadline has passed. Used by
+	// blocking waits that cannot park (a `th` OS thread or the main thread
+	// polling for a peer thread) so a timeout turns into a nil receive
+	// instead of spinning forever.
+	b.WriteString(`define i1 @nolang_deadline_expired() {
 entry:
 	%pdl = load i64, i64* @nolang_process_deadline_ms
 	%phas = icmp ne i64 %pdl, 0
@@ -18780,7 +18849,6 @@ retfalse:
 	ret i1 false
 }
 `)
-	}
 	// nolang_async_run(main_task): the event loop. Drives every enqueued task to
 	// completion, waking waiters when a task finishes. Only needed for nested
 	// async (await inside an -async fn); flat top-level awaits drive inline.
@@ -18917,15 +18985,16 @@ retfalse:
 	b.WriteString("\t%xv8 = load atomic i8, i8* %xgi seq_cst, align 1\n")
 	b.WriteString("\t%xv = icmp ne i8 %xv8, 0\n")
 	if c.usesThreads {
-		// Another OS thread may still enqueue a task or send on a channel that
-		// wakes this target. Yield and re-check the queue instead of aborting.
+		// @nolang_active_threads counts live `th` threads; the main thread is
+		// always alive too. On the main thread there are `act` peer threads; on
+		// a `th` thread there are (act - 1) other `th` threads plus the main
+		// thread = `act` peers. So `act > 0` is the right check on BOTH, now
+		// that a `th` thread also drives its own TLS scheduler and may wait for
+		// another thread to wake its parked coroutines.
 		b.WriteString("\tbr i1 %xv, label %out, label %waitth\n")
 		b.WriteString("waitth:\n")
 		b.WriteString("\t%act = load atomic i64, i64* @nolang_active_threads seq_cst, align 8\n")
-		b.WriteString("\t%inth = load i1, i1* @nolang_in_th_thread\n")
-		b.WriteString("\t%inth64 = zext i1 %inth to i64\n")
-		b.WriteString("\t%other = sub i64 %act, %inth64\n")
-		b.WriteString("\t%more = icmp sgt i64 %other, 0\n")
+		b.WriteString("\t%more = icmp sgt i64 %act, 0\n")
 		b.WriteString("\tbr i1 %more, label %yield, label %dead\n")
 		b.WriteString("yield:\n")
 		b.WriteString("\tcall i32 @sched_yield()\n")
@@ -18935,14 +19004,10 @@ retfalse:
 	}
 	b.WriteString("dead:\n")
 	if c.usesThreads {
-		// The null-target step limit can also be hit while a `th` thread is
-		// still working (recv_block's drain mode). Never report a deadlock
-		// while another OS thread is alive; yield and restart the drain.
+		// Same peer accounting as waitth: never declare a deadlock while any
+		// `th` thread is alive, since it may wake a task on this thread.
 		b.WriteString("\t%actd = load atomic i64, i64* @nolang_active_threads seq_cst, align 8\n")
-		b.WriteString("\t%inthd = load i1, i1* @nolang_in_th_thread\n")
-		b.WriteString("\t%inth64d = zext i1 %inthd to i64\n")
-		b.WriteString("\t%otherd = sub i64 %actd, %inth64d\n")
-		b.WriteString("\t%mored = icmp sgt i64 %otherd, 0\n")
+		b.WriteString("\t%mored = icmp sgt i64 %actd, 0\n")
 		b.WriteString("\tbr i1 %mored, label %yieldd, label %abort\n")
 		b.WriteString("yieldd:\n")
 		b.WriteString("\tcall i32 @sched_yield()\n")
@@ -19762,6 +19827,17 @@ func (c *codegen) emitThreadRun(f *Function, inst *Inst) error {
 	}
 	cf := c.mod.Func(cid)
 	targetName := c.fname[cid]
+	// An `-async` clone that is a real coroutine runs on this OS thread's own
+	// TLS scheduler: hand a %task to the child thread, which publishes its
+	// %sched as owner_sched, enqueues the task and drains its local queue until
+	// the root task completes. Plain targets keep the direct-call ABI.
+	if cf.Coro != nil {
+		taskI8, err := c.emitBuildCoroTask(f, inst, cid, cf, calleeName, false)
+		if err != nil {
+			return err
+		}
+		return c.emitThreadCreate(f, inst, taskI8, c.threadWrapperForCoro(calleeName))
+	}
 	argsI8, argTypes, argKinds, _, resLTs, err := c.packAsyncArgs(f, inst, cid, cf, targetName, true)
 	if err != nil {
 		return err
@@ -19778,7 +19854,12 @@ func (c *codegen) emitThreadRun(f *Function, inst *Inst) error {
 		}
 	}
 	wrapperName := c.threadWrapperFor(calleeName, targetName, argTypes, argKinds, isMethod, selfLT)
+	return c.emitThreadCreate(f, inst, argsI8, wrapperName)
+}
 
+// emitThreadCreate packs the payload (plain args struct or coroutine %task)
+// with the per-spawn timeout and calls pthread_create on the wrapper.
+func (c *codegen) emitThreadCreate(f *Function, inst *Inst, payloadI8, wrapperName string) error {
 	c.loadSeq++
 	taBuf := fmt.Sprintf("%%thrun.ta.%d", c.loadSeq)
 	fmt.Fprintf(c.sb, "  %s = call i8* @nolang_rc_alloc(i64 16)\n", taBuf)
@@ -19788,7 +19869,7 @@ func (c *codegen) emitThreadRun(f *Function, inst *Inst) error {
 	c.loadSeq++
 	f0 := fmt.Sprintf("%%thrun.f0.%d", c.loadSeq)
 	fmt.Fprintf(c.sb, "  %s = getelementptr inbounds { i8*, i64 }, { i8*, i64 }* %s, i32 0, i32 0\n", f0, taT)
-	fmt.Fprintf(c.sb, "  store i8* %s, i8** %s\n", argsI8, f0)
+	fmt.Fprintf(c.sb, "  store i8* %s, i8** %s\n", payloadI8, f0)
 	c.loadSeq++
 	f1 := fmt.Sprintf("%%thrun.f1.%d", c.loadSeq)
 	fmt.Fprintf(c.sb, "  %s = getelementptr inbounds { i8*, i64 }, { i8*, i64 }* %s, i32 0, i32 1\n", f1, taT)
@@ -20699,10 +20780,11 @@ func (c *codegen) emitAsyncRun(f *Function, inst *Inst) error {
 	depthVal := c.emitSpawnDepthCheck()
 	c.loadSeq++
 	taskBuf := fmt.Sprintf("%%arun.task.%d", c.loadSeq)
-	c.sb.WriteString("  " + taskBuf + " = call i8* @nolang_rc_alloc(i64 88)\n")
+	fmt.Fprintf(c.sb, "  %s = call i8* @nolang_rc_alloc(i64 %d)\n", taskBuf, c.taskAllocSize())
 	c.loadSeq++
 	taskT := fmt.Sprintf("%%arun.task.t.%d", c.loadSeq)
 	fmt.Fprintf(c.sb, "  %s = bitcast i8* %s to %%task*\n", taskT, taskBuf)
+	c.emitTaskOwnerSched(taskT, true)
 	c.loadSeq++
 	tf0 := fmt.Sprintf("%%arun.tf0.%d", c.loadSeq)
 	fmt.Fprintf(c.sb, "  %s = getelementptr inbounds %%task, %%task* %s, i32 0, i32 0\n", tf0, taskT)

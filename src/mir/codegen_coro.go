@@ -219,7 +219,18 @@ func (c *codegen) emitCoroPark(f *Function, p CoroPark) error {
 		c.sb.WriteString("  ret void\n")
 		return nil
 	}
-	if p.Kind == CoroParkChan {
+	if p.Kind == CoroParkChanSelect {
+		arr8, n := c.emitChanSelectArray(p.Handles)
+		fmt.Fprintf(c.sb, "  store i32 %d, i32* %s\n", p.State, c.coroStateReg)
+		c.loadSeq++
+		parked := fmt.Sprintf("%%cs.selt.%d", c.loadSeq)
+		fmt.Fprintf(c.sb, "  %s = call i1 @nolang_chan_select_try_park(i8* %s, i32 %d)\n", parked, arr8, n)
+		fmt.Fprintf(c.sb, "  br i1 %s, label %%%s, label %%%s\n", parked, cont, park)
+		fmt.Fprintf(c.sb, "%s:\n", park)
+		c.sb.WriteString("  ret void\n")
+		return nil
+	}
+	if p.Kind == CoroParkChan || p.Kind == CoroParkChanSend {
 		ch := "null"
 		if p.Handle > NoVal {
 			ch = c.chanHandle(p.Handle)
@@ -231,7 +242,11 @@ func (c *codegen) emitCoroPark(f *Function, p CoroPark) error {
 		fmt.Fprintf(c.sb, "  store i32 %d, i32* %s\n", p.State, c.coroStateReg)
 		c.loadSeq++
 		parked := fmt.Sprintf("%%cs.cht.%d", c.loadSeq)
-		fmt.Fprintf(c.sb, "  %s = call i1 @nolang_chan_try_park(i8* %s)\n", parked, ch)
+		parkFn := "nolang_chan_try_park"
+		if p.Kind == CoroParkChanSend {
+			parkFn = "nolang_chan_try_park_send"
+		}
+		fmt.Fprintf(c.sb, "  %s = call i1 @%s(i8* %s)\n", parked, parkFn, ch)
 		fmt.Fprintf(c.sb, "  br i1 %s, label %%%s, label %%%s\n", parked, cont, park)
 		fmt.Fprintf(c.sb, "%s:\n", park)
 		c.sb.WriteString("  ret void\n")
@@ -467,8 +482,12 @@ func (c *codegen) emitCoroReturn(f *Function) error {
 //
 // There is no wrapper: the body IS the state machine, and it returns as soon as
 // it parks, so the scheduler can call it again to resume.
-func (c *codegen) emitCoroRun(f *Function, inst *Inst, cid FuncID, cf *Function) error {
-	calleeName := inst.Sym
+// emitBuildCoroTask allocates the result buffer, args struct, frame and %task
+// for an `-async` target and fills the frame's parameter slots. It does NOT
+// enqueue the task or write inst.Dst: `co` uses emitCoroRun (enqueue on the
+// current thread's scheduler), while `th` passes the task to its OS thread
+// wrapper which enqueues it on the NEW thread's scheduler.
+func (c *codegen) emitBuildCoroTask(f *Function, inst *Inst, cid FuncID, cf *Function, calleeName string, ownerCurrent bool) (string, error) {
 	targetName := c.fname[cid]
 	ci := cf.Coro
 
@@ -506,7 +525,7 @@ func (c *codegen) emitCoroRun(f *Function, inst *Inst, cid FuncID, cf *Function)
 	selfPtr := ""
 	if isMethod {
 		if len(inst.Args) == 0 {
-			return c.failAbort(inst, codegenTraceID, "async method %s: missing receiver", cf.Name)
+			return "", c.failAbort(inst, codegenTraceID, "async method %s: missing receiver", cf.Name)
 		}
 		selfLT, _ := c.ptypeIn(cid, cf.ResultParams[0])
 		recvSlot := c.valSlot[inst.Args[0]]
@@ -514,7 +533,7 @@ func (c *codegen) emitCoroRun(f *Function, inst *Inst, cid FuncID, cf *Function)
 			recvSlot = p
 		}
 		if recvSlot == "" {
-			return c.failAbort(inst, codegenTraceID,
+			return "", c.failAbort(inst, codegenTraceID,
 				"async method %s: receiver must be a writable local or an addressable projection, not a temporary", cf.Name)
 		}
 		c.loadSeq++
@@ -574,10 +593,11 @@ func (c *codegen) emitCoroRun(f *Function, inst *Inst, cid FuncID, cf *Function)
 	depthVal := c.emitSpawnDepthCheck()
 	c.loadSeq++
 	taskBuf := fmt.Sprintf("%%cr.task.%d", c.loadSeq)
-	c.sb.WriteString("  " + taskBuf + " = call i8* @nolang_rc_alloc(i64 88)\n")
+	fmt.Fprintf(c.sb, "  %s = call i8* @nolang_rc_alloc(i64 %d)\n", taskBuf, c.taskAllocSize())
 	c.loadSeq++
 	taskT := fmt.Sprintf("%%cr.task.t.%d", c.loadSeq)
 	fmt.Fprintf(c.sb, "  %s = bitcast i8* %s to %%task*\n", taskT, taskBuf)
+	c.emitTaskOwnerSched(taskT, ownerCurrent)
 
 	// 4. frame (heap), __state = 0.
 	c.loadSeq++
@@ -672,7 +692,7 @@ func (c *codegen) emitCoroRun(f *Function, inst *Inst, cid FuncID, cf *Function)
 		plt := argTypes[i]
 		alt, areg, owned := c.coerceAsyncArg(av, plt)
 		if alt == "void" {
-			return c.failAbort(inst, codegenTraceID, "OpRun: argument %d of %s lowered to void in func %s", i, calleeName, f.Name)
+			return "", c.failAbort(inst, codegenTraceID, "OpRun: argument %d of %s lowered to void in func %s", i, calleeName, f.Name)
 		}
 		kind := ""
 		if i < len(argKinds) {
@@ -727,14 +747,23 @@ func (c *codegen) emitCoroRun(f *Function, inst *Inst, cid FuncID, cf *Function)
 		}
 	}
 
-	// 6. enqueue: the scheduler is the only thing that ever runs this task, and
-	// enqueue takes its own reference so a queued task cannot be freed by an
-	// awaiter that gets there first.
 	c.loadSeq++
 	taskI8 := fmt.Sprintf("%%cr.ti8.%d", c.loadSeq)
 	fmt.Fprintf(c.sb, "  %s = bitcast %%task* %s to i8*\n", taskI8, taskT)
-	fmt.Fprintf(c.sb, "  call void @nolang_async_enqueue(i8* %s)\n", taskI8)
+	return taskI8, nil
+}
 
+// emitCoroRun lowers OpRun for an `-async` target: build the task, enqueue it
+// on the current thread's scheduler, and store the opaque i64 handle.
+func (c *codegen) emitCoroRun(f *Function, inst *Inst, cid FuncID, cf *Function) error {
+	taskI8, err := c.emitBuildCoroTask(f, inst, cid, cf, inst.Sym, true)
+	if err != nil {
+		return err
+	}
+	// The scheduler is the only thing that ever runs this task, and enqueue
+	// takes its own reference so a queued task cannot be freed by an awaiter
+	// that gets there first.
+	fmt.Fprintf(c.sb, "  call void @nolang_async_enqueue(i8* %s)\n", taskI8)
 	slot := c.valSlot[inst.Dst]
 	c.loadSeq++
 	handleI64 := fmt.Sprintf("%%cr.handle.%d", c.loadSeq)

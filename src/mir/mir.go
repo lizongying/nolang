@@ -979,6 +979,15 @@ const (
 	// that handle; it blocks until the thread returns and releases its arg frame.
 	OpThreadJoin
 
+	// OpChanSelectRecv is the multi-channel `select` dispatch:
+	// `i <- c1 | c2 | ...: { ... }`. Args[0..n-1] are the channel handles,
+	// Dst is the SELECTED CHANNEL handle (`chan[T]`, the subject `i`/`it`),
+	// Results[1] is the status (0 = selected, 1 = all channels closed,
+	// 2 = empty/retry after a coroutine wake race).
+	// Like OpChanRecv it is a suspension point: PlanCoroutines splits the
+	// enclosing block in front of it and emits a CoroParkChanSelect park.
+	OpChanSelectRecv
+
 	opCount
 )
 
@@ -1027,28 +1036,29 @@ var opNames = [opCount]string{
 	OpNeg: "neg", OpNot: "not", OpAnd: "and", OpOr: "or", OpBitAnd: "bitand", OpBitOr: "bitor", OpXor: "xor", OpShl: "shl", OpShr: "shr",
 	OpEq: "eq", OpNe: "ne", OpLt: "lt", OpLe: "le", OpGt: "gt", OpGe: "ge", OpStrEq: "streq",
 	OpULt: "ult", OpULe: "ule", OpUGt: "ugt", OpUGe: "uge",
-	OpPhi:        "phi",
-	OpCall:       "call",
-	OpCallExtern: "call-extern",
-	OpCallFFI:    "call-ffi",
-	OpCast:       "cast",
-	OpTxtFromStr: "txt-from-str",
-	OpStrFromVec: "str-from-vec",
-	OpFuncRef:    "func-ref",
-	OpRun:        "run",
-	OpAwait:      "await",
-	OpTaskRetain: "task-retain",
-	OpEnumNew:    "enum-new",
-	OpEnumTag:    "enum-tag",
-	OpEnumField:  "enum-field",
-	OpChanMake:   "chan-make",
-	OpChanSend:   "chan-send",
-	OpChanRecv:   "chan-recv",
-	OpChanClose:  "chan-close",
-	OpYield:      "yield",
-	OpCoroPark:   "coro-park",
-	OpThreadRun:  "thread-run",
-	OpThreadJoin: "thread-join",
+	OpPhi:            "phi",
+	OpCall:           "call",
+	OpCallExtern:     "call-extern",
+	OpCallFFI:        "call-ffi",
+	OpCast:           "cast",
+	OpTxtFromStr:     "txt-from-str",
+	OpStrFromVec:     "str-from-vec",
+	OpFuncRef:        "func-ref",
+	OpRun:            "run",
+	OpAwait:          "await",
+	OpTaskRetain:     "task-retain",
+	OpEnumNew:        "enum-new",
+	OpEnumTag:        "enum-tag",
+	OpEnumField:      "enum-field",
+	OpChanMake:       "chan-make",
+	OpChanSend:       "chan-send",
+	OpChanRecv:       "chan-recv",
+	OpChanClose:      "chan-close",
+	OpYield:          "yield",
+	OpCoroPark:       "coro-park",
+	OpThreadRun:      "thread-run",
+	OpThreadJoin:     "thread-join",
+	OpChanSelectRecv: "chan-select-recv",
 }
 
 func (o Op) String() string {
@@ -1890,15 +1900,22 @@ const (
 	// A send or a close wakes every waiter, so the resume must RE-CHECK — the
 	// value may already have been taken by a task that was woken first.
 	CoroParkChan
+	// CoroParkChanSelect parks until ANY of several channels is readable,
+	// used by OpChanSelectRecv (`i <- c1 | c2 | ...`).
+	CoroParkChanSelect
+	// CoroParkChanSend parks until the channel has room for a send (or is
+	// closed, so the sender can report nil instead of aborting).
+	CoroParkChanSend
 )
 
 // CoroPark is one suspension site of a coroutine: the block that parks, the
 // state number it records, and where execution continues on resume.
 type CoroPark struct {
-	State  int32
-	Kind   CoroParkKind
-	Handle ValueID // CoroParkAwait: the awaited task; CoroParkChan: the channel
-	Cont   BlockID // the block that starts the work which follows the park
+	State   int32
+	Kind    CoroParkKind
+	Handle  ValueID   // CoroParkAwait: the awaited task; CoroParkChan: the channel
+	Handles []ValueID // CoroParkChanSelect: all select channels
+	Cont    BlockID   // the block that starts the work which follows the park
 	// Resume is where the dispatch jumps after a resume. For an await it is
 	// Cont (the awaited task is done by definition, so the continuation can
 	// read the result straight away). For a channel park it is the PARK BLOCK

@@ -17,13 +17,15 @@
 //	thcapg01  th 块或 th 调用形态的目标函数体引用了可写且非线程安全类型的
 //	          模块级变量
 //
-// 只查**直接**目标函数体，不做跨函数传递闭包（与 ValidateSpawnHierarchy 同一
-// 范围口径）：块形态看块体，调用形态看被调函数体本身。
+// 2026-12-30：跨函数传递闭包。`th f(...)` 的目标函数及 `th { ... }` 块内调用
+// 沿 spawnCallGraph 展开到所有可达函数，包装函数里间接读写可写非线程安全全局
+// 同样报 thcapg01；每个函数体只扫描一次，递归调用环由闭包 visited 打断。
 //
 // 已知边界：`try-lock` / `atomic.load` 这类读-改-写原语通过函数参数接收对象，
 // 不在「写捕获」的赋值/可变方法形态里；安全类型白名单按型别拼写判定，不穿透
 // 用户自定义 struct 的字段。若用户 struct 只包了锁/原子字却没有出现在白名单，
-// 会被保守地判为非线程安全（请显式捕获其 atomic/sync 部件）。
+// 会被保守地判为非线程安全（请显式捕获其 atomic/sync 部件）。调用图只解析
+// 顶层函数定义与顶层函数字面量，不推断函数指针 / 动态闭包调用。
 package checker
 
 import (
@@ -50,9 +52,10 @@ func ValidateThreadCapture(program *parser.Program, view *THIRView) []ValidateRe
 		view:           view,
 		mutableMethods: collectMutableMethods(program),
 		seen:           map[string]bool{},
+		graph:          newSpawnCallGraph(program),
+		checkedTarget:  map[*parser.FunctionDefinition]bool{},
 	}
 	v.writable = collectThreadWritableGlobals(program, v.mutableMethods)
-	v.indexFuncs()
 
 	for _, stmt := range program.Statements {
 		file := semSourceFile(program, stmt)
@@ -83,15 +86,10 @@ type thCaptureValidator struct {
 	seen           map[string]bool
 	results        []ValidateResult
 
-	// byName / byBase 是 `th f()` 调用形态的目标函数索引（含方法与非方法，
-	// 与 spawn_hierarchy 的 resolveCoCallee 同一口径），每个条目带自己的来源文件。
-	byName map[string][]thFuncRef
-	byBase map[string][]thFuncRef
-}
-
-type thFuncRef struct {
-	fd   *parser.FunctionDefinition
-	file string
+	// graph 是全程序调用图（含 `th f()` 目标函数与块内调用的可达闭包）。
+	graph *spawnCallGraph
+	// checkedTarget 保证每个函数体只做一次全局引用扫描；诊断按 (id, 行列) 去重。
+	checkedTarget map[*parser.FunctionDefinition]bool
 }
 
 // threadSafeRawType 判断型别拼写是否线程安全。
@@ -262,58 +260,6 @@ func collectThreadWritableGlobals(program *parser.Program, mutable map[string]bo
 	return out
 }
 
-func (v *thCaptureValidator) indexFuncs() {
-	v.byName = map[string][]thFuncRef{}
-	v.byBase = map[string][]thFuncRef{}
-	add := func(fd *parser.FunctionDefinition, file string) {
-		if fd == nil || fd.Body == nil {
-			return
-		}
-		v.byName[fd.Name] = append(v.byName[fd.Name], thFuncRef{fd: fd, file: file})
-		if i := strings.LastIndex(fd.Name, "."); i >= 0 {
-			base := fd.Name[i+1:]
-			v.byBase[base] = append(v.byBase[base], thFuncRef{fd: fd, file: file})
-		}
-	}
-	for _, stmt := range v.program.Statements {
-		file := semSourceFile(v.program, stmt)
-		switch s := stmt.(type) {
-		case *parser.FunctionDefinition:
-			add(s, file)
-		case *parser.LetStatement:
-			if fl, ok := s.Value.(*parser.FunctionLiteral); ok && s.Name != nil && fl.Body != nil {
-				add(&parser.FunctionDefinition{
-					Name:          s.Name.Value,
-					FuncSignature: fl.FuncSignature,
-					Body:          fl.Body,
-				}, file)
-			}
-		}
-	}
-}
-
-func (v *thCaptureValidator) resolveCallees(fn parser.Expression, curFunc, selfType string) []thFuncRef {
-	switch f := fn.(type) {
-	case *parser.Identifier:
-		return v.byName[f.Value]
-	case *parser.DotExpression:
-		if recv, ok := f.Receiver.(*parser.Identifier); ok {
-			// 先按接收者声明型别精确命中（`box.inc`），避免同名方法跨型别
-			// 误把别的型别的函数体也算进来。
-			if raw := v.localVarType(curFunc, selfType, recv.Value, recv); raw != "" {
-				if refs := v.byName[raw+"."+f.Property]; len(refs) > 0 {
-					return refs
-				}
-			}
-			if refs := v.byName[recv.Value+"."+f.Property]; len(refs) > 0 {
-				return refs
-			}
-		}
-		return v.byBase[f.Property]
-	}
-	return nil
-}
-
 // checkTopLevelStmt 处理不在任何函数定义里的顶层语句（若有顶层 th）。
 func (v *thCaptureValidator) checkTopLevelStmt(file string, stmt parser.Statement) {
 	outer := map[string]bool{}
@@ -387,10 +333,17 @@ func (v *thCaptureValidator) checkSpawn(file, curFunc string, outer map[string]b
 	case *parser.FunctionLiteral:
 		v.checkBlock(file, curFunc, outer, selfType, callee.Body)
 	case *parser.CallExpression:
-		for _, ref := range v.resolveCallees(callee.Function, curFunc, selfType) {
-			v.checkTargetBodyGlobals(ref.file, ref.fd)
+		for _, ref := range v.graph.resolve(callee.Function, curFunc, selfType) {
+			v.checkCallClosure(ref)
 		}
 	}
+}
+
+// checkCallClosure 检查根函数及其所有传递可达 callee 的模块级变量引用。
+func (v *thCaptureValidator) checkCallClosure(root spawnFuncRef) {
+	v.graph.forEachReachable(root, func(cur spawnFuncRef) {
+		v.checkTargetBodyGlobals(cur.file, cur.fd)
+	})
 }
 
 // checkBlock 检查 `th { ... }` 块体：
@@ -499,14 +452,26 @@ func (v *thCaptureValidator) checkBlock(file, curFunc string, outer map[string]b
 			"'%s' is a writable module-level variable (type '%s') used inside 'th': OS threads share module storage, so a mutable global must be a thread-safe type (atomic.word, sync.mutex/rwlock/cond, chan[T]) or read-only; move the state into a thread-safe value or declare it constant",
 			name, typ))
 	})
+
+	// 块内调用的包装函数同样在 OS 线程上执行：沿调用图检查所有可达函数。
+	threadWalkBody(body, func(n parser.Node) {
+		call, ok := n.(*parser.CallExpression)
+		if !ok {
+			return
+		}
+		for _, ref := range v.graph.resolve(call.Function, curFunc, selfType) {
+			v.checkCallClosure(ref)
+		}
+	})
 }
 
-// checkTargetBodyGlobals 检查 `th f(...)` 目标函数体直接引用的可写模块级变量。
-// 目标函数自身的形参 / 局部遮蔽同名全局。
+// checkTargetBodyGlobals 检查可达函数体里引用的可写模块级变量。
+// 函数自身的形参 / 局部遮蔽同名全局；每个函数体最多扫描一次。
 func (v *thCaptureValidator) checkTargetBodyGlobals(file string, fd *parser.FunctionDefinition) {
-	if fd == nil || fd.Body == nil {
+	if fd == nil || fd.Body == nil || v.checkedTarget[fd] {
 		return
 	}
+	v.checkedTarget[fd] = true
 	local := map[string]bool{}
 	for _, p := range fd.Parameters {
 		if p != nil && p.Name != "" {
@@ -521,7 +486,10 @@ func (v *thCaptureValidator) checkTargetBodyGlobals(file string, fd *parser.Func
 	threadWalkBody(fd.Body, func(n parser.Node) {
 		switch s := n.(type) {
 		case *parser.LetStatement:
-			if s.Name != nil {
+			// 函数内 `G = 1` 也是 LetStatement（parser 从全局声明补上型别）；
+			// 整名不含小写的名字是模块级全局，不是局部遮蔽，否则会漏掉
+			// 目标函数对可写全局的直接写入。
+			if s.Name != nil && !threadIsModuleLevelName(s.Name.Value) {
 				local[s.Name.Value] = true
 			}
 		case *parser.MultiAssignStatement:

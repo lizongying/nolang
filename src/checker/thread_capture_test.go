@@ -124,6 +124,66 @@ t = () {
 			code: "thcapg01",
 			why:  "OS threads share module storage",
 		},
+		{
+			// 包装函数不能绕过：th f() -> f 调 g -> g 写可写全局。
+			name: "writable-global-in-transitive-target",
+			src: `G i64 = 0
+bump = () {
+    G = 1
+}
+g = () {
+    bump()
+}
+f = () {
+    g()
+}
+t = () {
+    awy {
+        th f()
+    }
+}
+`,
+			code: "thcapg01",
+			why:  "OS threads share module storage",
+		},
+		{
+			// th { ... } 块内调用包装函数，同样经过传递闭包。
+			name: "writable-global-in-transitive-block-call",
+			src: `G i64 = 0
+bump = () {
+    G = 1
+}
+f = () {
+    bump()
+}
+t = () {
+    awy {
+        th {
+            f()
+        }
+    }
+}
+`,
+			code: "thcapg01",
+			why:  "OS threads share module storage",
+		},
+		{
+			// 递归 / 互递归环不能卡死闭包遍历，且仍能发现环上的可写全局。
+			name: "writable-global-in-recursive-chain",
+			src: `G i64 = 0
+step = (n i64) {
+    n > 0 -> step(n - 1)
+    G = n
+}
+t = () {
+    awy {
+        th step(3)
+    }
+}
+`,
+			code: "thcapg01",
+			why:  "OS threads share module storage",
+		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -232,6 +292,56 @@ worker = () {
 t = () {
     awy {
         th worker()
+    }
+}
+`,
+		},
+		{
+			// 跨函数调用链只读常量全局：放行。
+			name: "transitive-readonly-global",
+			src: `LIMIT = 8
+g = () {
+    n = LIMIT
+}
+f = () {
+    g()
+}
+t = () {
+    awy {
+        th f()
+    }
+}
+`,
+		},
+		{
+			// 跨函数调用链只碰线程安全全局：放行。
+			name: "transitive-safe-global",
+			src: `COUNTER atomic.word = atomic.new(0)
+reset = () {
+    COUNTER = atomic.new(0)
+}
+g = () {
+    atomic.store(COUNTER, 1)
+}
+f = () {
+    g()
+}
+t = () {
+    awy {
+        th f()
+    }
+}
+`,
+		},
+		{
+			// 递归调用链无非安全全局：闭包不死循环、不误报。
+			name: "recursive-clean-chain",
+			src: `step = (n i64) {
+    n > 0 -> step(n - 1)
+}
+t = () {
+    awy {
+        th step(3)
     }
 }
 `,

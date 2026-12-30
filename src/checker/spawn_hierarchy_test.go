@@ -100,6 +100,90 @@ g = (obj t) {
 			code: "c0thnest",
 			why:  "stall the cooperative scheduler",
 		},
+		{
+			// 包装函数不能绕过：co f() -> f 调 g -> g 内起 th。
+			name: "co-target-transitive-th",
+			src: `w = () {
+}
+g = () {
+    awy {
+        th w()
+    }
+}
+f = () {
+    g()
+}
+t = () {
+    awy {
+        co f()
+    }
+}
+`,
+			code: "c0thnest",
+			why:  "stall the cooperative scheduler",
+		},
+		{
+			name: "co-target-transitive-pr",
+			src: `w = () {
+}
+g = () {
+    awy {
+        pr w()
+    }
+}
+f = () {
+    g()
+}
+t = () {
+    awy {
+        co f()
+    }
+}
+`,
+			code: "c0prnest",
+			why:  "block the cooperative scheduler",
+		},
+		{
+			name: "th-target-transitive-pr",
+			src: `w = () {
+}
+g = () {
+    awy {
+        pr w()
+    }
+}
+f = () {
+    g()
+}
+t = () {
+    awy {
+        th f()
+    }
+}
+`,
+			code: "thprnest",
+			why:  "multithreaded process",
+		},
+		{
+			// 递归链环保护：仍能命中链上的违例且不死循环。
+			name: "th-target-recursive-pr",
+			src: `w = () {
+}
+g = (n i64) {
+    n > 0 -> g(n - 1)
+    awy {
+        pr w()
+    }
+}
+t = () {
+    awy {
+        th g(2)
+    }
+}
+`,
+			code: "thprnest",
+			why:  "multithreaded process",
+		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -163,6 +247,39 @@ g = () {
         co w()
         th w()
         pr w()
+    }
+}
+`,
+		},
+		{
+			// 传递闭包里出现同层或更轻的 spawn 是合法的。
+			name: "transitive-co-under-co",
+			src: `w = () {
+}
+g = () {
+    awy {
+        co w()
+    }
+}
+f = () {
+    g()
+}
+t = () {
+    awy {
+        co f()
+    }
+}
+`,
+		},
+		{
+			// 纯递归链无违例：闭包不死循环、不误报。
+			name: "recursive-clean-chain",
+			src: `g = (n i64) {
+    n > 0 -> g(n - 1)
+}
+t = () {
+    awy {
+        co g(2)
     }
 }
 `,

@@ -384,6 +384,32 @@ func (b *Builder) EmitChanRecv(optType, statusType TypeID, ch ValueID) (opt, sta
 	return opt, status
 }
 
+// EmitChanSelectRecv emits OpChanSelectRecv: like EmitChanRecv, but over an
+// arbitrary number of channel handles. It produces the ?<elem> option and a
+// status (0 = ok, 1 = all channels closed, 2 = empty).
+func (b *Builder) EmitChanSelectRecv(optType, statusType TypeID, chans []ValueID) (opt, status ValueID) {
+	iid := b.newInstID()
+	opt = b.newValueID(optType, "")
+	status = b.newValueID(statusType, "")
+	if f := b.Mod.Func(b.CurFunc); f != nil {
+		f.LocalTypes[opt] = optType
+		f.LocalTypes[status] = statusType
+	}
+	inst := &b.Mod.Insts[iid]
+	inst.ID = iid
+	inst.Op = OpChanSelectRecv
+	inst.Dst = opt
+	inst.Results = []ValueID{opt, status}
+	inst.Args = append([]ValueID(nil), chans...)
+	inst.Type = optType
+	inst.Block = b.CurBlock
+	b.stamp(inst)
+	if f := b.Mod.Func(b.CurFunc); f != nil {
+		b.Mod.Blocks[b.CurBlock].Insts = append(b.Mod.Blocks[b.CurBlock].Insts, iid)
+	}
+	return opt, status
+}
+
 // EmitMoveInto emits an OpMove that stores src into the EXISTING dst slot without
 // allocating a new value id. Used for assignment to a previously-bound variable
 // (including a result parameter): the variable keeps its stable slot (so its name

@@ -432,6 +432,9 @@ func checkUnresolvedModuleCalls(merged *parser.Program, importedModules []string
 				if x.IterRange.RangeExpr != nil {
 					checkExpr(x.IterRange.RangeExpr)
 				}
+				for _, src := range x.IterRange.ChanSources {
+					checkExpr(src)
+				}
 			}
 			if x.CountExpr != nil {
 				checkExpr(x.CountExpr)

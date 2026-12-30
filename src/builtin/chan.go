@@ -45,6 +45,30 @@ func init() {
 		ForwardFunc:  "chan-close",
 	})
 
+	// chan.send: 異步發送，通道滿時掛起當前協程，由調度器在 recv / close 時喚醒。
+	// 結果為 ?bool：ok = 已入隊、nil = 通道已關閉、err = 超時或取消。
+	BuiltinMethodList = append(BuiltinMethodList, BuiltinMethod{
+		ReceiverType: ReceiverChan,
+		MethodName:   "chan.send",
+		Params:       []parser.Type{parser.TypeI64},
+		ElemParams:   []bool{true},
+		Return:       []parser.Type{},
+		Doc:          "Async send into ?bool (suspends the coroutine when full)",
+		ForwardFunc:  "chan-send",
+	})
+
+	// chan.recv: 異步接收，結果型別由 LHS 推斷（?T）。
+	// 通道空時掛起當前協程，由調度器在 send / close 時喚醒；
+	// ok = 取到值、nil = 已關閉且排空、err = 超時或取消。
+	BuiltinMethodList = append(BuiltinMethodList, BuiltinMethod{
+		ReceiverType: ReceiverChan,
+		MethodName:   "chan.recv",
+		Params:       []parser.Type{},
+		Return:       []parser.Type{},
+		Doc:          "Async receive into ?T (suspends the coroutine when empty)",
+		ForwardFunc:  "chan-recv",
+	})
+
 	// chan.try-recv: 非阻塞接收，結果型別由 LHS 推斷（?T）。
 	// ok = 取到值、nil = 已關閉且排空、err = 空（會阻塞）或零值句柄。
 	BuiltinMethodList = append(BuiltinMethodList, BuiltinMethod{
