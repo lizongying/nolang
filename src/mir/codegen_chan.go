@@ -589,6 +589,8 @@ alloccb:
   store i32 0, i32* %f7
   %f8 = getelementptr inbounds %chancb, %chancb* %cb, i32 0, i32 8
   store i64 %bounded, i64* %f8
+  %f9 = getelementptr inbounds %chancb, %chancb* %cb, i32 0, i32 9
+  store i8* null, i8** %f9
   %has = icmp sgt i64 %capin, 0
   br i1 %has, label %alloc, label %done
 alloc:

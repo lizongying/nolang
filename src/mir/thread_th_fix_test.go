@@ -179,4 +179,12 @@ func TestChanLockIsPerChannel(t *testing.T) {
 	if strings.Contains(free, "nolang_chan_lock_acquire") {
 		t.Error("nolang_chan_free must not lock (unlock-after-free would write freed memory)")
 	}
+	// Every %chancb field read by wake_send / free must be initialised by
+	// nolang_chan_new; an uninitialised send_waiters (field 9) is poison at -O2
+	// and makes clang fold the whole caller to unreachable (SIGTRAP).
+	newcb := extractDefineIR(t, ir, "nolang_chan_new(")
+	if !strings.Contains(newcb, "getelementptr inbounds %chancb, %chancb* %cb, i32 0, i32 9") ||
+		!strings.Contains(newcb, "store i8* null, i8** %f9") {
+		t.Error("nolang_chan_new must initialise send_waiters (field 9) to null")
+	}
 }
