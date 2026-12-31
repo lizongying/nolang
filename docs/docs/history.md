@@ -6,6 +6,16 @@ sidebar_position: 2
 
 本頁面收錄 Nolang 各版本的發布紀錄，與倉庫根目錄的 `HISTORY.md` 保持一致。
 
+## v0.4.94
+
+- fix(parser): guard rewritten option assignments against capture re-lowering recursion
+- fix(parser): keep coalesce base inference local to avoid cyclic negative type cache entries
+- fix(checker): visit coalesce expressions in redundant parentheses lint
+- fix(std/number): unpack optional digit reads when writing to byte buffers
+- test(mem-safety): bind index results explicitly before comparison in nested container and slice tests
+- test(checker): exercise suspending recv-timeout through multi-channel select
+- docs(skills): add release.py status subcommand and fix review module link
+
 ## v0.4.93
 
 - feat(parser): support two-level channel dispatch and closed-channel drain in multi-channel select

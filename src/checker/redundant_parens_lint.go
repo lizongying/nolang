@@ -123,6 +123,14 @@ func ValidateRedundantParens(program *parser.Program, mainFile string) []Validat
 			walkExpr(x.Condition, cond, file)
 			walkExpr(x.Consequence, cond, file)
 			walkExpr(x.Alternative, cond, file)
+		case *parser.CoalesceExpression:
+			// `??` / `?` 與三元同綁定力（見 parser/parens.go ExprPrecedence 與
+			// fmt.formatCoalesceExpression）；缺此分支時糖形態的走訪整棵
+			// coalesce 子樹被跳過，兩側的冗餘括號漏報（lowered 形已展開成
+			// let/match，不受影響），與 rdnparen 對外契約相反。
+			cond := parenCtx{minPrec: parser.CONDITIONAL, rightOperand: true}
+			walkExpr(x.Left, cond, file)
+			walkExpr(x.Right, cond, file)
 		case *parser.CastExpression:
 			walkExpr(x.Expr, parenCtx{minPrec: parser.CONDITIONAL, rightOperand: true}, file)
 		case *parser.AssignExpression:

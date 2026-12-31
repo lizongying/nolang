@@ -98,14 +98,18 @@ test-nested-element-assign = () (ok bool) {
 
     ; x 是獨立拷貝
     x.len() == 3 -> ok = true
-    x[0] == 1 -> ok = true
-    x[1] == 2 -> ok = true
-    x[2] == 3 -> ok = true
+    xv0 = x[0] ?? 0
+    xv1 = x[1] ?? 0
+    xv2 = x[2] ?? 0
+    xv0 == 1 -> ok = true
+    xv1 == 2 -> ok = true
+    xv2 == 3 -> ok = true
 
     ; a 應不受影響
     a0 = a[0] ?? []
     a0.len() == 3 -> ok = true
-    a0[0] == 1 -> ok = true
+    a0v0 = a0[0] ?? 0
+    a0v0 == 1 -> ok = true
 }
 
 ; 測試 4：多層嵌套容器深層 clone — 重複賦值不導致 double-free
@@ -473,9 +477,12 @@ test-insert-nested-clone = () (ok bool) {
     inner = [100, 200, 300]
 
     got = outer[0] ?? []
-    got[0] == 7 -> ok = true
-    got[1] == 8 -> ok = true
-    got[2] == 9 -> ok = true
+    gotv0 = got[0] ?? 0
+    gotv1 = got[1] ?? 0
+    gotv2 = got[2] ?? 0
+    gotv0 == 7 -> ok = true
+    gotv1 == 8 -> ok = true
+    gotv2 == 9 -> ok = true
     got.len() == 3 -> ok = true
 
     ; 第二個元素獨立
@@ -484,8 +491,10 @@ test-insert-nested-clone = () (ok bool) {
     inner2 = [9, 9, 9, 9]
 
     got2 = outer[1] ?? []
-    got2[0] == 1 -> ok = true
-    got2[1] == 2 -> ok = true
+    got2v0 = got2[0] ?? 0
+    got2v1 = got2[1] ?? 0
+    got2v0 == 1 -> ok = true
+    got2v1 == 2 -> ok = true
     got2.len() == 2 -> ok = true
 }
 
@@ -508,9 +517,12 @@ test-insert-nested-str-clone = () (ok bool) {
     ]
 
     got = outer[0] ?? []
-    got[0] == 'a' -> ok = true
-    got[1] == 'b' -> ok = true
-    got[2] == 'c' -> ok = true
+    gots0 = got[0] ?? ''
+    gots1 = got[1] ?? ''
+    gots2 = got[2] ?? ''
+    gots0 == 'a' -> ok = true
+    gots1 == 'b' -> ok = true
+    gots2 == 'c' -> ok = true
     got.len() == 3 -> ok = true
 }
 

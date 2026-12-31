@@ -27,13 +27,15 @@ func TestValidateAsyncChanCallsAllowsSuspendingRecvTimeout(t *testing.T) {
 			name: "select arm recv-timeout",
 			src: `t = () {
     ch chan[i64] = with-cap(2)
+    ch2 chan[i64] = with-cap(2)
     awy {
         co {
-            i <- ch: {
+            i <- ch | ch2: {
                 ch -> {
                     v ?i64 = it.recv-timeout(10)
                     _ = v
                 }
+                ch2 -> _
                 ->
             }
         }

@@ -7,6 +7,11 @@ project or user is hardcoded; `--repo` overrides the detection.
 
 Subcommands
 -----------
+status   Read-only snapshot of the repo: branch, origin, HEAD, ahead/behind
+         vs the upstream (computed from local refs; --fetch refreshes first),
+         last tag, dirty working tree and recent commits. One fixed command
+         instead of ad-hoc `git status && git rev-parse ...` chains. No
+         network unless --fetch is passed.
 plan     Resolve the version to release, list commits since the last tag and
          print the exact commands to run. Never mutates the repo.
          First checks whether the highest local tag has a *published* release
@@ -34,6 +39,7 @@ sync-docs
 
 Usage
 -----
+    release.py status [--repo DIR] [--fetch] [--commits N]
     release.py plan  [--repo DIR] [--version v0.2.33] [--no-release-check]
     release.py apply --version v0.2.33 --body-file /tmp/notes.md [--repo DIR]
     release.py tag   [--repo DIR] [--version v0.2.33] [--force]
@@ -63,6 +69,8 @@ HEADER_RE = re.compile(r"^## ")
 HISTORY_FILE = "HISTORY.md"
 # First release of a repo that has no vX.Y.Z tag yet (instead of refusing).
 INITIAL_VERSION = "v0.1.0"
+# `status --fetch` must never hang forever (offline / awaiting key approval).
+FETCH_TIMEOUT_SECONDS = 120
 # Docs history mirrors: CN root docs + English i18n. Each target keeps its own
 # locale frontmatter / title / intro prefix; the `## vX.Y.Z` bullet bodies are
 # identical (English conventional-commit lines) across locales.
@@ -431,6 +439,88 @@ def _sync_docs_file(repo: str, version: str, body: str) -> None:
         print(f"{'updated' if existed else 'prepended'} {version} in {path}")
 
 
+def cmd_status(args: argparse.Namespace) -> int:
+    """Print a compact repo snapshot (read-only; network only with --fetch).
+
+    This is the fixed pre-flight probe: branch, origin, HEAD, ahead/behind vs
+    the upstream, last tag, dirty working tree and the last N commits. It
+    replaces ad-hoc `git status && git rev-parse && git fetch && ...` chains
+    that agents otherwise compose from scratch on every run.
+    """
+    repo = args.repo
+
+    def say(label: str, value: str) -> None:
+        print(f"{label + ':':<15}{value}")
+
+    def git(*argv: str) -> subprocess.CompletedProcess:
+        return subprocess.run(
+            ["git", *argv], cwd=repo, capture_output=True, text=True)
+
+    branch = run(repo, "rev-parse", "--abbrev-ref", "HEAD")
+    say("repo", repo)
+    say("branch", branch)
+    say("origin", remote_url(repo) or "(none)")
+
+    head = git("log", "-1", "--format=%h %s")
+    say("head", head.stdout.strip() if head.returncode == 0 else "(unborn)")
+
+    if args.fetch:
+        try:
+            fetched = subprocess.run(
+                ["git", "fetch", "origin"], cwd=repo,
+                capture_output=True, text=True, timeout=FETCH_TIMEOUT_SECONDS)
+        except subprocess.TimeoutExpired:
+            say("fetch", f"TIMED OUT after {FETCH_TIMEOUT_SECONDS}s; "
+                         "sync below may be stale")
+        else:
+            if fetched.returncode == 0:
+                say("fetch", "ok (origin refs refreshed)")
+            else:
+                err = (fetched.stderr or fetched.stdout).strip().splitlines()
+                detail = err[-1] if err else f"rc={fetched.returncode}"
+                say("fetch", f"FAILED ({detail}); sync below may be stale")
+
+    up = git("rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}")
+    ref = up.stdout.strip() if up.returncode == 0 else ""
+    if not ref and branch != "HEAD":
+        cand = f"origin/{branch}"
+        if git("rev-parse", "--verify", "--quiet", cand).returncode == 0:
+            ref = cand
+    if ref:
+        counts = git("rev-list", "--left-right", "--count", f"{ref}...HEAD")
+        if counts.returncode == 0:
+            behind, ahead = counts.stdout.split()
+            stale = "" if args.fetch else "  (local refs; --fetch to refresh)"
+            say("sync", f"{ahead} ahead, {behind} behind {ref}{stale}")
+        else:
+            say("sync", f"cannot compare with {ref}")
+    else:
+        hint = "" if args.fetch else " (run --fetch to refresh remote refs)"
+        say("sync", f"no upstream/remote ref known{hint}")
+
+    desc = git("describe", "--tags", "--abbrev=0")
+    say("last tag", desc.stdout.strip() if desc.returncode == 0 else "(none)")
+
+    dirty = dirty_files(repo)
+    if dirty:
+        say("working tree", f"{len(dirty)} uncommitted change(s)")
+        for line in dirty[:50]:
+            print(f"  {line}")
+        if len(dirty) > 50:
+            print(f"  ... {len(dirty) - 50} more")
+    else:
+        say("working tree", "clean")
+
+    n = max(args.commits, 0)
+    if n:
+        log = git("log", f"-{n}", "--oneline")
+        lines = log.stdout.strip().splitlines() if log.returncode == 0 else []
+        print(f"log (last {len(lines)}):")
+        for line in lines:
+            print(f"  {line}")
+    return 0
+
+
 def cmd_plan(args: argparse.Namespace) -> int:
     repo = args.repo
 
@@ -757,6 +847,24 @@ def main() -> int:
         help="repo root; defaults to the git toplevel of the current directory",
     )
     sub = ap.add_subparsers(dest="cmd", required=True)
+
+    p = sub.add_parser(
+        "status",
+        help="read-only repo snapshot: branch, sync, last tag, dirty tree, log",
+    )
+    p.add_argument(
+        "--fetch",
+        action="store_true",
+        help="run `git fetch origin` first so ahead/behind uses fresh refs "
+             "(network; an SSH origin may trigger key-access approval)",
+    )
+    p.add_argument(
+        "--commits",
+        type=int,
+        default=5,
+        help="how many recent commits to list (default 5; 0 to skip)",
+    )
+    p.set_defaults(func=cmd_status)
 
     p = sub.add_parser("plan", help="read-only release plan")
     p.add_argument(

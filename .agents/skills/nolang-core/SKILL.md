@@ -62,15 +62,15 @@ Nolang 是**无 GC、内存安全、语法极简**的系统语言：deferred mov
 | `verify` → [`m40-verify.md`](modules/m40-verify.md) | `true` 常驻 | `vet`、`验收`、`ERROR` | requires `build` | 146 行 |
 | `syntax` → [`m10-syntax.md`](modules/m10-syntax.md) | `auto` 按需 | `.no`、`语法`、`syntax`、`parser`、`fmt`、`类型` …（12 项） | — | 82 行 |
 | `std` → [`m20-std.md`](modules/m20-std.md) | `auto` 按需 | `std/`、`标准库`、`API`、`函数签名`、`模块` | — | 167 行 |
-| `cli` → [`m93-cli.md`](modules/m93-cli.md) | `false` 点名 | `no build`、`no run`、`no test`、`no install`、`workspace`、`package.noml` …（7 项） | requires `build` | 379 行 |
+| `cli` → [`m93-cli.md`](modules/m93-cli.md) | `false` 点名 | `no build`、`no run`、`no test`、`no install`、`workspace`、`package.noml` …（7 项） | requires `build` | 404 行 |
 | `debug` → [`m50-debug.md`](modules/m50-debug.md) | `false` 点名 | `bug`、`调试`、`debug`、`复现`、`诊断`、`LSP` …（7 项） | requires `build` + `verify` | 461 行 |
 | `builtin` → [`m70-builtin.md`](modules/m70-builtin.md) | `false` 点名 | `builtin`、`内建`、`src/builtin` | requires `std` | 312 行 |
 | `path-resolution` → [`m80-path-resolution.md`](modules/m80-path-resolution.md) | `false` 点名 | `path`、`embed`、`缓存键`、`tokenCache`、`stale` | — | 103 行 |
 | `selfhost-perf` → [`m90-selfhost-perf.md`](modules/m90-selfhost-perf.md) | `false` 点名 | `性能`、`perf`、`O(N²)`、`自举`、`compiler/src` | requires `syntax` | 126 行 |
 | `docs-i18n` → [`m91-docs-i18n.md`](modules/m91-docs-i18n.md) | `false` 点名 | `i18n`、`英文文档`、`翻译`、`docs/i18n` | — | 142 行 |
-| `release` → [`m92-release.md`](modules/m92-release.md) | `false` 点名 | `发版`、`release`、`publish`、`tag`、`HISTORY.md` | requires `build` + `verify`；**执行前必须用户确认**；冲突时以 `redlines.git` 优先 | 231 行 |
-| `nohub` → [`m94-nohub.md`](modules/m94-nohub.md) | `false` 点名 | `nohub`、`收录`、`公开到 nohub`、`repos 清单`、`publish-to-nohub` | **执行前必须用户确认**；冲突时以 `redlines.git` 优先 | 84 行 |
-| `review` → [`m95-review.md`](modules/m95-review.md) | `auto` 按需 | `审查`、`review`、`检查代码`、`看看有没有问题`、`代码风格`、`规范检查` | — | 87 行 |
+| `release` → [`m92-release.md`](modules/m92-release.md) | `false` 点名 | `发版`、`release`、`publish`、`tag`、`HISTORY.md` | requires `build` + `verify`；**执行前必须用户确认**；冲突时以 `redlines.git` 优先 | 262 行 |
+| `nohub` → [`m94-nohub.md`](modules/m94-nohub.md) | `false` 点名 | `nohub`、`收录`、`公开到 nohub`、`repos 清单`、`publish-to-nohub` | **执行前必须用户确认**；冲突时以 `redlines.git` 优先 | 109 行 |
+| `review` → [`m95-review.md`](modules/m95-review.md) | `auto` 按需 | `审查`、`review`、`检查代码`、`看看有没有问题`、`代码风格`、`规范检查` | — | 539 行 |
 | `memory` → [`m60-memory.md`](modules/m60-memory.md) | `false` ⚠️ 隔离 | `free`、`double-free`、`泄漏`、`所有权`、`move`、`clone` …（7 项） | requires `syntax`；加载必须先打失效横幅 | 891 行 |
 
 子视图（父模块命中后，再按 trigger 挑一档，**不要整目录读**）：
@@ -78,12 +78,12 @@ Nolang 是**无 GC、内存安全、语法极简**的系统语言：deferred mov
 | 子视图 | 触发 | 篇幅 |
 |---|---|---|
 | [`10-data-types.md`](modules/syntax/10-data-types.md) | `类型`、`变量`、`命名`、`代码风格`、`格式化`、`str`、`字符串`、`转换` | 895 行 |
-| [`20-functions-control.md`](modules/syntax/20-functions-control.md) | `函数`、`fn`、`循环`、`for`、`while`、`return`、`多赋值` | 684 行 |
+| [`20-functions-control.md`](modules/syntax/20-functions-control.md) | `函数`、`fn`、`循环`、`for`、`while`、`return`、`多赋值` | 741 行 |
 | [`30-match-branch.md`](modules/syntax/30-match-branch.md) | `match`、`it`、`option`、`解包`、`if`、`else` | 502 行 |
-| [`40-structs-enums.md`](modules/syntax/40-structs-enums.md) | `struct`、`enum`、`接口`、`interface`、`泛型`、`slice`、`索引`、`方法` | 822 行 |
-| [`50-modules-imports.md`](modules/syntax/50-modules-imports.md) | `import`、`use`、`模块`、`package.noml`、`导出`、`export` | 525 行 |
-| [`60-annotations-ffi.md`](modules/syntax/60-annotations-ffi.md) | `#{`、`注解`、`FFI`、`#{c}`、`overflow`、`embed`、`运算符` | 461 行 |
-| [`70-runtime-async.md`](modules/syntax/70-runtime-async.md) | `async`、`awy`、匿名 `co`、`协程`、`并发`、`JS`、`wasm`、`browser`（具名 `co` 已禁，结果走通道） | — |
+| [`40-structs-enums.md`](modules/syntax/40-structs-enums.md) | `struct`、`enum`、`接口`、`interface`、`泛型`、`slice`、`索引`、`方法` | 887 行 |
+| [`50-modules-imports.md`](modules/syntax/50-modules-imports.md) | `import`、`use`、`模块`、`package.noml`、`导出`、`export` | 548 行 |
+| [`60-annotations-ffi.md`](modules/syntax/60-annotations-ffi.md) | `#{`、`注解`、`FFI`、`#{c}`、`overflow`、`embed`、`运算符` | 476 行 |
+| [`70-runtime-async.md`](modules/syntax/70-runtime-async.md) | `async`、`co`、`协程`、`并发`、`JS`、`wasm`、`browser` | 340 行 |
 | [`10-base.md`](modules/std/10-base.md) | `types`、`option`、`布局` | 52 行 |
 | [`20-core.md`](modules/std/20-core.md) | `fmt`、`math`、`str`、`number`、`num`、`int`、`float`、`byte` | 338 行 |
 | [`30-os-io.md`](modules/std/30-os-io.md) | `os`、`fs`、`file`、`env`、`args`、`path`、`bufio`、`io` | 483 行 |
@@ -93,7 +93,7 @@ Nolang 是**无 GC、内存安全、语法极简**的系统语言：deferred mov
 | [`70-db-encode.md`](modules/std/70-db-encode.md) | `database`、`sql`、`hex`、`base64`、`csv`、`pem`、`tar`、`zip` | 232 行 |
 | [`80-crypto.md`](modules/std/80-crypto.md) | `crypto`、`aes`、`rsa`、`sha`、`md5`、`hmac`、`rand`、`hash` | 326 行 |
 | [`85-exchange.md`](modules/std/85-exchange.md) | `json`、`toml`、`yaml`、`dom`、`xml` | 358 行 |
-| [`90-misc.md`](modules/std/90-misc.md) | `unicode`、`uuid`、`bigint`、`err`、`async`、`magic` | 201 行 |
+| [`90-misc.md`](modules/std/90-misc.md) | `unicode`、`uuid`、`bigint`、`err`、`async`、`magic` | 212 行 |
 
 预算：单次加载正文上限 **1200 行**；超限时先只读路由，正文按需追加。
 <!-- END:switch-table -->

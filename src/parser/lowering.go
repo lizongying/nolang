@@ -1154,6 +1154,11 @@ type lowerer struct {
 	curFuncDef  *FunctionDefinition // current function definition, for result param lookup
 	optTmpSeq   int                 // 單調計數器：為 compound `?=` 的 __opt_N 暫存變數產生全函式唯一名
 	capTmpSeq   int                 // 單調計數器：為捕獲賦值的 __cap_N 暫存變數產生全函式唯一名
+	// captureRewritten 記錄 buildCaptureChain 產本的「最終賦值」語句指標。
+	// AST 軌就地改寫後 walker 會繼續走訪取代節點；若不標記，最內層的
+	// `name = __cap_N <op> rhs` 仍含 option 運算元，會被 maybeCaptureOptionAssign
+	// 再次判定為可捕獲而無限外擴（HIR 軌不改寫 AST，故只在 AST 軌出現）。
+	captureRewritten map[*LetStatement]bool
 	// declaredLocals 記錄「本函式內已經出現過的 LetStatement 目標名」，按 walk
 	// 順序累積。用途有二：
 	//  1. 判斷捕獲目標是否為首次宣告 —— 只有首次宣告才需要補 `a ?T = nil`
@@ -3305,6 +3310,9 @@ func (l *lowerer) maybeCaptureOptionAssign(stmt interface{}, byOptionArith bool)
 	if !ok || ls == nil || ls.Name == nil || ls.Value == nil {
 		return nil
 	}
+	if l.captureRewritten[ls] {
+		return nil
+	}
 	// coalesce 糖（`??` / `?`）合成 `__co_N = <left>` 承载索引 / 算术的
 	// option 结果；它必须进入捕获 pass，否则主模块读取导入模块全局数组时
 	// `DVA-FRAMES[0] ?? 0` 的 `__co_N` 会保留裸 option 值，后续 match 恒走
@@ -3597,7 +3605,7 @@ func (l *lowerer) maybeCaptureOptionAssign(stmt interface{}, byOptionArith bool)
 func (l *lowerer) buildCaptureChain(ls *LetStatement, inner string, nodes []captureNode, wasDeclared bool, rewritten Expression) Statement {
 	tok := ls.Token
 	// 由最內層節點往外建巢狀 match；最內層 body 即最終賦值。
-	body := Statement(&LetStatement{
+	bodyLS := &LetStatement{
 		Token:       tok,
 		Name:        ls.Name,
 		Value:       rewritten,
@@ -3611,7 +3619,12 @@ func (l *lowerer) buildCaptureChain(ls *LetStatement, inner string, nodes []capt
 		// option 並沿資料流污染後續計算（sha512 調度 w29 首個真溢出即觸發，
 		// 2026-10-30 crypto 回歸根因）。
 		OverflowMode: ls.OverflowMode,
-	})
+	}
+	if l.captureRewritten == nil {
+		l.captureRewritten = map[*LetStatement]bool{}
+	}
+	l.captureRewritten[bodyLS] = true
+	body := Statement(bodyLS)
 	for i := len(nodes) - 1; i >= 0; i-- {
 		n := nodes[i]
 		capIdent := &Identifier{Token: tok, Value: n.name}
@@ -5122,7 +5135,16 @@ func (p *Parser) computeAstLocalVarType(funcName, varName string) string {
 			// 後續 `base + i ?? 0` 的 coalesce 推不出 `?T`，合成 `__co_N` 沒
 			// 登記型別 ⇒ 下游當裸 i64 發碼 ⇒ `??` 恆走兜底 0
 			// （src/std/archive/tar.no base.write-octal 八進制編碼）。
-			if t, ok := p.coalesceSignedIntBase(funcName, v); ok {
+			//
+			// 運算元查詢用 coalesceSignedIntBaseLocal（只讀 local `types` 與
+			// 語義副表，不回問 astLocalVarType）：computeAstLocalVarType 會為
+			// 一個變數掃完整個作用域的 let，若 Infix 分支遞迴回問
+			// astLocalVarType，`digits`→`target`→`dlen`→`digits.len-bytes()`
+			// 這類跨 let 鏈會成環，被在途守衛截斷成「查無」後又被結果快取
+			// 永久記住（std/fmt.no 的 dlen / target 如此丟型，連帶
+			// `body-len = dlen + prefix-len` 的 ?i64 在 fresh 路徑消失，與
+			// blob 重建分叉）。
+			if t, ok := p.coalesceSignedIntBaseLocal(funcName, v, types); ok {
 				if isOptionArithOperator(v.Operator) {
 					types[name] = "?" + t
 				} else {

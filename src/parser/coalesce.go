@@ -622,6 +622,77 @@ func (p *Parser) coalesceSignedIntBase(funcName string, e Expression) (string, b
 	return "", false
 }
 
+// coalesceSignedIntBaseLocal 與 coalesceSignedIntBase 同口徑，差別只在識別符
+// 查詢：只讀呼叫端已建的區域 `types` 與語義副表，**不回問 astLocalVarType**。
+//
+// 供 computeAstLocalVarType 的 InfixExpression 分支使用：該函式為解一個變數型別
+// 會掃描整個作用域的 let，若每個算術 let 都經 coalesceSignedIntBase 遞迴回問
+// astLocalVarType，會形成跨 let 的環（std/fmt.no：digits → target → dlen →
+// `digits.len-bytes()` → digits）。在途守衛截斷回空後，空結果被 astVarTypeCache
+// 永久記成負快取，later 正常上下文重算也拿不到型別，fresh parse 與 blob 重建
+// （新 Parser、無此負快取）因此分叉。
+func (p *Parser) coalesceSignedIntBaseLocal(funcName string, e Expression, types map[string]string) (string, bool) {
+	switch x := e.(type) {
+	case *IntegerLiteral:
+		return "i64", true
+	case *GroupedExpression:
+		return p.coalesceSignedIntBaseLocal(funcName, x.Expression, types)
+	case *Identifier:
+		t := ""
+		if tt, ok := types[x.Value]; ok && tt != "" {
+			t = tt
+		}
+		if t == "" {
+			if tt, ok := p.funcVarType(funcName, x.Value); ok {
+				t = tt
+			}
+		}
+		return lowerSignedIntName(ty.StripOptionRaw(t))
+	case *InfixExpression:
+		if isBitwiseOperator(x.Operator) {
+			return p.coalesceSignedIntBaseLocal(funcName, x.Left, types)
+		}
+		if !isOptionArithOperator(x.Operator) {
+			return "", false
+		}
+		lt, ok1 := p.coalesceSignedIntBaseLocal(funcName, x.Left, types)
+		rt, ok2 := p.coalesceSignedIntBaseLocal(funcName, x.Right, types)
+		if !ok1 || !ok2 {
+			lookup := func(name string) (string, string) {
+				semType := ""
+				if p.sem != nil {
+					if t, has := p.sem.FuncVarType(funcName, name); has {
+						semType = t
+					}
+				}
+				return semType, types[name]
+			}
+			if ok1 && !ok2 && unsignedNarrowIntOperandWith(x.Right, lookup) {
+				rt, ok2 = lt, true
+			} else if ok2 && !ok1 && unsignedNarrowIntOperandWith(x.Left, lookup) {
+				lt, ok1 = rt, true
+			}
+		}
+		if !ok1 || !ok2 {
+			return "", false
+		}
+		if len(rt) > len(lt) {
+			return rt, true
+		}
+		return lt, true
+	case *CallExpression:
+		rt := p.returnTypeFromCallExpr(x)
+		if rt == "" {
+			rt = builtinFreeCallType(x)
+		}
+		return lowerSignedIntName(ty.StripOptionRaw(rt))
+	case *DotExpression:
+		ft := p.astFieldAccessType(funcName, x)
+		return lowerSignedIntName(ty.StripOptionRaw(ft))
+	}
+	return "", false
+}
+
 // builtinFreeCallType 回報常見自由呼叫內建（`len(x)` / `cap(x)`）的靜態回傳
 // 型別。parser 不能 import builtin（會成環），這些名字也不在使用者可見簽名表裡，
 // 但回傳型別是語言固定的 i64。只服務推斷鏈，不做型別檢查。

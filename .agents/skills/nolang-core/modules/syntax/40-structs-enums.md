@@ -715,7 +715,7 @@ t = x ?? 0
    把错误处理策略放在使用处，审查时一眼可辨。
 
 只有「多处复用、函数名与注释明确表达默认值语义」的真实公共业务规则才允许保留吞错 helper；
-单次索引读写与单次 option 解包一律内联。审查细则见 [`m95-review.md`](../../m95-review.md)。
+单次索引读写与单次 option 解包一律内联。审查细则见 [`m95-review.md`](../m95-review.md)。
 
 ### Standard Library Struct Pattern
 

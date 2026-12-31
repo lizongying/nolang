@@ -6,6 +6,16 @@ sidebar_position: 2
 
 This page collects Nolang release records for each version, kept consistent with the root `HISTORY.md`.
 
+## v0.4.94
+
+- fix(parser): guard rewritten option assignments against capture re-lowering recursion
+- fix(parser): keep coalesce base inference local to avoid cyclic negative type cache entries
+- fix(checker): visit coalesce expressions in redundant parentheses lint
+- fix(std/number): unpack optional digit reads when writing to byte buffers
+- test(mem-safety): bind index results explicitly before comparison in nested container and slice tests
+- test(checker): exercise suspending recv-timeout through multi-channel select
+- docs(skills): add release.py status subcommand and fix review module link
+
 ## v0.4.93
 
 - feat(parser): support two-level channel dispatch and closed-channel drain in multi-channel select

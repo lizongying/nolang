@@ -520,7 +520,7 @@ f64.to-str = () (out str) {
                 -> _
             }
         }
-        ob[pos] = n-str[0]
+        ob[pos] = n-str[0] ?? 0
         {
             pos ?= pos + 1
         }: {
@@ -539,7 +539,7 @@ f64.to-str = () (out str) {
             }
             j = 1
             (j < sk) {
-                ob[pos] = n-str[j]
+                ob[pos] = n-str[j] ?? 0
                 {
                     pos ?= pos + 1
                 }: {
@@ -655,7 +655,7 @@ f64.to-str = () (out str) {
             {
 
                 ; best-k < 0 時 n-str 只有 k 位，整數部分剩下的位數是已削去的尾隨零。
-                i < k -> ob[pos] = n-str[i]
+                i < k -> ob[pos] = n-str[i] ?? 0
 
                 -> ob[pos] = 48
             }
@@ -685,7 +685,7 @@ f64.to-str = () (out str) {
             }
             j = int-digits
             (j < k) {
-                ob[pos] = n-str[j]
+                ob[pos] = n-str[j] ?? 0
                 {
                     pos ?= pos + 1
                 }: {
@@ -771,7 +771,7 @@ f64.to-str = () (out str) {
     }
     i = 0
     (i < k) {
-        ob[pos] = n-str[i]
+        ob[pos] = n-str[i] ?? 0
         {
             pos ?= pos + 1
         }: {
@@ -1095,7 +1095,7 @@ f32.to-str = () (out str) {
         i = 0
         (i < int-digits) {
             {
-                i < k -> ob[pos] = n-str[i]
+                i < k -> ob[pos] = n-str[i] ?? 0
 
                 -> ob[pos] = 48
             }
@@ -1125,7 +1125,7 @@ f32.to-str = () (out str) {
             }
             j = int-digits
             (j < k) {
-                ob[pos] = n-str[j]
+                ob[pos] = n-str[j] ?? 0
                 {
                     pos ?= pos + 1
                 }: {
@@ -1208,7 +1208,7 @@ f32.to-str = () (out str) {
     }
     i = 0
     (i < k) {
-        ob[pos] = n-str[i]
+        ob[pos] = n-str[i] ?? 0
         {
             pos ?= pos + 1
         }: {

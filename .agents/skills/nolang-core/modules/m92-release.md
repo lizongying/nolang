@@ -30,6 +30,18 @@
 
 ### 0. 前置检查：分清「本次发版的改动」与「并发 session 的在飞改动」
 
+先跑固定探针（一条命令，只读、默认不联网）：
+
+```bash
+python3 <skill-dir>/scripts/release.py status
+```
+
+输出 `repo / branch / origin / head / sync / last tag / working tree / log` 各一行。
+`sync` 是相对上游（无 upstream 时退回 `origin/<branch>`）的 ahead/behind，默认用本地远端引用；
+加 `--fetch` 会先 `git fetch origin` 刷新（SSH 远端可能触发读私钥审批），`--commits N` 调最近提交条数
+（默认 5，`0` 跳过）。仓库现状一律以它为准，**不要临场拼** `git status && git rev-parse ... &&
+git fetch ...` 之类的命令串。
+
 `plan` 会跑 `git status --porcelain`，脏工作树**不中断**流程。但这仓库经常有多个 session
 同时改同一棵树，所以**禁止 `git add -A`**：它会把别人的在飞改动一起卷进发布提交。
 发布提交只应包含 `HISTORY.md`、文档站历史镜像，以及用户**逐项确认过**的待发布改动。
@@ -247,4 +259,4 @@ nohub 侧 `.github/workflows/release-dispatch.yml` 接收后，会把
 ## 参考
 
 - `references/release-pipeline.md` —— CI 细节、`history.sh` 行为、回滚 tag 的方法
-- `scripts/release.py` —— `plan` / `apply` / `verify` / `body` / `tag` / `sync-docs` 子命令；`plan`、`verify`、`body` 只读（`body` 输出某版本的 HISTORY.md 段落，用作 `git commit -F` 的提交信息）
+- `scripts/release.py` —— `status` / `plan` / `apply` / `verify` / `body` / `tag` / `sync-docs` 子命令；`status`、`plan`、`verify`、`body` 只读（`status` 是仓库现状速览，`body` 输出某版本的 HISTORY.md 段落，用作 `git commit -F` 的提交信息）
