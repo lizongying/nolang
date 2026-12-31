@@ -50,18 +50,10 @@ deque {
 ; [slot](#deque.deque.slot)
 deque.slot = (i i64) (r i64) {
     c = .cap
-    m = i % c: {
-        ok -> it
-
-        -> 0
-    }
+    m = i % c ?? 0
 
     #{overflow=wrap}
-    r = (m + c) % c: {
-        ok -> it
-
-        -> 0
-    }
+    r = (m + c) % c ?? 0
 }
 
 ; 從前端推入元素
@@ -76,11 +68,7 @@ deque.push-front = (val i64) (self) {
     n >= .cap -> return
 
     #{overflow=wrap}
-    new-head = .head - 1: {
-        ok -> it
-
-        ->
-    }
+    new-head = .head - 1 ?? 0
     idx = .slot(new-head)
 
     {
@@ -167,11 +155,7 @@ deque.pop-back = () (self, val ?i64) {
     }
 
     #{overflow=wrap}
-    new-tail = .tail - 1: {
-        ok -> it
-
-        ->
-    }
+    new-tail = .tail - 1 ?? 0
     idx = .slot(new-tail)
     val = .buf[idx]: {
         ok -> it
@@ -236,11 +220,7 @@ deque.peek-back = () (val ?i64) {
 deque.size = () (sz i64) {
 
     #{overflow=wrap}
-    sz = .tail - .head: {
-        ok -> it
-
-        ->
-    }
+    sz = .tail - .head ?? 0
 }
 
 ; 判斷雙端佇列是否為空

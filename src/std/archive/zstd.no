@@ -326,8 +326,7 @@ bits-for-count = (count i64) (n i64) {
         r-count = r-count >> 1
 
         #{overflow=wrap}
-        nt = n + 1
-        n = nt ?? n
+        n = n + 1 ?? n
     }
 }
 
@@ -1000,11 +999,7 @@ zs-frame.decode-compressed-block = (block-size i64) (self, ok bool) {
         }
 
         #{overflow=wrap}
-        br.pos = br.pos + lit-size: {
-            ok -> it
-
-            ->
-        }
+        br.pos = br.pos + lit-size ?? 0
 
         ; 讀取 Sequences_Section
         ; 簡化處理：如果沒有序列，直接輸出 literals
@@ -1013,11 +1008,7 @@ zs-frame.decode-compressed-block = (block-size i64) (self, ok bool) {
                 .out.push(b)
             }
             ok = true
-            block-end: {
-                ok -> .pos = it
-
-                -> _
-            }
+            .pos = block-end ?? .pos
             return
         }
 
@@ -1031,21 +1022,13 @@ zs-frame.decode-compressed-block = (block-size i64) (self, ok bool) {
             .out.push(b1)
         }
         ok = true
-        block-end: {
-            ok -> .pos = it
-
-            -> _
-        }
+        .pos = block-end ?? .pos
         return
     }
 
     ; 其他 literals 類型（RLE, Compressed, Tree）
     ; 簡化處理：跳過
-    block-end: {
-        ok -> .pos = it
-
-        -> _
-    }
+    .pos = block-end ?? .pos
     ok = true
 }
 

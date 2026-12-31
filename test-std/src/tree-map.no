@@ -167,8 +167,7 @@ i64-of = (v ?i64) (out i64) {
 half-of = (v i64) (out i64) {
 
     #{overflow=wrap}
-    d = v / 2
-    out = d ?? 0
+    out = v / 2 ?? 0
 }
 
 ; 左重三節點樹：root=0(20)，左子 1(10)，1 的左子 2(5)；高度 3/2/1

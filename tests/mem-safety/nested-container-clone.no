@@ -94,11 +94,7 @@ test-nested-element-assign = () (ok bool) {
     a.push(make-vec3(1, 2, 3))
     a.push(make-vec3(4, 5, 6))
 
-    x = a[0]: {
-        ok -> it
-
-        -> []
-    }
+    x = a[0] ?? []
 
     ; x 是獨立拷貝
     x.len() == 3 -> ok = true
@@ -107,11 +103,7 @@ test-nested-element-assign = () (ok bool) {
     x[2] == 3 -> ok = true
 
     ; a 應不受影響
-    a0 = a[0]: {
-        ok -> it
-
-        -> []
-    }
+    a0 = a[0] ?? []
     a0.len() == 3 -> ok = true
     a0[0] == 1 -> ok = true
 }
@@ -407,16 +399,8 @@ test-struct-nested-vec-clone = () (ok bool) {
     m2.rows.len() == 2 -> ok = true
 
     ; 修改 m2 的嵌套容器不影響 m1
-    r0 = m2.rows[0]: {
-        ok -> it
-
-        -> []
-    }
-    m1r0 = m1.rows[0]: {
-        ok -> it
-
-        -> []
-    }
+    r0 = m2.rows[0] ?? []
+    m1r0 = m1.rows[0] ?? []
     {
         head ?= r0[0]
         tail ?= r0[1]
@@ -488,11 +472,7 @@ test-insert-nested-clone = () (ok bool) {
     ; 若 insert 共享緩衝區（修復前），outer[0] 會懸垂，讀回垃圾甚至崩潰。
     inner = [100, 200, 300]
 
-    got = outer[0]: {
-        ok -> it
-
-        -> []
-    }
+    got = outer[0] ?? []
     got[0] == 7 -> ok = true
     got[1] == 8 -> ok = true
     got[2] == 9 -> ok = true
@@ -503,11 +483,7 @@ test-insert-nested-clone = () (ok bool) {
     outer.insert(1, inner2)
     inner2 = [9, 9, 9, 9]
 
-    got2 = outer[1]: {
-        ok -> it
-
-        -> []
-    }
+    got2 = outer[1] ?? []
     got2[0] == 1 -> ok = true
     got2[1] == 2 -> ok = true
     got2.len() == 2 -> ok = true
@@ -531,11 +507,7 @@ test-insert-nested-str-clone = () (ok bool) {
         'z',
     ]
 
-    got = outer[0]: {
-        ok -> it
-
-        -> []
-    }
+    got = outer[0] ?? []
     got[0] == 'a' -> ok = true
     got[1] == 'b' -> ok = true
     got[2] == 'c' -> ok = true

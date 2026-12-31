@@ -419,10 +419,9 @@ tables.find = (name str, value str) (idx i64) {
                         }
                         v-matched == 1 -> {
 
-                            ; D1：i 是迴圈迭代變數，`i + 1` 恒為 ?i64；兩段式解包。
+                            ; D1：i 是迴圈迭代變數，`i + 1` 恒為 ?i64；用 `??` 解包。
                             #{overflow=wrap}
-                            idx-v = i + 1
-                            idx = idx-v ?? idx
+                            idx = i + 1 ?? idx
                             return
                         }
                     }
@@ -461,14 +460,9 @@ tables.find = (name str, value str) (idx i64) {
                         }
                         v-matched == 1 -> {
 
-                            ; D1：i 是迴圈迭代變數，算術恒為 ?i64；兩段式解包。
+                            ; D1：i 是迴圈迭代變數，算術恒為 ?i64；用 `??` 解包。
                             #{overflow=wrap}
-                            idx-v = HPACK-STATIC-COUNT + i + 1
-                            idx = idx-v: {
-                                ok -> it
-
-                                -> idx
-                            }
+                            idx = HPACK-STATIC-COUNT + i + 1 ?? idx
                             return
                         }
                     }
@@ -504,10 +498,9 @@ tables.find-name = (name str) (idx i64) {
                 }
                 matched == 1 -> {
 
-                    ; D1：i 是迴圈迭代變數，`i + 1` 恒為 ?i64；兩段式解包。
+                    ; D1：i 是迴圈迭代變數，`i + 1` 恒為 ?i64；用 `??` 解包。
                     #{overflow=wrap}
-                    idx-v = i + 1
-                    idx = idx-v ?? idx
+                    idx = i + 1 ?? idx
                     return
                 }
             }
@@ -531,14 +524,9 @@ tables.find-name = (name str) (idx i64) {
                 }
                 matched == 1 -> {
 
-                    ; D1：i 是迴圈迭代變數，算術恒為 ?i64；兩段式解包。
+                    ; D1：i 是迴圈迭代變數，算術恒為 ?i64；用 `??` 解包。
                     #{overflow=wrap}
-                    idx-v = HPACK-STATIC-COUNT + i + 1
-                    idx = idx-v: {
-                        ok -> it
-
-                        -> idx
-                    }
+                    idx = HPACK-STATIC-COUNT + i + 1 ?? idx
                     return
                 }
             }
@@ -690,8 +678,7 @@ encode-int = (val i64, prefix-bits i64, prefix-byte i64) (out str) {
         r-val = r-val >> 7
     }
     ob[i] = r-val
-    out-opt = ob.to-str()
-    out = out-opt ?? ''
+    out = ob.to-str() ?? ''
 }
 
 ; 從 data 的 pos 位置解碼變長整數
@@ -937,8 +924,7 @@ tables.encode-header = (name str, value str) (self, out str) {
 
     ; 加入動態表
     .dyn-add(name, value)
-    out-opt = out-b.slice(0, out-n + val-out.len-bytes()).to-str()
-    out = out-opt ?? ''
+    out = out-b.slice(0, out-n + val-out.len-bytes()).to-str() ?? ''
 }
 
 ; 解碼標頭塊

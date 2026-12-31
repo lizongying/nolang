@@ -88,11 +88,7 @@ entry-key = (e entry) (s str) {
     ; 這裡不能用 place-match —— 它對 str 是「碼點」閘門，非 ASCII 名稱會被截斷）。
     sb []byte = with-len-cap(e.key-len, e.key-len)
     i <- [0..e.key-len): {
-        sb[i] = e.key[i]: {
-            ok -> it
-
-            -> 0
-        }
+        sb[i] = e.key[i] ?? 0
     }
     s = sb.to-str() ?? ''
 }
@@ -107,11 +103,7 @@ entry-value = (e entry) (s str) {
     ; 這裡不能用 place-match —— 它對 str 是「碼點」閘門，非 ASCII 名稱會被截斷）。
     sb []byte = with-len-cap(e.value-len, e.value-len)
     i <- [0..e.value-len): {
-        sb[i] = e.value[i]: {
-            ok -> it
-
-            -> 0
-        }
+        sb[i] = e.value[i] ?? 0
     }
     s = sb.to-str() ?? ''
 }
@@ -163,11 +155,7 @@ table-name = (t table) (s str) {
     ; 這裡不能用 place-match —— 它對 str 是「碼點」閘門，非 ASCII 名稱會被截斷）。
     sb []byte = with-len-cap(t.name-len, t.name-len)
     i <- [0..t.name-len): {
-        sb[i] = t.name[i]: {
-            ok -> it
-
-            -> 0
-        }
+        sb[i] = t.name[i] ?? 0
     }
     s = sb.to-str() ?? ''
 }
@@ -182,11 +170,7 @@ array-name = (t array-table) (s str) {
     ; 這裡不能用 place-match —— 它對 str 是「碼點」閘門，非 ASCII 名稱會被截斷）。
     sb []byte = with-len-cap(t.name-len, t.name-len)
     i <- [0..t.name-len): {
-        sb[i] = t.name[i]: {
-            ok -> it
-
-            -> 0
-        }
+        sb[i] = t.name[i] ?? 0
     }
     s = sb.to-str() ?? ''
 }
@@ -440,8 +424,7 @@ unquote = (raw str) (value ?str) {
     q == 39 -> {
 
         #{overflow=wrap}
-        value-opt = s.slice-bytes(1, n - 1).to-str()
-        value = value-opt ?? ''
+        value = s.slice-bytes(1, n - 1).to-str() ?? ''
         return
     }
 
@@ -488,8 +471,7 @@ unquote = (raw str) (value ?str) {
         #{overflow=wrap}
         i ?= i + 1
     }
-    value-opt = v-b.slice(0, j).to-str()
-    value = value-opt ?? ''
+    value = v-b.slice(0, j).to-str() ?? ''
 }
 
 ; 判斷值是否已閉合；用於多行陣列、inline table、multiline string。
@@ -710,11 +692,7 @@ register-table = (name str) (doc ?toml) {
     }
 
     #{overflow=wrap}
-    current.table-count = current.table-count + 1: {
-        ok -> it
-
-        ->
-    }
+    current.table-count = current.table-count + 1 ?? 0
     doc = current
 }
 
@@ -789,11 +767,7 @@ next-array-table = (name str) (doc ?toml, idx i64) {
     current.arrays[current.array-count].index = 0
 
     #{overflow=wrap}
-    current.array-count = current.array-count + 1: {
-        ok -> it
-
-        ->
-    }
+    current.array-count = current.array-count + 1 ?? 0
     idx = 0
     doc = current
 }
@@ -907,8 +881,7 @@ toml.parse = (s str) (result ?toml) {
             result = err('toml parse error at line ' - line-no.to-str())
             return
         }
-        raw-opt = line.slice-bytes(0, eq).to-str()
-        raw = raw-opt ?? ''
+        raw = line.slice-bytes(0, eq).to-str() ?? ''
         raw-key = raw.trim()
         normalized-key = normalize-key(raw-key)
         key = ''
@@ -922,8 +895,7 @@ toml.parse = (s str) (result ?toml) {
         }
 
         section.len-bytes() > 0 -> key = section - '.' - key
-        raw-opt = line.slice-bytes(eq + 1, line.len-bytes()).to-str()
-        raw = raw-opt ?? ''
+        raw = line.slice-bytes(eq + 1, line.len-bytes()).to-str() ?? ''
         raw-value = raw.trim()
         raw-value.len-bytes() == 0 -> {
             result = err('toml parse error at line ' - line-no.to-str())
@@ -934,11 +906,7 @@ toml.parse = (s str) (result ?toml) {
             complete == false -> {
 
                 #{overflow=wrap}
-                j = i + 1: {
-                    ok -> it
-
-                    -> 0
-                }
+                j = i + 1 ?? 0
                 (j < lines.len()) {
                     j >= lines.len() -> break
 
@@ -963,11 +931,7 @@ toml.parse = (s str) (result ?toml) {
                 }
 
                 #{overflow=wrap}
-                i = j - 1: {
-                    ok -> it
-
-                    -> 0
-                }
+                i = j - 1 ?? 0
             }
         }
         valid-value = valid-value(raw-value)
@@ -1001,11 +965,7 @@ toml.parse = (s str) (result ?toml) {
         entry-doc.entries[entry-doc.count] ?= make-entry(key, raw-value)
 
         #{overflow=wrap}
-        entry-doc.count = entry-doc.count + 1: {
-            ok -> it
-
-            ->
-        }
+        entry-doc.count = entry-doc.count + 1 ?? 0
         doc = entry-doc
 
         #{overflow=wrap}
@@ -1033,8 +993,7 @@ stringify = (doc toml) (out str) {
                     prefix = key.slice-bytes(0, lb).to-str() ?? ''
 
                     #{overflow=wrap}
-                    array-id-opt = key.slice-bytes(0, rb + 1).to-str()
-                    array-id = array-id-opt ?? ''
+                    array-id = key.slice-bytes(0, rb + 1).to-str() ?? ''
                     array-id.eq-full(last-array) == false -> {
                         out.len-bytes() > 0 -> out = out - '\n'
 
@@ -1047,8 +1006,7 @@ stringify = (doc toml) (out str) {
                     local-start < key.len-bytes() -> {
 
                         #{overflow=wrap}
-                        local-key-opt = key.slice-bytes(local-start + 1, key.len-bytes()).to-str()
-                        local-key = local-key-opt ?? ''
+                        local-key = key.slice-bytes(local-start + 1, key.len-bytes()).to-str() ?? ''
 
                         out = out - local-key - ' = ' - value
                     }

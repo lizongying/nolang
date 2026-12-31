@@ -178,11 +178,7 @@ t-stream-chunked = () {
         }
 
         #{overflow=wrap}
-        steps = steps + 1: {
-            ok -> it
-
-            -> steps
-        }
+        steps = steps + 1 ?? steps
     }
     http.stream-close()
     process.process-waitpid(pid, 0)

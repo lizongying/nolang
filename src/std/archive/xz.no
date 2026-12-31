@@ -143,11 +143,7 @@ lzma-rd.decode-direct-bits = (num-bits i64) (self, res i64) {
         .range = .range >> 1
 
         #{overflow=wrap}
-        t = .code - .range: {
-            ok -> it
-
-            ->
-        }
+        t = .code - .range ?? 0
         {
             t < 0 -> .code = t
 
@@ -355,22 +351,12 @@ lzma-decoder.update-state-literal = () (self) {
     .state < 10 -> {
 
         #{overflow=wrap}
-        st = .state - 3
-        .state = st: {
-            ok -> it
-
-            -> .state
-        }
+        .state = .state - 3 ?? .state
         return
     }
 
     #{overflow=wrap}
-    st2 = .state - 6
-    .state = st2: {
-        ok -> it
-
-        -> .state
-    }
+    .state = .state - 6 ?? .state
 }
 
 ; 更新狀態（匹配後）
@@ -907,11 +893,7 @@ lzma-decompress = (data []byte) (out []byte) {
     }
     dec.lc = lc
     dec.lp = lp
-    pb: {
-        ok -> dec.pb = it
-
-        -> _
-    }
+    dec.pb = pb ?? dec.pb
     dec.state = 0
     dec.rep0 = 0
     dec.rep1 = 0
@@ -1363,11 +1345,7 @@ compress = (data []byte) (out []byte) {
 
         ; 大小欄位 = 實際大小 - 1（大端序）。算術結果是 ?i64，靠 match 解包；
         ; 已由 `(data.len() > 0)` 保證 len >= 1，減一不會溢出。
-        chunk-size = data.len() - 1: {
-            ok -> it
-
-            -> 0
-        }
+        chunk-size = data.len() - 1 ?? 0
         hi = (chunk-size >> 8) & 0xff
         lo = chunk-size & 0xff
         out.push(hi)

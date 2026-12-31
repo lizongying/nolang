@@ -36,11 +36,7 @@
 
 ; 取 str 的位元組（str.byte(i) 回 ?byte，這裡收成裸 i64）
 sb = (s str, i i64) (v i64) {
-    v = s.byte(i): {
-        ok -> it
-
-        -> -1
-    }
+    v = s.byte(i) ?? -1
 }
 
 ; ?unix-listener / ?unix-conn → 1=ok / -1=nil
@@ -126,11 +122,7 @@ t-listen-on = () {
     l = unix.unix-listen-on(p)
     runner.eq(lv(l), 1, 'unix-listen-on: 回 ok')
 
-    lst = l: {
-        ok -> it
-
-        -> nil
-    }
+    lst = l ?? nil
     runner.is-true(lst.fd-of() >= 0, 'listener.fd-of: 回有效 fd')
     runner.str-eq(lst.path-of(), p, 'listener.path-of: 原樣返回路徑')
 
@@ -161,18 +153,10 @@ t-conn-io = () {
     ; 便捷層撥號（先驗它撥得通，再把這條連線關掉，免得和下一個 accept 撞隊）
     c = unix.unix-dial-to(p)
     runner.eq(cv(c), 1, 'unix-dial-to: 回 ok')
-    c1 = c: {
-        ok -> it
-
-        -> nil
-    }
+    c1 = c ?? nil
     a0 = lst.accept()
     runner.eq(cv(a0), 1, 'unix-dial-to 的連線能被 accept 接住')
-    a0v = a0: {
-        ok -> it
-
-        -> nil
-    }
+    a0v = a0 ?? nil
     c1.close()
     a0v.close()
 
@@ -184,11 +168,7 @@ t-conn-io = () {
 
     a = lst.accept()
     runner.eq(cv(a), 1, 'listener.accept: 接到待連線')
-    av = a: {
-        ok -> it
-
-        -> nil
-    }
+    av = a ?? nil
     runner.is-true(av.fd-of() >= 0, 'accept 出的 conn.fd-of 有效')
 
     w = cn.send('hello')
@@ -312,11 +292,7 @@ t-dial-timeout = () {
     c = unix.unix-dial-timeout(p, 40)
     runner.eq(cv(c), 1, 'unix-dial-timeout: 回 ok')
 
-    cn = c: {
-        ok -> it
-
-        -> nil
-    }
+    cn = c ?? nil
     runner.is-true(cn.fd-of() >= 0, 'unix-dial-timeout: fd 有效')
 
     ; 撥號時帶的逾時真的生效（對端不送資料 ⇒ recv 回 -1）

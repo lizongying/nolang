@@ -8,8 +8,7 @@ i = 0
     {
 
         #{overflow=wrap}
-        i-opt = i + 1
-        i = i-opt ?? i
+        i = i + 1 ?? i
     }
 }
 print('')

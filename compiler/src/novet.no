@@ -30,8 +30,7 @@ NOVET-TRACE = 'jfo4w2df'
 ; r
 ; [novet.inc](#novet.inc)
 inc = (a i64) (r i64) {
-    t = a + 1
-    r = t ?? a
+    r = a + 1 ?? a
 }
 
 ; 整数自减
@@ -39,8 +38,7 @@ inc = (a i64) (r i64) {
 ; r
 ; [novet.dec](#novet.dec)
 dec = (a i64) (r i64) {
-    t = a - 1
-    r = t ?? a
+    r = a - 1 ?? a
 }
 
 ; 取字节值
@@ -741,10 +739,8 @@ jqs = (s str) (out str) {
             b == 9 -> out = out - '\\t'
 
             b < 32 -> {
-                q = b / 16
-                hi = q ?? 0
-                rem = b % 16
-                lo = rem ?? 0
+                hi = b / 16 ?? 0
+                lo = b % 16 ?? 0
                 out = out - '\\u00' - novet.hex-char(hi) - novet.hex-char(lo)
             }
 

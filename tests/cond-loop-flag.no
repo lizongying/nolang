@@ -16,8 +16,7 @@ keep = true
     {
 
         #{overflow=wrap}
-        count-opt = count + 1
-        count = count-opt ?? count
+        count = count + 1 ?? count
     }
 
     count >= 3 -> keep = false
@@ -40,16 +39,14 @@ iter = 0
     {
 
         #{overflow=wrap}
-        n-opt = n - 1
-        n = n-opt ?? n
+        n = n - 1 ?? n
     }
 
     #{overflow=wrap}
     {
 
         #{overflow=wrap}
-        iter-opt = iter + 1
-        iter = iter-opt ?? iter
+        iter = iter + 1 ?? iter
     }
 }
 print('3 ident-cmp loop iters: ' - iter.to-str())
@@ -78,8 +75,7 @@ keep-trimming = true
                 {
 
                     #{overflow=wrap}
-                    cn-opt = cn - 1
-                    cn = cn-opt ?? cn
+                    cn = cn - 1 ?? cn
                 }
             }
 
@@ -107,8 +103,7 @@ goon = true
     {
 
         #{overflow=wrap}
-        hits-opt = hits + 1
-        hits = hits-opt ?? hits
+        hits = hits + 1 ?? hits
     }
 
     hits >= 2 -> break #1

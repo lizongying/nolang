@@ -60,8 +60,7 @@ del-via-copy = (i i64, drop i64) {
         kk = node.keys[k] ?? drop
         kk != drop -> nk.push(kk)
         {
-            k-opt = k + 1 #{overflow=wrap}
-            k = k-opt ?? k
+            k = k + 1 ?? k #{overflow=wrap}
         }
     }
     node.keys = nk

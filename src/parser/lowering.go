@@ -107,6 +107,10 @@ func (p *Parser) LowerSurface(program *Program) {
 	if p.prog == nil {
 		p.prog = program
 	}
+	// select 的通道臂第二層狀態分派（`URLS -> { ok -> ... }`）改寫成對接收
+	// 結果的 option match；必須在 lowerProgram 之前完成，後續型別登記與 H0
+	// 降糖才會看到改寫後的樹。fmt 走 SkipLowering、不進這裡。
+	p.rewriteSelectStatusBodies(program)
 
 	// `pr` 的展开依赖解析期的局部型别表：块形态的捕获要判断「这个名字是不是
 	// `ipc.ep`」、要不要进 keep 表。那张表（sem.FuncVarTypes）在 lowerProgram
@@ -124,6 +128,13 @@ func (p *Parser) LowerSurface(program *Program) {
 	// SkipLowering + LowerSurface 与默认路径逐位元一致（fmt/LSP 仍保留糖节点）。
 	p.expandCoalesce(program)
 	p.lowerProgram(program)
+	// `??` / `?` 的 `__co_out_N` 型別由 `__co_N` 推導；當主語含迭代變數
+	//（如 `sum + j ?? sum`）時，expandCoalesce 期還看不到 j 的型別，__co_N 要等
+	// lowerProgram 才推得出來。解碼路徑會在 lowerProgram 之前補跑一次
+	// rebuildCoalesceTypes（BuildSemViews），fresh 路徑必須在 lowerProgram 之後補回，
+	// 否則同一份原始碼經 AST blob 往返會多出一條 __co_out_N 型別 ⇒ HIR 分叉
+	//（tests/all.no 實測）。
+	rebuildCoalesceTypes(p, program)
 	p.expandProcessSpawns(program)
 	// 折叠之后还活着的 `it.id()` 没有任何组能兑现它（见 checkOrphanItIDs）：
 	// 不拦在这里，它会一路走到 codegen 报 `unknown callee it.id`。
@@ -1528,7 +1539,13 @@ func (l *lowerer) walk(v reflect.Value) {
 			if fs, ok := v.Addr().Interface().(*ForStatement); ok && fs.IterRange != nil &&
 				fs.IterRange.Variable != "" && fs.IterRange.Variable != "_" {
 				savedVarType, hadVarType := l.p.sem.FuncVarType(l.curFuncName, fs.IterRange.Variable)
-				if t := iterVarType(fs.IterRange, nil); t != "" {
+				t := ""
+				if fs.IterRange.IsSelect {
+					t = l.selectChanType(fs.IterRange)
+				} else {
+					t = iterVarType(fs.IterRange, nil)
+				}
+				if t != "" {
 					l.p.setVarType(fs.IterRange.Variable, t)
 					defer func() {
 						if hadVarType {
@@ -3295,6 +3312,15 @@ func (l *lowerer) maybeCaptureOptionAssign(stmt interface{}, byOptionArith bool)
 	if ls.IsSynthetic && !(strings.HasPrefix(ls.Name.Value, "__co_") && !strings.HasPrefix(ls.Name.Value, "__co_out_")) {
 		return nil
 	}
+	// coalesce 合成 let 只在真實 lowerProgram 走訪時進入捕獲判定；解碼路徑的
+	// prepareInferredTypes（analysisOnly）跑在已展開 AST 上，fresh parse 的
+	// 同一步驟則在 expandCoalesce 之前看不到它們。跳過可讓兩條路徑一致：
+	// 正常上下文由 lowerProgram 重算，正式走訪不進入的區域（block-match
+	// 主體）不留 stale CaptureFact / InferredType（tests/block-match.no、
+	// std/set.no、std/yaml.no）。
+	if l.analysisOnly && ls.IsSynthetic && strings.HasPrefix(ls.Name.Value, "__co_") {
+		return nil
+	}
 	if !l.captureTargetAllowsOption(ls) {
 		return nil
 	}
@@ -4677,6 +4703,76 @@ func (p *Parser) astVarTypeContextKey(funcName, varName string) string {
 	return key
 }
 
+// selectLoopVarType recovers the channel type of a select loop variable
+// (`i <- c1 | c2: { ... }`) from the source AST. The semantic side table entry
+// for the loop variable is restored when the lowering walk leaves the loop, so
+// H0 match desugaring (which runs later) needs this fallback to infer
+// `i.try-recv()` -> ?T and bind `it` / `i` in the ok arm.
+func (p *Parser) selectLoopVarType(funcName, varName string) string {
+	if p == nil || p.prog == nil || funcName == "" || varName == "" || p.sem == nil {
+		return ""
+	}
+	fd := findFuncDef(p.prog, funcName)
+	if fd == nil || fd.Body == nil {
+		return ""
+	}
+	sub := &Program{Statements: []Statement{fd}}
+	result := ""
+	WalkProgramNodes(sub, func(n Node) {
+		if result != "" {
+			return
+		}
+		fs, ok := n.(*ForStatement)
+		if !ok || fs.IterRange == nil || !fs.IterRange.IsSelect ||
+			fs.IterRange.Variable != varName || len(fs.IterRange.ChanSources) == 0 {
+			return
+		}
+		src, ok := fs.IterRange.ChanSources[0].(*Identifier)
+		if !ok {
+			return
+		}
+		t := ""
+		if ft, ok := p.funcVarType(funcName, src.Value); ok {
+			t = ft
+		}
+		if t == "" {
+			t = p.sem.VarTypeRaw(src.Value)
+		}
+		if t == "" {
+			t = p.astLocalVarType(funcName, src.Value)
+		}
+		if chanElemTypeString(t) != "" {
+			result = t
+		}
+	})
+	return result
+}
+
+// selectChanType 回報多通道 select 迴圈變數的通道型別（`chan[T]`）。iterVarType
+// 對 select 取第一條通道來源的型別，但需要一份型別表，這裡從語義副表組出來；
+// 有了它，通道臂第二層的合成 `<i>.try-recv()` 才能推出 `?T` 並綁定 `it`。
+func (l *lowerer) selectChanType(ie *IterationExpr) string {
+	if ie == nil || !ie.IsSelect || len(ie.ChanSources) == 0 {
+		return ""
+	}
+	types := map[string]string{}
+	if l.p.sem != nil {
+		if m, ok := l.p.sem.FuncVarTypes[l.curFuncName]; ok {
+			for k, t := range m {
+				if t != nil {
+					types[k] = t.Raw()
+				}
+			}
+		}
+		for k, t := range l.p.sem.VarTypes {
+			if t != nil {
+				types[k] = t.Raw()
+			}
+		}
+	}
+	return iterVarType(ie, types)
+}
+
 // iterVarType 推導 range-for 迭代變數的靜態型別。口徑與 checker.iterElemType
 // 一致（見 checker/checker.go）：純區間 `[a..b]` 的迭代變數是 i64；字串來源
 // （RangeStr / 字串字面量 / 已知為 str 的識別符）是 char；`[]T` 來源是 T。
@@ -4733,14 +4829,14 @@ func iterVarType(ie *IterationExpr, types map[string]string) string {
 	switch {
 	case st == "":
 		return ""
-	case st == "str":
+	case st == "str", st == "txt":
 		return "char"
-	case strings.HasPrefix(st, "[]"):
-		if elem := st[2:]; elem != "" {
-			return elem
-		}
 	}
-	return ""
+	// 切片 `[]T` 與定長陣列 `[N]T`（及 `vec[T]`）的元素型別。
+	// 缺定長陣列這格時 `v <- a`（a [256]byte）的 v 無型別 ⇒ `s + v ?? s`
+	// 推不出 ?i64 ⇒ 合成 `__co_N` 未登記型別，下游當裸 i64 發碼 ⇒ `??`
+	// 恆走兜底（test-std/src/tls-server-keys.no 的 sum-of 指紋）。
+	return containerElemType(st)
 }
 
 // astFieldAccessType 解析 `x.field` 的宣告型別（供 AST 回放式推斷）。
@@ -4789,6 +4885,28 @@ func (p *Parser) astFieldAccessType(funcName string, e *DotExpression) string {
 		}
 	case *DotExpression:
 		recvType = p.astFieldAccessType(funcName, r)
+	case *IndexExpression:
+		// `frames[count].length`（archive/quic parse-frames）：索引讀取的結果
+		// 型別是容器的元素型別（`[32]frame` → frame）。缺這支時
+		// `r-pos + frames[count].length ?? 0` 的右運算元無型別，coalesce 推不出
+		// `?i64`，`__co_N` 不登記型別 ⇒ 下游當裸 i64 發碼 ⇒ `??` 恆走兜底 0。
+		baseType := ""
+		switch b := unwrapLowerExpr(r.Left).(type) {
+		case *Identifier:
+			if p.sem != nil {
+				if t, ok := p.sem.FuncVarType(funcName, b.Value); ok {
+					baseType = t
+				}
+			}
+			if baseType == "" {
+				baseType = p.astLocalVarType(funcName, b.Value)
+			}
+		case *DotExpression:
+			baseType = p.astFieldAccessType(funcName, b)
+		}
+		if baseType != "" {
+			recvType = containerElemType(ty.StripOptionRaw(baseType))
+		}
 	}
 	recvType = strings.TrimSpace(recvType)
 	if recvType == "" {
@@ -4837,6 +4955,43 @@ func (p *Parser) enumConstructorType(call *CallExpression) string {
 }
 
 // computeAstLocalVarType is the uncached body of astLocalVarType.
+// simpleExprTypeOf 推導「字面量 + 一元前綴 + 括號」靜態型別（供 astLocalVarType
+// 第一趟登記 `x = -1` / `x = (-1)` 這類無註解綁定的型別）。
+func simpleExprTypeOf(e Expression, types map[string]string) string {
+	switch v := e.(type) {
+	case *IntegerLiteral:
+		return "i64"
+	case *FloatLiteral:
+		return "f64"
+	case *BooleanLiteral:
+		return "bool"
+	case *StringLiteral:
+		return "str"
+	case *CharLiteral:
+		return "char"
+	case *PrefixExpression:
+		switch v.Operator {
+		case "!":
+			return "bool"
+		case "-", "+":
+			inner := simpleExprTypeOf(v.Right, types)
+			if inner == "" {
+				if id, ok := v.Right.(*Identifier); ok {
+					inner = types[id.Value]
+				}
+			}
+			if lname, ok := lowerSignedIntName(ty.StripOptionRaw(inner)); ok {
+				return lname
+			}
+		}
+	case *GroupedExpression:
+		return simpleExprTypeOf(v.Expression, types)
+	case *Identifier:
+		return types[v.Value]
+	}
+	return ""
+}
+
 func (p *Parser) computeAstLocalVarType(funcName, varName string) string {
 	fd := findFuncDef(p.prog, funcName)
 	if fd == nil {
@@ -4929,6 +5084,20 @@ func (p *Parser) computeAstLocalVarType(funcName, varName string) string {
 		case *FloatLiteral:
 			types[name] = "f64"
 			continue
+		case *PrefixExpression:
+			// 字面量取負/取反（`cl = -1`）與加括號字面量也必須登記型別：
+			// 少了這支，`cl + body-start ?? 0` 的 `cl` 無型別 ⇒ 合成 `__co_N`
+			// 不登記 `?i64` ⇒ 執行期恒走兜底（http 回應 Content-Length 路徑
+			// `need = cl + body-start ?? 0` 得 0，body 變空）。
+			if t := simpleExprTypeOf(v, types); t != "" {
+				types[name] = t
+				continue
+			}
+		case *GroupedExpression:
+			if t := simpleExprTypeOf(v, types); t != "" {
+				types[name] = t
+				continue
+			}
 		case *Identifier:
 			// ⚠️ union 別名（`int.int` 這種泛型模板的接收者）與泛型模板本體不可套用：
 			// `int.int` 的末段 `int` 會被 lowerSignedIntName 當成有號整數，於是在模板
@@ -4945,6 +5114,20 @@ func (p *Parser) computeAstLocalVarType(funcName, varName string) string {
 			// 只有接收者型別可解析、且欄位在 prog 裡真的存在時才登記。
 			if t := p.astFieldAccessType(funcName, v); t != "" {
 				types[name] = t
+				continue
+			}
+		case *InfixExpression:
+			// 算術/位元綁定的型別：`base = .pos + offset`（`.field` 起頭的
+			// 算術在方法體內）。少了這支，無標註的算術綁定在 H0 回放期無型別，
+			// 後續 `base + i ?? 0` 的 coalesce 推不出 `?T`，合成 `__co_N` 沒
+			// 登記型別 ⇒ 下游當裸 i64 發碼 ⇒ `??` 恆走兜底 0
+			// （src/std/archive/tar.no base.write-octal 八進制編碼）。
+			if t, ok := p.coalesceSignedIntBase(funcName, v); ok {
+				if isOptionArithOperator(v.Operator) {
+					types[name] = "?" + t
+				} else {
+					types[name] = t
+				}
 				continue
 			}
 		case *IndexExpression:
@@ -4967,6 +5150,12 @@ func (p *Parser) computeAstLocalVarType(funcName, varName string) string {
 		}
 		if call, ok := ls.Value.(*CallExpression); ok {
 			if rt := p.returnTypeFromCallExpr(call); rt != "" {
+				types[name] = rt
+			} else if rt := builtinFreeCallType(call); rt != "" {
+				// 自由呼叫的內建（`len(x)` / `cap(x)`）不在簽名表裡，但回傳
+				// 型別靜態確定為 i64；缺這支時 `sz = len(content)` 無型別，
+				// 依賴它的算術鏈（`rem = sz % TAR-BLOCK`、`pad = TAR-BLOCK - rem`、
+				// `.pos + pad ?? 0`）全部推不出 `?i64`（archive/tar add-file）。
 				types[name] = rt
 			} else if rt := p.enumConstructorType(call); rt != "" {
 				types[name] = rt
@@ -5006,6 +5195,26 @@ func (p *Parser) computeAstLocalVarType(funcName, varName string) string {
 		if id, ok := ls.Value.(*Identifier); ok {
 			if t, ok := types[id.Value]; ok {
 				types[name] = t
+			}
+		}
+		if pe, ok := ls.Value.(*PrefixExpression); ok {
+			if pe.Operator == "!" {
+				types[name] = "bool"
+			} else if pe.Operator == "-" || pe.Operator == "+" {
+				if id, ok := pe.Right.(*Identifier); ok {
+					if t, ok := types[id.Value]; ok {
+						if lname, ok := lowerSignedIntName(ty.StripOptionRaw(t)); ok {
+							types[name] = lname
+						}
+					}
+				}
+			}
+		}
+		if gr, ok := ls.Value.(*GroupedExpression); ok {
+			if id, ok := gr.Expression.(*Identifier); ok {
+				if t, ok := types[id.Value]; ok {
+					types[name] = t
+				}
 			}
 		}
 	}
@@ -6765,6 +6974,11 @@ func (p *Parser) rewriteSubjectArm(prep *subjectMatchPrep, arm *MatchArm) {
 				p.setVarType(arm.BindingName, bt)
 			}
 		}
+		if arm.StatusAlias != "" && elemType != "" && isOKPathArmType(armType) {
+			// 先放 `i = it`；緊接著 prependStmt(armIt) 會把 `it = payload`
+			// 放到最前面，執行順序成為 it 再 i。
+			p.prependStatusAliasBinding(arm, armTok, elemType)
+		}
 		if armIt := p.buildItBindingForArm(armTok, matched, armType, elemType, matchedVarType, isEnumType, bindName); armIt != nil {
 			// A multi-field pattern projects positional payloads from the whole
 			// tagged enum. Keep the complete enum type on the synthetic source
@@ -7952,6 +8166,26 @@ func (p *Parser) buildItBindingForArm(tok lexer.Token, matched Expression, armTy
 		IsSynthetic:  true,
 		IsArmBinding: true,
 	}
+}
+
+// prependStatusAliasBinding 為 select 通道臂第二層的 ok 臂補上 `i <elem> = it`：
+// i 是外層的接收變數（MatchArm.StatusAlias）。`it` 由緊接的 armIt prepend 放在
+// 它前面，因此使用者在 ok 臂裡寫 `it` 或 `i` 都拿得到收到的值。型別直接寫在
+// 合成 let 上（不污染 sem 的變數型別表）。
+func (p *Parser) prependStatusAliasBinding(arm *MatchArm, tok lexer.Token, elemType string) {
+	name := arm.StatusAlias
+	if name == "" || elemType == "" {
+		return
+	}
+	alias := &LetStatement{
+		Token:        tok,
+		Name:         &Identifier{Token: tok, Value: name},
+		Type:         buildType(elemType, tok),
+		Value:        &Identifier{Token: tok, Value: "it"},
+		IsSynthetic:  true,
+		IsArmBinding: true,
+	}
+	arm.Body = p.prependStmt(arm.Body, alias)
 }
 
 // namedItBinding 把共享的 `it = matched` 綁定改名為 `name = matched`

@@ -269,11 +269,7 @@ decode-header = (buf []byte, pos i64) (name str, value str, next-pos i64) {
     name-len = nb0.to-i64() & 63
 
     #{overflow=wrap}
-    r-pos = r-pos + 1: {
-        ok -> it
-
-        -> r-pos
-    }
+    r-pos = r-pos + 1 ?? r-pos
 
     (nb0 & 64) != 0 -> {
         r-pos >= buf.len() -> return
@@ -284,18 +280,10 @@ decode-header = (buf []byte, pos i64) (name str, value str, next-pos i64) {
         high = hi * 256
 
         #{overflow=wrap}
-        name-len = high + lo: {
-            ok -> it
-
-            -> 0
-        }
+        name-len = high + lo ?? 0
 
         #{overflow=wrap}
-        r-pos = r-pos + 1: {
-            ok -> it
-
-            -> r-pos
-        }
+        r-pos = r-pos + 1 ?? r-pos
     }
 
     #{overflow=wrap}
@@ -307,15 +295,10 @@ decode-header = (buf []byte, pos i64) (name str, value str, next-pos i64) {
     ; 兩臂都不命中、name 恆為空（且若把切片型別硬推出來，這個呼叫會變成 SIGSEGV，
     ; 因為切片視圖傳進 builtin 踩到 vecFromArraySink 視圖懸垂）。先落變數再兩步解包。
     name-seg = buf[r-pos..r-pos + name-len)
-    raw-name = name-seg.to-str()
-    name = raw-name ?? ''
+    name = name-seg.to-str() ?? ''
 
     #{overflow=wrap}
-    r-pos = r-pos + name-len: {
-        ok -> it
-
-        -> r-pos
-    }
+    r-pos = r-pos + name-len ?? r-pos
 
     ; 值長度
     r-pos >= buf.len() -> return
@@ -326,11 +309,7 @@ decode-header = (buf []byte, pos i64) (name str, value str, next-pos i64) {
     value-len = vb0.to-i64() & 63
 
     #{overflow=wrap}
-    r-pos = r-pos + 1: {
-        ok -> it
-
-        -> r-pos
-    }
+    r-pos = r-pos + 1 ?? r-pos
 
     (vb0 & 64) != 0 -> {
         r-pos >= buf.len() -> return
@@ -341,18 +320,10 @@ decode-header = (buf []byte, pos i64) (name str, value str, next-pos i64) {
         vhigh = vhi * 256
 
         #{overflow=wrap}
-        value-len = vhigh + vlo: {
-            ok -> it
-
-            -> 0
-        }
+        value-len = vhigh + vlo ?? 0
 
         #{overflow=wrap}
-        r-pos = r-pos + 1: {
-            ok -> it
-
-            -> r-pos
-        }
+        r-pos = r-pos + 1 ?? r-pos
     }
 
     #{overflow=wrap}
@@ -360,15 +331,10 @@ decode-header = (buf []byte, pos i64) (name str, value str, next-pos i64) {
 
     ; 讀取值（同樣必須兩步解包，見上方「讀取名稱」的說明）
     value-seg = buf[r-pos..r-pos + value-len)
-    raw-value = value-seg.to-str()
-    value = raw-value ?? ''
+    value = value-seg.to-str() ?? ''
 
     #{overflow=wrap}
-    r-pos = r-pos + value-len: {
-        ok -> it
-
-        -> r-pos
-    }
+    r-pos = r-pos + value-len ?? r-pos
 
     next-pos = r-pos
 }
@@ -412,11 +378,7 @@ encode-frame = (frame-type i64, payload []byte) (buf []byte, n i64) {
     }
 
     #{overflow=wrap}
-    pos = pos + ft-n: {
-        ok -> it
-
-        -> pos
-    }
+    pos = pos + ft-n ?? pos
 
     i <- [0..len-n): {
         {
@@ -431,11 +393,7 @@ encode-frame = (frame-type i64, payload []byte) (buf []byte, n i64) {
     }
 
     #{overflow=wrap}
-    pos = pos + len-n: {
-        ok -> it
-
-        -> pos
-    }
+    pos = pos + len-n ?? pos
 
     ; 影格資料
     i <- [0..payload.len()): {
@@ -618,11 +576,7 @@ parse-url = (url str) (host str, port i64, path str, ok bool) {
         host-only = host.slice(0, colon-pos) ?? ''
 
         #{overflow=wrap}
-        ofs = colon-pos + 1: {
-            ok -> it
-
-            -> 0
-        }
+        ofs = colon-pos + 1 ?? 0
         port-str = host.slice(ofs, host.len-bytes()) ?? ''
         p = 0
         i <- [0..port-str.len-bytes()): {
@@ -923,11 +877,7 @@ send-request = (conn quic.conn, method str, path str, host str, body str) (resp 
 
                     ; :status 標頭
                     name == ':status' -> {
-                        r.status-code = value.to-i64(): {
-                            ok -> it
-
-                            -> 0
-                        }
+                        r.status-code = value.to-i64() ?? 0
                     }
                     r.header-count < 32 -> {
                         r.header-names[r.header-count] ?= name
@@ -935,11 +885,7 @@ send-request = (conn quic.conn, method str, path str, host str, body str) (resp 
                         r.header-values[r.header-count] ?= value
 
                         #{overflow=wrap}
-                        r.header-count = r.header-count + 1: {
-                            ok -> it
-
-                            ->
-                        }
+                        r.header-count = r.header-count + 1 ?? 0
                     }
                 }
             }
@@ -948,8 +894,7 @@ send-request = (conn quic.conn, method str, path str, host str, body str) (resp 
 
                 ; DATA 影格: 追加到 body
                 ; str 的下標寫（含 ?= / place-match）已全域禁止；直接拼接 byte 字串
-                tb0o = payload.to-str()
-                tb0v = tb0o ?? ''
+                tb0v = payload.to-str() ?? ''
                 r.body = r.body - tb0v
             }
         }

@@ -44,8 +44,7 @@ bhex = (data []byte) (hex str) {
 
 ; hex → []byte
 mkb = (h str) (b []byte) {
-    opt = h.from-hex()
-    b = opt ?? b
+    b = h.from-hex() ?? b
 }
 
 ; 長度 n 的全零 []byte

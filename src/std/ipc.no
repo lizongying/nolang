@@ -520,11 +520,7 @@ ep.close = () (self, yes bool) {
 _inc = (x i64) (y i64) {
 
     #{overflow=wrap}
-    y = x + 1: {
-        ok -> it
-
-        -> x
-    }
+    y = x + 1 ?? x
 }
 
 ; _parse-addr: 把地址拆成种类 + 主机/端口或路径（内部）
@@ -664,11 +660,7 @@ _wait = (f fd, timeout-ms i64) (r i64) {
 _sub = (a i64, b i64) (d i64) {
 
     #{overflow=wrap}
-    d = a - b: {
-        ok -> it
-
-        -> 0
-    }
+    d = a - b ?? 0
 }
 
 ; _take: 取 str 的前 k 个**字节**（内部）

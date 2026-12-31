@@ -8,8 +8,7 @@ add = (a i64, b i64) (r i64) {
     {
 
         #{overflow=wrap}
-        r-opt = a + b
-        r = r-opt ?? r
+        r = a + b ?? r
     }
 }
 
@@ -23,8 +22,7 @@ sub = (a i64, b i64) (r i64) {
     {
 
         #{overflow=wrap}
-        r-opt2 = a - b
-        r = r-opt2 ?? r
+        r = a - b ?? r
     }
 }
 
@@ -38,8 +36,7 @@ mul = (a i64, b i64) (r i64) {
     {
 
         #{overflow=wrap}
-        r-opt3 = a * b
-        r = r-opt3 ?? r
+        r = a * b ?? r
     }
 }
 

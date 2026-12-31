@@ -41,11 +41,7 @@ echo-opt = (v ?i64) (out ?i64) {
 ; data: 受測容器
 ; out: len - 1
 call-sub = (data []i64) (out i64) {
-    n = data.len() - 1: {
-        ok -> it
-
-        -> 0
-    }
+    n = data.len() - 1 ?? 0
     out = n
 }
 
@@ -54,11 +50,7 @@ call-sub = (data []i64) (out i64) {
 ; v: 傳給 echo-opt
 ; out: 解包後的值減一
 call-opt = (v ?i64) (out i64) {
-    n = echo-opt(v) - 1: {
-        ok -> it
-
-        -> 0
-    }
+    n = echo-opt(v) - 1 ?? 0
     out = n
 }
 
@@ -68,11 +60,7 @@ call-opt = (v ?i64) (out i64) {
 ; b: 減數
 ; out: 兩個長度相減
 call-diff = (a []i64, b []i64) (out i64) {
-    n = a.len() - b.len(): {
-        ok -> it
-
-        -> 0
-    }
+    n = a.len() - b.len() ?? 0
     out = n
 }
 

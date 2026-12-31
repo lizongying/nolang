@@ -43,8 +43,7 @@ bhex = (data []byte) (hex str) {
 ; h: 偶數長度的十六進位字串
 ; b: 解出的位元組序列
 mkb = (h str) (b []byte) {
-    opt = h.from-hex()
-    b = opt ?? b
+    b = h.from-hex() ?? b
 }
 
 ; 全零 [32]byte

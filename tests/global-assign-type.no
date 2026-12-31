@@ -57,18 +57,10 @@ set-twice = (a i64, b i64) {
 ; 读-写-读-写：同一函数里基于当前值两次推进同一个全局
 acc = (v i64) {
     a = GN
-    n1 = a + v: {
-        ok -> it
-
-        -> a
-    }
+    n1 = a + v ?? a
     GN = n1
     b = GN
-    n2 = b + 1: {
-        ok -> it
-
-        -> b
-    }
+    n2 = b + 1 ?? b
     GN = n2
 }
 

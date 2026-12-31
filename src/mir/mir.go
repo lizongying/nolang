@@ -1919,6 +1919,7 @@ type CoroPark struct {
 	Kind    CoroParkKind
 	Handle  ValueID   // CoroParkAwait: the awaited task; CoroParkChan: the channel
 	Handles []ValueID // CoroParkChanSelect: all select channels
+	Mask    ValueID   // CoroParkChanSelect: per-loop retired-channel mask slot
 	Timeout ValueID   // CoroParkChanTimeout: the timeout in ms
 	Cont    BlockID   // the block that starts the work which follows the park
 	// Resume is where the dispatch jumps after a resume. For an await it is

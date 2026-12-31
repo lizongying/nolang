@@ -1,0 +1,1099 @@
+; ps-base — Nolang 语法分析器：状态结构与底层访问原语
+;
+; 从 ps.no 拆出的共享底层层：解析器状态 psst、token 平行数组访问、
+; trivia / doc 注释处理、错误收集器与若干基础辅助。
+; 其他 ps-* 模组与 ps.no 都依赖本模组；本模组不依赖任何 ps-* 模组。
+; 规约见 ps.no 档头（平行数组、SHS 合规、结构体返回值的释放陷阱等）。
+
+# compiler/src/asp
+# compiler/src/ast
+# compiler/src/ix
+# compiler/src/tok
+
+; ps — Nolang 語法分析器（M2 的第一片）
+...
+
+; 解析器狀態
+...
+
+; ⚠️ 結構體名 psst（不是 ps）：模組短名是 ps（來自 `# /compiler/src/ps`），
+;    若結構體也叫 ps 會和模組名撞名，導致 EmitLLVM: unknown callee ps.new。
+;   跨模組呼叫寫 ps.new / ps.parse —— 必須對應【裸】函式名 `new` / `parse`
+;   （lx.no 的 lx.dump → 裸 `dump` 是同樣規則）。
+psst {
+    ; s183-h：token 存成【平行陣列】，不再存 []tk。
+    ;   實測（tmp/s183/mb2.no、mb3.no，各 200k 次讀）：
+    ;     · 從容器讀一個 str 元素【本身就是深拷貝】——5B = 105ns、4000B = 897ns（隨長度線性），
+    ;       再顯式 `.copy()` 只多 24ns ⇒ 舊 ps-tok-* 裡的 `.copy()` 其實是冗餘的。
+    ;     · `v[i]: { ok -> it.a }` 這種「先取整個 ?struct 再讀一個 i64 欄位」會把結構體裡
+    ;       【全部】str 欄位一起深拷貝：純 i64 結構體 1.2ns、含 4 個 str 的結構體 110ns（92×）。
+    ;   解析器熱路徑上 621k 次 peek（ps.no 自解析）全走第二條路 ⇒ 光字串拷貝就吃掉大半
+    ;   解析時間。改平行陣列後 typ/ln/cl 是 []i64 直讀（1.5ns），只有真需要字串時才付拷貝。
+    tok-n i64
+    tok-typ []i64
+    tok-ln []i64
+    tok-cl []i64
+    tok-lit []str
+    tok-raw []str
+    tok-mk []str
+    tok-emsg []str
+    pos i64
+    warn i64
+    in-blk i64
+    in-match i64
+    val-ctx i64
+    str-type i64
+    bm-seq i64
+    in-for-cond i64
+    awy-depth i64
+    preserve-inner i64
+    fn str
+    last-tp i64
+    sig-n []str
+    sig-p []i64
+    ms-n []str
+    ms-p []i64
+    dcl-f []str
+    dcl-v []str
+    gcl-n []str
+    fv-f []str
+    fv-v []str
+    fv-t []str
+    gv-n []str
+    gv-t []str
+    al-n []str
+    dcl-t []str
+    en-n []str
+    ev-n []str
+    ev-p []str
+    ev-c []i64
+    ef-e []str
+    ef-v []str
+    ef-t []str
+    ht-k []str
+    ht-v []i64
+    ht-ty []str
+    ; s183：ht-k 的【旁路】欄位——讓探測迴圈只讀 i64，不再每步做一次 `[]str` 下標讀。
+    ;   ⚠️ 這是本輪 GB 級記憶體泄漏（實測 `leaks`：ix_at_s 每次呼叫漏 44B 副本）的根因所在：
+    ;      `ix.at-s(p.ht-k, h)` 回傳**擁有所有權的 str 副本**，而它作表達式臨時量用時
+    ;      沒有解構點 ⇒ 每次探測漏一份。n 個鍵 × O(n) 步探測 = O(n²) 份副本。
+    ;   改為：ht-h[h] = 原始哈希（不取模）、ht-o[h] = 佔用旗標（0=空）。
+    ;      探測只比 i64；只有哈希相等時才讀一次字串做確認 ⇒ 每插入 O(1) 份副本。
+    ht-h []i64
+    ht-o []i64
+    ht-n i64
+    ao-ovf str
+    ; s178：跨陳述傳遞的 `#{timeout = <ms>}`（毫秒；0 = 無）。
+    ;   與 ao-ovf 同形同因：獨立 AnnotationStatement 與目標 `pr` 是**兄弟**
+    ;   （`pr` 首 token 不可附著，Go 也只走 applyLineTimeoutAnnotations 的
+    ;   「緊後第一條 pr」路），故值必須跨一次 ps-parse-stmt 呼叫存活。
+    ;   Go 的對口是 AnnotationStatement.Entries 上的 re-scan；自舉側直接存
+    ;   已解析的整數，省一趟 entries 走訪。
+    ao-tmo i64
+    cur-res str
+    bm-body i64
+    d9-tok i64
+    co-seq i64; coalesce 降糖的全局序号（Go coalesceExpander.seq，从 1 起）
+    ac-group i64; pr 组号（Go acGroupSeq；只对含 pr 的 awy 组自增）
+    ac-func i64; 提升函数 __acN 的序号（Go acFuncSeq）
+    ac-defs []i64; 提升函数定义（解析结束后追加到 Program 末尾）
+    ab-n []str
+    rw-doc i64
+    doc-ln i64
+    ao-doc i64
+    ; s173（d6）：區塊內「連續裸 if 陳述」游程長度（Go bareIfRunStart 口徑）——
+    ;   供換行 `-> else` 續接判定該點名幾條被忽略的上游臂（m7vq3xrt vs k3r7mbqd）。
+    ;   由 ps-parse-block 進入時清零、離開時還原（巢狀區塊不互相污染）。
+    bare-run i64
+    ; s173（d6）：最近一次【陳述層】ps-mk-standalone-if 建出的 IfExpression 節點。
+    ;   ps-parse-block 用它辨識剛回填的陳述是否裸 if（ExpressionStatement 首子）。
+    sif-node i64
+    ifd-fn str
+    var-flag i64
+    res-param i64
+    n-illegal i64
+    e-ln []i64
+    e-cl []i64
+    e-msg []str
+    e-code []str
+    ; s183-d：**只計數的旁路探針**（不影響任何判據）——用 NOC_COUNT 環境變數開啟，
+    ;   `noc ast` 解析完把它們 eprint 出來。用途：把 O(n²) 的熱點釘到「哪一種操作」
+    ;   （本輪只能證明成本綁在 let 上、且是二次的，但拿不到調用者棧：發射的 IR 沒有 CFI，
+    ;   `leaks`/`sample` 一律只給 1 幀）。若某個計數 ÷ 語句數 ≈ O(n)，它就是二次成本的來源。
+    cnt-peek i64
+    cnt-htg i64
+    cnt-htp i64
+    cnt-vt i64
+    cnt-mark i64
+    cnt-stmt i64
+    cnt-scan i64
+    cnt-deep i64
+    cnt-pt i64
+    ; s183-i：`ps-parse-expr-prec` 主分派點的 ps-peek-token 次數（量它佔 pt 的比例）
+    cnt-pt2 i64
+    ; s183-i：計數探針總閘（1 = NOC_COUNT 非空）。**預設 0**——這些計數原本是無條件
+    ;   自增，`ps-peek-at` 每呼叫一次就付 3 次 `ix.inc`（跨模組呼叫 + 陣列寫回），
+    ;   在 620k 次窺視下是純白燒的固定成本，不能留在熱路徑上。
+    cnt-on i64
+}
+
+; s67：值語境標記（對齊 Go CTX_EXPR）——賦值 RHS 期間為 1，驅動 MatchArm.valueCtx
+
+; O(1) lookup: key -> value (open addressing; grows on demand)
+
+; type strings, indexed by ht-v value
+; live entry count in ht-k/ht-v (drives load-factor growth)
+; s7x：AnnotationStatement 攜帶的 overflow 模式（跨陳述傳遞；Go 對 `(cond) { }` 前置條件循環等「不可附著」形，既產 AnnotationStatement 又把 overflow 寫進緊後 ForStatement，見 /tmp/twhile.no 實測）
+; s8a：行前 Doc 是否須丟棄由 rw-doc 標記判定（D11 起降糖改寫已移除，此標記恆為 0）
+; s8c：最近一次 ps-skip-trivia-doc 取到行前 Doc 的**行號**（對齊 Go stmt.go:2187 的 openBraceLine 判定）
+; s8d：「註解行與目標陳述之間」的註釋（Go annotation.go:229-267 between）⇒ 掛成目標陳述的 Doc 並覆寫外層行前 Doc
+; s8g：IsFuncDeclared 追蹤鍵（''⇒用 p.fn；`recv.method = (…)` 形 Go 以**裸方法名**為鍵且事後不隨 FuncVarTypes 遷移，decl.go:56-82 ⇒ 同名方法跨接收者共享宣告集，實測 mD/mE）
+; 變參標記（ps-parse-param 檢測 `name ..T` 時置 1；呼叫端建 FunctionDefinition 時寫入 varflag 槽，對齊 Go IsVariadic / dump 的 Variadic{}）
+; 解析**回傳值**參數時為 1（回傳值從來沒有默認值；參數默認值語法已整體移除，輸入參數的 `= expr` 由 ps-parse-param 消費後丟棄並報硬錯）
+; s10：診斷收集器（對齊 Go parser.diags []Diagnostic）——錯誤行號
+; 錯誤列號
+; 錯誤正文（【不含】位置前綴；渲染由呼叫端負責）
+; 穩定錯誤碼（saveError 系的字面 'E_GENERAL'，見 parser.go:1698）
+
+; s58：方法簽名表鍵 'recv.method'（Go methodSignatures）
+; s58：值=回傳值型別起始 token 下標（-1=無型別）
+
+; s51：parse 期型別推斷表（對齊 Go parser 的 funcSignatures / VarTypes / FuncVarTypes / DeclaredVars）
+...
+
+; 當前函式名（'' = 頂層）；Go p.curFuncName
+; ps-parse-param 最近一次型別起始 token 下標（-1=無型別）
+; 同檔函式簽名：函式名（最後註冊覆蓋先前的）
+; 對應回傳值型別起始 token 下標
+; FuncDeclaredVars 對：(函式名, 變數名)
+
+; DeclaredVars（全域，頂層 let 亦記此）
+; FuncVarTypes 對：(函式名, 變數名) → 型別字串
+
+; VarTypes（模組級）
+
+
+; s60：tagged-enum 登記表（Go sem.EnumVariants / SetEnumVariantPayload / SetEnumVariantFields，
+;   decl.go:1196-1224）——行 i = (en-n[i] 枚舉名, ev-n[i] 變體名)：ev-p=載荷型別文字（單元=''、
+;   多欄位='enum.variant' 合成結構名）、ev-c=欄位數；欄位型別另存 ef* 行（依枚舉定義序）。
+;   ps-parse-enum-def（kind==2）填表；ps-parse-match 據此判定變體臂 decomp 與補集。
+; p: 輸入
+; en: 字串
+; v: 值
+; r: 結果數值
+ps-enum-row = (p psst, en str, v str) (r i64) {
+    r = -1
+    i = 0
+    (i < p.ev-n.len() && r < 0) {
+        ix.at-s(p.en-n, i).copy() == en && ix.at-s(p.ev-n, i).copy() == v -> r = i
+
+        i = ix.inc(i)
+    }
+
+    ; 限定名剝落（Go enumVariantPayload：raw key 不中再試最後 '.' 後的裸名）
+    r < 0 -> {
+        d = -1
+        j = en.len-bytes() - 1
+        (j >= 0 && d < 0) {
+            eb = en.byte(j) ?? 0
+            eb == 46 -> d = j
+
+            j = ix.dec(j)
+        }
+        d >= 0 -> {
+            tail = en.slice-bytes(d + 1, en.len-bytes()).to-str() ?? ''
+            k = 0
+            (k < p.ev-n.len() && r < 0) {
+                ix.at-s(p.en-n, k).copy() == tail && ix.at-s(p.ev-n, k).copy() == v -> r = k
+
+                k = ix.inc(k)
+            }
+        }
+    }
+    r
+}
+
+; en 是否為已登記枚舉（任一變體行即算）
+; p: 輸入
+; en: 字串
+; r: 結果數值
+ps-enum-has = (p psst, en str) (r i64) {
+    r = 0
+    i = 0
+    (i < p.en-n.len() && r == 0) {
+        ix.at-s(p.en-n, i).copy() == en -> r = 1
+
+        i = ix.inc(i)
+    }
+    r == 0 -> {
+        d = -1
+        j = en.len-bytes() - 1
+        (j >= 0 && d < 0) {
+            eb = en.byte(j) ?? 0
+            eb == 46 -> d = j
+
+            j = ix.dec(j)
+        }
+        d >= 0 -> {
+            tail = en.slice-bytes(d + 1, en.len-bytes()).to-str() ?? ''
+            k = 0
+            (k < p.en-n.len() && r == 0) {
+                ix.at-s(p.en-n, k).copy() == tail -> r = 1
+
+                k = ix.inc(k)
+            }
+        }
+    }
+    r
+}
+
+; 變體載荷型別文字（無行或單元變體 ⇒ ''）
+; p: 輸入
+; en: 字串
+; v: 值
+; s: 結果字串
+ps-enum-payload = (p psst, en str, v str) (s str) {
+    s = ''
+    r = ps-enum-row(p, en, v)
+    r >= 0 -> {
+        s = ix.at-s(p.ev-p, r)
+    }
+}
+
+; 變體欄位數（無行 ⇒ 0；Go enumVariantFieldTypes 長度）
+; p: 輸入
+; en: 字串
+; v: 值
+; n: 數量
+ps-enum-ncols = (p psst, en str, v str) (n i64) {
+    n = 0
+    r = ps-enum-row(p, en, v)
+    r >= 0 -> {
+        n = ix.at-i(p.ev-c, r)
+    }
+}
+
+; 變體第 j 欄位型別文字（越界 ⇒ ''）——依 (en-n[r],ev-n[r]) 匹配行計數定位
+; p: 輸入
+; en: 字串
+; v: 值
+; j: 索引
+; s: 結果字串
+ps-enum-ftype = (p psst, en str, v str, j i64) (s str) {
+    s = ''
+    r = ps-enum-row(p, en, v)
+    r >= 0 -> {
+        cnt = 0
+        k = 0
+        (k < p.ef-t.len() && s == '') {
+            ix.at-s(p.ef-e, k).copy() == ix.at-s(p.en-n, r) && ix.at-s(p.ef-v, k).copy() == ix.at-s(p.ev-n, r) -> {
+                cnt == j -> s = ix.at-s(p.ef-t, k).copy()
+
+                cnt = ix.inc(cnt)
+            }
+
+            k = ix.inc(k)
+        }
+    }
+}
+
+; 依登記序輸出枚舉全部變體名（補集計算用）
+; p: 輸入
+; en: 字串
+; out: 輸出結果
+ps-enum-variants = (p psst, en str, out []str) {
+    i = 0
+    (i < p.ev-n.len()) {
+        ix.at-s(p.en-n, i).copy() == en -> out.push(ix.at-s(p.ev-n, i).copy())
+
+        i = ix.inc(i)
+    }
+}
+
+; 目前 token 的型別（越界視為 EOF）。回傳 i64——避免回傳帶字串欄位
+;   的 tk 結構體當作暫存值（會觸發釋放崩潰）。
+; p: 輸入
+; typ: 結果數值
+ps-cur-typ = (p psst) (typ i64) {
+    i = p.pos
+    i >= p.tok-n -> {
+        typ = tok.EOF
+        return
+    }
+
+    typ = ps-tok-typ(p, i)
+}
+
+; 目前 token 的結構體（**只填 typ/ln/cl/lit**，見下方註）。
+; p: 輸入
+; t: 返回結果
+ps-peek-token = (p psst) (t tk) {
+
+    ; s183-i：只填 typ/ln/cl/lit —— `raw` / `mk` / `emsg` **恆留空**。
+    ;   理由：str 欄位從 []str 讀，讀的動作本身就是一次深拷貝（實測 90–115ns/次，
+    ;   malloc+memcpy），而本函式在自解析裡被呼叫 78k 次 ⇒ 每多讀一個 str 欄位
+    ;   就多燒 ~7ms（四個全讀 376ns/次，只讀 lit 是 ~115ns/次）。
+    ;   全檔只有兩處真的需要被砍掉的三個欄位：regex 字面量要 raw、字面量錯誤診斷
+    ;   要 emsg —— 那兩處呼叫點已改寫 `ps-tok-raw(p, p.pos)` / `ps-tok-emsg(p, p.pos)`。
+    ;   ⚠️ 今後若新呼叫點需要 raw/mk/emsg，**自己取**，別把欄位加回本函式。
+    p.cnt-on == 1 -> p.cnt-pt = ix.inc(p.cnt-pt)
+    t = tk{
+        ln: 0
+        cl: 0
+        typ: 0
+        lit: ''
+        raw: ''
+        mk: ''
+        emsg: ''
+    }
+    p.pos >= p.tok-n -> return
+
+    t.ln = ps-tok-ln(p, p.pos)
+    t.cl = ps-tok-cl(p, p.pos)
+    t.typ = ps-tok-typ(p, p.pos)
+    t.lit = ps-tok-lit(p, p.pos)
+}
+
+; 向前看 k 個 token（0 = 目前）的型別（越界視為 EOF）。
+; p: 輸入
+; k: 索引
+; typ: 結果數值
+ps-peek-at = (p psst, k i64) (typ i64) {
+
+    ; s183-i：計數一律關進 cnt-on 閘（預設 0）。本函式是解析器最熱的一支
+    ;   （ps.no 自解析 620k 次），三次 ix.inc 是跨模組呼叫 + 陣列寫回，白燒固定成本。
+    p.cnt-on == 1 -> {
+        p.cnt-peek = ix.inc(p.cnt-peek)
+        k > 8 -> p.cnt-deep = ix.inc(p.cnt-deep)
+        k > 64 -> p.cnt-scan = ix.inc(p.cnt-scan)
+    }
+
+    #{overflow=wrap}
+    i = p.pos + k
+    i >= p.tok-n -> {
+        typ = tok.EOF
+        return
+    }
+
+    typ = ps-tok-typ(p, i)
+}
+
+; token 欄位讀取
+...
+
+;
+; s183-h：改讀【平行陣列】。`ps-tok-typ/ln/cl` 是 `[]i64` 直讀（實測 1.5ns/次，
+; 舊版經 `?tk` 解包要 104ns）；str 欄位從 `[]str` 讀——讀的動作本身就是深拷貝
+; （5B = 105ns、4000B = 897ns，隨長度線性），故**不需要再 `.copy()`**（實測只多 24ns，
+; 且等於白拷一次）。越界一律回零值／空串，與舊 `-> _` / `-> ''` 同語意。
+
+; 型別碼
+; p: 輸入
+; i: token 下標
+; v: 結果數值
+ps-tok-typ = (p psst, i i64) (v i64) {
+    v = ix.at-i(p.tok-typ, i)
+}
+
+; 行號
+; p: 輸入
+; i: token 下標
+; v: 結果數值
+ps-tok-ln = (p psst, i i64) (v i64) {
+    v = ix.at-i(p.tok-ln, i)
+}
+
+; 列號
+; p: 輸入
+; i: token 下標
+; v: 結果數值
+ps-tok-cl = (p psst, i i64) (v i64) {
+    v = ix.at-i(p.tok-cl, i)
+}
+
+; 文字
+; p: 輸入
+; i: token 下標
+; v: 結果字串
+ps-tok-lit = (p psst, i i64) (v str) {
+    v = ix.at-s(p.tok-lit, i)
+}
+
+; 原文
+; p: 輸入
+; i: token 下標
+; v: 結果字串
+ps-tok-raw = (p psst, i i64) (v str) {
+    v = ix.at-s(p.tok-raw, i)
+}
+
+; 標記
+; p: 輸入
+; i: token 下標
+; v: 結果字串
+ps-tok-mk = (p psst, i i64) (v str) {
+    v = ix.at-s(p.tok-mk, i)
+}
+
+; 錯誤訊息
+; p: 輸入
+; i: token 下標
+; v: 結果字串
+ps-tok-emsg = (p psst, i i64) (v str) {
+    v = ix.at-s(p.tok-emsg, i)
+}
+
+; 判斷【目前 pos（LPAREN）】起是否為 `(...) {` 形式（即
+;   `name = ` 右側是 FunctionLiteral）。⚠️ 單看首個 LPAREN 不够：實測
+;   `a = (x)` 被误判成函式定義 → 進入 ps-parse-block 後找不到 RBRACE 永轉。
+;   從 LPAREN 掃到平衡的 RPAREN，再確認下一個非 trivia token 是 LBRACE。
+; p: 輸入
+; r: 結果數值
+ps-fn-lit-ahead = (p psst) (r i64) {
+    r = 0
+    depth = 0
+    i = 0
+    go = true
+    (go) {
+        t = ps-peek-at(p, i)
+        t == tok.EOF -> go = false
+        go -> {
+            t == tok.LPAREN -> {
+                depth = ix.inc(depth)
+            }
+            t == tok.RPAREN -> {
+                depth = ix.dec(depth)
+                depth == 0 -> {
+
+                    ; 閉合瞭：往後找第一個非 trivia token
+
+                    #{overflow=wrap}
+                    k = i + 1
+                    nt = ps-peek-at(p, k)
+                    (nt == tok.NEWLINE) {
+                        k = ix.inc(k)
+                        nt = ps-peek-at(p, k)
+                    }
+                    (nt == tok.COMMENT) {
+                        k = ix.inc(k)
+                        nt = ps-peek-at(p, k)
+                    }
+
+                    ; 群組閉合後第一個非 trivia：`{` ⇒ 函式；`(` ⇒ 回傳元組（續掃）；其他 ⇒ 非函式
+                    nt == tok.LBRACE -> {
+                        r = 1
+                        go = false
+                    }
+
+                    ; 回傳元組：`(...)` 後接 `(` ⇒ 不中斷（go 保持 true），續掃下一群組
+                    nt == tok.LPAREN -> {}
+
+                    ; 既非 `{` 亦非 `(`（含 EOF）⇒ 不是函式定義，停止（r 維持 0）
+                    nt != tok.LBRACE && nt != tok.LPAREN -> go = false
+                }
+            }
+
+            i = ix.inc(i)
+        }
+    }
+}
+
+; 消費目前 token 並前進（回傳 void）。
+; ⚠️ 這裡**不能**寫 `_ = ps-peek-token(p)`「消費暫存值」：捨棄回傳的 tk
+;    會觸發「釋放不存在的指標」（見檔頭「結構體回傳值的釋放陷阱」）。
+;    bump 只需要前進 pos，不讀 token。
+; p: 輸入
+ps-bump = (p psst) {
+    p.pos = ix.inc(p.pos)
+}
+
+; 跳過 NEWLINE / COMMENT（詞法上不影響 AST 結構）
+; p: 輸入
+ps-skip-trivia = (p psst) {
+    go = true
+    (go) {
+        t = ps-cur-typ(p)
+        {
+            t == tok.NEWLINE -> ps-bump(p)
+
+            t == tok.COMMENT -> ps-bump(p)
+
+            -> go = false
+        }
+    }
+}
+
+; 複製目前 token 的 lit（字串欄位）回傳，供讀取註解文字。
+;   s183-h：token 是平行陣列，`ps-tok-lit` 從 `[]str` 讀的動作本身就是深拷貝，
+;   故這裡不再 `.copy()`（見檔頭現行守則）。
+; p: 輸入
+; s: 結果字串
+ps-cur-lit = (p psst) (s str) {
+    s = ''
+    p.pos < p.tok-n -> {
+        s = ps-tok-lit(p, p.pos)
+    }
+}
+
+; 向前看 k 個 token（0 = 目前）的 lit（字串）。
+;   s183-h：同 ps-cur-lit，讀 `[]str` 即已深拷貝，不再 `.copy()`。
+; p: 輸入
+; k: 索引
+; s: 結果字串
+ps-lit-off = (p psst, k i64) (s str) {
+    s = ''
+
+    #{overflow=wrap}
+    i = p.pos + k
+    i < p.tok-n -> {
+        s = ps-tok-lit(p, i)
+    }
+}
+
+; 跳過 NEWLINE / COMMENT，同時完成「註解歸位」——
+;   · 行前註解（其前已見換行，或無前兄弟 prev-idx==0）⇒ 取【首條】作為回傳 doc-id
+;     （dump.go 只渲染群組第一條，故 doc-taken 守衛只留一條）
+;   · 行尾註解（緊接前一兄弟陳述的同一行、其前無換行）⇒ 掛到 prev-idx 的 Comment:
+; 回傳 0 表示無 doc 群組。對齊 Go collectDocComments + attachInlineComment：
+;   Doc 附著於【其後】那條陳述、行尾 Comment 附著於【其前】那條陳述。
+; ⚠️ 換行偵測靠【保留在 token 串中的 NEWLINE token】（本解析器不預先丟棄換行）。
+; t: 輸入
+; p: 輸入
+; prev-idx: 數值
+; stmt-start: 剛解析完那條陳述（prev-idx）的**首 token 下標**；-1 = 不做單 token 特判
+; doc-id: 結果數值
+ps-skip-trivia-doc = (t ast, p psst, prev-idx i64, stmt-start i64) (doc-id i64) {
+    doc-id = 0
+    p.doc-ln = 0; s8c：每次收集重設，呼叫端據行號判斷是否為「開括號同行的註解」
+    doc-taken = 0
+    cmt-taken = 0
+    saw-n-l = 0
+    go = true
+    (go) {
+        tt = ps-cur-typ(p)
+        {
+            tt == tok.NEWLINE -> {
+                saw-n-l = 1
+                ps-bump(p)
+            }
+
+            tt == tok.COMMENT -> {
+                is-trailing = saw-n-l == 0 && prev-idx > 0
+                is-trailing -> {
+                    cmt-taken == 0 -> {
+
+                        ; s173：對齊 Go nextToken/advanceCollect 的「提前收集」時序。
+                        ;   單 token 陳述（return/break/continue/裸 `x`/`1`/…）的行尾註解，
+                        ;   在【上一個迭代】推進 peek 時就已收入緩衝，因此由本陳述的
+                        ;   collectDocComments 取為 **Doc**（rv12/rv13）；多 token 陳述
+                        ;   的註解在自身解析期間才收集 ⇒ 走 attachInlineComment 的
+                        ;   **Comment**。`...`（K-EMPTY-STATEMENT）另依 Go setDoc 特例：
+                        ;   同行 Doc 仍以 Comment 呈現（empty2）。
+                        is-doc = 0
+                        nx = ix.inc(stmt-start)
+                        p.pos == nx -> {
+                            nd = ast.nd-at(t, prev-idx)
+                            nd.kind != asp.K-EMPTY-STATEMENT -> is-doc = 1
+                        }
+                        is-doc == 1 -> ast.set-doc(t, prev-idx, ast.put-doc-str(t, ps-cur-lit(p)))
+                        is-doc == 0 -> ast.set-cmt(t, prev-idx, ast.put-doc-str(t, ps-cur-lit(p)))
+                        cmt-taken = 1
+                    }
+                }
+                is-trailing == false -> {
+                    doc-taken == 0 -> {
+                        doc-id = ast.put-doc-str(t, ps-cur-lit(p))
+                        p.doc-ln = ps-tok-ln(p, p.pos); s8c：記錄行號（開括號同行判定用）
+                        doc-taken = 1
+                    }
+                }
+                ps-bump(p)
+            }
+
+            -> go = false
+        }
+    }
+    doc-id
+}
+
+; 向前掃描（不消費 token）——若跳過全部 NEWLINE/COMMENT 後首個
+;   實 token 是 RBRACE 或 EOF，回 1，代表當前處於「尾註解區」：其後不會再有陳述，
+;   因此緊接的 standalone 註解应歸本區塊/程式的 TrailingComments（對齊 Go stmt.go:2141
+;   block.TrailingComments = collectDocComments()，其後无语句）。回 0 = 其後仍有陳述
+;   （那些 standalone 註解是下一條陳述的 leading Doc，不在此處理）。
+; p: 輸入
+; r: 結果數值
+ps-trail-region = (p psst) (r i64) {
+    r = 0
+    k = 0
+    go = true
+    (go) {
+        tt = ps-peek-at(p, k)
+        {
+            tt == tok.NEWLINE -> {
+                k = ix.inc(k)
+            }
+
+            tt == tok.COMMENT -> {
+                k = ix.inc(k)
+            }
+
+            tt == tok.RBRACE -> {
+                r = 1
+                go = false
+            }
+
+            tt == tok.EOF -> {
+                r = 1
+                go = false
+            }
+
+            -> go = false
+        }
+    }
+}
+
+; 消費「尾註解區」的 NEWLINE/COMMENT 直到 RBRACE/EOF。
+;   · 緊接 prev 同一行、其前無換行的首條註解 → 掛 prev 的 inline Comment（對齊 Go 行尾註解）；
+;   · 其餘 standalone 註解 → 其 str-id 依序收集進 trail（本區塊/程式的 TrailingComments 各條）。
+;   ⚠️ 與 ps-skip-trivia-doc 同形（用旗標 saw-n-l/cmt-taken，非互斥補集重取），只在 ps-trail-region
+;   回 1 時由呼叫端使用；對無尾註解的區塊 trail 空 → 後續 ps-attach-trailing 不建節點（零回歸）。
+; t: 輸入
+; p: 輸入
+; prev: 數值
+; trail: 容器
+ps-collect-tail = (t ast, p psst, prev i64, trail []i64) {
+    saw-n-l = 0
+    cmt-taken = 0
+    go = true
+    (go) {
+        tt = ps-cur-typ(p)
+        {
+            tt == tok.NEWLINE -> {
+                saw-n-l = 1
+                ps-bump(p)
+            }
+
+            tt == tok.COMMENT -> {
+                inline = saw-n-l == 0 && prev > 0 && cmt-taken == 0
+                inline -> {
+                    ast.set-cmt(t, prev, ast.put-doc-str(t, ps-cur-lit(p)))
+                    cmt-taken = 1
+                }
+                inline == false -> {
+                    trail.push(ast.put-str(t, ps-cur-lit(p)))
+                }
+                saw-n-l = 0
+                ps-bump(p)
+            }
+
+            -> go = false
+        }
+    }
+}
+
+; 把 trail（註解文字 str-id 向量）落成區塊/程式節點的 TrailingComments。
+;   對應 ast.no trailing-comments 渲染（OP-TRAILING）：節點需 ct0（aux 起點）+ ntrail（條數）。
+;   子先於父原則下 aux 區段獨立於 kids，故於節點 add 之後再 aux-begin/aux-add/set-aux-counts。
+;   trail 空 → 不建任何 aux、不設 ntrail（維持預設 -1 → dumper 跳過印出，零回歸）。
+; t: 輸入
+; idx: 索引
+; trail: 容器
+ps-attach-trailing = (t ast, idx i64, trail []i64) {
+    trail.len() > 0 -> {
+        base = ast.aux-begin(t, idx)
+        base >= 0 -> {
+            k = 0
+            (k < trail.len()) {
+                ast.aux-add(t, ix.at-i(trail, k))
+
+                k = ix.inc(k)
+            }
+        }
+        ast.set-aux-counts(t, idx, trail.len(), -1, 0)
+    }
+}
+
+; s139：判定一行註解（已去 `;` 前綴）是否【整行】是一條合法 doc 連結。
+;   對齊 Go src/parser/doclink.go:67-91 ParseDocLinkLine + :48-58 ValidDocAnchor：
+;     TrimSpace、首 '[' 尾 ')'、len>=5、含 "]("、label 不含 []、
+;     target 以 '#' 開頭且錨點字元僅限 [A-Za-z0-9._-]。
+; s: 輸入
+; anchor: 結果字串
+; ok: 結果數值
+ps-doc-link-anchor = (s str) (anchor str, ok i64) {
+    anchor = ''
+    ok = 0
+    t = s.trim()
+    n = t.len-bytes()
+    n < 5 -> return
+    t.byte(0) != 91 -> return
+    t.byte(n - 1) != 41 -> return
+    sep = t.index('](')
+    sep < 0 -> return
+    label = t.slice(1, sep) ?? ''
+    label.contains('[') -> return
+    label.contains(']') -> return
+    target = t.slice(sep + 2, n - 1) ?? ''
+    target.len-bytes() < 2 -> return
+    target.byte(0) != 35 -> return
+    a = target.slice(1, target.len-bytes()) ?? ''
+    good = 1
+    i = 0
+    (i < a.len-bytes()) {
+        c = a.byte(i)
+        {
+            c >= 97 && c <= 122 -> {
+            }
+
+            c >= 65 && c <= 90 -> {
+            }
+
+            c >= 48 && c <= 57 -> {
+            }
+
+            c == 46 || c == 95 || c == 45 -> {
+            }
+
+            -> good = 0
+        }
+
+        i = ix.inc(i)
+    }
+    good == 0 -> return
+    anchor = a
+    ok = 1
+    return
+}
+
+; s139：取模組 doc（Program.Doc）——對齊 Go parser.go:1751 takeModuleDoc。
+;   從 token 流開頭掃：跳 NEWLINE；只收 marker==';' 的 COMMENT；遇第一條
+;   「合法 doc 連結且錨點不含 '.'」即**含該行**收件並停止（found=1）。
+;   非 ';' 註解／其他 token／EOF ⇒ 放棄且【不消費】任何 token（舊行為）。
+;   成功時掃過的 token 全数消費，故首個宣告的 Doc 自然不再含模組行
+;   （等價 Go dropCommentsUpTo 的行號剔除，見 parser.go:1780）。
+; t: 輸入
+; p: 輸入
+; lines: 容器
+; found: 結果數值
+ps-take-module-doc = (t ast, p psst, lines []i64) (found i64) {
+    found = 0
+    k = 0
+    go = true
+    (go) {
+        tt = ps-peek-at(p, k)
+        {
+            tt == tok.NEWLINE -> k = ix.inc(k)
+
+            tt == tok.COMMENT -> {
+                i0 = p.pos + k
+                mk = ps-tok-mk(p, i0)
+                mk != ';' -> go = false
+                mk == ';' -> {
+                    lit = ps-tok-lit(p, i0)
+                    lines.push(ast.put-str(t, lit))
+                    anchor, ok = ps-doc-link-anchor(lit)
+                    ok == 1 && anchor.contains('.') == false -> {
+                        p.pos = i0 + 1 ?? p.pos
+                        found = 1
+                        go = false
+                    }
+                    (found == 0) -> k = ix.inc(k)
+                }
+            }
+
+            -> go = false
+        }
+    }
+    found
+}
+
+; s139：把模組 doc 行落成 Program 節點的 aux 尾段（[trailing][closing][implements] 之後），
+;   並設 nmod。lines 空 ⇒ 不動作（維持 -1 → dumper 跳過，零回歸）。
+; ⚠️ 依賴 parse 在建立 root 後無條件呼叫過 aux-begin（ct0 已定位區段起點）。
+; t: 輸入
+; idx: 索引
+; lines: 容器
+ps-attach-module-doc = (t ast, idx i64, lines []i64) {
+    lines.len() > 0 -> {
+        d = ast.nd-at(t, idx)
+        base = d.ct0
+        d.ntrail > 0 -> base = base + d.ntrail
+        d.nclos > 0 -> base = base + d.nclos
+        d.nimp > 0 -> base = base + d.nimp
+        k = 0
+        (k < lines.len()) {
+            ast.aux-add(t, ix.at-i(lines, k))
+
+            k = ix.inc(k)
+        }
+        ast.set-mod(t, idx, lines.len())
+    }
+}
+
+; s59——把 arm-doc 置前併入既有 TrailingComments 群
+;   （Go match.go:443-451：merged = arm-doc ++ existing；無既有群⇒等同 ps-attach-trailing
+;   單條）。aux 只append：新區段複製舊條目，舊區段成孤兒（不影走訪，零回歸）。
+; t: 輸入
+; blk: 數值
+; head: 數值
+; s159：head 由單條 str-id 改為【註解群向量】——Go 的 arm-doc 是 CommentGroup
+;   （多行），併入 TrailingComments 時 dump 會印出全部行；舊單條只保留首行。
+ps-premerge-trailing = (t ast, blk i64, head []i64) {
+    head.len() > 0 -> {
+        d = ast.nd-at(t, blk)
+        d.ntrail < 0 -> ps-attach-trailing(t, blk, head)
+        d.ntrail >= 0 -> {
+            nt = d.ntrail
+            c0 = d.ct0
+            ast.aux-begin(t, blk)
+            k = 0
+            (k < head.len()) {
+                ast.aux-add(t, ix.at-i(head, k))
+
+                k = ix.inc(k)
+            }
+
+            j = 0
+            (j < nt) {
+                ast.aux-add(t, ast.aux-at(t, c0 + j))
+
+                j = ix.inc(j)
+            }
+            ast.set-aux-counts(t, blk, nt + head.len(), d.nclos, d.nimp)
+        }
+    }
+}
+
+; s159：臂首 Doc 收集（多行版）——回傳首條 str-id 供 Doc 本身使用，另把【全部】
+;   連續 standalone 註解行的 str-id 依序收進 grp，供區塊臂尾註群（TrailingComments）
+;   使用（對齊 Go collectDocComments 回 CommentGroup 的行為）。
+; t: 輸入
+; p: 輸入
+; grp: 容器
+; doc-id: 結果數值
+ps-arm-doc = (t ast, p psst, grp []i64) (doc-id i64) {
+    doc-id = 0
+    p.doc-ln = 0
+    go = true
+    (go) {
+        tt = ps-cur-typ(p)
+        {
+            tt == tok.NEWLINE -> ps-bump(p)
+
+            tt == tok.COMMENT -> {
+                doc-id == 0 -> {
+                    doc-id = ast.put-doc-str(t, ps-cur-lit(p))
+                    p.doc-ln = ps-tok-ln(p, p.pos)
+                }
+
+                grp.push(ast.put-str(t, ps-cur-lit(p)))
+                ps-bump(p)
+            }
+
+            -> go = false
+        }
+    }
+}
+
+; 若目前 token 是 want 就消費它（容錯：不符也繼續）
+; p: 輸入
+; want: 數值
+ps-expect-tok = (p psst, want i64) {
+    {
+        ps-cur-typ(p) == want -> ps-bump(p)
+
+        -> {
+        }
+    }
+}
+
+; s10：語法錯誤收集器（M3-c 首族）
+...
+
+; 對齊 Go parser 的 Diagnostic 通道（src/parser/error.go）：本檔只存【結構化】
+; 欄位（行/列/正文/碼），位置前綴「line L, column C:」從不進正文——渲染Shape
+; 由消費端負責（diag.render 的面向使用者行形、FormatDiagnostics 的中間串形）。
+; Authority：p.errorf 以 tok 定位（1-based ln/cl，lx.no §2：NEWLINE 的 col 恆 0）；
+; p.saveError 按 (Pos, Message) 去重（parser.go:1685-1693，防 restoreState 重試
+; 重複上報）——去鍵不含 Code，此處同形。
+
+; 在【目前 token】位置記一條錯誤（坐標取自 ps-tok-ln/cl(p, p.pos)，越界視同 EOF
+;   的 0/0——Go 端 currentToken 恆有值，EOF token 也帶行列；語料外差異留 M3-c 後續）。
+; p: 輸入
+; msg: 訊息
+; code: 狀態碼
+ps-err-push = (p psst, msg str, code str) {
+    ps-error-at(p, p.pos, msg, code)
+}
+
+; s161：在指定 token 下標記錯誤——Go 的 p.errorf(tok,…) 會沿用【已存 token】座標，
+;   換行解析後仍回原 co token 定位（c0notcal 需要）；ps-err-push 為本函式在 p.pos 的包裝。
+; p: 輸入
+; pos: token 下標
+; msg: 訊息
+; code: 狀態碼
+ps-error-at = (p psst, pos i64, msg str, code str) {
+
+    ; 坐標先擷取（pos 可等於 p.tok-n——尾哨兵越界一格的讀一律按 0 處理）
+    cur-ln = ps-tok-ln(p, pos)
+
+    cur-cl = ps-tok-cl(p, pos)
+
+    ; 去重：同 (ln, cl, msg) 已報過 ⇒ 直接返回（Go saveError 同鍵）
+    k = 0
+    (k < p.e-ln.len()) {
+        ix.at-i(p.e-ln, k) == cur-ln && ix.at-i(p.e-cl, k) == cur-cl && ix.at-s(p.e-msg, k) == msg -> return
+
+        k = ix.inc(k)
+    }
+    p.e-ln.push(cur-ln)
+    p.e-cl.push(cur-cl)
+    p.e-msg.push(msg)
+    p.e-code.push(code)
+}
+
+; s173（5l952ztl）：直接以行列記錯——Go p.errorf(tok) 沿用【已存 token】座標，
+;   而 p.d9-tok 是 `?=` 的 ln*16777216+cl 打包、沒有 token 下標可餵 ps-error-at。
+;   去重鍵同 ps-error-at（ln, cl, msg）。
+; p: 輸入
+; ln/cl: 行列
+; msg: 訊息
+; code: 狀態碼
+ps-error-lncl = (p psst, ln i64, cl i64, msg str, code str) {
+    k = 0
+    (k < p.e-ln.len()) {
+        ix.at-i(p.e-ln, k) == ln && ix.at-i(p.e-cl, k) == cl && ix.at-s(p.e-msg, k) == msg -> return
+
+        k = ix.inc(k)
+    }
+    p.e-ln.push(ln)
+    p.e-cl.push(cl)
+    p.e-msg.push(msg)
+    p.e-code.push(code)
+}
+
+; 已收集的錯誤條數（= Go len(p.diags) 的 error 級子集；本階段只收錯誤）。
+; p: 輸入
+; n: 數量
+ps-errs-len = (p psst) (n i64) {
+    n = p.e-ln.len()
+}
+
+; s161：co 的「語句邊界」判定（Go expr.go:92 atStatementStart）——往回看【上一個
+;   非 COMMENT】token；屬 NEWLINE／SEMICOLON／LBRACE／RBRACE／EOF／RARROW／COLON
+;   ⇒ 可作為語句起點。Go 的 prevToken 由 advanceCollect 跳過 COMMENT，此處同步
+;   跳 COMMENT（NEWLINE 保留）；p.pos==0 視為檔案開頭（ILLEGAL）。
+; p: 輸入
+; r: 1=語句起點
+ps-at-stmt-start = (p psst) (r i64) {
+    i = ix.dec(p.pos)
+    go = true
+    (go) {
+        i < 0 -> {
+            go = false
+        }
+        i >= 0 -> {
+            t = ps-tok-typ(p, i)
+            {
+                t == tok.COMMENT -> {
+                    i = ix.dec(i)
+                }
+
+                -> {
+                    go = false
+                }
+            }
+        }
+    }
+    i < 0 -> r = 1
+    i >= 0 -> {
+        t = ps-tok-typ(p, i)
+        {
+            t == tok.NEWLINE || t == tok.SEMICOLON || t == tok.LBRACE || t == tok.RBRACE || t == tok.EOF || t == tok.RARROW || t == tok.COLON -> r = 1
+
+            -> r = 0
+        }
+    }
+}
+
+; s163：賦值右侧不得為 co（Go stmt.go:1401-1406 的補檢）。atStatementStart 對
+;   「co 在下一行」回 true（prevToken 是 NEWLINE），expr 層的 c0nostmt 攔不到；
+;   Go 在 parseLetStatement 解析完 value 後補一次「stmt.Value 是直接 CoExpression」。
+;   位置取 CO 節點的 s0（CO 臂建節點時記 co token 下標）——CoExpression 的 dump
+;   只印 HDR + CHILD(Call)（dump.go:492-496），不讀純量槽，故寫 s0 不影响 `no ast`。
+; ⚠️ 只用於 LetStatement 的【直接】value：巢狀樹（`x = 1 + \n co`、`x = f(\n co)`、
+;   索引標靶、多個指派）的 stmt.Value 不是 CoExpression，Go 不補檢，不可用
+;   val-ctx 全域攔（會誤傷 p2/p11/p12 等 Go 接受的形）。
+; t: AST；p: 解析器；val: 候選 value 節點
+ps-reject-co-value = (t ast, p psst, val i64) {
+    val > 0 && ast.kind-at(t, val) == asp.K-CO-EXPRESSION -> ps-error-at(p, ast.slot-at(t, val, 0), '\'co\' spawns a procedure and produces no value; it must stand alone as a statement', 'c0nostmt')
+}
+
+; 進入點
+...
+
+; ps-parse：解析整份原始碼，回傳 Program 節點索引。
+;
+; ⚠️ 單一回傳值（i64）：arena `t` 與解析器 `p` 由呼叫端建立並作為【輸入參數】
+;    傳入。單一回傳值的函式會【借用】結構體輸入參數（不會在函式內釋放），
+;    與 ast-test.no 中反覆呼叫 `ast.add(t, …)` 同形——呼叫端在 ps-parse 返回
+;    後仍能安全使用 `t`（例如 ast.dump(t, root)）。
+;    （多回傳值含結構體 `(r ast, root i64)` 在 oracle 後端會被錯誤 lowering：
+;     函式本體不執行、回傳 0，見本次除錯紀錄。）
+;
+; ⚠️ arena 建構順序（關乎正確性，不只是風格外）：`ast.add` 在呼叫當下把
+;    kid0 固定為「當時 kids.len()」，而父節點自己【不】佔 kids 槽位。因此
+;    必須【先解析完全部子節點（它們的子樹已依序追加），再 add 父節點，
+;    最後依序 kid-add 子節點】——即本函式把 Program 留到最後才 add。
+;    （若先 add 父再建子，子的子樹會插在父的 kid 範圍前面，dump 會把孫
+;     節點錯置成父的直接子節點——實測 `42` 曾因此少印 ExpressionStatement。）
+; 復刻 Go buffer.go::warnSemiSwallow 的 W_SEMI_EAT 計數（s56）。
+;   nolang 中單個 `;` 是行註釋，行尾其後的代碼（含大括號）整體被吞。Go 在
+;   advanceCollect 收集每個符合條件的 COMMENT token 時發一條 SeverityWarning，
+;   Program.warnings 匯總所有 warning（parser.go::Warnings）。
+;   啟發式是純詞法的 ⇒ 對 token 串做一次前向預掃即可得同計數：Go 的
+;   warnedSemiEat[idx] 去重是防「回溯後重放同註釋」，預掃天然每 token 一遇。
+;   條件（全滿足才計）：
+;     1. mk == ';'（單分號行註釋；`;;` / `;;block` 的 Marker 不同、永不警告）
+;     2. lit 含 '{'(123) 或 '}'(125)（疑似吞掉語句與右大括號）
+;     3. 前一個非 COMMENT token 存在、非 NEWLINE 且與其同線（行尾註釋而非行首）
+; p: 輸入
+; n: 數量
+ps-semi-eat-count = (p psst) (n i64) {
+    n = 0
+    last = -1
+    i = 0
+    (i < p.tok-n) {
+        typ = ps-tok-typ(p, i)
+        typ != tok.COMMENT -> last = i
+        typ == tok.COMMENT -> {
+            mk = ps-tok-mk(p, i)
+            mk == ';' -> {
+                lit = ps-tok-lit(p, i)
+                has = 0
+                j = 0
+                jl = lit.len-bytes()
+                (j < jl) {
+                    b = lit.byte(j) ?? 0
+                    b == 123 || b == 125 -> has = 1
+
+                    j = ix.inc(j)
+                }
+                has == 1 && last >= 0 -> {
+                    pt = ps-tok-typ(p, last)
+
+                    ln-p = ps-tok-ln(p, last)
+
+                    ln-c = ps-tok-ln(p, i)
+                    pt != tok.NEWLINE && ln-p == ln-c -> {
+                        n = ix.inc(n)
+                    }
+                }
+            }
+        }
+
+        i = ix.inc(i)
+    }
+    n
+}

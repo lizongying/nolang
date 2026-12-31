@@ -193,11 +193,7 @@ client.next-event = () (self, ev ?event) {
                         line[line.len-bytes() - 1] == 13 -> {
 
                             #{overflow=wrap}
-                            line = line.slice(0, line.len-bytes() - 1): {
-                                ok -> it
-
-                                -> ''
-                            }
+                            line = line.slice(0, line.len-bytes() - 1) ?? ''
                         }
                     }
 
@@ -579,11 +575,7 @@ sse-connect = (url str) (client ?client) {
         host-only = host.slice(0, colon-pos) ?? ''
 
         #{overflow=wrap}
-        port-str = host.slice(colon-pos + 1, host.len-bytes()): {
-            ok -> it
-
-            -> ''
-        }
+        port-str = host.slice(colon-pos + 1, host.len-bytes()) ?? ''
         p = 0
         i <- [0..port-str.len-bytes()): {
             c = port-str[i]

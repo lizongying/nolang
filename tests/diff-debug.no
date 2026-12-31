@@ -26,8 +26,7 @@ diff-split-lines = (content str) (lines []str) {
 
             ; D1：i 是迴圈迭代變數，`i + 1` 恒為 ?i64；兩段式解包。
             #{overflow=wrap}
-            next = i + 1
-            start = next ?? start
+            start = i + 1 ?? start
         }
     }
     start < content.len-bytes() -> {
@@ -147,34 +146,24 @@ diff-engine-lcs = (a []str, b []str) (ops []diff-op) {
                 op.line = tmp-line
 
                 #{overflow=wrap}
-                op.a-no = i + 1: {
-                    ok -> it
-
-                    ->
-                }
+                op.a-no = i + 1 ?? 0
 
                 #{overflow=wrap}
-                op.b-no = j + 1: {
-                    ok -> it
-
-                    ->
-                }
+                op.b-no = j + 1 ?? 0
                 ops.push(op)
 
                 #{overflow=wrap}
                 {
 
                     #{overflow=wrap}
-                    i-opt = i + 1
-                    i = i-opt ?? i
+                    i = i + 1 ?? i
                 }
 
                 #{overflow=wrap}
                 {
 
                     #{overflow=wrap}
-                    j-opt = j + 1
-                    j = j-opt ?? j
+                    j = j + 1 ?? j
                 }
             }
 
@@ -191,19 +180,14 @@ diff-engine-lcs = (a []str, b []str) (ops []diff-op) {
                 op.line = tmp-line
 
                 #{overflow=wrap}
-                op.a-no = i + 1: {
-                    ok -> it
-
-                    ->
-                }
+                op.a-no = i + 1 ?? 0
                 ops.push(op)
 
                 #{overflow=wrap}
                 {
 
                     #{overflow=wrap}
-                    i-opt2 = i + 1
-                    i = i-opt2 ?? i
+                    i = i + 1 ?? i
                 }
             }
 
@@ -215,19 +199,14 @@ diff-engine-lcs = (a []str, b []str) (ops []diff-op) {
                 op.line = tmp-line
 
                 #{overflow=wrap}
-                op.b-no = j + 1: {
-                    ok -> it
-
-                    ->
-                }
+                op.b-no = j + 1 ?? 0
                 ops.push(op)
 
                 #{overflow=wrap}
                 {
 
                     #{overflow=wrap}
-                    j-opt2 = j + 1
-                    j = j-opt2 ?? j
+                    j = j + 1 ?? j
                 }
             }
         }
@@ -239,19 +218,14 @@ diff-engine-lcs = (a []str, b []str) (ops []diff-op) {
             op.line = tmp-line
 
             #{overflow=wrap}
-            op.a-no = i + 1: {
-                ok -> it
-
-                ->
-            }
+            op.a-no = i + 1 ?? 0
             ops.push(op)
 
             #{overflow=wrap}
             {
 
                 #{overflow=wrap}
-                i-opt3 = i + 1
-                i = i-opt3 ?? i
+                i = i + 1 ?? i
             }
         }
         j < nb -> {
@@ -262,19 +236,14 @@ diff-engine-lcs = (a []str, b []str) (ops []diff-op) {
             op.line = tmp-line
 
             #{overflow=wrap}
-            op.b-no = j + 1: {
-                ok -> it
-
-                ->
-            }
+            op.b-no = j + 1 ?? 0
             ops.push(op)
 
             #{overflow=wrap}
             {
 
                 #{overflow=wrap}
-                j-opt3 = j + 1
-                j = j-opt3 ?? j
+                j = j + 1 ?? j
             }
         }
     }

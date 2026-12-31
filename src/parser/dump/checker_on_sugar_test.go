@@ -787,6 +787,18 @@ var sugarDriftAllowlist = map[string]string{
 	//（HINT 級，--strict 亦不升級；no vet/build 走 lowered 靜音）。S1 要補的是讓
 	// checker 認得 `?= <float infix>` 已檢查，不是在 lowered 側取消 ?f64 標註。
 	"fltovflw": "ValidateFloatOverflow — a `?=` whose arithmetic RHS is float (tests/f64-unwrap-arith.no) is checked via the synthesised ?f64 payload in lowered form (silent), but the sugar AST still holds a bare UnwrapAssignStatement whose target is not a typed ?f64 let, so the HINT fires on sugar only. HINT-level; S1 must teach the rule that `?= <float infix>` is inherently checked.",
+
+	// 2026-12-30：v0.4.92 起 `??` / `?` 合併運算子的糖節點是 CoalesceExpression。
+	// checker 已補上 inferExprType / markReferencesInExpr / exprHasIntOverflow
+	// 三處分支：15w45dqk（arr[i] ?? '-' 的預設 i64 誤報）、6kryrbsq（?? 兩側的
+	// 引用不被計入 used）與 diff-debug.no 的兩條 0cccc2ei（迴圈體內的算術因
+	// 包在 ?? 裡而漏登 relevant）都因此消失。殘留這條方向相反（sugar 不再報、
+	// lowered 仍報）：lowering 把 `v = dp[...] ?? 0` 拆成數條合成 let，行注解
+	// 留在不相關的外層 let 上、真正含算術的 __co_N 合成 let 不帶注解，於是
+	// lowered 仍報「註解判定無效」，sugar 直接看 ?? 內的算術反而已正確判有效。
+	// 屬 lowered 側的註解傳遞缺口，發布路徑（no build/vet）只多一條 WARNING，
+	// 不是糖形態漏寫 case，故記入允許清單。
+	"0cccc2ei": "LintIneffectiveOverflow — sugar now sees arithmetic inside CoalesceExpression (correct: no warning on tests/diff-debug.no), while the lowered shape splits `v = dp[...] ?? 0` into synthetic lets and loses the annotation-governed arithmetic, still reporting the warning there. Remaining drift is on the lowered side, not a missing sugar case.",
 }
 
 // ── Retired allowlist entries (kept as a record) ─────────────────────────────

@@ -204,6 +204,7 @@ func (m *Module) planCoroutine(f *Function) {
 		var handles []ValueID
 		var handleLists [][]ValueID
 		var timeouts []ValueID
+		var masks []ValueID
 		cur := make([]InstID, 0, len(insts))
 		for _, iid := range insts {
 			inst := m.Inst(iid)
@@ -218,6 +219,7 @@ func (m *Module) planCoroutine(f *Function) {
 			kind := CoroParkYield
 			h := NoVal
 			to := NoVal
+			mask := NoVal
 			switch {
 			case inst.Op == OpAwait:
 				kind = CoroParkAwait
@@ -233,6 +235,9 @@ func (m *Module) planCoroutine(f *Function) {
 				kind = CoroParkChanSelect
 				if len(inst.Args) > 0 {
 					h = inst.Args[0]
+				}
+				if len(inst.Results) > 2 {
+					mask = inst.Results[2]
 				}
 			case isChanAsyncRecvCall(inst):
 				kind = CoroParkChan
@@ -267,6 +272,7 @@ func (m *Module) planCoroutine(f *Function) {
 			}
 			handleLists = append(handleLists, hlist)
 			timeouts = append(timeouts, to)
+			masks = append(masks, mask)
 			cur = []InstID{iid}
 		}
 		segs = append(segs, cur)
@@ -282,7 +288,7 @@ func (m *Module) planCoroutine(f *Function) {
 			m.Blocks[forward[k]].Insts = segs[k+1]
 		}
 		for k := range kinds {
-			park := CoroPark{State: state, Kind: kinds[k], Handle: handles[k], Handles: handleLists[k], Timeout: timeouts[k]}
+			park := CoroPark{State: state, Kind: kinds[k], Handle: handles[k], Handles: handleLists[k], Mask: masks[k], Timeout: timeouts[k]}
 			state++
 			// Segment k parks; execution resumes in the block that holds
 			// segment k+1, which is always forward[k] (forward[j] holds

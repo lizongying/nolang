@@ -1307,6 +1307,7 @@ func cloneUnionVariant(fd *parser.FunctionDefinition, unionName, memberType stri
 	if src := sem.SourceFileOf(fd); src != "" {
 		sem.SetSourceFileDeep(&clone, src)
 	}
+	inheritClonedFuncVarTypes(sem, fd.Name, clone.Name, nil)
 	return &clone
 }
 
@@ -2545,6 +2546,7 @@ func cloneAndSubstitute(program *parser.Program, fd *parser.FunctionDefinition, 
 	// 溢出 option 的 ovfhndld）。
 	program.Sem.SetSourceFileOf(nf, program.Sem.SourceFileOf(fd))
 	program.Sem.SetModuleOwnerOf(nf, program.Sem.ModuleOwnerOf(fd))
+	inheritClonedFuncVarTypes(program.Sem, fd.Name, nf.Name, subst)
 	return nf
 }
 
@@ -2597,7 +2599,6 @@ func substituteStmt(stmt parser.Statement, subst map[string]string) parser.State
 				IsChan:         s.IterRange.IsChan,
 				ChanValue:      s.IterRange.ChanValue,
 				IsSelect:       s.IterRange.IsSelect,
-				SelectExplicit: s.IterRange.SelectExplicit,
 				SelectBareArms: s.IterRange.SelectBareArms,
 			}
 			// Also copy RangeExpr (identifier/slice) - it may contain generic types too
@@ -2719,6 +2720,7 @@ func substituteExpr(expr parser.Expression, subst map[string]string) parser.Expr
 			Token:     e.Token,
 			Function:  substituteExpr(e.Function, subst),
 			Arguments: make([]parser.Expression, len(e.Arguments)),
+			Synthetic: e.Synthetic,
 		}
 		for i, arg := range e.Arguments {
 			newCe.Arguments[i] = substituteExpr(arg, subst)

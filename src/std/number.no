@@ -370,11 +370,7 @@ f64.to-str = () (out str) {
             }
             valid == 1 -> {
                 found = 1
-                best-n = n-big: {
-                    ok -> it
-
-                    -> one
-                }
+                best-n = n-big ?? one
                 best-k = k-ten
             }
             found == 0 -> {
@@ -423,11 +419,7 @@ f64.to-str = () (out str) {
             }
         }
         valid == 1 -> {
-            best-n = n-big: {
-                ok -> it
-
-                -> one
-            }
+            best-n = n-big ?? one
 
             {
 
@@ -630,19 +622,11 @@ f64.to-str = () (out str) {
     e >= 0 -> {
 
         #{overflow=wrap}
-        int-digits = e + 1: {
-            ok -> it
-
-            -> 0
-        }
+        int-digits = e + 1 ?? 0
         cap = int-digits
 
         #{overflow=wrap}
-        best-k > 0 -> cap = int-digits + 1 + best-k: {
-            ok -> it
-
-            -> 0
-        }
+        best-k > 0 -> cap = int-digits + 1 + best-k ?? 0
         neg == 1 -> {
             {
                 cap ?= cap + 1
@@ -1001,11 +985,7 @@ f32.to-str = () (out str) {
             }
             valid == 1 -> {
                 found = 1
-                best-n = n-big: {
-                    ok -> it
-
-                    -> one
-                }
+                best-n = n-big ?? one
                 best-k = k-ten
             }
             found == 0 -> {
@@ -1051,11 +1031,7 @@ f32.to-str = () (out str) {
             }
         }
         valid == 1 -> {
-            best-n = n-big: {
-                ok -> it
-
-                -> one
-            }
+            best-n = n-big ?? one
             {
 
                 #{overflow=wrap}
@@ -1507,26 +1483,22 @@ f64.to-str-fixed = (precision i64) (out str) {
 ; b: 右運算元
 ; out: 運算結果（溢出時為 a）
 _num-add = (a i64, b i64) (out i64) {
-    s = a + b
-    out = s ?? a
+    out = a + b ?? a
 }
 
 ; 私有算術助手：減法（見 _num-add）
 _num-sub = (a i64, b i64) (out i64) {
-    s = a - b
-    out = s ?? a
+    out = a - b ?? a
 }
 
 ; 私有算術助手：乘法（見 _num-add）
 _num-mul = (a i64, b i64) (out i64) {
-    s = a * b
-    out = s ?? a
+    out = a * b ?? a
 }
 
 ; 私有算術助手：除法（見 _num-add）
 _num-div = (a i64, b i64) (out i64) {
-    s = a / b
-    out = s ?? a
+    out = a / b ?? a
 }
 
 f64.to-str-sci = (precision i64) (out str) {
@@ -2007,11 +1979,7 @@ f64.to-str-general = (precision i64) (out str) {
 
     ; D1：`-` 的結果恆為 `?i64`，`i` 全程當普通整數用 → 兩段式 match 解包。
     #{overflow=wrap}
-    i = precision - 1: {
-        ok -> it
-
-        -> 0
-    }
+    i = precision - 1 ?? 0
     (i >= 0) {
 
         #{overflow=wrap}
@@ -2201,11 +2169,7 @@ f64.to-str-general = (precision i64) (out str) {
 
         ; e 為普通 i64（非 option），直接參與運算；`-` 結果為 ?i64 → 一段式解包
         #{overflow=wrap}
-        dec-places i64 = precision - 1 - e: {
-            ok -> it
-
-            -> 0
-        }
+        dec-places i64 = precision - 1 - e ?? 0
         dec-places < 0 -> dec-places = 0
         s str = x.to-str-fixed(dec-places)
         n = s.len-bytes()

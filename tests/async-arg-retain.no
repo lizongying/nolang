@@ -166,8 +166,7 @@ test-share-loop = () {
         {
 
             #{overflow=wrap}
-            total-opt = total + n
-            total = total-opt ?? total
+            total = total + n ?? total
         }
     }
     print(total); expect: 190

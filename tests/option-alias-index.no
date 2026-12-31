@@ -90,11 +90,7 @@ alias-nested = () (out i64) {
     inner.push(42)
     grid.push(inner)
     g = grid
-    row = g[0]: {
-        ok -> it
-
-        -> []
-    }
+    row = g[0] ?? []
     v = row[0] ?? -1
     out = v
 }

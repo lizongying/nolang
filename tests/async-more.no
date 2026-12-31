@@ -21,8 +21,7 @@ ac-worker = (n i64) (r i64) {
     {
 
         #{overflow=wrap}
-        r-opt = n * 2
-        r = r-opt ?? r
+        r = n * 2 ?? r
     }
 }
 
@@ -103,8 +102,7 @@ ay-yielder = (n i64) (r i64) {
     {
 
         #{overflow=wrap}
-        r-opt2 = n + 1
-        r = r-opt2 ?? r
+        r = n + 1 ?? r
     }
 }
 

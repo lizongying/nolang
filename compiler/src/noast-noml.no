@@ -13,8 +13,7 @@
 ; s: 结果
 noast.at-s = (m na-state, id i64) (s str) {
     s = ''
-    v ?str = m.strs[id]
-    s = v ?? s
+    s = m.strs[id] ?? s
 }
 
 ; 安全读取字段描述
@@ -28,8 +27,7 @@ noast.at-f = (m na-state, id i64) (f na-field) {
         val: 0
         count: 0
     }
-    v ?na-field = m.fields[id]
-    f = v ?? f
+    f = m.fields[id] ?? f
 }
 
 ; 安全读取节点字段切片描述
@@ -42,8 +40,7 @@ noast.at-i = (m na-state, id i64) (r na-item) {
         first: 0
         count: 0
     }
-    v ?na-item = m.items[id]
-    r = v ?? r
+    r = m.items[id] ?? r
 }
 
 ; 缩进（每层 2 空格）
@@ -66,20 +63,12 @@ noast.hex-byte = (c i64) (b i64) {
     c < 10 -> {
 
         #{overflow=wrap}
-        b = 48 + c: {
-            ok -> it
-
-            -> 48
-        }
+        b = 48 + c ?? 48
     }
     c >= 10 -> {
 
         #{overflow=wrap}
-        b = 87 + c: {
-            ok -> it
-
-            -> 87
-        }
+        b = 87 + c ?? 87
     }
 }
 
@@ -129,8 +118,7 @@ noast.key = (s str) (r str) {
             b >= 65 && b <= 90 -> {
 
                 #{overflow=wrap}
-                cl = b + 32
-                c = cl ?? b
+                c = b + 32 ?? b
                 first == 0 -> first = c
                 prev != 0 && prev != 95 -> o.push-byte(95)
                 o.push-byte(c)
@@ -172,8 +160,7 @@ noast.key = (s str) (r str) {
 noast.q = (s str) (r str) {
 
     #{overflow=wrap}
-    cap0 = s.len-bytes() + 2
-    cap = cap0 ?? 64
+    cap = s.len-bytes() + 2 ?? 64
     o = sb.init(cap)
     o.push-byte(39)
     i = 0

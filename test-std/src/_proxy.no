@@ -60,11 +60,7 @@ seq = (a str, b str, msg str) {
 
 sb = (s str, i i64) (v i64) {
     v = -1
-    v = s.byte(i): {
-        ok -> it
-
-        -> -1
-    }
+    v = s.byte(i) ?? -1
 }
 
 ; 把子行程收到的請求落到檔案（父行程 fork 後再讀回斷言）

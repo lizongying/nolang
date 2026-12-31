@@ -505,11 +505,7 @@ h2m-new = () (c h2m-ctx) {
 ; b: 终点（ns）
 ; v: 纳秒差（相减回 option，失败臂取 0——单调时钟下不会失败）
 h2m-ns-diff = (a i64, b i64) (v i64) {
-    v = b - a: {
-        ok -> it
-
-        -> 0
-    }
+    v = b - a ?? 0
 }
 
 ; s183-k/l：把 a→b 的纳秒差累加进 agg 的某个计时字段（单位 ns）。
@@ -1994,11 +1990,7 @@ h2m-struct-base = (c h2m-ctx, sid i64) (off i64) {
         fc = c.stfc[i] ?? 0
 
         #{overflow=wrap}
-        off = off + fc: {
-            ok -> it
-
-            -> off
-        }
+        off = off + fc ?? off
 
         i = h2m-inc(i)
     }
@@ -2172,11 +2164,7 @@ h2m-struct-resolve = (c h2m-ctx, t ast) {
         }
 
         #{overflow=wrap}
-        off = off + fc: {
-            ok -> it
-
-            -> off
-        }
+        off = off + fc ?? off
 
         i = h2m-inc(i)
     }
@@ -2217,11 +2205,7 @@ h2m-struct-resolve-range = (c h2m-ctx, t ast, from i64, to i64) {
         }
 
         #{overflow=wrap}
-        off = off + fc: {
-            ok -> it
-
-            -> off
-        }
+        off = off + fc ?? off
 
         i = h2m-inc(i)
     }
@@ -2806,11 +2790,7 @@ h2m-idx-put = (s h2m-sigs, idx i64) {
         ov == 0 -> {
 
             #{overflow=wrap}
-            pv = idx + 1: {
-                ok -> it
-
-                -> 0
-            }
+            pv = idx + 1 ?? 0
             s.hidx-v[h]: {
                 ok -> it = pv
 
@@ -2827,11 +2807,7 @@ h2m-idx-put = (s h2m-sigs, idx i64) {
         hv == h0 -> {
 
             #{overflow=wrap}
-            jx = ov - 1: {
-                ok -> it
-
-                -> 0
-            }
+            jx = ov - 1 ?? 0
             s.fname[jx] == nm -> return
         }
 
@@ -2878,11 +2854,7 @@ h2m-eidx-put = (s h2m-sigs, idx i64) {
         ov == 0 -> {
 
             #{overflow=wrap}
-            pv = idx + 1: {
-                ok -> it
-
-                -> 0
-            }
+            pv = idx + 1 ?? 0
             s.eidx-v[h]: {
                 ok -> it = pv
 
@@ -2900,11 +2872,7 @@ h2m-eidx-put = (s h2m-sigs, idx i64) {
             ov == -2 -> return
 
             #{overflow=wrap}
-            jx = ov - 1: {
-                ok -> it
-
-                -> 0
-            }
+            jx = ov - 1 ?? 0
             s.femit[jx] == nm -> {
                 s.eidx-v[h]: {
                     ok -> it = -2
@@ -3009,11 +2977,7 @@ h2m-sig-find = (s h2m-sigs, name str) (i i64) {
         hv == h0 -> {
 
             #{overflow=wrap}
-            j = ov - 1: {
-                ok -> it
-
-                -> 0
-            }
+            j = ov - 1 ?? 0
             s.fname[j] == name -> {
                 i = j
                 return
@@ -3075,11 +3039,7 @@ h2m-sig-find-emit = (s h2m-sigs, name str) (i i64) {
             ov == -2 -> return
 
             #{overflow=wrap}
-            j = ov - 1: {
-                ok -> it
-
-                -> 0
-            }
+            j = ov - 1 ?? 0
             s.femit[j] == name -> {
                 i = j
                 return
@@ -3217,11 +3177,7 @@ h2m-sig-arg = (s h2m-sigs, i i64, j i64) (t i64) {
     fb = s.fbase[i] ?? 0
 
     #{overflow=wrap}
-    fb = fb + j: {
-        ok -> it
-
-        -> fb
-    }
+    fb = fb + j ?? fb
     t = s.farg[fb] ?? -1
 }
 
@@ -3271,11 +3227,7 @@ h2m-sig-out-ty = (s h2m-sigs, i i64, k i64) (t i64) {
     i >= 0 && i < s.foutb.len() -> {
         ob = s.foutb[i] ?? -1
         ob >= 0 -> {
-            ob = ob + k: {
-                ok -> it
-
-                -> ob
-            }
+            ob = ob + k ?? ob
             t = s.foutt[ob] ?? -1
         }
     }
@@ -4641,22 +4593,14 @@ h2m-lower-expr = (t ast, c h2m-ctx, sg h2m-sigs, n i64) (v i64) {
                     b1x i64 = bs[1] ?? 0
 
                     #{overflow=wrap}
-                    cp = (b0 - 192) * 64 + (b1x - 128): {
-                        ok -> it
-
-                        -> 0
-                    }
+                    cp = (b0 - 192) * 64 + (b1x - 128) ?? 0
                 }
                 b0 >= 224 && b0 < 240 && n >= 3 -> {
                     b1y i64 = bs[1] ?? 0
                     b2y i64 = bs[2] ?? 0
 
                     #{overflow=wrap}
-                    cp = (b0 - 224) * 4096 + (b1y - 128) * 64 + (b2y - 128): {
-                        ok -> it
-
-                        -> 0
-                    }
+                    cp = (b0 - 224) * 4096 + (b1y - 128) * 64 + (b2y - 128) ?? 0
                 }
                 b0 >= 240 && n >= 4 -> {
                     b1z i64 = bs[1] ?? 0
@@ -4664,11 +4608,7 @@ h2m-lower-expr = (t ast, c h2m-ctx, sg h2m-sigs, n i64) (v i64) {
                     b3z i64 = bs[3] ?? 0
 
                     #{overflow=wrap}
-                    cp = (b0 - 240) * 262144 + (b1z - 128) * 4096 + (b2z - 128) * 64 + (b3z - 128): {
-                        ok -> it
-
-                        -> 0
-                    }
+                    cp = (b0 - 240) * 262144 + (b1z - 128) * 4096 + (b2z - 128) * 64 + (b3z - 128) ?? 0
                 }
             }
             cid = h2m-alloc(c, TY-I64)
@@ -6320,11 +6260,7 @@ h2m-lower-expr = (t ast, c h2m-ctx, sg h2m-sigs, n i64) (v i64) {
                 ;   define 符號一致（根除「定義 @testmod-bar / 呼叫 @testmod.bar」錯位）。
                 ;   單模組路徑 femit==fname==nm，故與舊行為等價、零回歸。
                 si >= 0 -> {
-                    cn = sg.femit[si]: {
-                        ok -> it
-
-                        -> cn
-                    }
+                    cn = sg.femit[si] ?? cn
 
                     ; s165：類型前綴方法（基底是結構體名，ns-sid >= 0）——簽名首參必須確為該
                     ;   結構體才前綴接收者（镜 Go synthRecv）；型別不符 ⇒ 清 ns-sid，維持模組
@@ -6510,11 +6446,7 @@ h2m-lower-expr = (t ast, c h2m-ctx, sg h2m-sigs, n i64) (v i64) {
                             nmj != '' -> i0 = h2m-name-find(c, nmj)
                             i0 >= 0 && c.mem == 1 -> {
                                 st0 = c.tys[i0] ?? -1
-                                st0 == oty -> sl = c.vids[i0]: {
-                                    ok -> it
-
-                                    -> 0
-                                }
+                                st0 == oty -> sl = c.vids[i0] ?? 0
                             }
                             tv = 0
                             sl == 0 -> {
@@ -7788,8 +7720,7 @@ h2m-pr-tmo = (t ast, n i64) (ms i64) {
     n > 0 -> {
         d = ast.nd-at(t, n)
         s = ast.str-at(t, d.s1)
-        v = s.to-i64()
-        ms = v ?? 0
+        ms = s.to-i64() ?? 0
     }
 }
 
@@ -7821,8 +7752,7 @@ h2m-lower-co = (t ast, c h2m-ctx, sg h2m-sigs, stmt i64, cx i64) {
         sid = ast.slot-at(t, stmt, 0)
         sid > 0 -> {
             s = ast.str-at(t, sid)
-            v = s.to-i64()
-            ms = v ?? 0
+            ms = s.to-i64() ?? 0
         }
     }
 
@@ -9829,11 +9759,7 @@ h2m-out-pi = (t ast, n i64, real-out i64, real-outs i64, nfx i64, fot []i64, k i
         ot = fot[j] ?? -1
         ot >= TY-STRUCT-BASE -> {
             j == k -> {
-                pi = nfx + pj: {
-                    ok -> it
-
-                    -> 0
-                }
+                pi = nfx + pj ?? 0
             }
             pj = h2m-inc(pj)
         }
@@ -10716,11 +10642,7 @@ h2m-lower-func = (t ast, agg h2m-ctx, sg h2m-sigs, n i64) (r str) {
     fnok = 1
 
     #{overflow=wrap}
-    agg.unsup = agg.unsup + inc: {
-        ok -> it
-
-        -> agg.unsup
-    }
+    agg.unsup = agg.unsup + inc ?? agg.unsup
     inc > 0 -> {
         r = ''
         fnok = 0
@@ -10923,11 +10845,7 @@ h2m-inc = (i i64) (r i64) {
     r = 0
 
     #{overflow=wrap}
-    r = i + 1: {
-        ok -> it
-
-        -> i
-    }
+    r = i + 1 ?? i
 }
 
 ; s102：i - 1（同上，回繞語意；失敗臂回原值）
@@ -10937,11 +10855,7 @@ h2m-dec = (i i64) (r i64) {
     r = 0
 
     #{overflow=wrap}
-    r = i - 1: {
-        ok -> it
-
-        -> i
-    }
+    r = i - 1 ?? i
 }
 
 ; s102：取 s[i] 的字节值；越界回 -1（哨兵；合法字节值域是 0..255）
@@ -11041,8 +10955,7 @@ h2m-fmt-tostr-base = (name str) (r str) {
                 it == suf -> {
                     bn = n - m
                     h2m-fmt-ident-prefix(name, bn) == 1 -> {
-                        vb = name.slice-bytes(0, bn).to-str()
-                        r = vb ?? ''
+                        r = name.slice-bytes(0, bn).to-str() ?? ''
                     }
                 }
             }
@@ -11083,8 +10996,7 @@ h2m-fmt-dot-base = (s str) (r str) {
                         fs: {
                             ok -> {
                                 h2m-fmt-ident-prefix(fs, fn) == 1 -> {
-                                    vb = s.slice-bytes(0, dot).to-str()
-                                    r = vb ?? ''
+                                    r = s.slice-bytes(0, dot).to-str() ?? ''
                                 }
                             }
 
@@ -11111,8 +11023,7 @@ h2m-fmt-dot-field = (s str) (r str) {
         b != 46 -> i = h2m-inc(i)
     }
     dot > 0 -> {
-        fs = s.slice-bytes(dot + 1, n).to-str()
-        r = fs ?? ''
+        r = s.slice-bytes(dot + 1, n).to-str() ?? ''
     }
 }
 

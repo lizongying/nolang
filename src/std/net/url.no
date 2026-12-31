@@ -83,11 +83,7 @@ url-parse = (url-str str) (u url-info) {
         u.ok = true
         return
     }
-    u.scheme = url-str.slice(0, scheme-end): {
-        ok -> it
-
-        -> ''
-    }
+    u.scheme = url-str.slice(0, scheme-end) ?? ''
 
     {
 
@@ -105,11 +101,7 @@ url-parse = (url-str str) (u url-info) {
     frag-pos >= 0 -> {
 
         #{overflow=wrap}
-        u.fragment = url-str.slice(frag-pos + 1, n): {
-            ok -> it
-
-            -> ''
-        }
+        u.fragment = url-str.slice(frag-pos + 1, n) ?? ''
         n = frag-pos
     }
 
@@ -119,22 +111,14 @@ url-parse = (url-str str) (u url-info) {
     query-pos >= 0 && query-pos < n -> {
 
         #{overflow=wrap}
-        u.query = url-str.slice(query-pos + 1, n): {
-            ok -> it
-
-            -> ''
-        }
+        u.query = url-str.slice(query-pos + 1, n) ?? ''
         n = query-pos
     }
 
     ; 解析 path（/）
     path-pos = url-str.index-from('/', pos)
     path-pos >= 0 && path-pos < n -> {
-        u.path = url-str.slice(path-pos, n): {
-            ok -> it
-
-            -> ''
-        }
+        u.path = url-str.slice(path-pos, n) ?? ''
         n = path-pos
     }
 
@@ -148,28 +132,16 @@ url-parse = (url-str str) (u url-info) {
         userinfo = authority.slice(0, at-pos) ?? ''
 
         #{overflow=wrap}
-        authority = authority.slice(at-pos + 1, authority.len-bytes()): {
-            ok -> it
-
-            -> ''
-        }
+        authority = authority.slice(at-pos + 1, authority.len-bytes()) ?? ''
         colon-pos = userinfo.index(':')
         {
             colon-pos >= 0 -> {
-                u.user = userinfo.slice(0, colon-pos): {
-                    ok -> it
-
-                    -> ''
-                }
+                u.user = userinfo.slice(0, colon-pos) ?? ''
 
                 #{overflow=wrap}
-                u.password = userinfo.slice(colon-pos + 1, userinfo.len-bytes()): {
-                    ok -> it
+                u.password = userinfo.slice(colon-pos + 1, userinfo.len-bytes()) ?? ''
 
-                    -> ''
-                }
             }
-
             -> u.user = userinfo
         }
     }
@@ -179,18 +151,10 @@ url-parse = (url-str str) (u url-info) {
 
     {
         colon-pos >= 0 -> {
-            u.host = authority.slice(0, colon-pos): {
-                ok -> it
-
-                -> ''
-            }
+            u.host = authority.slice(0, colon-pos) ?? ''
 
             #{overflow=wrap}
-            ofs = colon-pos + 1: {
-                ok -> it
-
-                -> 0
-            }
+            ofs = colon-pos + 1 ?? 0
             port-str = authority.slice(ofs, authority.len-bytes()) ?? ''
             p = 0
             valid = true
@@ -245,11 +209,7 @@ url-info.get-query = (key str) (val ?str) {
                 k = pair.slice(0, eq-pos) ?? ''
 
                 #{overflow=wrap}
-                v = pair.slice(eq-pos + 1, pair.len-bytes()): {
-                    ok -> it
-
-                    -> ''
-                }
+                v = pair.slice(eq-pos + 1, pair.len-bytes()) ?? ''
                 k == key -> {
                     val = url-decode(v)
                     return
@@ -431,22 +391,14 @@ url-encode = (s str) (out str) {
                 out-b[on] = c
 
                 #{overflow=wrap}
-                on = on + 1: {
-                    ok -> it
-
-                    -> on
-                }
+                on = on + 1 ?? on
             }
 
             -> {
                 out-b[on] = 37
 
                 #{overflow=wrap}
-                on = on + 1: {
-                    ok -> it
-
-                    -> on
-                }
+                on = on + 1 ?? on
                 h1 = hex-chars[c >> 4]: {
                     ok -> it
 
@@ -455,11 +407,7 @@ url-encode = (s str) (out str) {
                 out-b[on] = h1
 
                 #{overflow=wrap}
-                on = on + 1: {
-                    ok -> it
-
-                    -> on
-                }
+                on = on + 1 ?? on
                 h2 = hex-chars[c & 15]: {
                     ok -> it
 
@@ -468,11 +416,7 @@ url-encode = (s str) (out str) {
                 out-b[on] = h2
 
                 #{overflow=wrap}
-                on = on + 1: {
-                    ok -> it
-
-                    -> on
-                }
+                on = on + 1 ?? on
             }
         }
     }
@@ -517,22 +461,14 @@ url-encode-component = (s str) (out str) {
                 out-b[on] = c
 
                 #{overflow=wrap}
-                on = on + 1: {
-                    ok -> it
-
-                    -> on
-                }
+                on = on + 1 ?? on
             }
 
             -> {
                 out-b[on] = 37
 
                 #{overflow=wrap}
-                on = on + 1: {
-                    ok -> it
-
-                    -> on
-                }
+                on = on + 1 ?? on
                 h1 = hex-chars[c >> 4]: {
                     ok -> it
 
@@ -541,11 +477,7 @@ url-encode-component = (s str) (out str) {
                 out-b[on] = h1
 
                 #{overflow=wrap}
-                on = on + 1: {
-                    ok -> it
-
-                    -> on
-                }
+                on = on + 1 ?? on
                 h2 = hex-chars[c & 15]: {
                     ok -> it
 
@@ -554,11 +486,7 @@ url-encode-component = (s str) (out str) {
                 out-b[on] = h2
 
                 #{overflow=wrap}
-                on = on + 1: {
-                    ok -> it
-
-                    -> on
-                }
+                on = on + 1 ?? on
             }
         }
     }
@@ -674,11 +602,7 @@ url-decode = (s str) (out str) {
                         out-b[on] = (v1 << 4) | v2
 
                         #{overflow=wrap}
-                        on = on + 1: {
-                            ok -> it
-
-                            -> on
-                        }
+                        on = on + 1 ?? on
 
                         {
 
@@ -695,11 +619,7 @@ url-decode = (s str) (out str) {
                         out-b[on] = c
 
                         #{overflow=wrap}
-                        on = on + 1: {
-                            ok -> it
-
-                            -> on
-                        }
+                        on = on + 1 ?? on
                     }
                 }
             }
@@ -710,22 +630,14 @@ url-decode = (s str) (out str) {
                 out-b[on] = 32
 
                 #{overflow=wrap}
-                on = on + 1: {
-                    ok -> it
-
-                    -> on
-                }
+                on = on + 1 ?? on
             }
 
             -> {
                 out-b[on] = c
 
                 #{overflow=wrap}
-                on = on + 1: {
-                    ok -> it
-
-                    -> on
-                }
+                on = on + 1 ?? on
             }
         }
 
@@ -820,12 +732,8 @@ url-join = (base str, path-str str) (out str) {
                 -> {
 
                     #{overflow=wrap}
-        part = base.slice(0, slash-pos + 1): {
-            ok -> it
-
-            -> ''
-        }
-        out = part - path-str
+                    part = base.slice(0, slash-pos + 1) ?? ''
+                    out = part - path-str
                 }
             }
         }

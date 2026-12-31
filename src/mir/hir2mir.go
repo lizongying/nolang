@@ -7667,9 +7667,12 @@ func (l *lowerer) lowerChanRangeFor(chV ValueID, varName string, elemForm bool, 
 //
 // Unlike a single-channel receive loop, the loop variable (and `it` inside the
 // arms) binds the SELECTED CHANNEL itself (`chan[T]`), not an option. The body
-// arms dispatch on channel identity; receiving a value is the arm's job
-// (`v ?T = it.try-recv()`). The loop ends when every channel is closed and
-// drained; open empty channels make the round wait.
+// arms dispatch on channel identity; a bare `ok / nil / err ->` status match
+// inside a channel arm is rewritten by the parser into a match on
+// `<channel>.try-recv()`, so the ok arm's `it` (and the outer loop variable
+// when it was named) is the received element. The loop ends when every channel
+// is closed, drained, and has reported its nil status once (tracked by the
+// per-loop retired mask passed to OpChanSelectRecv).
 func (l *lowerer) lowerChanSelectFor(chans []ValueID, chanRaw string, varName string, bodyID int32, pre BlockID, enclosingCont BlockID, label int32) {
 	if len(chans) == 0 {
 		l.unsupported(l.curFuncName(), "chan-select", "missing channel expression")
@@ -7694,10 +7697,15 @@ func (l *lowerer) lowerChanSelectFor(chans []ValueID, chanRaw string, varName st
 	defer func() { l.contStack = l.contStack[:len(l.contStack)-1] }()
 
 	l.b.SetBlock(pre)
+	// Per-entry retired mask: zeroed each time the loop is entered (a select
+	// inside an outer loop must start with a fresh mask). The select runtime
+	// sets a bit after selecting a closed+drained channel once, so its nil
+	// status arm runs exactly once and the loop then ends.
+	maskV := l.b.EmitInt(OpConst, i64T, 0, "")
 	l.b.Terminate(OpBr, nil, []BlockID{header}, "")
 
 	l.b.SetBlock(header)
-	selV, statusV := l.b.EmitChanSelectRecv(chanT, i64T, chans)
+	selV, statusV := l.b.EmitChanSelectRecv(chanT, i64T, chans, maskV)
 	zero := l.b.EmitInt(OpConst, i64T, 0, "")
 	one := l.b.EmitInt(OpConst, i64T, 1, "")
 	// status 0 = selected (enter body); 1 = all closed (exit); 2 = retry.

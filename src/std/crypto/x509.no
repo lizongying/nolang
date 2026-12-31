@@ -81,11 +81,7 @@ der-skip = (data []byte, pos i64) (next i64) {
     ; 跳過標籤（1 位元組）
     ; D1：`+` 的結果恆為 `?i64`，此處要的是「回繞的普通整數」，故以兩段式 match 解包
     #{overflow=wrap}
-    p = pos + 1: {
-        ok -> it
-
-        -> 0
-    }
+    p = pos + 1 ?? 0
     l, adv = der-len(data, p)
 
     #{overflow=wrap}
@@ -3463,11 +3459,7 @@ x509-ascii-at = (data []byte, pos i64, n i64) (s str) {
 x509-add-plain = (a i64, b i64) (out i64) {
 
     #{overflow=wrap}
-    v = a + b: {
-        ok -> it
-
-        -> 0
-    }
+    v = a + b ?? 0
     out = v
 }
 
@@ -3475,11 +3467,7 @@ x509-add-plain = (a i64, b i64) (out i64) {
 x509-sub-plain = (a i64, b i64) (out i64) {
 
     #{overflow=wrap}
-    v = a - b: {
-        ok -> it
-
-        -> 0
-    }
+    v = a - b ?? 0
     out = v
 }
 
@@ -3800,11 +3788,7 @@ x509-cn-from-name = (data []byte, name-pos i64) (cn str) {
 x509-acc-digit = (acc i64, d i64) (out i64) {
 
     #{overflow=wrap}
-    v = acc * 10 + d: {
-        ok -> it
-
-        -> 0
-    }
+    v = acc * 10 + d ?? 0
     out = v
 }
 
@@ -3834,11 +3818,7 @@ x509-utc-to-unix = (s str) (ts i64) {
     }
 
     #{overflow=wrap}
-    year = year + yy: {
-        ok -> it
-
-        -> 2000
-    }
+    year = year + yy ?? 2000
     mo = 0
     i <- [2..4): {
         c = s[i] ?? "0"
@@ -4075,18 +4055,10 @@ x509-sig-value = (data []byte) (sig []byte) {
     }
 
     #{overflow=wrap}
-    sig-start = unused-pos + 1: {
-        ok -> it
-
-        -> 0
-    }
+    sig-start = unused-pos + 1 ?? 0
 
     #{overflow=wrap}
-    sig-end = sig-start + bit-len - 1: {
-        ok -> it
-
-        -> 0
-    }
+    sig-end = sig-start + bit-len - 1 ?? 0
     (sig-end <= sig-start || sig-end > data.len()) -> {
         return
     }
@@ -4288,8 +4260,7 @@ x509-sig-alg-is-rsa-sha256 = (cert []byte) (ok bool) {
     ]
     i <- [0..9): {
         b = x509-byte-or(cert, oval + i, -1)
-        wanted = want[i]
-        w = wanted ?? -1
+        w = want[i] ?? -1
         b != w -> {
             return
         }
@@ -4493,11 +4464,7 @@ x509-bundle-count = (bundle []byte) (n i64) {
         }
 
         #{overflow=wrap}
-        n = n + 1: {
-            ok -> it
-
-            -> n
-        }
+        n = n + 1 ?? n
         pos = next
     }
 }

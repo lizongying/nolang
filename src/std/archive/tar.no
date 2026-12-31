@@ -564,11 +564,7 @@ builder.add-file = (name str, content []byte) (self) {
         }
 
         #{overflow=wrap}
-        .pos = .pos + pad: {
-            ok -> it
-
-            -> 0
-        }
+        .pos = .pos + pad ?? 0
     }
 }
 
@@ -632,11 +628,7 @@ builder.add-bytes = (name str, content []byte, typ i64) (self) {
         }
 
         #{overflow=wrap}
-        .pos = .pos + pad: {
-            ok -> it
-
-            -> 0
-        }
+        .pos = .pos + pad ?? 0
     }
 }
 
@@ -710,140 +702,80 @@ builder.write-header = (name str, typ i64, sz i64) (self) {
 
         ; 類型（偏移 156，1 位元組）
         #{overflow=wrap}
-        p = .pos + 156: {
-            ok -> it
-
-            ->
-        }
+        p = .pos + 156 ?? 0
 
         .buf[p] ?= typ
 
         ; ustar magic（偏移 257，6 位元組 "ustar\0"）
         #{overflow=wrap}
-        p = .pos + 257: {
-            ok -> it
-
-            ->
-        }
+        p = .pos + 257 ?? 0
 
         .buf[p] ?= 117
 
         #{overflow=wrap}
-        p = .pos + 258: {
-            ok -> it
-
-            ->
-        }
+        p = .pos + 258 ?? 0
 
         .buf[p] ?= 115
 
         #{overflow=wrap}
-        p = .pos + 259: {
-            ok -> it
-
-            ->
-        }
+        p = .pos + 259 ?? 0
 
         .buf[p] ?= 116
 
         #{overflow=wrap}
-        p = .pos + 260: {
-            ok -> it
-
-            ->
-        }
+        p = .pos + 260 ?? 0
 
         .buf[p] ?= 97
 
         #{overflow=wrap}
-        p = .pos + 261: {
-            ok -> it
-
-            ->
-        }
+        p = .pos + 261 ?? 0
 
         .buf[p] ?= 114
 
         #{overflow=wrap}
-        p = .pos + 262: {
-            ok -> it
-
-            ->
-        }
+        p = .pos + 262 ?? 0
 
         .buf[p] ?= 0
 
         ; 計算校驗和（偏移 148，8 位元組）
         ; 先填空白
         #{overflow=wrap}
-        p = .pos + 148: {
-            ok -> it
-
-            ->
-        }
+        p = .pos + 148 ?? 0
 
         .buf[p] ?= 32
 
         #{overflow=wrap}
-        p = .pos + 149: {
-            ok -> it
-
-            ->
-        }
+        p = .pos + 149 ?? 0
 
         .buf[p] ?= 32
 
         #{overflow=wrap}
-        p = .pos + 150: {
-            ok -> it
-
-            ->
-        }
+        p = .pos + 150 ?? 0
 
         .buf[p] ?= 32
 
         #{overflow=wrap}
-        p = .pos + 151: {
-            ok -> it
-
-            ->
-        }
+        p = .pos + 151 ?? 0
 
         .buf[p] ?= 32
 
         #{overflow=wrap}
-        p = .pos + 152: {
-            ok -> it
-
-            ->
-        }
+        p = .pos + 152 ?? 0
 
         .buf[p] ?= 32
 
         #{overflow=wrap}
-        p = .pos + 153: {
-            ok -> it
-
-            ->
-        }
+        p = .pos + 153 ?? 0
 
         .buf[p] ?= 32
 
         #{overflow=wrap}
-        p = .pos + 154: {
-            ok -> it
-
-            ->
-        }
+        p = .pos + 154 ?? 0
 
         .buf[p] ?= 32
 
         #{overflow=wrap}
-        p = .pos + 155: {
-            ok -> it
-
-            ->
-        }
+        p = .pos + 155 ?? 0
 
         .buf[p] ?= 32
 
@@ -857,29 +789,17 @@ builder.write-header = (name str, typ i64, sz i64) (self) {
         .write-octal(148, 6, checksum)
 
         #{overflow=wrap}
-        p = .pos + 154: {
-            ok -> it
-
-            ->
-        }
+        p = .pos + 154 ?? 0
 
         .buf[p] ?= 0
 
         #{overflow=wrap}
-        p = .pos + 155: {
-            ok -> it
-
-            ->
-        }
+        p = .pos + 155 ?? 0
 
         .buf[p] ?= 32
 
         #{overflow=wrap}
-        .pos = .pos + TAR-BLOCK: {
-            ok -> it
-
-            -> 0
-        }
+        .pos = .pos + TAR-BLOCK ?? 0
     }: {
         err -> _
 
@@ -915,35 +835,19 @@ builder.write-octal = (offset i64, width i64, val i64) {
         (v > 0) {
 
             #{overflow=wrap}
-            pd = base + pos: {
-                ok -> it
-
-                ->
-            }
+            pd = base + pos ?? 0
 
             .buf[pd] ?= 48 + (v % 8)
 
             #{overflow=wrap}
-            v = v / 8: {
-                ok -> it
-
-                ->
-            }
+            v = v / 8 ?? 0
 
             #{overflow=wrap}
-            pos = pos - 1: {
-                ok -> it
-
-                ->
-            }
+            pos = pos - 1 ?? 0
         }
 
         #{overflow=wrap}
-        pe = base + width: {
-            ok -> it
-
-            ->
-        }
+        pe = base + width ?? 0
 
         .buf[pe] ?= 0
     }: {

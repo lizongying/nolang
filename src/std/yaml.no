@@ -272,11 +272,7 @@ parser.line-start-of = (i i64) (ls i64) {
 
         ; D1：`-` 的結果恆為 `?i64`，p 只作游標用 → 兩段式 match 解包。
         #{overflow=wrap}
-        p = ls - 1: {
-            ok -> it
-
-            -> 0
-        }
+        p = ls - 1 ?? 0
         c = .byte-at(p)
         c == 10 || c == 13 -> return
         ls = p
@@ -296,11 +292,7 @@ parser.indent-at = () (self, ind i64) {
     ls = .line-start-of(.pos)
 
     #{overflow=wrap}
-    ind = .pos - ls: {
-        ok -> it
-
-        ->
-    }
+    ind = .pos - ls ?? 0
 }
 
 ; 記錄解析錯誤
@@ -1084,11 +1076,7 @@ unescape-double = (body str) (out ?str) {
                     k <- [0..2): {
 
                         #{overflow=wrap}
-                        bv = body.byte(i + k): {
-                            ok -> it
-
-                            -> 0
-                        }
+                        bv = body.byte(i + k) ?? 0
                         d = hex-digit(bv)
                         d < 0 -> return
 
@@ -1112,11 +1100,7 @@ unescape-double = (body str) (out ?str) {
                     k <- [0..4): {
 
                         #{overflow=wrap}
-                        bv = body.byte(i + k): {
-                            ok -> it
-
-                            -> 0
-                        }
+                        bv = body.byte(i + k) ?? 0
                         d = hex-digit(bv)
                         d < 0 -> return
 
@@ -1140,11 +1124,7 @@ unescape-double = (body str) (out ?str) {
                     k <- [0..8): {
 
                         #{overflow=wrap}
-                        bv = body.byte(i + k): {
-                            ok -> it
-
-                            -> 0
-                        }
+                        bv = body.byte(i + k) ?? 0
                         d = hex-digit(bv)
                         d < 0 -> return
 
@@ -1248,8 +1228,7 @@ parser.read-tag = () (self, out str) {
         c == 44 || c == 91 || c == 93 || c == 123 || c == 125 -> break
         .advance()
     }
-    out-opt = .src.slice-bytes(start, .pos).to-str()
-    out = out-opt ?? ''
+    out = .src.slice-bytes(start, .pos).to-str() ?? ''
 }
 
 ; 解析節點前綴的锚點與標簽（順序任意）
@@ -1829,11 +1808,7 @@ parser.parse-block-scalar = (cont-min i64) (self, idx i64) {
 
     ; D1：`-` 的結果恆為 `?i64`，parent-indent 只作縮排整數用 → 兩段式 match 解包。
     #{overflow=wrap}
-    parent-indent = cont-min - 1: {
-        ok -> it
-
-        -> 0
-    }
+    parent-indent = cont-min - 1 ?? 0
 
     content-ind = 0
     ind-ind > 0 -> {
@@ -1859,11 +1834,7 @@ parser.parse-block-scalar = (cont-min i64) (self, idx i64) {
             }
 
             #{overflow=wrap}
-            content-ind = .pos - ls: {
-                ok -> it
-
-                ->
-            }
+            content-ind = .pos - ls ?? 0
             .pos = save
             break
         }
@@ -1927,8 +1898,7 @@ parser.parse-block-scalar = (cont-min i64) (self, idx i64) {
         content.len-bytes() > 0 -> {
 
             #{overflow=wrap}
-            content-opt = content.slice-bytes(0, content.len-bytes() - 1).to-str()
-            content = content-opt ?? ''
+            content = content.slice-bytes(0, content.len-bytes() - 1).to-str() ?? ''
         }
     }
     style == YAML-STYLE-FOLDED -> {
@@ -3612,11 +3582,7 @@ json-of = (npool pool, idx i64, depth i64) (out str) {
             ; D1：`+` 的結果恆為 `?i64`；depth 是普通整數，以兩段式 match 解包
             ; （否則它會被當成 option 傳給 json-of / emit 的 i64 參數）。
             #{overflow=wrap}
-            d = depth + 1: {
-                ok -> it
-
-                -> 0
-            }
+            d = depth + 1 ?? 0
             out = '['
             i <- [0..nd.kids.len()): {
                 i > 0 -> out = out - ','
@@ -3632,11 +3598,7 @@ json-of = (npool pool, idx i64, depth i64) (out str) {
             ; D1：`+` 的結果恆為 `?i64`；depth 是普通整數，以值位 match 解包
             ; （否則它會被當成 option 傳給 json-of / emit 的 i64 參數）。
             #{overflow=wrap}
-            d = depth + 1: {
-                ok -> it
-
-                -> 0
-            }
+            d = depth + 1 ?? 0
             out = '{'
             i <- [0..nd.kids.len()): {
                 i > 0 -> out = out - ','
@@ -3863,11 +3825,7 @@ emit = (npool pool, idx i64, indent i64, depth i64) (out str) {
             ; D1：`+` 的結果恆為 `?i64`；depth 是普通整數，以兩段式 match 解包
             ; （否則它會被當成 option 傳給 json-of / emit 的 i64 參數）。
             #{overflow=wrap}
-            d = depth + 1: {
-                ok -> it
-
-                -> 0
-            }
+            d = depth + 1 ?? 0
             nd.kids.len() == 0 -> {
                 out = '[]'
                 return
@@ -3893,11 +3851,7 @@ emit = (npool pool, idx i64, indent i64, depth i64) (out str) {
 
                             ; D1：`+` 的結果恆為 `?i64`；cut 是普通縮排整數 → 兩段式 match 解包。
                             #{overflow=wrap}
-                            cut = indent + 2: {
-                                ok -> it
-
-                                -> 0
-                            }
+                            cut = indent + 2 ?? 0
                             inner = emit(npool, k, cut, d)
                             inner.len-bytes() > 0 -> {
                                 rest = inner.slice-bytes(cut, inner.len-bytes()).to-str() ?? ''
@@ -3925,11 +3879,7 @@ emit = (npool pool, idx i64, indent i64, depth i64) (out str) {
             ; D1：`+` 的結果恆為 `?i64`；depth 是普通整數，以值位 match 解包
             ; （否則它會被當成 option 傳給 json-of / emit 的 i64 參數）。
             #{overflow=wrap}
-            d = depth + 1: {
-                ok -> it
-
-                -> 0
-            }
+            d = depth + 1 ?? 0
             nd.kids.len() == 0 -> {
                 out = '{}'
                 return

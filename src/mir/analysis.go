@@ -2225,7 +2225,13 @@ func (m *Module) insertDrops(f *Function, rep *Report) {
 			// OpClone and OpMove have the same def/use shape, so rewriting the
 			// op does not invalidate the liveness sets computed above.
 			if m.moveStructSharesHeap(f, inst) {
-				if liveOut[bid][inst.Args[0]] || m.readAfterInBlock(bid, iid, inst.Args[0]) || clonedSrc[inst.Args[0]] {
+				// A parameter is BORROWED (the caller keeps ownership and drops it):
+				// copying from it can never be a transfer, even when the param has no
+				// later use in this frame. Keep the deep copy so the destination owns
+				// its own buffer; a bitwise move + destination drop here freed the
+				// caller's payload (`v = o ?? ''` on a `?str` param, then caller's
+				// drop → double free / trace-BPT trap).
+				if liveOut[bid][inst.Args[0]] || m.readAfterInBlock(bid, iid, inst.Args[0]) || clonedSrc[inst.Args[0]] || isParam[inst.Args[0]] {
 					inst.Op = OpClone
 				} else {
 					moveSrc[inst.Args[0]] = true
@@ -2248,7 +2254,7 @@ func (m *Module) insertDrops(f *Function, rep *Report) {
 				// Every other later use — including the source being read again
 				// as the next iteration's move source — is a genuine read and
 				// forces a clone.
-				if liveOut[bid][inst.Args[0]] || m.readNonDropAfterInBlock(bid, iid, inst.Args[0]) {
+				if liveOut[bid][inst.Args[0]] || m.readNonDropAfterInBlock(bid, iid, inst.Args[0]) || isParam[inst.Args[0]] {
 					inst.Op = OpClone
 				} else {
 					moveSrc[inst.Args[0]] = true
@@ -2261,7 +2267,7 @@ func (m *Module) insertDrops(f *Function, rep *Report) {
 			// source is still live; otherwise treat it as a transfer that
 			// exempts the source from dropping.
 			if m.moveSliceSharesHeap(f, inst) {
-				if liveOut[bid][inst.Args[0]] || m.readNonDropAfterInBlock(bid, iid, inst.Args[0]) {
+				if liveOut[bid][inst.Args[0]] || m.readNonDropAfterInBlock(bid, iid, inst.Args[0]) || isParam[inst.Args[0]] {
 					inst.Op = OpClone
 				} else {
 					moveSrc[inst.Args[0]] = true
@@ -2285,7 +2291,7 @@ func (m *Module) insertDrops(f *Function, rep *Report) {
 			// (that is the `let it = q` scrutinee shape, which must not clone).
 			if m.moveEnumSharesHeap(f, inst) {
 				dst := moveDst(inst)
-				if dst > NoVal && (liveOut[bid][dst] || m.readNonDropAfterInBlock(bid, iid, dst)) {
+				if dst > NoVal && (liveOut[bid][dst] || m.readNonDropAfterInBlock(bid, iid, dst) || isParam[inst.Args[0]]) {
 					inst.Op = OpClone
 					if !optionPeelEnums[inst.Args[0]] {
 						m.enumOwnsPayload[inst.Args[0]] = true

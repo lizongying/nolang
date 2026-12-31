@@ -20,8 +20,7 @@
 ; r: a + b；溢出取 0
 ; [jsonp.add](#jsonp.add)
 add = (a i64, b i64) (r i64) {
-    t = a + b
-    r = t ?? 0
+    r = a + b ?? 0
 }
 
 ; 整数减法（两段式解包）
@@ -30,8 +29,7 @@ add = (a i64, b i64) (r i64) {
 ; r: a - b；溢出取 0
 ; [jsonp.sub](#jsonp.sub)
 sub = (a i64, b i64) (r i64) {
-    t = a - b
-    r = t ?? 0
+    r = a - b ?? 0
 }
 
 ; 按字节切片
@@ -465,8 +463,7 @@ hex-to-i64 = (s str) (v i64) {
 ; r: v * 16；溢出取 0
 ; [jsonp.hex-mul](#jsonp.hex-mul)
 hex-mul = (v i64) (r i64) {
-    t = v * 16
-    r = t ?? 0
+    r = v * 16 ?? 0
 }
 
 ; 取一位十六进制数字
@@ -534,8 +531,7 @@ push-cp = (buf []byte, cp i64) {
 ; r: v / 64
 ; [jsonp.div-64](#jsonp.div-64)
 div-64 = (v i64) (r i64) {
-    t = v / 64
-    r = t ?? 0
+    r = v / 64 ?? 0
 }
 
 ; 除以 4096（两段式解包）
@@ -543,8 +539,7 @@ div-64 = (v i64) (r i64) {
 ; r: v / 4096
 ; [jsonp.div-4096](#jsonp.div-4096)
 div-4096 = (v i64) (r i64) {
-    t = v / 4096
-    r = t ?? 0
+    r = v / 4096 ?? 0
 }
 
 ; 对 64 取余（两段式解包）
@@ -552,8 +547,7 @@ div-4096 = (v i64) (r i64) {
 ; r: v % 64
 ; [jsonp.mod-64](#jsonp.mod-64)
 mod-64 = (v i64) (r i64) {
-    t = v % 64
-    r = t ?? 0
+    r = v % 64 ?? 0
 }
 
 ; 顶层形态判定

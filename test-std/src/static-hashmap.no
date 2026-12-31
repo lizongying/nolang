@@ -51,11 +51,7 @@ fnv1a = (s str) (h i64) {
         h = h ^ b
 
         #{overflow=wrap}
-        h = h * 1099511628211: {
-            ok -> it
-
-            -> h
-        }
+        h = h * 1099511628211 ?? h
     }
 }
 

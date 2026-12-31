@@ -293,8 +293,7 @@ consume = () {
         v: {
             ok -> {
                 i i64 = it
-                k = n + i
-                n = k ?? n
+                n = n + i ?? n
             }
     
             -> {
@@ -312,8 +311,7 @@ consume-sum = () {
         v: {
             ok -> {
                 i i64 = it
-                k = n + i
-                n = k ?? n
+                n = n + i ?? n
             }
     
             -> {

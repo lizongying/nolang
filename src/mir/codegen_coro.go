@@ -242,7 +242,20 @@ func (c *codegen) emitCoroPark(f *Function, p CoroPark) error {
 		return nil
 	}
 	if p.Kind == CoroParkChanSelect {
-		arr8, n := c.emitChanSelectArray(p.Handles)
+		maskPtr := ""
+		if p.Mask > NoVal {
+			maskPtr = c.valSlot[p.Mask]
+		}
+		if maskPtr == "" {
+			// Defensive fallback: a fresh zero mask (should always be provided
+			// by the MIR select lowering via Results[2]).
+			c.loadSeq++
+			m := fmt.Sprintf("%%chseldm.%d", c.loadSeq)
+			fmt.Fprintf(c.sb, "  %s = alloca i64\n", m)
+			fmt.Fprintf(c.sb, "  store i64 0, i64* %s\n", m)
+			maskPtr = m
+		}
+		arr8, n := c.emitChanSelectArray(p.Handles, maskPtr)
 		fmt.Fprintf(c.sb, "  store i32 %d, i32* %s\n", p.State, c.coroStateReg)
 		c.loadSeq++
 		parked := fmt.Sprintf("%%cs.selt.%d", c.loadSeq)

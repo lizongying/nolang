@@ -18,11 +18,7 @@
 noast.tc-add = (a i64, b i64) (r i64) {
 
     #{overflow=wrap}
-    r = a + b: {
-        ok -> it
-
-        -> a
-    }
+    r = a + b ?? a
 }
 
 ; 源码缩进（每层 4 空格）
@@ -53,8 +49,7 @@ noast.tc-norm = (s str) (r str) {
             upper -> {
 
                 #{overflow=wrap}
-                cl = b + 32
-                c = cl ?? b
+                c = b + 32 ?? b
                 o.push-byte(c)
             }
             upper == 0 -> o.push-byte(b)

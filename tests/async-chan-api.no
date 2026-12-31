@@ -31,11 +31,7 @@ t-async-send-recv = () {
                 v ?i64 = ch.recv()
                 v: {
                     ok -> {
-                        sum = sum + it: {
-                            ok -> it
-
-                            -> sum
-                        }
+                        sum = sum + it ?? sum
                     }
 
                     -> {

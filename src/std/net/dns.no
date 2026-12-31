@@ -360,11 +360,7 @@ parse-name = (data []byte, offset i64) (name str, next-pos i64) {
                 }
 
                 #{overflow=wrap}
-                pointer-low = data[pos + 1]: {
-                    ok -> it
-
-                    -> 0
-                }
+                pointer-low = data[pos + 1] ?? 0
 
                 pointer i64 = ((len-byte & 0x3f) << 8) | (pointer-low)
                 pos = pointer
@@ -518,11 +514,7 @@ parse-response = (data []byte) (ip ?str) {
         type-high = data[pos] ?? 0
 
         #{overflow=wrap}
-        type-low = data[pos + 1]: {
-            ok -> it
-
-            -> 0
-        }
+        type-low = data[pos + 1] ?? 0
 
         rtype = (type-high << 8) | type-low
 
@@ -541,11 +533,7 @@ parse-response = (data []byte) (ip ?str) {
         rdlen-high = data[pos] ?? 0
 
         #{overflow=wrap}
-        rdlen-low = data[pos + 1]: {
-            ok -> it
-
-            -> 0
-        }
+        rdlen-low = data[pos + 1] ?? 0
 
         rdlength = (rdlen-high << 8) | rdlen-low
 
@@ -560,25 +548,13 @@ parse-response = (data []byte) (ip ?str) {
             a = data[pos] ?? 0
 
             #{overflow=wrap}
-            b = data[pos + 1]: {
-                ok -> it
-
-                -> 0
-            }
+            b = data[pos + 1] ?? 0
 
             #{overflow=wrap}
-            c = data[pos + 2]: {
-                ok -> it
-
-                -> 0
-            }
+            c = data[pos + 2] ?? 0
 
             #{overflow=wrap}
-            d = data[pos + 3]: {
-                ok -> it
-
-                -> 0
-            }
+            d = data[pos + 3] ?? 0
 
             sa = a.to-str()
             sb = b.to-str()
@@ -628,8 +604,7 @@ resolve-from = (server str, domain str) (ip ?str) {
     ; 發送查詢
     ; DNS 封包是二進位位元組流（transaction ID 可能 >= 0x80），必須 1:1 拷貝，
     ; to-str() 現在是 1:1 原樣拷貝，可安全用於二進位封包。
-    tb1o = query.to-str()
-    tb1v = tb1o ?? ''
+    tb1v = query.to-str() ?? ''
     query-str = tb1v
     written = net.net-udp-sendto(fd, query-str, qlen, server, DNS-PORT)
     written < 0 -> {
@@ -695,8 +670,7 @@ resolve-all = (domain str) (ip ?str) {
 
     ; DNS 封包是二進位位元組流（transaction ID 可能 >= 0x80），必須 1:1 拷貝，
     ; to-str() 現在是 1:1 原樣拷貝，可安全用於二進位封包。
-    tb2o = query.to-str()
-    tb2v = tb2o ?? ''
+    tb2v = query.to-str() ?? ''
     query-str = tb2v
     written = net.net-udp-sendto(fd, query-str, qlen, DNS-DEFAULT-SERVER, DNS-PORT)
     written < 0 -> {

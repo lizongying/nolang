@@ -934,6 +934,11 @@ type MatchArm struct {
 	// 為空表示沿用隱含 `it`。
 	BindingName    string
 	BindingVariant string // "ok" / "err"（option 變體的析構綁定）
+	// StatusAlias 用於 select 通道臂的第二層 `{ ok -> ... }`：ok 臂內除了 `it`
+	// 之外，把接收值同時綁給這個名字（通常是使用者寫的迴圈變數 `i`）。由
+	// parser/chan.go 的 select 降糖設定，buildMatchDesugar 據此在 ok 臂補上
+	// 一個帶型別的合成 let（`i <elem> = it`）。
+	StatusAlias string
 	// BindingNames/BindingFields：多欄位變體的析構綁定（`rect(w, h) -> ...`）。
 	// 依位置把 `it.f0` / `it.f1` 綁到 BindingNames[0] / BindingNames[1]。
 	BindingNames  []string

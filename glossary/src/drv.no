@@ -112,8 +112,7 @@ has-flag = (name str) (yes bool) {
 ; r: a - b；溢出取 0
 ; [sub-of](#drv.sub-of)
 sub-of = (a i64, b i64) (r i64) {
-    t = a - b
-    r = t ?? 0
+    r = a - b ?? 0
 }
 
 ; 数据目录解析

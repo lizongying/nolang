@@ -21,11 +21,7 @@ box {
 ; k: 增量
 box.inc = (k i64) (self) {
     async-yield()
-    .n = .n + k: {
-        ok -> it
-
-        -> .n
-    }
+    .n = .n + k ?? .n
 }
 
 ; 方法鏈：內部兩次 await inc
@@ -40,16 +36,8 @@ box.twice = (k i64) (self) {
 ; r: 更新後的 n * 10
 box.plus = (k i64) (self, r i64) {
     async-yield()
-    .n = .n + k: {
-        ok -> it
-
-        -> .n
-    }
-    r = .n * 10: {
-        ok -> it
-
-        -> 0
-    }
+    .n = .n + k ?? .n
+    r = .n * 10 ?? 0
 }
 
 ; 在協程裡跑方法鏈並把結果寫進 _CH

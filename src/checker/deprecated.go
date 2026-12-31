@@ -222,7 +222,7 @@ func (v *deprecatedVisitor) recvType(e parser.Expression) string {
 // std 內部實作（如 number.no 的 'nan'.copy()）由 isStdSourceFile 抑制——
 // 與 isSelfImplCall 對自由函數的豁免同一理由：實作細節不該對使用者刷屏。
 func (v *deprecatedVisitor) checkDeprecatedMethod(ex *parser.CallExpression, file string) {
-	if isStdSourceFile(file) {
+	if ex == nil || ex.Synthetic || isStdSourceFile(file) {
 		return
 	}
 	var method, rt string

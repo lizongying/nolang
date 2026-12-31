@@ -20,11 +20,7 @@
 ast2noast.add = (a i64, b i64) (r i64) {
 
     #{overflow=wrap}
-    r = a + b: {
-        ok -> it
-
-        -> a
-    }
+    r = a + b ?? a
 }
 
 ; 首字符 ASCII 小写化（用于 Go 字段名 → NOML 裸键）
@@ -41,8 +37,7 @@ ast2noast.lower-first = (s str) (r str) {
     c >= 65 && c <= 90 -> {
 
         #{overflow=wrap}
-        cl = c + 32
-        c = cl ?? c
+        c = c + 32 ?? c
     }
     o = sb.init(n)
     o.push-byte(c)
@@ -248,8 +243,7 @@ ast2noast.finish = (m na-state, fs []na-field, kind i64) (nid i64) {
             val: 0
             count: 0
         }
-        fv ?na-field = fs[j]
-        f = fv ?? f
+        f = fs[j] ?? f
         m.fields.push(f)
         j = ix.inc(j)
     }

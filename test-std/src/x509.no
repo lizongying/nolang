@@ -55,8 +55,7 @@ hx32 = (a [32]byte) (s str) {
 ; h: 偶數長度的 hex
 ; b: 解出的位元組
 mkb = (h str) (b []byte) {
-    opt = h.from-hex()
-    b = opt ?? b
+    b = h.from-hex() ?? b
 }
 
 ; 讀 []i64 的第 i 個元素（越界回 -999999 以便在斷言中暴露）

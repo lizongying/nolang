@@ -44,11 +44,7 @@
 
 ; 取 str 的位元組（str.byte(i) 回 ?byte）
 sb = (s str, i i64) (v i64) {
-    v = s.byte(i): {
-        ok -> it
-
-        -> -1
-    }
+    v = s.byte(i) ?? -1
 }
 
 ; ?sse.client → 1=ok / 0=nil-or-err
@@ -409,11 +405,7 @@ t-server = () {
     p = 39301
     s = sse.listen-on('127.0.0.1', p)
     runner.eq(srvv(s), 1, 'listen-on: 回 ok')
-    srv = s: {
-        ok -> it
-
-        -> sse.server{}
-    }
+    srv = s ?? sse.server{}
     runner.is-true(srv.fd >= 0, 'listen-on: fd 有效')
     seq(srv.host, '127.0.0.1', 'listen-on: host 落地')
     runner.eq(srv.port, p, 'listen-on: port 落地')
@@ -436,11 +428,7 @@ t-server = () {
     runner.eq(srv.fd, -1, 'server.close: fd 歸 -1')
     s5 = sse.listen-on('127.0.0.1', p)
     runner.eq(srvv(s5), 1, 'server.close 後同埠可重新監聽')
-    s5b = s5: {
-        ok -> it
-
-        -> sse.server{}
-    }
+    s5b = s5 ?? sse.server{}
     s5b.close()
     runner.eq(s5b.fd, -1, 'server.close: 第二個 server 也歸 -1')
 }
@@ -456,12 +444,7 @@ t-accept = () {
     crlf2 = crlf - crlf
     nl2 = nl - nl
 
-    s = sse.listen-on('127.0.0.1', p)
-    srv = s: {
-        ok -> it
-
-        -> sse.server{}
-    }
+    srv = sse.listen-on('127.0.0.1', p) ?? sse.server{}
     srv.fd < 0 -> {
         runner.is-true(true, 'accept: 埠 39301 不可用，跳過')
         return
@@ -480,11 +463,7 @@ t-accept = () {
 
     c = srv.accept()
     runner.eq(scv(c), 1, 'accept: 合法 GET ⇒ ok')
-    conn = c: {
-        ok -> it
-
-        -> sse.server-conn{}
-    }
+    conn = c ?? sse.server-conn{}
     runner.is-true(conn.connected, 'accept: connected = true')
     runner.is-true(conn.is-connected(), 'server-conn.is-connected ⇒ true')
 
@@ -552,12 +531,7 @@ t-handshake-fail = () {
     runner.is-false(c0.handshake(), 'handshake: fd = -1 ⇒ false')
     runner.is-false(c0.connected, 'handshake: fd = -1 ⇒ connected 保持 false')
 
-    s = sse.listen-on('127.0.0.1', p)
-    srv = s: {
-        ok -> it
-
-        -> sse.server{}
-    }
+    srv = sse.listen-on('127.0.0.1', p) ?? sse.server{}
     srv.fd < 0 -> {
         runner.is-true(true, 'handshake: 埠 39302 不可用，跳過')
         return

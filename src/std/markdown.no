@@ -96,8 +96,7 @@ markdown.heading = (line str) (out heading) {
     n = markdown.prefix-count(s, 35)
     n > 0 && n <= 6 && n < s.len-bytes() && s.byte(n) == 32 -> {
         level-v = n
-        raw-opt = s.slice-bytes(n + 1, s.len-bytes()).to-str()
-        raw = raw-opt ?? ''
+        raw = s.slice-bytes(n + 1, s.len-bytes()).to-str() ?? ''
         title-v = raw.trim()
 
         ; ATX 標题允許尾部的空格加 #，但不能把正文中的 # 誤刪。
@@ -270,8 +269,7 @@ markdown.list-item = (line str) (out list) {
             }
 
             #{overflow=wrap}
-            content-v-opt = s.slice-bytes(i + 2, n).to-str()
-            content-v = content-v-opt ?? ''
+            content-v = s.slice-bytes(i + 2, n).to-str() ?? ''
         }
     }
     out = list{
@@ -454,8 +452,7 @@ markdown.inline = (s str) (out str) {
         c == 92 && i + 1 < n -> {
 
             #{overflow=wrap}
-            part-opt = s.slice-bytes(i + 1, i + 2).to-str()
-            part = part-opt ?? ''
+            part = s.slice-bytes(i + 1, i + 2).to-str() ?? ''
             result = result - markdown.escape-html(part)
 
             {
@@ -482,11 +479,7 @@ markdown.inline = (s str) (out str) {
                 result = result - '<code>' - markdown.escape-html(code-text) - '</code>'
 
                 #{overflow=wrap}
-                i = close + 1: {
-                    ok -> it
-
-                    -> 0
-                }
+                i = close + 1 ?? 0
                 continue
             }
         }
@@ -508,28 +501,16 @@ markdown.inline = (s str) (out str) {
                 end > close + 2 -> {
 
                     #{overflow=wrap}
-                    alt-start = i + 2: {
-                        ok -> it
-
-                        -> 0
-                    }
+                    alt-start = i + 2 ?? 0
                     alt = s.slice-bytes(alt-start, close).to-str() ?? ''
 
                     #{overflow=wrap}
-                    img-url-start = close + 2: {
-                        ok -> it
-
-                        -> 0
-                    }
+                    img-url-start = close + 2 ?? 0
                     url = s.slice-bytes(img-url-start, end).to-str() ?? ''
                     result = result - '<img src="' - markdown.escape-html(url) - '" alt="' - markdown.escape-html(alt) - '">'
 
                     #{overflow=wrap}
-                    i = end + 1: {
-                        ok -> it
-
-                        -> 0
-                    }
+                    i = end + 1 ?? 0
                     continue
                 }
             }
@@ -549,28 +530,16 @@ markdown.inline = (s str) (out str) {
                 end > close + 2 -> {
 
                     #{overflow=wrap}
-                    label-start = i + 1: {
-                        ok -> it
-
-                        -> 0
-                    }
+                    label-start = i + 1 ?? 0
                     label = s.slice-bytes(label-start, close).to-str() ?? ''
 
                     #{overflow=wrap}
-                    url-start = close + 2: {
-                        ok -> it
-
-                        -> 0
-                    }
+                    url-start = close + 2 ?? 0
                     url = s.slice-bytes(url-start, end).to-str() ?? ''
                     result = result - '<a href="' - markdown.escape-html(url) - '">' - markdown.inline(label) - '</a>'
 
                     #{overflow=wrap}
-                    i = end + 1: {
-                        ok -> it
-
-                        -> 0
-                    }
+                    i = end + 1 ?? 0
                     continue
                 }
             }
@@ -584,21 +553,13 @@ markdown.inline = (s str) (out str) {
             close > i -> {
 
                 #{overflow=wrap}
-                target-start = i + 1: {
-                    ok -> it
-
-                    -> 0
-                }
+                target-start = i + 1 ?? 0
                 target = s.slice-bytes(target-start, close).to-str() ?? ''
                 target.starts-with('http://') || target.starts-with('https://') || target.starts-with('mailto:') -> {
                     result = result - '<a href="' - markdown.escape-html(target) - '">' - markdown.escape-html(target) - '</a>'
 
                     #{overflow=wrap}
-                    i = close + 1: {
-                        ok -> it
-
-                        -> 0
-                    }
+                    i = close + 1 ?? 0
                     continue
                 }
             }

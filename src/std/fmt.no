@@ -185,8 +185,7 @@ fmt-parse-spec = (spec str) (fill i64, align i64, sign i64, alt i64, zero i64, w
         ; D1：wi 是迴圈迭代變數，`wi + 1` 恒為 ?i64；wrap 只改溢位取值，
         ; plain 目標必須兩段式解包（fallback 臂在 wrap 語意下不可達）。
         #{overflow=wrap}
-        wi-next = wi + 1
-        last-wi = wi-next ?? last-wi
+        last-wi = wi + 1 ?? last-wi
     }
     i = last-wi
 
@@ -237,8 +236,7 @@ fmt-parse-spec = (spec str) (fill i64, align i64, sign i64, alt i64, zero i64, w
 
                 ; D1：pi 是迴圈迭代變數，同 last-wi 的兩段式解包。
                 #{overflow=wrap}
-                pi-next = pi + 1
-                last-pi = pi-next ?? last-pi
+                last-pi = pi + 1 ?? last-pi
             }
             i = last-pi
         }
@@ -638,8 +636,7 @@ fmt-int = (n i64, spec str) (out str) {
         body-b []byte = with-len-cap(1, 1)
 
         body-b[0] = n & 255
-        tb6o = body-b.to-str()
-        tb6v = tb6o ?? ''
+        tb6v = body-b.to-str() ?? ''
         out = fmt-apply-spec(tb6v, fill, align, width)
         return
     }
@@ -743,8 +740,7 @@ fmt-int = (n i64, spec str) (out str) {
     }
 
     ; 套用寬度/對齊（零填充已填滿時為 no-op）
-    tb9o = body-b.slice(0, body-len).to-str()
-    tb9v = tb9o ?? ''
+    tb9v = body-b.slice(0, body-len).to-str() ?? ''
     out = fmt-apply-spec(tb9v, fill, align, width)
 }
 
@@ -872,8 +868,7 @@ fmt-uint = (u u64, spec str) (out str) {
     }
 
     ; 套用寬度/對齊
-    tb12o = body-b.slice(0, body-len).to-str()
-    tb12v = tb12o ?? ''
+    tb12v = body-b.slice(0, body-len).to-str() ?? ''
     out = fmt-apply-spec(tb12v, fill, align, width)
 }
 
@@ -1041,8 +1036,7 @@ fmt-str = (s str, spec str) (out str) {
         quoted-b[blen + 1] = 39
 
         ; 套用寬度/對齊（含引號在內計算寬度）
-        tb17o = quoted-b.slice(0, blen + 2).to-str()
-        tb17v = tb17o ?? ''
+        tb17v = quoted-b.slice(0, blen + 2).to-str() ?? ''
         out = fmt-apply-spec(tb17v, fill, align, width)
         return
     }
@@ -1098,7 +1092,6 @@ fmt-bool = (b bool, spec str) (out str) {
     }
 
     ; 套用寬度/對齊
-    tb18o = body-b.slice(0, blen).to-str()
-    tb18v = tb18o ?? ''
+    tb18v = body-b.slice(0, blen).to-str() ?? ''
     out = fmt-apply-spec(tb18v, fill, align, width)
 }

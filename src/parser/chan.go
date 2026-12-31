@@ -101,10 +101,19 @@ func (p *Parser) parseChanRecvSugar() Statement {
 			p.currentToken.Line, p.currentToken.Column, p.currentToken.Type.String())
 		return nil
 	}
-	p.nextToken() // COLON -> LBRACE
-	if len(srcs) > 1 {
+	isSelect := len(srcs) > 1
+	if len(srcs) == 1 {
+		if id, ok := srcs[0].(*Identifier); ok &&
+			p.chanSelectArmsAt(0, chanRecvVarName, id.Value) {
+			p.saveErrorf("slctch01", "line %d, column %d: single-channel receive does not support channel arms ('%s ->'): there is no source-selection level; match ok/nil/err directly (or use the element form)",
+				id.Token.Line, id.Token.Column, id.Value)
+			isSelect = true
+		}
+	}
+	if isSelect {
 		p.checkSelectOptionArms(-1)
 	}
+	p.nextToken() // COLON -> LBRACE
 	subj := &Identifier{Token: arrowTok, Value: chanRecvVarName}
 	// 合成的 match 是**迴圈體**，永遠不是值：臂以賦值結尾（`ok -> r = it`）是常態。
 	// 外層若在值語境（典型 `x = v: { 1 -> { … <- c: { ok -> r = it } … } }`），
@@ -131,7 +140,7 @@ func (p *Parser) parseChanRecvSugar() Statement {
 		Variable:    chanRecvVarName,
 		RangeExpr:   chanExpr,
 		IsChan:      true,
-		IsSelect:    len(srcs) > 1,
+		IsSelect:    isSelect,
 		ChanSources: srcs,
 	}
 	forStmt := &ForStatement{Token: arrowTok, IterRange: iter, Body: body}
@@ -140,53 +149,33 @@ func (p *Parser) parseChanRecvSugar() Statement {
 	return forStmt
 }
 
-// parseSelectKeywordStatement 解析顯式 `select` 前綴的多通道接收循環：
+// parseChanIterStatement 解析 `i <- c1 | c2 | ...: { ... }`（多通道 select），
+// 以及单通道的 `i <- ch: { ... }`。
 //
-//	select i <- c1 | c2 | c3: { i: { ... } }
-//	select i <- c1 | c2 | c3: { U -> ... -> ... }
-//
-// 簡寫可省略 `select` 關鍵字（見 parseChanIterStatement）。前綴單獨一行時也接受。
-func (p *Parser) parseSelectKeywordStatement() Statement {
-	tok := p.currentToken
-	p.nextToken() // skip select
-	for p.currentToken.Type == lexer.NEWLINE {
-		p.nextToken()
-	}
-	if p.currentToken.Type == lexer.ARROW {
-		stmt := p.parseChanRecvSugar()
-		if fs, ok := stmt.(*ForStatement); ok && fs.IterRange != nil {
-			fs.IterRange.SelectExplicit = true
-		}
-		return stmt
-	}
-	if (p.currentToken.Type == lexer.IDENT || p.currentToken.Type == lexer.UNDERSCORE) &&
-		p.peekToken.Type == lexer.ARROW {
-		return p.parseChanIterStatement(true, false)
-	}
-	p.saveErrorf("slctkw01", "line %d, column %d: expected 'i <- ch1 | ch2: { ... }' after 'select', got %s instead",
-		tok.Line, tok.Column, p.currentToken.Type.String())
-	return nil
-}
-
-// parseChanIterStatement 解析 `i <- c1 | c2 | ...: { ... }`（select 循環），
-// 以及單通道的 `i <- ch: { ... }`。
-//
-// explicit 為 true 表示源碼寫了 `select` 前綴；此時即使只有一條通道也走
-// select 路徑，讓全形與簡寫共享同一套語義與運行期。
+// 单通道时由 body 首层臂形态分流：`{ ok / nil / err -> ... }` 仍是三态接收
+// 循环，其余按元素形态处理（见 parseChanLoopBody）。单通道没有来源通道选择层，
+// 写成通道臂（`{ ch -> ... }` 或 `{ i: { ch -> ... } }`）会报 slctch01。
 // 前置條件：currentToken 是 IDENT/UNDERSCORE，peekToken 是 ARROW。
-func (p *Parser) parseChanIterStatement(explicit, labeled bool) Statement {
+func (p *Parser) parseChanIterStatement(labeled bool) Statement {
 	ir := &IterationExpr{
-		Variable:       p.currentToken.Literal,
-		Token:          p.peekToken,
-		SelectExplicit: explicit,
+		Variable: p.currentToken.Literal,
+		Token:    p.peekToken,
 	}
+	srcIsSelect := p.currentToken.Type == lexer.IDENT && p.peekToken.Type == lexer.ARROW &&
+		p.singleChanSelectAhead(ir.Variable)
 	p.nextToken() // skip IDENT / UNDERSCORE
 	p.nextToken() // skip ARROW (<-)
 	stmt := &ForStatement{Token: ir.Token, IterRange: ir}
-	if explicit || p.selectSourcesAhead() {
+	if p.selectSourcesAhead() || srcIsSelect {
 		srcs := p.parseChanRecvSources()
 		if len(srcs) == 0 {
 			return nil
+		}
+		if srcIsSelect && len(srcs) == 1 {
+			if id, ok := srcs[0].(*Identifier); ok {
+				p.saveErrorf("slctch01", "line %d, column %d: single-channel receive does not support channel arms ('%s ->'): there is no source-selection level; match ok/nil/err directly (or use the element form)",
+					id.Token.Line, id.Token.Column, id.Value)
+			}
 		}
 		ir.IsSelect = true
 		ir.IsChan = true
@@ -218,6 +207,57 @@ func (p *Parser) parseChanIterStatement(explicit, labeled bool) Statement {
 		stmt.Body = p.parseLoopBody()
 	}
 	return stmt
+}
+
+// singleChanSelectAhead 在 `i <- ch: { ... }`（無 `|` 的單通道）中判斷 body
+// 是否誤用 select 的兩層寫法（首層臂為通道名 `ch -> ...`，或顯式主語
+// `i: { ch -> ... }`）。此形態已不允許（單通道只有單層三態/元素寫法），
+// 解析器據此報 slctch01；`{ ok -> ... }` 等三態臂名不在此列，保持原接收循環。
+// 呼叫時 currentToken 為迴圈變數 IDENT，peekToken 為 `<-`。
+func (p *Parser) singleChanSelectAhead(varName string) bool {
+	if p.peekToken.Type != lexer.ARROW {
+		return false
+	}
+	src := p.peekAhead(1)
+	if src.Type != lexer.IDENT || p.peekAhead(2).Type != lexer.COLON {
+		return false
+	}
+	return p.chanSelectArmsAt(3, varName, src.Literal)
+}
+
+// chanSelectArmsAt 從相對 currentToken 的索引 colonIdx（須為 COLON）向後看
+// body 的首層臂是否為通道臂。at(0) = currentToken，at(k>0) = peekAhead(k-1)。
+func (p *Parser) chanSelectArmsAt(colonIdx int, varName, srcName string) bool {
+	at := func(k int) lexer.Token {
+		if k <= 0 {
+			return p.currentToken
+		}
+		return p.peekAhead(k - 1)
+	}
+	if at(colonIdx).Type != lexer.COLON {
+		return false
+	}
+	k := colonIdx + 1
+	for at(k).Type == lexer.NEWLINE {
+		k++
+	}
+	if at(k).Type != lexer.LBRACE {
+		return false
+	}
+	k++
+	for at(k).Type == lexer.NEWLINE {
+		k++
+	}
+	t1 := at(k)
+	if t1.Type == lexer.IDENT && t1.Literal == varName &&
+		at(k+1).Type == lexer.COLON && at(k+2).Type == lexer.LBRACE {
+		k += 3
+		for at(k).Type == lexer.NEWLINE {
+			k++
+		}
+		t1 = at(k)
+	}
+	return t1.Type == lexer.IDENT && t1.Literal == srcName && at(k+1).Type == lexer.RARROW
 }
 
 // selectSourcesAhead 在 `<-` 之後、`:` 之前向前掃描，回報是否存在頂層 `|`
@@ -290,10 +330,140 @@ func (p *Parser) checkSelectOptionArms(start int) {
 			}
 			if name == "ok" || name == "nil" || name == "err" {
 				if at(k+1).Type == lexer.RARROW {
-					p.saveErrorf("slctarm1", "line %d, column %d: '%s ->' is invalid in a multi-channel select: the current subject is a channel (chan[T]), not ?T — match a channel name instead, or call try-recv()/recv-timeout() on the channel inside the arm",
+					p.saveErrorf("slctarm1", "line %d, column %d: '%s ->' cannot be a first-level arm of a multi-channel receive: first select the source channel; use 'URLS -> { ... }' / 'URLS2 -> { ... }' branches, then match ok/nil/err inside the channel branch",
 						t.Line, t.Column, name)
 				}
 			}
+		}
+	}
+}
+
+// rewriteSelectStatusBodies 在降糖前改寫多通道 select 的第一層通道臂：
+//
+//	<- URLS | URLS2: {
+//	    URLS -> { ok -> ...  nil -> ...  err -> ... }
+//	    URLS2 -> { ... }
+//	}
+//
+// 第一層回答「哪個通道就緒」，第二層回答「這次接收的結果狀態」。通道臂 body
+// 若是裸 `{ ok / nil / err -> ... }`，改寫成對「該通道接收結果 ?T」的 match：
+// 主語是合成的 `<變數>.try-recv()`（Synthetic 標記，lint 會跳過），ok 臂的
+// `it` 是收到的值；外層若寫了接收變數（`i <- ...`），ok 臂再把它綁成同一個
+// 值（MatchArm.StatusAlias，由 buildMatchDesugar 補上帶型別的合成 let）。
+//
+// 在 LowerSurface（SkipLowering=false 或明確 LowerSurface）跑，兩條解析路徑
+// 才看到同一棵樹；formatter 走 SkipLowering、不跑 LowerSurface，因此原樣看到
+// 使用者寫的 `{ ok -> ... }`。
+func (p *Parser) rewriteSelectStatusBodies(program *Program) {
+	if program == nil {
+		return
+	}
+	WalkProgramNodes(program, func(n Node) {
+		fs, ok := n.(*ForStatement)
+		if !ok || fs.IterRange == nil || !fs.IterRange.IsSelect || fs.Body == nil {
+			return
+		}
+		varName := fs.IterRange.Variable
+		for _, stmt := range fs.Body.Statements {
+			es, ok := stmt.(*ExpressionStatement)
+			if !ok {
+				continue
+			}
+			sm, ok := es.Expression.(*SurfaceMatch)
+			if !ok || sm.Matched == nil {
+				continue
+			}
+			if id, ok := sm.Matched.(*Identifier); !ok || id.Value != varName {
+				continue
+			}
+			p.rewriteSelectStatusMatchArms(sm, varName)
+		}
+	})
+}
+
+// rewriteSelectStatusMatchArms 走 select 第一層 match 的臂，找出通道臂 body
+// 內的裸三態 match 並改寫。
+func (p *Parser) rewriteSelectStatusMatchArms(sm *SurfaceMatch, varName string) {
+	for i := range sm.Arms {
+		arm := &sm.Arms[i]
+		if arm.Body == nil || len(arm.Body.Statements) != 1 {
+			continue
+		}
+		if arm.IsWildcard && !arm.IsDotVal {
+			continue // `->` 兜底臂：不是通道，沒有接收結果可匹配
+		}
+		es, ok := arm.Body.Statements[0].(*ExpressionStatement)
+		if !ok {
+			continue
+		}
+		inner, ok := es.Expression.(*SurfaceMatch)
+		if !ok || inner.Matched != nil || !isBareStatusArms(inner.Arms) {
+			continue
+		}
+		p.rewriteSelectStatusMatch(inner, varName)
+	}
+}
+
+// isBareStatusArms 回報裸 match 的臂表是否為三態狀態分派（ok / nil / err，
+// 可帶 `->` 兜底）。其他裸 match（`{ cond -> ... }` 通常是獨立判斷）不在此列，
+// 不能被 select 改寫誤吃。
+func isBareStatusArms(arms []MatchArm) bool {
+	if len(arms) == 0 {
+		return false
+	}
+	sawStatus := false
+	for i := range arms {
+		a := &arms[i]
+		if a.IsTypeArm || a.BindingVariant != "" || a.BindingName != "" ||
+			len(a.MultiOptionPatterns) > 0 || len(a.MultiValuePatterns) > 0 {
+			return false
+		}
+		if a.IsWildcard && !a.IsDotVal {
+			if a.Condition != nil {
+				return false
+			}
+			continue
+		}
+		switch c := a.Condition.(type) {
+		case *Identifier:
+			if c.Value == "ok" || c.Value == "nil" || c.Value == "err" {
+				sawStatus = true
+				continue
+			}
+			return false
+		case *NilLiteral:
+			sawStatus = true
+		default:
+			return false
+		}
+	}
+	return sawStatus
+}
+
+// rewriteSelectStatusMatch 把裸三態 match 就地改成對接收結果的 option match。
+func (p *Parser) rewriteSelectStatusMatch(inner *SurfaceMatch, varName string) {
+	tok := inner.Token
+	inner.Matched = &CallExpression{
+		Token: tok,
+		Function: &DotExpression{
+			Token:    tok,
+			Receiver: &Identifier{Token: tok, Value: varName},
+			Property: "try-recv",
+		},
+		Synthetic: true,
+	}
+	for j := range inner.Arms {
+		a := &inner.Arms[j]
+		if id, ok := a.Condition.(*Identifier); ok && id.Value == "ok" && (a.IsDotVal || a.IsWildcard) {
+			// 裸 match 的 `ok ->` 把識別字留在 Condition 上；帶主語的 option
+			// match 的 val 臂 Condition 為空。統一成後者。
+			a.IsWildcard = true
+			a.IsDotVal = true
+			a.Condition = nil
+		}
+		if a.IsDotVal && a.Condition == nil && a.BindingName == "" &&
+			varName != "" && varName != "_" && varName != chanRecvVarName {
+			a.StatusAlias = varName
 		}
 	}
 }

@@ -259,7 +259,11 @@ pass = (passed i64) (new-passed i64) {
 
         #{overflow=wrap}
         new-passed-opt = passed + 1
-        new-passed = new-passed-opt ?? new-passed
+        new-passed = new-passed-opt: {
+            ok -> it
+
+            -> 0
+        }
     }
 }
 
@@ -273,6 +277,10 @@ fail = (failed i64) (new-failed i64) {
 
         #{overflow=wrap}
         new-failed-opt = failed + 1
-        new-failed = new-failed-opt ?? new-failed
+        new-failed = new-failed-opt: {
+            ok -> it
+
+            -> 0
+        }
     }
 }

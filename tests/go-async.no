@@ -16,8 +16,7 @@ add1 = (n i64) (r i64) {
     {
 
         #{overflow=wrap}
-        r-opt = n + 1
-        r = r-opt ?? r
+        r = n + 1 ?? r
     }
 }
 
@@ -29,8 +28,7 @@ mul10 = (n i64) (r i64) {
     {
 
         #{overflow=wrap}
-        r-opt2 = n * 10
-        r = r-opt2 ?? r
+        r = n * 10 ?? r
     }
 }
 

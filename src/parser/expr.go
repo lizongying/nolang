@@ -660,8 +660,13 @@ func (p *Parser) parseExpression(precedence int) Expression {
 	// 优先级与 CONDITIONAL 相等时 Pratt 循环不进入（如 `a ? b ? c` 的右操作数），
 	// 但此处仍可能是 coalesce（无同层 `:`）；在此收尾才能报嵌套禁令 c0nlc001，
 	// 而不是误落到三元解析报 `expected colon`。
-	if p.currentToken.Type == lexer.QUESTION_QUESTION ||
-		(p.currentToken.Type == lexer.QUESTION && !p.isTernaryQuestion()) {
+	// 只对 precedence <= CONDITIONAL 收尾：`??` / `?` 的绑定力同 CONDITIONAL，
+	// 低于算术/比较/逻辑，所以 `c + 32 ?? c` 必须留给外层循环组成
+	// `(c + 32) ?? c`；在这里无条件吞掉会把它拆成 `c + (32 ?? c)`（左件是裸
+	// 32，c0nlc003）。这与下面三元 `precedence <= CONDITIONAL` 的闸门同口径。
+	if precedence <= CONDITIONAL &&
+		(p.currentToken.Type == lexer.QUESTION_QUESTION ||
+			(p.currentToken.Type == lexer.QUESTION && !p.isTernaryQuestion())) {
 		leftExp = p.parseCoalesceExpression(leftExp)
 	}
 

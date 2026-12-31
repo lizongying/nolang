@@ -198,8 +198,7 @@ loop-stop = (z i64) (out str) {
             v ?= 6 / z
             print('  loop v=' - v.to-str())
             {
-                n-opt = n + 1
-                n = n-opt ?? n
+                n = n + 1 ?? n
             }
         }
     }: {

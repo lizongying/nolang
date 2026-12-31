@@ -415,11 +415,7 @@ path.clean = () (self) {
 
                         ; 算式的型別是 ?i64，必須就地解包（見 test/README.md §5.2 #61）
                         #{overflow=wrap}
-                        p = p - 1: {
-                            ok -> it
-
-                            -> p
-                        }
+                        p = p - 1 ?? p
 
                         ; o-b[p] 是裸索引 → ?byte（D11），必須就地解包再比較
                         at-p = o-b[p]: {
@@ -439,11 +435,7 @@ path.clean = () (self) {
                     }
 
                     #{overflow=wrap}
-                    nseg = nseg - 1: {
-                        ok -> it
-
-                        -> 0
-                    }
+                    nseg = nseg - 1 ?? 0
                 }
 
                 act == 1 -> {
@@ -464,11 +456,7 @@ path.clean = () (self) {
                             o-b[on] = SEP-BYTE
 
                             #{overflow=wrap}
-                            on = on + 1: {
-                                ok -> it
-
-                                -> on
-                            }
+                            on = on + 1 ?? on
                         }
                     }
 
@@ -485,11 +473,7 @@ path.clean = () (self) {
                     kind == 0 -> {
 
                         #{overflow=wrap}
-                        nseg = nseg + 1: {
-                            ok -> it
-
-                            -> nseg
-                        }
+                        nseg = nseg + 1 ?? nseg
                     }
                 }
             }

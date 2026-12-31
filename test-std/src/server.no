@@ -52,18 +52,12 @@
 ; 與其它測試檔的 39xxx 段完全錯開。port() 統一處理 ?i64 解包。
 base-port = () (base i64) {
     pid = os.get-pid()
-    slot = pid % 150: {
-        ok -> it
-
-        -> 0
-    }
-    raw = 50000 + slot * 40
-    base = raw ?? 50000
+    slot = pid % 150 ?? 0
+    base = 50000 + slot * 40 ?? 50000
 }
 
 port = (offset i64) (p i64) {
-    sum = base-port() + offset
-    p = sum ?? 50000
+    p = base-port() + offset ?? 50000
 }
 
 ; 收到對端關閉（recv 回 <= 0）為止的全部位元組。

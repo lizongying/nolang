@@ -1492,6 +1492,11 @@ type CallExpression struct {
 	Function    Expression
 	GenericArgs []Expression // 泛型引數：<type, ...>
 	Arguments   []Expression
+	// Synthetic marks a call injected by the compiler rather than written in
+	// source (today: the `ch.try-recv()` receive desugared for a select
+	// channel arm's second-level ok/nil/err match). Lint/diagnostic passes
+	// skip it so an internal desugar cannot trigger user-facing hints.
+	Synthetic bool
 }
 
 func (ce *CallExpression) expressionNode()     {}
@@ -2042,11 +2047,9 @@ type IterationExpr struct {
 	// ChanSources 保存多通道 select（`i <- c1 | c2 | c3: { ... }`）的全部接收源。
 	// 空切片表示普通迭代；單元素且 IsSelect=false 時沿用 RangeExpr 的既有路徑。
 	ChanSources []Expression
-	// IsSelect 標記多通道 select 循環（或顯式寫了 `select` 關鍵字）。
-	// 每輪從就绪的通道中取一個值綁給 Variable，全部關閉才結束。
+	// IsSelect 標記多通道 select 循環（單通道不允許通道臂兩層寫法）。
+	// 每輪從就緒的通道中取一個值綁給 Variable，全部關閉才結束。
 	IsSelect bool
-	// SelectExplicit 標記源碼寫了 `select` 關鍵字（fmt 據此印回前綴）。
-	SelectExplicit bool
 	// SelectBareArms 標記 `i <- c1 | c2: { U -> ... }` 簡寫：body 的裸臂
 	// 是對迴圈變數的 match，fmt 據此保留簡寫而不補 `i: { ... }`。
 	SelectBareArms bool

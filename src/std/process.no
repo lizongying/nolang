@@ -1032,8 +1032,7 @@ cmd = (program str, args []str, dir str, input str, env []str, timeout i64, merg
                 ;   舊寫法把值位 match 當表達式（`elapsed-opt: { ok -> elapsed = it … }`），
                 ;   在條件塊內**靜默不寫回** ⇒ elapsed 恆為 0 ⇒ 看門狗永不過期，
                 ;   真超時的命令會一路等到自然結束並回報其自然退出碼。
-                next = elapsed + 10
-                elapsed = next ?? timeout
+                elapsed = elapsed + 10 ?? timeout
             }
 
             ; 超時：仍在執行 → 強制殺死並回報 -2

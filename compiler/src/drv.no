@@ -571,46 +571,36 @@ drv.cmd-vet-legacy = () (code i64) {
         ln-part = ''
         r1 = ''
         p1 > 0 -> {
-            v_ln = raw.slice-bytes(0, p1).to-str()
-            ln-part = v_ln ?? ''
-            v_r1 = raw.slice-bytes(p1 + 1, raw.len-bytes()).to-str()
-            r1 = v_r1 ?? ''
+            ln-part = raw.slice-bytes(0, p1).to-str() ?? ''
+            r1 = raw.slice-bytes(p1 + 1, raw.len-bytes()).to-str() ?? ''
         }
         p2 = r1.index('|')
         cl-part = ''
         r2 = ''
         p2 > 0 -> {
-            v_cl = r1.slice-bytes(0, p2).to-str()
-            cl-part = v_cl ?? ''
-            v_r2 = r1.slice-bytes(p2 + 1, r1.len-bytes()).to-str()
-            r2 = v_r2 ?? ''
+            cl-part = r1.slice-bytes(0, p2).to-str() ?? ''
+            r2 = r1.slice-bytes(p2 + 1, r1.len-bytes()).to-str() ?? ''
         }
         p3 = r2.index('|')
         lev-part = ''
         r3 = ''
         p3 > 0 -> {
-            v_lev = r2.slice-bytes(0, p3).to-str()
-            lev-part = v_lev ?? ''
-            v_r3 = r2.slice-bytes(p3 + 1, r2.len-bytes()).to-str()
-            r3 = v_r3 ?? ''
+            lev-part = r2.slice-bytes(0, p3).to-str() ?? ''
+            r3 = r2.slice-bytes(p3 + 1, r2.len-bytes()).to-str() ?? ''
         }
         p4 = r3.index('|')
         src-part = ''
         r4 = ''
         p4 > 0 -> {
-            v_src = r3.slice-bytes(0, p4).to-str()
-            src-part = v_src ?? ''
-            v_r4 = r3.slice-bytes(p4 + 1, r3.len-bytes()).to-str()
-            r4 = v_r4 ?? ''
+            src-part = r3.slice-bytes(0, p4).to-str() ?? ''
+            r4 = r3.slice-bytes(p4 + 1, r3.len-bytes()).to-str() ?? ''
         }
         p5 = r4.index('|')
         code-part = r4
         msg-part = ''
         p5 > 0 -> {
-            v_code = r4.slice-bytes(0, p5).to-str()
-            code-part = v_code ?? ''
-            v_msg = r4.slice-bytes(p5 + 1, r4.len-bytes()).to-str()
-            msg-part = v_msg ?? ''
+            code-part = r4.slice-bytes(0, p5).to-str() ?? ''
+            msg-part = r4.slice-bytes(p5 + 1, r4.len-bytes()).to-str() ?? ''
         }
 
         d = diag{
@@ -1097,11 +1087,7 @@ drv.pkg-split = (s str) (r []str) {
         c == ':' -> {
             seg = s.slice-bytes(start, i).to-str() ?? ''
             seg.len-bytes() > 0 -> r.push(seg)
-            start = i + 1: {
-                ok -> it
-
-                -> start
-            }
+            start = i + 1 ?? start
         }
 
         i = ix.inc(i)
@@ -1277,16 +1263,8 @@ drv.stage-on = () (on bool) {
 ;   b: 終點（ns）
 ;   v: 毫秒
 drv.ns-ms = (a i64, b i64) (v i64) {
-    d = b - a: {
-        ok -> it
-
-        -> 0
-    }
-    v = d / 1000000: {
-        ok -> it
-
-        -> 0
-    }
+    d = b - a ?? 0
+    v = d / 1000000 ?? 0
 }
 
 ; s183-l：納秒值 → 毫秒（單值換算）。h2m 側計時字段一律累加 ns（逐段毫秒截斷會丟 24%，
@@ -1294,13 +1272,8 @@ drv.ns-ms = (a i64, b i64) (v i64) {
 ;   ns: 納秒累計
 ;   v: 毫秒
 drv.ns-ms-of = (ns i64) (v i64) {
-    v = ns / 1000000: {
-        ok -> it
-
-        -> 0
-    }
+    v = ns / 1000000 ?? 0
 }
-
 drv.pkg-ll = (path str, emit-cov bool, strict bool) (r str) {
     r = ''
     stg = drv.stage-on()
@@ -1427,11 +1400,7 @@ drv.pkg-ll = (path str, emit-cov bool, strict bool) (r str) {
         tp0 = os.now-ns()
         root = ps.parse(t, p)
         tp1 = os.now-ns()
-        td = tp1 - tp0: {
-            ok -> it
-
-            -> 0
-        }
+        td = tp1 - tp0 ?? 0
         tp = tp + td: {
             ok -> it
 
@@ -1455,11 +1424,7 @@ drv.pkg-ll = (path str, emit-cov bool, strict bool) (r str) {
                     tl0 = os.now-ns()
                     one = h2m-lower-func(t, agg, sg, kid)
                     tl1 = os.now-ns()
-                    td2 = tl1 - tl0: {
-                        ok -> it
-
-                        -> 0
-                    }
+                    td2 = tl1 - tl0 ?? 0
                     tl = tl + td2: {
                         ok -> it
 
@@ -1657,11 +1622,7 @@ drv.src-arg = () (r str) {
         a == '-o' -> {
 
             #{overflow=wrap}
-            i = i + 2: {
-                ok -> it
-
-                -> i
-            }
+            i = i + 2 ?? i
             continue
         }
         r = a
@@ -1895,8 +1856,7 @@ drv.join-path = (a str, b str) (r str) {
 ; r
 ; [drv.iadd](#drv.iadd)
 drv.iadd = (a i64, b i64) (r i64) {
-    o = a + b
-    r = o ?? a
+    r = a + b ?? a
 }
 
 ; 整數減
@@ -1905,8 +1865,7 @@ drv.iadd = (a i64, b i64) (r i64) {
 ; r
 ; [drv.isub](#drv.isub)
 drv.isub = (a i64, b i64) (r i64) {
-    o = a - b
-    r = o ?? a
+    r = a - b ?? a
 }
 
 ; test：逐檔編譯並執行測試（對齊 Go 版 no test）

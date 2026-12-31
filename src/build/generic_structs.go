@@ -354,7 +354,79 @@ func cloneMethod(sem *parser.SemanticContext, fd *parser.FunctionDefinition, sub
 	// 不複製會讓 SourceFile 為空，造成診斷歸因錯誤與標準庫實例被誤判為主程式碼）。
 	sem.SetSourceFileOf(nf, sem.SourceFileOf(fd))
 	sem.SetModuleOwnerOf(nf, sem.ModuleOwnerOf(fd))
+	inheritClonedFuncVarTypes(sem, fd.Name, nf.Name, subst)
 	return nf
+}
+
+// inheritClonedFuncVarTypes 把模板函数的局部/合成变量型别表复制到单态化副本的
+// 新函数名下（按 subst 替换型别拼写）。coalesce 展开把 `??` 的合成
+// `__co_N` / `__co_out_N` 型别登记在 FuncVarTypes；Resolver 跳过 IsSynthetic
+// 绑定，下游（match 降糖 / `?=` 降糖）只能靠这张表判断 option 型别。不复制的话
+// 单态化副本查不到这些条目，`a ?? b` 运行期恒走兜底值（heap.pop 的
+// `left = 2 * i + 1 ?? .n` 第二个 pop 直接返回错值）。
+func inheritClonedFuncVarTypes(sem *parser.SemanticContext, oldName, newName string, subst map[string]string) {
+	if sem == nil || oldName == "" || newName == "" || newName == oldName {
+		return
+	}
+	// 键可能带模块前缀差异（模板函数名 `heap.heap.pop` vs 解析期登记的
+	// `heap.pop`）：与 FuncVarTypeRef 同口径，精确键落空时逐层剥前缀再查。
+	var vars map[string]*ty.Type
+	for name := oldName; ; {
+		if v, ok := sem.FuncVarTypes[name]; ok && len(v) > 0 {
+			vars = v
+			break
+		}
+		i := strings.IndexByte(name, '.')
+		if i <= 0 {
+			break
+		}
+		name = name[i+1:]
+	}
+	if len(vars) == 0 {
+		return
+	}
+	for name, t := range vars {
+		if t == nil {
+			continue
+		}
+		raw := t.Raw()
+		if len(subst) > 0 {
+			raw = substituteFuncVarTypeSpelling(raw, subst)
+		}
+		sem.SetFuncVarType(newName, name, raw)
+	}
+}
+
+// substituteFuncVarTypeSpelling 在型别拼写中按完整标识符 token 替换泛型参数
+// （`?t`→`?i64`、`[]t`→`[]i64`）。含 `-` / `.` 的具名型别整体成 token，避免
+// 前缀相同者被误替。
+func substituteFuncVarTypeSpelling(raw string, subst map[string]string) string {
+	if raw == "" || len(subst) == 0 {
+		return raw
+	}
+	isIdent := func(c byte) bool {
+		return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_' || c == '-' || c == '.'
+	}
+	var b strings.Builder
+	for i := 0; i < len(raw); {
+		if !isIdent(raw[i]) {
+			b.WriteByte(raw[i])
+			i++
+			continue
+		}
+		j := i
+		for j < len(raw) && isIdent(raw[j]) {
+			j++
+		}
+		tok := raw[i:j]
+		if v, ok := subst[tok]; ok && v != "" {
+			b.WriteString(v)
+		} else {
+			b.WriteString(tok)
+		}
+		i = j
+	}
+	return b.String()
 }
 
 // monomorphizeGenericStructs 泛型結構體單態化主流程：

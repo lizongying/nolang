@@ -7,13 +7,20 @@ import (
 
 // codegen_chan_select.go — `i <- c1 | c2 | ...: { ... }` 多通道 select 的运行时。
 //
-// 第一层主语是**通道本身**（i / it 均为选中的 chan[T] 句柄），而不是单通道
-// 接收的 ?T；臂按通道身份分派，元素由臂内自行 try-recv()/recv-timeout() 取用。
+// 两层分派：第一层主语是**通道本身**（i / it 均为选中的 chan[T] 句柄），臂按
+// 通道身份分派；通道臂内的裸 `ok / nil / err ->` 会被 parser 改写成对该通道
+// 接收结果 `?T` 的 match（`<通道>.try-recv()`，Synthetic 标记），ok 臂的 it
+// （以及外层 `i <- ...` 时绑定的 i）是收到的元素。
 //
 // 运行时按期轮询全部通道（全局轮转计数 @nolang_sel_rot 保证公平）：
 //   - 找到 len > 0 的通道 ⇒ 返回其下标（0..n-1）；
-//   - 全部通道已关闭且排空 ⇒ 返回 -1（循环结束）；
+//   - 关闭且排空的通道 ⇒ 返回 idx | 0x100000000，只报告一次（调用方在循环
+//     局部的 retired 位图里置位后跳过它），从而让该通道的 nil 臂恰好跑一次；
+//   - 全部通道已关闭且已退场 ⇒ 返回 -1（循环结束）；
 //   - 否则（存在打开但空的通道）⇒ 返回 -2（等待）。
+//
+// 通道数组末尾（下标 n）额外存放 retired 位图（i64*），由调用方栈上分配、
+// 进入 select 循环时清零。等待槽只拷贝前 n 个通道句柄，不含位图。
 //
 // 等待分两条路：
 //   - 协程：@nolang_chan_select_try_park 把当前任务登记到全局 select 等待槽，
@@ -30,28 +37,40 @@ const (
 	chanSelectSlotSize = 536
 )
 
-// emitChanSelectArray 把一組 MIR 通道句柄寫成棧上的 [n x i8*] 陣列，回傳
-// 指向首元素的 i8*（供運行期函式使用）與通道數 n。
-func (c *codegen) emitChanSelectArray(chans []ValueID) (string, int) {
+// emitChanSelectArray 把一組 MIR 通道句柄寫成棧上的 [n+1 x i8*] 陣列，回傳
+// 指向首元素的 i8*（供運行期函式使用）與通道數 n。最後一格（下標 n）存
+// retired 位圖的 i64*（見 emitChanSelectRecv），運行期由此讀取並跳過已報告
+// 關閉的通道。
+func (c *codegen) emitChanSelectArray(chans []ValueID, maskPtr string) (string, int) {
 	n := len(chans)
 	c.loadSeq++
 	arr := fmt.Sprintf("%%chsela.%d", c.loadSeq)
-	fmt.Fprintf(c.sb, "  %s = alloca [%d x i8*]\n", arr, n)
+	fmt.Fprintf(c.sb, "  %s = alloca [%d x i8*]\n", arr, n+1)
 	for i, a := range chans {
 		h := c.chanHandle(a)
 		c.loadSeq++
 		p := fmt.Sprintf("%%chselp.%d", c.loadSeq)
-		fmt.Fprintf(c.sb, "  %s = getelementptr inbounds [%d x i8*], [%d x i8*]* %s, i32 0, i32 %d\n", p, n, n, arr, i)
+		fmt.Fprintf(c.sb, "  %s = getelementptr inbounds [%d x i8*], [%d x i8*]* %s, i32 0, i32 %d\n", p, n+1, n+1, arr, i)
 		fmt.Fprintf(c.sb, "  store i8* %s, i8** %s\n", h, p)
+	}
+	if maskPtr != "" {
+		c.loadSeq++
+		mp := fmt.Sprintf("%%chselmp.%d", c.loadSeq)
+		c.loadSeq++
+		p := fmt.Sprintf("%%chselpm.%d", c.loadSeq)
+		fmt.Fprintf(c.sb, "  %s = bitcast i64* %s to i8*\n", mp, maskPtr)
+		fmt.Fprintf(c.sb, "  %s = getelementptr inbounds [%d x i8*], [%d x i8*]* %s, i32 0, i32 %d\n", p, n+1, n+1, arr, n)
+		fmt.Fprintf(c.sb, "  store i8* %s, i8** %s\n", mp, p)
 	}
 	c.loadSeq++
 	arr8 := fmt.Sprintf("%%chselb.%d", c.loadSeq)
-	fmt.Fprintf(c.sb, "  %s = bitcast [%d x i8*]* %s to i8*\n", arr8, n, arr)
+	fmt.Fprintf(c.sb, "  %s = bitcast [%d x i8*]* %s to i8*\n", arr8, n+1, arr)
 	return arr8, n
 }
 
 // emitChanSelectRecv lowers OpChanSelectRecv：選出一個就緒通道並把它的句柄
-// 存入 inst.Dst；status（0 選中 / 1 全部關閉 / 2 重試）存入 Results[1]。
+// 存入 inst.Dst；status（0 選中 / 1 全部關閉 / 2 重試）存入 Results[1]；
+// Results[2] 是循環局部的 retired 位圖槽（關閉並排空的通道報告一次後置位）。
 func (c *codegen) emitChanSelectRecv(f *Function, inst *Inst, allocaFor func(ValueID) string) error {
 	dstSlot := c.valSlot[inst.Dst]
 	if dstSlot == "" {
@@ -65,17 +84,49 @@ func (c *codegen) emitChanSelectRecv(f *Function, inst *Inst, allocaFor func(Val
 	if n == 0 || n > chanSelectMax {
 		return fmt.Errorf("chan-select-recv: channel count %d out of range (1..%d)", n, chanSelectMax)
 	}
-	arr8, n := c.emitChanSelectArray(inst.Args)
+	maskSlot := ""
+	if len(inst.Results) > 2 && inst.Results[2] > NoVal {
+		maskSlot = allocaFor(inst.Results[2])
+	}
+	if maskSlot == "" {
+		return fmt.Errorf("chan-select-recv: missing retired-channel mask")
+	}
+	arr8, n := c.emitChanSelectArray(inst.Args, maskSlot)
 	fn := "nolang_chan_select_block"
 	if f.IsCoro && f.Coro != nil {
 		fn = "nolang_chan_select_ready"
 	}
 	c.loadSeq++
-	idx := fmt.Sprintf("%%chseli.%d", c.loadSeq)
-	fmt.Fprintf(c.sb, "  %s = call i64 @%s(i8* %s, i32 %d)\n", idx, fn, arr8, n)
+	rawIdx := fmt.Sprintf("%%chseli.%d", c.loadSeq)
+	fmt.Fprintf(c.sb, "  %s = call i64 @%s(i8* %s, i32 %d)\n", rawIdx, fn, arr8, n)
+	// A closed+drained channel is returned with bit 32 set (see
+	// nolang_chan_select_ready). Mark it retired in the loop-local mask so it
+	// is selected (nil status) exactly once, then continue with its real index.
+	c.loadSeq++
+	isClosedFlag := fmt.Sprintf("%%chselcf.%d", c.loadSeq)
+	c.loadSeq++
+	lowIdx := fmt.Sprintf("%%chsellow.%d", c.loadSeq)
+	c.loadSeq++
+	idx := fmt.Sprintf("%%chselr.%d", c.loadSeq)
+	fmt.Fprintf(c.sb, "  %s = icmp sge i64 %s, 4294967296\n", isClosedFlag, rawIdx)
+	fmt.Fprintf(c.sb, "  %s = and i64 %s, 4294967295\n", lowIdx, rawIdx)
+	fmt.Fprintf(c.sb, "  %s = select i1 %s, i64 %s, i64 %s\n", idx, isClosedFlag, lowIdx, rawIdx)
+	c.loadSeq++
+	curMask := fmt.Sprintf("%%chselmk.%d", c.loadSeq)
+	c.loadSeq++
+	bitV := fmt.Sprintf("%%chselbt.%d", c.loadSeq)
+	c.loadSeq++
+	orMask := fmt.Sprintf("%%chselor.%d", c.loadSeq)
+	c.loadSeq++
+	updMask := fmt.Sprintf("%%chselup.%d", c.loadSeq)
+	fmt.Fprintf(c.sb, "  %s = load i64, i64* %s\n", curMask, maskSlot)
+	fmt.Fprintf(c.sb, "  %s = shl i64 1, %s\n", bitV, idx)
+	fmt.Fprintf(c.sb, "  %s = or i64 %s, %s\n", orMask, curMask, bitV)
+	fmt.Fprintf(c.sb, "  %s = select i1 %s, i64 %s, i64 %s\n", updMask, isClosedFlag, orMask, curMask)
+	fmt.Fprintf(c.sb, "  store i64 %s, i64* %s\n", updMask, maskSlot)
 	c.loadSeq++
 	notneg := fmt.Sprintf("%%chselnn.%d", c.loadSeq)
-	fmt.Fprintf(c.sb, "  %s = icmp sge i64 %s, 0\n", notneg, idx)
+	fmt.Fprintf(c.sb, "  %s = icmp sge i64 %s, 0\n", notneg, rawIdx)
 	c.loadSeq++
 	st := fmt.Sprintf("%%chselst.%d", c.loadSeq)
 	fmt.Fprintf(c.sb, "  %s = select i1 %s, i64 0, i64 1\n", st, notneg)
@@ -148,17 +199,27 @@ entry:
 }
 
 ; @nolang_chan_select_ready(chans, n) -> i64:
-;   >= 0   index of a channel with queued elements
-;   -1     every channel is closed and drained (loop ends)
-;   -2     at least one open empty channel (caller must wait)
+;   >= 0                    index of a channel with queued elements
+;   index | 0x100000000     closed+drained channel (nil status; selected once)
+;   -1                      every channel is closed/retired (loop ends)
+;   -2                      at least one open empty channel (caller must wait)
+; chans has n channel pointers followed by the retired-mask pointer at [n].
 define i64 @nolang_chan_select_ready(i8* %%chans, i32 %%n) {
 entry:
   %%r0 = load atomic i32, i32* @nolang_sel_rot seq_cst, align 4
   %%r1 = add i32 %%r0, 1
   store atomic i32 %%r1, i32* @nolang_sel_rot seq_cst, align 4
   %%rot = urem i32 %%r1, %%n
-  %%anyclosed = alloca i64
-  store i64 0, i64* %%anyclosed
+  %%nb = sext i32 %%n to i64
+  %%n8 = shl i64 %%nb, 3
+  %%mpp = getelementptr i8, i8* %%chans, i64 %%n8
+  %%mp2 = bitcast i8* %%mpp to i64**
+  %%mp = load i64*, i64** %%mp2
+  %%mask = load i64, i64* %%mp
+  %%anyopen = alloca i64
+  store i64 0, i64* %%anyopen
+  %%closedidx = alloca i64
+  store i64 -1, i64* %%closedidx
   br label %%loop
 loop:
   %%k = phi i32 [ 0, %%entry ], [ %%k1, %%next ]
@@ -168,6 +229,11 @@ body:
   %%ki = add i32 %%rot, %%k
   %%idx0 = urem i32 %%ki, %%n
   %%idx = sext i32 %%idx0 to i64
+  %%bit = shl i64 1, %%idx
+  %%ret = and i64 %%mask, %%bit
+  %%isret = icmp ne i64 %%ret, 0
+  br i1 %%isret, label %%next, label %%liven
+liven:
   %%off = shl i64 %%idx, 3
   %%p = getelementptr i8, i8* %%chans, i64 %%off
   %%pp = bitcast i8* %%p to i8**
@@ -184,9 +250,15 @@ chkc:
   %%pf = getelementptr inbounds %%chancb, %%chancb* %%cb, i32 0, i32 5
   %%closed = load i64, i64* %%pf
   %%isc = icmp ne i64 %%closed, 0
-  br i1 %%isc, label %%mark, label %%next
-mark:
-  store i64 1, i64* %%anyclosed
+  br i1 %%isc, label %%markclosed, label %%markopen
+markclosed:
+  %%ci = load i64, i64* %%closedidx
+  %%ciunset = icmp slt i64 %%ci, 0
+  %%ci2 = select i1 %%ciunset, i64 %%idx, i64 %%ci
+  store i64 %%ci2, i64* %%closedidx
+  br label %%next
+markopen:
+  store i64 1, i64* %%anyopen
   br label %%next
 found:
   ret i64 %%idx
@@ -194,9 +266,17 @@ next:
   %%k1 = add i32 %%k, 1
   br label %%loop
 finish:
-  %%ac = load i64, i64* %%anyclosed
-  %%allclosed = icmp ne i64 %%ac, 0
-  %%res = select i1 %%allclosed, i64 -1, i64 -2
+  %%ci3 = load i64, i64* %%closedidx
+  %%hasclosed = icmp sge i64 %%ci3, 0
+  br i1 %%hasclosed, label %%retclosed, label %%finish2
+retclosed:
+  %%cidx = and i64 %%ci3, 4294967295
+  %%cflag = or i64 %%cidx, 4294967296
+  ret i64 %%cflag
+finish2:
+  %%ao = load i64, i64* %%anyopen
+  %%any = icmp ne i64 %%ao, 0
+  %%res = select i1 %%any, i64 -2, i64 -1
   ret i64 %%res
 }
 

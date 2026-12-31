@@ -1379,60 +1379,53 @@ awy {
   而不是靜默丟棄未發送的值（協程生產者與同組 `co` 消費者、或 `th` 生產者與 `co` 消費者
   可以正常形成背壓）。
 
-### 多通道接收：`select`
+### 多通道接收：`<- c1 | c2 | ...`
 
-`<-` 後若出現 `|` 分隔的多條通道，即為**多通道 select 接收循環**（`select` 關鍵字可省略）。
-與單通道三態循環的關鍵差異：**第一層臂的主語是「本輪被選中的通道本身」，不是 `?T`**。
-因此 `i` 與 `it` 都是 `chan[T]`；元素要在臂內自己用 `it.try-recv()` / `it.recv-timeout(ms)`
-取用（單通道的 `i` 是 `?T`、`it` 是元素，二者不可混用）。
+`<-` 後若出現 `|` 分隔的多條通道，即為**多通道接收循環**；沒有 `select` 關鍵字，`select` 只是普通識別符。
+分派採**兩層**：第一層先選哪個來源通道就緒，第二層再處理該通道這次接收的結果狀態。
+
+1. **第一層（通道分派）**：主語是本輪被選中的**通道本身**（`chan[T]`），臂寫通道名（`URLS -> { ... }`、`URLS2 -> { ... }`）。
+2. **第二層（結果狀態）**：通道臂 body 內直接寫裸 `ok -> ...` / `nil -> ...` / `err -> ...`，對該通道的接收結果 `?T` 做三態 match。
+   編譯器把它改寫成對 `<被選中通道>.try-recv()` 的 match（編譯期合成，不觸發 `try-recv()` 棄用提示）。
 
 ```no
 c1 chan[i64] = with-cap(4)
 c2 chan[i64] = with-cap(4)
-c3 chan[i64] = with-cap(4)
 c1 <- 10
 c2 <- 20
-c3.close()
 c1.close()
 c2.close()
 
-; 全形：外層先 match 迴圈變數 i，再由 i: { ... } 分派通道
-select i <- c1 | c2 | c3: {
-    i: {
-        c1 -> {
-            v ?i64 = it.try-recv()   ; it 就是 c1
-            v: {
-                ok -> print('c1 got {it}')
-                -> _
-            }
-        }
-        c2 -> {
-            v ?i64 = it.try-recv()   ; it 就是 c2
-            v: {
-                ok -> print('c2 got {it}')
-                -> _
-            }
-        }
-        -> _                         ; 兜底臂（例如已排空的通道）
-    }
-}
-
-; 簡寫：省掉外層 i: { ... }，直接寫第一層通道臂
-i <- c1 | c2 | c3: {
+i <- c1 | c2: {
     c1 -> {
-        v ?i64 = it.try-recv()
-        v: {
-            ok -> print('c1 got {it}')
-            -> _
-        }
+        ok -> print('c1 got {i}')   ; 外層寫了接收變數 i：ok 臂 i 與 it 都是收到的元素
+        nil -> print('c1 closed')   ; 通道關閉且排空：每個通道恰好報一次 nil
+        err -> print('c1 error')    ; 零值句柄 / 超時 / 取消
     }
-    c2 -> _
-    -> _
+
+    c2 -> {
+        ok -> print('c2 got {it}')
+        nil -> _
+        err -> _
+    }
+
+    -> _                            ; 兜底臂（可選）
+}
+```
+
+第一層也可寫顯式主語 `i: { c1 -> ... }`（等價）；不綁接收變數時寫接收糖衣 `<- c1 | c2: { ... }`：
+
+```no
+i <- c1 | c2: {
+    i: {
+        c1 -> { ok -> print('{it}') }
+        c2 -> _
+        -> _
+    }
 }
 
-; 接收糖衣： <- c1 | c2 | c3: { ... }（以及 select <- c1 | c2: { ... }）
 <- c1 | c2: {
-    c1 -> _
+    c1 -> { ok -> print('{it}') }
     -> _
 }
 ```
@@ -1440,23 +1433,41 @@ i <- c1 | c2 | c3: {
 | 項目 | 規則 |
 |---|---|
 | 第一層主語 | 選中的通道 `chan[T]`；`i` 與 `it` 都是通道句柄 |
-| 臂分派 | 按通道身份（`c1 ->`、`c2 ->`、`->`）；可用全域通道名作臂主語 |
-| 元素取得 | 臂內 `it.try-recv()` / `it.recv-timeout(ms)`（結果 `?T`，須就近解包） |
+| 第一層臂 | 按通道身份分派（`c1 ->`、`c2 ->`、`->`）；顯式 `i: { ... }` 與裸臂等價 |
+| 第二層 | 通道臂 body 內的裸 `ok` / `nil` / `err`（可帶 `->` 兜底），匹配該通道的接收結果 `?T` |
+| 元素取得 | `ok` 臂的 `it` 是本輪收到的元素；外層寫了 `i <- ...` 時 `ok` 臂的 `i` 也是該元素（`nil` / `err` 臂的 `i` 仍是選中的通道句柄） |
 | 通道型別 | 所有來源通道的元素型別 `T` 必須一致 |
-| 等待與結束 | 任一通道可讀即選中一輪（全局輪轉計數避免總是偏好前面的通道）；**所有通道關閉且排空**後循環結束 |
+| 單通道 | **不允許兩層通道臂寫法**（`i <- c1: { c1 -> ... }`、`<- c1: { c1 -> ... }`）；單通道沒有來源通道選擇層，只能寫一層三態 `{ ok/nil/err -> ... }` 或元素形式，否則報 `slctch01` |
+| 等待與結束 | 任一通道可讀即選中一輪（全局輪轉計數避免總是偏好前面的通道）；**每個**通道關閉且排空後會被選中一次跑其 `nil` 臂，之後退場不再可選；所有通道退場後循環結束 |
 | 空讀 | 協程 park（`CoroParkChanSelect`）、普通函數阻塞等待；無人推進則 deadlock |
-| `no fmt` | 全形保留 `select` 前綴，簡寫維持裸臂（不像單通道三態簡寫會補 `i: { ... }`） |
+| `no fmt` | 通道臂與內層狀態臂照 match 規則排版（臂與臂之間空一行）；`select` 不是關鍵字，只是普通識別符 |
 
-🔴 **多通道第一層直接寫 `ok ->` / `nil ->` / `err ->` 是錯誤**（診斷 `slctarm1`）：
+🔴 **第一層和第二層不能混用：第一層直接寫 `ok ->` / `nil ->` / `err ->` 是錯誤**（診斷 `slctarm1`）：
 
 ```text
-slctarm1: 'ok ->' is invalid in a multi-channel select: the current subject is a
-channel (chan[T]), not ?T — match a channel name instead, or call
-try-recv()/recv-timeout() on the channel inside the arm
+slctarm1: 'ok ->' cannot be a first-level arm of a multi-channel receive:
+first select the source channel; use 'URLS -> { ... }' / 'URLS2 -> { ... }'
+branches, then match ok/nil/err inside the channel branch
 ```
 
-這是為了避免與單通道 `i <- ch: { ok -> ... nil -> ... err -> ... }` 混淆：在多通道下要
-區分「取到值 / 關閉 / 空」，請先按通道分派，再在臂內 match `it.try-recv()` 的 `?T`。
+這是為了避免與單通道三態循環 `i <- ch: { ok -> ... nil -> ... err -> ... }`（`i` 是 `?T`、`it` 是元素）混淆：多通道下要區分「哪條通道」與「這條通道收到什麼狀態」，先按通道分派，再在通道分支內匹配 `ok / nil / err`。
+
+🔴 **單通道不允許通道臂兩層寫法**（診斷 `slctch01`）：單通道沒有來源通道選擇層，`c1 -> { ... }`（以及顯式主語 `i: { c1 -> ... }`）不是合法語法。
+
+```text
+slctch01: single-channel receive does not support channel arms ('c1 ->'):
+there is no source-selection level; match ok/nil/err directly (or use the element form)
+```
+
+單通道請直接寫一層三態（或元素形式）：
+
+```no
+i <- c1: {
+    ok -> print('got {it}')
+    nil -> print('closed')
+    err -> print('err')
+}
+```
 
 ### 限制
 

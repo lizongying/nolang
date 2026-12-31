@@ -1635,8 +1635,7 @@ t-obj-map = () {
             d = it
             kind1 = d.kind()
             ok1 = d.is-obj()
-            v = d.get-str('name')
-            val1 = v ?? ''
+            val1 = d.get-str('name') ?? ''
             s1 = d.stringify()
         }
 
@@ -1663,8 +1662,7 @@ t-obj-map = () {
 
                 -> false
             }
-            sv = d.get-str('name')
-            val2 = sv ?? ''
+            val2 = d.get-str('name') ?? ''
             s2 = d.stringify()
         }
 

@@ -119,16 +119,7 @@ func collectSizesFromStmt(stmt parser.Statement, sm *sizeMaps) {
 			}
 		}
 		// 切片大小收集
-		if _, ok := s.Type.(*parser.SliceType); ok {
-			if sl, ok := s.Value.(*parser.SliceLiteral); ok {
-				sm.sliceSizes[s.Name.Value] = int64(len(sl.Elements))
-			} else {
-				sm.sliceSizes[s.Name.Value] = 0 // unknown size
-			}
-		} else if sl, ok := s.Value.(*parser.SliceLiteral); ok {
-			// Also detect slice from SliceLiteral value (inferred type, no [] annotation)
-			sm.sliceSizes[s.Name.Value] = int64(len(sl.Elements))
-		}
+		collectSliceBindingSize(sm.sliceSizes, s)
 		// 字串大小收集
 		if s.Type != nil && (s.Type.String() == "str") {
 			if sl, ok := s.Value.(*parser.StringLiteral); ok {
@@ -190,6 +181,18 @@ func collectSizesFromStmt(stmt parser.Statement, sm *sizeMaps) {
 						collectSizesFromStmt(ss, sm)
 					}
 				}
+			}
+		} else {
+			invalidateSliceSizeFromExpr(sm.sliceSizes, s.Expression)
+		}
+	case *parser.UnwrapAssignStatement:
+		if s.Name != nil {
+			invalidateSliceSize(sm.sliceSizes, s.Name.Value)
+		}
+	case *parser.MultiAssignStatement:
+		for _, tgt := range s.Targets {
+			if id, ok := tgt.(*parser.Identifier); ok {
+				invalidateSliceSize(sm.sliceSizes, id.Value)
 			}
 		}
 	case *parser.ForStatement:
@@ -287,18 +290,62 @@ func buildSliceSizeMap(program *parser.Program) map[string]int64 {
 	return slices
 }
 
+// collectSliceBindingSize 记录 let 声明/重赋对 slice 大小映射的影响。
+// 同一名字再次出现且右值不是可静态定长的 SliceLiteral 时，长度降级为未知（0）：
+// 否则初值 `v = [0]` 记下的长度 1 会一路沿用，把后续 `v = it`（任意长度）之后的
+// 合法 `v[1]` 误判成越界（uqby2pvs）。
+func collectSliceBindingSize(slices map[string]int64, s *parser.LetStatement) {
+	if _, ok := s.Type.(*parser.SliceType); ok {
+		if sl, ok := s.Value.(*parser.SliceLiteral); ok {
+			slices[s.Name.Value] = int64(len(sl.Elements))
+		} else {
+			slices[s.Name.Value] = 0 // unknown size
+		}
+		return
+	}
+	if sl, ok := s.Value.(*parser.SliceLiteral); ok {
+		// Also detect slice from SliceLiteral value (inferred type, no [] annotation)
+		slices[s.Name.Value] = int64(len(sl.Elements))
+		return
+	}
+	// 重新赋予未知长度的值 → 长度不再可由初值推出
+	invalidateSliceSize(slices, s.Name.Value)
+}
+
+func invalidateSliceSize(slices map[string]int64, name string) {
+	if _, exists := slices[name]; exists {
+		slices[name] = 0
+	}
+}
+
+func invalidateSliceSizeFromExpr(slices map[string]int64, expr parser.Expression) {
+	for {
+		g, ok := expr.(*parser.GroupedExpression)
+		if !ok {
+			break
+		}
+		expr = g.Expression
+	}
+	if ae, ok := expr.(*parser.AssignExpression); ok {
+		if id, ok := ae.Left.(*parser.Identifier); ok {
+			invalidateSliceSize(slices, id.Value)
+		}
+	}
+}
+
 func collectSliceSizeMapFromStmt(stmt parser.Statement, slices map[string]int64) {
 	switch s := stmt.(type) {
 	case *parser.LetStatement:
-		if _, ok := s.Type.(*parser.SliceType); ok {
-			if sl, ok := s.Value.(*parser.SliceLiteral); ok {
-				slices[s.Name.Value] = int64(len(sl.Elements))
-			} else {
-				slices[s.Name.Value] = 0 // unknown size
+		collectSliceBindingSize(slices, s)
+	case *parser.UnwrapAssignStatement:
+		if s.Name != nil {
+			invalidateSliceSize(slices, s.Name.Value)
+		}
+	case *parser.MultiAssignStatement:
+		for _, tgt := range s.Targets {
+			if id, ok := tgt.(*parser.Identifier); ok {
+				invalidateSliceSize(slices, id.Value)
 			}
-		} else if sl, ok := s.Value.(*parser.SliceLiteral); ok {
-			// Also detect slice from SliceLiteral value (inferred type, no [] annotation)
-			slices[s.Name.Value] = int64(len(sl.Elements))
 		}
 	case *parser.ExpressionStatement:
 		// if/else 表達式中的局部变量也需收集
@@ -321,6 +368,8 @@ func collectSliceSizeMapFromStmt(stmt parser.Statement, slices map[string]int64)
 					}
 				}
 			}
+		} else {
+			invalidateSliceSizeFromExpr(slices, s.Expression)
 		}
 	case *parser.FunctionDefinition:
 		if s.Body != nil {

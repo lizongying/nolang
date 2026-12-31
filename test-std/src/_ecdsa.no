@@ -242,8 +242,7 @@ t-tamper = () {
 
 ; hex → []byte
 mkb = (h str) (b []byte) {
-    opt = h.from-hex()
-    b = opt ?? b
+    b = h.from-hex() ?? b
 }
 
 ; 全零 [32]byte

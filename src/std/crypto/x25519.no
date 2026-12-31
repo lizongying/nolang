@@ -1456,9 +1456,7 @@ fe-frombytes = (s [32]byte) (h []i64) {
 num-add = (a i64, b i64) (v i64) {
 
     #{overflow=wrap}
-    o = a + b
-
-    v = o ?? 0
+    v = a + b ?? 0
 }
 
 ; i64 相減
@@ -1468,9 +1466,7 @@ num-add = (a i64, b i64) (v i64) {
 num-sub = (a i64, b i64) (v i64) {
 
     #{overflow=wrap}
-    o = a - b
-
-    v = o ?? 0
+    v = a - b ?? 0
 }
 
 ; floor(x / 2^bits)，對負數亦正確

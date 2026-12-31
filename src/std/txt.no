@@ -317,11 +317,7 @@ txt.push = (c char) (self) {
 
     ; D1：`-` 的結果恆為 `?i64`，room 當普通整數用 → 兩段式解包（同 push-str）。
     #{overflow=wrap}
-    room = 255 - n: {
-        ok -> it
-
-        -> 0
-    }
+    room = 255 - n ?? 0
     en > room -> return
     i <- [0..en): {
         cv = e.byte(i) ?? 0
@@ -333,11 +329,7 @@ txt.push = (c char) (self) {
     ; `n + en` 的型別是 ?i64（D1），而 `.len` 是 u8 字段 ⇒ 必須先兩段式解包成
     ; plain i64 再賦值（直接寫 `.len = n + en` 會被 vet 判 15w45dqk）。
     #{overflow=wrap}
-    sum = n + en: {
-        ok -> it
-
-        -> 255
-    }
+    sum = n + en ?? 255
     .len = sum
 }
 
@@ -352,11 +344,7 @@ txt.push-str = (s str) (self) {
 
     ; D1：`-` 的結果恆為 `?i64`，remain 當普通整數用 → 兩段式 match 解包。
     #{overflow=wrap}
-    remain = 255 - n: {
-        ok -> it
-
-        -> 0
-    }
+    remain = 255 - n ?? 0
     sn > remain -> sn = remain
     i <- [0..sn): {
         cv = s.byte(i) ?? 0
@@ -367,11 +355,7 @@ txt.push-str = (s str) (self) {
 
     ; 同 push：`n + sn` 是 ?i64，u8 字段要先解包（vet 的 15w45dqk 就是這條）。
     #{overflow=wrap}
-    sum = n + sn: {
-        ok -> it
-
-        -> 255
-    }
+    sum = n + sn ?? 255
     .len = sum
 }
 
@@ -384,11 +368,7 @@ txt.push-txt = (t txt) (self) {
 
     ; 與 push / push-str 對齊：`-` 與 `+` 的結果都是 ?i64，兩段式解包。
     #{overflow=wrap}
-    remain = 255 - n: {
-        ok -> it
-
-        -> 0
-    }
+    remain = 255 - n ?? 0
     tn > remain -> tn = remain
     i <- [0..tn): {
         cv = t.byte(i) ?? 0
@@ -398,11 +378,7 @@ txt.push-txt = (t txt) (self) {
     }
 
     #{overflow=wrap}
-    sum = n + tn: {
-        ok -> it
-
-        -> 255
-    }
+    sum = n + tn ?? 255
     .len = sum
 }
 
@@ -464,11 +440,7 @@ txt.reverse = () (out txt) {
     i <- [0..n): {
 
         #{overflow=wrap}
-        cv = .byte(n - 1 - i): {
-            ok -> it
-
-            -> 0
-        }
+        cv = .byte(n - 1 - i) ?? 0
         out._set-byte(i, cv)
     }
     out.len = n
@@ -498,20 +470,12 @@ txt.slice = (start i64, end i64) (out txt) {
     ; 解包。與本檔 push / push-str 的 `room` / `remain` 同一寫法：`#{overflow=wrap}`
     ; 只保證不會走 err 分支，型別仍是 option，直接賦給 u8 欄位會被 15w45dqk 攔下。
     #{overflow=wrap}
-    n = r-end - r-start: {
-        ok -> it
-
-        -> 0
-    }
+    n = r-end - r-start ?? 0
     n > 255 -> n = 255
     i <- [0..n): {
 
         #{overflow=wrap}
-        cv = .byte(r-start + i): {
-            ok -> it
-
-            -> 0
-        }
+        cv = .byte(r-start + i) ?? 0
         out._set-byte(i, cv)
     }
     out.len = n
@@ -691,17 +655,12 @@ txt.trim = () (val txt) {
     ; D1：start 是迴圈迭代變數，`end - start + 1` 恒為 ?i64；兩段式解包
     ; （wrap 語意下 err 臂不可達，fallback 取現值保持原行為）。
     #{overflow=wrap}
-    m-v = end - start + 1
-    m = m-v ?? m
+    m = end - start + 1 ?? m
     m < 0 -> return
     i <- [0..m): {
 
         #{overflow=wrap}
-        cv = .byte(start + i): {
-            ok -> it
-
-            -> 0
-        }
+        cv = .byte(start + i) ?? 0
         val._set-byte(i, cv)
     }
     val.len = m
@@ -812,20 +771,12 @@ txt.trim-char = (ch char) (val txt) {
     }
 
     #{overflow=wrap}
-    m = end - start: {
-        ok -> it
-
-        -> 0
-    }
+    m = end - start ?? 0
     m < 0 -> return
     j <- [0..m): {
 
         #{overflow=wrap}
-        cv = .byte(start + j): {
-            ok -> it
-
-            -> 0
-        }
+        cv = .byte(start + j) ?? 0
         val._set-byte(j, cv)
     }
     val.len = m
@@ -1496,8 +1447,7 @@ txt.replace-char = (old-ch char, new-ch char) (val txt) {
                     ; D1：enc 是迴圈迭代變數，`(encw - 1 - enc) * 6` 恒為 ?i64；
                     ; 兩段式解包（wrap 語意下 err 臂不可達）。
                     #{overflow=wrap}
-                    shift-v = (encw - 1 - enc) * 6
-                    shift = shift-v ?? shift
+                    shift = (encw - 1 - enc) * 6 ?? shift
                     bv = 0x80 | ((new-ch >> shift) & 0x3f)
                     enc == 0 -> {
                         bv = lead | (new-ch >> shift)
@@ -1520,11 +1470,7 @@ txt.replace-char = (old-ch char, new-ch char) (val txt) {
                     pos < cap -> {
 
                         #{overflow=wrap}
-                        cv = .byte(i + k): {
-                            ok -> it
-
-                            -> 0
-                        }
+                        cv = .byte(i + k) ?? 0
                         val._set-byte(pos, cv)
                         {
                             pos ?= pos + 1
@@ -1707,11 +1653,7 @@ txt.replace-n = (old txt, new txt, n i64) (val txt) {
             i > repl -> sep = old
             j <- [0..sep.len-bytes()): {
                 pos < cap -> {
-                    cv = sep.byte(j): {
-                        ok -> it
-
-                        -> 0
-                    }
+                    cv byte = sep.byte(j) ?? 0
                     val._set-byte(pos, cv)
                     {
                         pos ?= pos + 1
@@ -1734,7 +1676,7 @@ txt.replace-n = (old txt, new txt, n i64) (val txt) {
         }
         j <- [0..s.len-bytes()): {
             pos < cap -> {
-                cv = s.byte(j) ?? 0
+                cv byte = s.byte(j) ?? 0
                 val._set-byte(pos, cv)
                 {
                     pos ?= pos + 1
@@ -2025,19 +1967,11 @@ txt.from-hex = () (out ?txt) {
     i <- [0..n): {
 
         #{overflow=wrap}
-        bv = .byte(i * 2): {
-            ok -> it
-
-            -> 0
-        }
+        bv = .byte(i * 2) ?? 0
         hi = txt-hex-val(bv)
 
         #{overflow=wrap}
-        bv = .byte(i * 2 + 1): {
-            ok -> it
-
-            -> 0
-        }
+        bv = .byte(i * 2 + 1) ?? 0
         lo = txt-hex-val(bv)
         hi < 0 || lo < 0 -> {
             out = err('invalid hex character')

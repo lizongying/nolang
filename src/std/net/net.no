@@ -688,8 +688,7 @@ listener.accept-with-timeout = (timeout-ms i64) (c ?conn) {
 
         ; 累加器必須兩步解包：`waited = waited + 5` 直接賦值是 trace 15w45dqk
         ; （加法結果是 ?i64，隱式解包會丟掉溢出臂）。
-        nxt = waited + 5
-        waited = nxt ?? timeout-ms
+        waited = waited + 5 ?? timeout-ms
     }
 }
 
@@ -864,8 +863,7 @@ enc-conn.send-encrypted = (data str) (self, ok bool) {
     ; to-str() 現在是 1:1 原樣拷貝，>= 0x80 的位元組不會被重編碼，
     ; 於是 net-send 按 packet-total 截斷時整段錯位 —— IV 與密文全部搬錯位置，
     ; 對端解密必然失敗（實測 iv[11] 從 76 變成 80）。見 test/README.md §5.2 #88。
-    tb0o = packet.to-str()
-    tb0v = tb0o ?? ''
+    tb0v = packet.to-str() ?? ''
     packet-str = tb0v
 
     #{overflow=wrap}
@@ -1172,11 +1170,7 @@ icmp-checksum = (data []byte, len i64) (checksum i64) {
     len & 1 == 1 -> {
 
         #{overflow=wrap}
-        tail-byte = data[len - 1]: {
-            ok -> it
-
-            -> 0
-        }
+        tail-byte = data[len - 1] ?? 0
 
         #{overflow=wrap}
         checksum = checksum + (tail-byte << 8)
@@ -1273,18 +1267,10 @@ icmp-conn.ping-once = (host str, timeout-ms i64) (self, rtt ?i64) {
     ;    使用者態再比對 .ident 反而會把所有回應誤判成失敗。
     ;    故只有收到 IP 標頭（SOCK_RAW，offset > 0）時才需要自己過濾其他行程的回應。
     #{overflow=wrap}
-    ident-high = recv-buf[offset + 4]: {
-        ok -> it
-
-        -> 0
-    }
+    ident-high = recv-buf[offset + 4] ?? 0
 
     #{overflow=wrap}
-    ident-low = recv-buf[offset + 5]: {
-        ok -> it
-
-        -> 0
-    }
+    ident-low = recv-buf[offset + 5] ?? 0
 
     recv-ident = (ident-high << 8) | ident-low
     {
@@ -1295,18 +1281,10 @@ icmp-conn.ping-once = (host str, timeout-ms i64) (self, rtt ?i64) {
 
     ; 驗證 Sequence（只比較低 16 位；offset+6..offset+8，大端）
     #{overflow=wrap}
-    seq-high = recv-buf[offset + 6]: {
-        ok -> it
-
-        -> 0
-    }
+    seq-high = recv-buf[offset + 6] ?? 0
 
     #{overflow=wrap}
-    seq-low = recv-buf[offset + 7]: {
-        ok -> it
-
-        -> 0
-    }
+    seq-low = recv-buf[offset + 7] ?? 0
 
     recv-seq = (seq-high << 8) | seq-low
     recv-seq != (.seq & 65535) -> return

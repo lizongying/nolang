@@ -58,8 +58,7 @@ t-decompress-golden = () {
             -> {
 
                 #{overflow=wrap}
-                m-opt = m + 1
-                m = m-opt ?? m
+                m = m + 1 ?? m
             }
         }
     }

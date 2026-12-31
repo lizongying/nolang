@@ -174,11 +174,7 @@ tree-set.bf = (idx i64) (b i64) {
 
     ; 正解：match 直接掛在表達式上（見 tree-map.bf 的註解與 test/README.md §5.1q）
     #{overflow=wrap}
-    b = lh - rh: {
-        ok -> it
-
-        -> 0
-    }
+    b = lh - rh ?? 0
 }
 
 ; 內部方法：AVL 旋轉

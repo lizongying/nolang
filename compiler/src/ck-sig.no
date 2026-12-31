@@ -18714,8 +18714,7 @@ ck-sig-lt = (a str, b str) (lt i64) {
 
         ; 溢位不可能（n 是位元組長度差，每輪只 +1）；i64 算術恆為 ?i64，
         ; 故必須經 match 顯式解包——舊寫法 `i = i + 1` 是 15w45dqk 硬錯誤。
-        nxt = i + 1
-        i = nxt ?? i
+        i = i + 1 ?? i
     }
     an < bn -> {
         lt = 1
@@ -18732,12 +18731,10 @@ ck-sig-bsearch = (keys []str, name str) (idx i64) {
 
         ; 半徑遠小於 i64 上限，溢位不可能；但 i64 算術恆為 ?i64，
         ; 必須顯式解包，否則 mid 是 ?i64，下游 hi = mid / idx = mid 全報 15w45dqk。
-        msum = lo + ((hi - lo) / 2)
-        mid = msum ?? lo
+        mid = lo + ((hi - lo) / 2) ?? lo
         k = ck-sig-str-at(keys, mid)
         ck-sig-lt(k, name) == 1 -> {
-            lsum = mid + 1
-            lo = lsum ?? lo
+            lo = mid + 1 ?? lo
         }
 
         ck-sig-lt(name, k) == 1 -> {

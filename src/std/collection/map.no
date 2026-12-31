@@ -58,11 +58,7 @@ hashmap-str-tmpl.hash = (key str) (idx i64) {
         h = h ^ (key.byte(i))
 
         #{overflow=wrap}
-        h = h * FNV-PRIME: {
-            ok -> it
-
-            -> 0
-        }
+        h = h * FNV-PRIME ?? 0
     }
 
     idx = h & (.cap - 1)
@@ -124,11 +120,7 @@ hashmap-str-tmpl.put = (key str, val v) (self, is-new bool) {
             }
 
             #{overflow=wrap}
-            idx = idx + 1: {
-                ok -> it
-
-                ->
-            }
+            idx = idx + 1 ?? 0
             idx >= .cap -> idx = 0
         }
 
@@ -247,11 +239,7 @@ hashmap-str-tmpl.remove = (key str) (self, removed bool) {
             }
 
             #{overflow=wrap}
-            idx = idx + 1: {
-                ok -> it
-
-                ->
-            }
+            idx = idx + 1 ?? 0
             idx >= .cap -> idx = 0
         }
     }: {
@@ -349,11 +337,7 @@ hashmap-str-tmpl.rehash = (new-cap i64) (self) {
                     used == 0 -> break
 
                     #{overflow=wrap}
-                    idx = idx + 1: {
-                        ok -> it
-
-                        ->
-                    }
+                    idx = idx + 1 ?? 0
                     idx >= .cap -> idx = 0
                 }
 
@@ -458,11 +442,7 @@ hashmap-int-tmpl.put = (key k, val v) (self, is-new bool) {
             }
 
             #{overflow=wrap}
-            idx = idx + 1: {
-                ok -> it
-
-                ->
-            }
+            idx = idx + 1 ?? 0
             idx >= .cap -> idx = 0
         }
         insert-idx = idx
@@ -577,11 +557,7 @@ hashmap-int-tmpl.remove = (key k) (self, removed bool) {
             }
 
             #{overflow=wrap}
-            idx = idx + 1: {
-                ok -> it
-
-                ->
-            }
+            idx = idx + 1 ?? 0
             idx >= .cap -> idx = 0
         }
     }: {
@@ -674,11 +650,7 @@ hashmap-int-tmpl.rehash = (new-cap i64) (self) {
                     used == 0 -> break
 
                     #{overflow=wrap}
-                    idx = idx + 1: {
-                        ok -> it
-
-                        ->
-                    }
+                    idx = idx + 1 ?? 0
                     idx >= .cap -> idx = 0
                 }
 

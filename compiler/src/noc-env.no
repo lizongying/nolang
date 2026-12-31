@@ -86,8 +86,7 @@ DEBUG-ENV = [
 ; r
 ; [noc-env.add](#noc-env.add)
 add = (a i64, b i64) (r i64) {
-    o = a + b
-    r = o ?? a
+    r = a + b ?? a
 }
 
 ; 整數減法
@@ -96,8 +95,7 @@ add = (a i64, b i64) (r i64) {
 ; r
 ; [noc-env.sub](#noc-env.sub)
 sub = (a i64, b i64) (r i64) {
-    o = a - b
-    r = o ?? a
+    r = a - b ?? a
 }
 
 ; 取得 argv 的第 idx 項；不存在回 ''

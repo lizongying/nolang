@@ -16,8 +16,7 @@ HUB-DEFAULT-SOURCE = 'https://lizongying.github.io/nohub'
 ; r
 ; [noc-hub.add](#noc-hub.add)
 add = (a i64, b i64) (r i64) {
-    o = a + b
-    r = o ?? a
+    r = a + b ?? a
 }
 
 ; 整数减
@@ -26,8 +25,7 @@ add = (a i64, b i64) (r i64) {
 ; r
 ; [noc-hub.sub](#noc-hub.sub)
 sub = (a i64, b i64) (r i64) {
-    o = a - b
-    r = o ?? a
+    r = a - b ?? a
 }
 
 ; 取得 argv 第 idx 项

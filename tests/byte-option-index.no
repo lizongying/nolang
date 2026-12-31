@@ -11,7 +11,7 @@
 ; 缺陷二（結果側，2026-10-21 起）：`str.byte` / `txt.byte` 的簽名改為
 ; `(i i64) (c ?byte)`——越界要能失敗，所以結果是 option。裸賦值到顯式 plain
 ; 型別（`b i64 = all.byte(j)`）是靜默解包，現在硬錯 `15w45dqk`，必須兩段式解包。
-; 這兩件事在這裡**同時**被釘住：下標仍是 ?i64（缺陷一的迴歸），結果走兩段式解包。
+; 這兩件事在這裡**同時**被釘住：下標仍是 ?i64（缺陷一的迴歸），結果走 `?? 0` 解包。
 ;
 ; 判定：f-byte 與 f-idx（走 coerceIndex 的 [i] 路徑）結果都必須是 195（'abc'[1]=98 + 'abc'[0]=97）。
 
@@ -23,15 +23,9 @@ f-byte = (all str, k i64) (out i64) {
     s = 0
     i <- [0..k): {
         j = k - 1 - i #{overflow=wrap}
-        b-opt = all.byte(j)
-        b i64 = b-opt: {
-            ok -> it
-
-            ->
-        }
+        b i64 = all.byte(j) ?? 0
         {
-            s-opt = s + b #{overflow=wrap}
-            s = s-opt ?? s
+            s = s + b ?? s #{overflow=wrap}
         }
     }
     out = s
@@ -51,8 +45,7 @@ f-idx = (all str, k i64) (out i64) {
         j = k - 1 - i #{overflow=wrap}
         b i64 = src[j]
         {
-            s-opt2 = s + b #{overflow=wrap}
-            s = s-opt2 ?? s
+            s = s + b ?? s #{overflow=wrap}
         }
     }
     out = s

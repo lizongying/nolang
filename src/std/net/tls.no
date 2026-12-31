@@ -557,11 +557,7 @@ recv-n = (fd fd, n i64) (buf []byte, ok bool) {
         tmp str = with-len(n - total)
 
         #{overflow=wrap}
-        n-total = n - total: {
-            ok -> it
-
-            -> 0
-        }
+        n-total = n - total ?? 0
         r = net-recv-wait(fd, tmp, n-total)
         r <= 0 -> return
         i <- [0..r): {
@@ -664,11 +660,7 @@ read-record = (fd fd) (buf []byte, ct i64, rlen i64) {
         tmp str = with-len(5 - hdr-total)
 
         #{overflow=wrap}
-        hdr-remain = 5 - hdr-total: {
-            ok -> it
-
-            -> 0
-        }
+        hdr-remain = 5 - hdr-total ?? 0
         r = net-recv-wait(fd, tmp, hdr-remain)
         r <= 0 -> {
             return
@@ -718,11 +710,7 @@ read-record = (fd fd) (buf []byte, ct i64, rlen i64) {
         tmp2 str = with-len(rlen - body-total)
 
         #{overflow=wrap}
-        body-remain = rlen - body-total: {
-            ok -> it
-
-            -> 0
-        }
+        body-remain = rlen - body-total ?? 0
         r = net-recv-wait(fd, tmp2, body-remain)
         r <= 0 -> {
             ct = -1
@@ -917,11 +905,7 @@ tls-unpad = (in []byte) (out-n i64) {
     }
 
     #{overflow=wrap}
-    pad-val = in[in.len() - 1]: {
-        ok -> it
-
-        -> 0
-    }
+    pad-val = in[in.len() - 1] ?? 0
 
     ; TLS: 需移除的位元組數 = pad-val + 1（含末位長度位元組）
 
@@ -1454,11 +1438,7 @@ conn.decrypt-record = (buf []byte, expected-ct i64) (self, ct i64, out []byte) {
     i <- [0..32): {
 
         #{overflow=wrap}
-        b1 = plain[recv-mac-off + i]: {
-            ok -> it
-
-            -> 0
-        }
+        b1 = plain[recv-mac-off + i] ?? 0
 
         b2 = exp-mac[i]
         b1 != b2 -> return
@@ -2341,21 +2321,13 @@ conn.send-client-hello = () (self, ok bool) {
     ; 填入擴展總長度
 
     #{overflow=wrap}
-    ext-total = pos - ext-len-pos - 2: {
-        ok -> it
-
-        -> 0
-    }
+    ext-total = pos - ext-len-pos - 2 ?? 0
     hs = put-u16(ext-len-pos, ext-total)
 
     ; 填入 length
 
     #{overflow=wrap}
-    body-len = pos - 4: {
-        ok -> it
-
-        -> 0
-    }
+    body-len = pos - 4 ?? 0
     hs = put-u24(1, body-len)
 
     ; 設定實際長度（否則 send-raw/append-hs 會把 with-len 的尾隨 0 位元組一併送出，
@@ -2520,21 +2492,13 @@ conn.read-certificate = (cert-out []byte) (self, ok bool) {
     ; 保存完整憑證鏈（格式 [u24 len][DER]...，正是 Certificate list 的內容）。
     ; pos 指向 total-len 欄位；往後 3 bytes 是第一張憑證的長度欄位。
     #{overflow=wrap}
-    chain-end = pos + 3 + total-len: {
-        ok -> it
-
-        -> 0
-    }
+    chain-end = pos + 3 + total-len ?? 0
     (chain-end <= 5 + rlen && total-len > 0) -> {
         .peer-chain = with-cap(total-len)
         i <- [0..total-len): {
 
             #{overflow=wrap}
-            chain-pos = pos + 3 + i: {
-                ok -> it
-
-                -> 0
-            }
+            chain-pos = pos + 3 + i ?? 0
             v = buf[chain-pos] ?? 0
             .peer-chain.push(v)
         }
@@ -2606,11 +2570,7 @@ conn.read-server-key-exchange = () (self, ok bool) {
     ; named curve 必須是我方支援的 x25519 / secp256r1
 
     #{overflow=wrap}
-    g-pos = pos + 1: {
-        ok -> it
-
-        -> 0
-    }
+    g-pos = pos + 1 ?? 0
     group = get-u16(buf, g-pos)
     (group != TLS-GROUP-X25519 && group != TLS-GROUP-SECP256R1) -> return
     .kx-group = group
@@ -2618,22 +2578,14 @@ conn.read-server-key-exchange = () (self, ok bool) {
     ; ECPoint: 1-byte 長度 + 公鑰（x25519 為 32 bytes 原始編碼；部分實作帶 0x04 前綴）
 
     #{overflow=wrap}
-    plen = buf[pos + 3]: {
-        ok -> it
-
-        -> 0
-    }
+    plen = buf[pos + 3] ?? 0
     group == TLS-GROUP-SECP256R1 -> {
 
         ; P-256 未壓縮點：0x04 || x(32) || y(32) = 65 bytes
         plen != 65 -> return
 
         #{overflow=wrap}
-        point-prefix = buf[pos + 4]: {
-            ok -> it
-
-            -> 0
-        }
+        point-prefix = buf[pos + 4] ?? 0
 
         point-prefix != 4 -> return
         i <- [0..65): {
@@ -2666,11 +2618,7 @@ conn.read-server-key-exchange = () (self, ok bool) {
         ; 0x04 || raw32：剝離前綴
 
         #{overflow=wrap}
-        point-prefix = buf[pos + 4]: {
-            ok -> it
-
-            -> 0
-        }
+        point-prefix = buf[pos + 4] ?? 0
 
         point-prefix != 4 -> return
         i <- [0..32): {
@@ -2974,11 +2922,7 @@ conn.read-finished = () (self, ok bool) {
     i <- [0..TLS-FINISHED-SIZE): {
 
         #{overflow=wrap}
-        b1 = plain[4 + i]: {
-            ok -> it
-
-            -> 0
-        }
+        b1 = plain[4 + i] ?? 0
 
         b2 = verify[i] ?? 0
         b1 != b2 -> return
@@ -4031,21 +3975,13 @@ conn.send-client-hello-13 = () (self, ok bool) {
     ; 填入擴展總長度
 
     #{overflow=wrap}
-    ext-total = pos - ext-len-pos - 2: {
-        ok -> it
-
-        -> 0
-    }
+    ext-total = pos - ext-len-pos - 2 ?? 0
     hs = put-u16(ext-len-pos, ext-total)
 
     ; 填入 handshake message length
 
     #{overflow=wrap}
-    body-len = pos - 4: {
-        ok -> it
-
-        -> 0
-    }
+    body-len = pos - 4 ?? 0
     hs = put-u24(1, body-len)
 
     ; 設定實際長度
@@ -4775,11 +4711,7 @@ conn.decrypt-record-13 = (rec []byte, key [16]byte, iv [12]byte, seq i64) (ct i6
     plain-len = plain.len()
 
     #{overflow=wrap}
-    ct = plain[plain-len - 1]: {
-        ok -> it
-
-        -> 0
-    }
+    ct = plain[plain-len - 1] ?? 0
 
     {
 
@@ -5026,18 +4958,10 @@ conn.connect-13 = () (self, ok bool) {
                     clen = get-u24(cert-data, cp)
 
                     #{overflow=wrap}
-                    der-pos = cp + 3: {
-                        ok -> it
-
-                        -> 0
-                    }
+                    der-pos = cp + 3 ?? 0
 
                     #{overflow=wrap}
-                    der-end = der-pos + clen: {
-                        ok -> it
-
-                        -> 0
-                    }
+                    der-end = der-pos + clen ?? 0
                     (clen <= 0 || der-end > list-end) -> {
                         break
                     }
@@ -5046,22 +4970,14 @@ conn.connect-13 = () (self, ok bool) {
 
                     ; 跳過CertificateEntry.extensions (2-byte len + data)
                     #{overflow=wrap}
-                    ext-len-pos = der-end + 2: {
-                        ok -> it
-
-                        -> 0
-                    }
+                    ext-len-pos = der-end + 2 ?? 0
                     (ext-len-pos > list-end) -> {
                         break
                     }
                     ext-len = get-u16(cert-data, der-end)
 
                     #{overflow=wrap}
-                    cp = ext-len-pos + ext-len: {
-                        ok -> it
-
-                        -> 0
-                    }
+                    cp = ext-len-pos + ext-len ?? 0
                 }
                 leaf-len = get-u24(cert-data, 4)
                 (leaf-len > 0 && leaf-len <= cert-data.len() - 7) -> {
@@ -5486,18 +5402,10 @@ conn.send = (data str) (self, written ?i64) {
     ; 直接斷線（大檔案 HTTPS 上傳/下載失敗的根因）。
     off = 0
     (off < total) {
-        remain = total - off: {
-            ok -> it
-
-            -> 0
-        }
+        remain = total - off ?? 0
         chunk-len = remain
         chunk-len > TLS-MAX-PLAINTEXT -> chunk-len = TLS-MAX-PLAINTEXT
-        end = off + chunk-len: {
-            ok -> it
-
-            -> off
-        }
+        end = off + chunk-len ?? off
         chunk []byte = data-bytes.slice(off, end)
         {
             .version == TLS-VERSION-1-3 -> {
@@ -5654,11 +5562,7 @@ conn.next-record-nb = () (self, status i64) {
 
     ; 1) 湊齊 5 位元組記錄標頭
     (.rx.len() < 5) {
-        want = 5 - .rx.len(): {
-            ok -> it
-
-            -> 0
-        }
+        want = 5 - .rx.len() ?? 0
         tmp str = with-len(want)
         got = net.net-recv-nb(.fd, tmp, want)
         {
@@ -5677,17 +5581,9 @@ conn.next-record-nb = () (self, status i64) {
     rlen = get-u16(.rx, 3)
     rlen > 16640 -> return
     .hs-rec-rlen = rlen
-    total = 5 + rlen: {
-        ok -> it
-
-        -> 0
-    }
+    total = 5 + rlen ?? 0
     (.rx.len() < total) {
-        want2 = total - .rx.len(): {
-            ok -> it
-
-            -> 0
-        }
+        want2 = total - .rx.len() ?? 0
         tmp2 str = with-len(want2)
         got2 = net.net-recv-nb(.fd, tmp2, want2)
         {
@@ -5705,11 +5601,7 @@ conn.next-record-nb = () (self, status i64) {
     ; 3) 取走整筆記錄，剩餘位元組（若有）留在 .rx
     .hs-rec = .rx.slice(0, total)
     .rx = .rx.slice(total, .rx.len())
-    .hs-rec-ct = .hs-rec[0]: {
-        ok -> it
-
-        -> -1
-    }
+    .hs-rec-ct = .hs-rec[0] ?? -1
     status = 1
 }
 
@@ -5768,11 +5660,7 @@ conn.recv-nb = (buf str, n i64) (self, read-n i64) {
 
     ; 1) 湊齊 5 位元組記錄標頭
     (.rx.len() < 5) {
-        want = 5 - .rx.len(): {
-            ok -> it
-
-            -> 0
-        }
+        want = 5 - .rx.len() ?? 0
         tmp str = with-len(want)
         got = net.net-recv-nb(.fd, tmp, want)
         {
@@ -5794,17 +5682,9 @@ conn.recv-nb = (buf str, n i64) (self, read-n i64) {
         read-n = -1
         return
     }
-    total = 5 + rlen: {
-        ok -> it
-
-        -> 0
-    }
+    total = 5 + rlen ?? 0
     (.rx.len() < total) {
-        want2 = total - .rx.len(): {
-            ok -> it
-
-            -> 0
-        }
+        want2 = total - .rx.len() ?? 0
         tmp2 str = with-len(want2)
         got2 = net.net-recv-nb(.fd, tmp2, want2)
         {
@@ -5830,11 +5710,7 @@ conn.recv-nb = (buf str, n i64) (self, read-n i64) {
             d-ct, plain = .decrypt-record-13(rec, .ap-server-key, .ap-server-iv, .ap-read-seq)
 
             #{overflow=wrap}
-            .ap-read-seq = .ap-read-seq + 1: {
-                ok -> it
-
-                -> .ap-read-seq
-            }
+            .ap-read-seq = .ap-read-seq + 1 ?? .ap-read-seq
         }
 
         -> {
@@ -6121,11 +5997,7 @@ server-conn.read-client-hello = () (self, ok bool) {
         j < cs-len -> {
 
             #{overflow=wrap}
-            cs-pos = pos + j: {
-                ok -> it
-
-                -> 0
-            }
+            cs-pos = pos + j ?? 0
             cs = get-u16(buf, cs-pos)
             {
                 cs == TLS-CIPHER-RSA-AES128-CBC-SHA256 -> supports-tls12 = true
@@ -6186,11 +6058,7 @@ server-conn.read-client-hello = () (self, ok bool) {
         }
 
         #{overflow=wrap}
-        ext-end = pos + ext-total: {
-            ok -> it
-
-            -> 0
-        }
+        ext-end = pos + ext-total ?? 0
         (pos + 4 <= ext-end) {
 
             #{overflow=wrap}
@@ -6205,11 +6073,7 @@ server-conn.read-client-hello = () (self, ok bool) {
                 ext-type = get-u16(buf, pos)
 
                 #{overflow=wrap}
-                edl-pos = pos + 2: {
-                    ok -> it
-
-                    -> 0
-                }
+                edl-pos = pos + 2 ?? 0
                 ext-data-len = get-u16(buf, edl-pos)
                 {
                     pos ?= pos + 4
@@ -6230,16 +6094,8 @@ server-conn.read-client-hello = () (self, ok bool) {
                     sv-list-len = buf[pos] ?? 0
 
                     #{overflow=wrap}
-                    sv-pos = pos + 1: {
-                        ok -> it
-
-                        -> 0
-                    }
-                    sv-end = sv-pos + sv-list-len: {
-                        ok -> it
-
-                        -> 0
-                    }
+                    sv-pos = pos + 1 ?? 0
+                    sv-end = sv-pos + sv-list-len ?? 0
                     (sv-pos + 2 <= sv-end) {
 
                         #{overflow=wrap}
@@ -6265,32 +6121,20 @@ server-conn.read-client-hello = () (self, ok bool) {
                     ks-list-len = get-u16(buf, pos)
 
                     #{overflow=wrap}
-                    ks-pos = pos + 2: {
-                        ok -> it
-
-                        -> 0
-                    }
+                    ks-pos = pos + 2 ?? 0
 
                     ; group（2 bytes）——同樣漏了賦值，與上面的 ext-type 同源
                     ks-group = get-u16(buf, ks-pos)
 
                     #{overflow=wrap}
-                    ks-end = ks-pos + ks-list-len: {
-                        ok -> it
-
-                        -> 0
-                    }
+                    ks-end = ks-pos + ks-list-len ?? 0
                     (ks-pos + 4 <= ks-end) {
 
                         #{overflow=wrap}
                         ks-pos + 4 <= ks-end -> {
 
                             #{overflow=wrap}
-                            kkl-pos = ks-pos + 2: {
-                                ok -> it
-
-                                -> 0
-                            }
+                            kkl-pos = ks-pos + 2 ?? 0
                             ks-key-len = get-u16(buf, kkl-pos)
                             ks-group == TLS-GROUP-X25519 && ks-key-len == 32 -> {
                                 i <- [0..32): {
@@ -6471,11 +6315,7 @@ server-conn.send-server-hello = () (self, ok bool) {
     ; 填入 length
 
     #{overflow=wrap}
-    body-len = pos - 4: {
-        ok -> it
-
-        -> 0
-    }
+    body-len = pos - 4 ?? 0
     hs = put-u24(1, body-len)
     hs.truncate(pos)
     .append-hs(hs)
@@ -7120,11 +6960,7 @@ server-conn.decrypt-record = (buf []byte, expected-ct i64) (self, ct i64, out []
     i <- [0..32): {
 
         #{overflow=wrap}
-        b1 = plain[data-len + i]: {
-            ok -> it
-
-            -> 0
-        }
+        b1 = plain[data-len + i] ?? 0
 
         b2 = exp-mac[i]
         b1 != b2 -> mac-ok = 0
@@ -7243,11 +7079,7 @@ server-conn.read-finished = () (self, ok bool) {
     i <- [0..TLS-FINISHED-SIZE): {
 
         #{overflow=wrap}
-        b1 = plain[4 + i]: {
-            ok -> it
-
-            -> 0
-        }
+        b1 = plain[4 + i] ?? 0
 
         b2 = verify[i] ?? 0
         b1 != b2 -> return
@@ -7623,20 +7455,12 @@ server-conn.send-server-hello-13 = () (self, ok bool) {
     ; 填入擴展總長度
 
     #{overflow=wrap}
-    ext-total = pos - ext-len-pos - 2: {
-        ok -> it
-
-        -> 0
-    }
+    ext-total = pos - ext-len-pos - 2 ?? 0
     hs = put-u16(ext-len-pos, ext-total)
 
     ; 填入 handshake message length
     #{overflow=wrap}
-    body-len = pos - 4: {
-        ok -> it
-
-        -> 0
-    }
+    body-len = pos - 4 ?? 0
     hs = put-u24(1, body-len)
     hs.truncate(pos)
 
@@ -8133,11 +7957,7 @@ server-conn.decrypt-record-13 = (rec []byte, key [16]byte, iv [12]byte, seq i64)
     plain-len = plain.len()
 
     #{overflow=wrap}
-    ct = plain[plain-len - 1]: {
-        ok -> it
-
-        -> 0
-    }
+    ct = plain[plain-len - 1] ?? 0
 
     {
 
@@ -8623,18 +8443,10 @@ server-conn.send = (data str) (self, written ?i64) {
     ; 與 conn.send 相同的記錄拆分：明文上限 2^14。
     off = 0
     (off < data-len) {
-        remain = data-len - off: {
-            ok -> it
-
-            -> 0
-        }
+        remain = data-len - off ?? 0
         chunk-len = remain
         chunk-len > TLS-MAX-PLAINTEXT -> chunk-len = TLS-MAX-PLAINTEXT
-        end = off + chunk-len: {
-            ok -> it
-
-            -> off
-        }
+        end = off + chunk-len ?? off
         chunk []byte = data-bytes.slice(off, end)
         {
             .is-tls13 -> {

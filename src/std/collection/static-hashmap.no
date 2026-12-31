@@ -75,11 +75,7 @@ static-hashmap-str-tmpl.hash = (key str) (idx i64) {
         h = h ^ (key.byte(i))
 
         #{overflow=wrap}
-        h = h * FNV-PRIME: {
-            ok -> it
-
-            -> 0
-        }
+        h = h * FNV-PRIME ?? 0
     }
 
     idx = h & (.cap - 1)

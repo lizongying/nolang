@@ -292,11 +292,7 @@ keccak-sponge = (data []byte, rate i64, capacity i64, out-len i64, suffix byte) 
             byte-idx = i % 8
 
             #{overflow=wrap}
-            w = data[absorbed + i]: {
-                ok -> it
-
-                -> 0
-            }
+            w = data[absorbed + i] ?? 0
 
             state-lane-idx = state[lane-idx]: {
                 ok -> it
@@ -337,11 +333,7 @@ keccak-sponge = (data []byte, rate i64, capacity i64, out-len i64, suffix byte) 
             byte-idx = i % 8
 
             #{overflow=wrap}
-            w = data[absorbed + i]: {
-                ok -> it
-
-                -> 0
-            }
+            w = data[absorbed + i] ?? 0
 
             state-lane-idx = state[lane-idx]: {
                 ok -> it

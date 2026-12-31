@@ -161,11 +161,7 @@ bigint.cmp = (b bigint) (r i64) {
     result = .abs-cmp(b)
 
     #{overflow=wrap}
-    r = result * .sign: {
-        ok -> it
-
-        ->
-    }
+    r = result * .sign ?? 0
 }
 
 ; 比較 |self| 和 |b|（1=大, 0=等, -1=小）
@@ -361,11 +357,7 @@ bigint.mul-bigint = (b bigint) (c bigint) {
     c.limbs = with-len(al + bl)
 
     #{overflow=wrap}
-    c.len = al + bl: {
-        ok -> it
-
-        ->
-    }
+    c.len = al + bl ?? 0
 
     i <- [0..al + bl): {
         c.limbs[i] = 0
@@ -406,11 +398,7 @@ bigint.mul-bigint = (b bigint) (c bigint) {
     }
 
     #{overflow=wrap}
-    c.sign = .sign * b.sign: {
-        ok -> it
-
-        ->
-    }
+    c.sign = .sign * b.sign ?? 0
     c.normalize()
 }
 
@@ -466,11 +454,7 @@ bigint.abs-add = (b bigint) (c bigint) {
     c.limbs = with-len(cl + 1)
 
     #{overflow=wrap}
-    c.len = cl + 1: {
-        ok -> it
-
-        ->
-    }
+    c.len = cl + 1 ?? 0
     i <- [0..cl): {
         av = 0
         i < al -> {
@@ -602,11 +586,7 @@ bigint.div-mod = (b bigint) (q bigint, r bigint) {
             q = one()
 
             #{overflow=wrap}
-            q.sign = .sign * b.sign: {
-                ok -> it
-
-                ->
-            }
+            q.sign = .sign * b.sign ?? 0
             r = zero()
             return
         }
@@ -629,21 +609,13 @@ bigint.div-mod = (b bigint) (q bigint, r bigint) {
         r.len = 1
 
         #{overflow=wrap}
-        q.sign = .sign * b.sign: {
-            ok -> it
-
-            ->
-        }
+        q.sign = .sign * b.sign ?? 0
         r.sign = .sign
         return
     }
 
     #{overflow=wrap}
-    q.len = .len - b.len + 1: {
-        ok -> it
-
-        ->
-    }
+    q.len = .len - b.len + 1 ?? 0
     q.limbs = with-len(q.len)
     i <- [0..q.len): {
         q.limbs[i]: {
@@ -657,11 +629,7 @@ bigint.div-mod = (b bigint) (q bigint, r bigint) {
     ; 正規化位移：讓除數最高 limb >= BASE/2。
     ; 用 u64 與 (bt >> 31 == 0) 判斷，避免 i64 有符號比較把 [2^31,2^32) 誤判為負數而過度位移。
     #{overflow=wrap}
-    bt0 = b.limbs[bl - 1]: {
-        ok -> it
-
-        -> 0
-    }
+    bt0 = b.limbs[bl - 1] ?? 0
     bt u64 = (bt0 & MASK)
     shift = 0
     (bt >> 31 == 0) {
@@ -695,11 +663,7 @@ bigint.div-mod = (b bigint) (q bigint, r bigint) {
     norm-a-len = .len + 1
     norm-a = bigint{}
     norm-a.limbs = with-len(norm-a-len)
-    norm-a-len: {
-        ok -> norm-a.len = it
-
-        -> _
-    }
+    norm-a.len = norm-a-len ?? norm-a.len
     norm-a.sign = 1
     i <- [0..norm-a-len): {
         av = 0
@@ -729,21 +693,13 @@ bigint.div-mod = (b bigint) (q bigint, r bigint) {
         BASE u64 = 4294967296
 
         #{overflow=wrap}
-        b-top-limb = norm-b[bl - 1]: {
-            ok -> it
-
-            -> 0
-        }
+        b-top-limb = norm-b[bl - 1] ?? 0
 
         bt-u u64 = (b-top-limb & MASK)
         bt1 u64 = 0
 
         #{overflow=wrap}
-        b-next-limb = norm-b[bl - 2]: {
-            ok -> it
-
-            -> 0
-        }
+        b-next-limb = norm-b[bl - 2] ?? 0
 
         bl >= 2 -> bt1 = (b-next-limb & MASK)
 
@@ -922,11 +878,7 @@ bigint.div-mod = (b bigint) (q bigint, r bigint) {
     }
 
     #{overflow=wrap}
-    q.sign = .sign * b.sign: {
-        ok -> it
-
-        ->
-    }
+    q.sign = .sign * b.sign ?? 0
     q.normalize()
 
     r.limbs = with-len(b.len)
@@ -1452,14 +1404,12 @@ bigint.to-hex = () (out str) {
                         -> _
                     }
                     {
-                        out-n-f = out-n + 1
-                        out-n = out-n-f ?? out-n
+                        out-n = out-n + 1 ?? out-n
                     }
                 }
             }
             {
-                shift-f = shift - 4
-                shift = shift-f ?? shift
+                shift = shift - 4 ?? shift
             }
         }
     }

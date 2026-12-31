@@ -51,8 +51,7 @@ b-abs-i64 = (a i64) (r i64) {
             {
 
                 #{overflow=wrap}
-                r-opt = 0 - a
-                r = r-opt ?? r
+                r = 0 - a ?? r
             }
         }
 
@@ -73,8 +72,7 @@ b-gcd = (a i64, b i64) (r i64) {
         {
 
             #{overflow=wrap}
-            ra-opt = 0 - ra
-            ra = ra-opt ?? ra
+            ra = 0 - ra ?? ra
         }
     }
     (rb < 0) {
@@ -83,15 +81,13 @@ b-gcd = (a i64, b i64) (r i64) {
         {
 
             #{overflow=wrap}
-            rb-opt = 0 - rb
-            rb = rb-opt ?? rb
+            rb = 0 - rb ?? rb
         }
     }
     (rb != 0) {
         t = rb
         {
-            rb-opt2 = ra % rb
-            rb = rb-opt2 ?? rb
+            rb = ra % rb ?? rb
         }
         ra = t
     }
@@ -608,8 +604,7 @@ zsi-test-str-index-lint = () {
         {
 
             #{overflow=wrap}
-            sum-b-opt = sum-b + 1
-            sum-b = sum-b-opt ?? sum-b
+            sum-b = sum-b + 1 ?? sum-b
         }
     }
     print(sum-b)
@@ -623,8 +618,7 @@ zsi-test-str-index-lint = () {
         {
 
             #{overflow=wrap}
-            sum-a-opt = sum-a + 1
-            sum-a = sum-a-opt ?? sum-a
+            sum-a = sum-a + 1 ?? sum-a
         }
     }
     print(sum-a)
@@ -637,8 +631,7 @@ zsi-test-str-index-lint = () {
         {
 
             #{overflow=wrap}
-            sum-c-opt = sum-c + 1
-            sum-c = sum-c-opt ?? sum-c
+            sum-c = sum-c + 1 ?? sum-c
         }
     }
     print(sum-c)

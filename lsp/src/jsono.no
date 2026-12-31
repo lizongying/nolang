@@ -57,16 +57,8 @@ jq = (s str) (out str) {
                     }
 
                     bi < 32 -> {
-                        hi = bi / 16: {
-                            ok -> it
-
-                            -> 0
-                        }
-                        lo = bi % 16: {
-                            ok -> it
-
-                            -> 0
-                        }
+                        hi = bi / 16 ?? 0
+                        lo = bi % 16 ?? 0
                         h = HEX-DIGITS.byte(hi)
                         l = HEX-DIGITS.byte(lo)
                         buf.push(92)

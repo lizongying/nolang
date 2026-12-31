@@ -37,11 +37,7 @@
 
 ; 取 str 的位元組（str.byte(i) 回 ?byte）
 sb = (s str, i i64) (v i64) {
-    v = s.byte(i): {
-        ok -> it
-
-        -> -1
-    }
+    v = s.byte(i) ?? -1
 }
 
 ; ?conn → 1=ok / -1=nil-or-err
@@ -252,11 +248,7 @@ t-frame-io = () {
     runner.is-true(a.send-settings(false), 'send-settings: 寫入成功')
     f1 = b.recv-frame()
     runner.eq(fv(f1), 1, 'recv-frame: 收到 SETTINGS')
-    s1 = f1: {
-        ok -> it
-
-        -> http2.frame{}
-    }
+    s1 = f1 ?? http2.frame{}
     runner.eq(s1.frame-type, http2.FRAME-SETTINGS, 'recv-frame: type = SETTINGS(4)')
     runner.eq(s1.flags, 0, 'recv-frame: SETTINGS flags = 0')
     runner.eq(s1.length, 0, 'recv-frame: SETTINGS length = 0')
@@ -264,12 +256,7 @@ t-frame-io = () {
 
     ; ② SETTINGS + ACK
     runner.is-true(a.send-settings(true), 'send-settings(ack): 寫入成功')
-    f2 = b.recv-frame()
-    s2 = f2: {
-        ok -> it
-
-        -> http2.frame{}
-    }
+    s2 = b.recv-frame() ?? http2.frame{}
     runner.eq(s2.flags, http2.FLAG-ACK, 'recv-frame: ACK 旗標 = 1')
 
     ; ③ HEADERS（4 條全靜態標頭，end-stream）
@@ -316,12 +303,7 @@ t-frame-io = () {
         -> _
     }
     runner.is-true(a.send-headers(1, names, values, 4, true), 'send-headers: 寫入成功')
-    f3 = b.recv-frame()
-    s3 = f3: {
-        ok -> it
-
-        -> http2.frame{}
-    }
+    s3 = b.recv-frame() ?? http2.frame{}
     runner.eq(s3.frame-type, http2.FRAME-HEADERS, 'recv-frame: type = HEADERS(1)')
     runner.eq(s3.flags, 5, 'recv-frame: flags = END_HEADERS|END_STREAM = 5')
     runner.eq(s3.stream-id, 1, 'recv-frame: stream-id = 1')
@@ -329,12 +311,7 @@ t-frame-io = () {
 
     ; ④ DATA（帶 4 byte 載荷；這條會走到「payload 落地」那段，原版會全 0）
     runner.is-true(a.send-data(1, 'body', true), 'send-data: 寫入成功')
-    f4 = b.recv-frame()
-    s4 = f4: {
-        ok -> it
-
-        -> http2.frame{}
-    }
+    s4 = b.recv-frame() ?? http2.frame{}
     runner.eq(s4.frame-type, http2.FRAME-DATA, 'recv-frame: type = DATA(0)')
     runner.eq(s4.flags, http2.FLAG-END-STREAM, 'recv-frame: DATA flags = END_STREAM(1)')
     runner.eq(s4.length, 4, 'recv-frame: DATA length = 4')

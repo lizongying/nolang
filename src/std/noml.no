@@ -833,8 +833,7 @@ pool.parse = (s str) (self, idx i64, ok bool) {
         }
 
         #{overflow=wrap}
-        part-opt = s.slice-bytes(p + 2, an - 1).to-str()
-        part = part-opt ?? ''
+        part = s.slice-bytes(p + 2, an - 1).to-str() ?? ''
         ann = .join-ann(ann, part)
         lq = .skip-blanks(s, an)
         lq < sn && s.byte(lq) != 10 -> {
@@ -937,8 +936,7 @@ pool.parse-value = (s str, pos i64) (self, idx i64, next i64, ok bool) {
         -> {
 
             #{overflow=wrap}
-            ch-opt = s.slice-bytes(p, p + 1).to-str()
-            ch = ch-opt ?? ''
+            ch = s.slice-bytes(p, p + 1).to-str() ?? ''
             ok = .fail(s, p, 'unexpected character \'' - ch - '\' in value')
         }
     }
@@ -995,8 +993,7 @@ pool.parse-object = (s str, pos i64) (self, idx i64, next i64, ok bool) {
             }
 
             #{overflow=wrap}
-            part-opt = s.slice-bytes(p + 2, np - 1).to-str()
-            part = part-opt ?? ''
+            part = s.slice-bytes(p + 2, np - 1).to-str() ?? ''
             ann = .join-ann(ann, part)
             q = .skip-blanks(s, np)
             q < sn && s.byte(q) != 10 -> {
@@ -1050,8 +1047,7 @@ pool.parse-object = (s str, pos i64) (self, idx i64, next i64, ok bool) {
             }
 
             #{overflow=wrap}
-            part-opt2 = s.slice-bytes(p + 2, np - 1).to-str()
-            part = part-opt2 ?? ''
+            part = s.slice-bytes(p + 2, np - 1).to-str() ?? ''
             ann = .join-ann(ann, part)
             p = .skip-blanks(s, np)
         }
@@ -1782,11 +1778,7 @@ pool.match-kw = (s str, pos i64, kw str) (next i64) {
     pos + kn < sn -> {
 
         #{overflow=wrap}
-        c0 = s.byte(pos + kn): {
-            ok -> it
-
-            -> 0
-        }
+        c0 = s.byte(pos + kn) ?? 0
         is-ident-char(c0) -> return
     }
 

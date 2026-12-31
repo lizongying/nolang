@@ -578,11 +578,7 @@ id = (password []byte, salt []byte, time-cost i64, memory-cost i64, parallelism 
     ; D1：`/` `*` 的結果恆為 `?T`（除零／溢位），此處要的是普通整數（除零由
     ; codegen 守衛強制 0），故以以兩段式 match 解包。
     #{overflow=wrap}
-    m = memory-cost / (4 * parallelism) * 4 * parallelism: {
-        ok -> it
-
-        -> 0
-    }
+    m = memory-cost / (4 * parallelism) * 4 * parallelism ?? 0
 
     #{overflow=wrap}
     m < 8 * parallelism -> {
@@ -600,11 +596,7 @@ id = (password []byte, salt []byte, time-cost i64, memory-cost i64, parallelism 
     blocks = m
 
     #{overflow=wrap}
-    blocks-per-lane = blocks / lanes: {
-        ok -> it
-
-        -> 0
-    }
+    blocks-per-lane = blocks / lanes ?? 0
 
     ; 構建 H0 輸入
     ; H0 = Blake2b(p || tau || m || t || v || y || len(P) || P || len(S) || S || len(K) || K || len(X) || X)

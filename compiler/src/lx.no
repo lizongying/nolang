@@ -263,8 +263,7 @@ lx-hex-val = (c i64) (v i64) {
         {
 
             #{overflow=wrap}
-            v-opt = c - B-DIG0
-            v = v-opt ?? v
+            v = c - B-DIG0 ?? v
         }
     }
     lx-in-range(c, B-LO-A, 102) -> {
@@ -273,8 +272,7 @@ lx-hex-val = (c i64) (v i64) {
         {
 
             #{overflow=wrap}
-            v-opt2 = (c - B-LO-A) + 10
-            v = v-opt2 ?? v
+            v = (c - B-LO-A) + 10 ?? v
         }
     }
     lx-in-range(c, B-UP-A, 70) -> {
@@ -283,8 +281,7 @@ lx-hex-val = (c i64) (v i64) {
         {
 
             #{overflow=wrap}
-            v-opt3 = (c - B-UP-A) + 10
-            v = v-opt3 ?? v
+            v = (c - B-UP-A) + 10 ?? v
         }
     }
 }
@@ -342,17 +339,12 @@ lx-hex-digit = (v i64) (c i64) {
     {
 
         #{overflow=wrap}
-        c-opt = v + B-DIG0
-        c = c-opt ?? c
+        c = v + B-DIG0 ?? c
     }
     v >= 10 -> {
 
         #{overflow=wrap}
-        c = v + 87: {
-            ok -> it
-
-            -> 0
-        }
+        c = v + 87 ?? 0
     }
 }
 
@@ -480,11 +472,7 @@ lx-read-char = (lx lxst) {
 lx-peek = (lx lxst) (c i64) {
     n = lx.input.len()
     c = 0
-    lx.rpos < n -> c = lx.input[lx.rpos]: {
-        ok -> it
-
-        -> 0
-    }
+    lx.rpos < n -> c = lx.input[lx.rpos] ?? 0
 }
 
 ; 功能待補充

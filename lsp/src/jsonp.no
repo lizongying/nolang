@@ -10,8 +10,7 @@
 ; r
 ; [jsonp.add](#jsonp.add)
 add = (a i64, b i64) (r i64) {
-    t = a + b
-    r = t ?? 0
+    r = a + b ?? 0
 }
 
 ; 整数减法
@@ -20,8 +19,7 @@ add = (a i64, b i64) (r i64) {
 ; r
 ; [jsonp.sub](#jsonp.sub)
 sub = (a i64, b i64) (r i64) {
-    t = a - b
-    r = t ?? 0
+    r = a - b ?? 0
 }
 
 ; 整数乘法
@@ -30,8 +28,7 @@ sub = (a i64, b i64) (r i64) {
 ; r
 ; [jsonp.mul](#jsonp.mul)
 mul = (a i64, b i64) (r i64) {
-    t = a * b
-    r = t ?? 0
+    r = a * b ?? 0
 }
 
 ; 取单字节值

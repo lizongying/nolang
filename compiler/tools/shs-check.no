@@ -135,8 +135,7 @@ finding {
 ; i: 索引
 ; b: 結果位元組
 shs-byte = (s str, i i64) (b i64) {
-    o = s.byte(i)
-    b = o ?? b
+    b = s.byte(i) ?? b
 }
 
 ; 功能待補充
@@ -209,8 +208,7 @@ shs-sub = (s str, a i64, b i64) (r str) {
         ; ⚠️ `str.byte(i)` 回傳 **?byte**：直接 push 進 []byte 會寫進 option 的
         ;   內聯佈局而非碼點值（與 compiler/src/util/sb.no 的 sb.push 同一個坑），
         ;   產出的切片內容全 NUL ⇒ 上層 `shs-byte(xs, …)` 型別判讀連鎖失真。
-        so = s.byte(i)
-        sv = so ?? 0
+        sv = s.byte(i) ?? 0
         t.push-byte(sv)
 
         i = ix.inc(i)
@@ -272,8 +270,8 @@ shs-semi-block = (s str, i i64) (yes bool) {
     n = s.len-bytes()
 
     #{overflow=wrap}
-    (i + 1 < n) -> {
-        c = shs-byte(s, i + 1)
+    i + 1 < n -> {
+        c = shs-byte(s, ix.inc(i))
         c == B-SEMI -> {
 
             #{overflow=wrap}
@@ -291,9 +289,8 @@ shs-slash-line = (s str, i i64) (yes bool) {
     yes = false
     n = s.len-bytes()
 
-    #{overflow=wrap}
-    (i + 1 < n) -> {
-        c = shs-byte(s, i + 1)
+    i + 1 < n -> {
+        c = shs-byte(s, ix.inc(i))
         c == B-SLASH -> yes = true
     }
 }
@@ -307,8 +304,8 @@ shs-block-end = (s str, i i64) (yes bool) {
     n = s.len-bytes()
 
     #{overflow=wrap}
-    (i + 1 < n) -> {
-        c = shs-byte(s, i + 1)
+    i + 1 < n -> {
+        c = shs-byte(s, ix.inc(i))
         c == B-SEMI -> {
 
             #{overflow=wrap}
@@ -491,11 +488,7 @@ shs-mask = (s str) (out str) {
                         prev = 0
 
                         #{overflow=wrap}
-                        i = i + 2: {
-                            ok -> it
-
-                            -> i
-                        }
+                        i = i + 2 ?? i
                         continue
                     }
                 }
@@ -548,11 +541,7 @@ shs-mask = (s str) (out str) {
                         b.push-byte(B-SP)
 
                         #{overflow=wrap}
-                        i = i + 2: {
-                            ok -> it
-
-                            -> i
-                        }
+                        i = i + 2 ?? i
                         continue
                     }
                     st = ST-LINE
@@ -569,11 +558,7 @@ shs-mask = (s str) (out str) {
                         b.push-byte(B-SP)
 
                         #{overflow=wrap}
-                        i = i + 2: {
-                            ok -> it
-
-                            -> i
-                        }
+                        i = i + 2 ?? i
                         continue
                     }
                     rx = shs-slash-regex(prev)
@@ -639,7 +624,7 @@ shs-trim-range = (ln str) (a i64, b i64) {
         shs-is-blank(c) -> {
 
             #{overflow=wrap}
-            a = i + 1
+            a = i + 1 ?? a
         }
         shs-is-blank(c) == false -> break
     }
@@ -654,11 +639,7 @@ shs-trim-range = (ln str) (a i64, b i64) {
     }
 
     #{overflow=wrap}
-    b = j + 1: {
-        ok -> it
-
-        -> b
-    }
+    b = j + 1 ?? b
 }
 
 ; 行分類
@@ -706,7 +687,7 @@ shs-type-decl = (ln str) (yes bool, name str) {
 
     ch2 = shs-byte(ln, j)
     ch2 == B-LC -> {
-        (j + 1 == b) -> {
+        j + 1 == b -> {
             name = shs-sub(ln, a, je)
             yes = true
         }
@@ -828,7 +809,7 @@ shs-def-sig = (ln str) (yes bool, dotted bool, nout i64) {
         }
         q == B-RP -> {
             depth = ix.dec(depth)
-            (depth == 0) -> {
+            depth == 0 -> {
                 e1 = k4
                 break
             }
@@ -871,21 +852,17 @@ shs-def-sig = (ln str) (yes bool, dotted bool, nout i64) {
         }
         r2 == B-RP -> {
             depth2 = ix.dec(depth2)
-            (depth2 == 0) -> break
+            depth2 == 0 -> break
         }
         r2 == B-COMMA -> {
-            (depth2 == 1) -> {
+            depth2 == 1 -> {
                 commas = ix.inc(commas)
             }
         }
     }
 
     #{overflow=wrap}
-    nout = commas + 1: {
-        ok -> it
-
-        -> nout
-    }
+    nout = commas + 1 ?? nout
     yes = true
 }
 
@@ -922,18 +899,10 @@ shs-map-at = (ln str, i i64) (yes bool) {
     rb < 0 -> return
 
     ; xs = ln[i+1 .. rb)；空內容 ⇒ 切片，不是 map
-    (rb > i + 1) -> {
+    rb > i + 1 -> {
 
         #{overflow=wrap}
-        xs-opt = shs-sub(ln, i + 1, rb)
-
-        ; 兩段式解包（同 ps-hash 的 c-opt 慣用法）：shs-sub 的實參 `i + 1` 是裸
-        ;   算術（本身產生 option）⇒ 捕獲 pass 把 xs-opt 弄成 `?str`。方法呼叫
-        ;   （xs-opt.len-bytes()）有 receiver 剝離可隱式收，但函數實參沒有——
-        ;   直接拿 xs-opt 餵給 shs-byte（`(s str, i i64)`）會被 fxxoptarg 擋，
-        ;   必須先解包成 plain str。nil/err 臂折成空串：空串 len-bytes() 為 0，
-        ;   下面 `m == 0 -> return` 直接收住（空內容 ⇒ 切片，語義正確）。
-        xs = xs-opt ?? ''
+        xs = shs-sub(ln, i + 1, rb) ?? ''
         m = xs.len-bytes()
         m == 0 -> return
         alld = true
@@ -944,7 +913,7 @@ shs-map-at = (ln str, i i64) (yes bool) {
         alld -> return
 
         d0 = shs-byte(xs, 0)
-        (m == 1) -> {
+        m == 1 -> {
             d0 == B-QM -> return
         }
         yes = true
@@ -987,7 +956,8 @@ shs-find-word = (ln str, w str) (found bool, col i64) {
     (i + wn <= n) {
         hit = true
         k <- [0..wn): {
-            ca = shs-byte(ln, i + k)
+            ik = i + k ?? i
+            ca = shs-byte(ln, ik)
 
             cb = shs-byte(w, k)
             ca != cb -> hit = false
@@ -995,15 +965,8 @@ shs-find-word = (ln str, w str) (found bool, col i64) {
         hit -> {
             before-ok = false
             before-ok = i == 0
-            (i > 0) -> {
-                p-opt = shs-byte(ln, i - 1)
-
-                ; ⚠️ 實參 `i - 1` 是裸算術（D6：本身產生 option）⇒ 捕獲 pass 會把
-                ;   p-opt 預宣告成 `?i64` 並在 ok 臂才賦真值。直接拿 p-opt 餵給
-                ;   shs-is-ident-char（`(c i64)`）會被 fxxoptarg 拒絕，必須兩段式
-                ;   解包（與 shs-sub / sb.push 的 ?byte 解包同形）。nil/err 折成 0
-                ;   ——`i > 0` 已保證 `i - 1` 不會underflow，該兩臂實際不可達。
-                p = p-opt ?? 0
+            i > 0 -> {
+                p = shs-byte(ln, ix.dec(i))
                 shs-is-ident-char(p) == false -> before-ok = true
             }
             after-ok = false
@@ -1011,7 +974,7 @@ shs-find-word = (ln str, w str) (found bool, col i64) {
             #{overflow=wrap}
             ae = i + wn
             ae == n -> after-ok = true
-            (ae < n) -> {
+            ae < n -> {
                 q = shs-byte(ln, ae)
                 shs-is-ident-char(q) == false -> after-ok = true
             }
@@ -1041,11 +1004,12 @@ shs-has-ffi-c = (ln str) (yes bool) {
     (i + 3 < n) {
         c0 = shs-byte(ln, i)
         c0 == B-HASH -> {
-            c1 = shs-byte(ln, i + 1)
+            c1 = shs-byte(ln, ix.inc(i))
             c1 == B-LC -> {
-                c2 = shs-byte(ln, i + 2)
+                j = ix.inc(i)
+                c2 = shs-byte(ln, ix.inc(j))
                 c2 == B-LOWER-C -> {
-                    c3 = shs-byte(ln, i + 3)
+                    c3 = shs-byte(ln, ix.inc(ix.inc(j)))
                     c3 == B-RC -> yes = true
                     c3 == B-SP -> yes = true
                     c3 == B-TAB -> yes = true
@@ -1215,12 +1179,8 @@ shs-is-no-file = (p str) (yes bool) {
     i = n - 3
 
     c1 = shs-byte(p, i)
-
-    #{overflow=wrap}
-    c2 = shs-byte(p, i + 1)
-
-    #{overflow=wrap}
-    c3 = shs-byte(p, n - 1)
+    c2 = shs-byte(p, ix.inc(i))
+    c3 = shs-byte(p, ix.dec(n))
     c1 == B-DOT -> {
         c2 == B-LOWER-N -> {
             c3 == B-LOWER-O -> yes = true
@@ -1327,14 +1287,14 @@ shs-check-file = (path str, acc []finding) (r []finding) {
         ln = lines[li] ?? ''
 
         #{overflow=wrap}
-        lineno = li + 1
+        lineno = li + 1 ?? 0
         a, b = shs-trim-range(ln)
         a >= b -> continue
 
         c0 = shs-byte(ln, a)
         cur >= 0 -> {
             c0 == B-RC -> {
-                (b == a + 1) -> cur = -1
+                b == a + 1 -> cur = -1
                 continue
             }
             hm = shs-line-has-map(ln)
@@ -1430,7 +1390,7 @@ shs-check-file = (path str, acc []finding) (r []finding) {
         dy, dd, dn = shs-def-sig(ln3)
         dy -> {
             dd -> {
-                (dn >= 2) -> {
+                dn >= 2 -> {
 
                     ; 取 `.` 前的擁有者，若它是本檔宣告的型別 ⇒ 方法，放行
                     ismeth = false

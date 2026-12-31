@@ -179,11 +179,7 @@ tree-map.bf = (idx i64) (b i64) {
     rh = .ht(r)
 
     #{overflow=wrap}
-    b = lh - rh: {
-        ok -> it
-
-        -> 0
-    }
+    b = lh - rh ?? 0
 }
 
 ; 內部方法：AVL 旋轉

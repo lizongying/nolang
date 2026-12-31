@@ -247,11 +247,7 @@ add = (t ast, kind i64) (idx i64) {
     t.n = ix.inc(t.n)
 
     #{overflow=wrap}
-    idx = t.n - 1: {
-        ok -> it
-
-        -> idx
-    }
+    idx = t.n - 1 ?? idx
 }
 
 ; 把子節點索引附加到節點 i 的 kids 區段
@@ -491,11 +487,7 @@ ast-str-hash = (sx str) (h i64) {
         c = cb.to-i64()
 
         #{overflow=wrap}
-        h = h * 31 + c: {
-            ok -> it
-
-            -> h
-        }
+        h = h * 31 + c ?? h
         i = ix.inc(i)
     }
 }
@@ -1314,35 +1306,19 @@ node = (t ast, o sb, i i64, depth i64) {
 
                 ; SIG 的三組節點（泛型參數 / 參數 / 回傳值）連續排在 kid 區
                 #{overflow=wrap}
-                cur = cur + d.c3: {
-                    ok -> it
-
-                    -> cur
-                }
+                cur = cur + d.c3 ?? cur
 
                 #{overflow=wrap}
-                cur = cur + d.c4: {
-                    ok -> it
-
-                    -> cur
-                }
+                cur = cur + d.c4 ?? cur
 
                 #{overflow=wrap}
-                cur = cur + d.c5: {
-                    ok -> it
-
-                    -> cur
-                }
+                cur = cur + d.c5 ?? cur
             }
 
             op == asp.OP-HELPER -> {
 
                 #{overflow=wrap}
-                cur = cur + d.hcount: {
-                    ok -> it
-
-                    -> cur
-                }
+                cur = cur + d.hcount ?? cur
             }
 
             -> {
@@ -1437,25 +1413,13 @@ node = (t ast, o sb, i i64, depth i64) {
                 ast.signature(t, o, d, depth + 1)
 
                 #{overflow=wrap}
-                cur = cur + d.c3: {
-                    ok -> it
-
-                    -> cur
-                }
+                cur = cur + d.c3 ?? cur
 
                 #{overflow=wrap}
-                cur = cur + d.c4: {
-                    ok -> it
-
-                    -> cur
-                }
+                cur = cur + d.c4 ?? cur
 
                 #{overflow=wrap}
-                cur = cur + d.c5: {
-                    ok -> it
-
-                    -> cur
-                }
+                cur = cur + d.c5 ?? cur
             }
 
             op == asp.OP-HELPER -> {
@@ -1463,11 +1427,7 @@ node = (t ast, o sb, i i64, depth i64) {
                 ast.helper(t, o, d, hname, cur, depth)
 
                 #{overflow=wrap}
-                cur = cur + d.hcount: {
-                    ok -> it
-
-                    -> cur
-                }
+                cur = cur + d.hcount ?? cur
             }
 
             op == asp.OP-FREE -> ast.free-comments(t, o, d, depth)
@@ -1609,11 +1569,7 @@ closing-comments = (t ast, o sb, d nd, depth i64) {
         d.ntrail > 0 -> {
 
             #{overflow=wrap}
-            base = d.ct0 + d.ntrail: {
-                ok -> it
-
-                -> base
-            }
+            base = d.ct0 + d.ntrail ?? base
         }
         j = 0
         (j < d.nclos) {
@@ -1646,20 +1602,12 @@ implements = (t ast, o sb, d nd, depth i64) {
         d.ntrail > 0 -> {
 
             #{overflow=wrap}
-            base = base + d.ntrail: {
-                ok -> it
-
-                -> base
-            }
+            base = base + d.ntrail ?? base
         }
         d.nclos > 0 -> {
 
             #{overflow=wrap}
-            base = base + d.nclos: {
-                ok -> it
-
-                -> base
-            }
+            base = base + d.nclos ?? base
         }
         j = 0
         (j < d.nimp) {
@@ -1694,29 +1642,17 @@ module-doc = (t ast, o sb, d nd, depth i64) {
         d.ntrail > 0 -> {
 
             #{overflow=wrap}
-            base = base + d.ntrail: {
-                ok -> it
-
-                -> base
-            }
+            base = base + d.ntrail ?? base
         }
         d.nclos > 0 -> {
 
             #{overflow=wrap}
-            base = base + d.nclos: {
-                ok -> it
-
-                -> base
-            }
+            base = base + d.nclos ?? base
         }
         d.nimp > 0 -> {
 
             #{overflow=wrap}
-            base = base + d.nimp: {
-                ok -> it
-
-                -> base
-            }
+            base = base + d.nimp ?? base
         }
         j = 0
         (j < d.nmod) {
@@ -2078,11 +2014,7 @@ helper = (t ast, o sb, d nd, hname str, base i64, depth i64) {
                 }
 
                 #{overflow=wrap}
-                off = off + impc: {
-                    ok -> it
-
-                    -> off
-                }
+                off = off + impc ?? off
 
                 j = ix.inc(j)
             }

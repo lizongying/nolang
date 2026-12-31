@@ -87,8 +87,8 @@ func TestChanSelectLoweringAndOwnership(t *testing.T) {
 	if got := strings.Count(body, "call void @__nolang_chan_free_"); got != 2 {
 		t.Errorf("_nolang_main has %d channel drops, want 2 (one per owning local)", got)
 	}
-	if !strings.Contains(body, "shl i64 %chseli.") {
-		t.Error("select handle indexing must scale the index by 8 bytes")
+	if !strings.Contains(body, "shl i64 %chselr.") {
+		t.Error("select handle indexing must scale the selected index by 8 bytes")
 	}
 }
 

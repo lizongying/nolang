@@ -75,11 +75,7 @@ get-extension = (path str) (ext str) {
         c == 46 -> {; '.' - 找到副檔名
 
             #{overflow=wrap}
-            ext = path.slice(i + 1, n): {
-                ok -> it
-
-                -> ''
-            }
+            ext = path.slice(i + 1, n) ?? ''
             ext = ext.to-lower()
             return
         }

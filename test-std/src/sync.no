@@ -99,11 +99,7 @@ t-rwlock = () {
 mutex-inc = (m sync.mutex, data atomic.word) {
     m.lock()
     v = atomic.load(data)
-    nv = v + 1: {
-        ok -> it
-
-        -> v
-    }
+    nv = v + 1 ?? v
     atomic.store(data, nv)
     m.unlock()
 }

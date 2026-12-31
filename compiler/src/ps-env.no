@@ -1,0 +1,2062 @@
+; ps-env — Nolang 语法分析器：符号表、类型推断与节点构造辅助
+;
+; 从 ps.no 拆出的环境层：哈希表、函数签名表、变量类型登记/查询、
+; 型别别名与元素形状推断、以及常用 AST 节点构造辅助。
+; 只依赖 ps-base。
+
+# compiler/src/ps-base
+# compiler/src/asp
+# compiler/src/ast
+# compiler/src/ix
+# compiler/src/tok
+
+; s: 字串
+; h: 結果數值
+; p: 輸入
+; h: 結果數值
+ps-hash = (s str) (h i64) {
+    h = 5381
+    i = 0
+    n = s.len-bytes()
+    (i < n) {
+
+        ; ⚠️ s183-g：這裡**必須**先把 byte 提升成 i64 再參與乘法。
+        ;   本語言裡 `h * 31 + cb`（i64 × byte）不報錯，但運行期該 option 算術
+        ;   **恆走失敗臂**（實測 `cb byte = 97` ⇒ 結果退回 h 原值）⇒ 舊版哈希
+        ;   恆回 5381 ⇒ 哈希表退化成線性探測（n 個鍵 n²/2 步，每步一次字串比較，
+        ;   每次比較一份 `ix.at-s` 所有權副本泄漏）。同 idiom 見 ps-int-lit-value。
+        cb = s.byte(i) ?? 0
+        c = cb.to-i64()
+
+        #{overflow=wrap}
+        h = h * 31 + c ?? h
+        i = ix.inc(i)
+    }
+}
+
+; 功能待補充
+; p: 輸入
+; key: 鍵
+; val: 值
+ps-ht-put = (p psst, key str, val i64) {
+    p.cnt-on == 1 -> p.cnt-htp = ix.inc(p.cnt-htp)
+    cap = p.ht-k.len()
+    (p.ht-n * 4 >= cap * 3) -> {
+
+        ; 負載因子 >= 0.75：把 ht-k/ht-v/ht-h/ht-o 翻倍並重哈希（ht-ty 不動，ht-v 存的是 ht-ty 下標）。
+        ; ⚠️ s183：重哈希路徑**不讀字串**——舊表鍵唯一，故沿探測鏈落到第一個空槽即是正確位置
+        ;   （舊版每步 `ix.at-s` 讀鍵 + `kk == ''`/`kk == k` 兩次字串比較 ⇒ 每次增長漏 O(n) 份副本）。
+        old-k = p.ht-k
+        old-v = p.ht-v
+        old-h = p.ht-h
+        old-o = p.ht-o
+        old-n = old-k.len()
+        new-cap = old-n * 2
+        (new-cap == 0) -> new-cap = 256
+        p.ht-k = with-cap(new-cap)
+        p.ht-v = with-cap(new-cap)
+        p.ht-h = with-cap(new-cap)
+        p.ht-o = with-cap(new-cap)
+        hi = 0
+        (hi < new-cap) {
+            p.ht-k.push('')
+            p.ht-v.push(0)
+            p.ht-h.push(0)
+            p.ht-o.push(0)
+            hi = ix.inc(hi)
+        }
+        p.ht-n = 0
+        hi = 0
+        (hi < old-n) {
+            ov = ix.at-i(old-o, hi)
+            ov != 0 -> {
+                m = p.ht-k.len()
+                oh = ix.at-i(old-h, hi)
+                k = old-k[hi] ?? ''
+
+                ; s142：ix.at-i 本身已解包回傳 i64；再套 : { ok -> it; -> 0 }
+                ;   會在非 option 上恆走失敗臂（實測回 0），把重哈希的值全寫成 0。
+                cv = ix.at-i(old-v, hi)
+                hh = oh
+
+                #{overflow=wrap}
+                hh = hh % m
+                (hh < 0) -> hh = hh + m
+                j = 0
+                (j < m) {
+                    hv = ix.at-i(p.ht-o, hh)
+                    hv == 0 -> {
+                        p.ht-k[hh]: {
+                            ok -> it = k
+
+                            -> _
+                        }
+                        p.ht-v[hh]: {
+                            ok -> it = cv
+
+                            -> _
+                        }
+                        p.ht-h[hh]: {
+                            ok -> it = oh
+
+                            -> _
+                        }
+                        p.ht-o[hh]: {
+                            ok -> it = 1
+
+                            -> _
+                        }
+                        p.ht-n = ix.inc(p.ht-n)
+                        j = m
+                    }
+
+                    #{overflow=wrap}
+                    hh = (hh + 1) % m
+                    (hh < 0) -> hh = hh + m
+                    j = ix.inc(j)
+                }
+            }
+            hi = ix.inc(hi)
+        }
+    }
+    n = p.ht-k.len()
+    h0 = ps-hash(key)
+    h = h0
+
+    #{overflow=wrap}
+    h = h % n
+    (h < 0) -> h = h + n
+    i = 0
+    (i < n) {
+        ov = ix.at-i(p.ht-o, h)
+        ov == 0 -> {
+            p.ht-k[h]: {
+                ok -> it = key
+
+                -> _
+            }
+            p.ht-v[h]: {
+                ok -> it = val
+
+                -> _
+            }
+            p.ht-h[h]: {
+                ok -> it = h0
+
+                -> _
+            }
+            p.ht-o[h]: {
+                ok -> it = 1
+
+                -> _
+            }
+            p.ht-n = ix.inc(p.ht-n)
+            return
+        }
+
+        ; 佔用且哈希相等 ⇒ 才讀一次字串做確認（哈希不等必不等，免去副本）。
+        hv = ix.at-i(p.ht-h, h)
+        hv == h0 -> {
+            k = ix.at-s(p.ht-k, h)
+            k == key -> {
+                p.ht-v[h]: {
+                    ok -> it = val
+
+                    -> _
+                }
+                return
+            }
+        }
+
+        #{overflow=wrap}
+        h = (h + 1) % n
+        (h < 0) -> h = h + n
+        i = ix.inc(i)
+    }
+}
+
+; 功能待補充
+; p: 輸入
+; key: 鍵
+; r: 結果數值
+ps-ht-get = (p psst, key str) (r i64) {
+    r = -1
+    p.cnt-on == 1 -> p.cnt-htg = ix.inc(p.cnt-htg)
+    n = p.ht-k.len()
+    h0 = ps-hash(key)
+    h = h0
+
+    #{overflow=wrap}
+    h = h % n
+    (h < 0) -> h = h + n
+    i = 0
+    (i < n) {
+        ov = ix.at-i(p.ht-o, h)
+        ov == 0 -> {
+            return
+        }
+        hv = ix.at-i(p.ht-h, h)
+        hv == h0 -> {
+            k = ix.at-s(p.ht-k, h)
+            k == key -> {
+                r = ix.at-i(p.ht-v, h)
+                return
+            }
+        }
+
+        #{overflow=wrap}
+        h = (h + 1) % n
+        (h < 0) -> h = h + n
+        i = ix.inc(i)
+    }
+}
+
+; 功能待補充
+; p: 輸入
+; fname: 字串
+; pos: 位置
+ps-sig-find = (p psst, fname str) (pos i64) {
+    pos = ps-ht-get(p, 'sig:' - fname)
+    (pos < 0) -> {
+
+        ; s8j：module-qualified fallback（对齐 Go returnTypeFromCallExpr 的 mod+"."+fnName 回退，
+        ;   type.go:148-152）。SUT 单文件解析：方法簽名存於 ms-n（鍵形如 `mod.fn`，L4311 註），
+        ;   裸名函式存於 sig-n；二者相斥。裸名呼叫未命中時，扫描 ms-n（次掃 sig-n）找
+        ;   「以 "."+fname 結尾」的鍵即本模組同名方法，取其回傳型別起點 token。
+        ;   例：str.no 内 `out = with-cap(total)` 呼叫裸名 with-cap，而该函式以方法 `str.with-cap`
+        ;   定义于同档（ms:str.with-cap）⇒ 裸名查不到，经此后备命中回传 str。
+        suf = '.' - fname
+        sl = suf.len-bytes()
+        i = 0
+        (i < p.ms-n.len()) {
+            nm = p.ms-n[i]
+            nl = nm.len-bytes()
+            nl > sl -> {
+                pre = nm.slice-bytes(nl - sl, nl).to-str() ?? ''
+                pre == suf -> {
+                    pos = ix.at-i(p.ms-p, i)
+                    i = p.ms-n.len()
+                }
+            }
+            i = ix.inc(i)
+        }
+        (pos < 0) -> {
+            j = 0
+            (j < p.sig-n.len()) {
+                nm = p.sig-n[j]
+                nl = nm.len-bytes()
+                nl > sl -> {
+                    pre = nm.slice-bytes(nl - sl, nl).to-str() ?? ''
+                    pre == suf -> {
+                        pos = ix.at-i(p.sig-p, j)
+                        j = p.sig-n.len()
+                    }
+                }
+                j = ix.inc(j)
+            }
+        }
+    }
+    (pos < 0) -> pos = -1
+}
+
+; s58：ps-msig-find：方法簽名表查 'recv.method' 鍵（同 ps-sig-find 反掃覆前口徑）。
+; p: 輸入
+; key: 鍵
+; pos: 位置
+ps-msig-find = (p psst, key str) (pos i64) {
+    pos = ps-ht-get(p, 'ms:' - key)
+    (pos < 0) -> pos = -1
+}
+
+; s148：ps-san-llvm-type-name——SanitizeLLVMTypeName（Go ast.go:284-295）鏡像：
+;   把型別字串改成合法 LLVM 名字。`[]`→`slice_`（全部出現），再對第一組
+;   `[inner]`（inner 非空）換成 `arr<inner>_`。`[]str`→`slice_str`、`[3]i64`→`arr3_i64`。
+; s: 輸入
+; r: 結果字串
+ps-san-llvm-type-name = (s str) (r str) {
+    r = s.replace-str('[]', 'slice_')
+    i = r.index('[')
+    i >= 0 -> {
+        j = r.index-from(']', i)
+        j > i -> {
+            pre = r.slice-bytes(0, i).to-str() ?? ''
+            mid = r.slice-bytes(i + 1, j).to-str() ?? ''
+            post = r.slice-bytes(j + 1, r.len-bytes()).to-str() ?? ''
+            r = pre - 'arr' - mid - '_' - post
+        }
+    }
+}
+
+; s148：ps-receiver-lookup-type——receiverType 查表鍵換算，鏡像 Go
+;   returnTypeFromCallExpr（type.go:338-344）與 multiReturnTypesFromCallExpr
+;   （type.go:490-505）的對稱邏輯。Go 先把局變數型別的前導 `?` 剝掉
+;   （resolveReceiverType 各臂的 TrimPrefix），再于【以 `[` 開頭】時把
+;   `[K]V`／`[N]T`／`[]T` 改寫成 `hashmap-K-V`（V 過 Sanitize）。
+;   varDeclTypes 把 map 存成 `[K]V`，而簽名表用 `hashmap-K-V` 鍵；切片／陣列
+;   接收者同形走此轉換⇒查表雙落空（除非真有 hashmap- 鍵）。
+;   ⚠️ SUT 缺這條時 `buf.to-str()`（buf []byte）命中原生鍵 `[]byte.to-str`
+;   ⇒多推 ?str；ctl 查 `hashmap--byte.to-str` 落空⇒不推（byte.no tb0o/tb1o 實測）。
+; rty0: 輸入（可能帶前導 `?`）
+; out: 換算後字串
+ps-receiver-lookup-type = (rty0 str) (out str) {
+    rty = rty0
+    rty.starts-with('?') -> {
+        tt = rty.slice-bytes(1, rty.len-bytes()).to-str() ?? ''
+        rty = tt
+    }
+    out = rty
+    rty.starts-with('[') -> {
+        j = rty.index(']')
+        j > 0 -> {
+            kp = rty.slice-bytes(1, j).to-str() ?? ''
+            vp = rty.slice-bytes(j + 1, rty.len-bytes()).to-str() ?? ''
+            out = 'hashmap-' - kp - '-' - ps-san-llvm-type-name(vp)
+        }
+    }
+}
+
+; s8v-dom：結構欄位型別登記表（鏡像 Go p.structFields：structName → fieldName → typeString，
+;   type.go:30/50/71 讀取）。ps-parse-struct-def 逐欄位登記；僅供 ps-reg-let 鏈式接收者
+;   `self.field.method(...)` 的回傳型推斷查表（Go resolveReceiverType 的 DotExpression 臂）。
+;   ⚠️ 純增量鍵空間 'sf:'——既有流程不讀 ⇒ 登記本身零回歸；只有新增的推斷臂會消費。
+; p: 輸入
+; sname: 字串
+; fname: 字串
+; ty: 字串
+ps-reg-struct-field = (p psst, sname str, fname str, ty str) {
+    tidx = p.ht-ty.len()
+    p.ht-ty.push(ty)
+    ps-ht-put(p, 'sf:' - sname - ' ' - fname, tidx)
+}
+
+; 功能待補充
+; p: 輸入
+; sname: 字串
+; fname: 字串
+; ty: 結果字串
+ps-struct-field-type = (p psst, sname str, fname str) (ty str) {
+    ty = ''
+    tidx = ps-ht-get(p, 'sf:' - sname - ' ' - fname)
+    tidx >= 0 -> ty = ix.at-s(p.ht-ty, tidx)
+}
+
+; s153：方法呼叫接收者型別解析（鏡像 Go type.go:124-218 resolveReceiverType 的
+;   IDENT／DOT 兩形）。回傳【已剥 ?】的 payload 型別字串；查不到回 ''。
+;   · IDENT：FuncVarType（含全域回退）語意 ⇒ ps-var-type，再剥前導 `?`。
+;   · DOT{base, prop}：先遞迴解出 base 的型別，再查結構欄位 prop；
+;     對 `self.f`／`obj.pool` 皆同一口徑（Go :176-217 的 self 分支與
+;     :198-217 的 identifier.field 分支殊途同歸）。
+;   ⚠️ CallExpression／Grouped／Infix／StringLiteral 接收者本期不補（殘差）。
+; t: 輸入
+; p: 輸入
+; rc: 接收者節點索引
+; r: 結果字串
+ps-resolve-recv-ty = (t ast, p psst, rc i64) (r str) {
+    r = ''
+    {
+        ast.kind-at(t, rc) == asp.K-IDENTIFIER -> {
+            rd = ast.nd-at(t, rc)
+            r = ps-var-type(p, ast.str-at(t, rd.s0))
+
+            ; s154：arm 綁定（含隱式 `it`）在 Go 解析期查不到型別
+            ;   （type.go:124-218 走 FuncVarType／astLocalVarType，皆不含臂綁定），
+            ;   故【不得】用暫登的 vt: 去解桶返回型別；否則 `it.pool.get-key(...)`
+            ;   之類會在 noc 多推一層（yaml 殘差的同一根源）。
+            ps-ab-has(p, ast.str-at(t, rd.s0)) == 1 -> r = ''
+        }
+
+        ast.kind-at(t, rc) == asp.K-DOT-EXPRESSION -> {
+            rd = ast.nd-at(t, rc)
+            base = ast.kid-at(t, rd.kid0)
+            bt = ps-resolve-recv-ty(t, p, base)
+            bt != '' -> r = ps-struct-field-type(p, bt, ast.str-at(t, rd.s0))
+        }
+    }
+    r.starts-with('?') -> {
+        rr = r.slice-bytes(1, r.len-bytes()).to-str() ?? ''
+        r = rr
+    }
+}
+
+; 登記變數型別。頂層（fn==''）進全域 VarTypes；函式內僅進 FuncVarTypes
+;   （Go parser.go:1050-1066：函式區域變數不污染全域表）。
+; p: 輸入
+; vname: 字串
+; ty: 字串
+ps-set-var-type = (p psst, vname str, ty str) {
+    key = 'vt:' - p.fn - ' ' - vname
+    tidx = p.ht-ty.len()
+    p.ht-ty.push(ty)
+    ps-ht-put(p, key, tidx)
+    {
+        p.fn == '' -> {
+            p.gv-n.push(vname)
+            p.gv-t.push(ty)
+        }
+
+        -> {
+            p.fv-f.push(p.fn)
+            p.fv-v.push(vname)
+            p.fv-t.push(ty)
+            ps-ht-put(p, 'fv:' - p.fn - ' ' - vname, 1)
+        }
+    }
+}
+
+; s7v 後備登記（函式內 receiver 的索引元素型別）——寫進**獨立鍵空間**。
+;   ⚠️ 為何不混在 'vt:'：Go 的 IndexExpression 臂只從【全域表 p.sem.VarTypes】取 receiver 型別
+;   （stmt.go:1483），函式內 receiver 讀不到 ⇒ 該 let **不會**被登記進 FuncVarTypes
+;   ⇒ 後續 `x = y` 傳播（stmt.go:1421 只讀 FuncVarTypes）查不到 y ⇒ 不推斷。
+;   noc 的 s7v 後備登記保留鏈式型別線索（D11 起降糖已移除），若混進 'vt:'
+;   會讓 `x = y` 多推一層 ⇒ 與 oracle 不符（bzip2 `extra = v` / rsa `tmp = top` /
+;   gzip `it = prev` 實測）。
+;   ⚠️ 'fv:' 仍要標（作用域成員判定 ps-walk-declared 用）。
+; p: 輸入
+; vname: 字串
+; ty: 字串
+ps-set-var-type-s7v = (p psst, vname str, ty str) {
+    key = 'vt7:' - p.fn - ' ' - vname
+    tidx = p.ht-ty.len()
+    p.ht-ty.push(ty)
+    ps-ht-put(p, key, tidx)
+    p.fv-f.push(p.fn)
+    p.fv-v.push(vname)
+    p.fv-t.push(ty)
+    ps-ht-put(p, 'fv:' - p.fn - ' ' - vname, 1)
+}
+
+; FuncVarType 語意——先查當前函式，再回退全域表（Go resolver.go:485）；後寫覆蓋先寫。
+;   ⚠️ 末段 fallback 到 'vt7:'（s7v 後備登記）——Go 側沒有這筆（stmt.go:1483 的 IndexExpression
+;   臂只從【全域表 p.sem.VarTypes】取 receiver 型別，函式內 receiver 讀不到 ⇒ 該 let 不進
+;   FuncVarTypes）。noc 保留它供鏈式型別查詢（D11 起降糖已移除）；
+;   **推斷閘門一律走 ps-var-type-strict**（不得被 s7v 線索餵到）。
+; p: 輸入
+; vname: 字串
+; ty: 結果字串
+ps-var-type = (p psst, vname str) (ty str) {
+    ty = ''
+    p.cnt-on == 1 -> p.cnt-vt = ix.inc(p.cnt-vt)
+    tidx = ps-ht-get(p, 'vt:' - p.fn - ' ' - vname)
+    tidx >= 0 -> {
+        ty = ix.at-s(p.ht-ty, tidx)
+        ty != '' -> return
+    }
+    gidx = ps-ht-get(p, 'vt: ' - vname)
+    gidx >= 0 -> {
+        ty = ix.at-s(p.ht-ty, gidx)
+        ty != '' -> return
+    }
+    tidx7 = ps-ht-get(p, 'vt7:' - p.fn - ' ' - vname)
+    tidx7 >= 0 -> ty = ix.at-s(p.ht-ty, tidx7)
+}
+
+; FuncVarType 的**嚴格**語意（鏡像 Go resolver.go:796-807）——
+;   只查本函式 'vt:' 與全域 'vt: '，**不含** s7v 後備登記（'vt7:'）。
+;   Go 側 s7v 對應路徑根本不存在 ⇒ 該 let 不進 FuncVarTypes ⇒ `x = y` 傳播（stmt.go:1421）
+;   查不到 y ⇒ 不推斷。noc 的 s7v 線索只供降糖（走 ps-var-type），不得餵進推斷閘門。
+; p: 輸入
+; vname: 字串
+; ty: 結果字串
+ps-var-type-strict = (p psst, vname str) (ty str) {
+    ty = ''
+    p.cnt-on == 1 -> p.cnt-vt = ix.inc(p.cnt-vt)
+    tidx = ps-ht-get(p, 'vt:' - p.fn - ' ' - vname)
+    tidx >= 0 -> {
+        ty = ix.at-s(p.ht-ty, tidx)
+        ty != '' -> return
+    }
+    gidx = ps-ht-get(p, 'vt: ' - vname)
+    gidx >= 0 -> ty = ix.at-s(p.ht-ty, gidx)
+}
+
+; FuncVarType 的「宣告遮蔽全域」口径（Go resolver.go:864-886）：
+;   名字一旦由当前函数的含值 let 声明（FuncDeclaredVars），FuncVarType 在查全局
+;   VarTypes **之前**就返回 not-found —— 即使本函数还没登记它的型别。
+;   典型症状：`GI64 = a; GI64 = b`（GI64 是模块全局）——第一句查到全局 i64 不推断，
+;   第二句因为第一句已把 GI64 标记为函数声明 ⇒ 查不到 ⇒ 传播 i64（oracle 只第二句带 type）。
+;   ps-var-type-strict 直接回退全局，故此处补这层遮蔽：已声明且无本函数 'vt:' 条目 ⇒ 空。
+; p: 輸入
+; vname: 字串
+; ty: 字串
+ps-var-type-strict-eff = (p psst, vname str) (ty str) {
+    ty = ps-var-type-strict(p, vname)
+    ty != '' && ps-is-fn-declared(p, vname) == 1 -> {
+        lk = ps-ht-get(p, 'vt:' - p.fn - ' ' - vname)
+        lk < 0 -> ty = ''
+    }
+}
+
+; 名字是否由**当前函数**的含值 let 声明过（只看 'ifd:'，不回退 'ifdg:' 全局表）。
+;   对应 Go FuncDeclaredVars[funcName]；ps-is-declared 含全局回退，不能用于此处。
+; p: 輸入
+; vname: 字串
+; r: 1 = 本函式已宣告
+ps-is-fn-declared = (p psst, vname str) (r i64) {
+    r = 0
+    ifk = ps-ifd-key(p)
+    ifk != '' -> {
+        d = ps-ht-get(p, 'ifd:' - ifk - ' ' - vname)
+        d >= 0 -> r = 1
+    }
+}
+
+; s149：變數是否為通道型別（鏡像 Go chanVarType，chan.go:49-60：FuncVarTypeRef → VarTypes，
+;   Kind==Chan）。以型別字串前缀 'chan[' 判定（NullableType 包裹的 '?chan[' 不算——Go 的
+;   ty.Kind 也不是 Chan）。⚠️ 用 strict 表：Go 查不到 s7v 後備線索。
+; p: 輸入
+; vname: 名稱
+; r: 結果數值
+ps-var-is-chan = (p psst, vname str) (r i64) {
+    r = 0
+    ty = ps-var-type-strict(p, vname)
+    ty.starts-with('chan[') -> r = 1
+}
+
+; s149：合成 `with-cap(0)` CallExpression（鏡像 Go synthesizeChanInit，chan.go:36-46）。
+;   供裸 `ch chan[T]` 宣告補初始值；zero-value 通道句柄為 null 會在發送時 panic。
+; t: 輸入
+; idx: 結果數值
+ps-mk-with-cap0 = (t ast) (idx i64) {
+    idx = ast.add(t, asp.K-CALL-EXPRESSION)
+    fn = ast.add(t, asp.K-IDENTIFIER)
+    ast.set-slot(t, fn, 0, ast.put-str(t, 'with-cap'))
+    n0 = ast.add(t, asp.K-INTEGER-LITERAL)
+    ast.set-slot(t, n0, 0, ast.put-str(t, '0')); value
+    ast.set-slot(t, n0, 1, ast.put-str(t, '0')); raw
+
+    ; s156 註記：本 helper 構造順序本身正確（父先建、子在後、連續 push），但在
+    ;   ps-parse-typedecl 中於【已 kid-add(idx, ty) 之後】呼叫時，其子樹的 push 會
+    ;   落進 idx 的靜態區段 ⇒ dump Value 槽讀到 Identifier(fn)（chan 4 行殘留根因）。
+    ;   已改採 callsite 內聯並把子樹構築提到 parent 建立之前；helper 保留備他用，
+    ;   惟呼叫點必須在 parent 尚未附加任何子節點前呼叫。
+    ast.set-slot(t, idx, 0, ast.put-str(t, '1')); args 數預渲染
+    ast.set-count(t, idx, 0, 1)
+    ast.kid-add(t, idx, fn); Function
+    ast.kid-add(t, idx, n0); Arguments[0]
+    idx
+}
+
+; 全域表只讀（鏡像 Go p.sem.VarTypes 直接索引——setVarType 在函式內
+;   只寫 FuncVarTypes，全域表僅含頂層變數，parser.go:1113-1129）。供 IndexExpression
+;   推斷的 receiver 讀取用：receiver 是函式內區域變數時 Go 讀不到 ⇒ 不推斷。
+; p: 輸入
+; vname: 字串
+; ty: 結果字串
+ps-g-var-type = (p psst, vname str) (ty str) {
+    ty = ''
+    tidx = ps-ht-get(p, 'vt: ' - vname)
+    tidx >= 0 -> ty = ix.at-s(p.ht-ty, tidx)
+}
+
+; let 解析尾部登記宣告（Go parseLetStatement 尾：DeclaredVars 恒記 + SetFuncDeclared）。
+;   dcl-t【僅頂層】登記——鏡像 lowerer walk 的 declaredLocals：函式作用域每次進入 FunctionDefinition
+;   即重置（lowering.go:249），頂層名單不得被函式内區域 let 污染（s54 回歸教訓：ip/sha256-simplified/
+;   number-div-mod-clamp 皆「本作用域已出現、型别表無entry → captureTargetAllowsOption 拒」）。
+; p: 輸入
+; vname: 字串
+ps-mark-dcl = (p psst, vname str) {
+    p.cnt-on == 1 -> p.cnt-mark = ix.inc(p.cnt-mark)
+    p.gcl-n.push(vname)
+    ps-ht-put(p, 'dcg:' - vname, 1)
+    p.fn != '' -> {
+        p.dcl-f.push(p.fn)
+        p.dcl-v.push(vname)
+        ps-ht-put(p, 'dc:' - p.fn - ' ' - vname, 1)
+        ps-ht-put(p, 'dct:' - p.fn, 1)
+    }
+    p.fn == '' -> {
+        p.dcl-t.push(vname)
+        ps-ht-put(p, 'dctop:' - vname, 1)
+    }
+}
+
+; IsFuncDeclared 標記（Go SetFuncDeclared，resolver.go:810）——與 ps-mark-dcl
+;   （declaredLocals，給 ps-walk-declared 用）分離。Go 的【裸型別宣告】`x []byte`
+;   （stmt.go:1187-1196 no-value 分支）走 setVarType 卻 early-return，跳過尾端
+;   SetFuncDeclared（stmt.go:1599）⇒ 裸宣告【不】記 IsFuncDeclared；含值 let 才記。
+;   分離後 ps-is-declared 讀 'ifd:'/'ifdg:'；舊 'dc:'/'dcg:' 僅留給 declaredLocals。
+;   ⚠️ 'ifdg:' 恆記（鏡像舊 'dcg:' 恆記）以保留全域回退行為 ⇒ 非裸 let 的 ps-is-declared 零變化。
+;   s8g：追蹤鍵改用 ps-ifd-key(p)（''⇒p.fn；`recv.method = (…)` 形＝裸方法名，見 psst.ifd-fn 註）。
+; p: 輸入
+; vname: 字串
+ps-mark-ifd = (p psst, vname str) {
+    p.cnt-on == 1 -> p.cnt-mark = ix.inc(p.cnt-mark)
+    ps-ht-put(p, 'ifdg:' - vname, 1)
+    ifk = ps-ifd-key(p)
+    ifk != '' -> {
+        ps-ht-put(p, 'ifd:' - ifk - ' ' - vname, 1)
+        ps-ht-put(p, 'ifdt:' - ifk, 1); 本函式已有含值 let ⇒ IsFuncDeclared 追蹤起始（鏡像 Go FuncDeclaredVars[fn] 建立時機）
+    }
+}
+
+; IsFuncDeclared 的函式鍵。s8g：`p.ifd-fn` 非空即用之（裸方法名），否則 p.fn。
+; p: 輸入
+; k: 結果字串
+ps-ifd-key = (p psst) (k str) {
+    k = p.fn
+    p.ifd-fn != '' -> k = p.ifd-fn
+}
+
+; IsFuncDeclared 語意（Go resolver.go:519）——函式已被追蹤時【只】查函式對表，
+;   否則回退全域宣告表。防止不同函式的同名區域變數互相干擾推斷。
+;   ⚠️ 讀 'ifd:'/'ifdg:'（ps-mark-ifd），非 'dc:'/'dcg:'（後者是 declaredLocals/ps-walk-declared）：
+;   裸型別宣告只進 declaredLocals、不進 IsFuncDeclared（見 ps-mark-ifd 註）。
+; p: 輸入
+; vname: 字串
+; r: 結果數值
+ps-is-declared = (p psst, vname str) (r i64) {
+    r = 0
+    tracked = 0
+    ifk = ps-ifd-key(p)
+    tf = ps-ht-get(p, 'ifdt:' - ifk)
+    tf >= 0 -> tracked = 1
+    ifk != '' && tracked == 1 -> {
+        d = ps-ht-get(p, 'ifd:' - ifk - ' ' - vname)
+        d >= 0 -> r = 1
+        return
+    }
+    g = ps-ht-get(p, 'ifdg:' - vname)
+    g >= 0 -> r = 1
+}
+
+; s154：臂綁定作用域查詢（p.ab-n 棧）——名字是否為【現行 match 臂】的綁定
+;   （含隱式 `it` 與 `ok(x)`／多欄位綁定名）。供接收器型別解析判斷：
+;   Go 解析期查不到臂綁定型別，noc 不得用暫登的 vt: 去推回傳型別。
+; p: 輸入
+; nm: 字串
+; r: 結果數值（1＝在臂綁定集內）
+ps-ab-has = (p psst, nm str) (r i64) {
+    r = 0
+    z-abh = 0
+    (z-abh < p.ab-n.len()) {
+        ix.at-s(p.ab-n, z-abh) == nm -> r = 1
+        z-abh = ix.inc(z-abh)
+    }
+}
+
+; filterInferableType 語意（Go type.go:204-226）——option（?T，節點形即 NullableType）恒可推斷；
+;   裸名本型別（整數/浮點/bool/byte/char/fd）不可（整数字面量已有専用推断路径）；str/切片/map/結構名可。
+;   ⚠️ 未實作 Go 的「含 | 聯合型别排除」：簽名字串来自同一解析通道，目前語料未見 union 回傳；如遇會以 DIFF 暴露。
+; t: 輸入
+; tn: 數值
+; ts: 字串
+; r: 結果數值
+ps-filter-ok = (t ast, tn i64, ts str) (r i64) {
+    r = 1
+    ts == '' -> {
+        r = 0
+        return
+    }
+    k = ast.kind-at(t, tn)
+    k == asp.K-NULLABLE-TYPE -> return
+    k == asp.K-NAMED-TYPE -> {
+        ts == 'i64' || ts == 'i32' || ts == 'i16' || ts == 'i8' || ts == 'u64' || ts == 'u32' || ts == 'u16' || ts == 'u8' || ts == 'f64' || ts == 'f32' || ts == 'bool' || ts == 'byte' || ts == 'char' || ts == 'fd' -> r = 0
+    }
+}
+
+; 遞迴標記推斷型別節點（Go markInferred type.go:1163）：
+;   NamedType slot1、Slice/Array/Map slot0 = 'true' 並下鑽子節點；NullableType 頭不渲 inferred，僅下鑽。
+; t: 輸入
+; tn: 數值
+ps-mark-inferred = (t ast, tn i64) {
+    k = ast.kind-at(t, tn)
+    {
+        k == asp.K-NAMED-TYPE -> {
+            ast.set-slot(t, tn, 1, ast.put-str(t, 'true'))
+        }
+
+        k == asp.K-SLICE-TYPE -> {
+            ast.set-slot(t, tn, 0, ast.put-str(t, 'true'))
+            d = ast.nd-at(t, tn)
+            c = ast.kid-at(t, d.kid0)
+            c > 0 -> ps-mark-inferred(t, c)
+        }
+
+        k == asp.K-ARRAY-TYPE -> {
+            ast.set-slot(t, tn, 0, ast.put-str(t, 'true'))
+            d = ast.nd-at(t, tn)
+
+            #{overflow=wrap}
+            e = ast.kid-at(t, d.kid0 + 1)
+            e > 0 -> ps-mark-inferred(t, e)
+        }
+
+        k == asp.K-MAP-TYPE -> {
+            ast.set-slot(t, tn, 0, ast.put-str(t, 'true'))
+            d = ast.nd-at(t, tn)
+            a = ast.kid-at(t, d.kid0)
+
+            #{overflow=wrap}
+            b = ast.kid-at(t, d.kid0 + 1)
+            a > 0 -> ps-mark-inferred(t, a)
+            b > 0 -> ps-mark-inferred(t, b)
+        }
+
+        k == asp.K-NULLABLE-TYPE -> {
+            d = ast.nd-at(t, tn)
+            c = ast.kid-at(t, d.kid0)
+            c > 0 -> ps-mark-inferred(t, c)
+        }
+
+        k == asp.K-CHAN-TYPE -> {
+            ast.set-slot(t, tn, 0, ast.put-str(t, 'true'))
+            d = ast.nd-at(t, tn)
+            c = ast.kid-at(t, d.kid0)
+            c > 0 -> ps-mark-inferred(t, c)
+        }
+
+        -> {
+        }
+    }
+}
+
+; 明示型別 let 的登記（Go parseLet：Type!=nil 時 setVarType + 尾部 markDeclared）。
+; s174：追加 idx/ti 兩參——把 name token 座標打包（ln*16777216+cl）寫進 LetStatement
+;   slot7（未被 dump 渲染的保留槽），供 ck 的 6kryrbsq（unused vars）提示定位。
+;   authority：checker.go:1734-1737 topLevelVars 用 ls.Name.Token.Line/Column。
+; t: 輸入
+; p: 輸入
+; name: 名稱
+; tn: 數值
+; idx: LetStatement 節點索引
+; ti: name IDENT 的 token 索引（-1=未知 ⇒ 不寫）
+ps-reg-let = (t ast, p psst, name str, tn i64, idx i64, ti i64) {
+    tn > 0 -> {
+        ps-set-var-type(p, name, ast.type-string(t, tn))
+    }
+    idx > 0 && ti >= 0 -> {
+
+        #{overflow=wrap}
+        pk = ps-base.ps-tok-ln(p, ti) * 16777216 + ps-base.ps-tok-cl(p, ti)
+        ast.set-slot(t, idx, 7, ast.put-str(t, pk.to-str()))
+    }
+    ps-mark-dcl(p, name)
+}
+
+; s53：頂層型別別名（TypeAlias / UnionType / FunctionType）
+...
+
+;   Go 權威：type.go:554 looksLikeEqualsTypeAlias、type.go:626 scanIsUnionTypeAlias、
+;   type.go:688 parseTypeAlias、type.go:433 isFunctionTypeAliasShape、type.go:512 parseFunctionTypeAlias；
+;   分派序 stmt.go:151-170（isFnDef → isFnTypeAlias → looksLikeEqAlias → let）。
+;   槽位（dump.go:316-324 渲染序）：TypeAlias slot0=name、slot1=type 摘要字串；guarded CHILD Type(kid0)、Union(kid1)。
+;   UnionType：單 KIDS 組 set-count slot0=types；FunctionType：KIDS slot0=params、slot1=results。
+;   ⚠️ 偏離說明：Go 的 isFunctionTypeAlias 無 CTX 閘、靠第二趟 saveState 試解析驗內容；
+;   noc 無法廉价試解析，統一以 p.fn == ''（頂層）閘控替代——語料函式內無 `x = (T)(T)` 別名形。
+
+; Go builtInTypeNames（type.go:540）。
+; s: 字串
+; r: 結果數值
+ps-is-builtin-type = (s str) (r i64) {
+    {
+        s == 'i8' || s == 'i16' || s == 'i32' || s == 'i64' || s == 'i128' -> r = 1
+
+        s == 'u8' || s == 'u16' || s == 'u32' || s == 'u64' || s == 'u128' -> r = 1
+
+        s == 'f32' || s == 'f64' -> r = 1
+
+        s == 'byte' || s == 'bool' || s == 'str' || s == 'any' -> r = 1
+
+        -> {
+        }
+    }
+}
+
+; Go p.typeAliasNames 登記表（ps-parse-type-alias/fn 式成功後 push）。
+; p: 輸入
+; s: 字串
+; r: 結果數值
+ps-alias-registered = (p psst, s str) (r i64) {
+    i = 0
+    (i < p.al-n.len()) {
+        ix.at-s(p.al-n, i).copy() == s -> r = 1
+
+        i = ix.inc(i)
+    }
+}
+
+; Go scanIsUnionTypeAlias（type.go:626）。呼叫點 current=IDENT name。look(j) ≙ ps-peek-at(p, 2 + j)。
+;   depth 0 下僅容 `|` 與型別操作元；陳述結束符（NEWLINE/EOF/SEMICOLON/未配对閉括號）⇒ 別名；其他二元運算子 ⇒ 位元或運算式。
+; p: 輸入
+; r: 結果數值
+ps-scan-union = (p psst) (r i64) {
+    depth = 0
+    j = 0
+    go = true
+    (go) {
+        {
+            j > 1024 -> go = false
+
+            -> {
+                t = ps-base.ps-peek-at(p, 2 + j)
+                {
+                    t == tok.NEWLINE || t == tok.EOF || t == tok.SEMICOLON -> {
+                        depth == 0 -> {
+                            r = 1
+                            go = false
+                        }
+                    }
+
+                    t == tok.LPAREN -> {
+                        okk = 1
+                        depth == 0 -> {
+                            inside = ps-base.ps-peek-at(p, 3 + j)
+                            {
+                                inside == tok.IDENT || inside == tok.IN || inside == tok.RPAREN -> {
+                                }
+
+                                -> okk = 0
+                            }
+                        }
+                        okk == 1 -> {
+                            depth = ix.inc(depth)
+                        }
+                        okk == 0 -> {
+                            r = 0
+                            go = false
+                        }
+                    }
+
+                    t == tok.LBRACKET || t == tok.LBRACE -> {
+                        depth = ix.inc(depth)
+                    }
+
+                    t == tok.RBRACKET || t == tok.RPAREN || t == tok.RBRACE -> {
+                        depth == 0 -> {
+                            r = 1
+                            go = false
+                        }
+
+                        depth > 0 -> {
+                            depth = ix.dec(depth)
+                        }
+                    }
+
+                    t == tok.ADD || t == tok.SUB || t == tok.MUL || t == tok.QUO || t == tok.MOD || t == tok.SHL || t == tok.SHR || t == tok.AND || t == tok.XOR || t == tok.EQUALS || t == tok.NOT-EQUALS || t == tok.LESS || t == tok.LESS-EQUALS || t == tok.GREATER || t == tok.GREATER-EQUALS || t == tok.LOR || t == tok.LAND || t == tok.ASSIGN || t == tok.COLON || t == tok.QUESTION || t == tok.ARROW || t == tok.RARROW -> {
+                        depth == 0 -> {
+                            r = 0
+                            go = false
+                        }
+                    }
+
+                    -> {
+                    }
+                }
+                go == true -> {
+                    j = ix.inc(j)
+                }
+            }
+        }
+    }
+}
+
+; s138：判斷是否為「陣列型別接收者方法定義」形——`[N]T.name = (` 或 `[]T.name = (`。
+;   對應 Go annotation.go:256-262 附著目標集合的 LBRACKET 分支
+;   （isArrayTypeMethodDefinition）；條件與本檔 LBRACKET 兩個解析臂的形狀檢查一致。
+; p: 輸入
+; r: 結果數值
+ps-is-array-type-method-def = (p psst) (r i64) {
+    r = 0
+    ps-base.ps-cur-typ(p) == tok.LBRACKET -> {
+        (ps-base.ps-peek-at(p, 1) == tok.IDENT || ps-base.ps-peek-at(p, 1) == tok.INT) && ps-base.ps-peek-at(p, 2) == tok.RBRACKET && ps-base.ps-peek-at(p, 3) == tok.IDENT && ps-base.ps-peek-at(p, 4) == tok.DOT && ps-base.ps-peek-at(p, 5) == tok.IDENT && ps-base.ps-peek-at(p, 6) == tok.ASSIGN && ps-base.ps-peek-at(p, 7) == tok.LPAREN -> r = 1
+        ps-base.ps-peek-at(p, 1) == tok.RBRACKET && ps-base.ps-peek-at(p, 2) == tok.IDENT && ps-base.ps-peek-at(p, 3) == tok.DOT && ps-base.ps-peek-at(p, 4) == tok.IDENT && ps-base.ps-peek-at(p, 5) == tok.ASSIGN && ps-base.ps-peek-at(p, 6) == tok.LPAREN -> r = 1
+    }
+    return
+}
+
+; Go looksLikeEqualsTypeAlias（type.go:554）。呼叫點 current=IDENT name、+1=ASSIGN。
+; p: 輸入
+; r: 結果數值
+ps-looks-eq-alias = (p psst) (r i64) {
+    p.fn != '' -> return
+    t1 = ps-base.ps-peek-at(p, 2)
+    t2 = ps-base.ps-peek-at(p, 3)
+    {
+        t1 == tok.IDENT && t2 == tok.OR -> r = ps-scan-union(p)
+
+        t1 == tok.IDENT && (t2 == tok.NEWLINE || t2 == tok.EOF || t2 == tok.SEMICOLON) -> {
+            l1 = ps-base.ps-lit-off(p, 2)
+            ps-is-builtin-type(l1) == 1 -> r = 1
+            ps-alias-registered(p, l1) == 1 -> r = 1
+        }
+
+        t1 == tok.LBRACKET && t2 == tok.RBRACKET && ps-base.ps-peek-at(p, 4) == tok.IDENT -> r = 1
+
+        t1 == tok.LBRACKET && t2 == tok.INT && ps-base.ps-peek-at(p, 4) == tok.RBRACKET && ps-base.ps-peek-at(p, 5) == tok.IDENT -> r = 1
+
+        t1 == tok.QUESTION && t2 == tok.IDENT -> r = 1
+
+        -> {
+        }
+    }
+}
+
+; Go isFunctionTypeAliasShape（type.go:433）。look(j) ≙ ps-peek-at(p, 2 + j)。
+;   第一組 `(...)` 後必須是陳述結束符或第二組 `(...)`+陳述結束符。
+; p: 輸入
+; r: 結果數值
+ps-fn-alias-shape = (p psst) (r i64) {
+    ps-base.ps-peek-at(p, 2) != tok.LPAREN -> return
+    depth = 0
+    i = 0
+    done = 0
+    (done == 0 && i <= 256) {
+        t = ps-base.ps-peek-at(p, 2 + i)
+        {
+            t == tok.EOF -> done = 1
+
+            t == tok.LPAREN -> {
+                depth = ix.inc(depth)
+            }
+
+            t == tok.RPAREN -> {
+                depth = ix.dec(depth)
+                depth == 0 -> {
+                    done = 1
+                    nx = ps-base.ps-peek-at(p, 3 + i)
+                    {
+                        nx == tok.NEWLINE || nx == tok.EOF || nx == tok.SEMICOLON -> r = 1
+
+                        nx == tok.LPAREN -> {
+                            d2 = 0
+                            jj = i + 1
+                            stop2 = 0
+                            (stop2 == 0 && jj <= 256) {
+                                t2 = ps-base.ps-peek-at(p, 2 + jj)
+                                {
+                                    t2 == tok.EOF -> stop2 = 1
+
+                                    t2 == tok.LPAREN -> {
+                                        d2 = ix.inc(d2)
+                                    }
+
+                                    t2 == tok.RPAREN -> {
+                                        d2 = ix.dec(d2)
+                                        d2 == 0 -> {
+                                            stop2 = 1
+                                            n2 = ps-base.ps-peek-at(p, 3 + jj)
+                                            n2 == tok.NEWLINE || n2 == tok.EOF || n2 == tok.SEMICOLON -> r = 1
+                                        }
+                                    }
+
+                                    -> {
+                                    }
+                                }
+
+                                jj = ix.inc(jj)
+                            }
+                        }
+
+                        -> {
+                        }
+                    }
+                }
+            }
+
+            -> {
+            }
+        }
+
+        i = ix.inc(i)
+    }
+}
+
+; ── s164：函式型別別名的內容驗證（lookahead 狀態機，不消費 token） ──────
+; 對齊 Go isFunctionTypeAlias Step 2（type.go:440-455）：oracle 以 parseFunctionType
+;   試解析 + 錯誤計數判定。ps-fn-alias-shape 只驗括號結構，會把 `(it == 90)`、
+;   `(p *i8)`、`(cb ()())` 這類括號表達式誤判成函式型別別名（fl6／r2／s6 實測）。
+;   状态機按 Go entry 規則：entry 之間只容 COMMA／RPAREN，且 type-after-name 僅在
+;   下一 token 為 IDENT／'['／'chan'／'?' 時展開——故 `<`、`*`、`+` 等位於 entry 之間
+;   一律失敗。匿名函式型別（更深層 LPAREN）在 compiler/package.noml 為停用 ⇒ 失敗。
+; 三個 helper 由下而上呼叫，定義順序必須在最後（ps-fn-alias-inner-ok）之前。
+
+; 掃描 `[ … ]` 內文（含巢狀括號），只容型別語法 token。
+; i: 指向 `[`；r: 越過閉合 `]` 後的索引（失敗 0）
+ps-ft-scan-brackets = (p psst, i i64) (r i64) {
+    r = 0
+    depth = 1
+    i = ix.inc(i)
+    (depth > 0) {
+        t = ps-base.ps-peek-at(p, i)
+        {
+            t == tok.EOF -> return
+
+            t == tok.LBRACKET -> depth = ix.inc(depth)
+
+            t == tok.RBRACKET -> {
+                depth = ix.dec(depth)
+                depth == 0 -> i = ix.inc(i)
+            }
+
+            t == tok.IDENT || t == tok.INT || t == tok.DOT || t == tok.QUESTION || t == tok.MUL || t == tok.STAR-STAR || t == tok.AND || t == tok.CHAN || t == tok.COMMA || t == tok.NEWLINE -> {
+            }
+
+            -> return
+        }
+        depth > 0 -> i = ix.inc(i)
+    }
+    r = i
+}
+
+; entry 的型別部分（呼叫端已確認該型別起頭合法）。
+; i: 指向型別起頭；r: 越過型別後的索引（失敗 0）
+ps-ft-ptype = (p psst, i i64) (r i64) {
+    r = 0
+    ps-base.ps-peek-at(p, i) == tok.LPAREN -> return; 匿名函式型別語法（停用）
+
+    consumed = 0
+    go = 1
+    (go) {
+        t = ps-base.ps-peek-at(p, i)
+        {
+            t == tok.QUESTION -> {
+                consumed = 1
+                i = ix.inc(i)
+            }
+
+            t == tok.AND -> {
+                consumed = 1
+                i = ix.inc(i)
+            }
+
+            -> go = 0
+        }
+    }
+    go = 1
+    (go) {
+        {
+            ps-base.ps-peek-at(p, i) == tok.MUL -> {
+                consumed = 1
+                i = ix.inc(i)
+            }
+
+            -> go = 0
+        }
+    }
+    ps-base.ps-peek-at(p, i) == tok.STAR-STAR -> {
+        consumed = 1
+        i = ix.inc(i)
+    }
+
+    {
+        ps-base.ps-peek-at(p, i) == tok.CHAN -> {
+            i = ix.inc(i)
+            {
+                ps-base.ps-peek-at(p, i) == tok.LBRACKET -> {
+                    i = ps-ft-scan-brackets(p, i)
+                    i == 0 -> return
+                }
+
+                -> return
+            }
+        }
+
+        ps-base.ps-peek-at(p, i) == tok.LBRACKET -> {
+            i = ps-ft-scan-brackets(p, i)
+            i == 0 -> return
+            ps-base.ps-peek-at(p, i) == tok.IDENT -> {
+                i = ix.inc(i)
+                (ps-base.ps-peek-at(p, i) == tok.DOT) {
+                    i = ix.inc(i)
+                    ps-base.ps-peek-at(p, i) == tok.IDENT -> i = ix.inc(i)
+                }
+            }
+
+            ps-base.ps-peek-at(p, i) == tok.LBRACKET -> {
+                i = ps-ft-scan-brackets(p, i)
+                i == 0 -> return
+            }
+        }
+
+        ps-base.ps-peek-at(p, i) == tok.IDENT -> {
+            i = ix.inc(i)
+            (ps-base.ps-peek-at(p, i) == tok.DOT) {
+                i = ix.inc(i)
+                ps-base.ps-peek-at(p, i) == tok.IDENT -> i = ix.inc(i)
+            }
+        }
+
+        -> {
+            consumed == 0 -> return
+        }
+    }
+
+    go = 1
+    (go) {
+        {
+            ps-base.ps-peek-at(p, i) == tok.MUL -> i = ix.inc(i)
+
+            -> go = 0
+        }
+    }
+    ps-base.ps-peek-at(p, i) == tok.STAR-STAR -> i = ix.inc(i)
+    r = i
+}
+
+; 單一 entry：IDENT [型別] 或點號型別名。
+; i: 指向首 token；r: 越過 entry 後的索引（失敗 0）
+ps-ft-entry = (p psst, i i64) (r i64) {
+    r = 0
+    t = ps-base.ps-peek-at(p, i)
+    t == tok.IDENT || t == tok.IN -> {
+        i = ix.inc(i)
+        t = ps-base.ps-peek-at(p, i)
+        {
+            t == tok.IDENT || t == tok.LBRACKET || t == tok.CHAN || t == tok.QUESTION -> {
+                i = ps-ft-ptype(p, i)
+                i == 0 -> return
+            }
+
+            t == tok.DOT -> {
+                (ps-base.ps-peek-at(p, i) == tok.DOT) {
+                    i = ix.inc(i)
+                    ps-base.ps-peek-at(p, i) == tok.IDENT -> i = ix.inc(i)
+                }
+            }
+
+            -> {
+            }
+        }
+        r = i
+    }
+}
+
+; 一組 `( … )`。
+; i: 指向 `(`；r: 越過 `)` 後的索引（失敗 0）
+ps-ft-list = (p psst, i i64) (r i64) {
+    r = 0
+    i = ix.inc(i)
+    done = 0
+    (done == 0) {
+        (ps-base.ps-peek-at(p, i) == tok.NEWLINE) {
+            i = ix.inc(i)
+        }
+
+        t = ps-base.ps-peek-at(p, i)
+        {
+            t == tok.EOF -> return
+
+            t == tok.RPAREN -> {
+                i = ix.inc(i)
+                done = 1
+            }
+
+            -> {
+                ni = ps-ft-entry(p, i)
+                ni == 0 -> return
+                i = ni
+                t = ps-base.ps-peek-at(p, i)
+                {
+                    t == tok.RPAREN -> {
+                        i = ix.inc(i)
+                        done = 1
+                    }
+
+                    t == tok.COMMA -> i = ix.inc(i)
+
+                    -> return
+                }
+            }
+        }
+    }
+    r = i
+}
+
+; 主入口：peek(2) 須為 `(`，接疊可選的結果群。
+; p: 輸入
+; r: 結果數值（1=內容為合法函式型別）
+ps-fn-alias-inner-ok = (p psst) (r i64) {
+    r = 0
+    ps-base.ps-peek-at(p, 2) == tok.LPAREN -> {
+        i = ps-ft-list(p, 2)
+        i == 0 -> return
+        (ps-base.ps-peek-at(p, i) == tok.NEWLINE) {
+            i = ix.inc(i)
+        }
+
+        ps-base.ps-peek-at(p, i) == tok.LPAREN -> {
+            i = ps-ft-list(p, i)
+            i == 0 -> return
+        }
+
+        r = 1
+    }
+}
+
+;   Go 權威：src/parser/lowering.go:493 inferOptionArith（walk 於 parse 後逐 LetStatement 執行）：
+;   無明示型別、非合成、值（剝括號後）為 op ∈ {+ - * / %} 的 InfixExpression 且兩側運算元
+;   皆「静态可知有號整數」時，就地合成 NullableType{NamedType{base}}（不標 inferred——
+;   dumper 對 NullableType 頭不印）並 setVarType(name, "?base")。
+;   偏離記錄：Go 在 parse 完成後才 walk，運算元查表能看到「後方才宣告」的變數；
+;   noc 單趟解析在 let 處即時查表——僅影響前向引用形（語料未見，探針釘死現狀行為）。
+
+; mirrors Go unwrapLowerExpr（lowering.go:922）——剝尽 GroupedExpression 外殼，回傳內層節點。
+; t: 輸入
+; e: 錯誤訊息
+; r: 結果數值
+ps-unwrap-grouped = (t ast, e i64) (r i64) {
+    r = e
+    go = true
+    (go) {
+        d = ast.nd-at(t, r)
+        d.kind == asp.K-GROUPED-EXPRESSION -> {
+            c = ast.kid-at(t, d.kid0)
+            c > 0 -> r = c
+            c == 0 -> go = false
+        }
+        d.kind != asp.K-GROUPED-EXPRESSION -> go = false
+    }
+}
+
+; Go isOptionArithOperator（lowering.go:900）——統一 option 規則覆蓋 + - * / %。
+; op: 字串
+; r: 結果數值
+ps-is-arith-op = (op str) (r i64) {
+    r = 0
+    op == '+' || op == '-' || op == '*' || op == '/' || op == '%' -> r = 1
+}
+
+; Go lowerSignedIntName（lowering.go:936）——靜態型別字串是否可產生 option 的
+;   有號整數型：拒 ''/?T 前綴；剝前導 *；取最後一個 '.' 後的裸名；僅收 {int,i8,i16,i32,i64}。
+;   拒無號/i128/f32/f64/bool/byte/char/str/fd 及一切已宣告複合名（如 union 別名 num2）。
+; typ: 字串
+; r: 結果字串
+ps-lower-signed-int-name = (typ str) (r str) {
+    r = ''
+    typ.len-bytes() == 0 -> return
+    typ.starts-with('?') -> return
+    typ.starts-with('*') -> {
+        part = typ.slice-bytes(1, typ.len-bytes()).to-str() ?? ''
+        r = ps-lower-signed-int-name(part)
+        return
+    }
+    typ == 'int' || typ.ends-with('.int') -> r = 'int'
+    typ == 'i8' || typ.ends-with('.i8') -> r = 'i8'
+    typ == 'i16' || typ.ends-with('.i16') -> r = 'i16'
+    typ == 'i32' || typ.ends-with('.i32') -> r = 'i32'
+    typ == 'i64' || typ.ends-with('.i64') -> r = 'i64'
+}
+
+; Go signedIntOperandType（lowering.go:860）——回傳運算元的有號整數型別名，
+;   推不出回 ''。整數字面量恆 i64；識別符查 ps-var-type（FuncVarType 同款 fn→全域回落；
+;   self 靠 ps-parse-method-func 預登記接收者型別，鏡像 Go lowerSelfType 讀 Results[0]）；
+;   巢狀算術遞迴取較寬者（len 比較、平手取左，Go 同法）。其餘 kind（呼叫/索引/欄位…）一律拒。
+; t: 輸入
+; p: 輸入
+; e: 錯誤訊息
+; r: 結果字串
+ps-signed-int-operand = (t ast, p psst, e i64) (r str) {
+    r = ''
+    e <= 0 -> return
+    u = ps-unwrap-grouped(t, e)
+    d = ast.nd-at(t, u)
+    {
+        d.kind == asp.K-INTEGER-LITERAL -> r = 'i64'
+
+        d.kind == asp.K-IDENTIFIER -> {
+            nm = ast.str-at(t, d.s0)
+            r = ps-lower-signed-int-name(ps-var-type(p, nm))
+        }
+
+        d.kind == asp.K-INFIX-EXPRESSION -> {
+            op = ast.str-at(t, d.s0)
+            ps-is-arith-op(op) == 1 -> {
+
+                #{overflow=wrap}
+                k1 = d.kid0 + 1 ?? d.kid0
+                lt = ps-signed-int-operand(t, p, ast.kid-at(t, d.kid0))
+                rt = ps-signed-int-operand(t, p, ast.kid-at(t, k1))
+                lt != '' && rt != '' -> {
+                    r = lt
+                    rt.len() > lt.len() -> r = rt
+                }
+            }
+        }
+
+        -> {
+        }
+    }
+}
+
+; Go lowerer.declaredLocals 成員判定（lowering.go:226 walk 序登記、:249 函式重置、
+;   :252 形參先入帳）——本作用域已出現的 let 目標名（含形參，無論有無型別）。
+;   函式内：dcl 對（本函式 let）+ fv 對（參數/已登記區域變數）；頂層：dcl-t（僅頂層 let）。
+; p: 輸入
+; vname: 字串
+; r: 結果數值
+ps-walk-declared = (p psst, vname str) (r i64) {
+    r = 0
+    d = ps-ht-get(p, 'dc:' - p.fn - ' ' - vname)
+    d >= 0 -> r = 1
+    r == 0 && p.fn == '' -> {
+        t = ps-ht-get(p, 'dctop:' - vname)
+        t >= 0 -> r = 1
+    }
+    r == 0 -> {
+        f = ps-ht-get(p, 'fv:' - p.fn - ' ' - vname)
+        f >= 0 -> r = 1
+    }
+}
+
+; Go localDeclaredType（lowering.go:3377）——【僅本作用域】型別查詢，
+;   刻意不做 FuncVarType 的全域回退（防其他函式同名參數污染，Go 碼内事故註釋同述）。
+;   回 '' = 未找到（ok=false）；正序掃描後寫覆蓋＝Go map 賦值語義。
+; p: 輸入
+; vname: 字串
+; ty: 結果字串
+ps-local-type = (p psst, vname str) (ty str) {
+    ty = ''
+    tidx = ps-ht-get(p, 'vt:' - p.fn - ' ' - vname)
+    tidx >= 0 -> {
+        ty = ix.at-s(p.ht-ty, tidx)
+        return
+    }
+    p.fn == '' -> {
+        gidx = ps-ht-get(p, 'vt: ' - vname)
+        gidx >= 0 -> ty = ix.at-s(p.ht-ty, gidx)
+    }
+}
+
+; inferOptionArith 主體。
+;   ⚠️ S3（2026-10-16.4）後**不再回傳合成的 NullableType 節點**：Go 的
+;   inferOptionArith 已改成只 `publishInferredType`（src/parser/lowering.go:866-869，
+;   註解見 astdiskcache.go:143-148）——把 `?base` 記入語義副表 + VarTypes，
+;   **AST 不帶這個語義事實**（`s.Type` 保持 nil）。故這裡恆回 0 且只登記 varType；
+;   建節點會讓 dump 多出 `type: ?i64` 兩行，與 oracle 不符（t58 / t62 實測）。
+;   閘門順序照 Go：①本 let 無明示/已推斷型（呼叫端 typ==0 保證 s.Type==nil）；
+;   ②captureTargetAllowsOption（lowering.go:3424）：已出現（declaredLocals 成員）则必須本就是
+;     ?T（型别表查無 entry 也拒——字面量 let 只入名單不入型别表）；首次出現则拒本作用域純量宣告；
+;   ③運算子與兩側運算元判定；④base=較寬者。
+;   成功同步 ps-set-var-type(name, "?base")（Go setVarType，影響後續推斷/閘門）。
+; t: 輸入
+; p: 輸入
+; name: 名稱
+; val: 值
+; typ: 結果數值
+ps-mk-opt-arith-type = (t ast, p psst, name str, val i64) (typ i64) {
+    typ = 0
+    declared = ps-walk-declared(p, name)
+    ty = ps-local-type(p, name)
+    opt = 0
+    ty.starts-with('?') -> opt = 1
+    okk = 0
+    declared == 1 && opt == 1 -> okk = 1
+    declared == 0 && opt == 1 -> okk = 1
+    declared == 0 && ty == '' -> okk = 1
+    okk == 1 -> {
+        e = ps-unwrap-grouped(t, val)
+        d = ast.nd-at(t, e)
+        d.kind == asp.K-INFIX-EXPRESSION -> {
+            op = ast.str-at(t, d.s0)
+            ps-is-arith-op(op) == 1 -> {
+
+                #{overflow=wrap}
+                k1 = d.kid0 + 1 ?? d.kid0
+                lt = ps-signed-int-operand(t, p, ast.kid-at(t, d.kid0))
+                rt = ps-signed-int-operand(t, p, ast.kid-at(t, k1))
+                lt != '' && rt != '' -> {
+                    base = lt
+                    rt.len() > lt.len() -> base = rt
+
+                    ; 只登記 varType（Go publishInferredType 的 l.p.setVarType）；
+                    ; 不建 NullableType 節點——見本函式檔頭的 S3 說明。
+                    ps-set-var-type(p, name, '?' - base)
+                }
+            }
+        }
+    }
+}
+
+; 非破壞性前探——判斷 `name [K]V =`（map 標註【含值】）。
+;   起點 p 於 name（IDENT）。鑑別 `[ K ]` 且 K 為內建型別名（同 ps-parse-type 的 [K]V 臂）。
+;   V 可為複合型別：從 +4 起掃描型別語法（前導 `[]`/`[*T`/`&T`/巢狀 `[K]V` 括號群），
+;   停在 base IDENT 之後一個 token；該 token 為 `=` ⇒ 回 1；換行/EOF/其他 ⇒ 裸宣告 `name [K]V` ⇒ 回 0。
+;   ⚠️ s8u：舊 map 臂守衛 +5==ASSIGN 只認單 IDENT V；泛化 V 遞迴後須以此前探補回 `=` 判別，
+;     否則裸 map 宣告（無 `=`）誤入、吞掉後隨陳述（nested-container-clone.no 實測回歸）。
+; p: 輸入
+; res: 運算結果
+ps-is-map-assign-let = (p psst) (res i64) {
+    res = 0
+    ps-base.ps-peek-at(p, 1) == tok.LBRACKET && ps-base.ps-peek-at(p, 2) == tok.IDENT && ps-base.ps-peek-at(p, 3) == tok.RBRACKET && ps-is-builtin-type(ps-base.ps-lit-off(p, 2)) == 1 -> {
+        j = 4
+        scan = 1
+        (scan == 1) {
+            tkj = ps-base.ps-peek-at(p, j)
+            tkj == tok.EOF -> scan = 0
+            tkj == tok.MUL || tkj == tok.AND || tkj == tok.STAR-STAR -> {
+                j = ix.inc(j)
+            }
+            tkj == tok.LBRACKET -> {
+
+                ; 跳到配對 RBRACKET（樸素取首個 ]：巢狀 map 值型別極少見，失配⇒不回 1⇒退回通用路、無回歸）
+                k = j + 1
+                (ps-base.ps-peek-at(p, k) != tok.RBRACKET && ps-base.ps-peek-at(p, k) != tok.EOF) {
+                    k = ix.inc(k)
+                }
+                j = k + 1 ?? j
+            }
+            tkj == tok.IDENT -> {
+                j = ix.inc(j)
+                scan = 0
+            }
+
+            ; ⚠️ 未知 token（換行/ASSIGN/其他）⇒ 型別掃描中止。此else【不可】寫成裸 `-> scan = 0`——
+            ;   ps.no 塊內各 `cond -> stmt` 為互相獨立之 bare-if，裸 `->` 只掛在最末 `tkj==IDENT` 臂
+            ;   ⇒ 任何非 IDENT token（含 `[`）都會誤中止掃描。須顯式列出所有已處理 token 之補集。
+            tkj != tok.EOF && tkj != tok.MUL && tkj != tok.AND && tkj != tok.STAR-STAR && tkj != tok.LBRACKET && tkj != tok.IDENT -> scan = 0
+        }
+        ps-base.ps-peek-at(p, j) == tok.ASSIGN -> res = 1
+    }
+    res
+}
+
+; s164：後綴 `{` 附著為 StructLiteral 的【基底】是否合法。
+;   Go parseStructLiteral（expr.go:2170-2190）只接受 Identifier／DotExpression
+;   當作型別表達，其餘（GroupedExpression／Index／Call／Infix／純量…）一律回 nil，
+;   呼叫端（expr.go:568-576）即 break 把 `{` 留給外層——所以才會有
+;   `apply((p *i8) { })` 的「expected comma or right parenthesis」而非誤建成
+;   StructLiteral{type: GroupedExpression}。SUT 過去只憑括號形狀（ps-is-struct-lit）
+;   就附著，缺這一層基底判定。
+; t: 輸入
+; i: 索引
+; r: 結果數值
+ps-struct-base-ok = (t ast, i i64) (r i64) {
+    i > 0 -> {
+        k = ast.kind-at(t, i)
+        k == asp.K-IDENTIFIER -> r = 1
+        k == asp.K-DOT-EXPRESSION -> r = 1
+    }
+}
+
+; 判斷【目前 pos 為 LBRACE】起是否為結構體字面量形：
+;   空 `{}` 或 `{ IDENT : … }`（首個非 trivia token 為 IDENT 且紧跟 COLON）。
+;   match 用 `->`、enum 用 `,`/`=`，皆不會误中此形。不消耗 p.pos。
+; p: 輸入
+; r: 結果數值
+ps-is-struct-lit = (p psst) (r i64) {
+    r = 0
+
+    ps-base.ps-tok-typ(p, p.pos) == tok.LBRACE -> {
+
+        ; 定位首個非 trivia token
+        #{overflow=wrap}
+        i = p.pos + 1
+        go = true
+        (go && i < p.tok-n) {
+            tt = ps-base.ps-tok-typ(p, i)
+            {
+                tt == tok.NEWLINE -> {
+                    i = ix.inc(i)
+                }
+
+                tt == tok.COMMENT -> {
+                    i = ix.inc(i)
+                }
+
+                -> go = false
+            }
+        }
+
+        t1 = ps-base.ps-tok-typ(p, i)
+        t1 == tok.RBRACE -> r = 1
+        t1 == tok.IDENT -> {
+
+            ; IDENT 後首個非 trivia token 必須是 COLON
+            #{overflow=wrap}
+            j = i + 1
+            go2 = true
+            (go2 && j < p.tok-n) {
+                tj = ps-base.ps-tok-typ(p, j)
+                {
+                    tj == tok.NEWLINE -> {
+                        j = ix.inc(j)
+                    }
+
+                    tj == tok.COMMENT -> {
+                        j = ix.inc(j)
+                    }
+
+                    -> go2 = false
+                }
+            }
+
+            t2 = ps-base.ps-tok-typ(p, j)
+            t2 == tok.COLON -> r = 1
+        }
+    }
+}
+
+; 把 `net.Conn` / `a.b.C` 的 DotExpression 链重組為點分型名字串。
+;   DotExpression：slot0=property 名、kid0=Receiver（递归展开）；Identifier：slot0=名。
+;   其他節點 → 回退 node-string（不该出现在限定名的位置）。
+; t: 輸入
+; n: 數量
+; r: 結果字串
+ps-dotted-name = (t ast, n i64) (r str) {
+    r = ''
+    n <= 0 -> return
+    d = ast.nd-at(t, n)
+    {
+        d.kind == asp.K-DOT-EXPRESSION -> {
+            rc = 0
+            d.nkid > 0 -> rc = ast.kid-at(t, d.kid0)
+            r = ps-dotted-name(t, rc) + '.' + ast.str-at(t, d.s0)
+        }
+
+        d.kind == asp.K-IDENTIFIER -> r = ast.str-at(t, d.s0)
+
+        -> r = ast.node-string(t, n)
+    }
+}
+
+; 整數字面量原始文字是否為 `0x`/`0X` 十六進位形（Go stmt.go:1233 口徑）。
+;   僅按【進位制前綴】判定，不看數值範圍（與 ps-int-lit-value 的 base 偵測同一寫法）。
+; raw: 字串
+; r: 結果數值
+ps-intlit-hex = (raw str) (r i64) {
+    r = 0
+    h0 = raw.byte(0) ?? 0
+    h1 = raw.byte(1) ?? 0
+    raw.len-bytes() > 2 && h0 == 48 && (h1 == 120 || h1 == 88) -> r = 1
+}
+
+; 十六進位字面量的數值是否 <= 0xFF（Go stmt.go:1560-1571：只有塞得進單 byte 才推 byte，
+;   否則依真實寬度推 i64——sha256/hmac 的 0x428a2f98、bzip2/zstd 的寬 magic 都靠這條）。
+;   以「跳過前導 0 後的有效位數 <= 2」判定，等價於 ParseUint 後 val <= 0xFF。
+; raw: 字串
+; r: 結果數值
+ps-hex-fits-byte = (raw str) (r i64) {
+    r = 0
+    len = raw.len-bytes()
+    len > 2 -> {
+        i = 2
+
+        ; 跳過前導 0（全 0 會停在 len）
+        (i < len) {
+            c = raw.byte(i) ?? 0
+            c != 48 -> break
+            i = ix.inc(i)
+        }
+
+        #{overflow=wrap}
+        sig = len - i
+        sig <= 2 -> r = 1
+    }
+    r
+}
+
+; 从 SliceLiteral 的首元素推論元素型别名（空切片默认 i64）
+;   規則同 Go stmt.go:1274-1300：IntegerLiteral→i64（十六進位 0x⇒byte）, Float→f64,
+;   String→str, Bool→bool, Char→char, default→i64。
+; t: 輸入
+; sl: 數值
+; r: 結果字串
+ps-elem-type-of = (t ast, sl i64) (r str) {
+    r = 'i64'
+    d = ast.nd-at(t, sl)
+    d.nkid <= 0 -> return
+    first-kid = ast.kid-at(t, d.kid0)
+    first-kid <= 0 -> return
+    e = ast.nd-at(t, first-kid)
+    {
+        e.kind == asp.K-INTEGER-LITERAL -> {
+
+            ; Go stmt.go:1279-1288：0x/0X 十六進位元素⇒ byte，否則 i64
+            raw = ast.str-at(t, ast.nd-s(e, 1))
+            r = 'i64'
+            ps-intlit-hex(raw) == 1 -> r = 'byte'
+        }
+
+        e.kind == asp.K-FLOAT-LITERAL -> r = 'f64'
+
+        e.kind == asp.K-STRING-LITERAL -> r = 'str'
+
+        e.kind == asp.K-BOOLEAN-LITERAL -> r = 'bool'
+
+        e.kind == asp.K-CHAR-LITERAL -> r = 'char'
+
+        ; s154：巢狀容器字面量 ⇒ 遞迴首元素（Go stmt.go:1799-1808
+        ;   inferLiteralElemTypeName 的 *SliceLiteral／*ArrayLiteral 臂）。
+        ;   缺這兩臂時 `m = [[1,2],[3,4]]` 被壓平成一級：元素型別取到内層首元素
+        ;   ⇒ `[]i64`，與 ctl 的 `[][]i64` 不符（index-compare 殘差）。
+        ;   ⚠️ 空巢狀字面量（`[[],[]]`）依 Go len==0 口徑回 'i64'（非 '[]i64'）。
+        e.kind == asp.K-SLICE-LITERAL -> {
+            ed = ast.nd-at(t, first-kid)
+            ed.nkid > 0 -> r = '[]' - ps-elem-type-of(t, first-kid)
+        }
+
+        e.kind == asp.K-ARRAY-LITERAL -> {
+            ed = ast.nd-at(t, first-kid)
+            ed.nkid > 0 -> r = '[]' - ps-elem-type-of(t, first-kid)
+        }
+
+        -> r = 'i64'
+    }
+}
+
+; s154：把 ps-elem-type-of 取出的【衍生元素型別串】建為【結構化】推斷型別節點
+;   （對齊 Go buildType + markInferred 的遞迴產物）。扁平名 ⇒ NamedType{inferred}；
+;   `[]X` ⇒ SliceType{inferred} 包递迴內層。僅處理 `[]` 前綴——本函式的唯一來源
+;   （ps-elem-type-of）只產出平坦名或 `[]…` 形式，不會出現 `[N]T`／`?T`。
+;   ⚠️ 不得退回「把整串塞進 NamedType.name」：dump 會印成單層
+;   `NamedType{name: []i64}`，與 ctl 的兩層 SliceType 不符。
+; t: 輸入
+; elem: 型別串
+; r: 型別節點索引（>0）
+ps-mk-infer-slice-node = (t ast, elem str) (r i64) {
+    r = 0
+    en = elem.len-bytes()
+
+    ; ⚠️ 卸包必須用【多行】臂：實測單行 `x: { ok -> it  -> 0 }` 在 ctl 不綁 it
+    ;   （回 catch-all），這會讓 c0/c1 恆 0、條件永假（s154 教訓）。
+    c0 = elem.byte(0) ?? 0
+    c1 = elem.byte(1) ?? 0
+    {
+        c0 == 91 && c1 == 93 -> {
+            part = elem.slice-bytes(2, en).to-str() ?? ''
+            inner = ps-mk-infer-slice-node(t, part)
+            inner <= 0 -> {
+                inner = ast.add(t, asp.K-NAMED-TYPE)
+                ast.set-slot(t, inner, 0, ast.put-str(t, part))
+                ast.set-slot(t, inner, 1, ast.put-str(t, 'true'))
+            }
+            r = ast.add(t, asp.K-SLICE-TYPE)
+            ast.set-slot(t, r, 0, ast.put-str(t, 'true'))
+            ast.kid-add(t, r, inner)
+        }
+
+        -> {
+            r = ast.add(t, asp.K-NAMED-TYPE)
+            ast.set-slot(t, r, 0, ast.put-str(t, elem))
+            ast.set-slot(t, r, 1, ast.put-str(t, 'true'))
+        }
+    }
+}
+
+; 依 RHS 字面量種類推論預設型別（§5.3.2 的 desugar 路徑）。
+;   回 '' = 不推斷（Oracle 對非标量 RHS 不建 NamedType）。
+; t: 輸入
+; val: 值
+; r: 結果字串
+ps-infer-type = (t ast, val i64) (r str) {
+    r = ''
+    val <= 0 -> return
+    d = ast.nd-at(t, val)
+    {
+        d.kind == asp.K-INTEGER-LITERAL -> {
+
+            ; Go stmt.go:1551-1572：純量推斷＝內建 i64；僅【十六進位且值 <= 0xFF】
+            ;   才壓成 byte。⚠️ 不是「所有 0x 皆 byte」——寬 hex 常數（0x100、
+            ;   zstd/bzip2/xz 的 magic）在 ctl 是 i64，舊口徑把它們誤壓成 byte。
+            raw = ast.str-at(t, ast.nd-s(d, 1))
+            r = 'i64'
+            ps-intlit-hex(raw) == 1 && ps-hex-fits-byte(raw) == 1 -> r = 'byte'
+        }
+
+        d.kind == asp.K-FLOAT-LITERAL -> r = 'f64'
+
+        d.kind == asp.K-BOOLEAN-LITERAL -> r = 'bool'
+
+        d.kind == asp.K-STRING-LITERAL -> r = 'str'
+
+        d.kind == asp.K-CHAR-LITERAL -> r = 'char'
+
+        -> r = ''
+    }
+}
+
+; 從已登記型別串取索引元素型別——鏡像 Go stmt.go:1470-1478：
+;   `[]X` → X（切片，剝前綴）／`[N]X` → X（定長陣列，取第一個 `]` 之後）。
+;   非陣列/切片形（含長度不足）⇒ ''。⚠️ 算術一律預算（內聯算術作實參會污染呼叫 ABI）。
+; ty: 字串
+; r: 結果字串
+ps-idx-elem-of = (ty str) (r str) {
+    r = ''
+    n = ty.len-bytes()
+    c0 = ty.byte(0) ?? 0
+    n > 2 -> c0 == 91 -> {
+        c1 = ty.byte(1) ?? 0
+        c1 == 93 -> {
+
+            ; []X：X = ty[2..n]
+            r = ty.slice-bytes(2, n).to-str() ?? ''
+        }
+        c1 != 93 -> {
+
+            ; [N]X：掃到第一個 ]（93）後取尾部
+            i = 2
+            go = true
+            (go && i < n) {
+                ci = ty.byte(i) ?? 0
+                ci == 93 -> {
+                    from = i
+
+                    from = ix.inc(from)
+                    r = ty.slice-bytes(from, n).to-str() ?? ''
+                    go = false
+                }
+
+                i = ix.inc(i)
+            }
+        }
+    }
+}
+
+; 元素型別串形狀判定 / 切分
+;
+; ⚠️ 為什麼這些都要獨立成【以 str 為參數】的函式：
+;   ps-parse-let 的 IndexExpression 臂裡，`elem` 是 ps-idx-elem-of() 的回傳值
+;   （函式呼叫結果）。實測在該處直接求值 `elem.byte(0)` 會拿到【垃圾】
+;   （6102830939，而非 91）——ps.no 巨型模組的 str.byte codegen「借用」缺陷
+;   （lx.no:114 已記錄同類陷阱：以 str 字段/暫存為接收者求值 .byte() 屬借用）。
+;   連帶兩個後果：
+;     · `ex0 == 91` 恆假 ⇒ 結構化分支永不命中（退化成扁平 NamedType）；
+;     · std 的 starts-with / index 內部也是對【self】取 .byte() ⇒ 同樣失真，
+;       實測 `'[2]i64'.starts-with('?')` 竟回 TRUE，不可用。
+;   但【參數】上的 .byte() 實測可靠（ps-idx-elem-of 的 ty.byte(0) 正確），
+;   故把形狀判定與切分下推到這些小函式，由它們對參數取 .byte()。
+...
+
+; 元素型別串形狀。0=扁平名稱 / 1=`?X` / 2=`[]X` / 3=`[N]X`
+; e: 錯誤訊息
+; shape: 結果數值
+ps-elem-shape-of = (e str) (shape i64) {
+    shape = 0
+    n = e.len-bytes()
+    n > 0 -> {
+        c0 = e.byte(0) ?? 0
+        c0 == 63 -> shape = 1
+        c0 == 91 -> {
+            c1 = e.byte(1) ?? 0
+            {
+                c1 == 93 -> shape = 2
+
+                -> shape = 3
+            }
+        }
+    }
+}
+
+; `[N]X` ⇒ N（找不到 `]` ⇒ ''）
+; e: 錯誤訊息
+; r: 結果字串
+ps-elem-arr-size = (e str) (r str) {
+    r = ''
+    n = e.len-bytes()
+    i = 1
+    go = true
+    (go && i < n) {
+        cb = e.byte(i) ?? 0
+        cb == 93 -> {
+            r = e.slice-bytes(1, i).to-str() ?? ''
+            go = false
+        }
+
+        i = ix.inc(i)
+    }
+}
+
+; `[N]X` ⇒ X（找不到 `]` ⇒ ''）
+; e: 錯誤訊息
+; r: 結果字串
+ps-elem-arr-elem = (e str) (r str) {
+    r = ''
+    n = e.len-bytes()
+    i = 1
+    go = true
+    (go && i < n) {
+        cb = e.byte(i) ?? 0
+        cb == 93 -> {
+            rb = i
+
+            rb = ix.inc(rb)
+            r = e.slice-bytes(rb, n).to-str() ?? ''
+            go = false
+        }
+
+        i = ix.inc(i)
+    }
+}
+
+; ps-build-elem-type：把 ps-idx-elem-of 取出的【衍生型別串】建為【結構化】型別节点
+;   （對齊 Go buildType + markInferred）。衍生串如 `?i64` / `[2]i64` / `[]?i64` /
+;   `[][2]i64` 若直接塞進 NamedType.name 會與 Go 的 NullableType / ArrayType /
+;   SliceType 不符（p-idx-edge2 實測 3 行差）。
+;   實作＝重詞法 elem 串、暫存 token 串/p.pos、跳 p.pos=0 重跑 ps-parse-type（全形
+;   解析，與明示型別註標同源），再還原 token 串/p.pos。複用既有解析保證與 Go 同構；
+;   若 elem 含無法解析的片段則回 0（呼叫者退化回扁平 NamedType）。
+;   ⚠️ p 為引用型別（parser 全域表靠它跨呼叫持久），故暫存/還原 token 串安全；
+;      本函式內部絕不讓異常 path 漏改 token 串（先存 old 末還原）。
+;   ⚠️ s183-h 起 token 是**七個平行陣列 + tok-n**，若日後真的實作本函式，
+;      暫存/還原必須同時覆蓋 `tok-n` 與 `tok-typ/ln/cl/lit/raw/mk/emsg` 八個欄位。
+
+; s63：隱式泛型參數偵測——鏡像 Go detectImplicitGeneric（decl.go:2061-2089）。
+;   單字母 a-z 的 NamedType 收入泛型名（去重、保序）；Nullable/View/Pointer/Slice 遞迴 kid0；
+;   Array 先查 Size 是否單字母 IDENT、再遞迴 Elem(kid0+1)；MapType/FunctionType/其餘 Go switch 無臂 ⇒ 不處理。
+;   gnames 以 []str 累加，呼叫端據此建 Identifier 節點 prepend 於 FD kid 區首（signature() 依 c3 切片渲染 GenericParams）。
+;   ⚠️ 僅 ps-parse-func / ps-parse-method-func 兩個 FD 定義點呼叫（對應 Go decl.go:518/521、1750/1753），
+;     FunctionLiteral/FunctionType 不偵測——多處誤加會給當前 SAME 檔憑空生出 GenericParams 行而回歸。
+; g: 容器
+; nm: 字串
+ps-add-generic = (g []str, nm str) {
+    found = 0
+    j = 0
+    (j < g.len()) {
+        ix.at-s(g, j) == nm -> found = 1
+
+        j = ix.inc(j)
+    }
+    found == 0 -> g.push(nm)
+}
+
+; 功能待補充
+; t: 輸入
+; i: 索引
+; g: 容器
+ps-detect-generic = (t ast, i i64, g []str) {
+    i <= 0 -> return
+    d = ast.nd-at(t, i)
+    d.kind <= 0 -> return
+    k = d.kind
+    {
+        k == asp.K-NAMED-TYPE -> {
+            nm = ast.str-at(t, d.s0)
+            nm0 = nm.byte(0) ?? 0
+            nm.len-bytes() == 1 && nm0 >= 97 && nm0 <= 122 -> ps-add-generic(g, nm)
+        }
+
+        ; Nullable/View/Pointer 遞迴 .Type、Slice 遞迴 .Elem——noc 兩者皆 kid0。
+        k == asp.K-NULLABLE-TYPE || k == asp.K-VIEW-TYPE || k == asp.K-POINTER-TYPE || k == asp.K-SLICE-TYPE -> ps-detect-generic(t, ast.kid-at(t, d.kid0), g)
+
+        k == asp.K-ARRAY-TYPE -> {
+
+            ; Size 若是單字母 IDENT（如 `[n]byte`）視為泛型大小參數（Go decl.go:2077-2080），先於 Elem 加入。
+            sz = ast.kid-at(t, d.kid0)
+            sz > 0 -> {
+                sd = ast.nd-at(t, sz)
+                sd.kind == asp.K-IDENTIFIER -> {
+                    nm2 = ast.str-at(t, sd.s0)
+                    nm2b = nm2.byte(0) ?? 0
+                    nm2.len-bytes() == 1 && nm2b >= 97 && nm2b <= 122 -> ps-add-generic(g, nm2)
+                }
+            }
+            ps-detect-generic(t, ast.kid-at(t, d.kid0 + 1), g)
+        }
+
+        -> {
+        }
+    }
+}
+
+; 字串切片（安全解包 option）：[a,b) 的 str。
+; xs: 字串
+; a: 起
+; b: 止
+; r: 结果字串（失败回 ''）
+ps-slice-str = (xs str, a i64, b i64) (r str) {
+    r = xs.slice-bytes(a, b).to-str() ?? ''
+}
+
+; 見設計文檔 §6.3（t23 片）與 nolang-parser-lowering-invariants.md §22（S1 收官）。
+; ⚠️ 2026-10-19 分歧記錄（S7）：bin/no 的 parser 現已【保留 SurfaceMatch】不展開
+;   （S1：翻轉 b918dba9、刪除舊降糖路徑 d6965622；降糖改到 H0 lowering pass 執行）。
+;   本節的 parse 期 desugar 是【noc 既有實作】，與 bin/no 現態分歧 ⇒ L2 oracle
+;   （`no ast` 逐位元組）在含 match 的語料上必然偏離（實測 264/653 檔，2026-10-19）。
+;   ✅ S7 裁定①（2026-10-21，使用者拍板）：noc 預設改產 SurfaceMatch（parser
+;   忠實，P1），見上方 PS-SURFACE-MATCH 開關。本節 desugar 路徑**保留**為
+;   a/B 回歸基線（PS-SURFACE-MATCH=0）與 M4 hir.no 重做降糖時的形狀參考；
+;   預設路徑不再走它。
+; 範圍（noc 現狀）：識別元主體、字面量/識別元/wildcard 型樣、運算式/區塊臂、if/else 鏈。
+; 延後：守衛、option/enum 完整型樣、複雜主體（呼叫/索引）。
+
+; 建 Identifier 葉節點（僅 slot0=name）——供 desugar 多处複用運算元
+; t: 輸入
+; name: 名稱
+; idx: 索引
+ps-mk-ident = (t ast, name str) (idx i64) {
+    idx = ast.add(t, asp.K-IDENTIFIER)
+    ast.set-slot(t, idx, 0, ast.put-str(t, name))
+    idx
+}
+
+; 建 `it = subj` 合成 LetStatement（synthetic: true、無 Type）
+;   dump：LetStatement{name: it, value: subj, synthetic: true} + kid[0=Type(0),1=Ident]
+; t: 輸入
+; subj-node: 數值
+; idx: 索引
+ps-mk-it-let = (t ast, subj-node i64) (idx i64) {
+    idx = ast.add(t, asp.K-LET-STATEMENT)
+    ast.set-slot(t, idx, 0, ast.put-str(t, 'it'))
+    ast.set-slot(t, idx, 1, ast.put-str(t, 'true')); synthetic
+    ast.kid-add(t, idx, 0); Type 缺席→0 佔位（守 guarded-CHILD 位置）
+    ast.kid-add(t, idx, subj-node); value = 主體節點（識別元 / 索引 / 點運算皆可直接用）
+    idx
+}
+
+; 变体臂合成绑定（Go lowering.go buildItBindingForArm）——
+;   bt 非空時建 `LetStatement{name: bname, type: NamedType{bt}, value: subj, synthetic: true, armBinding: true}`；
+;   bt 空且 bname=='it' 形同 ps-mk-it-let（裸 shared 綁定、無 armBinding）；
+;   s60：bt 空但具名綁定（未知主體 ok(v)，Go namedItBinding 回退 :2919-2927）仍 armBinding=true。
+;   槽位 s1=synthetic、s2=armBinding（asp.no LetStatement 模板 ref 序）；NamedType 無 inferred 標記。
+; t: 輸入
+; subj-node: 數值
+; bt: 字串
+; bname: 字串
+; idx: 索引
+ps-mk-it-let-t = (t ast, subj-node i64, bt str, bname str) (idx i64) {
+    tn = 0
+    bt != '' -> {
+        tn = ast.add(t, asp.K-NAMED-TYPE)
+        ast.set-slot(t, tn, 0, ast.put-str(t, bt))
+    }
+    idx = ast.add(t, asp.K-LET-STATEMENT)
+    ast.set-slot(t, idx, 0, ast.put-str(t, bname))
+    ast.set-slot(t, idx, 1, ast.put-str(t, 'true')); synthetic
+    bt != '' || bname != 'it' -> ast.set-slot(t, idx, 2, ast.put-str(t, 'true')); armBinding
+    ast.kid-add(t, idx, tn)
+    ast.kid-add(t, idx, subj-node); value = 主體節點（識別元 / 索引 / 點運算皆可直接用）
+    idx
+}
+
+; s60 多欄位析構提欄（Go lowering.go:2307-2334）——
+;   `LetStatement{name: fname, value: DotExpression{receiver: recv, property: f{j}}, synthetic, armBinding}`，
+;   無 Type 子節點（0 佔位）
+; t: 輸入
+; fname: 字串
+; recv: 字串
+; j: 索引
+; idx: 索引
+ps-mk-ext-let = (t ast, fname str, recv str, j i64) (idx i64) {
+    rid = ps-mk-ident(t, recv)
+    dot = ast.add(t, asp.K-DOT-EXPRESSION)
+    ast.set-slot(t, dot, 0, ast.put-str(t, 'f' - j.to-str()))
+    ast.kid-add(t, dot, rid)
+    idx = ast.add(t, asp.K-LET-STATEMENT)
+    ast.set-slot(t, idx, 0, ast.put-str(t, fname))
+    ast.set-slot(t, idx, 1, ast.put-str(t, 'true')); synthetic
+    ast.set-slot(t, idx, 2, ast.put-str(t, 'true')); armBinding
+    ast.kid-add(t, idx, 0)
+    ast.kid-add(t, idx, dot)
+    idx
+}
+
+; wildcard 條件 = IntegerLiteral{value: 1}（無 raw，故不印 raw）
+; t: 輸入
+; idx: 索引
+ps-mk-true = (t ast) (idx i64) {
+    idx = ast.add(t, asp.K-INTEGER-LITERAL)
+    ast.set-slot(t, idx, 0, ast.put-str(t, '1'))
+    ast.set-slot(t, idx, 1, ast.put-str(t, ''))
+    idx
+}
+
+; InfixExpression{==}[l, r]（l/r 必須已完整建成）
+; t: 輸入
+; l: 數值
+; r: 數值
+; idx: 索引
+ps-mk-eq-node = (t ast, l i64, r i64) (idx i64) {
+    idx = ast.add(t, asp.K-INFIX-EXPRESSION)
+    ast.set-slot(t, idx, 0, ast.put-str(t, '=='))
+    ast.kid-add(t, idx, l)
+    ast.kid-add(t, idx, r)
+    idx
+}
+
+; 元素型別推斷（Go inferIndexElemType → containerElemType），供 to-vec 接收者型別查詢共用。
+;   與 ps-idx-elem-of 的差異：额外处理 str/txt → char（D6 2026-10-13）。
+;   此函式不用於 ps-parse-let 的型別登记（Go stmt.go 不映射）。
+; ty: 字串
+; r: 結果字串
+ps-idx-elem-d = (ty str) (r str) {
+    r = ''
+    ty == 'str' -> {
+        r = 'char'
+        return
+    }
+    ty == 'txt' -> {
+        r = 'char'
+        return
+    }
+    r = ps-idx-elem-of(ty)
+}
+
+; to-vec 接收者型別 → 元素型別（Go toVecElemType 尾步：
+;   containerElemType(TrimPrefix(recv-type, "?"))）。先剝 `?` 前綴再走
+;   ps-idx-elem-d（str/txt→char + []X/[N]X，同 containerElemType 口徑）。
+;   ⚠️ 全程以 ty【參數】為 .byte() 接收者（ps.no 巨型模組 str.byte 陷阱）。
+; ty: 字串
+; r: 結果字串
+ps-tv-recv-elem = (ty str) (r str) {
+    r = ''
+    n = ty.len-bytes()
+    n > 0 -> {
+        c0 = ty.byte(0) ?? 0
+        c0 == 63 -> {
+
+            ; `?X` → 剝前綴後取元素
+            part = ty.slice-bytes(1, n).to-str() ?? ''
+            r = ps-idx-elem-d(part)
+            return
+        }
+    }
+    r = ps-idx-elem-d(ty)
+}
+
+; `a` / `a.field` 接收者表達式最左識別符名（Go dotReceiverName）。
+; t: 輸入
+; node: 數值
+; nm: 結果字串
+ps-dot-recv-name = (t ast, node i64) (nm str) {
+    nm = ''
+    node > 0 -> {
+        nk = ast.kind-at(t, node)
+        nk == asp.K-IDENTIFIER -> {
+            ndi = ast.nd-at(t, node)
+            nm = ast.str-at(t, ndi.s0)
+        }
+        nk == asp.K-DOT-EXPRESSION -> {
+            ndd = ast.nd-at(t, node)
+            nrc = ast.kid-at(t, ndd.kid0)
+            nm = ps-dot-recv-name(t, nrc)
+        }
+    }
+}
+
+; `X.to-vec()` / `X.to-vec` RHS → 容器元素型別（Go toVecElemType，
+;   lowering.go:811-840）。非 to-vec 形 / 接收者型別未知 ⇒ ''。鏈式
+;   （bv=b.to-vec(); cv=bv.to-vec()）靠 ps-var-type 查到先前 to-vec 登記的
+;   `[]elem`，再取其元素。
+; t: 輸入
+; p: 輸入
+; val: 值
+; r: 結果字串
+ps-to-vec-elem = (t ast, p psst, val i64) (r str) {
+    r = ''
+    prop = ''
+    recv-node = 0
+    val > 0 -> {
+        tk = ast.kind-at(t, val)
+        tk == asp.K-CALL-EXPRESSION -> {
+            tvd = ast.nd-at(t, val)
+            tfc = ast.kid-at(t, tvd.kid0)
+            tfc > 0 && ast.kind-at(t, tfc) == asp.K-DOT-EXPRESSION -> {
+                tfd = ast.nd-at(t, tfc)
+                prop = ast.str-at(t, tfd.s0)
+                recv-node = ast.kid-at(t, tfd.kid0)
+            }
+        }
+        tk == asp.K-DOT-EXPRESSION -> {
+            tvd2 = ast.nd-at(t, val)
+            prop = ast.str-at(t, tvd2.s0)
+            recv-node = ast.kid-at(t, tvd2.kid0)
+        }
+    }
+    prop == 'to-vec' -> {
+        rn = ps-dot-recv-name(t, recv-node)
+        rn != '' -> {
+            recv-ty = ps-var-type(p, rn)
+            recv-ty != '' -> r = ps-tv-recv-elem(recv-ty)
+        }
+    }
+}

@@ -343,11 +343,7 @@ parse-frames = (buf []byte, pos i64, end i64) (frames [32]frame, count i64) {
         }
 
         #{overflow=wrap}
-        r-pos = r-pos + frames[count].length: {
-            ok -> it
-
-            ->
-        }
+        r-pos = r-pos + frames[count].length ?? 0
 
         {
 

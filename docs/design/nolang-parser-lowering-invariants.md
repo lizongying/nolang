@@ -986,3 +986,22 @@ HINT 級（`--strict` 亦不升級為 error），`no vet` / `no build` 走 lower
 使用者可見診斷不受影響。故記入 `sugarDriftAllowlist`。S1 要補的是讓 checker
 認得 `?= <float infix>` 這個形狀本身已檢查，不是在 lowered 側取消 `?f64` 標註
 （那會重新引入 6e-323 缺陷）。
+
+### 14.3 `??` / `?` 合併運算子的 sugar 形態可見性（2026-12-30）
+
+`CoalesceExpression`（`??` / `?`）由解析器產生，生產路徑（`no build` / `no vet`）的
+lowering 會在檢查前把它展開成核心 AST，所以 checker 過去完全不需要認識它；
+`SkipLowering` 形態（`no fmt` / LSP 的輕量 lint / checker census）則會直接看到這個節點。
+v0.4.92 把大量 option match 骨架改寫成 `??` 後，這就表現為三類糖形態漂移：
+
+| trace | 症狀 | 修法 |
+| --- | --- | --- |
+| `15w45dqk` | `inferExprType` 落入 default `i64`，`res = arr[i] ?? '-'` 等 28 條誤報「cannot assign i64 value to str/f64/bool/u8」 | 補 `case *parser.CoalesceExpression`：取左側型別（若為 `?T` 則去 option）否則退右側兜底型別 |
+| `6kryrbsq` | `markReferencesInExpr` 不走 CoalesceExpression 的 Left/Right，頂層變數若只在兜底式裡出現就被誤報 unused（13 條） | 補 `case *parser.CoalesceExpression` 遞迴走兩側 |
+| `0cccc2ei` | `exprHasIntOverflow` 不走 CoalesceExpression，迴圈體內 `dp[ai * cols + aj] ?? 0` 的算術漏登 relevant，`#{overflow=wrap}` 在糖形態被誤判無效（`tests/diff-debug.no` 多報 2 條） | 補 `case *parser.CoalesceExpression` 遞迴判定兩側 |
+
+補完後這三個 trace 的糖形態誤報都消失。仍有一條 `0cccc2ei` 方向相反（糖形態不報、
+lowered 仍報 `tests/diff-debug.no` 的行注解）：lowering 把 `v = dp[...] ?? 0` 拆成數條
+合成 let，行注解留在外層不相關的 let 上，真正含算術的 `__co_N` let 沒帶注解，屬 lowered
+側的註解傳遞缺口（發布路徑只多一條 WARNING），在 `sugarDriftAllowlist` 中登記。
+

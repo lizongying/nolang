@@ -84,11 +84,7 @@ set.add = (val t) (self, new-size i64) {
         ; `sz + 1` 是 ?i64：必須顯式解包才能寫回 plain 欄位。
         ; 溢位時維持原值（容量計數器不可能真的達到 i64 上限）。
         #{overflow=wrap}
-        .size = sz + 1: {
-            ok -> it
-
-            -> sz
-        }
+        .size = sz + 1 ?? sz
     }: {
         err -> _
 
@@ -125,11 +121,7 @@ set.remove = (val t) (self, new-size i64) {
 
     ; 將最後一個元素移到被移除位置
     #{overflow=wrap}
-    last = sz - 1: {
-        ok -> it
-
-        -> sz
-    }
+    last = sz - 1 ?? sz
     {
         .data[idx] ?= .data[last]
         .size = last

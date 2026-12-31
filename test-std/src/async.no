@@ -23,12 +23,7 @@ ac-worker = (n i64) (r i64) {
 
     #{overflow=wrap}
     {
-        r-opt = n * 2
-        r-opt: {
-            ok -> r = it
-
-            ->
-        }
+        r = n * 2 ?? r
     }
 }
 
@@ -81,14 +76,8 @@ t-no-cancel = () {
 ; 註：這裡的加法都走 add()——整數算術在 Nolang 一律回傳 ?i64（溢出是錯誤），
 ;     直接 `x = x + 1` 會報 15w45dqk，必須顯式解包。測試值都很小，失敗分支取 0。
 add = (a i64, b i64) (r i64) {
-    s = a + b
-    r = s: {
-        ok -> it
-
-        -> 0
-    }
+    r = a + b ?? 0
 }
-
 nested-add = (n i64, k i64) (r i64) {
     r = add(n, k)
 }

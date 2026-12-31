@@ -115,13 +115,8 @@ _rsa-bn-add = (a []i64, an i64, b []i64, bn i64) (c []i64, cn i64) {
                 }
 
                 #{overflow=wrap}
-                sum = sum + a-i: {
-                    ok -> it
-
-                    -> 0
-                }
+                sum = sum + a-i ?? 0
             }
-
             i < bn -> {
                 b-i = b[i]: {
                     ok -> it
@@ -130,11 +125,7 @@ _rsa-bn-add = (a []i64, an i64, b []i64, bn i64) (c []i64, cn i64) {
                 }
 
                 #{overflow=wrap}
-                sum = sum + b-i: {
-                    ok -> it
-
-                    -> 0
-                }
+                sum = sum + b-i ?? 0
             }
         }
 
@@ -298,11 +289,7 @@ _rsa-bn-mul = (a []i64, an i64, b []i64, bn i64) (c []i64, cn i64) {
     ; 計算實際長度（使用局部變數避免輸出參數 aliasing 問題）
     ; D1：`+` 的結果恆為 `?i64`，此處要的是回繞的普通整數 → 以兩段式 match 解包。
     #{overflow=wrap}
-    local-cn = an + bn: {
-        ok -> it
-
-        -> 0
-    }
+    local-cn = an + bn ?? 0
     keep-trimming = true
     (keep-trimming) {
         keep-trimming -> {
@@ -534,11 +521,7 @@ _rsa-bn-div-mod = (a []i64, an i64, b []i64, bn i64) (q []i64, qn i64, r []i64, 
 
     ; 計算 a 的最高有效位元數
     #{overflow=wrap}
-    top = a[an - 1]: {
-        ok -> it
-
-        -> 0
-    }
+    top = a[an - 1] ?? 0
     lead = 0
     tmp = top
     (tmp != 0) {
@@ -812,11 +795,7 @@ rsa-modpow = (base []i64, bn i64, exp []i64, en i64, modulus []i64, mn i64) (res
 
     ; 計算 exp 的位元數
     #{overflow=wrap}
-    top = exp[en - 1]: {
-        ok -> it
-
-        -> 0
-    }
+    top = exp[en - 1] ?? 0
     lead = 0
     tmp = top
     (tmp != 0) {
@@ -980,24 +959,18 @@ _limbs-to-bytes = (v []i64) (out []byte) {
         ;（wrap 語意下 err 臂不可達）。
         #{overflow=wrap}
         v-k != 0 -> {
-            top-v = k + 1
-            top = top-v ?? top
+            top = k + 1 ?? top
         }
     }
 
     ; 最高 limb 的有效位元組數 hb（不含前導零位元組；hi==0 時保留 1）
     #{overflow=wrap}
-    hi = v[top - 1]: {
-        ok -> it
-
-        -> 0
-    }
+    hi = v[top - 1] ?? 0
     hb = 1
     j <- [0..4): {
         ; D1：j 是迴圈迭代變數，`j + 1` 恒為 ?i64；兩段式解包。
         ((hi >> (j * 8)) & 255) != 0 -> {
-            hb-v = j + 1
-            hb = hb-v ?? hb
+            hb = j + 1 ?? hb
         }
     }
     total = (top - 1) * 4 + hb

@@ -1,4 +1,3 @@
 f3 = (s str) (r i64) {
-    x = s.byte(0)
-    r = x ?? 0
+    r = s.byte(0) ?? 0
 }

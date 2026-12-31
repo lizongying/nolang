@@ -876,18 +876,15 @@ env-proxy-url = (scheme str) (raw str) {
 ; 私有算術助手：迴圈內累加器一律過函式邊界，避免 option 算術寫回被靜默丟棄
 ; [px-add](#proxy.px-add)
 _px-add = (a i64, b i64) (out i64) {
-    s = a + b
-    out = s ?? a
+    out = a + b ?? a
 }
 
 _px-sub = (a i64, b i64) (out i64) {
-    s = a - b
-    out = s ?? a
+    out = a - b ?? a
 }
 
 _px-mul = (a i64, b i64) (out i64) {
-    s = a * b
-    out = s ?? a
+    out = a * b ?? a
 }
 
 ; 解析非負十進位整數
@@ -1003,11 +1000,7 @@ parse-env-proxy = (raw str) (cfg ?config) {
         }
 
         low.starts-with('https://') -> {
-            s = s.slice(8, s.len-bytes()): {
-                ok -> it
-
-                -> s
-            }
+            s = s.slice(8, s.len-bytes()) ?? s
         }
 
         low.starts-with('socks5://') -> return
@@ -1132,18 +1125,10 @@ no-proxy-entry-match = (host str, port i64, entry str) (yes bool) {
         e = e.slice(7, e.len-bytes()) ?? e
     }
     e.starts-with('https://') -> {
-        e = e.slice(8, e.len-bytes()): {
-            ok -> it
-
-            -> e
-        }
+        e = e.slice(8, e.len-bytes()) ?? e
     }
     e.ends-with('/') -> {
-        e = e.slice(0, e.len-bytes() - 1): {
-            ok -> it
-
-            -> e
-        }
+        e = e.slice(0, e.len-bytes() - 1) ?? e
     }
     slash = e.index('/')
     slash >= 0 -> {

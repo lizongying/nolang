@@ -97,8 +97,7 @@ client: {
                     {
 
                         #{overflow=wrap}
-                        count-opt = count + 1
-                        count = count-opt ?? count
+                        count = count + 1 ?? count
                     }
                     count >= 3 -> break
                 }

@@ -1,0 +1,742 @@
+; ps-match — Nolang 语法分析器：match 形状扫描辅助
+;
+; 从 ps.no 拆出的 match/bare-match 扫描与匹配臂形状判定辅助。
+; 只依赖 ps-base；由 ps.no 调用。
+
+# compiler/src/ps-base
+# compiler/src/ix
+# compiler/src/tok
+
+; ================= 陳述位 `{ … }`：裸 match desugar + 普通區塊陳述（s48） =================
+; 對應 Go parseStatement LBRACE 臂（stmt.go:402–531）與 buildBareMatchDesugar
+; （lowering.go:1727）：所有臂非 wildcard 且 >1 ⇒ 包一層 IfExpression{IntegerLiteral 1,
+; Block{各臂 if(無 else) 為兄弟}}；否則由末臂往回組 elif 鏈（尾 wildcard ⇒ If{1,body}，
+; 普通臂 else = 非內聯 Block{ExpressionStatement{後續鏈}}）。
+; 保守退讓（回 0 交呼叫端還原）：臂首 `#{...}` 前置註解、`ok->` isDotVal 綁定、
+; wildcard 出現在鏈中間（Go 要 mutation 已建節點的 else，s48 不支持）。
+
+; 從 from 起第一個非 trivia（NEWLINE/COMMENT）的 token 下標；越界回 p.tok-n。
+; p: 輸入
+; from: 數值
+; i: 索引
+ps-scan-nont = (p psst, from i64) (i i64) {
+    i = from
+
+    (i < p.tok-n && (ps-base.ps-tok-typ(p, i) == tok.NEWLINE || ps-base.ps-tok-typ(p, i) == tok.COMMENT)) {
+        i = ix.inc(i)
+    }
+    i
+}
+
+; 從當前 token 往後、同一 logical 行內（NEWLINE/;/RBRACE/EOF 即停）
+;   是否出現深度 0 的 `->`。鏡像 Go scanForArrowAtDepth0（match.go:607：只跟 ( ) [ ]，
+;   RBRACE 屬停止集）。
+; p: 輸入
+; yes: 是否成立
+ps-arrow-scan0 = (p psst) (yes i64) {
+    yes = 0
+    depth = 0
+    done = false
+
+    #{overflow=wrap}
+    i = p.pos + 1
+    (done == false && i < p.tok-n) {
+        tt = ps-base.ps-tok-typ(p, i)
+        tt == tok.NEWLINE || tt == tok.SEMICOLON || tt == tok.RBRACE || tt == tok.EOF -> done = true
+        tt == tok.LPAREN || tt == tok.LBRACKET -> {
+            depth = ix.inc(depth)
+        }
+        tt == tok.RPAREN || tt == tok.RBRACKET -> {
+            depth = ix.dec(depth)
+            depth < 0 -> done = true
+        }
+        tt == tok.RARROW && depth == 0 -> {
+            yes = 1
+            done = true
+        }
+        done == false -> {
+            i = ix.inc(i)
+        }
+    }
+    yes
+}
+
+; 從 from 起在同一首陳述內前視深度 0 的 `->`（鏡像 Go parser.go:912-942）。
+;   NEWLINE/EOF/RPAREN/RBRACKET/RBRACE 於深度 0 → 無臂（回 0）；深度 0 `->` → 臂（回 1）。
+;   服務 `IDENT .` 開頭首臂：`it.v = 99`（無 `->`）⇒ 0；`obj.m() -> ...`⇒ 1。上限 40 token。
+; p: 輸入
+; from: 數值
+; yes: 是否成立
+ps-arrow-scan-line = (p psst, from i64) (yes i64) {
+    yes = 0
+    depth = 0
+    done = false
+    i = from
+    stop = from + 40
+    (done == false && i < p.tok-n && i < stop) {
+        tt = ps-base.ps-tok-typ(p, i)
+        tt == tok.EOF || tt == tok.NEWLINE -> depth == 0 -> done = true
+        tt == tok.LPAREN || tt == tok.LBRACE || tt == tok.LBRACKET -> {
+            depth = ix.inc(depth)
+        }
+        tt == tok.RPAREN || tt == tok.RBRACKET || tt == tok.RBRACE -> {
+            depth == 0 -> done = true
+            depth > 0 -> {
+                depth = ix.dec(depth)
+            }
+        }
+        tt == tok.RARROW -> depth == 0 -> {
+            yes = 1
+            done = true
+        }
+        done == false -> {
+            i = ix.inc(i)
+        }
+    }
+    yes
+}
+
+; 目前 token（呼叫前已跳 trivia）是否新臂開頭。鏡像 Go isArmStart
+;   （match.go:563）：INT/_/:/-> 直接；IDENT 後 :/-> 或 LOR+{err,nil,ok} 或比較運算子後
+;   同行探 `->`；NIL 後 :/->/LOR；NOT/?/. 後緊接 ->。
+; p: 輸入
+; yes: 是否成立
+ps-is-arm-start = (p psst) (yes i64) {
+    yes = 0
+    t0 = ps-base.ps-cur-typ(p)
+    t1 = ps-base.ps-peek-at(p, 1)
+    t0 == tok.INT || t0 == tok.UNDERSCORE || t0 == tok.COLON || t0 == tok.RARROW -> yes = 1
+    t0 == tok.IDENT && (t1 == tok.COLON || t1 == tok.RARROW) -> yes = 1
+    tk0 = ps-base.ps-peek-token(p)
+    t0 == tok.IDENT && t1 == tok.LOR && (tk0.lit == 'err' || tk0.lit == 'nil' || tk0.lit == 'ok') -> yes = 1
+    t0 == tok.IDENT && (t1 == tok.EQUALS || t1 == tok.NOT-EQUALS || t1 == tok.LESS || t1 == tok.GREATER || t1 == tok.LESS-EQUALS || t1 == tok.GREATER-EQUALS || t1 == tok.LAND || t1 == tok.LOR) -> yes = ps-arrow-scan0(p)
+    t0 == tok.NIL && (t1 == tok.COLON || t1 == tok.RARROW || t1 == tok.LOR) -> yes = 1
+    (t0 == tok.NOT || t0 == tok.QUESTION || t0 == tok.DOT) && t1 == tok.RARROW -> yes = 1
+    yes
+}
+
+; 鏡像 Go isOptionPatternStart（match.go:29543）——option 型樣臂首
+;   （`->` / `nil ->` / `ok ->` / `err ->` / `!->` / `?->` / `.->`）。用於 NEWLINE 臂體
+;   的收束判據與 inline 形空臂體偵測（expr.go:1251-1376：body 位見 option 型樣 ⇒
+;   本臂空體 fallthrough）。⚠️ Go 中此判據【不受】checkArmStart 閘控（wildcard 臂
+;   亦須停在 option 型樣前）。
+; p: 輸入
+; yes: 是否成立
+ps-is-opt-pat-start = (p psst) (yes i64) {
+    yes = 0
+    t0 = ps-base.ps-cur-typ(p)
+    t1 = ps-base.ps-peek-at(p, 1)
+    t0 == tok.RARROW -> yes = 1
+    t0 == tok.NIL && t1 == tok.RARROW -> yes = 1
+    tk0 = ps-base.ps-peek-token(p)
+    t0 == tok.IDENT && t1 == tok.RARROW && (tk0.lit == 'err' || tk0.lit == 'nil' || tk0.lit == 'ok') -> yes = 1
+    t0 == tok.NOT && t1 == tok.RARROW -> yes = 1
+    t0 == tok.QUESTION && t1 == tok.RARROW -> yes = 1
+    t0 == tok.DOT && t1 == tok.RARROW -> yes = 1
+    yes
+}
+
+; 行首 `->`（p.pos 即 RARROW）是否為「臂分隔符」而非 wildcard 本身。
+;   鏡像 Go leadingArrowIsSeparator（match.go:530）：往後遇 NEWLINE/;/EOF ⇒ 非分隔符
+;   （=wildcard 本體開頭）；深度 0 再見 `->` ⇒ 是分隔符（`-> cond -> body` 形）。
+; p: 輸入
+; yes: 是否成立
+ps-la-sep = (p psst) (yes i64) {
+    yes = 0
+    depth = 0
+    done = false
+
+    #{overflow=wrap}
+    i = p.pos + 1
+    (done == false && i < p.tok-n) {
+        tt = ps-base.ps-tok-typ(p, i)
+        tt == tok.NEWLINE || tt == tok.SEMICOLON || tt == tok.EOF -> done = true
+        tt == tok.LPAREN || tt == tok.LBRACKET || tt == tok.LBRACE -> {
+            depth = ix.inc(depth)
+        }
+        tt == tok.RPAREN || tt == tok.RBRACKET || tt == tok.RBRACE -> {
+            depth = ix.dec(depth)
+            depth < 0 -> done = true
+        }
+        tt == tok.RARROW && depth == 0 -> {
+            yes = 1
+            done = true
+        }
+        done == false -> {
+            i = ix.inc(i)
+        }
+    }
+    yes
+}
+
+; 粗探【p.pos 為 LBRACE】的區塊是否裸 match（含深度 0 `->` 才嘗試）。
+;   鏡像 Go classifyBlockAtCurrent(blockMatch) + stmt.go:418 例外：`{ name: { … } }`
+;   （首非 trivia 為 IDENT 且第二/三非 trivia 依序 COLON、LBRACE）強制走普通區塊。
+; p: 輸入
+; yes: 是否成立
+ps-bm-scan = (p psst) (yes i64) {
+    yes = 0
+
+    ps-base.ps-tok-typ(p, p.pos) == tok.LBRACE -> {
+
+        #{overflow=wrap}
+        i = ps-scan-nont(p, p.pos + 1)
+
+        #{overflow=wrap}
+        j = ps-scan-nont(p, i + 1)
+
+        #{overflow=wrap}
+        k = ps-scan-nont(p, j + 1)
+
+        ; s168：tok1（`{` 後第一個非 trivia token）為內建字面量型別 ⇒ 直接
+        ;   blockMatch——鏡像 Go classifyBlockAtCurrent（parser.go:834-835）：
+        ;   INT／FLOAT／STRING／CHAR／REGEX／TRUE／FALSE 皆回 blockMatch，**與是否
+        ;   出現箭頭無關**。舊片只靠同行 depth-0 箭頭掃描 ⇒ `({ 1)`（z1）這類
+        ;   literal 起首但缺 `->` 的殘缺形被當成非 match，grouped 臂在 INT 位
+        ;   誤報 5qjs01mp＋3ei0a0o0；Go 則走 parseBareMatchExpr 解到 `)` 回 nil
+        ;   ⇒ 外層 GroupedExpression{nil} 零診斷。
+        lit-t = ps-base.ps-tok-typ(p, i)
+        i < p.tok-n && (lit-t == tok.INT || lit-t == tok.FLOAT || lit-t == tok.STRING || lit-t == tok.CHAR || lit-t == tok.REGEX || lit-t == tok.TRUE || lit-t == tok.FALSE) -> yes = 1
+
+        excl = false
+        lbl = false
+        (i < p.tok-n && j < p.tok-n && k < p.tok-n) -> {
+            i-i-d = ps-base.ps-tok-typ(p, i) == tok.IDENT
+
+            j-c-l = ps-base.ps-tok-typ(p, j) == tok.COLON
+
+            k-l-b = ps-base.ps-tok-typ(p, k) == tok.LBRACE
+
+            k-i-d = ps-base.ps-tok-typ(p, k) == tok.IDENT
+
+            j-a-s = ps-base.ps-tok-typ(p, j) == tok.ASSIGN
+
+            j-c-m = ps-base.ps-tok-typ(p, j) == tok.COMMA
+
+            ; s7 續 H2：`IDENT : IDENT {`（巢狀結構值 name: Type{…}）⇒ blockStruct（excl）
+            (i-i-d == true && j-c-l == true && k-i-d == true) -> {
+                k4 = ps-scan-nont(p, k + 1)
+
+                k4 < p.tok-n && ps-base.ps-tok-typ(p, k4) == tok.LBRACE -> excl = true
+            }
+
+            ; s7 續 H2：`IDENT : {`（labelled block/match）⇒ Go classifyBlockAtCurrent
+            ;   「name : { 刻意不覆蓋——該形是 labelled block/match」落到 blockMatch。
+            ;   ⚠️ 舊缺陷：此形被 excl 誤擋 ⇒ scan=0 ⇒ 明示臂體誤標 blockBody
+            ;   （err-binding.no `err(m) -> { b: { … } … }`）。注意其內層 `->` 全在
+            ;   括號 depth>0，箭頭掃描摸不到 ⇒ 必須顯式判定、不可只靠掃描。
+            (i-i-d == true && j-c-l == true && k-l-b == true) -> lbl = true
+
+            ; s7 續 H3：`IDENT =` 起頭（賦值陳述塊）⇒ Go tok2==ASSIGN 回 blockEnum
+            ;   （classifyBlockAtCurrent 呼叫點只比 blockMatch ⇒ 視為非 match、走
+            ;   普通塊 IsBlockBody=true）。箭頭掃描會被後續獨立 if 的 `->` 誤觸
+            ;   （std-byte-indexing.no / server.no 等 10 檔回歸根因）。
+            ;   `IDENT ,`（多重指派 `a, b = …` 起頭）同理——Go tok2==COMMA 回
+            ;   blockEnum（json-parse-option.no / std-byte-indexing.no 5d 臂）。
+            (i-i-d == true && j-a-s == true) -> excl = true
+            (i-i-d == true && j-c-m == true) -> excl = true
+        }
+        lbl -> yes = 1
+
+        excl == false && ! lbl && i < p.tok-n -> {
+            depth = 0
+            done = false
+            m = i
+            (done == false && m < p.tok-n) {
+                tt = ps-base.ps-tok-typ(p, m)
+
+                ; s7 續 H4：箭頭掃描【同行】內止步（NEWLINE/SEMICOLON 即停）——鏡像
+                ;   Go scanForArrowAtDepth0（match.go:25486 同停止集）與 isArmStart
+                ;   的 arm 型樣同行口徑。舊缺陷：跨行掃描被【後續陳述】的獨立 if `->`
+                ;   誤觸 ⇒ `it.set-str(…)` / `a = …` 等語句起頭塊被判 blockMatch
+                ;   （json-get-clone.no / std-byte-indexing.no 5d 臂）。
+                tt == tok.NEWLINE || tt == tok.SEMICOLON -> done = true
+                tt == tok.EOF -> done = true
+                tt == tok.RBRACE && depth == 0 -> done = true
+                tt == tok.RARROW && depth == 0 -> {
+                    yes = 1
+                    done = true
+                }
+                tt == tok.LBRACE || tt == tok.LBRACKET || tt == tok.LPAREN -> {
+                    depth = ix.inc(depth)
+                }
+                tt == tok.RBRACE && depth > 0 -> {
+                    depth = ix.dec(depth)
+                }
+                tt == tok.RBRACKET || tt == tok.RPAREN -> {
+                    depth = ix.dec(depth)
+                }
+                done == false -> {
+                    m = ix.inc(m)
+                }
+            }
+        }
+    }
+    yes
+}
+
+; s150：直接雙層 `{ {` 前視（鏡像 Go parseBareMatchExpr 的 directDouble 啟發式，
+;   match.go:454-466）：arm body 的 `{` 後首個實質 token 是 LBRACE 且中間無 COMMENT
+;   ⇒ 內層那對大括號是**獨立的 if 組**，不是可省略的敘述區塊。
+; p: 輸入
+; yes: 是否成立
+ps-direct-double = (p psst) (yes i64) {
+    yes = 0
+    i = p.pos
+    done = false
+
+    ; s156：Go 的 p.look 會【完全跳過】COMMENT（buffer.go:49-63 的 continue 不計數），
+    ;   故 match.go:454-466 的 seenComment 分支在 token 流上是死碼——註釋（含同行
+    ;   `-> {; 確保` 與獨立一行）不影響直接雙層判定。舊碼把 COMMENT 并入 seen-cmt
+    ;   而禁用包裝，使 arm body 內層裸 match 少一層人工 BlockStatement（net/url 49 行
+    ;   Residual 主因）。此處鏡像「註解視為不存在」。
+    (done == false && i < p.tok-n) {
+        tt = ps-base.ps-tok-typ(p, i)
+        tt == tok.NEWLINE -> i = ix.inc(i)
+        tt == tok.COMMENT -> i = ix.inc(i); 同 NEWLINE：純跳過
+        tt != tok.NEWLINE && tt != tok.COMMENT -> done = true
+    }
+    done && i < p.tok-n && ps-base.ps-tok-typ(p, i) == tok.LBRACE -> yes = 1
+    yes
+}
+
+; 【臂體大括號】閘——Go expr.go:1253 `classifyBlockAtCurrent() != blockMatch`
+;   的鏡像判定。與 ps-bm-scan（stmt 級啟發式）的差異：Go 臂體級嚴格用【形狀分類】，
+;   「有 depth-0 箭頭」≠blockMatch。補三條箭頭掃描會誤觸的非 match 形（皆 blockUnknown/blockIface）：
+;     · DOT IDENT LPAREN（`.m(…) ->` 方法呼叫陳述，parser.go:791-793）
+;     · DOT IDENT ASSIGN（`.f = v` 欄位賦值陳述，:788-790）
+;     · IDENT LPAREN（`f(x) ->` 呼叫陳述，:828-832 blockIface）
+;   s7 續 I：str/txt `to-bool` 的 `.byte(0) == … -> {…}` 臂體被誤收單臂 match
+;   （SurfaceMatch{arms:1} 反向多臂）即此三形。
+; p: 輸入
+; yes: 是否成立
+ps-arm-blk-match = (p psst) (yes i64) {
+    yes = 0
+
+    ; 首 token 直接判 blockMatch（对齐 Go classifyBlockAtCurrent 的 tok1 switch：
+    ;   UNDERSCORE/RARROW/COLON/LPAREN/NOT/字面量 一律 blockMatch，与是否有 -> 无关）。
+    ;   缺此格时 `{ _ = 2 }` 这类臂体被当普通块（blockBody:true / 无 inline）。
+    i1 = ps-scan-nont(p, p.pos + 1)
+    i1 < p.tok-n -> {
+        t01 = ps-base.ps-tok-typ(p, i1)
+        t01 == tok.UNDERSCORE || t01 == tok.RARROW || t01 == tok.COLON || t01 == tok.LPAREN || t01 == tok.NOT -> yes = 1
+        t01 == tok.INT || t01 == tok.FLOAT || t01 == tok.STRING || t01 == tok.CHAR || t01 == tok.REGEX || t01 == tok.TRUE || t01 == tok.FALSE -> yes = 1
+    }
+    yes == 0 && ps-bm-scan(p) == 1 -> {
+        i = ps-scan-nont(p, p.pos + 1)
+        excl = 0
+        i < p.tok-n -> {
+            t0 = ps-base.ps-tok-typ(p, i)
+            t1 = tok.EOF
+            t2 = tok.EOF
+            i + 1 < p.tok-n -> {
+                t1 = ps-base.ps-tok-typ(p, i + 1)
+            }
+            i + 2 < p.tok-n -> {
+                t2 = ps-base.ps-tok-typ(p, i + 2)
+            }
+
+            ; s155：DOT 起首臂體——鏡像 Go classifyBlockAtCurrent（parser.go:834-879）：
+            ;   `.f =` 賦值 ⇒ 普通區塊；`.m(` 呼叫 ⇒ 自 LPAREN 起平衡掃描 38 token，
+            ;   其間出現 depth-0 `->` 才是 match 臂；RPAREN/RBRACE/NEWLINE/EOF 先觸則排除。
+            ;   ⚠️ 舊版對任何 `.ident(` 一律排除 ⇒ `.byte(0) == 116 -> {…}` 被當普通區塊，
+            ;   內層退化成 standalone-if（str.to-bool 的 SurfaceMatch↔IfExpression 落差）。
+            t0 == tok.DOT && t1 == tok.IDENT -> {
+                t2 == tok.ASSIGN -> excl = 1
+                t2 == tok.LPAREN -> {
+                    depth = 0
+                    m = i + 2
+                    stop = false
+                    (m < p.tok-n && m < i + 40 && ! stop) {
+                        tt = ps-base.ps-tok-typ(p, m)
+                        {
+                            tt == tok.LPAREN || tt == tok.LBRACE || tt == tok.LBRACKET -> depth = ix.inc(depth)
+
+                            tt == tok.RPAREN || tt == tok.RBRACKET -> {
+                                depth == 0 -> {
+                                    excl = 1
+                                    stop = true
+                                }
+
+                                depth > 0 -> depth = ix.dec(depth)
+                            }
+
+                            tt == tok.RBRACE -> {
+                                depth == 0 -> {
+                                    excl = 1
+                                    stop = true
+                                }
+                            }
+
+                            tt == tok.RARROW && depth == 0 -> {
+                                excl = 0
+                                stop = true
+                            }
+
+                            tt == tok.NEWLINE || tt == tok.EOF -> {
+                                depth == 0 -> {
+                                    excl = 1
+                                    stop = true
+                                }
+                            }
+                        }
+                        m = ix.inc(m)
+                    }
+                    stop == false -> excl = 1
+                }
+            }
+            t0 == tok.IDENT && t1 == tok.LPAREN -> excl = 1
+        }
+        excl == 0 -> yes = 1
+    }
+    yes
+}
+
+; s61：ps-bm-block-shape：明示臂 `{ }` 體的分類前視（p.pos 已消費 LBRACE，於首個非 trivia token）。
+;   鏡像 Go classifyBlockAtCurrent（parser.go:704-945）：回 1==blockMatch ⇔ Go 走「inline 語句形」
+;   （expr.go:1263-1310：stmt 提取進臂體區塊且 IsInline=true）或 NEWLINE 臂體形（同標 inline）
+;   ⇒ dump `inline: true`；回 0 ⇒ parseBlockStatement 普通路（inline:false）。
+;   精確判据（r11/r12/r13 探针实测钉死）：`IDENT :` 開頭属 tok2==COLON 的**其他**子形（非字面值後
+;   NEWLINE/}/, 等）⇒ blockStruct(0)——`b:`+換行、`b: {`、`b: ident(\n` 皆 0；`IDENT NEWLINE` 亦 0（結構欄形）。
+;   其余首臂形（`_`/`->`/`:`/字面值/`!`/IDENT 後 `->`/比較運算子+本行深度 0 有 `->`）⇒ 1。
+;   ⚠️ 只服務明示臂體；语句级裸 `{` 仍用 ps-bm-scan（s48 保守形，不動）。
+; s159：補齊 classifyBlockAtCurrent 的兩個缺口——(1) IDENT/NIL 後接 IDENT/NIL：
+;   Go parser.go:1098-1130，型別匹配綁定臂 `v T ->` ⇒ blockMatch，結構欄／列舉形 ⇒ 0；
+;   (2) 其餘 tok2（算術／位元運算子、LBRACKET）：Go parser.go default（:1131-1168）
+;   由 depth-0 `->` 前視決定（例：`{ i + 2 < n && … -> … }`，src/std/toml.no）。
+;   此函式同時是 ps-preserve-wrap-stmt 的閘門（Go stmt.go:2645 要求 blockMatch）。
+; p: 輸入
+; yes: 是否成立
+ps-bm-block-shape = (p psst) (yes i64) {
+    yes = 0
+    i = ps-scan-nont(p, p.pos + 1)
+    i >= p.tok-n -> return
+
+    t1 = ps-base.ps-tok-typ(p, i)
+    t1 == tok.EOF || t1 == tok.RBRACE -> return
+
+    ; 首臂直接形（Go tok1 switch：COLON 屬 blockMatch；RBRACE 於非 CTX_MATCH_COND ⇒ blockStruct）
+    {
+        t1 == tok.UNDERSCORE || t1 == tok.RARROW || t1 == tok.COLON || t1 == tok.LPAREN || t1 == tok.NOT -> yes = 1
+
+        t1 == tok.INT || t1 == tok.FLOAT || t1 == tok.STRING || t1 == tok.CHAR || t1 == tok.REGEX || t1 == tok.TRUE || t1 == tok.FALSE -> yes = 1
+    }
+    t1 == tok.DOT -> {
+        t2 = ps-base.ps-tok-typ(p, i + 1)
+        t3 = tok.EOF
+        i + 2 < p.tok-n -> {
+            t3 = ps-base.ps-tok-typ(p, i + 2)
+        }
+
+        ; `.field ->` 臂形；`.x = ` 賦值、`.m(` 呼叫 ⇒ 普通區塊（Go parser.go:739-760）
+        t2 != tok.IDENT || (t3 != tok.ASSIGN && t3 != tok.LPAREN) -> yes = 1
+    }
+    t1 == tok.IDENT || t1 == tok.NIL || t1 == tok.IN -> {
+        t2 = ps-base.ps-tok-typ(p, i + 1)
+        t3 = tok.EOF
+        t4 = tok.EOF
+        t5 = tok.EOF
+        t6 = tok.EOF
+        i + 2 < p.tok-n -> {
+            t3 = ps-base.ps-tok-typ(p, i + 2)
+        }
+        i + 3 < p.tok-n -> {
+            t4 = ps-base.ps-tok-typ(p, i + 3)
+        }
+        i + 4 < p.tok-n -> {
+            t5 = ps-base.ps-tok-typ(p, i + 4)
+        }
+        i + 5 < p.tok-n -> {
+            t6 = ps-base.ps-tok-typ(p, i + 5)
+        }
+
+        ; tok2 直接形
+        {
+            t2 == tok.RARROW -> yes = 1
+
+            t2 == tok.NEWLINE || t2 == tok.RBRACE || t2 == tok.COMMA -> yes = 0; Go 宣告欄位形（r13 實測 0）
+
+            t2 == tok.EQUALS || t2 == tok.NOT-EQUALS || t2 == tok.LESS || t2 == tok.GREATER || t2 == tok.LESS-EQUALS || t2 == tok.GREATER-EQUALS || t2 == tok.LAND || t2 == tok.LOR -> yes = 1; Go :943 直接 blockMatch
+
+            t2 == tok.DOT -> yes = ps-arrow-scan-line(p, i + 2); Go :912-942 前視深度 0 `->`（如 `it.v = 99` 無臂→ blockUnknown 0）
+
+            t2 == tok.COLON -> {
+
+                ; 鏡像 parser.go:800-911：默認 blockMatch(1)，僅結構欄形 → blockStruct(0)
+                yes = 1
+
+                ; name : TYPE \n|}|,
+                t3 == tok.IDENT || t3 == tok.PTR -> t4 == tok.NEWLINE || t4 == tok.RBRACE || t4 == tok.COMMA -> yes = 0
+
+                ; name : 字面值 \n|}|,
+                t3 == tok.STRING || t3 == tok.INT || t3 == tok.TRUE || t3 == tok.FALSE || t3 == tok.NIL -> t4 == tok.NEWLINE || t4 == tok.RBRACE || t4 == tok.COMMA -> yes = 0
+
+                ; name : -INT \n|}|,
+                t3 == tok.SUB && t4 == tok.INT && (t5 == tok.NEWLINE || t5 == tok.RBRACE || t5 == tok.COMMA) -> yes = 0
+
+                ; name : .field（臂絕不有此形）
+                t3 == tok.DOT -> yes = 0
+
+                ; name : IDENT <op|(|{|[ ⇒ 結構欄；name : IDENT . IDENT <tail> ⇒ 結構欄
+                t3 == tok.IDENT -> {
+                    t4 == tok.OR || t4 == tok.AND || t4 == tok.XOR || t4 == tok.ADD || t4 == tok.SUB ||
+t4 == tok.MUL || t4 == tok.QUO || t4 == tok.MOD || t4 == tok.SHL || t4 == tok.SHR ||
+t4 == tok.LPAREN || t4 == tok.LBRACE || t4 == tok.LBRACKET -> yes = 0
+                    t4 == tok.DOT && t5 == tok.IDENT && (t6 == tok.LPAREN || t6 == tok.OR || t6 == tok.AND || t6 == tok.XOR || t6 == tok.ADD || t6 == tok.SUB || t6 == tok.MUL || t6 == tok.QUO || t6 == tok.MOD || t6 == tok.SHL || t6 == tok.SHR || t6 == tok.NEWLINE || t6 == tok.RBRACE || t6 == tok.COMMA) -> yes = 0
+                }
+
+                ; isStructFieldValueShape：t3 ∈ {LBRACKET,LPAREN,NOT,UNDERSCORE,FLOAT,CHAR,REGEX}
+                t3 == tok.LBRACKET || t3 == tok.LPAREN || t3 == tok.NOT || t3 == tok.UNDERSCORE ||
+t3 == tok.FLOAT || t3 == tok.CHAR || t3 == tok.REGEX -> yes = 0
+
+                ; isFieldValueStart(t3) && isBinaryOp(t4)：name : <value><binop>
+                t3 == tok.INT || t3 == tok.STRING || t3 == tok.TRUE || t3 == tok.FALSE || t3 == tok.NIL ||
+t3 == tok.FLOAT || t3 == tok.CHAR || t3 == tok.REGEX || t3 == tok.LBRACKET || t3 == tok.LPAREN || t3 == tok.NOT || t3 == tok.UNDERSCORE -> {
+                    t4 == tok.ADD || t4 == tok.SUB || t4 == tok.MUL || t4 == tok.QUO || t4 == tok.MOD || t4 == tok.AND || t4 == tok.OR || t4 == tok.XOR || t4 == tok.SHL || t4 == tok.SHR || t4 == tok.EQUALS || t4 == tok.NOT-EQUALS || t4 == tok.LESS || t4 == tok.LESS-EQUALS || t4 == tok.GREATER || t4 == tok.GREATER-EQUALS || t4 == tok.LAND || t4 == tok.LOR -> yes = 0
+                }
+            }
+
+            t2 == tok.IDENT || t2 == tok.NIL -> {
+                t3 == tok.RARROW -> yes = 1
+
+                t3 == tok.NEWLINE || t3 == tok.RBRACE || t3 == tok.HASH-LBRACE -> yes = 0
+
+                t3 == tok.ASSIGN -> yes = 0
+
+                t3 == tok.COMMA -> yes = 0
+
+                t3 != tok.RARROW && t3 != tok.NEWLINE && t3 != tok.RBRACE && t3 != tok.HASH-LBRACE &&
+t3 != tok.ASSIGN && t3 != tok.COMMA -> {
+                    j = i + 3
+                    scan-end = i + 15
+                    decided = false
+                    (j < p.tok-n && j < scan-end && ! decided) {
+                        u = ps-base.ps-tok-typ(p, j)
+                        u == tok.HASH-LBRACE -> {
+                            (j < p.tok-n && j < scan-end && u != tok.RBRACE) {
+                                j = ix.inc(j)
+                                j < p.tok-n -> u = ps-base.ps-tok-typ(p, j)
+                            }
+                        }
+                        u == tok.COMMA -> {
+                            yes = 0
+                            decided = true
+                        }
+                        u == tok.RARROW -> {
+                            yes = 1
+                            decided = true
+                        }
+                        u == tok.NEWLINE || u == tok.RBRACE || u == tok.EOF -> {
+                            yes = 0
+                            decided = true
+                        }
+                        ! decided -> j = ix.inc(j)
+                    }
+                }
+            }
+
+            ; s159：Go parser.go default（:1131-1168）——其餘 tok2（算術／位元運算子、
+            ;   LBRACKET 等）由 depth-0 `->` 前視決定；命中即 blockMatch。
+            ;   實例：`{ i + 2 < n && … -> … }`（src/std/toml.no 臂體，Go=blockMatch）。
+            t2 == tok.ADD || t2 == tok.SUB || t2 == tok.MUL || t2 == tok.QUO ||
+t2 == tok.MOD || t2 == tok.SHL || t2 == tok.SHR || t2 == tok.AND ||
+t2 == tok.OR || t2 == tok.XOR || t2 == tok.LBRACKET -> yes = ps-arrow-scan-line(p, i + 1)
+        }
+    }
+    yes
+}
+
+; s145：match arm multi-option 型樣（鏡像 Go expr.go:1288-1317）——`nil || err ->
+;   body` 在 parse 期收集為 MatchArm.MultiOptionPatterns，**不建 Condition**；命中回
+;   逗號串（如 'nil,err'），未命中不動 p.pos 且回 ''。
+; p: 輸入
+; r: 運算結果（''＝非本型）
+ps-match-multi-opt = (p psst) (r str) {
+    r = ''
+    tk0 = ps-base.ps-peek-token(p)
+    first = ''
+    tk0.typ == tok.NIL -> first = 'nil'
+    tk0.typ == tok.IDENT && (tk0.lit == 'err' || tk0.lit == 'nil' || tk0.lit == 'ok') -> first = tk0.lit.copy()
+    first != '' && ps-base.ps-peek-at(p, 1) == tok.LOR -> {
+        r = first
+        ps-base.ps-bump(p); 首型樣
+        ps-base.ps-bump(p); ||
+        more = 1
+        (more == 1) {
+            tk = ps-base.ps-peek-token(p)
+            cur = ''
+            tk.typ == tok.NIL -> cur = 'nil'
+            tk.typ == tok.IDENT && (tk.lit == 'err' || tk.lit == 'nil' || tk.lit == 'ok') -> cur = tk.lit.copy()
+            cur == '' -> more = 0
+            cur != '' -> {
+                r = r - ',' - cur
+                ps-base.ps-bump(p)
+                ps-base.ps-cur-typ(p) == tok.LOR -> ps-base.ps-bump(p); 續收
+                ps-base.ps-cur-typ(p) != tok.LOR -> more = 0
+            }
+        }
+    }
+    r
+}
+
+; 陳述位 `{ … }` 統一入口（對齐 Go stmt.go:402 LBRACE 臂）：
+;   含深度 0 `->` ⇒ 試裸 match，成則 ExpressionStatement{if鏈}；敗/非 match ⇒
+;   還原後走普通 BlockStatement（ps-parse-block + 吃 `}`，語句不外洩）。
+; t: 輸入
+; p: 輸入
+; idx: 索引
+; s173（residual ④ g3）：語句位 `{` 是否為【空區塊】（Go classifyBlockAtCurrent
+;   parser.go:883-889 的 tok1==RBRACE ⇒ blockStruct 分支）。只認「`{` 後到 `}`
+;   之間全是 NEWLINE/COMMENT」；不可用 ps-is-struct-lit——它對 IDENT+COLON 也回 1，
+;   而裸 match 主體 `{ subj: { ... } }` 正是此形（Go 在 tok3 不是
+;   IDENT/PTR/字面時歸 blockMatch），誤用會把 Option-SurfaceMatch _BLOCK_ 拆掉。
+; p: 輸入
+; r: 1=空區塊
+ps-empty-brace-block = (p psst) (r i64) {
+    r = 0
+
+    ps-base.ps-tok-typ(p, p.pos) == tok.LBRACE -> {
+
+        #{overflow=wrap}
+        i = p.pos + 1
+        go = true
+        (go && i < p.tok-n) {
+            tt = ps-base.ps-tok-typ(p, i)
+            {
+                tt == tok.NEWLINE -> {
+                    i = ix.inc(i)
+                }
+
+                tt == tok.COMMENT -> {
+                    i = ix.inc(i)
+                }
+
+                -> go = false
+            }
+        }
+
+        ps-base.ps-tok-typ(p, i) == tok.RBRACE -> r = 1
+    }
+}
+
+; 前視：目前 LBRACE 區塊（忽略內部換行）闭合后是否【緊接】`: {`（parseBlockMatchTail 口徑）。
+; p: 輸入
+; yes: 結果數值
+ps-bm-tail-p = (p psst) (yes i64) {
+    yes = 0
+    depth = 0
+    done = false
+    i = p.pos
+    (done == false && i < p.tok-n && i - p.pos < 200000) {
+        tt = ps-base.ps-tok-typ(p, i)
+        tt == tok.EOF -> done = true
+
+        ; s151：`#{…}` 註解群組的開頭是 HASH-LBRACE（非 LBRACE），但其結尾仍是
+        ;   RBRACE；漏算會使深度失衡、提早撞 0 而誤判無 `: {` 尾（link.no 實測）。
+        tt == tok.LBRACE || tt == tok.HASH-LBRACE -> depth = ix.inc(depth)
+        tt == tok.RBRACE -> {
+            depth = ix.dec(depth)
+            depth == 0 -> {
+                j = i + 1
+                j < p.tok-n && ps-base.ps-tok-typ(p, j) == tok.COLON && ps-base.ps-tok-typ(p, j + 1) == tok.LBRACE -> yes = 1
+                done = true
+            }
+        }
+        done == false -> i = ix.inc(i)
+    }
+    yes
+}
+
+; 掃描當前 match 臂區 token（不消費、不建節點），收集「緊接 `->` 的
+;   关键字型樣」：fl[0]=ok fl[1]=err fl[2]=nil（Go hasExplicitOk/Err/Nil，lowering.go:2090-2120）。
+;   僅深度 0（本區塊自己的臂）計入——嵌套 {…}/(…)/[…] 增深度，防内層 match 的 `nil ->` 污染補集判定。
+;   s60：補集掃描改在 desugar 前（Go 是在 call→Identifier 改寫後掃）——故 ok(v)/err(e) 析構形
+;   （expr.go:1021-1065 規範化為 dot-val/Identifier{err}）也計入 fl；並收集變體臂候補
+;   c-n/c-a（裸 `X ->` 記 -1、`X(a,b) ->` 記參數數；ok/err/nil 排除——Go 关键字優先 :2107-2116）。
+; p: 輸入
+; fl: 容器
+; c-n: 容器
+; c-a: 容器
+ps-match-listed = (p psst, fl []i64, c-n []str, c-a []i64) {
+    j = 0
+    depth = 0
+    go = true
+    (go) {
+        t = ps-base.ps-peek-at(p, j)
+        {
+            t == tok.EOF -> go = false
+
+            depth == 0 && t == tok.RBRACE -> go = false
+
+            t == tok.LBRACE || t == tok.LBRACKET || t == tok.LPAREN -> {
+                depth = ix.inc(depth)
+            }
+
+            depth > 0 && (t == tok.RBRACE || t == tok.RBRACKET || t == tok.RPAREN) -> {
+                depth = ix.dec(depth)
+            }
+
+            depth == 0 && t == tok.NIL && ps-base.ps-peek-at(p, j + 1) == tok.RARROW -> fl[2]: {
+                ok -> it = 1
+
+                -> _
+            }
+
+            depth == 0 && t == tok.IDENT && ps-base.ps-lit-off(p, j) == 'err' && ps-base.ps-peek-at(p, j + 1) == tok.RARROW -> fl[1]: {
+                ok -> it = 1
+
+                -> _
+            }
+
+            depth == 0 && t == tok.IDENT && ps-base.ps-lit-off(p, j) == 'ok' && ps-base.ps-peek-at(p, j + 1) == tok.RARROW -> fl[0]: {
+                ok -> it = 1
+
+                -> _
+            }
+
+            depth == 0 && t == tok.IDENT && (ps-base.ps-lit-off(p, j) == 'ok' || ps-base.ps-lit-off(p, j) == 'err') && ps-base.ps-peek-at(p, j + 1) == tok.LPAREN && ps-base.ps-peek-at(p, j + 2) == tok.IDENT && ps-base.ps-peek-at(p, j + 3) == tok.RPAREN && ps-base.ps-peek-at(p, j + 4) == tok.RARROW -> {
+                ps-base.ps-lit-off(p, j) == 'ok' -> fl[0]: {
+                    ok -> it = 1
+
+                    -> _
+                }
+                ps-base.ps-lit-off(p, j) == 'err' -> fl[1]: {
+                    ok -> it = 1
+
+                    -> _
+                }
+            }
+
+            depth == 0 && t == tok.IDENT && ps-base.ps-peek-at(p, j + 1) == tok.RARROW && ps-base.ps-lit-off(p, j) != 'ok' && ps-base.ps-lit-off(p, j) != 'err' && ps-base.ps-lit-off(p, j) != 'nil' -> {
+                c-n.push(ps-base.ps-lit-off(p, j))
+                c-a.push(-1)
+            }
+
+            depth == 0 && t == tok.IDENT && ps-base.ps-peek-at(p, j + 1) == tok.LPAREN && ps-base.ps-peek-at(p, j + 2) == tok.IDENT -> {
+                kb = j + 2
+                bcnt = 0
+                ok-c = 1
+                (ok-c == 1) {
+                    hit = 0
+                    ps-base.ps-peek-at(p, kb) == tok.IDENT -> {
+                        hit = 1
+                        bcnt = ix.inc(bcnt)
+                        kb = ix.inc(kb)
+                        ps-base.ps-peek-at(p, kb) == tok.COMMA -> kb = ix.inc(kb)
+                    }
+                    hit == 0 && ps-base.ps-peek-at(p, kb) == tok.RPAREN -> {
+                        hit = 1
+                        ps-base.ps-peek-at(p, kb + 1) == tok.RARROW -> {
+                            c-n.push(ps-base.ps-lit-off(p, j))
+                            c-a.push(bcnt)
+                        }
+                        ok-c = 0
+                    }
+                    hit == 0 -> ok-c = 0
+                }
+            }
+        }
+
+        j = ix.inc(j)
+    }
+}

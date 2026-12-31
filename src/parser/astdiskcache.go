@@ -510,7 +510,12 @@ import (
 // 2026-12-26.1：新增 `?`（nil 兜底、err 保留）與 `??`（nil+err 兜底）的
 // CoalesceExpression 糖節點及 QUESTION_QUESTION token；gob 節點集合與解析shape
 // 改變，舊 blob 不解出新節點 ⇒ 必 bump。
-const ASTVersion = "2026-12-30.3"
+// 2026-12-31.1：移除 `select` 关键字（改为普通标识符）；删除
+// IterationExpr.SelectExplicit 字段，单通道 `i <- ch: { ch -> ... }` 按通道臂
+// 推断 IsSelect。旧 blob 仍带旧字段/旧 IsSelect ⇒ 必 bump。
+// 2026-12-31.3：单通道不再允许通道臂两层的写法（报 slctch01）；旧 blob 会把
+// 单通道通道臂解析成 IsSelect=true 的 select 循环 ⇒ 必 bump 令其重新解析。
+const ASTVersion = "2026-12-31.3"
 
 // UserASTCache is Tier 1 of the incremental-build AST cache: an on-disk,
 // content-addressed store of parsed user-module Programs. It is independent

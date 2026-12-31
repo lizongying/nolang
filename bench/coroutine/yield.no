@@ -16,11 +16,7 @@ run = () {
         }
     }
     t1 = os.now-us()
-    dt = t1 - t0: {
-        ok -> it
-
-        -> 0
-    }
+    dt = t1 - t0 ?? 0
     print('no-yield us={dt}')
 }
 

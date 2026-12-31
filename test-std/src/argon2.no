@@ -96,8 +96,7 @@ t-salt-sensitive = () {
         (a-i != b-i) -> {
 
             #{overflow=wrap}
-            diff-opt = diff + 1
-            diff = diff-opt ?? diff
+            diff = diff + 1 ?? diff
         }
     }
     runner.gt(diff, 0, 'argon2id salt changes the tag')

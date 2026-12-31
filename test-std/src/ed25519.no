@@ -149,8 +149,7 @@ t-tamper = () {
 ; h: 偶數長度 hex
 ; b: 解出的位元組（失敗時為空）
 mkb = (h str) (b []byte) {
-    opt = h.from-hex()
-    b = opt ?? b
+    b = h.from-hex() ?? b
 }
 
 ; 全零 [32]byte

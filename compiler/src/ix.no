@@ -14,22 +14,14 @@
 ix.inc = (i i64) (r i64) {
 
     #{overflow=wrap}
-    r = i + 1: {
-        ok -> it
-
-        -> i
-    }
+    r = i + 1 ?? i
 }
 
 ; i - 1，回繞
 ix.dec = (i i64) (r i64) {
 
     #{overflow=wrap}
-    r = i - 1: {
-        ok -> it
-
-        -> i
-    }
+    r = i - 1 ?? i
 }
 
 ; 下標讀取（[]i64）：越界回零值

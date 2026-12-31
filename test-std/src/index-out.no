@@ -253,8 +253,7 @@ t-index-rhs-helper = (k i64) (r ?i64) {
 }
 
 t-unwrap-index-rhs = () {
-    v = t-index-rhs-helper(2)
-    got = v ?? -1
+    got = t-index-rhs-helper(2) ?? -1
     runner.eq(got, 30, 'dst[0] ?= src[2] 真的寫入 30')
 
     w = t-index-rhs-helper(9)

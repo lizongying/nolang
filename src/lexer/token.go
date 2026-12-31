@@ -123,9 +123,13 @@ const (
 	// QUESTION_QUESTION (`??`) 追加在锚点之后，避免挪动 iota 编号影响自举 tok.no。
 	QUESTION_QUESTION // ??
 
-	// SELECT 同样追加在锚点之后：`select i <- c1 | c2 | ...` 多通道接收循环的
-	// 显式关键字（简写可省略它，直接写 `i <- c1 | c2 | ...`）。
-	SELECT // select
+	// SELECT —— 占位常量，lexer **不产出**（`select` 关键字已移除，现在是
+	// 普通标识符；多通道 select 直接写 `i <- c1 | c2: { ... }` 或
+	// `<- c1 | c2: { ... }`）。
+	//
+	// 为什么保留而不删：与 RUN / PR 同一个理由（iota 数值锚点）。真要删，就得
+	// 同步改自举 tok.no 的硬编码编号并重跑 L1 差分，成本远大于收益。
+	SELECT // 已移除的关键字，仅作锚点
 )
 
 func (t TokenType) String() string {
@@ -294,8 +298,8 @@ func lookupKeyword(s string) TokenType {
 		return AWY
 	case "co":
 		return CO
-	case "select":
-		return SELECT
+	// `select` 关键字已移除（2026-12-31）：select 现在是普通标识符。
+	// 注意：SELECT token 常量保留作数值锚点（不删）。
 		// 🔴 `pr` 刻意**不**在这里当关键字：std 与 tests 里已有大量名为 `pr`
 		// 的局部变量（`pr = ...`、`pr.to-str()`），把 `pr` 变成词法关键字会让
 		// 它们全部编译失败（实测 `no fmt` 的 roundtrip 语料 5 个文件直接坏掉）。

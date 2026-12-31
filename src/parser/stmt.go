@@ -50,8 +50,6 @@ func (p *Parser) parseStatement() Statement {
 
 	case lexer.FOR:
 		return p.parseForStatement()
-	case lexer.SELECT:
-		return p.parseSelectKeywordStatement()
 	case lexer.SWITCH:
 		return p.parseSwitchStatement()
 	case lexer.TILDE:
@@ -2600,7 +2598,7 @@ func isStatementBoundary(t lexer.TokenType) bool {
 		// 「不是區塊第一條陳述」時出現（第一條不經過 skipToStatementEnd）。
 		// 特別危險的是 `co`：吞掉後 `co worker(2)` 變成同步呼叫，編譯照過、
 		// 輸出照印，只是**不再 spawn**——rc=0、無診斷的靜默錯誤。
-		lexer.AWY, lexer.CO, lexer.SELECT, lexer.ELLIPSIS3,
+		lexer.AWY, lexer.CO, lexer.ELLIPSIS3,
 		// `<- ch: { ... }`（接收迴圈、丟棄迴圈變數）以 `<-` **開頭**一條陳述。
 		// 它是唯一以 ARROW 起頭的陳述形式：其餘的 `<-` 都跟在左側名字之後
 		// （`i <- arr:` 遍歷、`ch <- v` 發送），不可能出現在行首。
@@ -3097,7 +3095,7 @@ func (p *Parser) parseForStatement() Statement {
 	// UNDERSCORE 不是 IDENT，只放行 ARROW 的話會一路掉到「expected 'for'」。
 	if (p.currentToken.Type == lexer.IDENT || p.currentToken.Type == lexer.UNDERSCORE) &&
 		p.peekToken.Type == lexer.ARROW {
-		return p.parseChanIterStatement(false, false)
+		return p.parseChanIterStatement(false)
 	}
 	if p.currentToken.Type == lexer.IDENT && (p.peekToken.Type == lexer.IDENT ||
 		p.peekToken.Type == lexer.UNDERSCORE) {
@@ -3106,7 +3104,7 @@ func (p *Parser) parseForStatement() Statement {
 		p.nextToken() // skip label
 		if (p.currentToken.Type == lexer.IDENT || p.currentToken.Type == lexer.UNDERSCORE) &&
 			p.peekToken.Type == lexer.ARROW {
-			labeled := p.parseChanIterStatement(false, true)
+			labeled := p.parseChanIterStatement(true)
 			if labeled != nil {
 				if fs, ok := labeled.(*ForStatement); ok {
 					fs.Label = stmt.Label

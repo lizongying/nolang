@@ -17,8 +17,7 @@ DEP-DEFAULT-HOST = 'github.com'
 ; r
 ; [noc-dep.add](#noc-dep.add)
 add = (a i64, b i64) (r i64) {
-    o = a + b
-    r = o ?? a
+    r = a + b ?? a
 }
 
 ; 整数减
@@ -27,8 +26,7 @@ add = (a i64, b i64) (r i64) {
 ; r
 ; [noc-dep.sub](#noc-dep.sub)
 sub = (a i64, b i64) (r i64) {
-    o = a - b
-    r = o ?? a
+    r = a - b ?? a
 }
 
 ; 取得 argv 第 idx 项

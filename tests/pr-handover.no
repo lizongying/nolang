@@ -48,11 +48,7 @@ t-field-arg = () {
 EVALS = 0
 
 next-n = () (n i64) {
-    EVALS = EVALS + 1: {
-        ok -> it
-
-        -> 0
-    }
+    EVALS = EVALS + 1 ?? 0
     n = EVALS
 }
 

@@ -19,8 +19,7 @@ k = 0
 k <- [0..wlen): {
     tmp-b[k] = word[k]
 }
-tmp-word-opt = tmp-b.slice(0, wlen).to-str()
-tmp-word = tmp-word-opt ?? ''
+tmp-word = tmp-b.slice(0, wlen).to-str() ?? ''
 words.push(tmp-word)
 counts.push(1)
 n = 1
@@ -37,8 +36,7 @@ tmp-b2 []byte = with-len-cap(64, 64)
 k <- [0..wlen): {
     tmp-b2[k] = word[k]
 }
-tmp-word-opt = tmp-b2.slice(0, wlen).to-str()
-tmp-word = tmp-word-opt ?? ''
+tmp-word = tmp-b2.slice(0, wlen).to-str() ?? ''
 
 ; 線性搜尋
 found = 0
@@ -62,8 +60,7 @@ found == 0 -> {
     {
 
         #{overflow=wrap}
-        n-opt = n + 1
-        n = n-opt ?? n
+        n = n + 1 ?? n
     }
 }
 

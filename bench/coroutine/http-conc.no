@@ -1,12 +1,6 @@
 add = (a i64, b i64) (r i64) {
-    s = a + b
-    r = s: {
-        ok -> it
-
-        -> 0
-    }
+    r = a + b ?? 0
 }
-
 worker-into = (ch chan[i64], n i64) {
     url = 'http://127.0.0.1:18912/'
     okn = 0
@@ -45,11 +39,7 @@ run = () {
         -> break
     }
     t1 = time.now-ms()
-    dt = t1 - t0: {
-        ok -> it
-
-        -> 0
-    }
+    dt = t1 - t0 ?? 0
     print('no-http ok={total} ms={dt}')
 }
 

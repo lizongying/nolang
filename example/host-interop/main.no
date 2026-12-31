@@ -17,8 +17,7 @@
 #{cabi='nolang_add'}
 nl-add = (a i64, b i64) (r i64) {
     {
-        r-opt = a + b
-        r = r-opt ?? r
+        r = a + b ?? r
     }
 }
 
@@ -30,7 +29,6 @@ nl-scale = (x f64, k f64) (r f64) {
 #{cabi='nolang_sum3'}
 nl-sum3 = (a i64, b i64, c i64) (r i64) {
     {
-        r-opt2 = a + b + c
-        r = r-opt2 ?? r
+        r = a + b + c ?? r
     }
 }

@@ -200,8 +200,7 @@ bound-cons = () {
         v: {
             ok -> {
                 i i64 = it
-                k = s + i
-                s = k ?? s
+                s = s + i ?? s
             }
     
             -> {

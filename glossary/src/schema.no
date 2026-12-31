@@ -34,8 +34,7 @@ CK chk
 ; r: 新值
 ; [bump](#schema.bump)
 bump = (v i64) (r i64) {
-    t = v + 1
-    r = t ?? v
+    r = v + 1 ?? v
 }
 
 ; 判断取值是否在竖线分隔的允许集里

@@ -89,12 +89,7 @@ box {
 }
 
 box.work = (ch chan[i64]) (self) {
-    s = .n + 1
-    .n = s: {
-        ok -> it
-
-        -> .n
-    }
+    .n = .n + 1 ?? .n
     _ = ch.send(.n)
     ch.close()
 }
@@ -133,11 +128,7 @@ t-th-loop-capture = () {
     s = 0
     <- ch: {
         ok -> {
-            s = s + it: {
-                ok -> it
-
-                -> s
-            }
+            s = s + it ?? s
         }
 
         -> {
@@ -159,11 +150,7 @@ cons-loop = (ch chan[i64], res chan[i64]) {
         v ?i64 = ch.recv()
         v: {
             ok -> {
-                c = c + 1: {
-                    ok -> it
-
-                    -> c
-                }
+                c = c + 1 ?? c
             }
 
             -> {
@@ -194,11 +181,7 @@ t-co-th-stress = () {
         tot = 0
         <- res: {
             ok -> {
-                tot = tot + it: {
-                    ok -> it
-
-                    -> tot
-                }
+                tot = tot + it ?? tot
             }
 
             -> {
@@ -222,11 +205,7 @@ t-th-many-in-group = () {
     n = 0
     <- ch: {
         ok -> {
-            n = n + 1: {
-                ok -> it
-
-                -> n
-            }
+            n = n + 1 ?? n
         }
 
         -> {

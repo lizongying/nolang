@@ -31,12 +31,7 @@ fill-str = () (out ?str) {
 }
 
 ; (1) option 包 slice：.len() 必須是 3，不是 tag 0
-v = fill-slice()
-pieces = v: {
-    ok -> it
-
-    -> []
-}
+pieces = fill-slice() ?? []
 pieces.len() == 3 -> print('ok: ?[]i64 len peels the option')
 
 -> print('fail: ?[]i64 len got={pieces.len()}')
@@ -49,8 +44,7 @@ first == 10 && third == 30 -> print('ok: ?[]i64 element read')
 -> print('fail: ?[]i64 element read')
 
 ; (3) option 包 str：.len() 是位元組數 5
-s = fill-str()
-text = s ?? ''
+text = fill-str() ?? ''
 text.len() == 5 -> print('ok: ?str len peels the option')
 
 -> print('fail: ?str len got={text.len()}')
@@ -62,12 +56,7 @@ n == 42 -> print('ok: ?i64 scalar unchanged')
 -> print('fail: ?i64 scalar got={n.to-str()}')
 
 ; (5) nil option 的 .len() 不應崩潰
-e = empty-slice()
-nothing = e: {
-    ok -> it
-
-    -> []
-}
+nothing = empty-slice() ?? []
 nothing.len() == 0 -> print('ok: nil ?[]i64 len is 0')
 
 -> print('fail: nil ?[]i64 len got={nothing.len()}')
@@ -75,12 +64,7 @@ nothing.len() == 0 -> print('ok: nil ?[]i64 len is 0')
 ; (6) 剝殼出來的 slice 是**借用**，不是所有權轉移：先讀 .len() 再取元素，
 ;     緩衝區不能被中途釋放（曾經把 option 當成 move source，讀出的副本
 ;     成了唯一的釋放點 → 後面的 v[i] 讀到已釋放的記憶體，印出 0）
-w = fill-slice()
-row = w: {
-    ok -> it
-
-    -> []
-}
+row = fill-slice() ?? []
 print('peel len={row.len()}')
 i <- [0..3): {
     elem = row[i] ?? 0
@@ -132,8 +116,7 @@ view-point.sum = () (s i64) {
     {
 
         #{overflow=wrap}
-        s-opt = .x + .y
-        s = s-opt ?? s
+        s = .x + .y ?? s
     }
 }
 

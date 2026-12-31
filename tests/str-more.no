@@ -1181,8 +1181,7 @@ print-str-loop-assign = () {
         {
 
             #{overflow=wrap}
-            n3-opt = n3 + 1
-            n3 = n3-opt ?? n3
+            n3 = n3 + 1 ?? n3
         }
     }
     print(b3)

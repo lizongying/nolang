@@ -53,8 +53,7 @@ print('done')
 
 ; merged from tests/bytes-test.no
 ...
-line = fs.get-line()
-text = line ?? ''
+text = fs.get-line() ?? ''
 text == '' -> {
     print('no input')
     return

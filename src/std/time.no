@@ -197,19 +197,11 @@ format-duration = (seconds i64) (out str) {
 
     #{overflow=wrap}
     h = seconds / 3600
-    rem = seconds % 3600: {
-        ok -> it
-
-        -> 0
-    }
+    rem = seconds % 3600 ?? 0
 
     #{overflow=wrap}
     m = rem / 60
-    sec = rem % 60: {
-        ok -> it
-
-        -> 0
-    }
+    sec = rem % 60 ?? 0
     h-s = h.to-str()
     m-s = m.to-str()
     sec-s = sec.to-str()
@@ -247,11 +239,7 @@ timer.stop = () (self) {
 timer.elapsed-ms = () (ms i64) {
 
     #{overflow=wrap}
-    ms = .end-ts - .start-ts: {
-        ok -> it
-
-        ->
-    }
+    ms = .end-ts - .start-ts ?? 0
 }
 
 ; 經過秒數
@@ -264,18 +252,10 @@ timer.elapsed-s = () (s i64) {
     ;   `ms / 1000`：`ms` 靜默拿不到值（恆 0），除完仍是 0 ⇒ elapsed-s 對任何
     ;   非零差都回 0，而 `no vet` 不報。同一段錯誤形狀見 elapsed-us。
     #{overflow=wrap}
-    ms = .end-ts - .start-ts: {
-        ok -> it
-
-        -> 0
-    }
+    ms = .end-ts - .start-ts ?? 0
 
     #{overflow=wrap}
-    s = ms / 1000: {
-        ok -> it
-
-        -> 0
-    }
+    s = ms / 1000 ?? 0
 }
 
 ; 經過微秒數
@@ -285,18 +265,10 @@ timer.elapsed-us = () (us i64) {
 
     ; 同 elapsed-s：算式必須就地解包，否則 `ms` 恆 0。
     #{overflow=wrap}
-    ms = .end-ts - .start-ts: {
-        ok -> it
-
-        -> 0
-    }
+    ms = .end-ts - .start-ts ?? 0
 
     #{overflow=wrap}
-    us = ms * 1000: {
-        ok -> it
-
-        -> 0
-    }
+    us = ms * 1000 ?? 0
 }
 
 ; 日期與時間
@@ -352,11 +324,7 @@ days-in-month-fn = (y i64, m i64) (d i64) {
     }
 
     #{overflow=wrap}
-    d = DAYS-IN-MONTH[m - 1]: {
-        ok -> it
-
-        -> 0
-    }
+    d = DAYS-IN-MONTH[m - 1] ?? 0
     m == 2 -> {
         leap bool = is-leap(y)
         leap -> d = 29
@@ -392,18 +360,10 @@ unix-to-date = (ts i64) (d date) {
 
     ; 時、分、秒
     #{overflow=wrap}
-    d.hour = rem / 3600: {
-        ok -> it
-
-        -> 0
-    }
+    d.hour = rem / 3600 ?? 0
 
     #{overflow=wrap}
-    d.min = (rem % 3600) / 60: {
-        ok -> it
-
-        -> 0
-    }
+    d.min = (rem % 3600) / 60 ?? 0
     d.sec = rem % 60
 
     ; 將 1970-01-01 起的天數轉為日期
@@ -451,46 +411,26 @@ unix-to-date = (ts i64) (d date) {
     mp = (5 * doy + 2) / 153
 
     #{overflow=wrap}
-    d.day = doy - (153 * mp + 2) / 5 + 1: {
-        ok -> it
-
-        ->
-    }
+    d.day = doy - (153 * mp + 2) / 5 + 1 ?? 0
 
     #{overflow=wrap}
-    d.month = mp + 3: {
-        ok -> it
-
-        ->
-    }
+    d.month = mp + 3 ?? 0
 
     mp >= 10 -> {
 
         #{overflow=wrap}
-        d.month = mp - 9: {
-            ok -> it
-
-            ->
-        }
+        d.month = mp - 9 ?? 0
     }
 
     {
         d.month <= 2 -> {
 
             #{overflow=wrap}
-            d.year = y + 1: {
-                ok -> it
-
-                ->
-            }
+            d.year = y + 1 ?? 0
         }
 
         -> {
-            y: {
-                ok -> d.year = it
-
-                -> _
-            }
+            d.year = y ?? d.year
         }
     }
 
@@ -574,18 +514,10 @@ date-to-unix = (d date) (ts i64) {
     doe = yoe * 365 + yoe / 4 - yoe / 100 + doy
 
     #{overflow=wrap}
-    days = era * 146097 + doe - 719468: {
-        ok -> it
-
-        ->
-    }
+    days = era * 146097 + doe - 719468 ?? 0
 
     #{overflow=wrap}
-    ts = days * 86400 + d.hour * 3600 + d.min * 60 + d.sec: {
-        ok -> it
-
-        ->
-    }
+    ts = days * 86400 + d.hour * 3600 + d.min * 60 + d.sec ?? 0
 }
 
 ; 將 date 結構體格式化為字串
@@ -824,18 +756,10 @@ now-time = () (t time) {
     ns = now-ns()
 
     #{overflow=wrap}
-    t.sec = ns / 1000000000: {
-        ok -> it
-
-        ->
-    }
+    t.sec = ns / 1000000000 ?? 0
 
     #{overflow=wrap}
-    t.nsec = ns % 1000000000: {
-        ok -> it
-
-        ->
-    }
+    t.nsec = ns % 1000000000 ?? 0
 }
 
 ; 由 Unix 秒時間戳構造 time（nsec=0）
@@ -855,11 +779,7 @@ unix-to-time = (ts i64) (t time) {
 duration-time = (start time, end time) (diff i64) {
 
     #{overflow=wrap}
-    diff = end.sec - start.sec: {
-        ok -> it
-
-        ->
-    }
+    diff = end.sec - start.sec ?? 0
 }
 
 ; 從 start 到現在的經過秒數
@@ -870,11 +790,7 @@ since-time = (start time) (diff i64) {
     now-t = now-time()
 
     #{overflow=wrap}
-    diff = now-t.sec - start.sec: {
-        ok -> it
-
-        ->
-    }
+    diff = now-t.sec - start.sec ?? 0
 }
 
 ; 解析日期字串為 time
@@ -907,11 +823,7 @@ time.unix = () (ts i64) {
 time.unix-ms = () (ms i64) {
 
     #{overflow=wrap}
-    ms = .sec * 1000 + .nsec / 1000000: {
-        ok -> it
-
-        ->
-    }
+    ms = .sec * 1000 + .nsec / 1000000 ?? 0
 }
 
 ; 轉換為 date 結構體（UTC，忽略 nsec）
@@ -936,11 +848,7 @@ time.format = () (out str) {
 time.add-seconds = (n i64) (t time) {
 
     #{overflow=wrap}
-    t.sec = .sec + n: {
-        ok -> it
-
-        ->
-    }
+    t.sec = .sec + n ?? 0
     t.nsec = .nsec
 }
 
@@ -951,9 +859,5 @@ time.add-seconds = (n i64) (t time) {
 time.sub = (other time) (diff i64) {
 
     #{overflow=wrap}
-    diff = .sec - other.sec: {
-        ok -> it
-
-        ->
-    }
+    diff = .sec - other.sec ?? 0
 }

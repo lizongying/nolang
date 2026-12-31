@@ -23,11 +23,7 @@ h2m-cov-report = () (out str) {
         e = h2m-cov-buf[i] ?? ''
         out = out - e - '\n'
 
-        i = i + 1: {
-            ok -> it
-
-            -> i
-        }
+        i = i + 1 ?? i
     }
 }
 

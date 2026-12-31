@@ -176,6 +176,9 @@ func (p *Parser) resolveReceiverType(receiver Expression) string {
 		// 與副表無關，正是為這條路徑準備的。
 		// 放在 FuncVarType 之後、self 欄位查詢之前：參數名不會撞 self 欄位名，
 		// 而未命中時（self 欄位名）回傳空字串，下方分支照舊。
+		if t := p.selectLoopVarType(p.curFuncName, ident.Value); t != "" {
+			return t
+		}
 		if at := p.astLocalVarType(p.curFuncName, ident.Value); at != "" {
 			return strings.TrimPrefix(at, "?")
 		}
@@ -405,6 +408,16 @@ func (p *Parser) returnTypeFromCallExprWithReceiver(call *CallExpression, receiv
 					if keyPart != "" && atoiErr != nil {
 						receiverType = "hashmap-" + keyPart + "-" + SanitizeLLVMTypeName(valPart)
 					}
+				}
+			}
+			// 通道接收方法：`chan[T].try-recv()` / `recv-timeout(ms)` 回傳 `?T`。
+			// 通道不是具名結構體，不進 methodSignatures；少了這支，select 通道
+			// 臂第二層的 `i.try-recv(): { ok -> ... }` 主語推不出 `?T`，ok 臂
+			// 就沒有 `it` 綁定。
+			if elem := chanElemTypeString(receiverType); elem != "" {
+				switch dot.Property {
+				case "try-recv", "recv-timeout":
+					return "?" + elem
 				}
 			}
 			// 結構體方法：查 methodSignatures

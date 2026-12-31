@@ -70,8 +70,7 @@ DB gl-db
 ; r: a + b；溢出时取 0
 ; [add](#db.add)
 add = (a i64, b i64) (r i64) {
-    t = a + b
-    r = t ?? 0
+    r = a + b ?? 0
 }
 
 ; 整数减法（带默认值解包）
@@ -80,8 +79,7 @@ add = (a i64, b i64) (r i64) {
 ; r: a - b；溢出时取 0
 ; [sub](#db.sub)
 sub = (a i64, b i64) (r i64) {
-    t = a - b
-    r = t ?? 0
+    r = a - b ?? 0
 }
 
 ; 文本驻留

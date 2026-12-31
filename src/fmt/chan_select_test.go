@@ -30,27 +30,13 @@ const selectBareCanonical = `i <- URLS | URLS2 | URLS3: {
 }
 `
 
-const selectExplicitCanonical = `select i <- URLS | URLS2 | URLS3: {
+const selectSingleCanonical = `i <- URLS: {
     i: {
-        URLS -> {
-            v ?str = it.try-recv()
-            v: {
-                ok -> print('URLS got {it}')
+        ok -> print(it)
 
-                -> _
-            }
-        }
+        nil -> _
 
-        URLS2 -> {
-            v ?str = it.try-recv()
-            v: {
-                ok -> print('URLS2 got {it}')
-
-                -> _
-            }
-        }
-
-        -> print('other')
+        err -> _
     }
 }
 `
@@ -62,8 +48,32 @@ const selectSugarCanonical = `<- URLS | URLS2: {
 }
 `
 
+// Two-layer form: the first level picks the ready channel, the second level
+// matches the receive status (ok / nil / err). The nested status arms follow
+// the normal match-arm rule of one blank line between arms.
+const selectTwoLayerCanonical = `i <- URLS | URLS2 | URLS3: {
+    URLS -> {
+        ok -> print('URLS: {it}')
+
+        nil -> print('URLS closed')
+
+        err -> print('URLS error')
+    }
+
+    URLS2 -> {
+        ok -> print('URLS2: {i}')
+
+        nil -> _
+
+        err -> _
+    }
+
+    -> _
+}
+`
+
 func TestFormatSelectRoundTrip(t *testing.T) {
-	for _, src := range []string{selectBareCanonical, selectExplicitCanonical, selectSugarCanonical} {
+	for _, src := range []string{selectBareCanonical, selectSingleCanonical, selectSugarCanonical, selectTwoLayerCanonical} {
 		l := lexer.New(src)
 		p := parser.New(l)
 		p.SkipLowering = true

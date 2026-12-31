@@ -79,8 +79,7 @@ multipart-gen-boundary = (seed i64) (boundary str) {
         }
     }
 
-    tb0o = suffix-b.to-str()
-    tb0v = tb0o ?? ''
+    tb0v = suffix-b.to-str() ?? ''
     boundary = MULTIPART-BOUNDARY-PREFIX - tb0v
 }
 
@@ -300,11 +299,7 @@ multipart-reader.parse-header-line = (line str, part multipart-part) {
                 name-start = name-pos + name-marker.len-bytes()
                 name-end = line.index-from('"', name-start)
                 name-end >= 0 -> {
-                    part.name = line.slice(name-start, name-end): {
-                        ok -> it
-
-                        -> ''
-                    }
+                    part.name = line.slice(name-start, name-end) ?? ''
                 }
             }
 
@@ -317,22 +312,14 @@ multipart-reader.parse-header-line = (line str, part multipart-part) {
                 file-start = file-pos + file-marker.len-bytes()
                 file-end = line.index-from('"', file-start)
                 file-end >= 0 -> {
-                    part.filename = line.slice(file-start, file-end): {
-                        ok -> it
-
-                        -> ''
-                    }
+                    part.filename = line.slice(file-start, file-end) ?? ''
                 }
             }
         }
 
         line.starts-with('Content-Type:') -> {
             ct-start = 13
-            part.content-type = line.slice(ct-start, line.len-bytes()): {
-                ok -> it
-
-                -> ''
-            }
+            part.content-type = line.slice(ct-start, line.len-bytes()) ?? ''
             part.content-type = part.content-type.trim()
         }
     }
@@ -406,11 +393,7 @@ multipart-reader.next = () (self, has-part bool) {
     #{overflow=wrap}
     data-end = next-boundary - 2
     data-end < data-start -> data-end = data-start
-    part.data = .data.slice(data-start, data-end): {
-        ok -> it
-
-        -> ''
-    }
+    part.data = .data.slice(data-start, data-end) ?? ''
     .current = part
     .has-current = true
     .pos = next-boundary

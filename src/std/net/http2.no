@@ -90,29 +90,17 @@ frame.parse = (data str, pos i64) (self, next-pos ?i64) {
     .length = (data.byte(pos) << 16) | (data.byte(pos + 1) << 8) | data.byte(pos + 2)
 
     #{overflow=wrap}
-    .frame-type = data.byte(pos + 3): {
-        ok -> it
-
-        -> 0
-    }
+    .frame-type = data.byte(pos + 3) ?? 0
 
     ; 31-bit stream-id（big-endian，高位保留）
     #{overflow=wrap}
-    .flags = data.byte(pos + 4): {
-        ok -> it
-
-        -> 0
-    }
+    .flags = data.byte(pos + 4) ?? 0
 
     #{overflow=wrap}
     .stream-id = ((data.byte(pos + 5) & 127) << 24) | (data.byte(pos + 6) << 16) | (data.byte(pos + 7) << 8) | data.byte(pos + 8)
 
     #{overflow=wrap}
-    next-pos = pos + HTTP2-FRAME-HEADER-SIZE: {
-        ok -> it
-
-        -> 0
-    }
+    next-pos = pos + HTTP2-FRAME-HEADER-SIZE ?? 0
 }
 
 ; 將影格標頭序列化到 buf 的 pos 位置
@@ -190,11 +178,7 @@ frame.serialize = (buf str, pos i64) (next-pos i64) {
     }
 
     #{overflow=wrap}
-    next-pos = pos + HTTP2-FRAME-HEADER-SIZE: {
-        ok -> it
-
-        -> 0
-    }
+    next-pos = pos + HTTP2-FRAME-HEADER-SIZE ?? 0
 }
 
 ; 連線管理
@@ -756,16 +740,8 @@ conn.request = (method str, path str, host str, body str) (self, names [32]str, 
                         name-sw ?= dec-names[i]
                         value-sw ?= dec-values[i]
 
-                        names[i] = name-sw.slice(0, name-sw.len-bytes()): {
-                            ok -> it
-
-                            -> ''
-                        }
-                        values[i] = value-sw.slice(0, value-sw.len-bytes()): {
-                            ok -> it
-
-                            -> ''
-                        }
+                        names[i] = name-sw.slice(0, name-sw.len-bytes()) ?? ''
+                        values[i] = value-sw.slice(0, value-sw.len-bytes()) ?? ''
                     }: {
                         err -> _
 
@@ -980,11 +956,7 @@ do-req = (method str, url str, body str) (resp ?http.response) {
                         }
                     }
 
-                    r.status-text = value-sw.slice(0, vlen): {
-                        ok -> it
-
-                        -> ''
-                    }
+                    r.status-text = value-sw.slice(0, vlen) ?? ''
                 }
             }
         }: {
@@ -996,11 +968,7 @@ do-req = (method str, url str, body str) (resp ?http.response) {
 
     ; 複製 body
     body-n > 0 -> {
-        r.body = raw-body.slice(0, body-n): {
-            ok -> it
-
-            -> ''
-        }
+        r.body = raw-body.slice(0, body-n) ?? ''
     }
     resp = r
 }

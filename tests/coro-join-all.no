@@ -14,14 +14,8 @@
 # test/runner
 
 add = (a i64, b i64) (r i64) {
-    s = a + b
-    r = s: {
-        ok -> it
-
-        -> 0
-    }
+    r = a + b ?? 0
 }
-
 _SIGNAL chan[i64] = with-cap(1)
 _DONE chan[i64] = with-cap(1)
 

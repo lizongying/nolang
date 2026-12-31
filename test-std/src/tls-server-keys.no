@@ -71,11 +71,7 @@ stats = (a [256]byte) (minimum i64, maximum i64, zeros i64) {
     v <- a: {
         v < minimum -> minimum = v
         v > maximum -> maximum = v
-        v == 0 -> zeros = zeros + 1: {
-            ok -> it
-
-            -> zeros
-        }
+        v == 0 -> zeros = zeros + 1 ?? zeros
     }
 }
 
@@ -83,11 +79,7 @@ stats = (a [256]byte) (minimum i64, maximum i64, zeros i64) {
 sum-of = (a [256]byte) (s i64) {
     s = 0
     v <- a: {
-        s = s + v: {
-            ok -> it
-
-            -> s
-        }
+        s = s + v ?? s
     }
 }
 
@@ -101,16 +93,8 @@ mismatch = (a []byte, b []byte) (n i64) {
             k = 0
             v <- a: {
                 w = bb(b, k)
-                v != w -> n = n + 1: {
-                    ok -> it
-
-                    -> n
-                }
-                k = k + 1: {
-                    ok -> it
-
-                    -> k
-                }
+                v != w -> n = n + 1 ?? n
+                k = k + 1 ?? k
             }
         }
     }
@@ -204,11 +188,7 @@ t-rsa-roundtrip = () {
 
     msg []byte
     j <- [0..32): {
-        m-b = 66 + j: {
-            ok -> it
-
-            -> 0
-        }
+        m-b = 66 + j ?? 0
         msg.push(m-b)
     }
     runner.eq(msg.len(), 32, 'rsa: 明文 32 位元組')
@@ -222,17 +202,9 @@ t-rsa-roundtrip = () {
 
     k = 0
     v <- pt: {
-        want = 66 + k: {
-            ok -> it
-
-            -> -1
-        }
+        want = 66 + k ?? -1
         runner.eq(v, want, 'rsa: 還原位元組')
-        k = k + 1: {
-            ok -> it
-
-            -> k
-        }
+        k = k + 1 ?? k
     }
     runner.eq(k, 32, 'rsa: 逐位元組比對走完 32 個')
     runner.eq(mismatch(pt, msg), 0, 'rsa: 明文與還原結果完全一致 ⇒ n/e/d 是同一對金鑰')

@@ -24,8 +24,7 @@ t-copy-roundtrip = () {
     i <- [0..256): {
         raw.push(i & 0xff)
     }
-    s-opt = raw.to-str()
-    s = s-opt ?? ''
+    s = raw.to-str() ?? ''
 
     runner.eq(s.len-bytes(), 256, 'copy: 长度 256')
     first = s.byte(0) ?? 0
@@ -39,8 +38,7 @@ t-invalid-utf8 = () {
     ; 0xff 0xfe 不是合法 UTF-8 起始字节；to-str 明言「若结果并非合法 UTF-8，
     ; 仍原样返回」。这条同时钉住「不要再顺手加一次 UTF-8 校验/重编码」。
     bad []byte = [0xff, 0xfe, 0x41]
-    s-opt = bad.to-str()
-    s = s-opt ?? ''
+    s = bad.to-str() ?? ''
     runner.eq(s.len-bytes(), 3, 'invalid-utf8: 原样 3 字节')
     b0 = s.byte(0) ?? 0
     b2 = s.byte(2) ?? 0
@@ -50,8 +48,7 @@ t-invalid-utf8 = () {
 
 t-empty = () {
     empty []byte
-    e-opt = empty.to-str()
-    e = e-opt ?? 'BAD'
+    e = empty.to-str() ?? 'BAD'
     runner.eq(e.len-bytes(), 0, 'empty: 空切片 → 空 str')
 }
 
@@ -60,35 +57,19 @@ t-slice-range = () {
     i <- [0..256): {
         raw.push(i & 0xff)
     }
-    s-opt = raw.to-str()
-    s = s-opt ?? ''
+    s = raw.to-str() ?? ''
 
-    p-opt = s.slice-bytes(10, 20)
-    p = p-opt: {
-        ok -> it
-
-        -> []
-    }
+    p = s.slice-bytes(10, 20) ?? []
     runner.eq(p.len(), 10, 'slice: [10,20) 长度 10')
     runner.is-true(p[0] == 10, 'slice: 首元素 = 10')
     runner.is-true(p[9] == 19, 'slice: 末元素 = 19')
 
     ; 左负夹 0
-    l-opt = s.slice-bytes(-5, 4)
-    l = l-opt: {
-        ok -> it
-
-        -> []
-    }
+    l = s.slice-bytes(-5, 4) ?? []
     runner.eq(l.len(), 4, 'slice: start<0 夹到 0')
 
     ; 右超夹 len
-    r-opt = s.slice-bytes(250, 999)
-    r = r-opt: {
-        ok -> it
-
-        -> []
-    }
+    r = s.slice-bytes(250, 999) ?? []
     runner.eq(r.len(), 6, 'slice: end>len 夹到 len')
 
     ; 空区间 → ok(空切片)
@@ -124,8 +105,7 @@ t-large = () {
     j <- [0..65536): {
         big.push(j & 0xff)
     }
-    bs-opt = big.to-str()
-    bs = bs-opt ?? ''
+    bs = big.to-str() ?? ''
     runner.eq(bs.len-bytes(), 65536, 'large: 64 KiB 长度不变')
 
     h0 = bs.byte(0) ?? 0

@@ -151,55 +151,77 @@ awy {
   functions cannot bypass it. `ch.recv-timeout(ms)` is suspending and whitelisted.
 - End-to-end coverage: `tests/async-chan-api.no`, `tests/async-chan-callers.no`.
 
-### Multi-channel receive: `select`
+### Multi-channel receive (`<- c1 | c2 | ...`, two-layer dispatch)
 
-`i <- c1 | c2 | c3: { ... }` (or with the explicit `select` keyword:
-`select i <- c1 | c2 | c3: { ... }`, and the receive-sugar form
+`i <- c1 | c2 | c3: { ... }` (and the receive-sugar form
 `<- c1 | c2 | c3: { ... }`) waits for **any** of the listed channels to become
-ready and loops until **all** of them are closed and drained.
+ready and loops until **all** of them are closed, drained, and have reported
+their nil status once. There is no `select` keyword — `select` is a plain
+identifier. Single-channel receive is one-layer only: `i <- ch: { ok / nil / err }`
+(or the element form). Channel arms like `ch -> { ... }` are rejected with
+`slctch01` when there is only one source channel.
 
-🔴 **The first-layer arm subject is the selected channel itself (`chan[T]`), not
-`?T`.** Both the loop variable `i` and `it` are that channel handle; all source
-channels must share the same element type `T`. Receive the element inside the arm
-with `it.recv()` (recommended) / `it.recv-timeout(ms)` and match the resulting `?T`:
+Dispatch has **two layers**:
+
+1. **Layer 1 — channel selection.** The subject is the selected channel itself
+   (`chan[T]`); arms are channel names (`URLS -> { ... }`, `URLS2 -> { ... }`).
+   Both the loop variable `i` and `it` are that channel handle. All source
+   channels must share the same element type `T`.
+2. **Layer 2 — receive status.** Inside a channel arm, bare
+   `ok -> ...` / `nil -> ...` / `err -> ...` arms match the receive status
+   `?T` of that channel. The compiler rewrites this body into a match on a
+   synthetic `<selected channel>.try-recv()` call (no deprecation hint).
 
 ```no
-select i <- URLS | URLS2 | URLS3: {
-    i: {
-        URLS -> {
-            v ?i64 = it.recv()
-            v: {
-                ok -> print('got {it}')
-                -> _
-            }
-        }
-        URLS2 -> _
-        ->
+i <- URLS | URLS2 | URLS3: {
+    URLS -> {
+        ok -> print('URLS: {i}')   ; i and it are the received element
+        nil -> print('URLS closed') ; closed+drained channel: reported once
+        err -> print('URLS error')  ; zero handle / timeout / cancelled
     }
+
+    URLS2 -> {
+        ok -> print('URLS2: {it}')
+        nil -> _
+        err -> _
+    }
+
+    -> _
 }
 
-; shorthand (bare first-layer arms)
-i <- URLS | URLS2 | URLS3: {
-    URLS -> _
-    URLS2 -> _
-    ->
+; shorthand: explicit `i: { ... }` subject, or receive-sugar without `i`
+<- URLS | URLS2: {
+    URLS -> { ok -> print('{it}') }
+    -> _
 }
 ```
 
-- Writing `ok ->` / `nil ->` / `err ->` directly at the first layer is a parse
-  error `slctarm1`: *"the current subject is a channel (chan[T]), not ?T —
-  match a channel name instead, or call try-recv()/recv-timeout() on the channel
-  inside the arm"*. This keeps the single-channel three-state loop
-  (`i <- ch: { ok / nil / err }`, where `i` is `?T` and `it` is the element)
-  unambiguous.
+- In the `ok` arm `it` is the received element; if the outer loop binds a
+  variable (`i <- ...`), `i` is also bound to that element inside the `ok`
+  arm. In `nil` / `err` arms `i` still refers to the selected channel handle.
+- A closed+drained channel is selected **once** to run its `nil` arm, then
+  retired via a loop-local mask and never selected again; when every channel
+  has retired the loop ends.
+- Writing `ok ->` / `nil ->` / `err ->` directly at layer 1 is a parse error
+  `slctarm1`: *"'ok ->' cannot be a first-level arm of a multi-channel receive:
+  first select the source channel; use 'URLS -> { ... }' / 'URLS2 -> { ... }'
+  branches, then match ok/nil/err inside the channel branch"*. This keeps the
+  single-channel three-state loop (`i <- ch: { ok / nil / err }`, where `i` is
+  `?T` and `it` is the element) unambiguous.
+- Single-channel receive must not use channel arms: `i <- c1: { c1 -> { ... } }`
+  (and `<- c1: { c1 -> ... }` / explicit `i: { c1 -> ... }`) is a parse error
+  `slctch01`: *"single-channel receive does not support channel arms ('c1 ->'):
+  there is no source-selection level; match ok/nil/err directly (or use the
+  element form)"*.
 - Runtime: `OpChanSelectRecv` / `CoroParkChanSelect`, backed by
   `nolang_chan_select_try_park` (coroutine park + wake via
   `nolang_chan_wake_select`) and `nolang_chan_select_block` (non-coroutine
   blocking). A global rotating counter (`@nolang_sel_rot`) spreads selection
   across ready channels; `@nolang_sel_lock` guards wait slots (lock order:
   channel → sel → sched). LLVM backend only; JS/WASM unsupported (`chbkn001`).
-- `no fmt` preserves both the explicit `select` full form and the bare shorthand
-  form without expanding bare arms into `i: { ... }`.
+- `no fmt` preserves both the bare shorthand form and the sugar form without
+  expanding bare arms into `i: { ... }`; nested status arms follow the normal
+  match-arm spacing (one blank line between arms).
 - End-to-end coverage: `tests/select.no`; unit coverage:
   `src/parser/chan_select_test.go`, `src/fmt/chan_select_test.go`,
   `src/mir/chan_select_test.go`.

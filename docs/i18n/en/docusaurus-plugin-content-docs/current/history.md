@@ -6,6 +6,19 @@ sidebar_position: 2
 
 This page collects Nolang release records for each version, kept consistent with the root `HISTORY.md`.
 
+## v0.4.93
+
+- feat(parser): support two-level channel dispatch and closed-channel drain in multi-channel select
+- feat(compiler): mirror coalesce expansion and type inference in the self-hosted parser
+- refactor(compiler): split the self-hosted parser into a core module and five helper modules
+- fix(checker): visit coalesce expressions in sugar type inference, reference marking and overflow scan
+- fix(build): invalidate known slice lengths when variables are reassigned to variable-length slices
+- fix(parser): rebuild coalesce types after lowering and infer captured call argument types
+- refactor(std): inline two-step option unpacking into coalescing expressions across stdlib and corpus
+- feat(std/net): add json-request and http-has-header helpers to the http module
+- fix(i18n): sync select arm diagnostics across all locales
+- docs(lang): document multi-channel select dispatch and update self-hosting notes
+
 ## v0.4.92
 
 - feat(async/chan): migrate blocking channel operations and promote asychblk to ERROR

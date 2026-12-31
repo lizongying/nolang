@@ -189,11 +189,7 @@ bz-huffman.build = (lengths []i64, alpha-size i64) (self) {
         }
 
         #{overflow=wrap}
-        pp = pp + count-at-length: {
-            ok -> it
-
-            -> 0
-        }
+        pp = pp + count-at-length ?? 0
     }
 
     ; 計算 limit 陣列
@@ -307,11 +303,7 @@ bz-huffman.decode = (br bz-bit-reader) (sym i64) {
             {
 
                 #{overflow=wrap}
-                zn = zn + 1: {
-                    ok -> it
-
-                    ->
-                }
+                zn = zn + 1 ?? 0
             }
             zj = br.read-bit()
             zvec = (zvec << 1) | zj
@@ -363,11 +355,7 @@ bz-huffman.decode-symbol = (br bz-bit-reader) (sym i64) {
             {
 
                 #{overflow=wrap}
-                zn = zn + 1: {
-                    ok -> it
-
-                    ->
-                }
+                zn = zn + 1 ?? 0
             }
             zj = br.read-bit()
             zvec = (zvec << 1) | zj
@@ -514,11 +502,7 @@ decompress = (data []byte) (out []byte) {
                             {
 
                                 #{overflow=wrap}
-                                n-in-use = n-in-use + 1: {
-                                    ok -> it
-
-                                    ->
-                                }
+                                n-in-use = n-in-use + 1 ?? 0
                             }
                         }
                     }
@@ -545,11 +529,7 @@ decompress = (data []byte) (out []byte) {
                     {
 
                         #{overflow=wrap}
-                        k = k + 1: {
-                            ok -> it
-
-                            ->
-                        }
+                        k = k + 1 ?? 0
                     }
                 }
             }
@@ -590,11 +570,7 @@ decompress = (data []byte) (out []byte) {
                     {
 
                         #{overflow=wrap}
-                        j = j + 1: {
-                            ok -> it
-
-                            ->
-                        }
+                        j = j + 1 ?? 0
                     }
                 }
                 j >= n-tables -> j = 0
@@ -658,11 +634,7 @@ decompress = (data []byte) (out []byte) {
                         {
 
                             #{overflow=wrap}
-                            i = i + 1: {
-                                ok -> it
-
-                                ->
-                            }
+                            i = i + 1 ?? 0
                         }
                     }
                     bit == 1 -> {
@@ -672,11 +644,7 @@ decompress = (data []byte) (out []byte) {
                                 {
 
                                     #{overflow=wrap}
-                                    curr-len = curr-len + 1: {
-                                        ok -> it
-
-                                        ->
-                                    }
+                                    curr-len = curr-len + 1 ?? 0
                                 }
                             }
 
@@ -684,11 +652,7 @@ decompress = (data []byte) (out []byte) {
                                 {
 
                                     #{overflow=wrap}
-                                    curr-len = curr-len - 1: {
-                                        ok -> it
-
-                                        ->
-                                    }
+                                    curr-len = curr-len - 1 ?? 0
                                 }
                             }
                         }
@@ -746,11 +710,7 @@ decompress = (data []byte) (out []byte) {
                     {
 
                         #{overflow=wrap}
-                        selector-idx = selector-idx + 1: {
-                            ok -> it
-
-                            ->
-                        }
+                        selector-idx = selector-idx + 1 ?? 0
                     }
                     group-remaining = BZ-GROUP-SIZE
                 }
@@ -758,11 +718,7 @@ decompress = (data []byte) (out []byte) {
                 {
 
                     #{overflow=wrap}
-                    group-remaining = group-remaining - 1: {
-                        ok -> it
-
-                        ->
-                    }
+                    group-remaining = group-remaining - 1 ?? 0
                 }
 
                 ; 根據選擇器解碼符號
@@ -780,20 +736,12 @@ decompress = (data []byte) (out []byte) {
                     {
 
                         #{overflow=wrap}
-                        run-len = run-len + run-n: {
-                            ok -> it
-
-                            ->
-                        }
+                        run-len = run-len + run-n ?? 0
                     }
                     {
 
                         #{overflow=wrap}
-                        run-n = run-n * 2: {
-                            ok -> it
-
-                            ->
-                        }
+                        run-n = run-n * 2 ?? 0
                     }
                 }
 
@@ -801,20 +749,12 @@ decompress = (data []byte) (out []byte) {
                     {
 
                         #{overflow=wrap}
-                        run-len = run-len + 2 * run-n: {
-                            ok -> it
-
-                            ->
-                        }
+                        run-len = run-len + 2 * run-n ?? 0
                     }
                     {
 
                         #{overflow=wrap}
-                        run-n = run-n * 2: {
-                            ok -> it
-
-                            ->
-                        }
+                        run-n = run-n * 2 ?? 0
                     }
                 }
 
@@ -940,11 +880,7 @@ decompress = (data []byte) (out []byte) {
                 }
 
                 #{overflow=wrap}
-                total = total + count-i: {
-                    ok -> it
-
-                    -> 0
-                }
+                total = total + count-i ?? 0
             }
 
             ; 計算 LF mapping
@@ -1004,11 +940,7 @@ decompress = (data []byte) (out []byte) {
                 {
 
                     #{overflow=wrap}
-                    k = k + 1: {
-                        ok -> it
-
-                        ->
-                    }
+                    k = k + 1 ?? 0
                 }
             }
 
@@ -1019,11 +951,7 @@ decompress = (data []byte) (out []byte) {
                 {
 
                     #{overflow=wrap}
-                    ri = ri - 1: {
-                        ok -> it
-
-                        ->
-                    }
+                    ri = ri - 1 ?? 0
                 }
 
                 rv = flat-data[ri] ?? 0
@@ -1041,11 +969,7 @@ decompress = (data []byte) (out []byte) {
                 {
 
                     #{overflow=wrap}
-                    i = i + 1: {
-                        ok -> it
-
-                        ->
-                    }
+                    i = i + 1 ?? 0
                 }
                 out.push(v)
                 {
@@ -1053,11 +977,7 @@ decompress = (data []byte) (out []byte) {
                         {
 
                             #{overflow=wrap}
-                            rep = rep + 1: {
-                                ok -> it
-
-                                ->
-                            }
+                            rep = rep + 1 ?? 0
                         }
                     }
 
@@ -1074,11 +994,7 @@ decompress = (data []byte) (out []byte) {
                         {
 
                             #{overflow=wrap}
-                            i = i + 1: {
-                                ok -> it
-
-                                ->
-                            }
+                            i = i + 1 ?? 0
                         }
                     }
                     j <- [0..c): {

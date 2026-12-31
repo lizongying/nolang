@@ -14,8 +14,7 @@
 ; r
 ; [noc-fix.add](#noc-fix.add)
 add = (a i64, b i64) (r i64) {
-    o = a + b
-    r = o ?? a
+    r = a + b ?? a
 }
 
 ; 取得 argv 第 idx 项
@@ -68,8 +67,7 @@ collect = (files []str, dir str) {
 ; r
 ; [noc-fix.sub](#noc-fix.sub)
 sub = (a i64, b i64) (r i64) {
-    o = a - b
-    r = o ?? a
+    r = a - b ?? a
 }
 
 ; 打印用法

@@ -87,8 +87,7 @@ test-infinite-break = () (ok bool) {
         {
 
             #{overflow=wrap}
-            count-opt = count + 1
-            count = count-opt ?? count
+            count = count + 1 ?? count
         }
         count >= 10 -> break
     }
@@ -111,16 +110,14 @@ test-pretest-loop = () (ok bool) {
         {
 
             #{overflow=wrap}
-            sum-opt = sum + n
-            sum = sum-opt ?? sum
+            sum = sum + n ?? sum
         }
 
         #{overflow=wrap}
         {
 
             #{overflow=wrap}
-            n-opt = n - 1
-            n = n-opt ?? n
+            n = n - 1 ?? n
         }
     }
 

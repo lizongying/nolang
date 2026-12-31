@@ -386,8 +386,11 @@ func (b *Builder) EmitChanRecv(optType, statusType TypeID, ch ValueID) (opt, sta
 
 // EmitChanSelectRecv emits OpChanSelectRecv: like EmitChanRecv, but over an
 // arbitrary number of channel handles. It produces the ?<elem> option and a
-// status (0 = ok, 1 = all channels closed, 2 = empty).
-func (b *Builder) EmitChanSelectRecv(optType, statusType TypeID, chans []ValueID) (opt, status ValueID) {
+// status (0 = ok, 1 = all channels closed, 2 = empty). mask is a loop-local
+// i64 bitmap (owned by the caller, zeroed at loop entry) marking channels that
+// have already reported their closed state; it is carried in Results[2] so
+// codegen can hand its slot pointer to the select runtime.
+func (b *Builder) EmitChanSelectRecv(optType, statusType TypeID, chans []ValueID, mask ValueID) (opt, status ValueID) {
 	iid := b.newInstID()
 	opt = b.newValueID(optType, "")
 	status = b.newValueID(statusType, "")
@@ -399,7 +402,11 @@ func (b *Builder) EmitChanSelectRecv(optType, statusType TypeID, chans []ValueID
 	inst.ID = iid
 	inst.Op = OpChanSelectRecv
 	inst.Dst = opt
-	inst.Results = []ValueID{opt, status}
+	if mask > NoVal {
+		inst.Results = []ValueID{opt, status, mask}
+	} else {
+		inst.Results = []ValueID{opt, status}
+	}
 	inst.Args = append([]ValueID(nil), chans...)
 	inst.Type = optType
 	inst.Block = b.CurBlock

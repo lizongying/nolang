@@ -129,7 +129,8 @@ PR = 93
 ; lexer/token.go 的 QUESTION_QUESTION 同序（编号只作锚点，dump 不读）。
 QUESTION-QUESTION = 94
 
-; `select` —— 多通道 select 迴圈前綴（`select i <- c1 | c2: { ... }`）。
+; `select` —— 已移除的关键字（现为普通标识符），仅保留编号锚点。
+; 多通道 select 直接写 `i <- c1 | c2: { ... }` 或 `<- c1 | c2: { ... }`。
 SELECT = 95
 
 ; str-eq：逐位元組比較
@@ -372,8 +373,6 @@ name = (c i64) (r str) {
 keyword = (s str) (r i64) {
     r = s: {
         'if' -> IF
-
-        'select' -> SELECT
 
         'elif' -> ELIF
 

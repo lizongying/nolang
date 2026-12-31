@@ -491,6 +491,16 @@ func inferExprType(expr parser.Expression, varTypes map[string]string, funcTypes
 		return ""
 	case *parser.GroupedExpression:
 		return inferExprType(e.Expression, varTypes, funcTypes, selfType)
+	case *parser.CoalesceExpression:
+		// `a ?? b` / `a ? b`：結果為解包後的 T，與右側兜底值同型。
+		// 生產路徑（no build / vet）在 lowering 期已展開此糖節點，只有
+		// sugar 形態（SkipLowering：fmt / LSP / checker census）會走到這裡；
+		// 缺此分支會落入 default 的 i64，把 `res = arr[i] ?? '-'` 誤報成
+		// 15w45dqk（cannot assign i64 value to str variable）。
+		if lt := inferExprType(e.Left, varTypes, funcTypes, selfType); lt != "" {
+			return ty.StripOptionRaw(lt)
+		}
+		return ty.StripOptionRaw(inferExprType(e.Right, varTypes, funcTypes, selfType))
 	case *parser.ConditionalExpression:
 		// 三元運算子：從兩分支推斷型別
 		consequenceType := inferExprType(e.Consequence, varTypes, funcTypes, selfType)
@@ -1989,6 +1999,14 @@ func markReferencesInExpr(expr parser.Expression, varSet map[string]struct{ line
 	case *parser.GroupedExpression:
 		if e.Expression != nil {
 			markReferencesInExpr(e.Expression, varSet, usedVars)
+		}
+
+	case *parser.CoalesceExpression:
+		if e.Left != nil {
+			markReferencesInExpr(e.Left, varSet, usedVars)
+		}
+		if e.Right != nil {
+			markReferencesInExpr(e.Right, varSet, usedVars)
 		}
 
 	case *parser.IfExpression:
@@ -5216,6 +5234,16 @@ func StatementsWithIntOverflowWithExtern(program *parser.Program, ext ExternSigT
 				found = true
 			}
 		case *parser.PrefixExpression:
+			if exprHasIntOverflow(x.Right, declared, selfType) {
+				found = true
+			}
+		case *parser.CoalesceExpression:
+			// `a ?? b` / `a ? b`：低降期展開，糖形態（SkipLowering）保留原節點。
+			// 兩側可能含整數運算（如 `dp[ai * cols + aj] ?? 0`），漏走會讓
+			// OverflowAnnotationRelevance 判註解無效（0cccc2ei 只在 sugar 報）。
+			if exprHasIntOverflow(x.Left, declared, selfType) {
+				found = true
+			}
 			if exprHasIntOverflow(x.Right, declared, selfType) {
 				found = true
 			}

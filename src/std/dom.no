@@ -634,8 +634,7 @@ decode-entities = (s str, from i64, to i64, html bool) (out ?str) {
         }
 
         ; '&' 命中：先把前導字面片段入結果
-        part-opt = s.slice-bytes(seg, i).to-str()
-        part = part-opt ?? ''
+        part = s.slice-bytes(seg, i).to-str() ?? ''
         acc = acc - part
 
         ; 掃描實體名（字母/數字/#，最長 32，止於 ';' 或越界）
@@ -708,8 +707,7 @@ decode-entities = (s str, from i64, to i64, html bool) (out ?str) {
 
                 ; HTML：未知實體原文保留（含分號）
                 #{overflow=wrap}
-                part-opt2 = s.slice-bytes(i, k + 1).to-str()
-                part = part-opt2 ?? ''
+                part = s.slice-bytes(i, k + 1).to-str() ?? ''
                 acc = acc - part
 
                 #{overflow=wrap}
@@ -724,8 +722,7 @@ decode-entities = (s str, from i64, to i64, html bool) (out ?str) {
             i = seg
         }
     }
-    part-opt = s.slice-bytes(seg, to).to-str()
-    part = part-opt ?? ''
+    part = s.slice-bytes(seg, to).to-str() ?? ''
     acc = acc - part
     out = acc
 }
@@ -950,8 +947,7 @@ dom-pool.xml-parse-comment = (parent i64, s str, p i64) (np ?i64) {
     (j + 3 <= n) {
 
         #{overflow=wrap}
-        ct-opt = s.slice-bytes(j, j + 3).to-str()
-        ct = ct-opt ?? ''
+        ct = s.slice-bytes(j, j + 3).to-str() ?? ''
         ct.eq-full('-->') -> {
             found = true
             break
@@ -981,8 +977,7 @@ dom-pool.xml-parse-cdata = (parent i64, s str, p i64) (np ?i64) {
     (j + 3 <= n) {
 
         #{overflow=wrap}
-        ct-opt = s.slice-bytes(j, j + 3).to-str()
-        ct = ct-opt ?? ''
+        ct = s.slice-bytes(j, j + 3).to-str() ?? ''
         ct.eq-full(']]>') -> {
             found = true
             break
@@ -1017,15 +1012,13 @@ dom-pool.xml-parse-pi = (parent i64, s str, p i64) (np ?i64) {
     }
 
     #{overflow=wrap}
-    tgt-opt = s.slice-bytes(p + 2, ne).to-str()
-    tgt = tgt-opt ?? ''
+    tgt = s.slice-bytes(p + 2, ne).to-str() ?? ''
     j = ne
     found = false
     (j + 1 < n) {
 
         #{overflow=wrap}
-        q-opt = s.slice-bytes(j, j + 2).to-str()
-        q = q-opt ?? ''
+        q = s.slice-bytes(j, j + 2).to-str() ?? ''
         q.eq-full('?>') -> {
             found = true
             break
@@ -1099,8 +1092,7 @@ dom-pool.parse-doctype-node = (parent i64, s str, p i64) (np ?i64) {
     }
     ! found -> return
     idx = .alloc(DOM-KIND-DOCTYPE)
-    txt-opt = s.slice-bytes(p + 2, j).to-str()
-    txt = txt-opt ?? ''
+    txt = s.slice-bytes(p + 2, j).to-str() ?? ''
     .vals[idx] ?= txt
 
     ; names 存放文檔元素名（跳過 'DOCTYPE' 關鍵字後的第二個名字）
@@ -1237,8 +1229,7 @@ dom-pool.xml-parse-close = (node i64, s str, p i64) (np ?i64) {
     }
 
     #{overflow=wrap}
-    cnm-opt = s.slice-bytes(p + 2, ne).to-str()
-    cnm = cnm-opt ?? ''
+    cnm = s.slice-bytes(p + 2, ne).to-str() ?? ''
     cn ?= .names[node]
     cn.eq-full(cnm) == false -> return
     cpos = xml-skip-ws(s, ne)
@@ -1342,16 +1333,14 @@ dom-pool.xml-parse-element = (s str, parent i64, p i64, depth i64) (self, np ?i6
                 cpos + 1 >= n -> return
 
                 #{overflow=wrap}
-                h2-opt = s.slice-bytes(cpos, cpos + 2).to-str()
-                h2 = h2-opt ?? ''
+                h2 = s.slice-bytes(cpos, cpos + 2).to-str() ?? ''
                 is-cd = false
 
                 #{overflow=wrap}
                 cpos + 8 < n -> {
 
                     #{overflow=wrap}
-                    c9-opt = s.slice-bytes(cpos, cpos + 9).to-str()
-                    c9 = c9-opt ?? ''
+                    c9 = s.slice-bytes(cpos, cpos + 9).to-str() ?? ''
                     c9.eq-full('<![CDATA[') -> is-cd = true
                 }
                 is-cm = false
@@ -1458,8 +1447,7 @@ dom-pool.xml-parse-doc = (s str) (self, root i64, failpos i64, ok bool) {
         }
 
         #{overflow=wrap}
-        h2-opt = s.slice-bytes(p, p + 2).to-str()
-        h2 = h2-opt ?? ''
+        h2 = s.slice-bytes(p, p + 2).to-str() ?? ''
         {
             h2.eq-full('<?') -> {
                 piopt = .xml-parse-pi(root, s, p)
@@ -1497,8 +1485,7 @@ dom-pool.xml-parse-doc = (s str) (self, root i64, failpos i64, ok bool) {
                 p + 8 < n -> {
 
                     #{overflow=wrap}
-                    d9-opt = s.slice-bytes(p, p + 9).to-str()
-                    d9 = d9-opt ?? ''
+                    d9 = s.slice-bytes(p, p + 9).to-str() ?? ''
                     d9.eq-full('<!DOCTYPE') -> is-dt = true
                 }
                 ! is-dt -> {
@@ -1666,8 +1653,7 @@ dom-pool.html-parse-comment = (parent i64, s str, p i64) (np i64) {
         j + 3 <= n -> {
 
             #{overflow=wrap}
-            ct-opt = s.slice-bytes(j, j + 3).to-str()
-            ct = ct-opt ?? ''
+            ct = s.slice-bytes(j, j + 3).to-str() ?? ''
             ct.eq-full('-->') -> {
                 found = true
                 break
@@ -1775,8 +1761,7 @@ dom-pool.html-parse-pi = (parent i64, s str, p i64) (np i64) {
     }
 
     #{overflow=wrap}
-    tgt-opt = s.slice-bytes(p + 2, ne).to-str()
-    tgt = tgt-opt ?? ''
+    tgt = s.slice-bytes(p + 2, ne).to-str() ?? ''
     j = ne
     found = false
     (j < n) {
@@ -1931,8 +1916,7 @@ dom-pool.html-parse-attr = (node i64, s str, p i64) (np ?i64) {
         }
         val str = ''
         fb2 = s.slice-bytes(vs, ve).to-str() ?? ''
-        de-opt = decode-entities(s, vs, ve, true)
-        val = de-opt ?? fb2
+        val = decode-entities(s, vs, ve, true) ?? fb2
         .html-set-attr-once(node, nm, val)
         np = cpos
         return
@@ -2113,8 +2097,7 @@ dom-pool.html-parse-open = (s str, p i64, cur i64) (np i64, el i64, mode i64) {
             rc -> {
                 val str = ''
                 fb2 = s.slice-bytes(np, cend).to-str() ?? ''
-                de-opt = decode-entities(s, np, cend, true)
-                val = de-opt ?? fb2
+                val = decode-entities(s, np, cend, true) ?? fb2
                 {
                     .vals[tidx] ?= val
                 }: {
@@ -2264,11 +2247,7 @@ dom-pool.html-parse-doc = (s str) (self, root i64) {
         c != 60 -> {
 
             #{overflow=wrap}
-            te = p + 1: {
-                ok -> it
-
-                ->
-            }
+            te = p + 1 ?? 0
             (te < n) {
                 s.byte(te) == 60 -> break
 
@@ -2326,8 +2305,7 @@ dom-pool.html-parse-doc = (s str) (self, root i64) {
             p + 8 < n -> {
 
                 #{overflow=wrap}
-                d9-opt = s.slice-bytes(p, p + 9).to-str()
-                d9 = d9-opt ?? ''
+                d9 = s.slice-bytes(p, p + 9).to-str() ?? ''
                 d9.to-lower().eq-full('<!doctype') -> is-dt = true
             }
             is-dt -> {
@@ -2358,11 +2336,7 @@ dom-pool.html-parse-doc = (s str) (self, root i64) {
             hit-k = -1
 
             #{overflow=wrap}
-            k = sl - 1: {
-                ok -> it
-
-                ->
-            }
+            k = sl - 1 ?? 0
             (k >= 0) {
                 {
                     ti ?= .stk[k]
@@ -2531,8 +2505,7 @@ esc-text = (s str) (out str) {
             -> _
         }
     }
-    part-opt = s.slice-bytes(seg, n).to-str()
-    part = part-opt ?? ''
+    part = s.slice-bytes(seg, n).to-str() ?? ''
     out = out - part
 }
 
@@ -2619,8 +2592,7 @@ esc-attr = (s str) (out str) {
             -> _
         }
     }
-    part-opt = s.slice-bytes(seg, n).to-str()
-    part = part-opt ?? ''
+    part = s.slice-bytes(seg, n).to-str() ?? ''
     out = out - part
 }
 

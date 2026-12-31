@@ -188,7 +188,16 @@ func rebuildCoalesceTypes(p *Parser, prog *Program) {
 				savedFunc := p.curFuncName
 				exp.curFunc = fd.Name
 				p.curFuncName = fd.Name
+				// 與 expandCoalesce 的 walker 同口徑：blob 解碼後補跑時也要能
+				// 從 `self` 接收者解出 `.field` 型別（`.tail - .head ?? 0`）。
+				savedSelfDepth := len(p.methodStructStack)
+				if savedSelfDepth == 0 {
+					if st := functionSelfType(fd); st != "" {
+						p.methodStructStack = append(p.methodStructStack, st)
+					}
+				}
 				walk(v.Elem())
+				p.methodStructStack = p.methodStructStack[:savedSelfDepth]
 				exp.curFunc = saved
 				p.curFuncName = savedFunc
 				return
@@ -283,7 +292,20 @@ func (e *coalesceExpander) expandNested(root interface{}, visited map[uintptr]bo
 				savedFuncName := e.p.curFuncName
 				e.curFunc = fd.Name
 				e.p.curFuncName = fd.Name
+				// `?` / `??` 展开发生在 parse 期的 methodStructStack 已弹空之后；
+				// 不补推的话 `.field` 接收者型别查不到，`coalesceSubjectType` 对
+				// `.tail - .head ?? 0` 推不出 `?i64` ⇒ 合成 `__co_N` 没登记型别，
+				// 下游把 checked 算術當普通 i64 发码，运行时 `??` 恒走兜底值。
+				// 只在栈空时补一层（与 lowerUnwrapAssign 同口径），避免嵌套调用
+				// 重复 push 改变既有 `.field` 解析结果。
+				savedSelfDepth := len(e.p.methodStructStack)
+				if savedSelfDepth == 0 {
+					if st := functionSelfType(fd); st != "" {
+						e.p.methodStructStack = append(e.p.methodStructStack, st)
+					}
+				}
 				walk(v.Elem())
+				e.p.methodStructStack = e.p.methodStructStack[:savedSelfDepth]
 				e.curFunc = saved
 				e.p.curFuncName = savedFuncName
 				return
@@ -331,7 +353,73 @@ func (e *coalesceExpander) collect(stmt Statement) ([]Statement, Statement) {
 	if !changed {
 		return nil, stmt
 	}
-	return pre, v.Interface().(Statement)
+	rw := v.Interface().(Statement)
+	// `#{overflow=...}` 行注解原掛在整條陳述上，管轄右式裡所有整數運算；
+	// coalesce 把 <left> / <right> 搬進合成 let 後，模式必須跟著搬，否則
+	// `#{overflow=wrap}` 下的 `r = c + 1 ?? 0` 左件退成 checked（溢出走兜底 0），
+	// 與兩段式 `v = c + 1; r = v ?? 0`（回繞）不再等價。
+	if mode := overflowModeFieldOf(rw); mode != "" {
+		propagateOverflowModeToCoalesceLets(pre, mode)
+		moveOverflowAnnotationsToCoalesceLets(e.p, rw, pre)
+	}
+	return pre, rw
+}
+
+// moveOverflowAnnotationsToCoalesceLets 把 `#{overflow=...}` 註解條目從被改寫的
+// 原陳述（現在只剩 `X = __co_out_N`）搬到承接算術的合成 let 上。
+// 不搬的話 vet 的 OverflowAnnotationRelevance 只看 original 陳述的值（純識別符號），
+// 會把有效的 `#{overflow=wrap}` 判成 nolang-overflow-ineffective（0cccc2ei）：
+// 算術已經在前置合成 let 裡，註解卻還掛在沒有算術的那條上。
+// 目標挑「值不是純識別符號」的第一條合成 let（`__co_N = <left>` 的 left 是算術，
+// 或 `__co_out_N = ...: { ... -> <right> }` 的 right 臂含算術）；找不到就原樣保留，
+// 讓真正無效的註解照舊報一次警告。
+func moveOverflowAnnotationsToCoalesceLets(p *Parser, rw Statement, pre []Statement) {
+	if p == nil || p.sem == nil || rw == nil {
+		return
+	}
+	ents := p.sem.AnnotationsOf(rw)
+	if len(ents) == 0 {
+		return
+	}
+	var moved, kept []*AnnotationEntry
+	for _, e := range ents {
+		if e != nil && e.Key == "overflow" {
+			moved = append(moved, e)
+		} else {
+			kept = append(kept, e)
+		}
+	}
+	if len(moved) == 0 {
+		return
+	}
+	var target Statement
+	for _, s := range pre {
+		ls, ok := s.(*LetStatement)
+		if !ok || !ls.IsSynthetic || ls.Value == nil {
+			continue
+		}
+		if _, isIdent := ls.Value.(*Identifier); isIdent {
+			continue
+		}
+		target = ls
+		break
+	}
+	if target == nil {
+		return
+	}
+	p.sem.SetAnnotations(rw, kept)
+	exist := p.sem.AnnotationsOf(target)
+	p.sem.SetAnnotations(target, append(append([]*AnnotationEntry{}, exist...), moved...))
+}
+
+// propagateOverflowModeToCoalesceLets 把陳述上的 overflow 模式複製到本輪
+// coalesce 展開產生的合成 let（`__co_N = <left>` / `__co_out_N = …`）。
+func propagateOverflowModeToCoalesceLets(pre []Statement, mode string) {
+	for _, s := range pre {
+		if ls, ok := s.(*LetStatement); ok && ls.IsSynthetic && ls.OverflowMode == "" {
+			ls.OverflowMode = mode
+		}
+	}
 }
 
 func (e *coalesceExpander) rewrite(v reflect.Value, pre *[]Statement) (reflect.Value, bool) {
@@ -424,7 +512,22 @@ func (p *Parser) coalesceExprType(funcName string, e Expression) string {
 	case *CharLiteral:
 		return "char"
 	case *CallExpression:
-		return p.returnTypeFromCallExpr(v)
+		rt := p.returnTypeFromCallExpr(v)
+		if rt == "" || ty.IsOptionRaw(rt) {
+			return rt
+		}
+		// 呼叫回傳裸 T，但實參子樹若含「捕獲 pass 會捕獲的可錯源」
+		//（典型如 `f(ln, i + 1)` 的 option 算術），lowerProgram 會把承載
+		// 該呼叫的 let（`__co_N = f(...)`）提升成 `?T`：先預宣告 option，
+		// 再在 ok 臂才賦真值。解析期 validateCoalesceTypes /
+		// coalesceSubjectType 必須看到同一個 `?T`，否則 `f(ln, i + 1) ?? ''`
+		// 會被誤報 c0nlc003，且合成 `__co_N` 少登記 option 型別 ⇒ 下游
+		// 把 option  when 裸值發碼、`??` 恆走兜底。
+		// 實測 compiler/tools/shs-check.no 的 shs-sub / shs-byte 兩處。
+		if p.callArgHasCaptureSource(funcName, v) {
+			return "?" + rt
+		}
+		return rt
 	case *Identifier:
 		if t, ok := p.funcVarType(funcName, v.Value); ok && t != "" {
 			return t
@@ -479,6 +582,27 @@ func (p *Parser) coalesceSignedIntBase(funcName string, e Expression) (string, b
 		lt, ok1 := p.coalesceSignedIntBase(funcName, x.Left)
 		rt, ok2 := p.coalesceSignedIntBase(funcName, x.Right)
 		if !ok1 || !ok2 {
+			// 混合型別提升：有號整數 + 無號窄整數（byte / u8..u32）→ 有號側，
+			// 結果仍是 option 算術（與 inferOptionArith / optionArithOperandInt
+			// 同口徑）。少了這條，`sv-pos + sv-list-len ?? 0`（i64 + byte）的
+			// 左側推不出 `?i64`，合成 `__co_N` 沒登記型別，下游當普通 i64 發碼，
+			// `??` 恆走兜底 0。迴歸 test-std/src/tls.no（TLS 1.3 supported_versions）。
+			lookup := func(name string) (string, string) {
+				semType := ""
+				if p.sem != nil {
+					if t, has := p.sem.FuncVarType(funcName, name); has {
+						semType = t
+					}
+				}
+				return semType, p.astLocalVarType(funcName, name)
+			}
+			if ok1 && !ok2 && unsignedNarrowIntOperandWith(x.Right, lookup) {
+				rt, ok2 = lt, true
+			} else if ok2 && !ok1 && unsignedNarrowIntOperandWith(x.Left, lookup) {
+				lt, ok1 = rt, true
+			}
+		}
+		if !ok1 || !ok2 {
 			return "", false
 		}
 		if len(rt) > len(lt) {
@@ -487,12 +611,82 @@ func (p *Parser) coalesceSignedIntBase(funcName string, e Expression) (string, b
 		return lt, true
 	case *CallExpression:
 		rt := p.returnTypeFromCallExpr(x)
+		if rt == "" {
+			rt = builtinFreeCallType(x)
+		}
 		return lowerSignedIntName(ty.StripOptionRaw(rt))
 	case *DotExpression:
 		ft := p.astFieldAccessType(funcName, x)
 		return lowerSignedIntName(ty.StripOptionRaw(ft))
 	}
 	return "", false
+}
+
+// builtinFreeCallType 回報常見自由呼叫內建（`len(x)` / `cap(x)`）的靜態回傳
+// 型別。parser 不能 import builtin（會成環），這些名字也不在使用者可見簽名表裡，
+// 但回傳型別是語言固定的 i64。只服務推斷鏈，不做型別檢查。
+func builtinFreeCallType(call *CallExpression) string {
+	if call == nil {
+		return ""
+	}
+	id, ok := call.Function.(*Identifier)
+	if !ok {
+		return ""
+	}
+	switch id.Value {
+	case "len", "cap", "len-bytes":
+		return "i64"
+	}
+	return ""
+}
+
+// callArgHasCaptureSource 回報呼叫的實參子樹是否含「捕獲 pass 會捕獲的可錯源」。
+// 判據與 lowerer.collectCaptureNodes 對齊，但純只讀：不生成 `__cap_N`、
+// 不改寫 AST、不寫 sem 型別表。供 coalesceExprType 推斷「呼叫回傳裸 T、
+// 但因實參捕獲而令承載 let 成為 ?T」的情形（見 coalesceExprType 的
+// *CallExpression 分支）。
+func (p *Parser) callArgHasCaptureSource(funcName string, call *CallExpression) bool {
+	if p == nil || p.sem == nil || call == nil {
+		return false
+	}
+	l := &lowerer{p: p, curFuncName: funcName, analysisOnly: true}
+	for _, arg := range call.Arguments {
+		if captureSourceInExpr(l, arg, false) {
+			return true
+		}
+	}
+	return false
+}
+
+// captureSourceInExpr 是 lowerer.collectCaptureNodes 可錯源判定的只讀鏡像。
+// inArithOperand 與 collectCaptureNodes 同義：僅算術運算元位置的 option
+// 變數／option 回傳呼叫才構成可錯源；作為呼叫實參直接傳入的 option 不算。
+func captureSourceInExpr(l *lowerer, e Expression, inArithOperand bool) bool {
+	switch v := e.(type) {
+	case *GroupedExpression:
+		return v.Expression != nil && captureSourceInExpr(l, v.Expression, inArithOperand)
+	case *InfixExpression:
+		// captureInfixInner 非空時 collectCaptureNodes 只捕獲最外層，不再遞迴。
+		if l.captureInfixInner(v) != "" {
+			return true
+		}
+		return captureSourceInExpr(l, v.Left, true) || captureSourceInExpr(l, v.Right, true)
+	case *IndexExpression:
+		if l.p.isSafeIndexBase(v) && l.p.inferIndexElemType(v) != "" {
+			return true
+		}
+		return captureSourceInExpr(l, v.Left, false) || captureSourceInExpr(l, v.Index, false)
+	case *CallExpression:
+		for _, arg := range v.Arguments {
+			if captureSourceInExpr(l, arg, false) {
+				return true
+			}
+		}
+		return inArithOperand && l.callOptionInner(v) != ""
+	case *Identifier:
+		return inArithOperand && v.Value != "self" && l.optionInnerOfVar(v.Value) != ""
+	}
+	return false
 }
 
 // coalesceSubjectType 推导 `ce.Left` 的 option 型别（`?T`）。合成 `__co_N` /

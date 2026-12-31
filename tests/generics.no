@@ -19,8 +19,7 @@ gen-add-i64 = (a i64, b i64) (r i64) {
     {
 
         #{overflow=wrap}
-        r-opt = a + b
-        r = r-opt ?? r
+        r = a + b ?? r
     }
 }
 
@@ -34,8 +33,7 @@ gen-sub-i64 = (a i64, b i64) (d i64) {
     {
 
         #{overflow=wrap}
-        d-opt = a - b
-        d = d-opt ?? d
+        d = a - b ?? d
     }
 }
 
@@ -49,8 +47,7 @@ gen-mul-i64 = (a i64, b i64) (r i64) {
     {
 
         #{overflow=wrap}
-        r-opt2 = a * b
-        r = r-opt2 ?? r
+        r = a * b ?? r
     }
 }
 
@@ -67,8 +64,7 @@ gen-add-i32 = (a i32, b i32) (r i32) {
     {
 
         #{overflow=wrap}
-        r-opt3 = a + b
-        r = r-opt3 ?? r
+        r = a + b ?? r
     }
 }
 
@@ -82,8 +78,7 @@ gen-sub-i32 = (a i32, b i32) (d i32) {
     {
 
         #{overflow=wrap}
-        d-opt2 = a - b
-        d = d-opt2 ?? d
+        d = a - b ?? d
     }
 }
 

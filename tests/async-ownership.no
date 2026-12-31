@@ -41,8 +41,7 @@ double = (n i64) (r i64) {
     {
 
         #{overflow=wrap}
-        r-opt = n * 2
-        r = r-opt ?? r
+        r = n * 2 ?? r
     }
 }
 

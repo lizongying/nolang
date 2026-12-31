@@ -2395,19 +2395,11 @@ str.from-hex = () (out ?[]byte) {
     i <- [0..half): {
 
         #{overflow=wrap}
-        bv = .byte(i * 2): {
-            ok -> it
-
-            -> 0
-        }
+        bv = .byte(i * 2) ?? 0
         hi = str-hex-val(bv)
 
         #{overflow=wrap}
-        bv = .byte(i * 2 + 1): {
-            ok -> it
-
-            -> 0
-        }
+        bv = .byte(i * 2 + 1) ?? 0
         lo = str-hex-val(bv)
         hi < 0 || lo < 0 -> {
             out = err('invalid hex character')
@@ -2608,8 +2600,7 @@ str.split = (sep str) (out []str) {
         start = pos + sep.len-bytes()
         pos = .find-byte-from(sep, start)
     }
-    part-opt = .slice-bytes(start, .len-bytes()).to-str()
-    part = part-opt ?? ''
+    part = .slice-bytes(start, .len-bytes()).to-str() ?? ''
     result.push(part)
     out = result
 }
@@ -2822,8 +2813,7 @@ str.replace-str = (old str, new str) (val str) {
             }
         }
     }
-    val-opt = buf.to-str()
-    val = val-opt ?? ''
+    val = buf.to-str() ?? ''
 }
 
 ; 按空白分割
@@ -3007,8 +2997,7 @@ str.replace-n = (old str, new str, n i64) (val str) {
             }
         }
     }
-    val-opt = buf.to-str()
-    val = val-opt ?? ''
+    val = buf.to-str() ?? ''
 }
 
 ; 限定次數分割
@@ -3041,8 +3030,7 @@ str.split-n = (sep str, maxsplit i64) (out []str) {
             out = result
             return
         }
-        part-opt = .slice-bytes(start, pos).to-str()
-        part = part-opt ?? ''
+        part = .slice-bytes(start, pos).to-str() ?? ''
         result.push(part)
 
         #{overflow=wrap}
@@ -3059,8 +3047,7 @@ str.split-n = (sep str, maxsplit i64) (out []str) {
         }
         pos = .find-byte-from(sep, start)
     }
-    part-opt = .slice-bytes(start, .len-bytes()).to-str()
-    part = part-opt ?? ''
+    part = .slice-bytes(start, .len-bytes()).to-str() ?? ''
     result.push(part)
     out = result
 }

@@ -550,9 +550,6 @@ func (f *formatter) isElifBlock(bs *parser.BlockStatement) bool {
 // 把三態 ?T 綁給合成變數，再由臂表分派」）。這裡只印回使用者寫的那一層：
 // 接收源 + 臂表，合成的迴圈變數與內層 match 主語都不出現。
 func (f *formatter) formatChanRecvSugar(s *parser.ForStatement) {
-	if s.IterRange.SelectExplicit {
-		f.write("select ")
-	}
 	f.write("<- ")
 	f.formatChanSources(s.IterRange)
 	f.write(": {")
@@ -663,9 +660,6 @@ func (f *formatter) formatForStatement(s *parser.ForStatement) {
 	// Bare range-for: i <- [a..b]: { body } — when token type is not FOR and IterRange set
 	if s.Token.Type != lexer.FOR && s.IterRange != nil && s.IterRange.Variable != "" {
 		if s.IterRange.IsSelect {
-			if s.IterRange.SelectExplicit {
-				f.write("select ")
-			}
 			f.write(s.IterRange.Variable)
 			f.write(" <- ")
 			f.formatChanSources(s.IterRange)

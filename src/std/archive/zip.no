@@ -172,8 +172,7 @@ zip.entry-off = (idx i64) (off i64) {
         skip = 46 + name-len + extra-len + comment-len
 
         #{overflow=wrap}
-        ct = cur + skip
-        cur = ct ?? cur
+        cur = cur + skip ?? cur
     }
     off = cur
 }

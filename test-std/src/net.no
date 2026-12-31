@@ -43,37 +43,22 @@
 ; tls.no 的 61000 段完全錯開）。port() 統一處理 ?i64 解包。
 base-port = () (base i64) {
     pid = os.get-pid()
-    slot = pid % 120: {
-        ok -> it
-
-        -> 0
-    }
-    raw = 56000 + slot * 40
-    base = raw ?? 56000
+    slot = pid % 120 ?? 0
+    base = 56000 + slot * 40 ?? 56000
 }
 
 port = (offset i64) (p i64) {
-    sum = base-port() + offset
-    p = sum ?? 56000
+    p = base-port() + offset ?? 56000
 }
 
 ; 取 []byte 元素（越界 -1）
 by = (b []byte, i i64) (v i64) {
-    v = b[i]: {
-        ok -> it
-
-        -> -1
-    }
+    v = b[i] ?? -1
 }
 
 ; 取 str 的位元組（str.byte 回 ?byte，這裡收成裸 i64）
 sb = (s str, i i64) (v i64) {
-    v = s.byte(i): {
-        ok -> it
-
-        -> -1
-    }
-}
+    v = s.byte(i) ?? -1
 
 ; 把 ?listener / ?conn 這類 std 結構體 option 收成「1=ok / -1=nil」，方便 runner.eq
 ; （std 結構體的方法回 ?T 時不能直接接值位 match，只能先落變數再語句位 match）
@@ -81,6 +66,7 @@ sb = (s str, i i64) (v i64) {
 ; 斷言解密後的明文。獨立成頂層函式是必要的：在 `e: { ok -> … d: { ok -> got = it } }`
 ; 這種嵌套 match 裡，內層 `it` 會被推成外層的型別（實測 got 變成 ?enc-conn，
 ; 報 "expected 'str', got '?enc-conn'"）。跨一次函式邊界就沒有這個問題。
+}
 chk-plain = (d ?str) (r i64) {
     r = 0
     d: {

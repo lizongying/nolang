@@ -45,8 +45,7 @@ my-compute = (n i64) (r i64) {
     {
 
         #{overflow=wrap}
-        r-opt = n + 1
-        r = r-opt ?? r
+        r = n + 1 ?? r
     }
 }
 

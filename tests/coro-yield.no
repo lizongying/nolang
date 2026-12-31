@@ -30,12 +30,7 @@ mk-events = () (c chan[i64]) {
 ; b: 右加数
 ; r: a + b；溢位时回 0
 add = (a i64, b i64) (r i64) {
-    s = a + b
-    r = s: {
-        ok -> it
-
-        -> 0
-    }
+    r = a + b ?? 0
 }
 
 ; 让出一次的任务：发两个事件，中间 park

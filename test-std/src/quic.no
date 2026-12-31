@@ -692,8 +692,7 @@ t-build-initial-packet = () {
     {
 
         #{overflow=wrap}
-        pn-end-opt = pn-offset + pn-len
-        pn-end = pn-end-opt ?? pn-end
+        pn-end = pn-offset + pn-len ?? pn-end
     }
     aad []byte = with-len(pn-end)
     i <- [0..pn-end): {
@@ -712,8 +711,7 @@ t-build-initial-packet = () {
     {
 
         #{overflow=wrap}
-        sl-opt = p.len() - pn-end
-        sealed-len = sl-opt ?? sealed-len
+        sealed-len = p.len() - pn-end ?? sealed-len
     }
     sealed []byte = with-len(sealed-len)
     i <- [0..sealed-len): {

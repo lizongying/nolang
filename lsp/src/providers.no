@@ -1415,8 +1415,7 @@ p-folding-range = (params str) (out str) {
     ranges []str = []
     stack []i64 = []
     i <- [0..PI.tk-kind.len()): {
-        k = PI.tk-kind[i]
-        kk = k ?? 0
+        kk = PI.tk-kind[i] ?? 0
         t = PI.tk-text[i] ?? ''
         l = PI.tk-line[i] ?? 0
         kk == TK-OP && t == '{' -> stack.push(l)

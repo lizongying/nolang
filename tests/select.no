@@ -1,16 +1,17 @@
-; select.no — 多通道 select：`i <- c1 | c2 | ...: { ... }`
+; select.no — 多通道 select（无 select 关键字，两层分派）
 ;
 ; 執行：no test tests/select.no
 ;
-; 與單通道 `i <- ch: { ok / nil / err }` 的關鍵差異：
-;   多通道第一層的主語是**選中的通道本身**（i 與 it 都是 chan[T]），
-;   臂按通道名字分派；元素要在臂內自己用 try-recv() / recv-timeout() 取。
-;   直接寫 ok / nil / err 會報 slctarm1（見 src/parser/chan_select_test.go）。
+; 第一層先選就緒的來源通道（通道名 -> { ... }），第二層再處理該通道的接收
+; 結果狀態（ok / nil / err）。ok 臂的 it 與外層接收變數 i 都是收到的元素；
+; 通道關閉排空後會選中一次、跑 nil 臂，全部通道報告完閉後循環結束。
+; 第一層直接寫 ok / nil / err 會報 slctarm1（見 src/parser/chan_select_test.go）。
+; 單通道沒有兩層寫法：i <- c1: { c1 -> ... } 會報 slctch01，單通道請用一層三態。
 ;
 ; 兩種寫法：
-;   全形   select i <- c1 | c2: { i: { c1 -> ... c2 -> ... -> ... } }
-;   簡寫   i <- c1 | c2: { c1 -> ... c2 -> ... -> ... }
-;   糖衣   <- c1 | c2: { c1 -> ... -> ... }
+;   全形   i <- c1 | c2: { i: { c1 -> { ... } c2 -> { ... } -> _ } }
+;   簡寫   i <- c1 | c2: { c1 -> { ... } c2 -> { ... } -> _ }
+;   糖衣   <- c1 | c2: { c1 -> { ... } ... }
 
 # test/runner
 
@@ -25,37 +26,39 @@ t-bare = () {
     c2 <- 2
     c1.close()
     c2.close()
-    seen1 = false
-    seen2 = false
+    got1 = 0
+    got2 = 0
+    closed1 = 0
+    closed2 = 0
     i <- c1 | c2: {
         c1 -> {
-            v ?i64 = it.try-recv()
-            v: {
-                ok -> {
-                    runner.eq(it, 1, 'bare: it 是選中的通道，臂內 try-recv 取值')
-                    seen1 = true
-                }
-
-                -> _
+            ok -> {
+                runner.eq(i, it, 'bare: ok 臂 i 與 it 同為收到的值')
+                got1 = it
             }
+
+            nil -> closed1 = closed1 + 1 ?? closed1
+
+            err -> _
         }
 
         c2 -> {
-            v ?i64 = it.try-recv()
-            v: {
-                ok -> {
-                    runner.eq(it, 2, 'bare: c2 臂取到 2')
-                    seen2 = true
-                }
-
-                -> _
+            ok -> {
+                runner.eq(i, it, 'bare: c2 ok 臂 i 與 it 同為收到的值')
+                got2 = it
             }
+
+            nil -> closed2 = closed2 + 1 ?? closed2
+
+            err -> _
         }
 
-        -> runner.eq(i.len(), 0, 'bare: 所有通道關閉且排空後循環結束')
+        -> _
     }
-    runner.eq(seen1, true, 'bare: c1 臂命中')
-    runner.eq(seen2, true, 'bare: c2 臂命中')
+    runner.eq(got1, 1, 'bare: c1 收到 1')
+    runner.eq(got2, 2, 'bare: c2 收到 2')
+    runner.eq(closed1, 1, 'bare: c1 關閉報 nil 一次')
+    runner.eq(closed2, 1, 'bare: c2 關閉報 nil 一次')
 }
 
 t-explicit = () {
@@ -67,39 +70,41 @@ t-explicit = () {
     c3.close()
     c1.close()
     c2.close()
-    seen1 = false
-    seen2 = false
-    select i <- c1 | c2 | c3: {
+    got1 = 0
+    got2 = 0
+    closed = 0
+    i <- c1 | c2 | c3: {
         i: {
             c1 -> {
-                v ?i64 = it.try-recv()
-                v: {
-                    ok -> {
-                        runner.eq(it, 10, 'explicit: c1 臂取到 10')
-                        seen1 = true
-                    }
+                ok -> got1 = it
 
-                    -> _
-                }
+                nil -> closed = closed + 1 ?? closed
+
+                err -> _
             }
 
             c2 -> {
-                v ?i64 = it.try-recv()
-                v: {
-                    ok -> {
-                        runner.eq(it, 20, 'explicit: c2 臂取到 20')
-                        seen2 = true
-                    }
+                ok -> got2 = it
 
-                    -> _
-                }
+                nil -> closed = closed + 1 ?? closed
+
+                err -> _
             }
 
-            -> runner.eq(i.len(), 0, 'explicit: 兜底臂只會看到已排空的通道')
+            c3 -> {
+                ok -> _
+
+                nil -> closed = closed + 1 ?? closed
+
+                err -> _
+            }
+
+            -> _
         }
     }
-    runner.eq(seen1, true, 'explicit: c1 臂命中')
-    runner.eq(seen2, true, 'explicit: c2 臂命中')
+    runner.eq(got1, 10, 'explicit: c1 收到 10')
+    runner.eq(got2, 20, 'explicit: c2 收到 20')
+    runner.eq(closed, 3, 'explicit: 三條通道各報一次 nil')
 }
 
 t-sugar = () {
@@ -109,19 +114,28 @@ t-sugar = () {
     c1.close()
     c2.close()
     got = 0
+    closed = 0
     <- c1 | c2: {
         c1 -> {
-            v ?i64 = it.try-recv()
-            v: {
-                ok -> got = it
+            ok -> got = it
 
-                -> _
-            }
+            nil -> closed = closed + 1 ?? closed
+
+            err -> _
+        }
+
+        c2 -> {
+            ok -> _
+
+            nil -> closed = closed + 1 ?? closed
+
+            err -> _
         }
 
         -> _
     }
     runner.eq(got, 7, 'sugar: <- c1 | c2 作爲接收迴圈糖衣')
+    runner.eq(closed, 2, 'sugar: 兩條通道各報一次 nil')
 }
 
 _C1 chan[i64]
@@ -133,56 +147,28 @@ mk-unbounded = (n i64) (c chan[i64]) {
 
 consumer = () {
     total = 0
-    rounds = 0
+    closed = 0
     i <- _C1 | _C2: {
         _C1 -> {
-            v ?i64 = it.try-recv()
-            v: {
-                ok -> {
-                    s ?i64 = total + v
-                    s: {
-                        ok -> total = it
+            ok -> total = total + it
 
-                        -> _
-                    }
-                    r ?i64 = rounds + 1
-                    r: {
-                        ok -> rounds = it
+            nil -> closed = closed + 1 ?? closed
 
-                        -> _
-                    }
-                }
-
-                -> _
-            }
+            err -> _
         }
 
         _C2 -> {
-            v ?i64 = it.try-recv()
-            v: {
-                ok -> {
-                    s ?i64 = total + v
-                    s: {
-                        ok -> total = it
+            ok -> total = total + it
 
-                        -> _
-                    }
-                    r ?i64 = rounds + 1
-                    r: {
-                        ok -> rounds = it
+            nil -> closed = closed + 1 ?? closed
 
-                        -> _
-                    }
-                }
-
-                -> _
-            }
+            err -> _
         }
 
         -> _
     }
     runner.eq(total, 3, 'coro: select 掛起後被喚醒並收齊兩個值')
-    runner.eq(rounds, 2, 'coro: 每輪只選中一條通道')
+    runner.eq(closed, 2, 'coro: 每條通道關閉各報一次 nil')
 }
 
 producer = () {
@@ -212,10 +198,30 @@ t-th = () {
     }
 }
 
+t-single = () {
+    c1 = mk-c(2)
+    c1 <- 11
+    c1.close()
+    got = 0
+    closed = 0
+    i <- c1: {
+        i: {
+            ok -> got = it
+
+            nil -> closed = closed + 1 ?? closed
+
+            err -> _
+        }
+    }
+    runner.eq(got, 11, 'single: 單通道走一層三態寫法')
+    runner.eq(closed, 1, 'single: 關閉報 nil 一次')
+}
+
 t-bare()
 t-explicit()
 t-sugar()
+t-single()
 t-coro()
 t-th()
 
-total = runner.summary()
+runner.summary()

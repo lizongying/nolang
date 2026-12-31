@@ -144,8 +144,7 @@ unix-listener.accept-with-timeout = (timeout-ms i64) (c ?unix-conn) {
 
         ; 累加器必須兩步解包：`waited = waited + 5` 直接賦值是 trace 15w45dqk
         ; （加法結果是 ?i64，隱式解包會丟掉溢出臂）。
-        nxt = waited + 5
-        waited = nxt ?? timeout-ms
+        waited = waited + 5 ?? timeout-ms
     }
 }
 

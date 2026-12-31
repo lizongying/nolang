@@ -15,8 +15,7 @@
 ; r
 ; [nofmt.add](#nofmt.add)
 add = (a i64, b i64) (r i64) {
-    t = a + b
-    r = t ?? 0
+    r = a + b ?? 0
 }
 
 ; 整数减法
@@ -25,8 +24,7 @@ add = (a i64, b i64) (r i64) {
 ; r
 ; [nofmt.sub](#nofmt.sub)
 sub = (a i64, b i64) (r i64) {
-    t = a - b
-    r = t ?? 0
+    r = a - b ?? 0
 }
 
 ; 取字节值

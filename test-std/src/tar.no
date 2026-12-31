@@ -94,11 +94,7 @@ t-header = () {
     gap-sum = 0
     i <- [0..95): {
         c = gap[i] ?? 0
-        gap-sum = gap-sum + c: {
-            ok -> it
-
-            -> 0
-        }
+        gap-sum = gap-sum + c ?? 0
     }
     runner.eq(gap-sum, 0, 'name 之後的 95 位元組保持 0')
 }

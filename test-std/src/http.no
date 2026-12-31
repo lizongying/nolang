@@ -327,8 +327,7 @@ hlive-serve = (lfd fd, want i64) {
             net.net-send(c, s, s.len-bytes())
             fs.close(c)
             {
-                sn = served + 1
-                served = sn ?? served
+                served = served + 1 ?? served
             }
         }
         os.sleep-us(500)
@@ -453,6 +452,31 @@ t-live = () {
     fs.remove('/tmp/no_http_live_up.txt')
 }
 
+; json-request / http-has-header
+...
+
+t-json-request = () {
+    r = http.json-request('https://api.example.com/v1/chat', '{"q":1}', 'tok', 'text/event-stream', 'agent/1.0')
+    runner.str-eq(r.method, 'POST', 'json-request: POST')
+    runner.str-eq(r.url, 'https://api.example.com/v1/chat', 'json-request: url')
+    runner.str-eq(r.body, '{"q":1}', 'json-request: body')
+    runner.eq(r.header-count, 4, 'json-request: 4 條標頭')
+    runner.str-eq(req-hdr(r, 0), 'User-Agent: agent/1.0', 'json-request: 自訂 User-Agent')
+    runner.str-eq(req-hdr(r, 1), 'Authorization: Bearer tok', 'json-request: Bearer')
+    runner.str-eq(req-hdr(r, 2), 'Content-Type: application/json', 'json-request: Content-Type')
+    runner.str-eq(req-hdr(r, 3), 'Accept: text/event-stream', 'json-request: Accept')
+    runner.is-true(http.http-has-header(r, 'user-agent'), 'http-has-header: 不分大小寫')
+    runner.is-true(http.http-has-header(r, 'Accept'), 'http-has-header: Accept')
+    runner.is-false(http.http-has-header(r, 'X-Nope'), 'http-has-header: 不存在')
+
+    d = http.json-request('https://api.example.com/', '{}', '', '', '')
+    runner.eq(d.header-count, 3, 'json-request: 預設 3 條標頭')
+    runner.str-eq(req-hdr(d, 0), 'User-Agent: nolang-http/1.0', 'json-request: 預設 User-Agent')
+    runner.str-eq(req-hdr(d, 1), 'Content-Type: application/json', 'json-request: 預設 Content-Type')
+    runner.str-eq(req-hdr(d, 2), 'Accept: application/json', 'json-request: 預設 Accept')
+    runner.is-false(http.http-has-header(d, 'Authorization'), 'json-request: 空 api-key 不帶認證')
+}
+
 ; 執行
 ...
 
@@ -466,6 +490,7 @@ p7, f7 = runner.test('http.write-ok', t-write-ok)
 p8, f8 = runner.test('http.ping', t-ping)
 p9, f9 = runner.test('http.dechunk', t-dechunk)
 p10, f10 = runner.test('http.live', t-live)
+p11, f11 = runner.test('http.json-request', t-json-request)
 
 total = runner.summary()
 f = runner.failed-count()

@@ -78,11 +78,7 @@ ck-name-msg = (nm str) (r str) {
     nm.starts-with('_') -> {
         bare = nm.slice-bytes(1, n).to-str()
         b str = ''
-        bare-op: {
-            ok -> b = it
-
-            -> _
-        }
+        b = bare-op ?? b
         b-ok = ck-name-valid(b)
         b-ok == 1 -> return
     }
@@ -578,8 +574,7 @@ ck-pos-add-key = (pos i64, n i64) (r i64) {
         lnn = pos / 16777216
         cln = pos % 16777216
         #{overflow=wrap}
-        cl2 = cln + n
-        c = cl2: {
+        c = cln + n: {
             ok -> it
 
             -> cln
@@ -587,9 +582,7 @@ ck-pos-add-key = (pos i64, n i64) (r i64) {
         #{overflow=wrap}
         rp = lnn * 16777216
         #{overflow=wrap}
-        rp = rp + c
-        rv = rp ?? pos
-        r = rv
+        r = rp + c ?? pos
     }
 }
 
@@ -1147,11 +1140,7 @@ ck-int-lit = (t ast, node i64) (r i64, ok i64) {
                 rt = ast.kid-at(t, d.kid0)
                 rv, ok2 = ck-int-lit(t, rt)
                 ok2 == 1 -> {
-                    r = 0 - rv: {
-                        ok -> it
-
-                        -> 0
-                    }
+                    r = 0 - rv ?? 0
                     ok = 1
                 }
             }
@@ -1480,14 +1469,11 @@ ck-has-float = (t ast, node i64) (r i64) {
 ck-match-body-at = (t ast, d nd, j i64) (r i64) {
     r = 0
     #{overflow=wrap}
-    q1 = 14 * j
-    v1 = q1 ?? 0
+    v1 = 14 * j ?? 0
     #{overflow=wrap}
-    q2 = d.hbase + v1
-    v2 = q2 ?? 0
+    v2 = d.hbase + v1 ?? 0
     #{overflow=wrap}
-    q3 = v2 + 11
-    v3 = q3 ?? 0
+    v3 = v2 + 11 ?? 0
     r = ast.aux-at(t, v3)
 }
 
@@ -1783,16 +1769,8 @@ ck-retparam = (t ast, out []str) {
             body > 0 -> ck-assigned-collect(t, body, assigned)
             j = 0
             (j < nr) {
-                or1 = ng + np: {
-                    ok -> it
-
-                    -> 0
-                }
-                or2 = or1 + j: {
-                    ok -> it
-
-                    -> 0
-                }
+                or1 = ng + np ?? 0
+                or2 = or1 + j ?? 0
                 pi = ck-kid-nd(t, d, or2)
                 pi > 0 -> {
                     pd = ast.nd-at(t, pi)
@@ -1840,16 +1818,8 @@ ck-user-first-result = (t ast, name str) (r str) {
                 np = d.c4
                 j = 0
                 (j < d.c5) {
-                    or1 = ng + np: {
-                        ok -> it
-
-                        -> 0
-                    }
-                    or2 = or1 + j: {
-                        ok -> it
-
-                        -> 0
-                    }
+                    or1 = ng + np ?? 0
+                    or2 = or1 + j ?? 0
                     pi = ck-kid-nd(t, d, or2)
                     pi > 0 -> {
                         pd = ast.nd-at(t, pi)
@@ -2536,8 +2506,7 @@ check = (t ast, path str) (packed str) {
                 ck-def-has(refs, ck-i64-at(lv2, k9)) == 0 -> {
                     cvs2 = ck-str-at(lc2, k9)
                     pk9 = 0
-                    o9 = cvs2.to-i64()
-                    pk9 = o9 ?? 0
+                    pk9 = cvs2.to-i64() ?? 0
                     pk9 > 0 -> {
                         nm10 = ast.str-at(t, ck-i64-at(lv2, k9))
 
@@ -2747,8 +2716,7 @@ ck-fmt-close = (s str, open i64) (e i64) {
 ;   ⚠️ slice-bytes 回 option，需兩步 match 解開（s174 解毒形）。
 ck-slice-str = (s str, a i64, b i64) (r str) {
     r = ''
-    o9 = s.slice-bytes(a, b).to-str()
-    r = o9 ?? ''
+    r = s.slice-bytes(a, b).to-str() ?? ''
 }
 
 ; ck-ident-start / ck-ident-tail：鏡 isValidIdentifier（ASCII 子集；語料皆 ASCII）。
@@ -3077,8 +3045,7 @@ ck-allcaps = (nm str) (r i64) {
 ; r: 結果數值
 ck-byte-at = (s str, i i64) (r i64) {
     r = 0
-    o = s.byte(i)
-    x = o ?? -1
+    x = s.byte(i) ?? -1
     x >= 0 -> {
         r = x
     }
@@ -3110,8 +3077,7 @@ ck-char-cls = (c i64) (r i64) {
 ; r: 結果字串
 ck-str-at = (v []str, i i64) (r str) {
     r = ''
-    o = v[i]
-    x = o ?? ''
+    x = v[i] ?? ''
     x != '' -> {
         r = x
     }
@@ -3122,12 +3088,7 @@ ck-str-at = (v []str, i i64) (r str) {
 ; i: 索引
 ; r: 結果數值
 ck-i64-at = (v []i64, i i64) (r i64) {
-    r = -1
-    o = v[i]
-    x = o ?? -1
-    x != nil -> {
-        r = x
-    }
+    r = v[i] ?? -1
 }
 
 ; s174：路徑是否落在「被忽略原始碼」範圍（jfo4w2df 的前置判定）。

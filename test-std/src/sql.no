@@ -69,11 +69,7 @@ fake-rows.next = () (self, ok bool) {
     ok = .cursor < 2
 
     #{overflow=wrap}
-    .cursor = .cursor + 1: {
-        ok -> it
-
-        -> .cursor
-    }
+    .cursor = .cursor + 1 ?? .cursor
 }
 
 fake-rows.scan-int = (col i64) (v i64) {

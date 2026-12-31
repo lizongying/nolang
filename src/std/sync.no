@@ -66,11 +66,7 @@ WAITING-BIT = 2305843009213693952
 _inc = (v i64) (r i64) {
 
     #{overflow=wrap}
-    r = v + 1: {
-        ok -> it
-
-        -> v
-    }
+    r = v + 1 ?? v
 }
 
 ; 减一（防下溢回退原值；仅在计数远未接近下限的锁 / 许可状态上使用）
@@ -80,11 +76,7 @@ _inc = (v i64) (r i64) {
 _dec = (v i64) (r i64) {
 
     #{overflow=wrap}
-    r = v - 1: {
-        ok -> it
-
-        -> v
-    }
+    r = v - 1 ?? v
 }
 
 ; 自适应退避：前 64 轮忙等，之后按 1,2,4,...,32 微秒指数休眠（内部）
@@ -92,11 +84,7 @@ _dec = (v i64) (r i64) {
 ; [sync._backoff](#sync._backoff)
 _backoff = (n i64) {
     n < 64 -> return
-    d = n - 64: {
-        ok -> it
-
-        -> 0
-    }
+    d = n - 64 ?? 0
     d > 5 -> {
         d = 5
     }

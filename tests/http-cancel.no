@@ -55,11 +55,7 @@ t-cancel = () {
     t1 = time.now-ms()
 
     #{overflow=wrap}
-    dt = t1 - t0: {
-        ok -> it
-
-        -> 0
-    }
+    dt = t1 - t0 ?? 0
     runner.is-true(dt < 3000, 'cancel: 300ms timeout 后迅速返回（不等对端关闭）')
     runner.is-true(GOT != 'ok', 'cancel: 被取消的請求不以成功收尾')
 

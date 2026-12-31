@@ -44,27 +44,17 @@
 ; net.no 的 56000 段完全錯開）。port() 統一處理 ?i64 解包。
 base-port = () (base i64) {
     pid = os.get-pid()
-    slot = pid % 100: {
-        ok -> it
-
-        -> 0
-    }
-    raw = 61000 + slot * 40
-    base = raw ?? 61000
+    slot = pid % 100 ?? 0
+    base = 61000 + slot * 40 ?? 61000
 }
 
 port = (offset i64) (p i64) {
-    sum = base-port() + offset
-    p = sum ?? 61000
+    p = base-port() + offset ?? 61000
 }
 
 ; 取位元組（越界給 -1，方便斷言「越界不該被讀到」）
 by = (b []byte, i i64) (v i64) {
-    v = b[i]: {
-        ok -> it
-
-        -> -1
-    }
+    v = b[i] ?? -1
 }
 
 ; 取 []i64 元素（bytes-to-bn 的 limb 陣列）
@@ -74,11 +64,7 @@ bi = (a []i64, i i64) (v i64) {
 
 ; 取 [12]byte 元素（build-nonce 回傳的固定陣列；12 位元組按值傳，開銷可忽略）
 nb = (a [12]byte, i i64) (v i64) {
-    v = a[i]: {
-        ok -> it
-
-        -> -1
-    }
+    v = a[i] ?? -1
 }
 
 ; rand-bytes

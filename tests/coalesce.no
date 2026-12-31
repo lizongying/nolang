@@ -220,11 +220,7 @@ test-nested-context = () {
                 -> exit(25)
             }
         }
-        i = i + 1: {
-            ok -> it
-
-            -> exit(28)
-        }
+        i = i + 1 ?? exit(28)
     }
 
     ; 三元不受影響
@@ -233,13 +229,8 @@ test-nested-context = () {
 }
 
 add-plain = (a i64, b i64) (r i64) {
-    r = a + b: {
-        ok -> it
-
-        -> 0
-    }
+    r = a + b ?? 0
 }
-
 test-multiple-and-args = () {
 
     ; 同一表達式裡兩個**非嵌套** coalesce

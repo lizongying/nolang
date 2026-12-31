@@ -3702,3 +3702,34 @@ initializer lookup noted in §195).
   accumulator sites Go suppresses (rule not yet mirrored).
 - Live gates: L2 305/305 PASS; L3 130 normalized diffs / 0 ERROR-set diffs;
   ps-test / ast-test green.
+
+### 211. coalesce (`??` / `?`) AST parity: 306/306 L2 PASS (2026-12-30)
+
+- Context: Go's coalesce refactor (parseLetStatement `case *CoalesceExpression`,
+  coalesceExprType/coalesceSignedIntBase/coalesceSubjectType, expandCoalesce
+  recursive pre-insertion) made the live oracle differ from noc in 33 L2 files.
+- Ported to `compiler/src/ps.no`:
+  - new helpers `ps-co-*` (has-opt/unopt/unptr/last-seg/all-digits/starts-byte/
+    recv-key/is-container-ty/sig-ret-raw/call-ret/field-ty/arith-op-int/
+    signed-base/index-recv-ty/index-base-raw/index-elem/option-arith-elem/
+    subj-elem/expr-ty), mirroring Go type.go / lowering.go helpers used by
+    coalesce type inference;
+  - `ps-parse-let` gains the `K-COALESCE-EXPRESSION` arm (existing-type guard via
+    `ps-var-type-strict-eff`, `??` ⇒ base T, `?` ⇒ ?T, mark inferred);
+  - `ps-co-emit` registers `__co_N` / `__co_out_N` only when Left is an option
+    (Go `coalesceSubjectType` + `registerType` semantics);
+  - `ps-co-expand` now propagates the statement's `overflow` mode onto the
+    synthetic lets it emits (`ps-stmt-ovf` mirrors Go `overflowModeFieldOf`,
+    matching `propagateOverflowModeToCoalesceLets`);
+  - `ps-co-expand-push` inserted at 7 statement-sequence sites (bare-match NEWLINE
+    and inline, loop body, standalone body, `ps-parse-match` LBRACE / NEWLINE /
+    inline), with `sl-fst` / `mn-fst` preserving arm-doc anchoring;
+  - `ps-arm-blk-match` / `ps-bm-block-shape`: first-token direct blockMatch for
+    UNDERSCORE/RARROW/COLON/LPAREN/NOT/literals (mirrors Go
+    `classifyBlockAtCurrent`), fixing `{ _ = 2 }` arm-body shapes.
+- Gate: L2 against live `bin/no` **files=306 ctl_ok=306 sut_ok=306 SAME=306 DIFF=0**.
+  (Built in an isolated HEAD copy with only ps.no overlaid, because the shared tree
+  was mid-edit by a parallel session; the patch was then re-applied to the live
+  `compiler/src/ps.no`.)
+- Go implementation observations collected in `docs/design/nolang-go-impl-issues.md`
+  (A1–A14, B1–B2, C1–C2) for later review; not changed in Go.

@@ -23,11 +23,7 @@ t-scale = () {
     ch.close()
     got = 0
     <- ch: {
-        ok -> got = got + 1: {
-            ok -> it
-
-            -> got
-        }
+        ok -> got = got + 1 ?? got
 
         -> {
         }

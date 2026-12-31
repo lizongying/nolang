@@ -179,6 +179,7 @@ ghash-mul = (x [16]byte, h [16]byte) (out [16]byte) {
 
 ghash-mul-tbl = (x [16]byte, tbl [256]byte) (out [16]byte) {
     z [16]byte
+    nib i64 = 0
     ; nibble 從 LSB 端開始：Z = Z·x^4 ⊕ (nibble·H)
     rev <- [0..32): {
         #{overflow=wrap}
@@ -243,11 +244,7 @@ ghash-mul-tbl = (x [16]byte, tbl [256]byte) (out [16]byte) {
         j <- [0..16): {
             {
                 zv = z[j] ?? 0
-                tv = tbl[nib * 16 + j]: {
-                    ok -> it
-
-                    -> 0
-                }
+                tv = tbl[nib * 16 + j] ?? 0
                 z[j] ?= zv ^ tv
             }: {
                 err -> _

@@ -150,14 +150,10 @@ pem.encode = (label str, data []byte) (out str) {
         }
 
         #{overflow=wrap}
-        src = src + PEM-LINE-LEN: {
-            ok -> it
-
-            -> 0
-        }
-    }
+        src = src + PEM-LINE-LEN ?? 0
 
     ; 寫入 footer
+    }
     i <- [0..footer.len-bytes()): {
         out-b[pos] = footer.byte(i)
 
@@ -256,8 +252,7 @@ pem.decode = (pem-str str) (result ?block) {
             dst ?= dst + 1
         }
     }
-    tb1o = b64-buf.slice(0, dst).to-str()
-    tb1v = tb1o ?? ''
+    tb1v = b64-buf.slice(0, dst).to-str() ?? ''
     b64-data = tb1v
 
     ; Base64 解碼

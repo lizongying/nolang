@@ -166,11 +166,7 @@ queue {
 queue.size = () (sz i64) {
 
     #{overflow=wrap}
-    sz = .tail - .head: {
-        ok -> it
-
-        ->
-    }
+    sz = .tail - .head ?? 0
 }
 
 ; 判斷佇列是否為空

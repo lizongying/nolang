@@ -35,27 +35,17 @@
 ; 即使 pid 撞槽也不重疊）。port() 統一處理 ?i64 解包。
 base-port = () (base i64) {
     pid = os.get-pid()
-    slot = pid % 150: {
-        ok -> it
-
-        -> 0
-    }
-    raw = 50000 + slot * 40
-    base = raw ?? 50000
+    slot = pid % 150 ?? 0
+    base = 50000 + slot * 40 ?? 50000
 }
 
 port = (offset i64) (p i64) {
-    sum = base-port() + offset
-    p = sum ?? 50000
+    p = base-port() + offset ?? 50000
 }
 
 ; 取 str 的位元組（str.byte 回 ?byte，這裡收成裸 i64）
 sb = (s str, i i64) (v i64) {
-    v = s.byte(i): {
-        ok -> it
-
-        -> -1
-    }
+    v = s.byte(i) ?? -1
 }
 
 ; 從 socket 讀 n 位元組，回傳收到的內容（空串 = 失敗）

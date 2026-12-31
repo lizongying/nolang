@@ -44,11 +44,7 @@ bit-reader.read-bit = () (self, bit i64) {
 
             -> _
         }
-        .pos = .pos + 1: {
-            ok -> it
-
-            -> 0
-        }
+        .pos = .pos + 1 ?? 0
         .bit-cnt = 8
     }
     bit = .bit-buf & 1
@@ -221,27 +217,15 @@ huffman.decode = (br bit-reader) (sym i64) {
         }
 
         #{overflow=wrap}
-        index = index + cnt: {
-            ok -> it
-
-            -> index
-        }
+        index = index + cnt ?? index
 
         #{overflow=wrap}
-        first = first + cnt: {
-            ok -> it
-
-            -> first
-        }
+        first = first + cnt ?? first
         first = first << 1
         code = code << 1
 
         #{overflow=wrap}
-        len = len + 1: {
-            ok -> it
-
-            -> len
-        }
+        len = len + 1 ?? len
     }
     sym = -1
 }
@@ -368,11 +352,7 @@ build-dynamic = (lc huffman, dc huffman) (br bit-reader) {
                 cnt = br.read-bits(2) + 3
 
                 #{overflow=wrap}
-                prev = lengths[idx - 1]: {
-                    ok -> it
-
-                    -> 0
-                }
+                prev = lengths[idx - 1] ?? 0
                 j <- [0..cnt): {
                     lengths[idx]: {
                         ok -> it = prev
@@ -527,11 +507,7 @@ inflate-decompress = (data []byte, out-size i64) (out []byte) {
                     result.push(data-br-pos)
 
                     #{overflow=wrap}
-                    br.pos = br.pos + 1: {
-                        ok -> it
-
-                        ->
-                    }
+                    br.pos = br.pos + 1 ?? 0
                 }
             }
 

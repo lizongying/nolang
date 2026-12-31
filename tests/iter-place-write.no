@@ -150,15 +150,13 @@ ii <- [0..3): {
     oa[ii]: {
         ok -> {
             {
-                sub-ok-opt = sub-ok + 1
-                sub-ok = sub-ok-opt ?? sub-ok
+                sub-ok = sub-ok + 1 ?? sub-ok
             }
         }
 
         nil -> {
             {
-                sub-nil-opt = sub-nil + 1
-                sub-nil = sub-nil-opt ?? sub-nil
+                sub-nil = sub-nil + 1 ?? sub-nil
             }
         }
 
@@ -173,15 +171,13 @@ ov <- ob: {
     ov: {
         ok -> {
             {
-                iter-ok-opt = iter-ok + 1
-                iter-ok = iter-ok-opt ?? iter-ok
+                iter-ok = iter-ok + 1 ?? iter-ok
             }
         }
 
         nil -> {
             {
-                iter-nil-opt = iter-nil + 1
-                iter-nil = iter-nil-opt ?? iter-nil
+                iter-nil = iter-nil + 1 ?? iter-nil
             }
         }
 
