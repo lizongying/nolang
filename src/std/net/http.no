@@ -922,6 +922,7 @@ _pool-free = () (idx i64) {
 ; idx: 槽位下標
 ; stale: true=不要重用，應關閉後重建
 ; [_pool-stale](#http._pool-stale)
+#{linux-amd64, linux-arm64, mac-amd64, mac-arm64, wasi-wasm32, js}
 _pool-stale = (idx i64) (stale bool) {
     stale = false
     f fd = -1
@@ -940,6 +941,23 @@ _pool-stale = (idx i64) (stale bool) {
     evs.push(net.POLLIN)
     ready, _ = net.poll(fds, evs, 0)
     ready >= 0 -> stale = true
+}
+
+; Windows 變體：net.poll 在 codegen 尚未實作（net-poll: unsupported on windows），
+; 只能保守地把無效 fd 視為 stale；殘留資料 / 對端關閉由 get-with-retry 重試兜底。
+; idx: 槽位下標
+; stale: true=不要重用，應關閉後重建
+; [_pool-stale](#http._pool-stale-2)
+#{win-amd64, win-arm64}
+_pool-stale = (idx i64) (stale bool) {
+    stale = false
+    f fd = -1
+    {
+        _HTTP-POOL[idx].use-tls -> f = _HTTP-POOL[idx].tls.get-fd()
+
+        -> f = _HTTP-POOL[idx].fd
+    }
+    f < 0 -> stale = true
 }
 
 ; 取得一條可用連線（重用或新建），並標記為 busy

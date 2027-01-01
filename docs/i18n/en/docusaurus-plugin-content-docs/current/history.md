@@ -6,6 +6,10 @@ sidebar_position: 2
 
 This page collects Nolang release records for each version, kept consistent with the root `HISTORY.md`.
 
+## v0.4.97
+
+- fix(std/net/http): add a Windows variant of `_pool-stale` without `net.poll` so HTTP clients cross-compile to Windows again
+
 ## v0.4.96
 
 - feat(checker): validate option patterns on plain expression subjects and narrow ok-arm call arguments

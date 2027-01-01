@@ -6,6 +6,10 @@ sidebar_position: 2
 
 本頁面收錄 Nolang 各版本的發布紀錄，與倉庫根目錄的 `HISTORY.md` 保持一致。
 
+## v0.4.97
+
+- fix(std/net/http): add a Windows variant of `_pool-stale` without `net.poll` so HTTP clients cross-compile to Windows again
+
 ## v0.4.96
 
 - feat(checker): validate option patterns on plain expression subjects and narrow ok-arm call arguments
