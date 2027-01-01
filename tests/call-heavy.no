@@ -7,8 +7,14 @@ add = (a i64, b i64) (r i64) {
     #{overflow=wrap}
     {
 
+        ; err 臂在 wrap 下运行期不可达，取 0（未初始化 out 槽位本就是 0）；
+        ; 写入前不读 r，调用点 `x = f(x)` 才能直接借槽（s8gh6opt）
         #{overflow=wrap}
-        r = a + b ?? r
+        r = a + b: {
+            ok -> it
+
+            -> 0
+        }
     }
 }
 
@@ -22,7 +28,11 @@ sub = (a i64, b i64) (r i64) {
     {
 
         #{overflow=wrap}
-        r = a - b ?? r
+        r = a - b: {
+            ok -> it
+
+            -> 0
+        }
     }
 }
 
@@ -36,7 +46,11 @@ mul = (a i64, b i64) (r i64) {
     {
 
         #{overflow=wrap}
-        r = a * b ?? r
+        r = a * b: {
+            ok -> it
+
+            -> 0
+        }
     }
 }
 
