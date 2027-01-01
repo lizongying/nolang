@@ -490,6 +490,13 @@ func (c *codegen) rawSizeAlign(raw string, seen map[string]bool) (SizeAlign, boo
 // structSizeAlign lays out a registered struct by its fields, honouring the
 // pointer-layout override (a pointer-laid-out field occupies 8 bytes).
 func (c *codegen) structSizeAlign(key string, seen map[string]bool) (SizeAlign, bool) {
+	if _, isCStruct := c.mod.CStructs[key]; isCStruct {
+		sa, _, err := c.cStructLayout(key, seen)
+		if err != nil {
+			return SizeAlign{}, false
+		}
+		return sa, true
+	}
 	fields, ok := c.mod.StructFields[key]
 	if !ok {
 		return SizeAlign{}, false

@@ -2121,6 +2121,7 @@ func (p *Parser) parseExternParamList() ([]*Parameter, bool) {
 
 // parseExternType 解析 extern 宣告中的單一型別。支援：
 //   - *T、**T、***T 等 C 風格指針型別（必須有具體型別 T）
+//   - fn(p...) (r...) / fn!(p...) (r...)：C ABI 回調指針，fn! 為 signal-safe
 //   - 具名型別、?type、[]type、[N]type 等（重用 parseParamTypeAfterName）
 //
 // 不再支援 ptr 關鍵字；FFI 中一律使用 *T 語法。
@@ -2145,6 +2146,29 @@ func (p *Parser) parseExternType() (Type, bool) {
 		} else {
 			break
 		}
+	}
+
+	// C ABI callback type: `fn(params) (results)` or `fn!(params) (results)`.
+	// `fn` is an IDENT (not a keyword), so the `(` / `!(` lookahead keeps normal
+	// named FFI types starting with `fn` unambiguous.
+	if pointerCount == 0 && p.currentToken.Type == lexer.IDENT && p.currentToken.Literal == "fn" {
+		fnTok := p.currentToken
+		p.nextToken()
+		signalSafe := false
+		if p.currentToken.Type == lexer.NOT {
+			signalSafe = true
+			p.nextToken()
+		}
+		if p.currentToken.Type == lexer.LPAREN {
+			ft := p.parseFunctionType()
+			return &CFuncType{
+				Token: fnTok, Params: ft.Params, Results: ft.Results,
+				SignalSafe: signalSafe,
+			}, true
+		}
+		p.saveErrorf("cbfn8k2p", "line %d, column %d: expected '(' after 'fn' in FFI callback type",
+			fnTok.Line, fnTok.Column)
+		return nil, false
 	}
 
 	if pointerCount > 0 {

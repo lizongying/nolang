@@ -84,7 +84,14 @@ func (m *Module) defUse(b BlockID) (def map[ValueID]bool, use map[ValueID]bool) 
 				if !definedSoFar[v] {
 					use[v] = true
 				}
-				up, ok := m.viewSrc[v]
+				// A raw `*T` pointer from `owned as *byte` carries no LLVM
+				// dataflow back to its source: extending the owner's live range
+				// to the pointer's last use is what stops insertDrops from
+				// freeing the buffer before the extern call that reads it.
+				up, ok := m.rawPtrSrc[v]
+				if !ok {
+					up, ok = m.viewSrc[v]
+				}
 				if !ok || up == v {
 					break
 				}

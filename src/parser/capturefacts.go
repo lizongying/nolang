@@ -20,7 +20,7 @@ package parser
 //
 // ⚠️ 刻意**不進 blob**：本表是編譯期降糖的產物，反序列化（AST cache）後由
 // lowerer 重新計算即可；與 `TypeOverride`（裝配期產物但仍鏡像）不同，不鏡像
-// 不會造成行為差異。故不加入 `Serialize*` / `Restore*`，也不影響 `ASTVersion`。
+// 不會造成行為差異。故不加入 `Serialize*` / `Restore*`，也不觸碰任何緩存鍵。
 
 // CaptureFacts 存放一批節點的捕獲判定結果，以 AST 節點指針為鍵。
 //

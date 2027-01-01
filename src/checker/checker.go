@@ -390,6 +390,14 @@ func inferExprType(expr parser.Expression, varTypes map[string]string, funcTypes
 		if e.Operator == "!" {
 			return "bool"
 		}
+		if e.Operator == "&" {
+			// `&x` 取址得到原生指標 `*T`（僅 `#{native}` 模組合法）。
+			inner := inferExprType(e.Right, varTypes, funcTypes, selfType)
+			if inner == "" {
+				return ""
+			}
+			return "*" + inner
+		}
 		// 前綴正負號傳遞內層表達式的型別
 		return inferExprType(e.Right, varTypes, funcTypes, selfType)
 	case *parser.DotExpression:
@@ -15158,6 +15166,39 @@ func funcSigFromDef(fd *parser.FunctionDefinition) *funcSig {
 	}
 	return &funcSig{ParamTypes: params, ResultTypes: results, IsMethod: fd.IsMethodDef, Variadic: fd.IsVariadic, TrackCaller: fd.TrackCaller}
 }
+
+// funcSigFromExtern 把 `#{c}` extern 声明转成与 FunctionDefinition 同口径的
+// 签名（形参/回传按声明原样）。此前 extern 不进 sigs，调用点的实参个数与
+// 型别校验整条被跳过：`_atoi('123')` 对 `(s *byte)` 的声明不报 6fgg3htw，
+// codegen 照 *byte 发 inttoptr i64 才在 LLVM 层炸出
+// `'%lv' defined with type '%str-long' but expected 'i64'`。注册后 extern
+// 调用与普通函数同规则校验（str 实参须 `as *byte`，或把形参声明成 str）。
+func funcSigFromExtern(es *parser.ExternStatement) *funcSig {
+	params := make([]paramInfo, 0, len(es.Parameters))
+	for _, p := range es.Parameters {
+		if p == nil {
+			continue
+		}
+		t := ""
+		if p.Type != nil {
+			t = p.Type.String()
+		}
+		params = append(params, paramInfo{Name: p.Name, Type: t})
+	}
+	results := make([]paramInfo, 0, len(es.Results))
+	for _, r := range es.Results {
+		if r == nil {
+			continue
+		}
+		t := ""
+		if r.Type != nil {
+			t = r.Type.String()
+		}
+		results = append(results, paramInfo{Name: r.Name, Type: t})
+	}
+	return &funcSig{ParamTypes: params, ResultTypes: results, Retains: es.Retains}
+}
+
 func funcSigFirstReturnType(sig *funcSig) string {
 	if sig == nil || len(sig.ResultTypes) == 0 {
 		return ""
@@ -15190,6 +15231,10 @@ type funcSig struct {
 	// from hir.FlagTrackCaller (HIR path); both derive from the same annotation,
 	// so the shadow double-run sees identical signatures.
 	TrackCaller bool
+	// Retains lists extern parameter names that C keeps after the call returns
+	// (`#{c, retains='p'}`). Only populated by funcSigFromExtern; empty for
+	// ordinary functions, whose lifetimes are governed by MIR ownership.
+	Retains []string
 }
 
 // genericParamSetOf 返回函式的型別參數集合（nil 表示不是泛型模板）。

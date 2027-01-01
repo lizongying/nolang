@@ -1,0 +1,47 @@
+#{native}
+
+; `as *byte` 从自有堆缓冲（切片 / str）派生裸指针传给 C 时，owner 的 drop
+; 必须推迟到派生指针最后一次使用之后，否则 C 侧拿到悬垂指针：
+;
+;   a = [7, 8, 9]
+;   p = a as *byte
+;   _memcpy(b1 as *byte, p, 24)   ; 正常
+;   c = [100, 200, 300]           ; 复用 a 刚被 vec_free 的块
+;   _memcpy(b2 as *byte, p, 24)   ; 修前读到 0，修后仍是 7
+;
+; 覆盖：跨块复用、字面量直接 as *byte、循环内反复借用（验证无 UAF 也无泄漏）。
+#{c}
+_memcpy = (dst *byte, src *byte, n i64) (r *byte)
+
+b1 []i64 = with-len(3)
+b2 []i64 = with-len(3)
+b3 []i64 = with-len(3)
+b4 []i64 = with-len(3)
+
+; 1) 跨块复用：a 的 drop 必须在第二次 _memcpy 之后
+a = [7, 8, 9]
+p = a as *byte
+_memcpy(b1 as *byte, p, 24)
+v1 = b1[0] ?? 0
+c = [100, 200, 300]
+_memcpy(b2 as *byte, p, 24)
+v2 = b2[0] ?? 0
+print('cross-block: {v1} {v2}')
+
+; 2) 临时字面量直接 as *byte 传 C
+_memcpy(b3 as *byte, [11, 12, 13] as *byte, 24)
+v3 = b3[0] ?? 0
+print('inline-literal: {v3}')
+
+; 3) 循环内反复借用：drop 必须落在每次迭代末尾，既不悬垂也不累积泄漏
+500 * {
+    t = [21, 22, 23]
+    q = t as *byte
+    _memcpy(b4 as *byte, q, 24)
+}
+v4 = b4[0] ?? 0
+print('loop: {v4}')
+
+v1 == 7 && v2 == 7 && v3 == 11 && v4 == 21 -> {
+    print('raw-ptr-borrow OK')
+}

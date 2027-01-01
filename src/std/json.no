@@ -883,7 +883,11 @@ pool.copy-tree = (src pool, node-idx i64) (self, dst-idx i64) {
 
     ; 索引已在上面用 `node-idx >= src.count` 檢查過，故解包只可能走 ok。
     dv value
-    sn = src.nodes[node-idx] ?? dv
+    sn = src.nodes[node-idx]: {
+        ok -> it
+
+        -> dv
+    }
     sk = sn.kind
     snv = sn.num-val
     sbv = sn.bool-val

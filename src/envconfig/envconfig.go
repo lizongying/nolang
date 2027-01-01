@@ -232,7 +232,7 @@ var generalVars = []Var{
 	{
 		Name:    "NOLANG_AST_CACHE_VERIFY",
 		Desc:    "verify cached AST entries against a fresh parse",
-		Detail:  "Any non-empty value reports stale entries (bump parser.ASTVersion when a parse-time shape changes).",
+		Detail:  "Any non-empty value reports stale entries (a hit that disagrees with a fresh parse; with SrcSigKey invalidation this should never fire).",
 		Example: "1",
 		Group:   GroupGeneral,
 	},

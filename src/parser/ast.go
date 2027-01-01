@@ -333,6 +333,34 @@ func (ft *FunctionType) EndPos() lexer.Position {
 	}
 	return posFromToken(ft.Token)
 }
+
+// CFuncType represents a C ABI function-pointer parameter in a `#{c}` extern
+// declaration: `fn(*byte, **byte, i32) ()`, or `fn!(i32) ()` for a
+// signal-safe callback. Its String() carries an internal `c-fn:` marker so
+// HIR/MIR/codegen can distinguish it from Nolang's by-reference `KindFunc`
+// function values without changing HIR's versioned node shape.
+type CFuncType struct {
+	Token      lexer.Token
+	Params     []*Parameter
+	Results    []*Parameter
+	SignalSafe bool
+}
+
+func (ct *CFuncType) typeNode()           {}
+func (ct *CFuncType) Pos() lexer.Position { return posFromToken(ct.Token) }
+func (ct *CFuncType) EndPos() lexer.Position {
+	ft := &FunctionType{Token: ct.Token, Params: ct.Params, Results: ct.Results}
+	return ft.EndPos()
+}
+func (ct *CFuncType) String() string {
+	ft := &FunctionType{Token: ct.Token, Params: ct.Params, Results: ct.Results}
+	prefix := "c-fn:"
+	if ct.SignalSafe {
+		prefix = "c-fn!:"
+	}
+	return prefix + ft.String()
+}
+
 func (ft *FunctionType) String() string {
 	var sb strings.Builder
 	sb.WriteString("fn(")
@@ -413,6 +441,8 @@ func typeString(n Node) string {
 	case *ViewType:
 		return "&" + typeString(n.Type)
 	case *FunctionType:
+		return n.String()
+	case *CFuncType:
 		return n.String()
 	default:
 		return fmt.Sprintf("%T", n)
@@ -555,6 +585,13 @@ type Program struct {
 	// 不進 Sem（Sem 不入 gob）；不影響 walkProgramNodes（它只從 Statements 起走）。
 	SourcePath string
 	ModulePath string
+
+	// ModuleNative 記錄檔案頭 `#{native}` 模組級註解：它是模組使用原生能力
+	// （`#{c}` 等 FFI 宣告、`*T` 原生指標、`&T` 視圖、`&x` 取址）的必備開關。
+	// 與 Doc 一樣屬於 Program 自身，不進 Sem；隨 CachedProgram 的 gob 序列化，
+	// 讓跨模組合併(checker/build)都能看到每個模組各自的原生開關。
+	ModuleNative     bool
+	ModuleNativeLine int
 
 	// Doc 是**模組層**文檔註解：檔案開頭那段以「無點 doc 錨點」收尾的 `;` 註解
 	// （如 `; [arr](#arr)`），整段（含錨點那一行）掛在這裡，**不**併進首個宣告的
@@ -1142,7 +1179,25 @@ type ExternStatement struct {
 	Name       *Identifier
 	Parameters []*Parameter
 	Results    []*Parameter
+	// Retains lists the parameter names that C keeps after the call returns
+	// (e.g. `#{c, retains='userdata'}`). The caller must pass a module-level
+	// persistent buffer, not a frame-local value — unlike the default
+	// "borrowed for the duration of the call" contract enforced by P0/P1.
+	Retains []string
 	CommentedNode
+}
+
+// RetainsParam reports whether the extern retains the named parameter.
+func (es *ExternStatement) RetainsParam(name string) bool {
+	if es == nil {
+		return false
+	}
+	for _, r := range es.Retains {
+		if r == name {
+			return true
+		}
+	}
+	return false
 }
 
 func (es *ExternStatement) statementNode()       {}

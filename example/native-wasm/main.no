@@ -1,3 +1,7 @@
+#{native}
+
+#{bind=wasm, wasm='./math-wasm.mjs'}
+
 ; ============================================================================
 ; Native package calls from the JS backend: a local WebAssembly module.
 ;
@@ -15,7 +19,6 @@
 ; resolves its ready Promise before native calls.
 ; ============================================================================
 
-#{bind=wasm, wasm='./math-wasm.mjs'}
 ...
 
 ; WebAssembly export `square` (imported through the ESM wrapper): squares its argument

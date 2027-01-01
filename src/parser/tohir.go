@@ -960,13 +960,13 @@ func (c *hirConv) stmtNode(s Statement) int32 {
 		for _, r := range s.Results {
 			nodes = append(nodes, c.param(r, hir.KResult))
 		}
-		return c.b.Add(hir.Node{
+		return c.annotate(s, c.b.Add(hir.Node{
 			Kind:  hir.KExtern,
 			S:     c.b.Intern(idValue(s.Name)),
 			S2:    c.b.Intern(s.Lang),
 			First: c.kids(nodes),
 			Line:  line, Col: col,
-		})
+		}))
 
 	case *AnnotationStatement:
 		nodes := make([]int32, 0, len(s.Entries))
@@ -1094,7 +1094,10 @@ func (c *hirConv) stmtNode(s Statement) int32 {
 		for _, f := range s.Fields {
 			nodes = append(nodes, c.structField(f))
 		}
-		return c.b.Add(hir.Node{Kind: hir.KStructDef, S: c.b.Intern(s.Name), First: c.kids(nodes), Line: line, Col: col})
+		id := c.b.Add(hir.Node{Kind: hir.KStructDef, S: c.b.Intern(s.Name), First: c.kids(nodes), Line: line, Col: col})
+		// Struct-level `#{cstruct, size=N, align=M}` rides the HIR annotation
+		// side-table so MIR can enforce the C ABI layout contract.
+		return c.annotate(s, id)
 	}
 
 	// Unhandled statement kind. Keeping a KUnknown placeholder instead of

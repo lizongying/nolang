@@ -1,0 +1,551 @@
+; astc — noc 侧 AST 扁平二进制缓存（列式 varint + zigzag）
+;
+; 动机：ps.parse 产出的 ast 本身已是「nd POD + 平行表」的列式扁平形态
+; （见 ast.no 檔頭 §5.1.1），把它原样序列化即可跨进程复用，替代重复
+; lex+parse。noc 无 gob，也不引入任何依赖——编解码全在本档手写。
+;
+; 格式 v1（整数一律 varint=LEB128；除 header 維度外一律先 zigzag——
+; tape/kinds 等 col 理論上非負，但統一 zigzag 免去負值 LEB128 錯位風險）：
+;   magic      4B 'NCA1'
+;   n          uvarint   節點數（含 index 0 sentinel，== nodes.len()）
+;   kl/al/tl/kdl/sl  uvarint   kids/aux/tape/kinds/strs 各列長度
+;   unsup/gaps uvarint   診斷計數原樣攜帶
+;   nodes 列   n × 31 欄位（nd 定義序，zigzag varint）
+;   kids/aux/tape/kinds 列（zigzag varint）
+;   strs 列    sl × uvarint(byte-len)，隨後 blob（全部 str 位元組順序拼接）
+;   ovf 段     uvarint(byte-len) + bytes（ps-ovf-hints 的 packed 產物，可為空）
+;
+; 一致性閘（miss 只降級重 parse，不 hard-exit——與 Go 側 std-ast 的差異：
+; 這裡的緩存是加速層而非正確性來源，源檔內容 hash 在檔名裡，任何錯位都
+; 應當退回現場 parse 而不是讓編譯器死掉）：
+;   - 檔名含源內容 FNV-1a 64（hex16）⇒ 內容變更必然 miss；
+;   - header 逐項校驗（magic / 維度上限 / 消費長度 == 總長）⇒ 任何錯位 miss；
+;   - ovf 產物入緩存：ps-ovf 讀 p.ht-ty（parse 期推斷表），緩存樹無法重算，
+;     故 ovf 作為內容的確定函數與 AST 同烤同取。
+;
+; ⚠️ interning 表（str-k/str-v/str-h/str-o/str-n）不入緩存：str-at 讀
+;    t.strs 直達；反序列化後這些表保持 make() 的空哨兵態，若後續寫路徑
+;    intern 新串會正確追加（可能與既有串重複存儲，只費記憶體不影響語義）。
+;
+; ⚠️ 快取只收 ps-err-count == 0 的檔案：語法錯誤詳情（行/列/code/msg）
+;    在 p 裡，不隨樹走；錯誤檔每次現場 parse（冷檔案，代價可接受）。
+
+# compiler/src/ast
+# compiler/src/ix
+# compiler/src/util/sb.sb
+
+; FNV-1a 64 位偏移基（0xcbf29ce484222325 的 i64 二補數）
+ASTC-FNV-OFF = -3750763034362895579
+
+; FNV-1a 64 位質數（0x100000001b3）
+ASTC-FNV-PRIME = 1099511628211
+
+; 節點數 / 單列長度上限（防損壞檔案的巨量分配；真實 std 全量 ~1e5 節點）
+ASTC-MAX-N = 50000000
+
+; 源內容 FNV-1a 64（乘法必須環繞，wrap 註解不可省）
+; src: 源位元組串
+; h: 64 位雜湊
+; [astc.fnv1a64](#astc.fnv1a64)
+fnv1a64 = (src str) (h i64) {
+    h = ASTC-FNV-OFF
+    i <- [0..src.len-bytes()): {
+        b = src.byte(i) ?? 0
+        bi = b.to-i64()
+        h = h ^ bi
+
+        #{overflow=wrap}
+        h = h * ASTC-FNV-PRIME ?? h
+    }
+}
+
+; u64 → 16 位小寫 hex（sb.push-byte 直寫 ASCII，避免 char→str 轉換）
+; h: 雜湊值
+; s: 16 字元 hex 串
+; [astc.hex16](#astc.hex16)
+hex16 = (h i64) (s str) {
+    w = sb.init(16)
+    i = 15
+    (i >= 0) {
+        sh = i * 4 ?? i
+        nib = h >> sh & 15
+
+        #{overflow=wrap}
+        dlo = 48 + nib ?? nib
+
+        #{overflow=wrap}
+        dhi = 87 + nib ?? nib
+        nib < 10 -> w.push-byte(dlo)
+        nib >= 10 -> w.push-byte(dhi)
+
+        i = ix.dec(i)
+    }
+    s = w.str()
+}
+
+; 追加無符號 varint（LEB128）。w 是結構體參數（預設引用），push 直寫呼叫方。
+; 呼叫方保證 u >= 0：負值按 LEB128 編碼會丟高位，統一走 put-svarint。
+; w: 位元組構建器
+; u: 無符號值
+; [astc.put-uvarint](#astc.put-uvarint)
+put-uvarint = (w sb, u i64) {
+    u >= 128 -> {
+        w.push-byte(u & 127 | 128)
+        put-uvarint(w, u >> 7)
+    }
+
+    u < 128 -> w.push-byte(u & 127)
+}
+
+; 追加有符號 zigzag varint
+; w: 位元組構建器
+; v: 有符號值
+; [astc.put-svarint](#astc.put-svarint)
+put-svarint = (w sb, v i64) {
+    z = v << 1 ^ v >> 63
+    put-uvarint(w, z)
+}
+
+; 讀無符號 varint。越界 / off 為負 / 連續位元組 >10 個 ⇒ noff=-1 哨兵。
+; s: 緩衝
+; off: 起始偏移
+; v: 值
+; noff: 下一偏移（-1 = 失敗）
+; [astc.get-uvarint](#astc.get-uvarint)
+get-uvarint = (s str, off i64) (v i64, noff i64) {
+    v = 0
+    noff = -1
+    ln = s.len-bytes()
+    shift = 0
+    (shift < 64) {
+        off < 0 -> return
+        off >= ln -> return
+        b = s.byte(off) ?? 0
+        bi = b.to-i64()
+        v = v | bi & 127 << shift
+        off = ix.inc(off)
+        bi & 128 == 0 -> {
+            noff = off
+            return
+        }
+
+        #{overflow=wrap}
+        shift = shift + 7 ?? shift
+    }
+}
+
+; 讀有符號 zigzag varint
+; s: 緩衝
+; off: 起始偏移
+; v: 值
+; noff: 下一偏移（-1 = 失敗）
+; [astc.get-svarint](#astc.get-svarint)
+get-svarint = (s str, off i64) (v i64, noff i64) {
+    u, off2 = get-uvarint(s, off)
+    noff = off2
+    v = 0
+    off2 >= 0 -> v = u >> 1 ^ (0 - u & 1)
+}
+
+; 序列化整棵 ast + ovf 產物
+; t: 輸入 AST
+; ovf: ps-ovf-hints 的 packed 產物
+; b: 二進位（str 載體，位元組原樣）
+; [astc.pack](#astc.pack)
+pack = (t ast, ovf str) (b str) {
+    w = sb.init(4096)
+    w.push-byte(78)
+    w.push-byte(67)
+    w.push-byte(65)
+    w.push-byte(49)
+
+    kl = t.kids.len()
+    al = t.aux.len()
+    tl = t.tape.len()
+    kdl = t.kinds.len()
+    sl = t.strs.len()
+    put-uvarint(w, t.n)
+    put-uvarint(w, kl)
+    put-uvarint(w, al)
+    put-uvarint(w, tl)
+    put-uvarint(w, kdl)
+    put-uvarint(w, sl)
+    put-uvarint(w, t.unsup)
+    put-uvarint(w, t.gaps)
+
+    ; nodes 列：n × 31 欄位（nd 定義序），zigzag varint
+    i = 0
+    (i < t.n) {
+        d = ast.nd-at(t, i)
+        put-svarint(w, d.kind)
+        put-svarint(w, d.kid0)
+        put-svarint(w, d.nkid)
+        put-svarint(w, d.c0)
+        put-svarint(w, d.c1)
+        put-svarint(w, d.c2)
+        put-svarint(w, d.c3)
+        put-svarint(w, d.c4)
+        put-svarint(w, d.c5)
+        put-svarint(w, d.s0)
+        put-svarint(w, d.s1)
+        put-svarint(w, d.s2)
+        put-svarint(w, d.s3)
+        put-svarint(w, d.s4)
+        put-svarint(w, d.s5)
+        put-svarint(w, d.s6)
+        put-svarint(w, d.s7)
+        put-svarint(w, d.s8)
+        put-svarint(w, d.varunion)
+        put-svarint(w, d.varflag)
+        put-svarint(w, d.doc)
+        put-svarint(w, d.cmt)
+        put-svarint(w, d.free)
+        put-svarint(w, d.btw)
+        put-svarint(w, d.ct0)
+        put-svarint(w, d.ntrail)
+        put-svarint(w, d.nclos)
+        put-svarint(w, d.nimp)
+        put-svarint(w, d.nmod)
+        put-svarint(w, d.hcount)
+        put-svarint(w, d.hbase)
+
+        i = ix.inc(i)
+    }
+
+    ; kids / aux / tape / kinds 列（統一 zigzag，見檔頭）
+    i = 0
+    (i < kl) {
+        v = t.kids[i] ?? 0
+        put-svarint(w, v)
+
+        i = ix.inc(i)
+    }
+    i = 0
+    (i < al) {
+        v = t.aux[i] ?? 0
+        put-svarint(w, v)
+
+        i = ix.inc(i)
+    }
+    i = 0
+    (i < tl) {
+        v = t.tape[i] ?? 0
+        put-svarint(w, v)
+
+        i = ix.inc(i)
+    }
+    i = 0
+    (i < kdl) {
+        v = t.kinds[i] ?? 0
+        put-svarint(w, v)
+
+        i = ix.inc(i)
+    }
+
+    ; strs 列：長度表 + blob
+    i = 0
+    (i < sl) {
+        s = t.strs[i] ?? ''
+        put-uvarint(w, s.len-bytes())
+
+        i = ix.inc(i)
+    }
+    i = 0
+    (i < sl) {
+        s = t.strs[i] ?? ''
+        w.push(s)
+
+        i = ix.inc(i)
+    }
+
+    ; ovf 段
+    put-uvarint(w, ovf.len-bytes())
+    ovf.len-bytes() > 0 -> w.push(ovf)
+
+    b = w.str()
+}
+
+; 反序列化。任何不一致（magic / 維度 / 長度對不上）⇒ ok=false 且 t 保持原樣
+; （列只在全部校驗通過後一次性寫入，呼叫方可安全重 parse）。
+; ⚠️ t 走參數引用（struct 參數預設引用），多返回值只帶標量——struct 進多返回值
+;    會踩 noc codegen 的未覆蓋組合（%ast_ast 進 icmp，實測 2026-12-31）。
+; s: pack 產物
+; t: 成功時被填入的 AST（呼叫方先 ast.make()）
+; ovf: 快取的 ovf 產物（可為空串）
+; ok: 是否成功
+; [astc.unpack](#astc.unpack)
+unpack = (s str, t ast) (ovf str, ok bool) {
+    ovf = ''
+    ok = false
+    ln = s.len-bytes()
+    ln < 12 -> return
+
+    ; magic 'NCA1'
+    b0 = s.byte(0) ?? 0
+    b1 = s.byte(1) ?? 0
+    b2 = s.byte(2) ?? 0
+    b3 = s.byte(3) ?? 0
+    i0 = b0.to-i64()
+    i1 = b1.to-i64()
+    i2 = b2.to-i64()
+    i3 = b3.to-i64()
+    i0 != 78 -> return
+    i1 != 67 -> return
+    i2 != 65 -> return
+    i3 != 49 -> return
+
+    off = 4
+    n, off = get-uvarint(s, off)
+    kl, off = get-uvarint(s, off)
+    al, off = get-uvarint(s, off)
+    tl, off = get-uvarint(s, off)
+    kdl, off = get-uvarint(s, off)
+    sl, off = get-uvarint(s, off)
+    unsup, off = get-uvarint(s, off)
+    gaps, off = get-uvarint(s, off)
+    off < 0 -> return
+    n < 1 -> return
+    n >= ASTC-MAX-N -> return
+    kl >= ASTC-MAX-N -> return
+    al >= ASTC-MAX-N -> return
+    tl >= ASTC-MAX-N -> return
+    kdl >= ASTC-MAX-N -> return
+    sl >= ASTC-MAX-N -> return
+
+    ; nodes 列
+    nodes []nd = []
+    i = 0
+    (i < n) {
+        d = ast.zero-nd()
+
+        dk, off = get-svarint(s, off)
+        d.kind = dk
+        dkid0, off = get-svarint(s, off)
+        d.kid0 = dkid0
+        dnkid, off = get-svarint(s, off)
+        d.nkid = dnkid
+        dc0, off = get-svarint(s, off)
+        d.c0 = dc0
+        dc1, off = get-svarint(s, off)
+        d.c1 = dc1
+        dc2, off = get-svarint(s, off)
+        d.c2 = dc2
+        dc3, off = get-svarint(s, off)
+        d.c3 = dc3
+        dc4, off = get-svarint(s, off)
+        d.c4 = dc4
+        dc5, off = get-svarint(s, off)
+        d.c5 = dc5
+        ds0, off = get-svarint(s, off)
+        d.s0 = ds0
+        ds1, off = get-svarint(s, off)
+        d.s1 = ds1
+        ds2, off = get-svarint(s, off)
+        d.s2 = ds2
+        ds3, off = get-svarint(s, off)
+        d.s3 = ds3
+        ds4, off = get-svarint(s, off)
+        d.s4 = ds4
+        ds5, off = get-svarint(s, off)
+        d.s5 = ds5
+        ds6, off = get-svarint(s, off)
+        d.s6 = ds6
+        ds7, off = get-svarint(s, off)
+        d.s7 = ds7
+        ds8, off = get-svarint(s, off)
+        d.s8 = ds8
+        dvu, off = get-svarint(s, off)
+        d.varunion = dvu
+        dvf, off = get-svarint(s, off)
+        d.varflag = dvf
+        ddoc, off = get-svarint(s, off)
+        d.doc = ddoc
+        dcmt, off = get-svarint(s, off)
+        d.cmt = dcmt
+        dfree, off = get-svarint(s, off)
+        d.free = dfree
+        dbtw, off = get-svarint(s, off)
+        d.btw = dbtw
+        dct0, off = get-svarint(s, off)
+        d.ct0 = dct0
+        dnt, off = get-svarint(s, off)
+        d.ntrail = dnt
+        dnc, off = get-svarint(s, off)
+        d.nclos = dnc
+        dni, off = get-svarint(s, off)
+        d.nimp = dni
+        dnm, off = get-svarint(s, off)
+        d.nmod = dnm
+        dhc, off = get-svarint(s, off)
+        d.hcount = dhc
+        dhb, off = get-svarint(s, off)
+        d.hbase = dhb
+        off < 0 -> return
+
+        nodes.push(d)
+
+        i = ix.inc(i)
+    }
+
+    ; kids / aux / tape / kinds 列
+    kids []i64 = []
+    i = 0
+    (i < kl) {
+        v, off = get-svarint(s, off)
+        off < 0 -> return
+        kids.push(v)
+
+        i = ix.inc(i)
+    }
+    aux []i64 = []
+    i = 0
+    (i < al) {
+        v, off = get-svarint(s, off)
+        off < 0 -> return
+        aux.push(v)
+
+        i = ix.inc(i)
+    }
+    tape []i64 = []
+    i = 0
+    (i < tl) {
+        v, off = get-svarint(s, off)
+        off < 0 -> return
+        tape.push(v)
+
+        i = ix.inc(i)
+    }
+    kinds []i64 = []
+    i = 0
+    (i < kdl) {
+        v, off = get-svarint(s, off)
+        off < 0 -> return
+        kinds.push(v)
+
+        i = ix.inc(i)
+    }
+
+    ; strs 列：長度表 + blob
+    lens []i64 = []
+    total = 0
+    i = 0
+    (i < sl) {
+        l, off = get-uvarint(s, off)
+        off < 0 -> return
+        lens.push(l)
+
+        #{overflow=wrap}
+        total = total + l ?? total
+
+        i = ix.inc(i)
+    }
+
+    #{overflow=wrap}
+    send = off + total ?? off
+    send > ln -> return
+    blob = ''
+    total > 0 -> blob = s.slice-bytes(off, send).to-str() ?? ''
+    blob.len-bytes() != total -> return
+    strs []str = []
+    cur = 0
+    i = 0
+    (i < sl) {
+        l = lens[i] ?? 0
+
+        #{overflow=wrap}
+        cend = cur + l ?? cur
+        one = blob.slice-bytes(cur, cend).to-str() ?? ''
+        one.len-bytes() != l -> return
+        strs.push(one)
+
+        #{overflow=wrap}
+        cur = cur + l ?? cur
+
+        i = ix.inc(i)
+    }
+
+    #{overflow=wrap}
+    off = off + total ?? off
+
+    ; ovf 段
+    olen, off = get-uvarint(s, off)
+    off < 0 -> return
+
+    #{overflow=wrap}
+    oend = off + olen ?? off
+    oend != ln -> return
+    olen > 0 -> ovf = s.slice-bytes(off, oend).to-str() ?? ''
+    ovf.len-bytes() != olen -> return
+
+    ; 全部校驗通過，一次性替換列
+    t.nodes = nodes
+    t.kids = kids
+    t.aux = aux
+    t.tape = tape
+    t.kinds = kinds
+    t.strs = strs
+    t.n = n
+    t.unsup = unsup
+    t.gaps = gaps
+    ok = true
+}
+
+; 緩存檔完整路徑：$TMPDIR/nolang-noc-ast-v1-<hex16(src fnv)>.nca
+; TMPDIR 未設 / 為空 ⇒ 回空串（呼叫方靜默跳過快取）。
+; src: 源內容
+; p: 完整路徑
+; [astc.cache-path](#astc.cache-path)
+cache-path = (src str) (p str) {
+    p = ''
+    dir = os.get-env('TMPDIR') ?? ''
+    dir.len-bytes() == 0 -> return
+    h = fnv1a64(src)
+    hx = hex16(h)
+
+    p = dir - '/nolang-noc-ast-v1-' - hx - '.nca'
+}
+
+; 寫緩存（best-effort：任何失敗靜默，加速層不許拖垮編譯）
+; src: 源內容
+; t: 已解析的 AST
+; ovf: ps-ovf-hints 產物
+; [astc.cache-put](#astc.cache-put)
+cache-put = (src str, t ast, ovf str) {
+    p = cache-path(src)
+    p.len-bytes() == 0 -> return
+    b = pack(t, ovf)
+    r = fs.write-str(p, b)
+    r: {
+        err -> _
+
+        nil -> _
+    }
+}
+
+; 讀緩存。命中 ⇒ t 被填入反序列化樹、ovf 為快取產物、hit=1；
+; miss ⇒ hit=0，t 保持呼叫方傳入的空樹（可直接 parse）。
+; src: 源內容
+; t: 呼叫方 ast.make() 的空樹，命中時被填入
+; ovf: 快取的 ovf 產物
+; hit: 1 = 命中，0 = miss
+; [astc.cache-get](#astc.cache-get)
+cache-get = (src str, t ast) (ovf str, hit i64) {
+    ovf = ''
+    hit = 0
+    p = cache-path(src)
+    p.len-bytes() == 0 -> return
+    r = fs.read-str(p)
+    r: {
+        err -> _
+
+        nil -> _
+
+        ok -> {
+            uovf, got = unpack(it, t)
+            got -> {
+                ovf = uovf
+                hit = 1
+            }
+        }
+    }
+}

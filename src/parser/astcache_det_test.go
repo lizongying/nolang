@@ -194,7 +194,7 @@ func shadowMapTypes(v reflect.Value, seen map[uintptr]bool) map[string]bool {
 // The architecture decision (2026-10-26, see semviews.go): the AST cache is
 // *structured source code*. It may switch serialization format, it must not
 // carry compiler-derived results (those change with the compiler, while the
-// cache key only covers the source text + ASTVersion + salt), and it is
+// cache key only covers the source text + sigSalt + SrcSigKey), and it is
 // intended to become a distribution format. So the envelope holds the tree and
 // nothing else; TypeFacts / NodeFacts (and before them Anns) were removed and
 // are rebuilt by BuildSemViews.

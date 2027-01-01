@@ -1,3 +1,5 @@
+#{native}
+
 ; t62-type-shapes — s58：參數/型別特殊形狀 + 方法回傳型別推斷
 ;
 ; 正形：*T / **T / T*（後綴正規化）/ &T（results）/ ?&T（results+推斷）/

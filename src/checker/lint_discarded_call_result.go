@@ -45,29 +45,7 @@ func ValidateDiscardedCallResult(program *parser.Program) []ValidateResult {
 			if _, exists := sigs[st.Name.Value]; exists {
 				continue
 			}
-			params := make([]paramInfo, 0, len(st.Parameters))
-			for _, p := range st.Parameters {
-				if p == nil {
-					continue
-				}
-				typ := ""
-				if p.Type != nil {
-					typ = p.Type.String()
-				}
-				params = append(params, paramInfo{Name: p.Name, Type: typ})
-			}
-			results := make([]paramInfo, 0, len(st.Results))
-			for _, r := range st.Results {
-				if r == nil {
-					continue
-				}
-				typ := ""
-				if r.Type != nil {
-					typ = r.Type.String()
-				}
-				results = append(results, paramInfo{Name: r.Name, Type: typ})
-			}
-			sigs[st.Name.Value] = &funcSig{ParamTypes: params, ResultTypes: results}
+			sigs[st.Name.Value] = funcSigFromExtern(st)
 		}
 	}
 	v := &discardedCallVisitor{program: program, sigs: sigs, sem: program.Sem}

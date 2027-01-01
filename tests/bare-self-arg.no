@@ -12,24 +12,17 @@
 ; 修法（src/mir/hir2mir.go）：模块/类型名前缀调用合成的接收者
 ; （零值 `zero-recv`）必须无条件 prepend —— 那里 HIR 的第一个实参即使写成
 ; 标识符 `self`，语义上也是**输入参数**，不是被调方法的接收者。
+;
+; 覆盖矩阵（按 lowering 分支）：
+;   1. 裸 `.` / 显式 `self` 作为类型前缀方法实参（synthRecv=true）
+;   2. 本地变量对照组（firstIsSelf=false 的历史可用写法）
+;   3. 字段接收者 `.tag`（接收者表达式非 ident self）
+;   4. 多参数调用的首参 / 非首参（argOffset 与后续实参不错位）
+;   5. 嵌套合成接收者调用（内层实参 lowering 不继承外层 synthRecv）
+;   6. 普通函数（无隐式接收者，不走 prepend 分支）
+;   7. 跨类型带输出参数方法（box-mark.with）与其它对象上的方法调用
 
 # test/runner
-
-; 裸 `.` 当实参
-str.via-bare-dot = () (out txt) {
-    out = txt.from-str(.)
-}
-
-; 显式 self 当实参
-str.via-explicit-self = () (out txt) {
-    out = txt.from-str(.)
-}
-
-; 对照组：先绑局部变量（修复前唯一可行的写法）
-str.via-local = () (out txt) {
-    s = .
-    out = txt.from-str(s)
-}
 
 box-mark {
     tag str
@@ -39,8 +32,81 @@ box-mark.init = (tag str) (b box-mark) {
     b.tag = tag
 }
 
+; 普通函数（无隐式接收者）：`mk1(.)` 走非 prepend 分支
+mk1 = (s str) (out txt) {
+    out = txt.from-str(s)
+}
+
+; 两参数普通函数：验证 `.` 在首参 / 非首参时后续参数不错位
+mk2 = (a str, b str) (out txt) {
+    out = txt.from-str(a)
+    out.push-str(b)
+}
+
+; 裸 `.` 当实参
+str.via-bare-dot = () (out txt) {
+    out = txt.from-str(.)
+}
+
+; 显式 self 当实参
+str.via-explicit-self = () (out txt) {
+    out = txt.from-str(self)
+}
+
+; 对照组：先绑局部变量（修复前唯一可行的写法）
+str.via-local = () (out txt) {
+    s = .
+    out = txt.from-str(s)
+}
+
+; 多参数：`.` 作为首参 / 非首参
+str.via-multi-first = () (out txt) {
+    out = mk2(., 'X')
+}
+
+str.via-multi-second = () (out txt) {
+    out = mk2('X', .)
+}
+
+; 嵌套合成接收者调用：外层 synthRecv 不得泄漏进内层实参
+str.via-nested = () (out txt) {
+    out = txt.from-str(txt.from-str(.).to-str())
+}
+
+; 普通函数实参：`mk1` 没有隐式接收者
+str.via-plain-fn = () (out txt) {
+    out = mk1(.)
+}
+
+; 跨类型带输出参数方法：把 `.` 传给另一个类型的方法
+str.via-box-arg = () (out txt) {
+    b = box-mark.with(.)
+    out = txt.from-str(b.tag)
+}
+
+; 跨类型方法调用 + 对方方法内再取字段
+str.via-other-method = () (out txt) {
+    b = box-mark.with(.)
+    out = b.tag-txt()
+}
+
+box-mark.with = (s str) (b box-mark) {
+    b.tag = s
+}
+
 ; 字段接收者当实参（`.tag`，同样是 str）
 box-mark.via-field = () (out txt) {
+    out = txt.from-str(.tag)
+}
+
+; 字段接收者传给另一个类型的带输出参数方法
+box-mark.via-field-arg = () (out txt) {
+    b = box-mark.with(.tag)
+    out = txt.from-str(b.tag)
+}
+
+; 对方方法内读取字段
+box-mark.tag-txt = () (out txt) {
     out = txt.from-str(.tag)
 }
 
@@ -68,10 +134,59 @@ t-field-arg = () {
     runner.str-eq(r.to-str(), 'fld', 'txt.from-str(.tag)')
 }
 
+t-multi-first = () {
+    s = 'ab'
+    r = s.via-multi-first()
+    runner.str-eq(r.to-str(), 'abX', 'mk2(., X) 首参')
+}
+
+t-multi-second = () {
+    s = 'ab'
+    r = s.via-multi-second()
+    runner.str-eq(r.to-str(), 'Xab', 'mk2(X, .) 非首参')
+}
+
+t-nested = () {
+    s = 'nest'
+    r = s.via-nested()
+    runner.str-eq(r.to-str(), 'nest', '嵌套 synth 调用')
+}
+
+t-plain-fn = () {
+    s = 'plain'
+    r = s.via-plain-fn()
+    runner.str-eq(r.to-str(), 'plain', 'mk1(.) 普通函数')
+}
+
+t-box-arg = () {
+    s = 'bc'
+    r = s.via-box-arg()
+    runner.str-eq(r.to-str(), 'bc', 'box-mark.with(.)')
+}
+
+t-other-method = () {
+    s = 'om'
+    r = s.via-other-method()
+    runner.str-eq(r.to-str(), 'om', 'b.tag-txt() 跨类型方法')
+}
+
+t-field-arg-cross = () {
+    b = box-mark.init('bf')
+    r = b.via-field-arg()
+    runner.str-eq(r.to-str(), 'bf', 'box-mark.with(.tag)')
+}
+
 p1, f1 = runner.test('bare dot arg', t-bare-dot)
 p2, f2 = runner.test('explicit self arg', t-explicit-self)
 p3, f3 = runner.test('local var control', t-local-control)
 p4, f4 = runner.test('field arg', t-field-arg)
+p5, f5 = runner.test('multi arg first', t-multi-first)
+p6, f6 = runner.test('multi arg second', t-multi-second)
+p7, f7 = runner.test('nested synth call', t-nested)
+p8, f8 = runner.test('plain function arg', t-plain-fn)
+p9, f9 = runner.test('cross type arg', t-box-arg)
+p10, f10 = runner.test('cross type method', t-other-method)
+p11, f11 = runner.test('cross type field arg', t-field-arg-cross)
 
 runner.summary()
 f = runner.failed-count()

@@ -289,6 +289,10 @@ func (p *Parser) parseExpression(precedence int) Expression {
 		leftExp = &NilLiteral{Token: p.currentToken}
 		p.nextToken()
 
+	case lexer.AND:
+		// `&x` = address-of (native modules only, `#{native}`). Binary `&`
+		// remains bitwise AND and is handled by the infix loop below.
+		leftExp = p.parsePrefixExpression()
 	case lexer.SUB:
 		leftExp = p.parsePrefixExpression()
 

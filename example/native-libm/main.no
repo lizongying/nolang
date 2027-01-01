@@ -1,3 +1,5 @@
+#{native}
+
 ; ============================================================================
 ; Native package calls from the JS backend (libm pow).
 ;

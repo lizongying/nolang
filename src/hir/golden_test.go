@@ -267,14 +267,14 @@ func userCorpus(t *testing.T) []*hir.Package {
 func snippetCorpus(t *testing.T) []*hir.Package {
 	t.Helper()
 	snippets := map[string]string{
-		"pointer-cast":  "p = nil\nq = p as *byte\n",
+		"pointer-cast":  "#{native}\n\np = nil\nq = p as *byte\n",
 		"export":        "@ std/math.add\n",
 		"export-alias":  "@ std/math.add plus\n",
 		"function-lit":  "g((a i64) { a })\n",
 		"map-literal":   "m [str]i64 = {\"a\": 1, \"b\": 2}\n",
 		"regex-literal": "r = /ab+/i\n",
 		"async":         "w = () {\n  print(1)\n}\nawy {\n  co w()\n}\n",
-		"extern-c":      "#{c}\nputs = (s *byte) (r i32)\n",
+		"extern-c":      "#{native}\n\n#{c}\nputs = (s *byte) (r i32)\n",
 		"type-match":    "num = i32 | i64\nf = (x num) (r i64) {\n  r = x: {\n    i64 -> 1\n    i32 -> 2\n    -> 0\n  }\n}\n",
 		// 通道：`c <- 1` 產生 KChanSend，`<- c: { ... }` 產生 KChanIter
 		// （丟棄迴圈變數的接收迴圈，parser 脫糖成 `__chan_in <- c: { ... }`）。

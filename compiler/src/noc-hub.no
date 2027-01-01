@@ -162,7 +162,7 @@ parse-packages = (text str, source-name str) (packs str) {
     lb = rest.index('[')
     rb = rest.index(']')
     lb < 0 || rb < 0 -> return
-    arr = nofmt.bslice(rest, noc-hub.add(lb, 1), rb)
+    arr str = nofmt.bslice(rest, noc-hub.add(lb, 1), rb)
     beg = -1
     i = 0
     n = arr.len-bytes()
@@ -296,7 +296,7 @@ load-all = () (res str) {
             eq > 0 -> label = noc-hub.unquote(nofmt.bslice(src, 0, eq))
             ref = src
             eq > 0 -> ref = noc-hub.unquote(nofmt.bslice(src, noc-hub.add(eq, 1), src.len-bytes()))
-            txt = noc-hub.fetch-index(ref)
+            txt str = noc-hub.fetch-index(ref)
             txt.len-bytes() > 0 -> {
                 labels.len-bytes() > 0 -> labels = labels - ', '
                 labels = labels - label

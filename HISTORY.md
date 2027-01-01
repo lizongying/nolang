@@ -1,5 +1,18 @@
 # 更新日誌
 
+## v0.4.95
+
+- feat(parser): add `#{native}` module header annotation and require it for FFI declarations, raw pointers, views and address-of
+- feat(ffi): add C function-pointer callback types, cstruct layouts and retains parameter lifetime contracts
+- feat(checker): validate call arguments in imported modules with injected cross-module signatures
+- feat(mir): guard raw pointer aliases against use-after-drop, clobber and frame escape
+- refactor(cache): retire ASTVersion in favor of SrcSigKey whole-source invalidation and content-hash stdsig gate
+- feat(lsp): add signature help with active parameter detection
+- feat(compiler): mirror native module, FFI and runtime string changes in the self-hosted compiler
+- fix(std): unpack optional byte reads in markdown and index results in json
+- test(ffi): add native module, C callback, retains and raw pointer borrow regression coverage
+- docs(i18n): sync diagnostics for native modules, retains and cache signature across locales
+
 ## v0.4.94
 
 - fix(parser): guard rewritten option assignments against capture re-lowering recursion

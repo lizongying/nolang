@@ -178,7 +178,7 @@ func TestValidateTypeNameNamingDefinitionsAndAnnotations(t *testing.T) {
 			// `as` 只接受 FFI 指標型別，無法拿大寫型別名當正例；
 			// 這條釘住 cast 子樹被走過且合法型別不誤報。
 			"cast-ffi-pointer-not-reported",
-			"v = x as *byte\n",
+			"#{native}\n\nv = x as *byte\n",
 			nil,
 		},
 		{

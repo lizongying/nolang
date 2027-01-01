@@ -35,7 +35,9 @@ func writeNativeProject(t *testing.T, linkLibs string, main string) string {
 // end to end through BuildJSEx (module merge + native policy + codegen).
 func TestBuildNativeFFIEndToEnd(t *testing.T) {
 	mainPath := writeNativeProject(t, `'sqlite3'`,
-		`#{bind = ffi}
+		`#{native}
+
+#{bind = ffi}
 # /src/sqlite
 #{c}
 _sqlite3-open = (filename str, db **byte) (rc i32)
@@ -71,7 +73,9 @@ main()
 // artifact).
 func TestBuildNativeFFIBrowserRejected(t *testing.T) {
 	mainPath := writeNativeProject(t, `'sqlite3'`,
-		`#{bind = ffi}
+		`#{native}
+
+#{bind = ffi}
 # /src/sqlite
 #{c}
 _sqlite3-open = (filename str, db **byte) (rc i32)
@@ -88,7 +92,9 @@ _sqlite3-open = (filename str, db **byte) (rc i32)
 // A bind=ffi program with no #{c} extern is a build error.
 func TestBuildNativeFFINoExtern(t *testing.T) {
 	mainPath := writeNativeProject(t, `'sqlite3'`,
-		`#{bind = ffi}
+		`#{native}
+
+#{bind = ffi}
 # /src/sqlite
 main = () { }
 main()
@@ -104,7 +110,9 @@ main()
 // map.
 func TestBuildNativeWasmEndToEnd(t *testing.T) {
 	mainPath := writeWasmNativeProject(t,
-		`#{bind = wasm, wasm = '@sqlite.org/sqlite-wasm'}
+		`#{native}
+
+#{bind = wasm, wasm = '@sqlite.org/sqlite-wasm'}
 # /src/sqlite
 #{c}
 _sqlite3-open = (filename str, db **byte) (rc i32)
@@ -189,7 +197,9 @@ func writeLocalWasmProject(t *testing.T, wasm string) string {
 	if err := os.WriteFile(filepath.Join(dir, "package.noml"), []byte(manifest), 0644); err != nil {
 		t.Fatal(err)
 	}
-	main := `#{bind = wasm, wasm = '` + wasm + `'}
+	main := `#{native}
+
+#{bind = wasm, wasm = '` + wasm + `'}
 # /math
 #{c}
 square = (x f64) (r f64)
@@ -239,7 +249,9 @@ func TestLocalESMAssets(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "package.noml"), []byte(manifest), 0644); err != nil {
 		t.Fatal(err)
 	}
-	main := `#{bind = wasm, wasm = './math-wasm.mjs'}
+	main := `#{native}
+
+#{bind = wasm, wasm = './math-wasm.mjs'}
 # /math
 #{c}
 square = (x f64) (r f64)
@@ -284,7 +296,9 @@ func TestCheckESMDepsSkipsRelativeSpecifiers(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "package.noml"), []byte(manifest), 0644); err != nil {
 		t.Fatal(err)
 	}
-	main := `#{bind = wasm, wasm = './math-wasm.mjs'}
+	main := `#{native}
+
+#{bind = wasm, wasm = './math-wasm.mjs'}
 # /math
 #{c}
 square = (x f64) (r f64)

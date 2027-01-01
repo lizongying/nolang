@@ -330,23 +330,26 @@ test-kind-table = () {
     ; 2026-12-27 新增 `CoalesceExpression`（`?` / `??` 兜底糖），字母序落在
     ; `CoExpression` 之后 ⇒ 23 号起全部 +1：Identifier 38→39、IntegerLiteral
     ; 42→43、Program 57→58、SurfaceMatch 68→69，KIND-COUNT 75→76。
+    ; 2026-12-31 新增 `CFuncType` 独立 kind（signal-safe C 函数标注），字母序
+    ; 落在 `BreakStatement` 之后 ⇒ 17 号起全部 +1：Identifier 39→40、
+    ; IntegerLiteral 43→44、Program 58→59、SurfaceMatch 69→70，KIND-COUNT 76→77。
     ; ⚠️ 这几个值是「台账形状」的哨兵，台账合法增长/改名时必须同步；Go 侧
     ; `TestSpecKindCount`（生成文件，同一份 spec）钉着计数。
-    runner.eq(asp.KIND-COUNT, 76, 'KIND-COUNT = 76')
-    runner.eq(kprog, 58, 'Program is kind 58')
+    runner.eq(asp.KIND-COUNT, 77, 'KIND-COUNT = 77')
+    runner.eq(kprog, 59, 'Program is kind 59')
 
     ; SurfaceMatch 是 2026-10-16 新增的種類（dump.go 的 SurfaceMatch case）。
     ; ⚠️ 如果不釘它，KIND-COUNT 就算寫錯也只會被數字比對抓到，
     ;    而 kind-name / kind-id 兩張表對這個種類的條目會是**死條目**——
     ;    沒有任何人呼叫它，位移錯了也沒人報警。
     ksrf = asp.K-SURFACE-MATCH
-    runner.eq(ksrf, 69, 'SurfaceMatch is kind 69')
+    runner.eq(ksrf, 70, 'SurfaceMatch is kind 70')
     runner.eq(asp.kind-id('SurfaceMatch'), ksrf, 'kind-id(SurfaceMatch) round-trips')
-    runner.is-true(asp.kind-name(ksrf).eq-full('SurfaceMatch'), 'kind-name(69) = SurfaceMatch')
-    runner.eq(asp.K-IDENTIFIER, 39, 'Identifier is kind 39')
-    runner.eq(asp.K-INTEGER-LITERAL, 43, 'IntegerLiteral is kind 43')
+    runner.is-true(asp.kind-name(ksrf).eq-full('SurfaceMatch'), 'kind-name(70) = SurfaceMatch')
+    runner.eq(asp.K-IDENTIFIER, 40, 'Identifier is kind 40')
+    runner.eq(asp.K-INTEGER-LITERAL, 44, 'IntegerLiteral is kind 44')
     runner.eq(asp.kind-id('Program'), kprog, 'kind-id(Program) round-trips')
-    runner.is-true(asp.kind-name(kprog).eq-full('Program'), 'kind-name(58) = Program')
+    runner.is-true(asp.kind-name(kprog).eq-full('Program'), 'kind-name(59) = Program')
     runner.eq(asp.kind-id('NoSuchNode'), 0, 'kind-id of an unknown name is 0')
 }
 

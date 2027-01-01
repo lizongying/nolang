@@ -1615,6 +1615,16 @@ func (p *Parser) parseFunctionType() *FunctionType {
 // Post-condition: p.currentToken is the first token after the entry
 // (typically COMMA or RPAREN).
 func (p *Parser) parseFunctionTypeEntry() (*Parameter, bool) {
+	// Name-less pointer parameter type (`*byte`, `**byte`, ...), used by FFI
+	// callback signatures such as `fn(*byte, **byte, i32) ()`.
+	if p.currentToken.Type == lexer.MUL || p.currentToken.Type == lexer.STAR_STAR {
+		firstTok := p.currentToken
+		paramType, ok := p.parseExternType()
+		if !ok {
+			return nil, false
+		}
+		return &Parameter{Token: firstTok, Name: "", Type: paramType}, true
+	}
 	if p.currentToken.Type != lexer.IDENT && p.currentToken.Type != lexer.IN {
 		p.saveErrorf("y9lj5a9g", "line %d, column %d: expected parameter name or type, got %s instead",
 			p.currentToken.Line, p.currentToken.Column, p.currentToken.Type.String())
@@ -1628,7 +1638,9 @@ func (p *Parser) parseFunctionTypeEntry() (*Parameter, bool) {
 	if p.currentToken.Type == lexer.IDENT ||
 		p.currentToken.Type == lexer.LBRACKET ||
 		p.currentToken.Type == lexer.CHAN ||
-		p.currentToken.Type == lexer.QUESTION {
+		p.currentToken.Type == lexer.QUESTION ||
+		p.currentToken.Type == lexer.MUL ||
+		p.currentToken.Type == lexer.STAR_STAR {
 		paramType, ok := p.parseParamTypeAfterName()
 		if !ok {
 			return nil, false
@@ -1661,6 +1673,10 @@ func (p *Parser) parseFunctionTypeEntry() (*Parameter, bool) {
 // parsing succeeded. On success, p.currentToken is the first token after
 // the type (typically COMMA, RPAREN, or NEWLINE).
 func (p *Parser) parseParamTypeAfterName() (Type, bool) {
+	// Pointer parameter type: `*T`, `**T`, ... (FFI / function-type entries).
+	if p.currentToken.Type == lexer.MUL || p.currentToken.Type == lexer.STAR_STAR {
+		return p.parseExternType()
+	}
 	// Function type: (params) (results)?
 	// 受 anonymous-fn-type 開關控制：開關關閉時，參數列表中的匿名函式型別
 	// 語法（如 `cb ()()`）被拒絕，應改用具名函式型別定義。

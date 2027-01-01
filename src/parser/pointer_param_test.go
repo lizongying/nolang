@@ -24,13 +24,13 @@ func TestPointerParamFunctionDefinition(t *testing.T) {
 		name string
 		src  string
 	}{
-		{"ptr-param-no-results", "f = (task i8*) { }\n"},
-		{"ptr-param-empty-results", "f = (task i8*) () { }\n"},
-		{"ptr-param-with-results", "f = (task i8*) (v i64) { }\n"},
-		{"double-ptr-param", "f = (task i8**) () { }\n"},
-		{"opt-ptr-param", "f = (task ?i8*) () { }\n"},
+		{"ptr-param-no-results", "#{native}\n\nf = (task i8*) { }\n"},
+		{"ptr-param-empty-results", "#{native}\n\nf = (task i8*) () { }\n"},
+		{"ptr-param-with-results", "#{native}\n\nf = (task i8*) (v i64) { }\n"},
+		{"double-ptr-param", "#{native}\n\nf = (task i8**) () { }\n"},
+		{"opt-ptr-param", "#{native}\n\nf = (task ?i8*) () { }\n"},
 		{"plain-still-works", "f = (fd fd) (size ?i64) { }\n"},
-		{"multi-ptr-params", "f = (a i8*, b i64, c str) (r i64) { }\n"},
+		{"multi-ptr-params", "#{native}\n\nf = (a i8*, b i64, c str) (r i64) { }\n"},
 	}
 	for _, c := range cases {
 		p := New(lexer.New(c.src))
@@ -65,7 +65,7 @@ func TestPointerParamFunctionDefinition(t *testing.T) {
 
 // A pointer parameter must survive as a PointerType through parseFunctionDefinition.
 func TestPointerParamTypeIsPointerType(t *testing.T) {
-	p := New(lexer.New("cancel = (task i8*) () { }\n"))
+	p := New(lexer.New("#{native}\n\ncancel = (task i8*) () { }\n"))
 	prog := p.ParseProgram()
 	if len(p.Errors()) > 0 {
 		t.Fatalf("unexpected errors: %v", p.Errors())
@@ -96,9 +96,9 @@ func TestPointerParamTypeIsPointerType(t *testing.T) {
 // （TestFormatReparseClean/std/async.no 曾因此失敗）。
 func TestPointerParamPrefixFormAccepted(t *testing.T) {
 	srcs := []string{
-		"cancel = (task *i8) () { }",
-		"cancel = (task **i8) () { }",
-		"cancel = (task ?*i8) () { }",
+		"#{native}\n\ncancel = (task *i8) () { }",
+		"#{native}\n\ncancel = (task **i8) () { }",
+		"#{native}\n\ncancel = (task ?*i8) () { }",
 	}
 	for _, src := range srcs {
 		l := lexer.New(src)

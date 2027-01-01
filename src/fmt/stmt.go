@@ -983,6 +983,44 @@ func (f *formatter) formatContinueStatement(s *parser.ContinueStatement) {
 	}
 }
 
+// formatFFIType renders an FFI parameter/result type in source syntax.
+// CFuncType.String() carries the internal `c-fn:` marker for HIR/MIR, so the
+// formatter must print the surface `fn(...)` / `fn!(...)` spelling instead.
+func formatFFIType(t parser.Type) string {
+	ct, ok := t.(*parser.CFuncType)
+	if !ok {
+		return t.String()
+	}
+	var b strings.Builder
+	b.WriteString("fn")
+	if ct.SignalSafe {
+		b.WriteString("!")
+	}
+	writeFnTypeParams(&b, ct.Params)
+	if len(ct.Results) > 0 {
+		b.WriteString(" ")
+		writeFnTypeParams(&b, ct.Results)
+	}
+	return b.String()
+}
+
+func writeFnTypeParams(b *strings.Builder, params []*parser.Parameter) {
+	b.WriteString("(")
+	for i, p := range params {
+		if i > 0 {
+			b.WriteString(", ")
+		}
+		if p.Name != "" {
+			b.WriteString(p.Name)
+			b.WriteString(" ")
+		}
+		if p.Type != nil {
+			b.WriteString(formatFFIType(p.Type))
+		}
+	}
+	b.WriteString(")")
+}
+
 func (f *formatter) formatExternStatement(s *parser.ExternStatement) {
 	// 輸出 #{c} 或 #{c, extra=...} 格式
 	f.write("#{")
@@ -1003,7 +1041,7 @@ func (f *formatter) formatExternStatement(s *parser.ExternStatement) {
 		f.write(p.Name)
 		if p.Type != nil {
 			f.write(" ")
-			f.write(p.Type.String())
+			f.write(formatFFIType(p.Type))
 		}
 	}
 	f.write(")")
@@ -1016,7 +1054,7 @@ func (f *formatter) formatExternStatement(s *parser.ExternStatement) {
 			f.write(r.Name)
 			if r.Type != nil {
 				f.write(" ")
-				f.write(r.Type.String())
+				f.write(formatFFIType(r.Type))
 			}
 		}
 		f.write(")")

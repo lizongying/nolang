@@ -1,0 +1,132 @@
+#{native}
+
+; cstruct.no — `#{cstruct, size=N, align=M}` + 字段 `#{offset=N}` 按 C ABI 布局声明
+;
+; 覆盖：
+;   1. u32/u8 窄字段读（.to-str() 走 lvalue projection，必须不越界读 8 字节）
+;   2. i16/u8/bool/f32/f64/i64 混合字段的读写、符号性与字节布局
+;   3. 嵌套 cstruct 按值内联与字段访问
+;   4. 指针字段与 `s as *byte` 传给 C 函数
+;   5. size/align/offset 契约不匹配时编译期硬错误（由 Go 单测覆盖）
+
+# test/runner
+
+#{c}
+_memcpy = (dst *byte, src *byte, n i64) (r *byte)
+
+#{cstruct, size=12, align=4}
+cs-sample {
+    a u32 #{offset=0}
+    b u32 #{offset=4}
+    c u8 #{offset=8}
+}
+
+#{cstruct, size=24, align=8}
+cs-mixed {
+    a i16 #{offset=0}
+    b u8 #{offset=2}
+    c bool #{offset=3}
+    d f32 #{offset=4}
+    e f64 #{offset=8}
+    f i64 #{offset=16}
+}
+
+#{cstruct, size=8, align=4}
+cs-pair {
+    x u32 #{offset=0}
+    y u32 #{offset=4}
+}
+
+#{cstruct, size=16, align=4}
+cs-outer {
+    p cs-pair #{offset=0}
+    z u32 #{offset=8}
+    w u8 #{offset=12}
+}
+
+#{cstruct, size=16, align=8}
+cs-ptr {
+    p *byte #{offset=0}
+    n u32 #{offset=8}
+}
+
+hex-of = (buf []byte, n i64) (s str) {
+    s = ''
+    i <- [0..n): {
+        v = buf[i] ?? 0
+        s = s + v.to-str() + ','
+    }
+}
+
+t-basic = () {
+    s = cs-sample{ a: 0x11223344, b: 0x55667788, c: 0x99 }
+    runner.eq(s.a, 287454020, 'u32 field a')
+    runner.eq(s.b, 1432778632, 'u32 field b')
+    runner.eq(s.c, 153, 'u8 field c')
+    buf []byte = with-len(12)
+    _memcpy(buf as *byte, s as *byte, 12)
+    runner.str-eq(hex-of(buf, 12),
+        '68,51,34,17,136,119,102,85,153,0,0,0,', 'sample C byte layout')
+}
+
+t-mixed = () {
+    m = cs-mixed{ a: -2, b: 200, c: true, d: 1.5, e: 2.25, f: 0x1122334455667788 }
+    runner.eq(m.a, -2, 'i16 signed read')
+    runner.eq(m.b, 200, 'u8 read')
+    runner.str-eq(m.c.to-str(), 'true', 'bool field read')
+    runner.str-eq(m.d.to-str(), '1.5', 'f32 field widened to double')
+    runner.str-eq(m.e.to-str(), '2.25', 'f64 field read')
+    runner.eq(m.f, 1234605616436508552, 'i64 field read')
+    m.a = -3
+    m.b = 201
+    m.c = false
+    m.d = 2.5
+    m.e = 3.75
+    m.f = 42
+    runner.eq(m.a, -3, 'i16 write')
+    runner.eq(m.b, 201, 'u8 write')
+    runner.str-eq(m.c.to-str(), 'false', 'bool write')
+    runner.str-eq(m.d.to-str(), '2.5', 'f32 write')
+    runner.str-eq(m.e.to-str(), '3.75', 'f64 write')
+    runner.eq(m.f, 42, 'i64 write')
+    buf []byte = with-len(24)
+    _memcpy(buf as *byte, m as *byte, 24)
+    runner.str-eq(hex-of(buf, 24),
+        '253,255,201,0,0,0,32,64,0,0,0,0,0,0,14,64,42,0,0,0,0,0,0,0,',
+        'mixed C byte layout after writes')
+}
+
+t-nested = () {
+    o = cs-outer{ p: cs-pair{ x: 11, y: 22 }, z: 33, w: 44 }
+    runner.eq(o.p.x, 11, 'nested field x')
+    runner.eq(o.p.y, 22, 'nested field y')
+    runner.eq(o.z, 33, 'outer field z')
+    runner.eq(o.w, 44, 'outer field w')
+    buf []byte = with-len(16)
+    _memcpy(buf as *byte, o as *byte, 16)
+    runner.str-eq(hex-of(buf, 16),
+        '11,0,0,0,22,0,0,0,33,0,0,0,44,0,0,0,', 'nested C byte layout')
+}
+
+t-pointer = () {
+    arr []byte = [10, 20, 30, 40]
+    base = arr as *byte
+    s = cs-ptr{ p: base, n: 4 }
+    out []byte = with-len(4)
+    _memcpy(out as *byte, s.p, 4)
+    runner.str-eq(hex-of(out, 4), '10,20,30,40,', 'pointer field read')
+    runner.eq(s.n, 4, 'u32 field after pointer field')
+}
+
+p1, f1 = runner.test('cstruct basic narrow fields', t-basic)
+p2, f2 = runner.test('cstruct mixed types and writes', t-mixed)
+p3, f3 = runner.test('cstruct nested by value', t-nested)
+p4, f4 = runner.test('cstruct pointer field', t-pointer)
+
+runner.summary()
+f = runner.failed-count()
+{
+    f > 0 -> exit(1)
+
+    -> exit(0)
+}

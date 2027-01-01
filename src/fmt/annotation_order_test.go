@@ -316,12 +316,16 @@ func TestFormatFFIAnnotationBlankLine(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			out, errs := FormatFileWithErrors(tt.input)
+			// FFI 宣告所在的模組必須有檔案頭 `#{native}`；前綴到每個 case 上，
+			// 讓各 case 仍只檢驗原本的 #{c} 節點間距規則。
+			input := "#{native}\n\n" + tt.input
+			expected := "#{native}\n\n" + tt.expected
+			out, errs := FormatFileWithErrors(input)
 			if len(errs) > 0 {
 				t.Fatalf("format errors: %v", errs)
 			}
-			if out != tt.expected {
-				t.Errorf("FormatFileWithErrors\n--- got ---\n%s\n--- want ---\n%s", out, tt.expected)
+			if out != expected {
+				t.Errorf("FormatFileWithErrors\n--- got ---\n%s\n--- want ---\n%s", out, expected)
 			}
 			out2, errs2 := FormatFileWithErrors(out)
 			if len(errs2) > 0 {

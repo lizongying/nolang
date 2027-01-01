@@ -55,3 +55,6 @@ __pycache__
 src/checker/stdastembed/std_ast.bin
 src/checker/stdastembed/std-ast.bin
 src/checker/stdsig_gen.go
+# stdsig hash gate artifacts
+src/.stdsig.key
+src/.stdsig.gen.stamp

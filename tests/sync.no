@@ -438,10 +438,10 @@ t-semaphore-limit = () {
 }
 
 ; ⑪ once 单线程：首次 do 执行回调，之后跳过
-ONCE_SINGLE_RUNS = atomic.new(0)
+ONCE-SINGLE-RUNS = atomic.new(0)
 
 once-single-cb = () {
-    _ = atomic.add(ONCE_SINGLE_RUNS, 1)
+    _ = atomic.add(ONCE-SINGLE-RUNS, 1)
 }
 
 t-once-single = () {
@@ -451,25 +451,25 @@ t-once-single = () {
     runner.is-true(ran1, 'once: first do runs callback')
     ran2 = o.do(once-single-cb)
     runner.is-false(ran2, 'once: second do skips callback')
-    runner.eq(atomic.load(ONCE_SINGLE_RUNS), 1, 'once: callback executed once')
+    runner.eq(atomic.load(ONCE-SINGLE-RUNS), 1, 'once: callback executed once')
     runner.is-true(o.is-done(), 'once: is-done after first do')
 }
 
 ; ⑫ once 并发：8 线程只执行一次，且所有调用者等初始化完成后才返回
-ONCE_RUNS = atomic.new(0)
-ONCE_READY = atomic.new(0)
-ONCE_EARLY = atomic.new(0)
+ONCE-RUNS = atomic.new(0)
+ONCE-READY = atomic.new(0)
+ONCE-EARLY = atomic.new(0)
 
 once-init = () {
-    _ = atomic.add(ONCE_RUNS, 1)
+    _ = atomic.add(ONCE-RUNS, 1)
     sleep-us(1000)
-    atomic.store(ONCE_READY, 1)
+    atomic.store(ONCE-READY, 1)
 }
 
 once-worker = (o sync.once) {
     o.do(once-init)
-    atomic.load(ONCE_READY) == 0 -> {
-        _ = atomic.add(ONCE_EARLY, 1)
+    atomic.load(ONCE-READY) == 0 -> {
+        _ = atomic.add(ONCE-EARLY, 1)
     }
 }
 
@@ -480,8 +480,8 @@ t-once-concurrent = () {
             th once-worker(o)
         }
     }
-    runner.eq(atomic.load(ONCE_RUNS), 1, 'once: callback runs once across 8 threads')
-    runner.eq(atomic.load(ONCE_EARLY), 0, 'once: do returns only after init completed')
+    runner.eq(atomic.load(ONCE-RUNS), 1, 'once: callback runs once across 8 threads')
+    runner.eq(atomic.load(ONCE-EARLY), 0, 'once: do returns only after init completed')
     runner.is-true(o.is-done(), 'once: is-done true after concurrent do')
 }
 

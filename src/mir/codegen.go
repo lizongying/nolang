@@ -143,6 +143,8 @@ type codegen struct {
 	asyncWrapperSeq  int
 	threadWrappers   map[string]string
 	threadWrapperSeq int
+	cabiThunks       map[cabiCallbackThunkKey]string
+	cabiThunkSeq     int
 
 	// usesJoinSet is set by scanJoinSetUse before emitAsyncScheduler. It gates
 	// the join-set globals + functions (4 BSS globals incl. a 128 KiB table,
@@ -797,6 +799,9 @@ func (m *Module) emitLLVM() (out string, diags []CodegenDiag) {
 		usedFname[nm] = true
 		c.globalName[i] = nm
 	}
+	if err := c.verifyCStructLayouts(); err != nil {
+		return "", []CodegenDiag{{Message: err.Error(), ID: codegenOpTraceID}}
+	}
 	c.emitStructTypes()
 	c.emitGlobals()
 	// Async cooperative scheduler runtime (globals + nolang_async_* functions).
@@ -806,6 +811,7 @@ func (m *Module) emitLLVM() (out string, diags []CodegenDiag) {
 	// visible to the function bodies that reference %task*.
 	c.asyncWrappers = map[string]string{}
 	c.threadWrappers = map[string]string{}
+	c.cabiThunks = map[cabiCallbackThunkKey]string{}
 	c.usesJoinSet = m.scanJoinSetUse()
 	c.usesThreads = m.scanThreadUse()
 	c.emitAsyncScheduler()
@@ -1436,6 +1442,10 @@ func (c *codegen) llvmTypeOf(t *Type) string {
 			return fmt.Sprintf("[%d x %s]", sizeOfArray(t), c.llvmTypeOf(c.mod.Type(t.Elem)))
 		}
 		return "[0 x i64]"
+	case KindCFunc:
+		// C ABI function pointer in a `#{c}` declaration: an opaque machine word
+		// whose actual thunk address is materialized at the extern call site.
+		return "i64"
 	case KindPtr:
 		// View type `&T`: a borrow is represented as a POINTER to the borrowed
 		// value's LLVM type — `&json` -> `%json*`, `&[]i64` -> `%vec*`,
@@ -1517,6 +1527,8 @@ func intWidth(t string) (int, bool) {
 		return 1, true
 	case "i8":
 		return 8, true
+	case "i16":
+		return 16, true
 	case "i32":
 		return 32, true
 	case "i64":
@@ -8189,7 +8201,14 @@ func (c *codegen) emitNot(inst *Inst) error {
 func (c *codegen) emitCast(inst *Inst) error {
 	dstLT, _ := c.ptype(inst.Dst)
 	slot := c.valSlot[inst.Dst]
-	srcT, srcV := c.loadVal(inst.Args[0])
+	var srcT, srcV string
+	if inst.AddrOf {
+		// `&x` takes the address of x's storage; loading x's value first
+		// would be wasted work (and could read an uninitialized slot).
+		srcT, _ = c.ptype(inst.Args[0])
+	} else {
+		srcT, srcV = c.loadVal(inst.Args[0])
+	}
 	dstRaw := ""
 	if typ := c.mod.Type(inst.Type); typ != nil {
 		dstRaw = typ.Raw
@@ -8201,6 +8220,21 @@ func (c *codegen) emitCast(inst *Inst) error {
 		// already ptrtoint-encoded values. The result stays i64 until the FFI
 		// marshaller converts it to the requested C pointer depth.
 		addr := ""
+		if inst.AddrOf {
+			srcSlot := c.valSlot[inst.Args[0]]
+			if srcSlot == "" {
+				return c.failAbort(inst, codegenTraceID, "address-of: source %d has no slot in func %d", inst.Args[0], c.cf)
+			}
+			p := srcSlot
+			if strings.HasPrefix(srcT, "[") && strings.HasSuffix(srcT, "]") {
+				c.loadSeq++
+				p = fmt.Sprintf("%%castp.%d", c.loadSeq)
+				fmt.Fprintf(c.sb, "  %s = getelementptr inbounds %s, %s* %s, i64 0, i64 0\n", p, srcT, srcT, srcSlot)
+			}
+			c.loadSeq++
+			addr = fmt.Sprintf("%%castp.%d", c.loadSeq)
+			fmt.Fprintf(c.sb, "  %s = ptrtoint %s* %s to i64\n", addr, srcT, p)
+		} else {
 		switch srcT {
 		case "%vec":
 			// The vec header's third field is a real pointer after the heap/
@@ -8237,6 +8271,7 @@ func (c *codegen) emitCast(inst *Inst) error {
 			} else {
 				return c.failAbort(inst, codegenTraceID, "cannot cast %s to FFI pointer %s", srcT, dstRaw)
 			}
+		}
 		}
 		fmt.Fprintf(c.sb, "  store i64 %s, i64* %s\n", addr, slot)
 		return nil
@@ -13422,6 +13457,22 @@ func (c *codegen) lvalueAddrOf(v ValueID, use *Inst) (string, TypeID, bool) {
 		if !ok {
 			return slot, tid, false
 		}
+		// `#{cstruct}` narrow field: C ABI storage is i8/i16/i32/float/i1 while
+		// the Nolang value slot is i64/double/i1. emitGetField already loaded
+		// the narrow field and widened it into `slot`; projecting the GEP back
+		// as an alias would hand callers an `i32*` typed as `i64*` — exactly
+		// like the widening OpIndex guard below — so `s.a.to-str()` (self
+		// out-param `i64*`) loaded 8 bytes out of a 4-byte field and printed
+		// garbage (tmp/probe-cstruct.no). Stay on the widened copy instead.
+		if _, isCStruct := c.mod.CStructs[structKey]; isCStruct {
+			if f, ok := c.fieldAt(structKey, idx); ok {
+				if clt, ok := c.cFieldLLVMType(f.TypeRaw); ok {
+					if nlt := c.llvmTypeOf(c.mod.Type(tid)); nlt != "" && clt != nlt {
+						return slot, tid, false
+					}
+				}
+			}
+		}
 		g := c.treg("lvg")
 		fmt.Fprintf(c.sb, "  %s = getelementptr inbounds %s, %s* %s, i32 0, i32 %d\n", g, baseLT, baseLT, basePtr, idx)
 		// POINTER FIELD (Phase 1 layout flip): the field slot holds a `%T*`, so
@@ -14068,6 +14119,22 @@ func (c *codegen) emitGetField(inst *Inst) error {
 	c.loadSeq++
 	gep := fmt.Sprintf("%%gp.%d", c.loadSeq)
 	fmt.Fprintf(c.sb, "  %s = getelementptr inbounds %s, %s* %s, i32 0, i32 %d\n", gep, structLT, structLT, recvSlot, idx)
+	// `#{cstruct}` fields use C ABI storage widths (i32/u32 -> i32, f32 ->
+	// float, bool -> i8). Load with the narrow type and widen into Nolang's
+	// i64/double/i1 result slot, honouring unsignedness.
+	if _, isCStruct := c.mod.CStructs[structKey]; isCStruct {
+		if fi, ok := c.fieldAt(structKey, idx); ok {
+			if flt, ok := c.cFieldLLVMType(fi.TypeRaw); ok {
+				dstLT := fieldLT
+				c.loadSeq++
+				lv := fmt.Sprintf("%%clf.%d", c.loadSeq)
+				fmt.Fprintf(c.sb, "  %s = load %s, %s* %s\n", lv, flt, flt, gep)
+				wide := c.cFieldToNolang(fi.TypeRaw, flt, lv, dstLT)
+				fmt.Fprintf(c.sb, "  store %s %s, %s* %s\n", dstLT, wide, dstLT, c.valSlot[inst.Dst])
+				return nil
+			}
+		}
+	}
 	// POINTER FIELD (Phase 1 layout flip): the slot holds a `%T*`, not the `%T`
 	// itself. Load the pointer, then read the pointee THROUGH it, so the value
 	// this op yields is still the plain `%T` that every downstream consumer
@@ -15607,8 +15674,19 @@ func (c *codegen) emitStructTypes() {
 			continue
 		}
 		lt := "%" + sanitize(raw)
+		_, isCStruct := c.mod.CStructs[raw]
 		parts := make([]string, 0, len(fields))
 		for _, f := range fields {
+			if isCStruct {
+				// C ABI field widths and mandatory inline layout for nested
+				// cstructs; never apply the Nolang pointer-field override.
+				flt, ok := c.cFieldLLVMType(f.TypeRaw)
+				if !ok {
+					flt = "i64"
+				}
+				parts = append(parts, flt)
+				continue
+			}
 			tid := c.mod.internType(f.TypeRaw)
 			flt := c.llvmTypeOf(c.mod.Type(tid))
 			if c.fieldIsPointer(f) {
@@ -15728,6 +15806,11 @@ func (c *codegen) declaredFieldLT(recvRaw, field string) string {
 	f, ok := c.fieldAt(key, idx)
 	if !ok {
 		return ""
+	}
+	if _, isCStruct := c.mod.CStructs[key]; isCStruct {
+		if flt, ok := c.cFieldLLVMType(f.TypeRaw); ok {
+			return flt
+		}
 	}
 	ft := c.mod.Type(c.mod.internType(f.TypeRaw))
 	if ft == nil {
@@ -16967,22 +17050,20 @@ func (c *codegen) emitCall(f *Function, inst *Inst) error {
 // type differs (str stores as %str-long, ptr as i64), so the marshalling in
 // emitExternCall consults the raw Nolang type, not this mapping.
 func mirFFITypeToLLVM(t string) string {
+	// Normalized keys produced by ffiTypeInfo (ptr/pptr/ppptr) are already
+	// C-side spellings; ffiTypeInfo only accepts raw Nolang types like *byte.
 	switch t {
-	case "i64":
-		return "i64"
-	case "i32", "bool":
-		return "i32"
-	case "f64":
-		return "double"
-	case "str", "ptr":
+	case "ptr":
 		return "i8*"
 	case "pptr":
 		return "i8**"
 	case "ppptr":
 		return "i8***"
-	default:
-		return "i64"
 	}
+	if info, ok := ffiTypeInfo(t); ok {
+		return info.LLVM
+	}
+	return "i64"
 }
 
 // normFFIRaw 把 `#{c}` 宣告裡的 Nolang 指標寫法歸一到 mirFFITypeToLLVM 與
@@ -17002,23 +17083,8 @@ func mirFFITypeToLLVM(t string) string {
 // 指標讀回來存進呼叫方的變數。這正是 driver 的 `_sqlite3-open(dsn, handle)`
 // 這種「傳變數、由 C 回填」寫法所期望的語義。
 func normFFIRaw(raw string) string {
-	switch raw {
-	case "", "ptr", "pptr", "ppptr":
-		return raw
-	}
-	// One pointer layer per `*` or `ptr`: ask the type pool rather than counting
-	// characters, so `*T` and `ptr T` are the same spelling here too.
-	depth := 0
-	for cur := ty.Parse(raw); cur != nil && cur.Kind == ty.Ptr && depth < 8; cur = cur.Elem {
-		depth++
-	}
-	switch depth {
-	case 1:
-		return "ptr"
-	case 2:
-		return "pptr"
-	case 3:
-		return "ppptr"
+	if info, ok := ffiTypeInfo(raw); ok {
+		return info.Norm
 	}
 	return raw
 }
@@ -17039,10 +17105,14 @@ func normFFIRaw(raw string) string {
 // matching externSymbolRef.
 func (c *codegen) emitExternCall(f *Function, inst *Inst, cf *Function) error {
 	cName := cf.Name
-	if strings.HasPrefix(cName, "_") {
-		cName = cName[1:]
+	if cf.CSymbol != "" {
+		cName = cf.CSymbol
+	} else {
+		if strings.HasPrefix(cName, "_") {
+			cName = cName[1:]
+		}
+		cName = strings.ReplaceAll(cName, "-", "_")
 	}
-	cName = strings.ReplaceAll(cName, "-", "_")
 	sym := "@" + cName
 
 	// Emit the `declare` once (MIR has no separate declaration pass). Function.
@@ -17069,17 +17139,45 @@ func (c *codegen) emitExternCall(f *Function, inst *Inst, cf *Function) error {
 				raw = t.Raw
 			}
 		}
-		declParams = append(declParams, mirFFITypeToLLVM(normFFIRaw(raw)))
+		info, ok := ffiTypeInfo(raw)
+		if !ok {
+			return c.failAbort(inst, codegenTraceID, "extern %s: unsupported C ABI param type %q", cf.Name, raw)
+		}
+		declParams = append(declParams, info.LLVM)
 	}
 	retRaw := ""
 	if len(cf.Results) > 0 {
 		if t := c.mod.Type(cf.Results[0]); t != nil {
-			retRaw = normFFIRaw(t.Raw)
+			retRaw = t.Raw
 		}
 	}
 	retLLVM := "void"
+	optInner := ""
 	if retRaw != "" {
-		retLLVM = mirFFITypeToLLVM(retRaw)
+		inner := retRaw
+		if ty.IsOptionRaw(inner) {
+			// 声明处定成败（2026-12-31 语义）：extern 回傳宣告 `?T` 表示 C 的
+			// 0/NULL 返回值是失败（None），其余为 Some(payload)；裸 `T` 声明
+			// 回傳裸值，`??`/match 由 checker 以 c0nlc003 拒绝。仅支持以 0 为
+			// 哨兵的标量/指针；f32/f64/str 无可靠哨兵，维持报错。
+			optInner = ty.StripOptionRaw(inner)
+			inner = optInner
+		}
+		info, ok := ffiTypeInfo(inner)
+		if !ok {
+			return c.failAbort(inst, codegenTraceID, "extern %s: unsupported C ABI result type %q", cf.Name, retRaw)
+		}
+		if optInner != "" {
+			switch info.Norm {
+			case "i64", "i32", "i16", "i8", "bool", "ptr", "pptr", "ppptr":
+			default:
+				return c.failAbort(inst, codegenTraceID,
+					"extern %s: option result %q needs a 0-sentinel scalar/pointer (i8/i16/i32/i64/bool/ptr)",
+					cf.Name, retRaw)
+			}
+		}
+		retRaw = info.Norm
+		retLLVM = info.LLVM
 	}
 	c.decl(fmt.Sprintf("declare %s %s(%s)", retLLVM, sym, strings.Join(declParams, ", ")))
 
@@ -17102,7 +17200,19 @@ func (c *codegen) emitExternCall(f *Function, inst *Inst, cf *Function) error {
 				raw = t.Raw
 			}
 		}
-		raw = normFFIRaw(raw)
+		info, ok := ffiTypeInfo(raw)
+		if !ok {
+			return c.failAbort(inst, codegenTraceID, "extern %s: unsupported C ABI param type %q", cf.Name, raw)
+		}
+		raw = info.Norm
+		if strings.HasPrefix(raw, "c-fn") {
+			cbVal, err := c.emitCFuncThunk(cf.Name, raw, inst.Args[i])
+			if err != nil {
+				return err
+			}
+			callArgs = append(callArgs, cbVal)
+			continue
+		}
 		av, avV := c.loadVal(inst.Args[i])
 		switch raw {
 		case "str":
@@ -17114,11 +17224,19 @@ func (c *codegen) emitExternCall(f *Function, inst *Inst, cf *Function) error {
 			toFree = append(toFree, cs)
 		case "i64":
 			callArgs = append(callArgs, "i64 "+avV)
-		case "i32", "bool":
+		case "i32", "bool", "i16", "i8":
 			c.loadSeq++
 			reg := fmt.Sprintf("%%exti.%d", c.loadSeq)
-			fmt.Fprintf(c.sb, "  %s = trunc %s %s to i32\n", reg, av, avV)
-			callArgs = append(callArgs, "i32 "+reg)
+			// LLVM 要求操作数类型与源类型一致：Nolang 的 bool 值是 i1，
+			// 传给 C ABI 的 i32/bool 参数必须 zext；i1 上做 trunc 是非法指令。
+			if av == "i1" {
+				fmt.Fprintf(c.sb, "  %s = zext i1 %s to %s\n", reg, avV, info.LLVM)
+			} else {
+				fmt.Fprintf(c.sb, "  %s = trunc %s %s to %s\n", reg, av, avV, info.LLVM)
+			}
+			callArgs = append(callArgs, info.LLVM+" "+reg)
+		case "f32":
+			callArgs = append(callArgs, "float "+avV)
 		case "f64":
 			callArgs = append(callArgs, "double "+avV)
 		case "ptr":
@@ -17222,6 +17340,55 @@ func (c *codegen) emitExternCall(f *Function, inst *Inst, cf *Function) error {
 		}
 		return nil
 	}
+	// 声明为 `?T` 的 extern 回傳：C 的 0/NULL → tag 1 (nil)，否则 tag 0 (Some)
+	// 并把返回值写进 payload（option 槽 = { i8 tag, [K x i64] payload }，
+	// payload 恒在偏移 8）。
+	if optInner != "" {
+		lay := c.optLayoutOfElem(optInner)
+		c.loadSeq++
+		nz := fmt.Sprintf("%%extnz.%d", c.loadSeq)
+		if strings.HasPrefix(retLLVM, "ptr") {
+			fmt.Fprintf(c.sb, "  %s = icmp ne ptr %s, null\n", nz, callReg)
+		} else {
+			fmt.Fprintf(c.sb, "  %s = icmp ne %s %s, 0\n", nz, retLLVM, callReg)
+		}
+		c.loadSeq++
+		tag := fmt.Sprintf("%%extot.%d", c.loadSeq)
+		fmt.Fprintf(c.sb, "  %s = select i1 %s, i8 0, i8 1\n", tag, nz)
+		c.loadSeq++
+		ob := fmt.Sprintf("%%extob.%d", c.loadSeq)
+		fmt.Fprintf(c.sb, "  %s = bitcast %s* %s to i8*\n", ob, lay.LLVM, rslot)
+		fmt.Fprintf(c.sb, "  store i8 %s, i8* %s\n", tag, ob)
+		c.loadSeq++
+		op := fmt.Sprintf("%%extop.%d", c.loadSeq)
+		fmt.Fprintf(c.sb, "  %s = getelementptr inbounds i8, i8* %s, i64 8\n", op, ob)
+		pl := lay.PayloadLT
+		switch retRaw {
+		case "ptr", "pptr", "ppptr":
+			c.loadSeq++
+			pi := fmt.Sprintf("%%extpi.%d", c.loadSeq)
+			fmt.Fprintf(c.sb, "  %s = ptrtoint ptr %s to %s\n", pi, callReg, pl)
+			fmt.Fprintf(c.sb, "  store %s %s, %s* %s\n", pl, pi, pl, op)
+		case "i32", "i16", "i8":
+			c.loadSeq++
+			se := fmt.Sprintf("%%extse.%d", c.loadSeq)
+			fmt.Fprintf(c.sb, "  %s = sext %s %s to %s\n", se, retLLVM, callReg, pl)
+			fmt.Fprintf(c.sb, "  store %s %s, %s* %s\n", pl, se, pl, op)
+		case "bool":
+			c.loadSeq++
+			ze := fmt.Sprintf("%%extze.%d", c.loadSeq)
+			fmt.Fprintf(c.sb, "  %s = zext i1 %s to %s\n", ze, callReg, pl)
+			fmt.Fprintf(c.sb, "  store %s %s, %s* %s\n", pl, ze, pl, op)
+		default:
+			fmt.Fprintf(c.sb, "  store %s %s, %s* %s\n", pl, callReg, pl, op)
+		}
+		// The NUL-terminated argument copies are only safe to free once the
+		// return has been converted (same ordering as the plain paths below).
+		for _, cs := range toFree {
+			fmt.Fprintf(c.sb, "  call void @nolang_free(i8* %s)\n", cs)
+		}
+		return nil
+	}
 	switch retRaw {
 	case "str":
 		c.loadSeq++
@@ -17230,11 +17397,13 @@ func (c *codegen) emitExternCall(f *Function, inst *Inst, cf *Function) error {
 		fmt.Fprintf(c.sb, "  store %%str-long %s, %%str-long* %s\n", strReg, rslot)
 	case "i64":
 		fmt.Fprintf(c.sb, "  store i64 %s, i64* %s\n", callReg, rslot)
-	case "i32":
+	case "i32", "i16", "i8":
 		c.loadSeq++
 		sext := fmt.Sprintf("%%extrs.%d", c.loadSeq)
-		fmt.Fprintf(c.sb, "  %s = sext i32 %s to i64\n", sext, callReg)
+		fmt.Fprintf(c.sb, "  %s = sext %s %s to i64\n", sext, retLLVM, callReg)
 		fmt.Fprintf(c.sb, "  store i64 %s, i64* %s\n", sext, rslot)
+	case "f32":
+		fmt.Fprintf(c.sb, "  store float %s, float* %s\n", callReg, rslot)
 	case "f64":
 		fmt.Fprintf(c.sb, "  store double %s, double* %s\n", callReg, rslot)
 	case "ptr", "pptr", "ppptr":
@@ -18459,6 +18628,20 @@ func (m *Module) scanJoinSetUse() bool {
 // channels). Programs without `th` emit byte-identical IR to before.
 func (m *Module) scanThreadUse() bool {
 	for i := range m.Funcs {
+		// A non-signal-safe C callback may be invoked from an arbitrary C
+		// thread, so the runtime must be thread-safe even without `th`:
+		// atomic RC and TLS scheduler state.
+		if m.Funcs[i].IsExtern {
+			for _, p := range m.Funcs[i].Params {
+				if pv := m.Value(p); pv != nil {
+					if pt := m.Type(pv.Type); pt != nil && pt.Kind == KindCFunc {
+						if _, signalSafe, ok := cFuncSigOf(pt.Raw); ok && !signalSafe {
+							return true
+						}
+					}
+				}
+			}
+		}
 		for _, bid := range m.Funcs[i].Blocks {
 			blk := m.Block(bid)
 			if blk == nil {

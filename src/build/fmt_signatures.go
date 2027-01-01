@@ -75,6 +75,19 @@ func collectModuleSignatures(modProg *parser.Program, modShort string,
 			}
 			structFields[sd.Name] = fields
 		}
+		// extern 宣告（`#{c} name = (...) (r T)`）同樣按宣告原樣註冊：導入模組
+		// 內對自家 extern 的呼叫在合併後的程式裡也要能推出回傳型別——`(v i64)`
+		// 就是裸 i64（`??` 報 c0nlc003），`(v ?i64)` 是真正的 option。此前漏收
+		// extern，跨模組的解包推不出型別，是「extern `??` 恆取兜底值 / 跨模組
+		// ?str 殘留污染」鏈條的源頭之一。
+		if es, ok := stmt.(*parser.ExternStatement); ok && es.Name != nil &&
+			len(es.Results) == 1 && es.Results[0] != nil && es.Results[0].Type != nil {
+			rets := []string{es.Results[0].Type.String()}
+			funcSigs[modShort+"."+es.Name.Value] = rets
+			if _, exists := funcSigs[es.Name.Value]; !exists {
+				funcSigs[es.Name.Value] = rets
+			}
+		}
 	}
 }
 
@@ -277,4 +290,171 @@ func (l *FmtSigLoader) loadModule(rawPath string) *fmtModuleSigs {
 		return ms
 	}
 	return empty
+}
+
+// collectImportedFuncSigs 收集本次編譯可見模組（t.fileCache 中已解析的模組 +
+// std 簽名快取）的完整形參/回傳簽名與 struct 欄位，供導入模組獨立 AST 的
+// ValidateFuncArgsWithImports 做全量實參校驗。
+//
+// 鍵口徑與 checkCallArgsInExpr 對齊：裸名、<模組短名>.<函式>、<別名>.<函式>，
+// 方法定義本身已帶接收者前綴（如 str.starts-with）。只補缺不覆蓋，std 快取
+// 先進場，本地模組同名鍵覆蓋 std 以維持「本地優先」語義。
+func (t *Transpiler) collectImportedFuncSigs(entry *parser.Program) (map[string]checker.FuncSigTable, map[string]map[string]string) {
+	sigs := make(map[string]checker.FuncSigTable)
+	fields := make(map[string]map[string]string)
+	// std 呼叫由 checker 自身的 stdSigsCache / stdMethodSigsCache 校驗，
+	// 這裡只注入用戶模組的跨模組簽名，避免把 std 裸名塞進 sigs 造成
+	// 與既有 std 校驗路徑重複或口徑漂移。
+	paramInfoOf := func(ps []*parser.Parameter) ([]string, []string) {
+		types := make([]string, 0, len(ps))
+		names := make([]string, 0, len(ps))
+		for _, p := range ps {
+			if p == nil {
+				continue
+			}
+			ty := ""
+			if p.Type != nil {
+				ty = p.Type.String()
+			}
+			types = append(types, ty)
+			names = append(names, p.Name)
+		}
+		return types, names
+	}
+	resultTypesOf := func(rs []*parser.Parameter) []string {
+		out := make([]string, 0, len(rs))
+		for _, r := range rs {
+			if r != nil && r.Type != nil {
+				out = append(out, r.Type.String())
+			}
+		}
+		return out
+	}
+	add := func(key string, tbl checker.FuncSigTable) {
+		if key != "" {
+			sigs[key] = tbl
+		}
+	}
+	// 遞迴解析入口與已載入模組的導入，把傳遞閉包內的用戶模組全部帶進
+	// t.fileCache。preloadModuleSignatures 只掃入口原始碼，看不到導入模組
+	// 內部的再導入（例如 main → dep → util），而 checkImportedModuleHardErrors
+	// 在合併時就需要這些模組的完整簽名。
+	visitedUses := make(map[string]bool)
+	pending := []*parser.Program{}
+	if entry != nil {
+		pending = append(pending, entry)
+	}
+	for len(pending) > 0 {
+		cur := pending[0]
+		pending = pending[1:]
+		for _, st := range cur.Statements {
+			use, ok := st.(*parser.UseStatement)
+			if !ok {
+				continue
+			}
+			path := use.Path
+			if path == "std" || strings.HasPrefix(path, "std/") || strings.HasPrefix(path, "js/") || strings.HasPrefix(path, "npm/") {
+				continue
+			}
+			key := useCacheKey(use)
+			if key == "" || visitedUses[key] {
+				continue
+			}
+			visitedUses[key] = true
+			modProg, err := t.resolveUseWithExportFilter(use, false)
+			if err != nil || modProg == nil || modProg.ModulePath == astPackageModulePath {
+				continue
+			}
+			pending = append(pending, modProg)
+		}
+	}
+	for filePath, modProg := range t.fileCache {
+		if modProg == nil || filePath == t.sourcePath {
+			continue
+		}
+		short := moduleShortSegment(filePath)
+		if idx := strings.LastIndex(short, "."); idx > 0 {
+			short = short[:idx]
+		}
+		for _, stmt := range modProg.Statements {
+			switch st := stmt.(type) {
+			case *parser.FunctionDefinition:
+				if st.Name == "" || strings.Contains(st.Name, "__") ||
+					len(st.GenericParams) > 0 || strings.HasPrefix(st.Name, "[") {
+					continue
+				}
+				params, names := paramInfoOf(st.Parameters)
+				tbl := checker.FuncSigTable{
+					Params: params, Results: resultTypesOf(parser.DeclaredResults(st)), ParamNames: names,
+					IsMethod: st.IsMethodDef, Variadic: st.IsVariadic, TrackCaller: st.TrackCaller,
+				}
+				add(st.Name, tbl)
+				if short != "" {
+					add(short+"."+st.Name, tbl)
+				}
+			case *parser.ExternStatement:
+				if st.Name == nil || st.Name.Value == "" {
+					continue
+				}
+				params, names := paramInfoOf(st.Parameters)
+				tbl := checker.FuncSigTable{Params: params, Results: resultTypesOf(st.Results), ParamNames: names, Retains: st.Retains}
+				add(st.Name.Value, tbl)
+				if short != "" {
+					add(short+"."+st.Name.Value, tbl)
+				}
+			case *parser.StructDefinition:
+				fs := make(map[string]string)
+				for _, f := range st.Fields {
+					if ty := checker.StructFieldTypeString(f); ty != "" {
+						fs[f.Name] = ty
+					}
+				}
+				if len(fs) > 0 {
+					fields[st.Name] = fs
+				}
+			}
+		}
+	}
+	// 模組別名（`# path alias` / `# path alias`）：呼叫寫成 alias.fn，
+	// 把 <short>.<fn> 複製一份 <alias>.<fn>。
+	copyAliasKeys := func(use *parser.UseStatement) {
+		alias := use.ModuleAlias()
+		if alias == "" {
+			return
+		}
+		short := use.Path
+		if idx := strings.LastIndex(short, "/"); idx >= 0 {
+			short = short[idx+1:]
+		}
+		if idx := strings.LastIndex(short, "."); idx > 0 {
+			short = short[:idx]
+		}
+		if short == "" || short == alias {
+			return
+		}
+		prefix := short + "."
+		for k, tbl := range sigs {
+			if strings.HasPrefix(k, prefix) {
+				add(alias+"."+strings.TrimPrefix(k, prefix), tbl)
+			}
+		}
+	}
+	if entry != nil {
+		for _, stmt := range entry.Statements {
+			if use, ok := stmt.(*parser.UseStatement); ok {
+				copyAliasKeys(use)
+			}
+		}
+	}
+	for _, modProg := range t.fileCache {
+		if modProg == nil {
+			continue
+		}
+		for _, stmt := range modProg.Statements {
+			if use, ok := stmt.(*parser.UseStatement); ok {
+				copyAliasKeys(use)
+			}
+		}
+	}
+	return sigs, fields
 }

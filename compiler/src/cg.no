@@ -2267,6 +2267,65 @@ cg-emit-cfg-t = (name str, retty i64, nargs i64, ptyps []i64, vty []i64, cty []i
             b.push(q2.to-str())
             b.push(')\n')
         }
+        op == OP-STRTRIM -> {
+
+            ; s200：str.trim() —— 單運算元（接收者）走【側池】：xa[k]=池基址、bs[k]=1。
+            ;   語意鏡像 src/std/str.no:635；結果 rc=1 自擁有 ⇒ h2m 側已 h2m-rel-add(TY-STR)
+            ;   登記，作用域結束發 OP-RELEASE。
+            b.push('\t%sv')
+            b.push(d.to-str())
+            b.push(' = call %str-long @str_trim(')
+
+            q0 = args[x]: {
+                ok -> it
+
+                -> _
+            }
+            t0 = vty[q0]
+            b.push(cg-ty-name(t0))
+            b.push(' ')
+            b.push(cg-val-prefix(t0))
+            b.push(q0.to-str())
+            b.push(')\n')
+        }
+        op == OP-STRSLICE -> {
+
+            ; s201：str.slice(start,end) —— 三運算元（接收者 + 2 引數）走【側池】，
+            ;   慣例同 OP-STRSLICEB：xa[k]=池基址、bs[k]=3，依序為 接收者 str / start i64 / end i64。
+            ;   語意鏡像 src/std/str.no:692（碼點索引、err 態壓平空串）；結果 rc=1 自擁有 ⇒
+            ;   h2m 側已 h2m-rel-add(TY-STR) 登記，作用域結束發 OP-RELEASE。
+            b.push('\t%sv')
+            b.push(d.to-str())
+            b.push(' = call %str-long @str_slice(')
+
+            q0 = args[x]: {
+                ok -> it
+
+                -> _
+            }
+            t0 = vty[q0]
+            b.push(cg-ty-name(t0))
+            b.push(' ')
+            b.push(cg-val-prefix(t0))
+            b.push(q0.to-str())
+
+            q1 = args[x + 1]: {
+                ok -> it
+
+                -> _
+            }
+            b.push(', i64 %v')
+            b.push(q1.to-str())
+
+            q2 = args[x + 2]: {
+                ok -> it
+
+                -> _
+            }
+            b.push(', i64 %v')
+            b.push(q2.to-str())
+            b.push(')\n')
+        }
         op == OP-SALLOC -> {
             b.push('\t%ss')
             b.push(d.to-str())

@@ -156,7 +156,9 @@ box.get = () (a i64, b ?i64) {
 
 // FFI declarations produce the same ambiguous tuple, so they obey the same rule.
 func TestMultiOptionResultsExtern(t *testing.T) {
-	src := `#{c}
+	src := `#{native}
+
+#{c}
 pkg-take = (p i64) (r1 ?i64, r2 ?i64)
 `
 	res := ValidateMultiOptionResults(parseProg(t, src))

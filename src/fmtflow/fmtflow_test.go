@@ -24,6 +24,20 @@ func TestFormatRemovesRedundantAnnotations(t *testing.T) {
 	}
 }
 
+// TestFormatRemovesMatchItAnnotation 驗證 `i i64 = it` 的標註被視為冗餘移除：
+// match 臂內 `it` 的載荷型別由主語推斷（`i = it` 本身可推得 i64）。
+func TestFormatRemovesMatchItAnnotation(t *testing.T) {
+	src := "f = () () {\n    v ?i64 = g()\n    v: {\n        ok -> {\n            i i64 = it\n            print(i)\n        }\n\n        -> {\n        }\n    }\n}\n" +
+		"g = () (r ?i64) {\n    r = 0\n}\n"
+	out, errs := Format(src, nfmt.ParseConfig{}, DefaultOptions(nfmt.LoopStylePrefix))
+	if len(errs) > 0 {
+		t.Fatalf("unexpected parse errors: %v", errs)
+	}
+	if !strings.Contains(out, "i = it") || strings.Contains(out, "i i64 = it") {
+		t.Fatalf("match-arm it annotation should be removed:\n%s", out)
+	}
+}
+
 // TestFormatRemovesRedundantAnnotationInNestedBlocks 驗證表面 AST（fmt 走
 // SkipLowering，還原 *SurfaceMatch）下，條件臂 / 值 match 臂 / 塊 match 臂 /
 // 函式字面值 / 迴圈 / co / pr 區塊裡的冗餘標註都會被移除。

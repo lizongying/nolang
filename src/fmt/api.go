@@ -173,6 +173,31 @@ func (f *formatter) formatProgram(p *parser.Program) {
 		moduleDocEmitted = true
 		f.programDocEmitted = true
 	}
+	// L0 模組級 `#{native}`：固定輸出在檔案頭（模組 doc 或普通檔案頭註釋之後），
+	// 與下方主體（含 L1 的 `#{c}` 等）空一行，與 glossary 的 L0「文件頭注解 +
+	// 至少一個空行」規範一致。
+	if p.ModuleNative {
+		if moduleDocEmitted {
+			docLast := p.Doc.List[len(p.Doc.List)-1].Pos.Line
+			if p.ModuleNativeLine > docLast+1 {
+				f.write("\n\n") // 結束 doc 行，再留一個空行
+			} else {
+				f.write("\n")
+			}
+		} else {
+			// 模組錨點可選：`#{native}` 上方允許有普通 `;` 註釋，原樣保留，
+			// 不可搬到 `#{native}` 下方（那會把檔案頭註釋誤當主體的 Doc）。
+			for i := 0; i < p.ModuleNativeLine-1 && i < len(f.sourceLines); i++ {
+				line := f.sourceLines[i]
+				trimmed := strings.TrimSpace(line)
+				if trimmed == "" || strings.HasPrefix(trimmed, ";") || strings.HasPrefix(trimmed, "//") {
+					f.write(line + "\n")
+				}
+			}
+		}
+		f.write("#{native}\n\n")
+		moduleDocEmitted = false // #{native} 已提供與下方內容之間空行
+	}
 	// 追蹤上一個「有輸出」的頂層陳述，使無輸出的陳述不會產生空白行，且空白行
 	// 保留以最後一個有輸出的陳述為基準（見 formatBlockInner 的同名邏輯）。
 	lastEmitEndLine := 0
@@ -308,7 +333,7 @@ func formatProgramAST(program *parser.Program, code string) (out string, ok bool
 
 // formatProgramASTWithLoopStyle 同 formatProgramAST，但可指定循環輸出風格。
 func formatProgramASTWithLoopStyle(program *parser.Program, code string, style LoopStyle) (out string, ok bool, errs []string) {
-	if program == nil || len(program.Statements) == 0 {
+	if program == nil || (len(program.Statements) == 0 && !program.ModuleNative) {
 		return "", false, nil
 	}
 

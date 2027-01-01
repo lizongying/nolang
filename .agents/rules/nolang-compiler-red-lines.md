@@ -1,5 +1,5 @@
 ---
-description: Nolang 编译器红线：构建只走 make、src/std 改动纪律、parser ASTVersion 双向版本闸、自举闸、验收顺序；含共用 Git / 路径 / 黄金法则。改 src/、src/std/、compiler/、tests/ 或跑验收前必读。
+description: Nolang 编译器红线：构建只走 make、src/std 改动纪律、缓存 SrcSigKey 自动失效闸（ASTVersion 已退役）、自举闸、验收顺序；含共用 Git / 路径 / 黄金法则。改 src/、src/std/、compiler/、tests/ 或跑验收前必读。
 alwaysApply: false
 enabled: true
 ---
@@ -77,15 +77,16 @@ enabled: true
 - 🔴 `?no` 状态槽入口 `r = nil` 重置，避免复用 `r` 时残留上次 `err`。
 - **MIR 结果参数统一借用**：`src/mir/hir2mir.go` 已移除纯量入口补零，所有结果参数一律借用调用方槽；新绑定 `%cres` 由 `emitBorrowSafeZero` 零初始化，复用槽保留旧值。故模式 B 函数必须每条路径写满输出槽；std 示范 `str.to-upper` / `str.to-lower` / `str.to-hex`（1:1 等長不可能失敗，複用輸出槽，500k 次 2.04×）、`str.upper` / `str.lower` / `str.reverse`（`(self)` 原地）与 `err.is`。
 
-## 6. 版本闸：`parser.ASTVersion` 双向
+## 6. 缓存失效：`SrcSigKey` 自动闸（`parser.ASTVersion` 已于 2026-12-31 退役）
 
-- **必须 bump**：`ParseProgram` 的返回变了，或树的序列化变了——Surface AST 节点/字段、由源码或
-  解析期推断产生的字段值、`CachedProgram` 的 gob 布局（含新增的按节点键控事实表漏了 `detU32*` 镜像）、
-  HIR 消费的解析期侧表（annotations / platform / embed / 泛型参数 / IndexInBounds / InferredType /
-  ModuleConst / SourceFile / ModuleOwner …）。
-- **不得 bump**：严格在缓存下游的改动——lowering（H0 糖消除、match 表示）、单态化、模块改名/前缀、
-  call 重写、克隆隔离。这些只改 HIR，归 `hir.HIRVersion`。
-- 任何**跨版本 A/B 或 golden 对比**：`NOLANG_AST_CACHE_OFF=1`（缓存键是内容寻址，否则会读到旧版本产物）。
+- **无需 bump 任何手写版本号**：Tier-1 磁盘缓存键、Tier-0 blob 与 mmast meta 均折入
+  `SrcSigKey`（构建期 `-ldflags` 注入的 hash.noml **全源码内容哈希**——std `.no` +
+  parser/hir/mir 等全部参与 Go 源）。Surface AST 节点/字段、gob 布局、解析期推断、
+  std 内容的任何变更都会**自动**失效旧缓存；不存在「忘 bump → 静默陈旧」的暗坑。
+- **HIR-only 改动不动 AST 缓存**：缓存的是 AST，lowering/单态化等下游变更不影响键；
+  `hir.HIRVersion` 仍存在但纯文档锚（无 HIR 磁盘缓存）。
+- 缓存行为异常的逃生门：`no cache clear`（清空 Tier-1）；A/B 对照另设
+  `NOLANG_AST_CACHE_OFF=1`（缓存键是内容寻址，否则会读到旧版本产物）。
 
 ## 7. 自举闸只认 Go 后端
 

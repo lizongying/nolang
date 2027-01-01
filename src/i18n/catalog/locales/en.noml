@@ -207,7 +207,7 @@ no usable C linker detected (clang/cc/gcc)
   '64t1vgh6': 'vec.remove: needs receiver, index'
   '66ybjsus': 'write-file: cannot marshal path as C string'
   '6709xe69': `
-Parser ASTVersion: %s
+Source signature (SrcSigKey): %s
 
 `
   '68bn4o2m': 'ESM package specifier %q must not start or end with \'/\''
@@ -258,6 +258,7 @@ Error creating tests directory: %v
   '7mitslag': 'unsupported dependency key format: %s (only github.com is supported)'
   '7o5ico3h': 'str.to-bool: cannot coerce i1 to %s'
   '7p1k0dke': 'package download not supported in WASM build (browser playground)'
+  '7q5oybzm': '`retains` requires a parameter name, e.g. retains=\'p\''
   '7riv9hah': 'unsupported lock file version %q (expected %s)'
   '7sfqpwmj': 'dependency not found: %q is not declared in package.noml dependencies'
   '7t8ke5g1': 'cancelled: no result slot'
@@ -413,6 +414,8 @@ Removed dependency: %s
 `
   'capaq6dh': 'another CDN with --esm-cdn (e.g. https://cdn.jsdelivr.net/npm).'
   'cb4biu8s': 'NOLANG_MIR=%s: the legacy codegen backend was removed and MIR is the only backend; unset NOLANG_MIR (or use NOLANG_MIR=1 for the lowering dump)'
+  'cbdecln1': 'each `#{c}` block declares exactly one extern; `%s` looks like a second extern declaration (a `name = (params) (results)` line with no function body) — move it into its own `#{c}` block'
+  'cbfn8k2p': 'expected \'(\' after \'fn\' in FFI callback type'
   'cccby88i': 'main.no not found in package %q (%s)'
   'ceuorcf6': 'sysctl: needs a name'
   'cfmyuhe8': 'also dump the #{...} annotation entries attached to each node'
@@ -491,6 +494,7 @@ Error syncing AST dependency %s: %v
   'e0r5thlw': 'write result to source file'
   'e1i8566c': 'read-file: result type %s is not a slice or string'
   'e3xplf89': '  A package declaring compiler.emit = "js" in package.noml is validated with'
+  'e7kwv43t': '`retains` names parameter \'%s\', but \'%s\' has no such parameter'
   'e7xfrsz0': '  clear  remove all cached AST blobs (escape hatch for suspected stale entries)'
   'e7yptvje': 'process-exec: needs (prog, arg)'
   'e9ab330i': 'Usage: no pack [-o <file>] [<dir|file.no>]'
@@ -591,7 +595,7 @@ clang not detected; check that the LLVM toolchain is fully installed
 `
   'gno8qk1j': '\'~match/case/default\' is deprecated, use \'x: { pattern-> ... }\' instead'
   'gr0jwheb': '\'for { }\' is deprecated, use \'{ } (true)\' infinite loop instead'
-  'gskcg79t': 'Note: entries are versioned — bumping ASTVersion invalidates them automatically.'
+  'gskcg79t': 'Note: the cache key carries the whole-source signature (SrcSigKey) — any compiler/std source change re-keys everything automatically.'
   'gszz9tke': '  - main.no (main entry file)'
   'gubuo5cb': 'option bound but never consumed: it is neither propagated (`?=`) nor unwrapped (`x: { ... }`), so the error is silently discarded. %s'
   'gx02j37c': 'write-file: data arg has no slot (func %s, arg type %s)'
@@ -652,6 +656,7 @@ AST cache directory: %s
   'intpexpr': 'format interpolation only accepts simple variables; bind `%s` to a local variable first (e.g. `v = %s` then `{v}`), or concatenate the strings with `-`'
   'intpfail': 'format interpolation could not be compiled: %s'
   'intpvar1': 'format interpolation only accepts simple variables or paths in scope; `%s` is undefined — declare it first or check the spelling'
+  'ipi61fjj': 'argument %d of \'%s\' is retained by C (retains=\'%s\'); pass a module-level persistent buffer, a static literal, or nil — a local value would dangle after the call'
   'ippfc6p4': 'utime: needs path, atime, mtime'
   'iqszywlc': 'For wasm32-wasi target, set $WASI_SYSROOT to your wasi-sysroot path.'
   'irjygycv': 'val() constructor is deprecated; use ok(x) for explicit construction or `name = expr` for implicit assignment'
@@ -722,6 +727,7 @@ Workspace initialized in %s
   'l90oz2gr': 'sysctl: cannot marshal name as C string'
   'l9eytl0v': 'expected \'(\''
   'l9lio3b1': 'net-dial: cannot marshal host as C string'
+  'l9m0utkn': '`retains` expects a parameter name or a list of names, e.g. retains=\'p\''
   'ldfvpa0x': '; an option cannot be unwrapped implicitly (this is only a copy, so the failure branch is discarded). %s If you meant wraparound or clamping, `#{overflow=wrap` only changes the value taken on overflow; the result is still `?%s` and still has to be unwrapped.'
   'lehy8lls': '  no fmt main.no              format and print to stdout'
   'lencap01': 'the length literal %d exceeds the capacity literal %d in %s; length must not be greater than capacity'
@@ -848,6 +854,9 @@ Open manually: %s
   'noenv012': 'unknown variable'
   'noenv013': 'no env KEY takes exactly one variable name'
   'nsttern1': 'nested ternary expression is hard to read: split the inner `? :` into a separate statement or a single-level ternary.'
+  'ntvpos01': '`#{native}` must be a module header annotation (comments may precede it), alone on its line and separated from the rest of the file by a blank line'
+  'ntvreq01': 'native constructs (`#{c}` FFI declarations, `*T` raw pointers, `&T` views, `&x` address-of) require the module header annotation `#{native}` (put `#{native}` at the top of the file, followed by a blank line)'
+  'ntvval01': 'the `#{native}` module annotation takes no value; write `#{native}`'
   'nu59u6hp': 'struct literal field \'%s\' has no value; write \'name: value\' or delete this line (a bare type name after \'field: []\' is not a type annotation - the empty vec element type comes from the struct field declaration)'
   'nwtpvei9': 'embed: fs.embed requires a directory, got file: %s (resolved: %s)'
   'nx1476j3': '  no pack nogit.no                 pack a single source file'
@@ -1030,7 +1039,7 @@ Packed AST: %s
   'sz3i7626': 'win-read-pipe: needs (handle, max-bytes)'
   't0f6p9jl': 'expected \'(\' after block in loop, got %s'
   't22pcf4p': 'embed: file not found: %s (resolved: %s)'
-  't2fwnrfi': '  stat   show cache location, entry count, size and ASTVersion'
+  't2fwnrfi': '  stat   show cache location, entry count, size and source signature'
   't4jhbz5z': 'expected \'=\' after function name, got %s instead'
   't4y7k2m8': `
 Check successful: %s

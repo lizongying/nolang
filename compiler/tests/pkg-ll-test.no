@@ -69,8 +69,8 @@ runner.is-true(ll.contains('@ps-err-count'), 'pkg-ll emits @<mod>-<fn> hyphen na
 
 ; 點號形式：全域簽名表 key 證明 ps.parse / ast.str-at 命名接線正確（本體降級待切片 5+）
 sg = drv.pkg-sigs('compiler/tests/pkg-ll-entry.no')
-runner.is-true(h2m-sig-find(sg, 'ps.parse') >= 0, 'pkg-ll dot naming wired: ps.parse in global sig table')
-runner.is-true(h2m-sig-find(sg, 'ast.str-at') >= 0, 'pkg-ll dot naming wired: ast.str-at in global sig table')
+runner.is-true(h2m.h2m-sig-find(sg, 'ps.parse') >= 0, 'pkg-ll dot naming wired: ps.parse in global sig table')
+runner.is-true(h2m.h2m-sig-find(sg, 'ast.str-at') >= 0, 'pkg-ll dot naming wired: ast.str-at in global sig table')
 
 ; ④d IR 語法合法（s99o 字串全域修復）：opt 不得報任何「語法/型別」錯誤
 ;   （"use of undefined value" 是 h2m 能力缺口的語義錯誤，允許出現，不在此斷言範圍）

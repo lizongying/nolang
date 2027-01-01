@@ -997,3 +997,23 @@ OP-WRITEFILE = 147
 ;     發 %v<d> = call i64 @nolang_system(%str-long %sv<x>)：helper 轉 C 串 + system() + sext。
 ; ⚠ op 碼接在 OP-WRITEFILE=147 之後（取 148），不重排既有码。
 OP-SYSTEM = 148
+
+; s200：str.trim() —— 去首尾空白（32/9/10/13）的【新配置】副本。
+;   語意逐字鏡像 src/std/str.no:635（byte 掃描首尾，全空白 ⇒ 空串）。
+; OP-STRTRIM：dst = str 值 id（TY-STR，落 %sv）；x = 接收者 str 值 id；y 不用（0）。
+;   發 call %str-long @str_trim(%str-long <x>)。helper @str_trim 由 cg-runtime-prelude-full
+;   每模組發一次；走 @nolang_rc_alloc ⇒ rc=1，h2m 側必須 h2m-rel-add(TY-STR) 登記、
+;   作用域結束發 OP-RELEASE ⇒ @nolang_rc_release（同 OP-STRCAT／OP-STRSLICEB）。
+; ⚠ op 碼接在 OP-SYSTEM=148 之後（取 149），不重排既有码。
+OP-STRTRIM = 149
+
+; s201：str.slice(start,end) —— 按【碼點】截取子串 [start,end) 的【新配置】副本。
+;   語意鏡像 src/std/str.no:692：邊界裁剪（start<0⇒0、end>碼點數⇒碼點數）、
+;   start>end 的 std err 態在 h2m 降級口徑壓平成空串（與全部引用點的 `?? ''`
+;   兜底一致——ps-base 僅 2 處且都帶兜底；slice-bytes 同款壓平先例 s160）。
+; OP-STRSLICE：dst = str 值 id（TY-STR，落 %sv）；x = 接收者 str 值 id；y = args 基址、
+;   z = 3（接收者+start+end）。發 call %str-long @str_slice(%str-long <x>, i64, i64)。
+;   helper @str_slice 由 cg-runtime-prelude-full 每模組發一次；走 @nolang_rc_alloc ⇒
+;   rc=1，h2m 側必須 h2m-rel-add(TY-STR) 登記（同 OP-STRSLICEB）。
+; ⚠ op 碼接在 OP-STRTRIM=149 之後（取 150），不重排既有码。
+OP-STRSLICE = 150

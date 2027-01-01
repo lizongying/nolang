@@ -24,7 +24,7 @@
 // 版本資訊不入流：唯一陳舊風險是本機殘留快取。下載的 ast.zip **解壓落盤**到
 // <cacheRoot>/<host>/<owner>/<repo>/<tool>/<version>/（<modulePath>.gob +
 // package.noml + .mmast-cache-meta），不緩存 zip 本身；快取有效性由 meta 內的
-// ASTVersion+ZipVer 判定，版本 bump 即 miss 並整體重建。
+// SrcSigKey+ZipVer 判定，任一不符即 miss 並整體重建。
 //
 // 自 ZipVer 2026-10-16.5 起載體從 MetaMessage 節點表換成 encoding/gob 直存原始
 // AST：介面欄位靠 gob 型別註冊表（parser/gob_register.go）原生落地，不需要中間
@@ -66,7 +66,7 @@ import (
 // 2026-11-24.3：移除 ast.gob 與 mods.gob；每個模組一個 <modulePath>.gob 條目。
 // 不再有入口模組 / "" key。
 // 2026-11-27.1：本機快取從單一 .zip 檔改為解壓目錄（<modulePath>.gob +
-// package.noml + .mmast-cache-meta）；meta 同時承載 ASTVersion/ZipVer 失效與
+// package.noml + .mmast-cache-meta）；meta 同時承載 SrcSigKey/ZipVer 失效與
 // 原始 zip SHA256（sum.noml 用）。
 const ZipVer = "2026-11-27.1"
 
@@ -289,19 +289,21 @@ func readZipEntries(data []byte) (map[string][]byte, error) {
 }
 
 // astCacheMeta 是解壓快取目錄的元数据，承擔兩件事：
-//   - ASTVersion/ZipVer：替代舊「檔名含版本」的失效键，bump 即視為 miss 並重建。
+//   - SrcSigKey/ZipVer：替代舊「檔名含版本」的失效键，任一不符即視為 miss 並重建。
+//     SrcSigKey 是構建期注入的全源碼簽名（parser 降糖/gob 結構、std 內容），
+//     取代了昔日手寫 ASTVersion 的 bump 紀律（該常量已於 2026-12-31 退役）。
 //   - ZipSHA256：原始 release zip 位元組的 SHA256，sum.noml 校驗要用；空值代表
 //     快取不完整/舊版寫入，fresh() 一律當 miss，避免 sum.noml 拿到空 hash。
 type astCacheMeta struct {
-	ASTVersion string `json:"ast_version"`
-	ZipVer     string `json:"zip_ver"`
-	ZipSHA256  string `json:"zip_sha256"`
+	SrcSigKey string `json:"src_sig_key"`
+	ZipVer    string `json:"zip_ver"`
+	ZipSHA256 string `json:"zip_sha256"`
 }
 
 const astCacheMetaName = ".mmast-cache-meta"
 
 func (m astCacheMeta) fresh() bool {
-	return m.ASTVersion == parser.ASTVersion && m.ZipVer == ZipVer && m.ZipSHA256 != ""
+	return m.SrcSigKey == parser.SrcSigKey && m.ZipVer == ZipVer && m.ZipSHA256 != ""
 }
 
 // FetchModuleSet 抓 <tool>-ast.zip 並解出**全部模組**（含快取）。
@@ -309,7 +311,7 @@ func (m astCacheMeta) fresh() bool {
 //	https://<host>/<owner>/<repo>/releases/download/<version>/<tool>-ast.zip
 //
 // 下載後**解壓落盤**到 ASTCacheDir（見該函式），命中快取目錄就不再打網路。
-// 快取有效性由 .mmast-cache-meta 內的 ASTVersion+ZipVer 判定：版本 bump 即
+// 快取有效性由 .mmast-cache-meta 內的 SrcSigKey+ZipVer 判定：任一不符即
 // miss，舊目錄整體刪除重建。解壓前後都走同一個 decodeModuleASTs，確保
 // BuildSemViews 的語義重建與直接讀 zip 逐位元組等價。
 func FetchModuleSet(spec pkgspec.ToolSpec, version string) (*ASTZip, error) {
@@ -412,7 +414,7 @@ func PutASTCache(spec pkgspec.ToolSpec, version string, data []byte) error {
 		}
 	}
 	h := sha256.Sum256(data)
-	meta := astCacheMeta{ASTVersion: parser.ASTVersion, ZipVer: ZipVer, ZipSHA256: hex.EncodeToString(h[:])}
+	meta := astCacheMeta{SrcSigKey: parser.SrcSigKey, ZipVer: ZipVer, ZipSHA256: hex.EncodeToString(h[:])}
 	metaBytes, err := json.Marshal(meta)
 	if err != nil {
 		return err

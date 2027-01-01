@@ -328,7 +328,14 @@ ps-co-match = (t ast, subj i64, conds []str, wild []i64, bodies []i64, skips []i
         ast.aux-add(t, 0); rawCond
         ast.aux-add(t, ast.put-str(t, 'true')); blockBody（降糖臂恒 true）
         ast.aux-add(t, 0); typeArm
-        ast.aux-add(t, 0); valueCtx
+
+        ; s198：valueCtx 恒 true——coalesce 降糖产出的臂全部是值语境。Go 侧由
+        ;   validateMatchArmReturns（p.ctx.contains(CTX_EXPR) 闸门）对值位 match 每臂写
+        ;   ValueCtx=true（desugar.go:152）；本函数只服务 ps-co-emit 的 ??/? 两条降糖，
+        ;   ?? 产物是 let RHS 的值位 SurfaceMatch（h2m s103 值位门禁 9239 依 aux hb+9
+        ;   放行，漏写即整条 ?? 计 unsup——实测 p1 探针 2 条 SurfaceMatch 全军覆没）；
+        ;   ? 产物落在表达式语句位，h2m 走陈述位路径（vctx==0），此标记被忽略无副作用。
+        ast.aux-add(t, ast.put-str(t, 'true')); valueCtx
         cn = ix.at-s(conds, j)
         cnode = 0
         cn != '' -> cnode = ps-env.ps-mk-ident(t, cn)

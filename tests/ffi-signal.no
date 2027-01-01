@@ -1,0 +1,41 @@
+#{native}
+
+; ffi-signal.no — signal-safe C 回调（`fn!(i32) ()`）
+;
+; 覆盖：
+;   1. `#{c, sym=signal}` 符号别名复用预置的 `@signal(i32, i64)` 声明
+;   2. `fn!` 回调 thunk 不调用调度器 / TLS / 分配器，只调用纯原子代码
+;   3. 真实 SIGINT 触发 Nolang 处理器，通过 std/atomic 记录信号编号
+
+# test/runner
+# std/atomic
+
+#{c, sym=signal}
+_signal = (sig i32, h fn!(i32) ()) (old i64)
+
+#{c}
+_raise = (sig i32) (r i32)
+
+W atomic.word
+
+sig-handler = (s i32) {
+    atomic.store(W, s)
+}
+
+t-signal-safe = () {
+    W = atomic.new(0)
+    runner.eq(atomic.load(W), 0, 'atomic word initialized')
+    _signal(2, sig-handler)
+    _raise(2)
+    runner.eq(atomic.load(W), 2, 'signal-safe callback stored signal number')
+}
+
+p1, f1 = runner.test('signal-safe C callback', t-signal-safe)
+
+runner.summary()
+f = runner.failed-count()
+{
+    f > 0 -> exit(1)
+
+    -> exit(0)
+}

@@ -18,6 +18,7 @@
 
 # compiler/src/lx _
 # compiler/src/ast _
+# compiler/src/astc
 # compiler/src/ps _
 # compiler/src/ck _
 # compiler/src/diag _
@@ -230,7 +231,7 @@ sort = (items []str) (r str) {
     i = 0
     (i < n) {
         cur = items[i] ?? ''
-        ck = novet.sort-key(cur)
+        ck str = novet.sort-key(cur)
         pos = sorted.len()
         j = 0
         (j < sorted.len()) {
@@ -523,15 +524,28 @@ file-diags = (path str, strict bool, check-path bool) (r str) {
         }
     }
 
+    ; AST 扁平缓存：命中 ⇒ 反序列化树 + 快取 ovf；miss ⇒ 现场 parse。
+    ; 只缓存 ps-err-count == 0 的干净解析（错误详情在 p 里，不随树走）。
+    srcstr = src.to-str() ?? ''
     t = ast.make()
     p = ps.new(src)
-    root = ps.parse(t, p)
+    ovf = ''
+    ps-errs = 0
+    hit = 0
+    ovf, hit = astc.cache-get(srcstr, t)
+    hit == 0 -> {
+        root = ps.parse(t, p)
 
-    ps-errs = ps.ps-err-count(p)
+        ps-errs = ps.ps-err-count(p)
+        ps-errs == 0 -> {
+            ovf = ps.ps-ovf-hints(t, p, root)
+            astc.cache-put(srcstr, t, ovf)
+        }
+    }
+
     ck-pack = ''
     ps-errs == 0 -> {
         ckp = ck.check(t, path)
-        ovf = ps.ps-ovf-hints(t, p, root)
         ck-pack = novet.merge(ckp, ovf)
     }
 

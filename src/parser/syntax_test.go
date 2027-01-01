@@ -11,7 +11,8 @@ import (
 // `#{c}` FFI 宣告上方的 Doc 註釋必須保留在產出的 ExternStatement.Doc 上，
 // 否則 no fmt 會把整組註釋刪除（setDoc 原本不認得 *ExternStatement）。
 func TestFFIDeclarationDocCommentPreserved(t *testing.T) {
-	input := "; FFI open: open or create database\n" +
+	input := "#{native}\n\n" +
+		"; FFI open: open or create database\n" +
 		"; filename: db path\n" +
 		"#{c}\n" +
 		"_open = (filename str) (rc i32)\n" +
@@ -588,7 +589,12 @@ func TestFFIDeclarationSyntax(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			lex := lexer.New(tt.input)
+			input := tt.input
+			if !tt.wantErr {
+				// FFI / *T 宣告所在的模組須有檔案頭 #{native}。
+				input = "#{native}\n\n" + input
+			}
+			lex := lexer.New(input)
 			p := New(lex)
 			p.Filename = tt.filename
 			program := p.ParseProgram()

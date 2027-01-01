@@ -405,9 +405,17 @@ func ValidateFuncArgCountTHIR(program *parser.Program, view *THIRView) []Validat
 		sigs[name] = sig
 	}
 	for _, stmt := range program.Statements {
-		if fd, ok := stmt.(*parser.FunctionDefinition); ok {
-			if _, exists := sigs[fd.Name]; !exists {
-				sigs[fd.Name] = funcSigFromDef(fd)
+		switch st := stmt.(type) {
+		case *parser.FunctionDefinition:
+			if _, exists := sigs[st.Name]; !exists {
+				sigs[st.Name] = funcSigFromDef(st)
+			}
+		case *parser.ExternStatement:
+			// 与 ValidateFuncArgCount 对齐：extern 声明也参与实参个数校验。
+			if st.Name != nil && st.Name.Value != "" {
+				if _, exists := sigs[st.Name.Value]; !exists {
+					sigs[st.Name.Value] = funcSigFromExtern(st)
+				}
 			}
 		}
 	}

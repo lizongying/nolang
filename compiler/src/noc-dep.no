@@ -265,7 +265,7 @@ parse-deps = (content str) (deps str) {
     lb < 0 -> return
     rb = rest.index(']')
     rb < 0 -> return
-    arr = nofmt.bslice(rest, noc-dep.add(lb, 1), rb)
+    arr str = nofmt.bslice(rest, noc-dep.add(lb, 1), rb)
     i = 0
     n = arr.len-bytes()
     beg = -1
@@ -704,7 +704,7 @@ pack-ast = (target str, out-path str) (res str) {
 
                 err -> _
             }
-            txt = noc-dep.read(fp)
+            txt str = noc-dep.read(fp)
             ls = nofmt.split-lines(txt)
             nodes = noc-dep.add(nodes, ls.len())
         }

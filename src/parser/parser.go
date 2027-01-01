@@ -1861,6 +1861,44 @@ func dropCommentsUpTo(cg *CommentGroup, endLine int) *CommentGroup {
 	return kept
 }
 
+// checkExternBlockSolo 報告緊跟在 ExternStatement 之後、缺少自己 `#{c}` 塊的
+// 第二個 extern 形宣告。註解語法把 `#{c}` 綁定到**恰好一個**宣告；其後的
+// `name = (params) (results)` 行會被語句分派解析成具名函式**型別別名**
+// （別名裡的參數名毫無意義），extern 從未註冊，呼叫端只在很後面收到一句
+// 莫名的 "unknown callee" [m1rcg000]。在源頭（別名所在行列）直接給出指向
+// 真正問題的診斷。判據收窄到「參數/回傳帶名字」——裸型別的 `f = (i64) (i64)`
+// 是合法型別別名，不受影響。
+func (p *Parser) checkExternBlockSolo(program *Program) {
+	for i := 1; i < len(program.Statements); i++ {
+		prev, ok := program.Statements[i-1].(*ExternStatement)
+		if !ok || prev.Name == nil {
+			continue
+		}
+		ta, ok := program.Statements[i].(*TypeAlias)
+		if !ok || ta == nil {
+			continue
+		}
+		ft, ok := ta.Type.(*FunctionType)
+		if !ok {
+			continue
+		}
+		named := false
+		for _, grp := range [][]*Parameter{ft.Params, ft.Results} {
+			for _, prm := range grp {
+				if prm != nil && prm.Name != "" {
+					named = true
+				}
+			}
+		}
+		if !named {
+			continue
+		}
+		p.saveErrorf("cbdecln1",
+			"line %d, column %d: each `#{c}` block declares exactly one extern; `%s` looks like a second extern declaration (a `name = (params) (results)` line with no function body) — move it into its own `#{c}` block",
+			ta.Token.Line, ta.Token.Column, ta.Name)
+	}
+}
+
 func (p *Parser) ParseProgram() *Program {
 	program := &Program{Statements: []Statement{}}
 	// 模組 doc 必須在任何陳述被解析前取走：它只認檔案開頭那段。
@@ -1934,6 +1972,7 @@ func (p *Parser) ParseProgram() *Program {
 	// 語義副表：連接 parser 增量推斷結果，並執行獨立 Resolver pass
 	// （平台鍵/泛型參數/embed 由註解收尾計算），實現解析/语义分离。
 	program.Sem = p.sem
+	p.checkExternBlockSolo(program)
 	// 排版 trivia 表（formatter 專用，獨立於語義副表）。掛在這裡＝落在
 	// SkipLowering 分叉之前，故「含糖給 fmt/LSP」與「降糖給編譯」兩條路徑
 	// 都拿得到同一張表。
@@ -1942,6 +1981,8 @@ func (p *Parser) ParseProgram() *Program {
 		dbgLeakState("PRE-Resolve", program)
 	}
 	ResolveProgram(program)
+	p.consumeModuleNativeAnnotation(program)
+	p.checkNativeModuleRequirement(program)
 	if os.Getenv("NOLANG_DEBUG_SELF") != "" && strings.Contains(p.Filename, "txt") {
 		dbgLeakState("POST-Resolve", program)
 	}

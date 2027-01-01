@@ -619,7 +619,7 @@ ast2noast.node = (m na-state, t ast, i i64) (nid i64) {
     d = ast.nd-at(t, i)
     d.kind <= 0 -> return
     first = ast.kind-f(t, d.kind, 1)
-    num = ast.kind-f(t, d.kind, 2)
+    num i64 = ast.kind-f(t, d.kind, 2)
 
     fs []na-field = []
     ast2noast.f-val(m, fs, 'kind', F-STR, asp.kind-name(d.kind), 0)

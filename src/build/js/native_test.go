@@ -184,7 +184,7 @@ func TestResolveNativePolicyFFIRequiresLib(t *testing.T) {
 // A #{c} extern may itself carry the policy (the "existing #{c}" annotation
 // location from the plan).
 func TestCollectNativePolicyFromExtern(t *testing.T) {
-	prog := parseProgram(t, "#{bind = wasm, wasm = 'pkg/wasm', c}\nsqlite3-open = (s str) (rc i32)\n")
+	prog := parseProgram(t, "#{native}\n\n#{bind = wasm, wasm = 'pkg/wasm', c}\nsqlite3-open = (s str) (rc i32)\n")
 	p, found, err := CollectNativePolicy(prog)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)

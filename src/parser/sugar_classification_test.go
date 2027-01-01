@@ -97,6 +97,7 @@ var baseASTTypes = []string{
 	"BlockStatement",
 	"BooleanLiteral",
 	"BreakStatement",
+	"CFuncType",
 	"CallExpression",
 	"CastExpression",
 	"ChanSendStatement",

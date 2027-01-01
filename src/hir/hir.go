@@ -761,6 +761,12 @@ func (p *Package) AnnotationString(id int32, key string) (present bool, value st
 		switch v.Kind {
 		case KStrLit, KIdent:
 			return true, p.Str(v.S)
+		case KIntLit:
+			// Numeric annotation values (`#{size=12}`, `#{align=4}`,
+			// `#{offset=8}`) are KIntLit, not KStrLit. Without this branch
+			// AnnotationString returned ("", present) for them and every
+			// #{cstruct} size/align/offset contract was silently unchecked.
+			return true, fmt.Sprintf("%d", int64(v.Val))
 		}
 		return true, ""
 	}

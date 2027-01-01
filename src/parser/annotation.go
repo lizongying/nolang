@@ -149,7 +149,8 @@ func (p *Parser) parseAnnotationStatement() Statement {
 			p.currentToken.Line, p.currentToken.Column, p.currentToken.Type.String())
 		return nil
 	}
-	p.nextToken() // skip }
+	closeIdx := p.cur // RBRACE 的絕對 token 索引
+	p.nextToken()     // skip }
 	// 位置檢查：`}` 之後同一行還有程式碼 → 「目標前方同一行」的前綴寫法。
 	if annotationPrefixIllegal(p.currentToken.Type) {
 		p.errPrefixAnnotation(annotToken)
@@ -160,26 +161,18 @@ func (p *Parser) parseAnnotationStatement() Statement {
 		Entries: entries,
 	}
 
-	// 檢查是否為 FFI 註解
-	ffiLang := annotStmt.GetFFILang()
-	if ffiLang != "" {
-		// 跳過 NEWLINE，檢查後續是否為函式宣告
-		for p.currentToken.Type == lexer.NEWLINE {
-			p.nextToken()
+	// `#{native}` 是 L0 模組級註解，不是函数級註解：必須單獨成組、位於檔案頭
+	// （上方可以有註釋），且與下方主體（包括 L1 的 `#{c}` 等）空一行分隔。
+	// 因此在這裡直接返回，绝不與後續 `#{...}` 合併，也不附加到任何宣告。
+	if hasNativeAnnotationEntry(entries) {
+		if len(entries) != 1 {
+			p.saveErrorf("ntvpos01", "line %d, column %d: `#{native}` must be a module header annotation (comments may precede it), alone on its line and separated from the rest of the file by a blank line",
+				annotToken.Line, annotToken.Column)
+		} else if !p.blankLineAfterToken(closeIdx) {
+			p.saveErrorf("ntvpos01", "line %d, column %d: `#{native}` must be a module header annotation (comments may precede it), alone on its line and separated from the rest of the file by a blank line",
+				annotToken.Line, annotToken.Column)
 		}
-
-		// 檢查是否為 IDENT = ( ... 格式的 FFI 宣告
-		if p.currentToken.Type == lexer.IDENT {
-			// 收集非 FFI 語言鍵的額外註解
-			var extraAnnots []*AnnotationEntry
-			for _, e := range entries {
-				if e.Key != ffiLang {
-					extraAnnots = append(extraAnnots, e)
-				}
-			}
-
-			return p.parseAnnotationFFIDeclaration(annotToken, ffiLang, extraAnnots)
-		}
+		return annotStmt
 	}
 
 	// 非 FFI 註解：嘗試附加到後續宣告
@@ -191,8 +184,21 @@ func (p *Parser) parseAnnotationStatement() Statement {
 		if p.currentToken.Type != lexer.HASH_LBRACE {
 			break
 		}
-		// 解析下一個註解並合併條目
+		// 兩組註解之間若隔著 `;` 註釋（典型：`#{native}` ⏎ `; doc` ⏎ `#{c}`），
+		// 不可合併：合併會把 `#{native}` 當成 extern 的額外註解，且 parseAnnotationFFIDeclaration
+		// 早退時不會歸還 between，文件註釋就此遺失（TestFFIDeclarationDocCommentPreserved）。
 		groupTok := p.currentToken
+		commentBetween := false
+		for _, c := range p.comments {
+			if c.Line > annotToken.Line && c.Line < groupTok.Line {
+				commentBetween = true
+				break
+			}
+		}
+		if commentBetween {
+			break
+		}
+		// 解析下一個註解並合併條目
 		p.nextToken() // skip #{
 		moreEntries := p.parseAnnotationBody()
 		if p.currentToken.Type != lexer.RBRACE {
@@ -206,6 +212,23 @@ func (p *Parser) parseAnnotationStatement() Statement {
 		}
 		entries = append(entries, moreEntries...)
 		annotStmt.Entries = entries
+	}
+	// 檢查是否為 FFI 註解：**必須在合併連續 #{...} 群組之後**。
+	// L0 `#{native}` 已於上方單獨返回，不會與 L1 `#{c}` 合併；此處僅處理
+	// 函數級註解群組（`#{c}`、`#{bind=...}` 等）。
+	if ffiLang := annotStmt.GetFFILang(); ffiLang != "" {
+		for p.currentToken.Type == lexer.NEWLINE {
+			p.nextToken()
+		}
+		if p.currentToken.Type == lexer.IDENT {
+			var extraAnnots []*AnnotationEntry
+			for _, e := range entries {
+				if e.Key != ffiLang {
+					extraAnnots = append(extraAnnots, e)
+				}
+			}
+			return p.parseAnnotationFFIDeclaration(annotToken, ffiLang, extraAnnots)
+		}
 	}
 	// 收斂同名註解：連續的 #{...} 群組（以空行分隔）被解析期合併為同一節點，
 	// 若其中出現同名鍵（如 `#{index-out=zero} #{index-out=1}` 或跨行連續
@@ -951,8 +974,85 @@ func (p *Parser) parseAnnotationFFIDeclaration(annotToken lexer.Token, lang stri
 		stmt.Results = results
 	}
 
+	// P2 extern 生命週期契約：`#{c, retains='p'}`（或 `retains=['p', 'q']`）點名
+	// C 側會在呼叫返回後繼續持有的形參。預設（無 retains）＝呼叫期間借用，
+	// 由 MIR 的 owner 邊 + clobber/escape 守門自動保證安全；標了 retains 的形參
+	// 則要求呼叫方傳入模組級常駐緩衝或明確的所有權移交，防止 C 側留存懸垂指標。
+	if len(extraAnnots) > 0 {
+		stmt.Retains = p.parseRetainsEntries(stmt, extraAnnots)
+	}
+
+	// extern 簽名按宣告原樣註冊進推斷表：回傳 `(v i64)` 的呼叫型別就是 i64
+	//（對它用 `??` / match 是 c0nlc003 型別錯誤）；可能失敗的 C 呼叫應宣告成
+	// `(v ?i64)`，呼叫結果為真正的 `?T`（C 返回 0/NULL → None，否則 Some）。
+	// 此前 extern 不註冊，returnTypeFromCallExpr 推斷回空串，`??` 校驗被跳過、
+	// 解包 lowering 對未知型別發出常量 false 謂詞，觀測為「解包恆取兜底值」
+	//（探針：`a = _getpid() ?? 0` 恆為 0，而 `c i64 = _getpid()` 為真實 pid）。
+	if stmt.Name != nil && len(stmt.Results) == 1 && stmt.Results[0] != nil && stmt.Results[0].Type != nil {
+		if p.funcSignatures == nil {
+			p.funcSignatures = make(map[string][]string)
+		}
+		if _, exists := p.funcSignatures[stmt.Name.Value]; !exists {
+			p.funcSignatures[stmt.Name.Value] = []string{typeString(stmt.Results[0].Type)}
+		}
+	}
+
 	p.skipToStatementEnd()
 	return stmt
+}
+
+// parseRetainsEntries 解析 extern 上的 `retains` 註解條目，並核對每個名字都
+// 是該 extern 已宣告的形參。接受單名 `retains='p'` / `retains=p` 與陣列
+// `retains=['p', 'q']` 三種寫法；未知形參在源頭直接報錯，不留到 checker。
+func (p *Parser) parseRetainsEntries(stmt *ExternStatement, extraAnnots []*AnnotationEntry) []string {
+	declared := map[string]bool{}
+	for _, param := range stmt.Parameters {
+		if param != nil {
+			declared[param.Name] = true
+		}
+	}
+	var names []string
+	var collect func(AnnotationValue)
+	collect = func(v AnnotationValue) {
+		switch x := v.(type) {
+		case *AnnotationStringValue:
+			names = append(names, x.Value)
+		case *AnnotationIdentValue:
+			names = append(names, x.Value)
+		case *AnnotationArrayValue:
+			for _, el := range x.Elements {
+				collect(el)
+			}
+		default:
+			p.saveErrorf("l9m0utkn", "line %d, column %d: `retains` expects a parameter name or a list of names, e.g. retains='p'",
+				v.Pos().Line, v.Pos().Column)
+		}
+	}
+	for _, e := range extraAnnots {
+		if e == nil || e.Key != "retains" {
+			continue
+		}
+		if e.Value == nil {
+			p.saveErrorf("7q5oybzm", "line %d, column %d: `retains` requires a parameter name, e.g. retains='p'",
+				e.Token.Line, e.Token.Column)
+			continue
+		}
+		collect(e.Value)
+	}
+	seen := map[string]bool{}
+	out := make([]string, 0, len(names))
+	for _, name := range names {
+		if !declared[name] {
+			p.saveErrorf("e7kwv43t", "line %d, column %d: `retains` names parameter '%s', but '%s' has no such parameter",
+				stmt.Token.Line, stmt.Token.Column, name, stmt.Name.Value)
+			continue
+		}
+		if !seen[name] {
+			seen[name] = true
+			out = append(out, name)
+		}
+	}
+	return out
 }
 
 // parseAnnotationBody 解析註解體內的鍵值對列表（不含外層 { 和 }）。
@@ -1323,4 +1423,146 @@ func (p *Parser) parseAnnotationRange(leftInc bool) AnnotationValue {
 		LeftInc:  leftInc,
 		RightInc: rightInc,
 	}
+}
+
+// hasNativeAnnotationEntry 檢查一組註解是否含 L0 模組級鍵 `native`。
+func hasNativeAnnotationEntry(entries []*AnnotationEntry) bool {
+	for _, e := range entries {
+		if e != nil && e.Key == "native" {
+			return true
+		}
+	}
+	return false
+}
+
+// blankLineAfterToken 檢查 absIdx 處 token 之後、直到下一個非換行/非註釋 token
+// 之前，是否出現連續兩個 NEWLINE（即一行空行）。註釋行自帶的 NEWLINE 不計入，
+// 故 `#{native}` ⏎ `; doc` ⏎ `x = 1` 不算空行分隔，而 `#{native}` ⏎ `; doc` ⏎ ⏎ `x = 1` 算。
+func (p *Parser) blankLineAfterToken(absIdx int) bool {
+	prevNewline := false
+	for idx := absIdx + 1; ; idx++ {
+		t := p.tokAt(idx)
+		if t.Type == lexer.EOF {
+			return false
+		}
+		if t.Type == lexer.NEWLINE {
+			if prevNewline {
+				return true
+			}
+			prevNewline = true
+			continue
+		}
+		if t.Type == lexer.COMMENT {
+			prevNewline = false
+			continue
+		}
+		return false
+	}
+}
+
+// consumeModuleNativeAnnotation 把檔案頭的 `#{native}` 模組級註解從一般陳述
+// 註解中剥离，記到 Program.ModuleNative / ModuleNativeLine。
+//
+// 為何要「剝離」而非留在 Statements 裡：
+//   - 編譯路徑會把各模組的 Statements 合併成一份；留著 `#{native}` 獨立節點
+//     會讓它退化成懸空註解或誤附到別的宣告上。
+//   - 排版路徑（fmt）改從 Program.ModuleNative 輸出 `#{native}` + 一個空行，
+//     使「檔案頭註解 + 空行」在 no fmt 下冪等。
+//
+// 位置規則：`#{native}` 只允許出現在檔案頭（第一條陳述之前 / 之上）。出現在
+// 其它位置一律報錯，不靜默忽略。帶值的 `#{native=...}` 亦非法。
+func (p *Parser) consumeModuleNativeAnnotation(program *Program) {
+	keptStmts := make([]Statement, 0, len(program.Statements))
+	// `...`（模組 doc 收尾）在三檔裡是 EmptyStatement，本身不是程式碼；
+	// 不能用「是否為 Statements[0]」判定檔案頭，而要跳過這類空語句。
+	seenCode := false
+	for _, stmt := range program.Statements {
+		if stmt == nil {
+			keptStmts = append(keptStmts, stmt)
+			continue
+		}
+		if _, empty := stmt.(*EmptyStatement); empty {
+			keptStmts = append(keptStmts, stmt)
+			continue
+		}
+		var ents []*AnnotationEntry
+		if as, ok := stmt.(*AnnotationStatement); ok {
+			ents = as.Entries
+		} else {
+			ents = annotationsOf(stmt)
+		}
+		var kept []*AnnotationEntry
+		for _, e := range ents {
+			if e == nil || e.Key != "native" {
+				kept = append(kept, e)
+				continue
+			}
+			if !e.IsBool() {
+				p.saveErrorf("ntvval01", "line %d, column %d: the `#{native}` module annotation takes no value; write `#{native}`",
+					e.Token.Line, e.Token.Column)
+				kept = append(kept, e)
+				continue
+			}
+			if seenCode || program.ModuleNative {
+				p.saveErrorf("ntvpos01", "line %d, column %d: `#{native}` must be a module header annotation (comments may precede it), alone on its line and separated from the rest of the file by a blank line",
+					e.Token.Line, e.Token.Column)
+				kept = append(kept, e)
+				continue
+			}
+			program.ModuleNative = true
+			program.ModuleNativeLine = e.Token.Line
+		}
+		if len(kept) == len(ents) {
+			keptStmts = append(keptStmts, stmt)
+			seenCode = true
+			continue
+		}
+		if as, ok := stmt.(*AnnotationStatement); ok {
+			if len(kept) == 0 {
+				seenCode = true
+				continue // 整條 `#{native}` 已被模組吸收
+			}
+			as.Entries = kept
+			keptStmts = append(keptStmts, as)
+		} else {
+			setAnnotationsOf(stmt, kept)
+			keptStmts = append(keptStmts, stmt)
+		}
+		seenCode = true
+	}
+	program.Statements = keptStmts
+}
+
+// checkNativeModuleRequirement 強制模組級 `#{native}` 開關：只要檔案中出現
+// 原生能力（FFI extern 宣告、`*T` 原生指標、`&T` 視圖、`&x` 取址），就必須在
+// 檔案頭寫 `#{native}`（後接空行）。缺漏在源頭位置直接報錯，不靜默放行。
+func (p *Parser) checkNativeModuleRequirement(program *Program) {
+	if program.ModuleNative {
+		return
+	}
+	reported := false
+	WalkProgramNodes(program, func(n Node) {
+		if reported {
+			return
+		}
+		var tok lexer.Token
+		switch x := n.(type) {
+		case *ExternStatement:
+			tok = x.Token
+		case *PointerType:
+			tok = x.Token
+		case *ViewType:
+			tok = x.Token
+		case *PrefixExpression:
+			if x.Operator != "&" {
+				return
+			}
+			tok = x.Token
+		default:
+			return
+		}
+		p.saveErrorf("ntvreq01", "line %d, column %d: native constructs (`#{c}` FFI declarations, `*T` raw pointers, `&T` views, `&x` address-of) require the module header annotation `#{native}` (put `#{native}` at the top of the file, followed by a blank line)",
+			tok.Line, tok.Column)
+		reported = true
+	})
 }

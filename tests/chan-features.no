@@ -42,8 +42,8 @@ t-try-recv = () {
 
         err -> runner.eq(1, 0, 'try-recv: closed must not be err')
     }
-    var_zero chan[i64]
-    v = var_zero.try-recv()
+    var-zero chan[i64]
+    v = var-zero.try-recv()
     v: {
         ok -> runner.eq(1, 0, 'try-recv: zero handle must not be ok')
 
@@ -95,8 +95,8 @@ t-recv-timeout = () {
 
         err -> runner.eq(1, 0, 'recv-timeout: closed must not be err')
     }
-    var_zero chan[i64]
-    v = var_zero.recv-timeout(10)
+    var-zero chan[i64]
+    v = var-zero.recv-timeout(10)
     v: {
         ok -> runner.eq(1, 0, 'recv-timeout: zero handle must not be ok')
 
@@ -199,7 +199,7 @@ bound-cons = () {
         v ?i64 = _BG.recv()
         v: {
             ok -> {
-                i i64 = it
+                i = it
                 s = s + i ?? s
             }
     

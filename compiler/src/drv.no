@@ -1115,6 +1115,9 @@ drv.sig-consts-add = (sg h2m-sigs, t ast, nk i64, base i64, mod str) {
             rnd = ast.nd-at(t, rk)
 
             ; 根層 let 的名字在 LetStatement.s0（kid0 是推斷出的 NamedType 'i64'，不是名字）
+            ;   ⚠️ s201：無注解的根層常量（RHS 非字面量，如負數）的 kid0 是【空佔位 0】
+            ;      （ps.parse 固定分配 type+value 兩個 kid 槽；dump 実測 N=-5 nk=2），
+            ;      ⇒ 負數分支不能要求 lnd.kind == K-NAMED-TYPE。
             lnd.kind == asp.K-NAMED-TYPE && rnd.kind == asp.K-INTEGER-LITERAL -> {
                 cn = ast.str-at(t, kd.s0)
                 cv = ast.str-at(t, rnd.s0).to-i64()
@@ -1122,6 +1125,30 @@ drv.sig-consts-add = (sg h2m-sigs, t ast, nk i64, base i64, mod str) {
                     ok -> h2m-sig-const-add(sg, mod - '.' - cn, it)
 
                     -> {
+                    }
+                }
+            }
+
+            ; s199：負值常量（`TY-VOID = -1`）——RHS 是 PrefixExpression(-, IntegerLiteral)，
+            ;   舊口徑只認 K-INTEGER-LITERAL ⇒ 全部負值常量整批漏收（實測 ID:h2m-lower-expr:TY-VOID
+            ;   一族、LF Identifier 引用點 unsup；tmp 包鐵證：a.no N=-5 連 a.get 自己都 ID:get:N）。
+            ;   鏡像 Go evalConst 的負字面量語義，收 -val。
+            ;   ⚠️ nd.s0 是 str 表【下標】（i64）——比對 op 必須 ast.str-at 轉換（i64==str 恆 false，
+            ;      編譯不報錯）；kid-at 吃 kids 陣列【位置索引】——取 PrefixExpression 的操作數
+            ;      要用 pd.kid0（bug #85 同款）。
+            rnd.kind == asp.K-PREFIX-EXPRESSION -> {
+                ast.str-at(t, rnd.s0) == '-' && rnd.nkid == 1 -> {
+                    pk1 = ast.kid-at(t, rnd.kid0)
+                    pk1d = ast.nd-at(t, pk1)
+                    pk1d.kind == asp.K-INTEGER-LITERAL -> {
+                        cn = ast.str-at(t, kd.s0)
+                        cv = ast.str-at(t, pk1d.s0).to-i64()
+                        cv: {
+                            ok -> h2m-sig-const-add(sg, mod - '.' - cn, -it)
+
+                            -> {
+                            }
+                        }
                     }
                 }
             }
@@ -1590,7 +1617,7 @@ drv.cmd-cov = () (code i64) {
         code = EXIT-USAGE
         return
     }
-    path = drv.arg-at(2)
+    path str = drv.arg-at(2)
     drv.pkg-ll-cov(path)
 }
 
@@ -1963,7 +1990,7 @@ drv.cmd-install = () (code i64) {
             eprint('Error: package.noml not found in current directory')
             return
         }
-        raw = noc-dep.read('package.noml')
+        raw str = noc-dep.read('package.noml')
         p = raw.index('name:')
         p < 0 -> {
             eprint('Error: package name not found in package.noml')

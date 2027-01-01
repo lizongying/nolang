@@ -62,6 +62,18 @@ var validationCurModule string
 // which is serialized by validationMu.
 var validationModuleNames map[string]bool
 
+// validationExternOnly 非 nil 时，checkCallArgsInExpr 只对名字在集合中的
+// 被呼叫者（extern 名）执行实参校验，其余呼叫只递归参数不下判断。
+// 由 ValidateExternCallArgs 设置（对导入模块的独立 AST 只查 extern 调用：
+// 模块体里普通函数调用需要跨模块签名，独立 AST 下不可见，全面校验会误报）。
+// 与 validationCurModule 同安全契约：仅由 runFuncArgsCore 串行驱动。
+var validationExternOnly map[string]bool
+
+// validationGlobals holds the module-level variable names of the program being
+// walked. P2's `retains` contract accepts only persistent expressions (module
+// globals, static literals, nil) for parameters C keeps after the call.
+var validationGlobals map[string]bool
+
 // isConcreteType 檢查型別名稱是否為已知具體型別
 func isConcreteType(typeName string) bool {
 	switch typeName {
@@ -139,6 +151,29 @@ func extractArrayElemType(typeStr string) string {
 	return ""
 }
 
+// letTypeIsInferred reports whether a LetStatement's type annotation node was
+// inferred by the parser (not written by the user). Mirrors parser.typeIsInferred
+// for the type nodes a `let` can carry.
+func letTypeIsInferred(t parser.Type) bool {
+	switch typ := t.(type) {
+	case *parser.NamedType:
+		return typ.IsInferred
+	case *parser.ArrayType:
+		return typ.IsInferred
+	case *parser.SliceType:
+		return typ.IsInferred
+	case *parser.NullableType:
+		return typ.IsInferred
+	case *parser.MapType:
+		return typ.IsInferred
+	case *parser.ChanType:
+		return typ.IsInferred
+	case *parser.ViewType:
+		return typ.IsInferred
+	}
+	return false
+}
+
 // validationConcreteTypeAliases holds single concrete type alias name →
 // underlying type string (e.g. "fd" → "i64"), populated by ValidateTypes.
 // Used to enforce newtype semantics: an alias of a primitive type is
@@ -173,8 +208,18 @@ func ValidateFuncArgCount(program *parser.Program) []ValidateResult {
 	// Collect function signatures from the merged program
 	sigs := make(map[string]*funcSig)
 	for _, stmt := range program.Statements {
-		if fd, ok := stmt.(*parser.FunctionDefinition); ok {
-			sigs[fd.Name] = funcSigFromDef(fd)
+		switch st := stmt.(type) {
+		case *parser.FunctionDefinition:
+			sigs[st.Name] = funcSigFromDef(st)
+		case *parser.ExternStatement:
+			// extern 声明同样登记进签名表：调用点实参个数与型别按声明校验，
+			// 与普通函数同规则（此前漏收 → 实参不检查，直到 LLVM 才报
+			// `%str-long 期望 i64` 这类看不懂的错）。
+			if st.Name != nil && st.Name.Value != "" {
+				if _, exists := sigs[st.Name.Value]; !exists {
+					sigs[st.Name.Value] = funcSigFromExtern(st)
+				}
+			}
 		}
 	}
 	var results []ValidateResult
@@ -326,6 +371,95 @@ func ValidateFuncArgs(program *parser.Program, rootDir string) []ValidateResult 
 	return runFuncArgsCore(program, rootDir, nil)
 }
 
+// ValidateExternCallArgs 對「導入模組」的獨立 AST 檢查 `#{c}` extern 呼叫的
+// 實參個數與型別。
+//
+// 為什麼需要單獨一條：模組函數體不經過 ValidateFuncArgs（它在模組合併前只對
+// 入口程式執行；合併後又因跨模組符號可見性/泛型問題不跑全面型別校驗），
+// 模組內的 extern 呼叫此前完全沒有實參檢查——`_atoi('123')` 對 `(s *byte)`
+// 的宣告不報錯，codegen 照 *byte 發 `inttoptr i64 %str-long`，直到 LLVM 才炸
+// `'%lv' defined with type '%str-long' but expected 'i64'`。
+//
+// sigs 只收 extern 宣告 + validationExternOnly 過濾，因此只命中 extern 呼叫，
+// 不碰普通函數呼叫（後者需要跨模組簽名，獨立 AST 下無法完整判斷，全面檢查
+// 會誤報）。
+func ValidateExternCallArgs(program *parser.Program) []ValidateResult {
+	if program == nil {
+		return nil
+	}
+	validationMu.Lock()
+	defer validationMu.Unlock()
+	prevGlobals := validationGlobals
+	validationGlobals = collectGlobalNames(program)
+	defer func() { validationGlobals = prevGlobals }()
+	sigs := make(map[string]*funcSig)
+	for _, stmt := range program.Statements {
+		if es, ok := stmt.(*parser.ExternStatement); ok && es.Name != nil && es.Name.Value != "" {
+			if _, exists := sigs[es.Name.Value]; !exists {
+				sigs[es.Name.Value] = funcSigFromExtern(es)
+			}
+		}
+	}
+	if len(sigs) == 0 {
+		return nil
+	}
+	if validationUnionTypeAliases == nil {
+		validationUnionTypeAliases, _ = ValidateUnionTypes(program)
+		for k, v := range CollectStdUnionAliases() {
+			if _, exists := validationUnionTypeAliases[k]; !exists {
+				validationUnionTypeAliases[k] = v
+			}
+		}
+	}
+	// structFields：與 runFuncArgsCore 同口徑收集。
+	structFields := make(map[string]map[string]string)
+	for _, stmt := range program.Statements {
+		if sd, ok := stmt.(*parser.StructDefinition); ok {
+			fields := make(map[string]string)
+			for _, f := range sd.Fields {
+				if typeStr := structFieldTypeString(f); typeStr != "" {
+					fields[f.Name] = typeStr
+				}
+			}
+			if len(fields) > 0 {
+				structFields[sd.Name] = fields
+			}
+		}
+	}
+	// 頂層變數型別（帶標註的 let），與 runFuncArgsCore 同口徑。
+	varTypes := make(map[string]string)
+	for _, stmt := range program.Statements {
+		if ls, ok := stmt.(*parser.LetStatement); ok && ls.Type != nil && ls.Type.String() != "" && ls.Type.String() != ls.Name.Value {
+			if _, exists := varTypes[ls.Name.Value]; !exists {
+				varTypes[ls.Name.Value] = declTypeOfRaw(nil, ls, ls.Type.String())
+			}
+		}
+	}
+	prevExternOnly := validationExternOnly
+	validationExternOnly = make(map[string]bool, len(sigs))
+	for name := range sigs {
+		validationExternOnly[name] = true
+	}
+	defer func() { validationExternOnly = prevExternOnly }()
+
+	var results []ValidateResult
+	for _, stmt := range program.Statements {
+		if fd, ok := stmt.(*parser.FunctionDefinition); ok {
+			if strings.Contains(fd.Name, "__") {
+				continue
+			}
+			if len(fd.GenericParams) > 0 || strings.HasPrefix(fd.Name, "[") {
+				continue
+			}
+		}
+		if program.Sem != nil {
+			validationCurModule = stdModuleForSourceFile(program.Sem.SourceFileOf(stmt))
+		}
+		results = append(results, checkCallArgsInStmt(stmt, sigs, varTypes, structFields, nil)...)
+	}
+	return results
+}
+
 // runFuncArgsCore 是 ValidateFuncArgs / THIR 两变体共享的收集 + 走查主体。
 // view 作用面：
 //   - sigs 签名表：view 非 nil 时 FuncSigs（HIR 提取，与 funcSigFromDef 逐字段
@@ -339,9 +473,38 @@ func ValidateFuncArgs(program *parser.Program, rootDir string) []ValidateResult 
 //     值（`[]byte` vs `byte`），禁；
 //   - 推断面（inferExprType / funcSigFirstReturnType 回填）保持原路径——sigs
 //     值等价前提下行为不变，且登记只进本地 varTypes（不写 sem 副表）。
+//
+// FuncSigTable 是注入給導入模組獨立 AST 校驗的跨模組簽名形狀。
+// 由 build 側從本次編譯已解析的模組與 std 簽名快取收集，含形參/回傳型別字串。
+type FuncSigTable struct {
+	Params      []string
+	Results     []string
+	ParamNames  []string
+	IsMethod    bool
+	Variadic    bool
+	TrackCaller bool
+	Retains     []string
+}
+
+// ValidateFuncArgsWithImports 在 runFuncArgsCore 基礎上注入其他模組（含 std）
+// 的完整簽名與 struct 欄位，供導入模組的獨立 AST 做全量實參校驗。
+// 模組 AST 尚未合併/加前綴，Sem 註解側表完整，故在此時校驗最準確。
+func ValidateFuncArgsWithImports(program *parser.Program, rootDir string, view *THIRView,
+	extraSigs map[string]FuncSigTable, extraStructFields map[string]map[string]string) []ValidateResult {
+	return runFuncArgsCoreWithExtras(program, rootDir, view, extraSigs, extraStructFields)
+}
+
 func runFuncArgsCore(program *parser.Program, rootDir string, view *THIRView) []ValidateResult {
+	return runFuncArgsCoreWithExtras(program, rootDir, view, nil, nil)
+}
+
+func runFuncArgsCoreWithExtras(program *parser.Program, rootDir string, view *THIRView,
+	extraSigs map[string]FuncSigTable, extraStructFields map[string]map[string]string) []ValidateResult {
 	validationMu.Lock()
 	defer validationMu.Unlock()
+	prevGlobals := validationGlobals
+	validationGlobals = collectGlobalNames(program)
+	defer func() { validationGlobals = prevGlobals }()
 	var results []ValidateResult
 	// 收集可見模組名，供 resolveArgExprType 攔截「把命名空間當值傳」的寫法。
 	// 與 validationCurModule 同為本函式獨佔的全域狀態，退出時還原。
@@ -369,12 +532,44 @@ func runFuncArgsCore(program *parser.Program, rootDir string, view *THIRView) []
 			sigs[k] = s
 		}
 	}
+	// 注入跨模組簽名（含 std）：只補缺，不覆蓋本模組 THIR 視圖的簽名。
+	for k, tbl := range extraSigs {
+		if _, exists := sigs[k]; exists {
+			continue
+		}
+		params := make([]paramInfo, 0, len(tbl.Params))
+		for i, t := range tbl.Params {
+			name := ""
+			if i < len(tbl.ParamNames) {
+				name = tbl.ParamNames[i]
+			}
+			params = append(params, paramInfo{Name: name, Type: t})
+		}
+		results := make([]paramInfo, 0, len(tbl.Results))
+		for _, t := range tbl.Results {
+			results = append(results, paramInfo{Type: t})
+		}
+		sigs[k] = &funcSig{
+			ParamTypes: params, ResultTypes: results,
+			IsMethod: tbl.IsMethod, Variadic: tbl.Variadic, TrackCaller: tbl.TrackCaller,
+			Retains: tbl.Retains,
+		}
+	}
 	for _, stmt := range program.Statements {
-		if fd, ok := stmt.(*parser.FunctionDefinition); ok {
-			if _, exists := sigs[fd.Name]; exists && view != nil {
+		switch st := stmt.(type) {
+		case *parser.FunctionDefinition:
+			if _, exists := sigs[st.Name]; exists && view != nil {
 				continue // THIR 侧 FuncSigs 已收录（HIR 优先）
 			}
-			sigs[fd.Name] = funcSigFromDef(fd)
+			sigs[st.Name] = funcSigFromDef(st)
+		case *parser.ExternStatement:
+			// extern 也进签名表：THIR 的 FuncSigs 只收 KFuncDef，不补这一条
+			// 两种视图下的 extern 实参都会整条跳过校验（见 funcSigFromExtern）。
+			if st.Name != nil && st.Name.Value != "" {
+				if _, exists := sigs[st.Name.Value]; !exists {
+					sigs[st.Name.Value] = funcSigFromExtern(st)
+				}
+			}
 		}
 	}
 	// 2. Collect imported function signatures from UseStatements
@@ -443,6 +638,13 @@ func runFuncArgsCore(program *parser.Program, rootDir string, view *THIRView) []
 	//    ArraySize/IsSlice 修饰（`[]byte`），TypeOf 回裸 .Type（`byte`）——
 	//    口径分叉，影子期保留 AST 来源（见 runFuncArgsCore 注释）。
 	structFields := make(map[string]map[string]string)
+	for k, fields := range extraStructFields {
+		cp := make(map[string]string, len(fields))
+		for f, t := range fields {
+			cp[f] = t
+		}
+		structFields[k] = cp
+	}
 	for _, stmt := range program.Statements {
 		if sd, ok := stmt.(*parser.StructDefinition); ok {
 			fields := make(map[string]string)
@@ -990,15 +1192,28 @@ func checkCallArgsInStmtWithResultParams(stmt parser.Statement, sigs map[string]
 				// If the variable has an explicit type annotation, that type
 				// is authoritative — do not overwrite with inferred type.
 				// e.g. `t u64 = 0` should register "u64", not "i64".
+				//
+				// parser 替 `x = 0` 等字面量賦值推斷出的型別（IsInferred）不是
+				// 源碼標註：若 x 已有宣告型別（參數 / 結果 / 先前的 let），不得
+				// 用它覆蓋。反例：`noui-delay = (ms i32) { ms < 0 -> ms = 0 ... }`
+				// 的箭頭糖生成 LetStatement{ms, Type: i64(IsInferred)}，此前把
+				// 參數 ms 改登記成 i64，後續 `_SDL-Delay(ms)` / `f(ms)` 誤報
+				// `expected 'i32', got 'i64'`（2026-12-31 探針 sig32/sig33）。
 				if s.Type != nil && s.Type.String() != "" {
-					varTypes[s.Name.Value] = declTypeOfRaw(view, s, s.Type.String())
+					if !letTypeIsInferred(s.Type) {
+						varTypes[s.Name.Value] = declTypeOfRaw(view, s, s.Type.String())
+					} else if _, exists := varTypes[s.Name.Value]; !exists {
+						varTypes[s.Name.Value] = declTypeOfRaw(view, s, s.Type.String())
+					}
 				} else if _, exists := varTypes[s.Name.Value]; !exists {
 					// No explicit type and variable not yet seen: infer from value.
 					inferred := ""
 					if call, ok := s.Value.(*parser.CallExpression); ok {
-						if fn, ok := call.Function.(*parser.Identifier); ok {
-							inferred = funcSigFirstReturnType(sigs[fn.Value])
-						}
+						// 模組限定呼叫（如 core.input-value(live)）也要能推出回傳型別，
+						// 否則局部變數沒有型別，下游會被誤判成「模組名當值」（mdlargsh）。
+						// 只用精確簽名鍵（不取 method-suffix 模糊兜底），避免把別的模組
+						// 同名方法（如 *.load → ?image）誤套到 std 的 atomic.load。
+						inferred = exactCalleeResultType(call, sigs, varTypes)
 					}
 					if inferred == "" {
 						inferred = inferExprType(s.Value, varTypes, nil, "")
@@ -1313,6 +1528,49 @@ func calleeResultType(call *parser.CallExpression, sigs map[string]*funcSig, var
 	return stdCalleeResultType(call, varTypes)
 }
 
+// exactCalleeResultType 只查「精確呼叫鍵」的回傳型別，不做 method-suffix 模糊兜底。
+// 供 LetStatement 的局部變數型別登記使用：一旦模糊兜底把別的模組同名方法
+// （如 *.load → ?image）套到 std 的 atomic.load，後續實參校驗就會基于錯誤
+// 型別誤報（見 native.no 的 dialog-take / _memcpy）。
+func exactCalleeResultType(call *parser.CallExpression, sigs map[string]*funcSig, varTypes map[string]string) string {
+	if call == nil {
+		return ""
+	}
+	switch fn := call.Function.(type) {
+	case *parser.Identifier:
+		if t := funcSigFirstReturnType(sigs[fn.Value]); t != "" {
+			return t
+		}
+		return stdEntryResultType(fn.Value)
+	case *parser.DotExpression:
+		if path, root, ok := dottedCallName(fn); ok {
+			if _, isVar := varTypes[root]; !isVar {
+				if t := funcSigFirstReturnType(sigs[path]); t != "" {
+					return t
+				}
+				if t := stdEntryResultType(path); t != "" {
+					return t
+				}
+			}
+		}
+		if recv, ok := fn.Receiver.(*parser.Identifier); ok {
+			if recvType, isVar := varTypes[recv.Value]; isVar {
+				key := baseTypeNameForMethod(recvType) + "." + fn.Property
+				if t := funcSigFirstReturnType(sigs[key]); t != "" {
+					return t
+				}
+				return stdEntryResultType(key)
+			}
+			key := recv.Value + "." + fn.Property
+			if t := funcSigFirstReturnType(sigs[key]); t != "" {
+				return t
+			}
+			return stdEntryResultType(key)
+		}
+	}
+	return ""
+}
+
 // lookupCalleeSig 依呼叫形態在 sigs 裡找被呼叫者的簽名，找不到回 nil。
 //
 // 三種形態（與 lookupReturnCount 同口徑）：
@@ -1499,6 +1757,35 @@ func stdMethodSuffixResultType(method string) string {
 func isIntegerLiteral(expr parser.Expression) bool {
 	_, ok := expr.(*parser.IntegerLiteral)
 	return ok
+}
+
+// allIntegerLiteralElements 報告 arg 是否為非空切片/陣列字面量且所有元素都是
+// 整数字面量。這類字面量在 Nolang 中由形參上下文定型（[]byte vs []i64），
+// 不能先用推斷出的 []i64 判定不相容。
+func allIntegerLiteralElements(arg parser.Expression) bool {
+	switch e := ungroupExpr(arg).(type) {
+	case *parser.SliceLiteral:
+		if len(e.Elements) == 0 {
+			return false
+		}
+		for _, el := range e.Elements {
+			if !isIntegerLiteral(ungroupExpr(el)) {
+				return false
+			}
+		}
+		return true
+	case *parser.ArrayLiteral:
+		if len(e.Elements) == 0 {
+			return false
+		}
+		for _, el := range e.Elements {
+			if !isIntegerLiteral(ungroupExpr(el)) {
+				return false
+			}
+		}
+		return true
+	}
+	return false
 }
 
 // isNumericType returns true for all integer and float types.
@@ -1865,6 +2152,16 @@ func isArgTypeCompatible(expectedType, argType string, arg parser.Expression) bo
 	if argType == expectedType {
 		return true
 	}
+	// 切片/陣列字面量的元素型別由期望形參上下文定型：`[1, 2, 3, 4]` 傳給
+	// `(v []byte)` 時 inferExprType 先按首個元素推成 []i64，直接比對會誤報
+	// expected '[]byte', got '[]i64'（見 imported_module_enum_value_test）。
+	// 僅在「全部元素是整数字面量」且「期望元素型別是整型」時放行；
+	// 字串/結構體等非整型元素仍走原本嚴格比對。
+	if allIntegerLiteralElements(arg) {
+		if elem := sliceElemOf(expectedType); isIntegerTypeName(elem) {
+			return true
+		}
+	}
 	// nil 字面量 → 任何 ?T：`nil` 就是每個 option 型別的 none 變體，不存在
 	// 「型別對不上」的可能，故與 expectedType 是不是 ?T 無關地一律放行。
 	//
@@ -1874,7 +2171,10 @@ func isArgTypeCompatible(expectedType, argType string, arg parser.Expression) bo
 	// ——把 nil 誤認成 i64。等值/隱式解包/前綴那幾條都救不了它（`IsOptionRaw("i64")`
 	// 為假），只能在此按 AST 形狀直接放行。這也讓 `?T` 形參有了唯一的
 	// 「不傳值」寫法：`nil`（`ok(...)` 當實參本就解析成空字串被跳過）。
-	if _, isNil := arg.(*parser.NilLiteral); isNil && ty.IsOptionRaw(expectedType) {
+	if _, isNil := arg.(*parser.NilLiteral); isNil && (ty.IsOptionRaw(expectedType) || ty.IsPtrRaw(expectedType)) {
+		// 指針形參（`*T` / `**T`，FFI extern 常見，如 `sqlite3_open(path, nil)`）
+		// 同樣收 nil 作空指針；extern 實參進校驗後（funcSigFromExtern）這條
+		// 缺失會把合法的 `_sqlite3-open('x.db', nil)` 誤報成 expected '**byte', got 'i64'。
 		return true
 	}
 	// B5: 浮點隱式拓寬 — f32 → f64 放行。f32 的值域與精度都是 f64 的子集，
@@ -2831,12 +3131,267 @@ func isLoweringTempArg(e parser.Expression) bool {
 	return ok && strings.HasPrefix(id.Value, "__")
 }
 
+// checkCallArgsWithSig 依 sig 校驗一次呼叫的實參個數與型別。裸名呼叫與
+// 模組限定呼叫（mod.fn）共用同一套規則，避免兩條路徑規則漂移。
+func checkCallArgsWithSig(e *parser.CallExpression, sig *funcSig, calleeName string,
+	sigs map[string]*funcSig, varTypes map[string]string, structFields map[string]map[string]string,
+	underUnwrap bool, view *THIRView) []ValidateResult {
+	var results []ValidateResult
+	// P2 extern lifetime contract: parameters marked `#{c, retains='p'}` are
+	// held by C past the call and must receive persistent storage.
+	if len(sig.Retains) > 0 {
+		results = append(results, checkRetainsArgs(e, sig, calleeName)...)
+	}
+	// Check argument count. Defaults are gone: only the trailing
+	// caller-location slot of a `#{track-caller}` callee is optional.
+	minArgs := len(sig.ParamTypes)
+	// Method calls (e.g. ec.init(c, key) rewritten to net.enc-conn.init(c, key))
+	// have an implicit self receiver as the first parameter in the signature,
+	// but it is NOT in expr.Arguments. Subtract 1 for the implicit self.
+	if sig.IsMethod && len(sig.ParamTypes) > 0 && sig.ParamTypes[0].Name == "self" {
+		minArgs--
+	}
+	if sig.TrackCaller && minArgs > 0 {
+		minArgs--
+	}
+	// Method calls have implicit self in signature but not in expr.Arguments
+	maxArgs := len(sig.ParamTypes)
+	if sig.IsMethod && len(sig.ParamTypes) > 0 && sig.ParamTypes[0].Name == "self" {
+		maxArgs--
+	}
+	// A `f (a ..T)` spread parameter absorbs any number of trailing
+	// arguments, so it puts no upper bound on the count. Without this the
+	// language's own variadic functions were unusable:
+	// `mx = (a ..i64) (r i64)` + `mx(3, 1, 7)` reported
+	// "expects at most 1 input argument(s), got 3".
+	if !sig.Variadic && len(e.Arguments) > maxArgs {
+		results = append(results, ValidateResult{
+			TraceID: "uea62he5",
+			Line:    e.Token.Line,
+			Column:  e.Token.Column,
+			Message: i18n.T("uea62he5", "function '%s' expects at most %d input argument(s), got %d — output parameters should be bound via assignment, e.g. result = %s(...)", calleeName, maxArgs, len(e.Arguments), calleeName),
+			Fixes: []parser.DiagnosticFix{{
+				Description: fmt.Sprintf("bind output parameters via assignment, e.g. `%s = %s(...)`", calleeName, calleeName),
+			}},
+		})
+	} else if len(e.Arguments) < minArgs {
+		results = append(results, ValidateResult{
+			TraceID: "haahhq7o",
+			Line:    e.Token.Line,
+			Column:  e.Token.Column,
+			Message: i18n.T("haahhq7o", "function '%s' expects at least %d argument(s), got %d", calleeName, minArgs, len(e.Arguments)),
+			Fixes: []parser.DiagnosticFix{{
+				Description: fmt.Sprintf("add %d more argument(s) to the call", minArgs-len(e.Arguments)),
+			}},
+		})
+	} else {
+		// Check argument types using resolveExprType (handles struct fields, arrays, etc.)
+		// For a variadic callee the LAST parameter is the spread: every
+		// argument at or past it is an ELEMENT of that parameter, so the
+		// expected type is `T`, never the `[]T` the parameter is declared as
+		// (parser lowers `..T` to a slice type).
+		variadicAt := -1
+		if sig.Variadic && len(sig.ParamTypes) > 0 {
+			variadicAt = len(sig.ParamTypes) - 1
+		}
+		for i, arg := range e.Arguments {
+			pi := i
+			if variadicAt >= 0 && pi > variadicAt {
+				pi = variadicAt
+			}
+			if pi >= len(sig.ParamTypes) || (i >= len(sig.ParamTypes) && variadicAt < 0) {
+				break
+			}
+			argType := resolveArgExprType(arg, sigs, varTypes, structFields)
+			expectedType := sig.ParamTypes[pi].Type
+			if variadicAt >= 0 && pi == variadicAt {
+				expectedType = strings.TrimPrefix(expectedType, "[]")
+			}
+			// 隱式泛型函式（`f = (a t, b t) ...`）的形參在 checker 階段
+			// 仍是未綁定的型別變數：t 會在 monomorphization 時由實參決定。
+			// 與下方「argType 仍含型別變數就跳過」對稱，此處也必須跳過，
+			// 否則 `assert.eq(1, 1, 'msg')` 被誤報
+			// `expected 't', got 'i64'`，泛型函式呼叫點根本到不了 codegen。
+			if mentionsTypeVar(expectedType) {
+				continue
+			}
+			// D1 必須放在 `argType == "" continue` 之前：resolveExprType
+			// 刻意不帶 funcTypes，呼叫結果當實參時回 ""，過去整條
+			// 3604icnf 因此失效（`p(q())` 把 ?T 當 T 用的盲點）。
+			// bareOptionArgType 只問單一 resolver，補上後與 std/builtin
+			// 方法實參同口徑。
+			if !underUnwrap && expectedType != "" && !ty.IsOptionRaw(expectedType) {
+				if optArg := bareOptionArgType(arg, sigs, varTypes, structFields, varTypes["self"], expectedType); optArg != "" {
+					results = append(results, ValidateResult{
+						TraceID: "3604icnf",
+						Line:    e.Token.Line,
+						Column:  e.Token.Column,
+						Message: i18n.T("3604icnf", "argument %d of '%s': passing a bare option value of type '%s' where '%s' is expected requires explicit unwrap (match on the value and call inside the `-> it` arm); implicit unwrap of option arguments is not allowed", i+1, calleeName, optArg, expectedType),
+					})
+					continue
+				}
+			}
+			// A bare ok(...)/err(...) builds an option value, and a
+			// non-option parameter must reject it. argType is "" for
+			// constructors (they are in none of the inference tables),
+			// so the `argType == ""` continue below would swallow the
+			// whole check and `take(ok(1))` would hand the option over
+			// as a plain value -- codegen keeps the payload and drops
+			// the tag, with no diagnostic.
+			if plainScalarTarget(expectedType) {
+				if payload, isCtor := bareOptionCtorPayload(arg, varTypes, nil, ""); isCtor {
+					results = append(results, ValidateResult{
+						TraceID: "6fgg3htw",
+						Line:    e.Token.Line,
+						Column:  e.Token.Column,
+						Message: i18n.T("6fgg3htw", "argument %d of '%s': expected '%s', got '%s'", i+1, calleeName, expectedType, "?"+payload),
+					})
+					continue
+				}
+			}
+			if expectedType == "" || argType == "" {
+				continue
+			}
+			// An argument whose resolved type STILL mentions a bare
+			// generic type variable (`t`, `?t`, `[]t`, `[n]t`) could
+			// not be specialized at check time. Slice-field generic std
+			// structs (`heap { data []t }`, `set { data []t }`) return
+			// `?t`/`[]t` from their methods, and the element type `t` is
+			// bound only by the factory argument during
+			// monomorphizeSliceStructs, which runs AFTER the checker. Per
+			// the "DO NOT INFER" rule we skip the mismatch rather than
+			// mis-report `expected '?i64', got '?t'`.
+			if mentionsTypeVar(argType) {
+				continue
+			}
+			// Phase-2 rule: a bare option argument (?T passed where T is
+			// expected) must be rejected. Implicit unwrap of option
+			// arguments is not allowed. Provably-non-option expressions
+			// (e.g. a constant like `10+20`, or an `it` binding inside a
+			// match arm) already resolve to the plain T type and never
+			// reach this branch, so they pass. Genuine ?T values (a ?i64
+			// variable, a ?i64-returning call, etc.) cannot be proven
+			// non-option at compile time and are rejected here, forcing
+			// the caller to unwrap explicitly (match on the value and call
+			// inside the `-> it` arm, or force-unwrap).
+			//
+			// Exemption: when the call is the RHS of a `?=` unwrap
+			// (underUnwrap == true, set by the desugared `__unwrap_N` let
+			// in the statement checker), the `?=` itself is the required
+			// explicit unwrap — the same exemption already granted to the
+			// bare-arithmetic-argument rule (f10x20nf) below. Inside a `?=`
+			// RHS, a ?T argument is auto-unwrapped and any none propagates
+			// upward, which is exactly `?=`'s purpose.
+			// Lowering-synthesized temporaries (`__cap_N`, `__unwrap_N`,
+			// `__opt_N`, `__match_subj_L_C`) are typed `?T`, but inside
+			// their own `ok` arm they denote the UNWRAPPED payload —
+			// the same convention as an arm's `it` binding, and the one
+			// codegen implements (the argument reaches the callee as a
+			// plain `T`; verified on `r0 = g(3, j - 1)`, whose desugared
+			// ok arm emits `call void @g(i64 %lv80, …)` and prints the
+			// correct value).
+			//
+			// The checker cannot track arm context for these temps, so the
+			// option test must be skipped for them — otherwise every
+			// desugared `x = f(a, b - 1)` (a call whose argument carries
+			// an option source) reports a spurious `fxxoptarg`. Exempting
+			// them cannot mask a user's mistake: a `__`-prefixed name
+			// cannot be written in Nolang source (`__x = …` and
+			// `print(__x)` both fail to parse).
+			if isLoweringTempArg(arg) {
+				continue
+			}
+			// 3604icnf 已統一提到上方（bareOptionArgType），這裡不再
+			// 重複判定 —— 否則同一個裸 option 實參會被報兩次。
+			if !isArgTypeCompatible(expectedType, argType, arg) {
+				// resolveArgExprType 讓「實參是呼叫」也能解析出型別，
+				// 於是 `?byte` 傳給 i64 參數這類既有寫法第一次被看見
+				// （std 有 13 處 `.byte(i)` 直接當整數用）。這不是佈局
+				// 問題：codegen 對「?T → T（含整數拓寬、模組前綴）」
+				// 會自動取 payload，與 3604icnf 的隱式拆包禁令（同型
+				// `?T` → `T`）分屬兩條規則。維持原本的沉默，避免把
+				// 既有 5 個 std 模組打成編譯錯誤。
+				if ty.IsOptionRaw(argType) &&
+					isArgTypeCompatible(expectedType, ty.StripOptionRaw(argType), arg) {
+					continue
+				}
+				// 「模組名當值」是獨立的一類：resolveArgExprType 對
+				// 裸標識符命中 std/use 模組短名時回哨兵 "module"。
+				// 最常見成因是多目標 assignment（`ws, _ = f()`）沒向
+				// varTypes 登記目標型別，於是同名局部被當成模組命名空間。
+				// 沿用 6fgg3htw 的 'got module' 對用戶毫無幫助；改發
+				// 專用診斷，明確點出撞名並給出改法（改名或標註型別）。
+				// 仍舊拒絕（模組命名空間不可當值），只是文案更友好。
+				if argType == "module" {
+					modName := ""
+					if id, ok := ungroupExpr(arg).(*parser.Identifier); ok {
+						modName = id.Value
+					}
+					if modName == "" {
+						modName = calleeName
+					}
+					results = append(results, ValidateResult{
+						TraceID: "mdlargsh",
+						Line:    e.Token.Line,
+						Column:  e.Token.Column,
+						Message: i18n.T("mdlargsh", "argument %d of '%s': '%s' is the name of a module, not a value; rename the local variable so it does not collide with the module name, or declare it with an explicit type (e.g. '%s %s = ...')", i+1, calleeName, modName, modName, expectedType),
+						Fixes: []parser.DiagnosticFix{{
+							Description: fmt.Sprintf("rename '%s' to a name that is not a std module short name (e.g. '%s2'), or declare it with an explicit type", modName, modName),
+						}},
+					})
+					continue
+				}
+				results = append(results, ValidateResult{
+					TraceID: "6fgg3htw",
+					Line:    e.Token.Line,
+					Column:  e.Token.Column,
+					Message: i18n.T("6fgg3htw", "argument %d of '%s': expected '%s', got '%s'", i+1, calleeName, expectedType, argType),
+				})
+			}
+		}
+	}
+	// Phase-2 rule: an option-returning function called with a bare
+	// arithmetic argument must be explicitly unwrapped with `?=`.
+	// A bare arithmetic expression (e.g. `10+20`) is option-bearing in
+	// nolang (overflow can be raised), so passing it directly to a
+	// function that returns an option (?T) without `?=` is rejected to
+	// force the caller to acknowledge the option. The call is exempt
+	// when it is the RHS of a `?=` unwrap (underUnwrap == true, set by
+	// the desugared `__unwrap_N` let in the statement checker).
+	if !underUnwrap && funcSigReturnsOption(sig) {
+		for _, arg := range e.Arguments {
+			if isArithmeticExpr(arg) {
+				results = append(results, ValidateResult{
+					TraceID: "f10x20nf",
+					Line:    e.Token.Line,
+					Column:  e.Token.Column,
+					Message: i18n.T("f10x20nf", "call to option-returning function '%s' with a bare arithmetic argument requires explicit unwrap: use 'x ?= %s(...)' to unwrap the argument first, or unwrap the result (e.g. 'y ?= %s(...)')", calleeName, calleeName, calleeName),
+				})
+				break
+			}
+		}
+	}
+	return results
+}
+
 func checkCallArgsInExpr(expr parser.Expression, sigs map[string]*funcSig, varTypes map[string]string, structFields map[string]map[string]string, underUnwrap bool, view *THIRView) []ValidateResult {
 	if expr == nil {
 		return nil
 	}
 	switch e := expr.(type) {
 	case *parser.CallExpression:
+		// extern-only 模式（ValidateExternCallArgs）：非 extern 被呼叫者只递归
+		// 参数，不做任何本节点诊断（union 方法、std 方法、私有内建都跳过）。
+		if validationExternOnly != nil {
+			ident, isIdent := e.Function.(*parser.Identifier)
+			if !isIdent || !validationExternOnly[ident.Value] {
+				var res []ValidateResult
+				for _, arg := range e.Arguments {
+					res = append(res, checkCallArgsInExpr(arg, sigs, varTypes, structFields, underUnwrap, view)...)
+				}
+				return res
+			}
+		}
 		var results []ValidateResult
 		// Union methods called in function form (`num.abs(d)`, `int.div(a, b)`):
 		// arg 1 is the explicit self receiver and must belong to the union's
@@ -2858,235 +3413,7 @@ func checkCallArgsInExpr(expr parser.Expression, sigs map[string]*funcSig, varTy
 				return results
 			}
 			if sig, ok := sigs[ident.Value]; ok {
-				// Check argument count. Defaults are gone: only the trailing
-				// caller-location slot of a `#{track-caller}` callee is optional.
-				minArgs := len(sig.ParamTypes)
-				// Method calls (e.g. ec.init(c, key) rewritten to net.enc-conn.init(c, key))
-				// have an implicit self receiver as the first parameter in the signature,
-				// but it is NOT in expr.Arguments. Subtract 1 for the implicit self.
-				if sig.IsMethod && len(sig.ParamTypes) > 0 && sig.ParamTypes[0].Name == "self" {
-					minArgs--
-				}
-				if sig.TrackCaller && minArgs > 0 {
-					minArgs--
-				}
-				// Method calls have implicit self in signature but not in expr.Arguments
-				maxArgs := len(sig.ParamTypes)
-				if sig.IsMethod && len(sig.ParamTypes) > 0 && sig.ParamTypes[0].Name == "self" {
-					maxArgs--
-				}
-				// A `f (a ..T)` spread parameter absorbs any number of trailing
-				// arguments, so it puts no upper bound on the count. Without this the
-				// language's own variadic functions were unusable:
-				// `mx = (a ..i64) (r i64)` + `mx(3, 1, 7)` reported
-				// "expects at most 1 input argument(s), got 3".
-				if !sig.Variadic && len(e.Arguments) > maxArgs {
-					results = append(results, ValidateResult{
-						TraceID: "uea62he5",
-						Line:    e.Token.Line,
-						Column:  e.Token.Column,
-						Message: i18n.T("uea62he5", "function '%s' expects at most %d input argument(s), got %d — output parameters should be bound via assignment, e.g. result = %s(...)", ident.Value, maxArgs, len(e.Arguments), ident.Value),
-						Fixes: []parser.DiagnosticFix{{
-							Description: fmt.Sprintf("bind output parameters via assignment, e.g. `%s = %s(...)`", ident.Value, ident.Value),
-						}},
-					})
-				} else if len(e.Arguments) < minArgs {
-					results = append(results, ValidateResult{
-						TraceID: "haahhq7o",
-						Line:    e.Token.Line,
-						Column:  e.Token.Column,
-						Message: i18n.T("haahhq7o", "function '%s' expects at least %d argument(s), got %d", ident.Value, minArgs, len(e.Arguments)),
-						Fixes: []parser.DiagnosticFix{{
-							Description: fmt.Sprintf("add %d more argument(s) to the call", minArgs-len(e.Arguments)),
-						}},
-					})
-				} else {
-					// Check argument types using resolveExprType (handles struct fields, arrays, etc.)
-					// For a variadic callee the LAST parameter is the spread: every
-					// argument at or past it is an ELEMENT of that parameter, so the
-					// expected type is `T`, never the `[]T` the parameter is declared as
-					// (parser lowers `..T` to a slice type).
-					variadicAt := -1
-					if sig.Variadic && len(sig.ParamTypes) > 0 {
-						variadicAt = len(sig.ParamTypes) - 1
-					}
-					for i, arg := range e.Arguments {
-						pi := i
-						if variadicAt >= 0 && pi > variadicAt {
-							pi = variadicAt
-						}
-						if pi >= len(sig.ParamTypes) || (i >= len(sig.ParamTypes) && variadicAt < 0) {
-							break
-						}
-						argType := resolveArgExprType(arg, sigs, varTypes, structFields)
-						expectedType := sig.ParamTypes[pi].Type
-						if variadicAt >= 0 && pi == variadicAt {
-							expectedType = strings.TrimPrefix(expectedType, "[]")
-						}
-						// 隱式泛型函式（`f = (a t, b t) ...`）的形參在 checker 階段
-						// 仍是未綁定的型別變數：t 會在 monomorphization 時由實參決定。
-						// 與下方「argType 仍含型別變數就跳過」對稱，此處也必須跳過，
-						// 否則 `assert.eq(1, 1, 'msg')` 被誤報
-						// `expected 't', got 'i64'`，泛型函式呼叫點根本到不了 codegen。
-						if mentionsTypeVar(expectedType) {
-							continue
-						}
-						// D1 必須放在 `argType == "" continue` 之前：resolveExprType
-						// 刻意不帶 funcTypes，呼叫結果當實參時回 ""，過去整條
-						// 3604icnf 因此失效（`p(q())` 把 ?T 當 T 用的盲點）。
-						// bareOptionArgType 只問單一 resolver，補上後與 std/builtin
-						// 方法實參同口徑。
-						if !underUnwrap && expectedType != "" && !ty.IsOptionRaw(expectedType) {
-							if optArg := bareOptionArgType(arg, sigs, varTypes, structFields, varTypes["self"], expectedType); optArg != "" {
-								results = append(results, ValidateResult{
-									TraceID: "3604icnf",
-									Line:    e.Token.Line,
-									Column:  e.Token.Column,
-									Message: i18n.T("3604icnf", "argument %d of '%s': passing a bare option value of type '%s' where '%s' is expected requires explicit unwrap (match on the value and call inside the `-> it` arm); implicit unwrap of option arguments is not allowed", i+1, ident.Value, optArg, expectedType),
-								})
-								continue
-							}
-						}
-						// A bare ok(...)/err(...) builds an option value, and a
-						// non-option parameter must reject it. argType is "" for
-						// constructors (they are in none of the inference tables),
-						// so the `argType == ""` continue below would swallow the
-						// whole check and `take(ok(1))` would hand the option over
-						// as a plain value -- codegen keeps the payload and drops
-						// the tag, with no diagnostic.
-						if plainScalarTarget(expectedType) {
-							if payload, isCtor := bareOptionCtorPayload(arg, varTypes, nil, ""); isCtor {
-								results = append(results, ValidateResult{
-									TraceID: "6fgg3htw",
-									Line:    e.Token.Line,
-									Column:  e.Token.Column,
-									Message: i18n.T("6fgg3htw", "argument %d of '%s': expected '%s', got '%s'", i+1, ident.Value, expectedType, "?"+payload),
-								})
-								continue
-							}
-						}
-						if expectedType == "" || argType == "" {
-							continue
-						}
-						// An argument whose resolved type STILL mentions a bare
-						// generic type variable (`t`, `?t`, `[]t`, `[n]t`) could
-						// not be specialized at check time. Slice-field generic std
-						// structs (`heap { data []t }`, `set { data []t }`) return
-						// `?t`/`[]t` from their methods, and the element type `t` is
-						// bound only by the factory argument during
-						// monomorphizeSliceStructs, which runs AFTER the checker. Per
-						// the "DO NOT INFER" rule we skip the mismatch rather than
-						// mis-report `expected '?i64', got '?t'`.
-						if mentionsTypeVar(argType) {
-							continue
-						}
-						// Phase-2 rule: a bare option argument (?T passed where T is
-						// expected) must be rejected. Implicit unwrap of option
-						// arguments is not allowed. Provably-non-option expressions
-						// (e.g. a constant like `10+20`, or an `it` binding inside a
-						// match arm) already resolve to the plain T type and never
-						// reach this branch, so they pass. Genuine ?T values (a ?i64
-						// variable, a ?i64-returning call, etc.) cannot be proven
-						// non-option at compile time and are rejected here, forcing
-						// the caller to unwrap explicitly (match on the value and call
-						// inside the `-> it` arm, or force-unwrap).
-						//
-						// Exemption: when the call is the RHS of a `?=` unwrap
-						// (underUnwrap == true, set by the desugared `__unwrap_N` let
-						// in the statement checker), the `?=` itself is the required
-						// explicit unwrap — the same exemption already granted to the
-						// bare-arithmetic-argument rule (f10x20nf) below. Inside a `?=`
-						// RHS, a ?T argument is auto-unwrapped and any none propagates
-						// upward, which is exactly `?=`'s purpose.
-						// Lowering-synthesized temporaries (`__cap_N`, `__unwrap_N`,
-						// `__opt_N`, `__match_subj_L_C`) are typed `?T`, but inside
-						// their own `ok` arm they denote the UNWRAPPED payload —
-						// the same convention as an arm's `it` binding, and the one
-						// codegen implements (the argument reaches the callee as a
-						// plain `T`; verified on `r0 = g(3, j - 1)`, whose desugared
-						// ok arm emits `call void @g(i64 %lv80, …)` and prints the
-						// correct value).
-						//
-						// The checker cannot track arm context for these temps, so the
-						// option test must be skipped for them — otherwise every
-						// desugared `x = f(a, b - 1)` (a call whose argument carries
-						// an option source) reports a spurious `fxxoptarg`. Exempting
-						// them cannot mask a user's mistake: a `__`-prefixed name
-						// cannot be written in Nolang source (`__x = …` and
-						// `print(__x)` both fail to parse).
-						if isLoweringTempArg(arg) {
-							continue
-						}
-						// 3604icnf 已統一提到上方（bareOptionArgType），這裡不再
-						// 重複判定 —— 否則同一個裸 option 實參會被報兩次。
-						if !isArgTypeCompatible(expectedType, argType, arg) {
-							// resolveArgExprType 讓「實參是呼叫」也能解析出型別，
-							// 於是 `?byte` 傳給 i64 參數這類既有寫法第一次被看見
-							// （std 有 13 處 `.byte(i)` 直接當整數用）。這不是佈局
-							// 問題：codegen 對「?T → T（含整數拓寬、模組前綴）」
-							// 會自動取 payload，與 3604icnf 的隱式拆包禁令（同型
-							// `?T` → `T`）分屬兩條規則。維持原本的沉默，避免把
-							// 既有 5 個 std 模組打成編譯錯誤。
-							if ty.IsOptionRaw(argType) &&
-								isArgTypeCompatible(expectedType, ty.StripOptionRaw(argType), arg) {
-								continue
-							}
-							// 「模組名當值」是獨立的一類：resolveArgExprType 對
-							// 裸標識符命中 std/use 模組短名時回哨兵 "module"。
-							// 最常見成因是多目標 assignment（`ws, _ = f()`）沒向
-							// varTypes 登記目標型別，於是同名局部被當成模組命名空間。
-							// 沿用 6fgg3htw 的 'got module' 對用戶毫無幫助；改發
-							// 專用診斷，明確點出撞名並給出改法（改名或標註型別）。
-							// 仍舊拒絕（模組命名空間不可當值），只是文案更友好。
-							if argType == "module" {
-								modName := ""
-								if id, ok := ungroupExpr(arg).(*parser.Identifier); ok {
-									modName = id.Value
-								}
-								if modName == "" {
-									modName = ident.Value
-								}
-								results = append(results, ValidateResult{
-									TraceID: "mdlargsh",
-									Line:    e.Token.Line,
-									Column:  e.Token.Column,
-									Message: i18n.T("mdlargsh", "argument %d of '%s': '%s' is the name of a module, not a value; rename the local variable so it does not collide with the module name, or declare it with an explicit type (e.g. '%s %s = ...')", i+1, ident.Value, modName, modName, expectedType),
-									Fixes: []parser.DiagnosticFix{{
-										Description: fmt.Sprintf("rename '%s' to a name that is not a std module short name (e.g. '%s2'), or declare it with an explicit type", modName, modName),
-									}},
-								})
-								continue
-							}
-							results = append(results, ValidateResult{
-								TraceID: "6fgg3htw",
-								Line:    e.Token.Line,
-								Column:  e.Token.Column,
-								Message: i18n.T("6fgg3htw", "argument %d of '%s': expected '%s', got '%s'", i+1, ident.Value, expectedType, argType),
-							})
-						}
-					}
-				}
-				// Phase-2 rule: an option-returning function called with a bare
-				// arithmetic argument must be explicitly unwrapped with `?=`.
-				// A bare arithmetic expression (e.g. `10+20`) is option-bearing in
-				// nolang (overflow can be raised), so passing it directly to a
-				// function that returns an option (?T) without `?=` is rejected to
-				// force the caller to acknowledge the option. The call is exempt
-				// when it is the RHS of a `?=` unwrap (underUnwrap == true, set by
-				// the desugared `__unwrap_N` let in the statement checker).
-				if !underUnwrap && funcSigReturnsOption(sig) {
-					for _, arg := range e.Arguments {
-						if isArithmeticExpr(arg) {
-							results = append(results, ValidateResult{
-								TraceID: "f10x20nf",
-								Line:    e.Token.Line,
-								Column:  e.Token.Column,
-								Message: i18n.T("f10x20nf", "call to option-returning function '%s' with a bare arithmetic argument requires explicit unwrap: use 'x ?= %s(...)' to unwrap the argument first, or unwrap the result (e.g. 'y ?= %s(...)')", ident.Value, ident.Value, ident.Value),
-							})
-							break
-						}
-					}
-				}
+				results = append(results, checkCallArgsWithSig(e, sig, ident.Value, sigs, varTypes, structFields, underUnwrap, view)...)
 			}
 		} else if dot, ok := e.Function.(*parser.DotExpression); ok {
 			// `recv.method(args)`: the callee is a DotExpression, which the
@@ -3094,9 +3421,23 @@ func checkCallArgsInExpr(expr parser.Expression, sigs map[string]*funcSig, varTy
 			// completely unchecked. The std signature tables now carry
 			// parameter types, so they can be checked here.
 			results = append(results, checkStdMethodCallArgs(e, dot, varTypes, structFields, sigs, varTypes["self"], underUnwrap)...)
+			// 模組限定呼叫（mod.fn / pkg.mod.fn）此前不在 ident 分支，也不在
+			// std 方法表裡，實參整條漏檢。sigs 對整模組導入已按 `mod.fn`
+			// 登記完整形參（funcSigFromDef），此处補上同一套校驗。
+			// 只在 std 方法表未命中、且根標識符不是局部變數時查，避免與
+			// std 方法校驗重複或把變數方法誤當模組函式。
+			recvType := resolveExprType(dot.Receiver, varTypes, structFields)
+			if stdParams, _, _ := stdMethodParamTypes(recvType, dot.Property); len(stdParams) == 0 {
+				if path, root, ok := dottedCallName(dot); ok {
+					if _, isVar := varTypes[root]; !isVar {
+						if sig, ok := sigs[path]; ok {
+							results = append(results, checkCallArgsWithSig(e, sig, path, sigs, varTypes, structFields, underUnwrap, view)...)
+						}
+					}
+				}
+			}
 			// Compile-time privacy enforcement for underscore-prefixed str/txt
 			// builtin field accessors (see checkPrivateBuiltinMethodCall).
-			recvType := resolveExprType(dot.Receiver, varTypes, structFields)
 			results = append(results, checkPrivateBuiltinMethodCall(e, dot, recvType, validationCurModule)...)
 			// ... and for underscore-prefixed std symbols owned by a DIFFERENT
 			// module (see checkPrivateStdCall): `_` in std means module-internal,
@@ -3926,4 +4267,87 @@ func checkerMapTypeToHashmapName(mapType string) string {
 		return ""
 	}
 	return "hashmap-" + keyType + "-" + parser.SanitizeLLVMTypeName(st.Elem.Raw())
+}
+
+// checkRetainsArgs enforces the P2 extern lifetime contract: a parameter
+// declared `#{c, retains='p'}` is kept by C after the call returns, so the
+// argument must be module-level persistent storage (a global, static literal,
+// or nil), not a frame-local value that dies with the caller.
+func checkRetainsArgs(e *parser.CallExpression, sig *funcSig, calleeName string) []ValidateResult {
+	var results []ValidateResult
+	for _, name := range sig.Retains {
+		idx := -1
+		for i, p := range sig.ParamTypes {
+			if p.Name == name {
+				idx = i
+				break
+			}
+		}
+		if idx < 0 || idx >= len(e.Arguments) {
+			continue
+		}
+		arg := e.Arguments[idx]
+		if isPersistentRetainArg(arg) {
+			continue
+		}
+		results = append(results, ValidateResult{
+			TraceID: "ipi61fjj",
+			Line:    arg.Pos().Line,
+			Column:  arg.Pos().Column,
+			Message: i18n.T("ipi61fjj", "argument %d of '%s' is retained by C (retains='%s'); pass a module-level persistent buffer, a static literal, or nil — a local value would dangle after the call",
+				idx+1, calleeName, name),
+		})
+	}
+	return results
+}
+
+// isPersistentRetainArg reports whether expr names storage that outlives the
+// calling frame. Casts and address-of are transparent: `GLOBAL as *byte` and
+// `&GLOBAL` name the same persistent buffer.
+func isPersistentRetainArg(expr parser.Expression) bool {
+	switch x := expr.(type) {
+	case *parser.CastExpression:
+		return isPersistentRetainArg(x.Expr)
+	case *parser.PrefixExpression:
+		if x.Operator == "&" {
+			return isPersistentRetainArg(x.Right)
+		}
+	case *parser.StringLiteral, *parser.NilLiteral:
+		return true
+	case *parser.Identifier:
+		if x.Value == "nil" {
+			return true
+		}
+		return validationGlobals != nil && validationGlobals[x.Value]
+	case *parser.DotExpression:
+		return validationGlobals != nil && validationGlobals[x.Property]
+	}
+	return false
+}
+
+// collectGlobalNames returns the top-level variable and function names of a
+// program: module-level storage and static code addresses that outlive every
+// function frame.
+func collectGlobalNames(program *parser.Program) map[string]bool {
+	out := map[string]bool{}
+	if program == nil {
+		return out
+	}
+	for _, stmt := range program.Statements {
+		switch s := stmt.(type) {
+		case *parser.LetStatement:
+			if s.Name != nil {
+				out[s.Name.Value] = true
+			}
+		case *parser.FunctionDefinition:
+			out[s.Name] = true
+		case *parser.MultiAssignStatement:
+			for _, t := range s.Targets {
+				if id, ok := t.(*parser.Identifier); ok {
+					out[id.Value] = true
+				}
+			}
+		}
+	}
+	return out
 }

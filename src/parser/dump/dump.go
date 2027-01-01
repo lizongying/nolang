@@ -751,6 +751,20 @@ func (d *dumper) node(node parser.Node, depth int) {
 			}
 		}
 
+	case *parser.CFuncType:
+		fmt.Fprintf(&d.buf, "%sCFuncType{%s}\n", indent(depth),
+			fields(kvb("signal-safe", n.SignalSafe), kvc("params", len(n.Params)), kvc("results", len(n.Results))))
+		for _, p := range n.Params {
+			if p != nil {
+				d.node(p, depth+1)
+			}
+		}
+		for _, p := range n.Results {
+			if p != nil {
+				d.node(p, depth+1)
+			}
+		}
+
 	case *parser.UnionType:
 		fmt.Fprintf(&d.buf, "%sUnionType{%s}\n", indent(depth),
 			fields(kvc("types", len(n.Types))))

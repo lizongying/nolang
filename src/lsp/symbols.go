@@ -1,5 +1,7 @@
 package lsp
 
+import "fmt"
+
 const (
 	SymbolKindFile          = 1
 	SymbolKindModule        = 2
@@ -48,6 +50,28 @@ func (sp *SymbolProvider) GetSymbols() []DocumentSymbol {
 	}
 
 	entries := sp.index.GetAllSymbols()
+
+	// The index also carries every standard-library symbol (injected for
+	// hover / go-to-definition), so filter to locations inside this document
+	// and drop duplicates (an alias can live in both symbols and functions).
+	docURI := ""
+	if sp.doc != nil {
+		docURI = sp.doc.Item.URI
+	}
+	seen := make(map[string]bool, len(entries))
+	filtered := make([]*IndexEntry, 0, len(entries))
+	for _, e := range entries {
+		if e == nil || e.Location.URI != docURI {
+			continue
+		}
+		key := fmt.Sprintf("%s|%d|%d|%s", e.Name, e.Location.Range.Start.Line, e.Location.Range.Start.Character, e.Scope)
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		filtered = append(filtered, e)
+	}
+	entries = filtered
 
 	// Two-pass approach:
 	// Pass 1: register all top-level (scope=="") entries

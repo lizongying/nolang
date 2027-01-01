@@ -1,3 +1,5 @@
+#{native}
+
 ; merged category 'option' -- 2 source files
 ; sources: opt-container-len.no, view-basic.no
 ; originals recoverable from git HEAD (ed7b5236)

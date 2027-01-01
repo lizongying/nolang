@@ -1,3 +1,5 @@
+#{native}
+
 ; view-optional — 可選 view（`?&T`）
 ;
 ; `?&T` = 可能有、也可能沒有的借用；nil 分支不指向任何東西，

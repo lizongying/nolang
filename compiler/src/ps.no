@@ -4559,7 +4559,7 @@ ps-co-signed-base = (t ast, p psst, e i64) (r str) {
 ps-co-index-elem = (t ast, p psst, idx i64) (r str) {
     r = ''
     idx <= 0 -> return
-    raw = ps-lower.ps-co-index-base-raw(t, p, idx)
+    raw str = ps-lower.ps-co-index-base-raw(t, p, idx)
     raw == '' -> {
         d = ast.nd-at(t, idx)
         left = ast.kid-at(t, d.kid0)
@@ -4683,6 +4683,10 @@ ps-co-emit = (t ast, p psst, ce i64, pre []i64) (r i64) {
     }
 
     ; __co_N = <left>
+    ; （s202b 撤销：Go 权威 emit 刻意不挂显式 Type 节点——「nil 臂赋裸 T，挂 ?T 会
+    ;   触发 checker 1mf3x79l；型别信息走 FuncVarTypes」。宿主 Resolver 从 RHS 自然
+    ;   推导 ?T；noc 侧对应缺口在 h2m ty-of（裸 str 接收者 trim/slice 族无条目），
+    ;   已于 h2m s202c 对齐 Resolver 口径（回 TY-OPT），此处不动 AST 形态。）
     pre.push(ps-lower.ps-d9-let(t, subj-name, 0, lf, 1, 0, 0, ''))
     subj-id = ps-env.ps-mk-ident(t, subj-name)
     out-id = ps-env.ps-mk-ident(t, out-name)
@@ -4964,7 +4968,7 @@ ps-pr-expand-one = (t ast, p psst, pr i64, g i64, k i64, pids-name str, drops []
             r.push(ps-lower.ps-pr-mark-expr(t, es))
         }
         et != 'ipc.ep' -> {
-            fs = ps-lower.ps-pr-struct-ep-fields(p, et)
+            fs []str = ps-lower.ps-pr-struct-ep-fields(p, et)
             f = 0
             (f < fs.len()) {
                 base = ''
@@ -6330,7 +6334,7 @@ ps-parse-bare-match = (t ast, p psst) (res i64) {
         #{overflow=wrap}
         i = n - 1
         (i >= 0 && bail == 0) {
-            w = ix.at-i(wild-a, i) ?? 0
+            w = ix.at-i(wild-a, i)
 
             b = body-a[i] ?? 0
             hdw = 0
@@ -8432,7 +8436,7 @@ tk0.lit != 'ok' && tk0.lit != 'err' && tk0.lit != 'nil' && ps-base.ps-enum-row(p
     #{overflow=wrap}
     i = blk-a.len() - 1
     (i >= 0) {
-        w = ix.at-i(wild-a, i) ?? 0
+        w = ix.at-i(wild-a, i)
 
         b = blk-a[i] ?? 0
         hd3 = 0

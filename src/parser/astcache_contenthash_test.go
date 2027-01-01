@@ -67,23 +67,25 @@ func TestASTCacheInvalidatesByContentHash(t *testing.T) {
 		t.Fatal("same source HIT a blob produced under a different salt")
 	}
 
-	// Same source and salt under a bumped parse version ⇒ MISS. ASTVersion is
-	// the escape hatch when parse OUTPUT changes without a source change.
-	keyVersion2 := cacheKey(srcV1, salt, ASTVersion+".bumped")
-	if keyVersion2 == keyV1 {
-		t.Fatal("changing the AST version did not change the cache key")
+	// Same source and salt under a different whole-source signature ⇒ MISS.
+	// SrcSigKey is the invalidation mechanism: any participating-source change
+	// (parser lowering/gob shape, std content) moves it without touching the
+	// parsed file.
+	keySrc2 := cacheKey(srcV1, salt, SrcSigKey+"-bumped")
+	if keySrc2 == keyV1 {
+		t.Fatal("changing the whole-source signature did not change the cache key")
 	}
-	cache.Put(keyVersion2, parse(srcV1))
-	if _, ok := cache.Get(keyVersion2, SemRebuildConfig{}); !ok {
-		t.Fatal("entry stored under the bumped version must be readable")
+	cache.Put(keySrc2, parse(srcV1))
+	if _, ok := cache.Get(keySrc2, SemRebuildConfig{}); !ok {
+		t.Fatal("entry stored under the bumped source signature must be readable")
 	}
 	if _, ok := cache.Get(keyV1, SemRebuildConfig{}); !ok {
-		t.Fatal("the old-version entry must remain readable on its own key")
+		t.Fatal("the old-signature entry must remain readable on its own key")
 	}
 
 	// Anti-vacuity: a key derived from a different content must never alias the
 	// first blob even after both have been written.
-	if keyV2 == keySalt2 || keyV2 == keyVersion2 || keySalt2 == keyVersion2 {
+	if keyV2 == keySalt2 || keyV2 == keySrc2 || keySalt2 == keySrc2 {
 		t.Fatal("two independent key axes collapsed to the same key; the misses above would be vacuous")
 	}
 }

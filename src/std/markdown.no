@@ -634,10 +634,10 @@ markdown.inline = (s str) (out str) {
             next-word = false
 
             #{overflow=wrap}
-            i > 0 -> prev-word = markdown.is-word-byte(s.byte(i - 1))
+            i > 0 -> prev-word = markdown.is-word-byte(s.byte(i - 1) ?? 0)
 
             #{overflow=wrap}
-            i + 1 < n -> next-word = markdown.is-word-byte(s.byte(i + 1))
+            i + 1 < n -> next-word = markdown.is-word-byte(s.byte(i + 1) ?? 0)
             c == 95 && prev-word && next-word -> {
                 result = result - '_'
 

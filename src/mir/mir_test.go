@@ -322,7 +322,9 @@ main-fn()
 }
 
 func TestLowerHIRPointerCastFFIArgument(t *testing.T) {
-	src := `pollfd {
+	src := `#{native}
+
+pollfd {
     fd i32
     events i16
     revents i16

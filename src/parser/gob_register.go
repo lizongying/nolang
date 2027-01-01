@@ -81,6 +81,7 @@ var gobNodeTypes = []any{
 	&MapType{},
 	&ChanType{},
 	&FunctionType{},
+	&CFuncType{},
 	&NullableType{},
 	&PointerType{},
 	&ViewType{},

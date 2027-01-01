@@ -294,7 +294,7 @@ func TestAnnotationWithValueIsNotABareKey(t *testing.T) {
 }
 
 func TestCastStoresTargetTypeAsString(t *testing.T) {
-	p := lowerSrc(t, "p = nil\nq = p as *byte\n")
+	p := lowerSrc(t, "#{native}\n\np = nil\nq = p as *byte\n")
 	letID, _ := topNode(t, p, 1, hir.KLet)
 	cast := p.Node(p.Node(letID).First)
 	if cast == nil || cast.Kind != hir.KCast {
@@ -327,7 +327,7 @@ func TestMapLiteralPairsKeepKeyThenValue(t *testing.T) {
 }
 
 func TestExternLayout(t *testing.T) {
-	p := lowerSrc(t, "#{c}\nputs = (s *byte) (r i32)\n")
+	p := lowerSrc(t, "#{native}\n\n#{c}\nputs = (s *byte) (r i32)\n")
 	id, n := topNode(t, p, 0, hir.KExtern)
 	if got := p.Str(n.S); got != "puts" {
 		t.Errorf("name = %q, want puts", got)

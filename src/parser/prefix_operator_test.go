@@ -15,7 +15,8 @@ import (
 // it on the next pass, breaking idempotence.
 //
 // The table covers every token in isBinaryOp except SUB (which has its own
-// unary case), so the whole operator family stays rejected.
+// unary case) and AND (which is now a native-module address-of prefix), so the
+// whole operator family stays rejected.
 func TestPrefixBinaryOperatorRejected(t *testing.T) {
 	for _, tc := range []struct {
 		src string
@@ -25,7 +26,6 @@ func TestPrefixBinaryOperatorRejected(t *testing.T) {
 		{"+1\n", "+"},
 		{"*1\n", "*"},
 		{"/1\n", "/"},
-		{"&1\n", "&"},
 		{"|1\n", "|"},
 		{"^1\n", "^"},
 		{"<<1\n", "<<"},

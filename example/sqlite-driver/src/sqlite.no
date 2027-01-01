@@ -1,3 +1,5 @@
+#{native}
+
 ; FFI sqlite3_open：開啟（或建立）資料庫檔案，取得連線控制代碼
 ; filename: 資料庫路徑；填入 :memory: 則為記憶體資料庫
 ; db: 輸出參數（**byte）：成功時寫入 sqlite3* 控制代碼

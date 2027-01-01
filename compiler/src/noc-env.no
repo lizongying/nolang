@@ -245,7 +245,7 @@ read-config = (lines []str) {
 ; [noc-env.write-config](#noc-env.write-config)
 write-config = (lines []str) (ok bool) {
     ok = false
-    path = noc-env.config-path()
+    path str = noc-env.config-path()
     pos = path.rindex('/')
     pos > 0 -> {
         dir = nofmt.bslice(path, 0, pos)

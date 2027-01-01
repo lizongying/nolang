@@ -2077,6 +2077,12 @@ func (t *Transpiler) checkImportedModuleHardErrors(prog *parser.Program, modFile
 	for _, e := range checker.ValidateTypesTHIR(prog, view) {
 		t.appendImportDiagnostic(e, modFile)
 	}
+	// 模組內的函式呼叫實參（型別/個數，含 #{c} extern 與跨模組 mod.fn）：
+	// ValidateFuncArgs 只在模組合併前對入口程式執行，模組函數體看不到；
+	// 注入本次編譯已解析的用戶模組簽名與 struct 欄位後，對獨立 AST 做全量校驗。
+	for _, e := range checker.ValidateFuncArgsWithImports(prog, "", view, t.importedFuncSigs, t.importedStructFields) {
+		t.appendImportDiagnostic(e, modFile)
+	}
 	// `_ = <bare local>` 是 no-op，語法已移除：導入模組同樣是硬錯誤。
 	for _, e := range checker.ValidateBlankVarDiscard(prog) {
 		t.appendImportDiagnostic(e, modFile)

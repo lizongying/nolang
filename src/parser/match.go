@@ -918,7 +918,8 @@ func (p *Parser) isRangePatternStart() bool {
 // docs/design/nolang-parser-lowering-invariants.md §15（含最小復現）。
 //
 // 導出後 gob 不再忽略這些欄位（先前 `valueCtx` 未導出正是靠這一點讓舊 blob 仍可
-// 解碼），因此本次改動**必須 bump parser.ASTVersion**（見 astdiskcache.go 的政策）。
+// 解碼），因此該次改動需要失效全部舊快取——昔日靠 bump parser.ASTVersion，
+// 該紀律已退役（SrcSigKey 全源碼哈希自動失效，見 astdiskcache.go 的政策）。
 type MatchArm struct {
 	Condition           Expression
 	IsWildcard          bool

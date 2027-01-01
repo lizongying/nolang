@@ -628,50 +628,6 @@ Elements are stringified by calling each one's own .to-str() (see number.no for 
   'arr.to-vec': '[n]t.to-vec: an array method that converts to a []t vec'
   'arrords.asc': '[n]ord.asc: sorts ascending in place (max-heap sort)'
   'arrords.desc': '[n]ord.desc: sorts descending in place (min-heap sort)'
-  'async': `
-async — coroutines / async tasks and cancellation primitives (D10)
-
-⚠️ Deprecated (hand-written primitives): run / awy / cancel / cancelled are deprecated,
-do not hand-write them in application code. Manually managing task handles is unsafe (not awaiting leaks the argument buffer,
-awaiting a copied handle twice crashes), and cooperative cancellation cannot forcibly interrupt long blocking calls;
-use "coroutine groups" instead (a bare block { ... } in statement position). This file is kept for low-level reference only.
-
-nolang provides a cooperative, single-threaded, stackless async coroutine model:
-- `awy f-async(args)`  synchronously waits for an -async function to finish (may suspend the current task within a coroutine).
-- `run f-async(args)`  starts an -async function as a background task, immediately returning an opaque
-task handle (underlying i8*), without blocking the current coroutine.
-- `awy h`              waits for background task h to finish and returns its result.
-
-The real "cancellation" primitives (previously missing) are as follows:
-- `cancel(h)`        cancels task h: sets the %task.cancelled flag.
-When the event loop schedules h, async_wrapper checks the flag at entry,
-and if set, skips the target function and marks done=true (graceful abort),
-so the waiter (awy h) can return immediately.
-- `cancelled()`      cooperative self-cancellation check: returns whether the currently executing task has been cancelled.
-Async functions (e.g. Agent Loop) should call it at the start of every step,
-and return early if it returns true, thereby "exiting promptly after external cancellation".
-
-note (limits of cooperative cancellation):
-Long blocking calls (e.g. a single LLM network request) cannot be forcibly interrupted. After cancel sets the flag,
-the task actually stops only at the "next cooperative checkpoint" (a cancelled() call, or the event loop's next scheduling).
-Cancellation is therefore "prompt" rather than "instantaneous" - an inherent property of the cooperative scheduling model.
-
-usage example:
-// start a background task and cancel it later
-h = run worker-async(...)
-...
-cancel(h)        ; request cancellation
-r = awy h              ; wait (returns immediately if cancelled, r is the zero value)
-
-// cooperative check inside an async function
-worker-async = (n i64) (r i64) {
-loop i in 0..n {
-if cancelled() { return 0 }   ; exit early if cancelled
-r = r + step(i)
-}
-r
-}
-`
   'async.cancel': `
 ⚠️ deprecated: a hand-rolled cancel is deprecated; use a coroutine group (a bare block { ... }) instead.
 cancel: cancels a background task started by run()

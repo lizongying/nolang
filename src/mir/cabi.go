@@ -27,6 +27,7 @@ import (
 	"strings"
 
 	"github.com/lizongying/nolang/hir"
+	"github.com/lizongying/nolang/ty"
 )
 
 // CABIAnnotationKey is the annotation key that marks an exported function.
@@ -87,6 +88,87 @@ func cabiTypeOf(lt string, owned bool) (cabiType, bool) {
 	// i128, %str-long, %vec, %option, %txt, pointers, structs, fixed arrays:
 	// all outside v1's scalar-only contract.
 	return cabiType{}, false
+}
+
+// cFuncSigOf splits an internal C callback type spelling (`c-fn:fn(...)()` or
+// `c-fn!:fn(...)()` for signal-safe) into the ty.Parse-able function signature
+// and the signal-safe flag.
+func cFuncSigOf(raw string) (string, bool, bool) {
+	if strings.HasPrefix(raw, "c-fn!:") {
+		return strings.TrimPrefix(raw, "c-fn!:"), true, true
+	}
+	if strings.HasPrefix(raw, "c-fn:") {
+		return strings.TrimPrefix(raw, "c-fn:"), false, true
+	}
+	return "", false, false
+}
+
+// ffiType is one C ABI type crossing a `#{c}` extern declaration. Norm is the
+// key emitExternCall switches on; LLVM is the C-side type in the `declare`.
+// This is the SINGLE source of truth for FFI marshalling — an unrecognised
+// spelling must be a hard error rather than silently degrading to i64, which
+// used to corrupt declarations such as `float` or a struct pointer.
+type ffiType struct {
+	Norm string
+	LLVM string
+}
+
+// ffiTypeInfo resolves a raw Nolang FFI type spelling into its C ABI shape.
+// Pointer depth (1..3) maps to ptr/pptr/ppptr; anything else not listed here
+// is rejected. Callers pass the raw Type.Raw from a `#{c}` extern parameter or
+// result, not a lowered LLVM type string.
+func ffiTypeInfo(raw string) (ffiType, bool) {
+	if _, _, ok := cFuncSigOf(raw); ok {
+		// A C function pointer occupies one pointer-sized integer argument
+		// register on every supported target. Encoding it as i64 in extern
+		// declarations lets us reuse prelude declarations such as
+		// `declare i64 @signal(i32, i64)` without an LLVM signature clash.
+		// The thunk address is materialised with a ptrtoint constant expr.
+		return ffiType{Norm: raw, LLVM: "i64"}, true
+	}
+	switch raw {
+	// Normalized pointer spellings produced by this very function (see the
+	// depth switch below) must round-trip: ty.Parse("ptr") is NOT a Ptr kind
+	// (the long spelling requires "ptr T"), so without these cases a second
+	// pass through ffiTypeInfo (e.g. mirFFITypeToLLVM(retRaw) after retRaw
+	// was normalized to "ptr") answers false and falls back to i64, emitting
+	// `ptrtoint i64 %call` on a pointer-typed call result.
+	case "ptr":
+		return ffiType{Norm: "ptr", LLVM: "i8*"}, true
+	case "pptr":
+		return ffiType{Norm: "pptr", LLVM: "i8**"}, true
+	case "ppptr":
+		return ffiType{Norm: "ppptr", LLVM: "i8***"}, true
+	case "i64", "u64":
+		return ffiType{Norm: "i64", LLVM: "i64"}, true
+	case "i32", "u32", "char":
+		return ffiType{Norm: "i32", LLVM: "i32"}, true
+	case "i16", "u16":
+		return ffiType{Norm: "i16", LLVM: "i16"}, true
+	case "i8", "u8", "byte":
+		return ffiType{Norm: "i8", LLVM: "i8"}, true
+	case "bool":
+		return ffiType{Norm: "bool", LLVM: "i32"}, true
+	case "f32":
+		return ffiType{Norm: "f32", LLVM: "float"}, true
+	case "f64":
+		return ffiType{Norm: "f64", LLVM: "double"}, true
+	case "str":
+		return ffiType{Norm: "str", LLVM: "i8*"}, true
+	}
+	depth := 0
+	for cur := ty.Parse(raw); cur != nil && cur.Kind == ty.Ptr && depth < 8; cur = cur.Elem {
+		depth++
+	}
+	switch depth {
+	case 1:
+		return ffiType{Norm: "ptr", LLVM: "i8*"}, true
+	case 2:
+		return ffiType{Norm: "pptr", LLVM: "i8**"}, true
+	case 3:
+		return ffiType{Norm: "ppptr", LLVM: "i8***"}, true
+	}
+	return ffiType{}, false
 }
 
 // cabiArg is one argument of the INTERNAL call, in f.Params order. Keeping the

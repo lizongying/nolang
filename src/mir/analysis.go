@@ -11,7 +11,7 @@ import (
 // are the systematic detectors for the "lots of memory problems" the user is
 // seeing: use-after-move, missing/duplicate drop, borrow escape.
 type Diagnostic struct {
-	Kind  string // "use-after-move" | "missing-drop" | "duplicate-drop" | "borrow-escape" | "unsupported"
+	Kind  string // "use-after-move" | "missing-drop" | "duplicate-drop" | "borrow-escape" | "raw-ptr-use-after-drop" | "unsupported"
 	Func  string
 	Block BlockID
 	Inst  InstID
@@ -432,6 +432,301 @@ func isLiveSliceView(inst *Inst) bool {
 	return inst != nil && inst.Op == OpSliceOp && inst.Int&SliceFlagView != 0
 }
 
+// checkRawPtrUseAfterDrop enforces the invariant that insertDrops must keep
+// when a raw `*T` pointer aliases an owned heap buffer: no OpDrop of the owner
+// may precede a non-drop use of any pointer in rawPtrSrc, on any CFG path.
+//
+// It runs a small may-drop fixpoint over the FINAL instruction stream (after
+// all drops are placed), independent of defUse: a block kills an owner from the
+// incoming set when the block (re)defines it, and an OpDrop adds the owner to
+// the outgoing set. Reporting is done in a second pass over the converged sets,
+// so a single misplaced drop is reported exactly once.
+func (m *Module) checkRawPtrUseAfterDrop(f *Function, rep *Report) {
+	if len(m.rawPtrSrc) == 0 {
+		return
+	}
+	isParam := map[ValueID]bool{}
+	for _, p := range f.Params {
+		isParam[p] = true
+	}
+	for _, p := range f.ResultParams {
+		isParam[p] = true
+	}
+	in := map[BlockID]map[ValueID]bool{}
+	out := map[BlockID]map[ValueID]bool{}
+	for _, b := range f.Blocks {
+		in[b] = map[ValueID]bool{}
+		out[b] = map[ValueID]bool{}
+	}
+	changed := true
+	for changed {
+		changed = false
+		for _, b := range f.Blocks {
+			blk := m.Block(b)
+			if blk == nil {
+				continue
+			}
+			cur := map[ValueID]bool{}
+			for _, p := range blk.Preds {
+				for v := range out[p] {
+					cur[v] = true
+				}
+			}
+			for _, iid := range blk.Insts {
+				inst := m.Inst(iid)
+				if inst != nil && inst.Dst > NoVal {
+					delete(cur, inst.Dst)
+				}
+			}
+			if !sameSet(cur, in[b]) {
+				in[b] = cur
+				changed = true
+			}
+			exit := map[ValueID]bool{}
+			for v := range cur {
+				exit[v] = true
+			}
+			for _, iid := range blk.Insts {
+				inst := m.Inst(iid)
+				if inst == nil || inst.Op != OpDrop {
+					continue
+				}
+				for _, a := range inst.Args {
+					if a > NoVal && !isParam[a] {
+						exit[a] = true
+					}
+				}
+			}
+			if !sameSet(exit, out[b]) {
+				out[b] = exit
+				changed = true
+			}
+		}
+	}
+	for _, b := range f.Blocks {
+		blk := m.Block(b)
+		if blk == nil {
+			continue
+		}
+		dropped := map[ValueID]bool{}
+		for v := range in[b] {
+			dropped[v] = true
+		}
+		for _, iid := range blk.Insts {
+			inst := m.Inst(iid)
+			if inst == nil {
+				continue
+			}
+			if inst.Op == OpDrop {
+				for _, a := range inst.Args {
+					if a > NoVal && !isParam[a] {
+						dropped[a] = true
+					}
+				}
+				continue
+			}
+			for _, a := range inst.Args {
+				owner, ok := m.rawPtrSrc[a]
+				if !ok || owner <= NoVal || isParam[owner] || !dropped[owner] {
+					continue
+				}
+				rep.Diagnostics = append(rep.Diagnostics, Diagnostic{
+					Kind:  "raw-ptr-use-after-drop",
+					Func:  f.Name,
+					Block: b,
+					Inst:  iid,
+					Msg: fmt.Sprintf("raw pointer %d is used after its owner %d was dropped",
+						a, owner),
+				})
+			}
+		}
+	}
+}
+
+// checkRawPtrClobberEscape closes the two bypasses of the P0 owner pin:
+//
+//  1. ESCAPE. A raw `*T` derived from an owned heap buffer is an untyped i64
+//     handed to C. If that pointer escapes the frame (returned, stored into a
+//     result/out parameter or an escaping container), C may keep it after the
+//     owner's drop — the P0 pin only lasts until the frame ends.
+//  2. CLOBBER. Even while the pointer stays in the frame, reassigning the owner
+//     (`a = [...]`), passing it to a call that may grow/reallocate it, or
+//     storing over its slot replaces the heap buffer that the raw pointer
+//     addresses. Writing inside a loop is additionally unsafe: a clobber on the
+//     next iteration invalidates a pointer derived on this one.
+//
+// Grayscale rollout: NOLANG_MIR_RAW_PTR_GUARD=1 prints report-only diagnostics
+// to stderr; NOLANG_MIR_RAW_PTR_GUARD_GATE=1 turns them into hard build errors.
+func (m *Module) checkRawPtrClobberEscape(f *Function, rep *Report, hard bool) {
+	if len(m.rawPtrSrc) == 0 {
+		return
+	}
+	ord := map[InstID]int{}
+	n := 0
+	clobbers := map[ValueID][]int{}
+	derivation := map[ValueID]int{}
+	escaped := m.frameEscapingValues(f)
+	inLoop := m.loopHeaders(f)
+	// Collect program-order positions and owner clobber sites from the final
+	// instruction stream (after insertDrops). OpDrop is deliberately excluded:
+	// checkRawPtrUseAfterDrop already owns that invariant.
+	for _, bid := range f.Blocks {
+		blk := m.Block(bid)
+		if blk == nil {
+			continue
+		}
+		for _, iid := range blk.Insts {
+			inst := m.Inst(iid)
+			if inst == nil {
+				continue
+			}
+			at := n
+			ord[iid] = at
+			n++
+			if inst.BorrowSrc > NoVal && inst.Dst > NoVal {
+				derivation[inst.Dst] = at
+			}
+			switch inst.Op {
+			case OpMove:
+				if d := moveDst(inst); d > NoVal {
+					clobbers[d] = append(clobbers[d], at)
+				}
+			case OpStore:
+				// `store slot, value` replaces the slot's contents (Args[0]),
+				// not the value being stored.
+				if len(inst.Args) > 0 && inst.Args[0] > NoVal {
+					clobbers[inst.Args[0]] = append(clobbers[inst.Args[0]], at)
+				}
+			case OpCall, OpCallExtern, OpCallFFI:
+				// A callee handed the container may grow or reallocate it.
+				// Pure container queries (`len`, `cap`) only read the header.
+				if inst.Sym == "len" || inst.Sym == "cap" {
+					continue
+				}
+				for _, a := range inst.Args {
+					if a > NoVal {
+						clobbers[a] = append(clobbers[a], at)
+					}
+				}
+			}
+		}
+	}
+	emit := func(kind string, bid BlockID, iid InstID, msg string) {
+		if hard {
+			rep.Diagnostics = append(rep.Diagnostics, Diagnostic{
+				Kind: kind, Func: f.Name, Block: bid, Inst: iid, Msg: msg,
+			})
+		} else {
+			fmt.Fprintf(os.Stderr,
+				"raw-ptr-guard-probe: [%s] %s block=%d inst=%d %s (report-only)\n",
+				kind, f.Name, bid, iid, msg)
+		}
+	}
+	for _, bid := range f.Blocks {
+		blk := m.Block(bid)
+		if blk == nil {
+			continue
+		}
+		for _, iid := range blk.Insts {
+			inst := m.Inst(iid)
+			if inst == nil {
+				continue
+			}
+			for _, a := range inst.Args {
+				owner, ok := m.rawPtrSrc[a]
+				if !ok || owner <= NoVal {
+					continue
+				}
+				if escaped[a] {
+					emit("raw-ptr-escape", bid, iid, fmt.Sprintf(
+						"raw pointer %d derived from owned value %d escapes the function; "+
+							"C may retain it past the owner's drop", a, owner))
+					continue
+				}
+				// Only OpCall/... uses of the raw pointer matter for clobber:
+				// value-preserving copies (OpMove/OpCast/OpPhi) keep the same
+				// buffer, and their own uses are checked in their own block.
+				if inst.Op != OpCall && inst.Op != OpCallExtern && inst.Op != OpCallFFI {
+					continue
+				}
+				at := ord[iid]
+				from := derivation[a]
+				safe := true
+				for _, c := range clobbers[owner] {
+					if c > from && c < at {
+						safe = false
+						break
+					}
+				}
+				if safe && inLoop[bid] && len(clobbers[owner]) > 0 {
+					safe = false
+				}
+				if !safe {
+					emit("raw-ptr-clobber", bid, iid, fmt.Sprintf(
+						"owner %d of raw pointer %d is reassigned or grown before its last use; "+
+							"the pointer may address a freed buffer", owner, a))
+				}
+			}
+		}
+	}
+}
+
+// buildRawPtrSrc resolves every raw `*T` pointer derived from an owned heap
+// buffer to the value that owns that buffer. Inst.BorrowSrc is stamped by
+// KCast lowering for `ownedSliceOrStr as *T`; the edge is then carried through
+// value-preserving copies (OpMove/OpCast/OpPhi) and resolved transitively so a
+// single defUse hop reaches the original owner.
+//
+// Unlike viewSrc this is about UNTYPED pointers: codegen hands the i64 address
+// to C, so LLVM sees no dataflow edge back to the %vec/%str-long. Without this
+// map insertDrops sees the owner's last use at the cast and frees the buffer
+// before the extern call that still holds the pointer (see Inst.BorrowSrc).
+func (m *Module) buildRawPtrSrc() map[ValueID]ValueID {
+	direct := map[ValueID]ValueID{}
+	for i := range m.Insts {
+		inst := &m.Insts[i]
+		if inst.BorrowSrc <= NoVal || inst.Dst <= NoVal || inst.Dst == inst.BorrowSrc {
+			continue
+		}
+		direct[inst.Dst] = inst.BorrowSrc
+	}
+	// A few fixpoint passes: OpPhi operands can come from blocks lowered after
+	// the phi itself, so program order alone is not enough.
+	for pass := 0; pass < 8; pass++ {
+		changed := false
+		for i := range m.Insts {
+			inst := &m.Insts[i]
+			if inst.Dst <= NoVal || len(inst.Args) == 0 || inst.Args[0] <= NoVal {
+				continue
+			}
+			if inst.Op != OpMove && inst.Op != OpCast && inst.Op != OpPhi {
+				continue
+			}
+			if up, ok := direct[inst.Args[0]]; ok && direct[inst.Dst] != up {
+				direct[inst.Dst] = up
+				changed = true
+			}
+		}
+		if !changed {
+			break
+		}
+	}
+	resolved := make(map[ValueID]ValueID, len(direct))
+	for dst, s := range direct {
+		for n := 0; n < 64; n++ {
+			up, ok := direct[s]
+			if !ok || up == s {
+				break
+			}
+			s = up
+		}
+		if s != dst {
+			resolved[dst] = s
+		}
+	}
+	return resolved
+}
+
 func (m *Module) Analyze() *Report {
 	m.BuildCFG()
 	// Rebuild the owning-enum marks from scratch: Analyze may run more than once
@@ -457,6 +752,10 @@ func (m *Module) Analyze() *Report {
 	// refused) and read back by defUse. A stale entry would extend the live
 	// range of a value that is no longer an alias.
 	m.viewSrc = m.buildViewSrc()
+	// Same liveness contract for raw `*T` pointers derived from owned heap
+	// buffers: a use of p is a use of its owner, so the owner's drop cannot
+	// land before the extern call that receives p.
+	m.rawPtrSrc = m.buildRawPtrSrc()
 	// Phase 2 needs a whole-module pre-pass: a caller must know whether a callee
 	// consumes the enum it passes, and a callee may be analyzed after its caller.
 	m.markEnumParamOwners()
@@ -474,6 +773,11 @@ func (m *Module) Analyze() *Report {
 	//   NOLANG_MIR_DUP_DROP_GATE=1  -> hard diagnostics (post-fix gate)
 	dupDropProbe := os.Getenv("NOLANG_MIR_DUP_DROP") != ""
 	dupDropGate := os.Getenv("NOLANG_MIR_DUP_DROP_GATE") != ""
+	// P1 raw-pointer clobber/escape guard. Grayscale first: report-only with
+	// NOLANG_MIR_RAW_PTR_GUARD=1, hard build gate with
+	// NOLANG_MIR_RAW_PTR_GUARD_GATE=1.
+	rawPtrGuardProbe := os.Getenv("NOLANG_MIR_RAW_PTR_GUARD") != ""
+	rawPtrGuardGate := os.Getenv("NOLANG_MIR_RAW_PTR_GUARD_GATE") != ""
 	for i := range m.Funcs {
 		f := &m.Funcs[i]
 		if f.IsExtern {
@@ -523,6 +827,12 @@ func (m *Module) Analyze() *Report {
 		// exists. A diagnostic here is a hard build failure (§3.3 / §6.2).
 		m.checkTierSoundness(f, rep)
 		m.checkBorrowEscapes(f, rep)
+		// Hard gate for the `as *byte` pin invariant: no OpDrop of an owner
+		// may precede a use of a raw pointer derived from it.
+		m.checkRawPtrUseAfterDrop(f, rep)
+		if rawPtrGuardProbe || rawPtrGuardGate {
+			m.checkRawPtrClobberEscape(f, rep, rawPtrGuardGate)
+		}
 	}
 	// P3 (NOLANG-OWNERSHIP-MODEL.md §4.3): spawn-graph linearization. Report
 	// only — it decides nothing, and DumpSpawnGraph is a no-op unless
@@ -1782,9 +2092,12 @@ func (m *Module) isSliceViewOfArray(f *Function, inst *Inst) bool {
 // The ops that can yield a borrowed read are OpIndex (array/slice/str/map
 // element read) and OpGetField (struct field read); see each branch below for
 // the exact condition, which is NOT simply "the destination is owned".
-// emitIndex lowers it by GEP + load with NO clone — the destination aliases
-// the element in place (for constant elements the destination's data pointer
-// points straight into read-only global memory). Dropping a borrowed read
+// emitIndex lowers a NON-str element read by GEP + load with NO clone — the
+// destination aliases the element in place (for constant elements the
+// destination's data pointer points straight into read-only global memory).
+// A %str-long element read is instead DEEP-CLONED (see the OpIndex branch
+// below); the branches must stay in lockstep with emitIndex's clone decision.
+// Dropping a borrowed read
 // would `free` the owner's storage (or, for constant elements, read-only
 // memory) and abort, exactly the `trace/BPT trap` we hit for `['a','b','c']
 // .to-str()`: the loop read `.[i]` into a local and `insertDrops` emitted
@@ -1800,8 +2113,35 @@ func (m *Module) isBorrowRead(f *Function, inst *Inst) bool {
 	if inst.DemotedBorrow {
 		return false
 	}
-	// OpIndex: array/slice/str/map element read aliases the owner's storage.
+	// OpIndex: array/slice element read. The OLD model — "the destination
+	// aliases the owner's storage, so it must never be dropped" — matched
+	// emitIndex only while it lowered the read to a bare GEP + load. That is
+	// no longer true for str elements: emitIndex (its "owned element types"
+	// branch) DEEP-CLONES a %str-long element read into the destination, so
+	// the result owns a PRIVATE buffer and suppressing its drop leaks one
+	// heap copy per read (measured: 12.8M reads of ~50B payloads = 1.6GB RSS
+	// in a probe loop; this was the dominant leak behind `no vet` on the
+	// self-host compiler, ~65MB per ck.check call over h2m.no).
+	//
+	// Mirror emitIndex's clone condition EXACTLY (same discipline as the
+	// OpGetField branch below): the destination is cloned iff its type is an
+	// owned `str` (ptype derives "%str-long" from Kind==KindStr, and the
+	// destination's LLVM type IS the element type — for a safe index the
+	// lowerer emits OpIndex with the bare elem type before wrapping it into
+	// the option). For such a read return false so insertDrops frees the
+	// private copy; the container still owns and frees its own element, so
+	// there is no double-free. Every other element type (%vec triples, scalars,
+	// bytes) is still a genuine borrow: the load aliases the owner's storage
+	// and dropping it would free the owner's buffer.
+	//
+	// NOLANG_FIX_INDEX_STR_DROP=0 restores the pre-fix (leaking) behaviour
+	// for A/B.
 	if inst.Op == OpIndex {
+		if os.Getenv("NOLANG_FIX_INDEX_STR_DROP") != "0" {
+			if ty := m.valueTypeOf(f, inst.Dst); ty != nil && ty.Owned && ty.Kind == KindStr {
+				return false
+			}
+		}
 		return m.dropOwnsHeap(f, inst.Dst)
 	}
 	// OpGetField: struct field read. There are two shapes, and which one

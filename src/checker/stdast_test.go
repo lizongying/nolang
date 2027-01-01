@@ -166,8 +166,10 @@ func TestValidateStdASTBlobRejectsEmptyAndMismatchedStamps(t *testing.T) {
 	}{
 		{"empty Config", "Config", func(b *StdASTBlob) { b.Config = "" }},
 		{"empty StdKey", "StdKey", func(b *StdASTBlob) { b.StdKey = "" }},
+		{"empty Shape", "Shape 為空", func(b *StdASTBlob) { b.Shape = "" }},
 		{"mismatched Config", "解析配置指紋不符", func(b *StdASTBlob) { b.Config = "bogus-config" }},
 		{"mismatched StdKey", "std 內容簽名不符", func(b *StdASTBlob) { b.StdKey = "bogus-key" }},
+		{"mismatched Shape", "AST 結構指紋不符", func(b *StdASTBlob) { b.Shape = "bogus-shape" }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			b := valid

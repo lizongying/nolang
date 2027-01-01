@@ -2043,15 +2043,29 @@ type astScopeNodes struct {
 	lets         []*LetStatement
 	fors         []*ForStatement
 	multiAssigns []*MultiAssignStatement
+	// letArm 記錄每個 let 所處的 match 臂（只記直接／間接包在臂體內的 let）。
+	// 臂內 `x = it` 的型別推斷需要回查該臂主語的 option 載荷型別（it 的綁定
+	// 是降糖後才合成的，AST 上沒有顯式的 `it` 宣告可查）。
+	letArm map[*LetStatement]astArmCtx
 }
+
+// astArmCtx 是 let 所屬 match 臂的快照（主語 match 指標 + 臂值副本）。
+type astArmCtx struct {
+	sm  *SurfaceMatch
+	arm MatchArm
+}
+
+var matchArmStructType = reflect.TypeOf(MatchArm{})
 
 // walkScopeNodes 一趟反射走訪 body，同時收集三類節點。
 func walkScopeNodes(body *BlockStatement) *astScopeNodes {
-	out := &astScopeNodes{}
+	out := &astScopeNodes{letArm: map[*LetStatement]astArmCtx{}}
 	if body == nil {
 		return out
 	}
 	seen := map[uintptr]bool{}
+	var curSm *SurfaceMatch
+	var curArm *MatchArm
 	var walk func(rv reflect.Value)
 	walk = func(rv reflect.Value) {
 		switch rv.Kind() {
@@ -2067,8 +2081,17 @@ func walkScopeNodes(body *BlockStatement) *astScopeNodes {
 			switch node := rv.Interface().(type) {
 			case *FunctionDefinition:
 				return // 巢狀函式：獨立作用域，不下钻
+			case *SurfaceMatch:
+				savedSm, savedArm := curSm, curArm
+				curSm, curArm = node, nil
+				walk(rv.Elem())
+				curSm, curArm = savedSm, savedArm
+				return
 			case *LetStatement:
 				out.lets = append(out.lets, node)
+				if curSm != nil && curArm != nil {
+					out.letArm[node] = astArmCtx{sm: curSm, arm: *curArm}
+				}
 			case *ForStatement:
 				out.fors = append(out.fors, node)
 			case *MultiAssignStatement:
@@ -2082,6 +2105,14 @@ func walkScopeNodes(body *BlockStatement) *astScopeNodes {
 			walk(rv.Elem())
 		case reflect.Slice:
 			for i := 0; i < rv.Len(); i++ {
+				if curSm != nil && rv.Type().Elem() == matchArmStructType {
+					savedArm := curArm
+					armCopy := rv.Index(i).Interface().(MatchArm)
+					curArm = &armCopy
+					walk(rv.Index(i))
+					curArm = savedArm
+					continue
+				}
 				walk(rv.Index(i))
 			}
 		case reflect.Struct:
@@ -2112,6 +2143,85 @@ func (p *Parser) scopeNodesOf(fd *FunctionDefinition) *astScopeNodes {
 	}
 	p.astScopeIndex[fd] = nodes
 	return nodes
+}
+
+// astArmItType 回報 ls（形如 `x = it`）所在 match 臂內隱含 `it` 的載荷型別。
+// 只在該臂確實把 `it` 綁到 option 載荷（ok 路徑臂）時回傳，哨兵臂
+// （err/nil）或非 option 主語一律回空。
+func (p *Parser) astArmItType(funcName string, scope *astScopeNodes, ls *LetStatement, types map[string]string) string {
+	ctx, ok := scope.letArm[ls]
+	if !ok || ctx.sm == nil || ctx.sm.Matched == nil {
+		return ""
+	}
+	if !optionArmCarriesPayload(ctx.sm, ctx.arm) {
+		return ""
+	}
+	elem := ""
+	if id, ok := unwrapLowerExpr(ctx.sm.Matched).(*Identifier); ok {
+		if t := types[id.Value]; ty.IsOptionRaw(t) {
+			elem = ty.StripOptionRaw(t)
+		}
+	}
+	if elem == "" {
+		elem = p.optionSubjectElemType(funcName, ctx.sm.Matched)
+	}
+	if elem == "" || ty.IsOptionRaw(elem) {
+		return ""
+	}
+	return elem
+}
+
+// optionArmCarriesPayload 回報 option match 的該臂是否把 `it` 綁到 ok 載荷
+// （口徑對齊 buildMatchDesugar 的 armType 判定：ok / ok(cond) / ok(v) /
+// ok || ... 以及未顯式列 ok 的 `->` 補集臂）。err/nil 哨兵臂回 false。
+func optionArmCarriesPayload(sm *SurfaceMatch, arm MatchArm) bool {
+	if arm.SkipItBinding {
+		return false
+	}
+	if len(arm.MultiOptionPatterns) > 0 {
+		for _, pat := range arm.MultiOptionPatterns {
+			if pat == "ok" {
+				return true
+			}
+		}
+		return false
+	}
+	if arm.IsRawCond {
+		return true
+	}
+	if id, ok := arm.Condition.(*Identifier); ok {
+		if id.Value == "ok" {
+			return true
+		}
+		if id.Value == "err" || id.Value == "nil" {
+			return false
+		}
+	}
+	if _, ok := arm.Condition.(*NilLiteral); ok {
+		return false
+	}
+	if arm.IsDotVal {
+		return true
+	}
+	if arm.IsWildcard {
+		// `->` 補集：只有沒有其它臂顯式列出 ok 時，補集才含 ok。
+		for i := range sm.Arms {
+			a := sm.Arms[i]
+			if a.IsRawCond || a.IsDotVal {
+				return false
+			}
+			for _, pat := range a.MultiOptionPatterns {
+				if pat == "ok" {
+					return false
+				}
+			}
+			if id, ok := a.Condition.(*Identifier); ok && id.Value == "ok" {
+				return false
+			}
+		}
+		return true
+	}
+	return false
 }
 
 // gatherFuncDefs 以反射走訪整棵程式樹，回傳其中所有的 *FunctionDefinition
@@ -5090,6 +5200,17 @@ func (p *Parser) computeAstLocalVarType(funcName, varName string) string {
 		// 口徑是 i64（`x = 1; y i64 = x` 通過、`y str = x` 報 5jsd564o），浮點是
 		// f64。少了這支，`str-to-f64` 的 `i = 0` 無型別 ⇒ `i-opt = i + 1` 不發
 		// ?i64 ⇒ `ok -> i = it` 從不執行 ⇒ 掃描位標記不前進，解析結果是垃圾。
+		// match 臂內的 `x = it`：it 的綁定是降糖後才合成的（AST 上沒有 `it`
+		// 宣告），型別取自該臂主語的 option 載荷（如 `v ?i64` 的 ok 臂 → i64）。
+		// 少了這支，無標註別名 `i = it` 無型別 ⇒ 後續 `s + i` 推不出 ?i64 ⇒
+		// `??` 合成鏈退化成素值匹配，ok 臂永不命中（chan-features bounded
+		// 通道 sum 由 15 變 0；no fmt 移除冗餘標註後即觸發）。
+		if id, ok := unwrapLowerExpr(ls.Value).(*Identifier); ok && id.Value == "it" {
+			if t := p.astArmItType(funcName, scope, ls, types); t != "" {
+				types[name] = t
+				continue
+			}
+		}
 		switch v := ls.Value.(type) {
 		case *IntegerLiteral:
 			types[name] = "i64"

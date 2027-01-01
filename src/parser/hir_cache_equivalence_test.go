@@ -12,9 +12,10 @@ import (
 // G7 — the cache gate for C9 (design doc §S6).
 //
 // The failure mode being guarded is "a stale AST blob silently resurrects old
-// semantics": the cache key is (content, ASTVersion, sigSalt) and cannot see
-// the compiler build, so a blob written by a different build decodes into a
-// tree whose *parse-time* facts may be missing or different. Because nothing
+// semantics": the cache key is (content, sigSalt, SrcSigKey) and a blob
+// written before a parse-output change — or by a build whose key axis failed
+// to move — decodes into
+// a tree whose *parse-time* facts may be missing or different. Because nothing
 // downstream of parsing looks at those facts until lowering/codegen, such a
 // loss is invisible unless something compares the HIR.
 //
@@ -125,33 +126,32 @@ func TestHIREquivalenceOracleSeesSideTableLoss(t *testing.T) {
 	}
 }
 
-// TestASTCacheKeyCoversParseVersionOnly pins the two-axis split itself (C9).
-// The AST cache key must move when the parse version moves — otherwise a bump
-// could not invalidate anything — and must not depend on hir.HIRVersion, or an
-// HIR-only change would throw the AST cache away, which is the behaviour C9
-// exists to stop.
-func TestASTCacheKeyCoversParseVersionOnly(t *testing.T) {
+// TestASTCacheKeyCoversSrcSigKeyOnly pins the key axes after the ASTVersion
+// retirement (2026-12-31). The key must move when the whole-source signature
+// moves — that IS the invalidation mechanism now — and must not depend on
+// hir.HIRVersion, or an HIR-only change would throw the AST cache away.
+func TestASTCacheKeyCoversSrcSigKeyOnly(t *testing.T) {
 	const content, salt = "x i64 = 1\n", "salt"
-	base := cacheKey(content, salt, ASTVersion)
-	if base != cacheKey(content, salt, ASTVersion) {
+	base := cacheKey(content, salt, "src-key")
+	if base != cacheKey(content, salt, "src-key") {
 		t.Fatal("cache key is not deterministic")
 	}
-	if base == cacheKey(content, salt, ASTVersion+".bumped") {
-		t.Fatal("cache key ignores the AST version; a bump would not invalidate stale blobs")
-	}
-	if base == cacheKey(content, salt+"x", ASTVersion) {
+	if base == cacheKey(content, salt+"x", "src-key") {
 		t.Fatal("cache key ignores the signature salt")
 	}
-	if base == cacheKey(content+" ", salt, ASTVersion) {
+	if base == cacheKey(content, salt, "other-src") {
+		t.Fatal("cache key ignores the whole-source signature (SrcSigKey); a source change must invalidate stale entries")
+	}
+	if base == cacheKey(content, salt, "") {
+		t.Fatal("cache key treats an empty SrcSigKey (non-make build) as equal to an injected one; test-built entries would collide with make-built ones")
+	}
+	if base == cacheKey(content+" ", salt, "src-key") {
 		t.Fatal("cache key ignores the source content")
 	}
 	// The split: HIRVersion is not an input. cacheKey has no parameter for it,
 	// so this asserts the value is not accidentally folded in through some
 	// other channel (e.g. a future "fold every version constant" shortcut).
-	if base == cacheKey(content, salt+"@"+hir.HIRVersion, ASTVersion) {
-		t.Fatal("AST cache key depends on hir.HIRVersion; the C9 split is broken")
-	}
-	if ASTVersion == hir.HIRVersion {
-		t.Fatalf("ASTVersion and HIRVersion are the same string (%q); the axes are not actually separate", ASTVersion)
+	if base == cacheKey(content, salt+"@"+hir.HIRVersion, "src-key") {
+		t.Fatal("AST cache key depends on hir.HIRVersion; the AST/HIR split is broken")
 	}
 }

@@ -61,8 +61,10 @@ t-slice-range = () {
 
     p = s.slice-bytes(10, 20) ?? []
     runner.eq(p.len(), 10, 'slice: [10,20) 长度 10')
-    runner.is-true(p[0] == 10, 'slice: 首元素 = 10')
-    runner.is-true(p[9] == 19, 'slice: 末元素 = 19')
+    p0 = p[0] ?? 0
+    runner.is-true(p0 == 10, 'slice: 首元素 = 10')
+    p9 = p[9] ?? 0
+    runner.is-true(p9 == 19, 'slice: 末元素 = 19')
 
     ; 左负夹 0
     l = s.slice-bytes(-5, 4) ?? []

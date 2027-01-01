@@ -33,6 +33,7 @@
 # compiler/src/diag _
 # compiler/src/ck _
 # compiler/src/ck-sig _
+# compiler/src/astc _
 # compiler/src/noast _
 # compiler/src/noast-noml _
 # compiler/src/noast-tocode _

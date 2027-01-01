@@ -1074,6 +1074,21 @@ func (l *lowerer) collectStructFields() {
 		if name == "" || isBuiltinLayoutStruct(name) {
 			continue
 		}
+		_, isCStruct := l.pkg.AnnotationBool(id, "cstruct")
+		var cinfo *CStructInfo
+		if isCStruct {
+			cinfo = &CStructInfo{Offset: map[string]int64{}}
+			if _, v := l.pkg.AnnotationString(id, "size"); v != "" {
+				if sz, err := strconv.ParseInt(v, 10, 64); err == nil {
+					cinfo.Size = sz
+				}
+			}
+			if _, v := l.pkg.AnnotationString(id, "align"); v != "" {
+				if al, err := strconv.ParseInt(v, 10, 64); err == nil {
+					cinfo.Align = al
+				}
+			}
+		}
 		var fields []FieldInfo
 		for c := n.First; c != hir.NoID; c = l.pkg.Node(c).Next {
 			fn := l.pkg.Node(c)
@@ -1091,6 +1106,13 @@ func (l *lowerer) collectStructFields() {
 				Tag:     l.fieldTag(c, ftype),
 				Layout:  l.fieldLayout(c),
 			})
+			if cinfo != nil {
+				if _, v := l.pkg.AnnotationString(c, "offset"); v != "" {
+					if off, err := strconv.ParseInt(v, 10, 64); err == nil {
+						cinfo.Offset[fname] = off
+					}
+				}
+			}
 			// Make sure the field type is interned so codegen can resolve it.
 			if ftype != "" {
 				l.b.Type(ftype)
@@ -1098,6 +1120,9 @@ func (l *lowerer) collectStructFields() {
 		}
 		if len(fields) > 0 {
 			l.mod.StructFields[name] = fields
+		}
+		if cinfo != nil {
+			l.mod.CStructs[name] = cinfo
 		}
 	}
 }
@@ -3819,6 +3844,13 @@ func (l *lowerer) lowerFunction(name string, hirID int32) {
 	}
 	isExtern := n.Kind == hir.KExtern
 	fid := l.b.NewFunc(name, params, results, isExtern)
+	if isExtern {
+		if _, sym := l.pkg.AnnotationString(hirID, "sym"); sym != "" {
+			if f := l.mod.Func(fid); f != nil {
+				f.CSymbol = sym
+			}
+		}
+	}
 	l.curFunc = fid
 	// Scope module-binding resolution to this function's own module ("" = the
 	// main program, which includes the synthetic main and any top-level
@@ -6634,6 +6666,23 @@ func (l *lowerer) lowerIf(n *hir.Node) {
 		// must own a separate one.
 		if l.isOwnedLocal(src) {
 			src = l.b.Emit(OpClone, st, []ValueID{src}, "")
+		}
+		// G2 (loop-carried seed overwrite leak): the seed store lands in the
+		// dominating init block, so on a LOOP BACK-EDGE it executes AFTER the
+		// previous iteration's value-producing arm has moved its owned result
+		// into the sink slot. Statically the seed is the first def the analysis
+		// sees (the arm's def comes later in program order), so the rebind drop
+		// the analysis inserts at the arm's store frees the seed's constant —
+		// dynamically useless — while the arm's buffer is silently overwritten
+		// here. Drop the slot's current content right before the seed move:
+		// on first entry the slot is zero-initialised (emitSlotZeroInit) and
+		// str_free/vec_free no-op on cap==0/null, and on a back-edge it frees
+		// exactly the buffer the previous arm deposited. Cloning `src` ABOVE
+		// (when it is the binding's previous value) means the drop cannot
+		// dangle the seed: the clone already copied the bytes. Guarded by
+		// movedSlots like the textual rebind path (rebindOwnsHeap block above).
+		if l.exprSink != src && l.rebindOwnsHeap(l.exprSink) && !l.movedSlots[l.exprSink] {
+			l.b.EmitVoid(OpDrop, []ValueID{l.exprSink}, "")
 		}
 		l.b.EmitMoveInto(l.exprSink, src)
 		l.b.SetBlock(savedBlk)
@@ -11922,7 +11971,23 @@ func (l *lowerer) lowerExpr(id int32) ValueID {
 		if raw == "" || raw == "void" {
 			return NoVal
 		}
-		return l.b.Emit(OpCast, l.b.Type(raw), []ValueID{src}, "")
+		dstType := l.b.Type(raw)
+		dst := l.b.Emit(OpCast, dstType, []ValueID{src}, "")
+		// A raw `*T` cast of an owned heap buffer produces an untyped i64
+		// pointer that is handed to C. Record the source so drop placement
+		// pins the buffer until the pointer's last use (see Inst.BorrowSrc).
+		// Ask the structural type (dstType.T.Kind == ty.Ptr) rather than
+		// scanning the raw spelling: `&T` views share the KindPtr layout but
+		// have T.Kind == ty.View and must not be treated as raw pointer escapes.
+		if dt := l.mod.Type(dstType); dt != nil && dt.T != nil && dt.T.Kind == ty.Ptr {
+			if val := l.mod.Value(src); val != nil {
+				if srcTy := l.mod.Type(val.Type); srcTy != nil && srcTy.Owned &&
+					(srcTy.Kind == KindSlice || srcTy.Kind == KindStr) {
+					l.mod.Insts[len(l.mod.Insts)-1].BorrowSrc = src
+				}
+			}
+		}
+		return dst
 	case hir.KIndex:
 		// array/slice element read: a[i]
 		var arrID, idxID int32
@@ -12348,6 +12413,9 @@ func (l *lowerer) lowerExpr(id int32) ValueID {
 	case hir.KSlice:
 		return l.lowerSlice(n)
 	case hir.KPrefix:
+		if l.pkg.Str(n.S) == "&" {
+			return l.lowerAddressOf(id)
+		}
 		var operand int32
 		for _, c := range l.pkg.Children(id) {
 			operand = c
@@ -18638,6 +18706,54 @@ func (l *lowerer) lowerBorrow(id int32) ValueID {
 		return NoVal
 	}
 	return l.borrowValue(src)
+}
+
+// lowerAddressOf lowers the native `&x` address-of expression to an OpCast
+// with Inst.AddrOf set: the LLVM backend takes the address of x's storage slot
+// (ptrtoint to i64), yielding the raw `*T` pointer expected by FFI calls.
+// Only addressable local/parameter identifiers are supported for now; lifting
+// this restriction to arbitrary lvalues requires a general lvalue-address
+// lowering path.
+func (l *lowerer) lowerAddressOf(id int32) ValueID {
+	n := l.pkg.Node(id)
+	if n == nil {
+		return NoVal
+	}
+	var operand int32
+	for _, c := range l.pkg.Children(id) {
+		operand = c
+		break
+	}
+	on := l.pkg.Node(operand)
+	if on == nil || on.Kind != hir.KIdent {
+		l.unsupported(l.curFuncName(), "address-of", "`&` requires an addressable local variable")
+		return NoVal
+	}
+	name := l.pkg.Str(on.S)
+	src, ok := l.locals[name]
+	if !ok || src == NoVal {
+		l.unsupported(l.curFuncName(), "address-of", "cannot take the address of '"+name+"': no local slot")
+		return NoVal
+	}
+	raw := l.valueRaw(src)
+	if raw == "" || raw == "void" || ty.IsPtrRaw(raw) || ty.IsViewRaw(raw) {
+		l.unsupported(l.curFuncName(), "address-of", "cannot take the address of '"+name+"' of type "+raw)
+		return NoVal
+	}
+	dst := l.b.Emit(OpCast, l.b.Type("*"+raw), []ValueID{src}, "")
+	if dst == NoVal {
+		return NoVal
+	}
+	inst := &l.mod.Insts[len(l.mod.Insts)-1]
+	inst.AddrOf = true
+	// Pin any heap-owning source until the raw pointer's last use (mirrors
+	// `as *byte` / Inst.BorrowSrc), so `p = &a` cannot outlive a's buffer.
+	if val := l.mod.Value(src); val != nil {
+		if t := l.mod.Type(val.Type); t != nil && t.Owned && (t.Kind == KindSlice || t.Kind == KindStr) {
+			inst.BorrowSrc = src
+		}
+	}
+	return dst
 }
 
 // borrowValue emits an OpBorrow on an already-lowered value, yielding a `&T`

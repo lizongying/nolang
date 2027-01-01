@@ -37,11 +37,11 @@ If `nolang-core` routes back to this skill, the role entry is already loaded; co
 - Add the smallest failing regression test at that layer before changing production code.
 - Treat existing user `.no` code as valid. If the compiler is at fault, fix the compiler and keep a minimal reproduction; never rewrite valid code to hide the defect.
 
-### 2. Choose the correct version gate
+### 2. Cache invalidation is automatic (ASTVersion retired 2026-12-31)
 
-- Bump `parser.ASTVersion` when Surface AST nodes/fields, parse-time inferred values, cached gob layout, or parse-time side tables change.
-- Use `hir.HIRVersion` for changes strictly below the cache boundary, such as lowering, monomorphization, module-prefix rewriting, call rewriting, or clone isolation.
-- Disable AST cache for cross-version A/B and golden comparisons with `NOLANG_AST_CACHE_OFF=1`.
+- No hand-written version bump is ever required: Tier-0/Tier-1 AST cache keys fold in `parser.SrcSigKey` (build-time whole-source content hash), so changes to Surface AST nodes/fields, parse-time inferred values, cached gob layout, parse-time side tables, or std content invalidate stale entries automatically.
+- Changes strictly below the cache boundary (lowering, monomorphization, module-prefix rewriting, call rewriting, clone isolation) never touch the AST cache; `hir.HIRVersion` remains as a documentation anchor only.
+- Disable AST cache for cross-version A/B and golden comparisons with `NOLANG_AST_CACHE_OFF=1`; use `no cache clear` when on-disk entries misbehave.
 
 ### 3. Respect std and binary boundaries
 

@@ -100,7 +100,7 @@ lsp: $(LSP_BIN)
 $(BINDIR):
 	mkdir -p $(BINDIR)
 
-# ── STDSIG GEN ────────────────────────────────────
+# ── STDSIG GEN（内容 hash 门闸）──────────────────
 # Generate stdsig_gen.go (baked-in std signature tables) before building no/lsp.
 STDSIG_GEN = src/checker/stdsig_gen.go
 # One genstdsig run writes TWO artifacts: the baked signature tables AND the
@@ -108,46 +108,55 @@ STDSIG_GEN = src/checker/stdsig_gen.go
 # Both are gitignored, so a clean checkout has neither. See the $(STD_AST_BIN)
 # rule below for why the blob must also be an explicit wasm prerequisite.
 STD_AST_BIN = src/checker/stdastembed/std-ast.bin
-# The tables are collected by walking HIR, so the generator output depends on
-# the hir/parser/lexer packages just as much as on the checker itself: a change
-# to how a definition is lowered (e.g. dropping the implicit `self` result from
-# method signatures) alters the baked tables without touching checker/*.go.
-#
-# 🔴 The list must ALSO cover every directory src/hash.noml includes. StdSigKey
-# is computed over that include set, and the Tier-0 blob bakes the SAME hash
-# into its StdKey; validateStdASTBlob then refuses to start unless the two are
-# equal. So any directory whose changes can move the key must also re-bake the
-# blob — otherwise editing (say) src/mir/*.go changes STD_SIG_KEY while leaving
-# std-ast.bin stale, and EVERY `no build` / `no run` / `no test` dies at
-# startup with "內嵌 std AST blob 與本二進位不一致" after an otherwise green
-# `make no`. Observed exactly that on 2026-11-08: the key moved
-# d3354b63… → b3592ce3… while the blob kept the old one, because mir/ was not
-# a prerequisite here even though hash.noml hashes it.
-# (stdsig_gen.go itself is excluded: it is the target, and src/checker/*.go
-# would otherwise make the rule depend on its own output.)
-STDSIG_KEY_SRCS := $(filter-out %_test.go src/checker/stdsig_gen.go,$(wildcard src/build/*.go) $(wildcard src/builtin/*.go) \
-	$(wildcard src/checker/*.go) $(wildcard src/extract_checker/*.go) \
-	$(wildcard src/hir/*.go) $(wildcard src/i18n/*.go) $(wildcard src/lexer/*.go) \
-	$(wildcard src/mir/*.go) $(wildcard src/mmast/*.go) $(wildcard src/package/*.go) \
-	$(wildcard src/parser/*.go) $(wildcard src/ty/*.go))
-STDSIG_GEN_SRCS := $(wildcard src/checker/genstdsig/*.go) $(STDSIG_KEY_SRCS)
 
-# src/hash.noml is a build input in its own right: it is the manifest that
-# decides WHICH sources the std-sig key hashes, so editing it changes the key
-# the next `make no` injects. It must therefore also re-bake the blob, whose
-# StdKey is compared against that injected key at runtime.
+# 决策层：内容 hash，不是 mtime。
 #
-# The `touch` is required, not cosmetic: genstdsig deliberately PRESERVES the
-# mtime of stdsig_gen.go when the regenerated content is byte-identical (so a
-# forced run does not make the next plain `make no` relink). With src/hash.noml
-# now a prerequisite, that preservation would leave the target OLDER than the
-# manifest forever — make would re-run genstdsig (~3.5s) and then relink bin/no
-# on EVERY build. Touching the target here makes the rule converge instead: the
-# generator only runs when a real input changed, and the single relink that
-# follows is the one that injects the new key.
-$(STDSIG_GEN): $(STDSIG_GEN_SRCS) $(NO_SOURCES) src/hash.noml src/go.mod src/go.sum $(FORCE_DEP)
-	cd src && $(GOHOST) run ./checker/genstdsig
-	@touch $@
+# 旧决策层是 make mtime 依赖（STDSIG_GEN_SRCS 目录清单 + touch）。mtime 会说谎
+# （cp 回源码不改 mtime、生成半途被打断、新目录没进清单——2026-11-08 mir/ 事故
+# 正是清单缺口），gen 漏做后轻则静默用旧 std，重则 `make no` 绿了之后每条
+# no 命令启动即死（validateStdASTBlob 的 key/blob 双章不一致）。
+#
+# 现在每次 make 都跑 `genstdsig -key-only`（全源码内容 hash，含 genstdsig 自身
+# 预热共 ~0.5s）把 key 写进 src/.stdsig.key，与 stamp（key + genstdsig 源码
+# cksum）比对：一致 ⇒ 跳过全量重烤（genstdsig 幂等且内容相同保留 mtime，因此
+# 不触发 relink）；不一致 ⇒ 全量重烤（~70s：全 std parse + blob 序列化，绝不能
+# 无条件跑）。mtime 从此不再参与「要不要重烤」的判定；src/hash.noml 仍是
+# hash 输入清单的唯一权威（key 按它算，覆盖 std .no 与全部参与 Go 源目录）。
+#
+# `make no FORCE=1` 跳过 stamp 比对强制重烤（genstdsig 内容不变时不改写文件，
+# 所以强制跑不会让下一次普通 `make no` 又 relink）。旧的 `make -B gen` 仪式
+# 不再必要——hash 不说谎，普通 `make gen` 就能正确重烤。
+
+.PHONY: stdsig-gate
+stdsig-gate:
+	@cd src && $(GOHOST) run ./checker/genstdsig -key-only > .stdsig.key 2>/dev/null
+	@if [ ! -s src/.stdsig.key ]; then \
+		echo "genstdsig -key-only failed to produce a key" >&2; exit 1; \
+	fi
+	@stamp=$$( { cat src/.stdsig.key; cksum src/checker/genstdsig/*.go; } ); \
+	old=$$( [ -f src/.stdsig.gen.stamp ] && cat src/.stdsig.gen.stamp ); \
+	if [ -n "$(FORCE_DEP)" ]; then \
+		regen=1; reason="FORCE"; \
+	elif [ ! -s src/checker/stdsig_gen.go ] || [ ! -s src/checker/stdastembed/std-ast.bin ]; then \
+		regen=1; reason="missing generated artifacts"; \
+	elif [ "$$stamp" != "$$old" ]; then \
+		regen=1; reason="stdsig inputs changed"; \
+	else \
+		regen=0; \
+	fi; \
+	if [ "$$regen" = "1" ]; then \
+		echo "$$reason: regenerating signature tables + std AST blob"; \
+		(cd src && $(GOHOST) run ./checker/genstdsig) || exit 1; \
+		printf '%s\n' "$$stamp" > src/.stdsig.gen.stamp; \
+	fi
+
+# File targets stay ABOVE the gate: their recipes run every make (phony
+# prerequisite keeps the gate always executing), but genstdsig preserves
+# mtimes on byte-identical output, so dependents (bin/no, lsp, wasm) relink
+# only when content actually changed. No `touch` here: touching would force a
+# relink on every make, which is exactly what the old mtime rule fought with.
+$(STDSIG_GEN): stdsig-gate
+	@:
 
 # Listing the blob explicitly on the two wasm binaries closes a real gap: if
 # std-ast.bin is deleted (or the generator is interrupted after writing the
@@ -201,22 +210,23 @@ verify-ty:
 	./scripts/check_ty_strings.sh
 
 # ── STD SIG KEY (injected at build time) ──────────
-# The independent genstdsig tool hashes the CURRENT on-disk src/std tree from
-# scratch and prints the key (`-key-only`). We capture that into STD_SIG_KEY
-# and inject it via -X (checker.StdSigKey). At runtime the ONLY thing that
-# matters is whether StdSigKey is empty: empty means the binary was NOT built
+# The stdsig-gate prerequisite (see above) has already computed the whole-source
+# key via `genstdsig -key-only` and left it in src/.stdsig.key by the time any
+# recipe expands this variable, so we read the file instead of paying a second
+# genstdsig run per make. We capture it into STD_SIG_KEY and inject it via -X
+# into BOTH checker.StdSigKey (Tier-0 blob validation) and parser.SrcSigKey
+# (Tier-1 disk AST cache key). At runtime the ONLY thing that matters for
+# checker.StdSigKey is whether it is empty: empty means the binary was NOT built
 # via `make` (e.g. `cd src && go build` or bare `go test`), so the checker
-# hard-fails and demands `make no`; non-empty means `make gen` baked the
-# signature tables from this same src/std before compiling, so they are present
-# and fresh and are used directly. There is no stale-table comparison — the
-# build path (`make` always runs `make gen` first) guarantees freshness. The
+# hard-fails and demands `make no`; non-empty means the gate baked the
+# signature tables from this same source set before compiling, so they are
+# present and fresh and are used directly. There is no stale-table comparison —
+# the build path (`make` always runs the gate first) guarantees freshness. The
 # key's VALUE is additionally compared against StdASTBlob.StdKey at load time
 # (checker.validateStdASTBlob): genstdsig bakes that same hash into the Tier-0
-# std AST blob, so a blob generated from a different src/std is rejected.
-# STD_SIG_KEY is a recursive var, so the tool runs at recipe time — after
-# `make gen` has regenerated stdsig_gen.go from the same src/std.
-STD_SIG_KEY = $(shell cd src && GOOS= GOARCH= CGO_ENABLED=0 $(GO) run ./checker/genstdsig -key-only 2>/dev/null)
-STD_SIG_X   = -X github.com/lizongying/nolang/checker.StdSigKey=$(STD_SIG_KEY)
+# std AST blob, so a blob generated from a different source set is rejected.
+STD_SIG_KEY = $(shell cat src/.stdsig.key 2>/dev/null)
+STD_SIG_X   = -X github.com/lizongying/nolang/checker.StdSigKey=$(STD_SIG_KEY) -X github.com/lizongying/nolang/parser.SrcSigKey=$(STD_SIG_KEY)
 # Merge the injected std-sig key INTO -ldflags (Go rejects -X outside
 # -ldflags), so it sits alongside version/buildDate. Preserves any user
 # override of LD_FLAGS.

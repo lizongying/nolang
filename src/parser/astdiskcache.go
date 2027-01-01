@@ -18,46 +18,29 @@ import (
 	"github.com/lizongying/nolang/lexer"
 )
 
-// ASTVersion is the version of the *parse output*, not of the compiler. It is
-// folded into every on-disk cache key, so bumping it invalidates all stale
-// entries at once without scanning the directory.
+// # Cache-key policy (ASTVersion retired 2026-12-31)
 //
-// # C9 policy (S6, 2026-10-21)
+// The on-disk cache key is (source content hash + ExternSignatureFingerprint
+// salt + SrcSigKey). SrcSigKey — the build-time-injected hash of EVERY
+// participating source (std .no files plus all parser/hir/mir/… Go sources,
+// see src/hash.noml) — makes any change to the parse output shape, the gob
+// wire layout, or any lowering input invalidate stale entries AUTOMATICALLY.
+// The hand-written ASTVersion knob that used to drive this is gone: its only
+// failure mode was a forgotten bump silently decoding old cache files into the
+// new struct, and that class of staleness is now structurally impossible.
 //
-// Lowering no longer runs inside ParseProgram (S1 flip, design §22), so a
-// cached blob is a pure function of (source text, parse-time inputs). That makes
-// the bump rule two-sided, and the two sides are NOT symmetric:
-//
-//	MUST bump — anything that changes what ParseProgram RETURNS, or how that
-//	tree is serialized:
-//	  1. surface AST shape: node types, node fields, and any field value that
-//	     comes from the source text or from parse-time inference;
-//	  2. the gob wire layout of CachedProgram / its deterministic shadow
-//	     (astcache_det.go), including a new node-keyed fact table that is
-//	     added without a detU32* mirror — the blob then decodes with that
-//	     fact silently missing;
-//	  3. a parse-time side table that HIR consumes: annotations, platform keys,
-//	     embed data, generic params, IndexInBounds, InferredType, ModuleConst,
-//	     SourceFile, ModuleOwner, ...
-//
-//	MUST NOT bump — anything strictly downstream of the cache:
-//	  lowering (H0 sugar elimination, match representation), monomorphisation,
-//	  assembly renaming / module prefixing / call rewriting, clone isolation.
-//	  These change HIR, never the AST blob. They are versioned by
-//	  hir.HIRVersion instead (documented only: there is no HIR disk cache yet).
-//
-// The old rule was "bump for any change to the lowering pass". It was correct
-// while lowering ran inside ParseProgram, and it is wrong now in both
-// directions: it throws the whole cache away for HIR-only changes, and it
-// obscures the invariant that actually matters — a decoded blob must lower to
-// the same HIR as a fresh parse. That invariant is what G7 measures
-// (TestCachedASTLowersToIdenticalHIR); the bump rule is only the mechanism that
-// keeps it true across compiler builds.
+// The old two-sided split still holds and is worth restating: changes to what
+// ParseProgram RETURNS (surface AST shape, gob layout, parse-time side tables)
+// affect every cache consumer; changes strictly downstream of the cache
+// (HIR lowering, monomorphisation, assembly renaming, clone isolation) never
+// invalidate an AST blob. Downstream shapes are documented by hir.HIRVersion
+// (documentation only — there is no HIR disk cache yet).
 //
 // The entries below are history. Everything before 2026-10-21.2 was written
-// under the old rule, so several of them record lowering changes that would not
-// require a bump today; they are kept verbatim because they document what the
-// stale-blob failure looked like each time.
+// under the old "bump for any change to the lowering pass" rule, so several of
+// them record lowering changes that would not have required a bump even then;
+// they are kept verbatim because they document what the stale-blob failure
+// looked like each time.
 
 // 2026-10-11.1 — walkProgramNodes switched from per-unique-node to
 // per-occurrence indexing (see the comment on walkProgramNodes): the old
@@ -515,15 +498,35 @@ import (
 // 推断 IsSelect。旧 blob 仍带旧字段/旧 IsSelect ⇒ 必 bump。
 // 2026-12-31.3：单通道不再允许通道臂两层的写法（报 slctch01）；旧 blob 会把
 // 单通道通道臂解析成 IsSelect=true 的 select 循环 ⇒ 必 bump 令其重新解析。
-const ASTVersion = "2026-12-31.3"
+// 2026-12-31.5 — ASTVersion 常量退役：SrcSigKey（hash.noml 全源碼內容哈希，
+// 構建期 -ldflags 注入）折入緩存鍵後，parse 輸出形狀 / gob 版面 / std 內容的
+// 任何變更都自動失效，手寫版本號的 bump 紀律不再是正確性的依賴。本清單自
+// 即日起僅為歷史記錄，不再有「必 bump」義務。
+
+// SrcSigKey is the build-time-injected whole-source signature (same value and
+// derivation as checker.StdSigKey: genstdsig hashes the src/hash.noml include
+// set — std .no sources PLUS every participating Go source directory — and the
+// Makefile injects it via -ldflags -X). It is folded into the Tier-1 disk
+// cache key so that ANY participating-source change (parser lowering logic,
+// AST node shapes, std content, …) invalidates on-disk entries AUTOMATICALLY.
+// Before this axis, keying on the hand-written ASTVersion meant a forgotten
+// bump after an AST/gob/lowering change silently decoded old cache files into
+// the new struct — gob matches fields by name and fills missing ones with zero
+// values. The hand-written ASTVersion knob was retired along with this axis
+// (2026-12-31): no correctness property depends on remembering to bump a
+// version string any more. Empty (non-`make` builds and `go test`
+// binaries) keys those entries into a separate namespace, so test-written
+// entries can never collide with make-built ones.
+var SrcSigKey string
 
 // UserASTCache is Tier 1 of the incremental-build AST cache: an on-disk,
 // content-addressed store of parsed user-module Programs. It is independent
 // of process and workspace, so a fresh `no build`/`no test` reuses the AST of
 // every unchanged user file and only re-lexes+re-parses what actually changed.
 //
-// The cache key is (source content hash + ASTVersion + an external-signature
-// salt). The salt covers exactly the inputs that ParseProgram consumes beyond
+// The cache key is (source content hash + an external-signature salt + the
+// whole-source signature SrcSigKey). The salt covers exactly the
+// inputs that ParseProgram consumes beyond
 // the raw source text — injected cross-file function/struct signatures, the
 // anonymous-fn-type flag, and the std signature key — so a restored Program is
 // always identical to a fresh parse under the same inputs and is never used
@@ -596,18 +599,18 @@ func DefaultUserASTCache() (*UserASTCache, error) {
 // given external-signature salt. The salt must capture every ParseProgram
 // input other than the source text itself (see the UserASTCache doc comment).
 func (c *UserASTCache) KeyFor(content, sigSalt string) string {
-	return cacheKey(content, sigSalt, ASTVersion)
+	return cacheKey(content, sigSalt, SrcSigKey)
 }
 
-// cacheKey is KeyFor with the version axis exposed. It exists so the C9 split
+// cacheKey is KeyFor with the SrcSigKey axis exposed. It exists so the axes
 // can be asserted rather than assumed: a test can show that the key moves when
-// the AST version moves, and that hir.HIRVersion is not an input at all
-// (see TestASTCacheKeyCoversParseVersionOnly).
-func cacheKey(content, sigSalt, astVersion string) string {
+// the whole-source signature moves, and that hir.HIRVersion is not an input at
+// all (see TestASTCacheKeyCoversSrcSigKeyOnly).
+func cacheKey(content, sigSalt, srcSigKey string) string {
 	h := sha256.New()
-	h.Write([]byte(astVersion))
-	h.Write([]byte{0})
 	h.Write([]byte(sigSalt))
+	h.Write([]byte{0})
+	h.Write([]byte(srcSigKey))
 	h.Write([]byte{0})
 	h.Write([]byte(content))
 	return hex.EncodeToString(h.Sum(nil))
@@ -671,7 +674,7 @@ func (c *UserASTCache) Stats() CacheStats {
 // itself and any non-blob files are left in place). Returns the number of
 // entries removed. Used by `no cache clear` — the manual escape hatch when a
 // stale cache is suspected (the normal invalidation is automatic via
-// ASTVersion in the cache key; see the KeyFor doc comment).
+// SrcSigKey in the cache key; see the KeyFor doc comment).
 func (c *UserASTCache) Clear() (int, error) {
 	if c == nil {
 		return 0, nil
@@ -724,8 +727,10 @@ func UserASTCacheClear() (int, error) {
 // (sem.FuncVarTypes — every `x = <rhs>` inferred binding, including the
 // ?T option-arith forms) between the fresh parse and the cache-served
 // Program. A mismatch is direct evidence that the parse-time output shape
-// changed but ASTVersion was NOT bumped: old blobs keep hitting and serve
-// pre-change inferred types ("old error still reported after the fix").
+// changed while the cache key failed to move (entries written before SrcSigKey
+// existed, or non-make builds in the empty-key namespace): old blobs keep
+// hitting and serve pre-change inferred types ("old error still reported after
+// the fix").
 //
 // Returns "" when the two agree, else a one-line human-readable summary of
 // the first differing function. Deliberately expensive (a full second parse)

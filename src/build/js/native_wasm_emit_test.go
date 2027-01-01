@@ -12,7 +12,9 @@ import (
 // init is non-async, and one same-name forwarding wrapper per #{c} extern
 // guarded by the ready state.
 func TestWASMEmission(t *testing.T) {
-	src := `#{bind = wasm, wasm = '@sqlite.org/sqlite-wasm'}
+	src := `#{native}
+
+#{bind = wasm, wasm = '@sqlite.org/sqlite-wasm'}
 # /src/sqlite
 #{c}
 _sqlite3-open = (filename str, db **byte) (rc i32)
@@ -64,7 +66,9 @@ _sqlite3-close = (db *byte) (rc i32)
 // A wasm extern call is rewritten to the forwarding const, not a property
 // access on the import short name.
 func TestWASMForwardingNoModuleRewrite(t *testing.T) {
-	src := `#{bind = wasm, wasm = 'pkg'}
+	src := `#{native}
+
+#{bind = wasm, wasm = 'pkg'}
 # /src/sqlite
 #{c}
 _sqlite3-open = (filename str, db **byte) (rc i32)
@@ -84,7 +88,7 @@ _sqlite3-open = (filename str, db **byte) (rc i32)
 
 // Without a bind annotation the output must not contain any native machinery.
 func TestNoBindNoNative(t *testing.T) {
-	src := "#{c}\nfoo = (x i32) (y i32)\nbar = () { r = foo(1) }\nbar()\n"
+	src := "#{native}\n\n#{c}\nfoo = (x i32) (y i32)\nbar = () { r = foo(1) }\nbar()\n"
 	g := NewGenerator()
 	g.SetTargetPlatform("js", "")
 	out, err := g.Generate(parseProgram(t, src))

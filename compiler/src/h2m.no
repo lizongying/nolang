@@ -1077,6 +1077,7 @@ h2m-mark-here = (c h2m-ctx) {
     c.unsup = h2m-inc(c.unsup)
     bi = h2m-bk-take(c)
     bk = h2m-bk-kind(c, bi)
+    h2m-dbg(c, 'mk:' - asp.kind-name(bk) - ':lf:' - asp.kind-name(c.cur-k))
     h2m-rec-append(c, c.cur-fn, bk)
 
     ; s108：叶子级第二通道——记 c.cur-k（h2m-lower-expr 入口设的节点 kind，叶子构造在此可见）
@@ -3744,6 +3745,15 @@ h2m-ty-of = (t ast, sg h2m-sigs, l h2m-lst, agg h2m-ctx, n i64) (code i64) {
                         mt == TY-VEC && mf == 'len' -> code = TY-I64
                         mt == TY-VECSTR && mf == 'len' -> code = TY-I64
 
+                        ; s202：xs.get(i) / ss.get(i) —— option 化元素讀（語意同 safe-index 內核
+                        ;   s127：0 <= i < len ⇒ ok(elem)，越界 ⇒ nil）。回 TY-OPT：
+                        ;   []i64 載荷 i64、[]str 載荷 str（載荷靜態登記見 h2m-scan let 分支
+                        ;   s202 條；降級側 vpty 由 get 臂設）。缺這兩條的實測症狀：
+                        ;   `o = xs.get(i)` 槽寬 -1 ⇒ 值位 match 主體（`v = o: { ok -> it -> 0 }`，
+                        ;   含 coalesce `??` 降糖）主體判定失敗 ⇒ surf-bad 整鏈 unsup（實測 p69/p70）。
+                        mt == TY-VEC && mf == 'get' -> code = TY-OPT
+                        mt == TY-VECSTR && mf == 'get' -> code = TY-OPT
+
                         ; s162：[]结构体 接收者的 .len() ⇒ i64（描述符計數與元素型別無關，同 TY-VEC 口徑）。
                         ;   ⚠️ 只加這一條——其余元素級方法在 TY-VECSTRUCT 上仍回 -1（門禁不放寬）。
                         ;   ⚠️ s162 修：TY-VECSTRUCT(7) 是 s175（TY-SVEC-BASE+sid）之前的舊碼，同樣指
@@ -3774,12 +3784,15 @@ h2m-ty-of = (t ast, sg h2m-sigs, l h2m-lst, agg h2m-ctx, n i64) (code i64) {
                             op = 0
                             bd.kind == asp.K-IDENTIFIER -> op = h2m-lst-pty-at(l, ast.str-at(t, bd.s0))
                             op == TY-STR && mf == 'copy' -> code = TY-STR
+                            op == TY-STR && mf == 'eq-full' -> code = TY-I64
+                            op == TY-STR && mf == 'trim' -> code = TY-STR
                             op == TY-STR && mf == 'starts-with' -> code = TY-I64
                             op == TY-STR && mf == 'ends-with' -> code = TY-I64
                             op == TY-STR && mf == 'contains' -> code = TY-I64
                             op == TY-STR && mf == 'index' -> code = TY-I64
                             op == TY-STR && mf == 'to-bytes' -> code = TY-VEC
                             op == TY-STR && mf == 'slice-bytes' -> code = TY-STR
+                            op == TY-STR && mf == 'slice' -> code = TY-STR
                             op == TY-STR && mf == 'to-i64' -> code = TY-OPT
                         }
 
@@ -3815,6 +3828,8 @@ h2m-ty-of = (t ast, sg h2m-sigs, l h2m-lst, agg h2m-ctx, n i64) (code i64) {
                         ; s158：str 子串四件套——與 lower-expr 的 TY-STR 臂同口徑（恆回 i64：
                         ;   starts-with/ends-with/contains 回 bool（i64 0/1）、index 回碼點位置或 -1）。
                         ;   ⚠️ 缺這一支時 let 槽不綁 ⇒ 體內每次讀該名皆記 ID 失敗（同 s152 的 copy）。
+                        mt == TY-STR && mf == 'eq-full' -> code = TY-I64
+                        mt == TY-STR && mf == 'trim' -> code = TY-STR
                         mt == TY-STR && mf == 'starts-with' -> code = TY-I64
                         mt == TY-STR && mf == 'ends-with' -> code = TY-I64
                         mt == TY-STR && mf == 'contains' -> code = TY-I64
@@ -3825,10 +3840,23 @@ h2m-ty-of = (t ast, sg h2m-sigs, l h2m-lst, agg h2m-ctx, n i64) (code i64) {
                         ;   與 s121 的 bytes()（零拷貝視圖）同回 TY-VEC，但所有權語義不同（見 lower-expr 臂）。
                         mt == TY-STR && mf == 'to-bytes' -> code = TY-VEC
 
-                        ; s160：str.slice-bytes(start,end) ⇒ str（【新配置】的子串副本）⇒ TY-STR。
-                        ;   ⚠️ 缺這一支時 let 槽不綁 ⇒ 體內每次讀該名皆記 ID 失敗（同 s152 的 copy）。
-                        ;   結果 rc=1 自擁有 ⇒ lower-expr 側 h2m-rel-add(TY-STR) 登記、作用域結束發 OP-RELEASE。
-                        mt == TY-STR && mf == 'slice-bytes' -> code = TY-STR
+                        ; s160→s202c：str.slice-bytes(start,end) ⇒ ?str（TY-OPT）。
+                        ;   宿主 Resolver 口徑：std 簽名回 ?str。s160 曾壓平 TY-STR，實測
+                        ;   coalesce 主體（`__co_N = s.slice-bytes(...)`）走 vmode、s126 擋拒
+                        ;   ok/nil/err 臂 ⇒ surf-bad（p69 f1/f2）；三態 match 主體
+                        ;   （nofmt.bslice 的 `p: { ok -> …  nil -> _  err -> _ }`）同樣被拒。
+                        ;   改回 TY-OPT：槽 OPT ⇒ omode 閉合；降級側發射臂仍產壓平裸值
+                        ;   （err→''）→ var-write wrap ok('') —— `?? ''` 兜底語義一致
+                        ;   （err→'' 與 ok('')→'' 同值）、nil/err 棄值臂（-> _）落零初始化。
+                        ;   中間表達式（`.slice-bytes(...).to-str()` 鏈）的降級分派看【值】型別
+                        ;   （裸 str）不受影響；ty-of 只服務前掃描（槽/主體/臂值推型）。
+                        mt == TY-STR && mf == 'slice-bytes' -> code = TY-OPT
+
+                        ; s201→s202c：str.slice(start,end) ⇒ ?str（TY-OPT）。同 slice-bytes
+                        ;   對齊宿主 Resolver（std 回 ?str）；語料裸 str 接收者的 slice 全部
+                        ;   帶 `?? ''` 兜底（ps-base 3 處）⇒ 無直賦消費，改 OPT 零回歸。
+                        ;   載荷靜態登記見 h2m-scan let 分支 s202c 條。
+                        mt == TY-STR && mf == 'slice' -> code = TY-OPT
 
                         ; s161：byte.to-i64() ⇒ i64。noc 自舉子集【無 TY-BYTE】——byte 與 i64
                         ;   共用 TY-I64 碼與 %v 槽（見 mir.no s136 口徑：[]byte 元素在 noc 運行期
@@ -4257,6 +4285,20 @@ h2m-scan = (t ast, sg h2m-sigs, l h2m-lst, agg h2m-ctx, n i64) (flow i64) {
 
                                 ; s197：c = fs.read-bytes(p) 的靜態載荷 = TY-VEC（與 tynode-code 同口徑）。
                                 ast.str-at(t, cdbd.s0) == 'fs' && ast.str-at(t, cdd.s0) == 'read-bytes' && h2m-lst-find(l, 'fs') < 0 -> h2m-lst-pty-set(l, nm, TY-VEC)
+
+                                ; s202：xs.get(i) / ss.get(i) —— 接收者為局部 vec/vecstr、方法名 get
+                                ;   ⇒ 靜態載荷 = 元素型別（與降級側 get 臂 vpty 同口徑）。
+                                ;   接收者型別由局部表推（模組名 bt0 推不出 -1 ⇒ 不登記，門禁不放寬）。
+                                bt0 = h2m-ty-of(t, sg, l, agg, cdbk)
+                                bt0 == TY-VEC && ast.str-at(t, cdd.s0) == 'get' -> h2m-lst-pty-set(l, nm, TY-I64)
+                                bt0 == TY-VECSTR && ast.str-at(t, cdd.s0) == 'get' -> h2m-lst-pty-set(l, nm, TY-STR)
+
+                                ; s202c：t.slice(a,b) / t.slice-bytes(a,b) —— 裸 str 接收者的
+                                ;   子串族（ty-of 已改回 TY-OPT 對齊宿主 Resolver）⇒ 靜態載荷
+                                ;   TY-STR。缺這兩條時 lpty 不登記 ⇒ h2m-smv-pty 回默認 TY-I64
+                                ;   ⇒ ok 臂 it 推 i64 與兜底 '' 混型 ⇒ 結果槽回退 TY-I64（錯）。
+                                bt0 == TY-STR && ast.str-at(t, cdd.s0) == 'slice' -> h2m-lst-pty-set(l, nm, TY-STR)
+                                bt0 == TY-STR && ast.str-at(t, cdd.s0) == 'slice-bytes' -> h2m-lst-pty-set(l, nm, TY-STR)
                             }
                         }
                     }
@@ -5425,6 +5467,66 @@ h2m-lower-expr = (t ast, c h2m-ctx, sg h2m-sigs, n i64) (v i64) {
                                 ok-call = 0
                             }
 
+                            ; s202：xs.get(i) —— []i64 的 option 化元素讀。語意與 safe-index 內核
+                            ;   （s127 h2m-lower-safe-index-v）同構：0 <= i < len ⇒ OPTSOME(elem)，
+                            ;   越界 ⇒ OPTNONE（nil）。五塊形制（sink 無 phi；塊 id 遞增序即寫入序，
+                            ;   滿足 cg 連續段紀律）；vpty 設 TY-I64（供值位 match 主體判定 s134
+                            ;   spty0 與 ok 臂 OPTGET 分派）。⚠️ 只收正好一參且參數為 i64 的形；
+                            ;   其餘落門禁（不猜）。[]str 的 get 走 s168 臂（OP-VECGETSTROPT）。
+                            mname == 'get' && ok-method == 0 && na == 1 -> {
+                                qk5 = ast.kid-at(t, argbase)
+                                qv5 = h2m-lower-expr(t, c, sg, qk5)
+                                qv5 > 0 && h2m-vty-at(c, qv5) == TY-I64 -> {
+
+                                    ; sink：nil option 槽（各臂只覆寫它，無 phi）
+                                    qs5 = h2m-alloc(c, TY-OPT)
+                                    h2m-emit(c, OP-OPTALLOC, qs5, 0, 0, '', TY-OPT)
+                                    qz5 = h2m-alloc(c, TY-OPT)
+                                    h2m-emit(c, OP-OPTNONE, qz5, 0, 0, '', TY-OPT)
+                                    h2m-emit(c, OP-OPTSTORE, 0, qz5, qs5, '', 0)
+
+                                    ; 邊界檢查：0 <= idx < len
+                                    qn5 = h2m-alloc(c, TY-I64)
+                                    h2m-emit(c, OP-VECLEN, qn5, rv, 0, '', TY-I64)
+                                    qt5 = h2m-alloc(c, TY-I64)
+                                    h2m-emit(c, OP-CONST, qt5, 0, 0, '', TY-I64)
+                                    qg5 = h2m-alloc(c, TY-I64)
+                                    h2m-emit(c, OP-CMPGE, qg5, qv5, qt5, '', TY-I64)
+                                    qi5 = h2m-alloc(c, TY-I64)
+                                    h2m-emit(c, OP-CMPLT, qi5, qv5, qn5, '', TY-I64)
+                                    qo5 = h2m-alloc(c, TY-I64)
+                                    h2m-emit(c, OP-AND, qo5, qg5, qi5, '', TY-I64)
+
+                                    qok5 = h2m-block-new(c)
+                                    qnn5 = h2m-block-new(c)
+                                    qm5 = h2m-block-new(c)
+                                    h2m-emit(c, OP-CONDBR, qnn5, qo5, qok5, '', 0)
+
+                                    ; ok 塊：取元素 → OPTSOME → 存 sink
+                                    h2m-set-block(c, qok5)
+                                    qw5 = h2m-alloc(c, TY-OPT)
+                                    qe5 = h2m-alloc(c, TY-I64)
+                                    h2m-emit(c, OP-VECGET, qe5, rv, qv5, '', TY-I64)
+                                    h2m-emit(c, OP-OPTSOME, qw5, qe5, 0, '', TY-OPT)
+                                    h2m-emit(c, OP-OPTSTORE, 0, qw5, qs5, '', 0)
+                                    h2m-emit(c, OP-BR, 0, qm5, 0, '', 0)
+
+                                    ; none 塊：越界 ⇒ nil
+                                    h2m-set-block(c, qnn5)
+                                    h2m-emit(c, OP-OPTSTORE, 0, qz5, qs5, '', 0)
+                                    h2m-emit(c, OP-BR, 0, qm5, 0, '', 0)
+
+                                    ; merge：讀出 option 交回
+                                    h2m-set-block(c, qm5)
+                                    ql5 = h2m-alloc(c, TY-OPT)
+                                    h2m-emit(c, OP-OPTLOAD, ql5, qs5, 0, '', TY-OPT)
+                                    h2m-vpty-set(c, ql5, TY-I64)
+                                    v = ql5
+                                    ok-method = 1
+                                    ok-call = 0
+                                }
+                            }
+
                             ; s165：[]byte.to-bytes-str() —— O(N)【自有】1:1 逐字節拷貝（發 OP-VECBYTES2STR）。
                             ;   語意逐字鏡像 src/std/byte.no:141（原始位元保留、不做 UTF-8 重編碼）；
                             ;   helper @vec_bytes_to_str 走 @nolang_rc_alloc ⇒ rc=1 自有緩衝，故
@@ -5843,9 +5945,43 @@ h2m-lower-expr = (t ast, c h2m-ctx, sg h2m-sigs, n i64) (v i64) {
                                 ok-call = 0
                             }
 
+                            ; s200：str.trim() —— 去首尾空白（發 OP-STRTRIM）。
+                            ;   語義逐字鏡像 src/std/str.no:635；結果新配置副本 rc=1 ⇒
+                            ;   h2m-rel-add(TY-STR) 登記、作用域結束 OP-RELEASE。
+                            ;   ⚠️ 只收【無參】形（na == 0）；帶參的 trim(...) 落門禁（不猜）。
+                            ;   ⚠️ ps-doc-link-anchor / noc-dep / drv.cmd-install 一族 `s.trim()`
+                            ;      全靠這支（缺它即整函數 unsup，實測 trim 全包 35 處引用）。
+                            mname == 'trim' && ok-method == 0 && na == 0 -> {
+                                base = c.args.len()
+                                c.args.push(rv)
+                                tv = h2m-alloc(c, TY-STR)
+                                h2m-emit(c, OP-STRTRIM, tv, base, 1, '', TY-STR)
+                                h2m-rel-add(c, tv, TY-STR, 0)
+                                v = tv
+                                ok-method = 1
+                                ok-call = 0
+                            }
+
                             ; s158：str.starts-with(target) —— 逐元前綴比對（發 OP-STRPREF）。
                             ;   語義逐字鏡像 src/std/str.no:460；結果恒 i64（0/1，與 s90 的 bool 同口徑）。
                             ;   ⚠️ 只收正好一參且參數為 str 的形；其餘落門禁（不猜）。
+                            ; s198：str.eq-full(b) —— 全等比较（bool 0/1）。
+                            ;   語義鏡像 src/std/str.no:2864；發 OP-STEREQ（cg 已實現、s104 的
+                            ;   str=='==' 同一 op），接收者 rv、實參 av 皆 TY-STR 才放行。
+                            ;   ⚠️ ck-op-prec / ps-doc-link-anchor 一族 `op.eq-full('x') -> …`
+                            ;      條件位全靠這支（缺它即整函數 unsup，實測 ck 家族 570 dropped）。
+                            mname == 'eq-full' && ok-method == 0 && na == 1 -> {
+                                argk = ast.kid-at(t, argbase)
+                                av = h2m-lower-expr(t, c, sg, argk)
+                                av > 0 && h2m-vty-at(c, av) == TY-STR -> {
+                                    cid = h2m-alloc(c, TY-I64)
+                                    h2m-emit(c, OP-STEREQ, cid, rv, av, '', TY-I64)
+                                    v = cid
+                                    ok-method = 1
+                                    ok-call = 0
+                                }
+                            }
+
                             mname == 'starts-with' && ok-method == 0 && na == 1 -> {
                                 argk = ast.kid-at(t, argbase)
                                 av = h2m-lower-expr(t, c, sg, argk)
@@ -5939,6 +6075,31 @@ h2m-lower-expr = (t ast, c h2m-ctx, sg h2m-sigs, n i64) (v i64) {
                                         c.args.push(av2)
                                         sv = h2m-alloc(c, TY-STR)
                                         h2m-emit(c, OP-STRSLICEB, sv, base, 3, '', TY-STR)
+                                        h2m-rel-add(c, sv, TY-STR, 0)
+                                        v = sv
+                                        ok-method = 1
+                                        ok-call = 0
+                                    }
+                                }
+                            }
+
+                            ; s201：str.slice(start,end) —— 按【碼點】截取子串（發 OP-STRSLICE）。
+                            ;   壓平口徑同 s160：std 回 ?str、err 態（start>end）壓平成空串，
+                            ;   全部引用點帶 `?? ''` 兜底 ⇒ 語義一致。結果 rc=1 自擁有 ⇒
+                            ;   h2m-rel-add(TY-STR) 登記、作用域結束發 OP-RELEASE。
+                            mname == 'slice' && ok-method == 0 && na == 2 -> {
+                                a1k = ast.kid-at(t, argbase)
+                                a2k = ast.kid-at(t, argbase + 1)
+                                av1 = h2m-lower-expr(t, c, sg, a1k)
+                                av1 > 0 && h2m-vty-at(c, av1) == TY-I64 -> {
+                                    av2 = h2m-lower-expr(t, c, sg, a2k)
+                                    av2 > 0 && h2m-vty-at(c, av2) == TY-I64 -> {
+                                        base = c.args.len()
+                                        c.args.push(rv)
+                                        c.args.push(av1)
+                                        c.args.push(av2)
+                                        sv = h2m-alloc(c, TY-STR)
+                                        h2m-emit(c, OP-STRSLICE, sv, base, 3, '', TY-STR)
                                         h2m-rel-add(c, sv, TY-STR, 0)
                                         v = sv
                                         ok-method = 1
@@ -6092,6 +6253,31 @@ h2m-lower-expr = (t ast, c h2m-ctx, sg h2m-sigs, n i64) (v i64) {
                                     ok-call = 0
                                 }
 
+                                ; s200：str.trim()（?str 剝出的 sv 接收者）——逐字鏡像 rty==TY-STR
+                                ;   塊的 s200 臂（發 OP-STRTRIM、rel-add）。語料同 s171 族。
+                                mname == 'trim' && ok-method == 0 && na == 0 -> {
+                                    base = c.args.len()
+                                    c.args.push(sv)
+                                    tv = h2m-alloc(c, TY-STR)
+                                    h2m-emit(c, OP-STRTRIM, tv, base, 1, '', TY-STR)
+                                    h2m-rel-add(c, tv, TY-STR, 0)
+                                    v = tv
+                                    ok-method = 1
+                                    ok-call = 0
+                                }
+
+                                mname == 'eq-full' && ok-method == 0 && na == 1 -> {
+                                    argk = ast.kid-at(t, argbase)
+                                    av = h2m-lower-expr(t, c, sg, argk)
+                                    av > 0 && h2m-vty-at(c, av) == TY-STR -> {
+                                        cid = h2m-alloc(c, TY-I64)
+                                        h2m-emit(c, OP-STEREQ, cid, sv, av, '', TY-I64)
+                                        v = cid
+                                        ok-method = 1
+                                        ok-call = 0
+                                    }
+                                }
+
                                 mname == 'starts-with' && ok-method == 0 && na == 1 -> {
                                     argk = ast.kid-at(t, argbase)
                                     av = h2m-lower-expr(t, c, sg, argk)
@@ -6164,6 +6350,27 @@ h2m-lower-expr = (t ast, c h2m-ctx, sg h2m-sigs, n i64) (v i64) {
                                             h2m-emit(c, OP-STRSLICEB, sv2, base, 3, '', TY-STR)
                                             h2m-rel-add(c, sv2, TY-STR, 0)
                                             v = sv2
+                                            ok-method = 1
+                                            ok-call = 0
+                                        }
+                                    }
+                                }
+
+                                mname == 'slice' && ok-method == 0 && na == 2 -> {
+                                    a1k = ast.kid-at(t, argbase)
+                                    a2k = ast.kid-at(t, argbase + 1)
+                                    av1 = h2m-lower-expr(t, c, sg, a1k)
+                                    av1 > 0 && h2m-vty-at(c, av1) == TY-I64 -> {
+                                        av2 = h2m-lower-expr(t, c, sg, a2k)
+                                        av2 > 0 && h2m-vty-at(c, av2) == TY-I64 -> {
+                                            base = c.args.len()
+                                            c.args.push(sv)
+                                            c.args.push(av1)
+                                            c.args.push(av2)
+                                            sv3 = h2m-alloc(c, TY-STR)
+                                            h2m-emit(c, OP-STRSLICE, sv3, base, 3, '', TY-STR)
+                                            h2m-rel-add(c, sv3, TY-STR, 0)
+                                            v = sv3
                                             ok-method = 1
                                             ok-call = 0
                                         }
@@ -6628,57 +6835,117 @@ h2m-lower-expr = (t ast, c h2m-ctx, sg h2m-sigs, n i64) (v i64) {
             sid >= 0 -> {
                 nf = d.nkid
                 want = h2m-struct-fc(c, sid)
-                nf != want -> h2m-mark(c)
-                nf == want -> {
+
+                ; s204：宿主語意允許【部分欄位初始化】（缺失欄位零值）——實測 psst 定義 81 欄位、
+                ;   ps.new 字面量僅 71 個（宿主 bin/no 編譯通過為證）。舊口徑 nf != want 一刀切
+                ;   mark ⇒ ps.new 整函數 dropped、ps 全族連鎖（全包 LF:Identifier 596 條的主源）。
+                ;   nf > want 仍是真錯誤（多餘欄位）⇒ 保留 mark；nf < want 走下方按名對齊 + 零值補位。
+                nf > want -> h2m-mark(c)
+                nf <= want -> {
                     fvs []i64 = []
                     fve []i64 = []
-                    i = 0
-                    (i < nf) {
 
-                        ; d.kid0 是首 kid 位置基址（非节点 id）：先 ast.kid-at 取子节点 id 再 ast.nd-at（同 h2m-struct-register）
-                        fchild = ast.kid-at(t, d.kid0 + i)
-                        fnode = ast.nd-at(t, fchild)
+                    ; s204：防禦——字面量欄位名必須全部命中定義表（拼寫錯/多余欄位靜默丟棄會產錯碼）
+                    chk = 0
+                    (chk < nf) {
+                        ck4 = ast.kid-at(t, d.kid0 + chk)
+                        cd4 = ast.nd-at(t, ck4)
+                        h2m-struct-field-idx(c, sid, ast.str-at(t, cd4.s0)) < 0 -> h2m-mark(c)
 
-                        ; 字面量 StructField：kid0 = Type 占位(0)，Value 是【第二个 kid】⇒ 走 fnode.kid0 + 1 位置取（nd 结构体无 kid1 字段，多 kid 连续存于 kid0 起）
-                        vexpr = ast.kid-at(t, fnode.kid0 + 1)
+                        chk = h2m-inc(chk)
+                    }
 
-                        ; s165：字段值是 with-cap(<cap>) ⇒ 依【欄位宣告型別】揀 OP-VECNEWCAP / OP-VECNEWCAPSTR。
-                        ;   與 let 路徑（:5236）同口徑，差別只在型別來源：此處無註解可查，取結構體定義裡
-                        ;   該欄位的型別碼（[]byte／[]i64 → TY-VEC；[]str → TY-VECSTR）。
-                        ;   ⚠️ 不發 rel-add：所有權隨 OP-STRUCT-MK 進入結構體（vec 緩衝無 RC 頭、
-                        ;      OP-STRUCT-RELEASE 只處理 str 掩碼）⇒ 同 s99n 對「自有 vec 放入欄位」的處置；
-                        ;      h2m-vec-own 因 rel-list 未命中而放行逃逸門禁，既不雙釋放也不悬垂。
-                        wc-ok = 0
-                        wcd = ast.nd-at(t, vexpr)
-                        h2m-is-withcap(t, vexpr) == 1 && wcd.nkid > 1 -> {
-                            wcfn = ast.str-at(t, fnode.s0)
-                            wcfi = h2m-struct-field-idx(c, sid, wcfn)
-                            wcfty = -1
-                            wcfi >= 0 -> wcfty = h2m-struct-field-ty(c, sid, wcfi)
-                            wcfty == TY-VEC || wcfty == TY-VECSTR -> {
-                                wck = ast.kid-at(t, wcd.kid0 + 1)
-                                wcv = h2m-lower-expr(t, c, sg, wck)
-                                wcv > 0 && h2m-vty-at(c, wcv) == TY-I64 -> {
-                                    wcnv = h2m-alloc(c, wcfty)
-                                    wcfty == TY-VEC -> h2m-emit(c, OP-VECNEWCAP, wcnv, wcv, 0, '', TY-VEC)
-                                    wcfty == TY-VECSTR -> h2m-emit(c, OP-VECNEWCAPSTR, wcnv, wcv, 0, '', TY-VECSTR)
-                                    fv = wcnv
-                                    wc-ok = 1
+                    ; s204：按【定義序】逐欄位對齊——字面量欄位按名查找（定義序內亂序安全）；
+                    ;   查不到 ⇒ 依欄位型別補零值（同 s165 h2m-zero-struct-val 口徑：
+                    ;   i64/u64→CONST 0、f64→'0.0'、str→STRCONST ''、vec→VECNEW 空殼；
+                    ;   嵌套結構體欄位無零值 → mark，寧缺勿錯）。零值欄位無所有權可外流
+                    ;   ⇒ 逃逸門禁按 s145 同口徑放行（is-e = 1）。
+                    sb4 = h2m-struct-base(c, sid)
+                    di4 = 0
+                    (di4 < want) {
+                        dfn4 = c.stfldn[sb4 + di4] ?? ''
+                        fchild = 0
+                        jj4 = 0
+                        (jj4 < nf && fchild == 0) {
+                            ck5 = ast.kid-at(t, d.kid0 + jj4)
+                            cd5 = ast.nd-at(t, ck5)
+                            ast.str-at(t, cd5.s0) == dfn4 -> fchild = ck5
+
+                            jj4 = h2m-inc(jj4)
+                        }
+
+                        fchild == 0 -> {
+                            fv = 0
+                            fty4 = h2m-struct-field-ty(c, sid, di4)
+                            fty4 == TY-I64 || fty4 == TY-U64 -> {
+                                zv4 = h2m-alloc(c, TY-I64)
+                                h2m-emit(c, OP-CONST, zv4, 0, 0, '', TY-I64)
+                                fv = zv4
+                            }
+                            fty4 == TY-F64 -> {
+                                zv4b = h2m-alloc(c, TY-F64)
+                                h2m-emit(c, OP-CONST, zv4b, 0, 0, '0.0', TY-F64)
+                                fv = zv4b
+                            }
+                            fty4 == TY-STR -> {
+                                zv4c = h2m-alloc(c, TY-STR)
+                                h2m-emit(c, OP-STRCONST, zv4c, 0, 0, '', TY-STR)
+                                fv = zv4c
+                            }
+                            fty4 == TY-VEC || fty4 == TY-VECSTR || fty4 >= TY-SVEC-BASE -> {
+                                zv4d = h2m-alloc(c, fty4)
+                                h2m-emit(c, OP-VECNEW, zv4d, 0, 0, '', fty4)
+                                fv = zv4d
+                            }
+                            fv == 0 -> h2m-mark(c)
+                            fvs.push(fv)
+                            fve.push(1)
+                        }
+
+                        fchild > 0 -> {
+                            fnode = ast.nd-at(t, fchild)
+
+                            ; 字面量 StructField：kid0 = Type 占位(0)，Value 是【第二个 kid】⇒ 走 fnode.kid0 + 1 位置取（nd 结构体无 kid1 字段，多 kid 连续存于 kid0 起）
+                            vexpr = ast.kid-at(t, fnode.kid0 + 1)
+
+                            ; s165：字段值是 with-cap(<cap>) ⇒ 依【欄位宣告型別】揀 OP-VECNEWCAP / OP-VECNEWCAPSTR。
+                            ;   與 let 路徑（:5236）同口徑，差別只在型別來源：此處無註解可查，取結構體定義裡
+                            ;   該欄位的型別碼（[]byte／[]i64 → TY-VEC；[]str → TY-VECSTR）。
+                            ;   ⚠️ 不發 rel-add：所有權隨 OP-STRUCT-MK 進入結構體（vec 緩衝無 RC 頭、
+                            ;      OP-STRUCT-RELEASE 只處理 str 掩碼）⇒ 同 s99n 對「自有 vec 放入欄位」的處置；
+                            ;      h2m-vec-own 因 rel-list 未命中而放行逃逸門禁，既不雙釋放也不悬垂。
+                            wc-ok = 0
+                            wcd = ast.nd-at(t, vexpr)
+                            h2m-is-withcap(t, vexpr) == 1 && wcd.nkid > 1 -> {
+                                wcfn = ast.str-at(t, fnode.s0)
+                                wcfi = h2m-struct-field-idx(c, sid, wcfn)
+                                wcfty = -1
+                                wcfi >= 0 -> wcfty = h2m-struct-field-ty(c, sid, wcfi)
+                                wcfty == TY-VEC || wcfty == TY-VECSTR -> {
+                                    wck = ast.kid-at(t, wcd.kid0 + 1)
+                                    wcv = h2m-lower-expr(t, c, sg, wck)
+                                    wcv > 0 && h2m-vty-at(c, wcv) == TY-I64 -> {
+                                        wcnv = h2m-alloc(c, wcfty)
+                                        wcfty == TY-VEC -> h2m-emit(c, OP-VECNEWCAP, wcnv, wcv, 0, '', TY-VEC)
+                                        wcfty == TY-VECSTR -> h2m-emit(c, OP-VECNEWCAPSTR, wcnv, wcv, 0, '', TY-VECSTR)
+                                        fv = wcnv
+                                        wc-ok = 1
+                                    }
                                 }
                             }
+                            wc-ok == 0 && h2m-is-withcap(t, vexpr) == 0 -> fv = h2m-lower-expr(t, c, sg, vexpr)
+                            fv == 0 -> h2m-mark(c)
+                            fvs.push(fv)
+
+                            ; s145：标记「空切片字面量」字段值（无缓冲 ⇒ 无所有权可外流）。
+                            ;   逃逸门禁据此放行；非空字面量与标识符不标记。
+                            is-e = 0
+                            ved = ast.nd-at(t, vexpr)
+                            ved.kind == asp.K-SLICE-LITERAL && ved.nkid == 0 -> is-e = 1
+                            fve.push(is-e)
                         }
-                        wc-ok == 0 && h2m-is-withcap(t, vexpr) == 0 -> fv = h2m-lower-expr(t, c, sg, vexpr)
-                        fv == 0 -> h2m-mark(c)
-                        fvs.push(fv)
 
-                        ; s145：标记「空切片字面量」字段值（无缓冲 ⇒ 无所有权可外流）。
-                        ;   逃逸门禁据此放行；非空字面量与标识符不标记。
-                        is-e = 0
-                        ved = ast.nd-at(t, vexpr)
-                        ved.kind == asp.K-SLICE-LITERAL && ved.nkid == 0 -> is-e = 1
-                        fve.push(is-e)
-
-                        i = h2m-inc(i)
+                        di4 = h2m-inc(di4)
                     }
 
                     ; s99n：逃逸门禁——切片字面量的自拥有 %vec 被放进结构体字段 ⇒ 所有权外流。
@@ -6701,13 +6968,13 @@ h2m-lower-expr = (t ast, c h2m-ctx, sg h2m-sigs, n i64) (v i64) {
                     ;   避免嵌套降級往池中間插入孤兒項擠偏 base）；cg 依 base+j 取，不再假設 xa[k]+j。
                     base = c.args.len()
                     m = 0
-                    (m < nf) {
+                    (m < want) {
                         fvj = fvs[m] ?? 0
                         c.args.push(fvj)
 
                         m = h2m-inc(m)
                     }
-                    h2m-emit(c, OP-STRUCT-MK, sv, base, nf, '', stcode)
+                    h2m-emit(c, OP-STRUCT-MK, sv, base, want, '', stcode)
 
                     ; s99g：含 str 欄位 ⇒ 構造後即取得所有權，緊接 OP-STRUCT-RETAIN
                     ;   （mir.no L194：MK 只存不 retain；cg L2315 依 bs[k] 掩碼對每個 str 欄位 call @nolang_rc_retain）。
@@ -10995,7 +11262,7 @@ h2m-fmt-dot-base = (s str) (r str) {
                         fs = s.slice-bytes(dot + 1, n).to-str()
                         fs: {
                             ok -> {
-                                h2m-fmt-ident-prefix(fs, fn) == 1 -> {
+                                h2m-fmt-ident-prefix(it, fn) == 1 -> {
                                     r = s.slice-bytes(0, dot).to-str() ?? ''
                                 }
                             }

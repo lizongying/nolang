@@ -336,13 +336,13 @@ func TestASTCacheInvalidationByMeta(t *testing.T) {
 	if err := json.Unmarshal(raw, &meta); err != nil {
 		t.Fatal(err)
 	}
-	meta.ASTVersion = "stale"
+	meta.SrcSigKey = "stale"
 	stale, _ := json.Marshal(meta)
 	if err := os.WriteFile(metaPath, stale, 0644); err != nil {
 		t.Fatal(err)
 	}
 	if _, _, ok := readASTCacheDir(dir, parser.SemRebuildConfig{}); ok {
-		t.Fatal("stale ast_version must be cache miss")
+		t.Fatal("stale src_sig_key must be cache miss")
 	}
 }
 
@@ -425,7 +425,7 @@ func TestASTZipForeignBlobRejected(t *testing.T) {
 		Anns   map[uint32][]*parser.AnnotationEntry
 	}
 	var tb bytes.Buffer
-	if err := gob.NewEncoder(&tb).Encode(&legacyAstDoc{ZipVer: "old", AstVer: parser.ASTVersion, Prog: prog}); err != nil {
+	if err := gob.NewEncoder(&tb).Encode(&legacyAstDoc{ZipVer: "old", AstVer: "2026-01-01", Prog: prog}); err != nil {
 		t.Fatal(err)
 	}
 	var zb bytes.Buffer

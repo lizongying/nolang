@@ -69,15 +69,26 @@ func SetStdASTBlob(blob []byte) {
 // read, so `s = it` bound a txt where an option payload was expected, and
 // `u.replace-n('one','1',1)` returned "1one" instead of "1 two one").
 //
-// StdKey is the other half: Config only moves when the SIGNATURE TABLES or
-// ASTVersion move, so editing a std function BODY leaves both Config and want
+// StdKey is the other half: Config only moves when the SIGNATURE TABLES move,
+// so editing a std function BODY leaves both Config and want
 // unchanged and a stale blob would pass. StdKey is the same src/std content
 // hash the Makefile injects as checker.StdSigKey, baked at generation time and
 // compared by value at load time. It closes that gap without relying solely on
 // the Makefile dependency chain.
+//
+// Shape is the third stamp: a structural fingerprint of the AST type graph
+// (parser.ASTShapeFingerprint) computed from the generator's OWN source and
+// compared at load time against the consuming binary's current types. Config
+// and StdKey both describe what the generator SAW, so they agree with each
+// other when a binary relinks WITHOUT re-running genstdsig (mtime lies: cp,
+// interrupted runs) — an old-parser blob then silently decodes into the new
+// struct with missing fields as zero values. Shape is derived from the
+// consumer's own code, so that window fails loudly no matter what the
+// generator stamped.
 type StdASTBlob struct {
 	Config string
 	StdKey string
+	Shape  string
 	Mods   [][]byte
 }
 
@@ -132,6 +143,12 @@ func validateStdASTBlob(blob StdASTBlob) error {
 	if blob.StdKey != StdSigKey {
 		return fmt.Errorf("std 內容簽名不符：blob=%s 本二進位=%s（src/std 在 blob 產生後被改動，或 genstdsig 與 -key-only 讀到不同檔案）", blob.StdKey, StdSigKey)
 	}
+	if blob.Shape == "" {
+		return fmt.Errorf("blob 未攜帶 AST 結構指紋（Shape 為空，舊格式 blob）：執行 `make gen` 重新產生")
+	}
+	if want := parser.ASTShapeFingerprint(); blob.Shape != want {
+		return fmt.Errorf("AST 結構指紋不符：blob=%s 本二進位=%s（parser AST 結構已變而 blob 未重烤；執行 `make gen` 重新產生）", blob.Shape, want)
+	}
 	return nil
 }
 
@@ -148,12 +165,19 @@ func loadStdAST() {
 	}
 	zr, err := gzip.NewReader(bytes.NewReader(stdASTBlob))
 	if err != nil {
-		return
+		// blob 存在但讀不開：這不是「沒有 blob」的合法回退（nil 才是），
+		// 而是建構產物損壞。與 validate 失敗同一待遇 —— 顯式失敗，不靜默
+		// 退化成源碼解析（那會讓每次構建無聲變慢且無人察覺）。
+		fmt.Fprintln(os.Stderr, "[no] ERROR: 內嵌 std AST blob 解壓失敗（損壞或格式錯誤）："+err.Error())
+		fmt.Fprintln(os.Stderr, "[no]   修正：執行 `make gen`（或 `make no`）重新產生 blob。")
+		os.Exit(1)
 	}
 	defer zr.Close()
 	var blob StdASTBlob
 	if err := gob.NewDecoder(zr).Decode(&blob); err != nil {
-		return
+		fmt.Fprintln(os.Stderr, "[no] ERROR: 內嵌 std AST blob 解碼失敗（損壞或格式錯誤）："+err.Error())
+		fmt.Fprintln(os.Stderr, "[no]   修正：執行 `make gen`（或 `make no`）重新產生 blob。")
+		os.Exit(1)
 	}
 	// The blob must have been produced from THIS binary's baked signature
 	// tables (Config) and from the SAME src/std content (StdKey). Empty stamps
@@ -172,7 +196,13 @@ func loadStdAST() {
 	for _, raw := range blob.Mods {
 		var cp parser.CachedProgram
 		if err := gob.NewDecoder(bytes.NewReader(raw)).Decode(&cp); err != nil || cp.Prog == nil {
-			continue
+			// 外層解開了、內層條目卻解不開：blob 損壞或條目格式漂移。
+			// 靜默 continue 會讓該模組此後每次載入都無聲退化成源碼解析
+			//（歷史上「內層多 gzip 從未被解開」的整包靜默回退正是這類），
+			// 與外層解碼失敗同一待遇 —— 顯式失敗。
+			fmt.Fprintln(os.Stderr, "[no] ERROR: 內嵌 std AST blob 的模組條目解碼失敗（損壞或格式漂移）："+err.Error())
+			fmt.Fprintln(os.Stderr, "[no]   修正：執行 `make gen`（或 `make no`）重新產生 blob。")
+			os.Exit(1)
 		}
 		path := cp.Prog.SourcePath
 		if path == "" {
@@ -200,7 +230,11 @@ func StdASTFor(embedPath string) (*parser.Program, bool) {
 	}
 	var cp parser.CachedProgram
 	if err := gob.NewDecoder(bytes.NewReader(raw)).Decode(&cp); err != nil || cp.Prog == nil {
-		return nil, false
+		// 索引建好了、條目卻解不開：blob 損壞或條目格式漂移，顯式失敗。
+		// map miss（模組沒烤進 blob）才是合法回退路徑。
+		fmt.Fprintln(os.Stderr, "[no] ERROR: 內嵌 std AST blob 的模組條目解碼失敗（損壞或格式漂移）："+err.Error())
+		fmt.Fprintln(os.Stderr, "[no]   修正：執行 `make gen`（或 `make no`）重新產生 blob。")
+		os.Exit(1)
 	}
 	// The blob carries the syntax tree only, so the semantic views (`?T`
 	// inference, index proofs, IdxLocalTypes) must be regenerated — with the
@@ -410,7 +444,7 @@ func SerializeStdAST(fsys fs.FS) (*StdASTBlob, error) {
 	if err != nil {
 		return nil, i18n.Errorf("nh8jhhz7", "std AST: %w", err)
 	}
-	blob := &StdASTBlob{StdKey: stdKey, Mods: make([][]byte, 0, len(known))}
+	blob := &StdASTBlob{StdKey: stdKey, Shape: parser.ASTShapeFingerprint(), Mods: make([][]byte, 0, len(known))}
 	// 路徑隨 AST 走之後 Mods 不再有 Path 欄位；先攢 (path, bytes) 排好序再
 	// 只留下 bytes，才能維持 blob 的位元組可重現性。
 	type bakedMod struct {

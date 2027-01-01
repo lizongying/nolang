@@ -84,6 +84,11 @@ type Transpiler struct {
 	externMethodSigs   map[string][]string
 	externStructFields map[string]map[string]string
 	externVarTypes     map[string]string
+	// importedFuncSigs / importedStructFields：本次編譯可見的其他模組（含 std）
+	// 的完整形參/回傳簽名與 struct 欄位，供導入模組獨立 AST 的全量實參校驗
+	// （ValidateFuncArgsWithImports）使用；由 collectImportedFuncSigs 填充。
+	importedFuncSigs     map[string]checker.FuncSigTable
+	importedStructFields map[string]map[string]string
 	// targetGoos/targetGoarch: 編譯目標平台，用於平台變體過濾。
 	// 空字串表示 fallback 到 runtime.GOOS/GOARCH（編譯主機平台）。
 	targetGoos    string
@@ -428,6 +433,10 @@ func (t *Transpiler) CompileTarget(source string, _ Target) (string, error) {
 	// 未設環境變數時完全不拍，成本為零。
 	t.auditRegister(t.sourcePath, program)
 	defer t.collectASTAudit()
+	// 收集本次編譯可見的用戶模組完整簽名與 struct 欄位，供導入模組獨立 AST
+	// 的全量實參校驗（checkImportedModuleHardErrors）使用。必須早於合併，
+	// 因為合併時才會對各導入模組做硬錯誤檢查。
+	t.importedFuncSigs, t.importedStructFields = t.collectImportedFuncSigs(program)
 	// 保留字檢查：'main' 是程式入口的保留名。Nolang 的入口由頂層語句自動
 	// 合成（見 hir2mir.synthesizeMainForTopLevel），不需要也不允許使用者顯式
 	// 定義名為 main 的函式（含方法 .main、嵌套函式）。顯式定義 main 直接報錯。

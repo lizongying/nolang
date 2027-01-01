@@ -30,12 +30,11 @@ import (
 //	structFields structFields      (struct -> field -> type)
 //	enumVariants sem.EnumVariants  (enum -> variant names)
 //
-// ASTVersion is folded in as well: it is already the project's "the AST shape or
-// its serialization changed" knob, and the fingerprint guards a serialized
-// artifact.
+// Compiler-source changes (AST shapes, lowering logic) are covered separately
+// by SrcSigKey — the whole-source content hash folded into every cache key —
+// so the fingerprint hashes only the tables themselves.
 func ExternSignatureFingerprint(funcSigs, methodSigs map[string][]string, structFields map[string]map[string]string, enumVariants map[string][]string) string {
 	h := sha256.New()
-	fpWriteString(h, ASTVersion)
 	fpWriteStrSlices(h, funcSigs)
 	fpWriteStrSlices(h, methodSigs)
 	fpWriteStrMapStr(h, structFields)

@@ -603,8 +603,12 @@ test-s99f-vec-field-gate = () {
     root = ps.parse(t, p)
     agg = h2m.h2m-new()
     ir = h2m.h2m-lower-program(t, agg, root)
-    runner.eq(agg.unsup > 0, 1, 's99f vec-str-field counted unsup')
-    runner.eq(ir.contains('define'), 0, 's99f vec-str-field no code')
+
+    ; s204 起語意反轉：宿主允許【部分欄位初始化】（缺失欄位零值，psst 81 欄位 / ps.new 71 個
+    ;    為證）⇒ `Buf { id: id }` 缺 data 欄位不再 mark，改按欄位型別補零值（[]str → VECNEW
+    ;    空殼，@vec_free 對 dat=0 短路）。原斷言（unsup>0 / 無產碼）釘的是舊缺口行為，已退役。
+    runner.eq(agg.unsup, 0, 's204 vec-str-field partial-init ok')
+    runner.eq(ir.contains('define'), 1, 's204 vec-str-field partial-init code')
 }
 
 ; s99g：結構體 str 欄位 RC——MK 後緊接 OP-STRUCT-RETAIN（欄位掩碼由 h2m 設置）（M4-e 第四十七件續）
@@ -8132,9 +8136,11 @@ test-s159-strtobytes-ty = () {
     c2 = ast.add(t, asp.K-CALL-EXPRESSION)
     ast.kid-add(t, c2, d2)
 
-    ; ⚠️ s160 起 slice-bytes 已認領（回 TY-STR）——本條【原】斷言為 -1，是 s159 當時的
-    ;    誠實邊界（見 §79 ④）；改由 test-s160-strsliceb-ty 以 TY-STR 釘住现行語意。
-    runner.eq(h2m.h2m-ty-of(t, sg, ls, agg, c2), TY-STR, 's159 slice-bytes ty (s160 起放行)')
+    ; ⚠️ s202c 起 slice-bytes 回 TY-OPT（對齊宿主 Resolver：std 簽名 ?str）——s160 的
+    ;    壓平 TY-STR 撤銷：壓平讓 coalesce 主體（`__co_N = s.slice-bytes(...)`）走 vmode、
+    ;    s126 擋拒 ok/nil/err 臂 ⇒ surf-bad（實測 p69/p70）。本條【原】斷言 -1（s159）、
+    ;    s160 改釘 TY-STR、s202c 改釘 TY-OPT。
+    runner.eq(h2m.h2m-ty-of(t, sg, ls, agg, c2), TY-OPT, 's159 slice-bytes ty (s202c 起 ?str)')
 }
 
 ; s160：str.slice-bytes(start,end) —— 按【字節偏移】截取子串 [start,end)，回【新配置】的 str。
@@ -8207,7 +8213,7 @@ test-s160-strsliceb-ty = () {
     a2 = ast.add(t, asp.K-INTEGER-LITERAL)
     ast.set-slot(t, a2, 0, ast.put-str(t, '3'))
     ast.kid-add(t, c, a2)
-    runner.eq(h2m.h2m-ty-of(t, sg, ls, agg, c), TY-STR, 's160 slice-bytes ty')
+    runner.eq(h2m.h2m-ty-of(t, sg, ls, agg, c), TY-OPT, 's160 slice-bytes ty (s202c 起 ?str)')
 
     ; 對照：拿 str 方法表的其它未支持項仍 -1（門禁不放寬）
     d2 = ast.add(t, asp.K-DOT-EXPRESSION)

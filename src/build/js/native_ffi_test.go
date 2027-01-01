@@ -10,7 +10,9 @@ import (
 // binding per #{c} extern with the right symbol name, jsIdent local name and
 // koffi argument types (including nested pointers).
 func TestFFIEmissions(t *testing.T) {
-	src := `#{bind = ffi}
+	src := `#{native}
+
+#{bind = ffi}
 # /src/sqlite
 #{c}
 _sqlite3-open = (filename str, db **byte) (rc i32)
@@ -41,7 +43,9 @@ _sqlite3-close = (db *byte) (rc i32)
 
 // A lib= override replaces the link-libs list entirely.
 func TestFFIEmissionLibOverride(t *testing.T) {
-	src := `#{bind = ffi, lib = 'libz.1.so'}
+	src := `#{native}
+
+#{bind = ffi, lib = 'libz.1.so'}
 # /src/zlib
 #{c}
 crc32 = (v u32, buf *byte, sz u32) (crc u32)
@@ -68,7 +72,9 @@ crc32 = (v u32, buf *byte, sz u32) (crc u32)
 
 // A void extern (no result) must bind "void" as the return type.
 func TestFFIEmissionVoidReturn(t *testing.T) {
-	src := `#{bind = ffi}
+	src := `#{native}
+
+#{bind = ffi}
 # /src/zlib
 #{c}
 my-init = ()
@@ -88,7 +94,9 @@ my-init = ()
 // bind=ffi on a browser target must fail at build time, not emit a doomed
 // artifact.
 func TestFFIEmissionBrowserRejected(t *testing.T) {
-	src := `#{bind = ffi}
+	src := `#{native}
+
+#{bind = ffi}
 # /src/sqlite
 #{c}
 _sqlite3-open = (filename str, db **byte) (rc i32)
@@ -107,7 +115,9 @@ _sqlite3-open = (filename str, db **byte) (rc i32)
 
 // bind=ffi with no #{c} extern is a build error (nothing to bind).
 func TestFFIEmissionNoExternRejected(t *testing.T) {
-	src := `#{bind = ffi}
+	src := `#{native}
+
+#{bind = ffi}
 # /src/sqlite
 `
 	g := NewGenerator()

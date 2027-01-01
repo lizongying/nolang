@@ -1113,6 +1113,10 @@ const (
 	// block. The payload type only determines the element stride and the `?T`
 	// shape a receive produces.
 	KindChan
+	// KindCFunc is an FFI-only C ABI function pointer (`c-fn:...` in a
+	// `#{c}` extern parameter). Unlike KindFunc it uses the C calling
+	// convention and is lowered to a C ABI thunk at the extern call site.
+	KindCFunc
 )
 
 // String returns a readable name for a TypeKind, used by diagnostics, the MIR
@@ -1151,6 +1155,8 @@ func (k TypeKind) String() string {
 		return "enum"
 	case KindChan:
 		return "chan"
+	case KindCFunc:
+		return "cfunc"
 	}
 	return "TypeKind?"
 }
@@ -1171,6 +1177,14 @@ type FieldInfo struct {
 	// OWNERSHIP. Keeping the two apart is what lets `#{inline=false}` mean
 	// "pointer" without also meaning "does not own its pointee".
 	Layout FieldLayout
+}
+
+// CStructInfo holds the compile-time C ABI layout contract for a struct
+// declared with `#{cstruct}`.
+type CStructInfo struct {
+	Size   int64            // expected sizeof(T), 0 if not asserted
+	Align  int64            // expected alignof(T), 0 if not asserted
+	Offset map[string]int64 // expected field offsets from `#{offset=N}`
 }
 
 // FieldLayout is an explicit, per-field layout override written as
@@ -1748,6 +1762,27 @@ type Inst struct {
 	// (drop placement) and codegen (which clone helper to call) both read it,
 	// so the two sides cannot drift into "one thinks clone, other thinks alias".
 	PeelCloneElem TypeID
+	// BorrowSrc records the heap-owning value whose storage a raw `*T` pointer
+	// (OpCast) aliases. `as *byte` used to lower to a bare ptrtoint that threw
+	// away the link to its source, so insertDrops dropped the source at its own
+	// last use (the cast) while the raw pointer was still handed to C:
+	//
+	//     a = [7, 8, 9]
+	//     p = a as *byte
+	//     _memcpy(b1 as *byte, p, 24)   ; ok
+	//     c = [100, 200, 300]           ; reuses a's freed block
+	//     _memcpy(b2 as *byte, p, 24)   ; UAF -> reads 0
+	//
+	// Set only for casts from an owned heap buffer (%vec / %str-long) to a
+	// pointer type; cstruct stack values and scalars have no drop and need no
+	// pin. buildRawPtrSrc resolves this edge transitively into rawPtrSrc, which
+	// defUse consults so the owner stays live until the pointer's last use.
+	BorrowSrc ValueID
+	// AddrOf marks an OpCast produced by `&x` (native modules only): unlike a
+	// plain `as *T` cast, it MUST take the address of the operand's storage
+	// slot even for scalar values, instead of treating the scalar's value as
+	// the pointer integer.
+	AddrOf bool
 }
 
 // TransferKind is the explicit ownership marker carried by OpMove-family
@@ -1863,7 +1898,11 @@ type Function struct {
 	Entry        BlockID
 	LocalTypes   map[ValueID]TypeID // value -> type (carries ownership)
 	IsExtern     bool
-	IsMethod     bool
+	// CSymbol overrides the emitted C symbol name for a `#{c, sym=...}`
+	// extern declaration, allowing a Nolang name that differs from libc's
+	// (or avoids colliding with a prelude declaration).
+	CSymbol  string
+	IsMethod bool
 	// Variadic marks a `f (a ..T)` spread function (hir.FlagVariadic). The
 	// call site must pack trailing scalar arguments into the []T spread
 	// parameter; emitCallBody needs this flag because the "more actual args
@@ -2090,6 +2129,12 @@ type Module struct {
 	// emission of LLVM struct type declarations.
 	StructFields map[string][]FieldInfo
 
+	// CStructs registers structs declared with `#{cstruct, size=N, align=M}`.
+	// Their LLVM layout uses C ABI field widths (i32/u32 -> i32, f32 -> float,
+	// bool -> i8, pointers -> i64) and is verified against the declared size
+	// and field offsets before code emission.
+	CStructs map[string]*CStructInfo
+
 	// StructNames is the set of struct names known to this module, populated by
 	// a PRE-PASS before any field type is interned. internType's bare-identifier
 	// fixup collapses a name it does not recognize to KindInt and CACHES that
@@ -2250,6 +2295,16 @@ type Module struct {
 	// worse, extend the range of a value that is no longer an alias). A nil map
 	// means "no views", which is the pre-existing behaviour.
 	viewSrc map[ValueID]ValueID
+
+	// rawPtrSrc maps a raw `*T` pointer derived from an owned heap buffer
+	// (via `as *byte`, plus transitive move/cast copies) to the owning value.
+	// Mirrors viewSrc: defUse counts a use of the raw pointer as a use of its
+	// owner, so insertDrops places the owner's drop after the last C call that
+	// receives the pointer rather than at the cast itself.
+	//
+	// Rebuilt on every Analyze from Inst.BorrowSrc; nil means "no raw-pointer
+	// borrows", which is the pre-existing behaviour.
+	rawPtrSrc map[ValueID]ValueID
 }
 
 // blockEmpty reports whether b has no instructions and no terminator — i.e. it
@@ -2288,6 +2343,7 @@ func NewModule(name string) *Module {
 		Lowered:      map[string]bool{},
 		OwnedStructs: map[string]bool{},
 		StructFields: map[string][]FieldInfo{},
+		CStructs:     map[string]*CStructInfo{},
 		StructNames:  map[string]bool{},
 		TaggedEnums:  map[string]*TaggedEnumInfo{},
 
@@ -2377,6 +2433,10 @@ func (m *Module) internType(raw string) TypeID {
 	st := m.tyOf(raw)
 	kind := kindOfTy(st)
 	owned := ownedOfTy(st)
+	cFuncSig, cFuncSignalSafe, isCFunc := cFuncSigOf(raw)
+	if isCFunc {
+		kind = KindCFunc
+	}
 	// A raw name that names a tagged enum definition is KindEnum, not the
 	// KindStruct that the bare-identifier fallback would produce. Without this
 	// an enum-typed local was materialized as a struct with no fields, and its
@@ -2490,6 +2550,19 @@ func (m *Module) internType(raw string) TypeID {
 			ftt.Results = append(ftt.Results, m.internType(rr.Raw()))
 		}
 		fnT = &ftt
+	}
+	if isCFunc {
+		if cst := ty.Parse(cFuncSig); cst != nil && cst.Kind == ty.Func {
+			ftt := FuncType{}
+			for _, pr := range cst.Params {
+				ftt.Params = append(ftt.Params, m.internType(pr.Raw()))
+			}
+			for _, rr := range cst.Results {
+				ftt.Results = append(ftt.Results, m.internType(rr.Raw()))
+			}
+			fnT = &ftt
+		}
+		_ = cFuncSignalSafe
 	}
 	res := &m.Types[tid]
 	res.Sizes = arrSizes
