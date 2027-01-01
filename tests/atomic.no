@@ -19,8 +19,8 @@ t-scalar-primitives = () {
     runner.eq(atomic.swap(w, 30), 20, 'atomic: swap returns old value')
     runner.eq(atomic.load(w), 30, 'atomic: swap writes new value')
 
-    runner.eq(atomic.compare-exchange(w, 30, 40), true, 'atomic: cas succeeds on match')
-    runner.eq(atomic.compare-exchange(w, 30, 50), false, 'atomic: cas fails on mismatch')
+    runner.is-true(atomic.compare-exchange(w, 30, 40), 'atomic: cas succeeds on match')
+    runner.is-false(atomic.compare-exchange(w, 30, 50), 'atomic: cas fails on mismatch')
     runner.eq(atomic.load(w), 40, 'atomic: failed cas leaves value unchanged')
 
     runner.eq(atomic.add(w, 5), 40, 'atomic: add returns old value')

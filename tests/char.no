@@ -157,8 +157,8 @@ cm-literal-methods = () {
     print(t); 9
     z = "\0"
     print(z); 0
-    d = "5"
-    print(d.is-digit()); true
+    dv = "5"
+    print(dv.is-digit()); true
     e = "a"
     print(e.is-letter()); true
     print(e.is-lower()); true

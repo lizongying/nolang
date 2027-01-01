@@ -46,7 +46,7 @@ t-unalloc-loop = () {
             -> _
         }
     }
-    runner.eq(wrote, false, 'unalloc loop: no write landed')
+    runner.is-false(wrote, 'unalloc loop: no write landed')
     runner.eq(v.len(), 0, 'unalloc loop: len still 0')
 }
 
@@ -62,7 +62,7 @@ t-far-index = () {
 
         -> _
     }
-    runner.eq(ok-arm, false, 'far index: ok arm NOT taken')
+    runner.is-false(ok-arm, 'far index: ok arm NOT taken')
     runner.eq(v.len(), 0, 'far index: len still 0')
 }
 
@@ -78,7 +78,7 @@ t-withlen0 = () {
 
         -> _
     }
-    runner.eq(ok-arm, false, 'with-len(0): ok arm NOT taken')
+    runner.is-false(ok-arm, 'with-len(0): ok arm NOT taken')
     runner.eq(v.len(), 0, 'with-len(0): len still 0')
 }
 
@@ -100,7 +100,7 @@ t-negative-index = () {
 
         -> _
     }
-    runner.eq(wrote, false, 'negative index: ok arm NOT taken')
+    runner.is-false(wrote, 'negative index: ok arm NOT taken')
     runner.eq(v.len(), 0, 'negative index: len still 0')
 }
 
@@ -124,7 +124,7 @@ t-append-at-len = () {
 
         -> _
     }
-    runner.eq(appended, false, 'append-at-len: write at len must fail')
+    runner.is-false(appended, 'append-at-len: write at len must fail')
     runner.eq(v.len(), 2, 'append-at-len: len unchanged')
 }
 
@@ -148,7 +148,7 @@ t-jump-is-error = () {
 
         -> _
     }
-    runner.eq(ok-arm, false, 'jump write: ok arm NOT taken')
+    runner.is-false(ok-arm, 'jump write: ok arm NOT taken')
     runner.eq(v.len(), 2, 'jump write: len still 2')
 }
 

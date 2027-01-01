@@ -32,7 +32,7 @@ t-one-way = () {
     buf = ' '.repeat(16)
     got = net.net-recv(b, buf, 16)
     runner.eq(got, 4, 'socketpair: b 读到 4 字节')
-    runner.str-eq(buf.slice(0, got), 'ping', 'socketpair: 内容一致')
+    runner.str-eq(buf.slice(0, got) ?? '', 'ping', 'socketpair: 内容一致')
 
     fs.close(a)
     fs.close(b)
@@ -49,12 +49,12 @@ t-duplex = () {
     buf = ' '.repeat(16)
     from-a = net.net-recv(b, buf, 16)
     runner.eq(from-a, 2, 'socketpair: b 收到 a 的 2 字节')
-    runner.str-eq(buf.slice(0, from-a), 'ab', 'socketpair: a→b 内容')
+    runner.str-eq(buf.slice(0, from-a) ?? '', 'ab', 'socketpair: a→b 内容')
 
     buf2 = ' '.repeat(16)
     from-b = net.net-recv(a, buf2, 16)
     runner.eq(from-b, 2, 'socketpair: a 收到 b 的 2 字节')
-    runner.str-eq(buf2.slice(0, from-b), 'cd', 'socketpair: b→a 内容')
+    runner.str-eq(buf2.slice(0, from-b) ?? '', 'cd', 'socketpair: b→a 内容')
 
     fs.close(a)
     fs.close(b)

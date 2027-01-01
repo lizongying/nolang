@@ -95,7 +95,7 @@ runner.eq(GCALL, 9, '调用初值 + 后续字面量：最后一条生效')
 
 t-top-level-scalar = () {
     runner.eq(GN, 100, '顶层 i64 两次赋值：最后一次生效')
-    runner.eq(GF64, 2.5, '顶层 f64 两次赋值：最后一次生效')
+    runner.f64-eq(GF64, 2.5, 0.000001, '顶层 f64 两次赋值：最后一次生效')
 }
 
 t-top-level-owned = () {
