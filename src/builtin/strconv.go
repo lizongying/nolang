@@ -59,6 +59,28 @@ func init() {
 		ForwardFunc:  "bool-to-str",
 	})
 
+	// byte-to-f64 / byte-to-f32: byte（無號 0..255）轉浮點（uitofp）。
+	// byte 槽位是真正的 i8，emitBuiltinConv 取 srcTy（i8）直接 uitofp，
+	// 不會像 sitofp 那樣把 200 當成 -56。
+	for _, e := range []struct {
+		name string
+		ret  parser.Type
+		doc  string
+	}{
+		{"byte.to-f64", parser.TypeF64, "Convert byte to f64"},
+		{"byte.to-f32", parser.TypeF32, "Convert byte to f32"},
+	} {
+		conv := LLVMConvUIToFP
+		BuiltinMethodList = append(BuiltinMethodList, BuiltinMethod{
+			ReceiverType: ReceiverByte,
+			MethodName:   e.name,
+			Params:       []parser.Type{},
+			Return:       []parser.Type{e.ret},
+			Doc:          e.doc,
+			LLVMConv:     &conv,
+		})
+	}
+
 	// i64-to-f64: integer to float conversion
 	convI64ToFP := LLVMConvI64ToFP
 	BuiltinMethodList = append(BuiltinMethodList, BuiltinMethod{

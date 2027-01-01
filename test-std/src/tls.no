@@ -306,7 +306,7 @@ t-conn-init = () {
     c = tls.conn{}
     c.init()
 
-    runner.eq(c.get-fd(), -1, 'conn.init: fd = -1')
+    runner.is-true(c.get-fd() == -1, 'conn.init: fd = -1')
     runner.is-false(c.connected, 'conn.init: connected = false')
     runner.is-false(c.encrypted, 'conn.init: encrypted = false')
     runner.eq(c.version, 0, 'conn.init: version = 0（未协商）')
@@ -339,9 +339,9 @@ t-conn-init = () {
 
     ; close：fd 归 -1，可重入
     c.close()
-    runner.eq(c.get-fd(), -1, 'conn.close: fd 归 -1')
+    runner.is-true(c.get-fd() == -1, 'conn.close: fd 归 -1')
     c.close()
-    runner.eq(c.get-fd(), -1, 'conn.close: 可重入')
+    runner.is-true(c.get-fd() == -1, 'conn.close: 可重入')
 }
 
 ; append-hs / append-hs-from：交握讯息缓冲的累加语义
@@ -587,16 +587,16 @@ t-server-init = () {
 
 t-server-listen = () {
     lfd = tls.server-listen('127.0.0.1', port(4))
-    runner.gt(lfd, 0, 'server-listen: 回可用的监听 fd')
+    runner.is-true(lfd > 0, 'server-listen: 回可用的监听 fd')
 
     ; 同一端口重复绑定必须失败（实测 -1，底层没有 SO_REUSEPORT）
     dup = tls.server-listen('127.0.0.1', port(4))
-    runner.lt(dup, 0, 'server-listen: 端口已被占用 ⇒ 回 < 0')
+    runner.is-true(dup < 0, 'server-listen: 端口已被占用 ⇒ 回 < 0')
     fs.close(lfd)
 
     ; 关掉之后同一端口可以重新绑定
     again = tls.server-listen('127.0.0.1', port(4))
-    runner.gt(again, 0, 'server-listen: 关闭后可重新绑定同一端口')
+    runner.is-true(again > 0, 'server-listen: 关闭后可重新绑定同一端口')
     fs.close(again)
 }
 
@@ -652,12 +652,12 @@ t-dial-refused = () {
     c = tls.conn{}
     c.init()
     runner.is-false(c.connect('127.0.0.1', port(7)), 'conn.connect: 端口拒绝 ⇒ false')
-    runner.eq(c.get-fd(), -1, 'conn.connect: 失败后 fd 仍是 -1')
+    runner.is-true(c.get-fd() == -1, 'conn.connect: 失败后 fd 仍是 -1')
 
     c2 = tls.conn{}
     c2.init()
     runner.is-false(c2.connect-12('127.0.0.1', port(7)), 'conn.connect-12: 端口拒绝 ⇒ false')
-    runner.eq(c2.get-fd(), -1, 'conn.connect-12: 失败后 fd 仍是 -1')
+    runner.is-true(c2.get-fd() == -1, 'conn.connect-12: 失败后 fd 仍是 -1')
 }
 
 ; server-conn 白盒：close / append-hs / append-hs-from

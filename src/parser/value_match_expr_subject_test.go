@@ -243,17 +243,21 @@ func TestOptionArithSubjectOperandIntFallsBackToAST(t *testing.T) {
 `
 	p := New(lexer.New(src))
 	p.SkipLowering = true
+	// 跨檔簽名必須在解析前注入（SetExternSignatures 的生產契約）：ParseProgram 內
+	// 的 prepareInferredTypes 會走一次 analysisOnly 型別回放，並把「AST 回放查無」
+	// 寫進 astVarTypeCache；解析後才塞 funcSignatures 會讓 g 的簽名在那一趟不可見，
+	// 負快取把 close 永久定型為 ""，AST 回退路徑根本走不到，測試就測不到本意。
+	p.SetExternSignatures(map[string][]string{
+		"g": {"i64"},
+		"h": {"str"},
+	}, nil, nil)
 	prog := p.ParseProgram()
 	if len(p.Errors()) > 0 {
 		t.Fatalf("parse errors: %v", p.Errors())
 	}
 	p.prog = prog
 	p.curFuncName = "f"
-	// 呼叫簽名在 AST 回放路徑上用；副表刻意塞入「不是有號整數」的舊值。
-	p.funcSignatures = map[string][]string{
-		"g": {"i64"},
-		"h": {"str"},
-	}
+	// 副表刻意塞入「不是有號整數」的舊值，逼 optionArithSubjectOperandInt 走 AST 回退。
 	p.sem.SetFuncVarType("f", "close", "?i64")
 	p.sem.SetFuncVarType("f", "label", "?i64")
 

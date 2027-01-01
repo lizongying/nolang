@@ -685,12 +685,6 @@ r = r + step(i)
 r
 }
 `
-  'async.cancel': `
-⚠️ obsoleto: la cancelación manual está obsoleta; usa un grupo de corrutinas (un bloque { ... }).
-cancel: cancela una tarea en segundo plano iniciada por run()
-task es el identificador opaco que devolvió run() (i8*). Devuelve void.
-task: un puntero
-`
   'async.cancelled': `
 ⚠️ obsoleto: la cancelación manual está obsoleta; usa un grupo de corrutinas (un bloque { ... }).
 cancelled: indica si la tarea asíncrona en ejecución ha sido cancelada

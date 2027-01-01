@@ -6,6 +6,18 @@ sidebar_position: 2
 
 本頁面收錄 Nolang 各版本的發布紀錄，與倉庫根目錄的 `HISTORY.md` 保持一致。
 
+## v0.4.96
+
+- feat(checker): validate option patterns on plain expression subjects and narrow ok-arm call arguments
+- feat(mir): use unsigned-aware int-to-float coercion and unsigned float comparisons
+- feat(builtin): add byte.to-f64 and byte.to-f32 conversions with zero extension
+- fix(parser): publish plain float arithmetic result types for match diagnostics
+- refactor(async): remove deprecated cancel builtin, lowering and diagnostics
+- feat(compiler): refresh self-hosted ck-sig tables for current stdlib signatures
+- fix(build): fail stdsig gate when genstdsig -key-only errors
+- test(std): adapt option unpacking and boolean predicates across test-std corpus
+- docs(i18n): sync locale catalogs, docs and language reference for removed cancel builtin
+
 ## v0.4.95
 
 - feat(parser): add `#{native}` module header annotation and require it for FFI declarations, raw pointers, views and address-of

@@ -62,8 +62,7 @@ Règles :
 
 ### Annulation
 
-`cancelled()` permet une auto-vérification coopérative à l'intérieur d'une fonction coroutine. `cancel(h)` est une opération de handle de bas niveau ;
-la nouvelle syntaxe n'expose pas de handle de tâche, et le code applicatif ne l'utilise pas.
+`cancelled()` permet une auto-vérification coopérative à l'intérieur d'une fonction coroutine.
 
 > **Attention :** l'annulation est coopérative et non préemptive. Un appel bloquant de longue durée (comme une requête réseau) ne peut pas être interrompu de force ;
 > la tâche ne s'arrête réellement qu'au prochain point de contrôle coopératif (appel à `cancelled()` ou prochaine ordonnancement de la boucle d'événements).

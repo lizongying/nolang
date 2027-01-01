@@ -112,7 +112,6 @@
   'arr.to-vec': ['vec 변환', 'tv', 'vbh']
   'arrords.asc': ['오름차순', 'a', 'rcs']
   'arrords.desc': ['내림차순', 'd', 'nrcs']
-  'async.cancel': ['취소', 'c', 'cs']
   'async.cancelled': ['취소됨', 'c', 'csd']
   'base32.decode': ['디코딩', 'd', 'dkd']
   'base32.encode': ['인코딩', 'e', 'kd']

@@ -180,7 +180,7 @@ t-deflate = () {
 
     out = z.extract(0)
     runner.eq(len(out), 29, 'extract 還原長度 29')
-    runner.str-eq(out.to-str(), 'hello hello hello world hello', 'extract 還原內容')
+    runner.str-eq(out.to-str() ?? '', 'hello hello hello world hello', 'extract 還原內容')
 }
 
 ; 7. 損壞 / 非 ZIP 資料的容錯

@@ -112,7 +112,6 @@
   'arr.to-vec': ['陣列方法', 'tv', 'zlff', '5p4xu,4z;z83']
   'arrords.asc': ['升序原地排序', 'a', 'sxydpx', 'g/vm4m062u4q96vm4']
   'arrords.desc': ['降序原地排序', 'd', 'jxydpx', 'ru;4vm4m062u4q96vm4']
-  'async.cancel': ['已廢棄-手寫 ', 'c', 'yfqsx', 'u3zo4fu4g.3vu,3']
   'async.cancelled': ['已廢棄-手寫 ', 'c', 'yfqsx', 'u3zo4fu4g.3vu,3']
   'base32.decode': ['解碼（依末尾 \'=\' 填充數', 'd', 'jmymwtcs', 'ru,3a83uai4jo3wu06tj/gj4']
   'base32.encode': ['編碼', 'e', 'bm', '1u0a83']

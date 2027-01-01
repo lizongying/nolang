@@ -998,7 +998,6 @@ and left unchanged. -fix does not apply to them.
   'rsz5rmmt': 'получение %s: %w'
   'rtopy0mf': 'vec.insert: нет слота получателя'
   'rusw4b0k': 'ожидалось имя метода, получено %s'
-  'ruwo1dvw': 'cancel: отсутствует дескриптор задачи'
   'rw998t51': 'win-wsa-startup: нет слота результата'
   's116sd0b': 'ошибка сборки: %w'
   's8gh6opt': 'ошибка компиляции: %w'

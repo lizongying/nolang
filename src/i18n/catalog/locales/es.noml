@@ -1001,7 +1001,6 @@ Error al escribir lib.no: %v
   'rsz5rmmt': 'obteniendo %s: %w'
   'rtopy0mf': 'vec.insert: no hay ranura para el receptor'
   'rusw4b0k': 'se esperaba el nombre del método, se obtuvo %s'
-  'ruwo1dvw': 'cancel: falta el handle de la tarea'
   'rw998t51': 'win-wsa-startup: no hay ranura para el resultado'
   's116sd0b': 'error de compilación: %w'
   's8gh6opt': 'error de compilación: %w'

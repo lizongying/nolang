@@ -232,7 +232,7 @@ t-inflate-fixed = () {
 
     out = inflate-decompress(raw, 29)
     runner.eq(len(out), 29, 'fixed 區塊還原 29 位元組')
-    runner.str-eq(out.to-str(), 'hello hello hello world hello', 'fixed 區塊內容')
+    runner.str-eq(out.to-str() ?? '', 'hello hello hello world hello', 'fixed 區塊內容')
 }
 
 ; inflate：dynamic Huffman 區塊（btype=2）
@@ -250,7 +250,7 @@ t-inflate-dynamic = () {
     runner.eq(len(out), 2292, 'dynamic 區塊還原 2292 位元組')
 
     head = out.slice(0, 10)
-    runner.str-eq(head.to-str(), 'zeta gamma', 'dynamic 區塊開頭內容')
+    runner.str-eq(head.to-str() ?? '', 'zeta gamma', 'dynamic 區塊開頭內容')
 
     a = zlib.adler-32(out, len(out))
     runner.eq(a, 289291758, 'dynamic 區塊 Adler-32 與原文一致')

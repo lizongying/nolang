@@ -1,6 +1,6 @@
 module github.com/lizongying/nolang
 
-go 1.27.3
+go 1.27.5
 
 require go.lsp.dev/jsonrpc2 v0.10.0
 

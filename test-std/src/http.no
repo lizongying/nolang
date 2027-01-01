@@ -225,7 +225,7 @@ t-write-ok = () {
 
     back = fs.read-file(HT)
     runner.eq(back.len(), 3, 'http-write-ok: 落盤 3 位元組')
-    runner.str-eq(back.to-str(), 'abc', 'http-write-ok: 內容一致')
+    runner.str-eq(back.to-str() ?? '', 'abc', 'http-write-ok: 內容一致')
 
     fs.remove(HT)
 }
@@ -248,7 +248,7 @@ t-dechunk = () {
     o = http.http-dl-dechunk(b)
     runner.eq(o.len(), 9, 'dechunk: 兩塊共 9 位元組')
     s = o.to-str()
-    runner.str-eq(s, 'wikipedia', 'dechunk: 內容還原')
+    runner.str-eq(s ?? '', 'wikipedia', 'dechunk: 內容還原')
 }
 
 ; 需要真 socket 的 13 個入口
@@ -372,7 +372,7 @@ t-live = () {
     b2 -> live-port = HLIVE-PORTS-3
     b3 = port-busy(live-port)
     b3 -> live-port = -1
-    runner.eq(b3, false, 'live: 找到空閒埠')
+    runner.is-false(b3, 'live: 找到空閒埠')
     live-port < 0 -> return
 
     lfd = net.net-listen('127.0.0.1', live-port)

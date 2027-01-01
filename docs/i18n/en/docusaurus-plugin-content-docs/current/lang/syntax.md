@@ -2234,9 +2234,7 @@ whether to take the value or keep waiting.
 > HIR/MIR. The coroutine transform is done by MIR's `PlanCoroutines` after `Analyze`
 > (`src/mir/coro.go`).
 
-Cancellation: `cancelled()` can be used inside a coroutine function as a cooperative self-check;
-`cancel(h)` is a low-level handle operation — the new syntax does not expose task handles, and
-application code does not use it.
+Cancellation: `cancelled()` can be used inside a coroutine function as a cooperative self-check.
 
 ## Operator Overloading
 

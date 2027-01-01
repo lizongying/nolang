@@ -316,14 +316,14 @@ u32-of = (v u32) (out i64) {
 
 ; pow-int：快速冪，n <= 0 時迴圈不執行 ⇒ 固定回 1（不是錯誤）
 t-pow-int = () {
-    runner.eq(math.pow-int(2, 10), 1024, '2^10 == 1024')
-    runner.eq(math.pow-int(3, 5), 243, '3^5 == 243')
-    runner.eq(math.pow-int(7, 0), 1, 'n == 0 ⇒ 1')
-    runner.eq(math.pow-int(7, -3), 1, 'n < 0 ⇒ 1（迴圈不執行，不是錯誤）')
-    runner.eq(math.pow-int(0, 5), 0, '0^5 == 0')
-    runner.eq(math.pow-int(-2, 3), -8, '(-2)^3 == -8（奇數次保留符號）')
-    runner.eq(math.pow-int(-2, 4), 16, '(-2)^4 == 16')
-    runner.eq(math.pow-int(1, 62), 1, '1^62 == 1')
+    runner.is-true(math.pow-int(2, 10) == 1024, '2^10 == 1024')
+    runner.is-true(math.pow-int(3, 5) == 243, '3^5 == 243')
+    runner.is-true(math.pow-int(7, 0) == 1, 'n == 0 ⇒ 1')
+    runner.is-true(math.pow-int(7, -3) == 1, 'n < 0 ⇒ 1（迴圈不執行，不是錯誤）')
+    runner.is-true(math.pow-int(0, 5) == 0, '0^5 == 0')
+    runner.is-true(math.pow-int(-2, 3) == -8, '(-2)^3 == -8（奇數次保留符號）')
+    runner.is-true(math.pow-int(-2, 4) == 16, '(-2)^4 == 16')
+    runner.is-true(math.pow-int(1, 62) == 1, '1^62 == 1')
 }
 
 ; atan-kernel：|t| <= tan(pi/8) 時直接泰勒級數，否則先歸約到該區間再加減 pi/4

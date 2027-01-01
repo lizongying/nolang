@@ -1003,7 +1003,6 @@ lib.no の書き込みエラー: %v
   'rsz5rmmt': '%s を取得中: %w'
   'rtopy0mf': 'vec.insert: レシーバスロットがありません'
   'rusw4b0k': 'メソッド名を期待しましたが %s でした'
-  'ruwo1dvw': 'cancel: タスクハンドルがありません'
   'rw998t51': 'win-wsa-startup: 結果スロットがありません'
   's116sd0b': 'ビルドエラー: %w'
   's8gh6opt': 'コンパイルエラー: %w'

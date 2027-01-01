@@ -242,7 +242,7 @@ t-frame-io = () {
     b = new-conn()
     a.fd = cf
     b.fd = sf
-    runner.eq(a.fd, cf, 'frame-io: 直接把 fd 灌進 conn 可用')
+    runner.is-true(a.fd == cf, 'frame-io: 直接把 fd 灌進 conn 可用')
 
     ; ① SETTINGS（空載荷）
     runner.is-true(a.send-settings(false), 'send-settings: 寫入成功')

@@ -376,7 +376,7 @@ t-connect = () {
         ok -> {
             c = it
             got = 1
-            runner.eq(c.fd >= 0, 1, 'connect: 回 ok 且 QUIC fd >= 0')
+            runner.is-true(c.fd >= 0, 'connect: 回 ok 且 QUIC fd >= 0')
             c.close()
             runner.eq(c.fd, -1, 'connect: 回傳的 conn 可正常關閉')
         }

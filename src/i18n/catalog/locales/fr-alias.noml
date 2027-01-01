@@ -112,7 +112,6 @@
   'arr.to-vec': ['conversion vers vec', 'tv', 'cvv']
   'arrords.asc': ['asc', 'a', 'a']
   'arrords.desc': ['desc', 'd', 'd']
-  'async.cancel': ['annuler', 'c', 'a']
   'async.cancelled': ['annulé', 'c', 'a']
   'base32.decode': ['décoder', 'd', 'd']
   'base32.encode': ['encoder', 'e', 'e']

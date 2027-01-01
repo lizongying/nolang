@@ -2410,9 +2410,7 @@ sleep は不要です：2 つのタスクが 1 回ずつ譲ると必ず `a1 b1 a
 > `OpAwait` を挿入します。`KRun` / `KAwait` / `OpRun` / `OpAwait` は HIR/MIR にのみ存在します。
 > コルーチン変換は MIR の `PlanCoroutines` が `Analyze` の後に完了します（`src/mir/coro.go`）。
 
-キャンセル：`cancelled()` はコルーチン関数内で協調的な自己チェックに使えます。`cancel(h)` は
-低レベルなハンドル操作で、新しい構文は task ハンドルを公開せず、アプリケーションコードでは
-使いません。
+キャンセル：`cancelled()` はコルーチン関数内で協調的な自己チェックに使えます。
 
 ### 多重代入
 

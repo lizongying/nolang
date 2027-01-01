@@ -1607,8 +1607,8 @@ k1: 7'
                     -> _
                 }
             }
-            runner.eq(i-int >= 0, true, '找到整數節點')
-            runner.eq(i-key >= 0, true, '找到 k1 鍵節點')
+            runner.is-true(i-int >= 0, '找到整數節點')
+            runner.is-true(i-key >= 0, '找到 k1 鍵節點')
 
             ; 標量表示：按種類選擇，字符串按需加引號
             eq-str(yaml.scalar-repr(pl.nodes[i-int]), '42', 'repr int')

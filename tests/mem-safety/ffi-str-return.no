@@ -17,14 +17,14 @@ test-found = () (ok bool) {
     r.len-bytes() > 0 -> ok = true
 }
 
-; 測試 2：strchr 找不到字元，返回 NULL
-; ok: 找不到 'z' 且回傳為 nil 才為 true
+; 測試 2：strchr 找不到字元，返回 NULL（轉成空 str）
+; ok: 找不到 'z' 且 C NULL 轉為空 str 才為 true
 test-not-found = () (ok bool) {
     s = 'hello'
 
-    ; 尋找 'z'（ASCII 122），不存在 → C 返回 NULL
+    ; 尋找 'z'（ASCII 122），不存在 → C 返回 NULL，轉成空 str
     r = strchr(s, 122)
-    r == nil -> ok = true
+    r == '' -> ok = true
 }
 
 ; 測試 3：多次調用（驗證每次 malloc 新 buffer，無累積）

@@ -2317,6 +2317,20 @@ f64.to-str-general = (precision i64) (out str) {
 f64.to-i64 = () (out i64) {
 }
 
+; byte 轉浮點（無號零擴展後 uitofp）
+; out: 等值 f64（byte 範圍 0..255，精確無損）
+; [to-f64](#number.byte.to-f64)
+#{buildin}
+byte.to-f64 = () (out f64) {
+}
+
+; byte 轉單精度浮點（無號零擴展後 uitofp）
+; out: 等值 f32（byte 範圍 0..255，精確無損）
+; [to-f32](#number.byte.to-f32)
+#{buildin}
+byte.to-f32 = () (out f32) {
+}
+
 ; 整數轉浮點
 ; out: 等值 f64（幅度超過 2^53 的整數可能損失精度）
 ; [to-f64](#number.i64.to-f64)

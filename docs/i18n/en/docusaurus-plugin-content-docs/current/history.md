@@ -6,6 +6,18 @@ sidebar_position: 2
 
 This page collects Nolang release records for each version, kept consistent with the root `HISTORY.md`.
 
+## v0.4.96
+
+- feat(checker): validate option patterns on plain expression subjects and narrow ok-arm call arguments
+- feat(mir): use unsigned-aware int-to-float coercion and unsigned float comparisons
+- feat(builtin): add byte.to-f64 and byte.to-f32 conversions with zero extension
+- fix(parser): publish plain float arithmetic result types for match diagnostics
+- refactor(async): remove deprecated cancel builtin, lowering and diagnostics
+- feat(compiler): refresh self-hosted ck-sig tables for current stdlib signatures
+- fix(build): fail stdsig gate when genstdsig -key-only errors
+- test(std): adapt option unpacking and boolean predicates across test-std corpus
+- docs(i18n): sync locale catalogs, docs and language reference for removed cancel builtin
+
 ## v0.4.95
 
 - feat(parser): add `#{native}` module header annotation and require it for FFI declarations, raw pointers, views and address-of

@@ -665,12 +665,6 @@ r = r + step(i)
 r
 }
 `
-  'async.cancel': `
-⚠️ 已棄用：手寫 cancel 已棄用，請改用「協程組」（裸區塊 { ... }）。
-cancel: 取消一個透過 run() 啟動的背景任務
-參數 task 為 run 回傳的不透明控制代碼（i8*）。回傳 void。
-
-`
   'async.cancelled': `
 ⚠️ 已棄用：手寫 cancelled 已棄用，請改用「協程組」（裸區塊 { ... }）。
 cancelled: 檢查目前正在執行的非同步任務是否已被取消

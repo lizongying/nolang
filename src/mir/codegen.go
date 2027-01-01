@@ -1713,13 +1713,33 @@ func (c *codegen) tyOf(raw string) *ty.Type {
 // already splits sext/zext on rawTypeOf; this gives the compare/arithmetic
 // coercion the same rule.
 func (c *codegen) coerceIntSigned(src ValueID, v, fromT, toT string) string {
-	if fromT == "i8" && toT != "i8" && c.rawTypeOfValue(src) == "i8" {
+	raw := c.rawTypeOfValue(src)
+	if fromT == "i8" && toT != "i8" && raw == "i8" && toT != "double" && toT != "float" {
 		tw, tok := intWidth(toT)
 		if tok && tw > 8 {
 			c.loadSeq++
 			r := fmt.Sprintf("%%cv.%d", c.loadSeq)
 			fmt.Fprintf(c.sb, "  %s = sext i8 %s to %s\n", r, v, toT)
 			return r
+		}
+	}
+	// Integer -> float must pick the conversion by the SOURCE's declared
+	// signedness: `byte`/`u8`/`u16`/`u32`/`u64`/`char`/`bool` zero-extend
+	// (uitofp), only genuinely signed ints sign-extend (sitofp, the coerceInt
+	// default). Without this `f64 * byte` with 200 converted as i8 -56 and
+	// produced -112 instead of 400 (same for `byte < f64`).
+	if (toT == "double" || toT == "float") && fromT != "double" && fromT != "float" {
+		if _, ok := intWidth(fromT); ok {
+			// An absent provenance on an i8/i1 slot keeps the historical
+			// zero-extension rule of coerceInt; it is only overridden to signed
+			// when the value is declared `i8`.
+			unsig := isUnsignedRaw(raw) || (raw == "" && (fromT == "i8" || fromT == "i1"))
+			if unsig {
+				c.loadSeq++
+				r := fmt.Sprintf("%%cv.%d", c.loadSeq)
+				fmt.Fprintf(c.sb, "  %s = uitofp %s %s to %s\n", r, fromT, v, toT)
+				return r
+			}
 		}
 	}
 	return c.coerceInt(v, fromT, toT)
@@ -8787,17 +8807,17 @@ func (c *codegen) emitCmp(inst *Inst) error {
 			// (oeq), so `NaN == NaN` is still false and `!=` remains its
 			// exact negation.
 			fop = "une"
-		case OpLt:
+		case OpLt, OpULt:
 			fop = "olt"
-		case OpLe:
+		case OpLe, OpULe:
 			fop = "ole"
-		case OpGt:
+		case OpGt, OpUGt:
 			fop = "ogt"
-		case OpGe:
+		case OpGe, OpUGe:
 			fop = "oge"
 		}
-		aV = c.coerceInt(aV, aT, "double")
-		bV = c.coerceInt(bV, bT, "double")
+		aV = c.coerceIntSigned(inst.Args[0], aV, aT, "double")
+		bV = c.coerceIntSigned(inst.Args[1], bV, bT, "double")
 		fmt.Fprintf(c.sb, "  %%c%d = fcmp %s double %s, %s\n", inst.Dst, fop, aV, bV)
 	} else {
 		// Coerce both operands to a common integer width so the icmp is
@@ -14611,7 +14631,7 @@ func (c *codegen) emitSetField(inst *Inst) error {
 			// only reports it at LINK time. The arithmetic path (coerceInt) and
 			// emitIndexStore both already convert; the field store did not, which
 			// forced every f64 literal in noui to be written with a `.0`.
-			valV = c.coerceInt(valV, valLT, fieldLT)
+			valV = c.coerceIntSigned(inst.Args[1], valV, valLT, fieldLT)
 			valLT = fieldLT
 		}
 	}
@@ -18220,7 +18240,7 @@ func (c *codegen) emitCallBody(f *Function, cf *Function, inst *Inst, calleeName
 					c.fname[c.cf], i+1, calleeName, c.rawTypeOfValue(p), plt, c.rawTypeOfValue(inst.Args[argIdx]), argT)
 				continue
 			}
-			av = c.coerceInt(av, argT, plt)
+			av = c.coerceIntSigned(inst.Args[argIdx], av, argT, plt)
 			callArgs = append(callArgs, plt+" "+av)
 		}
 	}

@@ -513,7 +513,7 @@ t-raw-sock = () {
     ; 非阻塞 accept 只能放在最後：它會把監聽 fd 永久設成 non-blocking，
     ; 之後的阻塞版 net-accept 在沒有待連線時會立刻回 -1。
     nb = net.net-accept-nb(lfd)
-    runner.eq(nb, -2, 'net-accept-nb: 無待連線時回 -2')
+    runner.is-true(nb == -2, 'net-accept-nb: 無待連線時回 -2')
 
     runner.eq(net.close(afd), 0, 'close: 關閉已接受的 fd')
     runner.eq(net.close(cfd), 0, 'close: 關閉撥號 fd')

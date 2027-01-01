@@ -649,11 +649,6 @@ r = r + step(i)
 r
 }
 `
-  'async.cancel': `
-⚠️ 已废弃：手写 cancel 已废弃，请改用「协程组」（裸块 { ... }）。
-cancel: 取消一个通过 run() 启动的后台任务
-参数 task 为 run 返回的不透明句柄（i8*）。返回 void。
-`
   'async.cancelled': `
 ⚠️ 已废弃：手写 cancelled 已废弃，请改用「协程组」（裸块 { ... }）。
 cancelled: 检查当前正在执行的异步任务是否已被取消

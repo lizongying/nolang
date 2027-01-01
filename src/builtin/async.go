@@ -5,25 +5,11 @@ import (
 )
 
 func init() {
-	// cancel: 取消一个正在运行（或排队中）的异步任务。
-	// 参数 task 是 `run` 返回的不透明句柄（底层为 i8*，指向堆上的 %task 结构）。
-	// 将 %task.cancelled（field 3）置为 true；事件循环调度该任务时，
-	// async_wrapper 在入口检查 cancelled 标志，若已置位则跳过目标函数执行并标记 done=true
-	// （优雅中止，不执行用户代码），使等待方（awy）能立即返回。
-	// 返回 void。
-	BuiltinMethodList = append(BuiltinMethodList, BuiltinMethod{
-		ReceiverType: ReceiverGlobal,
-		MethodName:   "cancel",
-		Params:       []parser.Type{&parser.PointerType{Type: parser.TypeI8}},
-		Doc:          "Cancel an async task by its run() handle. Sets the task's cancelled flag so the event loop skips execution",
-		ForwardFunc:  "cancel",
-	})
-
 	// cancelled: 协作式自我取消检查。
 	// 读取当前正在执行的任务（@nolang_current_task 全局，由事件循环在调度时写入）
 	// 的 cancelled 标志（%task field 3），返回 bool。
 	// 异步函数（如 Agent Loop）可在每个步骤的开头调用本函数，
-	// 若返回 true 则提前返回，从而实现“被外部 cancel 后及时退出”。
+	// 若返回 true 则提前返回，从而实现“被外部取消后及时退出”。
 	// 这是协作式取消：长阻塞调用（如 LLM 请求）无法被强制中断，
 	// 但函数可在阻塞返回后、下一个步骤开始前检查本标志。
 	BuiltinMethodList = append(BuiltinMethodList, BuiltinMethod{
@@ -31,7 +17,7 @@ func init() {
 		MethodName:   "cancelled",
 		Params:       []parser.Type{},
 		Return:       []parser.Type{parser.TypeBool},
-		Doc:          "Returns true if the currently running async task has been cancelled via cancel",
+		Doc:          "Returns true if the currently running async task has been cancelled",
 		ForwardFunc:  "cancelled",
 	})
 
@@ -106,7 +92,7 @@ func init() {
 	// `cancelled()` compares the clock against that field, which keeps the timeout
 	// cooperative — no timer queue, no preemption. A task that never checks
 	// `cancelled()` (a pure CPU loop, or one parked forever on a channel) cannot
-	// be interrupted, exactly like `cancel(h)`.
+	// be interrupted — cancellation is purely cooperative, never preemptive.
 	BuiltinMethodList = append(BuiltinMethodList, BuiltinMethod{
 		ReceiverType: ReceiverGlobal,
 		MethodName:   "__set-timeout",

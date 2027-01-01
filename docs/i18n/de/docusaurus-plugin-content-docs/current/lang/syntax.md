@@ -2384,8 +2384,7 @@ weiter wartet.
 > `Analyze` (`src/mir/coro.go`).
 
 Abbruch: `cancelled()` kann innerhalb einer Coroutine-Funktion als kooperative Selbstprüfung
-dienen; `cancel(h)` ist eine Low-Level-Handle-Operation — die neue Syntax legt keine Task-Handles
-offen, und Anwendungscode nutzt sie nicht.
+dienen.
 
 ### Mehrfachzuweisung
 

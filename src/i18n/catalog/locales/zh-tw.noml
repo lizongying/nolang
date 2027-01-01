@@ -998,7 +998,6 @@ and left unchanged. -fix does not apply to them.
   'rsz5rmmt': '取得 %s 失敗: %w'
   'rtopy0mf': 'vec.insert: 沒有接收者槽位'
   'rusw4b0k': '預期方法名稱，實際得到 %s'
-  'ruwo1dvw': 'cancel: 缺少任務控制代碼'
   'rw998t51': 'win-wsa-startup: 沒有結果槽位'
   's116sd0b': '建置錯誤: %w'
   's8gh6opt': '編譯錯誤: %w'

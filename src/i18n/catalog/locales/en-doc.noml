@@ -628,12 +628,6 @@ Elements are stringified by calling each one's own .to-str() (see number.no for 
   'arr.to-vec': '[n]t.to-vec: an array method that converts to a []t vec'
   'arrords.asc': '[n]ord.asc: sorts ascending in place (max-heap sort)'
   'arrords.desc': '[n]ord.desc: sorts descending in place (min-heap sort)'
-  'async.cancel': `
-⚠️ deprecated: a hand-rolled cancel is deprecated; use a coroutine group (a bare block { ... }) instead.
-cancel: cancels a background task started by run()
-task is the opaque handle run() returned (i8*). Returns void.
-task: a pointer
-`
   'async.cancelled': `
 ⚠️ deprecated: a hand-rolled cancelled is deprecated; use a coroutine group (a bare block { ... }) instead.
 cancelled: reports whether the async task currently executing has been cancelled

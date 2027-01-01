@@ -95,16 +95,16 @@ t-raw = () {
 
     ; 失敗路徑
     bad = unix.unix-listen('/tmp/no-such-dir-xyz/a.sock')
-    runner.eq(bad, -1, 'unix-listen: 目錄不存在 ⇒ -1')
+    runner.is-true(bad == -1, 'unix-listen: 目錄不存在 ⇒ -1')
 
     bad2 = unix.unix-dial('/tmp/no-such-socket-xyz.sock')
-    runner.eq(bad2, -1, 'unix-dial: 目標不存在 ⇒ -1')
+    runner.is-true(bad2 == -1, 'unix-dial: 目標不存在 ⇒ -1')
 
     ; 超過 UNIX-MAX-PATH（103）的路徑必須直接 -1，且不能去 unlink / bind。
     ; 這裡刻意用單一字面量（130 位元組）而不是拼字串：迴圈拼接會讓 fmt 把 `+`
     ; 改寫成 `-`（本語言 `-` 在字串上同樣是連接），讀起來太容易誤會。
     bad3 = unix.unix-listen('/tmp/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.sock')
-    runner.eq(bad3, -1, 'unix-listen: 路徑 130 位元組 > UNIX-MAX-PATH ⇒ -1')
+    runner.is-true(bad3 == -1, 'unix-listen: 路徑 130 位元組 > UNIX-MAX-PATH ⇒ -1')
 
     ; 常數
     runner.eq(unix.UNIX-MAX-PATH, 103, 'UNIX-MAX-PATH = 103')
@@ -133,10 +133,10 @@ t-listen-on = () {
     runner.is-true(lst2.fd-of() >= 0, 'listener.listen 後 fd 有效')
 
     lst2.close()
-    runner.eq(lst2.fd-of(), -1, 'listener.close: 之後 fd-of = -1')
+    runner.is-true(lst2.fd-of() == -1, 'listener.close: 之後 fd-of = -1')
 
     lst.close()
-    runner.eq(lst.fd-of(), -1, 'listener.close: 便捷層同樣把 fd 歸 -1')
+    runner.is-true(lst.fd-of() == -1, 'listener.close: 便捷層同樣把 fd 歸 -1')
     fs.remove(p)
 }
 
@@ -324,11 +324,11 @@ t-closed = () {
         fd: af
     }
     av.close()
-    runner.eq(av.fd-of(), -1, 'conn.close: fd-of 歸 -1')
+    runner.is-true(av.fd-of() == -1, 'conn.close: fd-of 歸 -1')
 
     ; 重複 close 不崩
     av.close()
-    runner.eq(av.fd-of(), -1, 'conn.close: 重複呼叫仍是 -1')
+    runner.is-true(av.fd-of() == -1, 'conn.close: 重複呼叫仍是 -1')
 
     w = av.send('x')
     runner.eq(w, -1, 'conn.send: 已關閉回 -1')
@@ -345,7 +345,7 @@ t-closed = () {
     lst = unix.unix-listener{}
     lst.listen(p)
     lst.close()
-    runner.eq(lst.fd-of(), -1, 'listener.close: fd-of 歸 -1')
+    runner.is-true(lst.fd-of() == -1, 'listener.close: fd-of 歸 -1')
     a = lst.accept()
     runner.eq(cv(a), -1, 'listener.accept: 已關閉回 nil')
     a2 = lst.accept-with-timeout(10)

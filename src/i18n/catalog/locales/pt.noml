@@ -998,7 +998,6 @@ Erro ao escrever lib.no: %v
   'rsz5rmmt': 'buscando %s: %w'
   'rtopy0mf': 'vec.insert: sem espaço de receptor'
   'rusw4b0k': 'esperado nome de método, obtido %s'
-  'ruwo1dvw': 'cancel: alça (handle) de tarefa ausente'
   'rw998t51': 'win-wsa-startup: sem espaço de resultado'
   's116sd0b': 'erro de build: %w'
   's8gh6opt': 'erro de compilação: %w'

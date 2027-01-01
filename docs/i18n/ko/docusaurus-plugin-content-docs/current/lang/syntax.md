@@ -2352,8 +2352,7 @@ park 블록 자체이고 읽기 가능성을 다시 판정한 뒤 가져갈지 �
 > `OpAwait`를 삽입합니다. `KRun` / `KAwait` / `OpRun` / `OpAwait`는 HIR/MIR에만 존재합니다.
 > 코루틴 변환은 MIR의 `PlanCoroutines`가 `Analyze` 이후에 완료합니다(`src/mir/coro.go`).
 
-취소: `cancelled()`는 코루틴 함수 안에서 협력적 자기 검사로 쓸 수 있습니다. `cancel(h)`는 저수준
-핸들 작업이며 새 문법은 task 핸들을 노출하지 않아 애플리케이션 코드는 사용하지 않습니다.
+취소: `cancelled()`는 코루틴 함수 안에서 협력적 자기 검사로 쓸 수 있습니다.
 
 ### 다중 할당
 

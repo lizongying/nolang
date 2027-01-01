@@ -2347,8 +2347,7 @@ se retira o valor ou continua à espera.
 > (`src/mir/coro.go`).
 
 Cancelamento: `cancelled()` pode ser usado dentro de uma função de coroutine como auto-verificação
-cooperativa; `cancel(h)` é uma operação de handle de baixo nível — a nova sintaxe não expõe handles de
-tarefa, e o código de aplicação não a usa.
+cooperativa.
 
 ### Atribuição múltipla
 

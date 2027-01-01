@@ -441,7 +441,7 @@ t-arith-range = () {
     ; 顯式 char.to-i64() ⇒ 合法整數差值，可供 num.abs 使用
     diff, e3 = t-char-diff-i64(a, b)
     e3: {
-        nil -> runner.eq(num.abs(diff), 1, 'char.to-i64 + num.abs == 1')
+        nil -> runner.is-true(num.abs(diff) == 1, 'char.to-i64 + num.abs == 1')
 
         err -> runner.is-true(false, 'i64 char diff ok')
     }

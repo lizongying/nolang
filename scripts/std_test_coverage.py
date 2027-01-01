@@ -17,7 +17,7 @@ API 面（inventory）来源是 `src/std/**/*.no` 的**顶层声明**：
     是语言级内建，文档规定的调用形态**不带模块前缀**，带前缀反而不通
     （`global.print(...)` ⇒ `unsupported builtin`；`global.with-cap(...)` ⇒ LLVM
     校验失败）。故这些模块的顶层函数按「裸调用 `name(`」判定。
-    `async` 不在此列——`async.cancel(h)` / `async.cancelled()` 是通的。
+    `async` 不在此列——`async.cancelled()` 是通的。
 
 私有符号（`_` 前缀）**不计入分母**：checker 的 private_std 守卫（诊断码 `raqvyltn`）
 禁止测试档（用户码）调用 `<alias>._foo(...)`，它们在设计上就无法被直接调用，

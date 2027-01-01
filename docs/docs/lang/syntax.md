@@ -2659,8 +2659,7 @@ print(co produce(ch, 1))   ; ✗ c0nostmt
 > `KRun` / `KAwait` / `OpRun` / `OpAwait` 只存在於 HIR/MIR。協程變換由 MIR 的
 > `PlanCoroutines` 在 `Analyze` 之後完成（`src/mir/coro.go`）。
 
-取消：`cancelled()` 可在協程函式內作協作式自我檢查；`cancel(h)` 是底層句柄操作，
-新語法不暴露 task 句柄，應用碼不使用。
+取消：`cancelled()` 可在協程函式內作協作式自我檢查。
 
 ### 多重賦值
 

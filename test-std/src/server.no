@@ -104,10 +104,10 @@ t-secure-compare = () {
 t-server-unopened = () {
     srv = server.server{}
     srv.fd = -1
-    runner.eq(srv.fd-of(), -1, 'server.fd-of: 初始 -1')
+    runner.is-true(srv.fd-of() == -1, 'server.fd-of: 初始 -1')
 
     srv.close()
-    runner.eq(srv.fd-of(), -1, 'server.close: 未開啟時冪等（fd 仍 -1）')
+    runner.is-true(srv.fd-of() == -1, 'server.close: 未開啟時冪等（fd 仍 -1）')
 
     opt = srv.accept()
     runner.eq(flags-of-conn(opt), -1, 'server.accept: fd<0 ⇒ nil')
@@ -295,17 +295,17 @@ t-server-listen = () {
     srv = server.server{}
     ok = srv.listen('127.0.0.1', port(11))
     runner.is-true(ok, 'server.listen: 綁定 127.0.0.1:39211 成功')
-    runner.eq(srv.fd-of() >= 0, 1, 'server.fd-of: 綁定後 fd >= 0')
+    runner.is-true(srv.fd-of() >= 0, 'server.fd-of: 綁定後 fd >= 0')
     runner.str-eq(srv.host, '127.0.0.1', 'server.listen: 記錄 host')
     runner.eq(srv.port, port(11), 'server.listen: 記錄 port')
 
     ; 同埠再綁一次必須失敗（還佔用著）
     srv2 = server.server{}
     runner.is-false(srv2.listen('127.0.0.1', port(11)), 'server.listen: 埠被佔用 ⇒ false')
-    runner.eq(srv2.fd-of(), -1, 'server.listen: 失敗時 fd 保持 -1')
+    runner.is-true(srv2.fd-of() == -1, 'server.listen: 失敗時 fd 保持 -1')
 
     srv.close()
-    runner.eq(srv.fd-of(), -1, 'server.close: 關閉後 fd = -1')
+    runner.is-true(srv.fd-of() == -1, 'server.close: 關閉後 fd = -1')
 }
 
 t-listen-on = () {
@@ -315,7 +315,7 @@ t-listen-on = () {
         ok -> {
             srv = it
             got = 1
-            runner.eq(srv.fd-of() >= 0, 1, 'server.listen-on: 回 ok 且 fd >= 0')
+            runner.is-true(srv.fd-of() >= 0, 'server.listen-on: 回 ok 且 fd >= 0')
             srv.close()
         }
 
@@ -360,11 +360,11 @@ t-http-roundtrip = () {
         ok -> {
             c = it
             got = 1
-            runner.eq(c.fd >= 0, 1, 'roundtrip: accept 回有效 fd')
+            runner.is-true(c.fd >= 0, 'roundtrip: accept 回有效 fd')
 
             ; recv-more 把請求拉進 recv-buf
             n = c.recv-more()
-            runner.eq(n > 0, 1, 'server-conn.recv-more: 收到 > 0 位元組')
+            runner.is-true(n > 0, 'server-conn.recv-more: 收到 > 0 位元組')
 
             ; parse 解析請求行與標頭
             parsed = c.parse()
@@ -390,9 +390,9 @@ t-http-roundtrip = () {
             c.close()
 
             resp = drain(cfd)
-            runner.eq(resp.index('HTTP/1.1 200 OK') >= 0, 1, 'roundtrip: 收到 200 狀態行')
-            runner.eq(resp.index('X-Trace: abc') >= 0, 1, 'roundtrip: 收到自訂標頭')
-            runner.eq(resp.index('pong') >= 0, 1, 'roundtrip: 收到本體')
+            runner.is-true(resp.index('HTTP/1.1 200 OK') >= 0, 'roundtrip: 收到 200 狀態行')
+            runner.is-true(resp.index('X-Trace: abc') >= 0, 'roundtrip: 收到自訂標頭')
+            runner.is-true(resp.index('pong') >= 0, 'roundtrip: 收到本體')
         }
 
         -> got = -1
@@ -426,11 +426,11 @@ t-http-write-text = () {
             c.close()
 
             resp = drain(cfd)
-            runner.eq(resp.index('HTTP/1.1 200 OK') >= 0, 1, 'write-text: 200 狀態行')
-            runner.eq(resp.index('Content-Type: text/plain') >= 0, 1, 'write-text: Content-Type')
-            runner.eq(resp.index('Content-Length: 5') >= 0, 1, 'write-text: Content-Length = 5')
-            runner.eq(resp.index('Server: nolang-http/1.0') >= 0, 1, 'write-text: Server 標頭')
-            runner.eq(resp.index('hello') >= 0, 1, 'write-text: 本體')
+            runner.is-true(resp.index('HTTP/1.1 200 OK') >= 0, 'write-text: 200 狀態行')
+            runner.is-true(resp.index('Content-Type: text/plain') >= 0, 'write-text: Content-Type')
+            runner.is-true(resp.index('Content-Length: 5') >= 0, 'write-text: Content-Length = 5')
+            runner.is-true(resp.index('Server: nolang-http/1.0') >= 0, 'write-text: Server 標頭')
+            runner.is-true(resp.index('hello') >= 0, 'write-text: 本體')
         }
 
         -> _
@@ -462,9 +462,9 @@ t-http-write-json = () {
             c.close()
 
             resp = drain(cfd)
-            runner.eq(resp.index('HTTP/1.1 201 Created') >= 0, 1, 'write-json: 201 Created')
-            runner.eq(resp.index('Content-Type: application/json') >= 0, 1, 'write-json: Content-Type')
-            runner.eq(resp.index('{"a":1}') >= 0, 1, 'write-json: 本體')
+            runner.is-true(resp.index('HTTP/1.1 201 Created') >= 0, 'write-json: 201 Created')
+            runner.is-true(resp.index('Content-Type: application/json') >= 0, 'write-json: Content-Type')
+            runner.is-true(resp.index('{"a":1}') >= 0, 'write-json: 本體')
         }
 
         -> _
@@ -496,8 +496,8 @@ t-http-write-html = () {
             c.close()
 
             resp = drain(cfd)
-            runner.eq(resp.index('Content-Type: text/html') >= 0, 1, 'write-html: Content-Type')
-            runner.eq(resp.index('<h1>x</h1>') >= 0, 1, 'write-html: 本體')
+            runner.is-true(resp.index('Content-Type: text/html') >= 0, 'write-html: Content-Type')
+            runner.is-true(resp.index('<h1>x</h1>') >= 0, 'write-html: 本體')
         }
 
         -> _
@@ -529,10 +529,10 @@ t-http-write-redirect = () {
             c.close()
 
             resp = drain(cfd)
-            runner.eq(resp.index('HTTP/1.1 302 Found') >= 0, 1, 'write-redirect: 302 Found')
-            runner.eq(resp.index('Location: /new') >= 0, 1, 'write-redirect: Location')
-            runner.eq(resp.index('Content-Length: 0') >= 0, 1, 'write-redirect: Content-Length 0')
-            runner.eq(resp.index('Connection: close') >= 0, 1, 'write-redirect: 強制 close')
+            runner.is-true(resp.index('HTTP/1.1 302 Found') >= 0, 'write-redirect: 302 Found')
+            runner.is-true(resp.index('Location: /new') >= 0, 'write-redirect: Location')
+            runner.is-true(resp.index('Content-Length: 0') >= 0, 'write-redirect: Content-Length 0')
+            runner.is-true(resp.index('Connection: close') >= 0, 'write-redirect: 強制 close')
         }
 
         -> _
@@ -564,9 +564,9 @@ t-http-write-error = () {
             c.close()
 
             resp = drain(cfd)
-            runner.eq(resp.index('HTTP/1.1 404 Not Found') >= 0, 1, 'write-error: 404 Not Found')
-            runner.eq(resp.index('Connection: close') >= 0, 1, 'write-error: 強制 close')
-            runner.eq(resp.index('nope') >= 0, 1, 'write-error: 本體')
+            runner.is-true(resp.index('HTTP/1.1 404 Not Found') >= 0, 'write-error: 404 Not Found')
+            runner.is-true(resp.index('Connection: close') >= 0, 'write-error: 強制 close')
+            runner.is-true(resp.index('nope') >= 0, 'write-error: 本體')
         }
 
         -> _
@@ -600,9 +600,9 @@ t-set-signed-cookie = () {
             c.close()
 
             resp = drain(cfd)
-            runner.eq(resp.index('Set-Cookie: sid=') >= 0, 1, 'server-conn.set-signed-cookie: 寫出 Set-Cookie')
-            runner.eq(resp.index('; Path=/; HttpOnly') >= 0, 1, 'set-signed-cookie: 附 Path/HttpOnly')
-            runner.eq(resp.index('HTTP/1.1 200 OK') >= 0, 1, 'set-signed-cookie: 狀態行')
+            runner.is-true(resp.index('Set-Cookie: sid=') >= 0, 'server-conn.set-signed-cookie: 寫出 Set-Cookie')
+            runner.is-true(resp.index('; Path=/; HttpOnly') >= 0, 'set-signed-cookie: 附 Path/HttpOnly')
+            runner.is-true(resp.index('HTTP/1.1 200 OK') >= 0, 'set-signed-cookie: 狀態行')
         }
 
         -> _
@@ -653,7 +653,7 @@ t-https-server-listen = () {
     srv = server.https-server{}
     ok = srv.listen('127.0.0.1', port(22))
     runner.is-true(ok, 'https-server.listen: 綁定 39222 成功')
-    runner.eq(srv.fd >= 0, 1, 'https-server.listen: fd >= 0')
+    runner.is-true(srv.fd >= 0, 'https-server.listen: fd >= 0')
     runner.eq(srv.port, port(22), 'https-server.listen: 記錄 port')
 
     srv.close()

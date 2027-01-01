@@ -1003,7 +1003,6 @@ lib.no 쓰기 오류: %v
   'rsz5rmmt': '%s 가져오는 중: %w'
   'rtopy0mf': 'vec.insert: 수신자 슬롯이 없습니다'
   'rusw4b0k': '메서드 이름을 기대했지만 %s을(를) 받았습니다'
-  'ruwo1dvw': 'cancel: 작업 핸들이 없습니다'
   'rw998t51': 'win-wsa-startup: 결과 슬롯이 없습니다'
   's116sd0b': '빌드 오류: %w'
   's8gh6opt': '컴파일 오류: %w'

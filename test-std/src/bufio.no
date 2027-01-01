@@ -35,7 +35,7 @@ t-reader-init = () {
 
     ; 用 open-read 取得 fd
     fd = fs.open-read(TMP-FILE)
-    runner.gt(fd, 0, 'open-read fd > 0')
+    runner.is-true(fd > 0, 'open-read fd > 0')
 
     buf []byte = with-cap(64)
     r = bufio.reader.init(fd, buf)

@@ -672,12 +672,6 @@ r = r + step(i)
 r
 }
 `
-  'async.cancel': `
-⚠️ VERALTET: ein handgeschriebenes cancel ist veraltet; verwende stattdessen eine Koroutine-Gruppe (ein bloßer Block { ... }).
-cancel: bricht eine von run() gestartete Hintergrundtask ab
-task ist der intransparente Handle, den run() zurückgab (i8*). Gibt void zurück.
-task: ein Zeiger
-`
   'async.cancelled': `
 ⚠️ VERALTET: ein handgeschriebenes cancelled ist veraltet; verwende stattdessen eine Koroutine-Gruppe (ein bloßer Block { ... }).
 cancelled: meldet, ob die gerade laufende async-Task abgebrochen wurde

@@ -685,12 +685,6 @@ r = r + step(i)
 r
 }
 `
-  'async.cancel': `
-⚠️ obsolète: l'annulation écrite à la main est obsolète; utilisez plutôt un groupe de coroutines (un bloc nu { ... }).
-cancel: annule une tâche d'arrière-plan lancée par run()
-task est le handle opaque renvoyé par run() (i8*). Renvoie void.
-task: un pointeur
-`
   'async.cancelled': `
 ⚠️ obsolète: le cancelled écrit à la main est obsolète; utilisez plutôt un groupe de coroutines (un bloc nu { ... }).
 cancelled: indique si la tâche asynchrone en cours d'exécution a été annulée

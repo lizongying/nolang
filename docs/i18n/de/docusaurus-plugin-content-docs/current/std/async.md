@@ -61,8 +61,7 @@ Regeln:
 
 ### Abbruch
 
-`cancelled()` kann innerhalb einer Coroutine-Funktion für eine kooperative Selbstprüfung verwendet werden. `cancel(h)` ist eine Low-Level-Handle-Operation;
-die neue Syntax stellt kein Task-Handle bereit, Anwendungscode verwendet es nicht.
+`cancelled()` kann innerhalb einer Coroutine-Funktion für eine kooperative Selbstprüfung verwendet werden.
 
 > **Hinweis:** Der Abbruch ist kooperativ, nicht präemptiv. Ein lang anhaltender blockierender Aufruf (z. B. eine Netzwerkanfrage) kann nicht zwangsweise unterbrochen werden;
 > die Aufgabe stoppt erst am nächsten kooperativen Prüfpunkt (einem Aufruf von `cancelled()` oder der nächsten Planung durch die Event-Loop).

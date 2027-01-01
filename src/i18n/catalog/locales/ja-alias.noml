@@ -112,7 +112,6 @@
   'arr.to-vec': ['vecへ変換', 'tv', 'vhh']
   'arrords.asc': ['昇順', 'a', 's']
   'arrords.desc': ['降順', 'd', 'k']
-  'async.cancel': ['キャンセル', 'c', 'k']
   'async.cancelled': ['キャンセル済み', 'c', 'ks']
   'base32.decode': ['デコード', 'd', 'd']
   'base32.encode': ['エンコード', 'e', 'e']

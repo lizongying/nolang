@@ -131,3 +131,60 @@ func TestMultiAssignUserFunctionReturnCountOK(t *testing.T) {
 		t.Fatalf("legit 2-target destructure wrongly rejected: got %d rfzrw1nh errors", n)
 	}
 }
+
+// TestOkArmBareOptionArgAllowed 釘住：surface AST 的 `ok ->` 臂中，
+// subject (`r: { ok -> eq(r, 7, ...) }`) 與隱含 `it`
+// (`v: { ok -> eq(it, 42, ...) }`) 在語意上已是 ?T 的 payload；
+// 3604icnf 不得把它們誤報成裸 option 實參。同時確認非 ok 臂
+// （如 `err ->`）的裸 option 實參仍被攔下，避免放寬過頭。
+func TestOkArmBareOptionArgAllowed(t *testing.T) {
+	clean := []string{
+		`eq = (a i64, b i64, msg str) {
+}
+g = () {
+    r ?i64 = 42
+    r: {
+        ok -> eq(r, 42, 'subject payload')
+
+        nil -> eq(0, 0, 'none')
+
+        err -> eq(0, 0, 'err')
+    }
+}
+`,
+		`eq = (a i64, b i64, msg str) {
+}
+g = () {
+    v ?i64 = 42
+    v: {
+        ok -> eq(it, 42, 'it payload')
+
+        nil -> eq(0, 0, 'none')
+
+        err -> eq(0, 0, 'err')
+    }
+}
+`,
+	}
+	for _, src := range clean {
+		if n := countFxxoptargErrors(t, src); n != 0 {
+			t.Fatalf("ok arm payload wrongly rejected (%d 3604icnf):\n%s", n, src)
+		}
+	}
+	bad := `eq = (a i64, b i64, msg str) {
+}
+g = () {
+    r ?i64 = 42
+    r: {
+        ok -> eq(r, 42, 'ok')
+
+        nil -> eq(0, 0, 'none')
+
+        err -> eq(r, 0, 'err arm still bare option')
+    }
+}
+`
+	if n := countFxxoptargErrors(t, bad); n != 1 {
+		t.Fatalf("expected 1 3604icnf in err arm, got %d", n)
+	}
+}

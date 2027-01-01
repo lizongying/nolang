@@ -62,6 +62,8 @@ func TestOptionDivModInference(t *testing.T) {
 		src     string
 		varName string
 		want    string
+		// wantSem 覆寫「推斷註解為空、但變數型別副表登記 plain 型別」的語義表期望。
+		wantSem string
 	}{
 		{
 			name:    "div of annotated vars infers ?int",
@@ -142,10 +144,14 @@ func TestOptionDivModInference(t *testing.T) {
 			want:    "",
 		},
 		{
-			name:    "float div not inferred",
+			// 浮點算術是 IEEE 預設：結果是 plain f64/f32（不是 ?T），因此 AST
+			// 不合成 ?float 註解；但變數型別副表會登記 plain f64（見
+			// inferPlainFloatArith），供 optmism1 擋下 `q: { ok -> … }`。
+			name:    "float div inferred plain f64",
 			src:     "a float = 10.0\nb float = 2.0\nq = a / b\n",
 			varName: "q",
 			want:    "",
+			wantSem: "f64",
 		},
 		{
 			// D1：`#{overflow=wrap}` 不再把結果降級成 plain int，只改「失敗時怎麼
@@ -176,12 +182,15 @@ func TestOptionDivModInference(t *testing.T) {
 			if got != tc.want {
 				t.Errorf("AST type = %q, want %q (src=%q)", got, tc.want, tc.src)
 			}
-			wantSem := tc.want
-			if wantSem == "?int" {
-				wantSem = "?number.int" // 全域表以限定名記錄 int
+			wantSem := tc.wantSem
+			if wantSem == "" {
+				wantSem = tc.want
+				if wantSem == "?int" {
+					wantSem = "?number.int" // 全域表以限定名記錄 int
+				}
 			}
 			if sem != tc.want && sem != wantSem {
-				t.Errorf("semantic table type = %q, want %q (src=%q)", sem, tc.want, tc.src)
+				t.Errorf("semantic table type = %q, want %q (src=%q)", sem, wantSem, tc.src)
 			}
 		})
 	}

@@ -111,7 +111,7 @@ t-get-fail = () {
 
 t-get-put = () {
     lfd = listen-fd(39305)
-    runner.eq(lfd >= 0, 1, 'pool.get: 起 loopback 監聽 39305')
+    runner.is-true(lfd >= 0, 'pool.get: 起 loopback 監聽 39305')
 
     p = pool.create('127.0.0.1', 39305, 4)
 
@@ -123,7 +123,7 @@ t-get-put = () {
             c = it
             ok-n = 1
             fd1 = c.fd
-            runner.eq(c.fd >= 0, 1, 'pool.get: 成功後 conn.fd >= 0')
+            runner.is-true(c.fd >= 0, 'pool.get: 成功後 conn.fd >= 0')
             runner.eq(p.count, 1, 'pool.get: 新建後 count = 1')
             runner.eq(p.active-count(), 1, 'pool.get: 該 conn 標記為使用中')
             runner.eq(p.idle-count(), 0, 'pool.get: 此時沒有閒置')
@@ -165,7 +165,7 @@ t-get-put = () {
 
 t-close-conn = () {
     lfd = listen-fd(39306)
-    runner.eq(lfd >= 0, 1, 'pool.close-conn: 起 loopback 監聽 39306')
+    runner.is-true(lfd >= 0, 'pool.close-conn: 起 loopback 監聽 39306')
 
     ; ⚠️ 這裡必須用 `pool.create(...)` 而不是 `pool.pool{}` + `p.init(...)`：
     ; 外部呼叫 `p.init(...)` 構造出來的池，`close-conn` 的搬移會失效
@@ -190,7 +190,7 @@ t-close-conn = () {
     p.close-conn(0)
     runner.eq(p.total-count(), 1, 'pool.close-conn: 移除一條後 count = 1')
     fd-left = conn-fd-at(p, 0)
-    runner.eq(fd-left >= 0, 1, 'pool.close-conn: 搬移後槽位 0 仍是有效 fd')
+    runner.is-true(fd-left >= 0, 'pool.close-conn: 搬移後槽位 0 仍是有效 fd')
 
     p.close-all()
     runner.eq(p.total-count(), 0, 'pool.close-conn: close-all 收尾')
@@ -203,7 +203,7 @@ t-close-conn = () {
 
 t-put-unknown = () {
     lfd = listen-fd(39307)
-    runner.eq(lfd >= 0, 1, 'pool.put: 起 loopback 監聽 39307')
+    runner.is-true(lfd >= 0, 'pool.put: 起 loopback 監聽 39307')
 
     p = pool.create('127.0.0.1', 39307, 2)
 
@@ -224,7 +224,7 @@ t-put-unknown = () {
 
 t-max-size-cap = () {
     lfd = listen-fd(39308)
-    runner.eq(lfd >= 0, 1, 'pool.max-size: 起 loopback 監聽 39308')
+    runner.is-true(lfd >= 0, 'pool.max-size: 起 loopback 監聽 39308')
 
     p = pool.create('127.0.0.1', 39308, 2)
 

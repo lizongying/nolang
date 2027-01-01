@@ -2326,8 +2326,7 @@ print(co produce(ch, 1))   ; ✗ c0nostmt
 > `KRun` / `KAwait` / `OpRun` / `OpAwait` 只存在于 HIR/MIR。协程变换由 MIR 的
 > `PlanCoroutines` 在 `Analyze` 之后完成（`src/mir/coro.go`）。
 
-取消：`cancelled()` 可在协程函数内作协作式自我检查；`cancel(h)` 是底层句柄操作，
-新语法不暴露 task 句柄，应用码不使用。
+取消：`cancelled()` 可在协程函数内作协作式自我检查。
 
 ### 多重赋值
 

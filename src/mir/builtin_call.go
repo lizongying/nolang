@@ -1208,8 +1208,6 @@ func (c *codegen) emitBuiltinForward(f *Function, inst *Inst, bm *builtin.Builti
 		return c.emitBuiltinRotate(f, inst, bm.ForwardFunc)
 	case "f64-to-bits", "u64-from-bits":
 		return c.emitBuiltinBits(inst, bm.ForwardFunc)
-	case "cancel":
-		return c.emitBuiltinAsyncCancel(inst)
 	case "cancelled":
 		return c.emitBuiltinAsyncCancelled(inst)
 	case "set-timeout":
@@ -1394,34 +1392,6 @@ func (c *codegen) emitBuiltinEqRaw(inst *Inst) error {
 	return nil
 }
 
-// emitBuiltinAsyncCancel lowers `cancel(h)`: set the task's cancelled flag
-// (%task field 3 = true). `h` is MIR's opaque handle — the i64 that OpRun
-// stored (ptrtoint of the heap %task i8*), so it is inttoptr'd back to %task*
-// here. Mirrors legacy build/llvm/call_stdlib.go verbatim: the generated
-// async_wrapper.N checks this flag on entry and, when set, marks the task done
-// WITHOUT running the target (graceful abort), so a later `awy h` returns the
-// zero value — exactly std/async.no's documented contract ("若已取消则立即返回，
-// r 为 zero value").
-func (c *codegen) emitBuiltinAsyncCancel(inst *Inst) error {
-	if len(inst.Args) < 1 {
-		return i18n.Errorf("ruwo1dvw", "cancel: missing task handle")
-	}
-	lt, hreg := c.loadVal(inst.Args[0])
-	taskT := hreg
-	switch lt {
-	case "i64":
-		taskT = c.treg("acan.t")
-		c.sb.WriteString(fmt.Sprintf("  %s = inttoptr i64 %s to %%task*\n", taskT, hreg))
-	case "i8*":
-		taskT = c.treg("acan.t")
-		c.sb.WriteString(fmt.Sprintf("  %s = bitcast i8* %s to %%task*\n", taskT, hreg))
-	}
-	gep := c.treg("acan.gep")
-	c.sb.WriteString(fmt.Sprintf("  %s = getelementptr inbounds %%task, %%task* %s, i32 0, i32 3\n", gep, taskT))
-	c.sb.WriteString(fmt.Sprintf("  store i1 true, i1* %s\n", gep))
-	return nil
-}
-
 // emitBuiltinAsyncSetTimeout lowers `__set-timeout(h, ms)`, the compiler-internal
 // hook DesugarAsyncGroups emits right after a `co` spawn whose statement carried
 // `#{timeout = <ms>}`.
@@ -1433,9 +1403,9 @@ func (c *codegen) emitBuiltinAsyncCancel(inst *Inst) error {
 //
 // The timeout is COOPERATIVE by construction: nothing wakes a parked task, and
 // no preemption exists. `cancelled()` compares the clock against this field, so
-// a task observes the timeout at its next check point — the same contract as
-// `cancel(h)`. A task that never checks, or that is parked forever on a channel,
-// cannot be interrupted; that is the model's documented limit, not a bug here.
+// a task observes the timeout at its next check point. A task that never checks,
+// or that is parked forever on a channel, cannot be interrupted; that is the
+// model's documented limit, not a bug here.
 func (c *codegen) emitBuiltinAsyncSetTimeout(inst *Inst) error {
 	if len(inst.Args) < 2 {
 		return i18n.Errorf("st1t0o0a", "set-timeout: missing task handle or milliseconds")

@@ -99,8 +99,9 @@ t = () {
 Cancellation: `cancelled()` remains usable **inside** a coroutine body as a
 cooperative self-check. The old `cancel-on-leave` config inserted `cancel` before
 the group-tail await and could silently drop tasks that had not been scheduled
-yet; it was removed. The group tail now only awaits. `cancel(h)` is a low-level
-handle operation with no surface handle; application code does not use it.
+yet; it was removed. The group tail now only awaits. `cancel(h)` was removed as
+well: with no surface handle there is nothing to cancel, and `cancelled()` is
+read-only.
 
 ### Suspending channel API (recommended)
 

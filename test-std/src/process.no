@@ -353,7 +353,7 @@ t-read = () {
     p.wait()
     p.close()
     runner.eq(rn, 3, 'read 讀到 3 位元組')
-    runner.str-eq(got, 'hi\n', 'read 內容正確')
+    runner.str-eq(got ?? '', 'hi\n', 'read 內容正確')
 }
 
 ; read-line：取一行（含換行）

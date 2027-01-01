@@ -1004,7 +1004,6 @@ Erreur d'écriture de lib.no : %v
   'rsz5rmmt': 'récupération de %s : %w'
   'rtopy0mf': 'vec.insert : aucun emplacement de récepteur'
   'rusw4b0k': 'nom de méthode attendu, %s obtenu'
-  'ruwo1dvw': 'cancel : handle de tâche manquant'
   'rw998t51': 'win-wsa-startup : aucun emplacement de résultat'
   's116sd0b': 'erreur de compilation : %w'
   's8gh6opt': 'erreur de compilation : %w'

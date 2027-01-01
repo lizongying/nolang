@@ -129,7 +129,16 @@ STD_AST_BIN = src/checker/stdastembed/std-ast.bin
 
 .PHONY: stdsig-gate
 stdsig-gate:
-	@cd src && $(GOHOST) run ./checker/genstdsig -key-only > .stdsig.key 2>/dev/null
+	@cd src && err=$$(mktemp) && \
+	if $(GOHOST) run ./checker/genstdsig -key-only > .stdsig.key.tmp 2> "$$err"; then \
+		mv .stdsig.key.tmp .stdsig.key; \
+		rm -f "$$err"; \
+	else \
+		cat "$$err" >&2; \
+		rm -f .stdsig.key.tmp "$$err"; \
+		echo "genstdsig -key-only failed to produce a key" >&2; \
+		exit 1; \
+	fi
 	@if [ ! -s src/.stdsig.key ]; then \
 		echo "genstdsig -key-only failed to produce a key" >&2; exit 1; \
 	fi

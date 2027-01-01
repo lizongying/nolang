@@ -62,8 +62,7 @@ Reglas:
 
 ### Cancelación
 
-`cancelled()` se puede usar dentro de una función corrutina para una autocomprobación cooperativa. `cancel(h)` es una operación de identificador de bajo nivel;
-la nueva sintaxis no expone identificadores de tarea y el código de aplicación no la utiliza.
+`cancelled()` se puede usar dentro de una función corrutina para una autocomprobación cooperativa.
 
 > **Nota:** la cancelación es cooperativa, no preventiva. Una llamada bloqueante prolongada (como una petición de red) no se puede interrumpir por la fuerza;
 > la tarea se detiene realmente en el siguiente punto de control cooperativo (una llamada a `cancelled()` o la siguiente programación del bucle de eventos).

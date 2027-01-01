@@ -177,9 +177,9 @@ t-db = () {
 
 t-rows = () {
     rs = fake-rows{}
-    runner.eq(rs.next(), true, 'rows.next: 第 1 次 ⇒ true')
-    runner.eq(rs.next(), true, 'rows.next: 第 2 次 ⇒ true')
-    runner.eq(rs.next(), false, 'rows.next: 第 3 次 ⇒ false（游標走完）')
+    runner.is-true(rs.next(), 'rows.next: 第 1 次 ⇒ true')
+    runner.is-true(rs.next(), 'rows.next: 第 2 次 ⇒ true')
+    runner.is-false(rs.next(), 'rows.next: 第 3 次 ⇒ false（游標走完）')
 
     runner.eq(rs.scan-int(0), 42, 'rows.scan-int: 回 i64')
     runner.is-true(rs.scan-str(0) == 'cell', 'rows.scan-str: 回 str')

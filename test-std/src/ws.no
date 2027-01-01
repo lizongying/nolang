@@ -60,7 +60,7 @@ rd = (fd fd, n i64) (out str) {
 
 ; 斷言一個 WebSocket 訊框的頭：byte0 = FIN|opcode，byte1 = mask 位 + len
 chk-frame = (f str, want-b0 i64, want-b1 i64, tag str) {
-    runner.eq(f.len-bytes() > 0, 1, tag - ': 有內容')
+    runner.is-true(f.len-bytes() > 0, tag - ': 有內容')
     runner.eq(sb(f, 0), want-b0, tag - ': byte0 = FIN|opcode')
     runner.eq(sb(f, 1), want-b1, tag - ': byte1 = mask|len')
 }
@@ -84,8 +84,8 @@ t-pure = () {
     ; next-rand：落在 31-bit 非負範圍，且連續兩次不同（LCG 遞增）
     r1 = ws.next-rand()
     r2 = ws.next-rand()
-    runner.eq(r1 >= 0, 1, 'next-rand: 非負')
-    runner.eq(r1 <= 2147483647, 1, 'next-rand: <= 2^31-1')
+    runner.is-true(r1 >= 0, 'next-rand: 非負')
+    runner.is-true(r1 <= 2147483647, 'next-rand: <= 2^31-1')
     runner.is-true(r1 != r2, 'next-rand: 連續兩次不同')
 
     ; gen-mask-key：4 位元組小端
@@ -168,10 +168,10 @@ t-server-conn = () {
 
     ; 客戶端這一側必須收到 101
     resp = rd(cfd, 512)
-    runner.eq(resp.len-bytes() > 12, 1, 'handshake: 收到 101 回應')
+    runner.is-true(resp.len-bytes() > 12, 'handshake: 收到 101 回應')
     resp-head = resp.slice(0, 12) ?? ''
     runner.str-eq(resp-head, 'HTTP/1.1 101', 'handshake: 狀態行是 101')
-    runner.eq(resp.index('Sec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=') > 0, 1, 'handshake: Accept 值正確')
+    runner.is-true(resp.index('Sec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=') > 0, 'handshake: Accept 值正確')
 
     ; send-text：server 不加 mask
     ok1 = sc.send-text('hello')
@@ -441,7 +441,7 @@ t-listen-accept = () {
             acc = 1
             runner.is-true(c1.is-connected(), 'ws.server.accept: 交握後 connected')
             resp = rd(cfd, 256)
-            runner.eq(resp.index('HTTP/1.1 101') >= 0, 1, 'ws.server.accept: 回應 101')
+            runner.is-true(resp.index('HTTP/1.1 101') >= 0, 'ws.server.accept: 回應 101')
             c1.close()
         }
 

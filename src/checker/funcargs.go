@@ -1090,6 +1090,68 @@ func checkCallArgsInIfExpr(s *parser.IfExpression, sigs map[string]*funcSig, var
 	}
 	return results
 }
+
+// isOkMatchArm 報告 arm 是否為 option 的 `ok` 臂（含 `ok(v)` 析構綁定）。
+func isOkMatchArm(arm *parser.MatchArm) bool {
+	if arm == nil {
+		return false
+	}
+	if arm.BindingVariant == "ok" {
+		return true
+	}
+	// option 的 ok 臂在 surface AST 中以 `IsWildcard+IsDotVal`（`-> it`）
+	// 表示，Condition 為 nil（見 parser/coalesce.go 的 ok 臂構造）。
+	if arm.IsWildcard && arm.IsDotVal && arm.Condition == nil {
+		return true
+	}
+	if id, ok := ungroupExpr(arm.Condition).(*parser.Identifier); ok && id.Value == "ok" {
+		return true
+	}
+	return false
+}
+
+// okArmVarTypes 為 `ok` 臂回傳收窄後的 varTypes 副本。
+// surface AST 的 `ok ->` 臂裡，subject 標識符（如 `r: { ok -> ... }` 中的 r）
+// 與隱含 `it` 在語意上都已是 ?T 的 payload，但 varTypes 仍保留 r 的 ?T 宣告。
+// checker 沒有臂上下文，3604icnf 因此會把 `ok -> runner.eq(r, 7, '...')`
+// 誤報成裸 option 實參。只在此臂的副本中把 subject/it 收窄成 payload，
+// 不改動外層 varTypes，也不放寬其他位置的 option 實參檢查。
+func okArmVarTypes(matched parser.Expression, arm *parser.MatchArm, varTypes map[string]string) map[string]string {
+	if !isOkMatchArm(arm) {
+		return varTypes
+	}
+	var cp map[string]string
+	copyForArm := func() {
+		if cp == nil {
+			cp = make(map[string]string, len(varTypes)+2)
+			for k, v := range varTypes {
+				cp[k] = v
+			}
+		}
+	}
+	if id, ok := ungroupExpr(matched).(*parser.Identifier); ok && id.Value != "" {
+		if t := varTypes[id.Value]; ty.IsOptionRaw(t) {
+			payload := ty.StripOptionRaw(t)
+			copyForArm()
+			cp[id.Value] = payload
+			cp["it"] = payload
+			if arm.BindingName != "" {
+				cp[arm.BindingName] = payload
+			}
+		}
+	}
+	// 即使 subject 的宣告型別不是 ?T（例如 `v ?= ...` 後的 v），
+	// ok 臂的 `it` 仍是 payload，不得留成 ?T 而觸發 3604icnf 誤報。
+	if t := varTypes["it"]; ty.IsOptionRaw(t) {
+		copyForArm()
+		cp["it"] = ty.StripOptionRaw(t)
+	}
+	if cp == nil {
+		return varTypes
+	}
+	return cp
+}
+
 func checkCallArgsInStmtWithResultParams(stmt parser.Statement, sigs map[string]*funcSig, varTypes map[string]string, resultParamNames map[string]bool, structFields map[string]map[string]string, underUnwrap bool, view *THIRView) []ValidateResult {
 	switch s := stmt.(type) {
 	case *parser.ExpressionStatement:
@@ -1102,13 +1164,15 @@ func checkCallArgsInStmtWithResultParams(stmt parser.Statement, sigs map[string]
 			// S1：糖形態 match 是 SurfaceMatch；逐臂條件/臂體下鑽 call-arg 檢查。
 			if sm, ok := s.Expression.(*parser.SurfaceMatch); ok {
 				var res []ValidateResult
-				for _, arm := range sm.Arms {
+				for i := range sm.Arms {
+					arm := &sm.Arms[i]
 					if arm.Condition != nil {
 						res = append(res, checkCallArgsInExpr(arm.Condition, sigs, varTypes, structFields, underUnwrap, view)...)
 					}
 					if arm.Body != nil {
+						armTypes := okArmVarTypes(sm.Matched, arm, varTypes)
 						for _, bs := range arm.Body.Statements {
-							res = append(res, checkCallArgsInStmtWithResultParams(bs, sigs, varTypes, resultParamNames, structFields, underUnwrap, view)...)
+							res = append(res, checkCallArgsInStmtWithResultParams(bs, sigs, armTypes, resultParamNames, structFields, underUnwrap, view)...)
 						}
 					}
 				}
@@ -1138,7 +1202,15 @@ func checkCallArgsInStmtWithResultParams(stmt parser.Statement, sigs map[string]
 				// IsPropagation lets; do the same here so the ok arm's let wins.
 				if s.Name != nil && !resultParamNames[s.Name.Value] && !s.IsPropagation {
 					if s.Type != nil && s.Type.String() != "" {
-						varTypes[s.Name.Value] = declTypeOfRaw(view, s, s.Type.String())
+						declType := declTypeOfRaw(view, s, s.Type.String())
+						// 合成 `it` 綁定永遠代表 option 的 payload（見上方註解）：
+						// 即使降糖時把 ?T 寫進合成 let 的型別，也不得讓 varTypes["it"]
+						// 留成 ?T，否則 3604icnf 會把 `ok -> runner.eq(it, 42, ...)`
+						// 這類合法解包當成裸 option 實參誤報。
+						if s.Name.Value == "it" && ty.IsOptionRaw(declType) {
+							declType = ty.StripOptionRaw(declType)
+						}
+						varTypes[s.Name.Value] = declType
 					} else {
 						// Untyped shared `it` binding (ok/wildcard arm whose matched
 						// type is unknown at parse time). Arms share one varTypes map,
@@ -1364,10 +1436,25 @@ func checkCallArgsInStmtWithResultParams(stmt parser.Statement, sigs map[string]
 		}
 		return results
 	case *parser.BlockMatchStatement:
-		// 塊 match 的主體 / 臂體與一般區塊同口徑下鑽。
+		// 塊 match 的主體 / 臂體與一般區塊同口徑下鑽；`ok` 臂按臂收窄
+		// subject / it 的 option 型別（見 okArmVarTypes）。
 		var results []ValidateResult
-		for _, bs := range blockMatchChildStatements(s) {
-			results = append(results, checkCallArgsInStmtWithResultParams(bs, sigs, varTypes, resultParamNames, structFields, underUnwrap, view)...)
+		if s.Body != nil {
+			for _, bs := range s.Body.Statements {
+				results = append(results, checkCallArgsInStmtWithResultParams(bs, sigs, varTypes, resultParamNames, structFields, underUnwrap, view)...)
+			}
+		}
+		if s.Match != nil {
+			for i := range s.Match.Arms {
+				arm := &s.Match.Arms[i]
+				if arm.Body == nil {
+					continue
+				}
+				armTypes := okArmVarTypes(s.Match.Matched, arm, varTypes)
+				for _, bs := range arm.Body.Statements {
+					results = append(results, checkCallArgsInStmtWithResultParams(bs, sigs, armTypes, resultParamNames, structFields, underUnwrap, view)...)
+				}
+			}
 		}
 		return results
 	case *parser.ForStatement:

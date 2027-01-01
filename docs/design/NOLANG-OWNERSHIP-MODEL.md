@@ -306,8 +306,7 @@ worklist <- 所有值
 `linearizable = handle 不逃逸 && ∀路径恰好一次 OpAwait && callee 不再 spawn && 跨越值在 await 后未被使用`；
 线性化则该边的值维持 S/C，否则提升到 R。**按 spawn 边判定而非按 handle 值**（同一函数可并存取两种 spawn）。
 「handle 不逃逸」的保守形式：只被 `OpAwait` / `OpTaskRetain` / 别名运算使用；`OpSetField` / `OpIndexStore` /
-`OpStore` / 调用参数 / `OpReturn` / out-param 一律算逃逸。`cancel(h)` 是已知假阳性，但刻意不做白名单。
-当前 **report-only**（`NOLANG_MIR_SPAWN_GRAPH=1`），编译输出 0 差异。
+`OpStore` / 调用参数 / `OpReturn` / out-param 一律算逃逸。当前 **report-only**（`NOLANG_MIR_SPAWN_GRAPH=1`），编译输出 0 差异。
 
 ### 3.3 验证器
 

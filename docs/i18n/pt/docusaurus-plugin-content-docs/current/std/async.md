@@ -62,8 +62,7 @@ Regras:
 
 ### Cancelamento
 
-`cancelled()` pode ser usado dentro de uma corrotina como auto-verificação cooperativa. `cancel(h)` é uma operação de handle de baixo nível;
-a nova sintaxe não expõe handles de tarefa e o código da aplicação não a usa.
+`cancelled()` pode ser usado dentro de uma corrotina como auto-verificação cooperativa.
 
 > **Atenção:** o cancelamento é cooperativo, não preemptivo. Chamadas longas e bloqueantes (como pedidos de rede) não podem ser interrompidas à força;
 > a tarefa só para realmente no próximo ponto de verificação cooperativo (chamada a `cancelled()` ou próxima agendação do event loop).

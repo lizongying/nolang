@@ -998,7 +998,6 @@ Fehler beim Schreiben von lib.no: %v
   'rsz5rmmt': '%s wird abgerufen: %w'
   'rtopy0mf': 'vec.insert: kein Empfänger-Slot'
   'rusw4b0k': 'Methodenname erwartet, %s erhalten'
-  'ruwo1dvw': 'cancel: Task-Handle fehlt'
   'rw998t51': 'win-wsa-startup: kein Ergebnis-Slot'
   's116sd0b': 'Build-Fehler: %w'
   's8gh6opt': 'Kompilierungsfehler: %w'

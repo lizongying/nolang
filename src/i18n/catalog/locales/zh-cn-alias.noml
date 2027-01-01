@@ -112,7 +112,6 @@
   'arr.to-vec': ['阵列方法', 'tv', 'zlff', 'zhenliefangfa']
   'arrords.asc': ['升序原地排序', 'a', 'sxydpx', 'shengxuyuandipaixu']
   'arrords.desc': ['降序原地排序', 'd', 'jxydpx', 'jiangxuyuandipaixu']
-  'async.cancel': ['已废弃-手写 ', 'c', 'yfqsx', 'yifeiqishouxie']
   'async.cancelled': ['已废弃-手写 ', 'c', 'yfqsx', 'yifeiqishouxie']
   'base32.decode': ['解码（依末尾 \'=\' 填充数', 'd', 'jmymwtcs', 'jiemayimoweitianchongshu']
   'base32.encode': ['编码', 'e', 'bm', 'bianma']

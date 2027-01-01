@@ -1,15 +1,15 @@
-; test-std/src/async.no — async 模組測試（cancel / cancelled 原語）
+; test-std/src/async.no — async 模組測試（cancelled 原語）
 ;
 ; 執行：no test test-std/src/async.no
 ; 覆蓋：cancelled / 協程組內過程 spawn 的結果回傳
 ;
-; 註：兩個符號都是 `#{buildin}`，文件規定的呼叫形態是**帶模組前綴**的
-;     `async.cancel(h)` / `async.cancelled()`；不帶前綴的 `cancelled()` 會被
+; 註：`async.cancelled()` 是 `#{buildin}`，文件規定的呼叫形態是**帶模組前綴**的
+;     `async.cancelled()`；不帶前綴的 `cancelled()` 會被
 ;     checker 直接拒絕：`'cancelled' is not defined; call it as 'async.cancelled'
 ;     (cross-module calls must be module-qualified) [4bek3xc6]`。
 ;
-; ⚠️ 舊的手寫句柄 cancel 測試已移除：新語法只有 `co f(...)`（過程 spawn），
-;     不暴露可傳給 async.cancel 的 task 句柄。此檔保留 cancelled 原語與
+; ⚠️ 舊的手寫句柄（run / cancel）已移除：新語法只有 `co f(...)`（過程 spawn），
+;     不暴露可傳給 cancel 的 task 句柄。此檔保留 cancelled 原語與
 ;     協程組內**過程** spawn 的結果回傳覆蓋。
 ;
 ; ⚠️ `co` 只啟動過程：被呼叫者不得有宣告回傳值（方法的隱式 self 不算），

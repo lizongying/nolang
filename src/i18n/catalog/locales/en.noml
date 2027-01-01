@@ -996,7 +996,6 @@ Error writing lib.no: %v
   'rsz5rmmt': 'fetching %s: %w'
   'rtopy0mf': 'vec.insert: no receiver slot'
   'rusw4b0k': 'expected method name, got %s'
-  'ruwo1dvw': 'cancel: missing task handle'
   'rw998t51': 'win-wsa-startup: no result slot'
   's116sd0b': 'build error: %w'
   's8gh6opt': 'compilation error: %w'

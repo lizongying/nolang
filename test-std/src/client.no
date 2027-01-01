@@ -168,7 +168,7 @@ t-send-recv = () {
     pong = 'pong'
     net.net-send(af, pong, pong.len-bytes())
     buf str = with-len(64)
-    n = cl.recv(buf, 64)
+    n i64 = cl.recv(buf, 64)
     runner.eq(n, 4, 'recv: 回實際位元組數 4')
     pb = buf.slice(0, n) ?? ''
     seq(pb, 'pong', 'recv: 內容 = pong')

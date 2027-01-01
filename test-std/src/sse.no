@@ -118,7 +118,7 @@ seq = (a str, b str, msg str) {
 }
 
 ; 造一個「已連線」的 client：recv-buf 固定 8192 位元組，前段填 seed
-mk-client = (f i64, seed str) (c sse.client) {
+mk-client = (f fd, seed str) (c sse.client) {
     tc tls.conn
     pad-n = sse.SSE-BUF-SIZE - seed.len-bytes()
     buf = seed
@@ -141,7 +141,7 @@ mk-client = (f i64, seed str) (c sse.client) {
 }
 
 ; 從 fd 讀到至少 want 位元組（或對端關閉 / 逾時），用連接累積避免下標寫入
-readn = (f i64, want i64) (s str) {
+readn = (f fd, want i64) (s str) {
     s = ''
     got = 0
     !! {

@@ -2379,9 +2379,7 @@ réexécute le test de lisibilité et décide de prendre ou de continuer d'atten
 > que dans HIR/MIR. La transformation des coroutines est faite par `PlanCoroutines` de MIR après
 > `Analyze` (`src/mir/coro.go`).
 
-Annulation : `cancelled()` peut servir de contrôle coopératif dans une fonction coroutine ;
-`cancel(h)` est une opération de handle bas niveau — la nouvelle syntaxe n'expose pas de handle de
-tâche, et le code applicatif ne l'utilise pas.
+Annulation : `cancelled()` peut servir de contrôle coopératif dans une fonction coroutine.
 
 ### Affectation multiple
 

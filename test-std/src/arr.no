@@ -101,8 +101,8 @@ t-sum = () {
 ; contains：存在的 2 得 true，不存在的 9 得 false
 t-contains = () {
     a = [1, 2, 3]
-    runner.eq(a.contains(2), true, 'arr.contains(2)')
-    runner.eq(a.contains(9), false, 'arr.contains(9) false')
+    runner.is-true(a.contains(2), 'arr.contains(2)')
+    runner.is-false(a.contains(9), 'arr.contains(9) false')
 }
 
 ; 執行

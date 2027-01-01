@@ -1458,6 +1458,10 @@ func (l *lowerer) walk(v reflect.Value) {
 					// 位元／移位運算的結果是 plain 整數，但仍是後續算術的「型別來源」：
 					// `c = a & 255` 之後 `rem-opt = c % 10` 需要知道 c 是 i64。
 					l.inferBitwiseResult(ls)
+					// 無 `#{overflow=error}` 的浮點算術結果是 plain f64/f32（IEEE），
+					// 同樣要登記：否則 `c = a + b`（f64）在 sem 裡查不到型別，
+					// `c: { ok -> it }` 的 optmism1 被跳過、match 靜默不進任何臂。
+					l.inferPlainFloatArith(ls)
 					// 純別名綁定（`label-len = len-byte`）也要登記型別：它是
 					// 型別鏈的一環，缺了會讓後續混合算術推不出 option（見
 					// inferAliasType 註解）。
@@ -2821,6 +2825,7 @@ func (l *lowerer) inferValueMatchLocalDependency(name string, before Node, visit
 	l.inferOptionArith(dep)
 	l.inferValueMatchResult(dep)
 	l.inferBitwiseResult(dep)
+	l.inferPlainFloatArith(dep)
 	l.inferAliasType(dep)
 	l.declaredLocals = savedDeclared
 }
@@ -4026,6 +4031,52 @@ func (l *lowerer) inferOptionFloatArith(s *LetStatement) bool {
 	}
 	l.publishInferredType(s, "?"+base)
 	return true
+}
+
+// inferPlainFloatArith 把「無 `#{overflow=error}` 的浮點算術綁定」登記為 plain
+// f64 / f32（IEEE 預設語義：溢位得 ±inf、除零得 NaN，結果是普通浮點值而非 ?T）。
+//
+// 為什麼必須登記（2027-01-01 修正）：浮點算術結果是 plain 值，不進 option 推斷
+// 鏈，於是 `c = a + b`（a/b 為 f64）在語義副表裡完全沒有型別。後果有兩個：
+//   - `c: { ok -> it }` 的主語型別查不到，checker 的 optmism1（plain 主語配
+//     option 臂）保守跳過；降糖卻仍按 option match 讀 tag，把 f64 的位模式當
+//     tag 比較 → 任何臂都不進、it 得到垃圾（實測靜默無輸出）；
+//   - 後續 `c / d`、`c.to-str()` 等也跟著失去型別鏈。
+//
+// 與 inferBitwiseResult 同定位：不產生 option 捕獲，只把 plain 型別發布進副表。
+// 刻意用 publishPlainType（不寫 InferredType）：浮點算術本來就能由 MIR 依
+// 運算元型別正確發碼，此處只補「變數型別副表」供 optmism1 / match 降糖查詢
+// （`c: { ok -> … }` 需要知道 c 是 plain f64 才會報錯）；寫 InferredType 會讓
+// enum 臂載荷綁定型別在 blob 重建路徑上多一條無法還原的事實。
+// `#{overflow=error}` 的 ?f64/?f32 已由 inferOptionFloatArith 發出，這裡見到
+// error 模式直接返回，絕不覆寫；運算元本身是 option（`?f64 + ?f64`）也不猜——
+// 那走 nil/err 傳播，不是 plain 浮點。
+func (l *lowerer) inferPlainFloatArith(s *LetStatement) {
+	if l == nil || s == nil || s.IsSynthetic || s.Name == nil || s.Value == nil || s.Type != nil {
+		return
+	}
+	if s.OverflowMode == "error" {
+		return
+	}
+	inf, ok := unwrapLowerExpr(s.Value).(*InfixExpression)
+	if !ok || !isOptionArithOperator(inf.Operator) {
+		return
+	}
+	lt, okLT := l.floatOperandType(inf.Left)
+	rt, okRT := l.floatOperandType(inf.Right)
+	if !okLT && !okRT {
+		return
+	}
+	if l.operandValueIsOption(inf.Left) || l.operandValueIsOption(inf.Right) {
+		return
+	}
+	// 口徑與 infixOptionElemType 一致：任一側 f64 → f64，否則 f32（混合整數
+	// 運算元由浮點側提升）。
+	base := "f32"
+	if (okLT && lt == "f64") || (okRT && rt == "f64") {
+		base = "f64"
+	}
+	l.publishPlainType(s, base)
 }
 
 // charOperandType 回報算術運算元是否為 char（含 ?char）。Nolang 的 char 是

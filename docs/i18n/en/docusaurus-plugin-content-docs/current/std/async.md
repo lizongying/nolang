@@ -71,8 +71,6 @@ Two forms:
 ### Cancellation
 
 `cancelled()` remains a cooperative self-check inside a coroutine body.
-`cancel(h)` is a low-level handle operation with no surface handle under the new
-syntax; application code does not use it.
 
 Cancellation is cooperative, not preemptive: a long blocking call cannot be
 interrupted; the task stops at the next cooperative checkpoint (`cancelled()`

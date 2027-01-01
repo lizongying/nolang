@@ -672,12 +672,6 @@ r = r + step(i)
 r
 }
 `
-  'async.cancel': `
-⚠️ OBSOLETO: um cancel manual está obsoleto; use um grupo de corrotinas (um bloco nu { ... }) em vez disso.
-cancel: cancela uma tarefa em segundo plano iniciada por run()
-task é o handle opaco retornado por run() (i8*). Retorna void.
-task: um ponteiro
-`
   'async.cancelled': `
 ⚠️ OBSOLETO: um cancelled manual está obsoleto; use um grupo de corrotinas (um bloco nu { ... }) em vez disso.
 cancelled: informa se a tarefa async em execução no momento foi cancelada

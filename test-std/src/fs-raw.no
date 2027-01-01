@@ -94,12 +94,12 @@ t-open-flags = () {
     dir.eq-full('<nil>') -> return
 
     path = dir - '/flags.db'
-    runner.eq(fd-of(raw.raw-open(path, 0, 420)), -1, 'open rejects missing access mode')
-    runner.eq(fd-of(raw.raw-open(path, 32, 420)), -1, 'open rejects unknown flags')
-    runner.eq(fd-of(raw.raw-open(path, raw.RAW-READ | raw.RAW-CREATE, 420)), -1, 'create requires write access')
-    runner.eq(fd-of(raw.raw-open(path, raw.RAW-READ | raw.RAW-WRITE | raw.RAW-EXCLUSIVE, 420)), -1, 'exclusive requires create')
-    runner.eq(fd-of(raw.raw-open(path, raw.RAW-READ | raw.RAW-TRUNCATE, 420)), -1, 'truncate requires write access')
-    runner.eq(fd-of(raw.raw-open(path, raw.RAW-READ | raw.RAW-WRITE | raw.RAW-CREATE, 4096)), -1, 'open rejects invalid mode bits')
+    runner.is-true(fd-of(raw.raw-open(path, 0, 420)) == -1, 'open rejects missing access mode')
+    runner.is-true(fd-of(raw.raw-open(path, 32, 420)) == -1, 'open rejects unknown flags')
+    runner.is-true(fd-of(raw.raw-open(path, raw.RAW-READ | raw.RAW-CREATE, 420)) == -1, 'create requires write access')
+    runner.is-true(fd-of(raw.raw-open(path, raw.RAW-READ | raw.RAW-WRITE | raw.RAW-EXCLUSIVE, 420)) == -1, 'exclusive requires create')
+    runner.is-true(fd-of(raw.raw-open(path, raw.RAW-READ | raw.RAW-TRUNCATE, 420)) == -1, 'truncate requires write access')
+    runner.is-true(fd-of(raw.raw-open(path, raw.RAW-READ | raw.RAW-WRITE | raw.RAW-CREATE, 4096)) == -1, 'open rejects invalid mode bits')
 
     fd = fd-of(raw.raw-open(path, raw.RAW-READ | raw.RAW-WRITE | raw.RAW-CREATE | raw.RAW-EXCLUSIVE, 420))
     runner.is-true(fd >= 0, 'create-exclusive open succeeds')
@@ -107,8 +107,8 @@ t-open-flags = () {
         runner.eq(num-of(raw.raw-pwrite(fd, 'new'.to-bytes(), 3, 0)), 3, 'new file accepts positional write')
         runner.eq(ok-of(raw.raw-close(fd)), 1, 'created file closes')
     }
-    runner.eq(fd-of(raw.raw-open(path, raw.RAW-READ | raw.RAW-WRITE | raw.RAW-CREATE | raw.RAW-EXCLUSIVE, 420)), -1, 'second create-exclusive open fails')
-    runner.eq(fd-of(raw.raw-open(dir - '/missing.db', raw.RAW-READ, 0)), -1, 'read-only open of missing file fails')
+    runner.is-true(fd-of(raw.raw-open(path, raw.RAW-READ | raw.RAW-WRITE | raw.RAW-CREATE | raw.RAW-EXCLUSIVE, 420)) == -1, 'second create-exclusive open fails')
+    runner.is-true(fd-of(raw.raw-open(dir - '/missing.db', raw.RAW-READ, 0)) == -1, 'read-only open of missing file fails')
 
     fd = fd-of(raw.raw-open(path, raw.RAW-READ | raw.RAW-WRITE | raw.RAW-CREATE | raw.RAW-TRUNCATE, 420))
     runner.is-true(fd >= 0, 'create-truncate open returns a live descriptor')

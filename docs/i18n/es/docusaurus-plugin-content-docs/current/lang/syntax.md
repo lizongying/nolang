@@ -2319,8 +2319,7 @@ comprobación de legibilidad y decide si tomar o seguir esperando.
 > (`src/mir/coro.go`).
 
 Cancelación: `cancelled()` puede usarse como comprobación cooperativa dentro de una función
-corrutina; `cancel(h)` es una operación de handle de bajo nivel — la nueva sintaxis no expone
-handles de tarea y el código de aplicación no la usa.
+corrutina.
 
 ### Asignación múltiple
 

@@ -196,7 +196,7 @@ t-big = () {
     runner.eq(len(ar.read(0)), 1200, 'read(0) 長度 = 1200')
 
     head = ar.read(0).slice(0, 4)
-    runner.str-eq(head.to-str(), 'ZZZZ', 'read(0) 內容為填充值')
+    runner.str-eq(head.to-str() ?? '', 'ZZZZ', 'read(0) 內容為填充值')
     runner.str-eq(ar.read(1).to-str(), 'tail', 'read(1) 內容')
 }
 
