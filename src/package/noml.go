@@ -1387,28 +1387,34 @@ func nomlWriteObject(sb *strings.Builder, m map[string]any, indent int, path str
 
 // SplitDepSpec 拆解 noml 依賴陣列元素為 (key, version)。
 //
-// 規則：以「最後一段路徑之後」的最右側 ':' 切分 key 與 version；
-// 若切出的 version 形如版本約束（^ ~ >= <= = v X * 數字開頭），採用之，
-// 否則整個元素都是 key（version 預設 '*'）。另外支援 nogit 內嵌版本形式
-// 'nogit:v0.1.33@github.com/o/r'：此形式沒有獨立 version 段，
-// 把內嵌版本拆出來，key 改寫成 'nogit@github.com/o/r'。
+// 規則：
+//  1. '<key>:<version>' 形式（如 'lodash:^4.17.21'、
+//     'noimg@github.com/o/r:v0.1.69'）：以「最後一段路徑之後」的最右側 ':'
+//     切分 key 與 version；
+//  2. 工具依賴規範形式 '<tool>[:<version>]@<host>/<owner>/<repo>'（與
+//     ToolSpec / no add / no install 同形，如 'noimg:v0.1.69@github.com/o/r'）：
+//     版本在 '@' 左側，key 改寫成 '<tool>@<host>/<owner>/<repo>'。
+//
+// 版本不像版本約束時整個元素都是 key（version 預設 '*'）。
 func SplitDepSpec(spec string) (string, string) {
-	// 先剝離 nogit 內嵌版本（'nogit:v0.1.33@host/o/r' 不含獨立 version 段）。
-	if strings.HasPrefix(spec, "nogit:") {
-		rest := spec[len("nogit:"):]
-		if at := strings.Index(rest, "@"); at > 0 {
-			if embedded := rest[:at]; looksNomlVersion(embedded) {
-				return "nogit" + rest[at:], embedded
-			}
-		}
-	}
-
 	lastSlash := strings.LastIndex(spec, "/")
 	colon := strings.LastIndex(spec, ":")
 	if colon > lastSlash && colon >= 0 {
 		key, ver := spec[:colon], spec[colon+1:]
 		if looksNomlVersion(ver) {
 			return key, ver
+		}
+	}
+	// 工具依賴規範形式：'<tool>[:<version>]@<host>/<owner>/<repo>'。
+	// 版本在 '@' 左側（右側倉庫座標的 ':' 已被上面分支排除），對所有 tool 名
+	// 通用，不再只認 nogit。
+	if s, err := ParseToolSpec(spec); err == nil {
+		ver := s.Version
+		if ver == "" {
+			ver = defaultDependencySpec
+		}
+		if looksNomlVersion(ver) {
+			return s.DepKey(), ver
 		}
 	}
 	return spec, defaultDependencySpec
@@ -1434,9 +1440,17 @@ func looksNomlVersion(s string) bool {
 }
 
 // FormatDepSpec 合成 noml 依賴陣列元素；version 為空或 '*' 時省略。
+// 預編 AST 工具依賴（<tool>@<host>/<owner>/<repo>）寫成規範形式
+// '<tool>:<version>@<host>/<owner>/<repo>'（與 ToolSpec.String / sum.noml
+// 一致），其餘寫成 '<key>:<version>'。
 func FormatDepSpec(key, version string) string {
 	if version == "" || version == defaultDependencySpec {
 		return key
+	}
+	if IsASTDependencyKey(key) {
+		if at := strings.Index(key, "@"); at > 0 {
+			return key[:at] + ":" + version + key[at:]
+		}
 	}
 	return key + ":" + version
 }

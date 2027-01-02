@@ -1,5 +1,9 @@
 # 更新日誌
 
+## v0.4.98
+
+- fix(package): parse and emit tool dependency specs as `<tool>[:<version>]@<host>/<owner>/<repo>` for every tool name, not just `nogit` (`noimg:v0.1.69@github.com/...` now resolves; `no add` writes the canonical form)
+
 ## v0.4.97
 
 - fix(std/net/http): add a Windows variant of `_pool-stale` without `net.poll` so HTTP clients cross-compile to Windows again

@@ -230,12 +230,38 @@ func TestNomlSplitDepSpec(t *testing.T) {
 		{"github.com/lizongying/nolang/test2:*", "github.com/lizongying/nolang/test2", "*"},
 		{"nogit:v0.1.33@github.com/lizongying/notools", "nogit@github.com/lizongying/notools", "v0.1.33"},
 		{"nogit@github.com/lizongying/notools", "nogit@github.com/lizongying/notools", "*"},
+		{"noimg:v0.1.69@github.com/lizongying/notools", "noimg@github.com/lizongying/notools", "v0.1.69"},
+		{"noimg@github.com/lizongying/notools:v0.1.69", "noimg@github.com/lizongying/notools", "v0.1.69"},
+		{"noimg@github.com/lizongying/notools", "noimg@github.com/lizongying/notools", "*"},
+		{"noimg:latest@github.com/lizongying/notools", "noimg@github.com/lizongying/notools", "*"},
 		{"github.com/lizongying/nolang/test2", "github.com/lizongying/nolang/test2", "*"},
 	}
 	for _, c := range cases {
 		k, v := SplitDepSpec(c.spec)
 		if k != c.key || v != c.ver {
 			t.Errorf("SplitDepSpec(%q) = (%q,%q), want (%q,%q)", c.spec, k, v, c.key, c.ver)
+		}
+	}
+}
+
+func TestNomlFormatDepSpec(t *testing.T) {
+	cases := []struct {
+		key  string
+		ver  string
+		spec string
+	}{
+		{"noimg@github.com/lizongying/notools", "v0.1.69", "noimg:v0.1.69@github.com/lizongying/notools"},
+		{"nogit@github.com/lizongying/notools", "*", "nogit@github.com/lizongying/notools"},
+		{"lodash", "^4.17.21", "lodash:^4.17.21"},
+		{"/example/test2", "v0.1.0", "/example/test2:v0.1.0"},
+	}
+	for _, c := range cases {
+		if got := FormatDepSpec(c.key, c.ver); got != c.spec {
+			t.Errorf("FormatDepSpec(%q,%q) = %q, want %q", c.key, c.ver, got, c.spec)
+		}
+		k, v := SplitDepSpec(c.spec)
+		if k != c.key || v != c.ver {
+			t.Errorf("SplitDepSpec(FormatDepSpec(%q,%q)) = (%q,%q)", c.key, c.ver, k, v)
 		}
 	}
 }
